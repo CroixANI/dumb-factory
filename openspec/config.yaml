@@ -1,0 +1,14 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  Go standard library only — do not introduce external Go module dependencies.
+  Binaries must cross-compile cleanly for Linux (amd64/arm64), macOS (amd64/arm64), and Windows (amd64).
+  Work is tracked on GitHub as Milestones (`release/X.Y.Z`) -> Features (`type:feature`) -> atomic Tasks (`type:task`) with `Blocked by #NNN` dependencies.
+  Every code change goes through a dedicated branch and pull request (never merge, never enable auto-merge, never use `--admin`).
+
+rules:
+  tasks:
+    - Keep each task atomic and deliverable in a single pull request suitable for `dumb-factory`.
+    - Explicitly note dependencies between tasks (`Blocked by #NNN`) when order matters.
+    - Require unit tests and `AGENTS.md` checks (`gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -race ./...`, `go build ./...`).
