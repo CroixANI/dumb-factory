@@ -6,34 +6,25 @@ This guide explains how to prepare a target GitHub repository so `dumb-factory` 
 
 ## 1. Skills Layout (`.agents/skills/` + Harness Symlinks)
 
-Store all repository skills under `.agents/skills/` as the **single source of truth**:
+Store repository skills under `.agents/skills/` as the **single source of truth**:
 
 ```text
 .agents/
   skills/
     implement-issue/
-      SKILL.md                  # Workflow skill passed to dumb-factory
+      SKILL.md                  # Workflow skill passed explicitly via config.json
     openspec/                   # OpenSpec core skills (when using OpenSpec)
     openspec-propose/
     openspec-apply-change/
     ...
 ```
 
-### Multi-harness compatibility via symlinks
+### How `dumb-factory` uses `workflow_skill` vs interactive skills
 
-- **Antigravity** and **Codex (OpenAI)** discover skills directly from `.agents/skills/`.
-- **Claude Code** (and other harnesses that look in their own directory rather than `.agents/skills/`) should use **relative symlinks** pointing to `.agents/skills/`:
+- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory` using the `workflow_skill` path from `~/.config/dumb-factory/config.json` (read and passed to `claude -p` on `stdin` together with the GitHub issue). It does **not** rely on harness auto-discovery, so it does not need a `.claude/skills/` symlink; keep its YAML frontmatter (`name`, `description`) as structured skill metadata.
+- **Interactive skills** (such as the OpenSpec skills installed by `openspec init`) are discovered by Antigravity and Codex from `.agents/skills/`, and by Claude Code via **relative symlinks** in `.claude/skills/` pointing to `../../.agents/skills/<skill>`.
 
-```sh
-mkdir -p .claude/skills
-ln -s ../../.agents/skills/implement-issue .claude/skills/implement-issue
-```
-
-Keeping canonical skills in `.agents/skills/` and symlinking harness-specific directories avoids drift between agents while keeping `dumb-factory`'s `workflow_skill` pointed at `.agents/skills/implement-issue/SKILL.md`.
-
-> **Tip:** Include YAML frontmatter (`name` and `description`) at the top of `SKILL.md` so Claude Code, Antigravity, and Codex automatically register it as a discoverable skill.
->
-> **Windows note:** Git relative symlinks (`mode 120000`) require `git config core.symlinks true` and Windows Developer Mode (or symlink privilege). `dumb-factory` itself reads `workflow_skill` directly from `.agents/skills/implement-issue/SKILL.md`, so the factory loop works even without symlinks.
+> **Windows note:** Git relative symlinks (`mode 120000`) used for OpenSpec `.claude/skills/` require `git config core.symlinks true` and Windows Developer Mode (or symlink privilege). `dumb-factory` reads `workflow_skill` directly from its configured path (`.agents/skills/implement-issue/SKILL.md`), so the factory loop works even without symlinks.
 
 ### What `implement-issue/SKILL.md` should cover
 

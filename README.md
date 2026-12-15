@@ -2,6 +2,14 @@
 
 A terminal agent that picks the next unblocked GitHub issue, hands it to a coder (e.g. `claude`), waits for the PR to merge, then repeats.
 
+## How it works
+
+1. Loads `~/.config/dumb-factory/config.json` (or runs interactive setup on first run).
+2. Lists open issues via `gh issue list`, skips parent `type:feature` issues (and any issue missing optional `issue_label`), and picks the lowest-numbered issue not blocked by another open issue.
+3. Explicitly reads the workflow skill file configured by `workflow_skill` (e.g. `.agents/skills/implement-issue/SKILL.md`) and combines it with the GitHub issue details — no harness auto-discovery is required.
+4. Runs the configured coder binary in non-interactive mode (e.g. `claude -p --output-format json --json-schema ...`) with the prompt on `stdin`, parses the structured JSON result (`{ status, prUrl, branch, summary }`), and saves the full transcript to `log_dir`.
+5. Polls the created PR via `gh pr view` until it is merged or closed, then moves to the next issue.
+
 ## File structure
 
 ```
