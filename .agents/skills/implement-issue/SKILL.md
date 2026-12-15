@@ -24,10 +24,10 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
      - `git fetch origin main`
      - `git checkout -b feat/issue-<N>-<short-slug> origin/main` (or `fix/issue-<N>-<short-slug>` for bugs).
 2. **Understand the issue, OpenSpec context, and codebase:**
-   - Carefully read the issue title, body, requirements, and acceptance criteria appended below.
-   - Check OpenSpec artifacts if present in the repository:
-     - Inspect `openspec/specs/` for existing system specifications relevant to the area you are modifying.
-     - Inspect `openspec/changes/` for an active change referenced by the issue (or matching its parent feature/milestone). When an active change exists, follow its `proposal.md`, `design.md`, and delta `specs/` strictly.
+   - Carefully read the issue title, body, `OpenSpec Reference`, requirements, and acceptance criteria appended below.
+   - Resolve every path listed under `OpenSpec Reference` first (and check `openspec/specs/` + `openspec/changes/` if not explicitly linked):
+     - Read the referenced `proposal.md`, `design.md`, delta `specs/`, and `tasks.md` in `openspec/changes/<change>/` as well as any existing specs in `openspec/specs/`.
+     - Treat the OpenSpec requirements and scenarios as the authoritative specification for behavior and edge cases.
    - Inspect all relevant source files and existing tests before making changes.
 3. **Implement cleanly & keep OpenSpec in sync:**
    - Keep changes focused strictly on the issue scope.

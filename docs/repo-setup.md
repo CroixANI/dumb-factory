@@ -71,8 +71,11 @@ This creates:
 - `.agents/skills/openspec*` and relative symlinks under `.claude/skills/openspec*`.
 
 When planning work:
-1. Draft the change proposal, design, delta specs, and tasks with OpenSpec.
-2. Reference the OpenSpec change path (e.g. `openspec/changes/<change-name>/`) in the GitHub Feature and Task issues so `implement-issue/SKILL.md` directs the coder straight to the specs.
+1. Draft the change proposal, design, delta specs, and tasks with OpenSpec (`openspec/changes/<change-name>/`).
+2. Link OpenSpec across all three GitHub layers so `claude -p` (via `implement-issue/SKILL.md`) has unambiguous requirements without bloating issue bodies:
+   - **Milestone description**: list the OpenSpec change(s) included in the release (e.g. `OpenSpec: openspec/changes/<change-name>/`).
+   - **Feature issue** (`OpenSpec Reference` field): link the change folder and capability specs.
+   - **Task issue** (`OpenSpec Reference` field): link the exact spec requirement(s) and `tasks.md` item(s) implemented by that PR.
 
 ---
 
