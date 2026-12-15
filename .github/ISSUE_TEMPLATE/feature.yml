@@ -1,0 +1,58 @@
+name: Feature
+description: Parent issue grouping related tasks under a milestone (not executed directly as a single PR)
+title: "[Feature]: "
+labels: ["type:feature"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use **Feature** issues to group atomic **Task** issues under a Milestone (idea/release).
+        Assign the corresponding **Milestone** in the sidebar.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What capability are we building and what problem does it solve?
+      placeholder: Describe the user/system goal in 2-4 sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope & Design Notes
+      description: Key behaviors, interfaces, packages, or architectural constraints.
+      placeholder: |
+        - Included behavior 1
+        - Included behavior 2
+        - Constraints (stdlib only, config compatibility, etc.)
+    validations:
+      required: true
+  - type: textarea
+    id: out_of_scope
+    attributes:
+      label: Out of Scope
+      description: Explicitly list what is deferred to keep the feature focused.
+      placeholder: |
+        - Deferred item 1
+    validations:
+      required: false
+  - type: textarea
+    id: tasks
+    attributes:
+      label: Child Tasks
+      description: Link the atomic Task issues that implement this feature.
+      placeholder: |
+        - [ ] #10 Task 1
+        - [ ] #11 Task 2
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Feature Acceptance Criteria
+      description: How we verify the complete feature works end-to-end.
+      placeholder: |
+        - [ ] All child tasks merged
+        - [ ] End-to-end verification scenario passes
+    validations:
+      required: true
