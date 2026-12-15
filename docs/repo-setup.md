@@ -21,7 +21,7 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 
 ### How `dumb-factory` uses `workflow_skill` vs interactive skills
 
-- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory` using the `workflow_skill` path from `~/.config/dumb-factory/config.json` (read and passed to `claude -p` on `stdin` together with the GitHub issue). It does **not** rely on harness auto-discovery, so it does not need a `.claude/skills/` symlink; keep its YAML frontmatter (`name`, `description`) as structured skill metadata.
+- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory` using the `workflow_skill` path from `~/.config/dumb-factory/config.json` (read and passed to `claude -p` on `stdin` together with the GitHub issue). It does **not** rely on harness auto-discovery, so it does not need a `.claude/skills/` symlink; keep its YAML frontmatter (`name`, `description`, `compatibility`, `allowed-tools`, `metadata`) compliant with the [Agent Skills Specification](https://agentskills.io/specification).
 - **Interactive skills** (such as the OpenSpec skills installed by `openspec init`) are discovered by Antigravity and Codex from `.agents/skills/`, and by Claude Code via **relative symlinks** in `.claude/skills/` pointing to `../../.agents/skills/<skill>`.
 
 > **Windows note:** Git relative symlinks (`mode 120000`) used for OpenSpec `.claude/skills/` require `git config core.symlinks true` and Windows Developer Mode (or symlink privilege). `dumb-factory` reads `workflow_skill` directly from its configured path (`.agents/skills/implement-issue/SKILL.md`), so the factory loop works even without symlinks.

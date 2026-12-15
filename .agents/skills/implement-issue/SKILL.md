@@ -1,6 +1,11 @@
 ---
 name: implement-issue
-description: Implement a single GitHub issue in dumb-factory following AGENTS.md, OpenSpec specs/changes, required Go checks, PR workflow, and structured JSON output.
+description: Implement a single GitHub issue in dumb-factory following AGENTS.md, OpenSpec specs and active changes, required Go verification checks, branch/PR workflow, and structured JSON output. Invoked explicitly by dumb-factory via workflow_skill.
+compatibility: Requires git, authenticated gh CLI, Go 1.21+, and golangci-lint v2.16.0. Intended for headless coding agents invoked by dumb-factory.
+allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(gh:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
+metadata:
+  author: dumb-factory
+  version: "1.0"
 ---
 
 # Implement GitHub Issue (`dumb-factory`)
