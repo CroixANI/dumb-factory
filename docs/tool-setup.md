@@ -1,0 +1,142 @@
+# `dumb-factory` Tool Setup & Configuration Guide
+
+This guide covers installing, configuring, running, and troubleshooting `dumb-factory` on your machine.
+To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see [repo-setup.md](./repo-setup.md).
+
+---
+
+## 1. Prerequisites
+
+Ensure the following tools are installed and on `PATH`:
+
+- **Go** 1.21+ (if building from source; Go 1.27 recommended to match CI)
+- **`git`**
+- **`gh` CLI** authenticated (`gh auth status`)
+- **Coder CLI** (e.g. `claude` for Claude Code), authenticated and working in non-interactive `-p` mode
+
+### Required GitHub token permissions
+
+If you authenticate `gh` with a **Fine-Grained Personal Access Token**, grant the token access to the target repository with:
+
+- **Contents:** Read and write (branches, pushes)
+- **Pull requests:** Read and write (creating and viewing PRs)
+- **Issues:** Read and write (listing issues, reading `blockedBy`, managing labels/issues)
+- **Metadata:** Read-only (granted automatically)
+
+Verify access before running `dumb-factory`:
+
+```sh
+gh auth status
+gh issue list --repo owner/repo --limit 5
+gh pr list --repo owner/repo --limit 5
+```
+
+---
+
+## 2. Install or Build
+
+### Build from source
+
+```sh
+cd dumb-factory
+go build -o dumb-factory .
+```
+
+### Download a release binary
+
+Download the archive/binary for your OS and architecture from GitHub Releases (`dumb-factory-<version>-<os>-<arch>`), verify against `SHA256SUMS.txt`, and `chmod +x` it.
+
+---
+
+## 3. Initial Setup & Configuration File
+
+Default config path: `~/.config/dumb-factory/config.json` (permissions `0600`).
+
+### Option A: Interactive first-run setup
+
+Run `./dumb-factory` without an existing config file. The tool prompts for:
+1. GitHub repo (`owner/repo`)
+2. Coder binary (e.g. `claude`)
+3. Workflow skill path inside the repo (e.g. `.agents/skills/implement-issue/SKILL.md`)
+4. Optional required issue label filter (e.g. `agent:ready`)
+5. Poll interval in seconds (default `30`)
+
+and writes `~/.config/dumb-factory/config.json` automatically.
+
+### Option B: Create or edit `config.json` manually
+
+```json
+{
+  "repo": "owner/repo",
+  "coder": "claude",
+  "workflow_skill": ".agents/skills/implement-issue/SKILL.md",
+  "poll_interval": 30,
+  "issue_label": "agent:ready",
+  "log_dir": "~/.local/state/dumb-factory/logs"
+}
+```
+
+### Configuration reference
+
+| Field | Required | Default | Description |
+|---|---|---|---|
+| `repo` | Yes | — | Target GitHub repository in `owner/repo` format. |
+| `coder` | Yes | — | Executable name or path for the coder CLI (e.g. `claude`). |
+| `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
+| `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
+| `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
+| `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory where full per-run coder transcripts (`stdout`, `stderr`, args, duration, errors) are written with `0600` permissions. |
+
+> You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
+
+---
+
+## 4. Running `dumb-factory`
+
+Run `dumb-factory` from inside a local clone of the target repository (repo root is resolved via `git rev-parse --show-toplevel`).
+
+### CLI flags
+
+| Flag | Default | Description |
+|---|---|---|
+| `--config <path>` | `~/.config/dumb-factory/config.json` | Override the configuration file path. |
+| `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
+| `--once` | `false` | Process at most one workable issue (or one poll cycle if none exist) and exit cleanly. |
+
+### Recommended workflow
+
+1. **Dry-run / smoke test (recommended first run):**
+   ```sh
+   ./dumb-factory --once --debug
+   ```
+   Confirms config loading, GitHub API permissions, issue selection, and coder execution on a single issue.
+2. **Continuous loop:**
+   ```sh
+   ./dumb-factory
+   ```
+   Stops cleanly on `Ctrl+C` (`SIGINT` / `SIGTERM`).
+
+---
+
+## 5. Logs & Troubleshooting
+
+### Terminal logs
+
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout` and streams the coder's live `stderr`:
+- Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `issue_label`, `log_dir`, `once`, `debug`).
+- Issue filtering & blocking reasons (`skipping blocked issue`, `blocked_by=[5]`, `source=body` / `graphql`).
+- Periodic `coder still running` heartbeats every 30 seconds while the coder executes.
+- Completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
+
+### Per-run transcript logs
+
+Every coder invocation writes a file to `<log_dir>/<YYYYMMDD-HHMMSS>-issue-<N>.log` containing:
+- Timestamp, duration, binary, working directory, exact CLI args, exit/parse errors.
+- Complete captured `stderr` and raw `stdout` (saved even on timeout, crash, or JSON parse failure).
+
+### Common issues
+
+- **`403 Resource not accessible by personal access token` on `gh issue list`**: add `Issues: Read and write` to your GitHub PAT.
+- **`read skill file ...: no such file or directory`**: check `workflow_skill` in `config.json` matches the repo path (e.g. `.agents/skills/implement-issue/SKILL.md`) and that `dumb-factory` is launched inside the target git repository.
+- **`no workable open issues`**: run with `--debug` to see why each open issue was skipped (`type:feature`, missing `issue_label`, or `Blocked by #NNN`).
+- **Coder timed out or failed**: inspect the `log_file` path printed in the error line for the full `stderr` and `stdout` transcript.

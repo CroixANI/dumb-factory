@@ -43,10 +43,15 @@ On first run it asks for settings interactively and writes `~/.config/dumb-facto
 |---|---|
 | `repo` | GitHub repo in `owner/repo` form |
 | `coder` | Binary to run (e.g. `claude`) |
-| `workflow_skill` | Path inside the repo to the skill/prompt file (e.g. `.github/skills/implement-issue/SKILL.md`) |
+| `workflow_skill` | Path inside the repo to the skill/prompt file (e.g. `.agents/skills/implement-issue/SKILL.md`) |
 | `poll_interval` | Seconds between polls (default 30) |
 | `issue_label` | Optional label filter (e.g. `agent:ready`); `type:feature` parent issues are always skipped |
 | `log_dir` | Optional directory for per-run coder transcripts (default `~/.local/state/dumb-factory/logs`) |
+
+## Documentation
+
+- [Tool Setup & Configuration Guide](docs/tool-setup.md) — installing, configuring `~/.config/dumb-factory/config.json`, CLI flags, logs, and troubleshooting.
+- [Repository Setup Guide](docs/repo-setup.md) — configuring a target GitHub repository (`.agents/skills/` + harness symlinks, OpenSpec, Issue/PR templates, labels, and `Blocked by`).
 
 ## Requirements
 
