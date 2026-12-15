@@ -17,12 +17,37 @@ import (
 // DefaultConfigPath is the canonical location of the config file.
 const DefaultConfigPath = "~/.config/dumb-factory/config.json"
 
+// DefaultLogDir is the default directory where per-run coder logs are saved.
+const DefaultLogDir = "~/.local/state/dumb-factory/logs"
+
+// DefaultPollInterval is the default number of seconds between polling cycles.
+const DefaultPollInterval = 30
+
 // Config holds all persistent settings for dumb-factory.
 type Config struct {
-	Repo          string `json:"repo"`           // "owner/repo"
-	Coder         string `json:"coder"`          // e.g. "claude"
-	WorkflowSkill string `json:"workflow_skill"` // relative path inside repo to skill/prompt file
-	PollInterval  int    `json:"poll_interval"`  // seconds between issue polls
+	Repo          string `json:"repo"`                  // "owner/repo"
+	Coder         string `json:"coder"`                 // e.g. "claude"
+	WorkflowSkill string `json:"workflow_skill"`        // relative path inside repo to skill/prompt file
+	PollInterval  int    `json:"poll_interval"`         // seconds between issue polls
+	IssueLabel    string `json:"issue_label,omitempty"` // optional label filter (e.g. "agent:ready")
+	LogDir        string `json:"log_dir,omitempty"`     // directory for per-run coder transcripts
+}
+
+// EffectivePollInterval returns PollInterval if positive, or DefaultPollInterval.
+func (c *Config) EffectivePollInterval() int {
+	if c.PollInterval <= 0 {
+		return DefaultPollInterval
+	}
+	return c.PollInterval
+}
+
+// EffectiveLogDir returns the expanded log directory path, falling back to DefaultLogDir.
+func (c *Config) EffectiveLogDir() string {
+	dir := strings.TrimSpace(c.LogDir)
+	if dir == "" {
+		dir = DefaultLogDir
+	}
+	return ExpandHome(dir)
 }
 
 // Load reads and parses the config file at the given expanded path.
@@ -62,11 +87,15 @@ func RunSetup(path string) (*Config, error) {
 	fmt.Println("No config found. Let's set up dumb-factory.")
 	r := bufio.NewReader(os.Stdin)
 
-	cfg := Config{PollInterval: 30}
+	cfg := Config{
+		PollInterval: DefaultPollInterval,
+		LogDir:       DefaultLogDir,
+	}
 
 	cfg.Repo = readLine(r, "GitHub repo (owner/repo): ")
 	cfg.Coder = readLine(r, "Coder binary (e.g. claude): ")
-	cfg.WorkflowSkill = readLine(r, "Skill file path inside repo (e.g. .kiro/skills/my-skill/SKILL.md): ")
+	cfg.WorkflowSkill = readLine(r, "Skill file path inside repo (e.g. .github/skills/implement-issue/SKILL.md): ")
+	cfg.IssueLabel = readLine(r, "Required issue label filter (optional, e.g. agent:ready): ")
 
 	raw := readLine(r, fmt.Sprintf("Poll interval in seconds [%d]: ", cfg.PollInterval))
 	if raw != "" {
