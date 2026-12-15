@@ -1,0 +1,75 @@
+name: Task
+description: Atomic engineering task scoped for a single PR (ready for dumb-factory or a contributor)
+title: "[Task]: "
+labels: ["type:task"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Keep each **Task** small, unambiguous, and deliverable in a single pull request.
+        Use `Blocked by #NNN` lines in **Dependencies** when this task must wait for another issue.
+  - type: input
+    id: parent
+    attributes:
+      label: Parent Feature
+      description: Reference the parent Feature issue, if applicable.
+      placeholder: "Part of #1"
+    validations:
+      required: false
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: List blocking issues using exact `Blocked by #NNN` syntax (one per line) so dumb-factory detects them.
+      placeholder: |
+        Blocked by #2
+    validations:
+      required: false
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: Clear description of what needs to be implemented and why.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Context & Relevant Files
+      description: Files, packages, types, or docs the implementer should inspect.
+      placeholder: |
+        - `main.go`
+        - `internal/runner/coder.go`
+    validations:
+      required: false
+  - type: textarea
+    id: requirements
+    attributes:
+      label: Implementation Requirements
+      description: Concrete, verifiable requirements and edge cases.
+      placeholder: |
+        - Requirement 1
+        - Requirement 2
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance Criteria
+      description: Observable outcomes and unit/integration tests required to consider this task done.
+      placeholder: |
+        - [ ] Behavior verified
+        - [ ] Unit tests cover happy path and error cases
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Required Verification (AGENTS.md)
+      description: Checks that must pass before opening the pull request.
+      options:
+        - label: "`gofmt -l .` produces empty output"
+        - label: "`golangci-lint run ./...` passes"
+        - label: "`go vet ./...` passes"
+        - label: "`go test -race ./...` passes"
+        - label: "`go build ./...` succeeds"

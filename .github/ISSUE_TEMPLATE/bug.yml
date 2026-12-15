@@ -1,0 +1,50 @@
+name: Bug
+description: Report a defect or unexpected behavior in dumb-factory
+title: "[Bug]: "
+labels: ["type:bug"]
+body:
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Optional blocking issues using `Blocked by #NNN` syntax.
+      placeholder: |
+        Blocked by #2
+    validations:
+      required: false
+  - type: textarea
+    id: summary
+    attributes:
+      label: Description
+      description: What happened versus what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to Reproduce & Logs
+      description: Commands run, config used (without secrets), and relevant output/logs.
+      placeholder: |
+        1. Run `./dumb-factory`
+        2. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Relevant Files & Environment
+      description: Suspected code locations, OS, Go version, coder CLI version.
+      placeholder: |
+        - `internal/github/issues.go`
+    validations:
+      required: false
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Expected Fix & Acceptance Criteria
+      description: How we confirm the bug is resolved and covered by a regression test.
+      placeholder: |
+        - [ ] Root cause fixed
+        - [ ] Regression test added
+    validations:
+      required: true
