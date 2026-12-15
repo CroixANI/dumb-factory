@@ -26,10 +26,16 @@ All packages under `internal/` are unexported to other modules but cleanly separ
 ```sh
 cd dumb-factory
 go build -o dumb-factory .
-./dumb-factory
+./dumb-factory              # continuous loop
+./dumb-factory --once --debug  # process one issue with verbose logs
 ```
 
-On first run it asks four questions and writes `~/.config/dumb-factory/config.json`.
+Flags:
+- `--config <path>` — override config path (default `~/.config/dumb-factory/config.json`)
+- `--debug` — enable verbose `DEBUG` structured logs
+- `--once` — process at most one workable issue and exit
+
+On first run it asks for settings interactively and writes `~/.config/dumb-factory/config.json`.
 
 ## Config fields
 
@@ -37,19 +43,20 @@ On first run it asks four questions and writes `~/.config/dumb-factory/config.js
 |---|---|
 | `repo` | GitHub repo in `owner/repo` form |
 | `coder` | Binary to run (e.g. `claude`) |
-| `workflow_skill` | Path inside the repo to the skill/prompt file |
+| `workflow_skill` | Path inside the repo to the skill/prompt file (e.g. `.github/skills/implement-issue/SKILL.md`) |
 | `poll_interval` | Seconds between polls (default 30) |
+| `issue_label` | Optional label filter (e.g. `agent:ready`); `type:feature` parent issues are always skipped |
+| `log_dir` | Optional directory for per-run coder transcripts (default `~/.local/state/dumb-factory/logs`) |
 
 ## Requirements
 
-- `gh` CLI, authenticated
+- `gh` CLI, authenticated (PAT needs `Issues: Read and write` and `Pull requests: Read and write`)
 - `git` on PATH
 - Coder binary (e.g. `claude`) on PATH
 
 ## "Blocked by" detection
 
-Tries GraphQL (`trackedInIssues`) first. Falls back to scanning the issue body for `Blocked by #NNN` text.
-GitHub's native sidebar "Blocked by" field (from GitHub Projects) is not exposed via the standard Issues API as of late 2024; body-text parsing is the most reliable fallback.
+Checks both GitHub GraphQL native `blockedBy` relationships and body-text `Blocked by #NNN` lines (logical OR). Parent issues labeled `type:feature` are automatically skipped so the factory only picks actionable tasks/bugs.
 
 ## Extension points (v2)
 

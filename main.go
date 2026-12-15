@@ -7,7 +7,9 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -22,26 +24,32 @@ import (
 )
 
 func main() {
-	// Handle Ctrl+C gracefully.
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM)
-	go func() {
-		<-sigs
-		fmt.Println("\nShutting down.")
-		os.Exit(0)
-	}()
+	configFlag := flag.String("config", config.DefaultConfigPath, "path to config file")
+	debugFlag := flag.Bool("debug", false, "enable debug logging")
+	onceFlag := flag.Bool("once", false, "process at most one workable issue and exit")
+	flag.Parse()
 
-	cfgPath := config.ExpandHome(config.DefaultConfigPath)
+	level := slog.LevelInfo
+	if *debugFlag {
+		level = slog.LevelDebug
+	}
+	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
+	slog.SetDefault(logger)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	cfgPath := config.ExpandHome(*configFlag)
 
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "config error: %v\n", err)
+		logger.Error("failed to load config", "path", cfgPath, "err", err)
 		os.Exit(1)
 	}
 	if cfg == nil {
 		cfg, err = config.RunSetup(cfgPath)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "setup error: %v\n", err)
+			logger.Error("setup failed", "path", cfgPath, "err", err)
 			os.Exit(1)
 		}
 	}
@@ -49,13 +57,26 @@ func main() {
 	repoRoot := gitRepoRoot()
 
 	owner, repo, found := strings.Cut(cfg.Repo, "/")
-	if !found {
-		fmt.Fprintf(os.Stderr, "repo must be owner/repo, got %q\n", cfg.Repo)
+	if !found || owner == "" || repo == "" {
+		logger.Error("invalid repo format; expected owner/repo", "repo", cfg.Repo)
 		os.Exit(1)
 	}
 
-	poll := time.Duration(cfg.PollInterval) * time.Second
-	coder := &runner.SubprocessCoder{Binary: cfg.Coder}
+	pollSecs := cfg.EffectivePollInterval()
+	poll := time.Duration(pollSecs) * time.Second
+	logDir := cfg.EffectiveLogDir()
+
+	logger.Info("dumb-factory started",
+		"repo", cfg.Repo,
+		"coder", cfg.Coder,
+		"workflow_skill", cfg.WorkflowSkill,
+		"repo_root", repoRoot,
+		"poll_interval", poll.String(),
+		"issue_label", cfg.IssueLabel,
+		"log_dir", logDir,
+		"once", *onceFlag,
+		"debug", *debugFlag,
+	)
 
 	// --- v2: Parallel workers ---
 	// To run multiple issues in parallel, replace this sequential loop with a
@@ -65,47 +86,114 @@ func main() {
 	// Config.Slots (default 1) controls the pool size.
 	// See internal/runner/coder.go for RunCoder's signature.
 	for {
-		issue, err := github.NextWorkableIssue(owner, repo)
+		if ctx.Err() != nil {
+			logger.Info("shutting down")
+			return
+		}
+
+		issue, err := github.NextWorkableIssue(owner, repo, github.FilterOptions{
+			RequiredLabel: cfg.IssueLabel,
+			Logger:        logger,
+		})
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "issue fetch error: %v\n", err)
-			time.Sleep(poll)
+			logger.Error("issue fetch failed", "repo", cfg.Repo, "err", err)
+			if *onceFlag || !sleepContext(ctx, poll) {
+				return
+			}
 			continue
 		}
 		if issue == nil {
-			fmt.Printf("[%s] No unblocked open issues. Waiting %ds…\n",
-				timestamp(), cfg.PollInterval)
-			time.Sleep(poll)
+			logger.Info("no workable open issues", "wait", poll.String())
+			if *onceFlag || !sleepContext(ctx, poll) {
+				return
+			}
 			continue
 		}
 
-		fmt.Printf("[%s] Issue #%d: %s\n", timestamp(), issue.Number, issue.Title)
+		logger.Info("picked issue",
+			"issue", issue.Number,
+			"title", issue.Title,
+			"labels", issue.LabelNames(),
+		)
 
 		prompt, err := buildPrompt(cfg, repoRoot, issue)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "prompt error: %v\n", err)
-			time.Sleep(poll)
+			logger.Error("failed to build prompt", "issue", issue.Number, "err", err)
+			if *onceFlag || !sleepContext(ctx, poll) {
+				return
+			}
 			continue
 		}
 
-		fmt.Printf("[%s] Running %s on issue #%d…\n", timestamp(), cfg.Coder, issue.Number)
-		resp, err := coder.Run(context.Background(), prompt, repoRoot)
+		coder := &runner.SubprocessCoder{
+			Binary:   cfg.Coder,
+			LogDir:   logDir,
+			RunLabel: fmt.Sprintf("issue-%d", issue.Number),
+			Logger:   logger,
+		}
+
+		resp, err := coder.Run(ctx, prompt, repoRoot)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "coder error: %v\n", err)
-			time.Sleep(poll)
+			logger.Error("coder run failed", "issue", issue.Number, "err", err)
+			if *onceFlag || !sleepContext(ctx, poll) {
+				return
+			}
 			continue
 		}
 
-		fmt.Printf("[%s] Coder finished: status=%s summary=%s\n",
-			timestamp(), resp.Status, resp.Summary)
-
-		if resp.Status == "success" && resp.PRUrl != nil && *resp.PRUrl != "" {
-			fmt.Printf("[%s] PR created: %s\n", timestamp(), *resp.PRUrl)
-			runner.WaitForMerge(*resp.PRUrl, poll)
-			fmt.Printf("[%s] PR merged. Moving to next issue.\n", timestamp())
-		} else {
-			fmt.Printf("[%s] Coder reported %s. Moving to next issue.\n",
-				timestamp(), resp.Status)
+		prURL := ""
+		if resp.PRUrl != nil {
+			prURL = *resp.PRUrl
 		}
+		branch := ""
+		if resp.Branch != nil {
+			branch = *resp.Branch
+		}
+
+		logger.Info("coder finished",
+			"issue", issue.Number,
+			"status", resp.Status,
+			"pr_url", prURL,
+			"branch", branch,
+			"turns", resp.NumTurns,
+			"cost_usd", resp.CostUSD,
+			"duration_ms", resp.DurationMS,
+			"session_id", resp.SessionID,
+			"log_file", resp.LogFile,
+			"summary", resp.Summary,
+		)
+
+		if resp.Status == "success" && prURL != "" {
+			outcome := runner.WaitForMerge(ctx, prURL, poll, logger)
+			logger.Info("PR wait completed", "issue", issue.Number, "pr_url", prURL, "outcome", outcome)
+			if outcome == runner.PRCanceled {
+				return
+			}
+		} else {
+			logger.Warn("coder did not produce a mergeable PR; backing off before retry",
+				"issue", issue.Number,
+				"status", resp.Status,
+				"wait", poll.String(),
+			)
+			if *onceFlag || !sleepContext(ctx, poll) {
+				return
+			}
+		}
+
+		if *onceFlag {
+			logger.Info("completed single-issue run (--once); exiting")
+			return
+		}
+	}
+}
+
+// sleepContext sleeps for d or returns false early when ctx is canceled.
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
 	}
 }
 
@@ -136,9 +224,4 @@ func gitRepoRoot() string {
 		return cwd
 	}
 	return strings.TrimSpace(string(b))
-}
-
-// timestamp returns a short HH:MM:SS string.
-func timestamp() string {
-	return time.Now().Format("15:04:05")
 }
