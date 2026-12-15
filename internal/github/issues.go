@@ -67,8 +67,8 @@ func NextWorkableIssue(owner, repo string) (*Issue, error) {
 		}
 		if !blocked {
 			// copy: pre-Go-1.22 loop variable capture
-			copy := iss
-			return &copy, nil
+			issueCopy := iss
+			return &issueCopy, nil
 		}
 	}
 	return nil, nil
