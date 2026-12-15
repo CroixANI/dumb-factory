@@ -1,0 +1,6 @@
+# Built binary
+/dumb-factory
+
+# Local env files
+.env
+.env.*
