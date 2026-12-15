@@ -9,6 +9,16 @@ body:
         Use **Feature** issues to group atomic **Task** issues under a Milestone (idea/release).
         Assign the corresponding **Milestone** in the sidebar.
   - type: textarea
+    id: openspec
+    attributes:
+      label: OpenSpec Reference
+      description: Link the OpenSpec change or capability specs that define requirements and design for this feature.
+      placeholder: |
+        - Change: `openspec/changes/<change-name>/`
+        - Specs: `openspec/changes/<change-name>/specs/<capability>/spec.md`
+    validations:
+      required: false
+  - type: textarea
     id: goal
     attributes:
       label: Goal

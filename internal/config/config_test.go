@@ -22,7 +22,7 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 	want := &Config{
 		Repo:          "CroixANI/dumb-factory",
 		Coder:         "claude",
-		WorkflowSkill: ".github/skills/implement-issue/SKILL.md",
+		WorkflowSkill: ".agents/skills/implement-issue/SKILL.md",
 		PollInterval:  45,
 		IssueLabel:    "agent:ready",
 		LogDir:        "/tmp/df-logs",

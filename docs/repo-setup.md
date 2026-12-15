@@ -1,0 +1,115 @@
+# Repository Setup Guide for `dumb-factory`
+
+This guide explains how to prepare a target GitHub repository so `dumb-factory` can pick unblocked issues, run a coding agent cleanly, and integrate with OpenSpec and multi-harness skills.
+
+---
+
+## 1. Skills Layout (`.agents/skills/` + Harness Symlinks)
+
+Store repository skills under `.agents/skills/` as the **single source of truth**:
+
+```text
+.agents/
+  skills/
+    implement-issue/
+      SKILL.md                  # Workflow skill passed explicitly via config.json
+    openspec/                   # OpenSpec core skills (when using OpenSpec)
+    openspec-propose/
+    openspec-apply-change/
+    ...
+```
+
+### How `dumb-factory` uses `workflow_skill` vs interactive skills
+
+- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory` using the `workflow_skill` path from `~/.config/dumb-factory/config.json` (read and passed to `claude -p` on `stdin` together with the GitHub issue). It does **not** rely on harness auto-discovery, so it does not need a `.claude/skills/` symlink; keep its YAML frontmatter (`name`, `description`, `compatibility`, `allowed-tools`, `metadata`) compliant with the [Agent Skills Specification](https://agentskills.io/specification).
+- **Interactive skills** (such as the OpenSpec skills installed by `openspec init`) are discovered by Antigravity and Codex from `.agents/skills/`, and by Claude Code via **relative symlinks** in `.claude/skills/` pointing to `../../.agents/skills/<skill>`.
+
+> **Windows note:** Git relative symlinks (`mode 120000`) used for OpenSpec `.claude/skills/` require `git config core.symlinks true` and Windows Developer Mode (or symlink privilege). `dumb-factory` reads `workflow_skill` directly from its configured path (`.agents/skills/implement-issue/SKILL.md`), so the factory loop works even without symlinks.
+
+### What `implement-issue/SKILL.md` should cover
+
+- Repository rules (`AGENTS.md`, `openspec/config.yaml`, forbidden actions like merging PRs or committing secrets).
+- Branching from up-to-date `origin/main` (never committing directly to `main`).
+- Reading relevant OpenSpec specs/changes (`openspec/specs/`, `openspec/changes/`) and keeping active `tasks.md` checkboxes in sync.
+- Mandatory verification commands (formatter, linter, static analysis, tests, build).
+- Opening a PR with `Closes #<N>` in the body.
+- Returning the exact JSON schema expected by `dumb-factory`:
+
+```json
+{
+  "status": "success",
+  "prUrl": "https://github.com/owner/repo/pull/123",
+  "branch": "feat/issue-42-short-slug",
+  "summary": "Concise summary of the implemented change."
+}
+```
+
+---
+
+## 2. OpenSpec Integration (Optional, Recommended)
+
+Initialize [OpenSpec](https://github.com/Fission-AI/openspec) in project scope for Claude Code, Antigravity, and Codex:
+
+```sh
+npx @fission-ai/openspec@latest init \
+  --tools claude,antigravity,codex \
+  --scope project
+```
+
+This creates:
+- `openspec/config.yaml` — add non-inferable project constraints (`context`) and task rules (`rules.tasks`).
+- `openspec/specs/` and `openspec/changes/` — specs and active change proposals.
+- `.agents/skills/openspec*` and relative symlinks under `.claude/skills/openspec*`.
+
+When planning work:
+1. Draft the change proposal, design, delta specs, and tasks with OpenSpec (`openspec/changes/<change-name>/`).
+2. Link OpenSpec across all three GitHub layers so `claude -p` (via `implement-issue/SKILL.md`) has unambiguous requirements without bloating issue bodies:
+   - **Milestone description**: list the OpenSpec change(s) included in the release (e.g. `OpenSpec: openspec/changes/<change-name>/`).
+   - **Feature issue** (`OpenSpec Reference` field): link the change folder and capability specs.
+   - **Task issue** (`OpenSpec Reference` field): link the exact spec requirement(s) and `tasks.md` item(s) implemented by that PR.
+
+---
+
+## 3. GitHub Issue Hierarchy, Templates, and Labels
+
+On personal GitHub accounts (where native Organization Issue Types are unavailable), model work with **Milestones -> Features -> Tasks**:
+
+- **Milestones**: releases or major ideas (e.g. `release/0.0.2` or `release/0.0.2 — Short name`).
+- **Feature issues** (`type:feature`): parent tracking issues grouping child tasks; `dumb-factory` **always skips** issues labeled `type:feature`.
+- **Task / Bug issues** (`type:task`, `type:bug`): atomic issues scoped to a single PR.
+- **Ready gate** (`agent:ready`): optional label used with `issue_label: "agent:ready"` in `dumb-factory` config so draft tasks are ignored until explicitly approved.
+
+### Create the standard labels
+
+```sh
+REPO="owner/repo"
+gh label create "type:feature" --repo "$REPO" --color "1d76db" --description "Parent feature grouping related tasks under a milestone" --force
+gh label create "type:task"    --repo "$REPO" --color "0e8a16" --description "Atomic engineering task ready for a single PR" --force
+gh label create "type:bug"     --repo "$REPO" --color "d93f0b" --description "Defect or unexpected behavior" --force
+gh label create "agent:ready"  --repo "$REPO" --color "5319e7" --description "Approved and ready for dumb-factory execution" --force
+```
+
+### Add Issue & PR templates
+
+Add structured templates to `.github/`:
+- `.github/ISSUE_TEMPLATE/config.yml` (`blank_issues_enabled: false`)
+- `.github/ISSUE_TEMPLATE/feature.yml` (auto-applies `type:feature`)
+- `.github/ISSUE_TEMPLATE/task.yml` (auto-applies `type:task`, includes `Blocked by #NNN` field and verification checks)
+- `.github/ISSUE_TEMPLATE/bug.yml` (auto-applies `type:bug`)
+- `.github/PULL_REQUEST_TEMPLATE.md` (includes `Closes #` and verification checklist)
+
+### Expressing dependencies between issues
+
+`dumb-factory` checks **both** sources (logical OR):
+1. GitHub's native **Blocked by** issue relationship (GraphQL `Issue.blockedBy`).
+2. `Blocked by #NNN` lines in the issue body (case-insensitive, one per blocker).
+
+An issue is skipped while any referenced blocking issue remains `OPEN`.
+
+---
+
+## 4. Repository Rules & CI
+
+1. Add an `AGENTS.md` at the repo root listing exact pre-PR verification commands and safety rules (branch + PR only, never merge, never commit secrets).
+2. Add CI workflows (`.github/workflows/ci.yml`) that run the same verification commands on every pull request.
+3. *(Optional)* Add milestone-triggered releases (`.github/workflows/release.yml` with `on: milestone: types: [closed]`) so closing a `release/X.Y.Z` milestone with `0` open issues verifies `main`, builds artifacts, tags `release/X.Y.Z`, and creates a GitHub Release automatically.

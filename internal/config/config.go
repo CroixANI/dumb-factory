@@ -94,7 +94,7 @@ func RunSetup(path string) (*Config, error) {
 
 	cfg.Repo = readLine(r, "GitHub repo (owner/repo): ")
 	cfg.Coder = readLine(r, "Coder binary (e.g. claude): ")
-	cfg.WorkflowSkill = readLine(r, "Skill file path inside repo (e.g. .github/skills/implement-issue/SKILL.md): ")
+	cfg.WorkflowSkill = readLine(r, "Skill file path inside repo (e.g. .agents/skills/implement-issue/SKILL.md): ")
 	cfg.IssueLabel = readLine(r, "Required issue label filter (optional, e.g. agent:ready): ")
 
 	raw := readLine(r, fmt.Sprintf("Poll interval in seconds [%d]: ", cfg.PollInterval))
