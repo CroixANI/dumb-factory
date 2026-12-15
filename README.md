@@ -58,6 +58,12 @@ On first run it asks for settings interactively and writes `~/.config/dumb-facto
 
 Checks both GitHub GraphQL native `blockedBy` relationships and body-text `Blocked by #NNN` lines (logical OR). Parent issues labeled `type:feature` are automatically skipped so the factory only picks actionable tasks/bugs.
 
+## Releases
+
+GitHub Releases with cross-platform binaries are built automatically by `.github/workflows/release.yml` in two ways:
+- **Closing a Milestone** whose title starts with `release/X.Y.Z` (e.g. `release/0.0.2` or `release/0.0.2 — Description`) with `0` open issues. After checks and cross-platform builds pass on `main`, the workflow creates and pushes the `release/X.Y.Z` tag and publishes the GitHub Release (skipping safely if the tag already exists).
+- **Pushing a `release/X.Y.Z` tag** manually.
+
 ## Extension points (v2)
 
 Comments in the source mark two planned parallel-execution and reviewer-role features:
