@@ -97,6 +97,14 @@ func TestSubprocessCoderWritesRunLog(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test requires POSIX /bin/sh")
 	}
+	t.Run("SuppressStderr=false", func(t *testing.T) { testSubprocessCoderRunLog(t, false) })
+	t.Run("SuppressStderr=true", func(t *testing.T) { testSubprocessCoderRunLog(t, true) })
+}
+
+// testSubprocessCoderRunLog verifies that coder stderr and stdout land in the
+// run log file regardless of whether stderr is also streamed to the terminal.
+func testSubprocessCoderRunLog(t *testing.T, suppressStderr bool) {
+	t.Helper()
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 	script := filepath.Join(dir, "fake-coder.sh")
@@ -111,9 +119,10 @@ EOF
 	}
 
 	coder := &SubprocessCoder{
-		Binary:   script,
-		LogDir:   logDir,
-		RunLabel: "issue-42",
+		Binary:         script,
+		LogDir:         logDir,
+		RunLabel:       "issue-42",
+		SuppressStderr: suppressStderr,
 	}
 	res, err := coder.Run(context.Background(), "implement #42", dir)
 	if err != nil {

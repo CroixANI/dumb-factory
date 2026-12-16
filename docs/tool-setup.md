@@ -60,6 +60,7 @@ Run `./dumb-factory` without an existing config file. The tool prompts for:
 3. Workflow skill path inside the repo (e.g. `.agents/skills/implement-issue/SKILL.md`)
 4. Optional required issue label filter (e.g. `agent:ready`)
 5. Poll interval in seconds (default `30`)
+6. Parallel worker slots (default `1`, integer `>= 1`)
 
 and writes `~/.config/dumb-factory/config.json` automatically.
 
@@ -72,7 +73,8 @@ and writes `~/.config/dumb-factory/config.json` automatically.
   "workflow_skill": ".agents/skills/implement-issue/SKILL.md",
   "poll_interval": 30,
   "issue_label": "agent:ready",
-  "log_dir": "~/.local/state/dumb-factory/logs"
+  "log_dir": "~/.local/state/dumb-factory/logs",
+  "slots": 1
 }
 ```
 
@@ -86,6 +88,7 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory where full per-run coder transcripts (`stdout`, `stderr`, args, duration, errors) are written with `0600` permissions. |
+| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. Can be overridden per run with the upcoming `--slots` flag. With more than one slot, coder `stderr` is written only to the per-run transcript in `log_dir` (not to the terminal) to avoid interleaved output. |
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
 
@@ -101,6 +104,7 @@ Run `dumb-factory` from inside a local clone of the target repository (repo root
 |---|---|---|
 | `--config <path>` | `~/.config/dumb-factory/config.json` | Override the configuration file path. |
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
+| `--slots <n>` | `slots` from config (`1`) | *(upcoming, release 0.0.2)* Override the number of parallel worker slots for this run; must be `>= 1`. |
 | `--once` | `false` | Process at most one workable issue (or one poll cycle if none exist) and exit cleanly. |
 
 ### Recommended workflow
