@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"regexp"
@@ -43,8 +44,8 @@ const issueListFields = "number,title,body,state,labels,milestone"
 
 // ListOpenReleaseMilestones returns open Milestones of owner/repo whose title
 // starts with "release/", sorted by Number ascending.
-func ListOpenReleaseMilestones(owner, repo string) ([]MilestoneInfo, error) {
-	out, err := ghRunner("api",
+func ListOpenReleaseMilestones(ctx context.Context, owner, repo string) ([]MilestoneInfo, error) {
+	out, err := ghRunner(ctx, "api",
 		fmt.Sprintf("repos/%s/%s/milestones?state=open&per_page=100", owner, repo),
 	)
 	if err != nil {
@@ -75,8 +76,8 @@ func ParseReleaseMilestones(raw []byte) ([]MilestoneInfo, error) {
 }
 
 // CloseMilestone closes Milestone number in owner/repo.
-func CloseMilestone(owner, repo string, number int) error {
-	if _, err := ghRunner("api",
+func CloseMilestone(ctx context.Context, owner, repo string, number int) error {
+	if _, err := ghRunner(ctx, "api",
 		fmt.Sprintf("repos/%s/%s/milestones/%d", owner, repo, number),
 		"-X", "PATCH",
 		"-f", "state=closed",
@@ -88,8 +89,8 @@ func CloseMilestone(owner, repo string, number int) error {
 
 // ListIssuesByMilestone returns all issues (open and closed) assigned to the
 // Milestone titled milestoneTitle, sorted by Number ascending.
-func ListIssuesByMilestone(owner, repo, milestoneTitle string) ([]Issue, error) {
-	return listIssues(
+func ListIssuesByMilestone(ctx context.Context, owner, repo, milestoneTitle string) ([]Issue, error) {
+	return listIssues(ctx,
 		"issue", "list",
 		"--repo", owner+"/"+repo,
 		"--state", "all",
@@ -101,8 +102,8 @@ func ListIssuesByMilestone(owner, repo, milestoneTitle string) ([]Issue, error) 
 
 // ListAllIssues returns up to 200 issues (open and closed) of owner/repo,
 // sorted by Number ascending.
-func ListAllIssues(owner, repo string) ([]Issue, error) {
-	return listIssues(
+func ListAllIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
+	return listIssues(ctx,
 		"issue", "list",
 		"--repo", owner+"/"+repo,
 		"--state", "all",
@@ -111,8 +112,8 @@ func ListAllIssues(owner, repo string) ([]Issue, error) {
 	)
 }
 
-func listIssues(args ...string) ([]Issue, error) {
-	out, err := ghRunner(args...)
+func listIssues(ctx context.Context, args ...string) ([]Issue, error) {
+	out, err := ghRunner(ctx, args...)
 	if err != nil {
 		return nil, fmt.Errorf("gh issue list: %w", err)
 	}
@@ -130,7 +131,7 @@ func listIssues(args ...string) ([]Issue, error) {
 // SubIssueNumbers returns the sorted issue numbers of the native GitHub
 // sub-issues of featureNumber via GraphQL. It is best-effort: callers should
 // treat an error as "no sub-issue information" rather than a hard failure.
-func SubIssueNumbers(owner, repo string, featureNumber int) ([]int, error) {
+func SubIssueNumbers(ctx context.Context, owner, repo string, featureNumber int) ([]int, error) {
 	query := `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
@@ -140,7 +141,7 @@ func SubIssueNumbers(owner, repo string, featureNumber int) ([]int, error) {
     }
   }
 }`
-	out, err := ghRunner("api", "graphql",
+	out, err := ghRunner(ctx, "api", "graphql",
 		"-f", "query="+query,
 		"-F", "owner="+owner,
 		"-F", "repo="+repo,
@@ -221,12 +222,12 @@ func ExtractFeatureChildTasks(feature Issue, repoIssues []Issue, subIssues []int
 
 // CloseIssueWithComment closes issue number in owner/repo, posting comment
 // first when it is non-empty.
-func CloseIssueWithComment(owner, repo string, number int, comment string) error {
+func CloseIssueWithComment(ctx context.Context, owner, repo string, number int, comment string) error {
 	args := []string{"issue", "close", strconv.Itoa(number), "--repo", owner + "/" + repo}
 	if strings.TrimSpace(comment) != "" {
 		args = append(args, "--comment", comment)
 	}
-	if _, err := ghRunner(args...); err != nil {
+	if _, err := ghRunner(ctx, args...); err != nil {
 		return fmt.Errorf("close issue #%d: %w", number, err)
 	}
 	return nil
@@ -266,9 +267,9 @@ func ArchiveBranchName(milestoneNumber int) string {
 // FindOpenArchivePR returns the URL of an open pull request in owner/repo
 // whose head branch is ArchiveBranchName(milestoneNumber), or "" when none
 // exists.
-func FindOpenArchivePR(owner, repo string, milestoneNumber int) (string, error) {
+func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (string, error) {
 	branch := ArchiveBranchName(milestoneNumber)
-	out, err := ghRunner("pr", "list",
+	out, err := ghRunner(ctx, "pr", "list",
 		"--repo", owner+"/"+repo,
 		"--state", "open",
 		"--head", branch,

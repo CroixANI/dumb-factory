@@ -1,12 +1,9 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
-	"os/exec"
 	"strings"
 	"time"
 )
@@ -31,7 +28,7 @@ func WaitForMerge(ctx context.Context, prURL string, poll time.Duration, logger 
 	}
 
 	for {
-		state, merged := prState(prURL, logger)
+		state, merged := prState(ctx, prURL, logger)
 		if merged || strings.EqualFold(state, "MERGED") {
 			logger.Info("PR merged", "pr_url", prURL)
 			return PRMerged
@@ -41,28 +38,27 @@ func WaitForMerge(ctx context.Context, prURL string, poll time.Duration, logger 
 			return PRClosed
 		}
 
-		// --- v2: Reviewer role ---
-		// Once a PR is open, optionally run a reviewer agent (e.g. agy -p) in a loop:
-		//   reviewer.RunReviewCycle(prURL, cfg.Reviewer, cfg.ReviewerSkill, repoRoot)
-		// RunReviewCycle posts review comments via gh, waits for the coder to address them,
-		// and repeats until the PR has no open review requests, then signals merge-ready.
-		// A separate internal/runner/reviewer.go will implement this.
-
-		logger.Info("waiting for PR merge", "pr_url", prURL, "state", state, "poll", poll.String())
-
-		select {
-		case <-ctx.Done():
+		if ctx.Err() != nil {
 			logger.Info("stopped waiting for PR merge", "pr_url", prURL, "reason", ctx.Err())
 			return PRCanceled
-		case <-time.After(poll):
+		}
+		logger.Info("waiting for PR merge", "pr_url", prURL, "state", state, "poll", poll.String())
+
+		timer := time.NewTimer(poll)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			logger.Info("stopped waiting for PR merge", "pr_url", prURL, "reason", ctx.Err())
+			return PRCanceled
+		case <-timer.C:
 		}
 	}
 }
 
 // prState fetches the current state and mergedAt of a PR via the gh CLI.
 // It returns the state string and whether the PR is considered merged.
-func prState(prURL string, logger *slog.Logger) (state string, merged bool) {
-	out, err := ghRunPR("pr", "view", prURL, "--json", "state,mergedAt")
+func prState(ctx context.Context, prURL string, logger *slog.Logger) (state string, merged bool) {
+	out, err := ghRunner(ctx, "pr", "view", prURL, "--json", "state,mergedAt")
 	if err != nil {
 		logger.Warn("failed to fetch PR state", "pr_url", prURL, "err", err)
 		return "UNKNOWN", false
@@ -81,19 +77,4 @@ func parsePRState(raw string, prURL string, logger *slog.Logger) (state string, 
 	}
 	// v.MergedAt != "" is sufficient; a non-empty timestamp means merged.
 	return v.State, v.MergedAt != ""
-}
-
-// ghRunPR runs `gh <args>` and returns stdout trimmed of surrounding whitespace.
-// Duplicated from internal/github to keep runner self-contained and avoid a
-// circular import. shortcut: share via a common internal/ghcli package if a
-// third package needs it.
-func ghRunPR(args ...string) (string, error) {
-	cmd := exec.Command("gh", args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(stdout.String()), nil
 }

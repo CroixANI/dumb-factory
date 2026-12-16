@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 // Canonical harness provider names shared by SubprocessCoder and
@@ -136,6 +138,9 @@ func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		cmd.Stdin = strings.NewReader(prompt)
 	}
 	cmd.Dir = workDir
+	// Bound the wait for output pipes once the harness exits or is killed on
+	// cancellation, even if a child process still holds them.
+	cmd.WaitDelay = hostcmd.DefaultWaitDelay
 	return cmd
 }
 

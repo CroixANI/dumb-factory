@@ -12,7 +12,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -23,6 +22,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 )
 
@@ -82,7 +82,7 @@ func run() int {
 		return 2
 	}
 
-	repoRoot := gitRepoRoot()
+	repoRoot := gitRepoRoot(ctx)
 
 	owner, repo, found := strings.Cut(cfg.Repo, "/")
 	if !found || owner == "" || repo == "" {
@@ -156,11 +156,11 @@ func run() int {
 		poll:   poll,
 		once:   *onceFlag,
 		logger: logger,
-		fetchClaims: func() (map[int]string, error) {
-			return github.OpenPRClaimedIssues(owner, repo)
+		fetchClaims: func(ctx context.Context) (map[int]string, error) {
+			return github.OpenPRClaimedIssues(ctx, owner, repo)
 		},
-		fetchIssues: func(exclude map[int]bool, limit int) ([]github.Issue, error) {
-			return github.NextWorkableIssues(owner, repo, github.FilterOptions{
+		fetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+			return github.NextWorkableIssues(ctx, owner, repo, github.FilterOptions{
 				RequiredLabel: cfg.IssueLabel,
 				Logger:        logger,
 				Exclude:       exclude,
@@ -208,12 +208,14 @@ type workerDone struct {
 // (active issues, slot occupancy, cooldowns) is owned by the coordinator
 // goroutine in run; workers communicate back only through doneCh.
 type pool struct {
-	slots       int
-	poll        time.Duration
-	once        bool
-	logger      *slog.Logger
-	fetchClaims func() (map[int]string, error)
-	fetchIssues func(exclude map[int]bool, limit int) ([]github.Issue, error)
+	slots  int
+	poll   time.Duration
+	once   bool
+	logger *slog.Logger
+	// fetchClaims and fetchIssues query GitHub. They receive the pool
+	// context so shutdown cancels a pending query.
+	fetchClaims func(ctx context.Context) (map[int]string, error)
+	fetchIssues func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error)
 	work        workFunc
 	// onIdle, when non-nil, runs idle-time reconciliation while no worker is
 	// active and no new issue was dispatched. It reports whether it changed
@@ -351,7 +353,8 @@ func (p *pool) idle(ctx context.Context) bool {
 
 // dispatch fetches open-PR claims and workable issues once and starts up to
 // the number of free slots workers. It returns how many workers were started
-// and whether the GitHub fetches succeeded.
+// and whether the GitHub fetches succeeded. Once ctx is canceled (including
+// during a fetch) it starts no worker and reports no successful discovery.
 func (p *pool) dispatch(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -366,7 +369,11 @@ func (p *pool) dispatch(
 		return 0, true
 	}
 
-	claims, err := p.fetchClaims()
+	claims, err := p.fetchClaims(ctx)
+	if ctx.Err() != nil {
+		logger.Info("discovery canceled; dispatching no work")
+		return 0, false
+	}
 	if err != nil {
 		// Never dispatch without claim info: it could duplicate an open PR.
 		p.logFetchFailure(logger, "open PR claim fetch failed", err)
@@ -396,7 +403,11 @@ func (p *pool) dispatch(
 		logger.Debug("issue already has an open PR; skipping", "issue", n, "pr_url", claims[n])
 	}
 
-	issues, err := p.fetchIssues(exclude, free)
+	issues, err := p.fetchIssues(ctx, exclude, free)
+	if ctx.Err() != nil {
+		logger.Info("discovery canceled; dispatching no work")
+		return 0, false
+	}
 	if err != nil {
 		p.logFetchFailure(logger, "issue fetch failed", err)
 		return 0, false
@@ -404,7 +415,7 @@ func (p *pool) dispatch(
 
 	started := 0
 	for _, issue := range issues {
-		if started >= free {
+		if started >= free || ctx.Err() != nil {
 			break
 		}
 		if exclude[issue.Number] {
@@ -485,7 +496,8 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	dir, err := w.wm.Prepare(ctx, issue.Number)
 	if err != nil {
 		logger.Error("failed to prepare worktree", "err", err)
-		// Prepare may have partially created the worktree.
+		// Prepare may have partially created the worktree. Cleanup uses its
+		// own bounded context, so it also runs after shutdown.
 		if cerr := w.wm.Cleanup(issue.Number); cerr != nil {
 			logger.Warn("failed to clean up worktree", "err", cerr)
 		}
@@ -530,7 +542,11 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	// Verify the actual checkout, origin and any coder-supplied PR before
 	// any GitHub write. The verified branch replaces the reported one, so an
 	// omitted branch is carried consistently into publication and fixes.
-	checkout, suppliedPR, err := runner.VerifyPublication(runner.PublicationRequest{
+	if ctx.Err() != nil {
+		logger.Info("shutdown requested; skipping publication")
+		return false
+	}
+	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
 		Repo:         w.cfg.Repo,
 		WorkDir:      dir,
 		Branch:       branch,
@@ -547,7 +563,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 		prURL = suppliedPR.URL
 		logger.Info("verified PR reported by coder", "pr_url", prURL, "branch", branch, "head", checkout.HeadSHA)
 	} else {
-		publishedURL, pubErr := runner.PublishPR(runner.PublishOptions{
+		publishedURL, pubErr := runner.PublishPR(ctx, runner.PublishOptions{
 			Repo:          w.cfg.Repo,
 			WorkDir:       dir,
 			Branch:        branch,
@@ -681,12 +697,11 @@ func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (stri
 
 // gitRepoRoot returns the git repo root from the current directory.
 // Falls back to cwd if git is not available or the directory is not a repo.
-func gitRepoRoot() string {
-	cmd := exec.Command("git", "rev-parse", "--show-toplevel")
-	b, err := cmd.Output()
+func gitRepoRoot(ctx context.Context) string {
+	out, err := hostcmd.Git(ctx, "", "rev-parse", "--show-toplevel")
 	if err != nil {
 		cwd, _ := os.Getwd()
 		return cwd
 	}
-	return strings.TrimSpace(string(b))
+	return out
 }

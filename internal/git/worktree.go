@@ -4,17 +4,17 @@
 package git
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 const (
@@ -119,11 +119,14 @@ func issueWorktreeName(issueNumber int) string {
 }
 
 // Prune runs `git worktree prune` on the repository to clear stale worktree
-// metadata (e.g. left behind by previously crashed processes).
+// metadata (e.g. left behind by previously crashed processes). It is bounded
+// by hostcmd.CleanupTimeout.
 func (m *WorktreeManager) Prune() error {
+	ctx, cancel := hostcmd.CleanupContext()
+	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.pruneLocked(context.Background())
+	return m.pruneLocked(ctx)
 }
 
 // Prepare fetches origin main (falling back to local HEAD only if origin/main
@@ -170,7 +173,8 @@ func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string
 
 // Cleanup removes the issue's worktree via `git worktree remove --force`,
 // falls back to os.RemoveAll, and prunes stale worktree metadata. It is a
-// no-op if the worktree does not exist.
+// no-op if the worktree does not exist. Cleanup does not depend on the work
+// context: it still runs after shutdown, bounded by hostcmd.CleanupTimeout.
 func (m *WorktreeManager) Cleanup(issueNumber int) error {
 	return m.CleanupNamed(issueWorktreeName(issueNumber))
 }
@@ -178,19 +182,25 @@ func (m *WorktreeManager) Cleanup(issueNumber int) error {
 // CleanupNamed removes the named worktree via `git worktree remove --force`,
 // falls back to os.RemoveAll, and prunes stale worktree metadata. It is a
 // no-op if the worktree does not exist. Empty or whitespace-only names are
-// rejected.
+// rejected. Like Cleanup it runs with its own context bounded by
+// hostcmd.CleanupTimeout, so it is attempted even after shutdown.
 func (m *WorktreeManager) CleanupNamed(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("worktree name is empty")
 	}
+	ctx, cancel := hostcmd.CleanupContext()
+	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.removeLocked(context.Background(), m.NamedWorktreePath(name))
+	return m.removeLocked(ctx, m.NamedWorktreePath(name))
 }
 
 // Close removes this process's run directory (and any worktrees still inside
 // it) without touching sibling run directories, then prunes worktree metadata.
+// The prune is bounded by hostcmd.CleanupTimeout.
 func (m *WorktreeManager) Close() error {
+	ctx, cancel := hostcmd.CleanupContext()
+	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -198,7 +208,7 @@ func (m *WorktreeManager) Close() error {
 	if err := os.RemoveAll(m.runtimeRoot); err != nil {
 		errs = append(errs, fmt.Errorf("remove runtime directory %s: %w", m.runtimeRoot, err))
 	}
-	if err := m.pruneLocked(context.Background()); err != nil {
+	if err := m.pruneLocked(ctx); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
@@ -253,18 +263,14 @@ func (m *WorktreeManager) pruneLocked(ctx context.Context) error {
 	return nil
 }
 
-// git runs a git command in the repository directory and returns trimmed
-// stdout. Errors include trimmed stderr.
+// git runs a bounded, cancellable git command in the repository directory
+// and returns trimmed stdout. Errors include trimmed stderr.
 func (m *WorktreeManager) git(ctx context.Context, args ...string) (string, error) {
-	fullArgs := append([]string{"-C", m.repoDir}, args...)
-	cmd := exec.CommandContext(ctx, "git", fullArgs...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	out, err := hostcmd.Git(ctx, m.repoDir, args...)
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
-	return strings.TrimSpace(stdout.String()), nil
+	return out, nil
 }
 
 // sanitizeSegment converts an owner, repository or worktree name into a single safe

@@ -47,22 +47,22 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 		logger:              discardLogger(),
 		now:                 func() time.Time { return time.Unix(1000, 0) },
 		deps: lifecycleDeps{
-			listAllIssues: func() ([]github.Issue, error) { return f.issues, nil },
-			subIssues: func(n int) ([]int, error) {
+			listAllIssues: func(context.Context) ([]github.Issue, error) { return f.issues, nil },
+			subIssues: func(_ context.Context, n int) ([]int, error) {
 				if s, ok := f.subIssues[n]; ok {
 					return s, nil
 				}
 				return nil, errors.New("graphql unavailable")
 			},
-			closeIssue: func(n int, comment string) error {
+			closeIssue: func(_ context.Context, n int, comment string) error {
 				f.closedIssues[n] = comment
 				return nil
 			},
-			listMilestones: func() ([]github.MilestoneInfo, error) { return f.milestones, nil },
-			listMilestoneIssues: func(title string) ([]github.Issue, error) {
+			listMilestones: func(context.Context) ([]github.MilestoneInfo, error) { return f.milestones, nil },
+			listMilestoneIssues: func(_ context.Context, title string) ([]github.Issue, error) {
 				return f.milestoneIssues[title], nil
 			},
-			closeMilestone: func(n int) error {
+			closeMilestone: func(_ context.Context, n int) error {
 				f.closedMilestones = append(f.closedMilestones, n)
 				return nil
 			},
@@ -70,7 +70,7 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 			changeExists: func(_ context.Context, name string) (bool, error) {
 				return f.existing[name], nil
 			},
-			findArchivePR: func(int) (string, error) { return f.openArchivePR, nil },
+			findArchivePR: func(context.Context, int) (string, error) { return f.openArchivePR, nil },
 			runArchive: func(_ context.Context, _ github.MilestoneInfo, changes []string) (string, error) {
 				f.archiveRuns++
 				f.archiveChanges = changes

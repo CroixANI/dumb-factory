@@ -4,14 +4,16 @@ package github
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 // FeatureLabel marks parent tracking issues (epics/features) that should not
@@ -88,13 +90,14 @@ var closingKeywordPattern = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])
 // non-alphanumeric on the left and a non-digit on the right.
 var issueBranchPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])issue-(\d+)(?:[^0-9]|$)`)
 
-// ghRunner executes gh commands; tests replace it with a fake.
-var ghRunner = ghRun
+// ghRunner executes bounded, cancellable gh commands; tests replace it with
+// a fake.
+var ghRunner = hostcmd.GH
 
 // NextWorkableIssue returns the lowest-numbered open issue that is eligible
 // under opts and not blocked by any other open issue, or nil if none exist.
-func NextWorkableIssue(owner, repo string, opts FilterOptions) (*Issue, error) {
-	issues, err := NextWorkableIssues(owner, repo, opts, 1)
+func NextWorkableIssue(ctx context.Context, owner, repo string, opts FilterOptions) (*Issue, error) {
+	issues, err := NextWorkableIssues(ctx, owner, repo, opts, 1)
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +110,9 @@ func NextWorkableIssue(owner, repo string, opts FilterOptions) (*Issue, error) {
 // NextWorkableIssues returns up to limit lowest-numbered open issues that are
 // eligible under opts, not listed in opts.Exclude, and not blocked by any
 // other open issue. It returns nil when none exist or limit < 1.
-func NextWorkableIssues(owner, repo string, opts FilterOptions, limit int) ([]Issue, error) {
+// Blocker checks stop as soon as ctx is canceled and the cancellation is
+// returned instead of a partial selection.
+func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOptions, limit int) ([]Issue, error) {
 	if limit < 1 {
 		return nil, nil
 	}
@@ -117,7 +122,7 @@ func NextWorkableIssues(owner, repo string, opts FilterOptions, limit int) ([]Is
 	}
 
 	// List all open issues (up to 100; enough for most repos).
-	out, err := ghRunner("issue", "list",
+	out, err := ghRunner(ctx, "issue", "list",
 		"--repo", owner+"/"+repo,
 		"--state", "open",
 		"--json", "number,title,body,state,labels,milestone",
@@ -167,7 +172,10 @@ func NextWorkableIssues(owner, repo string, opts FilterOptions, limit int) ([]Is
 			continue
 		}
 
-		blockers, source, err := BlockingIssues(owner, repo, iss, openNums, logger)
+		blockers, source, err := BlockingIssues(ctx, owner, repo, iss, openNums, logger)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, fmt.Errorf("check blockers of issue #%d: %w", iss.Number, ctxErr)
+		}
 		if err != nil {
 			logger.Warn("failed to check blocked status; skipping issue",
 				"issue", iss.Number,
@@ -197,8 +205,8 @@ func NextWorkableIssues(owner, repo string, opts FilterOptions, limit int) ([]Is
 
 // OpenPRClaimedIssues returns a map of issue number to PR URL for every issue
 // already linked to an open pull request in owner/repo.
-func OpenPRClaimedIssues(owner, repo string) (map[int]string, error) {
-	out, err := ghRunner("pr", "list",
+func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
+	out, err := ghRunner(ctx, "pr", "list",
 		"--repo", owner+"/"+repo,
 		"--state", "open",
 		"--limit", "100",
@@ -286,14 +294,14 @@ func skipReason(iss Issue, requiredLabel string) string {
 // Both body-text ("Blocked by #NNN") and GitHub GraphQL native `blockedBy`
 // relationships are evaluated and combined so neither source is silently
 // bypassed when the other returns empty.
-func BlockingIssues(owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]int, string, error) {
+func BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]int, string, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	bodyBlockers := BlockedByInBody(iss.Body, openNums)
 
-	gqlBlockers, err := blockedByGraphQL(owner, repo, iss.Number, openNums)
+	gqlBlockers, err := blockedByGraphQL(ctx, owner, repo, iss.Number, openNums)
 	if err != nil {
 		logger.Debug("graphql blockedBy check failed; relying on body text",
 			"issue", iss.Number,
@@ -339,7 +347,7 @@ func BlockedByInBody(body string, openNums map[int]bool) []int {
 
 // blockedByGraphQL queries GitHub's native Issue.blockedBy relationship to
 // find open blocking issues.
-func blockedByGraphQL(owner, repo string, number int, openNums map[int]bool) ([]int, error) {
+func blockedByGraphQL(ctx context.Context, owner, repo string, number int, openNums map[int]bool) ([]int, error) {
 	query := `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
@@ -349,7 +357,7 @@ func blockedByGraphQL(owner, repo string, number int, openNums map[int]bool) ([]
     }
   }
 }`
-	out, err := ghRunner("api", "graphql",
+	out, err := ghRunner(ctx, "api", "graphql",
 		"-f", "query="+query,
 		"-F", "owner="+owner,
 		"-F", "repo="+repo,
@@ -413,16 +421,4 @@ func mergeUniqueInts(a, b []int) []int {
 	}
 	sort.Ints(out)
 	return out
-}
-
-// ghRun runs `gh <args>` and returns stdout trimmed of surrounding whitespace.
-func ghRun(args ...string) (string, error) {
-	cmd := exec.Command("gh", args...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(stdout.String()), nil
 }

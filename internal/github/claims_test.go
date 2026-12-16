@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -127,7 +128,7 @@ func fakeGH(t *testing.T, issueJSON string) *[][]string {
 	t.Helper()
 	var calls [][]string
 	orig := ghRunner
-	ghRunner = func(args ...string) (string, error) {
+	ghRunner = func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, args)
 		if args[0] == "issue" {
 			return issueJSON, nil
@@ -175,7 +176,7 @@ func TestNextWorkableIssues(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := fakeGH(t, testIssueList)
-			got, err := NextWorkableIssues("o", "r", FilterOptions{Logger: quietLogger(), Exclude: tc.exclude}, tc.limit)
+			got, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger(), Exclude: tc.exclude}, tc.limit)
 			if err != nil {
 				t.Fatalf("NextWorkableIssues() error = %v", err)
 			}
@@ -196,7 +197,7 @@ func TestNextWorkableIssues(t *testing.T) {
 
 func TestNextWorkableIssueCompatibility(t *testing.T) {
 	fakeGH(t, testIssueList)
-	got, err := NextWorkableIssue("o", "r", FilterOptions{Logger: quietLogger()})
+	got, err := NextWorkableIssue(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()})
 	if err != nil {
 		t.Fatalf("NextWorkableIssue() error = %v", err)
 	}
@@ -207,7 +208,7 @@ func TestNextWorkableIssueCompatibility(t *testing.T) {
 		t.Errorf("MilestoneTitle() = %q, want release/0.0.2", got.MilestoneTitle())
 	}
 
-	got, err = NextWorkableIssue("o", "r", FilterOptions{
+	got, err = NextWorkableIssue(context.Background(), "o", "r", FilterOptions{
 		Logger:  quietLogger(),
 		Exclude: map[int]bool{2: true, 4: true, 5: true},
 	})
@@ -216,18 +217,73 @@ func TestNextWorkableIssueCompatibility(t *testing.T) {
 	}
 }
 
-func TestGHErrorsPropagate(t *testing.T) {
+// TestNextWorkableIssuesStopsOnCancellation checks that shutdown during a
+// blocker query returns the cancellation instead of a partial selection that
+// could be dispatched.
+func TestNextWorkableIssuesStopsOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var graphQLCalls int
 	orig := ghRunner
-	ghRunner = func(...string) (string, error) { return "", errors.New("boom") }
+	ghRunner = func(ctx context.Context, args ...string) (string, error) {
+		if args[0] == "issue" {
+			return testIssueList, nil
+		}
+		graphQLCalls++
+		cancel() // shutdown arrives while the first blocker query runs
+		return "", ctx.Err()
+	}
 	t.Cleanup(func() { ghRunner = orig })
 
-	if _, err := NextWorkableIssues("o", "r", FilterOptions{Logger: quietLogger()}, 2); err == nil {
+	got, err := NextWorkableIssues(ctx, "o", "r", FilterOptions{Logger: quietLogger()}, 3)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if got != nil {
+		t.Errorf("returned %v after cancellation, want nil", issueNumbers(got))
+	}
+	if graphQLCalls != 1 {
+		t.Errorf("ran %d blocker queries, want to stop after the first", graphQLCalls)
+	}
+}
+
+// TestDiscoveryPassesContextToGH checks that every discovery query receives
+// the caller's context so cancellation reaches the gh process.
+func TestDiscoveryPassesContextToGH(t *testing.T) {
+	type key struct{}
+	ctx := context.WithValue(context.Background(), key{}, "discovery")
+	orig := ghRunner
+	ghRunner = func(got context.Context, args ...string) (string, error) {
+		if got.Value(key{}) != "discovery" {
+			t.Errorf("gh %v ran without the caller context", args)
+		}
+		if args[0] == "issue" {
+			return testIssueList, nil
+		}
+		return "[]", nil
+	}
+	t.Cleanup(func() { ghRunner = orig })
+
+	if _, err := NextWorkableIssues(ctx, "o", "r", FilterOptions{Logger: quietLogger()}, 3); err != nil {
+		t.Fatalf("NextWorkableIssues: %v", err)
+	}
+	if _, err := OpenPRClaimedIssues(ctx, "o", "r"); err != nil {
+		t.Fatalf("OpenPRClaimedIssues: %v", err)
+	}
+}
+
+func TestGHErrorsPropagate(t *testing.T) {
+	orig := ghRunner
+	ghRunner = func(context.Context, ...string) (string, error) { return "", errors.New("boom") }
+	t.Cleanup(func() { ghRunner = orig })
+
+	if _, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}, 2); err == nil {
 		t.Error("NextWorkableIssues: expected error")
 	}
-	if _, err := NextWorkableIssue("o", "r", FilterOptions{Logger: quietLogger()}); err == nil {
+	if _, err := NextWorkableIssue(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}); err == nil {
 		t.Error("NextWorkableIssue: expected error")
 	}
-	if _, err := OpenPRClaimedIssues("o", "r"); err == nil {
+	if _, err := OpenPRClaimedIssues(context.Background(), "o", "r"); err == nil {
 		t.Error("OpenPRClaimedIssues: expected error")
 	}
 }
@@ -235,13 +291,13 @@ func TestGHErrorsPropagate(t *testing.T) {
 func TestOpenPRClaimedIssuesArgs(t *testing.T) {
 	var got []string
 	orig := ghRunner
-	ghRunner = func(args ...string) (string, error) {
+	ghRunner = func(_ context.Context, args ...string) (string, error) {
 		got = args
 		return `[{"number": 3, "url": "u3", "body": "Fixes #9", "headRefName": "x", "closingIssuesReferences": []}]`, nil
 	}
 	t.Cleanup(func() { ghRunner = orig })
 
-	claims, err := OpenPRClaimedIssues("o", "r")
+	claims, err := OpenPRClaimedIssues(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatalf("OpenPRClaimedIssues() error = %v", err)
 	}

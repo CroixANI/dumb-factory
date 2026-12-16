@@ -16,7 +16,7 @@ Each checkbox maps to one GitHub Task. Dependencies below refer to task IDs. Run
 
 - [x] 3.1 After 2.1, validate actual branch, repository, push target and supplied PR identity for initial, archive and fix publication (C1). Test omitted branch, wrong checkout, refspec, protected branch, foreign PR and non-Draft review target with no unauthorized writes.
 - [x] 3.2 After 3.1, bind each review to the published SHA (C2). Test external pushes during review, local edits, failed head lookup and a successful second round on a new SHA. Preserve #55 privacy tests.
-- [ ] 3.3 After 3.2, share cancellable host command execution across git and gh, bound cleanup, stop dispatch on cancellation and remove obsolete reviewer TODO (M1, M5, L3, L4). Test stalled commands, cancellation during fetch and active worker drain.
+- [x] 3.3 After 3.2, share cancellable host command execution across git and gh, bound cleanup, stop dispatch on cancellation and remove obsolete reviewer TODO (M1, M5, L3, L4). Test stalled commands, cancellation during fetch and active worker drain.
 - [ ] 3.4 After 3.3, revalidate milestone eligibility and archive results before closure (M4). Test reopened issues, renamed milestones, remaining or new changes, refresh failures and successful closure.
 - [ ] 3.5 After 3.3, paginate issue, PR, milestone and relationship queries and defer decisions on incomplete data (M2, M3). Test late-page dependencies, claims, children and archive references, transient failures and unsupported native fields.
 - [ ] 3.6 After 3.4 and 3.5, aggregate single-batch results and document exit codes (M8). Test empty, mixed, escalated, failed fetch, failed idle and invalid argument cases. Verify continuous mode retries remain unchanged.

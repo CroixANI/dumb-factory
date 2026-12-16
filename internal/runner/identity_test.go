@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"context"
+	"dumb-factory/internal/hostcmd"
 	"encoding/json"
 	"errors"
 	"os"
@@ -141,7 +143,7 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 	t.Run("omitted branch resolves to checked-out branch", func(t *testing.T) {
 		git := cleanGit("1")
 		installFakes(t, &fakeRunner{}, git)
-		co, pr, err := VerifyPublication(PublicationRequest{Repo: "o/r", WorkDir: "/w"})
+		co, pr, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w"})
 		if err != nil {
 			t.Fatalf("VerifyPublication: %v", err)
 		}
@@ -177,7 +179,7 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 			git := fakeGit(c.state)
 			gh := &fakeRunner{}
 			installFakes(t, gh, git)
-			if _, _, err := VerifyPublication(PublicationRequest{
+			if _, _, err := VerifyPublication(context.Background(), PublicationRequest{
 				Repo: "o/r", WorkDir: "/w", Branch: c.branch, PRURL: "https://github.com/o/r/pull/7",
 			}); err == nil {
 				t.Fatal("expected error")
@@ -192,7 +194,7 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 	t.Run("invalid configured repo", func(t *testing.T) {
 		git := cleanGit("1")
 		installFakes(t, nil, git)
-		if _, _, err := VerifyPublication(PublicationRequest{Repo: "o", WorkDir: "/w"}); err == nil {
+		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o", WorkDir: "/w"}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -203,7 +205,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		gh := prGH(t, goodPR())
 		git := cleanGit("1")
 		installFakes(t, gh, git)
-		_, pr, err := VerifyPublication(PublicationRequest{
+		_, pr, err := VerifyPublication(context.Background(), PublicationRequest{
 			Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/O/R/pull/7", RequireDraft: true,
 		})
 		if err != nil {
@@ -223,7 +225,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		p.IsDraft = false
 		gh := prGH(t, p)
 		installFakes(t, gh, cleanGit("1"))
-		if _, _, err := VerifyPublication(PublicationRequest{
+		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{
 			Repo: "o/r", WorkDir: "/w", PRURL: p.URL,
 		}); err != nil {
 			t.Fatalf("VerifyPublication: %v", err)
@@ -249,7 +251,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 			gh := prGH(t, p)
 			git := cleanGit("1")
 			installFakes(t, gh, git)
-			if _, _, err := VerifyPublication(PublicationRequest{
+			if _, _, err := VerifyPublication(context.Background(), PublicationRequest{
 				Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7", RequireDraft: true,
 			}); err == nil {
 				t.Fatal("expected error")
@@ -263,7 +265,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 			gh := prGH(t, goodPR())
 			git := cleanGit("1")
 			installFakes(t, gh, git)
-			if _, _, err := VerifyPublication(PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: u}); err == nil {
+			if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: u}); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -277,7 +279,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", errors.New("boom") }}
 		git := cleanGit("1")
 		installFakes(t, gh, git)
-		if _, _, err := VerifyPublication(PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
+		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
 			t.Fatal("expected error")
 		}
 		assertNoWrites(t, gh, git)
@@ -288,7 +290,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 			return `{"number":7,"state":"OPEN","isDraft":true,"baseRefName":"main","headRefName":"feat/x","headRefOid":"` + testSHA + `"}`, nil
 		}}
 		installFakes(t, gh, cleanGit("1"))
-		if _, _, err := VerifyPublication(PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
+		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -299,7 +301,7 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "https://github.com/o/r/pull/7", nil }}
 		git := cleanGit("1")
 		installFakes(t, gh, git)
-		if _, err := PublishPR(PublishOptions{Repo: "o/r", WorkDir: "/w", IssueNumber: 5, Milestone: "m"}); err != nil {
+		if _, err := PublishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", IssueNumber: 5, Milestone: "m"}); err != nil {
 			t.Fatalf("PublishPR: %v", err)
 		}
 		p := pushCalls(git)
@@ -325,7 +327,7 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 			gh := &fakeRunner{}
 			git := fakeGit(c.state)
 			installFakes(t, gh, git)
-			if _, err := PublishPR(PublishOptions{Repo: "o/r", WorkDir: "/w", Branch: c.branch, IssueNumber: 5, Milestone: "m"}); err == nil {
+			if _, err := PublishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", Branch: c.branch, IssueNumber: 5, Milestone: "m"}); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -370,58 +372,58 @@ func gitFixture(t *testing.T) string {
 
 func TestVerifyCheckoutRealGit(t *testing.T) {
 	dir := gitFixture(t)
-	head, err := gitRunDir(dir, "rev-parse", "HEAD")
+	head, err := hostcmd.Git(context.Background(), dir, "rev-parse", "HEAD")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	co, err := VerifyCheckout(dir, "o/r", "")
+	co, err := VerifyCheckout(context.Background(), dir, "o/r", "")
 	if err != nil {
 		t.Fatalf("VerifyCheckout: %v", err)
 	}
 	if co.Branch != "feat/x" || co.HeadSHA != head {
 		t.Errorf("checkout = %+v, want feat/x at %s", co, head)
 	}
-	if _, err := VerifyCheckout(dir, "o/r", "feat/y"); err == nil {
+	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/y"); err == nil {
 		t.Error("expected mismatch error")
 	}
-	if _, err := VerifyCheckout(dir, "evil/r", "feat/x"); err == nil {
+	if _, err := VerifyCheckout(context.Background(), dir, "evil/r", "feat/x"); err == nil {
 		t.Error("expected origin mismatch error")
 	}
 
-	if _, err := gitRunDir(dir, "remote", "set-url", "--push", "origin", "https://github.com/evil/r.git"); err != nil {
+	if _, err := hostcmd.Git(context.Background(), dir, "remote", "set-url", "--push", "origin", "https://github.com/evil/r.git"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := VerifyCheckout(dir, "o/r", "feat/x"); err == nil {
+	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/x"); err == nil {
 		t.Error("expected push URL mismatch error")
 	}
-	if _, err := gitRunDir(dir, "remote", "set-url", "--push", "origin", "git@github.com:o/r.git"); err != nil {
+	if _, err := hostcmd.Git(context.Background(), dir, "remote", "set-url", "--push", "origin", "git@github.com:o/r.git"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := VerifyCheckout(dir, "o/r", "feat/x"); err != nil {
+	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/x"); err != nil {
 		t.Errorf("ssh push URL for same repo: %v", err)
 	}
 
 	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("dirty"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := VerifyCheckout(dir, "o/r", "feat/x"); err == nil {
+	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/x"); err == nil {
 		t.Error("expected dirty error")
 	}
-	if _, err := gitRunDir(dir, "checkout", "-q", "--", "f.txt"); err != nil {
+	if _, err := hostcmd.Git(context.Background(), dir, "checkout", "-q", "--", "f.txt"); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := gitRunDir(dir, "checkout", "-q", "--detach"); err != nil {
+	if _, err := hostcmd.Git(context.Background(), dir, "checkout", "-q", "--detach"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := VerifyCheckout(dir, "o/r", ""); err == nil {
+	if _, err := VerifyCheckout(context.Background(), dir, "o/r", ""); err == nil {
 		t.Error("expected detached error")
 	}
-	if _, err := gitRunDir(dir, "checkout", "-q", "main"); err != nil {
+	if _, err := hostcmd.Git(context.Background(), dir, "checkout", "-q", "main"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := VerifyCheckout(dir, "o/r", ""); err == nil {
+	if _, err := VerifyCheckout(context.Background(), dir, "o/r", ""); err == nil {
 		t.Error("expected protected branch error")
 	}
 }
@@ -433,7 +435,7 @@ func TestVerifyReviewHead(t *testing.T) {
 		gh := prGH(t, goodPR())
 		git := cleanGit("1")
 		installFakes(t, gh, git)
-		sha, err := VerifyReviewHead("o/r", "/w", "feat/x", prURL)
+		sha, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL)
 		if err != nil {
 			t.Fatalf("VerifyReviewHead: %v", err)
 		}
@@ -456,7 +458,7 @@ func TestVerifyReviewHead(t *testing.T) {
 			gh := prGH(t, p)
 			git := cleanGit("1")
 			installFakes(t, gh, git)
-			if _, err := VerifyReviewHead("o/r", "/w", "feat/x", prURL); err == nil {
+			if _, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL); err == nil {
 				t.Fatal("expected error")
 			}
 			assertNoWrites(t, gh, git)
@@ -477,7 +479,7 @@ func TestVerifyReviewHead(t *testing.T) {
 			gh := prGH(t, goodPR())
 			git := fakeGit(c.state)
 			installFakes(t, gh, git)
-			if _, err := VerifyReviewHead("o/r", "/w", c.branch, prURL); err == nil {
+			if _, err := VerifyReviewHead(context.Background(), "o/r", "/w", c.branch, prURL); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -491,7 +493,7 @@ func TestVerifyReviewHead(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", errors.New("api down") }}
 		git := cleanGit("1")
 		installFakes(t, gh, git)
-		if _, err := VerifyReviewHead("o/r", "/w", "feat/x", prURL); err == nil {
+		if _, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL); err == nil {
 			t.Fatal("expected error")
 		}
 		assertNoWrites(t, gh, git)

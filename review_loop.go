@@ -71,16 +71,16 @@ type reviewLoop struct {
 	// newCoder returns the coder used for the fix after the given round.
 	newCoder func(round int) runner.Coder
 	// comment posts a PR comment (runner.CommentPR).
-	comment func(repo, prURL, body string) error
+	comment func(ctx context.Context, repo, prURL, body string) error
 	// ready promotes a Draft PR (runner.ReadyPR).
-	ready func(repo, prURL string) error
+	ready func(ctx context.Context, repo, prURL string) error
 	// addLabel labels a PR (runner.AddPRLabel).
-	addLabel func(repo, prURL, label string) error
+	addLabel func(ctx context.Context, repo, prURL, label string) error
 	// push verifies the checkout and pushes fix commits (runner.PushBranch).
-	push func(repo, workDir, branch string, logger *slog.Logger) error
+	push func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error
 	// verifyHead returns the commit that is both the clean local HEAD of
 	// branch and the head of the open Draft PR (runner.VerifyReviewHead).
-	verifyHead func(repo, workDir, branch, prURL string) (string, error)
+	verifyHead func(ctx context.Context, repo, workDir, branch, prURL string) (string, error)
 }
 
 // run executes up to EffectiveMaxRounds review rounds. It returns
@@ -105,13 +105,13 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		// Bind the round to the published commit: the clean local HEAD must
 		// be the head of the verified open Draft. After a fix this requires
 		// the newly pushed SHA.
-		headSHA, err := l.verifyHead(l.repo, l.workDir, l.branch, l.prURL)
+		headSHA, err := l.verifyHead(ctx, l.repo, l.workDir, l.branch, l.prURL)
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}
 		if err != nil {
 			rlog.Error("failed to verify published head before review", "err", err)
-			return l.escalate(rlog, round, maxRounds, headUnverified)
+			return l.escalate(ctx, rlog, round, maxRounds, headUnverified)
 		}
 		rlog = rlog.With("head_sha", headSHA)
 
@@ -124,7 +124,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		}
 		if err != nil {
 			rlog.Error("failed to build review prompt", "err", err)
-			return l.escalate(rlog, round, maxRounds, promptFailed)
+			return l.escalate(ctx, rlog, round, maxRounds, promptFailed)
 		}
 
 		rlog.Info("starting PR review", "reviewer_provider", provider, "reviewer_model", model)
@@ -134,7 +134,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 				return reviewCanceled
 			}
 			rlog.Error("reviewer failed", "err", err)
-			return l.escalate(rlog, round, maxRounds, reviewerFailed)
+			return l.escalate(ctx, rlog, round, maxRounds, reviewerFailed)
 		}
 		rlog.Info("review finished",
 			"verdict", res.Verdict,
@@ -151,7 +151,10 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		}
 
 		body := runner.FormatReviewComment(round, maxRounds, provider, model, headSHA, res.Verdict, res.Summary, toFindings(res.Comments))
-		if err := l.comment(l.repo, l.prURL, body); err != nil {
+		if err := l.comment(ctx, l.repo, l.prURL, body); err != nil {
+			if ctx.Err() != nil {
+				return reviewCanceled
+			}
 			rlog.Warn("failed to post review comment", "err", err)
 		}
 
@@ -161,16 +164,22 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA); !ok {
 				return outcome
 			}
-			if err := l.ready(l.repo, l.prURL); err != nil {
+			if ctx.Err() != nil {
+				return reviewCanceled
+			}
+			if err := l.ready(ctx, l.repo, l.prURL); err != nil {
+				if ctx.Err() != nil {
+					return reviewCanceled
+				}
 				rlog.Error("failed to mark PR ready for review", "err", err)
-				return l.escalate(rlog, round, maxRounds, readyFailed)
+				return l.escalate(ctx, rlog, round, maxRounds, readyFailed)
 			}
 			rlog.Info("review approved; PR marked ready for review")
 			return reviewApproved
 		}
 
 		if round == maxRounds {
-			return l.escalate(rlog, round, maxRounds, roundsExhausted)
+			return l.escalate(ctx, rlog, round, maxRounds, roundsExhausted)
 		}
 
 		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res); !ok {
@@ -185,17 +194,17 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 // still reviewedSHA. It reports ok=true when they are; otherwise it escalates
 // (or reports cancellation) and returns the terminal outcome.
 func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA string) (reviewOutcome, bool) {
-	sha, err := l.verifyHead(l.repo, l.workDir, l.branch, l.prURL)
+	sha, err := l.verifyHead(ctx, l.repo, l.workDir, l.branch, l.prURL)
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
 	if err != nil {
 		logger.Error("failed to re-verify published head after review", "err", err)
-		return l.escalate(logger, round, maxRounds, headChanged), false
+		return l.escalate(ctx, logger, round, maxRounds, headChanged), false
 	}
 	if sha != reviewedSHA {
 		logger.Error("published head changed during review", "reviewed_sha", reviewedSHA, "current_sha", sha)
-		return l.escalate(logger, round, maxRounds, headChanged), false
+		return l.escalate(ctx, logger, round, maxRounds, headChanged), false
 	}
 	return 0, true
 }
@@ -212,7 +221,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 			return reviewCanceled, false
 		}
 		logger.Error("review fix coder run failed", "err", err)
-		return l.escalate(logger, round, maxRounds, fixFailed), false
+		return l.escalate(ctx, logger, round, maxRounds, fixFailed), false
 	}
 	logger.Info("review fix coder finished",
 		"status", resp.Status,
@@ -222,17 +231,23 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 		"summary", resp.Summary,
 	)
 	if resp.Status != "success" {
-		return l.escalate(logger, round, maxRounds, fixIncomplete), false
+		return l.escalate(ctx, logger, round, maxRounds, fixIncomplete), false
 	}
 	if b := strings.TrimSpace(deref(resp.Branch)); b != "" && b != l.branch {
-		return l.escalate(logger, round, maxRounds, wrongFixBranch), false
+		return l.escalate(ctx, logger, round, maxRounds, wrongFixBranch), false
 	}
 	// push re-verifies that l.branch is still the clean checked-out branch
 	// and that origin is l.repo before writing, even when the coder omitted
 	// the branch in its response.
-	if err := l.push(l.repo, l.workDir, l.branch, logger); err != nil {
+	if ctx.Err() != nil {
+		return reviewCanceled, false
+	}
+	if err := l.push(ctx, l.repo, l.workDir, l.branch, logger); err != nil {
+		if ctx.Err() != nil {
+			return reviewCanceled, false
+		}
 		logger.Error("failed to push review fixes", "err", err)
-		return l.escalate(logger, round, maxRounds, pushFailed), false
+		return l.escalate(ctx, logger, round, maxRounds, pushFailed), false
 	}
 	logger.Info("pushed review fixes", "branch", l.branch)
 	return 0, true
@@ -257,15 +272,15 @@ const (
 
 // escalate posts an escalation note, applies the needs-human-review label on
 // a best-effort basis, and leaves the PR as a Draft.
-func (l *reviewLoop) escalate(logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
+func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
 	note := fmt.Sprintf("## Automated review — escalated to human review (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
 		"The PR is left as a **Draft** and labeled `%s`. Please review it manually.\n",
 		round, maxRounds, reason, needsHumanReviewLabel)
-	if err := l.comment(l.repo, l.prURL, note); err != nil {
+	if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
 		logger.Warn("failed to post escalation comment", "err", err)
 	}
-	if err := l.addLabel(l.repo, l.prURL, needsHumanReviewLabel); err != nil {
+	if err := l.addLabel(ctx, l.repo, l.prURL, needsHumanReviewLabel); err != nil {
 		logger.Warn("failed to add label", "label", needsHumanReviewLabel, "err", err)
 	}
 	logger.Warn("review escalated to human; leaving Draft PR open", "reason", reason)

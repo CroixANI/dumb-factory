@@ -262,12 +262,12 @@ func TestContinuousModeStillAnnouncesBackoff(t *testing.T) {
 	retried := make(chan struct{})
 	var calls int
 	fetch := p.fetchClaims
-	p.fetchClaims = func() (map[int]string, error) {
+	p.fetchClaims = func(ctx context.Context) (map[int]string, error) {
 		calls++ // only the pool goroutine calls fetchClaims
 		if calls == 2 {
 			close(retried)
 		}
-		return fetch()
+		return fetch(ctx)
 	}
 	done := runPool(ctx, t, p)
 	select {

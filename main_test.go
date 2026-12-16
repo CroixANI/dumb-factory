@@ -116,7 +116,7 @@ type fakeGitHub struct {
 	claimCall int
 }
 
-func (f *fakeGitHub) fetchClaims() (map[int]string, error) {
+func (f *fakeGitHub) fetchClaims(context.Context) (map[int]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claimCall++
@@ -126,7 +126,7 @@ func (f *fakeGitHub) fetchClaims() (map[int]string, error) {
 	return f.claims, nil
 }
 
-func (f *fakeGitHub) fetchIssues(exclude map[int]bool, limit int) ([]github.Issue, error) {
+func (f *fakeGitHub) fetchIssues(_ context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fetches++
@@ -453,5 +453,123 @@ func TestPoolGracefulCancellation(t *testing.T) {
 	}
 	if len(started) != 0 {
 		t.Error("new issue dispatched after cancellation")
+	}
+}
+
+// blockingDiscovery wraps the pool's fetches so that the selected one blocks
+// like a stalled gh query until its context is canceled.
+func blockingDiscovery(p *pool, blockClaims bool, entered chan<- struct{}) {
+	claims, issues := p.fetchClaims, p.fetchIssues
+	stall := func(ctx context.Context) error {
+		entered <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if blockClaims {
+		p.fetchClaims = func(ctx context.Context) (map[int]string, error) {
+			if err := stall(ctx); err != nil {
+				return nil, err
+			}
+			return claims(ctx)
+		}
+		return
+	}
+	p.fetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+		if err := stall(ctx); err != nil {
+			return nil, err
+		}
+		return issues(ctx, exclude, limit)
+	}
+}
+
+// TestPoolCancellationDuringDiscovery checks that shutdown during a stalled
+// GitHub query cancels it, dispatches nothing and skips idle reconciliation.
+func TestPoolCancellationDuringDiscovery(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		blockClaims bool
+		once        bool
+	}{
+		{"claims continuous", true, false},
+		{"issues continuous", false, false},
+		{"claims once", true, true},
+		{"issues once", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := &fakeGitHub{issues: []int{1, 2}}
+			p := newTestPool(gh, 2, tc.once, func(context.Context, int, github.Issue) bool {
+				t.Error("worker dispatched after cancellation during discovery")
+				return true
+			})
+			p.onIdle = func(context.Context) bool {
+				t.Error("idle reconciliation ran after cancellation during discovery")
+				return false
+			}
+			entered := make(chan struct{}, 1)
+			blockingDiscovery(p, tc.blockClaims, entered)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan bool, 1)
+			go func() { done <- p.run(ctx) }()
+			<-entered
+			cancel()
+			select {
+			case loggedExit := <-done:
+				if loggedExit {
+					t.Error("pool logged the --once exit message after cancellation")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("pool did not return after cancellation during discovery")
+			}
+		})
+	}
+}
+
+// TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled checks that shutdown while
+// one worker is active and a refill query is stalled dispatches nothing new
+// and waits for the active worker's cleanup before returning.
+func TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled(t *testing.T) {
+	gh := &fakeGitHub{issues: []int{1}}
+	started := make(chan int, 4)
+	var cleaned atomic.Bool
+	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue) bool {
+		started <- issue.Number
+		<-ctx.Done()                      // a stalled host command honors cancellation
+		time.Sleep(30 * time.Millisecond) // bounded worktree cleanup
+		cleaned.Store(true)
+		return false
+	})
+	entered := make(chan struct{}, 4)
+	issues := p.fetchIssues
+	var calls atomic.Int32
+	p.fetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+		if calls.Add(1) == 1 {
+			return issues(ctx, exclude, limit)
+		}
+		// The refill query for the free slot stalls until shutdown, then
+		// reports more work that must not be dispatched.
+		entered <- struct{}{}
+		<-ctx.Done()
+		return []github.Issue{{Number: 2}}, nil
+	}
+	p.poll = time.Millisecond
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := runPool(ctx, t, p)
+	if n := <-started; n != 1 {
+		t.Fatalf("first worker ran #%d, want #1", n)
+	}
+	<-entered
+	cancel()
+	waitDone(t, done)
+
+	if !cleaned.Load() {
+		t.Error("pool returned before the active worker finished cleanup")
+	}
+	select {
+	case n := <-started:
+		t.Errorf("issue #%d dispatched after cancellation", n)
+	default:
 	}
 }
