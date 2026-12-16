@@ -113,6 +113,8 @@ func run() int {
 		"repo", cfg.Repo,
 		"coder", cfg.Coder.EffectiveBinary(),
 		"coder_provider", cfg.Coder.EffectiveProvider(),
+		"coder_model", cfg.Coder.Model,
+		"coder_effort", cfg.Coder.Effort,
 		"reviewer_enabled", cfg.Reviewer.Enabled(),
 		"workflow_skill", cfg.WorkflowSkill,
 		"repo_root", repoRoot,
@@ -128,6 +130,16 @@ func run() int {
 		"archive_skill", cfg.EffectiveArchiveSkill(),
 		"debug", *debugFlag,
 	)
+	if cfg.Reviewer.Enabled() {
+		logger.Info("automated PR review enabled",
+			"reviewer", cfg.Reviewer.EffectiveBinary(),
+			"reviewer_provider", cfg.Reviewer.EffectiveProvider(),
+			"reviewer_model", cfg.Reviewer.Model,
+			"reviewer_effort", cfg.Reviewer.Effort,
+			"review_skill", cfg.Reviewer.EffectiveSkill(),
+			"max_rounds", cfg.Reviewer.EffectiveMaxRounds(),
+		)
+	}
 
 	w := &issueWorker{
 		cfg:      cfg,
@@ -428,9 +440,11 @@ type issueWorker struct {
 }
 
 // run prepares the issue's worktree, runs the coder in it, publishes the PR
-// from the host if needed, and waits for the PR to merge or close. The
-// worktree is always removed before run returns. It reports true only when
-// the PR was merged.
+// from the host if needed, optionally runs the Draft PR review/fix loop, and
+// waits for the PR to merge or close. The worktree is always removed before
+// run returns. It reports true when the PR was merged or when review was
+// escalated to a human (the open Draft PR prevents duplicate pickup, so no
+// failure cooldown is needed).
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) bool {
 	base := w.logger
 	if base == nil {
@@ -462,15 +476,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	}()
 	logger.Info("prepared worktree", "worktree", dir)
 
-	coder := &runner.SubprocessCoder{
-		Binary:         w.cfg.Coder.EffectiveBinary(),
-		LogDir:         w.logDir,
-		RunLabel:       fmt.Sprintf("issue-%d", issue.Number),
-		Logger:         logger,
-		SuppressStderr: w.slots > 1,
-	}
-
-	resp, err := coder.Run(ctx, prompt, dir)
+	resp, err := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger).Run(ctx, prompt, dir)
 	if err != nil {
 		logger.Error("coder run failed", "err", err)
 		return false
@@ -507,6 +513,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 			Title:       deref(resp.PRTitle),
 			Body:        deref(resp.PRBody),
 			Summary:     resp.Summary,
+			Draft:       reviewEnabled(w.cfg),
 			Logger:      logger,
 		})
 		if pubErr != nil {
@@ -517,9 +524,83 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 		logger.Info("PR published by host", "pr_url", prURL, "branch", branch)
 	}
 
+	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
+		switch outcome := loop.run(ctx); outcome {
+		case reviewApproved:
+			// Proceed to WaitForMerge below.
+		case reviewEscalated:
+			// The open Draft PR claims the issue, so it is not picked up
+			// again; release the slot without a failure cooldown.
+			logger.Info("review escalated to human; releasing slot", "pr_url", prURL)
+			return true
+		default:
+			logger.Info("review loop stopped", "pr_url", prURL, "outcome", outcome)
+			return false
+		}
+	}
+
 	outcome := runner.WaitForMerge(ctx, prURL, w.poll, logger)
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
 	return outcome == runner.PRMerged
+}
+
+// reviewEnabled reports whether the automated Draft PR review loop is
+// configured.
+func reviewEnabled(cfg *config.Config) bool {
+	return cfg != nil && cfg.Reviewer.Enabled()
+}
+
+// newCoder returns the configured coder subprocess for one run.
+func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
+	return &runner.SubprocessCoder{
+		Binary:         w.cfg.Coder.EffectiveBinary(),
+		Model:          w.cfg.Coder.Model,
+		Effort:         w.cfg.Coder.Effort,
+		LogDir:         w.logDir,
+		RunLabel:       runLabel,
+		Logger:         logger,
+		SuppressStderr: w.slots > 1,
+	}
+}
+
+// newReviewLoop returns the Draft PR review/fix loop for the published PR,
+// or nil when no reviewer is configured (the PR then goes straight to
+// WaitForMerge).
+func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
+	if !reviewEnabled(w.cfg) {
+		return nil
+	}
+	rc := w.cfg.Reviewer
+	return &reviewLoop{
+		repo:           w.cfg.Repo,
+		repoRoot:       w.repoRoot,
+		reviewerCfg:    rc,
+		issue:          issue,
+		prURL:          prURL,
+		branch:         branch,
+		workDir:        dir,
+		workflowPrompt: workflowPrompt,
+		logger:         logger,
+		newReviewer: func(round int) runner.Reviewer {
+			return &runner.SubprocessReviewer{
+				Provider:       rc.EffectiveProvider(),
+				Binary:         rc.EffectiveBinary(),
+				Model:          rc.Model,
+				Effort:         rc.Effort,
+				LogDir:         w.logDir,
+				RunLabel:       fmt.Sprintf("review-issue-%d-round-%d", issue.Number, round),
+				Logger:         logger,
+				SuppressStderr: w.slots > 1,
+			}
+		},
+		newCoder: func(round int) runner.Coder {
+			return w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
+		},
+		comment:  runner.CommentPR,
+		ready:    runner.ReadyPR,
+		addLabel: runner.AddPRLabel,
+		push:     runner.PushBranch,
+	}
 }
 
 // deref returns *s, or "" when s is nil.
@@ -545,12 +626,7 @@ func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (stri
 	var sb strings.Builder
 	sb.Write(skill)
 	sb.WriteString("\n\n---\n\n")
-	fmt.Fprintf(&sb, "## GitHub Issue #%d\n\n", issue.Number)
-	fmt.Fprintf(&sb, "**Title:** %s\n\n", issue.Title)
-	if issue.Milestone != nil && strings.TrimSpace(issue.Milestone.Title) != "" {
-		fmt.Fprintf(&sb, "**Milestone:** %s\n\n", strings.TrimSpace(issue.Milestone.Title))
-	}
-	fmt.Fprintf(&sb, "**Body:**\n\n%s\n", issue.Body)
+	writeIssueDetails(&sb, issue)
 	return sb.String(), nil
 }
 
