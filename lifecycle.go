@@ -421,6 +421,8 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 
 	coder := &runner.SubprocessCoder{
 		Binary:   a.cfg.Coder.EffectiveBinary(),
+		Model:    a.cfg.Coder.Model,
+		Effort:   a.cfg.Coder.Effort,
 		LogDir:   a.logDir,
 		RunLabel: name,
 		Logger:   logger,

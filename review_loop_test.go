@@ -1,0 +1,368 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner"
+)
+
+// fakeReviewer returns scripted results per call.
+type fakeReviewer struct {
+	results []*runner.ReviewResult
+	errs    []error
+	calls   int
+	prompts []string
+}
+
+func (f *fakeReviewer) Review(_ context.Context, prompt, _ string) (*runner.ReviewResult, error) {
+	i := f.calls
+	f.calls++
+	f.prompts = append(f.prompts, prompt)
+	var err error
+	if i < len(f.errs) {
+		err = f.errs[i]
+	}
+	if err != nil {
+		return nil, err
+	}
+	return f.results[i], nil
+}
+
+// fakeCoder returns a scripted result.
+type fakeCoder struct {
+	result  *runner.CoderResult
+	err     error
+	calls   int
+	prompts []string
+}
+
+func (f *fakeCoder) Run(_ context.Context, prompt, _ string) (*runner.CoderResult, error) {
+	f.calls++
+	f.prompts = append(f.prompts, prompt)
+	return f.result, f.err
+}
+
+// fakeGH records host-side PR actions.
+type fakeGH struct {
+	mu        sync.Mutex
+	comments  []string
+	readies   int
+	labels    []string
+	pushes    []string
+	readyErr  error
+	pushErr   error
+	labelErr  error
+	actionLog []string
+}
+
+func (g *fakeGH) comment(_, _, body string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.comments = append(g.comments, body)
+	g.actionLog = append(g.actionLog, "comment")
+	return nil
+}
+
+func (g *fakeGH) ready(_, _ string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.readies++
+	g.actionLog = append(g.actionLog, "ready")
+	return g.readyErr
+}
+
+func (g *fakeGH) addLabel(_, _, label string) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.labels = append(g.labels, label)
+	g.actionLog = append(g.actionLog, "label")
+	return g.labelErr
+}
+
+func (g *fakeGH) push(_, branch string, _ *slog.Logger) error {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.pushes = append(g.pushes, branch)
+	g.actionLog = append(g.actionLog, "push")
+	return g.pushErr
+}
+
+func strPtr(s string) *string { return &s }
+
+func approve() *runner.ReviewResult {
+	return &runner.ReviewResult{Verdict: runner.VerdictApprove, Summary: "looks good"}
+}
+
+func requestChanges() *runner.ReviewResult {
+	return &runner.ReviewResult{
+		Verdict: runner.VerdictRequestChanges,
+		Summary: "missing tests",
+		Comments: []runner.ReviewComment{
+			{File: "main.go", Line: 42, Severity: "blocker", Comment: "add a test for X"},
+		},
+	}
+}
+
+func successCoder() *fakeCoder {
+	return &fakeCoder{result: &runner.CoderResult{Status: "success", Branch: strPtr("feat/issue-7-x"), Summary: "fixed"}}
+}
+
+func newTestLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCoder, gh *fakeGH) *reviewLoop {
+	t.Helper()
+	root := t.TempDir()
+	skill := filepath.Join(".agents", "skills", "review-pr", "SKILL.md")
+	if err := os.MkdirAll(filepath.Join(root, filepath.Dir(skill)), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, skill), []byte("REVIEW SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return &reviewLoop{
+		repo:           "o/r",
+		repoRoot:       root,
+		reviewerCfg:    &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "codex", Model: "m1"}, MaxRounds: maxRounds},
+		issue:          &github.Issue{Number: 7, Title: "Do X", Body: "body text", Milestone: &github.Milestone{Title: "release/0.0.4"}},
+		prURL:          "https://github.com/o/r/pull/9",
+		branch:         "feat/issue-7-x",
+		workDir:        t.TempDir(),
+		workflowPrompt: "WORKFLOW PROMPT",
+		logger:         discardLogger(),
+		newReviewer:    func(int) runner.Reviewer { return rev },
+		newCoder:       func(int) runner.Coder { return coder },
+		comment:        gh.comment,
+		ready:          gh.ready,
+		addLabel:       gh.addLabel,
+		push:           gh.push,
+	}
+}
+
+func TestReviewLoopApproveFirstRound(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+	coder := successCoder()
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, coder, gh)
+
+	if got := l.run(context.Background()); got != reviewApproved {
+		t.Fatalf("outcome = %v, want approved", got)
+	}
+	if rev.calls != 1 || coder.calls != 0 {
+		t.Fatalf("reviewer calls = %d, coder calls = %d", rev.calls, coder.calls)
+	}
+	if gh.readies != 1 || len(gh.labels) != 0 || len(gh.pushes) != 0 {
+		t.Fatalf("readies=%d labels=%v pushes=%v", gh.readies, gh.labels, gh.pushes)
+	}
+	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "round 1/3") || !strings.Contains(gh.comments[0], "codex (m1)") {
+		t.Fatalf("unexpected comments: %q", gh.comments)
+	}
+	p := rev.prompts[0]
+	for _, want := range []string{"REVIEW SKILL", "Review round 1/3", "https://github.com/o/r/pull/9", "#7", "Do X", "release/0.0.4", "body text"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("review prompt missing %q:\n%s", want, p)
+		}
+	}
+}
+
+func TestReviewLoopRequestChangesThenApprove(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+	coder := successCoder()
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, coder, gh)
+
+	if got := l.run(context.Background()); got != reviewApproved {
+		t.Fatalf("outcome = %v, want approved", got)
+	}
+	if rev.calls != 2 || coder.calls != 1 {
+		t.Fatalf("reviewer calls = %d, coder calls = %d", rev.calls, coder.calls)
+	}
+	want := []string{"comment", "push", "comment", "ready"}
+	if strings.Join(gh.actionLog, ",") != strings.Join(want, ",") {
+		t.Fatalf("actions = %v, want %v", gh.actionLog, want)
+	}
+	if gh.pushes[0] != "feat/issue-7-x" {
+		t.Fatalf("pushed branch = %q", gh.pushes[0])
+	}
+	if !strings.Contains(rev.prompts[1], "Review round 2/3") {
+		t.Errorf("second review prompt missing round 2/3")
+	}
+	fp := coder.prompts[0]
+	for _, want := range []string{"WORKFLOW PROMPT", "Stay on the current branch `feat/issue-7-x`", "AGENTS.md", "missing tests", "main.go:42", "add a test for X"} {
+		if !strings.Contains(fp, want) {
+			t.Errorf("fix prompt missing %q:\n%s", want, fp)
+		}
+	}
+}
+
+func TestReviewLoopMaxRoundsExhausted(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
+	coder := successCoder()
+	gh := &fakeGH{labelErr: errors.New("label failed")} // best-effort: ignored
+	l := newTestLoop(t, 2, rev, coder, gh)
+
+	if got := l.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want escalated", got)
+	}
+	if rev.calls != 2 || coder.calls != 1 || len(gh.pushes) != 1 {
+		t.Fatalf("reviewer=%d coder=%d pushes=%d", rev.calls, coder.calls, len(gh.pushes))
+	}
+	if gh.readies != 0 {
+		t.Fatal("PR must stay Draft")
+	}
+	if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+		t.Fatalf("labels = %v", gh.labels)
+	}
+	last := gh.comments[len(gh.comments)-1]
+	if !strings.Contains(last, "escalated to human review") || !strings.Contains(last, "2/2") {
+		t.Fatalf("missing escalation note: %q", last)
+	}
+}
+
+func TestReviewLoopReviewerError(t *testing.T) {
+	rev := &fakeReviewer{errs: []error{errors.New("boom")}}
+	coder := successCoder()
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, coder, gh)
+
+	if got := l.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want escalated", got)
+	}
+	if coder.calls != 0 || gh.readies != 0 || len(gh.pushes) != 0 {
+		t.Fatalf("coder=%d readies=%d pushes=%d", coder.calls, gh.readies, len(gh.pushes))
+	}
+	if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+		t.Fatalf("labels = %v", gh.labels)
+	}
+	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "boom") {
+		t.Fatalf("comments = %q", gh.comments)
+	}
+}
+
+func TestReviewLoopReviewerCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	rev := &fakeReviewer{errs: []error{context.Canceled}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+
+	if got := l.run(ctx); got != reviewCanceled {
+		t.Fatalf("outcome = %v, want canceled", got)
+	}
+	if len(gh.labels) != 0 || len(gh.comments) != 0 {
+		t.Fatalf("no GitHub actions expected on cancel: labels=%v comments=%v", gh.labels, gh.comments)
+	}
+}
+
+func TestReviewLoopCoderFixFailure(t *testing.T) {
+	tests := []struct {
+		name  string
+		coder *fakeCoder
+		gh    *fakeGH
+	}{
+		{"run error", &fakeCoder{err: errors.New("coder crashed")}, &fakeGH{}},
+		{"failed status", &fakeCoder{result: &runner.CoderResult{Status: "failed", Summary: "checks fail"}}, &fakeGH{}},
+		{"wrong branch", &fakeCoder{result: &runner.CoderResult{Status: "success", Branch: strPtr("other")}}, &fakeGH{}},
+		{"push error", successCoder(), &fakeGH{pushErr: errors.New("push rejected")}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+			l := newTestLoop(t, 3, rev, tt.coder, tt.gh)
+
+			if got := l.run(context.Background()); got != reviewEscalated {
+				t.Fatalf("outcome = %v, want escalated", got)
+			}
+			if rev.calls != 1 {
+				t.Fatalf("reviewer calls = %d, want 1", rev.calls)
+			}
+			if tt.gh.readies != 0 {
+				t.Fatal("PR must stay Draft")
+			}
+			if len(tt.gh.labels) != 1 || tt.gh.labels[0] != needsHumanReviewLabel {
+				t.Fatalf("labels = %v", tt.gh.labels)
+			}
+		})
+	}
+}
+
+func TestReviewLoopReadyFailureEscalates(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+	gh := &fakeGH{readyErr: errors.New("ready failed")}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+
+	if got := l.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want escalated", got)
+	}
+	if len(gh.labels) != 1 {
+		t.Fatalf("labels = %v", gh.labels)
+	}
+}
+
+func TestReviewLoopMissingSkillEscalates(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+	l.reviewerCfg.Skill = "missing/SKILL.md"
+
+	if got := l.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want escalated", got)
+	}
+	if rev.calls != 0 {
+		t.Fatalf("reviewer must not run without a skill, calls = %d", rev.calls)
+	}
+}
+
+func TestDisabledReviewerSkipsDraftAndReview(t *testing.T) {
+	w := &issueWorker{logger: discardLogger()}
+	issue := &github.Issue{Number: 1}
+	for _, cfg := range []*config.Config{
+		{Repo: "o/r"},
+		{Repo: "o/r", Reviewer: &config.ReviewerConfig{}},
+	} {
+		w.cfg = cfg
+		if reviewEnabled(cfg) {
+			t.Errorf("reviewEnabled(%+v) = true, want false (non-draft PR)", cfg.Reviewer)
+		}
+		if l := w.newReviewLoop(issue, "p", "dir", "b", "url", discardLogger()); l != nil {
+			t.Errorf("newReviewLoop returned a loop for disabled reviewer %+v", cfg.Reviewer)
+		}
+	}
+}
+
+func TestEnabledReviewerBuildsLoop(t *testing.T) {
+	cfg := &config.Config{
+		Repo:     "o/r",
+		Coder:    config.AgentConfig{Provider: "claude", Model: "opus", Effort: "high"},
+		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Model: "gem"}, MaxRounds: 2},
+	}
+	w := &issueWorker{cfg: cfg, logDir: "logs", logger: discardLogger()}
+	if !reviewEnabled(cfg) {
+		t.Fatal("reviewEnabled = false, want true (draft PR)")
+	}
+	issue := &github.Issue{Number: 5}
+	l := w.newReviewLoop(issue, "p", "dir", "b", "url", discardLogger())
+	if l == nil {
+		t.Fatal("expected a review loop")
+	}
+	sr, ok := l.newReviewer(2).(*runner.SubprocessReviewer)
+	if !ok {
+		t.Fatalf("reviewer type = %T", l.newReviewer(2))
+	}
+	if sr.Provider != "antigravity" || sr.Binary != "agy" || sr.Model != "gem" || sr.RunLabel != "review-issue-5-round-2" {
+		t.Fatalf("unexpected reviewer: %+v", sr)
+	}
+	sc, ok := l.newCoder(1).(*runner.SubprocessCoder)
+	if !ok {
+		t.Fatalf("coder type = %T", l.newCoder(1))
+	}
+	if sc.Model != "opus" || sc.Effort != "high" || sc.Binary != "claude" {
+		t.Fatalf("unexpected coder: %+v", sc)
+	}
+}
