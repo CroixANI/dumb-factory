@@ -74,27 +74,13 @@ func PublishPR(opts PublishOptions) (string, error) {
 		logger = slog.Default()
 	}
 
-	branch := strings.TrimSpace(opts.Branch)
-	if branch == "" {
-		b, err := gitRunner(opts.WorkDir, "rev-parse", "--abbrev-ref", "HEAD")
-		if err != nil {
-			return "", fmt.Errorf("detect current branch: %w", err)
-		}
-		branch = b
-	}
-	if isProtectedBranch(branch) {
-		return "", fmt.Errorf("refusing to publish protected or detached branch %q", branch)
-	}
-
-	dirty, err := gitRunner(opts.WorkDir, "status", "--porcelain")
+	checkout, err := VerifyCheckout(opts.WorkDir, opts.Repo, opts.Branch)
 	if err != nil {
-		return "", fmt.Errorf("check git status: %w", err)
+		return "", fmt.Errorf("refusing to publish: %w", err)
 	}
-	if dirty != "" {
-		return "", fmt.Errorf("working tree has uncommitted changes on branch %q; refusing to push", branch)
-	}
+	branch := checkout.Branch
 
-	aheadRaw, err := gitRunner(opts.WorkDir, "rev-list", "--count", "origin/main.."+branch)
+	aheadRaw, err := gitRunner(opts.WorkDir, "rev-list", "--count", "refs/remotes/origin/main.."+branchRef(branch))
 	if err != nil {
 		return "", fmt.Errorf("check commits ahead of origin/main on %q: %w", branch, err)
 	}
@@ -103,8 +89,8 @@ func PublishPR(opts PublishOptions) (string, error) {
 		return "", fmt.Errorf("branch %q has no commits ahead of origin/main", branch)
 	}
 
-	logger.Info("pushing branch from host", "branch", branch, "commits_ahead", ahead)
-	if _, err := gitRunner(opts.WorkDir, "push", "-u", "origin", branch); err != nil {
+	logger.Info("pushing branch from host", "branch", branch, "head", checkout.HeadSHA, "commits_ahead", ahead)
+	if _, err := gitRunner(opts.WorkDir, "push", "-u", "origin", pushRefspec(branch)); err != nil {
 		return "", fmt.Errorf("git push origin %s: %w", branch, err)
 	}
 
@@ -258,27 +244,25 @@ func gitRunDir(dir string, args ...string) (string, error) {
 }
 
 // PushBranch pushes new commits on an existing feature branch (for example,
-// review fixes committed by the coder) to origin. It refuses protected or
-// detached branches, a dirty working tree, and branches with no commits ahead
-// of origin/<branch>.
-func PushBranch(workDir, branch string, logger *slog.Logger) error {
+// review fixes committed by the coder) to origin. branch is required: it must
+// be the branch actually checked out in workDir, and origin must identify
+// repo. It refuses protected, detached, invalid or mismatched branches, a
+// dirty working tree and branches with no commits ahead of origin/<branch>,
+// and pushes with an explicit refs/heads refspec.
+func PushBranch(repo, workDir, branch string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	branch = strings.TrimSpace(branch)
-	if isProtectedBranch(branch) {
-		return fmt.Errorf("refusing to push protected or detached branch %q", branch)
+	if err := ValidateBranchName(branch); err != nil {
+		return fmt.Errorf("refusing to push: %w", err)
 	}
-
-	dirty, err := gitRunner(workDir, "status", "--porcelain")
+	checkout, err := VerifyCheckout(workDir, repo, branch)
 	if err != nil {
-		return fmt.Errorf("check git status: %w", err)
-	}
-	if dirty != "" {
-		return fmt.Errorf("working tree has uncommitted changes on branch %q; refusing to push", branch)
+		return fmt.Errorf("refusing to push: %w", err)
 	}
 
-	aheadRaw, err := gitRunner(workDir, "rev-list", "--count", "origin/"+branch+".."+branch)
+	aheadRaw, err := gitRunner(workDir, "rev-list", "--count", "refs/remotes/origin/"+branch+".."+branchRef(branch))
 	if err != nil {
 		// origin/<branch> may be unknown locally; let git push decide.
 		logger.Debug("could not count commits ahead of remote branch; pushing anyway",
@@ -287,8 +271,8 @@ func PushBranch(workDir, branch string, logger *slog.Logger) error {
 		return fmt.Errorf("branch %q has no new commits ahead of origin/%s", branch, branch)
 	}
 
-	logger.Info("pushing branch updates from host", "branch", branch)
-	if _, err := gitRunner(workDir, "push", "origin", branch); err != nil {
+	logger.Info("pushing branch updates from host", "branch", branch, "head", checkout.HeadSHA)
+	if _, err := gitRunner(workDir, "push", "origin", pushRefspec(branch)); err != nil {
 		return fmt.Errorf("git push origin %s: %w", branch, err)
 	}
 	return nil

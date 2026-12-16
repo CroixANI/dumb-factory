@@ -1,0 +1,369 @@
+package runner
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// VerifiedCheckout is the branch and commit actually checked out in a worktree
+// after host-side verification. Publication and fixes use it instead of the
+// branch reported by the coder.
+type VerifiedCheckout struct {
+	// Branch is the short name of the checked-out local branch.
+	Branch string
+	// HeadSHA is the full object name of the checked-out commit.
+	HeadSHA string
+}
+
+// PRExpectation describes the pull request identity the host requires before
+// it acts on a PR URL it did not create itself.
+type PRExpectation struct {
+	// Repo is the configured GitHub repository in "owner/repo" format.
+	Repo string
+	// Branch is the verified local branch that must be the PR head.
+	Branch string
+	// HeadSHA is the verified local commit that must be the PR head commit.
+	HeadSHA string
+	// RequireDraft requires the PR to be a Draft (automated review target).
+	RequireDraft bool
+}
+
+// PRInfo is the verified identity of a pull request.
+type PRInfo struct {
+	// URL is the canonical PR URL reported by GitHub.
+	URL string
+	// Number is the PR number.
+	Number int
+	// IsDraft reports whether the PR is a Draft.
+	IsDraft bool
+}
+
+// PublicationRequest describes a coder result the host is about to publish or
+// act on.
+type PublicationRequest struct {
+	// Repo is the configured GitHub repository in "owner/repo" format.
+	Repo string
+	// WorkDir is the worktree containing the coder's commit.
+	WorkDir string
+	// Branch is the branch reported by the coder or required by the workflow.
+	// Empty means "use the verified checked-out branch".
+	Branch string
+	// PRURL is an optional PR URL reported by the coder. It is only a hint and
+	// is verified against GitHub before use.
+	PRURL string
+	// RequireDraft requires a supplied PR to be a Draft (automated review).
+	RequireDraft bool
+}
+
+// VerifyPublication verifies the checkout in req.WorkDir and, when the coder
+// supplied a PR URL, the identity of that PR. It returns the verified checkout
+// and, for a supplied PR, its verified identity (nil when the host still has
+// to publish). It performs no writes.
+func VerifyPublication(req PublicationRequest) (VerifiedCheckout, *PRInfo, error) {
+	checkout, err := VerifyCheckout(req.WorkDir, req.Repo, req.Branch)
+	if err != nil {
+		return VerifiedCheckout{}, nil, err
+	}
+	prURL := strings.TrimSpace(req.PRURL)
+	if prURL == "" {
+		return checkout, nil, nil
+	}
+	pr, err := VerifyPR(prURL, PRExpectation{
+		Repo:         req.Repo,
+		Branch:       checkout.Branch,
+		HeadSHA:      checkout.HeadSHA,
+		RequireDraft: req.RequireDraft,
+	})
+	if err != nil {
+		return VerifiedCheckout{}, nil, err
+	}
+	return checkout, pr, nil
+}
+
+// branchComponentRe matches one allowed component of a branch name.
+var branchComponentRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+// shaRe matches a full SHA-1 or SHA-256 object name.
+var shaRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// ValidateBranchName checks that branch is a plain, publishable local branch
+// name. It rejects empty and protected names (HEAD, main, master), options,
+// refspecs, fully qualified refs and anything git check-ref-format forbids,
+// using a conservative character set.
+func ValidateBranchName(branch string) error {
+	if branch == "" {
+		return errors.New("branch name is empty")
+	}
+	if isProtectedBranch(branch) {
+		return fmt.Errorf("branch %q is protected", branch)
+	}
+	if strings.HasPrefix(branch, "-") {
+		return fmt.Errorf("branch %q looks like an option", branch)
+	}
+	if strings.HasPrefix(branch, "refs/") {
+		return fmt.Errorf("branch %q must be a short branch name, not a ref", branch)
+	}
+	if len(branch) > 200 {
+		return fmt.Errorf("branch %q is too long", branch)
+	}
+	if strings.Contains(branch, "..") || strings.Contains(branch, "@{") ||
+		strings.HasSuffix(branch, ".lock") || strings.HasSuffix(branch, ".") {
+		return fmt.Errorf("branch %q is not a valid ref name", branch)
+	}
+	for _, part := range strings.Split(branch, "/") {
+		if !branchComponentRe.MatchString(part) || strings.HasPrefix(part, ".") ||
+			strings.HasSuffix(part, ".lock") {
+			return fmt.Errorf("branch %q is not a valid branch name", branch)
+		}
+	}
+	return nil
+}
+
+// branchRef returns the fully qualified local ref for a validated branch.
+func branchRef(branch string) string { return "refs/heads/" + branch }
+
+// pushRefspec returns the explicit refspec that publishes a validated local
+// branch to the branch of the same name on the remote.
+func pushRefspec(branch string) string { return branchRef(branch) + ":" + branchRef(branch) }
+
+// VerifyCheckout verifies that workDir has a clean, attached, non-protected
+// local branch whose origin points at repo, and that it equals wantBranch when
+// wantBranch is non-empty. It returns the actual branch and HEAD commit.
+func VerifyCheckout(workDir, repo, wantBranch string) (VerifiedCheckout, error) {
+	want := strings.TrimSpace(wantBranch)
+	if want != "" {
+		if err := ValidateBranchName(want); err != nil {
+			return VerifiedCheckout{}, fmt.Errorf("refusing reported branch: %w", err)
+		}
+	}
+	if _, err := splitRepo(repo); err != nil {
+		return VerifiedCheckout{}, err
+	}
+
+	ref, err := gitRunner(workDir, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return VerifiedCheckout{}, fmt.Errorf("refusing detached HEAD: %w", err)
+	}
+	actual, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/")
+	if !ok {
+		return VerifiedCheckout{}, fmt.Errorf("refusing checkout of non-branch ref %q", ref)
+	}
+	if err := ValidateBranchName(actual); err != nil {
+		return VerifiedCheckout{}, fmt.Errorf("refusing checked-out branch: %w", err)
+	}
+	if want != "" && want != actual {
+		return VerifiedCheckout{}, fmt.Errorf("reported branch %q does not match checked-out branch %q", want, actual)
+	}
+
+	dirty, err := gitRunner(workDir, "status", "--porcelain")
+	if err != nil {
+		return VerifiedCheckout{}, fmt.Errorf("check git status: %w", err)
+	}
+	if dirty != "" {
+		return VerifiedCheckout{}, fmt.Errorf("working tree has uncommitted changes on branch %q", actual)
+	}
+
+	sha, err := gitRunner(workDir, "rev-parse", "--verify", "--end-of-options", branchRef(actual)+"^{commit}")
+	if err != nil {
+		return VerifiedCheckout{}, fmt.Errorf("resolve HEAD of %q: %w", actual, err)
+	}
+	sha = strings.TrimSpace(sha)
+	if !shaRe.MatchString(sha) {
+		return VerifiedCheckout{}, fmt.Errorf("unexpected commit id %q for branch %q", sha, actual)
+	}
+
+	if err := verifyOrigin(workDir, repo); err != nil {
+		return VerifiedCheckout{}, err
+	}
+	return VerifiedCheckout{Branch: actual, HeadSHA: sha}, nil
+}
+
+// verifyOrigin checks that every fetch and push URL of the origin remote
+// identifies repo on github.com.
+func verifyOrigin(workDir, repo string) error {
+	fetchURLs, err := gitRunner(workDir, "remote", "get-url", "--all", "origin")
+	if err != nil {
+		return fmt.Errorf("read origin fetch URL: %w", err)
+	}
+	pushURLs, err := gitRunner(workDir, "remote", "get-url", "--push", "--all", "origin")
+	if err != nil {
+		return fmt.Errorf("read origin push URL: %w", err)
+	}
+	var urls []string
+	for _, raw := range []string{fetchURLs, pushURLs} {
+		for _, line := range strings.Split(raw, "\n") {
+			if u := strings.TrimSpace(line); u != "" {
+				urls = append(urls, u)
+			}
+		}
+	}
+	if len(urls) == 0 {
+		return errors.New("origin remote has no URL")
+	}
+	for _, u := range urls {
+		got, err := ParseGitHubRemote(u)
+		if err != nil {
+			return fmt.Errorf("origin remote: %w", err)
+		}
+		if !strings.EqualFold(got, repo) {
+			return fmt.Errorf("origin remote points at %s, not configured repository %s", got, repo)
+		}
+	}
+	return nil
+}
+
+// splitRepo validates an "owner/repo" string and returns its two parts.
+func splitRepo(repo string) ([2]string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || !validRepoPart(owner) || !validRepoPart(name) {
+		return [2]string{}, fmt.Errorf("invalid repository %q, want owner/repo", repo)
+	}
+	return [2]string{owner, name}, nil
+}
+
+var repoPartRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
+
+func validRepoPart(s string) bool {
+	return repoPartRe.MatchString(s) && s != "." && s != ".."
+}
+
+// ParseGitHubRemote returns the "owner/repo" identified by a github.com remote
+// URL in HTTPS, ssh:// or scp-like (git@github.com:owner/repo.git) form.
+func ParseGitHubRemote(remote string) (string, error) {
+	remote = strings.TrimSpace(remote)
+	var host, path string
+	switch {
+	case strings.Contains(remote, "://"):
+		u, err := url.Parse(remote)
+		if err != nil {
+			return "", fmt.Errorf("parse remote URL: %w", err)
+		}
+		switch u.Scheme {
+		case "https", "http", "ssh", "git":
+		default:
+			return "", fmt.Errorf("unsupported remote scheme %q", u.Scheme)
+		}
+		host, path = u.Hostname(), u.Path
+	default:
+		userHost, p, ok := strings.Cut(remote, ":")
+		if !ok {
+			return "", fmt.Errorf("unsupported remote %q", remote)
+		}
+		host = userHost
+		if i := strings.LastIndex(host, "@"); i >= 0 {
+			host = host[i+1:]
+		}
+		path = p
+	}
+	if !strings.EqualFold(host, "github.com") {
+		return "", fmt.Errorf("remote host %q is not github.com", host)
+	}
+	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
+	if _, err := splitRepo(path); err != nil {
+		return "", fmt.Errorf("remote path: %w", err)
+	}
+	return path, nil
+}
+
+// ParsePRURL returns the repository ("owner/repo") and number of a github.com
+// pull request URL.
+func ParsePRURL(prURL string) (string, int, error) {
+	u, err := url.Parse(strings.TrimSpace(prURL))
+	if err != nil {
+		return "", 0, fmt.Errorf("parse PR URL: %w", err)
+	}
+	if u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") ||
+		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
+		return "", 0, fmt.Errorf("PR URL %q is not a github.com pull request URL", prURL)
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) != 4 || parts[2] != "pull" {
+		return "", 0, fmt.Errorf("PR URL %q is not a github.com pull request URL", prURL)
+	}
+	repo := parts[0] + "/" + parts[1]
+	if _, err := splitRepo(repo); err != nil {
+		return "", 0, fmt.Errorf("PR URL %q: %w", prURL, err)
+	}
+	n, err := strconv.Atoi(parts[3])
+	if err != nil || n <= 0 || strconv.Itoa(n) != parts[3] {
+		return "", 0, fmt.Errorf("PR URL %q has invalid number", prURL)
+	}
+	return repo, n, nil
+}
+
+// prViewFields are the gh pr view JSON fields needed to verify PR identity.
+const prViewFields = "number,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,headRepository,headRepositoryOwner"
+
+// VerifyPR checks that prURL identifies an open pull request in want.Repo
+// whose source is the same repository and want.Branch at want.HeadSHA, whose
+// base is main, and which is a Draft when want.RequireDraft is set. It only
+// reads from GitHub.
+func VerifyPR(prURL string, want PRExpectation) (*PRInfo, error) {
+	repo, number, err := ParsePRURL(prURL)
+	if err != nil {
+		return nil, err
+	}
+	if !strings.EqualFold(repo, want.Repo) {
+		return nil, fmt.Errorf("PR %s belongs to %s, not configured repository %s", prURL, repo, want.Repo)
+	}
+	if err := ValidateBranchName(want.Branch); err != nil {
+		return nil, fmt.Errorf("verify PR %s: %w", prURL, err)
+	}
+	if !shaRe.MatchString(want.HeadSHA) {
+		return nil, fmt.Errorf("verify PR %s: invalid expected head %q", prURL, want.HeadSHA)
+	}
+
+	out, err := ghRunner("pr", "view", strconv.Itoa(number), "--repo", want.Repo, "--json", prViewFields)
+	if err != nil {
+		return nil, fmt.Errorf("gh pr view %s: %w", prURL, err)
+	}
+	var v struct {
+		Number            int    `json:"number"`
+		URL               string `json:"url"`
+		State             string `json:"state"`
+		IsDraft           bool   `json:"isDraft"`
+		IsCrossRepository *bool  `json:"isCrossRepository"`
+		BaseRefName       string `json:"baseRefName"`
+		HeadRefName       string `json:"headRefName"`
+		HeadRefOid        string `json:"headRefOid"`
+		HeadRepository    *struct {
+			Name string `json:"name"`
+		} `json:"headRepository"`
+		HeadRepositoryOwner *struct {
+			Login string `json:"login"`
+		} `json:"headRepositoryOwner"`
+	}
+	if err := json.Unmarshal([]byte(out), &v); err != nil {
+		return nil, fmt.Errorf("decode gh pr view %s: %w", prURL, err)
+	}
+
+	switch {
+	case v.Number != number:
+		return nil, fmt.Errorf("PR %s: GitHub returned PR #%d", prURL, v.Number)
+	case !strings.EqualFold(v.State, "OPEN"):
+		return nil, fmt.Errorf("PR %s is %s, not open", prURL, v.State)
+	case v.BaseRefName != "main":
+		return nil, fmt.Errorf("PR %s targets %q, not main", prURL, v.BaseRefName)
+	case v.IsCrossRepository == nil || *v.IsCrossRepository ||
+		v.HeadRepository == nil || v.HeadRepositoryOwner == nil ||
+		!strings.EqualFold(v.HeadRepositoryOwner.Login+"/"+v.HeadRepository.Name, want.Repo):
+		return nil, fmt.Errorf("PR %s does not come from configured repository %s", prURL, want.Repo)
+	case v.HeadRefName != want.Branch:
+		return nil, fmt.Errorf("PR %s head branch is %q, not %q", prURL, v.HeadRefName, want.Branch)
+	case !strings.EqualFold(v.HeadRefOid, want.HeadSHA):
+		return nil, fmt.Errorf("PR %s head commit %s does not match local %s", prURL, v.HeadRefOid, want.HeadSHA)
+	case want.RequireDraft && !v.IsDraft:
+		return nil, fmt.Errorf("PR %s is not a Draft; refusing automated review", prURL)
+	}
+
+	canonical := strings.TrimSpace(v.URL)
+	if r, n, err := ParsePRURL(canonical); err != nil || !strings.EqualFold(r, want.Repo) || n != number {
+		canonical = prURL
+	}
+	return &PRInfo{URL: canonical, Number: number, IsDraft: v.IsDraft}, nil
+}

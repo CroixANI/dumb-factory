@@ -436,14 +436,27 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	if got := strings.TrimSpace(deref(resp.Branch)); got != "" && got != branch {
 		return "", fmt.Errorf("archive coder used branch %q, want %q", got, branch)
 	}
-	if url := strings.TrimSpace(deref(resp.PRUrl)); url != "" {
-		return url, nil
+	// Verify the actual checkout is the archive branch, origin is the
+	// configured repository and any coder-supplied PR matches before any
+	// GitHub write or wait.
+	checkout, suppliedPR, err := runner.VerifyPublication(runner.PublicationRequest{
+		Repo:    a.cfg.Repo,
+		WorkDir: dir,
+		Branch:  branch,
+		PRURL:   deref(resp.PRUrl),
+	})
+	if err != nil {
+		return "", fmt.Errorf("refusing archive publication: %w", err)
+	}
+	if suppliedPR != nil {
+		logger.Info("verified archive PR reported by coder", "pr_url", suppliedPR.URL, "head", checkout.HeadSHA)
+		return suppliedPR.URL, nil
 	}
 
 	prURL, err := runner.PublishPR(runner.PublishOptions{
 		Repo:          a.cfg.Repo,
 		WorkDir:       dir,
-		Branch:        branch,
+		Branch:        checkout.Branch,
 		IssueNumber:   0,
 		IssueTitle:    "spec: archive OpenSpec changes for " + ms.Title,
 		Milestone:     ms.Title,
