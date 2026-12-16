@@ -29,20 +29,31 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 ### What `implement-issue/SKILL.md` should cover
 
 - Repository rules (`AGENTS.md`, `openspec/config.yaml`, forbidden actions like merging PRs or committing secrets).
-- Branching from up-to-date `origin/main` (never committing directly to `main`).
+- Branching directly from up-to-date `origin/main` (never committing directly to `main`). `dumb-factory` may run the coder inside a **detached `git worktree`** where `main` is already checked out by the primary repository, so the skill must forbid `git checkout main` and branch with `git checkout -b feat/issue-<N>-<slug> origin/main` instead. The host runs `git fetch origin main` before starting the coder.
 - Reading relevant OpenSpec specs/changes (`openspec/specs/`, `openspec/changes/`) and keeping active `tasks.md` checkboxes in sync.
 - Mandatory verification commands (formatter, linter, static analysis, tests, build).
-- Opening a PR with `Closes #<N>` in the body.
+- Linking every PR to both its **Development** issue and **Milestone** (see below).
 - Returning the exact JSON schema expected by `dumb-factory`:
 
 ```json
 {
   "status": "success",
-  "prUrl": "https://github.com/owner/repo/pull/123",
+  "prUrl": null,
   "branch": "feat/issue-42-short-slug",
+  "prTitle": "feat: short description",
+  "prBody": "Summary of changes and checks.\n\nCloses #42",
   "summary": "Concise summary of the implemented change."
 }
 ```
+
+### PR Milestone and Development links
+
+`dumb-factory` pushes the coder's branch and opens the pull request from the host, and every PR it creates links both:
+
+- **Development** — `Closes #<N>` in the PR body. It fills GitHub's Development sidebar, closes the issue on merge, and lets `dumb-factory` detect issues already claimed by open PRs. The skill asks the coder to put it in `prBody`; the host appends it if missing.
+- **Milestone** — `gh pr create --milestone "<milestone-title>"` whenever the issue has a milestone. The host resolves the issue's milestone via `gh` and passes its title to `--milestone`; when the coder prompt carries a `**Milestone:** <title>` line, that same title is used.
+
+If a coder opens a PR itself (outside the host boundary), it must follow the same rule: `gh pr create --body "... Closes #<N>" --milestone "<milestone-title>"`.
 
 ---
 

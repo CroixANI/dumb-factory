@@ -5,7 +5,7 @@ compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for o
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.1"
+  version: "1.2"
 ---
 
 # Implement GitHub Issue (`dumb-factory`)
@@ -27,8 +27,11 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
 
 1. **Inspect state & create feature branch locally:**
    - Check `git status` and ensure the working tree is clean.
-   - Create a new branch directly from `origin/main` without running `git checkout main` or `git fetch` (safe in detached git worktrees and offline sandboxes):
+   - `dumb-factory` may start you inside an isolated **detached `git worktree`** (prepared at `origin/main` under its per-process runtime directory). In that worktree `main` is usually already checked out by the primary repository, so `git checkout main` **fails** — never run it.
+   - Branch directly from `origin/main` instead:
      - `git checkout -b feat/issue-<N>-<short-slug> origin/main` (or `fix/issue-<N>-<short-slug>` for bugs).
+   - `origin/main` is already refreshed by the host (`git fetch origin main` runs on the host before you start). Do **not** run `git fetch` in the sandbox; only when running outside `dumb-factory` with network access, use `git fetch origin main && git checkout -b feat/issue-<N>-<short-slug> origin/main`.
+   - If `git checkout -b` cannot write the upstream tracking config (read-only `.git/config` in some sandboxes), use `git checkout --no-track -b <branch> origin/main`; the host sets the upstream when it pushes.
 2. **Understand the issue, OpenSpec context, and codebase:**
    - Carefully read the issue title, body, `OpenSpec Reference`, requirements, and acceptance criteria appended below.
    - Resolve every path listed under `OpenSpec Reference` first (and check `openspec/specs/` + `openspec/changes/` if not explicitly linked):
@@ -51,6 +54,11 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
    - Stage only intended files (`git status` must show zero untracked binaries, secrets, or leftover modifications after committing).
    - Commit with a clear conventional commit message (e.g. `feat: ...`, `fix: ...`).
    - Do **not** run `git push` or `gh pr create` — `dumb-factory` pushes your branch and opens the pull request from the host.
+   - **PR linking (Development + Milestone):** every pull request for an issue MUST link both:
+     - **Development:** `Closes #<N>` in the PR body (populates GitHub's Development sidebar and auto-closes the issue on merge). Always include it in your `"prBody"`; the host also appends it if missing.
+     - **Milestone:** when the issue prompt includes a `**Milestone:** <title>` line, the PR MUST be created with `--milestone "<title>"`. The host passes it automatically (falling back to the issue's milestone via `gh`).
+     - Only if you are explicitly asked to open the PR yourself (outside the `dumb-factory` host boundary), run:
+       `gh pr create --base main --head <branch> --title "<prTitle>" --body "<prBody with Closes #<N>>" [--milestone "<milestone-title>"]` — include `--milestone` whenever the issue specifies a Milestone.
 6. **Return the final structured JSON response:**
    - Match the required JSON schema exactly:
      - `"status"`: `"success"` if all checks passed and the commit is clean on your feature branch, otherwise `"failed"`.
