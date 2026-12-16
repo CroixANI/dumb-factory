@@ -7,7 +7,7 @@
 
 ## 2. Issue Claim Tracking & Workflow Skill
 
-- [ ] 2.1 Extend `github.Issue` in `internal/github/issues.go` with `Milestone` metadata (`milestone` JSON field), add `OpenPRClaimedIssues(owner, repo string)` (`gh pr list --state open --json number,url,body,headRefName,closingIssuesReferences`) detecting claimed issues via `closingIssuesReferences`, `Closes/Fixes/Resolves #N` body text, and `issue-<N>` branch names, and add `NextWorkableIssues(owner, repo string, opts FilterOptions, limit int)` supporting `Exclude map[int]bool` (keeping `NextWorkableIssue` compatible), and verify with unit tests in `internal/github/issues_test.go` plus all `AGENTS.md` checks.
+- [x] 2.1 Extend `github.Issue` in `internal/github/issues.go` with `Milestone` metadata (`milestone` JSON field), add `OpenPRClaimedIssues(owner, repo string)` (`gh pr list --state open --json number,url,body,headRefName,closingIssuesReferences`) detecting claimed issues via `closingIssuesReferences`, `Closes/Fixes/Resolves #N` body text, and `issue-<N>` branch names, and add `NextWorkableIssues(owner, repo string, opts FilterOptions, limit int)` supporting `Exclude map[int]bool` (keeping `NextWorkableIssue` compatible), and verify with unit tests in `internal/github/issues_test.go` plus all `AGENTS.md` checks.
 - [ ] 2.2 Update `.agents/skills/implement-issue/SKILL.md` (and `docs/repo-setup.md`) so the coder branches directly from `origin/main` without running `git checkout main` (safe inside detached git worktrees) and links both Development (`Closes #<N>` in PR body) and Milestone (`--milestone "<title>"` when the issue specifies a Milestone) on `gh pr create`, and verify YAML frontmatter validity plus all `AGENTS.md` checks.
 
 ## 3. Worker Pool Integration & Architecture Docs

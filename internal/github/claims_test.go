@@ -1,0 +1,258 @@
+package github
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseOpenPRClaims(t *testing.T) {
+	raw := []byte(`[
+  {"number": 21, "url": "https://github.com/o/r/pull/21", "body": "", "headRefName": "feature-x",
+   "closingIssuesReferences": [{"number": 7}, {"number": 8}]},
+  {"number": 22, "url": "https://github.com/o/r/pull/22", "body": "Some text\nCloses #10\nfixes #11 and RESOLVES #12\nresolved: #13", "headRefName": "misc",
+   "closingIssuesReferences": []},
+  {"number": 23, "url": "https://github.com/o/r/pull/23", "body": "Refs #30, mentions issue 31", "headRefName": "feat/issue-100-slug",
+   "closingIssuesReferences": null},
+  {"number": 24, "url": "https://github.com/o/r/pull/24", "body": "", "headRefName": "fix/Issue-42",
+   "closingIssuesReferences": []},
+  {"number": 25, "url": "https://github.com/o/r/pull/25", "body": "", "headRefName": "tissue-50-x",
+   "closingIssuesReferences": []},
+  {"number": 20, "url": "https://github.com/o/r/pull/20", "body": "Closes #7", "headRefName": "x",
+   "closingIssuesReferences": []}
+]`)
+
+	got, err := ParseOpenPRClaims(raw)
+	if err != nil {
+		t.Fatalf("ParseOpenPRClaims() error = %v", err)
+	}
+	want := map[int]string{
+		7:   "https://github.com/o/r/pull/20", // lowest-numbered PR wins
+		8:   "https://github.com/o/r/pull/21",
+		10:  "https://github.com/o/r/pull/22",
+		11:  "https://github.com/o/r/pull/22",
+		12:  "https://github.com/o/r/pull/22",
+		13:  "https://github.com/o/r/pull/22",
+		100: "https://github.com/o/r/pull/23",
+		42:  "https://github.com/o/r/pull/24",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("ParseOpenPRClaims() = %v, want %v", got, want)
+	}
+}
+
+func TestParseOpenPRClaimsDigitBoundaries(t *testing.T) {
+	tests := []struct {
+		name   string
+		body   string
+		branch string
+		claim  int
+		notIn  []int
+	}{
+		{name: "branch issue-100 does not claim #10", branch: "feat/issue-100-x", claim: 100, notIn: []int{10, 1}},
+		{name: "branch issue-10 bounded at end", branch: "issue-10", claim: 10, notIn: []int{1, 100}},
+		{name: "body Closes #100 does not claim #10", body: "Closes #100", claim: 100, notIn: []int{10, 1}},
+		{name: "body closes #10 does not claim #100", body: "closes #10.", claim: 10, notIn: []int{100, 1}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			raw, err := json.Marshal([]map[string]any{{
+				"number":                  1,
+				"url":                     "u",
+				"body":                    tc.body,
+				"headRefName":             tc.branch,
+				"closingIssuesReferences": []any{},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := ParseOpenPRClaims(raw)
+			if err != nil {
+				t.Fatalf("ParseOpenPRClaims() error = %v", err)
+			}
+			if got[tc.claim] != "u" {
+				t.Errorf("expected #%d claimed, got %v", tc.claim, got)
+			}
+			for _, n := range tc.notIn {
+				if _, ok := got[n]; ok {
+					t.Errorf("issue #%d unexpectedly claimed: %v", n, got)
+				}
+			}
+		})
+	}
+}
+
+func TestParseOpenPRClaimsEmptyAndInvalid(t *testing.T) {
+	for _, raw := range []string{"", "  ", "[]"} {
+		got, err := ParseOpenPRClaims([]byte(raw))
+		if err != nil || len(got) != 0 {
+			t.Errorf("ParseOpenPRClaims(%q) = %v, %v; want empty, nil", raw, got, err)
+		}
+	}
+	if _, err := ParseOpenPRClaims([]byte("{not json")); err == nil {
+		t.Error("ParseOpenPRClaims(invalid) expected error")
+	}
+}
+
+func TestIssueMilestoneUnmarshal(t *testing.T) {
+	raw := []byte(`[
+  {"number": 1, "title": "a", "milestone": {"number": 3, "title": "release/0.0.2", "description": "", "dueOn": null}},
+  {"number": 2, "title": "b", "milestone": null},
+  {"number": 3, "title": "c"}
+]`)
+	var issues []Issue
+	if err := json.Unmarshal(raw, &issues); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if issues[0].Milestone == nil || issues[0].Milestone.Title != "release/0.0.2" {
+		t.Errorf("issue 1 milestone = %+v", issues[0].Milestone)
+	}
+	if got := issues[0].MilestoneTitle(); got != "release/0.0.2" {
+		t.Errorf("MilestoneTitle() = %q", got)
+	}
+	for _, iss := range issues[1:] {
+		if iss.Milestone != nil || iss.MilestoneTitle() != "" {
+			t.Errorf("issue %d: expected no milestone, got %+v", iss.Number, iss.Milestone)
+		}
+	}
+}
+
+// fakeGH replaces ghRunner for the duration of a test. Issue list calls
+// return issueJSON; GraphQL calls fail so body-text blockers are used.
+func fakeGH(t *testing.T, issueJSON string) *[][]string {
+	t.Helper()
+	var calls [][]string
+	orig := ghRunner
+	ghRunner = func(args ...string) (string, error) {
+		calls = append(calls, args)
+		if args[0] == "issue" {
+			return issueJSON, nil
+		}
+		return "", errors.New("graphql unavailable in test")
+	}
+	t.Cleanup(func() { ghRunner = orig })
+	return &calls
+}
+
+const testIssueList = `[
+  {"number": 5, "title": "five", "body": "", "state": "OPEN", "labels": []},
+  {"number": 1, "title": "feature", "body": "", "state": "OPEN", "labels": [{"name": "type:feature"}]},
+  {"number": 3, "title": "three", "body": "Blocked by #2", "state": "OPEN", "labels": []},
+  {"number": 2, "title": "two", "body": "", "state": "OPEN", "labels": [], "milestone": {"title": "release/0.0.2"}},
+  {"number": 4, "title": "four", "body": "Blocked by #99", "state": "OPEN", "labels": []}
+]`
+
+func quietLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+func issueNumbers(issues []Issue) []int {
+	nums := make([]int, 0, len(issues))
+	for _, iss := range issues {
+		nums = append(nums, iss.Number)
+	}
+	return nums
+}
+
+func TestNextWorkableIssues(t *testing.T) {
+	tests := []struct {
+		name    string
+		limit   int
+		exclude map[int]bool
+		want    []int
+	}{
+		{name: "limit 1", limit: 1, want: []int{2}},
+		{name: "limit larger than eligible", limit: 10, want: []int{2, 4, 5}},
+		{name: "limit 2", limit: 2, want: []int{2, 4}},
+		{name: "exclude lowest", limit: 2, exclude: map[int]bool{2: true}, want: []int{4, 5}},
+		{name: "exclude all", limit: 5, exclude: map[int]bool{2: true, 4: true, 5: true}, want: []int{}},
+		{name: "zero limit", limit: 0, want: []int{}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := fakeGH(t, testIssueList)
+			got, err := NextWorkableIssues("o", "r", FilterOptions{Logger: quietLogger(), Exclude: tc.exclude}, tc.limit)
+			if err != nil {
+				t.Fatalf("NextWorkableIssues() error = %v", err)
+			}
+			if nums := issueNumbers(got); !reflect.DeepEqual(nums, tc.want) {
+				t.Errorf("NextWorkableIssues() = %v, want %v", nums, tc.want)
+			}
+			if tc.limit > 0 {
+				first := strings.Join((*calls)[0], " ")
+				if !strings.Contains(first, "number,title,body,state,labels,milestone") {
+					t.Errorf("gh issue list args missing milestone: %s", first)
+				}
+			} else if len(*calls) != 0 {
+				t.Errorf("zero limit should not call gh, got %v", *calls)
+			}
+		})
+	}
+}
+
+func TestNextWorkableIssueCompatibility(t *testing.T) {
+	fakeGH(t, testIssueList)
+	got, err := NextWorkableIssue("o", "r", FilterOptions{Logger: quietLogger()})
+	if err != nil {
+		t.Fatalf("NextWorkableIssue() error = %v", err)
+	}
+	if got == nil || got.Number != 2 {
+		t.Fatalf("NextWorkableIssue() = %+v, want #2", got)
+	}
+	if got.MilestoneTitle() != "release/0.0.2" {
+		t.Errorf("MilestoneTitle() = %q, want release/0.0.2", got.MilestoneTitle())
+	}
+
+	got, err = NextWorkableIssue("o", "r", FilterOptions{
+		Logger:  quietLogger(),
+		Exclude: map[int]bool{2: true, 4: true, 5: true},
+	})
+	if err != nil || got != nil {
+		t.Errorf("NextWorkableIssue() with all excluded = %+v, %v; want nil, nil", got, err)
+	}
+}
+
+func TestGHErrorsPropagate(t *testing.T) {
+	orig := ghRunner
+	ghRunner = func(...string) (string, error) { return "", errors.New("boom") }
+	t.Cleanup(func() { ghRunner = orig })
+
+	if _, err := NextWorkableIssues("o", "r", FilterOptions{Logger: quietLogger()}, 2); err == nil {
+		t.Error("NextWorkableIssues: expected error")
+	}
+	if _, err := NextWorkableIssue("o", "r", FilterOptions{Logger: quietLogger()}); err == nil {
+		t.Error("NextWorkableIssue: expected error")
+	}
+	if _, err := OpenPRClaimedIssues("o", "r"); err == nil {
+		t.Error("OpenPRClaimedIssues: expected error")
+	}
+}
+
+func TestOpenPRClaimedIssuesArgs(t *testing.T) {
+	var got []string
+	orig := ghRunner
+	ghRunner = func(args ...string) (string, error) {
+		got = args
+		return `[{"number": 3, "url": "u3", "body": "Fixes #9", "headRefName": "x", "closingIssuesReferences": []}]`, nil
+	}
+	t.Cleanup(func() { ghRunner = orig })
+
+	claims, err := OpenPRClaimedIssues("o", "r")
+	if err != nil {
+		t.Fatalf("OpenPRClaimedIssues() error = %v", err)
+	}
+	if claims[9] != "u3" {
+		t.Errorf("claims = %v, want #9 -> u3", claims)
+	}
+	want := []string{
+		"pr", "list", "--repo", "o/r", "--state", "open", "--limit", "100",
+		"--json", "number,url,body,headRefName,closingIssuesReferences",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("gh args = %v, want %v", got, want)
+	}
+}

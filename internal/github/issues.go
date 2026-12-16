@@ -23,13 +23,28 @@ type Label struct {
 	Name string `json:"name"`
 }
 
+// Milestone represents the GitHub Milestone an issue is assigned to.
+type Milestone struct {
+	Title string `json:"title"`
+}
+
 // Issue holds the fields we care about from gh issue list / view.
 type Issue struct {
-	Number int     `json:"number"`
-	Title  string  `json:"title"`
-	Body   string  `json:"body"`
-	State  string  `json:"state"`
-	Labels []Label `json:"labels"`
+	Number    int        `json:"number"`
+	Title     string     `json:"title"`
+	Body      string     `json:"body"`
+	State     string     `json:"state"`
+	Labels    []Label    `json:"labels"`
+	Milestone *Milestone `json:"milestone"`
+}
+
+// MilestoneTitle returns the issue's Milestone title, or "" when the issue
+// has no Milestone assigned.
+func (i Issue) MilestoneTitle() string {
+	if i.Milestone == nil {
+		return ""
+	}
+	return strings.TrimSpace(i.Milestone.Title)
 }
 
 // HasLabel reports whether the issue has a label matching name (case-insensitive).
@@ -57,24 +72,55 @@ type FilterOptions struct {
 	RequiredLabel string
 	// Logger receives selection and skip logs. Uses slog.Default() when nil.
 	Logger *slog.Logger
+	// Exclude lists issue numbers that must not be selected (for example,
+	// issues already claimed by a running slot or linked to an open PR).
+	Exclude map[int]bool
 }
 
 // blockedByPattern matches lines like "Blocked by #42" or "blocked by #42".
 var blockedByPattern = regexp.MustCompile(`(?i)blocked\s+by\s+#(\d+)`)
 
+// closingKeywordPattern matches GitHub closing keywords in PR bodies, such as
+// "Closes #10", "fixed #10" or "Resolves: #10".
+var closingKeywordPattern = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::\s*|\s+)#(\d+)\b`)
+
+// issueBranchPattern matches "issue-<N>" in a branch name, bounded by a
+// non-alphanumeric on the left and a non-digit on the right.
+var issueBranchPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])issue-(\d+)(?:[^0-9]|$)`)
+
+// ghRunner executes gh commands; tests replace it with a fake.
+var ghRunner = ghRun
+
 // NextWorkableIssue returns the lowest-numbered open issue that is eligible
 // under opts and not blocked by any other open issue, or nil if none exist.
 func NextWorkableIssue(owner, repo string, opts FilterOptions) (*Issue, error) {
+	issues, err := NextWorkableIssues(owner, repo, opts, 1)
+	if err != nil {
+		return nil, err
+	}
+	if len(issues) == 0 {
+		return nil, nil
+	}
+	return &issues[0], nil
+}
+
+// NextWorkableIssues returns up to limit lowest-numbered open issues that are
+// eligible under opts, not listed in opts.Exclude, and not blocked by any
+// other open issue. It returns nil when none exist or limit < 1.
+func NextWorkableIssues(owner, repo string, opts FilterOptions, limit int) ([]Issue, error) {
+	if limit < 1 {
+		return nil, nil
+	}
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
 	// List all open issues (up to 100; enough for most repos).
-	out, err := ghRun("issue", "list",
+	out, err := ghRunner("issue", "list",
 		"--repo", owner+"/"+repo,
 		"--state", "open",
-		"--json", "number,title,body,state,labels",
+		"--json", "number,title,body,state,labels,milestone",
 		"--limit", "100",
 	)
 	if err != nil {
@@ -99,7 +145,18 @@ func NextWorkableIssue(owner, repo string, opts FilterOptions) (*Issue, error) {
 		openNums[iss.Number] = true
 	}
 
+	var selected []Issue
 	for _, iss := range issues {
+		if len(selected) >= limit {
+			break
+		}
+		if opts.Exclude[iss.Number] {
+			logger.Debug("skipping excluded issue",
+				"issue", iss.Number,
+				"title", iss.Title,
+			)
+			continue
+		}
 		if reason := skipReason(iss, opts.RequiredLabel); reason != "" {
 			logger.Debug("skipping issue",
 				"issue", iss.Number,
@@ -128,15 +185,86 @@ func NextWorkableIssue(owner, repo string, opts FilterOptions) (*Issue, error) {
 			continue
 		}
 
-		issueCopy := iss
 		logger.Debug("selected workable issue",
-			"issue", issueCopy.Number,
-			"title", issueCopy.Title,
-			"labels", issueCopy.LabelNames(),
+			"issue", iss.Number,
+			"title", iss.Title,
+			"labels", iss.LabelNames(),
 		)
-		return &issueCopy, nil
+		selected = append(selected, iss)
 	}
-	return nil, nil
+	return selected, nil
+}
+
+// OpenPRClaimedIssues returns a map of issue number to PR URL for every issue
+// already linked to an open pull request in owner/repo.
+func OpenPRClaimedIssues(owner, repo string) (map[int]string, error) {
+	out, err := ghRunner("pr", "list",
+		"--repo", owner+"/"+repo,
+		"--state", "open",
+		"--limit", "100",
+		"--json", "number,url,body,headRefName,closingIssuesReferences",
+	)
+	if err != nil {
+		return nil, fmt.Errorf("gh pr list: %w", err)
+	}
+	return ParseOpenPRClaims([]byte(out))
+}
+
+// ParseOpenPRClaims parses the JSON output of
+// `gh pr list --json number,url,body,headRefName,closingIssuesReferences`
+// and returns a map of claimed issue number to PR URL.
+//
+// An issue is claimed by a PR when it appears in closingIssuesReferences, is
+// referenced by a closing keyword ("Closes/Fixes/Resolves #N",
+// case-insensitive) in the PR body, or appears as "issue-<N>" (bounded by
+// non-digits) in the head branch name. When several PRs claim the same
+// issue, the lowest-numbered PR wins.
+func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
+	claims := make(map[int]string)
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return claims, nil
+	}
+
+	var prs []struct {
+		Number                  int    `json:"number"`
+		URL                     string `json:"url"`
+		Body                    string `json:"body"`
+		HeadRefName             string `json:"headRefName"`
+		ClosingIssuesReferences []struct {
+			Number int `json:"number"`
+		} `json:"closingIssuesReferences"`
+	}
+	if err := json.Unmarshal(raw, &prs); err != nil {
+		return nil, fmt.Errorf("parse pr list: %w", err)
+	}
+
+	sort.SliceStable(prs, func(i, j int) bool { return prs[i].Number < prs[j].Number })
+
+	claim := func(n int, url string) {
+		if n <= 0 {
+			return
+		}
+		if _, ok := claims[n]; !ok {
+			claims[n] = url
+		}
+	}
+
+	for _, pr := range prs {
+		for _, ref := range pr.ClosingIssuesReferences {
+			claim(ref.Number, pr.URL)
+		}
+		for _, m := range closingKeywordPattern.FindAllStringSubmatch(pr.Body, -1) {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				claim(n, pr.URL)
+			}
+		}
+		for _, m := range issueBranchPattern.FindAllStringSubmatch(pr.HeadRefName, -1) {
+			if n, err := strconv.Atoi(m[1]); err == nil {
+				claim(n, pr.URL)
+			}
+		}
+	}
+	return claims, nil
 }
 
 // skipReason returns a human-readable reason to skip iss before checking
@@ -221,7 +349,7 @@ func blockedByGraphQL(owner, repo string, number int, openNums map[int]bool) ([]
     }
   }
 }`
-	out, err := ghRun("api", "graphql",
+	out, err := ghRunner("api", "graphql",
 		"-f", "query="+query,
 		"-F", "owner="+owner,
 		"-F", "repo="+repo,
