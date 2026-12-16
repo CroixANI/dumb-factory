@@ -1,0 +1,480 @@
+package git
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// testGitEnv isolates test git commands from the user's global/system config.
+func testGitEnv() []string {
+	return append(os.Environ(),
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_AUTHOR_NAME=Test",
+		"GIT_AUTHOR_EMAIL=test@example.com",
+		"GIT_COMMITTER_NAME=Test",
+		"GIT_COMMITTER_EMAIL=test@example.com",
+	)
+}
+
+func runGit(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = testGitEnv()
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, stderr.String())
+	}
+	return strings.TrimSpace(stdout.String())
+}
+
+func requireGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git binary not available")
+	}
+}
+
+// newLocalRepo creates a repository on branch main with a single commit.
+func newLocalRepo(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "init", "-q")
+	runGit(t, dir, "checkout", "-q", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, dir, "add", "README.md")
+	runGit(t, dir, "commit", "-q", "-m", "initial")
+}
+
+// newRepoWithRemote creates a bare "origin" plus a clone; returns the clone
+// path and the bare remote path.
+func newRepoWithRemote(t *testing.T) (clone, remote string) {
+	t.Helper()
+	root := t.TempDir()
+	seed := filepath.Join(root, "seed")
+	remote = filepath.Join(root, "remote.git")
+	clone = filepath.Join(root, "clone")
+	newLocalRepo(t, seed)
+	runGit(t, root, "clone", "-q", "--bare", seed, remote)
+	runGit(t, root, "clone", "-q", remote, clone)
+	return clone, remote
+}
+
+// pushNewCommitToRemote advances origin/main without updating clone.
+func pushNewCommitToRemote(t *testing.T, remote string) string {
+	t.Helper()
+	other := filepath.Join(t.TempDir(), "other")
+	runGit(t, filepath.Dir(other), "clone", "-q", remote, other)
+	if err := os.WriteFile(filepath.Join(other, "new.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, other, "add", "new.txt")
+	runGit(t, other, "commit", "-q", "-m", "second")
+	runGit(t, other, "push", "-q", "origin", "main")
+	return runGit(t, other, "rev-parse", "HEAD")
+}
+
+func newTestManager(t *testing.T, repoDir string) *WorktreeManager {
+	t.Helper()
+	m, err := newWorktreeManager(repoDir, t.TempDir(), "acme", "widgets", time.Now(), os.Getpid())
+	if err != nil {
+		t.Fatalf("newWorktreeManager: %v", err)
+	}
+	return m
+}
+
+func TestNewWorktreeManagerLayout(t *testing.T) {
+	base := t.TempDir()
+	now := time.Date(2026, 12, 16, 9, 8, 7, 0, time.UTC)
+	m, err := newWorktreeManager(t.TempDir(), base, "Acme Co", "../evil", now, 4242)
+	if err != nil {
+		t.Fatalf("newWorktreeManager: %v", err)
+	}
+
+	wantRoot := filepath.Join(base, "dumb-factory", "Acme_Co-___evil", "20261216-090807-pid-4242")
+	if m.RuntimeRoot() != wantRoot {
+		t.Errorf("RuntimeRoot() = %q, want %q", m.RuntimeRoot(), wantRoot)
+	}
+	if want := filepath.Join(wantRoot, "worktrees"); m.WorktreesDir() != want {
+		t.Errorf("WorktreesDir() = %q, want %q", m.WorktreesDir(), want)
+	}
+	if want := filepath.Join(wantRoot, "worktrees", "issue-7"); m.WorktreePath(7) != want {
+		t.Errorf("WorktreePath(7) = %q, want %q", m.WorktreePath(7), want)
+	}
+
+	for _, dir := range []string{m.RuntimeRoot(), m.WorktreesDir()} {
+		info, err := os.Stat(dir)
+		if err != nil {
+			t.Fatalf("stat %s: %v", dir, err)
+		}
+		if !info.IsDir() {
+			t.Fatalf("%s is not a directory", dir)
+		}
+		if runtime.GOOS != "windows" && info.Mode().Perm() != 0o700 {
+			t.Errorf("%s perm = %o, want 700", dir, info.Mode().Perm())
+		}
+	}
+}
+
+func TestRuntimeBaseDir(t *testing.T) {
+	base := runtimeBaseDir()
+	if base == "" {
+		t.Fatal("runtimeBaseDir() returned empty path")
+	}
+	if want, err := os.UserCacheDir(); err == nil && want != "" && base != want {
+		t.Errorf("runtimeBaseDir() = %q, want os.UserCacheDir() %q", base, want)
+	}
+}
+
+func TestNewWorktreeManagerRunDirName(t *testing.T) {
+	m, err := newWorktreeManager(t.TempDir(), t.TempDir(), "acme", "widgets", time.Now(), os.Getpid())
+	if err != nil {
+		t.Fatalf("newWorktreeManager: %v", err)
+	}
+
+	name := filepath.Base(m.RuntimeRoot())
+	if !regexp.MustCompile(`^\d{8}-\d{6}-pid-\d+$`).MatchString(name) {
+		t.Errorf("run directory name %q does not match <YYYYMMDD-HHMMSS>-pid-<PID>", name)
+	}
+	if got := filepath.Base(filepath.Dir(m.RuntimeRoot())); got != "acme-widgets" {
+		t.Errorf("repo directory = %q, want acme-widgets", got)
+	}
+	if got := filepath.Base(filepath.Dir(filepath.Dir(m.RuntimeRoot()))); got != "dumb-factory" {
+		t.Errorf("app directory = %q, want dumb-factory", got)
+	}
+}
+
+func TestNewWorktreeManagerEmptyRepoDir(t *testing.T) {
+	if _, err := newWorktreeManager(" ", t.TempDir(), "o", "r", time.Now(), 1); err == nil {
+		t.Fatal("expected error for empty repository directory")
+	}
+}
+
+func TestSanitizeSegment(t *testing.T) {
+	tests := map[string]string{
+		"CroixANI":     "CroixANI",
+		"dumb-factory": "dumb-factory",
+		"my.repo_1":    "my.repo_1",
+		"":             "unknown",
+		"  ":           "unknown",
+		".":            "_",
+		"..":           "__",
+		"../x":         "___x",
+		`a\b`:          "a_b",
+		"a/b":          "a_b",
+		"C:":           "C_",
+		"trail.":       "trail_",
+		"spaces here":  "spaces_here",
+		"ünï":          "_n_",
+	}
+	for in, want := range tests {
+		if got := sanitizeSegment(in); got != want {
+			t.Errorf("sanitizeSegment(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestPrepareUsesLatestOriginMain(t *testing.T) {
+	requireGit(t)
+	clone, remote := newRepoWithRemote(t)
+	newHead := pushNewCommitToRemote(t, remote)
+	m := newTestManager(t, clone)
+
+	path, err := m.Prepare(context.Background(), 11)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if path != m.WorktreePath(11) {
+		t.Errorf("Prepare path = %q, want %q", path, m.WorktreePath(11))
+	}
+	if got := runGit(t, path, "rev-parse", "HEAD"); got != newHead {
+		t.Errorf("worktree HEAD = %s, want fetched origin/main %s", got, newHead)
+	}
+	if branch := runGit(t, path, "rev-parse", "--abbrev-ref", "HEAD"); branch != "HEAD" {
+		t.Errorf("worktree is on branch %q, want detached HEAD", branch)
+	}
+	if _, err := os.Stat(filepath.Join(path, "new.txt")); err != nil {
+		t.Errorf("expected fetched file in worktree: %v", err)
+	}
+	// The primary checkout must be untouched.
+	if branch := runGit(t, clone, "rev-parse", "--abbrev-ref", "HEAD"); branch != "main" {
+		t.Errorf("primary checkout branch = %q, want main", branch)
+	}
+	// The coder can create a feature branch inside the detached worktree.
+	runGit(t, path, "checkout", "-q", "-b", "feat/issue-11-x")
+}
+
+func TestPrepareFallsBackToHeadWithoutOrigin(t *testing.T) {
+	requireGit(t)
+	repo := filepath.Join(t.TempDir(), "repo")
+	newLocalRepo(t, repo)
+	head := runGit(t, repo, "rev-parse", "HEAD")
+	m := newTestManager(t, repo)
+
+	path, err := m.Prepare(context.Background(), 3)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if got := runGit(t, path, "rev-parse", "HEAD"); got != head {
+		t.Errorf("worktree HEAD = %s, want local HEAD %s", got, head)
+	}
+}
+
+func TestPrepareFailsWhenFetchFailsWithExistingOriginMain(t *testing.T) {
+	requireGit(t)
+	clone, remote := newRepoWithRemote(t)
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatal(err)
+	}
+	m := newTestManager(t, clone)
+
+	if _, err := m.Prepare(context.Background(), 5); err == nil {
+		t.Fatal("expected error when origin/main exists but cannot be fetched")
+	}
+}
+
+func TestPrepareRejectsInvalidIssueNumber(t *testing.T) {
+	m := newTestManager(t, t.TempDir())
+	if _, err := m.Prepare(context.Background(), 0); err == nil {
+		t.Fatal("expected error for issue number 0")
+	}
+}
+
+func TestPrepareCanceledContext(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	m := newTestManager(t, clone)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := m.Prepare(ctx, 9)
+	if err == nil {
+		t.Fatal("expected error for canceled context")
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("error = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(m.WorktreePath(9)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("worktree should not exist after canceled Prepare: %v", statErr)
+	}
+}
+
+func TestPrepareReplacesExistingWorktree(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	m := newTestManager(t, clone)
+
+	path, err := m.Prepare(context.Background(), 4)
+	if err != nil {
+		t.Fatalf("first Prepare: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(path, "dirty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Prepare(context.Background(), 4); err != nil {
+		t.Fatalf("second Prepare: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "dirty.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected fresh worktree without leftover files, stat err = %v", err)
+	}
+}
+
+func TestPrepareConcurrent(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	want := runGit(t, clone, "rev-parse", "origin/main")
+	m := newTestManager(t, clone)
+
+	issues := []int{21, 22, 23, 24, 25}
+	paths := make([]string, len(issues))
+	errs := make([]error, len(issues))
+	var wg sync.WaitGroup
+	for i, n := range issues {
+		wg.Add(1)
+		go func(i, n int) {
+			defer wg.Done()
+			paths[i], errs[i] = m.Prepare(context.Background(), n)
+		}(i, n)
+	}
+	wg.Wait()
+
+	for i, n := range issues {
+		if errs[i] != nil {
+			t.Fatalf("Prepare(%d): %v", n, errs[i])
+		}
+		if got := runGit(t, paths[i], "rev-parse", "HEAD"); got != want {
+			t.Errorf("issue %d HEAD = %s, want %s", n, got, want)
+		}
+	}
+
+	list := runGit(t, clone, "worktree", "list", "--porcelain")
+	if got := strings.Count(list, "worktree "); got != len(issues)+1 {
+		t.Errorf("git worktree list has %d entries, want %d:\n%s", got, len(issues)+1, list)
+	}
+	if got := strings.Count(list, "\ndetached"); got != len(issues) {
+		t.Errorf("git worktree list has %d detached entries, want %d:\n%s", got, len(issues), list)
+	}
+
+	// Concurrent cleanup must also be safe.
+	cleanupErrs := make([]error, len(issues))
+	for i, n := range issues {
+		wg.Add(1)
+		go func(i, n int) {
+			defer wg.Done()
+			cleanupErrs[i] = m.Cleanup(n)
+		}(i, n)
+	}
+	wg.Wait()
+	for i, err := range cleanupErrs {
+		if err != nil {
+			t.Errorf("Cleanup(%d): %v", issues[i], err)
+		}
+	}
+	list = runGit(t, clone, "worktree", "list", "--porcelain")
+	if got := strings.Count(list, "worktree "); got != 1 {
+		t.Errorf("after cleanup git worktree list has %d entries, want 1:\n%s", got, list)
+	}
+}
+
+func TestCleanup(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	m := newTestManager(t, clone)
+
+	path, err := m.Prepare(context.Background(), 8)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	// Uncommitted changes must not block forced removal.
+	if err := os.WriteFile(filepath.Join(path, "README.md"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Cleanup(8); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("worktree still exists after Cleanup: %v", err)
+	}
+	if list := runGit(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "issue-8") {
+		t.Errorf("worktree metadata not removed:\n%s", list)
+	}
+	// Cleaning up a missing worktree is a no-op.
+	if err := m.Cleanup(8); err != nil {
+		t.Errorf("second Cleanup: %v", err)
+	}
+}
+
+func TestCleanupFallbackRemovesBrokenWorktree(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	m := newTestManager(t, clone)
+
+	path, err := m.Prepare(context.Background(), 12)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	// Corrupt the worktree's .git link so `git worktree remove` fails.
+	if err := os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: /nonexistent\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Cleanup(12); err != nil {
+		t.Fatalf("Cleanup: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("worktree still exists after fallback Cleanup: %v", err)
+	}
+	if list := runGit(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "issue-12") {
+		t.Errorf("worktree metadata not pruned:\n%s", list)
+	}
+}
+
+func TestPrune(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+
+	// Simulate a crashed prior run leaving a worktree directory deleted on disk
+	// but registered in .git/worktrees.
+	stale := filepath.Join(t.TempDir(), "stale")
+	runGit(t, clone, "worktree", "add", "-q", "--detach", stale, "HEAD")
+	if err := os.RemoveAll(stale); err != nil {
+		t.Fatal(err)
+	}
+	if list := runGit(t, clone, "worktree", "list", "--porcelain"); !strings.Contains(list, "prunable") {
+		t.Fatalf("expected prunable worktree before Prune:\n%s", list)
+	}
+
+	m := newTestManager(t, clone)
+	if err := m.Prune(); err != nil {
+		t.Fatalf("Prune: %v", err)
+	}
+	list := runGit(t, clone, "worktree", "list", "--porcelain")
+	if got := strings.Count(list, "worktree "); got != 1 {
+		t.Errorf("after Prune git worktree list has %d entries, want 1:\n%s", got, list)
+	}
+}
+
+func TestPruneErrorOutsideRepo(t *testing.T) {
+	requireGit(t)
+	m := newTestManager(t, filepath.Join(t.TempDir(), "missing"))
+	if err := m.Prune(); err == nil {
+		t.Fatal("expected Prune error for missing repository")
+	}
+}
+
+func TestClose(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	base := t.TempDir()
+	m, err := newWorktreeManager(clone, base, "acme", "widgets", time.Now(), 100)
+	if err != nil {
+		t.Fatalf("newWorktreeManager: %v", err)
+	}
+	// A sibling run directory from another process must survive Close.
+	sibling, err := newWorktreeManager(clone, base, "acme", "widgets", time.Now().Add(-time.Hour), 200)
+	if err != nil {
+		t.Fatalf("newWorktreeManager sibling: %v", err)
+	}
+	siblingMarker := filepath.Join(sibling.RuntimeRoot(), "progress", "marker")
+	if err := os.MkdirAll(filepath.Dir(siblingMarker), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(siblingMarker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.Prepare(context.Background(), 30); err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+
+	if _, err := os.Stat(m.RuntimeRoot()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("runtime root still exists after Close: %v", err)
+	}
+	if _, err := os.Stat(siblingMarker); err != nil {
+		t.Errorf("sibling run directory was touched: %v", err)
+	}
+	if _, err := os.Stat(filepath.Dir(m.RuntimeRoot())); err != nil {
+		t.Errorf("repo-level directory removed: %v", err)
+	}
+	if list := runGit(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "issue-30") {
+		t.Errorf("worktree metadata not pruned on Close:\n%s", list)
+	}
+}
