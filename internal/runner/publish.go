@@ -431,9 +431,10 @@ type ReviewFinding struct {
 }
 
 // FormatReviewComment renders a markdown PR comment describing a single review
-// round: a header with round/maxRounds, the reviewer identity, the verdict,
-// the summary, and one bullet per finding as "**severity** `file:line` — comment".
-func FormatReviewComment(round, maxRounds int, provider, model, verdict, summary string, findings []ReviewFinding) string {
+// round: a header with round/maxRounds, the reviewer identity, the reviewed
+// commit (when headSHA is a full object name), the verdict, the summary, and
+// one bullet per finding as "**severity** `file:line` — comment".
+func FormatReviewComment(round, maxRounds int, provider, model, headSHA, verdict, summary string, findings []ReviewFinding) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Automated review — round %d/%d\n\n", round, maxRounds)
 
@@ -445,6 +446,9 @@ func FormatReviewComment(round, maxRounds int, provider, model, verdict, summary
 		reviewer += " (" + m + ")"
 	}
 	fmt.Fprintf(&b, "**Reviewer:** %s\n", reviewer)
+	if sha := strings.TrimSpace(headSHA); shaRe.MatchString(sha) {
+		fmt.Fprintf(&b, "**Reviewed commit:** `%s`\n", sha)
+	}
 
 	verdictText := strings.TrimSpace(verdict)
 	switch verdictText {

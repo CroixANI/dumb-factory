@@ -78,6 +78,9 @@ type reviewLoop struct {
 	addLabel func(repo, prURL, label string) error
 	// push verifies the checkout and pushes fix commits (runner.PushBranch).
 	push func(repo, workDir, branch string, logger *slog.Logger) error
+	// verifyHead returns the commit that is both the clean local HEAD of
+	// branch and the head of the open Draft PR (runner.VerifyReviewHead).
+	verifyHead func(repo, workDir, branch, prURL string) (string, error)
 }
 
 // run executes up to EffectiveMaxRounds review rounds. It returns
@@ -98,6 +101,19 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}
+
+		// Bind the round to the published commit: the clean local HEAD must
+		// be the head of the verified open Draft. After a fix this requires
+		// the newly pushed SHA.
+		headSHA, err := l.verifyHead(l.repo, l.workDir, l.branch, l.prURL)
+		if ctx.Err() != nil {
+			return reviewCanceled
+		}
+		if err != nil {
+			rlog.Error("failed to verify published head before review", "err", err)
+			return l.escalate(rlog, round, maxRounds, headUnverified)
+		}
+		rlog = rlog.With("head_sha", headSHA)
 
 		reviewPrompt, err := buildReviewPrompt(l.repoRoot, l.reviewerCfg.EffectiveSkill(), l.issue, l.prURL, l.branch, round, maxRounds)
 		if err == nil && provider == runner.ProviderAntigravity {
@@ -128,12 +144,23 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			"log_file", res.LogFile,
 		)
 
-		body := runner.FormatReviewComment(round, maxRounds, provider, model, res.Verdict, res.Summary, toFindings(res.Comments))
+		// The verdict only applies to headSHA. Local edits, a switched
+		// branch or an external push during review invalidate it.
+		if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA); !ok {
+			return outcome
+		}
+
+		body := runner.FormatReviewComment(round, maxRounds, provider, model, headSHA, res.Verdict, res.Summary, toFindings(res.Comments))
 		if err := l.comment(l.repo, l.prURL, body); err != nil {
 			rlog.Warn("failed to post review comment", "err", err)
 		}
 
 		if res.Verdict == runner.VerdictApprove {
+			// Query GitHub again immediately before Ready so only an
+			// approval of the current published head promotes the Draft.
+			if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA); !ok {
+				return outcome
+			}
 			if err := l.ready(l.repo, l.prURL); err != nil {
 				rlog.Error("failed to mark PR ready for review", "err", err)
 				return l.escalate(rlog, round, maxRounds, readyFailed)
@@ -152,6 +179,25 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 	}
 	// Unreachable: the final round always returns.
 	return reviewEscalated
+}
+
+// checkHead re-verifies that the clean local HEAD and the open Draft head are
+// still reviewedSHA. It reports ok=true when they are; otherwise it escalates
+// (or reports cancellation) and returns the terminal outcome.
+func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA string) (reviewOutcome, bool) {
+	sha, err := l.verifyHead(l.repo, l.workDir, l.branch, l.prURL)
+	if ctx.Err() != nil {
+		return reviewCanceled, false
+	}
+	if err != nil {
+		logger.Error("failed to re-verify published head after review", "err", err)
+		return l.escalate(logger, round, maxRounds, headChanged), false
+	}
+	if sha != reviewedSHA {
+		logger.Error("published head changed during review", "reviewed_sha", reviewedSHA, "current_sha", sha)
+		return l.escalate(logger, round, maxRounds, headChanged), false
+	}
+	return 0, true
 }
 
 // fix runs the coder with the review findings on the current branch and
@@ -205,6 +251,8 @@ const (
 	fixIncomplete   escalationReason = "the coder reported an unsuccessful fix"
 	wrongFixBranch  escalationReason = "the coder reported an unexpected branch"
 	pushFailed      escalationReason = "pushing review fixes failed"
+	headUnverified  escalationReason = "the local commit could not be verified as the published Draft head"
+	headChanged     escalationReason = "the branch or published head changed during review, so the reviewed commit is no longer current"
 )
 
 // escalate posts an escalation note, applies the needs-human-review label on

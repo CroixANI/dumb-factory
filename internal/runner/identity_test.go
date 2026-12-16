@@ -425,3 +425,75 @@ func TestVerifyCheckoutRealGit(t *testing.T) {
 		t.Error("expected protected branch error")
 	}
 }
+
+func TestVerifyReviewHead(t *testing.T) {
+	const prURL = "https://github.com/o/r/pull/7"
+
+	t.Run("matching clean checkout and Draft head", func(t *testing.T) {
+		gh := prGH(t, goodPR())
+		git := cleanGit("1")
+		installFakes(t, gh, git)
+		sha, err := VerifyReviewHead("o/r", "/w", "feat/x", prURL)
+		if err != nil {
+			t.Fatalf("VerifyReviewHead: %v", err)
+		}
+		if sha != testSHA {
+			t.Errorf("sha = %q, want %q", sha, testSHA)
+		}
+		assertNoWrites(t, gh, git)
+	})
+
+	prMutations := map[string]func(*prJSON){
+		"external push":  func(p *prJSON) { p.HeadRefOid = strings.Repeat("f", 40) },
+		"ready PR":       func(p *prJSON) { p.IsDraft = false },
+		"closed PR":      func(p *prJSON) { p.State = "CLOSED" },
+		"renamed branch": func(p *prJSON) { p.HeadRefName = "feat/y" },
+	}
+	for name, m := range prMutations {
+		t.Run("refuses "+name, func(t *testing.T) {
+			p := goodPR()
+			m(&p)
+			gh := prGH(t, p)
+			git := cleanGit("1")
+			installFakes(t, gh, git)
+			if _, err := VerifyReviewHead("o/r", "/w", "feat/x", prURL); err == nil {
+				t.Fatal("expected error")
+			}
+			assertNoWrites(t, gh, git)
+		})
+	}
+
+	checkoutCases := map[string]struct {
+		branch string
+		state  gitState
+	}{
+		"local edits":     {"feat/x", func() gitState { s := cleanState("1"); s.status = " M main.go"; return s }()},
+		"switched branch": {"feat/x", func() gitState { s := cleanState("1"); s.ref = "refs/heads/feat/y"; return s }()},
+		"detached HEAD":   {"feat/x", func() gitState { s := cleanState("1"); s.ref = ""; return s }()},
+		"empty branch":    {"", cleanState("1")},
+	}
+	for name, c := range checkoutCases {
+		t.Run("refuses "+name, func(t *testing.T) {
+			gh := prGH(t, goodPR())
+			git := fakeGit(c.state)
+			installFakes(t, gh, git)
+			if _, err := VerifyReviewHead("o/r", "/w", c.branch, prURL); err == nil {
+				t.Fatal("expected error")
+			}
+			if len(gh.calls) != 0 {
+				t.Errorf("gh must not be queried for an unverified checkout: %v", gh.calls)
+			}
+			assertNoWrites(t, gh, git)
+		})
+	}
+
+	t.Run("failed head lookup refuses", func(t *testing.T) {
+		gh := &fakeRunner{respond: func([]string) (string, error) { return "", errors.New("api down") }}
+		git := cleanGit("1")
+		installFakes(t, gh, git)
+		if _, err := VerifyReviewHead("o/r", "/w", "feat/x", prURL); err == nil {
+			t.Fatal("expected error")
+		}
+		assertNoWrites(t, gh, git)
+	})
+}

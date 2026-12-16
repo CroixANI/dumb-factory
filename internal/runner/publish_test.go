@@ -306,10 +306,11 @@ func TestGHPRHelpers(t *testing.T) {
 
 func TestFormatReviewComment(t *testing.T) {
 	t.Run("approve with zero comments", func(t *testing.T) {
-		got := FormatReviewComment(1, 3, "claude", "opus", "approve", "Looks good.", nil)
+		got := FormatReviewComment(1, 3, "claude", "opus", testSHA, "approve", "Looks good.", nil)
 		for _, want := range []string{
 			"round 1/3",
 			"**Reviewer:** claude (opus)",
+			"**Reviewed commit:** `" + testSHA + "`",
 			"**Verdict:** ✅ approve",
 			"Looks good.",
 			"_No findings._",
@@ -324,7 +325,7 @@ func TestFormatReviewComment(t *testing.T) {
 	})
 
 	t.Run("request_changes with file:line severity bullets", func(t *testing.T) {
-		got := FormatReviewComment(2, 3, "codex", "", "request_changes", "Fix bugs.", []ReviewFinding{
+		got := FormatReviewComment(2, 3, "codex", "", "not-a-sha", "request_changes", "Fix bugs.", []ReviewFinding{
 			{File: "internal/runner/publish.go", Line: 42, Severity: "error", Comment: "nil\npointer"},
 			{File: "README.md", Severity: "nit", Comment: "typo"},
 			{Comment: "missing tests"},
@@ -342,8 +343,8 @@ func TestFormatReviewComment(t *testing.T) {
 				t.Errorf("missing %q in:\n%s", want, got)
 			}
 		}
-		if strings.Contains(got, "_No findings._") {
-			t.Errorf("unexpected no-findings marker:\n%s", got)
+		if strings.Contains(got, "_No findings._") || strings.Contains(got, "Reviewed commit") {
+			t.Errorf("unexpected no-findings marker or invalid commit line:\n%s", got)
 		}
 	})
 }
