@@ -11,6 +11,7 @@ In `release/0.0.4`, `SubprocessReviewer` gained multi-harness support (`claude`,
 - Add automatic PR attribution in host-side `runner.PublishPR`: apply an `agent:<provider>` label (e.g. `agent:claude`, `agent:antigravity`, `agent:codex`, created best-effort if missing) to every PR published by `dumb-factory`.
 - Update `.agents/skills/implement-issue/SKILL.md` and `.agents/skills/archive-milestone/SKILL.md` to include a `Co-Authored-By` git commit trailer matching the active coding agent so commit history displays dual avatars on GitHub.
 - Validate agent output, publication targets and the exact commit reviewed before promoting a Draft.
+- Check for merge conflicts before publishing, before review and Ready, and while waiting for merge. Route confirmed conflicts back to the coder.
 - Bound host commands, paginate GitHub data and recheck release eligibility immediately before closure.
 - **BREAKING** for scripts relying on unconditional success. `--once` returns 1 for failed batches and logs exit after idle work.
 
