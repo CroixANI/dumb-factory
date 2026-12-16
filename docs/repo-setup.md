@@ -12,7 +12,9 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 .agents/
   skills/
     implement-issue/
-      SKILL.md                  # Workflow skill passed explicitly via config.json
+      SKILL.md                  # Workflow skill passed explicitly via config.json (workflow_skill)
+    archive-milestone/
+      SKILL.md                  # Milestone archive skill passed explicitly via config.json (archive_skill)
     openspec/                   # OpenSpec core skills (when using OpenSpec)
     openspec-propose/
     openspec-apply-change/
@@ -45,6 +47,20 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
   "summary": "Concise summary of the implemented change."
 }
 ```
+
+### What `archive-milestone/SKILL.md` should cover
+
+`archive-milestone/SKILL.md` is the second explicitly invoked skill. With `auto_close_milestone` and `auto_archive_openspec` enabled, `dumb-factory` runs it (from the `archive_skill` path, default `.agents/skills/archive-milestone/SKILL.md`) when a `release/*` Milestone has no open issues but still references active OpenSpec changes. Like `implement-issue`, it is read from its configured path, so it needs no `.claude/skills/` symlink, and its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
+
+The skill should cover:
+
+- The same offline host-publish boundary: no `git fetch`, `git push`, `gh`, or `npx`/`openspec` CLI inside the sandbox, and no `git checkout main`. The coder branches with `git checkout -b spec/archive-milestone-<M> origin/main`, using the exact branch name from the prompt.
+- Canonical spec sync without the OpenSpec CLI:
+  - a new main spec `openspec/specs/<capability>/spec.md` starts with `# <capability> Specification`, keeps the delta's `## Purpose` verbatim, and lists requirements under `## Requirements`;
+  - an existing main spec gets `ADDED`/`MODIFIED`/`REMOVED`/`RENAMED` requirements applied in place, keeping untouched requirements;
+  - no delta headers (`## ADDED Requirements`, `# Spec Delta`, …) may remain.
+- Moving each change with `git mv` to `openspec/changes/archive/YYYY-MM-DD-<name>/`.
+- The same `AGENTS.md` verification checks, a clean commit, and the same JSON output as `implement-issue` (`prUrl: null`, no `Closes #` because there is no issue). The host opens the PR on the Milestone, waits for a human to merge it, and only then closes the Milestone.
 
 ### PR Milestone and Development links
 
