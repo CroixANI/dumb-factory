@@ -175,12 +175,12 @@ The reviewer is enabled when `reviewer` is present with a non-empty `provider` o
 
 ### `Reviewer` Interface & Harness Adapters
 
-`internal/runner/reviewer.go` defines `Reviewer.Review(ctx, prompt, workDir) (*ReviewResult, error)`, where `ReviewResult` holds `verdict` (`approve` | `request_changes`), `summary`, and `comments` (`file`, `line`, `severity`, `comment`). `SubprocessReviewer` pipes the prompt on stdin, enforces `ReviewerTimeout` (15 minutes), saves a per-round transcript (`review-issue-<N>-round-<R>`) in `log_dir`, and parses the output with `ParseReviewOutput` (harness JSON envelope or direct JSON). Every adapter runs **read-only** and only reports findings; the coder applies fixes.
+`internal/runner/reviewer.go` defines `Reviewer.Review(ctx, prompt, workDir) (*ReviewResult, error)`, where `ReviewResult` holds `verdict` (`approve` | `request_changes`), `summary`, and `comments` (`file`, `line`, `severity`, `comment`). `SubprocessReviewer` uses stdin for Claude and Codex and one `-p=<prompt>` argument for agy (visible to local process inspection, omitted from logged arguments), enforces `ReviewerTimeout` (15 minutes), saves a per-round transcript (`review-issue-<N>-round-<R>`) in `log_dir`, and parses the output with `ParseReviewOutput` (harness JSON envelope or direct JSON). Every adapter runs **read-only** and only reports findings; the coder applies fixes.
 
 | Provider | Default binary | Headless read-only invocation |
 |---|---|---|
 | `claude` | `claude` | `claude -p --output-format json --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` |
-| `antigravity` / `agy` | `agy` | `agy -p --output-format json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` |
+| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` |
 | `codex` | `codex` | `codex exec -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (temp files removed after the run) |
 
 ### Draft PR Review/Fix Loop
