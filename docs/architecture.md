@@ -276,7 +276,7 @@ sequenceDiagram
     opt auto_close_features
         DF->>GH: List all issues (open + closed)
         loop Each open type:feature issue F
-            DF->>GH: GraphQL subIssues of F (best-effort)
+            DF->>GH: GraphQL subIssues of F (all pages; failure keeps F open)
             DF->>DF: Children = body checklist "- [ ] #N" + "Part of #F" + subIssues
             alt No child tasks
                 DF->>DF: Skip (empty-feature guard)
@@ -328,6 +328,7 @@ sequenceDiagram
 
 - **Idle-only:** the reconciler runs inside the coordinator goroutine only when zero slots are active and the poll found no workable issue (and once more before exiting under `--once`). It never races with running workers or a partially merged batch.
 - **Empty-feature guard:** a Feature is closed only when at least one child task is found (checklist `- [ ] #N` / `- [x] #N`, `Part of #F` in other issues, or native sub-issues) and every child is `CLOSED`. Draft Features without children are skipped and logged.
+- **Complete GitHub data:** issue, PR, Milestone, archive PR, `blockedBy` and sub-issue queries follow every REST page and GraphQL cursor before any decision. Native references keep their repository, so a sub-issue or blocker in another repository is judged by its own state. If a query fails, hits the page cap or returns a page without a cursor, the host logs a warning and defers the affected issue, Feature or Milestone. It falls back to text references only when GitHub reports `blockedBy` or `subIssues` as an unsupported field.
 - **Eligible Milestones only:** titles must start with `release/`, and the Milestone must have `closed_issues > 0` and `open_issues == 0`, so new empty Milestones are never closed.
 - **Active-change check on `origin/main`:** OpenSpec change names are taken from the Milestone description and its Feature bodies (`openspec/changes/<name>`, excluding `archive`). Changes already archived manually are absent from `origin/main`, so the Milestone closes directly without an archive PR.
 - **Duplicate archive PR reuse:** archive PRs always use branch `spec/archive-milestone-<M>` and worktree `archive-milestone-<M>`. After a restart an existing open PR on that branch is reused, so no second coder run or PR is created.
@@ -431,7 +432,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 - **Review cost:** each review round runs a reviewer (up to `ReviewerTimeout`, 15 minutes) and, on `request_changes`, another coder run, so `max_rounds` bounds the extra time and cost per issue.
 - **Archive PR wait blocks dispatch:** the lifecycle reconciler runs in the coordinator goroutine, so while it waits for an archive PR to merge no new issues are dispatched. This is normally harmless because an eligible Milestone has no open issues left.
 - **One repository per process:** each process targets one `repo` from its config file; running multiple repositories requires separate processes with `--config <path>`. Their runtime directories are isolated automatically.
-- **Operational bounds:** `gh issue list` and `gh pr list` fetch up to 100 open items per poll; each coder run is capped at `CoderTimeout` (30 minutes); each occupied slot polls `gh pr view` every `poll_interval`.
+- **Operational bounds:** open issues and open PRs are fetched page by page (100 per page, at most 100 pages) on each poll; each coder run is capped at `CoderTimeout` (30 minutes); each occupied slot polls `gh pr view` every `poll_interval`.
 - **Hard kills leave files behind:** after `SIGKILL` or power loss the run directory stays in the cache directory until removed manually (stale worktree metadata is pruned on the next start).
 - **Zero external Go dependencies:** the codebase strictly uses the Go standard library (`go.mod` has no `require` dependencies) and must cross-compile for Linux, macOS, and Windows.
 

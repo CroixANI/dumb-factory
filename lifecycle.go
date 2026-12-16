@@ -26,15 +26,16 @@ const featureLabel = "type:feature"
 type lifecycleDeps struct {
 	// listAllIssues returns open and closed issues of the repository.
 	listAllIssues func(ctx context.Context) ([]github.Issue, error)
-	// subIssues returns native GitHub sub-issue numbers of a Feature
-	// (best-effort; errors are logged and ignored).
-	subIssues func(ctx context.Context, featureNumber int) ([]int, error)
+	// subIssues returns every native GitHub sub-issue of a Feature. An error
+	// wrapping github.ErrUnsupported falls back to textual children; any
+	// other error keeps the Feature open.
+	subIssues func(ctx context.Context, featureNumber int) ([]github.RelatedIssue, error)
 	// closeIssue closes an issue after posting comment.
 	closeIssue func(ctx context.Context, number int, comment string) error
 	// listMilestones returns open release/* Milestones.
 	listMilestones func(ctx context.Context) ([]github.MilestoneInfo, error)
 	// listMilestoneIssues returns open and closed issues of a Milestone.
-	listMilestoneIssues func(ctx context.Context, title string) ([]github.Issue, error)
+	listMilestoneIssues func(ctx context.Context, ms github.MilestoneInfo) ([]github.Issue, error)
 	// closeMilestone closes a Milestone by number.
 	closeMilestone func(ctx context.Context, number int) error
 	// syncOriginMain refreshes origin/main on the host.
@@ -60,7 +61,10 @@ type lifecycleManager struct {
 	autoArchiveOpenSpec bool
 	poll                time.Duration
 	logger              *slog.Logger
-	deps                lifecycleDeps
+	// owner and repo identify the configured repository so native
+	// sub-issues of other repositories are not confused with local issues.
+	owner, repo string
+	deps        lifecycleDeps
 	// now returns the current time; defaults to time.Now.
 	now func() time.Time
 	// cooldowns maps Milestone number to the time before which it is skipped.
@@ -130,12 +134,28 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) bool {
 			continue
 		}
 		var subs []int
+		var foreignOpen []string
 		if m.deps.subIssues != nil {
 			s, serr := m.deps.subIssues(ctx, feature.Number)
-			if serr != nil {
-				logger.Debug("lifecycle: sub-issue lookup failed; ignoring", "feature", feature.Number, "err", serr)
-			} else {
-				subs = s
+			if ctx.Err() != nil {
+				return changed
+			}
+			switch {
+			case errors.Is(serr, github.ErrUnsupported):
+				logger.Debug("lifecycle: native sub-issues unsupported; using textual children",
+					"feature", feature.Number, "err", serr)
+			case serr != nil:
+				logger.Warn("lifecycle: sub-issue data incomplete; keeping feature open",
+					"feature", feature.Number, "err", serr)
+				continue
+			default:
+				for _, sub := range s {
+					if sub.InRepo(m.owner, m.repo) {
+						subs = append(subs, sub.Number)
+					} else if !strings.EqualFold(sub.State, "CLOSED") {
+						foreignOpen = append(foreignOpen, sub.Ref(m.owner, m.repo))
+					}
+				}
 			}
 		}
 		children := github.ExtractFeatureChildTasks(feature, issues, subs)
@@ -149,6 +169,11 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) bool {
 			if !ok || !strings.EqualFold(child.State, "CLOSED") {
 				open = append(open, n)
 			}
+		}
+		if len(foreignOpen) > 0 {
+			logger.Info("lifecycle: feature still has open sub-issues in other repositories",
+				"feature", feature.Number, "open_children", foreignOpen)
+			continue
 		}
 		if len(open) > 0 {
 			logger.Info("lifecycle: feature still has open child tasks",
@@ -280,7 +305,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 // activeChanges returns the OpenSpec changes referenced by ms (description and
 // Feature bodies) that still exist under openspec/changes/ on origin/main.
 func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.MilestoneInfo) ([]string, error) {
-	issues, err := m.deps.listMilestoneIssues(ctx, ms.Title)
+	issues, err := m.deps.listMilestoneIssues(ctx, ms)
 	if err != nil {
 		return nil, fmt.Errorf("list milestone issues: %w", err)
 	}
@@ -347,12 +372,14 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 		autoArchiveOpenSpec: cfg.AutoArchiveOpenSpec,
 		poll:                poll,
 		logger:              logger,
+		owner:               owner,
+		repo:                repo,
 		deps: lifecycleDeps{
 			listAllIssues: func(ctx context.Context) ([]github.Issue, error) {
 				return github.ListAllIssues(ctx, owner, repo)
 			},
-			subIssues: func(ctx context.Context, n int) ([]int, error) {
-				return github.SubIssueNumbers(ctx, owner, repo, n)
+			subIssues: func(ctx context.Context, n int) ([]github.RelatedIssue, error) {
+				return github.SubIssues(ctx, owner, repo, n)
 			},
 			closeIssue: func(ctx context.Context, n int, comment string) error {
 				return github.CloseIssueWithComment(ctx, owner, repo, n, comment)
@@ -360,8 +387,8 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 			listMilestones: func(ctx context.Context) ([]github.MilestoneInfo, error) {
 				return github.ListOpenReleaseMilestones(ctx, owner, repo)
 			},
-			listMilestoneIssues: func(ctx context.Context, title string) ([]github.Issue, error) {
-				return github.ListIssuesByMilestone(ctx, owner, repo, title)
+			listMilestoneIssues: func(ctx context.Context, ms github.MilestoneInfo) ([]github.Issue, error) {
+				return github.ListIssuesByMilestone(ctx, owner, repo, ms.Number)
 			},
 			closeMilestone: func(ctx context.Context, n int) error { return github.CloseMilestone(ctx, owner, repo, n) },
 			syncOriginMain: func(ctx context.Context) error { return runner.SyncOriginMain(ctx, repoRoot, logger) },

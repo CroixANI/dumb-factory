@@ -1,0 +1,249 @@
+package github
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// restPerPage is the page size requested from GitHub REST list endpoints.
+const restPerPage = 100
+
+// maxPages bounds every paginated query. Reaching it means the result set is
+// larger than the host is prepared to reconcile, so the query reports
+// ErrIncomplete instead of returning a partial list.
+const maxPages = 100
+
+// ErrIncomplete reports that a paginated GitHub query could not be followed
+// to exhaustion (missing cursor, page limit, absent data). Callers must defer
+// decisions that depend on the result instead of acting on partial data.
+var ErrIncomplete = errors.New("incomplete GitHub result")
+
+// ErrUnsupported reports that GitHub explicitly does not support a native
+// relationship field (such as Issue.blockedBy or Issue.subIssues). Callers may
+// fall back to textual relationships only for this error.
+var ErrUnsupported = errors.New("native relationship unsupported")
+
+// RelatedIssue identifies an issue returned by a native GitHub relationship,
+// keeping its repository so cross-repository references are not confused
+// with same-numbered issues of the configured repository.
+type RelatedIssue struct {
+	// Repo is the "owner/name" of the issue's repository.
+	Repo string
+	// Number is the issue number within Repo.
+	Number int
+	// State is the authoritative issue state reported by GitHub (OPEN/CLOSED).
+	State string
+}
+
+// IsOpen reports whether r is OPEN.
+func (r RelatedIssue) IsOpen() bool {
+	return strings.EqualFold(r.State, "OPEN")
+}
+
+// InRepo reports whether r belongs to owner/repo (case-insensitive). An empty
+// Repo is treated as belonging to the configured repository.
+func (r RelatedIssue) InRepo(owner, repo string) bool {
+	return r.Repo == "" || strings.EqualFold(r.Repo, owner+"/"+repo)
+}
+
+// Ref returns "#N" for issues of owner/repo and "other/repo#N" otherwise.
+func (r RelatedIssue) Ref(owner, repo string) string {
+	if r.InRepo(owner, repo) {
+		return "#" + strconv.Itoa(r.Number)
+	}
+	return r.Repo + "#" + strconv.Itoa(r.Number)
+}
+
+// restList fetches every page of the REST list endpoint path (which may
+// already carry a query string) and decodes the concatenated items. It stops
+// after the first page shorter than restPerPage. Any failed or malformed page
+// aborts the whole listing so callers never see a partial result.
+func restList[T any](ctx context.Context, path string) ([]T, error) {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	var all []T
+	for page := 1; page <= maxPages; page++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		url := fmt.Sprintf("%s%sper_page=%d&page=%d", path, sep, restPerPage, page)
+		out, err := ghRunner(ctx, "api", url)
+		if err != nil {
+			return nil, fmt.Errorf("gh api %s: %w", url, err)
+		}
+		var items []T
+		if strings.TrimSpace(out) != "" {
+			if err := json.Unmarshal([]byte(out), &items); err != nil {
+				return nil, fmt.Errorf("parse %s: %w", url, err)
+			}
+		}
+		all = append(all, items...)
+		if len(items) < restPerPage {
+			return all, nil
+		}
+	}
+	return nil, fmt.Errorf("%s: more than %d pages: %w", path, maxPages, ErrIncomplete)
+}
+
+// pageInfo is the GraphQL connection cursor block.
+type pageInfo struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+// graphQLError is one entry of a GraphQL "errors" array.
+type graphQLError struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+// graphQLPage runs query with vars and an optional endCursor variable, then
+// decodes the response "data" into data. GraphQL errors become Go errors;
+// errors stating that field does not exist become ErrUnsupported.
+func graphQLPage(ctx context.Context, query string, vars map[string]string, cursor, field string, data any) error {
+	args := []string{"api", "graphql", "-f", "query=" + query}
+	for _, k := range sortedKeys(vars) {
+		args = append(args, "-F", k+"="+vars[k])
+	}
+	if cursor != "" {
+		args = append(args, "-f", "endCursor="+cursor)
+	}
+	out, err := ghRunner(ctx, args...)
+	if err != nil {
+		if unsupportedField(err.Error(), field) {
+			return fmt.Errorf("graphql %s: %w: %w", field, ErrUnsupported, err)
+		}
+		return fmt.Errorf("graphql %s: %w", field, err)
+	}
+	var resp struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []graphQLError  `json:"errors"`
+	}
+	if err := json.Unmarshal([]byte(out), &resp); err != nil {
+		return fmt.Errorf("parse graphql %s: %w", field, err)
+	}
+	if len(resp.Errors) > 0 {
+		for _, e := range resp.Errors {
+			if strings.EqualFold(e.Type, "undefinedField") || unsupportedField(e.Message, field) {
+				return fmt.Errorf("graphql %s: %w: %s", field, ErrUnsupported, e.Message)
+			}
+		}
+		return fmt.Errorf("graphql %s error: %s", field, resp.Errors[0].Message)
+	}
+	if len(resp.Data) == 0 || string(resp.Data) == "null" {
+		return fmt.Errorf("graphql %s: no data: %w", field, ErrIncomplete)
+	}
+	if err := json.Unmarshal(resp.Data, data); err != nil {
+		return fmt.Errorf("parse graphql %s: %w", field, err)
+	}
+	return nil
+}
+
+// unsupportedField reports whether msg is GitHub's schema error for a
+// missing field.
+func unsupportedField(msg, field string) bool {
+	return strings.Contains(msg, "'"+field+"'") && strings.Contains(msg, "doesn't exist on type")
+}
+
+// nextCursor validates info and returns the cursor of the next page, or ""
+// when the connection is exhausted.
+func nextCursor(info pageInfo, field string, page int) (string, error) {
+	if !info.HasNextPage {
+		return "", nil
+	}
+	if info.EndCursor == "" {
+		return "", fmt.Errorf("graphql %s: next page without cursor: %w", field, ErrIncomplete)
+	}
+	if page >= maxPages {
+		return "", fmt.Errorf("graphql %s: more than %d pages: %w", field, maxPages, ErrIncomplete)
+	}
+	return info.EndCursor, nil
+}
+
+// relatedNode is a GraphQL issue node carrying its repository.
+type relatedNode struct {
+	Number     int    `json:"number"`
+	State      string `json:"state"`
+	Repository *struct {
+		NameWithOwner string `json:"nameWithOwner"`
+	} `json:"repository"`
+}
+
+func (n relatedNode) related() RelatedIssue {
+	r := RelatedIssue{Number: n.Number, State: strings.ToUpper(n.State)}
+	if n.Repository != nil {
+		r.Repo = n.Repository.NameWithOwner
+	}
+	return r
+}
+
+// issueConnection fetches every page of the Issue connection field (for
+// example "blockedBy" or "subIssues") of issue number in owner/repo.
+func issueConnection(ctx context.Context, owner, repo string, number int, field string) ([]RelatedIssue, error) {
+	query := fmt.Sprintf(`query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      %s(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { number state repository { nameWithOwner } }
+      }
+    }
+  }
+}`, field)
+	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(number)}
+
+	var out []RelatedIssue
+	cursor := ""
+	for page := 1; ; page++ {
+		// The connection field name is dynamic, so decode it in two steps.
+		var raw struct {
+			Repository *struct {
+				Issue map[string]json.RawMessage `json:"issue"`
+			} `json:"repository"`
+		}
+		if err := graphQLPage(ctx, query, vars, cursor, field, &raw); err != nil {
+			return nil, err
+		}
+		if raw.Repository == nil || raw.Repository.Issue == nil {
+			return nil, fmt.Errorf("graphql %s of #%d: issue missing: %w", field, number, ErrIncomplete)
+		}
+		connRaw, ok := raw.Repository.Issue[field]
+		if !ok || string(connRaw) == "null" {
+			return nil, fmt.Errorf("graphql %s of #%d: connection missing: %w", field, number, ErrIncomplete)
+		}
+		var conn struct {
+			PageInfo pageInfo      `json:"pageInfo"`
+			Nodes    []relatedNode `json:"nodes"`
+		}
+		if err := json.Unmarshal(connRaw, &conn); err != nil {
+			return nil, fmt.Errorf("parse graphql %s: %w", field, err)
+		}
+		for _, n := range conn.Nodes {
+			out = append(out, n.related())
+		}
+		next, err := nextCursor(conn.PageInfo, field, page)
+		if err != nil {
+			return nil, err
+		}
+		if next == "" {
+			return out, nil
+		}
+		cursor = next
+	}
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}
