@@ -171,11 +171,7 @@ func run() int {
 	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger); lm.enabled() {
 		p.onIdle = lm.onIdle
 	}
-	p.run(ctx)
-
-	if *onceFlag && ctx.Err() == nil {
-		logger.Info("completed single-batch run (--once); exiting")
-	} else {
+	if !p.run(ctx) {
 		logger.Info("shutting down")
 	}
 	return 0
@@ -227,10 +223,16 @@ type pool struct {
 	now func() time.Time
 }
 
+// onceExitMessage is logged exactly once when a --once run finishes, after
+// all workers drained and idle reconciliation completed.
+const onceExitMessage = "completed single-batch run (--once); exiting"
+
 // run executes the coordinator loop until ctx is canceled (or, under once,
 // until the single batch finishes). It always waits for every dispatched
-// worker to return before returning itself.
-func (p *pool) run(ctx context.Context) {
+// worker to return before returning itself. It reports whether it already
+// logged the final --once exit message, which happens only after idle
+// reconciliation so the exit log is always the last pool message.
+func (p *pool) run(ctx context.Context) bool {
 	logger := p.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -255,7 +257,8 @@ func (p *pool) run(ctx context.Context) {
 	finish := func(d workerDone) {
 		delete(active, d.issue)
 		busy[d.slot] = false
-		if d.failed && ctx.Err() == nil {
+		// Under once a failed issue is never retried, so no cooldown applies.
+		if d.failed && ctx.Err() == nil && !p.once {
 			until := now().Add(p.poll)
 			cooldowns[d.issue] = until
 			logger.Warn("issue placed on cooldown after failure",
@@ -267,12 +270,12 @@ func (p *pool) run(ctx context.Context) {
 	for {
 		stopping := ctx.Err() != nil
 		if stopping && len(active) == 0 {
-			return
+			return false
 		}
 		if p.once && batchDone && len(active) == 0 {
 			// The dispatched batch drained: reconcile once before exiting.
 			p.idle(ctx)
-			return
+			return p.logOnceExit(ctx, logger)
 		}
 
 		// waitPoll reports whether to wake up after poll to try dispatching.
@@ -283,10 +286,10 @@ func (p *pool) run(ctx context.Context) {
 				batchDone = true
 				if dispatched == 0 {
 					if ok {
-						logger.Info("no workable open issues (--once); exiting")
+						logger.Info("no workable open issues (--once)")
 						p.idle(ctx)
 					}
-					return
+					return p.logOnceExit(ctx, logger)
 				}
 				continue
 			}
@@ -327,6 +330,16 @@ func (p *pool) run(ctx context.Context) {
 	}
 }
 
+// logOnceExit logs the final --once exit message unless ctx was canceled (the
+// caller then logs a shutdown instead) and reports whether it logged.
+func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	logger.Info(onceExitMessage)
+	return true
+}
+
 // idle invokes onIdle when set and ctx is still live, reporting whether it
 // changed GitHub state. It must only be called with zero active workers.
 func (p *pool) idle(ctx context.Context) bool {
@@ -356,7 +369,7 @@ func (p *pool) dispatch(
 	claims, err := p.fetchClaims()
 	if err != nil {
 		// Never dispatch without claim info: it could duplicate an open PR.
-		logger.Error("open PR claim fetch failed; backing off", "err", err, "wait", p.poll.String())
+		p.logFetchFailure(logger, "open PR claim fetch failed", err)
 		return 0, false
 	}
 
@@ -385,7 +398,7 @@ func (p *pool) dispatch(
 
 	issues, err := p.fetchIssues(exclude, free)
 	if err != nil {
-		logger.Error("issue fetch failed; backing off", "err", err, "wait", p.poll.String())
+		p.logFetchFailure(logger, "issue fetch failed", err)
 		return 0, false
 	}
 
@@ -425,6 +438,17 @@ func (p *pool) dispatch(
 		}(slot, issue)
 	}
 	return started, true
+}
+
+// logFetchFailure logs a failed discovery fetch. Only continuous mode schedules
+// a retry after the poll interval, so only it announces a backoff; --once
+// never retries and must not promise one.
+func (p *pool) logFetchFailure(logger *slog.Logger, msg string, err error) {
+	if p.once {
+		logger.Error(msg+" (--once); not retrying", "err", err)
+		return
+	}
+	logger.Error(msg+"; backing off", "err", err, "wait", p.poll.String())
 }
 
 // issueWorker holds the dependencies used to process a single issue inside an
@@ -476,7 +500,8 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	}()
 	logger.Info("prepared worktree", "worktree", dir)
 
-	resp, err := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger).Run(ctx, prompt, dir)
+	coder := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger)
+	resp, err := coder.Run(ctx, prompt, dir)
 	if err != nil {
 		logger.Error("coder run failed", "err", err)
 		return false
@@ -504,17 +529,18 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 
 	if prURL == "" {
 		publishedURL, pubErr := runner.PublishPR(runner.PublishOptions{
-			Repo:        w.cfg.Repo,
-			WorkDir:     dir,
-			Branch:      branch,
-			IssueNumber: issue.Number,
-			IssueTitle:  issue.Title,
-			Milestone:   issue.MilestoneTitle(),
-			Title:       deref(resp.PRTitle),
-			Body:        deref(resp.PRBody),
-			Summary:     resp.Summary,
-			Draft:       reviewEnabled(w.cfg),
-			Logger:      logger,
+			Repo:          w.cfg.Repo,
+			WorkDir:       dir,
+			Branch:        branch,
+			IssueNumber:   issue.Number,
+			IssueTitle:    issue.Title,
+			Milestone:     issue.MilestoneTitle(),
+			Title:         deref(resp.PRTitle),
+			Body:          deref(resp.PRBody),
+			Summary:       resp.Summary,
+			Draft:         reviewEnabled(w.cfg),
+			CoderProvider: coder.EffectiveProvider(),
+			Logger:        logger,
 		})
 		if pubErr != nil {
 			logger.Error("failed to publish PR from host", "branch", branch, "err", pubErr)
@@ -550,9 +576,12 @@ func reviewEnabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Reviewer.Enabled()
 }
 
-// newCoder returns the configured coder subprocess for one run.
+// newCoder returns the configured coder subprocess for one run. It is used
+// for both the initial implementation and review fixes, so both run on the
+// configured coder provider.
 func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
 	return &runner.SubprocessCoder{
+		Provider:       w.cfg.Coder.EffectiveProvider(),
 		Binary:         w.cfg.Coder.EffectiveBinary(),
 		Model:          w.cfg.Coder.Model,
 		Effort:         w.cfg.Coder.Effort,

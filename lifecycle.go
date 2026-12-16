@@ -419,14 +419,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	}
 	logger.Info("prepared archive worktree", "worktree", dir)
 
-	coder := &runner.SubprocessCoder{
-		Binary:   a.cfg.Coder.EffectiveBinary(),
-		Model:    a.cfg.Coder.Model,
-		Effort:   a.cfg.Coder.Effort,
-		LogDir:   a.logDir,
-		RunLabel: name,
-		Logger:   logger,
-	}
+	coder := a.newCoder(name, logger)
 	resp, err := coder.Run(ctx, prompt, dir)
 	if err != nil {
 		return "", fmt.Errorf("archive coder run: %w", err)
@@ -448,21 +441,36 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	}
 
 	prURL, err := runner.PublishPR(runner.PublishOptions{
-		Repo:        a.cfg.Repo,
-		WorkDir:     dir,
-		Branch:      branch,
-		IssueNumber: 0,
-		IssueTitle:  "spec: archive OpenSpec changes for " + ms.Title,
-		Milestone:   ms.Title,
-		Title:       deref(resp.PRTitle),
-		Body:        deref(resp.PRBody),
-		Summary:     resp.Summary,
-		Logger:      logger,
+		Repo:          a.cfg.Repo,
+		WorkDir:       dir,
+		Branch:        branch,
+		IssueNumber:   0,
+		IssueTitle:    "spec: archive OpenSpec changes for " + ms.Title,
+		Milestone:     ms.Title,
+		Title:         deref(resp.PRTitle),
+		Body:          deref(resp.PRBody),
+		Summary:       resp.Summary,
+		CoderProvider: coder.EffectiveProvider(),
+		Logger:        logger,
 	})
 	if err != nil {
 		return "", fmt.Errorf("publish archive PR: %w", err)
 	}
 	return prURL, nil
+}
+
+// newCoder returns the archive coder subprocess using the configured coder
+// provider, binary, model and effort.
+func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
+	return &runner.SubprocessCoder{
+		Provider: a.cfg.Coder.EffectiveProvider(),
+		Binary:   a.cfg.Coder.EffectiveBinary(),
+		Model:    a.cfg.Coder.Model,
+		Effort:   a.cfg.Coder.Effort,
+		LogDir:   a.logDir,
+		RunLabel: runLabel,
+		Logger:   logger,
+	}
 }
 
 // buildArchivePrompt reads the archive skill from repoRoot and appends the
