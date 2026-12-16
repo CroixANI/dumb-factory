@@ -98,6 +98,13 @@ func (s *SubprocessCoder) provider() string {
 	return normalizeProvider(s.Provider, "")
 }
 
+// EffectiveProvider returns the canonical provider this coder runs ("claude",
+// "antigravity" or "codex"), resolved exactly as Run resolves it. Unknown
+// explicit providers are returned lower-cased; Run rejects them.
+func (s *SubprocessCoder) EffectiveProvider() string {
+	return s.provider()
+}
+
 // buildInvocation prepares the command for the configured provider. For codex
 // it creates a temporary directory containing the schema file; the caller must
 // call inv.cleanup().
