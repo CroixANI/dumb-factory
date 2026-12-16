@@ -3,15 +3,12 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -31,6 +28,11 @@ const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Ba
 
 // coderJSONSchema is passed inline to the coder so it returns structured output.
 const coderJSONSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["status","prUrl","summary"]}`
+
+// coderStrictJSONSchema is the strict-mode variant of coderJSONSchema used
+// with codex --output-schema: every key is required, optional values are
+// nullable and no additional properties are allowed.
+const coderStrictJSONSchema = `{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["status","prUrl","branch","prTitle","prBody","summary"]}`
 
 // CoderResult is what we expect back from the coder's JSON output, enriched
 // with run metadata when available.
@@ -54,16 +56,22 @@ type Coder interface {
 	Run(ctx context.Context, prompt string, workDir string) (*CoderResult, error)
 }
 
-// SubprocessCoder invokes an external binary (e.g. "claude") as a subprocess.
-// It satisfies the Coder interface.
+// SubprocessCoder invokes a headless coding-agent CLI (claude, agy or codex)
+// as a subprocess. It satisfies the Coder interface.
 type SubprocessCoder struct {
-	// Binary is the path or name of the coder executable (e.g. "claude").
+	// Provider selects the harness: "claude", "antigravity"/"agy" or "codex".
+	// When empty it is inferred from Binary for known harness names and
+	// otherwise defaults to "claude".
+	Provider string
+	// Binary is the path or name of the coder executable. When empty the
+	// provider's default binary is used ("claude", "agy" or "codex").
 	Binary string
-	// AllowedTools overrides DefaultAllowedTools when non-empty.
+	// AllowedTools overrides DefaultAllowedTools when non-empty (claude only).
 	AllowedTools string
 	// Model, when non-empty, is forwarded to the coder CLI as --model.
 	Model string
-	// Effort, when non-empty, is forwarded to the coder CLI as --effort.
+	// Effort, when non-empty, is forwarded to the coder CLI as --effort
+	// (claude and agy only).
 	Effort string
 	// LogDir, when non-empty, receives a timestamped transcript file per run.
 	LogDir string
@@ -77,85 +85,105 @@ type SubprocessCoder struct {
 	SuppressStderr bool
 }
 
-// Run invokes the coder binary with the prompt on stdin and returns its parsed
-// JSON response. It enforces CoderTimeout via a context deadline.
+// provider resolves the canonical provider for this coder. An empty
+// Provider is inferred from Binary when it names a known harness and otherwise
+// defaults to "claude", preserving legacy configs with custom executables.
+func (s *SubprocessCoder) provider() string {
+	if strings.TrimSpace(s.Provider) == "" {
+		if p := normalizeProvider("", s.Binary); isKnownProvider(p) {
+			return p
+		}
+		return ProviderClaude
+	}
+	return normalizeProvider(s.Provider, "")
+}
+
+// buildInvocation prepares the command for the configured provider. For codex
+// it creates a temporary directory containing the schema file; the caller must
+// call inv.cleanup().
+func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, error) {
+	provider := s.provider()
+	inv := &harnessInvocation{provider: provider, binary: s.Binary}
+	if !isKnownProvider(provider) {
+		return nil, fmt.Errorf("unsupported coder provider %q (expected claude, antigravity/agy or codex)", provider)
+	}
+	if inv.binary == "" {
+		inv.binary = defaultProviderBinary(provider)
+	}
+
+	switch provider {
+	case ProviderClaude:
+		inv.args = s.buildArgs()
+	case ProviderAntigravity:
+		// The prompt is appended as a single -p=<prompt> argument at run time.
+		inv.args = appendModelEffort([]string{
+			"--output-format", "json",
+			"--json-schema", coderJSONSchema,
+			"--mode", "accept-edits",
+			"--sandbox",
+		}, s.Model, s.Effort)
+	case ProviderCodex:
+		dir, schemaPath, outPath, err := writeTempSchema(coderStrictJSONSchema)
+		if err != nil {
+			return nil, err
+		}
+		inv.tempDir = dir
+		inv.outPath = outPath
+		inv.args = codexExecArgs("workspace-write", schemaPath, outPath, workDir, s.Model)
+	}
+	return inv, nil
+}
+
+// Run invokes the coder harness with the supplied prompt and returns its
+// parsed JSON response. It enforces CoderTimeout via a context deadline.
+// Unsupported providers fail before any subprocess is spawned.
 func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string) (*CoderResult, error) {
 	logger := s.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
+	inv, err := s.buildInvocation(workDir)
+	if err != nil {
+		return nil, err
+	}
+	defer inv.cleanup()
+
 	runCtx, cancel := context.WithTimeout(ctx, CoderTimeout)
 	defer cancel()
 
-	args := s.buildArgs()
-
-	startedAt := time.Now()
 	logger.Info("starting coder subprocess",
-		"binary", s.Binary,
+		"provider", inv.provider,
+		"binary", inv.binary,
 		"work_dir", workDir,
 		"prompt_bytes", len(prompt),
 		"timeout", CoderTimeout.String(),
 	)
-	logger.Debug("coder subprocess arguments", "args", args)
+	logger.Debug("coder subprocess arguments", "args", inv.args)
 
-	cmd := exec.CommandContext(runCtx, s.Binary, args...)
-	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Dir = workDir
+	run := runHarness(runCtx, inv, prompt, workDir, "coder", s.RunLabel, s.SuppressStderr, logger)
 
-	var stdoutBuf, stderrBuf bytes.Buffer
-	cmd.Stdout = &stdoutBuf
-	if s.SuppressStderr {
-		cmd.Stderr = &stderrBuf // capture only for run log
-	} else {
-		cmd.Stderr = io.MultiWriter(os.Stderr, &stderrBuf) // stream live and capture for run log
-	}
-
-	done := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(HeartbeatInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-runCtx.Done():
-				return
-			case <-ticker.C:
-				logger.Info("coder still running",
-					"binary", s.Binary,
-					"label", s.RunLabel,
-					"elapsed", time.Since(startedAt).Round(time.Second).String(),
-				)
-			}
-		}
-	}()
-
-	runErr := cmd.Run()
-	close(done)
-	elapsed := time.Since(startedAt)
-
-	resp, parseErr := ParseCoderOutput(stdoutBuf.Bytes())
+	resp, parseErr := ParseCoderOutput(run.output)
 
 	logPath := ""
 	if s.LogDir != "" {
 		var saveErr error
-		logPath, saveErr = writeRunLog(s.LogDir, s.RunLabel, startedAt, elapsed, s.Binary, workDir, args, stdoutBuf.Bytes(), stderrBuf.Bytes(), runErr, parseErr)
+		logPath, saveErr = writeRunLog(s.LogDir, s.RunLabel, run.startedAt, run.elapsed, inv.binary, workDir, inv.args, run.logStdout, run.stderr, run.runErr, parseErr)
 		if saveErr != nil {
 			logger.Warn("failed to save coder run log", "dir", s.LogDir, "err", saveErr)
 		} else {
-			logger.Info("saved coder run log", "log_file", logPath, "duration", elapsed.Round(time.Millisecond).String())
+			logger.Info("saved coder run log", "log_file", logPath, "duration", run.elapsed.Round(time.Millisecond).String())
 		}
 	}
 
-	if runErr != nil {
+	if run.runErr != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%s timed out after %s (log=%s): %w", s.Binary, CoderTimeout, logPath, runErr)
+			return nil, fmt.Errorf("%s timed out after %s (log=%s): %w", inv.binary, CoderTimeout, logPath, run.runErr)
 		}
-		// If the process exited non-zero but still emitted a parseable error/result,
-		// surface the snippet to aid diagnosis.
-		snippet := truncate(strings.TrimSpace(stdoutBuf.String()), 400)
-		return nil, fmt.Errorf("%s exited after %s (log=%s, stdout=%q): %w", s.Binary, elapsed.Round(time.Millisecond), logPath, snippet, runErr)
+		// If the process exited non-zero but still emitted output, surface
+		// the snippet to aid diagnosis.
+		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)
+		return nil, fmt.Errorf("%s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr)
 	}
 
 	if parseErr != nil {
@@ -164,13 +192,13 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 
 	resp.LogFile = logPath
 	if resp.DurationMS == 0 {
-		resp.DurationMS = elapsed.Milliseconds()
+		resp.DurationMS = run.elapsed.Milliseconds()
 	}
 	return resp, nil
 }
 
-// buildArgs returns the CLI arguments for a coder run, forwarding optional
-// Model and Effort settings only when configured.
+// buildArgs returns the Claude Code CLI arguments for a coder run, forwarding
+// optional Model and Effort settings only when configured.
 func (s *SubprocessCoder) buildArgs() []string {
 	allowedTools := s.AllowedTools
 	if allowedTools == "" {
@@ -198,106 +226,59 @@ func appendModelEffort(args []string, model, effort string) []string {
 	return args
 }
 
-// claudeEnvelope mirrors the JSON envelope produced by `claude -p --output-format json`.
-type claudeEnvelope struct {
-	Type             string          `json:"type"`
-	Subtype          string          `json:"subtype"`
-	IsError          bool            `json:"is_error"`
-	DurationMS       int64           `json:"duration_ms"`
-	NumTurns         int             `json:"num_turns"`
-	TotalCostUSD     float64         `json:"total_cost_usd"`
-	SessionID        string          `json:"session_id"`
-	Result           string          `json:"result"`
-	StructuredOutput json.RawMessage `json:"structured_output"`
-
-	// Direct CoderResult fields (for non-envelope coders or tests).
-	Status  string  `json:"status"`
-	PRUrl   *string `json:"prUrl"`
-	Branch  *string `json:"branch"`
-	PRTitle *string `json:"prTitle"`
-	PRBody  *string `json:"prBody"`
-	Summary string  `json:"summary"`
-}
-
 // ParseCoderOutput parses raw coder stdout into a CoderResult.
-// It supports both Claude Code's `--output-format json` envelope (extracting
-// `structured_output` or JSON inside `result`) and a direct CoderResult object.
+// It supports CLI `--output-format json` envelopes (extracting
+// `structured_output` or JSON inside `result`) and a direct CoderResult
+// object. Error envelopes are rejected before any success data is read, and
+// the payload must contain a valid status, a present (possibly null) prUrl
+// and a non-empty summary.
 func ParseCoderOutput(raw []byte) (*CoderResult, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	idx := strings.Index(trimmed, "{")
-	if idx < 0 {
-		return nil, fmt.Errorf("no JSON object in coder output: %s", truncate(trimmed, 400))
+	dec, err := decodeAgentOutput(raw, "coder", "status")
+	if err != nil {
+		return nil, err
 	}
-
-	dec := json.NewDecoder(strings.NewReader(trimmed[idx:]))
-	var env claudeEnvelope
-	if err := dec.Decode(&env); err != nil {
-		return nil, fmt.Errorf("decode coder JSON: %w (raw: %s)", err, truncate(trimmed, 400))
+	res, err := validateCoderPayload(dec.payload)
+	if err != nil {
+		return nil, err
 	}
-
-	// Case 1: Claude JSON envelope with structured_output populated.
-	if len(env.StructuredOutput) > 0 && string(env.StructuredOutput) != "null" {
-		var res CoderResult
-		if err := json.Unmarshal(env.StructuredOutput, &res); err != nil {
-			return nil, fmt.Errorf("decode structured_output: %w", err)
-		}
-		if err := validateCoderResult(&res); err != nil {
-			return nil, err
-		}
-		applyEnvelopeMeta(&res, &env)
-		return &res, nil
-	}
-
-	// Case 2: Direct CoderResult JSON object at top level.
-	if env.Status != "" {
-		res := CoderResult{
-			Status:  env.Status,
-			PRUrl:   env.PRUrl,
-			Branch:  env.Branch,
-			PRTitle: env.PRTitle,
-			PRBody:  env.PRBody,
-			Summary: env.Summary,
-		}
-		if err := validateCoderResult(&res); err != nil {
-			return nil, err
-		}
-		return &res, nil
-	}
-
-	// Case 3: Claude JSON envelope error without structured_output.
-	if env.IsError {
-		return nil, fmt.Errorf("coder returned error envelope (subtype=%q, turns=%d): %s",
-			env.Subtype, env.NumTurns, truncate(env.Result, 400))
-	}
-
-	// Case 4: Claude JSON envelope where JSON was emitted inside `result` text.
-	if rIdx := strings.Index(env.Result, "{"); rIdx >= 0 {
-		var res CoderResult
-		rDec := json.NewDecoder(strings.NewReader(env.Result[rIdx:]))
-		if err := rDec.Decode(&res); err == nil && validateCoderResult(&res) == nil {
-			applyEnvelopeMeta(&res, &env)
-			return &res, nil
-		}
-	}
-
-	return nil, fmt.Errorf("coder JSON missing valid status/structured_output (type=%q, subtype=%q, is_error=%v, result=%q)",
-		env.Type, env.Subtype, env.IsError, truncate(env.Result, 200))
+	res.NumTurns = dec.env.NumTurns
+	res.CostUSD = dec.env.TotalCostUSD
+	res.SessionID = dec.env.SessionID
+	res.DurationMS = dec.env.DurationMS
+	return res, nil
 }
 
-func validateCoderResult(res *CoderResult) error {
-	switch res.Status {
+// validateCoderPayload checks presence, types and allowed values of coder
+// result fields and builds the CoderResult.
+func validateCoderPayload(obj map[string]json.RawMessage) (*CoderResult, error) {
+	status, err := requireString(obj, "status")
+	if err != nil {
+		return nil, fmt.Errorf("invalid coder result: %w", err)
+	}
+	switch status {
 	case "success", "failed":
-		return nil
 	default:
-		return fmt.Errorf("invalid coder status %q (expected \"success\" or \"failed\")", res.Status)
+		return nil, fmt.Errorf("invalid coder status %q (expected \"success\" or \"failed\")", status)
 	}
-}
-
-func applyEnvelopeMeta(res *CoderResult, env *claudeEnvelope) {
-	res.NumTurns = env.NumTurns
-	res.CostUSD = env.TotalCostUSD
-	res.SessionID = env.SessionID
-	res.DurationMS = env.DurationMS
+	res := &CoderResult{Status: status}
+	if res.PRUrl, err = nullableString(obj, "prUrl", true); err != nil {
+		return nil, fmt.Errorf("invalid coder result: %w", err)
+	}
+	for _, f := range []struct {
+		key string
+		dst **string
+	}{{"branch", &res.Branch}, {"prTitle", &res.PRTitle}, {"prBody", &res.PRBody}} {
+		if *f.dst, err = nullableString(obj, f.key, false); err != nil {
+			return nil, fmt.Errorf("invalid coder result: %w", err)
+		}
+	}
+	if res.Summary, err = requireString(obj, "summary"); err != nil {
+		return nil, fmt.Errorf("invalid coder result: %w", err)
+	}
+	if strings.TrimSpace(res.Summary) == "" {
+		return nil, fmt.Errorf("invalid coder result: field %q must not be empty", "summary")
+	}
+	return res, nil
 }
 
 func writeRunLog(

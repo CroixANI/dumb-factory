@@ -4,7 +4,7 @@ Each checkbox maps to one GitHub Task. Dependencies below refer to task IDs. Run
 
 ## 1. Harnesses and attribution
 
-- [ ] 1.1 Add provider dispatch and shared schema helpers in internal/runner for Claude, agy and Codex. Validate coder and reviewer payloads (M6). Test fake binaries, flags, Codex file cleanup, unknown providers, legacy config and contradictory envelopes.
+- [x] 1.1 Add provider dispatch and shared schema helpers in internal/runner for Claude, agy and Codex. Validate coder and reviewer payloads (M6). Test fake binaries, flags, Codex file cleanup, unknown providers, legacy config and contradictory envelopes.
 - [x] 1.2 Add CoderProvider to PublishOptions and apply canonical agent labels on host publication (L5). Test absent, existing, concurrent creation, empty provider and failed label operations without overwriting metadata.
 
 ## 2. Integration and documentation
