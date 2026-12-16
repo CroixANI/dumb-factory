@@ -5,7 +5,7 @@ compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for o
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.2"
+  version: "1.3"
 ---
 
 # Implement GitHub Issue (`dumb-factory`)
@@ -53,6 +53,7 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
 5. **Commit cleanly on your feature branch:**
    - Stage only intended files (`git status` must show zero untracked binaries, secrets, or leftover modifications after committing).
    - Commit with a clear conventional commit message (e.g. `feat: ...`, `fix: ...`).
+   - **Commit attribution (`Co-Authored-By`):** end every commit message (including review-fix commits) with one `Co-Authored-By` trailer that identifies **you**, the coding assistant, so GitHub shows both the human account and the agent on the commit. See [Commit Attribution](#commit-attribution-co-authored-by) for the per-provider trailer.
    - Do **not** run `git push` or `gh pr create` — `dumb-factory` pushes your branch and opens the pull request from the host.
    - **PR linking (Development + Milestone):** every pull request for an issue MUST link both:
      - **Development:** `Closes #<N>` in the PR body (populates GitHub's Development sidebar and auto-closes the issue on merge). Always include it in your `"prBody"`; the host also appends it if missing.
@@ -68,3 +69,23 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
      - `"prBody"`: markdown PR body summarizing changes, verification checks run, and including `Closes #<N>`.
      - `"summary"`: concise 1–3 sentence summary of what was done (or the exact reason for failure).
    - If the issue is ambiguous, conflicts with an OpenSpec specification, or required checks cannot pass, do **not** leave a broken commit claiming success — return `"status": "failed"`, `"prUrl": null`, and explain the blocker clearly in `"summary"`.
+
+## Commit Attribution (`Co-Authored-By`)
+
+`dumb-factory` runs this skill with whichever coder provider is configured (`claude`, `antigravity`/`agy` or `codex`). The host does not rewrite commits, so you add the attribution yourself. Pick the trailer for the harness you are running in:
+
+| Coder provider | Harness | `Co-Authored-By` trailer |
+|---|---|---|
+| `claude` | Claude Code | `Co-Authored-By: Claude <noreply@anthropic.com>` |
+| `antigravity` (alias `agy`) | Antigravity | `Co-Authored-By: Antigravity <noreply@google.com>` |
+| `codex` | OpenAI Codex CLI | `Co-Authored-By: Codex <noreply@openai.com>` |
+
+Rules:
+
+- If your harness or system prompt already prescribes an exact attribution line (for example, Claude Code naming a specific model), use that line **instead of** the table entry. Never add two trailers for the same agent.
+- Put the trailer in the last paragraph of the message, separated from the body by a blank line, for example:
+  `git commit -m "feat: add provider-aware coder" -m "Co-Authored-By: Codex <noreply@openai.com>"`
+- Do not add trailers for the reviewer, for other agents, or for people. The human author stays the commit author.
+- GitHub shows a second avatar only when the trailer email belongs to a GitHub account. The trailer still records the agent in `git log` either way.
+
+Pull requests get the matching label from the host, not from you. After it opens the PR, `dumb-factory` attaches `agent:<provider>` (`agent:claude`, `agent:antigravity` — also for `agy` — or `agent:codex`). Do not add, create or edit labels yourself.

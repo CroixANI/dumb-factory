@@ -5,7 +5,7 @@ compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for o
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.0"
+  version: "1.1"
 ---
 
 # Archive Milestone OpenSpec Changes (`dumb-factory`)
@@ -147,6 +147,17 @@ If a check fails for a reason unrelated to your change, do not fix Go code in th
 
 - Stage only files under `openspec/` by name or directory (`git add openspec/`). Never use `git add -A`.
 - Commit with a conventional message, e.g. `spec: archive OpenSpec changes for release/0.0.3`.
+- End the commit message with one `Co-Authored-By` trailer that identifies **you**, the coding assistant, so GitHub shows both the human account and the agent on the commit. Pick the trailer for the harness you are running in:
+
+  | Coder provider | Harness | `Co-Authored-By` trailer |
+  |---|---|---|
+  | `claude` | Claude Code | `Co-Authored-By: Claude <noreply@anthropic.com>` |
+  | `antigravity` (alias `agy`) | Antigravity | `Co-Authored-By: Antigravity <noreply@google.com>` |
+  | `codex` | OpenAI Codex CLI | `Co-Authored-By: Codex <noreply@openai.com>` |
+
+  If your harness or system prompt already prescribes an exact attribution line, use that line instead. Never add two trailers for the same agent, and never add one for a reviewer or a person. Put the trailer in its own last paragraph, for example:
+  `git commit -m "spec: archive OpenSpec changes for release/0.0.3" -m "Co-Authored-By: Antigravity <noreply@google.com>"`
+- Do not add or edit labels. After opening the archive PR, the host attaches `agent:<provider>` (`agent:claude`, `agent:antigravity` or `agent:codex`).
 - After committing, `git status` must show no staged or modified tracked files.
 - Do **not** run `git push` or `gh pr create`.
 

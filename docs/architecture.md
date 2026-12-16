@@ -2,7 +2,7 @@
 
 `dumb-factory` is a minimal, Go standard-library-only terminal orchestrator that turns a curated GitHub issue queue into pull requests using a headless coding agent.
 
-It intentionally stays thin: it does **not** clone repositories, manage GitHub credentials, run an LLM SDK, or merge pull requests. Instead, it coordinates existing local CLIs (`git`, `gh`, and a headless coder binary such as `claude`) around a well-structured repository. An optional read-only reviewer harness (`claude`, `agy`, or `codex`) can review each Draft PR and drive bounded fix rounds before a human merges.
+It intentionally stays thin: it does **not** clone repositories, manage GitHub credentials, run an LLM SDK, or merge pull requests. Instead, it coordinates existing local CLIs (`git`, `gh`, and a headless coder harness: `claude`, `agy` or `codex`) around a well-structured repository. An optional read-only reviewer harness (`claude`, `agy`, or `codex`) can review each Draft PR and drive bounded fix rounds before a human merges.
 
 A bounded pool of worker **slots** (`slots` in config, `--slots` on the command line, default `1`) processes several unblocked issues concurrently. Each active issue runs in its own detached `git worktree` inside a per-process runtime directory, so slots never share a working tree and never touch the repository's primary checkout.
 
@@ -25,7 +25,7 @@ flowchart LR
         end
         LOGS["log_dir/*.log (per-run transcripts)"]
         REPO["Local Git Repo (AGENTS.md, .agents/skills, openspec/)"]
-        CODER["Headless LLM Harness (e.g. claude -p), one per slot"]
+        CODER["Headless coder harness (claude / agy / codex), one per slot"]
         REVIEWER["Optional read-only Reviewer harness (claude / agy / codex)"]
         GHCLI["gh CLI + git"]
     end
@@ -47,7 +47,7 @@ flowchart LR
     CODER <-->|"branch, edit, run checks, commit"| WT
     CODER -->|"structured JSON (+ stderr)"| POOL
     POOL -->|"save stdout/stderr"| LOGS
-    POOL -->|"git push + gh pr create [--draft] --milestone (Closes #N); poll PR"| GHCLI
+    POOL -->|"git push + gh pr create [--draft] --milestone (Closes #N) + agent:provider label; poll PR"| GHCLI
     POOL -.->|"review_skill prompt (reviewer enabled)"| REVIEWER
     REVIEWER -.->|"read-only: git diff origin/main...HEAD"| WT
     REVIEWER -.->|"verdict JSON {verdict, summary, comments}"| POOL
@@ -79,7 +79,7 @@ sequenceDiagram
     participant W as Worker (slot K)
     participant GH as GitHub (via gh CLI)
     participant WT as Worktree (runtime dir)
-    participant Agent as Headless Coder (claude -p)
+    participant Agent as Headless Coder (claude / agy / codex)
     participant Rev as Reviewer harness (optional, read-only)
     participant Human as Human reviewer / CI
 
@@ -104,12 +104,13 @@ sequenceDiagram
             W->>WT: git fetch origin main + git worktree add --detach worktrees/issue-N origin/main
             W->>Agent: Spawn in worktree (prompt = workflow_skill + issue + **Milestone:** title)
             Note over W,Agent: Heartbeat every 30s; 30m timeout; stderr only to log file when slots > 1
-            Agent->>WT: Read AGENTS.md, OpenSpec, code; branch from origin/main; implement; run checks; commit
+            Agent->>WT: Read AGENTS.md, OpenSpec, code; branch from origin/main; implement; run checks; commit (Co-Authored-By trailer)
             Agent-->>W: JSON {status, prUrl, branch, prTitle, prBody, summary}
             W->>W: Save stdout/stderr transcript to log_dir
 
             alt status == "success"
                 W->>GH: git push + gh pr create [--draft if reviewer] --milestone <title> (Closes #N), unless prUrl given
+                W->>GH: Add label agent:<provider> (created if absent, best-effort)
                 opt reviewer configured (Draft PR review/fix loop)
                     loop round = 1..max_rounds
                         W->>Rev: review_skill + issue + PR URL + branch + round (stdin)
@@ -172,6 +173,48 @@ Both roles use the same nested `AgentConfig` (`internal/config`). The legacy str
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalation. |
 
 The reviewer is enabled when `reviewer` is present with a non-empty `provider` or `binary`. See [Tool Setup](tool-setup.md) for the full field reference.
+
+The two roles are independent: any supported coder can be paired with any supported reviewer. For example, Antigravity can write the code while Claude reviews it:
+
+```json
+{
+  "coder": { "provider": "agy", "model": "gemini-4-neon" },
+  "reviewer": { "provider": "claude", "model": "opus", "max_rounds": 3 }
+}
+```
+
+Here `agy` is normalized to `antigravity`. `dumb-factory` runs `agy` for the implementation, every review fix and the Milestone archive run, and `claude` for each review round. The PR gets the `agent:antigravity` label.
+
+### Coder Harness Adapters
+
+`SubprocessCoder` (`internal/runner/coder.go`) picks the adapter from `coder.provider` (`cfg.Coder.EffectiveProvider()`). It shares provider normalization, temporary schema files and transcript logging with the reviewer (`internal/runner/harness.go`). An unknown provider fails before any process starts. Every adapter must return the coder JSON contract (`status`, `prUrl`, `branch`, `prTitle`, `prBody`, `summary`); error envelopes and incomplete payloads are rejected before publication.
+
+| Provider | Default binary | Headless write-capable invocation |
+|---|---|---|
+| `claude` | `claude` | `claude -p --output-format json --json-schema <schema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200 [--model] [--effort]` (prompt on stdin) |
+| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format json --json-schema <schema> --mode accept-edits --sandbox [--model] [--effort]` (whole prompt in one argument) |
+| `codex` | `codex` | `codex exec -s workspace-write --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (prompt on stdin; result read from `output.json`, falling back to stdout; temp files removed after the run) |
+
+The same provider runs the issue implementation, the review fixes and the archive run. Publication, pushes and labels always stay on the host.
+
+### PR & Commit Attribution
+
+Agent-authored work is marked in two places:
+
+- **PR label (host):** after `gh pr create` succeeds, `PublishPR` attaches `agent:<provider>` for the effective coder provider. This applies to issue PRs and archive PRs alike. The label is created only if it is absent (never with `--force`), so existing or concurrently created labels keep their name, color and description. Labeling failures are logged as warnings and never fail the already created PR. With an empty provider, no label is attempted.
+- **Commit trailer (coder):** the workflow skills (`implement-issue`, `archive-milestone`) tell the coder to end each commit message with a `Co-Authored-By` trailer that names itself.
+
+| Coder provider | PR label (color when created) | `Co-Authored-By` trailer |
+|---|---|---|
+| `claude` | `agent:claude` (`c5def5`) | `Co-Authored-By: Claude <noreply@anthropic.com>` |
+| `antigravity` / `agy` | `agent:antigravity` (`1d76db`) | `Co-Authored-By: Antigravity <noreply@google.com>` |
+| `codex` | `agent:codex` (`0e8a16`) | `Co-Authored-By: Codex <noreply@openai.com>` |
+
+Label conventions:
+
+- `agent:<provider>` on a **PR** names the coder that wrote it; the reviewer is not labeled (it is named in each round comment). `agent:ready` on an **issue** is the optional readiness gate (`issue_label`); the two never apply to the same kind of item.
+- The `agy` alias always maps to `agent:antigravity`, so one provider never produces two labels.
+- Red (`d93f0b`) is reserved for `needs-human-review` escalation and is never used for attribution labels. Labels created by hand keep whatever color they have.
 
 ### `Reviewer` Interface & Harness Adapters
 
@@ -343,9 +386,9 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 | `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup` and `PrepareNamed`/`CleanupNamed`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
 | `internal/github` | Listing open issues (with Milestone) via `gh`, filtering (`type:feature` always skipped, optional `RequiredLabel`, `Exclude` set), multi-issue selection (`NextWorkableIssues`), blocker detection combining GraphQL native `blockedBy` with body-text `Blocked by #NNN` (logical OR), and open-PR claim detection (`OpenPRClaimedIssues`). |
 | `internal/github/lifecycle.go` | `release/*` Milestone listing and closing, Milestone issue listing, Feature child-task extraction (checklist, `Part of #F`, sub-issues) and closing with a comment, OpenSpec change extraction, and open archive PR lookup (`spec/archive-milestone-<M>`). |
-| `internal/runner/coder.go` | `Coder` interface, `SubprocessCoder` execution with timeout, heartbeats, optional `--model`/`--effort`, and optional stderr suppression, Claude JSON envelope unwrapping (`structured_output`, `result`, cost/turn metadata), and saving per-run transcript logs. |
+| `internal/runner/coder.go` | `Coder` interface, `SubprocessCoder` with write-capable headless adapters for `claude`, `antigravity` (`agy`), and `codex`, timeout, heartbeats, optional `--model`/`--effort`, optional stderr suppression, validated JSON envelope unwrapping (`structured_output`, `result`, cost/turn metadata), and per-run transcript logs. |
 | `internal/runner/reviewer.go` | `Reviewer` interface, `ReviewResult`/`ReviewComment`, `ParseReviewOutput`, and `SubprocessReviewer` with read-only headless adapters for `claude`, `antigravity` (`agy`), and `codex`. |
-| `internal/runner/publish.go` | Host-side `git push` and `gh pr create` (optionally `--draft`) after a sandboxed coder commits locally, ensuring `Closes #N` and `--milestone`; review helpers `PushBranch`, `CommentPR`, `ReadyPR`, `AddPRLabel`, and `FormatReviewComment`. |
+| `internal/runner/publish.go` | Host-side `git push` and `gh pr create` (optionally `--draft`) after a sandboxed coder commits locally, ensuring `Closes #N` and `--milestone`; `agent:<provider>` attribution (`CoderProvider`, `AgentLabel`, `AddAgentLabel`); review helpers `PushBranch`, `CommentPR`, `ReadyPR`, `AddPRLabel`, and `FormatReviewComment`. |
 | `internal/runner/pr_watcher.go` | Context-aware polling of PR state (`gh pr view`) returning `PRMerged`, `PRClosed`, or `PRCanceled`. |
 
 ---
@@ -358,7 +401,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 - **Authenticated CLIs on `PATH`:**
   - `git` (with `git worktree` support) configured with push access to `origin`.
   - `gh` authenticated with a token that can read/write **Issues**, **Pull requests**, and **Contents**.
-  - A **headless LLM coding harness** (e.g. `claude`) already authenticated and capable of non-interactive execution.
+  - The configured **headless coder harness** (`claude`, `agy`, or `codex`) already authenticated and capable of non-interactive execution.
   - Only with `reviewer`: the reviewer harness (`claude`, `agy`, or `codex`) authenticated for headless use.
 - **Verification toolchain:** whatever tools the repository's `AGENTS.md` / `workflow_skill` require (for this repo: Go, `gofmt`, `golangci-lint v2.16.0`).
 - **Writable paths:** `~/.config/dumb-factory/config.json`, `log_dir` (default `~/.local/state/dumb-factory/logs`), and the user cache directory for the runtime directory.
@@ -377,8 +420,9 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 ## Constraints & Current Limitations
 
-- **Headless LLM harnesses only:** `SubprocessCoder` invokes the coder in non-interactive batch mode (`-p --output-format json --json-schema ... --permission-mode acceptEdits --allowedTools ...`) with the prompt piped via `stdin`. Harnesses that require an interactive TTY, browser prompts, or manual tool approvals will hang or fail.
-- **CLI flag coupling:** `SubprocessCoder` currently passes Claude Code CLI flags (`-p`, `--output-format json`, `--json-schema`, `--permission-mode`, `--allowedTools`, `--max-turns`, optional `--model`/`--effort`). Only the **reviewer** has multi-harness adapters (`claude`, `agy`, `codex`); using another harness as the coder requires adapting the flags or implementing the `runner.Coder` interface.
+- **Headless LLM harnesses only:** `SubprocessCoder` invokes the coder in non-interactive batch mode using the adapters in [Coder Harness Adapters](#coder-harness-adapters). Harnesses that require an interactive TTY, browser prompts, or manual tool approvals will hang or fail.
+- **Supported providers only:** coder and reviewer each support `claude`, `antigravity` (`agy`), and `codex`. Another harness needs a new adapter or a custom `runner.Coder` implementation. `effort` is not forwarded to `codex`.
+- **Attribution depends on the coder:** the host applies the `agent:<provider>` PR label, but the `Co-Authored-By` trailer is written by the coder following the workflow skill, so a harness that ignores the skill leaves commits without it.
 - **Slots stay busy until merge:** a slot is held from worktree creation until its PR is merged or closed (or review is escalated), so throughput is bounded by review speed. Parallel PRs branch from the same `origin/main` and can conflict; keep `slots` small (2–3) and use `Blocked by` for overlapping tasks.
 - **Human-in-the-loop merge:** `dumb-factory` never merges PRs or enables auto-merge. The optional automated reviewer only gates when a Draft PR is marked ready; each worker then waits in `WaitForMerge` until a human (or external merge flow) merges or closes the PR. Escalated Draft PRs (`needs-human-review`) need a human to finish them.
 - **Review cost:** each review round runs a reviewer (up to `ReviewerTimeout`, 15 minutes) and, on `request_changes`, another coder run, so `max_rounds` bounds the extra time and cost per issue.
@@ -394,5 +438,5 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 Planned evolutions not yet implemented:
 
-1. **Pluggable `Coder` implementations** (`internal/runner/coder.go`): swap `SubprocessCoder` for other headless harnesses (as already done for the `Reviewer`) or direct API runners via the `Coder` interface without changing the coordinator or workers.
+1. **Pluggable `Coder` implementations** (`internal/runner/coder.go`): beyond the built-in `claude`, `agy` and `codex` adapters, plug in direct API runners via the `Coder` interface without changing the coordinator or workers.
 2. **Progress telemetry** (`<runtime dir>/progress/`): a sibling of `worktrees/` reserved for per-slot progress files in a future change.

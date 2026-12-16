@@ -12,7 +12,8 @@ Ensure the following tools are installed and on `PATH`:
 - **Go** 1.21+ (if building from source; Go 1.27 recommended to match CI)
 - **`git`**
 - **`gh` CLI** authenticated (`gh auth status`)
-- **Coder CLI** (e.g. `claude` for Claude Code), authenticated and working in non-interactive `-p` mode
+- **Coder CLI** for the configured provider, authenticated and working in headless mode: `claude` (Claude Code), `agy` (Antigravity) or `codex` (OpenAI Codex CLI)
+- **Reviewer CLI** (only when `reviewer` is configured), from the same list; it may differ from the coder
 
 ### Required GitHub token permissions
 
@@ -20,7 +21,7 @@ If you authenticate `gh` with a **Fine-Grained Personal Access Token**, grant th
 
 - **Contents:** Read and write (branches, pushes)
 - **Pull requests:** Read and write (creating and viewing PRs)
-- **Issues:** Read and write (listing issues, reading `blockedBy`, managing labels/issues)
+- **Issues:** Read and write (listing issues, reading `blockedBy`, managing labels/issues, creating the `agent:<provider>` and `needs-human-review` labels when missing)
 - **Metadata:** Read-only (granted automatically)
 
 Verify access before running `dumb-factory`:
@@ -139,6 +140,40 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
 | `skill` | `coder`, `reviewer` | reviewer: `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the skill file. For `reviewer`, empty falls back to the default review skill. |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
+
+The `coder` provider is used for issue implementation, review fixes and Milestone archive runs. An unknown provider fails before any process starts. Headless invocations per provider are listed in [Coder Harness Adapters](./architecture.md#coder-harness-adapters).
+
+#### Example: Antigravity coder with Claude reviewer
+
+```json
+{
+  "repo": "owner/repo",
+  "coder": { "provider": "agy", "model": "gemini-4-neon", "effort": "high" },
+  "reviewer": { "provider": "claude", "model": "opus", "max_rounds": 3 },
+  "workflow_skill": ".agents/skills/implement-issue/SKILL.md"
+}
+```
+
+`agy` runs the implementation with `--mode accept-edits --sandbox`, and `claude` reviews each Draft PR read-only. Both CLIs must be on `PATH` and authenticated. PRs get the `agent:antigravity` label and commits carry `Co-Authored-By: Antigravity <noreply@google.com>`.
+
+### PR labels and commit attribution
+
+`dumb-factory` marks agent-authored work automatically; nothing needs to be configured.
+
+| Coder provider | PR label added by the host | `Co-Authored-By` trailer added by the coder |
+|---|---|---|
+| `claude` | `agent:claude` | `Co-Authored-By: Claude <noreply@anthropic.com>` |
+| `antigravity` / `agy` | `agent:antigravity` | `Co-Authored-By: Antigravity <noreply@google.com>` |
+| `codex` | `agent:codex` | `Co-Authored-By: Codex <noreply@openai.com>` |
+
+- **Labels:** after opening an issue or archive PR, the host attaches `agent:<provider>`. A missing label is created with a provider color; an existing label is never modified. If labeling fails, a warning is logged and the PR stays open. To pre-create them yourself:
+  ```sh
+  gh label create "agent:claude"      --repo "$REPO" --color "c5def5" --description "Pull request authored by the claude coding agent"
+  gh label create "agent:antigravity" --repo "$REPO" --color "1d76db" --description "Pull request authored by the antigravity coding agent"
+  gh label create "agent:codex"       --repo "$REPO" --color "0e8a16" --description "Pull request authored by the codex coding agent"
+  ```
+- **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is a separate, optional issue label (`issue_label`). Red stays reserved for `needs-human-review`.
+- **Trailers:** the `implement-issue` and `archive-milestone` skills tell the coder to add its own trailer. If the harness already prescribes an attribution line (Claude Code may name a specific model), that line is used instead. GitHub shows the agent avatar only when the trailer email belongs to a GitHub account; the trailer stays in `git log` regardless. If you use custom skills via `workflow_skill` or `archive_skill`, copy this convention into them.
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
 
