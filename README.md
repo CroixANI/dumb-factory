@@ -9,6 +9,7 @@ A minimal, Go standard-library-only terminal orchestrator that picks unblocked G
 3. For each picked issue, creates a detached `git worktree` at `origin/main` in a per-process runtime directory under the user cache dir (e.g. `~/.cache/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>/worktrees/issue-<N>`).
 4. Reads the configured `workflow_skill` file (e.g. `.agents/skills/implement-issue/SKILL.md`), appends the issue details and Milestone, and pipes the prompt to the headless coder running in that worktree.
 5. Parses the structured JSON output (`{ status, prUrl, branch, summary }`), saves the full stdout/stderr transcript to `log_dir`, pushes the branch and opens the PR from the host (`Closes #N`, `--milestone`), polls it until it merges or closes, then removes the worktree.
+6. Optionally, when all slots are idle (`auto_close_features`, `auto_close_milestone`, `auto_archive_openspec`; all `false` by default): closes `type:feature` issues whose child tasks are all closed, archives the Milestone's active OpenSpec changes through a reviewed `spec/archive-milestone-<M>` PR (`archive_skill`), and closes the completed `release/*` Milestone after that PR merges, which triggers the release workflow.
 
 ## Quick Start
 
@@ -22,7 +23,7 @@ Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` 
 
 ## Documentation
 
-- [Architecture](docs/architecture.md) — system diagrams, execution lifecycle, runtime directory and parallel slots, environment/GitHub requirements, headless constraints, and v2 extension points.
+- [Architecture](docs/architecture.md) — system diagrams, execution lifecycle, Feature/Milestone lifecycle automation, runtime directory and parallel slots, environment/GitHub requirements, headless constraints, and v2 extension points.
 - [Tool Setup & Configuration](docs/tool-setup.md) — prerequisites, PAT permissions, `config.json` reference, CLI flags, logs, and troubleshooting.
 - [Repository Setup](docs/repo-setup.md) — preparing a target repo (`.agents/skills/`, OpenSpec, Issue/PR templates, labels, and `Blocked by` conventions).
 - [AGENTS.md](AGENTS.md) — repository rules and mandatory pre-PR checks.
@@ -32,12 +33,16 @@ Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` 
 ```text
 dumb-factory/
   main.go                      # CLI flags, logging, signal handling, worker pool
+  lifecycle.go                 # Opt-in idle Feature/Milestone lifecycle reconciliation
   internal/
-    config/                    # Config load/save, defaults, interactive setup
-    git/                       # Per-process runtime dir and git worktrees
-    github/                    # Issue listing, filtering, blockedBy and open-PR claims
+    config/                    # Config load/save, defaults, lifecycle flags, interactive setup
+    git/                       # Per-process runtime dir, issue and named git worktrees
+    github/                    # Issues, blockedBy, open-PR claims, Feature/Milestone lifecycle
     runner/                    # Headless coder subprocess, host PR publishing, PR watcher
-  .agents/skills/              # Workflow skill (implement-issue) and OpenSpec skills
+  .agents/skills/
+    implement-issue/           # Workflow skill for issue coders
+    archive-milestone/         # Archive skill: sync and archive OpenSpec changes for a Milestone
+    openspec*/                 # OpenSpec skills
   docs/                        # Architecture, tool setup, and repo setup guides
   openspec/                    # OpenSpec configuration, specs, and changes
 ```

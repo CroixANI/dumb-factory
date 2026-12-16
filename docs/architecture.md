@@ -17,9 +17,11 @@ flowchart LR
         subgraph DF["dumb-factory (Go binary)"]
             COORD["Coordinator (poll, claims, cooldowns)"]
             POOL["Worker pool: slot 1..N"]
+            LIFE["Idle lifecycle reconciler (opt-in)"]
         end
         subgraph RT["Runtime dir (os.UserCacheDir)"]
             WT["worktrees/issue-N (detached at origin/main)"]
+            AWT["worktrees/archive-milestone-M (detached at origin/main)"]
         end
         LOGS["log_dir/*.log (per-run transcripts)"]
         REPO["Local Git Repo (AGENTS.md, .agents/skills, openspec/)"]
@@ -48,9 +50,17 @@ flowchart LR
     GHCLI <-->|"REST / GraphQL"| ISS
     GHCLI <-->|"PR state"| PR
     PR -->|"human review & merge"| ISS
-    ISS -->|"all closed -> close milestone"| MS
+    COORD -.->|"all slots idle, nothing workable"| LIFE
+    LIFE -.->|"close Feature when all child tasks CLOSED"| ISS
+    LIFE -.->|"git ls-tree origin/main openspec/changes/name"| REPO
+    LIFE -.->|"PrepareNamed + archive_skill coder"| AWT
+    REPO -.->|"shared .git"| AWT
+    LIFE -.->|"publish spec/archive-milestone-M PR, wait for merge"| PR
+    LIFE -.->|"close completed release/* Milestone"| MS
     MS -->|"milestone closed trigger"| REL
 ```
+
+Dotted edges are only active when the opt-in lifecycle flags are enabled (see [Feature & Milestone Lifecycle Automation](#feature--milestone-lifecycle-automation)); with the defaults a human closes Features and Milestones manually.
 
 ---
 
@@ -79,7 +89,10 @@ sequenceDiagram
         GH-->>DF: Up to free-slot count of unblocked issues
 
         alt No workable issue
-            DF->>DF: Wait poll_interval (or exit if --once and nothing active)
+            opt All slots idle and a lifecycle flag is enabled
+                DF->>DF: Idle lifecycle reconciliation (see Feature & Milestone Lifecycle Automation)
+            end
+            DF->>DF: Re-poll at once if a Feature/Milestone was closed, else wait poll_interval (or exit if --once and nothing active)
         else Workable issue #N found
             DF->>W: Dispatch #N to a free slot (goroutine)
             W->>WT: git fetch origin main + git worktree add --detach worktrees/issue-N origin/main
@@ -104,8 +117,100 @@ sequenceDiagram
         end
     end
 
-    Note over DF: SIGINT/SIGTERM or --once batch done: stop dispatching, wait for workers, remove runtime dir
+    Note over DF: SIGINT/SIGTERM or --once batch done: stop dispatching, wait for workers (under --once, run one idle lifecycle pass), remove runtime dir
 ```
+
+---
+
+## Feature & Milestone Lifecycle Automation
+
+After every Task in a Feature and Milestone is merged, `dumb-factory` can optionally finish the remaining lifecycle steps: close completed parent Features, archive the Milestone's OpenSpec changes through a dedicated PR, and close the `release/X.Y.Z` Milestone, which triggers the GitHub Actions release workflow. Everything is **opt-in** and **off by default**.
+
+### Configuration
+
+| `config.json` field | Type | Default | Effect |
+|---|---|---|---|
+| `auto_close_features` | `bool` | `false` | Close open `type:feature` issues whose child tasks are all `CLOSED`. |
+| `auto_close_milestone` | `bool` | `false` | Close open `release/*` Milestones with `closed_issues > 0` and `open_issues == 0`. |
+| `auto_archive_openspec` | `bool` | `false` | Only with `auto_close_milestone`: archive still-active OpenSpec changes via a PR before closing the Milestone. |
+| `archive_skill` | `string` | `.agents/skills/archive-milestone/SKILL.md` | Skill file (relative to the repository root) used as the archive coder prompt. |
+
+The reconciler (`lifecycle.go`) is wired into the coordinator only when `auto_close_features` or `auto_close_milestone` is `true`.
+
+### Idle Lifecycle Reconciliation
+
+```mermaid
+sequenceDiagram
+    participant DF as Coordinator (onIdle)
+    participant GH as GitHub (via gh CLI)
+    participant Git as Local git (origin/main)
+    participant WT as worktrees/archive-milestone-M
+    participant Agent as Headless Coder (archive_skill)
+    participant Human as Reviewer
+
+    Note over DF: Runs only when 0 slots are active and no workable issue was found
+
+    opt auto_close_features
+        DF->>GH: List all issues (open + closed)
+        loop Each open type:feature issue F
+            DF->>GH: GraphQL subIssues of F (best-effort)
+            DF->>DF: Children = body checklist "- [ ] #N" + "Part of #F" + subIssues
+            alt No child tasks
+                DF->>DF: Skip (empty-feature guard)
+            else Any child OPEN
+                DF->>DF: Log open children, keep F open
+            else All children CLOSED
+                DF->>GH: Comment child list + close F
+            end
+        end
+    end
+
+    opt auto_close_milestone
+        DF->>GH: List open release/* Milestones
+        loop Each Milestone M with closed_issues > 0 and open_issues == 0, not on cooldown
+            opt auto_archive_openspec
+                DF->>GH: List M issues; read M description + Feature bodies
+                DF->>DF: Extract openspec/changes/NAME references
+                DF->>Git: git fetch origin main + git ls-tree origin/main openspec/changes/NAME
+                alt Active changes remain
+                    DF->>GH: Find open PR on head spec/archive-milestone-M
+                    alt Open archive PR exists
+                        DF->>DF: Reuse it (no duplicate coder run)
+                    else No open archive PR
+                        DF->>WT: PrepareNamed("archive-milestone-M") at origin/main
+                        DF->>Agent: archive_skill + Milestone + change list
+                        Agent->>WT: Branch spec/archive-milestone-M, sync specs, move changes to archive/, run checks, commit
+                        Agent-->>DF: JSON {status, branch, prTitle, prBody, summary}
+                        DF->>GH: git push + gh pr create --milestone M
+                        DF->>WT: CleanupNamed (always)
+                    end
+                    loop Every poll_interval until MERGED or CLOSED
+                        DF->>GH: gh pr view (archive PR)
+                    end
+                    Human-->>GH: Review & merge archive PR
+                    alt PR CLOSED unmerged, coder/publish failed
+                        DF->>DF: Leave M open, cooldown poll_interval
+                    end
+                end
+            end
+            DF->>GH: Close Milestone M (only after archive PR MERGED or no active changes)
+            GH-->>GH: release.yml publishes release/X.Y.Z binaries
+        end
+    end
+
+    Note over DF: If a Feature or Milestone was closed, re-poll immediately, otherwise wait poll_interval
+```
+
+### Safety Guards
+
+- **Idle-only:** the reconciler runs inside the coordinator goroutine only when zero slots are active and the poll found no workable issue (and once more before exiting under `--once`). It never races with running workers or a partially merged batch.
+- **Empty-feature guard:** a Feature is closed only when at least one child task is found (checklist `- [ ] #N` / `- [x] #N`, `Part of #F` in other issues, or native sub-issues) and every child is `CLOSED`. Draft Features without children are skipped and logged.
+- **Eligible Milestones only:** titles must start with `release/`, and the Milestone must have `closed_issues > 0` and `open_issues == 0`, so new empty Milestones are never closed.
+- **Active-change check on `origin/main`:** OpenSpec change names are taken from the Milestone description and its Feature bodies (`openspec/changes/<name>`, excluding `archive`). Changes already archived manually are absent from `origin/main`, so the Milestone closes directly without an archive PR.
+- **Duplicate archive PR reuse:** archive PRs always use branch `spec/archive-milestone-<M>` and worktree `archive-milestone-<M>`. After a restart an existing open PR on that branch is reused, so no second coder run or PR is created.
+- **Close only after merge:** the Milestone is closed only when the archive PR is `MERGED`. If the coder fails, publishing fails, the coder uses another branch, or the PR is closed unmerged, the Milestone stays open and is placed on cooldown for `poll_interval`.
+- **Human review stays mandatory:** archive PRs are never merged automatically; the archive PR is created without `Closes #N` and attached to the Milestone.
+- **Offline archive coder:** like issue coders, the archive coder makes no network calls; `git fetch`, `git push`, and `gh pr create` run on the host.
 
 ---
 
@@ -119,6 +224,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
     <YYYYMMDD-HHMMSS>-pid-<PID>/     # one per process (0700)
       worktrees/
         issue-<N>/                   # detached worktree per active issue
+        archive-milestone-<M>/       # named worktree for an OpenSpec archive run (opt-in)
       progress/                      # reserved for a future change (not created yet)
 ```
 
@@ -130,6 +236,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 - **Isolation between processes:** the `<owner>-<repo>` segment separates repositories, and the `<timestamp>-pid-<PID>` segment separates concurrent (or restarted) processes for the same repository, even after PID reuse. A process only ever creates and removes its own run directory.
 - **Isolation between slots:** each active issue gets `worktrees/issue-<N>`, created with `git worktree add --detach` at the freshly fetched `origin/main` (local `HEAD` if `origin/main` does not exist). Because the worktree is detached, the coder branches with `git checkout -b feat/issue-<N>-<slug> origin/main` and never needs to check out `main`, which the primary checkout may already hold.
+- **Named worktrees:** non-issue workflows use `PrepareNamed`/`CleanupNamed` with a sanitized single-segment name (e.g. `archive-milestone-<M>`); `Prepare`/`Cleanup` for issues delegate to them with `issue-<N>`.
 - **Shared `.git` safety:** `git fetch`, `git worktree add`, `git worktree remove`, and `git worktree prune` are serialized by a mutex in `internal/git`, so parallel slots do not race on `.git` lock files. Coder runs themselves are not serialized.
 - **Cleanup:** a worker always removes its worktree (`git worktree remove --force`, then `os.RemoveAll` and `git worktree prune` as fallbacks) whether the PR was merged or closed, or the run failed, timed out, or was canceled. Transcript logs in `log_dir` are kept. On exit the process removes its own run directory.
 - **Crash recovery:** at startup `dumb-factory` runs `git worktree prune` to drop stale worktree metadata left by crashed processes. Run directories from a hard kill (`SIGKILL`, power loss) never collide with new runs and can be deleted manually from the cache directory.
@@ -151,10 +258,12 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 | Path | Responsibility |
 |---|---|
-| `main.go` | CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, prompt assembly (`workflow_skill` + issue + Milestone), and the coordinator loop with the bounded worker pool. |
-| `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`, `Slots`), and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
-| `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
+| `main.go` | CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, prompt assembly (`workflow_skill` + issue + Milestone), and the coordinator loop with the bounded worker pool and its `onIdle` hook. |
+| `lifecycle.go` | Opt-in idle lifecycle reconciliation: Feature auto-close, active OpenSpec change detection on `origin/main`, archive coder run in a named worktree, archive PR reuse/publish/wait, Milestone close, and per-Milestone cooldowns. |
+| `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`, `Slots`, `EffectiveArchiveSkill()`), opt-in lifecycle flags, and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
+| `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup` and `PrepareNamed`/`CleanupNamed`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
 | `internal/github` | Listing open issues (with Milestone) via `gh`, filtering (`type:feature` always skipped, optional `RequiredLabel`, `Exclude` set), multi-issue selection (`NextWorkableIssues`), blocker detection combining GraphQL native `blockedBy` with body-text `Blocked by #NNN` (logical OR), and open-PR claim detection (`OpenPRClaimedIssues`). |
+| `internal/github/lifecycle.go` | `release/*` Milestone listing and closing, Milestone issue listing, Feature child-task extraction (checklist, `Part of #F`, sub-issues) and closing with a comment, OpenSpec change extraction, and open archive PR lookup (`spec/archive-milestone-<M>`). |
 | `internal/runner/coder.go` | `Coder` interface, `SubprocessCoder` execution with timeout, heartbeats, and optional stderr suppression, Claude JSON envelope unwrapping (`structured_output`, `result`, cost/turn metadata), and saving per-run transcript logs. |
 | `internal/runner/publish.go` | Host-side `git push` and `gh pr create` after a sandboxed coder commits locally, ensuring `Closes #N` and `--milestone`. |
 | `internal/runner/pr_watcher.go` | Context-aware polling of PR state (`gh pr view`) returning `PRMerged`, `PRClosed`, or `PRCanceled`. |
@@ -175,7 +284,8 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 ### From GitHub & the Target Repository
 
-- **Issue hierarchy:** Milestones (`release/X.Y.Z`) -> parent Feature issues (`type:feature`, automatically skipped) -> atomic Task/Bug issues (`type:task`, `type:bug`).
+- **Issue hierarchy:** Milestones (`release/X.Y.Z`) -> parent Feature issues (`type:feature`, never picked as work) -> atomic Task/Bug issues (`type:task`, `type:bug`). For Feature auto-close, link children via a Feature body checklist (`- [ ] #N`), `Part of #F` in the child body, or native sub-issues.
+- **Archive skill (only with `auto_archive_openspec`):** `archive_skill` (default `.agents/skills/archive-milestone/SKILL.md`) in the primary checkout, and Milestone descriptions or Feature bodies that reference `openspec/changes/<name>`.
 - **Explicit readiness gate (recommended):** setting `issue_label: "agent:ready"` prevents `dumb-factory` from picking draft issues before they are reviewed.
 - **Dependencies:** expressed via GitHub's native **Blocked by** sidebar relationship and/or `Blocked by #NNN` lines in the issue body. With several slots, use them for tasks that touch the same files to avoid conflicting PRs.
 - **Explicit workflow skill file:** a markdown skill file at `workflow_skill` (e.g. `.agents/skills/implement-issue/SKILL.md`, formatted per the [Agent Skills Specification](https://agentskills.io/specification)) describing repo rules, verification checks, branching from `origin/main` (never `git checkout main` inside a worktree), PR conventions (`Closes #NNN`, Milestone), and the required JSON output contract.
@@ -189,6 +299,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 - **CLI flag coupling:** `SubprocessCoder` currently passes Claude Code CLI flags (`-p`, `--output-format json`, `--json-schema`, `--permission-mode`, `--allowedTools`, `--max-turns`). Supporting another headless harness (e.g. Codex CLI or an API-backed runner) requires adapting the flags or implementing the `runner.Coder` interface.
 - **Slots stay busy until merge:** a slot is held from worktree creation until its PR is merged or closed, so throughput is bounded by review speed. Parallel PRs branch from the same `origin/main` and can conflict; keep `slots` small (2–3) and use `Blocked by` for overlapping tasks.
 - **Human-in-the-loop review and merge:** `dumb-factory` never merges PRs, enables auto-merge, or runs an automated reviewer loop. Each worker waits in `WaitForMerge` until a human (or external merge flow) merges or closes the PR.
+- **Archive PR wait blocks dispatch:** the lifecycle reconciler runs in the coordinator goroutine, so while it waits for an archive PR to merge no new issues are dispatched. This is normally harmless because an eligible Milestone has no open issues left.
 - **One repository per process:** each process targets one `repo` from its config file; running multiple repositories requires separate processes with `--config <path>`. Their runtime directories are isolated automatically.
 - **Operational bounds:** `gh issue list` and `gh pr list` fetch up to 100 open items per poll; each coder run is capped at `CoderTimeout` (30 minutes); each occupied slot polls `gh pr view` every `poll_interval`.
 - **Hard kills leave files behind:** after `SIGKILL` or power loss the run directory stays in the cache directory until removed manually (stale worktree metadata is pruned on the next start).
