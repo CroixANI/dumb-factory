@@ -9,6 +9,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"dumb-factory/internal/config"
 )
 
 // ghRunner and gitRunner are the command runners used by the host-side publish
@@ -42,6 +44,10 @@ type PublishOptions struct {
 	Summary string
 	// Draft opens the pull request as a Draft (appends --draft to gh pr create).
 	Draft bool
+	// CoderProvider is the effective provider of the coding agent (e.g.
+	// "claude", "antigravity", "codex"). When non-empty, PublishPR applies the
+	// agent:<provider> label to the created PR on a best-effort basis.
+	CoderProvider string
 	// Logger receives structured logs. Uses slog.Default() when nil.
 	Logger *slog.Logger
 }
@@ -145,6 +151,13 @@ func PublishPR(opts PublishOptions) (string, error) {
 	prURL := extractPRURL(out)
 	if prURL == "" {
 		return "", fmt.Errorf("gh pr create returned unexpected output: %q", truncate(out, 200))
+	}
+
+	if strings.TrimSpace(opts.CoderProvider) != "" {
+		if err := AddAgentLabel(opts.Repo, prURL, opts.CoderProvider, logger); err != nil {
+			logger.Warn("failed to apply agent label to published PR",
+				"pr", prURL, "provider", opts.CoderProvider, "err", err)
+		}
 	}
 	return prURL, nil
 }
@@ -297,15 +310,127 @@ func ReadyPR(repo, prURL string) error {
 	return nil
 }
 
-// AddPRLabel applies label to the pull request prURL. It first creates (or
-// updates) the label in repo on a best-effort basis, ignoring errors, so the
-// subsequent edit does not fail when the label does not exist yet.
+// escalationLabelColor is the color used when creating labels through
+// AddPRLabel (such as needs-human-review). Red is reserved for escalation;
+// agent attribution labels use the distinct colors from agentLabelColor.
+const escalationLabelColor = "d93f0b"
+
+// agentLabelPrefix prefixes the attribution label applied to PRs published
+// from the host, e.g. "agent:claude".
+const agentLabelPrefix = "agent:"
+
+// agentProviderRe restricts provider names usable in an agent label. Commas
+// and whitespace are rejected because gh treats --add-label as a list.
+var agentProviderRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,42}$`)
+
+// AgentLabel returns the canonical attribution label for provider, such as
+// "agent:claude", "agent:antigravity" (also for "agy") or "agent:codex". It
+// returns "" when provider is empty or not usable as a label name.
+func AgentLabel(provider string) string {
+	if strings.TrimSpace(provider) == "" {
+		return ""
+	}
+	canonical := config.AgentConfig{Provider: provider}.EffectiveProvider()
+	if !agentProviderRe.MatchString(canonical) {
+		return ""
+	}
+	return agentLabelPrefix + canonical
+}
+
+// agentLabelColor returns the color used when creating an agent label. Each
+// known provider has its own color and none of them is the escalation red.
+func agentLabelColor(label string) string {
+	switch strings.TrimPrefix(label, agentLabelPrefix) {
+	case config.ProviderClaude:
+		return "c5def5"
+	case config.ProviderAntigravity:
+		return "1d76db"
+	case config.ProviderCodex:
+		return "0e8a16"
+	}
+	return "5319e7"
+}
+
+// AddPRLabel applies label to the pull request prURL. When the label does not
+// exist in repo yet, it is created on a best-effort basis without --force, so
+// existing or concurrently created labels keep their name, color and
+// description. Only the attachment failure is returned.
 func AddPRLabel(repo, prURL, label string) error {
-	_, _ = ghRunner("label", "create", label, "--repo", repo, "--color", "d93f0b", "--force")
+	return addPRLabel(repo, prURL, label, escalationLabelColor, "", slog.Default())
+}
+
+// AddAgentLabel applies the canonical agent:<provider> attribution label to
+// the pull request prURL, creating the label only when it is absent. It does
+// nothing when provider is empty and returns an error for providers that
+// cannot form a valid label or when attaching the label fails.
+func AddAgentLabel(repo, prURL, provider string, logger *slog.Logger) error {
+	if strings.TrimSpace(provider) == "" {
+		return nil
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	label := AgentLabel(provider)
+	if label == "" {
+		return fmt.Errorf("invalid coder provider %q for agent label", provider)
+	}
+	return addPRLabel(repo, prURL, label, agentLabelColor(label),
+		"Pull request authored by the "+strings.TrimPrefix(label, agentLabelPrefix)+" coding agent", logger)
+}
+
+func addPRLabel(repo, prURL, label, color, description string, logger *slog.Logger) error {
+	if err := ensureLabel(repo, label, color, description); err != nil {
+		logger.Debug("could not ensure label exists; attempting to attach anyway",
+			"label", label, "err", err)
+	}
 	if _, err := ghRunner("pr", "edit", prURL, "--repo", repo, "--add-label", label); err != nil {
 		return fmt.Errorf("gh pr edit %s --add-label %s: %w", prURL, label, err)
 	}
 	return nil
+}
+
+// ensureLabel creates label in repo only when it is absent. It never passes
+// --force, so an existing label (including one created concurrently between
+// the lookup and the create call) is left untouched. When the lookup fails,
+// a non-forced create is still attempted because it cannot modify metadata.
+func ensureLabel(repo, label, color, description string) error {
+	exists, lookupErr := labelExists(repo, label)
+	if lookupErr == nil && exists {
+		return nil
+	}
+	args := []string{"label", "create", label, "--repo", repo, "--color", color}
+	if description != "" {
+		args = append(args, "--description", description)
+	}
+	if _, err := ghRunner(args...); err != nil {
+		if lookupErr != nil {
+			return fmt.Errorf("look up label %s: %w; gh label create: %w", label, lookupErr, err)
+		}
+		return fmt.Errorf("gh label create %s: %w", label, err)
+	}
+	return nil
+}
+
+// labelExists reports whether repo already has a label named label (GitHub
+// label names are case-insensitive).
+func labelExists(repo, label string) (bool, error) {
+	out, err := ghRunner("label", "list", "--repo", repo,
+		"--search", label, "--json", "name", "--limit", "1000")
+	if err != nil {
+		return false, fmt.Errorf("gh label list: %w", err)
+	}
+	var labels []struct {
+		Name string `json:"name"`
+	}
+	if err := json.Unmarshal([]byte(out), &labels); err != nil {
+		return false, fmt.Errorf("decode gh label list: %w", err)
+	}
+	for _, l := range labels {
+		if strings.EqualFold(l.Name, label) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ReviewFinding is a single reviewer finding rendered by FormatReviewComment.

@@ -195,7 +195,8 @@ func TestGHPRHelpers(t *testing.T) {
 			name: "AddPRLabel",
 			call: func() error { return AddPRLabel(repo, url, "needs-human-review") },
 			want: [][]string{
-				{"label", "create", "needs-human-review", "--repo", repo, "--color", "d93f0b", "--force"},
+				{"label", "list", "--repo", repo, "--search", "needs-human-review", "--json", "name", "--limit", "1000"},
+				{"label", "create", "needs-human-review", "--repo", repo, "--color", "d93f0b"},
 				{"pr", "edit", url, "--repo", repo, "--add-label", "needs-human-review"},
 			},
 		},
@@ -234,7 +235,7 @@ func TestGHPRHelpers(t *testing.T) {
 		if err := AddPRLabel(repo, url, "needs-human-review"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if len(gh.calls) != 2 {
+		if len(gh.calls) != 3 {
 			t.Errorf("gh calls = %v", gh.calls)
 		}
 	})
