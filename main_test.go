@@ -110,6 +110,7 @@ type fakeGitHub struct {
 	issues    []int
 	claims    map[int]string
 	claimErr  error
+	issuesErr error
 	excludes  []map[int]bool
 	fetches   int
 	claimCall int
@@ -129,6 +130,9 @@ func (f *fakeGitHub) fetchIssues(exclude map[int]bool, limit int) ([]github.Issu
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.fetches++
+	if f.issuesErr != nil {
+		return nil, f.issuesErr
+	}
 	cp := make(map[int]bool, len(exclude))
 	for k, v := range exclude {
 		cp[k] = v

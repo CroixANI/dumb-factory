@@ -221,6 +221,7 @@ func TestOnceExitLoggedAfterIdle(t *testing.T) {
 func TestOnceNoFalseBackoff(t *testing.T) {
 	cases := map[string]*fakeGitHub{
 		"claim fetch failure": {issues: []int{1}, claimErr: errors.New("gh down")},
+		"issue fetch failure": {issues: []int{1}, issuesErr: errors.New("gh down")},
 		"failed worker":       {issues: []int{1, 2}},
 	}
 	for name, gh := range cases {
@@ -241,7 +242,7 @@ func TestOnceNoFalseBackoff(t *testing.T) {
 			if _, claimCalls, _ := gh.snapshot(); claimCalls != 1 {
 				t.Errorf("claims fetched %d times, want 1", claimCalls)
 			}
-			if gh.claimErr != nil && idleCalls != 0 {
+			if (gh.claimErr != nil || gh.issuesErr != nil) && idleCalls != 0 {
 				t.Errorf("idle ran %d times after failed discovery, want 0", idleCalls)
 			}
 		})
@@ -253,10 +254,27 @@ func TestOnceNoFalseBackoff(t *testing.T) {
 func TestContinuousModeStillAnnouncesBackoff(t *testing.T) {
 	gh := &fakeGitHub{claimErr: errors.New("gh down")}
 	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) bool { return true })
 	buf, _ := capturePool(p)
+	// The backoff is logged right after the first failed claim fetch returns,
+	// so a second fetch proves the first failure was already logged.
+	retried := make(chan struct{})
+	var calls int
+	fetch := p.fetchClaims
+	p.fetchClaims = func() (map[int]string, error) {
+		calls++ // only the pool goroutine calls fetchClaims
+		if calls == 2 {
+			close(retried)
+		}
+		return fetch()
+	}
 	done := runPool(ctx, t, p)
-	time.Sleep(30 * time.Millisecond)
+	select {
+	case <-retried:
+	case <-time.After(5 * time.Second):
+		t.Fatal("pool did not retry the claim fetch")
+	}
 	cancel()
 	waitDone(t, done)
 	out := strings.Join(buf.lines(), "\n")
