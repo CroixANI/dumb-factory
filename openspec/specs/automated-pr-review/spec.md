@@ -13,6 +13,11 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 - **WHEN** reviewer provider is `antigravity` or `agy`
 - **THEN** the reviewer runs `agy -p=<prompt> --output-format json --json-schema <schema> --mode plan --sandbox` (adding `--model` and `--effort` when configured) with the entire prompt in one argument
 
+#### Scenario: Host supplies headless Antigravity review evidence
+- **WHEN** an Antigravity review round starts, including after a fix
+- **THEN** the host supplies fresh local status, commits, project rules, explicitly referenced OpenSpec documents and the complete text diff against the merge base with origin/main, instructing the reviewer to use no tools
+- **AND** if collection fails or the patch is empty, binary or too large to send in full, the PR remains Draft and the host escalates without submitting a partial review
+
 #### Scenario: Codex (`codex`) read-only review invocation
 - **WHEN** reviewer provider is `codex`
 - **THEN** the reviewer writes the review JSON schema to a temporary file, runs `codex exec -s read-only --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (adding `--model` when configured) with the review prompt on `stdin`, parses the structured JSON from `<outFile>`, and cleans up temporary files via `defer`

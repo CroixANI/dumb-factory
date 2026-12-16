@@ -90,7 +90,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		logger = slog.Default()
 	}
 	maxRounds := l.reviewerCfg.EffectiveMaxRounds()
-	provider := l.reviewerCfg.EffectiveProvider()
+	provider := runner.NormalizeReviewerProvider(l.reviewerCfg.EffectiveProvider(), l.reviewerCfg.EffectiveBinary())
 	model := strings.TrimSpace(l.reviewerCfg.Model)
 
 	for round := 1; round <= maxRounds; round++ {
@@ -100,6 +100,12 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		}
 
 		reviewPrompt, err := buildReviewPrompt(l.repoRoot, l.reviewerCfg.EffectiveSkill(), l.issue, l.prURL, l.branch, round, maxRounds)
+		if err == nil && provider == runner.ProviderAntigravity {
+			reviewPrompt, err = agyReviewPrompt(ctx, l.workDir, reviewPrompt, l.issue.Body)
+		}
+		if ctx.Err() != nil {
+			return reviewCanceled
+		}
 		if err != nil {
 			rlog.Error("failed to build review prompt", "err", err)
 			return l.escalate(rlog, round, maxRounds, promptFailed)

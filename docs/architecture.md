@@ -177,6 +177,9 @@ The reviewer is enabled when `reviewer` is present with a non-empty `provider` o
 
 `internal/runner/reviewer.go` defines `Reviewer.Review(ctx, prompt, workDir) (*ReviewResult, error)`, where `ReviewResult` holds `verdict` (`approve` | `request_changes`), `summary`, and `comments` (`file`, `line`, `severity`, `comment`). `SubprocessReviewer` uses stdin for Claude and Codex and one `-p=<prompt>` argument for agy (visible to local process inspection, omitted from logged arguments), enforces `ReviewerTimeout` (15 minutes), saves a per-round transcript (`review-issue-<N>-round-<R>`) in `log_dir`, and parses the output with `ParseReviewOutput` (harness JSON envelope or direct JSON). Every adapter runs **read-only** and only reports findings; the coder applies fixes.
 
+For headless Antigravity review the host rebuilds the evidence in the worker checkout each round. It supplies worktree status, commit history, tracked `AGENTS.md`, `openspec/config.yaml`, explicit OpenSpec document paths from the issue and the full `origin/main...HEAD` text diff. The reviewer is instructed to use this evidence without calling tools. The prompt, including the patch, is visible to local process inspection. Missing required files, Git errors, binary or empty patches, invalid text and prompts over 120 KiB trigger the normal Draft escalation. Smaller platform command-line limits may also prevent execution. No partial patch is submitted.
+
+
 | Provider | Default binary | Headless read-only invocation |
 |---|---|---|
 | `claude` | `claude` | `claude -p --output-format json --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` |
