@@ -1,0 +1,55 @@
+# Spec Delta
+
+## Purpose
+
+Defines opt-in completion handling for `release/*` Milestones: discovering active referenced OpenSpec changes, running an offline archive PR via a dedicated archive skill when enabled, waiting for the archive PR to merge, and closing the Milestone only once archiving succeeds.
+
+## ADDED Requirements
+
+### Requirement: Opt-in Milestone completion and OpenSpec archive configuration
+The system SHALL provide `auto_close_milestone` (`bool`, default `false`), `auto_archive_openspec` (`bool`, default `false`), and `archive_skill` (`string`, default `.agents/skills/archive-milestone/SKILL.md`) settings in `config.json`.
+
+#### Scenario: Safe defaults when omitted
+- **WHEN** `config.json` omits `auto_close_milestone`, `auto_archive_openspec`, and `archive_skill`
+- **THEN** `auto_close_milestone` and `auto_archive_openspec` default to `false` and `EffectiveArchiveSkill()` returns `.agents/skills/archive-milestone/SKILL.md`
+
+### Requirement: Eligible `release/*` Milestone detection
+The system SHALL only consider open Milestones whose title starts with `release/` and that have `closed_issues > 0` and `open_issues == 0`, evaluated only when all worker slots are idle.
+
+#### Scenario: Non-release Milestone is ignored
+- **WHEN** an open Milestone titled `Backlog` has `closed_issues == 3` and `open_issues == 0`
+- **THEN** `dumb-factory` ignores it even when `auto_close_milestone` is `true`
+
+#### Scenario: Milestone with remaining open issues is skipped
+- **WHEN** an open Milestone titled `release/0.0.3` has `open_issues > 0`
+- **THEN** `dumb-factory` does not archive or close it
+
+#### Scenario: Empty Milestone with zero closed issues is skipped
+- **WHEN** a newly created open Milestone titled `release/0.0.3` has `open_issues == 0` and `closed_issues == 0`
+- **THEN** `dumb-factory` does not close it
+
+### Requirement: OpenSpec archive PR before Milestone closure
+When `auto_close_milestone` and `auto_archive_openspec` are both `true`, the system SHALL discover referenced OpenSpec changes from the Milestone description and its Feature issues, check which change directories still exist under `openspec/changes/<name>` on `origin/main`, and complete an archive PR before closing the Milestone.
+
+#### Scenario: Active OpenSpec changes trigger an archive PR before closing Milestone
+- **WHEN** `release/0.0.3` is eligible, references `openspec/changes/milestone-lifecycle-automation/`, and that directory still exists on `origin/main`
+- **THEN** `dumb-factory` runs the coder with `archive_skill` inside a dedicated named worktree, publishes the archive PR from the host on branch `spec/archive-milestone-<M>` attached to Milestone `release/0.0.3`, waits for the PR to merge, and closes the Milestone only after the archive PR outcome is `merged`
+
+#### Scenario: Existing open archive PR is reused without duplication
+- **WHEN** `dumb-factory` restarts while an open PR already exists on head branch `spec/archive-milestone-<M>` for Milestone `#M`
+- **THEN** `dumb-factory` does not launch a duplicate coder run or PR, waits on the existing open archive PR, and closes the Milestone if it merges
+
+#### Scenario: Unmerged or failed archive PR blocks Milestone closure with cooldown
+- **WHEN** the archive coder fails, host PR publishing fails, or the archive PR is closed without merging (`closed`)
+- **THEN** `dumb-factory` leaves the Milestone open, logs the failure/outcome, and places that Milestone on cooldown for `poll_interval` before retrying
+
+#### Scenario: No active OpenSpec changes remaining closes Milestone directly
+- **WHEN** `release/0.0.3` is eligible and either `auto_archive_openspec` is `false` or all referenced OpenSpec changes are already absent from `openspec/changes/` on `origin/main` (e.g. already archived)
+- **THEN** `dumb-factory` closes Milestone `release/0.0.3` directly without creating an archive PR
+
+### Requirement: Offline archive workflow skill
+The repository SHALL include `.agents/skills/archive-milestone/SKILL.md` formatted per the Agent Skills Specification instructing an offline sandboxed coder to sync delta specs into `openspec/specs/`, move active changes into `openspec/changes/archive/YYYY-MM-DD-<name>/`, run required repository verification checks, commit cleanly on `spec/archive-milestone-<M>`, and return structured JSON for host-side PR publishing.
+
+#### Scenario: Archive skill enforces host-publish boundary
+- **WHEN** `dumb-factory` invokes the coder with `archive_skill` for Milestone `#M` and active change list
+- **THEN** the skill directs the coder to branch locally from `origin/main` without network calls (`git fetch`, `git push`, `gh`), sync delta specs cleanly into `openspec/specs/` without leaving delta section headers behind, move each change directory into `openspec/changes/archive/YYYY-MM-DD-<name>/`, run `AGENTS.md` checks, commit locally, and return `status`, `prUrl: null`, `branch`, `prTitle`, `prBody`, and `summary`
