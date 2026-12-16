@@ -63,6 +63,33 @@ type fakeGH struct {
 	pushErr   error
 	labelErr  error
 	actionLog []string
+	// verifies counts verifyHead calls; headFn overrides the published head
+	// for a given call (0-based). By default the head is publishedSHA(n)
+	// where n is the number of successful pushes so far.
+	verifies int
+	headFn   func(call int) (string, error)
+}
+
+// publishedSHA returns a deterministic full commit id for the n-th published
+// head (0 = initial publication, 1 = first fix push, ...).
+func publishedSHA(n int) string {
+	return strings.Repeat(string(rune('a'+n)), 40)
+}
+
+func (g *fakeGH) verifyHead(_, _, _, _ string) (string, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	call := g.verifies
+	g.verifies++
+	g.actionLog = append(g.actionLog, "verify")
+	if g.headFn != nil {
+		return g.headFn(call)
+	}
+	n := len(g.pushes)
+	if g.pushErr != nil && n > 0 {
+		n--
+	}
+	return publishedSHA(n), nil
 }
 
 func (g *fakeGH) comment(_, _, body string) error {
@@ -144,6 +171,7 @@ func newTestLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCode
 		ready:          gh.ready,
 		addLabel:       gh.addLabel,
 		push:           gh.push,
+		verifyHead:     gh.verifyHead,
 	}
 }
 
@@ -185,7 +213,7 @@ func TestReviewLoopRequestChangesThenApprove(t *testing.T) {
 	if rev.calls != 2 || coder.calls != 1 {
 		t.Fatalf("reviewer calls = %d, coder calls = %d", rev.calls, coder.calls)
 	}
-	want := []string{"comment", "push", "comment", "ready"}
+	want := []string{"verify", "verify", "comment", "push", "verify", "verify", "comment", "verify", "ready"}
 	if strings.Join(gh.actionLog, ",") != strings.Join(want, ",") {
 		t.Fatalf("actions = %v, want %v", gh.actionLog, want)
 	}
@@ -426,4 +454,170 @@ func TestReviewLoopFixOmittedBranchPushesVerifiedBranch(t *testing.T) {
 			}
 		}
 	})
+}
+
+// headSequence returns a headFn that answers the given results in order and
+// repeats the last one.
+func headSequence(results ...func() (string, error)) func(int) (string, error) {
+	return func(call int) (string, error) {
+		if call >= len(results) {
+			call = len(results) - 1
+		}
+		return results[call]()
+	}
+}
+
+func head(sha string) func() (string, error) {
+	return func() (string, error) { return sha, nil }
+}
+
+func headErr(msg string) func() (string, error) {
+	return func() (string, error) { return "", errors.New(msg) }
+}
+
+// TestReviewLoopBindsRoundsToPublishedSHA checks that each round comment
+// names the reviewed commit and that the second round reviews and promotes
+// the newly pushed SHA.
+func TestReviewLoopBindsRoundsToPublishedSHA(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+
+	if got := l.run(context.Background()); got != reviewApproved {
+		t.Fatalf("outcome = %v, want approved", got)
+	}
+	if len(gh.comments) != 2 {
+		t.Fatalf("comments = %q", gh.comments)
+	}
+	first, second := publishedSHA(0), publishedSHA(1)
+	if !strings.Contains(gh.comments[0], "**Reviewed commit:** `"+first+"`") {
+		t.Errorf("round 1 comment does not name %s:\n%s", first, gh.comments[0])
+	}
+	if !strings.Contains(gh.comments[1], "**Reviewed commit:** `"+second+"`") || strings.Contains(gh.comments[1], first) {
+		t.Errorf("round 2 comment does not name only the new SHA %s:\n%s", second, gh.comments[1])
+	}
+	log := gh.actionLog
+	if len(log) < 2 || log[len(log)-1] != "ready" || log[len(log)-2] != "verify" {
+		t.Errorf("Ready must immediately follow head verification: %v", log)
+	}
+}
+
+// TestReviewLoopWithholdsPromotionOnHeadChange covers external pushes, local
+// edits and failed head lookups before, during and after review. Each case
+// must leave the Draft unpromoted, escalate with a fixed public message and
+// keep the diagnostic in local logs only.
+func TestReviewLoopWithholdsPromotionOnHeadChange(t *testing.T) {
+	a, f := publishedSHA(0), strings.Repeat("f", 40)
+	tests := []struct {
+		name          string
+		results       []*runner.ReviewResult
+		headFn        func(int) (string, error)
+		reviewerCalls int
+		coderCalls    int
+		verdictPosted bool
+		reason        escalationReason
+		marker        string
+	}{
+		{
+			name:    "failed head lookup before review",
+			results: []*runner.ReviewResult{approve()},
+			headFn:  headSequence(headErr("private-marker gh api down")),
+			reason:  headUnverified, marker: "private-marker",
+		},
+		{
+			name:          "external push during review",
+			results:       []*runner.ReviewResult{approve()},
+			headFn:        headSequence(head(a), headErr("private-marker head commit "+f+" does not match local")),
+			reviewerCalls: 1,
+			reason:        headChanged, marker: "private-marker",
+		},
+		{
+			name:          "local edits during review",
+			results:       []*runner.ReviewResult{approve()},
+			headFn:        headSequence(head(a), headErr("private-marker working tree has uncommitted changes")),
+			reviewerCalls: 1,
+			reason:        headChanged, marker: "private-marker",
+		},
+		{
+			name:          "local commit during request_changes review",
+			results:       []*runner.ReviewResult{requestChanges()},
+			headFn:        headSequence(head(a), head(f)),
+			reviewerCalls: 1,
+			reason:        headChanged, marker: f,
+		},
+		{
+			name:          "external push before Ready",
+			results:       []*runner.ReviewResult{approve()},
+			headFn:        headSequence(head(a), head(a), headErr("private-marker head commit changed")),
+			reviewerCalls: 1, verdictPosted: true,
+			reason: headChanged, marker: "private-marker",
+		},
+		{
+			name:          "failed head lookup before Ready",
+			results:       []*runner.ReviewResult{approve()},
+			headFn:        headSequence(head(a), head(a), headErr("private-marker gh timeout")),
+			reviewerCalls: 1, verdictPosted: true,
+			reason: headChanged, marker: "private-marker",
+		},
+		{
+			name:          "pushed fix does not match published head",
+			results:       []*runner.ReviewResult{requestChanges(), approve()},
+			headFn:        headSequence(head(a), head(a), headErr("private-marker PR head is stale")),
+			reviewerCalls: 1, coderCalls: 1, verdictPosted: true,
+			reason: headUnverified, marker: "private-marker",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rev := &fakeReviewer{results: tt.results}
+			coder := successCoder()
+			gh := &fakeGH{headFn: tt.headFn}
+			l := newTestLoop(t, 3, rev, coder, gh)
+
+			var local strings.Builder
+			l.logger = slog.New(slog.NewTextHandler(&local, nil))
+			if got := l.run(context.Background()); got != reviewEscalated {
+				t.Fatalf("outcome = %v, want escalated", got)
+			}
+			if gh.readies != 0 {
+				t.Fatal("PR must stay Draft")
+			}
+			if rev.calls != tt.reviewerCalls || coder.calls != tt.coderCalls {
+				t.Fatalf("reviewer calls = %d, coder calls = %d", rev.calls, coder.calls)
+			}
+			assertPrivateDiagnostic(t, gh.comments, local.String(), tt.marker)
+			last := gh.comments[len(gh.comments)-1]
+			if !strings.Contains(last, string(tt.reason)) {
+				t.Errorf("escalation %q missing reason %q", last, tt.reason)
+			}
+			posted := false
+			for _, c := range gh.comments {
+				if strings.Contains(c, "**Verdict:**") {
+					posted = true
+				}
+			}
+			if posted != tt.verdictPosted {
+				t.Errorf("verdict posted = %v, want %v: %q", posted, tt.verdictPosted, gh.comments)
+			}
+			if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+				t.Fatalf("labels = %v", gh.labels)
+			}
+		})
+	}
+}
+
+func TestReviewLoopCanceledDuringHeadVerification(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	gh := &fakeGH{headFn: func(int) (string, error) {
+		cancel()
+		return "", context.Canceled
+	}}
+	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+	if got := l.run(ctx); got != reviewCanceled {
+		t.Fatalf("outcome = %v, want canceled", got)
+	}
+	if rev.calls != 0 || len(gh.comments) != 0 || len(gh.labels) != 0 || gh.readies != 0 {
+		t.Fatalf("no actions expected: reviewer=%d comments=%q labels=%v readies=%d", rev.calls, gh.comments, gh.labels, gh.readies)
+	}
 }

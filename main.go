@@ -644,10 +644,11 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		newCoder: func(round int) runner.Coder {
 			return w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
 		},
-		comment:  runner.CommentPR,
-		ready:    runner.ReadyPR,
-		addLabel: runner.AddPRLabel,
-		push:     runner.PushBranch,
+		comment:    runner.CommentPR,
+		ready:      runner.ReadyPR,
+		addLabel:   runner.AddPRLabel,
+		push:       runner.PushBranch,
+		verifyHead: runner.VerifyReviewHead,
 	}
 }
 

@@ -86,6 +86,29 @@ func VerifyPublication(req PublicationRequest) (VerifiedCheckout, *PRInfo, error
 	return checkout, pr, nil
 }
 
+// VerifyReviewHead binds an automated review round to a published commit. It
+// verifies that workDir has a clean checkout of branch whose origin is repo,
+// and that prURL is the open Draft PR in repo whose head is that branch at the
+// same commit. It returns the commit both agree on and performs no writes.
+func VerifyReviewHead(repo, workDir, branch, prURL string) (string, error) {
+	if strings.TrimSpace(branch) == "" {
+		return "", errors.New("verify review head: branch is empty")
+	}
+	checkout, err := VerifyCheckout(workDir, repo, branch)
+	if err != nil {
+		return "", fmt.Errorf("verify review head: %w", err)
+	}
+	if _, err := VerifyPR(prURL, PRExpectation{
+		Repo:         repo,
+		Branch:       checkout.Branch,
+		HeadSHA:      checkout.HeadSHA,
+		RequireDraft: true,
+	}); err != nil {
+		return "", fmt.Errorf("verify review head: %w", err)
+	}
+	return checkout.HeadSHA, nil
+}
+
 // branchComponentRe matches one allowed component of a branch name.
 var branchComponentRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
