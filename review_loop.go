@@ -101,7 +101,8 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 
 		reviewPrompt, err := buildReviewPrompt(l.repoRoot, l.reviewerCfg.EffectiveSkill(), l.issue, l.prURL, l.branch, round, maxRounds)
 		if err != nil {
-			return l.escalate(rlog, round, maxRounds, fmt.Sprintf("could not build the review prompt: %v", err))
+			rlog.Error("failed to build review prompt", "err", err)
+			return l.escalate(rlog, round, maxRounds, promptFailed)
 		}
 
 		rlog.Info("starting PR review", "reviewer_provider", provider, "reviewer_model", model)
@@ -111,7 +112,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 				return reviewCanceled
 			}
 			rlog.Error("reviewer failed", "err", err)
-			return l.escalate(rlog, round, maxRounds, fmt.Sprintf("the reviewer failed: %v", err))
+			return l.escalate(rlog, round, maxRounds, reviewerFailed)
 		}
 		rlog.Info("review finished",
 			"verdict", res.Verdict,
@@ -129,15 +130,14 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		if res.Verdict == runner.VerdictApprove {
 			if err := l.ready(l.repo, l.prURL); err != nil {
 				rlog.Error("failed to mark PR ready for review", "err", err)
-				return l.escalate(rlog, round, maxRounds, fmt.Sprintf("the reviewer approved, but marking the PR ready failed: %v", err))
+				return l.escalate(rlog, round, maxRounds, readyFailed)
 			}
 			rlog.Info("review approved; PR marked ready for review")
 			return reviewApproved
 		}
 
 		if round == maxRounds {
-			return l.escalate(rlog, round, maxRounds,
-				fmt.Sprintf("the reviewer still requests changes after %d/%d rounds", round, maxRounds))
+			return l.escalate(rlog, round, maxRounds, roundsExhausted)
 		}
 
 		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res); !ok {
@@ -160,7 +160,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 			return reviewCanceled, false
 		}
 		logger.Error("review fix coder run failed", "err", err)
-		return l.escalate(logger, round, maxRounds, fmt.Sprintf("the coder failed to address review findings: %v", err)), false
+		return l.escalate(logger, round, maxRounds, fixFailed), false
 	}
 	logger.Info("review fix coder finished",
 		"status", resp.Status,
@@ -170,24 +170,37 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 		"summary", resp.Summary,
 	)
 	if resp.Status != "success" {
-		return l.escalate(logger, round, maxRounds,
-			fmt.Sprintf("the coder reported status %q while addressing review findings: %s", resp.Status, resp.Summary)), false
+		return l.escalate(logger, round, maxRounds, fixIncomplete), false
 	}
 	if b := strings.TrimSpace(deref(resp.Branch)); b != "" && b != l.branch {
-		return l.escalate(logger, round, maxRounds,
-			fmt.Sprintf("the coder committed review fixes to branch %q instead of %q", b, l.branch)), false
+		return l.escalate(logger, round, maxRounds, wrongFixBranch), false
 	}
 	if err := l.push(l.workDir, l.branch, logger); err != nil {
 		logger.Error("failed to push review fixes", "err", err)
-		return l.escalate(logger, round, maxRounds, fmt.Sprintf("pushing review fixes failed: %v", err)), false
+		return l.escalate(logger, round, maxRounds, pushFailed), false
 	}
 	logger.Info("pushed review fixes", "branch", l.branch)
 	return 0, true
 }
 
+// Only fixed messages may reach the public escalation comment. Keep command
+// output, paths and coder responses in local logs.
+type escalationReason string
+
+const (
+	promptFailed    escalationReason = "could not build the review prompt"
+	reviewerFailed  escalationReason = "the reviewer failed"
+	readyFailed     escalationReason = "the reviewer approved, but marking the PR ready failed"
+	roundsExhausted escalationReason = "the reviewer still requests changes after the final round"
+	fixFailed       escalationReason = "the coder could not address review findings"
+	fixIncomplete   escalationReason = "the coder reported an unsuccessful fix"
+	wrongFixBranch  escalationReason = "the coder reported an unexpected branch"
+	pushFailed      escalationReason = "pushing review fixes failed"
+)
+
 // escalate posts an escalation note, applies the needs-human-review label on
 // a best-effort basis, and leaves the PR as a Draft.
-func (l *reviewLoop) escalate(logger *slog.Logger, round, maxRounds int, reason string) reviewOutcome {
+func (l *reviewLoop) escalate(logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
 	note := fmt.Sprintf("## Automated review — escalated to human review (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
 		"The PR is left as a **Draft** and labeled `%s`. Please review it manually.\n",

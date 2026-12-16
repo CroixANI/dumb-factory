@@ -225,22 +225,36 @@ func TestReviewLoopMaxRoundsExhausted(t *testing.T) {
 	}
 }
 
+func assertPrivateDiagnostic(t *testing.T, comments []string, local, marker string) {
+	t.Helper()
+	public := strings.Join(comments, "\n")
+	if !strings.Contains(public, "escalated to human review") || strings.Contains(public, marker) {
+		t.Errorf("unexpected public comments: %q", comments)
+	}
+	if !strings.Contains(local, marker) {
+		t.Errorf("local log missing diagnostic %q: %s", marker, local)
+	}
+}
+
 func TestReviewLoopReviewerError(t *testing.T) {
 	rev := &fakeReviewer{errs: []error{errors.New("boom")}}
 	coder := successCoder()
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, coder, gh)
 
+	var local strings.Builder
+	l.logger = slog.New(slog.NewTextHandler(&local, nil))
 	if got := l.run(context.Background()); got != reviewEscalated {
 		t.Fatalf("outcome = %v, want escalated", got)
 	}
+	assertPrivateDiagnostic(t, gh.comments, local.String(), "boom")
 	if coder.calls != 0 || gh.readies != 0 || len(gh.pushes) != 0 {
 		t.Fatalf("coder=%d readies=%d pushes=%d", coder.calls, gh.readies, len(gh.pushes))
 	}
 	if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
 		t.Fatalf("labels = %v", gh.labels)
 	}
-	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "boom") {
+	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "reviewer failed") {
 		t.Fatalf("comments = %q", gh.comments)
 	}
 }
@@ -266,19 +280,22 @@ func TestReviewLoopCoderFixFailure(t *testing.T) {
 		coder *fakeCoder
 		gh    *fakeGH
 	}{
-		{"run error", &fakeCoder{err: errors.New("coder crashed")}, &fakeGH{}},
-		{"failed status", &fakeCoder{result: &runner.CoderResult{Status: "failed", Summary: "checks fail"}}, &fakeGH{}},
-		{"wrong branch", &fakeCoder{result: &runner.CoderResult{Status: "success", Branch: strPtr("other")}}, &fakeGH{}},
-		{"push error", successCoder(), &fakeGH{pushErr: errors.New("push rejected")}},
+		{"run error", &fakeCoder{err: errors.New("private-marker")}, &fakeGH{}},
+		{"failed status", &fakeCoder{result: &runner.CoderResult{Status: "failed", Summary: "private-marker"}}, &fakeGH{}},
+		{"wrong branch", &fakeCoder{result: &runner.CoderResult{Status: "success", Branch: strPtr("private-marker")}}, &fakeGH{}},
+		{"push error", successCoder(), &fakeGH{pushErr: errors.New("private-marker")}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 			l := newTestLoop(t, 3, rev, tt.coder, tt.gh)
 
+			var local strings.Builder
+			l.logger = slog.New(slog.NewTextHandler(&local, nil))
 			if got := l.run(context.Background()); got != reviewEscalated {
 				t.Fatalf("outcome = %v, want escalated", got)
 			}
+			assertPrivateDiagnostic(t, tt.gh.comments, local.String(), "private-marker")
 			if rev.calls != 1 {
 				t.Fatalf("reviewer calls = %d, want 1", rev.calls)
 			}
@@ -294,12 +311,15 @@ func TestReviewLoopCoderFixFailure(t *testing.T) {
 
 func TestReviewLoopReadyFailureEscalates(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
-	gh := &fakeGH{readyErr: errors.New("ready failed")}
+	gh := &fakeGH{readyErr: errors.New("private-marker")}
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 
+	var local strings.Builder
+	l.logger = slog.New(slog.NewTextHandler(&local, nil))
 	if got := l.run(context.Background()); got != reviewEscalated {
 		t.Fatalf("outcome = %v, want escalated", got)
 	}
+	assertPrivateDiagnostic(t, gh.comments, local.String(), "private-marker")
 	if len(gh.labels) != 1 {
 		t.Fatalf("labels = %v", gh.labels)
 	}
@@ -311,9 +331,12 @@ func TestReviewLoopMissingSkillEscalates(t *testing.T) {
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	l.reviewerCfg.Skill = "missing/SKILL.md"
 
+	var local strings.Builder
+	l.logger = slog.New(slog.NewTextHandler(&local, nil))
 	if got := l.run(context.Background()); got != reviewEscalated {
 		t.Fatalf("outcome = %v, want escalated", got)
 	}
+	assertPrivateDiagnostic(t, gh.comments, local.String(), "missing")
 	if rev.calls != 0 {
 		t.Fatalf("reviewer must not run without a skill, calls = %d", rev.calls)
 	}
