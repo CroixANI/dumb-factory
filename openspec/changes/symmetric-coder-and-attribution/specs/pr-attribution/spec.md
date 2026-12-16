@@ -23,3 +23,10 @@ The repository workflow skills (`.agents/skills/implement-issue/SKILL.md` and `.
 #### Scenario: Skill includes Co-Authored-By commit convention
 - **WHEN** the coder commits changes following `implement-issue/SKILL.md` or `archive-milestone/SKILL.md`
 - **THEN** the skill instructs appending a `Co-Authored-By` trailer identifying the coding assistant so GitHub renders dual-author attribution on commits
+
+### Requirement: Preserve existing repository labels
+The host SHALL preserve existing label metadata for attribution and human escalation.
+
+#### Scenario: Existing or concurrently created label
+- **WHEN** the target label already exists or another worker creates it concurrently
+- **THEN** the host attempts attachment without overwriting its name, color or description and warns if attachment fails
