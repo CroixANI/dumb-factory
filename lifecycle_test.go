@@ -1,0 +1,443 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner"
+)
+
+// fakeLifecycle records lifecycle side effects and serves canned responses.
+type fakeLifecycle struct {
+	issues          []github.Issue
+	subIssues       map[int][]int
+	milestones      []github.MilestoneInfo
+	milestoneIssues map[string][]github.Issue
+	existing        map[string]bool
+	openArchivePR   string
+	archiveErr      error
+	archiveURL      string
+	outcome         runner.PROutcome
+
+	closedIssues     map[int]string
+	closedMilestones []int
+	syncs            int
+	archiveRuns      int
+	archiveChanges   []string
+	waited           []string
+}
+
+func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool) *lifecycleManager {
+	t.Helper()
+	f.closedIssues = map[int]string{}
+	return &lifecycleManager{
+		autoCloseFeatures:   features,
+		autoCloseMilestone:  milestone,
+		autoArchiveOpenSpec: archive,
+		poll:                time.Minute,
+		logger:              discardLogger(),
+		now:                 func() time.Time { return time.Unix(1000, 0) },
+		deps: lifecycleDeps{
+			listAllIssues: func() ([]github.Issue, error) { return f.issues, nil },
+			subIssues: func(n int) ([]int, error) {
+				if s, ok := f.subIssues[n]; ok {
+					return s, nil
+				}
+				return nil, errors.New("graphql unavailable")
+			},
+			closeIssue: func(n int, comment string) error {
+				f.closedIssues[n] = comment
+				return nil
+			},
+			listMilestones: func() ([]github.MilestoneInfo, error) { return f.milestones, nil },
+			listMilestoneIssues: func(title string) ([]github.Issue, error) {
+				return f.milestoneIssues[title], nil
+			},
+			closeMilestone: func(n int) error {
+				f.closedMilestones = append(f.closedMilestones, n)
+				return nil
+			},
+			syncOriginMain: func(context.Context) error { f.syncs++; return nil },
+			changeExists: func(_ context.Context, name string) (bool, error) {
+				return f.existing[name], nil
+			},
+			findArchivePR: func(int) (string, error) { return f.openArchivePR, nil },
+			runArchive: func(_ context.Context, _ github.MilestoneInfo, changes []string) (string, error) {
+				f.archiveRuns++
+				f.archiveChanges = changes
+				return f.archiveURL, f.archiveErr
+			},
+			waitForMerge: func(_ context.Context, url string) runner.PROutcome {
+				f.waited = append(f.waited, url)
+				return f.outcome
+			},
+		},
+	}
+}
+
+func feature(n int, state, body string) github.Issue {
+	return github.Issue{Number: n, State: state, Body: body, Labels: []github.Label{{Name: featureLabel}}}
+}
+
+func task(n int, state, body string) github.Issue {
+	return github.Issue{Number: n, State: state, Body: body, Labels: []github.Label{{Name: "type:task"}}}
+}
+
+func TestLifecycleFeatureAutoClose(t *testing.T) {
+	f := &fakeLifecycle{
+		issues: []github.Issue{
+			feature(9, "OPEN", "- [x] #10\n"),
+			task(10, "CLOSED", ""),
+			task(11, "CLOSED", "Part of #9"),
+			task(12, "CLOSED", ""),
+		},
+		subIssues: map[int][]int{9: {12}},
+	}
+	m := f.manager(t, true, false, false)
+	if !m.onIdle(context.Background()) {
+		t.Fatal("onIdle should report a state change")
+	}
+	comment, ok := f.closedIssues[9]
+	if !ok {
+		t.Fatalf("feature #9 not closed: %v", f.closedIssues)
+	}
+	for _, want := range []string{"#10", "#11", "#12"} {
+		if !strings.Contains(comment, want) {
+			t.Errorf("comment missing %s: %q", want, comment)
+		}
+	}
+	if len(f.closedIssues) != 1 {
+		t.Errorf("unexpected closures: %v", f.closedIssues)
+	}
+}
+
+func TestLifecycleFeatureOpenChildKeepsOpen(t *testing.T) {
+	f := &fakeLifecycle{
+		issues: []github.Issue{
+			feature(9, "OPEN", "- [x] #10\n- [ ] #11\n"),
+			task(10, "CLOSED", ""),
+			task(11, "OPEN", ""),
+		},
+	}
+	m := f.manager(t, true, false, false)
+	if m.onIdle(context.Background()) {
+		t.Error("onIdle should not report a change")
+	}
+	if len(f.closedIssues) != 0 {
+		t.Errorf("feature closed with open child: %v", f.closedIssues)
+	}
+}
+
+func TestLifecycleFeatureUnknownChildKeepsOpen(t *testing.T) {
+	f := &fakeLifecycle{issues: []github.Issue{feature(9, "OPEN", "- [x] #500\n")}}
+	m := f.manager(t, true, false, false)
+	m.onIdle(context.Background())
+	if len(f.closedIssues) != 0 {
+		t.Errorf("feature closed with unknown child: %v", f.closedIssues)
+	}
+}
+
+func TestLifecycleEmptyDraftFeatureSkipped(t *testing.T) {
+	f := &fakeLifecycle{
+		issues: []github.Issue{
+			feature(9, "OPEN", "Draft, no tasks yet"),
+			feature(8, "CLOSED", "- [x] #10"),
+			task(10, "CLOSED", ""),
+		},
+	}
+	m := f.manager(t, true, false, false)
+	if m.onIdle(context.Background()) {
+		t.Error("onIdle should not report a change")
+	}
+	if len(f.closedIssues) != 0 {
+		t.Errorf("unexpected closures: %v", f.closedIssues)
+	}
+}
+
+const testMilestoneTitle = "release/0.0.3"
+
+func completeMilestone() github.MilestoneInfo {
+	return github.MilestoneInfo{
+		Number:       2,
+		Title:        testMilestoneTitle,
+		Description:  "See openspec/changes/lifecycle-auto/",
+		State:        "open",
+		OpenIssues:   0,
+		ClosedIssues: 4,
+	}
+}
+
+func TestLifecycleMilestoneArchiveMergedCloses(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		milestoneIssues: map[string][]github.Issue{
+			testMilestoneTitle: {
+				feature(9, "CLOSED", "Change: openspec/changes/other-change/"),
+				task(10, "CLOSED", "openspec/changes/task-only/ (ignored: not a feature)"),
+			},
+		},
+		existing:   map[string]bool{"lifecycle-auto": true, "other-change": true, "task-only": true},
+		archiveURL: "https://github.com/o/r/pull/50",
+		outcome:    runner.PRMerged,
+	}
+	m := f.manager(t, false, true, true)
+	if !m.onIdle(context.Background()) {
+		t.Fatal("onIdle should report a state change")
+	}
+	if f.syncs != 1 {
+		t.Errorf("origin/main refreshed %d times, want 1", f.syncs)
+	}
+	if f.archiveRuns != 1 {
+		t.Fatalf("archive runs = %d, want 1", f.archiveRuns)
+	}
+	if want := []string{"lifecycle-auto", "other-change"}; !reflect.DeepEqual(f.archiveChanges, want) {
+		t.Errorf("archive changes = %v, want %v", f.archiveChanges, want)
+	}
+	if !reflect.DeepEqual(f.waited, []string{f.archiveURL}) {
+		t.Errorf("waited on %v", f.waited)
+	}
+	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
+		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
+	}
+}
+
+func TestLifecycleExistingArchivePRReused(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones:    []github.MilestoneInfo{completeMilestone()},
+		existing:      map[string]bool{"lifecycle-auto": true},
+		openArchivePR: "https://github.com/o/r/pull/42",
+		outcome:       runner.PRMerged,
+	}
+	m := f.manager(t, false, true, true)
+	m.onIdle(context.Background())
+	if f.archiveRuns != 0 {
+		t.Errorf("archive coder ran %d times despite an open archive PR", f.archiveRuns)
+	}
+	if !reflect.DeepEqual(f.waited, []string{"https://github.com/o/r/pull/42"}) {
+		t.Errorf("waited on %v", f.waited)
+	}
+	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
+		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
+	}
+}
+
+func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
+	cases := map[string]*fakeLifecycle{
+		"pr closed":    {archiveURL: "https://github.com/o/r/pull/50", outcome: runner.PRClosed},
+		"coder failed": {archiveErr: errors.New("coder failed")},
+	}
+	for name, f := range cases {
+		t.Run(name, func(t *testing.T) {
+			f.milestones = []github.MilestoneInfo{completeMilestone()}
+			f.existing = map[string]bool{"lifecycle-auto": true}
+			m := f.manager(t, false, true, true)
+			current := time.Unix(1000, 0)
+			m.now = func() time.Time { return current }
+
+			if m.onIdle(context.Background()) {
+				t.Error("onIdle should not report a change")
+			}
+			if len(f.closedMilestones) != 0 {
+				t.Fatalf("milestone closed after failed archive: %v", f.closedMilestones)
+			}
+			if until := m.cooldowns[2]; !until.Equal(current.Add(m.poll)) {
+				t.Errorf("cooldown = %v, want %v", until, current.Add(m.poll))
+			}
+
+			// Within cooldown: the milestone is skipped entirely.
+			runs, waits := f.archiveRuns, len(f.waited)
+			m.onIdle(context.Background())
+			if f.archiveRuns != runs || len(f.waited) != waits {
+				t.Errorf("milestone retried during cooldown (runs=%d waits=%d)", f.archiveRuns, len(f.waited))
+			}
+
+			// After cooldown it is retried; a merge now closes it.
+			current = current.Add(m.poll)
+			f.archiveErr = nil
+			f.archiveURL = "https://github.com/o/r/pull/51"
+			f.outcome = runner.PRMerged
+			if !m.onIdle(context.Background()) {
+				t.Error("retry after cooldown should close milestone")
+			}
+			if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
+				t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
+			}
+		})
+	}
+}
+
+func TestLifecycleAlreadyArchivedClosesDirectly(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		existing:   map[string]bool{},
+	}
+	m := f.manager(t, false, true, true)
+	if !m.onIdle(context.Background()) {
+		t.Fatal("onIdle should report a state change")
+	}
+	if f.archiveRuns != 0 || len(f.waited) != 0 {
+		t.Errorf("archive attempted for already-archived changes")
+	}
+	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
+		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
+	}
+}
+
+func TestLifecycleArchiveDisabledClosesDirectly(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		existing:   map[string]bool{"lifecycle-auto": true},
+	}
+	m := f.manager(t, false, true, false)
+	if !m.onIdle(context.Background()) {
+		t.Fatal("onIdle should report a state change")
+	}
+	if f.syncs != 0 || f.archiveRuns != 0 || len(f.waited) != 0 {
+		t.Errorf("archive flow ran with auto_archive_openspec=false")
+	}
+	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
+		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
+	}
+}
+
+func TestLifecycleIneligibleMilestonesSkipped(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{
+			{Number: 1, Title: "Backlog", ClosedIssues: 3},
+			{Number: 2, Title: testMilestoneTitle, OpenIssues: 1, ClosedIssues: 3},
+			{Number: 3, Title: "release/0.0.4"},
+		},
+	}
+	m := f.manager(t, false, true, false)
+	if m.onIdle(context.Background()) {
+		t.Error("onIdle should not report a change")
+	}
+	if len(f.closedMilestones) != 0 {
+		t.Errorf("closed ineligible milestones: %v", f.closedMilestones)
+	}
+}
+
+func TestLifecycleDisabledDoesNothing(t *testing.T) {
+	f := &fakeLifecycle{
+		issues:     []github.Issue{feature(9, "OPEN", "- [x] #10"), task(10, "CLOSED", "")},
+		milestones: []github.MilestoneInfo{completeMilestone()},
+	}
+	m := f.manager(t, false, false, true)
+	if m.enabled() {
+		t.Error("manager should be disabled")
+	}
+	if m.onIdle(context.Background()) || len(f.closedIssues) != 0 || len(f.closedMilestones) != 0 {
+		t.Error("disabled manager changed state")
+	}
+}
+
+func TestBuildArchivePrompt(t *testing.T) {
+	dir := t.TempDir()
+	skill := filepath.Join(dir, ".agents", "skills", "archive-milestone")
+	if err := os.MkdirAll(skill, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("ARCHIVE SKILL"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := buildArchivePrompt(&config.Config{}, dir, completeMilestone(), []string{"a", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"ARCHIVE SKILL", "## Milestone #2", "**Title:** release/0.0.3",
+		"spec/archive-milestone-2", "**Date:** ", "`openspec/changes/a/`", "`openspec/changes/b/`",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("prompt missing %q:\n%s", want, got)
+		}
+	}
+	if _, err := buildArchivePrompt(&config.Config{ArchiveSkill: "missing.md"}, dir, completeMilestone(), nil); err == nil {
+		t.Error("expected error for missing skill file")
+	}
+}
+
+func TestPoolOnIdleRunsOnlyWhenIdle(t *testing.T) {
+	gh := &fakeGitHub{issues: []int{1}}
+	var idleCalls atomic.Int32
+	var working atomic.Bool
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, issue github.Issue) bool {
+		working.Store(true)
+		time.Sleep(30 * time.Millisecond)
+		gh.closeIssue(issue.Number)
+		working.Store(false)
+		return true
+	})
+	p.onIdle = func(context.Context) bool {
+		if working.Load() {
+			t.Error("onIdle called while a worker is active")
+		}
+		if idleCalls.Add(1) >= 2 {
+			cancel()
+		}
+		return false
+	}
+	waitDone(t, runPool(ctx, t, p))
+	if idleCalls.Load() < 2 {
+		t.Errorf("onIdle calls = %d, want >= 2", idleCalls.Load())
+	}
+}
+
+func TestPoolOnIdleChangeReevaluatesImmediately(t *testing.T) {
+	gh := &fakeGitHub{}
+	var calls atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) bool { return true })
+	p.poll = time.Hour // a sleep would hang the test
+	p.onIdle = func(context.Context) bool {
+		if calls.Add(1) == 3 {
+			cancel()
+			return false
+		}
+		return true
+	}
+	waitDone(t, runPool(ctx, t, p))
+	if calls.Load() != 3 {
+		t.Errorf("onIdle calls = %d, want 3", calls.Load())
+	}
+}
+
+func TestPoolOnceRunsOnIdleAfterBatch(t *testing.T) {
+	for name, issues := range map[string][]int{"no issues": nil, "after batch": {1, 2}} {
+		t.Run(name, func(t *testing.T) {
+			gh := &fakeGitHub{issues: issues}
+			var active, idleCalls atomic.Int32
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) bool {
+				active.Add(1)
+				time.Sleep(10 * time.Millisecond)
+				active.Add(-1)
+				return true
+			})
+			p.poll = time.Hour
+			p.onIdle = func(context.Context) bool {
+				if active.Load() != 0 {
+					t.Error("onIdle called with active workers")
+				}
+				idleCalls.Add(1)
+				return true
+			}
+			waitDone(t, runPool(context.Background(), t, p))
+			if idleCalls.Load() != 1 {
+				t.Errorf("onIdle calls under --once = %d, want 1", idleCalls.Load())
+			}
+		})
+	}
+}

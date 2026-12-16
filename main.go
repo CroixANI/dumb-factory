@@ -120,6 +120,10 @@ func run() int {
 		"log_dir", logDir,
 		"slots", slots,
 		"once", *onceFlag,
+		"auto_close_features", cfg.AutoCloseFeatures,
+		"auto_close_milestone", cfg.AutoCloseMilestone,
+		"auto_archive_openspec", cfg.AutoArchiveOpenSpec,
+		"archive_skill", cfg.EffectiveArchiveSkill(),
 		"debug", *debugFlag,
 	)
 
@@ -149,6 +153,9 @@ func run() int {
 			}, limit)
 		},
 		work: w.run,
+	}
+	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger); lm.enabled() {
+		p.onIdle = lm.onIdle
 	}
 	p.run(ctx)
 
@@ -198,6 +205,10 @@ type pool struct {
 	fetchClaims func() (map[int]string, error)
 	fetchIssues func(exclude map[int]bool, limit int) ([]github.Issue, error)
 	work        workFunc
+	// onIdle, when non-nil, runs idle-time reconciliation while no worker is
+	// active and no new issue was dispatched. It reports whether it changed
+	// GitHub state, in which case the coordinator re-evaluates immediately.
+	onIdle func(ctx context.Context) bool
 	// now returns the current time; defaults to time.Now.
 	now func() time.Time
 }
@@ -245,6 +256,8 @@ func (p *pool) run(ctx context.Context) {
 			return
 		}
 		if p.once && batchDone && len(active) == 0 {
+			// The dispatched batch drained: reconcile once before exiting.
+			p.idle(ctx)
 			return
 		}
 
@@ -257,6 +270,7 @@ func (p *pool) run(ctx context.Context) {
 				if dispatched == 0 {
 					if ok {
 						logger.Info("no workable open issues (--once); exiting")
+						p.idle(ctx)
 					}
 					return
 				}
@@ -270,6 +284,10 @@ func (p *pool) run(ctx context.Context) {
 			waitPoll = len(active) < slots
 			if dispatched == 0 && ok {
 				logger.Info("no workable open issues", "active", len(active), "wait", p.poll.String())
+				if len(active) == 0 && p.idle(ctx) {
+					// Lifecycle work changed GitHub state: re-evaluate now.
+					continue
+				}
 			}
 		}
 
@@ -293,6 +311,15 @@ func (p *pool) run(ctx context.Context) {
 			timer.Stop()
 		}
 	}
+}
+
+// idle invokes onIdle when set and ctx is still live, reporting whether it
+// changed GitHub state. It must only be called with zero active workers.
+func (p *pool) idle(ctx context.Context) bool {
+	if p.onIdle == nil || ctx.Err() != nil {
+		return false
+	}
+	return p.onIdle(ctx)
 }
 
 // dispatch fetches open-PR claims and workable issues once and starts up to
