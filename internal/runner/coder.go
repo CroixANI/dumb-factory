@@ -30,7 +30,7 @@ const HeartbeatInterval = 30 * time.Second
 const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
 
 // coderJSONSchema is passed inline to the coder so it returns structured output.
-const coderJSONSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"summary":{"type":"string"}},"required":["status","prUrl","summary"]}`
+const coderJSONSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["status","prUrl","summary"]}`
 
 // CoderResult is what we expect back from the coder's JSON output, enriched
 // with run metadata when available.
@@ -38,6 +38,8 @@ type CoderResult struct {
 	Status     string  `json:"status"` // "success" | "failed"
 	PRUrl      *string `json:"prUrl"`
 	Branch     *string `json:"branch"`
+	PRTitle    *string `json:"prTitle,omitempty"`
+	PRBody     *string `json:"prBody,omitempty"`
 	Summary    string  `json:"summary"`
 	NumTurns   int     `json:"-"`
 	CostUSD    float64 `json:"-"`
@@ -191,6 +193,8 @@ type claudeEnvelope struct {
 	Status  string  `json:"status"`
 	PRUrl   *string `json:"prUrl"`
 	Branch  *string `json:"branch"`
+	PRTitle *string `json:"prTitle"`
+	PRBody  *string `json:"prBody"`
 	Summary string  `json:"summary"`
 }
 
@@ -229,6 +233,8 @@ func ParseCoderOutput(raw []byte) (*CoderResult, error) {
 			Status:  env.Status,
 			PRUrl:   env.PRUrl,
 			Branch:  env.Branch,
+			PRTitle: env.PRTitle,
+			PRBody:  env.PRBody,
 			Summary: env.Summary,
 		}
 		if err := validateCoderResult(&res); err != nil {

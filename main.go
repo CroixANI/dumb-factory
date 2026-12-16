@@ -125,6 +125,11 @@ func main() {
 			continue
 		}
 
+		if err := runner.SyncOriginMain(repoRoot, logger); err != nil {
+			logger.Warn("failed to fetch origin/main before coder run; continuing with local refs",
+				"issue", issue.Number, "err", err)
+		}
+
 		coder := &runner.SubprocessCoder{
 			Binary:   cfg.Coder,
 			LogDir:   logDir,
@@ -149,6 +154,14 @@ func main() {
 		if resp.Branch != nil {
 			branch = *resp.Branch
 		}
+		prTitle := ""
+		if resp.PRTitle != nil {
+			prTitle = *resp.PRTitle
+		}
+		prBody := ""
+		if resp.PRBody != nil {
+			prBody = *resp.PRBody
+		}
 
 		logger.Info("coder finished",
 			"issue", issue.Number,
@@ -162,6 +175,29 @@ func main() {
 			"log_file", resp.LogFile,
 			"summary", resp.Summary,
 		)
+
+		if resp.Status == "success" && prURL == "" {
+			publishedURL, pubErr := runner.PublishPR(runner.PublishOptions{
+				Repo:        cfg.Repo,
+				WorkDir:     repoRoot,
+				Branch:      branch,
+				IssueNumber: issue.Number,
+				IssueTitle:  issue.Title,
+				Title:       prTitle,
+				Body:        prBody,
+				Summary:     resp.Summary,
+				Logger:      logger,
+			})
+			if pubErr != nil {
+				logger.Error("failed to publish PR from host", "issue", issue.Number, "branch", branch, "err", pubErr)
+				if *onceFlag || !sleepContext(ctx, poll) {
+					return
+				}
+				continue
+			}
+			prURL = publishedURL
+			logger.Info("PR published by host", "issue", issue.Number, "pr_url", prURL, "branch", branch)
+		}
 
 		if resp.Status == "success" && prURL != "" {
 			outcome := runner.WaitForMerge(ctx, prURL, poll, logger)
