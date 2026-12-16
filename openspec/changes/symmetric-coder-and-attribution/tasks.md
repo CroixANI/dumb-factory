@@ -10,7 +10,7 @@ Each checkbox maps to one GitHub Task. Dependencies below refer to task IDs. Run
 ## 2. Integration and documentation
 
 - [x] 2.1 After 1.1 and 1.2, wire effective providers through issue, fix and archive runs. Test swapped harnesses, cross-platform builds, exit logging after idle and absence of false backoff in single-batch mode (L1, L2).
-- [ ] 2.2 After 2.1, update implement-issue and archive-milestone skills, docs/architecture.md and docs/tool-setup.md. Verify provider-specific Co-Authored-By examples, label conventions and an agy coder with Claude reviewer.
+- [x] 2.2 After 2.1, update implement-issue and archive-milestone skills, docs/architecture.md and docs/tool-setup.md. Verify provider-specific Co-Authored-By examples, label conventions and an agy coder with Claude reviewer.
 
 ## 3. Host and lifecycle safeguards
 
