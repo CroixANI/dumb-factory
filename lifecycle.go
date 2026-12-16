@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,8 @@ type lifecycleDeps struct {
 	closeIssue func(ctx context.Context, number int, comment string) error
 	// listMilestones returns open release/* Milestones.
 	listMilestones func(ctx context.Context) ([]github.MilestoneInfo, error)
+	// getMilestone returns the current state of a Milestone by number.
+	getMilestone func(ctx context.Context, number int) (github.MilestoneInfo, error)
 	// listMilestoneIssues returns open and closed issues of a Milestone.
 	listMilestoneIssues func(ctx context.Context, title string) ([]github.Issue, error)
 	// closeMilestone closes a Milestone by number.
@@ -228,13 +231,23 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) bool {
 	return changed
 }
 
+// errMilestoneIneligible marks a refreshed Milestone that must not be closed
+// in this pass (closed, renamed or no longer complete).
+var errMilestoneIneligible = errors.New("milestone no longer eligible for closure")
+
 // reconcileMilestone archives active OpenSpec changes (when enabled) and
-// closes ms. It reports whether ms was closed.
+// closes ms. Immediately before closure it refreshes the Milestone and its
+// issues and, when archiving is enabled, verifies on a refreshed origin/main
+// that every originally and newly referenced change is archived. It reports
+// whether ms was closed.
 func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.MilestoneInfo) bool {
 	logger := m.log().With("milestone", ms.Title, "milestone_number", ms.Number)
 
+	var referenced []string
+	archived := false
 	if m.autoArchiveOpenSpec {
-		active, err := m.activeChanges(ctx, ms)
+		refs, active, err := m.activeChanges(ctx, ms)
+		referenced = refs
 		if err != nil {
 			if ctx.Err() != nil {
 				return false
@@ -253,6 +266,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			}
 			switch outcome {
 			case runner.PRMerged:
+				archived = true
 			case runner.PRCanceled:
 				logger.Info("lifecycle: archive PR wait canceled; leaving milestone open")
 				return false
@@ -263,6 +277,37 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			}
 		} else {
 			logger.Info("lifecycle: no active OpenSpec changes remain")
+		}
+	}
+
+	fresh, issues, ok := m.recheck(ctx, logger, ms)
+	if !ok {
+		return false
+	}
+	if m.autoArchiveOpenSpec {
+		current := github.ExtractOpenSpecChanges(changeTexts(fresh, issues)...)
+		names := unionStrings(referenced, current)
+		// Verify on a refreshed origin/main after an archive merge or when
+		// new changes became referenced since the first resolution.
+		if archived || len(names) > len(referenced) {
+			remaining, err := m.existingChanges(ctx, names)
+			if err != nil {
+				if ctx.Err() != nil {
+					return false
+				}
+				m.fail(logger, "lifecycle: failed to verify archived OpenSpec changes; leaving milestone open", err, ms.Number)
+				return false
+			}
+			if len(remaining) > 0 {
+				m.fail(logger, "lifecycle: OpenSpec changes remain after archive; leaving milestone open",
+					fmt.Errorf("active changes on origin/main: %s", strings.Join(remaining, ", ")), ms.Number)
+				return false
+			}
+			// The verification refreshed origin/main; recheck the
+			// Milestone so the eligibility check stays adjacent to closure.
+			if _, _, ok := m.recheck(ctx, logger, ms); !ok {
+				return false
+			}
 		}
 	}
 
@@ -277,23 +322,94 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 	return true
 }
 
-// activeChanges returns the OpenSpec changes referenced by ms (description and
-// Feature bodies) that still exist under openspec/changes/ on origin/main.
-func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.MilestoneInfo) ([]string, error) {
-	issues, err := m.deps.listMilestoneIssues(ctx, ms.Title)
-	if err != nil {
-		return nil, fmt.Errorf("list milestone issues: %w", err)
+// recheck refreshes ms and its issues and reports whether ms is still
+// eligible for closure. Refresh failures place ms on cooldown; a Milestone
+// that changed state is skipped and re-evaluated in a later pass.
+func (m *lifecycleManager) recheck(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo) (github.MilestoneInfo, []github.Issue, bool) {
+	if ctx.Err() != nil {
+		return github.MilestoneInfo{}, nil, false
 	}
-	texts := []string{ms.Description}
+	fresh, issues, err := m.refreshMilestone(ctx, ms)
+	if err == nil {
+		return fresh, issues, true
+	}
+	if ctx.Err() != nil {
+		return github.MilestoneInfo{}, nil, false
+	}
+	if errors.Is(err, errMilestoneIneligible) {
+		logger.Info("lifecycle: milestone changed before closure; leaving it open", "reason", err)
+		return github.MilestoneInfo{}, nil, false
+	}
+	m.fail(logger, "lifecycle: failed to refresh milestone before closure; leaving it open", err, ms.Number)
+	return github.MilestoneInfo{}, nil, false
+}
+
+// refreshMilestone fetches the current state of ms and its issues. It returns
+// an error wrapping errMilestoneIneligible when ms was closed, renamed, lost
+// its release title, gained open issues or has no closed issue.
+func (m *lifecycleManager) refreshMilestone(ctx context.Context, ms github.MilestoneInfo) (github.MilestoneInfo, []github.Issue, error) {
+	if m.deps.getMilestone == nil {
+		return github.MilestoneInfo{}, nil, errors.New("milestone refresh unavailable")
+	}
+	fresh, err := m.deps.getMilestone(ctx, ms.Number)
+	if err != nil {
+		return github.MilestoneInfo{}, nil, fmt.Errorf("refresh milestone: %w", err)
+	}
+	switch {
+	case !strings.EqualFold(strings.TrimSpace(fresh.State), "open"):
+		return fresh, nil, fmt.Errorf("%w: state %q", errMilestoneIneligible, fresh.State)
+	case !strings.HasPrefix(strings.TrimSpace(fresh.Title), github.ReleaseMilestonePrefix):
+		return fresh, nil, fmt.Errorf("%w: title %q is not a release title", errMilestoneIneligible, fresh.Title)
+	case fresh.Title != ms.Title:
+		return fresh, nil, fmt.Errorf("%w: renamed to %q", errMilestoneIneligible, fresh.Title)
+	case fresh.OpenIssues > 0 || fresh.ClosedIssues == 0:
+		return fresh, nil, fmt.Errorf("%w: %d open and %d closed issues",
+			errMilestoneIneligible, fresh.OpenIssues, fresh.ClosedIssues)
+	}
+	issues, err := m.deps.listMilestoneIssues(ctx, fresh.Title)
+	if err != nil {
+		return github.MilestoneInfo{}, nil, fmt.Errorf("refresh milestone issues: %w", err)
+	}
+	var open []int
+	closed := 0
 	for _, iss := range issues {
-		if iss.HasLabel(featureLabel) {
-			texts = append(texts, iss.Body)
+		if strings.EqualFold(iss.State, "CLOSED") {
+			closed++
+		} else {
+			open = append(open, iss.Number)
 		}
 	}
-	names := github.ExtractOpenSpecChanges(texts...)
-	if len(names) == 0 {
-		return nil, nil
+	if len(open) > 0 {
+		return fresh, nil, fmt.Errorf("%w: open issues %v", errMilestoneIneligible, open)
 	}
+	if closed == 0 {
+		return fresh, nil, fmt.Errorf("%w: no closed issues", errMilestoneIneligible)
+	}
+	return fresh, issues, nil
+}
+
+// activeChanges returns the OpenSpec changes referenced by ms (description and
+// Feature bodies) and the subset that still exists under openspec/changes/ on
+// origin/main.
+func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.MilestoneInfo) (referenced, active []string, err error) {
+	issues, err := m.deps.listMilestoneIssues(ctx, ms.Title)
+	if err != nil {
+		return nil, nil, fmt.Errorf("list milestone issues: %w", err)
+	}
+	referenced = github.ExtractOpenSpecChanges(changeTexts(ms, issues)...)
+	if len(referenced) == 0 {
+		return nil, nil, nil
+	}
+	active, err = m.existingChanges(ctx, referenced)
+	if err != nil {
+		return referenced, nil, err
+	}
+	return referenced, active, nil
+}
+
+// existingChanges refreshes origin/main and returns the names whose
+// openspec/changes/<name> directory still exists there.
+func (m *lifecycleManager) existingChanges(ctx context.Context, names []string) ([]string, error) {
 	if err := m.deps.syncOriginMain(ctx); err != nil {
 		return nil, fmt.Errorf("refresh origin/main: %w", err)
 	}
@@ -308,6 +424,34 @@ func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.Mileston
 		}
 	}
 	return active, nil
+}
+
+// changeTexts returns the texts that may reference OpenSpec changes for ms:
+// its description and the bodies of its Feature issues.
+func changeTexts(ms github.MilestoneInfo, issues []github.Issue) []string {
+	texts := []string{ms.Description}
+	for _, iss := range issues {
+		if iss.HasLabel(featureLabel) {
+			texts = append(texts, iss.Body)
+		}
+	}
+	return texts
+}
+
+// unionStrings returns the sorted unique union of a and b.
+func unionStrings(a, b []string) []string {
+	seen := make(map[string]bool, len(a)+len(b))
+	var out []string
+	for _, list := range [][]string{a, b} {
+		for _, s := range list {
+			if !seen[s] {
+				seen[s] = true
+				out = append(out, s)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // archive reuses an open archive PR for ms or creates one via the archive
@@ -359,6 +503,9 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 			},
 			listMilestones: func(ctx context.Context) ([]github.MilestoneInfo, error) {
 				return github.ListOpenReleaseMilestones(ctx, owner, repo)
+			},
+			getMilestone: func(ctx context.Context, n int) (github.MilestoneInfo, error) {
+				return github.GetMilestone(ctx, owner, repo, n)
 			},
 			listMilestoneIssues: func(ctx context.Context, title string) ([]github.Issue, error) {
 				return github.ListIssuesByMilestone(ctx, owner, repo, title)

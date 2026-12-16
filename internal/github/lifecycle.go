@@ -75,6 +75,34 @@ func ParseReleaseMilestones(raw []byte) ([]MilestoneInfo, error) {
 	return out, nil
 }
 
+// GetMilestone returns the current state of Milestone number in owner/repo
+// (open or closed) via the REST API.
+func GetMilestone(ctx context.Context, owner, repo string, number int) (MilestoneInfo, error) {
+	out, err := ghRunner(ctx, "api",
+		fmt.Sprintf("repos/%s/%s/milestones/%d", owner, repo, number),
+	)
+	if err != nil {
+		return MilestoneInfo{}, fmt.Errorf("gh api milestone %d: %w", number, err)
+	}
+	return ParseMilestone([]byte(out), number)
+}
+
+// ParseMilestone parses a single Milestone REST API JSON object and verifies
+// that it describes Milestone number and carries a state.
+func ParseMilestone(raw []byte, number int) (MilestoneInfo, error) {
+	var ms MilestoneInfo
+	if err := json.Unmarshal(raw, &ms); err != nil {
+		return MilestoneInfo{}, fmt.Errorf("parse milestone %d: %w", number, err)
+	}
+	if ms.Number != number {
+		return MilestoneInfo{}, fmt.Errorf("parse milestone %d: response describes milestone %d", number, ms.Number)
+	}
+	if strings.TrimSpace(ms.State) == "" {
+		return MilestoneInfo{}, fmt.Errorf("parse milestone %d: missing state", number)
+	}
+	return ms, nil
+}
+
 // CloseMilestone closes Milestone number in owner/repo.
 func CloseMilestone(ctx context.Context, owner, repo string, number int) error {
 	if _, err := ghRunner(ctx, "api",
