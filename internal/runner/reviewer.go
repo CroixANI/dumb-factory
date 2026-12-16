@@ -1,16 +1,11 @@
 package runner
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -24,9 +19,9 @@ const ReadOnlyReviewerTools = "Read,Glob,Grep,Bash(git diff *),Bash(git log *),B
 
 // Supported reviewer providers (normalized names).
 const (
-	ReviewerProviderClaude      = "claude"
-	ReviewerProviderAntigravity = "antigravity"
-	ReviewerProviderCodex       = "codex"
+	ReviewerProviderClaude      = ProviderClaude
+	ReviewerProviderAntigravity = ProviderAntigravity
+	ReviewerProviderCodex       = ProviderCodex
 )
 
 // Review verdicts accepted by ParseReviewOutput.
@@ -96,45 +91,24 @@ type SubprocessReviewer struct {
 // ("agy" -> "antigravity"). When provider is empty it is inferred from the
 // binary base name, defaulting to "claude".
 func NormalizeReviewerProvider(provider, binary string) string {
-	p := strings.ToLower(strings.TrimSpace(provider))
-	if p == "" && binary != "" {
-		p = strings.ToLower(strings.TrimSuffix(filepath.Base(binary), ".exe"))
-	}
-	switch p {
-	case "agy", ReviewerProviderAntigravity:
-		return ReviewerProviderAntigravity
-	case ReviewerProviderCodex:
-		return ReviewerProviderCodex
-	case "", ReviewerProviderClaude:
-		return ReviewerProviderClaude
-	default:
-		return p
-	}
-}
-
-// reviewInvocation is a fully prepared reviewer command.
-type reviewInvocation struct {
-	provider string
-	binary   string
-	args     []string
-	// outPath is the file the harness writes its final message to (codex only).
-	outPath string
-	// tempDir holds temporary schema/output files and must be removed by the caller.
-	tempDir string
+	return normalizeProvider(provider, binary)
 }
 
 // buildInvocation prepares the command for the configured provider. For codex
 // it creates a temporary directory containing the schema file; the caller must
-// remove inv.tempDir when it is non-empty.
-func (r *SubprocessReviewer) buildInvocation(workDir string) (*reviewInvocation, error) {
+// call inv.cleanup().
+func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation, error) {
 	provider := NormalizeReviewerProvider(r.Provider, r.Binary)
-	inv := &reviewInvocation{provider: provider, binary: r.Binary}
+	if !isKnownProvider(provider) {
+		return nil, fmt.Errorf("unsupported reviewer provider %q (expected claude, antigravity/agy or codex)", provider)
+	}
+	inv := &harnessInvocation{provider: provider, binary: r.Binary}
+	if inv.binary == "" {
+		inv.binary = defaultProviderBinary(provider)
+	}
 
 	switch provider {
-	case ReviewerProviderClaude:
-		if inv.binary == "" {
-			inv.binary = "claude"
-		}
+	case ProviderClaude:
 		inv.args = appendModelEffort([]string{
 			"-p",
 			"--output-format", "json",
@@ -142,45 +116,22 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*reviewInvocation,
 			"--allowedTools", ReadOnlyReviewerTools,
 			"--max-turns", "50",
 		}, r.Model, r.Effort)
-	case ReviewerProviderAntigravity:
-		if inv.binary == "" {
-			inv.binary = "agy"
-		}
+	case ProviderAntigravity:
+		// The prompt is appended as a single -p=<prompt> argument at run time.
 		inv.args = appendModelEffort([]string{
 			"--output-format", "json",
 			"--json-schema", reviewJSONSchema,
 			"--mode", "plan",
 			"--sandbox",
 		}, r.Model, r.Effort)
-	case ReviewerProviderCodex:
-		if inv.binary == "" {
-			inv.binary = "codex"
-		}
-		tmp, err := os.MkdirTemp("", "dumb-factory-codex-*")
+	case ProviderCodex:
+		dir, schemaPath, outPath, err := writeTempSchema(reviewJSONSchema)
 		if err != nil {
-			return nil, fmt.Errorf("create codex temp dir: %w", err)
+			return nil, err
 		}
-		schemaPath := filepath.Join(tmp, "schema.json")
-		if err := os.WriteFile(schemaPath, []byte(reviewJSONSchema), 0o600); err != nil {
-			_ = os.RemoveAll(tmp)
-			return nil, fmt.Errorf("write codex schema file: %w", err)
-		}
-		inv.tempDir = tmp
-		inv.outPath = filepath.Join(tmp, "output.json")
-		inv.args = []string{
-			"exec",
-			"-s", "read-only",
-			"--ephemeral",
-			"--output-schema", schemaPath,
-			"-o", inv.outPath,
-			"-C", workDir,
-		}
-		if r.Model != "" {
-			inv.args = append(inv.args, "--model", r.Model)
-		}
-		inv.args = append(inv.args, "-")
-	default:
-		return nil, fmt.Errorf("unsupported reviewer provider %q (expected claude, antigravity/agy or codex)", provider)
+		inv.tempDir = dir
+		inv.outPath = outPath
+		inv.args = codexExecArgs("read-only", schemaPath, outPath, workDir, r.Model)
 	}
 	return inv, nil
 }
@@ -197,14 +148,11 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	if err != nil {
 		return nil, err
 	}
-	if inv.tempDir != "" {
-		defer func() { _ = os.RemoveAll(inv.tempDir) }()
-	}
+	defer inv.cleanup()
 
 	runCtx, cancel := context.WithTimeout(ctx, ReviewerTimeout)
 	defer cancel()
 
-	startedAt := time.Now()
 	logger.Info("starting reviewer subprocess",
 		"provider", inv.provider,
 		"binary", inv.binary,
@@ -215,77 +163,27 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	)
 	logger.Debug("reviewer subprocess arguments", "args", inv.args)
 
-	cmd := exec.CommandContext(runCtx, inv.binary, inv.args...)
-	if inv.provider == ReviewerProviderAntigravity {
-		// agy requires a value for -p. Keep the prompt out of inv.args (debug and transcript).
-		cmd.Args = append(cmd.Args, "-p="+prompt)
-	} else {
-		cmd.Stdin = strings.NewReader(prompt)
-	}
-	cmd.Dir = workDir
+	run := runHarness(runCtx, inv, prompt, workDir, "reviewer", r.RunLabel, r.SuppressStderr, logger)
 
-	var stdoutBuf, stderrBuf bytes.Buffer
-	cmd.Stdout = &stdoutBuf
-	if r.SuppressStderr {
-		cmd.Stderr = &stderrBuf
-	} else {
-		cmd.Stderr = io.MultiWriter(os.Stderr, &stderrBuf)
-	}
-
-	done := make(chan struct{})
-	go func() {
-		ticker := time.NewTicker(HeartbeatInterval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-runCtx.Done():
-				return
-			case <-ticker.C:
-				logger.Info("reviewer still running",
-					"provider", inv.provider,
-					"binary", inv.binary,
-					"label", r.RunLabel,
-					"elapsed", time.Since(startedAt).Round(time.Second).String(),
-				)
-			}
-		}
-	}()
-
-	runErr := cmd.Run()
-	close(done)
-	elapsed := time.Since(startedAt)
-
-	output := stdoutBuf.Bytes()
-	logStdout := output
-	if inv.outPath != "" {
-		fileOut, readErr := os.ReadFile(inv.outPath)
-		if readErr == nil && len(bytes.TrimSpace(fileOut)) > 0 {
-			output = fileOut
-			logStdout = append(append(append([]byte{}, stdoutBuf.Bytes()...), "\n--- OUTPUT FILE ---\n"...), fileOut...)
-		}
-	}
-
-	res, parseErr := ParseReviewOutput(output)
+	res, parseErr := ParseReviewOutput(run.output)
 
 	logPath := ""
 	if r.LogDir != "" {
 		var saveErr error
-		logPath, saveErr = writeRunLog(r.LogDir, r.RunLabel, startedAt, elapsed, inv.binary, workDir, inv.args, logStdout, stderrBuf.Bytes(), runErr, parseErr)
+		logPath, saveErr = writeRunLog(r.LogDir, r.RunLabel, run.startedAt, run.elapsed, inv.binary, workDir, inv.args, run.logStdout, run.stderr, run.runErr, parseErr)
 		if saveErr != nil {
 			logger.Warn("failed to save reviewer run log", "dir", r.LogDir, "err", saveErr)
 		} else {
-			logger.Info("saved reviewer run log", "log_file", logPath, "duration", elapsed.Round(time.Millisecond).String())
+			logger.Info("saved reviewer run log", "log_file", logPath, "duration", run.elapsed.Round(time.Millisecond).String())
 		}
 	}
 
-	if runErr != nil {
+	if run.runErr != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("reviewer %s timed out after %s (log=%s): %w", inv.binary, ReviewerTimeout, logPath, runErr)
+			return nil, fmt.Errorf("reviewer %s timed out after %s (log=%s): %w", inv.binary, ReviewerTimeout, logPath, run.runErr)
 		}
-		snippet := truncate(strings.TrimSpace(stdoutBuf.String()), 400)
-		return nil, fmt.Errorf("reviewer %s exited after %s (log=%s, stdout=%q): %w", inv.binary, elapsed.Round(time.Millisecond), logPath, snippet, runErr)
+		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)
+		return nil, fmt.Errorf("reviewer %s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr)
 	}
 	if parseErr != nil {
 		return nil, fmt.Errorf("parse reviewer output (log=%s): %w", logPath, parseErr)
@@ -293,98 +191,101 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 
 	res.LogFile = logPath
 	if res.DurationMS == 0 {
-		res.DurationMS = elapsed.Milliseconds()
+		res.DurationMS = run.elapsed.Milliseconds()
 	}
 	return res, nil
 }
 
-// reviewEnvelope mirrors the JSON envelope produced by `claude -p
-// --output-format json` / `agy --output-format json -p=<prompt>`, plus direct
-// ReviewResult fields for harnesses (codex -o) that emit the object itself.
-type reviewEnvelope struct {
-	Type             string          `json:"type"`
-	Subtype          string          `json:"subtype"`
-	IsError          bool            `json:"is_error"`
-	DurationMS       int64           `json:"duration_ms"`
-	NumTurns         int             `json:"num_turns"`
-	TotalCostUSD     float64         `json:"total_cost_usd"`
-	SessionID        string          `json:"session_id"`
-	Result           string          `json:"result"`
-	StructuredOutput json.RawMessage `json:"structured_output"`
-
-	Verdict  string          `json:"verdict"`
-	Summary  string          `json:"summary"`
-	Comments []ReviewComment `json:"comments"`
-}
+// SeverityBlocker is the review comment severity that forbids approval.
+const SeverityBlocker = "blocker"
 
 // ParseReviewOutput parses raw reviewer output into a ReviewResult. It
 // supports CLI JSON envelopes (extracting `structured_output` or JSON inside
-// `result`) and a direct ReviewResult object, validating the verdict.
+// `result`) and a direct ReviewResult object. Error envelopes are rejected
+// before any verdict is read; the verdict, a non-empty summary and a comments
+// array of well-formed findings are required, and approvals must not contain
+// blocker findings.
 func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
-	trimmed := strings.TrimSpace(string(raw))
-	idx := strings.Index(trimmed, "{")
-	if idx < 0 {
-		return nil, fmt.Errorf("no JSON object in reviewer output: %s", truncate(trimmed, 400))
+	dec, err := decodeAgentOutput(raw, "reviewer", "verdict")
+	if err != nil {
+		return nil, err
 	}
-
-	var env reviewEnvelope
-	if err := json.NewDecoder(strings.NewReader(trimmed[idx:])).Decode(&env); err != nil {
-		return nil, fmt.Errorf("decode reviewer JSON: %w (raw: %s)", err, truncate(trimmed, 400))
+	res, err := validateReviewPayload(dec.payload)
+	if err != nil {
+		return nil, err
 	}
-
-	// Case 1: envelope with structured_output populated.
-	if len(env.StructuredOutput) > 0 && string(env.StructuredOutput) != "null" {
-		var res ReviewResult
-		if err := json.Unmarshal(env.StructuredOutput, &res); err != nil {
-			return nil, fmt.Errorf("decode structured_output: %w", err)
-		}
-		if err := validateReviewResult(&res); err != nil {
-			return nil, err
-		}
-		applyReviewEnvelopeMeta(&res, &env)
-		return &res, nil
-	}
-
-	// Case 2: direct ReviewResult object at top level.
-	if env.Verdict != "" {
-		res := ReviewResult{Verdict: env.Verdict, Summary: env.Summary, Comments: env.Comments}
-		if err := validateReviewResult(&res); err != nil {
-			return nil, err
-		}
-		return &res, nil
-	}
-
-	// Case 3: error envelope without structured output.
-	if env.IsError {
-		return nil, fmt.Errorf("reviewer returned error envelope (subtype=%q, turns=%d): %s",
-			env.Subtype, env.NumTurns, truncate(env.Result, 400))
-	}
-
-	// Case 4: envelope with JSON emitted inside `result` text.
-	if rIdx := strings.Index(env.Result, "{"); rIdx >= 0 {
-		var res ReviewResult
-		if err := json.NewDecoder(strings.NewReader(env.Result[rIdx:])).Decode(&res); err == nil && validateReviewResult(&res) == nil {
-			applyReviewEnvelopeMeta(&res, &env)
-			return &res, nil
-		}
-	}
-
-	return nil, fmt.Errorf("reviewer JSON missing valid verdict/structured_output (type=%q, subtype=%q, is_error=%v, result=%q)",
-		env.Type, env.Subtype, env.IsError, truncate(env.Result, 200))
+	res.NumTurns = dec.env.NumTurns
+	res.CostUSD = dec.env.TotalCostUSD
+	res.SessionID = dec.env.SessionID
+	res.DurationMS = dec.env.DurationMS
+	return res, nil
 }
 
-func validateReviewResult(res *ReviewResult) error {
-	switch res.Verdict {
+// validateReviewPayload checks presence, types and allowed values of review
+// fields and builds the ReviewResult.
+func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error) {
+	verdict, err := requireString(obj, "verdict")
+	if err != nil {
+		return nil, fmt.Errorf("invalid review result: %w", err)
+	}
+	switch verdict {
 	case VerdictApprove, VerdictRequestChanges:
-		return nil
 	default:
-		return fmt.Errorf("invalid review verdict %q (expected %q or %q)", res.Verdict, VerdictApprove, VerdictRequestChanges)
+		return nil, fmt.Errorf("invalid review verdict %q (expected %q or %q)", verdict, VerdictApprove, VerdictRequestChanges)
 	}
+	res := &ReviewResult{Verdict: verdict}
+
+	if res.Summary, err = requireString(obj, "summary"); err != nil {
+		return nil, fmt.Errorf("invalid review result: %w", err)
+	}
+	if strings.TrimSpace(res.Summary) == "" {
+		return nil, fmt.Errorf("invalid review result: field %q must not be empty", "summary")
+	}
+
+	rawComments, ok := obj["comments"]
+	if !ok || isJSONNull(rawComments) {
+		return nil, fmt.Errorf("invalid review result: missing required field %q (use [] when there are no findings)", "comments")
+	}
+	var items []map[string]json.RawMessage
+	if err := json.Unmarshal(rawComments, &items); err != nil {
+		return nil, fmt.Errorf("invalid review result: field %q must be an array of objects: %w", "comments", err)
+	}
+	res.Comments = make([]ReviewComment, 0, len(items))
+	for i, item := range items {
+		c, err := validateReviewComment(item)
+		if err != nil {
+			return nil, fmt.Errorf("invalid review result: comments[%d]: %w", i, err)
+		}
+		if verdict == VerdictApprove && strings.EqualFold(strings.TrimSpace(c.Severity), SeverityBlocker) {
+			return nil, fmt.Errorf("contradictory review result: approval contains blocker finding at comments[%d] (%s:%d)", i, c.File, c.Line)
+		}
+		res.Comments = append(res.Comments, c)
+	}
+	return res, nil
 }
 
-func applyReviewEnvelopeMeta(res *ReviewResult, env *reviewEnvelope) {
-	res.NumTurns = env.NumTurns
-	res.CostUSD = env.TotalCostUSD
-	res.SessionID = env.SessionID
-	res.DurationMS = env.DurationMS
+// validateReviewComment checks one review finding object.
+func validateReviewComment(item map[string]json.RawMessage) (ReviewComment, error) {
+	var c ReviewComment
+	if item == nil {
+		return c, fmt.Errorf("must be an object")
+	}
+	var err error
+	if c.File, err = requireString(item, "file"); err != nil {
+		return c, err
+	}
+	rawLine, ok := item["line"]
+	if !ok {
+		return c, fmt.Errorf("missing required field %q", "line")
+	}
+	if err := json.Unmarshal(rawLine, &c.Line); err != nil || isJSONNull(rawLine) {
+		return c, fmt.Errorf("field %q must be an integer", "line")
+	}
+	if c.Severity, err = requireString(item, "severity"); err != nil {
+		return c, err
+	}
+	if c.Comment, err = requireString(item, "comment"); err != nil {
+		return c, err
+	}
+	return c, nil
 }

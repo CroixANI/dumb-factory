@@ -1,0 +1,515 @@
+package runner
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"testing"
+)
+
+func TestCoderProviderResolution(t *testing.T) {
+	cases := []struct {
+		name, provider, binary, want string
+	}{
+		{"empty defaults to claude", "", "", ProviderClaude},
+		{"legacy custom binary keeps claude", "", "/usr/local/bin/my-coder", ProviderClaude},
+		{"legacy fake script keeps claude", "", "/tmp/fake-coder.sh", ProviderClaude},
+		{"inferred agy binary", "", "/opt/bin/agy", ProviderAntigravity},
+		{"inferred codex binary", "", "codex.exe", ProviderCodex},
+		{"explicit agy alias", "agy", "", ProviderAntigravity},
+		{"explicit antigravity mixed case", " Antigravity ", "", ProviderAntigravity},
+		{"explicit codex with custom binary", "codex", "/custom/c", ProviderCodex},
+		{"explicit claude", "CLAUDE", "", ProviderClaude},
+		{"unknown provider kept for error", "gpt-cli", "", "gpt-cli"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := (&SubprocessCoder{Provider: c.provider, Binary: c.binary}).provider()
+			if got != c.want {
+				t.Errorf("provider() = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestCoderBuildInvocationClaude(t *testing.T) {
+	inv, err := (&SubprocessCoder{Model: "opus", Effort: "high"}).buildInvocation("/work")
+	if err != nil {
+		t.Fatalf("buildInvocation: %v", err)
+	}
+	if inv.provider != ProviderClaude || inv.binary != "claude" || inv.tempDir != "" || inv.outPath != "" {
+		t.Fatalf("unexpected invocation: %+v", inv)
+	}
+	want := []string{
+		"-p", "--output-format", "json", "--json-schema", coderJSONSchema,
+		"--permission-mode", "acceptEdits", "--allowedTools", DefaultAllowedTools,
+		"--max-turns", "200", "--model", "opus", "--effort", "high",
+	}
+	if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("args = %v\nwant   %v", inv.args, want)
+	}
+
+	// Custom binary override is preserved for legacy configs.
+	inv, err = (&SubprocessCoder{Binary: "/opt/my-claude"}).buildInvocation("/work")
+	if err != nil {
+		t.Fatalf("buildInvocation: %v", err)
+	}
+	if inv.binary != "/opt/my-claude" || inv.provider != ProviderClaude {
+		t.Errorf("unexpected invocation: %+v", inv)
+	}
+}
+
+func TestCoderBuildInvocationAntigravity(t *testing.T) {
+	for _, provider := range []string{"antigravity", "agy"} {
+		t.Run(provider, func(t *testing.T) {
+			inv, err := (&SubprocessCoder{Provider: provider, Model: "gem", Effort: "medium"}).buildInvocation("/work")
+			if err != nil {
+				t.Fatalf("buildInvocation: %v", err)
+			}
+			if inv.binary != "agy" || inv.provider != ProviderAntigravity || inv.tempDir != "" {
+				t.Fatalf("unexpected invocation: %+v", inv)
+			}
+			want := []string{
+				"--output-format", "json", "--json-schema", coderJSONSchema,
+				"--mode", "accept-edits", "--sandbox", "--model", "gem", "--effort", "medium",
+			}
+			if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
+				t.Errorf("args = %v\nwant   %v", inv.args, want)
+			}
+			if hasFlag(inv.args, "--allowedTools") || hasFlag(inv.args, "--permission-mode") {
+				t.Errorf("agy must not receive claude-only flags: %v", inv.args)
+			}
+		})
+	}
+}
+
+func TestCoderBuildInvocationCodex(t *testing.T) {
+	inv, err := (&SubprocessCoder{Provider: "codex", Model: "gpt-5-codex", Effort: "high"}).buildInvocation("/work")
+	if err != nil {
+		t.Fatalf("buildInvocation: %v", err)
+	}
+	t.Cleanup(inv.cleanup)
+	if inv.binary != "codex" || inv.tempDir == "" || inv.outPath == "" {
+		t.Fatalf("unexpected invocation: %+v", inv)
+	}
+	schemaPath := filepath.Join(inv.tempDir, "schema.json")
+	want := []string{
+		"exec", "-s", "workspace-write", "--ephemeral",
+		"--output-schema", schemaPath,
+		"-o", inv.outPath,
+		"-C", "/work",
+		"--model", "gpt-5-codex",
+		"-",
+	}
+	if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
+		t.Errorf("args = %v\nwant   %v", inv.args, want)
+	}
+	if hasFlag(inv.args, "--effort") {
+		t.Errorf("codex should not receive --effort: %v", inv.args)
+	}
+	schema, err := os.ReadFile(schemaPath)
+	if err != nil {
+		t.Fatalf("read schema: %v", err)
+	}
+	if string(schema) != coderStrictJSONSchema {
+		t.Errorf("schema file content mismatch: %s", schema)
+	}
+
+	inv.cleanup()
+	if _, err := os.Stat(inv.tempDir); !os.IsNotExist(err) {
+		t.Errorf("cleanup should remove %s, stat err=%v", inv.tempDir, err)
+	}
+}
+
+func TestCoderStrictSchemaRequiresAllKeys(t *testing.T) {
+	var schema struct {
+		AdditionalProperties *bool                      `json:"additionalProperties"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+		Required             []string                   `json:"required"`
+	}
+	if err := json.Unmarshal([]byte(coderStrictJSONSchema), &schema); err != nil {
+		t.Fatalf("strict schema is not valid JSON: %v", err)
+	}
+	if schema.AdditionalProperties == nil || *schema.AdditionalProperties {
+		t.Error("strict schema must set additionalProperties=false")
+	}
+	var props []string
+	for k := range schema.Properties {
+		props = append(props, k)
+	}
+	sort.Strings(props)
+	sort.Strings(schema.Required)
+	if strings.Join(props, ",") != strings.Join(schema.Required, ",") {
+		t.Errorf("required %v must list every property %v", schema.Required, props)
+	}
+	for _, key := range []string{"prUrl", "branch", "prTitle", "prBody"} {
+		if !strings.Contains(string(schema.Properties[key]), `"null"`) {
+			t.Errorf("optional key %q must be nullable: %s", key, schema.Properties[key])
+		}
+	}
+	if !json.Valid([]byte(coderJSONSchema)) || !json.Valid([]byte(reviewJSONSchema)) {
+		t.Error("schemas must be valid JSON")
+	}
+}
+
+func TestSubprocessCoderUnsupportedProviderDoesNotSpawn(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test requires POSIX /bin/sh")
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "spawned")
+	script := writeFakeBinary(t, dir, "fake.sh", "#!/bin/sh\ntouch \""+marker+"\"\n")
+	_, err := (&SubprocessCoder{Provider: "gpt-cli", Binary: script, SuppressStderr: true}).Run(context.Background(), "p", dir)
+	if err == nil || !strings.Contains(err.Error(), `unsupported coder provider "gpt-cli"`) {
+		t.Fatalf("expected unsupported provider error, got %v", err)
+	}
+	if _, statErr := os.Stat(marker); !os.IsNotExist(statErr) {
+		t.Errorf("subprocess must not be spawned for unsupported provider")
+	}
+}
+
+func TestSubprocessCoderAntigravityFakeBinary(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test requires POSIX /bin/sh")
+	}
+	dir := t.TempDir()
+	argsFile := filepath.Join(dir, "args.txt")
+	script := writeFakeBinary(t, dir, "fake-agy.sh", `#!/bin/sh
+for arg do
+ case "$arg" in
+ -p=*) ;;
+ *) printf '%s\n' "$arg" >> "`+argsFile+`" ;;
+ esac
+done
+echo "agy stderr chatter" >&2
+cat <<'EOF'
+{"status":"success","type":"result","subtype":"success","is_error":false,"num_turns":4,"structured_output":{"status":"success","prUrl":null,"branch":"feat/issue-7-x","summary":"implemented"}}
+EOF
+`)
+	c := &SubprocessCoder{Provider: "agy", Binary: script, Model: "gem", Effort: "high", LogDir: filepath.Join(dir, "logs"), RunLabel: "issue-7", SuppressStderr: true}
+	res, err := c.Run(context.Background(), "implement #7", dir)
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if res.Status != "success" || res.PRUrl != nil || res.Branch == nil || *res.Branch != "feat/issue-7-x" || res.NumTurns != 4 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	args, err := os.ReadFile(argsFile)
+	if err != nil {
+		t.Fatalf("read args: %v", err)
+	}
+	for _, want := range []string{"--mode\naccept-edits\n", "--sandbox\n", "--model\ngem\n", "--effort\nhigh\n", "--json-schema\n" + coderJSONSchema + "\n"} {
+		if !strings.Contains(string(args), want) {
+			t.Errorf("args missing %q:\n%s", want, args)
+		}
+	}
+	logText, err := os.ReadFile(res.LogFile)
+	if err != nil {
+		t.Fatalf("read log: %v", err)
+	}
+	if !strings.Contains(string(logText), "agy stderr chatter") {
+		t.Errorf("log missing stderr:\n%s", logText)
+	}
+}
+
+// strictAgyScript is a fake agy that exits 2 unless stdin is empty and it
+// receives exactly one -p=<prompt> argument (a bare -p fails like the real
+// CLI). It saves the prompt to "received" and prints payload.
+func strictAgyScript(payload string) string {
+	return `#!/bin/sh
+set -eu
+[ -z "$(cat)" ] || exit 2
+count=0
+for arg do
+ case "$arg" in
+ -p) exit 2 ;;
+ -p=*) count=$((count+1)); printf '%s' "${arg#-p=}" > received ;;
+ esac
+done
+[ "$count" = 1 ] || exit 2
+cat <<'EOF'
+` + payload + `
+EOF
+`
+}
+
+func TestAgyPromptArgumentBothRoles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX shell")
+	}
+	const prompt = "--private-marker 'single' \"double\" $HOME `id` ; | & -p=x\nsecond line\n\tthird -- line ü"
+	roles := []struct {
+		name    string
+		payload string
+		run     func(bin, dir string, logger *slog.Logger) (string, error)
+	}{
+		{
+			name:    "coder",
+			payload: `{"status":"success","structured_output":{"status":"success","prUrl":null,"branch":"feat/x","summary":"ok"}}`,
+			run: func(bin, dir string, logger *slog.Logger) (string, error) {
+				c := &SubprocessCoder{Provider: "antigravity", Binary: bin, Model: "m", Effort: "high", LogDir: dir, SuppressStderr: true, Logger: logger}
+				res, err := c.Run(context.Background(), prompt, dir)
+				if err != nil {
+					return "", err
+				}
+				return res.LogFile, nil
+			},
+		},
+		{
+			name:    "reviewer",
+			payload: `{"status":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`,
+			run: func(bin, dir string, logger *slog.Logger) (string, error) {
+				r := &SubprocessReviewer{Provider: "agy", Binary: bin, Model: "m", Effort: "high", LogDir: dir, SuppressStderr: true, Logger: logger}
+				res, err := r.Review(context.Background(), prompt, dir)
+				if err != nil {
+					return "", err
+				}
+				return res.LogFile, nil
+			},
+		},
+	}
+	for _, role := range roles {
+		t.Run(role.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := writeFakeBinary(t, dir, "agy", strictAgyScript(role.payload))
+			var debug strings.Builder
+			logger := slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			logFile, err := role.run(bin, dir, logger)
+			if err != nil {
+				t.Fatalf("run: %v", err)
+			}
+			got, err := os.ReadFile(filepath.Join(dir, "received"))
+			if err != nil || string(got) != prompt {
+				t.Fatalf("prompt=%q err=%v", got, err)
+			}
+			transcript, err := os.ReadFile(logFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(debug.String(), "--sandbox") {
+				t.Fatalf("debug log missing arguments: %s", debug.String())
+			}
+			if strings.Contains(debug.String()+string(transcript), "private-marker") {
+				t.Fatal("prompt leaked into logged arguments")
+			}
+		})
+	}
+}
+
+func TestClaudeAndCodexKeepPromptOnStdin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX shell")
+	}
+	const prompt = "line one\n-p=not-an-arg 'q'"
+	dir := t.TempDir()
+	bin := writeFakeBinary(t, dir, "claude", `#!/bin/sh
+for arg do
+ case "$arg" in -p=*) exit 2 ;; esac
+done
+cat > received
+echo '{"type":"result","is_error":false,"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}'
+`)
+	if _, err := (&SubprocessCoder{Binary: bin, SuppressStderr: true}).Run(context.Background(), prompt, dir); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "received"))
+	if err != nil || string(got) != prompt {
+		t.Fatalf("stdin=%q err=%v", got, err)
+	}
+
+	inv := &harnessInvocation{provider: ProviderCodex, binary: "codex", args: []string{"exec", "-"}}
+	cmd := harnessCommand(context.Background(), inv, prompt, dir)
+	if cmd.Stdin == nil || len(cmd.Args) != 3 {
+		t.Fatalf("codex must read the prompt from stdin: args=%v", cmd.Args)
+	}
+}
+
+// fakeCodexScript records the schema path and writes payload to the -o file
+// (or stdout when toStdout is set).
+func fakeCodexScript(recordPath, payload string, toStdout bool) string {
+	write := `printf '%s' '` + payload + `' > "$out"`
+	if toStdout {
+		write = `echo '` + payload + `'`
+	}
+	return `#!/bin/sh
+out=""
+schema=""
+sandbox=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    --output-schema) schema="$2"; shift ;;
+    -s) sandbox="$2"; shift ;;
+  esac
+  shift
+done
+[ -s "$schema" ] || { echo "schema missing" >&2; exit 3; }
+cat >/dev/null
+printf '%s\n%s\n' "$schema" "$sandbox" > "` + recordPath + `"
+echo "codex chatter"
+` + write + "\n"
+}
+
+func TestSubprocessCoderCodexOutputFileAndCleanup(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test requires POSIX /bin/sh")
+	}
+	cases := []struct {
+		name     string
+		payload  string
+		toStdout bool
+		wantErr  string
+	}{
+		{name: "output file", payload: `{"status":"success","prUrl":null,"branch":"feat/x","prTitle":"feat: x","prBody":"Closes #1","summary":"done"}`},
+		{name: "stdout fallback", payload: `{"status":"failed","prUrl":null,"branch":null,"prTitle":null,"prBody":null,"summary":"tests fail"}`, toStdout: true},
+		{name: "invalid payload still cleans up", payload: `{"status":"success","summary":"no prUrl"}`, wantErr: `"prUrl"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			record := filepath.Join(dir, "record.txt")
+			script := writeFakeBinary(t, dir, "fake-codex.sh", fakeCodexScript(record, tc.payload, tc.toStdout))
+			c := &SubprocessCoder{Provider: "codex", Binary: script, SuppressStderr: true}
+			res, err := c.Run(context.Background(), "implement", dir)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("expected error containing %s, got %v", tc.wantErr, err)
+				}
+			} else if err != nil {
+				t.Fatalf("Run: %v", err)
+			} else if res.Summary == "" {
+				t.Fatalf("unexpected result: %+v", res)
+			}
+
+			rec, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatalf("read record: %v", err)
+			}
+			lines := strings.Split(strings.TrimSpace(string(rec)), "\n")
+			if len(lines) != 2 || lines[1] != "workspace-write" {
+				t.Fatalf("unexpected record: %q", rec)
+			}
+			if _, err := os.Stat(filepath.Dir(lines[0])); !os.IsNotExist(err) {
+				t.Errorf("codex temp dir should be removed, stat err=%v", err)
+			}
+		})
+	}
+}
+
+func TestParseCoderOutputValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr string
+	}{
+		{"error envelope with structured success", `{"type":"result","subtype":"error_during_execution","is_error":true,"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "error envelope"},
+		{"is_error with direct success fields", `{"is_error":true,"status":"success","prUrl":null,"summary":"ok"}`, "error envelope"},
+		{"error subtype without is_error", `{"type":"result","subtype":"error_max_turns","is_error":false,"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "error envelope"},
+		{"is_error wrong type", `{"is_error":"false","status":"success","prUrl":null,"summary":"ok"}`, "is_error"},
+		{"failed outer status with structured success", `{"type":"result","is_error":false,"status":"failed","structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "failed envelope"},
+		{"error outer status with structured success", `{"status":"error","structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "failed envelope"},
+		{"outer status wrong type", `{"status":1,"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "status must be a string"},
+		{"structured and direct both present", `{"type":"result","is_error":false,"prUrl":"https://x/pull/1","structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "contradictory"},
+		{"structured with outer success and direct branch", `{"status":"success","branch":"feat/y","structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "contradictory"},
+		{"missing prUrl", `{"status":"success","summary":"ok"}`, `"prUrl"`},
+		{"prUrl wrong type", `{"status":"success","prUrl":42,"summary":"ok"}`, `"prUrl"`},
+		{"status wrong type", `{"status":true,"prUrl":null,"summary":"ok"}`, `"status"`},
+		{"status null", `{"status":null,"prUrl":null,"summary":"ok"}`, `"status"`},
+		{"invalid status", `{"status":"done","prUrl":null,"summary":"ok"}`, "invalid coder status"},
+		{"missing summary", `{"status":"success","prUrl":null}`, `"summary"`},
+		{"empty summary", `{"status":"success","prUrl":null,"summary":"  "}`, `"summary"`},
+		{"branch wrong type", `{"status":"success","prUrl":null,"branch":7,"summary":"ok"}`, `"branch"`},
+		{"structured_output not an object", `{"type":"result","structured_output":"oops"}`, "structured_output"},
+		{"structured missing prUrl", `{"type":"result","is_error":false,"structured_output":{"status":"success","summary":"ok"}}`, `"prUrl"`},
+		{"nested result missing prUrl", `{"type":"result","is_error":false,"result":"done {\"status\":\"success\",\"summary\":\"ok\"}"}`, `"prUrl"`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseCoderOutput([]byte(tc.raw))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+
+	t.Run("agy envelope with outer status and structured coder status", func(t *testing.T) {
+		for _, outer := range []string{"success", "SUCCESS", "completed"} {
+			res, err := ParseCoderOutput([]byte(`{"status":"` + outer + `","is_error":false,"num_turns":3,"structured_output":{"status":"failed","prUrl":null,"branch":null,"summary":"checks fail"}}`))
+			if err != nil {
+				t.Fatalf("outer %q: ParseCoderOutput: %v", outer, err)
+			}
+			if res.Status != "failed" || res.Summary != "checks fail" || res.NumTurns != 3 {
+				t.Errorf("outer %q: unexpected result: %+v", outer, res)
+			}
+		}
+	})
+
+	t.Run("explicit null prUrl success is accepted", func(t *testing.T) {
+		res, err := ParseCoderOutput([]byte(`{"type":"result","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/x","prTitle":null,"prBody":"Closes #1","summary":"ok"}}`))
+		if err != nil {
+			t.Fatalf("ParseCoderOutput: %v", err)
+		}
+		if res.PRUrl != nil || res.PRTitle != nil || res.PRBody == nil || *res.PRBody != "Closes #1" {
+			t.Errorf("unexpected result: %+v", res)
+		}
+	})
+}
+
+func TestParseReviewOutputValidation(t *testing.T) {
+	cases := []struct {
+		name    string
+		raw     string
+		wantErr string
+	}{
+		{"approval in error envelope", `{"type":"result","subtype":"error_during_execution","is_error":true,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`, "error envelope"},
+		{"direct approval with is_error", `{"is_error":true,"verdict":"approve","summary":"ok","comments":[]}`, "error envelope"},
+		{"approval with blocker", `{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"Blocker","comment":"bug"}]}`, "blocker"},
+		{"approval with blocker in structured output", `{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"blocker","comment":"bug"}]}}`, "blocker"},
+		{"approval missing summary", `{"verdict":"approve","comments":[]}`, `"summary"`},
+		{"approval empty summary", `{"verdict":"approve","summary":"","comments":[]}`, `"summary"`},
+		{"approval missing comments", `{"verdict":"approve","summary":"ok"}`, `"comments"`},
+		{"null comments", `{"verdict":"approve","summary":"ok","comments":null}`, `"comments"`},
+		{"comments wrong type", `{"verdict":"request_changes","summary":"x","comments":"fix it"}`, `"comments"`},
+		{"comment missing file", `{"verdict":"request_changes","summary":"x","comments":[{"line":1,"severity":"major","comment":"c"}]}`, `"file"`},
+		{"comment non-integer line", `{"verdict":"request_changes","summary":"x","comments":[{"file":"a","line":"1","severity":"major","comment":"c"}]}`, `"line"`},
+		{"comment null element", `{"verdict":"request_changes","summary":"x","comments":[null]}`, "comments[0]"},
+		{"verdict wrong type", `{"verdict":1,"summary":"x","comments":[]}`, `"verdict"`},
+		{"structured and direct both present", `{"verdict":"approve","summary":"ok","comments":[],"structured_output":{"verdict":"request_changes","summary":"x","comments":[]}}`, "contradictory"},
+		{"failed outer status with structured approval", `{"status":"failed","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`, "failed envelope"},
+		{"failed outer status with direct approval", `{"status":"error","verdict":"approve","summary":"ok","comments":[]}`, "failed envelope"},
+		{"nested result approval with blocker", `{"type":"result","result":"{\"verdict\":\"approve\",\"summary\":\"ok\",\"comments\":[{\"file\":\"a\",\"line\":2,\"severity\":\"blocker\",\"comment\":\"c\"}]}"}`, "blocker"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseReviewOutput([]byte(tc.raw))
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected error containing %q, got %v", tc.wantErr, err)
+			}
+		})
+	}
+
+	t.Run("request_changes with blocker is valid", func(t *testing.T) {
+		res, err := ParseReviewOutput([]byte(`{"verdict":"request_changes","summary":"fix","comments":[{"file":"a.go","line":3,"severity":"blocker","comment":"bug"}]}`))
+		if err != nil {
+			t.Fatalf("ParseReviewOutput: %v", err)
+		}
+		if len(res.Comments) != 1 || res.Comments[0].Line != 3 {
+			t.Errorf("unexpected result: %+v", res)
+		}
+	})
+
+	t.Run("approval with non-blocker comments is valid", func(t *testing.T) {
+		res, err := ParseReviewOutput([]byte(`{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":3,"severity":"suggestion","comment":"nit"}]}`))
+		if err != nil {
+			t.Fatalf("ParseReviewOutput: %v", err)
+		}
+		if res.Verdict != VerdictApprove || len(res.Comments) != 1 {
+			t.Errorf("unexpected result: %+v", res)
+		}
+	})
+}
