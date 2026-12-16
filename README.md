@@ -1,27 +1,28 @@
 # dumb-factory
 
-A minimal, Go standard-library-only terminal orchestrator that picks the next unblocked GitHub issue, runs a headless coding agent (e.g. `claude -p`), waits for the resulting PR to merge, and repeats.
+A minimal, Go standard-library-only terminal orchestrator that picks unblocked GitHub issues, runs a headless coding agent (e.g. `claude -p`) for each in its own git worktree, waits for the resulting PRs to merge, and repeats. Several issues can run in parallel with `--slots`.
 
 ## How it works
 
 1. Loads `~/.config/dumb-factory/config.json` (or runs interactive setup on first run).
-2. Fetches open issues via `gh`, skips `type:feature` parent issues (and any issue missing optional `issue_label`), and picks the lowest-numbered issue not blocked via GitHub `blockedBy` or `Blocked by #NNN` body text.
-3. Reads the configured `workflow_skill` file (e.g. `.agents/skills/implement-issue/SKILL.md`), appends the issue details, and pipes the prompt to the headless coder on `stdin`.
-4. Parses the structured JSON output (`{ status, prUrl, branch, summary }`), saves the full stdout/stderr transcript to `log_dir`, and polls the PR until it merges or closes.
+2. Fetches open issues via `gh`, skips `type:feature` parent issues, issues missing optional `issue_label`, and issues already claimed by an open PR, and picks the lowest-numbered issues not blocked via GitHub `blockedBy` or `Blocked by #NNN` body text (up to the number of free `slots`).
+3. For each picked issue, creates a detached `git worktree` at `origin/main` in a per-process runtime directory under the user cache dir (e.g. `~/.cache/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>/worktrees/issue-<N>`).
+4. Reads the configured `workflow_skill` file (e.g. `.agents/skills/implement-issue/SKILL.md`), appends the issue details and Milestone, and pipes the prompt to the headless coder running in that worktree.
+5. Parses the structured JSON output (`{ status, prUrl, branch, summary }`), saves the full stdout/stderr transcript to `log_dir`, pushes the branch and opens the PR from the host (`Closes #N`, `--milestone`), polls it until it merges or closes, then removes the worktree.
 
 ## Quick Start
 
 ```sh
 go build -o dumb-factory .
-./dumb-factory --once --debug   # run a single issue with verbose logs
-./dumb-factory                  # continuous loop
+./dumb-factory --once --debug   # run a single batch with verbose logs
+./dumb-factory --slots 3        # continuous loop, up to 3 issues in parallel
 ```
 
-Flags: `--config <path>`, `--debug`, `--once`.
+Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` in config, default `1`).
 
 ## Documentation
 
-- [Architecture](docs/architecture.md) — system diagrams, execution lifecycle, environment/GitHub requirements, headless constraints, and v2 extension points.
+- [Architecture](docs/architecture.md) — system diagrams, execution lifecycle, runtime directory and parallel slots, environment/GitHub requirements, headless constraints, and v2 extension points.
 - [Tool Setup & Configuration](docs/tool-setup.md) — prerequisites, PAT permissions, `config.json` reference, CLI flags, logs, and troubleshooting.
 - [Repository Setup](docs/repo-setup.md) — preparing a target repo (`.agents/skills/`, OpenSpec, Issue/PR templates, labels, and `Blocked by` conventions).
 - [AGENTS.md](AGENTS.md) — repository rules and mandatory pre-PR checks.
@@ -30,11 +31,12 @@ Flags: `--config <path>`, `--debug`, `--once`.
 
 ```text
 dumb-factory/
-  main.go                      # CLI flags, logging, signal handling, main loop
+  main.go                      # CLI flags, logging, signal handling, worker pool
   internal/
     config/                    # Config load/save, defaults, interactive setup
-    github/                    # Issue listing, label filtering, blockedBy detection
-    runner/                    # Headless coder subprocess, JSON parsing, PR watcher
+    git/                       # Per-process runtime dir and git worktrees
+    github/                    # Issue listing, filtering, blockedBy and open-PR claims
+    runner/                    # Headless coder subprocess, host PR publishing, PR watcher
   .agents/skills/              # Workflow skill (implement-issue) and OpenSpec skills
   docs/                        # Architecture, tool setup, and repo setup guides
   openspec/                    # OpenSpec configuration, specs, and changes

@@ -4,6 +4,8 @@
 
 It intentionally stays thin: it does **not** clone repositories, manage GitHub credentials, run an LLM SDK, or merge pull requests. Instead, it coordinates existing local CLIs (`git`, `gh`, and a headless coder binary such as `claude`) around a well-structured repository.
 
+A bounded pool of worker **slots** (`slots` in config, `--slots` on the command line, default `1`) processes several unblocked issues concurrently. Each active issue runs in its own detached `git worktree` inside a per-process runtime directory, so slots never share a working tree and never touch the repository's primary checkout.
+
 ---
 
 ## System Overview
@@ -12,10 +14,16 @@ It intentionally stays thin: it does **not** clone repositories, manage GitHub c
 flowchart LR
     subgraph Local["Local Environment"]
         CFG["~/.config/dumb-factory/config.json"]
-        DF["dumb-factory (Go binary)"]
+        subgraph DF["dumb-factory (Go binary)"]
+            COORD["Coordinator (poll, claims, cooldowns)"]
+            POOL["Worker pool: slot 1..N"]
+        end
+        subgraph RT["Runtime dir (os.UserCacheDir)"]
+            WT["worktrees/issue-N (detached at origin/main)"]
+        end
         LOGS["log_dir/*.log (per-run transcripts)"]
         REPO["Local Git Repo (AGENTS.md, .agents/skills, openspec/)"]
-        CODER["Headless LLM Harness (e.g. claude -p)"]
+        CODER["Headless LLM Harness (e.g. claude -p), one per slot"]
         GHCLI["gh CLI + git"]
     end
 
@@ -26,16 +34,19 @@ flowchart LR
         REL["GitHub Actions Release Workflow"]
     end
 
-    CFG --> DF
-    DF -->|"list issues, check blockedBy, poll PR"| GHCLI
+    CFG --> COORD
+    COORD -->|"list issues, blockedBy, open-PR claims"| GHCLI
+    COORD -->|"dispatch up to free slots"| POOL
+    POOL -->|"git fetch origin main + worktree add --detach"| WT
+    REPO -->|"shared .git"| WT
+    POOL -->|"read workflow_skill"| REPO
+    POOL -->|"prompt on stdin (+ Milestone) + JSON schema"| CODER
+    CODER <-->|"branch, edit, run checks, commit"| WT
+    CODER -->|"structured JSON (+ stderr)"| POOL
+    POOL -->|"save stdout/stderr"| LOGS
+    POOL -->|"git push + gh pr create --milestone (Closes #N); poll PR"| GHCLI
     GHCLI <-->|"REST / GraphQL"| ISS
     GHCLI <-->|"PR state"| PR
-    DF -->|"read workflow_skill"| REPO
-    DF -->|"prompt on stdin + JSON schema"| CODER
-    CODER <-->|"edit files, run checks, branch/push/PR"| REPO
-    CODER -->|"create PR (Closes #N)"| PR
-    CODER -->|"structured JSON + stderr"| DF
-    DF -->|"save stdout/stderr"| LOGS
     PR -->|"human review & merge"| ISS
     ISS -->|"all closed -> close milestone"| MS
     MS -->|"milestone closed trigger"| REL
@@ -45,45 +56,94 @@ flowchart LR
 
 ## Execution Lifecycle
 
-Each iteration of the main loop processes at most one unblocked issue from discovery through PR completion:
+The coordinator loop owns all scheduling state (active issues, slot occupancy, cooldowns). On each poll tick it fills free slots; each worker keeps its slot occupied from worktree creation until its PR is merged or closed:
 
 ```mermaid
 sequenceDiagram
-    participant DF as dumb-factory
+    participant DF as Coordinator
+    participant W as Worker (slot K)
     participant GH as GitHub (via gh CLI)
-    participant FS as Local Repo
+    participant WT as Worktree (runtime dir)
     participant Agent as Headless Coder (claude -p)
     participant Human as Reviewer / CI
 
-    DF->>GH: gh issue list (open issues + labels)
-    GH-->>DF: Issues sorted ascending by #
-    DF->>DF: Skip type:feature & missing issue_label
-    DF->>GH: GraphQL Issue.blockedBy + scan body "Blocked by #NNN"
-    GH-->>DF: Open blockers (if any)
+    DF->>WT: Create runtime dir, git worktree prune (startup)
 
-    alt No workable issue
-        DF->>DF: Sleep poll_interval (or exit if --once)
-    else Workable issue #N found
-        DF->>FS: Read workflow_skill (.agents/skills/implement-issue/SKILL.md)
-        DF->>Agent: Spawn headless subprocess (prompt on stdin, --output-format json, --json-schema)
-        Note over DF,Agent: Heartbeat logged every 30s; 30m timeout enforced
-        Agent->>FS: Read AGENTS.md, OpenSpec Reference, code & tests
-        Agent->>FS: Create branch, implement, run gofmt/golangci-lint/vet/test/build
-        Agent->>GH: Push branch & open PR (Closes #N)
-        Agent-->>DF: JSON envelope with structured_output {status, prUrl, branch, summary}
-        DF->>FS: Save full stdout/stderr transcript to log_dir
+    loop Every poll_interval while free slots exist
+        DF->>GH: gh pr list --state open (claims via closingIssuesReferences, Closes #N, issue-N branch)
+        GH-->>DF: Claimed issue numbers
+        DF->>GH: gh issue list (open issues + labels + milestone)
+        GH-->>DF: Issues sorted ascending by #
+        DF->>DF: Skip type:feature, missing issue_label, active, cooled-down, PR-claimed
+        DF->>GH: GraphQL Issue.blockedBy + scan body "Blocked by #NNN"
+        GH-->>DF: Up to free-slot count of unblocked issues
 
-        alt status == "success" and prUrl present
-            loop Every poll_interval until MERGED or CLOSED
-                DF->>GH: gh pr view <prUrl> --json state,mergedAt
-                GH-->>DF: OPEN / MERGED / CLOSED
+        alt No workable issue
+            DF->>DF: Wait poll_interval (or exit if --once and nothing active)
+        else Workable issue #N found
+            DF->>W: Dispatch #N to a free slot (goroutine)
+            W->>WT: git fetch origin main + git worktree add --detach worktrees/issue-N origin/main
+            W->>Agent: Spawn in worktree (prompt = workflow_skill + issue + **Milestone:** title)
+            Note over W,Agent: Heartbeat every 30s; 30m timeout; stderr only to log file when slots > 1
+            Agent->>WT: Read AGENTS.md, OpenSpec, code; branch from origin/main; implement; run checks; commit
+            Agent-->>W: JSON {status, prUrl, branch, prTitle, prBody, summary}
+            W->>W: Save stdout/stderr transcript to log_dir
+
+            alt status == "success"
+                W->>GH: git push + gh pr create --milestone <title> (body has Closes #N), unless prUrl given
+                loop Every poll_interval until MERGED or CLOSED
+                    W->>GH: gh pr view <prUrl> --json state,mergedAt
+                    GH-->>W: OPEN / MERGED / CLOSED
+                end
+                Human-->>GH: Review & merge PR (auto-closes #N)
+            else Failed, timeout, or no PR
+                W->>W: Log error/summary
             end
-            Human-->>GH: Review & merge PR (auto-closes #N)
-        else Failed or no PR
-            DF->>DF: Log error/summary & backoff sleep poll_interval
+            W->>WT: git worktree remove --force issue-N + prune (always)
+            W-->>DF: workerDone (failure puts #N on cooldown for poll_interval)
         end
     end
+
+    Note over DF: SIGINT/SIGTERM or --once batch done: stop dispatching, wait for workers, remove runtime dir
 ```
+
+---
+
+## Runtime Directory & Worktrees
+
+Every `dumb-factory` process creates its own runtime directory under the OS user cache directory (`os.UserCacheDir()`), falling back to `os.TempDir()` only if the cache directory cannot be resolved. No path setting is needed in `config.json`, and nothing is written inside the target repository's working tree.
+
+```text
+<os.UserCacheDir()>/dumb-factory/
+  <owner>-<repo>/
+    <YYYYMMDD-HHMMSS>-pid-<PID>/     # one per process (0700)
+      worktrees/
+        issue-<N>/                   # detached worktree per active issue
+      progress/                      # reserved for a future change (not created yet)
+```
+
+| OS | `os.UserCacheDir()` | Example runtime root |
+|---|---|---|
+| Linux | `$XDG_CACHE_HOME` or `~/.cache` | `~/.cache/dumb-factory/acme-widgets/20261216-101500-pid-4242/` |
+| macOS | `~/Library/Caches` | `~/Library/Caches/dumb-factory/acme-widgets/20261216-101500-pid-4242/` |
+| Windows | `%LocalAppData%` | `%LocalAppData%\dumb-factory\acme-widgets\20261216-101500-pid-4242\` |
+
+- **Isolation between processes:** the `<owner>-<repo>` segment separates repositories, and the `<timestamp>-pid-<PID>` segment separates concurrent (or restarted) processes for the same repository, even after PID reuse. A process only ever creates and removes its own run directory.
+- **Isolation between slots:** each active issue gets `worktrees/issue-<N>`, created with `git worktree add --detach` at the freshly fetched `origin/main` (local `HEAD` if `origin/main` does not exist). Because the worktree is detached, the coder branches with `git checkout -b feat/issue-<N>-<slug> origin/main` and never needs to check out `main`, which the primary checkout may already hold.
+- **Shared `.git` safety:** `git fetch`, `git worktree add`, `git worktree remove`, and `git worktree prune` are serialized by a mutex in `internal/git`, so parallel slots do not race on `.git` lock files. Coder runs themselves are not serialized.
+- **Cleanup:** a worker always removes its worktree (`git worktree remove --force`, then `os.RemoveAll` and `git worktree prune` as fallbacks) whether the PR was merged or closed, or the run failed, timed out, or was canceled. Transcript logs in `log_dir` are kept. On exit the process removes its own run directory.
+- **Crash recovery:** at startup `dumb-factory` runs `git worktree prune` to drop stale worktree metadata left by crashed processes. Run directories from a hard kill (`SIGKILL`, power loss) never collide with new runs and can be deleted manually from the cache directory.
+
+---
+
+## Parallel Slots & Claim Tracking
+
+- **Slot count:** `slots` in `config.json` (default `1`), overridden per run by `--slots <n>` (must be `>= 1`). With `slots > 1`, coder stderr goes only to the per-run transcript in `log_dir` to avoid interleaved terminal output, and every log line carries `slot` and `issue` fields.
+- **One poll per tick:** the coordinator fetches claims and issues once per tick and dispatches up to the number of free slots, regardless of slot count.
+- **No duplicate work:** an issue is skipped if it is already active in this process, on failure cooldown (`poll_interval`), or claimed by an open PR. A PR claims issue `#N` when GitHub lists it in `closingIssuesReferences`, its body contains `Closes/Fixes/Resolves #N`, or its head branch contains `issue-<N>`. Claims come from GitHub, so they survive restarts and also cover other `dumb-factory` processes; no labels are added or removed.
+- **Milestone propagation:** the issue's Milestone title is added to the prompt as `**Milestone:** <title>` and passed to `gh pr create --milestone` when the host opens the PR, together with `Closes #N` for the Development link.
+- **`--once`:** dispatches a single batch of up to `slots` issues, waits for all of them to finish (PR merged/closed or failure), then exits.
+- **Shutdown:** on `SIGINT`/`SIGTERM` the coordinator stops dispatching, cancels running workers, waits for them (`wg.Wait()`) so each worktree is cleaned up, then removes the runtime directory.
 
 ---
 
@@ -91,10 +151,12 @@ sequenceDiagram
 
 | Path | Responsibility |
 |---|---|
-| `main.go` | CLI flags (`--config`, `--debug`, `--once`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, prompt assembly (`workflow_skill` + issue), and main orchestration loop. |
-| `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`), and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
-| `internal/github` | Listing open issues via `gh`, filtering (`type:feature` always skipped, optional `RequiredLabel`), and blocker detection combining GraphQL native `blockedBy` with body-text `Blocked by #NNN` (logical OR). |
-| `internal/runner/coder.go` | `Coder` interface, `SubprocessCoder` execution with timeout and heartbeats, Claude JSON envelope unwrapping (`structured_output`, `result`, cost/turn metadata), and saving per-run transcript logs. |
+| `main.go` | CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, prompt assembly (`workflow_skill` + issue + Milestone), and the coordinator loop with the bounded worker pool. |
+| `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`, `Slots`), and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
+| `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
+| `internal/github` | Listing open issues (with Milestone) via `gh`, filtering (`type:feature` always skipped, optional `RequiredLabel`, `Exclude` set), multi-issue selection (`NextWorkableIssues`), blocker detection combining GraphQL native `blockedBy` with body-text `Blocked by #NNN` (logical OR), and open-PR claim detection (`OpenPRClaimedIssues`). |
+| `internal/runner/coder.go` | `Coder` interface, `SubprocessCoder` execution with timeout, heartbeats, and optional stderr suppression, Claude JSON envelope unwrapping (`structured_output`, `result`, cost/turn metadata), and saving per-run transcript logs. |
+| `internal/runner/publish.go` | Host-side `git push` and `gh pr create` after a sandboxed coder commits locally, ensuring `Closes #N` and `--milestone`. |
 | `internal/runner/pr_watcher.go` | Context-aware polling of PR state (`gh pr view`) returning `PRMerged`, `PRClosed`, or `PRCanceled`. |
 
 ---
@@ -103,20 +165,20 @@ sequenceDiagram
 
 ### From the Local Environment
 
-- **Pre-cloned target repository:** `dumb-factory` must be launched inside a local git clone (`git rev-parse --show-toplevel` determines the working directory passed to the coder).
+- **Pre-cloned target repository:** `dumb-factory` must be launched inside a local git clone (`git rev-parse --show-toplevel` determines the repository whose `.git` is shared by the worktrees). The primary checkout is not modified.
 - **Authenticated CLIs on `PATH`:**
-  - `git` configured with push access to `origin`.
+  - `git` (with `git worktree` support) configured with push access to `origin`.
   - `gh` authenticated with a token that can read/write **Issues**, **Pull requests**, and **Contents**.
   - A **headless LLM coding harness** (e.g. `claude`) already authenticated and capable of non-interactive execution.
 - **Verification toolchain:** whatever tools the repository's `AGENTS.md` / `workflow_skill` require (for this repo: Go, `gofmt`, `golangci-lint v2.16.0`).
-- **Writable config and log paths:** `~/.config/dumb-factory/config.json` and `log_dir` (default `~/.local/state/dumb-factory/logs`).
+- **Writable paths:** `~/.config/dumb-factory/config.json`, `log_dir` (default `~/.local/state/dumb-factory/logs`), and the user cache directory for the runtime directory.
 
 ### From GitHub & the Target Repository
 
 - **Issue hierarchy:** Milestones (`release/X.Y.Z`) -> parent Feature issues (`type:feature`, automatically skipped) -> atomic Task/Bug issues (`type:task`, `type:bug`).
 - **Explicit readiness gate (recommended):** setting `issue_label: "agent:ready"` prevents `dumb-factory` from picking draft issues before they are reviewed.
-- **Dependencies:** expressed via GitHub's native **Blocked by** sidebar relationship and/or `Blocked by #NNN` lines in the issue body.
-- **Explicit workflow skill file:** a markdown skill file at `workflow_skill` (e.g. `.agents/skills/implement-issue/SKILL.md`, formatted per the [Agent Skills Specification](https://agentskills.io/specification)) describing repo rules, verification checks, PR conventions (`Closes #NNN`), and the required JSON output contract.
+- **Dependencies:** expressed via GitHub's native **Blocked by** sidebar relationship and/or `Blocked by #NNN` lines in the issue body. With several slots, use them for tasks that touch the same files to avoid conflicting PRs.
+- **Explicit workflow skill file:** a markdown skill file at `workflow_skill` (e.g. `.agents/skills/implement-issue/SKILL.md`, formatted per the [Agent Skills Specification](https://agentskills.io/specification)) describing repo rules, verification checks, branching from `origin/main` (never `git checkout main` inside a worktree), PR conventions (`Closes #NNN`, Milestone), and the required JSON output contract.
 - **Specifications (optional, recommended):** OpenSpec (`openspec/config.yaml`, `openspec/specs/`, `openspec/changes/`) referenced from Milestone descriptions and the `OpenSpec Reference` field in Feature/Task issues.
 
 ---
@@ -125,18 +187,19 @@ sequenceDiagram
 
 - **Headless LLM harnesses only:** `SubprocessCoder` invokes the coder in non-interactive batch mode (`-p --output-format json --json-schema ... --permission-mode acceptEdits --allowedTools ...`) with the prompt piped via `stdin`. Harnesses that require an interactive TTY, browser prompts, or manual tool approvals will hang or fail.
 - **CLI flag coupling:** `SubprocessCoder` currently passes Claude Code CLI flags (`-p`, `--output-format json`, `--json-schema`, `--permission-mode`, `--allowedTools`, `--max-turns`). Supporting another headless harness (e.g. Codex CLI or an API-backed runner) requires adapting the flags or implementing the `runner.Coder` interface.
-- **Single sequential worker:** only one issue runs at a time directly in the repository's working directory. Concurrent runs against the same checkout would collide on git branches and files.
-- **Human-in-the-loop review and merge:** `dumb-factory` never merges PRs, enables auto-merge, or runs an automated reviewer loop. It waits in `WaitForMerge` until a human (or external merge flow) merges or closes the PR.
-- **One repository per process:** each process targets one `repo` from its config file; running multiple repositories requires separate processes with `--config <path>`.
-- **Operational bounds:** `gh issue list` fetches up to 100 open issues per poll; each coder run is capped at `CoderTimeout` (30 minutes).
+- **Slots stay busy until merge:** a slot is held from worktree creation until its PR is merged or closed, so throughput is bounded by review speed. Parallel PRs branch from the same `origin/main` and can conflict; keep `slots` small (2–3) and use `Blocked by` for overlapping tasks.
+- **Human-in-the-loop review and merge:** `dumb-factory` never merges PRs, enables auto-merge, or runs an automated reviewer loop. Each worker waits in `WaitForMerge` until a human (or external merge flow) merges or closes the PR.
+- **One repository per process:** each process targets one `repo` from its config file; running multiple repositories requires separate processes with `--config <path>`. Their runtime directories are isolated automatically.
+- **Operational bounds:** `gh issue list` and `gh pr list` fetch up to 100 open items per poll; each coder run is capped at `CoderTimeout` (30 minutes); each occupied slot polls `gh pr view` every `poll_interval`.
+- **Hard kills leave files behind:** after `SIGKILL` or power loss the run directory stays in the cache directory until removed manually (stale worktree metadata is pruned on the next start).
 - **Zero external Go dependencies:** the codebase strictly uses the Go standard library (`go.mod` has no `require` dependencies) and must cross-compile for Linux, macOS, and Windows.
 
 ---
 
 ## Planned Extension Points (v2)
 
-Markers (`// --- v2: ...`) in the source highlight three planned evolutions:
+Planned evolutions not yet implemented:
 
-1. **Parallel workers with git worktrees** (`main.go`, `internal/runner/coder.go`): add `Config.Slots` and run a worker pool where each slot gets an isolated `git worktree` cleaned up after PR merge.
-2. **Automated reviewer role** (`internal/runner/pr_watcher.go`): after a PR opens, run a reviewer agent cycle until all review comments are addressed before signaling merge-ready.
-3. **Pluggable `Coder` implementations** (`internal/runner/coder.go`): swap `SubprocessCoder` for other headless harnesses or direct API runners via the `Coder` interface without changing the main loop.
+1. **Automated reviewer role** (`internal/runner/pr_watcher.go`, marker `// --- v2: Reviewer role ---`): after a PR opens, run a reviewer agent cycle until all review comments are addressed before signaling merge-ready.
+2. **Pluggable `Coder` implementations** (`internal/runner/coder.go`): swap `SubprocessCoder` for other headless harnesses or direct API runners via the `Coder` interface without changing the coordinator or workers.
+3. **Progress telemetry** (`<runtime dir>/progress/`): a sibling of `worktrees/` reserved for per-slot progress files in a future change.
