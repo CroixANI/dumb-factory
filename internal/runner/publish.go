@@ -1,23 +1,24 @@
 package runner
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/hostcmd"
 )
 
-// ghRunner and gitRunner are the command runners used by the host-side publish
-// helpers. They are package variables so tests can substitute fakes.
+// ghRunner and gitRunner are the bounded, cancellable command runners used by
+// the host-side helpers. They are package variables so tests can substitute
+// fakes.
 var (
-	ghRunner  = ghRunPR
-	gitRunner = gitRunDir
+	ghRunner  = hostcmd.GH
+	gitRunner = hostcmd.Git
 )
 
 // PublishOptions configures host-side git push and pull request creation after
@@ -54,12 +55,12 @@ type PublishOptions struct {
 
 // SyncOriginMain fetches the latest origin/main on the host before invoking an
 // offline/sandboxed coder so local branching from origin/main is up to date.
-func SyncOriginMain(workDir string, logger *slog.Logger) error {
+func SyncOriginMain(ctx context.Context, workDir string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	logger.Debug("fetching origin/main", "work_dir", workDir)
-	if _, err := gitRunner(workDir, "fetch", "origin", "main"); err != nil {
+	if _, err := gitRunner(ctx, workDir, "fetch", "origin", "main"); err != nil {
 		return fmt.Errorf("git fetch origin main: %w", err)
 	}
 	return nil
@@ -68,19 +69,19 @@ func SyncOriginMain(workDir string, logger *slog.Logger) error {
 // PublishPR validates the local branch committed by the coder, pushes it to
 // origin, and creates a pull request via gh (attaching Milestone and ensuring
 // a "Closes #<N>" Development link).
-func PublishPR(opts PublishOptions) (string, error) {
+func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	checkout, err := VerifyCheckout(opts.WorkDir, opts.Repo, opts.Branch)
+	checkout, err := VerifyCheckout(ctx, opts.WorkDir, opts.Repo, opts.Branch)
 	if err != nil {
 		return "", fmt.Errorf("refusing to publish: %w", err)
 	}
 	branch := checkout.Branch
 
-	aheadRaw, err := gitRunner(opts.WorkDir, "rev-list", "--count", "refs/remotes/origin/main.."+branchRef(branch))
+	aheadRaw, err := gitRunner(ctx, opts.WorkDir, "rev-list", "--count", "refs/remotes/origin/main.."+branchRef(branch))
 	if err != nil {
 		return "", fmt.Errorf("check commits ahead of origin/main on %q: %w", branch, err)
 	}
@@ -90,13 +91,13 @@ func PublishPR(opts PublishOptions) (string, error) {
 	}
 
 	logger.Info("pushing branch from host", "branch", branch, "head", checkout.HeadSHA, "commits_ahead", ahead)
-	if _, err := gitRunner(opts.WorkDir, "push", "-u", "origin", pushRefspec(branch)); err != nil {
+	if _, err := gitRunner(ctx, opts.WorkDir, "push", "-u", "origin", pushRefspec(branch)); err != nil {
 		return "", fmt.Errorf("git push origin %s: %w", branch, err)
 	}
 
 	milestone := strings.TrimSpace(opts.Milestone)
 	if milestone == "" && opts.IssueNumber > 0 && opts.Repo != "" {
-		if ms, msErr := lookupIssueMilestone(opts.Repo, opts.IssueNumber); msErr != nil {
+		if ms, msErr := lookupIssueMilestone(ctx, opts.Repo, opts.IssueNumber); msErr != nil {
 			logger.Debug("could not resolve issue milestone; creating PR without milestone",
 				"issue", opts.IssueNumber, "err", msErr)
 		} else {
@@ -129,7 +130,7 @@ func PublishPR(opts PublishOptions) (string, error) {
 		"title", title,
 		"draft", opts.Draft,
 	)
-	out, err := ghRunner(args...)
+	out, err := ghRunner(ctx, args...)
 	if err != nil {
 		return "", fmt.Errorf("gh pr create: %w", err)
 	}
@@ -140,7 +141,7 @@ func PublishPR(opts PublishOptions) (string, error) {
 	}
 
 	if strings.TrimSpace(opts.CoderProvider) != "" {
-		if err := AddAgentLabel(opts.Repo, prURL, opts.CoderProvider, logger); err != nil {
+		if err := AddAgentLabel(ctx, opts.Repo, prURL, opts.CoderProvider, logger); err != nil {
 			logger.Warn("failed to apply agent label to published PR",
 				"pr", prURL, "provider", opts.CoderProvider, "err", err)
 		}
@@ -199,8 +200,8 @@ func isProtectedBranch(branch string) bool {
 	return false
 }
 
-func lookupIssueMilestone(repo string, issueNumber int) (string, error) {
-	out, err := ghRunner("issue", "view", strconv.Itoa(issueNumber),
+func lookupIssueMilestone(ctx context.Context, repo string, issueNumber int) (string, error) {
+	out, err := ghRunner(ctx, "issue", "view", strconv.Itoa(issueNumber),
 		"--repo", repo,
 		"--json", "milestone",
 	)
@@ -231,25 +232,13 @@ func extractPRURL(out string) string {
 	return ""
 }
 
-func gitRunDir(dir string, args ...string) (string, error) {
-	fullArgs := append([]string{"-C", dir}, args...)
-	cmd := exec.Command("git", fullArgs...)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
-	}
-	return strings.TrimSpace(stdout.String()), nil
-}
-
 // PushBranch pushes new commits on an existing feature branch (for example,
 // review fixes committed by the coder) to origin. branch is required: it must
 // be the branch actually checked out in workDir, and origin must identify
 // repo. It refuses protected, detached, invalid or mismatched branches, a
 // dirty working tree and branches with no commits ahead of origin/<branch>,
 // and pushes with an explicit refs/heads refspec.
-func PushBranch(repo, workDir, branch string, logger *slog.Logger) error {
+func PushBranch(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -257,12 +246,12 @@ func PushBranch(repo, workDir, branch string, logger *slog.Logger) error {
 	if err := ValidateBranchName(branch); err != nil {
 		return fmt.Errorf("refusing to push: %w", err)
 	}
-	checkout, err := VerifyCheckout(workDir, repo, branch)
+	checkout, err := VerifyCheckout(ctx, workDir, repo, branch)
 	if err != nil {
 		return fmt.Errorf("refusing to push: %w", err)
 	}
 
-	aheadRaw, err := gitRunner(workDir, "rev-list", "--count", "refs/remotes/origin/"+branch+".."+branchRef(branch))
+	aheadRaw, err := gitRunner(ctx, workDir, "rev-list", "--count", "refs/remotes/origin/"+branch+".."+branchRef(branch))
 	if err != nil {
 		// origin/<branch> may be unknown locally; let git push decide.
 		logger.Debug("could not count commits ahead of remote branch; pushing anyway",
@@ -272,23 +261,23 @@ func PushBranch(repo, workDir, branch string, logger *slog.Logger) error {
 	}
 
 	logger.Info("pushing branch updates from host", "branch", branch, "head", checkout.HeadSHA)
-	if _, err := gitRunner(workDir, "push", "origin", pushRefspec(branch)); err != nil {
+	if _, err := gitRunner(ctx, workDir, "push", "origin", pushRefspec(branch)); err != nil {
 		return fmt.Errorf("git push origin %s: %w", branch, err)
 	}
 	return nil
 }
 
 // CommentPR posts body as a comment on the pull request prURL.
-func CommentPR(repo, prURL, body string) error {
-	if _, err := ghRunner("pr", "comment", prURL, "--repo", repo, "--body", body); err != nil {
+func CommentPR(ctx context.Context, repo, prURL, body string) error {
+	if _, err := ghRunner(ctx, "pr", "comment", prURL, "--repo", repo, "--body", body); err != nil {
 		return fmt.Errorf("gh pr comment %s: %w", prURL, err)
 	}
 	return nil
 }
 
 // ReadyPR promotes the Draft pull request prURL to Ready for Review.
-func ReadyPR(repo, prURL string) error {
-	if _, err := ghRunner("pr", "ready", prURL, "--repo", repo); err != nil {
+func ReadyPR(ctx context.Context, repo, prURL string) error {
+	if _, err := ghRunner(ctx, "pr", "ready", prURL, "--repo", repo); err != nil {
 		return fmt.Errorf("gh pr ready %s: %w", prURL, err)
 	}
 	return nil
@@ -339,15 +328,15 @@ func agentLabelColor(label string) string {
 // exist in repo yet, it is created on a best-effort basis without --force, so
 // existing or concurrently created labels keep their name, color and
 // description. Only the attachment failure is returned.
-func AddPRLabel(repo, prURL, label string) error {
-	return addPRLabel(repo, prURL, label, escalationLabelColor, "", slog.Default())
+func AddPRLabel(ctx context.Context, repo, prURL, label string) error {
+	return addPRLabel(ctx, repo, prURL, label, escalationLabelColor, "", slog.Default())
 }
 
 // AddAgentLabel applies the canonical agent:<provider> attribution label to
 // the pull request prURL, creating the label only when it is absent. It does
 // nothing when provider is empty and returns an error for providers that
 // cannot form a valid label or when attaching the label fails.
-func AddAgentLabel(repo, prURL, provider string, logger *slog.Logger) error {
+func AddAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger) error {
 	if strings.TrimSpace(provider) == "" {
 		return nil
 	}
@@ -358,16 +347,16 @@ func AddAgentLabel(repo, prURL, provider string, logger *slog.Logger) error {
 	if label == "" {
 		return fmt.Errorf("invalid coder provider %q for agent label", provider)
 	}
-	return addPRLabel(repo, prURL, label, agentLabelColor(label),
+	return addPRLabel(ctx, repo, prURL, label, agentLabelColor(label),
 		"Pull request authored by the "+strings.TrimPrefix(label, agentLabelPrefix)+" coding agent", logger)
 }
 
-func addPRLabel(repo, prURL, label, color, description string, logger *slog.Logger) error {
-	if err := ensureLabel(repo, label, color, description); err != nil {
+func addPRLabel(ctx context.Context, repo, prURL, label, color, description string, logger *slog.Logger) error {
+	if err := ensureLabel(ctx, repo, label, color, description); err != nil {
 		logger.Debug("could not ensure label exists; attempting to attach anyway",
 			"label", label, "err", err)
 	}
-	if _, err := ghRunner("pr", "edit", prURL, "--repo", repo, "--add-label", label); err != nil {
+	if _, err := ghRunner(ctx, "pr", "edit", prURL, "--repo", repo, "--add-label", label); err != nil {
 		return fmt.Errorf("gh pr edit %s --add-label %s: %w", prURL, label, err)
 	}
 	return nil
@@ -377,8 +366,8 @@ func addPRLabel(repo, prURL, label, color, description string, logger *slog.Logg
 // --force, so an existing label (including one created concurrently between
 // the lookup and the create call) is left untouched. When the lookup fails,
 // a non-forced create is still attempted because it cannot modify metadata.
-func ensureLabel(repo, label, color, description string) error {
-	exists, lookupErr := labelExists(repo, label)
+func ensureLabel(ctx context.Context, repo, label, color, description string) error {
+	exists, lookupErr := labelExists(ctx, repo, label)
 	if lookupErr == nil && exists {
 		return nil
 	}
@@ -386,7 +375,7 @@ func ensureLabel(repo, label, color, description string) error {
 	if description != "" {
 		args = append(args, "--description", description)
 	}
-	if _, err := ghRunner(args...); err != nil {
+	if _, err := ghRunner(ctx, args...); err != nil {
 		if lookupErr != nil {
 			return fmt.Errorf("look up label %s: %w; gh label create: %w", label, lookupErr, err)
 		}
@@ -397,8 +386,8 @@ func ensureLabel(repo, label, color, description string) error {
 
 // labelExists reports whether repo already has a label named label (GitHub
 // label names are case-insensitive).
-func labelExists(repo, label string) (bool, error) {
-	out, err := ghRunner("label", "list", "--repo", repo,
+func labelExists(ctx context.Context, repo, label string) (bool, error) {
+	out, err := ghRunner(ctx, "label", "list", "--repo", repo,
 		"--search", label, "--json", "name", "--limit", "1000")
 	if err != nil {
 		return false, fmt.Errorf("gh label list: %w", err)

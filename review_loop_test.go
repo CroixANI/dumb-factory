@@ -76,7 +76,7 @@ func publishedSHA(n int) string {
 	return strings.Repeat(string(rune('a'+n)), 40)
 }
 
-func (g *fakeGH) verifyHead(_, _, _, _ string) (string, error) {
+func (g *fakeGH) verifyHead(_ context.Context, _, _, _, _ string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	call := g.verifies
@@ -92,7 +92,7 @@ func (g *fakeGH) verifyHead(_, _, _, _ string) (string, error) {
 	return publishedSHA(n), nil
 }
 
-func (g *fakeGH) comment(_, _, body string) error {
+func (g *fakeGH) comment(_ context.Context, _, _, body string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.comments = append(g.comments, body)
@@ -100,7 +100,7 @@ func (g *fakeGH) comment(_, _, body string) error {
 	return nil
 }
 
-func (g *fakeGH) ready(_, _ string) error {
+func (g *fakeGH) ready(_ context.Context, _, _ string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.readies++
@@ -108,7 +108,7 @@ func (g *fakeGH) ready(_, _ string) error {
 	return g.readyErr
 }
 
-func (g *fakeGH) addLabel(_, _, label string) error {
+func (g *fakeGH) addLabel(_ context.Context, _, _, label string) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.labels = append(g.labels, label)
@@ -116,7 +116,7 @@ func (g *fakeGH) addLabel(_, _, label string) error {
 	return g.labelErr
 }
 
-func (g *fakeGH) push(repo, _, branch string, _ *slog.Logger) error {
+func (g *fakeGH) push(_ context.Context, repo, _, branch string, _ *slog.Logger) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pushes = append(g.pushes, branch)
@@ -198,6 +198,31 @@ func TestReviewLoopApproveFirstRound(t *testing.T) {
 		if !strings.Contains(p, want) {
 			t.Errorf("review prompt missing %q:\n%s", want, p)
 		}
+	}
+}
+
+// TestReviewLoopCanceledDuringPush checks that shutdown while the fix push is
+// stalled reports cancellation and posts no escalation or label.
+func TestReviewLoopCanceledDuringPush(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	l.push = func(ctx context.Context, _, _, _ string, _ *slog.Logger) error {
+		cancel() // shutdown arrives while git push is stalled
+		<-ctx.Done()
+		return ctx.Err()
+	}
+
+	if got := l.run(ctx); got != reviewCanceled {
+		t.Fatalf("outcome = %v, want canceled", got)
+	}
+	if len(gh.labels) != 0 || gh.readies != 0 || len(gh.comments) != 1 {
+		t.Fatalf("labels=%v readies=%d comments=%d; want only the round comment", gh.labels, gh.readies, len(gh.comments))
+	}
+	if rev.calls != 1 {
+		t.Errorf("reviewer ran %d times after cancellation", rev.calls)
 	}
 }
 

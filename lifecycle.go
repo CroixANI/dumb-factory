@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 )
 
@@ -25,24 +25,24 @@ const featureLabel = "type:feature"
 // reconciliation logic can be unit tested without GitHub, git, or a coder.
 type lifecycleDeps struct {
 	// listAllIssues returns open and closed issues of the repository.
-	listAllIssues func() ([]github.Issue, error)
+	listAllIssues func(ctx context.Context) ([]github.Issue, error)
 	// subIssues returns native GitHub sub-issue numbers of a Feature
 	// (best-effort; errors are logged and ignored).
-	subIssues func(featureNumber int) ([]int, error)
+	subIssues func(ctx context.Context, featureNumber int) ([]int, error)
 	// closeIssue closes an issue after posting comment.
-	closeIssue func(number int, comment string) error
+	closeIssue func(ctx context.Context, number int, comment string) error
 	// listMilestones returns open release/* Milestones.
-	listMilestones func() ([]github.MilestoneInfo, error)
+	listMilestones func(ctx context.Context) ([]github.MilestoneInfo, error)
 	// listMilestoneIssues returns open and closed issues of a Milestone.
-	listMilestoneIssues func(title string) ([]github.Issue, error)
+	listMilestoneIssues func(ctx context.Context, title string) ([]github.Issue, error)
 	// closeMilestone closes a Milestone by number.
-	closeMilestone func(number int) error
+	closeMilestone func(ctx context.Context, number int) error
 	// syncOriginMain refreshes origin/main on the host.
 	syncOriginMain func(ctx context.Context) error
 	// changeExists reports whether openspec/changes/<name> exists on origin/main.
 	changeExists func(ctx context.Context, name string) (bool, error)
 	// findArchivePR returns the URL of an open archive PR for a Milestone, or "".
-	findArchivePR func(milestoneNumber int) (string, error)
+	findArchivePR func(ctx context.Context, milestoneNumber int) (string, error)
 	// runArchive runs the archive coder for a Milestone and publishes its PR
 	// from the host, returning the PR URL.
 	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string) (string, error)
@@ -92,7 +92,7 @@ func (m *lifecycleManager) clock() time.Time {
 func (m *lifecycleManager) onIdle(ctx context.Context) bool {
 	changed := false
 	if m.autoCloseFeatures && ctx.Err() == nil {
-		if m.closeCompletedFeatures() {
+		if m.closeCompletedFeatures(ctx) {
 			changed = true
 		}
 	}
@@ -106,9 +106,12 @@ func (m *lifecycleManager) onIdle(ctx context.Context) bool {
 
 // closeCompletedFeatures closes open type:feature issues whose discovered
 // child tasks are all CLOSED. Features without any child task are skipped.
-func (m *lifecycleManager) closeCompletedFeatures() bool {
+func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) bool {
 	logger := m.log()
-	issues, err := m.deps.listAllIssues()
+	issues, err := m.deps.listAllIssues(ctx)
+	if ctx.Err() != nil {
+		return false
+	}
 	if err != nil {
 		logger.Error("lifecycle: issue listing failed; skipping feature closure", "err", err)
 		return false
@@ -120,12 +123,15 @@ func (m *lifecycleManager) closeCompletedFeatures() bool {
 
 	changed := false
 	for _, feature := range issues {
+		if ctx.Err() != nil {
+			return changed
+		}
 		if !isOpen(feature) || !feature.HasLabel(featureLabel) {
 			continue
 		}
 		var subs []int
 		if m.deps.subIssues != nil {
-			s, serr := m.deps.subIssues(feature.Number)
+			s, serr := m.deps.subIssues(ctx, feature.Number)
 			if serr != nil {
 				logger.Debug("lifecycle: sub-issue lookup failed; ignoring", "feature", feature.Number, "err", serr)
 			} else {
@@ -150,7 +156,10 @@ func (m *lifecycleManager) closeCompletedFeatures() bool {
 			continue
 		}
 		comment := featureCloseComment(children)
-		if err := m.deps.closeIssue(feature.Number, comment); err != nil {
+		if ctx.Err() != nil {
+			return changed
+		}
+		if err := m.deps.closeIssue(ctx, feature.Number, comment); err != nil {
 			logger.Error("lifecycle: failed to close feature", "feature", feature.Number, "err", err)
 			continue
 		}
@@ -180,7 +189,10 @@ func isOpen(iss github.Issue) bool {
 // their active OpenSpec changes via a PR first when enabled.
 func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) bool {
 	logger := m.log()
-	milestones, err := m.deps.listMilestones()
+	milestones, err := m.deps.listMilestones(ctx)
+	if ctx.Err() != nil {
+		return false
+	}
 	if err != nil {
 		logger.Error("lifecycle: milestone listing failed", "err", err)
 		return false
@@ -224,6 +236,9 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 	if m.autoArchiveOpenSpec {
 		active, err := m.activeChanges(ctx, ms)
 		if err != nil {
+			if ctx.Err() != nil {
+				return false
+			}
 			m.fail(logger, "lifecycle: failed to resolve active OpenSpec changes", err, ms.Number)
 			return false
 		}
@@ -251,7 +266,10 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 		}
 	}
 
-	if err := m.deps.closeMilestone(ms.Number); err != nil {
+	if ctx.Err() != nil {
+		return false
+	}
+	if err := m.deps.closeMilestone(ctx, ms.Number); err != nil {
 		m.fail(logger, "lifecycle: failed to close milestone", err, ms.Number)
 		return false
 	}
@@ -262,7 +280,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 // activeChanges returns the OpenSpec changes referenced by ms (description and
 // Feature bodies) that still exist under openspec/changes/ on origin/main.
 func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.MilestoneInfo) ([]string, error) {
-	issues, err := m.deps.listMilestoneIssues(ms.Title)
+	issues, err := m.deps.listMilestoneIssues(ctx, ms.Title)
 	if err != nil {
 		return nil, fmt.Errorf("list milestone issues: %w", err)
 	}
@@ -295,7 +313,7 @@ func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.Mileston
 // archive reuses an open archive PR for ms or creates one via the archive
 // coder, then waits for it to merge or close.
 func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, changes []string) (runner.PROutcome, error) {
-	prURL, err := m.deps.findArchivePR(ms.Number)
+	prURL, err := m.deps.findArchivePR(ctx, ms.Number)
 	if err != nil {
 		return "", fmt.Errorf("find open archive PR: %w", err)
 	}
@@ -330,25 +348,29 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 		poll:                poll,
 		logger:              logger,
 		deps: lifecycleDeps{
-			listAllIssues: func() ([]github.Issue, error) { return github.ListAllIssues(owner, repo) },
-			subIssues: func(n int) ([]int, error) {
-				return github.SubIssueNumbers(owner, repo, n)
+			listAllIssues: func(ctx context.Context) ([]github.Issue, error) {
+				return github.ListAllIssues(ctx, owner, repo)
 			},
-			closeIssue: func(n int, comment string) error {
-				return github.CloseIssueWithComment(owner, repo, n, comment)
+			subIssues: func(ctx context.Context, n int) ([]int, error) {
+				return github.SubIssueNumbers(ctx, owner, repo, n)
 			},
-			listMilestones: func() ([]github.MilestoneInfo, error) {
-				return github.ListOpenReleaseMilestones(owner, repo)
+			closeIssue: func(ctx context.Context, n int, comment string) error {
+				return github.CloseIssueWithComment(ctx, owner, repo, n, comment)
 			},
-			listMilestoneIssues: func(title string) ([]github.Issue, error) {
-				return github.ListIssuesByMilestone(owner, repo, title)
+			listMilestones: func(ctx context.Context) ([]github.MilestoneInfo, error) {
+				return github.ListOpenReleaseMilestones(ctx, owner, repo)
 			},
-			closeMilestone: func(n int) error { return github.CloseMilestone(owner, repo, n) },
-			syncOriginMain: func(context.Context) error { return runner.SyncOriginMain(repoRoot, logger) },
+			listMilestoneIssues: func(ctx context.Context, title string) ([]github.Issue, error) {
+				return github.ListIssuesByMilestone(ctx, owner, repo, title)
+			},
+			closeMilestone: func(ctx context.Context, n int) error { return github.CloseMilestone(ctx, owner, repo, n) },
+			syncOriginMain: func(ctx context.Context) error { return runner.SyncOriginMain(ctx, repoRoot, logger) },
 			changeExists: func(ctx context.Context, name string) (bool, error) {
 				return changeExistsOnOriginMain(ctx, repoRoot, name)
 			},
-			findArchivePR: func(n int) (string, error) { return github.FindOpenArchivePR(owner, repo, n) },
+			findArchivePR: func(ctx context.Context, n int) (string, error) {
+				return github.FindOpenArchivePR(ctx, owner, repo, n)
+			},
 			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string) (string, error) {
 				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger}
 				return a.run(ctx, ms, changes)
@@ -363,17 +385,12 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 // changeExistsOnOriginMain reports whether directory openspec/changes/<name>
 // exists in the origin/main tree of repoRoot.
 func changeExistsOnOriginMain(ctx context.Context, repoRoot, name string) (bool, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "ls-tree", "-d", "--name-only",
+	out, err := hostcmd.Git(ctx, repoRoot, "ls-tree", "-d", "--name-only",
 		"origin/main", "openspec/changes/"+name)
-	out, err := cmd.Output()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
-			return false, fmt.Errorf("git ls-tree: %w: %s", err, strings.TrimSpace(string(ee.Stderr)))
-		}
 		return false, fmt.Errorf("git ls-tree: %w", err)
 	}
-	return strings.TrimSpace(string(out)) != "", nil
+	return out != "", nil
 }
 
 // archiveRunner runs the archive coder in a named worktree and publishes the
@@ -439,7 +456,10 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	// Verify the actual checkout is the archive branch, origin is the
 	// configured repository and any coder-supplied PR matches before any
 	// GitHub write or wait.
-	checkout, suppliedPR, err := runner.VerifyPublication(runner.PublicationRequest{
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("archive publication: %w", ctx.Err())
+	}
+	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
 		Repo:    a.cfg.Repo,
 		WorkDir: dir,
 		Branch:  branch,
@@ -453,7 +473,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		return suppliedPR.URL, nil
 	}
 
-	prURL, err := runner.PublishPR(runner.PublishOptions{
+	prURL, err := runner.PublishPR(ctx, runner.PublishOptions{
 		Repo:          a.cfg.Repo,
 		WorkDir:       dir,
 		Branch:        checkout.Branch,

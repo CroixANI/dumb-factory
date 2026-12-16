@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -13,7 +14,7 @@ type fakeRunner struct {
 	respond func(args []string) (string, error)
 }
 
-func (f *fakeRunner) run(args ...string) (string, error) {
+func (f *fakeRunner) run(_ context.Context, args ...string) (string, error) {
 	f.calls = append(f.calls, append([]string(nil), args...))
 	if f.respond == nil {
 		return "", nil
@@ -21,8 +22,8 @@ func (f *fakeRunner) run(args ...string) (string, error) {
 	return f.respond(args)
 }
 
-func (f *fakeRunner) runDir(dir string, args ...string) (string, error) {
-	return f.run(append([]string{"-C", dir}, args...)...)
+func (f *fakeRunner) runDir(ctx context.Context, dir string, args ...string) (string, error) {
+	return f.run(ctx, append([]string{"-C", dir}, args...)...)
 }
 
 // installFakes swaps ghRunner/gitRunner for fakes for the duration of t.
@@ -123,7 +124,7 @@ func TestPublishPRDraftFlag(t *testing.T) {
 		}}
 		installFakes(t, gh, cleanGit("1"))
 
-		url, err := PublishPR(PublishOptions{
+		url, err := PublishPR(context.Background(), PublishOptions{
 			Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "feat: x", Body: "b", Draft: draft,
 		})
@@ -146,7 +147,7 @@ func TestPushBranch(t *testing.T) {
 	t.Run("pushes clean branch with explicit refspec", func(t *testing.T) {
 		git := cleanGit("2")
 		installFakes(t, nil, git)
-		if err := PushBranch("o/r", "/w", "feat/x", nil); err != nil {
+		if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); err != nil {
 			t.Fatalf("PushBranch: %v", err)
 		}
 		last := git.calls[len(git.calls)-1]
@@ -169,7 +170,7 @@ func TestPushBranch(t *testing.T) {
 		t.Run("refuses invalid "+branch, func(t *testing.T) {
 			git := cleanGit("1")
 			installFakes(t, nil, git)
-			if err := PushBranch("o/r", "/w", branch, nil); err == nil {
+			if err := PushBranch(context.Background(), "o/r", "/w", branch, nil); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(git.calls) != 0 {
@@ -191,7 +192,7 @@ func TestPushBranch(t *testing.T) {
 		t.Run("refuses "+name, func(t *testing.T) {
 			git := fakeGit(st)
 			installFakes(t, nil, git)
-			if err := PushBranch("o/r", "/w", "feat/x", nil); err == nil {
+			if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); err == nil {
 				t.Fatal("expected error")
 			}
 			if p := pushCalls(git); len(p) != 0 {
@@ -211,7 +212,7 @@ func TestPushBranch(t *testing.T) {
 			return inner(args)
 		}
 		installFakes(t, nil, git)
-		if err := PushBranch("o/r", "/w", "feat/x", nil); err != nil {
+		if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); err != nil {
 			t.Fatalf("PushBranch: %v", err)
 		}
 		if len(pushCalls(git)) != 1 {
@@ -230,7 +231,7 @@ func TestPushBranch(t *testing.T) {
 			return inner(args)
 		}
 		installFakes(t, nil, git)
-		if err := PushBranch("o/r", "/w", "feat/x", nil); !errors.Is(err, pushErr) {
+		if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); !errors.Is(err, pushErr) {
 			t.Fatalf("err = %v, want wrapping %v", err, pushErr)
 		}
 	})
@@ -246,17 +247,17 @@ func TestGHPRHelpers(t *testing.T) {
 	}{
 		{
 			name: "CommentPR",
-			call: func() error { return CommentPR(repo, url, "hello") },
+			call: func() error { return CommentPR(context.Background(), repo, url, "hello") },
 			want: [][]string{{"pr", "comment", url, "--repo", repo, "--body", "hello"}},
 		},
 		{
 			name: "ReadyPR",
-			call: func() error { return ReadyPR(repo, url) },
+			call: func() error { return ReadyPR(context.Background(), repo, url) },
 			want: [][]string{{"pr", "ready", url, "--repo", repo}},
 		},
 		{
 			name: "AddPRLabel",
-			call: func() error { return AddPRLabel(repo, url, "needs-human-review") },
+			call: func() error { return AddPRLabel(context.Background(), repo, url, "needs-human-review") },
 			want: [][]string{
 				{"label", "list", "--repo", repo, "--search", "needs-human-review", "--json", "name", "--limit", "1000"},
 				{"label", "create", "needs-human-review", "--repo", repo, "--color", "d93f0b"},
@@ -295,7 +296,7 @@ func TestGHPRHelpers(t *testing.T) {
 			return "", nil
 		}}
 		installFakes(t, gh, nil)
-		if err := AddPRLabel(repo, url, "needs-human-review"); err != nil {
+		if err := AddPRLabel(context.Background(), repo, url, "needs-human-review"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if len(gh.calls) != 3 {

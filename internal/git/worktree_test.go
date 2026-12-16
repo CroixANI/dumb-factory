@@ -275,6 +275,58 @@ func TestPrepareCanceledContext(t *testing.T) {
 	}
 }
 
+// TestPrepareCancelsStalledFetch checks that shutdown during a stalled
+// `git fetch origin main` stops the fetch promptly, creates no worktree and
+// leaves cleanup usable.
+func TestPrepareCancelsStalledFetch(t *testing.T) {
+	requireGit(t)
+	if _, err := exec.LookPath("sleep"); err != nil {
+		t.Skip("sleep binary not available")
+	}
+	clone, _ := newRepoWithRemote(t)
+	// Local transports start upload-pack through the shell: make it stall
+	// without holding the stderr pipe of the fetch.
+	runGit(t, clone, "config", "remote.origin.uploadpack", "exec 2>/dev/null; sleep 20; :")
+	m := newTestManager(t, clone)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(200*time.Millisecond, cancel)
+	start := time.Now()
+	_, err := m.Prepare(ctx, 11)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("Prepare took %s after cancellation during fetch", elapsed)
+	}
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if _, statErr := os.Stat(m.WorktreePath(11)); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("worktree should not exist after canceled fetch: %v", statErr)
+	}
+	if err := m.Cleanup(11); err != nil {
+		t.Errorf("Cleanup after canceled fetch: %v", err)
+	}
+}
+
+// TestCleanupRunsAfterCancellation checks that cleanup does not depend on the
+// (canceled) work context.
+func TestCleanupRunsAfterCancellation(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	m := newTestManager(t, clone)
+	ctx, cancel := context.WithCancel(context.Background())
+	path, err := m.Prepare(ctx, 12)
+	if err != nil {
+		t.Fatalf("Prepare: %v", err)
+	}
+	cancel()
+	if err := m.Cleanup(12); err != nil {
+		t.Fatalf("Cleanup after cancellation: %v", err)
+	}
+	if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+		t.Errorf("worktree still exists after cleanup: %v", statErr)
+	}
+}
+
 func TestPrepareReplacesExistingWorktree(t *testing.T) {
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"testing"
 )
@@ -101,7 +102,7 @@ func TestPublishPRAgentLabel(t *testing.T) {
 	publish := func(t *testing.T, gh *fakeRunner, provider string) string {
 		t.Helper()
 		installFakes(t, gh, cleanGit("1"))
-		url, err := PublishPR(PublishOptions{
+		url, err := PublishPR(context.Background(), PublishOptions{
 			Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "feat: x", Body: "b", CoderProvider: provider,
 		})
@@ -189,7 +190,7 @@ func TestPublishPRAgentLabel(t *testing.T) {
 		createErr := errors.New("create failed")
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", createErr }}
 		installFakes(t, gh, cleanGit("1"))
-		_, err := PublishPR(PublishOptions{
+		_, err := PublishPR(context.Background(), PublishOptions{
 			Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
 		})
@@ -207,7 +208,7 @@ func TestAddAgentLabel(t *testing.T) {
 		editErr := errors.New("forbidden")
 		gh := labelGH{editErr: editErr}.fake()
 		installFakes(t, gh, nil)
-		if err := AddAgentLabel(labelTestRepo, labelTestURL, "claude", nil); !errors.Is(err, editErr) {
+		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "claude", nil); !errors.Is(err, editErr) {
 			t.Errorf("err = %v, want wrapping %v", err, editErr)
 		}
 	})
@@ -215,7 +216,7 @@ func TestAddAgentLabel(t *testing.T) {
 	t.Run("empty provider is a no-op", func(t *testing.T) {
 		gh := labelGH{}.fake()
 		installFakes(t, gh, nil)
-		if err := AddAgentLabel(labelTestRepo, labelTestURL, "", nil); err != nil {
+		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "", nil); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if len(gh.calls) != 0 {
@@ -226,7 +227,7 @@ func TestAddAgentLabel(t *testing.T) {
 	t.Run("invalid provider returns error without gh calls", func(t *testing.T) {
 		gh := labelGH{}.fake()
 		installFakes(t, gh, nil)
-		if err := AddAgentLabel(labelTestRepo, labelTestURL, "a b", nil); err == nil {
+		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "a b", nil); err == nil {
 			t.Fatal("expected error for invalid provider")
 		}
 		if len(gh.calls) != 0 {
@@ -237,7 +238,7 @@ func TestAddAgentLabel(t *testing.T) {
 	t.Run("created label carries provider color and description", func(t *testing.T) {
 		gh := labelGH{}.fake()
 		installFakes(t, gh, nil)
-		if err := AddAgentLabel(labelTestRepo, labelTestURL, "codex", nil); err != nil {
+		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "codex", nil); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if n := countCalls(gh.calls, "--color", agentLabelColor("agent:codex"), "--description"); n != 1 {

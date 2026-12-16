@@ -1,6 +1,7 @@
 package github
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strings"
@@ -13,7 +14,7 @@ func stubGH(t *testing.T, out string, err error) *[][]string {
 	t.Helper()
 	var calls [][]string
 	orig := ghRunner
-	ghRunner = func(args ...string) (string, error) {
+	ghRunner = func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, append([]string(nil), args...))
 		return out, err
 	}
@@ -30,7 +31,7 @@ func TestListOpenReleaseMilestones(t *testing.T) {
 	]`
 	calls := stubGH(t, raw, nil)
 
-	got, err := ListOpenReleaseMilestones("o", "r")
+	got, err := ListOpenReleaseMilestones(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatalf("ListOpenReleaseMilestones() error = %v", err)
 	}
@@ -49,17 +50,17 @@ func TestListOpenReleaseMilestones(t *testing.T) {
 
 func TestListOpenReleaseMilestonesErrors(t *testing.T) {
 	stubGH(t, "", errors.New("boom"))
-	if _, err := ListOpenReleaseMilestones("o", "r"); err == nil || !strings.Contains(err.Error(), "boom") {
+	if _, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected wrapped gh error, got %v", err)
 	}
 
 	stubGH(t, "not json", nil)
-	if _, err := ListOpenReleaseMilestones("o", "r"); err == nil {
+	if _, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err == nil {
 		t.Error("expected parse error")
 	}
 
 	stubGH(t, "", nil)
-	got, err := ListOpenReleaseMilestones("o", "r")
+	got, err := ListOpenReleaseMilestones(context.Background(), "o", "r")
 	if err != nil || got != nil {
 		t.Errorf("empty output = %v, %v; want nil, nil", got, err)
 	}
@@ -67,7 +68,7 @@ func TestListOpenReleaseMilestonesErrors(t *testing.T) {
 
 func TestCloseMilestone(t *testing.T) {
 	calls := stubGH(t, "{}", nil)
-	if err := CloseMilestone("o", "r", 3); err != nil {
+	if err := CloseMilestone(context.Background(), "o", "r", 3); err != nil {
 		t.Fatalf("CloseMilestone() error = %v", err)
 	}
 	want := []string{"api", "repos/o/r/milestones/3", "-X", "PATCH", "-f", "state=closed"}
@@ -76,7 +77,7 @@ func TestCloseMilestone(t *testing.T) {
 	}
 
 	stubGH(t, "", errors.New("boom"))
-	if err := CloseMilestone("o", "r", 3); err == nil || !strings.Contains(err.Error(), "boom") {
+	if err := CloseMilestone(context.Background(), "o", "r", 3); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}
 }
@@ -85,7 +86,7 @@ func TestListIssuesByMilestone(t *testing.T) {
 	raw := `[{"number": 11, "state": "CLOSED"}, {"number": 10, "state": "OPEN", "milestone": {"title": "release/0.0.3"}}]`
 	calls := stubGH(t, raw, nil)
 
-	got, err := ListIssuesByMilestone("o", "r", "release/0.0.3")
+	got, err := ListIssuesByMilestone(context.Background(), "o", "r", "release/0.0.3")
 	if err != nil {
 		t.Fatalf("ListIssuesByMilestone() error = %v", err)
 	}
@@ -105,18 +106,18 @@ func TestListIssuesByMilestone(t *testing.T) {
 	}
 
 	stubGH(t, "", errors.New("boom"))
-	if _, err := ListIssuesByMilestone("o", "r", "x"); err == nil {
+	if _, err := ListIssuesByMilestone(context.Background(), "o", "r", "x"); err == nil {
 		t.Error("expected error")
 	}
 	stubGH(t, "{", nil)
-	if _, err := ListIssuesByMilestone("o", "r", "x"); err == nil {
+	if _, err := ListIssuesByMilestone(context.Background(), "o", "r", "x"); err == nil {
 		t.Error("expected parse error")
 	}
 }
 
 func TestListAllIssues(t *testing.T) {
 	calls := stubGH(t, `[{"number": 2}, {"number": 1}]`, nil)
-	got, err := ListAllIssues("o", "r")
+	got, err := ListAllIssues(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatalf("ListAllIssues() error = %v", err)
 	}
@@ -132,7 +133,7 @@ func TestListAllIssues(t *testing.T) {
 	}
 
 	stubGH(t, "", nil)
-	got, err = ListAllIssues("o", "r")
+	got, err = ListAllIssues(context.Background(), "o", "r")
 	if err != nil || got != nil {
 		t.Errorf("empty output = %v, %v", got, err)
 	}
@@ -143,7 +144,7 @@ func TestSubIssueNumbers(t *testing.T) {
 	  {"number": 12, "state": "OPEN"}, {"number": 10, "state": "CLOSED"}, {"number": 12, "state": "OPEN"}
 	]}}}}}`
 	calls := stubGH(t, raw, nil)
-	got, err := SubIssueNumbers("o", "r", 9)
+	got, err := SubIssueNumbers(context.Background(), "o", "r", 9)
 	if err != nil {
 		t.Fatalf("SubIssueNumbers() error = %v", err)
 	}
@@ -157,12 +158,12 @@ func TestSubIssueNumbers(t *testing.T) {
 	}
 
 	stubGH(t, `{"errors":[{"message":"Field 'subIssues' doesn't exist"}]}`, nil)
-	if _, err := SubIssueNumbers("o", "r", 9); err == nil || !strings.Contains(err.Error(), "subIssues") {
+	if _, err := SubIssueNumbers(context.Background(), "o", "r", 9); err == nil || !strings.Contains(err.Error(), "subIssues") {
 		t.Errorf("expected graphql error, got %v", err)
 	}
 
 	stubGH(t, "", errors.New("boom"))
-	if _, err := SubIssueNumbers("o", "r", 9); err == nil {
+	if _, err := SubIssueNumbers(context.Background(), "o", "r", 9); err == nil {
 		t.Error("expected error")
 	}
 }
@@ -229,7 +230,7 @@ func TestExtractFeatureChildTasks(t *testing.T) {
 
 func TestCloseIssueWithComment(t *testing.T) {
 	calls := stubGH(t, "", nil)
-	if err := CloseIssueWithComment("o", "r", 9, "All tasks done: #10, #11"); err != nil {
+	if err := CloseIssueWithComment(context.Background(), "o", "r", 9, "All tasks done: #10, #11"); err != nil {
 		t.Fatalf("CloseIssueWithComment() error = %v", err)
 	}
 	want := []string{"issue", "close", "9", "--repo", "o/r", "--comment", "All tasks done: #10, #11"}
@@ -238,7 +239,7 @@ func TestCloseIssueWithComment(t *testing.T) {
 	}
 
 	calls = stubGH(t, "", nil)
-	if err := CloseIssueWithComment("o", "r", 9, "  "); err != nil {
+	if err := CloseIssueWithComment(context.Background(), "o", "r", 9, "  "); err != nil {
 		t.Fatalf("CloseIssueWithComment() error = %v", err)
 	}
 	want = []string{"issue", "close", "9", "--repo", "o/r"}
@@ -247,7 +248,7 @@ func TestCloseIssueWithComment(t *testing.T) {
 	}
 
 	stubGH(t, "", errors.New("boom"))
-	if err := CloseIssueWithComment("o", "r", 9, "x"); err == nil || !strings.Contains(err.Error(), "#9") {
+	if err := CloseIssueWithComment(context.Background(), "o", "r", 9, "x"); err == nil || !strings.Contains(err.Error(), "#9") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}
 }
@@ -304,7 +305,7 @@ func TestFindOpenArchivePR(t *testing.T) {
 	  {"number": 7, "url": "https://x/pull/7", "headRefName": "spec/archive-milestone-3"}
 	]`
 	calls := stubGH(t, raw, nil)
-	got, err := FindOpenArchivePR("o", "r", 3)
+	got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
 	if err != nil {
 		t.Fatalf("FindOpenArchivePR() error = %v", err)
 	}
@@ -321,22 +322,22 @@ func TestFindOpenArchivePR(t *testing.T) {
 	}
 
 	stubGH(t, `[{"number": 8, "url": "u", "headRefName": "spec/archive-milestone-30"}]`, nil)
-	if got, err := FindOpenArchivePR("o", "r", 3); err != nil || got != "" {
+	if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err != nil || got != "" {
 		t.Errorf("non-matching = %q, %v; want empty", got, err)
 	}
 
 	stubGH(t, "[]", nil)
-	if got, err := FindOpenArchivePR("o", "r", 3); err != nil || got != "" {
+	if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err != nil || got != "" {
 		t.Errorf("no PRs = %q, %v; want empty", got, err)
 	}
 
 	stubGH(t, "", errors.New("boom"))
-	if _, err := FindOpenArchivePR("o", "r", 3); err == nil {
+	if _, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err == nil {
 		t.Error("expected error")
 	}
 
 	stubGH(t, "{", nil)
-	if _, err := FindOpenArchivePR("o", "r", 3); err == nil {
+	if _, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err == nil {
 		t.Error("expected parse error")
 	}
 }

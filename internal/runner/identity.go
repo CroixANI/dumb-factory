@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -65,8 +66,8 @@ type PublicationRequest struct {
 // supplied a PR URL, the identity of that PR. It returns the verified checkout
 // and, for a supplied PR, its verified identity (nil when the host still has
 // to publish). It performs no writes.
-func VerifyPublication(req PublicationRequest) (VerifiedCheckout, *PRInfo, error) {
-	checkout, err := VerifyCheckout(req.WorkDir, req.Repo, req.Branch)
+func VerifyPublication(ctx context.Context, req PublicationRequest) (VerifiedCheckout, *PRInfo, error) {
+	checkout, err := VerifyCheckout(ctx, req.WorkDir, req.Repo, req.Branch)
 	if err != nil {
 		return VerifiedCheckout{}, nil, err
 	}
@@ -74,7 +75,7 @@ func VerifyPublication(req PublicationRequest) (VerifiedCheckout, *PRInfo, error
 	if prURL == "" {
 		return checkout, nil, nil
 	}
-	pr, err := VerifyPR(prURL, PRExpectation{
+	pr, err := VerifyPR(ctx, prURL, PRExpectation{
 		Repo:         req.Repo,
 		Branch:       checkout.Branch,
 		HeadSHA:      checkout.HeadSHA,
@@ -90,15 +91,15 @@ func VerifyPublication(req PublicationRequest) (VerifiedCheckout, *PRInfo, error
 // verifies that workDir has a clean checkout of branch whose origin is repo,
 // and that prURL is the open Draft PR in repo whose head is that branch at the
 // same commit. It returns the commit both agree on and performs no writes.
-func VerifyReviewHead(repo, workDir, branch, prURL string) (string, error) {
+func VerifyReviewHead(ctx context.Context, repo, workDir, branch, prURL string) (string, error) {
 	if strings.TrimSpace(branch) == "" {
 		return "", errors.New("verify review head: branch is empty")
 	}
-	checkout, err := VerifyCheckout(workDir, repo, branch)
+	checkout, err := VerifyCheckout(ctx, workDir, repo, branch)
 	if err != nil {
 		return "", fmt.Errorf("verify review head: %w", err)
 	}
-	if _, err := VerifyPR(prURL, PRExpectation{
+	if _, err := VerifyPR(ctx, prURL, PRExpectation{
 		Repo:         repo,
 		Branch:       checkout.Branch,
 		HeadSHA:      checkout.HeadSHA,
@@ -158,7 +159,7 @@ func pushRefspec(branch string) string { return branchRef(branch) + ":" + branch
 // VerifyCheckout verifies that workDir has a clean, attached, non-protected
 // local branch whose origin points at repo, and that it equals wantBranch when
 // wantBranch is non-empty. It returns the actual branch and HEAD commit.
-func VerifyCheckout(workDir, repo, wantBranch string) (VerifiedCheckout, error) {
+func VerifyCheckout(ctx context.Context, workDir, repo, wantBranch string) (VerifiedCheckout, error) {
 	want := strings.TrimSpace(wantBranch)
 	if want != "" {
 		if err := ValidateBranchName(want); err != nil {
@@ -169,7 +170,7 @@ func VerifyCheckout(workDir, repo, wantBranch string) (VerifiedCheckout, error) 
 		return VerifiedCheckout{}, err
 	}
 
-	ref, err := gitRunner(workDir, "symbolic-ref", "--quiet", "HEAD")
+	ref, err := gitRunner(ctx, workDir, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil {
 		return VerifiedCheckout{}, fmt.Errorf("refusing detached HEAD: %w", err)
 	}
@@ -184,7 +185,7 @@ func VerifyCheckout(workDir, repo, wantBranch string) (VerifiedCheckout, error) 
 		return VerifiedCheckout{}, fmt.Errorf("reported branch %q does not match checked-out branch %q", want, actual)
 	}
 
-	dirty, err := gitRunner(workDir, "status", "--porcelain")
+	dirty, err := gitRunner(ctx, workDir, "status", "--porcelain")
 	if err != nil {
 		return VerifiedCheckout{}, fmt.Errorf("check git status: %w", err)
 	}
@@ -192,7 +193,7 @@ func VerifyCheckout(workDir, repo, wantBranch string) (VerifiedCheckout, error) 
 		return VerifiedCheckout{}, fmt.Errorf("working tree has uncommitted changes on branch %q", actual)
 	}
 
-	sha, err := gitRunner(workDir, "rev-parse", "--verify", "--end-of-options", branchRef(actual)+"^{commit}")
+	sha, err := gitRunner(ctx, workDir, "rev-parse", "--verify", "--end-of-options", branchRef(actual)+"^{commit}")
 	if err != nil {
 		return VerifiedCheckout{}, fmt.Errorf("resolve HEAD of %q: %w", actual, err)
 	}
@@ -201,7 +202,7 @@ func VerifyCheckout(workDir, repo, wantBranch string) (VerifiedCheckout, error) 
 		return VerifiedCheckout{}, fmt.Errorf("unexpected commit id %q for branch %q", sha, actual)
 	}
 
-	if err := verifyOrigin(workDir, repo); err != nil {
+	if err := verifyOrigin(ctx, workDir, repo); err != nil {
 		return VerifiedCheckout{}, err
 	}
 	return VerifiedCheckout{Branch: actual, HeadSHA: sha}, nil
@@ -209,12 +210,12 @@ func VerifyCheckout(workDir, repo, wantBranch string) (VerifiedCheckout, error) 
 
 // verifyOrigin checks that every fetch and push URL of the origin remote
 // identifies repo on github.com.
-func verifyOrigin(workDir, repo string) error {
-	fetchURLs, err := gitRunner(workDir, "remote", "get-url", "--all", "origin")
+func verifyOrigin(ctx context.Context, workDir, repo string) error {
+	fetchURLs, err := gitRunner(ctx, workDir, "remote", "get-url", "--all", "origin")
 	if err != nil {
 		return fmt.Errorf("read origin fetch URL: %w", err)
 	}
-	pushURLs, err := gitRunner(workDir, "remote", "get-url", "--push", "--all", "origin")
+	pushURLs, err := gitRunner(ctx, workDir, "remote", "get-url", "--push", "--all", "origin")
 	if err != nil {
 		return fmt.Errorf("read origin push URL: %w", err)
 	}
@@ -340,7 +341,7 @@ const prViewFields = "number,url,state,isDraft,isCrossRepository,baseRefName,hea
 // whose source is the same repository and want.Branch at want.HeadSHA, whose
 // base is main, and which is a Draft when want.RequireDraft is set. It only
 // reads from GitHub.
-func VerifyPR(prURL string, want PRExpectation) (*PRInfo, error) {
+func VerifyPR(ctx context.Context, prURL string, want PRExpectation) (*PRInfo, error) {
 	repo, number, err := ParsePRURL(prURL)
 	if err != nil {
 		return nil, err
@@ -355,7 +356,7 @@ func VerifyPR(prURL string, want PRExpectation) (*PRInfo, error) {
 		return nil, fmt.Errorf("verify PR %s: invalid expected head %q", prURL, want.HeadSHA)
 	}
 
-	out, err := ghRunner("pr", "view", strconv.Itoa(number), "--repo", want.Repo, "--json", prViewFields)
+	out, err := ghRunner(ctx, "pr", "view", strconv.Itoa(number), "--repo", want.Repo, "--json", prViewFields)
 	if err != nil {
 		return nil, fmt.Errorf("gh pr view %s: %w", prURL, err)
 	}
