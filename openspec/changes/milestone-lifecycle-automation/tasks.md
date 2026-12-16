@@ -4,7 +4,7 @@
 
 - [x] 1.1 Add opt-in lifecycle fields (`AutoCloseFeatures`, `AutoCloseMilestone`, `AutoArchiveOpenSpec`, `ArchiveSkill`), `DefaultArchiveSkill = ".agents/skills/archive-milestone/SKILL.md"`, and `EffectiveArchiveSkill()` to `internal/config/config.go` (preserving `false` defaults and backwards compatibility), update `docs/tool-setup.md` with the new config fields, and verify with unit tests in `internal/config/config_test.go` plus all `AGENTS.md` checks (`gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -race ./...`, `go build ./...`).
 
-- [ ] 1.2 Add `NamedWorktreePath(name string)`, `PrepareNamed(ctx context.Context, name string)`, and `CleanupNamed(name string)` to `internal/git/worktree.go` (sanitizing names safely and delegating `Prepare`/`Cleanup` through them), and verify with temporary-git-repo unit tests in `internal/git/worktree_test.go` plus all `AGENTS.md` checks.
+- [x] 1.2 Add `NamedWorktreePath(name string)`, `PrepareNamed(ctx context.Context, name string)`, and `CleanupNamed(name string)` to `internal/git/worktree.go` (sanitizing names safely and delegating `Prepare`/`Cleanup` through them), and verify with temporary-git-repo unit tests in `internal/git/worktree_test.go` plus all `AGENTS.md` checks.
 
 ## 2. GitHub Lifecycle APIs & Archive Skill
 
