@@ -4,6 +4,7 @@ package config
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,15 +31,199 @@ const DefaultSlots = 1
 // skill file used to archive OpenSpec changes for a completed Milestone.
 const DefaultArchiveSkill = ".agents/skills/archive-milestone/SKILL.md"
 
+// DefaultReviewSkill is the default relative path inside the repo to the
+// skill file used by the automated PR reviewer.
+const DefaultReviewSkill = ".agents/skills/review-pr/SKILL.md"
+
+// DefaultMaxReviewRounds is the default maximum number of review/fix rounds.
+const DefaultMaxReviewRounds = 3
+
+// Canonical harness provider names returned by AgentConfig.EffectiveProvider.
+const (
+	ProviderClaude      = "claude"
+	ProviderAntigravity = "antigravity"
+	ProviderCodex       = "codex"
+)
+
+// AgentConfig describes a headless coding-agent harness (coder or reviewer).
+//
+// In config.json it may be written either as a legacy JSON string holding the
+// executable name (e.g. "claude") or as a JSON object with the fields below.
+type AgentConfig struct {
+	Provider string `json:"provider,omitempty"` // "claude" | "antigravity" | "agy" | "codex"
+	Binary   string `json:"binary,omitempty"`   // optional executable name or path override
+	Model    string `json:"model,omitempty"`    // optional model passed to the harness
+	Effort   string `json:"effort,omitempty"`   // optional reasoning effort passed to the harness
+	Skill    string `json:"skill,omitempty"`    // optional relative path inside repo to a skill file
+}
+
+// agentConfigFromString builds an AgentConfig from a legacy string value such
+// as "claude" or "/usr/local/bin/claude". The value becomes Binary, and
+// Provider is set when the executable name matches a known provider.
+func agentConfigFromString(s string) AgentConfig {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return AgentConfig{}
+	}
+	return AgentConfig{Provider: knownProvider(filepath.Base(s)), Binary: s}
+}
+
+// knownProvider normalizes name to a canonical provider, or returns "" when
+// name does not identify a supported provider.
+func knownProvider(name string) string {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "claude":
+		return ProviderClaude
+	case "antigravity", "agy":
+		return ProviderAntigravity
+	case "codex":
+		return ProviderCodex
+	}
+	return ""
+}
+
+// isJSONString reports whether the raw JSON value is a string literal.
+func isJSONString(data []byte) bool {
+	trimmed := bytes.TrimSpace(data)
+	return len(trimmed) > 0 && trimmed[0] == '"'
+}
+
+// UnmarshalJSON decodes either a legacy JSON string ("claude") or a JSON object.
+func (a *AgentConfig) UnmarshalJSON(data []byte) error {
+	if isJSONString(data) {
+		var s string
+		if err := json.Unmarshal(data, &s); err != nil {
+			return fmt.Errorf("decode agent string: %w", err)
+		}
+		*a = agentConfigFromString(s)
+		return nil
+	}
+	type plain AgentConfig // drops methods to avoid recursion
+	var p plain
+	if err := json.Unmarshal(data, &p); err != nil {
+		return fmt.Errorf("decode agent object: %w", err)
+	}
+	*a = AgentConfig(p)
+	return nil
+}
+
+// IsZero reports whether neither Provider nor Binary is configured.
+func (a AgentConfig) IsZero() bool {
+	return strings.TrimSpace(a.Provider) == "" && strings.TrimSpace(a.Binary) == ""
+}
+
+// EffectiveProvider returns the canonical provider name. "agy" is normalized
+// to "antigravity". When Provider is empty, the provider is inferred from the
+// base name of Binary (empty if it is not a known harness). Unknown explicit
+// providers are returned lower-cased.
+func (a AgentConfig) EffectiveProvider() string {
+	if p := strings.TrimSpace(a.Provider); p != "" {
+		if known := knownProvider(p); known != "" {
+			return known
+		}
+		return strings.ToLower(p)
+	}
+	if b := strings.TrimSpace(a.Binary); b != "" {
+		return knownProvider(filepath.Base(b))
+	}
+	return ""
+}
+
+// EffectiveBinary returns the explicit Binary override when set, otherwise the
+// default executable for the provider: claude -> "claude",
+// antigravity/agy -> "agy", codex -> "codex". Unknown providers are returned
+// as-is so a custom executable name keeps working.
+func (a AgentConfig) EffectiveBinary() string {
+	if b := strings.TrimSpace(a.Binary); b != "" {
+		return b
+	}
+	switch a.EffectiveProvider() {
+	case ProviderClaude:
+		return "claude"
+	case ProviderAntigravity:
+		return "agy"
+	case ProviderCodex:
+		return "codex"
+	}
+	return strings.TrimSpace(a.Provider)
+}
+
+// ReviewerConfig configures the optional automated PR reviewer agent.
+type ReviewerConfig struct {
+	AgentConfig
+	MaxRounds int `json:"max_rounds,omitempty"` // maximum review/fix rounds (default 3)
+}
+
+// UnmarshalJSON decodes either a legacy JSON string or a JSON object. It is
+// required because the embedded AgentConfig.UnmarshalJSON would otherwise be
+// promoted and silently drop max_rounds.
+func (r *ReviewerConfig) UnmarshalJSON(data []byte) error {
+	if isJSONString(data) {
+		var a AgentConfig
+		if err := a.UnmarshalJSON(data); err != nil {
+			return err
+		}
+		*r = ReviewerConfig{AgentConfig: a}
+		return nil
+	}
+	var p struct {
+		Provider  string `json:"provider"`
+		Binary    string `json:"binary"`
+		Model     string `json:"model"`
+		Effort    string `json:"effort"`
+		Skill     string `json:"skill"`
+		MaxRounds int    `json:"max_rounds"`
+	}
+	if err := json.Unmarshal(data, &p); err != nil {
+		return fmt.Errorf("decode reviewer object: %w", err)
+	}
+	*r = ReviewerConfig{
+		AgentConfig: AgentConfig{
+			Provider: p.Provider,
+			Binary:   p.Binary,
+			Model:    p.Model,
+			Effort:   p.Effort,
+			Skill:    p.Skill,
+		},
+		MaxRounds: p.MaxRounds,
+	}
+	return nil
+}
+
+// Enabled reports whether automated review is configured: r is non-nil and
+// has a non-empty provider or binary.
+func (r *ReviewerConfig) Enabled() bool {
+	return r != nil && !r.IsZero()
+}
+
+// EffectiveSkill returns the trimmed Skill, or DefaultReviewSkill when empty.
+func (r *ReviewerConfig) EffectiveSkill() string {
+	if r != nil {
+		if s := strings.TrimSpace(r.Skill); s != "" {
+			return s
+		}
+	}
+	return DefaultReviewSkill
+}
+
+// EffectiveMaxRounds returns MaxRounds if positive, or DefaultMaxReviewRounds.
+func (r *ReviewerConfig) EffectiveMaxRounds() int {
+	if r == nil || r.MaxRounds <= 0 {
+		return DefaultMaxReviewRounds
+	}
+	return r.MaxRounds
+}
+
 // Config holds all persistent settings for dumb-factory.
 type Config struct {
-	Repo          string `json:"repo"`                  // "owner/repo"
-	Coder         string `json:"coder"`                 // e.g. "claude"
-	WorkflowSkill string `json:"workflow_skill"`        // relative path inside repo to skill/prompt file
-	PollInterval  int    `json:"poll_interval"`         // seconds between issue polls
-	IssueLabel    string `json:"issue_label,omitempty"` // optional label filter (e.g. "agent:ready")
-	LogDir        string `json:"log_dir,omitempty"`     // directory for per-run coder transcripts
-	Slots         int    `json:"slots,omitempty"`       // number of parallel worker slots (default 1)
+	Repo          string          `json:"repo"`                  // "owner/repo"
+	Coder         AgentConfig     `json:"coder"`                 // e.g. "claude" or {"provider": "claude", ...}
+	Reviewer      *ReviewerConfig `json:"reviewer,omitempty"`    // optional automated PR reviewer
+	WorkflowSkill string          `json:"workflow_skill"`        // relative path inside repo to skill/prompt file
+	PollInterval  int             `json:"poll_interval"`         // seconds between issue polls
+	IssueLabel    string          `json:"issue_label,omitempty"` // optional label filter (e.g. "agent:ready")
+	LogDir        string          `json:"log_dir,omitempty"`     // directory for per-run coder transcripts
+	Slots         int             `json:"slots,omitempty"`       // number of parallel worker slots (default 1)
 
 	// Opt-in lifecycle automation (all disabled by default).
 	AutoCloseFeatures   bool   `json:"auto_close_features,omitempty"`   // close type:feature issues once all child tasks are closed
@@ -124,7 +309,7 @@ func RunSetup(path string) (*Config, error) {
 	}
 
 	cfg.Repo = readLine(r, "GitHub repo (owner/repo): ")
-	cfg.Coder = readLine(r, "Coder binary (e.g. claude): ")
+	cfg.Coder = agentConfigFromString(readLine(r, "Coder binary (e.g. claude): "))
 	cfg.WorkflowSkill = readLine(r, "Skill file path inside repo (e.g. .agents/skills/implement-issue/SKILL.md): ")
 	cfg.IssueLabel = readLine(r, "Required issue label filter (optional, e.g. agent:ready): ")
 

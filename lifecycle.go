@@ -420,7 +420,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	logger.Info("prepared archive worktree", "worktree", dir)
 
 	coder := &runner.SubprocessCoder{
-		Binary:   a.cfg.Coder,
+		Binary:   a.cfg.Coder.EffectiveBinary(),
 		LogDir:   a.logDir,
 		RunLabel: name,
 		Logger:   logger,

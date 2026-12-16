@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -21,8 +22,12 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 	}
 
 	want := &Config{
-		Repo:          "CroixANI/dumb-factory",
-		Coder:         "claude",
+		Repo:  "CroixANI/dumb-factory",
+		Coder: AgentConfig{Provider: "claude", Model: "sonnet", Effort: "high"},
+		Reviewer: &ReviewerConfig{
+			AgentConfig: AgentConfig{Provider: "antigravity", Model: "gemini-4-neon", Effort: "high", Skill: "review.md"},
+			MaxRounds:   2,
+		},
 		WorkflowSkill: ".agents/skills/implement-issue/SKILL.md",
 		PollInterval:  45,
 		IssueLabel:    "agent:ready",
@@ -50,7 +55,7 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load saved file error: %v", err)
 	}
-	if *loaded != *want {
+	if !reflect.DeepEqual(loaded, want) {
 		t.Errorf("round-trip mismatch:\ngot:  %+v\nwant: %+v", loaded, want)
 	}
 }

@@ -83,7 +83,8 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | Field | Required | Default | Description |
 |---|---|---|---|
 | `repo` | Yes | — | Target GitHub repository in `owner/repo` format. |
-| `coder` | Yes | — | Executable name or path for the coder CLI (e.g. `claude`). |
+| `coder` | Yes | — | Coder harness. Either a legacy string with the executable name or path (e.g. `"claude"`), or a nested object — see [Nested `coder` and `reviewer` configuration](#nested-coder-and-reviewer-configuration). |
+| `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
 | `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
@@ -104,6 +105,40 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
   "archive_skill": ".agents/skills/archive-milestone/SKILL.md"
 }
 ```
+
+### Nested `coder` and `reviewer` configuration
+
+`coder` (and the optional `reviewer`) can be written as a nested JSON object instead of a plain string:
+
+```json
+{
+  "repo": "owner/repo",
+  "coder": {
+    "provider": "claude",
+    "model": "sonnet",
+    "effort": "high"
+  },
+  "reviewer": {
+    "provider": "antigravity",
+    "model": "gemini-4-neon",
+    "effort": "high",
+    "skill": ".agents/skills/review-pr/SKILL.md",
+    "max_rounds": 3
+  },
+  "workflow_skill": ".agents/skills/implement-issue/SKILL.md"
+}
+```
+
+Existing configs with `"coder": "claude"` keep working without migration: the string is parsed as `{"provider": "claude", "binary": "claude"}` (a path such as `"/usr/local/bin/claude"` becomes `binary`, and `provider` is inferred from its file name).
+
+| Field | Applies to | Default | Description |
+|---|---|---|---|
+| `provider` | `coder`, `reviewer` | inferred from `binary` | Harness provider: `claude`, `antigravity` (alias `agy`), or `codex`. Case-insensitive; `agy` is normalized to `antigravity`. When empty, it is inferred from the file name of `binary`. |
+| `binary` | `coder`, `reviewer` | from `provider` | Optional executable name or path override. When omitted, `claude` → `claude`, `antigravity`/`agy` → `agy`, `codex` → `codex`. An explicit `binary` (e.g. `/custom/bin/agy`) always wins, while `provider` still selects CLI flags. |
+| `model` | `coder`, `reviewer` | `""` | Optional model passed to the harness CLI. |
+| `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
+| `skill` | `coder`, `reviewer` | reviewer: `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the skill file. For `reviewer`, empty falls back to the default review skill. |
+| `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
 
