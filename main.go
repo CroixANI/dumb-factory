@@ -527,7 +527,26 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 		return false
 	}
 
-	if prURL == "" {
+	// Verify the actual checkout, origin and any coder-supplied PR before
+	// any GitHub write. The verified branch replaces the reported one, so an
+	// omitted branch is carried consistently into publication and fixes.
+	checkout, suppliedPR, err := runner.VerifyPublication(runner.PublicationRequest{
+		Repo:         w.cfg.Repo,
+		WorkDir:      dir,
+		Branch:       branch,
+		PRURL:        prURL,
+		RequireDraft: reviewEnabled(w.cfg),
+	})
+	if err != nil {
+		logger.Error("refusing publication: verification failed", "branch", branch, "pr_url", prURL, "err", err)
+		return false
+	}
+	branch = checkout.Branch
+
+	if suppliedPR != nil {
+		prURL = suppliedPR.URL
+		logger.Info("verified PR reported by coder", "pr_url", prURL, "branch", branch, "head", checkout.HeadSHA)
+	} else {
 		publishedURL, pubErr := runner.PublishPR(runner.PublishOptions{
 			Repo:          w.cfg.Repo,
 			WorkDir:       dir,

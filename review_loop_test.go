@@ -58,6 +58,7 @@ type fakeGH struct {
 	readies   int
 	labels    []string
 	pushes    []string
+	pushRepos []string
 	readyErr  error
 	pushErr   error
 	labelErr  error
@@ -88,10 +89,11 @@ func (g *fakeGH) addLabel(_, _, label string) error {
 	return g.labelErr
 }
 
-func (g *fakeGH) push(_, branch string, _ *slog.Logger) error {
+func (g *fakeGH) push(repo, _, branch string, _ *slog.Logger) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pushes = append(g.pushes, branch)
+	g.pushRepos = append(g.pushRepos, repo)
 	g.actionLog = append(g.actionLog, "push")
 	return g.pushErr
 }
@@ -388,4 +390,40 @@ func TestEnabledReviewerBuildsLoop(t *testing.T) {
 	if sc.Model != "opus" || sc.Effort != "high" || sc.Binary != "claude" {
 		t.Fatalf("unexpected coder: %+v", sc)
 	}
+}
+
+// TestReviewLoopFixOmittedBranchPushesVerifiedBranch checks that a fix coder
+// omitting the branch still pushes the verified branch to the configured
+// repository, and that a refused push escalates without readying the PR.
+func TestReviewLoopFixOmittedBranchPushesVerifiedBranch(t *testing.T) {
+	t.Run("omitted branch", func(t *testing.T) {
+		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+		coder := &fakeCoder{result: &runner.CoderResult{Status: "success", Summary: "fixed"}}
+		gh := &fakeGH{}
+		l := newTestLoop(t, 3, rev, coder, gh)
+		if got := l.run(context.Background()); got != reviewApproved {
+			t.Fatalf("outcome = %v, want approved", got)
+		}
+		if len(gh.pushes) != 1 || gh.pushes[0] != "feat/issue-7-x" || gh.pushRepos[0] != "o/r" {
+			t.Fatalf("pushes = %v repos = %v", gh.pushes, gh.pushRepos)
+		}
+	})
+
+	t.Run("refused push escalates", func(t *testing.T) {
+		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+		coder := &fakeCoder{result: &runner.CoderResult{Status: "success", Summary: "fixed"}}
+		gh := &fakeGH{pushErr: errors.New("refusing to push: reported branch does not match checked-out branch")}
+		l := newTestLoop(t, 3, rev, coder, gh)
+		if got := l.run(context.Background()); got != reviewEscalated {
+			t.Fatalf("outcome = %v, want escalated", got)
+		}
+		if gh.readies != 0 || rev.calls != 1 {
+			t.Fatalf("readies = %d reviewer calls = %d", gh.readies, rev.calls)
+		}
+		for _, c := range gh.comments {
+			if strings.Contains(c, "checked-out") {
+				t.Errorf("escalation leaked internal error: %q", c)
+			}
+		}
+	})
 }

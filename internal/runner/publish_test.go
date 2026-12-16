@@ -47,13 +47,73 @@ func hasArgs(args []string, want ...string) bool {
 	return false
 }
 
-func cleanGit(ahead string) *fakeRunner {
+// testSHA is a well-formed commit id returned by fake git.
+const testSHA = "0123456789abcdef0123456789abcdef01234567"
+
+// gitState scripts the repository state reported by fake git.
+type gitState struct {
+	// ref is the output of symbolic-ref HEAD; "" means detached.
+	ref string
+	// status is the output of status --porcelain.
+	status string
+	// origin is every fetch and push URL of origin.
+	origin string
+	// pushOrigin overrides the push URL when non-empty.
+	pushOrigin string
+	// ahead is the output of rev-list --count.
+	ahead string
+	// sha is the output of rev-parse.
+	sha string
+}
+
+// fakeGit returns a fake git runner reporting st.
+func fakeGit(st gitState) *fakeRunner {
 	return &fakeRunner{respond: func(args []string) (string, error) {
-		if hasArgs(args, "rev-list") {
-			return ahead, nil
+		switch {
+		case hasArgs(args, "symbolic-ref"):
+			if st.ref == "" {
+				return "", errors.New("exit status 1")
+			}
+			return st.ref, nil
+		case hasArgs(args, "status", "--porcelain"):
+			return st.status, nil
+		case hasArgs(args, "rev-parse"):
+			return st.sha, nil
+		case hasArgs(args, "remote", "get-url", "--push"):
+			if st.pushOrigin != "" {
+				return st.pushOrigin, nil
+			}
+			return st.origin, nil
+		case hasArgs(args, "remote", "get-url"):
+			return st.origin, nil
+		case hasArgs(args, "rev-list"):
+			return st.ahead, nil
 		}
 		return "", nil
 	}}
+}
+
+// cleanState is a clean checkout of feat/x whose origin is o/r.
+func cleanState(ahead string) gitState {
+	return gitState{
+		ref:    "refs/heads/feat/x",
+		origin: "https://github.com/o/r.git",
+		ahead:  ahead,
+		sha:    testSHA,
+	}
+}
+
+func cleanGit(ahead string) *fakeRunner { return fakeGit(cleanState(ahead)) }
+
+// pushCalls returns the git push invocations recorded by git.
+func pushCalls(git *fakeRunner) [][]string {
+	var out [][]string
+	for _, c := range git.calls {
+		if hasArgs(c, "push") {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func TestPublishPRDraftFlag(t *testing.T) {
@@ -83,27 +143,33 @@ func TestPublishPRDraftFlag(t *testing.T) {
 }
 
 func TestPushBranch(t *testing.T) {
-	t.Run("pushes clean branch with new commits", func(t *testing.T) {
+	t.Run("pushes clean branch with explicit refspec", func(t *testing.T) {
 		git := cleanGit("2")
 		installFakes(t, nil, git)
-		if err := PushBranch("/w", "feat/x", nil); err != nil {
+		if err := PushBranch("o/r", "/w", "feat/x", nil); err != nil {
 			t.Fatalf("PushBranch: %v", err)
 		}
 		last := git.calls[len(git.calls)-1]
-		want := []string{"-C", "/w", "push", "origin", "feat/x"}
+		want := []string{"-C", "/w", "push", "origin", "refs/heads/feat/x:refs/heads/feat/x"}
 		if !reflect.DeepEqual(last, want) {
 			t.Errorf("push args = %v, want %v", last, want)
 		}
-		if !hasArgs(git.calls[1], "rev-list", "--count", "origin/feat/x..feat/x") {
-			t.Errorf("rev-list args = %v", git.calls[1])
+		found := false
+		for _, c := range git.calls {
+			if hasArgs(c, "rev-list", "--count", "refs/remotes/origin/feat/x..refs/heads/feat/x") {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("rev-list not called with qualified refs; calls = %v", git.calls)
 		}
 	})
 
-	for _, branch := range []string{"", "HEAD", "main", "master"} {
-		t.Run("refuses protected "+branch, func(t *testing.T) {
+	for _, branch := range []string{"", "HEAD", "main", "master", "-f", "feat/x:main", "+feat/x", "refs/heads/main", "a..b"} {
+		t.Run("refuses invalid "+branch, func(t *testing.T) {
 			git := cleanGit("1")
 			installFakes(t, nil, git)
-			if err := PushBranch("/w", branch, nil); err == nil {
+			if err := PushBranch("o/r", "/w", branch, nil); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(git.calls) != 0 {
@@ -112,62 +178,59 @@ func TestPushBranch(t *testing.T) {
 		})
 	}
 
-	t.Run("refuses dirty tree", func(t *testing.T) {
-		git := &fakeRunner{respond: func(args []string) (string, error) {
-			if hasArgs(args, "status") {
-				return " M file.go", nil
+	refusals := map[string]gitState{
+		"dirty tree":         func() gitState { s := cleanState("1"); s.status = " M file.go"; return s }(),
+		"wrong checkout":     func() gitState { s := cleanState("1"); s.ref = "refs/heads/feat/other"; return s }(),
+		"detached HEAD":      func() gitState { s := cleanState("1"); s.ref = ""; return s }(),
+		"protected checkout": func() gitState { s := cleanState("1"); s.ref = "refs/heads/main"; return s }(),
+		"foreign origin":     func() gitState { s := cleanState("1"); s.origin = "git@github.com:evil/r.git"; return s }(),
+		"foreign push url":   func() gitState { s := cleanState("1"); s.pushOrigin = "https://github.com/evil/r"; return s }(),
+		"no new commits":     cleanState("0"),
+	}
+	for name, st := range refusals {
+		t.Run("refuses "+name, func(t *testing.T) {
+			git := fakeGit(st)
+			installFakes(t, nil, git)
+			if err := PushBranch("o/r", "/w", "feat/x", nil); err == nil {
+				t.Fatal("expected error")
 			}
-			return "1", nil
-		}}
-		installFakes(t, nil, git)
-		err := PushBranch("/w", "feat/x", nil)
-		if err == nil || !strings.Contains(err.Error(), "uncommitted") {
-			t.Fatalf("err = %v", err)
-		}
-		for _, c := range git.calls {
-			if hasArgs(c, "push") {
-				t.Errorf("push must not run: %v", c)
+			if p := pushCalls(git); len(p) != 0 {
+				t.Errorf("push must not run: %v", p)
 			}
-		}
-	})
-
-	t.Run("refuses branch without new commits", func(t *testing.T) {
-		git := cleanGit("0")
-		installFakes(t, nil, git)
-		if err := PushBranch("/w", "feat/x", nil); err == nil {
-			t.Fatal("expected error")
-		}
-	})
+		})
+	}
 
 	t.Run("pushes when remote branch is unknown", func(t *testing.T) {
-		git := &fakeRunner{respond: func(args []string) (string, error) {
+		st := cleanState("")
+		git := fakeGit(st)
+		inner := git.respond
+		git.respond = func(args []string) (string, error) {
 			if hasArgs(args, "rev-list") {
 				return "", errors.New("unknown revision")
 			}
-			return "", nil
-		}}
+			return inner(args)
+		}
 		installFakes(t, nil, git)
-		if err := PushBranch("/w", "feat/x", nil); err != nil {
+		if err := PushBranch("o/r", "/w", "feat/x", nil); err != nil {
 			t.Fatalf("PushBranch: %v", err)
 		}
-		if !hasArgs(git.calls[len(git.calls)-1], "push", "origin", "feat/x") {
-			t.Errorf("expected push, calls = %v", git.calls)
+		if len(pushCalls(git)) != 1 {
+			t.Errorf("expected one push, calls = %v", git.calls)
 		}
 	})
 
 	t.Run("wraps push error", func(t *testing.T) {
 		pushErr := errors.New("rejected")
-		git := &fakeRunner{respond: func(args []string) (string, error) {
-			switch {
-			case hasArgs(args, "push"):
+		git := cleanGit("1")
+		inner := git.respond
+		git.respond = func(args []string) (string, error) {
+			if hasArgs(args, "push") {
 				return "", pushErr
-			case hasArgs(args, "rev-list"):
-				return "1", nil
 			}
-			return "", nil
-		}}
+			return inner(args)
+		}
 		installFakes(t, nil, git)
-		if err := PushBranch("/w", "feat/x", nil); !errors.Is(err, pushErr) {
+		if err := PushBranch("o/r", "/w", "feat/x", nil); !errors.Is(err, pushErr) {
 			t.Fatalf("err = %v, want wrapping %v", err, pushErr)
 		}
 	})

@@ -76,8 +76,8 @@ type reviewLoop struct {
 	ready func(repo, prURL string) error
 	// addLabel labels a PR (runner.AddPRLabel).
 	addLabel func(repo, prURL, label string) error
-	// push pushes fix commits (runner.PushBranch).
-	push func(workDir, branch string, logger *slog.Logger) error
+	// push verifies the checkout and pushes fix commits (runner.PushBranch).
+	push func(repo, workDir, branch string, logger *slog.Logger) error
 }
 
 // run executes up to EffectiveMaxRounds review rounds. It returns
@@ -181,7 +181,10 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if b := strings.TrimSpace(deref(resp.Branch)); b != "" && b != l.branch {
 		return l.escalate(logger, round, maxRounds, wrongFixBranch), false
 	}
-	if err := l.push(l.workDir, l.branch, logger); err != nil {
+	// push re-verifies that l.branch is still the clean checked-out branch
+	// and that origin is l.repo before writing, even when the coder omitted
+	// the branch in its response.
+	if err := l.push(l.repo, l.workDir, l.branch, logger); err != nil {
 		logger.Error("failed to push review fixes", "err", err)
 		return l.escalate(logger, round, maxRounds, pushFailed), false
 	}
