@@ -10,8 +10,13 @@ Defines multi-harness read-only headless PR code review (`claude`, `antigravity`
 The system SHALL execute PR code reviews via a `Reviewer` interface supporting read-only headless invocations for `claude`, `antigravity` (`agy`), and `codex`, enforcing a structured JSON verdict schema and capturing full per-round transcript logs in `log_dir`.
 
 #### Scenario: Antigravity (`agy`) read-only review invocation
-- **WHEN** reviewer provider is `antigravity` or `agy`
+- **WHEN** reviewer provider is `antigravity` or `agy` and the prompt fits the inline limit
 - **THEN** the reviewer runs `agy -p=<prompt> --output-format json --json-schema <schema> --mode plan --sandbox` (adding `--model` and `--effort` when configured) with the entire prompt in one argument
+
+#### Scenario: Large Antigravity review prompt
+- **WHEN** a complete review prompt exceeds 120 KiB (12 KiB on Windows) and fits within the 1 MiB host budget
+- **THEN** the host sends one complete user message via stream-json stdin with plan mode, sandbox, schema and configured model and effort preserved, without putting the prompt in arguments or requiring file access
+- **AND** the host accepts only one successful terminal result containing a valid review and no denied actions, escalating on transport failure or incomplete output
 
 #### Scenario: Host supplies headless Antigravity review evidence
 - **WHEN** an Antigravity review round starts, including after a fix

@@ -117,7 +117,7 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 			"--max-turns", "50",
 		}, r.Model, r.Effort)
 	case ProviderAntigravity:
-		// The prompt is appended as a single -p=<prompt> argument at run time.
+		// Large reviews switch to stream-json before execution.
 		inv.args = appendModelEffort([]string{
 			"--output-format", "json",
 			"--json-schema", reviewJSONSchema,
@@ -150,6 +150,13 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	}
 	defer inv.cleanup()
 
+	promptBytes := len(prompt)
+	if inv.provider == ProviderAntigravity && promptBytes > agyInlineLimit() {
+		prompt, err = prepareAgyStream(inv, prompt)
+		if err != nil {
+			return nil, err
+		}
+	}
 	runCtx, cancel := context.WithTimeout(ctx, ReviewerTimeout)
 	defer cancel()
 
@@ -158,14 +165,21 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		"binary", inv.binary,
 		"model", r.Model,
 		"work_dir", workDir,
-		"prompt_bytes", len(prompt),
+		"prompt_bytes", promptBytes,
+		"agy_stream", inv.agyStream,
 		"timeout", ReviewerTimeout.String(),
 	)
 	logger.Debug("reviewer subprocess arguments", "args", inv.args)
 
 	run := runHarness(runCtx, inv, prompt, workDir, "reviewer", r.RunLabel, r.SuppressStderr, logger)
 
-	res, parseErr := ParseReviewOutput(run.output)
+	var res *ReviewResult
+	var parseErr error
+	if inv.agyStream {
+		res, parseErr = parseAgyStream(run.output)
+	} else {
+		res, parseErr = ParseReviewOutput(run.output)
+	}
 
 	logPath := ""
 	if r.LogDir != "" {
