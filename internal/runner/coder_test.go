@@ -147,3 +147,65 @@ EOF
 		t.Errorf("log file missing stdout output:\n%s", logText)
 	}
 }
+
+func TestSubprocessCoderBuildArgsModelEffort(t *testing.T) {
+	t.Run("defaults omit model and effort", func(t *testing.T) {
+		args := (&SubprocessCoder{Binary: "claude"}).buildArgs()
+		if hasFlag(args, "--model") || hasFlag(args, "--effort") {
+			t.Errorf("unexpected model/effort flags: %v", args)
+		}
+		if !containsPair(args, "--allowedTools", DefaultAllowedTools) {
+			t.Errorf("missing default allowed tools: %v", args)
+		}
+	})
+
+	t.Run("model and effort forwarded", func(t *testing.T) {
+		args := (&SubprocessCoder{Binary: "claude", Model: "opus", Effort: "high"}).buildArgs()
+		if !containsPair(args, "--model", "opus") {
+			t.Errorf("missing --model opus: %v", args)
+		}
+		if !containsPair(args, "--effort", "high") {
+			t.Errorf("missing --effort high: %v", args)
+		}
+	})
+
+	t.Run("only model forwarded", func(t *testing.T) {
+		args := (&SubprocessCoder{Binary: "claude", Model: "sonnet"}).buildArgs()
+		if !containsPair(args, "--model", "sonnet") {
+			t.Errorf("missing --model sonnet: %v", args)
+		}
+		if hasFlag(args, "--effort") {
+			t.Errorf("unexpected --effort: %v", args)
+		}
+	})
+
+	t.Run("only effort forwarded", func(t *testing.T) {
+		args := (&SubprocessCoder{Binary: "claude", Effort: "low"}).buildArgs()
+		if !containsPair(args, "--effort", "low") {
+			t.Errorf("missing --effort low: %v", args)
+		}
+		if hasFlag(args, "--model") {
+			t.Errorf("unexpected --model: %v", args)
+		}
+	})
+}
+
+// containsPair reports whether args contains flag immediately followed by value.
+func containsPair(args []string, flag, value string) bool {
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == flag && args[i+1] == value {
+			return true
+		}
+	}
+	return false
+}
+
+// hasFlag reports whether args contains flag as a standalone argument.
+func hasFlag(args []string, flag string) bool {
+	for _, a := range args {
+		if a == flag {
+			return true
+		}
+	}
+	return false
+}
