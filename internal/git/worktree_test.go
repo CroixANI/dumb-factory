@@ -404,6 +404,185 @@ func TestCleanupFallbackRemovesBrokenWorktree(t *testing.T) {
 	}
 }
 
+func TestNamedWorktreePath(t *testing.T) {
+	m := newTestManager(t, t.TempDir())
+	tests := map[string]string{
+		"archive-milestone-2": "archive-milestone-2",
+		"../escape":           "___escape",
+		"a/b":                 "a_b",
+		"..":                  "__",
+		"release/0.0.3":       "release_0.0.3",
+	}
+	for in, seg := range tests {
+		got := m.NamedWorktreePath(in)
+		if want := filepath.Join(m.WorktreesDir(), seg); got != want {
+			t.Errorf("NamedWorktreePath(%q) = %q, want %q", in, got, want)
+		}
+		if filepath.Dir(got) != m.WorktreesDir() {
+			t.Errorf("NamedWorktreePath(%q) = %q escapes WorktreesDir %q", in, got, m.WorktreesDir())
+		}
+	}
+	if got, want := m.WorktreePath(7), m.NamedWorktreePath("issue-7"); got != want {
+		t.Errorf("WorktreePath(7) = %q, want %q", got, want)
+	}
+}
+
+func TestPrepareNamedRejectsEmptyName(t *testing.T) {
+	m := newTestManager(t, t.TempDir())
+	for _, name := range []string{"", "   ", "\t\n"} {
+		if _, err := m.PrepareNamed(context.Background(), name); err == nil {
+			t.Errorf("PrepareNamed(%q): expected error for empty name", name)
+		}
+		if err := m.CleanupNamed(name); err == nil {
+			t.Errorf("CleanupNamed(%q): expected error for empty name", name)
+		}
+	}
+	entries, err := os.ReadDir(m.WorktreesDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Errorf("WorktreesDir not empty after rejected names: %v", entries)
+	}
+}
+
+func TestPrepareNamedAndCleanupNamed(t *testing.T) {
+	requireGit(t)
+	clone, remote := newRepoWithRemote(t)
+	newHead := pushNewCommitToRemote(t, remote)
+	m := newTestManager(t, clone)
+
+	const name = "archive-milestone-2"
+	path, err := m.PrepareNamed(context.Background(), name)
+	if err != nil {
+		t.Fatalf("PrepareNamed: %v", err)
+	}
+	if want := filepath.Join(m.WorktreesDir(), name); path != want {
+		t.Errorf("PrepareNamed path = %q, want %q", path, want)
+	}
+	if got := runGit(t, path, "rev-parse", "HEAD"); got != newHead {
+		t.Errorf("worktree HEAD = %s, want fetched origin/main %s", got, newHead)
+	}
+	if branch := runGit(t, path, "rev-parse", "--abbrev-ref", "HEAD"); branch != "HEAD" {
+		t.Errorf("worktree is on branch %q, want detached HEAD", branch)
+	}
+
+	// Re-preparing replaces a dirty leftover worktree.
+	if err := os.WriteFile(filepath.Join(path, "dirty.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.PrepareNamed(context.Background(), name); err != nil {
+		t.Fatalf("second PrepareNamed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(path, "dirty.txt")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected fresh worktree without leftover files, stat err = %v", err)
+	}
+
+	if err := m.CleanupNamed(name); err != nil {
+		t.Fatalf("CleanupNamed: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("worktree still exists after CleanupNamed: %v", err)
+	}
+	if list := runGit(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, name) {
+		t.Errorf("worktree metadata not removed:\n%s", list)
+	}
+	if err := m.CleanupNamed(name); err != nil {
+		t.Errorf("second CleanupNamed: %v", err)
+	}
+}
+
+func TestPrepareNamedSanitizesName(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	m := newTestManager(t, clone)
+
+	path, err := m.PrepareNamed(context.Background(), "../release/0.0.3")
+	if err != nil {
+		t.Fatalf("PrepareNamed: %v", err)
+	}
+	if want := filepath.Join(m.WorktreesDir(), "___release_0.0.3"); path != want {
+		t.Errorf("PrepareNamed path = %q, want %q", path, want)
+	}
+	if _, err := os.Stat(filepath.Join(path, "README.md")); err != nil {
+		t.Errorf("expected checked-out file in sanitized worktree: %v", err)
+	}
+	if err := m.CleanupNamed("../release/0.0.3"); err != nil {
+		t.Fatalf("CleanupNamed: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("worktree still exists after CleanupNamed: %v", err)
+	}
+}
+
+func TestPrepareNamedConcurrentWithIssues(t *testing.T) {
+	requireGit(t)
+	clone, _ := newRepoWithRemote(t)
+	want := runGit(t, clone, "rev-parse", "origin/main")
+	m := newTestManager(t, clone)
+
+	issues := []int{41, 42, 43}
+	names := []string{"archive-milestone-1", "archive-milestone-2"}
+	total := len(issues) + len(names)
+	paths := make([]string, total)
+	errs := make([]error, total)
+	var wg sync.WaitGroup
+	for i, n := range issues {
+		wg.Add(1)
+		go func(i, n int) {
+			defer wg.Done()
+			paths[i], errs[i] = m.Prepare(context.Background(), n)
+		}(i, n)
+	}
+	for j, name := range names {
+		wg.Add(1)
+		go func(i int, name string) {
+			defer wg.Done()
+			paths[i], errs[i] = m.PrepareNamed(context.Background(), name)
+		}(len(issues)+j, name)
+	}
+	wg.Wait()
+
+	for i := range paths {
+		if errs[i] != nil {
+			t.Fatalf("prepare #%d: %v", i, errs[i])
+		}
+		if got := runGit(t, paths[i], "rev-parse", "HEAD"); got != want {
+			t.Errorf("worktree %s HEAD = %s, want %s", paths[i], got, want)
+		}
+	}
+	list := runGit(t, clone, "worktree", "list", "--porcelain")
+	if got := strings.Count(list, "\ndetached"); got != total {
+		t.Errorf("git worktree list has %d detached entries, want %d:\n%s", got, total, list)
+	}
+
+	cleanupErrs := make([]error, total)
+	for i, n := range issues {
+		wg.Add(1)
+		go func(i, n int) {
+			defer wg.Done()
+			cleanupErrs[i] = m.Cleanup(n)
+		}(i, n)
+	}
+	for j, name := range names {
+		wg.Add(1)
+		go func(i int, name string) {
+			defer wg.Done()
+			cleanupErrs[i] = m.CleanupNamed(name)
+		}(len(issues)+j, name)
+	}
+	wg.Wait()
+	for i, err := range cleanupErrs {
+		if err != nil {
+			t.Errorf("cleanup #%d: %v", i, err)
+		}
+	}
+	list = runGit(t, clone, "worktree", "list", "--porcelain")
+	if got := strings.Count(list, "worktree "); got != 1 {
+		t.Errorf("after cleanup git worktree list has %d entries, want 1:\n%s", got, list)
+	}
+}
+
 func TestPrune(t *testing.T) {
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)

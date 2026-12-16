@@ -103,7 +103,19 @@ func (m *WorktreeManager) WorktreesDir() string { return m.worktreesDir }
 
 // WorktreePath returns the worktree path used for the given issue number.
 func (m *WorktreeManager) WorktreePath(issueNumber int) string {
-	return filepath.Join(m.worktreesDir, "issue-"+strconv.Itoa(issueNumber))
+	return m.NamedWorktreePath(issueWorktreeName(issueNumber))
+}
+
+// NamedWorktreePath returns the worktree path used for the given workflow
+// name: <WorktreesDir>/<sanitized name>. The name is sanitized into a single
+// safe path segment, so it can never escape WorktreesDir.
+func (m *WorktreeManager) NamedWorktreePath(name string) string {
+	return filepath.Join(m.worktreesDir, sanitizeSegment(name))
+}
+
+// issueWorktreeName returns the worktree name used for an issue (issue-<N>).
+func issueWorktreeName(issueNumber int) string {
+	return "issue-" + strconv.Itoa(issueNumber)
 }
 
 // Prune runs `git worktree prune` on the repository to clear stale worktree
@@ -121,6 +133,19 @@ func (m *WorktreeManager) Prepare(ctx context.Context, issueNumber int) (string,
 	if issueNumber <= 0 {
 		return "", fmt.Errorf("invalid issue number %d", issueNumber)
 	}
+	return m.PrepareNamed(ctx, issueWorktreeName(issueNumber))
+}
+
+// PrepareNamed fetches origin main (falling back to local HEAD only if
+// origin/main does not exist) and creates a detached worktree at
+// NamedWorktreePath(name), replacing any leftover worktree at that path. It is
+// intended for non-issue orchestrator workflows (e.g. Milestone OpenSpec
+// archiving) and returns the worktree path. Empty or whitespace-only names are
+// rejected.
+func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string, error) {
+	if strings.TrimSpace(name) == "" {
+		return "", errors.New("worktree name is empty")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -129,16 +154,16 @@ func (m *WorktreeManager) Prepare(ctx context.Context, issueNumber int) (string,
 		return "", err
 	}
 
-	path := m.WorktreePath(issueNumber)
+	path := m.NamedWorktreePath(name)
 	if _, statErr := os.Stat(path); statErr == nil {
-		// A leftover worktree for the same issue in this run: start fresh.
+		// A leftover worktree with the same name in this run: start fresh.
 		if err := m.removeLocked(ctx, path); err != nil {
 			return "", err
 		}
 	}
 
 	if _, err := m.git(ctx, "worktree", "add", "--detach", path, baseRef); err != nil {
-		return "", fmt.Errorf("git worktree add for issue #%d: %w", issueNumber, err)
+		return "", fmt.Errorf("git worktree add %s: %w", filepath.Base(path), err)
 	}
 	return path, nil
 }
@@ -147,9 +172,20 @@ func (m *WorktreeManager) Prepare(ctx context.Context, issueNumber int) (string,
 // falls back to os.RemoveAll, and prunes stale worktree metadata. It is a
 // no-op if the worktree does not exist.
 func (m *WorktreeManager) Cleanup(issueNumber int) error {
+	return m.CleanupNamed(issueWorktreeName(issueNumber))
+}
+
+// CleanupNamed removes the named worktree via `git worktree remove --force`,
+// falls back to os.RemoveAll, and prunes stale worktree metadata. It is a
+// no-op if the worktree does not exist. Empty or whitespace-only names are
+// rejected.
+func (m *WorktreeManager) CleanupNamed(name string) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("worktree name is empty")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.removeLocked(context.Background(), m.WorktreePath(issueNumber))
+	return m.removeLocked(context.Background(), m.NamedWorktreePath(name))
 }
 
 // Close removes this process's run directory (and any worktrees still inside
@@ -231,7 +267,7 @@ func (m *WorktreeManager) git(ctx context.Context, args ...string) (string, erro
 	return strings.TrimSpace(stdout.String()), nil
 }
 
-// sanitizeSegment converts an owner or repository name into a single safe
+// sanitizeSegment converts an owner, repository or worktree name into a single safe
 // path segment: characters outside [A-Za-z0-9._-] become '_', leading and
 // trailing dots are replaced (preventing "." and ".." traversal), and empty
 // input yields
