@@ -16,7 +16,7 @@
 
 - [x] 3.1 Wire `cfg.Coder` (`Model`/`Effort`) and optional `cfg.Reviewer` into `main.go` and a new `review_loop.go` (depends on 1.1, 1.2, 2.1): when reviewer is disabled, preserve direct non-draft PR behavior; when reviewer is enabled, publish PR as Draft, run up to `MaxRounds` review/fix iterations in the same worktree (posting per-round comments via `CommentPR`, re-running coder with review findings on the same branch and pushing fixes via `PushBranch` on `request_changes`), promote via `ReadyPR` on `approve` before `WaitForMerge`, or leave PR as Draft with `needs-human-review` label when `MaxRounds` is exhausted or reviewer errors; verify with unit tests in `review_loop_test.go` covering all branches plus all `AGENTS.md` checks and cross-platform builds.
 
-- [ ] 3.2 Update `docs/architecture.md` and `README.md` (depends on 3.1) to document the multi-harness `Reviewer` adapters (`claude`, `agy`, `codex`), nested `coder`/`reviewer` config, Draft PR review/fix loop and `needs-human-review` escalation, updated Mermaid system/sequence diagrams, and remove the completed v2 reviewer placeholder; verify all `AGENTS.md` checks pass.
+- [x] 3.2 Update `docs/architecture.md` and `README.md` (depends on 3.1) to document the multi-harness `Reviewer` adapters (`claude`, `agy`, `codex`), nested `coder`/`reviewer` config, Draft PR review/fix loop and `needs-human-review` escalation, updated Mermaid system/sequence diagrams, and remove the completed v2 reviewer placeholder; verify all `AGENTS.md` checks pass.
 
 ## Workflow follow-up
 
