@@ -11,20 +11,21 @@ import (
 	"unicode/utf8"
 )
 
-// Leave room for the -p= prefix and terminator under Linux's 128 KiB
-// single-argument limit. Platforms with smaller limits can still reject exec.
-const maxAgyReviewBytes = 120 << 10
+// Bound host memory independently of the OS argument limit.
+const maxAgyReviewBytes = 1 << 20
 
 // Only read tracked OpenSpec documents, never arbitrary paths from issue text.
 var reviewSpecPath = regexp.MustCompile(`\bopenspec/(?:changes/[a-zA-Z0-9_-]+/(?:proposal|design|tasks|specs/[a-zA-Z0-9_-]+/spec)|specs/[a-zA-Z0-9_-]+/spec)\.md\b`)
 
 type reviewEvidence struct {
 	strings.Builder
+	overflow bool
 }
 
 func (b *reviewEvidence) Write(p []byte) (int, error) {
 	if len(p) > maxAgyReviewBytes-b.Len() {
-		return 0, fmt.Errorf("agy review context exceeds %d bytes", maxAgyReviewBytes)
+		b.overflow = true
+		return 0, errors.New("review evidence too large")
 	}
 	return b.Builder.Write(p)
 }
@@ -46,6 +47,10 @@ func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, err
 		cmd.Stdout = &b
 		cmd.WaitDelay = 2 * time.Second
 		if err := cmd.Run(); err != nil {
+			// A closed stdout pipe can mask the writer error with SIGPIPE.
+			if b.overflow {
+				return fmt.Errorf("agy review context exceeds %d bytes", maxAgyReviewBytes)
+			}
 			return fmt.Errorf("collect %s: %w", label, err)
 		}
 		if args[0] == "diff" {

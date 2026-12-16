@@ -120,3 +120,18 @@ func TestAgyReviewFailsClosed(t *testing.T) {
 		})
 	}
 }
+
+func TestAgyEvidenceBeyondArgumentLimit(t *testing.T) {
+	dir := t.TempDir()
+	reviewFixture(t, dir)
+	content := strings.Repeat("abcdef", 25000) + "tail-marker"
+	reviewCommit(t, dir, content)
+	p, err := agyReviewPrompt(context.Background(), dir, "review", "")
+	if err != nil || !strings.Contains(p, "+"+content) {
+		t.Fatalf("large diff missing or truncated: %v", err)
+	}
+	reviewCommit(t, dir, strings.Repeat("X", maxAgyReviewBytes))
+	if _, err := agyReviewPrompt(context.Background(), dir, "review", ""); err == nil || !strings.Contains(err.Error(), "exceeds") {
+		t.Fatalf("missing size diagnostic: %v", err)
+	}
+}

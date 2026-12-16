@@ -218,15 +218,17 @@ Label conventions:
 
 ### `Reviewer` Interface & Harness Adapters
 
-`internal/runner/reviewer.go` defines `Reviewer.Review(ctx, prompt, workDir) (*ReviewResult, error)`, where `ReviewResult` holds `verdict` (`approve` | `request_changes`), `summary`, and `comments` (`file`, `line`, `severity`, `comment`). `SubprocessReviewer` uses stdin for Claude and Codex and one `-p=<prompt>` argument for agy (visible to local process inspection, omitted from logged arguments), enforces `ReviewerTimeout` (15 minutes), saves a per-round transcript (`review-issue-<N>-round-<R>`) in `log_dir`, and parses the output with `ParseReviewOutput` (harness JSON envelope or direct JSON). Every adapter runs **read-only** and only reports findings; the coder applies fixes.
+`internal/runner/reviewer.go` defines `Reviewer.Review(ctx, prompt, workDir) (*ReviewResult, error)`, where `ReviewResult` holds `verdict` (`approve` | `request_changes`), `summary`, and `comments` (`file`, `line`, `severity`, `comment`). `SubprocessReviewer` uses stdin for Claude and Codex and either inline or streamed input for agy, enforces `ReviewerTimeout` (15 minutes), saves a per-round transcript (`review-issue-<N>-round-<R>`) in `log_dir`, and parses the output with `ParseReviewOutput` (harness JSON envelope or direct JSON). Every adapter runs **read-only** and only reports findings; the coder applies fixes.
 
-For headless Antigravity review the host rebuilds the evidence in the worker checkout each round. It supplies worktree status, commit history, tracked `AGENTS.md`, `openspec/config.yaml`, explicit OpenSpec document paths from the issue and the full `origin/main...HEAD` text diff. The reviewer is instructed to use this evidence without calling tools. The prompt, including the patch, is visible to local process inspection. Missing required files, Git errors, binary or empty patches, invalid text and prompts over 120 KiB trigger the normal Draft escalation. Smaller platform command-line limits may also prevent execution. No partial patch is submitted.
+For headless Antigravity review the host rebuilds the evidence in the worker checkout each round. It supplies worktree status, commit history, tracked `AGENTS.md`, `openspec/config.yaml`, explicit OpenSpec document paths from the issue and the full `origin/main...HEAD` text diff. The reviewer is instructed to use this evidence without calling tools. Missing required files, Git errors, binary or empty patches, invalid text and prompts over 1 MiB trigger the normal Draft escalation. No partial patch is submitted.
+
+Antigravity review prompts up to 120 KiB (12 KiB on Windows) use a single argument visible to local process inspection. Larger reviews require an agy version with `--input-format stream-json --output-format stream-json -p=`. The host sends one newline-delimited JSON user message on stdin with the entire prompt in `message.content`. The host validates only the final successful result event. Missing, malformed, denied or duplicate results trigger escalation. Both modes keep `--mode plan --sandbox` and the review schema. The 1 MiB host limit bounds evidence collection independently of the model's context capacity.
 
 
 | Provider | Default binary | Headless read-only invocation |
 |---|---|---|
 | `claude` | `claude` | `claude -p --output-format json --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` |
-| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` |
+| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` (inline), or stream mode as described above |
 | `codex` | `codex` | `codex exec -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (temp files removed after the run) |
 
 ### Draft PR Review/Fix Loop

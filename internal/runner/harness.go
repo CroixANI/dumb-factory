@@ -95,9 +95,10 @@ func codexExecArgs(sandbox, schemaPath, outPath, workDir, model string) []string
 
 // harnessInvocation is a fully prepared harness command.
 type harnessInvocation struct {
-	provider string
-	binary   string
-	args     []string
+	provider  string
+	binary    string
+	args      []string
+	agyStream bool
 	// outPath is the file the harness writes its final message to (codex only).
 	outPath string
 	// tempDir holds temporary schema/output files and must be removed by the caller.
@@ -123,13 +124,13 @@ type harnessRun struct {
 }
 
 // harnessCommand builds the subprocess for inv. Claude and Codex read the
-// prompt from stdin. agy requires a value for -p, so it receives the whole
+// prompt from stdin. Inline agy requires a value for -p, so it receives the whole
 // prompt as one "-p=<prompt>" argument and an empty stdin. The prompt is
 // appended to cmd.Args only, never to inv.args, so it stays out of debug logs
 // and run transcripts.
 func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, inv.binary, inv.args...)
-	if inv.provider == ProviderAntigravity {
+	if inv.provider == ProviderAntigravity && !inv.agyStream {
 		cmd.Args = append(cmd.Args, "-p="+prompt)
 	} else {
 		cmd.Stdin = strings.NewReader(prompt)
