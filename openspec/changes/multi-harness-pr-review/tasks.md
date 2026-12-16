@@ -10,7 +10,7 @@
 
 - [ ] 2.1 Extend `internal/runner/publish.go` and `internal/runner/publish_test.go` with `PublishOptions.Draft` (`--draft`), `PushBranch(workDir, branch, logger)` (verifying clean working tree and pushing new commits to `origin`), `CommentPR(repo, prURL, body)`, `ReadyPR(repo, prURL)` (`gh pr ready`), `AddPRLabel(repo, prURL, label)` (best-effort label creation + `gh pr edit --add-label`), and pure `FormatReviewComment(round, maxRounds, provider, model, res)` markdown formatter; verify with unit tests plus all `AGENTS.md` checks.
 
-- [ ] 2.2 Create `.agents/skills/review-pr/SKILL.md` (compliant with Agent Skills Specification YAML frontmatter) defining the read-only code review rubric against `git diff origin/main...HEAD`, `AGENTS.md`, and referenced OpenSpec specs (reserving `request_changes` for genuine bugs/spec violations/missing tests and approving minor nits) and the exact `{ verdict, summary, comments }` JSON output contract; document `review-pr/SKILL.md` in `docs/repo-setup.md`; verify YAML frontmatter validity plus all `AGENTS.md` checks.
+- [x] 2.2 Create `.agents/skills/review-pr/SKILL.md` (compliant with Agent Skills Specification YAML frontmatter) defining the read-only code review rubric against `git diff origin/main...HEAD`, `AGENTS.md`, and referenced OpenSpec specs (reserving `request_changes` for genuine bugs/spec violations/missing tests and approving minor nits) and the exact `{ verdict, summary, comments }` JSON output contract; document `review-pr/SKILL.md` in `docs/repo-setup.md`; verify YAML frontmatter validity plus all `AGENTS.md` checks.
 
 ## 3. Draft PR Review Loop Integration & Architecture Docs
 

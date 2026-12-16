@@ -15,6 +15,8 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
       SKILL.md                  # Workflow skill passed explicitly via config.json (workflow_skill)
     archive-milestone/
       SKILL.md                  # Milestone archive skill passed explicitly via config.json (archive_skill)
+    review-pr/
+      SKILL.md                  # Read-only PR review skill passed explicitly via config.json (reviewer.skill)
     openspec/                   # OpenSpec core skills (when using OpenSpec)
     openspec-propose/
     openspec-apply-change/
@@ -61,6 +63,29 @@ The skill should cover:
   - no delta headers (`## ADDED Requirements`, `# Spec Delta`, …) may remain.
 - Moving each change with `git mv` to `openspec/changes/archive/YYYY-MM-DD-<name>/`.
 - The same `AGENTS.md` verification checks, a clean commit, and the same JSON output as `implement-issue` (`prUrl: null`, no `Closes #` because there is no issue). The host opens the PR on the Milestone, waits for a human to merge it, and only then closes the Milestone.
+
+### What `review-pr/SKILL.md` should cover
+
+`review-pr/SKILL.md` is the third explicitly invoked skill. When a `reviewer` is configured in `config.json`, `dumb-factory` opens the PR as a Draft and runs a read-only headless reviewer (`claude`, `antigravity`/`agy`, or `codex`) in the same worktree with this skill (from `reviewer.skill`, default `.agents/skills/review-pr/SKILL.md`), the issue, the PR URL, and the round number (`R/N`). Like the other workflow skills it is read from its configured path, needs no `.claude/skills/` symlink, and its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
+
+The skill should cover:
+
+- A strictly **read-only** boundary: never edit files, change git state (commit, checkout, stash, push, fetch), or run `gh`. Only reading files and `git diff`/`git log`/`git status`/`git show` are allowed; the host posts the comment, re-runs the coder for fixes, pushes, and promotes the PR.
+- What to inspect: `git diff origin/main...HEAD`, `AGENTS.md`, `openspec/config.yaml`, the OpenSpec proposal/design/specs/tasks referenced by the issue, tests, concurrency and race safety, error wrapping with `%w`, edge cases, and security.
+- Verdict calibration to avoid wasted fix rounds: `request_changes` only for genuine bugs, spec or `AGENTS.md` violations, security/race hazards, or missing tests; `approve` (with optional `suggestion` comments) for minor nits.
+- The exact JSON output contract parsed by `dumb-factory`:
+
+```json
+{
+  "verdict": "request_changes",
+  "summary": "Overall assessment of the PR.",
+  "comments": [
+    { "file": "internal/runner/publish.go", "line": 42, "severity": "major", "comment": "What to fix and why." }
+  ]
+}
+```
+
+`verdict` is `approve` or `request_changes`; `severity` is one of `critical`, `major`, `minor`, `suggestion` (only `suggestion` is allowed with `approve`).
 
 ### PR Milestone and Development links
 
