@@ -1,32 +1,33 @@
 ---
 name: implement-issue
 description: Implement a single GitHub issue in dumb-factory following AGENTS.md, OpenSpec specs and active changes, required Go verification checks, branch/PR workflow, and structured JSON output. Invoked explicitly by dumb-factory via workflow_skill.
-compatibility: Requires git, authenticated gh CLI, Go 1.21+, and golangci-lint v2.16.0. Intended for headless coding agents invoked by dumb-factory.
-allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(gh:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
+compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for offline/sandboxed headless coding agents invoked by dumb-factory (host handles git fetch, git push, and gh pr create).
+allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.0"
+  version: "1.1"
 ---
 
 # Implement GitHub Issue (`dumb-factory`)
 
-You are an autonomous coding agent invoked by `dumb-factory` to implement a single GitHub issue in this repository and open a pull request.
+You are an autonomous coding agent invoked by `dumb-factory` to implement a single GitHub issue locally in a sandboxed environment.
+
+**Host-orchestrated GitHub boundary:** `dumb-factory` refreshes `origin/main` before starting you and handles `git push` and `gh pr create` (including `--milestone` and `Closes #<N>`) on the host after you finish. Do **not** run `git fetch`, `git push`, or `gh` network commands inside the sandbox — focus purely on local implementation, verification, and a clean local commit on your feature branch.
 
 ## Repository Rules (Mandatory)
 
 1. Read `AGENTS.md` at the repository root and follow every rule strictly.
 2. Read `openspec/config.yaml` (if present) and respect its project constraints and artifact rules.
 3. Go standard library only — do **not** add external dependencies to `go.mod`.
-4. Never commit directly to `main`. Always create a dedicated branch from up-to-date `main`.
+4. Never commit directly to `main`. Always create a dedicated branch from `origin/main`.
 5. Never merge a pull request, never enable auto-merge, and never use `--admin`.
 6. Never commit secrets, tokens, `.env` files, or built binaries.
 
 ## Step-by-Step Workflow
 
-1. **Inspect state & sync `main`:**
+1. **Inspect state & create feature branch locally:**
    - Check `git status` and ensure the working tree is clean.
-   - Fetch latest `origin/main` and create a new branch from it:
-     - `git fetch origin main`
+   - Create a new branch directly from `origin/main` without running `git checkout main` or `git fetch` (safe in detached git worktrees and offline sandboxes):
      - `git checkout -b feat/issue-<N>-<short-slug> origin/main` (or `fix/issue-<N>-<short-slug>` for bugs).
 2. **Understand the issue, OpenSpec context, and codebase:**
    - Carefully read the issue title, body, `OpenSpec Reference`, requirements, and acceptance criteria appended below.
@@ -46,17 +47,16 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
    - `go test -race ./...`
    - `go build ./...`
    - Fix any failure before proceeding.
-5. **Commit, push, and open a Pull Request:**
-   - Stage only intended files (`git status` to verify no untracked binaries or secrets).
+5. **Commit cleanly on your feature branch:**
+   - Stage only intended files (`git status` must show zero untracked binaries, secrets, or leftover modifications after committing).
    - Commit with a clear conventional commit message (e.g. `feat: ...`, `fix: ...`).
-   - Push the branch: `git push -u origin <branch>`.
-   - Create the PR with `gh pr create`:
-     - Include `Closes #<N>` in the PR body so merging the PR automatically closes the issue.
-     - Summarize changes, note any updated OpenSpec task/spec references, and list the verification checks run.
+   - Do **not** run `git push` or `gh pr create` — `dumb-factory` pushes your branch and opens the pull request from the host.
 6. **Return the final structured JSON response:**
    - Match the required JSON schema exactly:
-     - `"status"`: `"success"` if the PR was created and all checks passed, otherwise `"failed"`.
-     - `"prUrl"`: full GitHub PR URL on success, or `null` on failure.
-     - `"branch"`: git branch name used, or `null` if no branch was created.
+     - `"status"`: `"success"` if all checks passed and the commit is clean on your feature branch, otherwise `"failed"`.
+     - `"prUrl"`: `null` (the host opens the PR after you exit).
+     - `"branch"`: exact git branch name you committed to, or `null` on failure.
+     - `"prTitle"`: concise conventional PR title (e.g. `feat: implement ...`).
+     - `"prBody"`: markdown PR body summarizing changes, verification checks run, and including `Closes #<N>`.
      - `"summary"`: concise 1–3 sentence summary of what was done (or the exact reason for failure).
-   - If the issue is ambiguous, conflicts with an OpenSpec specification, is blocked by missing permissions, or checks cannot pass, do **not** open a broken PR — return `"status": "failed"`, `"prUrl": null`, and explain the blocker clearly in `"summary"`.
+   - If the issue is ambiguous, conflicts with an OpenSpec specification, or required checks cannot pass, do **not** leave a broken commit claiming success — return `"status": "failed"`, `"prUrl": null`, and explain the blocker clearly in `"summary"`.
