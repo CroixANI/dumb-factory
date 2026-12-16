@@ -28,10 +28,36 @@
 ### 2. Best-effort `agent:<provider>` label in `PublishPR`
 - Add `CoderProvider string` to `runner.PublishOptions`. After `gh pr create` returns `prURL`, if `CoderProvider != ""`, call `AddPRLabel(opts.Repo, prURL, "agent:"+provider)` — logging a warning on error rather than failing the already-created PR.
 
-### 3. Hardening from repo-wide code review
-- Fix the cosmetic `--once` log ordering in `main.go` (don't log `"no workable open issues (--once); exiting"` before running `onIdle` lifecycle automation).
-- Fold any additional concrete findings from the pre-`0.0.5` repository-wide review into Task 3.1 before creating GitHub issues.
+Preserve existing label metadata. Attempt creation only for absent labels, tolerate concurrent creation and never use forced updates. Use distinct provider colors and reserve red for escalation.
+
+### 3. Treat agent responses as untrusted input
+
+Check error envelopes before decoding any success payload. Validate required field presence, types and allowed values for direct JSON, structured output and nested result JSON. Distinguish missing fields from nullable fields. Use a strict Codex schema with all keys required, nullable optional values and no extra properties. Preserve legacy Claude defaults and custom executable overrides.
+
+Resolve the checked-out local branch and HEAD from the worktree for issue, archive and fix runs. Reject detached, protected, dirty or mismatched state. Validate branch syntax, reject option and refspec input, verify origin against the configured repository and construct explicit push targets from validated refs. Carry the resolved branch into fixes even when the coder omitted it. Treat supplied PR URLs as hints requiring host verification before any PR action.
+
+### 4. Review the published commit
+
+Compare local HEAD to the open Draft head before each round. Record that SHA in the comment. Recheck the clean worktree, branch and SHA after review and query GitHub again immediately before Ready. On divergence or failed verification, stop promotion and request human review on the verified PR. Verify each pushed fix before starting another round. Keep public escalation reasons fixed as implemented in #55 (C3).
+
+### 5. Bound host work and aggregate outcomes
+
+Thread context through GitHub reads, polling, writes, publication and git operations. Share a stdlib command helper with per-command deadlines and bounded pipe waits. Give cleanup its own bounded context. Check cancellation after blocking calls and before dispatch or mutation. Drain worker results before cleanup. Keep normal polling and cooldown behavior in continuous mode.
+
+Track dispatch, worker and idle errors independently from whether idle reconciliation changed state. Preserve technical failures through escalation. Aggregate failures after draining the batch. Emit one final exit message and only announce backoff when a retry is scheduled.
+
+### 6. Reconcile complete GitHub state
+
+Follow REST pages and GraphQL cursors to exhaustion. Sort after collecting all pages. Retain repository identity for native references and use authoritative blocker state. Combine native and text relationships. Fall back to text only for explicitly unsupported relationships. On transient or partial results defer affected decisions and report a warning.
+
+Refresh milestone counts, state and release title immediately before closure. When archiving is enabled, refresh origin/main and verify both originally referenced and newly discovered changes after merge. Leave the milestone open on uncertainty.
 
 ## Risks / Trade-offs
 
-- **Harness sandbox differences (`agy --sandbox`, `codex -s workspace-write`)** → Both stay strictly sandboxed; host continues to perform `git fetch`, `git push`, and `gh pr create` cleanly regardless of harness network restrictions.
+- Separate GitHub reads and writes leave a small race window. Keep verification adjacent to mutation.
+- Full pagination increases API usage. Defer on rate limits and avoid tight retries.
+- Harness permissions differ. Keep network publication on the host.
+
+## Scope boundaries
+
+PR #55 already covers C3. Defer interrupted Draft recovery (M9) to 0.0.6 and partial publication recovery (M7) to 0.0.7. CI path filters and inter-process locking are separate work.

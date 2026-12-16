@@ -10,7 +10,9 @@ In `release/0.0.4`, `SubprocessReviewer` gained multi-harness support (`claude`,
 - Forward `cfg.Coder.EffectiveProvider()` in `main.go` and `lifecycle.go` (for both issue implementation and Milestone archive runs).
 - Add automatic PR attribution in host-side `runner.PublishPR`: apply an `agent:<provider>` label (e.g. `agent:claude`, `agent:antigravity`, `agent:codex`, created best-effort if missing) to every PR published by `dumb-factory`.
 - Update `.agents/skills/implement-issue/SKILL.md` and `.agents/skills/archive-milestone/SKILL.md` to include a `Co-Authored-By` git commit trailer matching the active coding agent so commit history displays dual avatars on GitHub.
-- Incorporate any hardening fixes surfaced by the pre-`0.0.5` repository-wide code review (such as `--once` idle log ordering in `main.go`).
+- Validate agent output, publication targets and the exact commit reviewed before promoting a Draft.
+- Bound host commands, paginate GitHub data and recheck release eligibility immediately before closure.
+- **BREAKING** for scripts relying on unconditional success. `--once` returns 1 for failed batches and logs exit after idle work.
 
 ## Capabilities
 
@@ -19,7 +21,11 @@ In `release/0.0.4`, `SubprocessReviewer` gained multi-harness support (`claude`,
 - `pr-attribution`: Host-applied `agent:<provider>` PR labels and commit `Co-Authored-By` trailers so agent-authored PRs and commits are immediately identifiable in GitHub lists and git history.
 
 ### Modified Capabilities
-<!-- No existing spec requirements are broken. -->
+- `automated-pr-review` — validate verdicts and bind decisions to the published commit.
+- `issue-claim-tracking` — validate publication and discover claims and blockers across pages.
+- `worker-pool` — bound cancellation and report batch outcomes.
+- `feature-auto-close` — require complete child discovery.
+- `milestone-auto-release` — recheck release state and archive results.
 
 ## Impact
 
@@ -27,3 +33,4 @@ In `release/0.0.4`, `SubprocessReviewer` gained multi-harness support (`claude`,
 - `internal/runner/publish.go` & `internal/runner/publish_test.go`: optional `CoderProvider` on `PublishOptions` applying `agent:<provider>` label via `AddPRLabel`.
 - `main.go` & `lifecycle.go`: pass `Provider: cfg.Coder.EffectiveProvider()` to `SubprocessCoder` and `CoderProvider` to `PublishPR`; clean up `--once` idle log ordering.
 - `.agents/skills/implement-issue/SKILL.md`, `.agents/skills/archive-milestone/SKILL.md`, `docs/architecture.md`, `docs/tool-setup.md`.
+- Host command execution, scheduler, review loop, GitHub queries and lifecycle tests. No configuration migration or new dependencies.

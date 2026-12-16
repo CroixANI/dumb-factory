@@ -24,3 +24,14 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name
 - **THEN** `SubprocessCoder.Run` returns a clear error naming the unsupported provider without spawning a broken subprocess
+
+### Requirement: Consistent coder results across workflows
+The host SHALL use the configured provider for implementation, review fixes and archival and validate direct, structured and nested JSON before acting.
+
+#### Scenario: Failed envelope or incomplete coder response
+- **WHEN** an error envelope contains success data or a required status, prUrl or summary field is absent or invalid
+- **THEN** the host rejects the response without publishing and retains diagnostics locally
+
+#### Scenario: Local implementation awaiting host publication
+- **WHEN** a valid success payload contains an explicit null prUrl
+- **THEN** the host proceeds to local branch verification for publication
