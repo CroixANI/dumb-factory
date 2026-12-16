@@ -26,6 +26,10 @@ const DefaultPollInterval = 30
 // DefaultSlots is the default number of parallel worker slots.
 const DefaultSlots = 1
 
+// DefaultArchiveSkill is the default relative path inside the repo to the
+// skill file used to archive OpenSpec changes for a completed Milestone.
+const DefaultArchiveSkill = ".agents/skills/archive-milestone/SKILL.md"
+
 // Config holds all persistent settings for dumb-factory.
 type Config struct {
 	Repo          string `json:"repo"`                  // "owner/repo"
@@ -35,6 +39,20 @@ type Config struct {
 	IssueLabel    string `json:"issue_label,omitempty"` // optional label filter (e.g. "agent:ready")
 	LogDir        string `json:"log_dir,omitempty"`     // directory for per-run coder transcripts
 	Slots         int    `json:"slots,omitempty"`       // number of parallel worker slots (default 1)
+
+	// Opt-in lifecycle automation (all disabled by default).
+	AutoCloseFeatures   bool   `json:"auto_close_features,omitempty"`   // close type:feature issues once all child tasks are closed
+	AutoCloseMilestone  bool   `json:"auto_close_milestone,omitempty"`  // close completed release/* Milestones
+	AutoArchiveOpenSpec bool   `json:"auto_archive_openspec,omitempty"` // archive active OpenSpec changes via PR before closing a Milestone
+	ArchiveSkill        string `json:"archive_skill,omitempty"`         // relative path inside repo to the archive skill file
+}
+
+// EffectiveArchiveSkill returns the trimmed ArchiveSkill, or DefaultArchiveSkill when empty.
+func (c *Config) EffectiveArchiveSkill() string {
+	if s := strings.TrimSpace(c.ArchiveSkill); s != "" {
+		return s
+	}
+	return DefaultArchiveSkill
 }
 
 // EffectivePollInterval returns PollInterval if positive, or DefaultPollInterval.

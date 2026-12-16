@@ -28,6 +28,11 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 		IssueLabel:    "agent:ready",
 		LogDir:        "/tmp/df-logs",
 		Slots:         3,
+
+		AutoCloseFeatures:   true,
+		AutoCloseMilestone:  true,
+		AutoArchiveOpenSpec: true,
+		ArchiveSkill:        ".agents/skills/custom-archive/SKILL.md",
 	}
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save error: %v", err)
@@ -120,5 +125,69 @@ func TestLoadWithoutSlotsIsBackwardsCompatible(t *testing.T) {
 	}
 	if strings.Contains(string(data), "slots") {
 		t.Errorf("expected slots to be omitted, got:\n%s", data)
+	}
+}
+
+func TestEffectiveArchiveSkill(t *testing.T) {
+	tests := []struct {
+		name  string
+		skill string
+		want  string
+	}{
+		{"empty", "", DefaultArchiveSkill},
+		{"whitespace", "  \t\n", DefaultArchiveSkill},
+		{"custom", "skills/archive.md", "skills/archive.md"},
+		{"trimmed", "  skills/archive.md  ", "skills/archive.md"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &Config{ArchiveSkill: tc.skill}
+			if got := cfg.EffectiveArchiveSkill(); got != tc.want {
+				t.Errorf("EffectiveArchiveSkill() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestLifecycleFlagsDefaultFalse(t *testing.T) {
+	cfg := &Config{}
+	if cfg.AutoCloseFeatures || cfg.AutoCloseMilestone || cfg.AutoArchiveOpenSpec {
+		t.Errorf("expected lifecycle flags to default to false, got %+v", cfg)
+	}
+}
+
+func TestLoadWithoutLifecycleFieldsIsBackwardsCompatible(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	legacy := `{"repo":"o/r","coder":"claude","workflow_skill":"s.md","poll_interval":30,"slots":2}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("write legacy config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load legacy config: %v", err)
+	}
+	if cfg.AutoCloseFeatures || cfg.AutoCloseMilestone || cfg.AutoArchiveOpenSpec {
+		t.Errorf("expected lifecycle flags false when omitted, got %+v", cfg)
+	}
+	if cfg.ArchiveSkill != "" {
+		t.Errorf("ArchiveSkill = %q, want empty when omitted", cfg.ArchiveSkill)
+	}
+	if got := cfg.EffectiveArchiveSkill(); got != DefaultArchiveSkill {
+		t.Errorf("EffectiveArchiveSkill() = %q, want %q", got, DefaultArchiveSkill)
+	}
+
+	// Saving a config without lifecycle settings must omit the fields.
+	out := filepath.Join(t.TempDir(), "out.json")
+	if err := Save(out, &Config{Repo: "o/r"}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read saved config: %v", err)
+	}
+	for _, key := range []string{"auto_close_features", "auto_close_milestone", "auto_archive_openspec", "archive_skill"} {
+		if strings.Contains(string(data), key) {
+			t.Errorf("expected %s to be omitted, got:\n%s", key, data)
+		}
 	}
 }

@@ -89,6 +89,21 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory where full per-run coder transcripts (`stdout`, `stderr`, args, duration, errors) are written with `0600` permissions. |
 | `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. Can be overridden per run with the upcoming `--slots` flag. With more than one slot, coder `stderr` is written only to the per-run transcript in `log_dir` (not to the terminal) to avoid interleaved output. |
+| `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
+| `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
+| `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
+| `archive_skill` | No | `.agents/skills/archive-milestone/SKILL.md` | Relative path inside the target repo to the skill file used to archive OpenSpec changes for a completed Milestone. Empty or whitespace falls back to the default. |
+
+All lifecycle flags default to `false`, so existing `config.json` files keep working unchanged. Example enabling them:
+
+```json
+{
+  "auto_close_features": true,
+  "auto_close_milestone": true,
+  "auto_archive_openspec": true,
+  "archive_skill": ".agents/skills/archive-milestone/SKILL.md"
+}
+```
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
 
