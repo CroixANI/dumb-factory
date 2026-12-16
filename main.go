@@ -111,7 +111,9 @@ func run() int {
 
 	logger.Info("dumb-factory started",
 		"repo", cfg.Repo,
-		"coder", cfg.Coder,
+		"coder", cfg.Coder.EffectiveBinary(),
+		"coder_provider", cfg.Coder.EffectiveProvider(),
+		"reviewer_enabled", cfg.Reviewer.Enabled(),
 		"workflow_skill", cfg.WorkflowSkill,
 		"repo_root", repoRoot,
 		"runtime_dir", wm.RuntimeRoot(),
@@ -461,7 +463,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	logger.Info("prepared worktree", "worktree", dir)
 
 	coder := &runner.SubprocessCoder{
-		Binary:         w.cfg.Coder,
+		Binary:         w.cfg.Coder.EffectiveBinary(),
 		LogDir:         w.logDir,
 		RunLabel:       fmt.Sprintf("issue-%d", issue.Number),
 		Logger:         logger,
