@@ -61,3 +61,11 @@ Refresh milestone counts, state and release title immediately before closure. Wh
 ## Scope boundaries
 
 PR #55 already covers C3. Defer interrupted Draft recovery (M9) to 0.0.6 and partial publication recovery (M7) to 0.0.7. CI path filters and inter-process locking are separate work.
+
+## Conflict recovery during publication and merge waiting
+
+The host fetches main and checks the exact candidate against the refreshed base using a non-mutating three-way merge check (for example, git merge-tree --write-tree). Distinguish conflicts from command failures. Before publishing, handing off for review or marking Ready, require a clean result for the current pair of commits. An outdated branch alone is insufficient evidence of a conflict.
+
+Poll PR state, head, base and mergeability together. Handle merged and closed first. Retry unknown or unavailable results with bounded backoff. On confirmed conflict, verify ownership and unchanged head, return a Ready PR to Draft and have the coder integrate the fetched base locally on the existing branch. Preserve independent edits such as adjacent task completions. Run all repository checks, verify the resolved tree and push normally from the host. Never force push, merge the PR or edit a human-owned branch. Invalidate previous approval and repeat configured review on the new SHA.
+
+Use the same path for issue and archive PRs. During idle reconciliation, detect tracked factory PRs returned to Ready after a released slot. Deduplicate by PR and head across active watchers. Keep explicit human handoffs paused. Bound repair attempts separately from review rounds and escalate on exhaustion, unsafe state or ambiguous resolution. Honor cancellation throughout.

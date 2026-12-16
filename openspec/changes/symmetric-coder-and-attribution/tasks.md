@@ -20,3 +20,7 @@ Each checkbox maps to one GitHub Task. Dependencies below refer to task IDs. Run
 - [ ] 3.4 After 3.3, revalidate milestone eligibility and archive results before closure (M4). Test reopened issues, renamed milestones, remaining or new changes, refresh failures and successful closure.
 - [ ] 3.5 After 3.3, paginate issue, PR, milestone and relationship queries and defer decisions on incomplete data (M2, M3). Test late-page dependencies, claims, children and archive references, transient failures and unsupported native fields.
 - [ ] 3.6 After 3.4 and 3.5, aggregate single-batch results and document exit codes (M8). Test empty, mixed, escalated, failed fetch, failed idle and invalid argument cases. Verify continuous mode retries remain unchanged.
+
+## 4. Conflict recovery
+
+- [ ] 4.1 After 3.6, check mergeability before publication, review and Ready, then monitor through merge and route conflicts to the coder. Cover issue and archive PRs, resumed monitoring after slot release, bounded repair, cancellation, stale heads and re-review. Reproduce the adjacent task checkbox conflict from PRs #68 and #70 using local git fixtures.

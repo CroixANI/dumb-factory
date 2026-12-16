@@ -27,3 +27,29 @@ The scheduler SHALL consider all pages of open issues, PRs and native blockers a
 #### Scenario: Relationship data unavailable
 - **WHEN** a query fails transiently or returns incomplete data
 - **THEN** the host warns and defers affected work, using text alone only for explicitly unsupported native relationships
+
+### Requirement: Conflict-free publication and handoff
+The host SHALL verify mergeability against the current base before publishing an issue or archive branch, sending it for review or promoting a Draft. A confirmed conflict SHALL return the work to the coder.
+
+#### Scenario: Adjacent task completions collide
+- **WHEN** parallel branches mark adjacent OpenSpec tasks complete and one merges first
+- **THEN** the host withholds publication or handoff until the coder preserves both completions and verification passes
+
+#### Scenario: Clean branch behind main
+- **WHEN** main advances without a merge conflict
+- **THEN** the host permits handoff without a repair cycle
+
+### Requirement: Monitor and repair conflicts until merge
+The host SHALL monitor open factory PRs during merge waiting and resume monitoring tracked Ready PRs after slot release without dispatching duplicate workers.
+
+#### Scenario: Main advances after approval
+- **WHEN** a monitored PR becomes conflicting
+- **THEN** the host returns it to Draft, routes the conflict to the coder on the same branch, verifies the resolution and pushes without force, then repeats configured review on the new head before Ready
+
+#### Scenario: Inconclusive check or terminal state
+- **WHEN** mergeability is unknown or a query fails
+- **THEN** the host retries with backoff without promoting or starting repair, and stops on closure, merge or cancellation
+
+#### Scenario: Unsafe or repeated repair
+- **WHEN** the head changes externally, ownership is uncertain, resolution requires human judgment or the repair budget is exhausted
+- **THEN** the host stops automated writes to the branch and reports the need for human intervention without overwriting work
