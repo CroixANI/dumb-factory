@@ -11,7 +11,7 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 
 #### Scenario: Antigravity (`agy`) read-only review invocation
 - **WHEN** reviewer provider is `antigravity` or `agy`
-- **THEN** the reviewer runs `agy -p --output-format json --json-schema <schema> --mode plan --sandbox` (adding `--model` and `--effort` when configured) with the review prompt on `stdin`
+- **THEN** the reviewer runs `agy -p=<prompt> --output-format json --json-schema <schema> --mode plan --sandbox` (adding `--model` and `--effort` when configured) with the entire prompt in one argument
 
 #### Scenario: Codex (`codex`) read-only review invocation
 - **WHEN** reviewer provider is `codex`

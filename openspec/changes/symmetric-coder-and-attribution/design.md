@@ -22,7 +22,7 @@
 - Share `normalizeProvider`, `writeTempSchema`, and heartbeat/log helpers between `coder.go` and `reviewer.go` inside `package runner`.
 - Verified headless write-capable flags:
   - `claude`: `-p --output-format json --json-schema <schema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200` (+ `--model`, `--effort`).
-  - `antigravity` / `agy`: `-p --output-format json --json-schema <schema> --mode accept-edits --sandbox` (+ `--model`, `--effort`).
+  - `antigravity` / `agy`: `-p=<prompt> --output-format json --json-schema <schema> --mode accept-edits --sandbox` (+ `--model`, `--effort`).
   - `codex`: `codex exec -s workspace-write --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir>` (+ `--model`) + `-`.
 
 ### 2. Best-effort `agent:<provider>` label in `PublishPR`

@@ -15,7 +15,7 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 
 #### Scenario: Antigravity (`agy`) coder invocation
 - **WHEN** `coder.provider` resolves to `antigravity` or `agy`
-- **THEN** `SubprocessCoder` invokes `agy -p --output-format json --json-schema <coderSchema> --mode accept-edits --sandbox` (plus `--model` and `--effort` when configured) with the prompt on `stdin`
+- **THEN** `SubprocessCoder` invokes `agy -p=<prompt> --output-format json --json-schema <coderSchema> --mode accept-edits --sandbox` (plus `--model` and `--effort` when configured) with the entire prompt in one argument
 
 #### Scenario: Codex coder invocation
 - **WHEN** `coder.provider` resolves to `codex`

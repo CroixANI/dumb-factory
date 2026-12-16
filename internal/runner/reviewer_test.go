@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -85,8 +86,8 @@ func TestReviewerBuildInvocationAntigravity(t *testing.T) {
 			if inv.binary != "agy" || inv.provider != "antigravity" {
 				t.Errorf("unexpected invocation: %+v", inv)
 			}
-			if inv.args[0] != "-p" || !hasFlag(inv.args, "--sandbox") {
-				t.Errorf("missing -p/--sandbox: %v", inv.args)
+			if hasFlag(inv.args, "-p") || !hasFlag(inv.args, "--sandbox") {
+				t.Errorf("unexpected bare -p or missing --sandbox: %v", inv.args)
 			}
 			for _, pair := range [][2]string{
 				{"--output-format", "json"},
@@ -401,5 +402,43 @@ exit 2
 	}
 	if !strings.Contains(string(logBytes), "unknown flag --mode") {
 		t.Errorf("log missing stderr:\n%s", logBytes)
+	}
+}
+
+func TestAgyReviewPromptArgument(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX shell")
+	}
+	dir := t.TempDir()
+	const prompt = "--private-marker 'quoted' $HOME\nsecond line"
+	script := writeFakeBinary(t, dir, "agy", `#!/bin/sh
+set -eu
+[ -z "$(cat)" ] || exit 2
+count=0
+for arg do
+ case "$arg" in
+ -p) exit 2 ;;
+ -p=*) count=$((count+1)); printf '%s' "${arg#-p=}" > received ;;
+ esac
+done
+[ "$count" = 1 ] || exit 2
+echo '{"status":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}'
+`)
+	var debug strings.Builder
+	r := &SubprocessReviewer{Binary: script, LogDir: dir, Model: "model", Effort: "high", Logger: slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	res, err := r.Review(context.Background(), prompt, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "received"))
+	if err != nil || string(got) != prompt || res.Verdict != VerdictApprove {
+		t.Fatalf("prompt=%q verdict=%q err=%v", got, res.Verdict, err)
+	}
+	log, err := os.ReadFile(res.LogFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(debug.String()+string(log), "private-marker") {
+		t.Fatal("prompt leaked into logged arguments")
 	}
 }

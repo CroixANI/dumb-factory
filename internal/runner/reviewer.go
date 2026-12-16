@@ -147,7 +147,6 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*reviewInvocation,
 			inv.binary = "agy"
 		}
 		inv.args = appendModelEffort([]string{
-			"-p",
 			"--output-format", "json",
 			"--json-schema", reviewJSONSchema,
 			"--mode", "plan",
@@ -186,7 +185,7 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*reviewInvocation,
 	return inv, nil
 }
 
-// Review runs the reviewer harness with the prompt on stdin and returns its
+// Review runs the reviewer harness with the supplied prompt and returns its
 // parsed verdict. It enforces ReviewerTimeout via a context deadline.
 func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string) (*ReviewResult, error) {
 	logger := r.Logger
@@ -217,7 +216,12 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	logger.Debug("reviewer subprocess arguments", "args", inv.args)
 
 	cmd := exec.CommandContext(runCtx, inv.binary, inv.args...)
-	cmd.Stdin = strings.NewReader(prompt)
+	if inv.provider == ReviewerProviderAntigravity {
+		// agy requires a value for -p. Keep the prompt out of inv.args (debug and transcript).
+		cmd.Args = append(cmd.Args, "-p="+prompt)
+	} else {
+		cmd.Stdin = strings.NewReader(prompt)
+	}
 	cmd.Dir = workDir
 
 	var stdoutBuf, stderrBuf bytes.Buffer
@@ -295,7 +299,7 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 }
 
 // reviewEnvelope mirrors the JSON envelope produced by `claude -p
-// --output-format json` / `agy -p --output-format json`, plus direct
+// --output-format json` / `agy --output-format json -p=<prompt>`, plus direct
 // ReviewResult fields for harnesses (codex -o) that emit the object itself.
 type reviewEnvelope struct {
 	Type             string          `json:"type"`
