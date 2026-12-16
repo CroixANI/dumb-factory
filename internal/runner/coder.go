@@ -61,6 +61,10 @@ type SubprocessCoder struct {
 	Binary string
 	// AllowedTools overrides DefaultAllowedTools when non-empty.
 	AllowedTools string
+	// Model, when non-empty, is forwarded to the coder CLI as --model.
+	Model string
+	// Effort, when non-empty, is forwarded to the coder CLI as --effort.
+	Effort string
 	// LogDir, when non-empty, receives a timestamped transcript file per run.
 	LogDir string
 	// RunLabel is an optional tag included in log filenames (e.g. "issue-5").
@@ -81,22 +85,10 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		logger = slog.Default()
 	}
 
-	allowedTools := s.AllowedTools
-	if allowedTools == "" {
-		allowedTools = DefaultAllowedTools
-	}
-
 	runCtx, cancel := context.WithTimeout(ctx, CoderTimeout)
 	defer cancel()
 
-	args := []string{
-		"-p",
-		"--output-format", "json",
-		"--json-schema", coderJSONSchema,
-		"--permission-mode", "acceptEdits",
-		"--allowedTools", allowedTools,
-		"--max-turns", "200",
-	}
+	args := s.buildArgs()
 
 	startedAt := time.Now()
 	logger.Info("starting coder subprocess",
@@ -175,6 +167,35 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		resp.DurationMS = elapsed.Milliseconds()
 	}
 	return resp, nil
+}
+
+// buildArgs returns the CLI arguments for a coder run, forwarding optional
+// Model and Effort settings only when configured.
+func (s *SubprocessCoder) buildArgs() []string {
+	allowedTools := s.AllowedTools
+	if allowedTools == "" {
+		allowedTools = DefaultAllowedTools
+	}
+	args := []string{
+		"-p",
+		"--output-format", "json",
+		"--json-schema", coderJSONSchema,
+		"--permission-mode", "acceptEdits",
+		"--allowedTools", allowedTools,
+		"--max-turns", "200",
+	}
+	return appendModelEffort(args, s.Model, s.Effort)
+}
+
+// appendModelEffort appends --model and --effort flags when non-empty.
+func appendModelEffort(args []string, model, effort string) []string {
+	if model != "" {
+		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		args = append(args, "--effort", effort)
+	}
+	return args
 }
 
 // claudeEnvelope mirrors the JSON envelope produced by `claude -p --output-format json`.
