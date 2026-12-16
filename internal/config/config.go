@@ -23,6 +23,9 @@ const DefaultLogDir = "~/.local/state/dumb-factory/logs"
 // DefaultPollInterval is the default number of seconds between polling cycles.
 const DefaultPollInterval = 30
 
+// DefaultSlots is the default number of parallel worker slots.
+const DefaultSlots = 1
+
 // Config holds all persistent settings for dumb-factory.
 type Config struct {
 	Repo          string `json:"repo"`                  // "owner/repo"
@@ -31,6 +34,7 @@ type Config struct {
 	PollInterval  int    `json:"poll_interval"`         // seconds between issue polls
 	IssueLabel    string `json:"issue_label,omitempty"` // optional label filter (e.g. "agent:ready")
 	LogDir        string `json:"log_dir,omitempty"`     // directory for per-run coder transcripts
+	Slots         int    `json:"slots,omitempty"`       // number of parallel worker slots (default 1)
 }
 
 // EffectivePollInterval returns PollInterval if positive, or DefaultPollInterval.
@@ -39,6 +43,14 @@ func (c *Config) EffectivePollInterval() int {
 		return DefaultPollInterval
 	}
 	return c.PollInterval
+}
+
+// EffectiveSlots returns Slots if positive, or DefaultSlots.
+func (c *Config) EffectiveSlots() int {
+	if c.Slots <= 0 {
+		return DefaultSlots
+	}
+	return c.Slots
 }
 
 // EffectiveLogDir returns the expanded log directory path, falling back to DefaultLogDir.
@@ -90,6 +102,7 @@ func RunSetup(path string) (*Config, error) {
 	cfg := Config{
 		PollInterval: DefaultPollInterval,
 		LogDir:       DefaultLogDir,
+		Slots:        DefaultSlots,
 	}
 
 	cfg.Repo = readLine(r, "GitHub repo (owner/repo): ")
@@ -104,6 +117,15 @@ func RunSetup(path string) (*Config, error) {
 			return nil, fmt.Errorf("invalid poll interval %q", raw)
 		}
 		cfg.PollInterval = n
+	}
+
+	raw = readLine(r, fmt.Sprintf("Parallel worker slots [%d]: ", cfg.Slots))
+	if raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			return nil, fmt.Errorf("invalid slots %q (must be an integer >= 1)", raw)
+		}
+		cfg.Slots = n
 	}
 
 	if err := Save(path, &cfg); err != nil {

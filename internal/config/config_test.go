@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -26,6 +27,7 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 		PollInterval:  45,
 		IssueLabel:    "agent:ready",
 		LogDir:        "/tmp/df-logs",
+		Slots:         3,
 	}
 	if err := Save(path, want); err != nil {
 		t.Fatalf("Save error: %v", err)
@@ -69,5 +71,54 @@ func TestEffectiveDefaults(t *testing.T) {
 	cfg.LogDir = "/var/tmp/custom-logs"
 	if got := cfg.EffectiveLogDir(); got != "/var/tmp/custom-logs" {
 		t.Errorf("EffectiveLogDir() = %q, want /var/tmp/custom-logs", got)
+	}
+}
+
+func TestEffectiveSlots(t *testing.T) {
+	tests := []struct {
+		slots int
+		want  int
+	}{
+		{0, DefaultSlots},
+		{-2, DefaultSlots},
+		{1, 1},
+		{4, 4},
+	}
+	for _, tc := range tests {
+		cfg := &Config{Slots: tc.slots}
+		if got := cfg.EffectiveSlots(); got != tc.want {
+			t.Errorf("EffectiveSlots() with Slots=%d = %d, want %d", tc.slots, got, tc.want)
+		}
+	}
+}
+
+func TestLoadWithoutSlotsIsBackwardsCompatible(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	legacy := `{"repo":"o/r","coder":"claude","workflow_skill":"s.md","poll_interval":30}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatalf("write legacy config: %v", err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load legacy config: %v", err)
+	}
+	if cfg.Slots != 0 {
+		t.Errorf("Slots = %d, want 0 when omitted", cfg.Slots)
+	}
+	if got := cfg.EffectiveSlots(); got != DefaultSlots {
+		t.Errorf("EffectiveSlots() = %d, want %d", got, DefaultSlots)
+	}
+
+	// Saving a config without slots must omit the field.
+	out := filepath.Join(t.TempDir(), "out.json")
+	if err := Save(out, &Config{Repo: "o/r"}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	data, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatalf("read saved config: %v", err)
+	}
+	if strings.Contains(string(data), "slots") {
+		t.Errorf("expected slots to be omitted, got:\n%s", data)
 	}
 }

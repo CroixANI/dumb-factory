@@ -65,6 +65,10 @@ type SubprocessCoder struct {
 	RunLabel string
 	// Logger receives structured run logs. Uses slog.Default() when nil.
 	Logger *slog.Logger
+	// SuppressStderr, when true, captures coder stderr only into the run log
+	// buffer (saved under LogDir) instead of also streaming it to os.Stderr.
+	// Multi-slot runs set this to avoid interleaved terminal output.
+	SuppressStderr bool
 }
 
 // Run invokes the coder binary with the prompt on stdin and returns its parsed
@@ -107,7 +111,11 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 
 	var stdoutBuf, stderrBuf bytes.Buffer
 	cmd.Stdout = &stdoutBuf
-	cmd.Stderr = io.MultiWriter(os.Stderr, &stderrBuf) // stream live and capture for run log
+	if s.SuppressStderr {
+		cmd.Stderr = &stderrBuf // capture only for run log
+	} else {
+		cmd.Stderr = io.MultiWriter(os.Stderr, &stderrBuf) // stream live and capture for run log
+	}
 
 	done := make(chan struct{})
 	go func() {
