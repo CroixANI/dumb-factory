@@ -1,0 +1,262 @@
+// Package git manages the per-process runtime directory of dumb-factory and
+// the isolated, detached git worktrees used to run coders on individual
+// issues concurrently without touching the repository's primary checkout.
+package git
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	// appDirName is the directory created under the user cache directory.
+	appDirName = "dumb-factory"
+	// worktreesDirName is the runtime root subdirectory holding worktrees.
+	worktreesDirName = "worktrees"
+	// runTimestampLayout formats the run directory timestamp (YYYYMMDD-HHMMSS).
+	runTimestampLayout = "20060102-150405"
+	// dirPerm is the owner-only permission applied to runtime directories.
+	dirPerm os.FileMode = 0o700
+	// originMainRef is the remote-tracking ref worktrees are based on.
+	originMainRef = "refs/remotes/origin/main"
+)
+
+// WorktreeManager owns a per-process runtime root and creates/removes
+// detached git worktrees for individual issues. Git commands that mutate the
+// shared .git directory (fetch, worktree add/remove/prune) are serialized by
+// an internal mutex so concurrent workers never race on git lock files.
+type WorktreeManager struct {
+	repoDir      string
+	runtimeRoot  string
+	worktreesDir string
+
+	mu sync.Mutex
+}
+
+// NewWorktreeManager allocates the per-process runtime root at
+// <os.UserCacheDir()>/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>/
+// (falling back to os.TempDir() only if os.UserCacheDir() fails), creates its
+// worktrees/ subdirectory with 0700 permissions, and returns a manager for the
+// git repository at repoDir.
+func NewWorktreeManager(repoDir, owner, repo string) (*WorktreeManager, error) {
+	return newWorktreeManager(repoDir, runtimeBaseDir(), owner, repo, time.Now(), os.Getpid())
+}
+
+// runtimeBaseDir returns os.UserCacheDir(), or os.TempDir() if the user cache
+// directory cannot be resolved.
+func runtimeBaseDir() string {
+	base, err := os.UserCacheDir()
+	if err != nil || base == "" {
+		return os.TempDir()
+	}
+	return base
+}
+
+// newWorktreeManager is the testable constructor behind NewWorktreeManager.
+func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid int) (*WorktreeManager, error) {
+	if strings.TrimSpace(repoDir) == "" {
+		return nil, errors.New("repository directory is empty")
+	}
+	absRepo, err := filepath.Abs(repoDir)
+	if err != nil {
+		return nil, fmt.Errorf("resolve repository directory: %w", err)
+	}
+
+	repoKey := sanitizeSegment(owner) + "-" + sanitizeSegment(repo)
+	runName := now.Format(runTimestampLayout) + "-pid-" + strconv.Itoa(pid)
+	root := filepath.Join(baseDir, appDirName, repoKey, runName)
+	worktrees := filepath.Join(root, worktreesDirName)
+
+	if err := os.MkdirAll(worktrees, dirPerm); err != nil {
+		return nil, fmt.Errorf("create runtime directory %s: %w", worktrees, err)
+	}
+	// MkdirAll is subject to umask and leaves pre-existing parents untouched;
+	// enforce owner-only permissions on the directories this process owns.
+	for _, dir := range []string{root, worktrees} {
+		if err := os.Chmod(dir, dirPerm); err != nil {
+			return nil, fmt.Errorf("set permissions on %s: %w", dir, err)
+		}
+	}
+
+	return &WorktreeManager{
+		repoDir:      absRepo,
+		runtimeRoot:  root,
+		worktreesDir: worktrees,
+	}, nil
+}
+
+// RuntimeRoot returns this process's run directory
+// (<...>/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>).
+func (m *WorktreeManager) RuntimeRoot() string { return m.runtimeRoot }
+
+// WorktreesDir returns the directory holding per-issue worktrees.
+func (m *WorktreeManager) WorktreesDir() string { return m.worktreesDir }
+
+// WorktreePath returns the worktree path used for the given issue number.
+func (m *WorktreeManager) WorktreePath(issueNumber int) string {
+	return filepath.Join(m.worktreesDir, "issue-"+strconv.Itoa(issueNumber))
+}
+
+// Prune runs `git worktree prune` on the repository to clear stale worktree
+// metadata (e.g. left behind by previously crashed processes).
+func (m *WorktreeManager) Prune() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.pruneLocked(context.Background())
+}
+
+// Prepare fetches origin main (falling back to local HEAD only if origin/main
+// does not exist) and creates a detached worktree for the issue at
+// <WorktreesDir>/issue-<N>. It returns the worktree path.
+func (m *WorktreeManager) Prepare(ctx context.Context, issueNumber int) (string, error) {
+	if issueNumber <= 0 {
+		return "", fmt.Errorf("invalid issue number %d", issueNumber)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	baseRef, err := m.resolveBaseRefLocked(ctx)
+	if err != nil {
+		return "", err
+	}
+
+	path := m.WorktreePath(issueNumber)
+	if _, statErr := os.Stat(path); statErr == nil {
+		// A leftover worktree for the same issue in this run: start fresh.
+		if err := m.removeLocked(ctx, path); err != nil {
+			return "", err
+		}
+	}
+
+	if _, err := m.git(ctx, "worktree", "add", "--detach", path, baseRef); err != nil {
+		return "", fmt.Errorf("git worktree add for issue #%d: %w", issueNumber, err)
+	}
+	return path, nil
+}
+
+// Cleanup removes the issue's worktree via `git worktree remove --force`,
+// falls back to os.RemoveAll, and prunes stale worktree metadata. It is a
+// no-op if the worktree does not exist.
+func (m *WorktreeManager) Cleanup(issueNumber int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.removeLocked(context.Background(), m.WorktreePath(issueNumber))
+}
+
+// Close removes this process's run directory (and any worktrees still inside
+// it) without touching sibling run directories, then prunes worktree metadata.
+func (m *WorktreeManager) Close() error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	var errs []error
+	if err := os.RemoveAll(m.runtimeRoot); err != nil {
+		errs = append(errs, fmt.Errorf("remove runtime directory %s: %w", m.runtimeRoot, err))
+	}
+	if err := m.pruneLocked(context.Background()); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// resolveBaseRefLocked fetches origin main and returns the ref to base new
+// worktrees on. If the fetch fails and origin/main does not exist locally, it
+// falls back to HEAD; if origin/main exists but cannot be refreshed, the fetch
+// error is returned rather than silently using a stale base.
+func (m *WorktreeManager) resolveBaseRefLocked(ctx context.Context) (string, error) {
+	_, fetchErr := m.git(ctx, "fetch", "origin", "main")
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return "", fmt.Errorf("git fetch origin main: %w", ctxErr)
+	}
+	if fetchErr == nil {
+		return originMainRef, nil
+	}
+	if _, err := m.git(ctx, "rev-parse", "--verify", "--quiet", originMainRef+"^{commit}"); err == nil {
+		return "", fmt.Errorf("git fetch origin main: %w", fetchErr)
+	}
+	if _, err := m.git(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+		return "", fmt.Errorf("origin/main does not exist and HEAD is not a valid commit: %w", err)
+	}
+	return "HEAD", nil
+}
+
+// removeLocked removes the worktree at path and prunes metadata. The caller
+// must hold m.mu.
+func (m *WorktreeManager) removeLocked(ctx context.Context, path string) error {
+	var errs []error
+	if _, err := os.Stat(path); err == nil {
+		if _, err := m.git(ctx, "worktree", "remove", "--force", path); err != nil {
+			// Fall back to deleting the directory; metadata is pruned below.
+			if rmErr := os.RemoveAll(path); rmErr != nil {
+				errs = append(errs, fmt.Errorf("remove worktree %s: %w", path, rmErr))
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		errs = append(errs, fmt.Errorf("stat worktree %s: %w", path, err))
+	}
+	if err := m.pruneLocked(ctx); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+// pruneLocked runs `git worktree prune`. The caller must hold m.mu.
+func (m *WorktreeManager) pruneLocked(ctx context.Context) error {
+	if _, err := m.git(ctx, "worktree", "prune"); err != nil {
+		return fmt.Errorf("git worktree prune: %w", err)
+	}
+	return nil
+}
+
+// git runs a git command in the repository directory and returns trimmed
+// stdout. Errors include trimmed stderr.
+func (m *WorktreeManager) git(ctx context.Context, args ...string) (string, error) {
+	fullArgs := append([]string{"-C", m.repoDir}, args...)
+	cmd := exec.CommandContext(ctx, "git", fullArgs...)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(stdout.String()), nil
+}
+
+// sanitizeSegment converts an owner or repository name into a single safe
+// path segment: characters outside [A-Za-z0-9._-] become '_', leading and
+// trailing dots are replaced (preventing "." and ".." traversal), and empty
+// input yields
+// "unknown".
+func sanitizeSegment(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_', r == '.':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	out := b.String()
+	if trimmed := strings.TrimLeft(out, "."); len(trimmed) != len(out) {
+		out = strings.Repeat("_", len(out)-len(trimmed)) + trimmed
+	}
+	// Windows silently strips trailing dots from path segments.
+	if trimmed := strings.TrimRight(out, "."); len(trimmed) != len(out) {
+		out = trimmed + strings.Repeat("_", len(out)-len(trimmed))
+	}
+	if out == "" {
+		return "unknown"
+	}
+	return out
+}
