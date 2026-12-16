@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // VerifiedCheckout is the branch and commit actually checked out in a worktree
@@ -228,6 +229,9 @@ func splitRepo(repo string) ([2]string, error) {
 
 var repoPartRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
+// scpUserRe matches the user part of an scp-like remote (e.g. "git").
+var scpUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
+
 func validRepoPart(s string) bool {
 	return repoPartRe.MatchString(s) && s != "." && s != ".."
 }
@@ -254,9 +258,19 @@ func ParseGitHubRemote(remote string) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("unsupported remote %q", remote)
 		}
+		// Git treats anything with a path separator before the first colon as
+		// a local path, and an option-like or whitespace-bearing prefix could
+		// be interpreted by ssh, so only plain [user@]host prefixes qualify.
+		if userHost == "" || strings.HasPrefix(userHost, "-") ||
+			strings.ContainsAny(userHost, "/\\") || strings.IndexFunc(userHost, unicode.IsSpace) >= 0 {
+			return "", fmt.Errorf("unsupported remote %q", remote)
+		}
 		host = userHost
-		if i := strings.LastIndex(host, "@"); i >= 0 {
-			host = host[i+1:]
+		if user, h, hasUser := strings.Cut(userHost, "@"); hasUser {
+			if !scpUserRe.MatchString(user) {
+				return "", fmt.Errorf("unsupported remote user in %q", remote)
+			}
+			host = h
 		}
 		path = p
 	}
