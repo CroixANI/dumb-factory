@@ -1,9 +1,288 @@
 package runner
 
 import (
+	"errors"
+	"reflect"
 	"strings"
 	"testing"
 )
+
+// fakeRunner records command invocations and returns scripted responses.
+type fakeRunner struct {
+	calls   [][]string
+	respond func(args []string) (string, error)
+}
+
+func (f *fakeRunner) run(args ...string) (string, error) {
+	f.calls = append(f.calls, append([]string(nil), args...))
+	if f.respond == nil {
+		return "", nil
+	}
+	return f.respond(args)
+}
+
+func (f *fakeRunner) runDir(dir string, args ...string) (string, error) {
+	return f.run(append([]string{"-C", dir}, args...)...)
+}
+
+// installFakes swaps ghRunner/gitRunner for fakes for the duration of t.
+func installFakes(t *testing.T, gh, git *fakeRunner) {
+	t.Helper()
+	origGH, origGit := ghRunner, gitRunner
+	t.Cleanup(func() { ghRunner, gitRunner = origGH, origGit })
+	if gh != nil {
+		ghRunner = gh.run
+	}
+	if git != nil {
+		gitRunner = git.runDir
+	}
+}
+
+func hasArgs(args []string, want ...string) bool {
+	for i := 0; i+len(want) <= len(args); i++ {
+		if reflect.DeepEqual(args[i:i+len(want)], want) {
+			return true
+		}
+	}
+	return false
+}
+
+func cleanGit(ahead string) *fakeRunner {
+	return &fakeRunner{respond: func(args []string) (string, error) {
+		if hasArgs(args, "rev-list") {
+			return ahead, nil
+		}
+		return "", nil
+	}}
+}
+
+func TestPublishPRDraftFlag(t *testing.T) {
+	for _, draft := range []bool{false, true} {
+		gh := &fakeRunner{respond: func([]string) (string, error) {
+			return "https://github.com/o/r/pull/7", nil
+		}}
+		installFakes(t, gh, cleanGit("1"))
+
+		url, err := PublishPR(PublishOptions{
+			Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
+			Milestone: "m1", Title: "feat: x", Body: "b", Draft: draft,
+		})
+		if err != nil {
+			t.Fatalf("draft=%v: PublishPR error: %v", draft, err)
+		}
+		if url != "https://github.com/o/r/pull/7" {
+			t.Errorf("draft=%v: url = %q", draft, url)
+		}
+		if len(gh.calls) != 1 || !hasArgs(gh.calls[0], "pr", "create") {
+			t.Fatalf("draft=%v: gh calls = %v", draft, gh.calls)
+		}
+		if got := hasArgs(gh.calls[0], "--draft"); got != draft {
+			t.Errorf("draft=%v: --draft present = %v; args %v", draft, got, gh.calls[0])
+		}
+	}
+}
+
+func TestPushBranch(t *testing.T) {
+	t.Run("pushes clean branch with new commits", func(t *testing.T) {
+		git := cleanGit("2")
+		installFakes(t, nil, git)
+		if err := PushBranch("/w", "feat/x", nil); err != nil {
+			t.Fatalf("PushBranch: %v", err)
+		}
+		last := git.calls[len(git.calls)-1]
+		want := []string{"-C", "/w", "push", "origin", "feat/x"}
+		if !reflect.DeepEqual(last, want) {
+			t.Errorf("push args = %v, want %v", last, want)
+		}
+		if !hasArgs(git.calls[1], "rev-list", "--count", "origin/feat/x..feat/x") {
+			t.Errorf("rev-list args = %v", git.calls[1])
+		}
+	})
+
+	for _, branch := range []string{"", "HEAD", "main", "master"} {
+		t.Run("refuses protected "+branch, func(t *testing.T) {
+			git := cleanGit("1")
+			installFakes(t, nil, git)
+			if err := PushBranch("/w", branch, nil); err == nil {
+				t.Fatal("expected error")
+			}
+			if len(git.calls) != 0 {
+				t.Errorf("unexpected git calls: %v", git.calls)
+			}
+		})
+	}
+
+	t.Run("refuses dirty tree", func(t *testing.T) {
+		git := &fakeRunner{respond: func(args []string) (string, error) {
+			if hasArgs(args, "status") {
+				return " M file.go", nil
+			}
+			return "1", nil
+		}}
+		installFakes(t, nil, git)
+		err := PushBranch("/w", "feat/x", nil)
+		if err == nil || !strings.Contains(err.Error(), "uncommitted") {
+			t.Fatalf("err = %v", err)
+		}
+		for _, c := range git.calls {
+			if hasArgs(c, "push") {
+				t.Errorf("push must not run: %v", c)
+			}
+		}
+	})
+
+	t.Run("refuses branch without new commits", func(t *testing.T) {
+		git := cleanGit("0")
+		installFakes(t, nil, git)
+		if err := PushBranch("/w", "feat/x", nil); err == nil {
+			t.Fatal("expected error")
+		}
+	})
+
+	t.Run("pushes when remote branch is unknown", func(t *testing.T) {
+		git := &fakeRunner{respond: func(args []string) (string, error) {
+			if hasArgs(args, "rev-list") {
+				return "", errors.New("unknown revision")
+			}
+			return "", nil
+		}}
+		installFakes(t, nil, git)
+		if err := PushBranch("/w", "feat/x", nil); err != nil {
+			t.Fatalf("PushBranch: %v", err)
+		}
+		if !hasArgs(git.calls[len(git.calls)-1], "push", "origin", "feat/x") {
+			t.Errorf("expected push, calls = %v", git.calls)
+		}
+	})
+
+	t.Run("wraps push error", func(t *testing.T) {
+		pushErr := errors.New("rejected")
+		git := &fakeRunner{respond: func(args []string) (string, error) {
+			switch {
+			case hasArgs(args, "push"):
+				return "", pushErr
+			case hasArgs(args, "rev-list"):
+				return "1", nil
+			}
+			return "", nil
+		}}
+		installFakes(t, nil, git)
+		if err := PushBranch("/w", "feat/x", nil); !errors.Is(err, pushErr) {
+			t.Fatalf("err = %v, want wrapping %v", err, pushErr)
+		}
+	})
+}
+
+func TestGHPRHelpers(t *testing.T) {
+	const repo, url = "o/r", "https://github.com/o/r/pull/7"
+
+	tests := []struct {
+		name string
+		call func() error
+		want [][]string
+	}{
+		{
+			name: "CommentPR",
+			call: func() error { return CommentPR(repo, url, "hello") },
+			want: [][]string{{"pr", "comment", url, "--repo", repo, "--body", "hello"}},
+		},
+		{
+			name: "ReadyPR",
+			call: func() error { return ReadyPR(repo, url) },
+			want: [][]string{{"pr", "ready", url, "--repo", repo}},
+		},
+		{
+			name: "AddPRLabel",
+			call: func() error { return AddPRLabel(repo, url, "needs-human-review") },
+			want: [][]string{
+				{"label", "create", "needs-human-review", "--repo", repo, "--color", "d93f0b", "--force"},
+				{"pr", "edit", url, "--repo", repo, "--add-label", "needs-human-review"},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := &fakeRunner{}
+			installFakes(t, gh, nil)
+			if err := tc.call(); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(gh.calls, tc.want) {
+				t.Errorf("gh calls = %v, want %v", gh.calls, tc.want)
+			}
+		})
+
+		t.Run(tc.name+" wraps error", func(t *testing.T) {
+			ghErr := errors.New("boom")
+			gh := &fakeRunner{respond: func([]string) (string, error) { return "", ghErr }}
+			installFakes(t, gh, nil)
+			if err := tc.call(); !errors.Is(err, ghErr) {
+				t.Errorf("err = %v, want wrapping %v", err, ghErr)
+			}
+		})
+	}
+
+	t.Run("AddPRLabel ignores label create failure", func(t *testing.T) {
+		gh := &fakeRunner{respond: func(args []string) (string, error) {
+			if hasArgs(args, "label", "create") {
+				return "", errors.New("no permission")
+			}
+			return "", nil
+		}}
+		installFakes(t, gh, nil)
+		if err := AddPRLabel(repo, url, "needs-human-review"); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(gh.calls) != 2 {
+			t.Errorf("gh calls = %v", gh.calls)
+		}
+	})
+}
+
+func TestFormatReviewComment(t *testing.T) {
+	t.Run("approve with zero comments", func(t *testing.T) {
+		got := FormatReviewComment(1, 3, "claude", "opus", "approve", "Looks good.", nil)
+		for _, want := range []string{
+			"round 1/3",
+			"**Reviewer:** claude (opus)",
+			"**Verdict:** ✅ approve",
+			"Looks good.",
+			"_No findings._",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "### Findings") {
+			t.Errorf("unexpected findings section:\n%s", got)
+		}
+	})
+
+	t.Run("request_changes with file:line severity bullets", func(t *testing.T) {
+		got := FormatReviewComment(2, 3, "codex", "", "request_changes", "Fix bugs.", []ReviewFinding{
+			{File: "internal/runner/publish.go", Line: 42, Severity: "error", Comment: "nil\npointer"},
+			{File: "README.md", Severity: "nit", Comment: "typo"},
+			{Comment: "missing tests"},
+		})
+		for _, want := range []string{
+			"round 2/3",
+			"**Reviewer:** codex\n",
+			"**Verdict:** ❌ request_changes",
+			"### Findings (3)",
+			"- **error** `internal/runner/publish.go:42` — nil pointer\n",
+			"- **nit** `README.md` — typo\n",
+			"- **info** `general` — missing tests\n",
+		} {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
+		}
+		if strings.Contains(got, "_No findings._") {
+			t.Errorf("unexpected no-findings marker:\n%s", got)
+		}
+	})
+}
 
 func TestEnsurePRTitle(t *testing.T) {
 	tests := []struct {
