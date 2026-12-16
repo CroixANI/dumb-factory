@@ -196,15 +196,33 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	return res, nil
 }
 
-// SeverityBlocker is the review comment severity that forbids approval.
-const SeverityBlocker = "blocker"
+// Review comment severities. Every severity except SeveritySuggestion
+// blocks approval (see .agents/skills/review-pr/SKILL.md); SeverityBlocker is
+// accepted as a legacy alias.
+const (
+	SeverityBlocker    = "blocker"
+	SeverityCritical   = "critical"
+	SeverityMajor      = "major"
+	SeverityMinor      = "minor"
+	SeveritySuggestion = "suggestion"
+)
+
+// isBlockingSeverity reports whether a review comment severity forbids an
+// approve verdict. Matching is case-insensitive and ignores surrounding space.
+func isBlockingSeverity(s string) bool {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case SeverityBlocker, SeverityCritical, SeverityMajor, SeverityMinor:
+		return true
+	}
+	return false
+}
 
 // ParseReviewOutput parses raw reviewer output into a ReviewResult. It
 // supports CLI JSON envelopes (extracting `structured_output` or JSON inside
 // `result`) and a direct ReviewResult object. Error envelopes are rejected
 // before any verdict is read; the verdict, a non-empty summary and a comments
 // array of well-formed findings are required, and approvals must not contain
-// blocker findings.
+// blocking (critical, major, minor or legacy blocker) findings.
 func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
 	dec, err := decodeAgentOutput(raw, "reviewer", "verdict")
 	if err != nil {
@@ -256,8 +274,8 @@ func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error
 		if err != nil {
 			return nil, fmt.Errorf("invalid review result: comments[%d]: %w", i, err)
 		}
-		if verdict == VerdictApprove && strings.EqualFold(strings.TrimSpace(c.Severity), SeverityBlocker) {
-			return nil, fmt.Errorf("contradictory review result: approval contains blocker finding at comments[%d] (%s:%d)", i, c.File, c.Line)
+		if verdict == VerdictApprove && isBlockingSeverity(c.Severity) {
+			return nil, fmt.Errorf("contradictory review result: approval contains blocking %q finding at comments[%d] (%s:%d)", c.Severity, i, c.File, c.Line)
 		}
 		res.Comments = append(res.Comments, c)
 	}
@@ -281,11 +299,20 @@ func validateReviewComment(item map[string]json.RawMessage) (ReviewComment, erro
 	if err := json.Unmarshal(rawLine, &c.Line); err != nil || isJSONNull(rawLine) {
 		return c, fmt.Errorf("field %q must be an integer", "line")
 	}
+	if c.Line < 0 {
+		return c, fmt.Errorf("field %q must not be negative, got %d", "line", c.Line)
+	}
 	if c.Severity, err = requireString(item, "severity"); err != nil {
 		return c, err
 	}
+	if strings.TrimSpace(c.Severity) == "" {
+		return c, fmt.Errorf("field %q must not be empty", "severity")
+	}
 	if c.Comment, err = requireString(item, "comment"); err != nil {
 		return c, err
+	}
+	if strings.TrimSpace(c.Comment) == "" {
+		return c, fmt.Errorf("field %q must not be empty", "comment")
 	}
 	return c, nil
 }

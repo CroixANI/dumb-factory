@@ -426,6 +426,9 @@ func TestParseCoderOutputValidation(t *testing.T) {
 		{"branch wrong type", `{"status":"success","prUrl":null,"branch":7,"summary":"ok"}`, `"branch"`},
 		{"structured_output not an object", `{"type":"result","structured_output":"oops"}`, "structured_output"},
 		{"structured missing prUrl", `{"type":"result","is_error":false,"structured_output":{"status":"success","summary":"ok"}}`, `"prUrl"`},
+		{"type error envelope with structured success", `{"type":"error","structured_output":{"status":"success","prUrl":null,"summary":"ok"}}`, "error envelope"},
+		{"type error envelope with direct success", `{"type":" Error_Internal ","status":"success","prUrl":null,"summary":"ok"}`, "error envelope"},
+		{"agy result envelope with failed outer status", `{"status":"failed","result":"{\"status\":\"success\",\"prUrl\":null,\"summary\":\"ok\"}"}`, "failed envelope"},
 		{"nested result missing prUrl", `{"type":"result","is_error":false,"result":"done {\"status\":\"success\",\"summary\":\"ok\"}"}`, `"prUrl"`},
 	}
 	for _, tc := range cases {
@@ -449,6 +452,17 @@ func TestParseCoderOutputValidation(t *testing.T) {
 		}
 	})
 
+	t.Run("agy envelope with outer status and coder payload in result", func(t *testing.T) {
+		raw := `{"type":"result","status":"success","num_turns":2,"result":"Done.\n{\"status\":\"failed\",\"prUrl\":null,\"branch\":null,\"prTitle\":null,\"prBody\":null,\"summary\":\"checks fail\"}"}`
+		res, err := ParseCoderOutput([]byte(raw))
+		if err != nil {
+			t.Fatalf("ParseCoderOutput: %v", err)
+		}
+		if res.Status != "failed" || res.Summary != "checks fail" || res.NumTurns != 2 {
+			t.Errorf("unexpected result: %+v", res)
+		}
+	})
+
 	t.Run("explicit null prUrl success is accepted", func(t *testing.T) {
 		res, err := ParseCoderOutput([]byte(`{"type":"result","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/x","prTitle":null,"prBody":"Closes #1","summary":"ok"}}`))
 		if err != nil {
@@ -468,8 +482,12 @@ func TestParseReviewOutputValidation(t *testing.T) {
 	}{
 		{"approval in error envelope", `{"type":"result","subtype":"error_during_execution","is_error":true,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`, "error envelope"},
 		{"direct approval with is_error", `{"is_error":true,"verdict":"approve","summary":"ok","comments":[]}`, "error envelope"},
-		{"approval with blocker", `{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"Blocker","comment":"bug"}]}`, "blocker"},
-		{"approval with blocker in structured output", `{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"blocker","comment":"bug"}]}}`, "blocker"},
+		{"approval with blocker", `{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"Blocker","comment":"bug"}]}`, "blocking"},
+		{"approval with blocker in structured output", `{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"blocker","comment":"bug"}]}}`, "blocking"},
+		{"approval in type error envelope", `{"type":"error","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`, "error envelope"},
+		{"comment negative line", `{"verdict":"request_changes","summary":"x","comments":[{"file":"a","line":-1,"severity":"major","comment":"c"}]}`, `"line"`},
+		{"comment blank severity", `{"verdict":"request_changes","summary":"x","comments":[{"file":"a","line":1,"severity":"  ","comment":"c"}]}`, `"severity"`},
+		{"comment blank comment", `{"verdict":"request_changes","summary":"x","comments":[{"file":"a","line":1,"severity":"major","comment":" \t"}]}`, `"comment"`},
 		{"approval missing summary", `{"verdict":"approve","comments":[]}`, `"summary"`},
 		{"approval empty summary", `{"verdict":"approve","summary":"","comments":[]}`, `"summary"`},
 		{"approval missing comments", `{"verdict":"approve","summary":"ok"}`, `"comments"`},
@@ -482,7 +500,7 @@ func TestParseReviewOutputValidation(t *testing.T) {
 		{"structured and direct both present", `{"verdict":"approve","summary":"ok","comments":[],"structured_output":{"verdict":"request_changes","summary":"x","comments":[]}}`, "contradictory"},
 		{"failed outer status with structured approval", `{"status":"failed","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`, "failed envelope"},
 		{"failed outer status with direct approval", `{"status":"error","verdict":"approve","summary":"ok","comments":[]}`, "failed envelope"},
-		{"nested result approval with blocker", `{"type":"result","result":"{\"verdict\":\"approve\",\"summary\":\"ok\",\"comments\":[{\"file\":\"a\",\"line\":2,\"severity\":\"blocker\",\"comment\":\"c\"}]}"}`, "blocker"},
+		{"nested result approval with blocker", `{"type":"result","result":"{\"verdict\":\"approve\",\"summary\":\"ok\",\"comments\":[{\"file\":\"a\",\"line\":2,\"severity\":\"blocker\",\"comment\":\"c\"}]}"}`, "blocking"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -492,6 +510,16 @@ func TestParseReviewOutputValidation(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("approval with any blocking severity is rejected", func(t *testing.T) {
+		for _, sev := range []string{"blocker", "critical", "major", "minor", "CRITICAL", " Major ", "Minor"} {
+			raw := `{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"` + sev + `","comment":"bug"}]}`
+			_, err := ParseReviewOutput([]byte(raw))
+			if err == nil || !strings.Contains(err.Error(), "contradictory") {
+				t.Errorf("severity %q: expected contradictory approval error, got %v", sev, err)
+			}
+		}
+	})
 
 	t.Run("request_changes with blocker is valid", func(t *testing.T) {
 		res, err := ParseReviewOutput([]byte(`{"verdict":"request_changes","summary":"fix","comments":[{"file":"a.go","line":3,"severity":"blocker","comment":"bug"}]}`))

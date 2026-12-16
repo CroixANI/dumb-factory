@@ -22,6 +22,8 @@ func TestNormalizeReviewerProvider(t *testing.T) {
 		{"", "", "claude"},
 		{"", "/usr/local/bin/agy", "antigravity"},
 		{"", "codex.exe", "codex"},
+		{"", "CODEX.EXE", "codex"},
+		{"", "Agy.Exe", "antigravity"},
 		{"", "/opt/claude", "claude"},
 	}
 	for _, c := range cases {

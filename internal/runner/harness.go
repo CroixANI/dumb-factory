@@ -29,7 +29,7 @@ const (
 func normalizeProvider(provider, binary string) string {
 	p := strings.ToLower(strings.TrimSpace(provider))
 	if p == "" && binary != "" {
-		p = strings.ToLower(strings.TrimSuffix(filepath.Base(binary), ".exe"))
+		p = strings.TrimSuffix(strings.ToLower(filepath.Base(binary)), ".exe")
 	}
 	switch p {
 	case "agy", ProviderAntigravity:
@@ -242,17 +242,20 @@ func decodeAgentOutput(raw []byte, role, payloadKey string) (*decodedOutput, err
 
 	// Error envelopes are rejected before any success payload is considered,
 	// even when they also carry structured output or direct result fields.
-	if env.IsError || strings.HasPrefix(strings.ToLower(env.Subtype), "error") {
-		return nil, fmt.Errorf("%s returned error envelope (subtype=%q, turns=%d): %s",
-			role, env.Subtype, env.NumTurns, truncate(env.Result, 400))
+	if env.IsError || hasErrorPrefix(env.Subtype) || hasErrorPrefix(env.Type) {
+		return nil, fmt.Errorf("%s returned error envelope (type=%q, subtype=%q, turns=%d): %s",
+			role, env.Type, env.Subtype, env.NumTurns, truncate(env.Result, 400))
 	}
 
 	hasStructured := len(env.StructuredOutput) > 0 && !isJSONNull(env.StructuredOutput)
 
 	// With structured_output (or for payloads not keyed by "status") a
 	// top-level status is envelope metadata, not payload data: it must
-	// report success, otherwise the envelope failed.
-	statusIsEnvelope := hasStructured || payloadKey != "status"
+	// report success, otherwise the envelope failed. The same holds for an
+	// envelope whose payload is emitted inside `result` and which carries no
+	// other top-level payload fields (agy coder envelopes).
+	statusIsEnvelope := hasStructured || payloadKey != "status" ||
+		(strings.TrimSpace(env.Result) != "" && !hasAnyKey(top, coderPayloadFieldKeys))
 	if raw, ok := top["status"]; ok && statusIsEnvelope && !isJSONNull(raw) {
 		if err := json.Unmarshal(raw, &env.Status); err != nil {
 			return nil, fmt.Errorf("decode %s envelope: status must be a string: %w", role, err)
@@ -309,6 +312,25 @@ func isSuccessEnvelopeStatus(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "success", "succeeded", "ok", "completed", "complete":
 		return true
+	}
+	return false
+}
+
+// hasErrorPrefix reports whether an envelope type or subtype denotes an error
+// ("error", "error_max_turns", ...), ignoring case and surrounding space.
+func hasErrorPrefix(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "error")
+}
+
+// coderPayloadFieldKeys are the direct coder payload keys other than status.
+var coderPayloadFieldKeys = []string{"prUrl", "branch", "prTitle", "prBody", "summary"}
+
+// hasAnyKey reports whether obj contains at least one of keys.
+func hasAnyKey(obj map[string]json.RawMessage, keys []string) bool {
+	for _, k := range keys {
+		if _, ok := obj[k]; ok {
+			return true
+		}
 	}
 	return false
 }
