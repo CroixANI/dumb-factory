@@ -191,7 +191,11 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 	if strings.TrimSpace(name) == "" {
 		return "", "", errors.New("worktree name is empty")
 	}
-	if _, err := m.git(ctx, "check-ref-format", "--branch", branch); err != nil || strings.HasPrefix(branch, "-") {
+	// Reject empty and option-like names before git sees them as arguments.
+	if branch == "" || strings.HasPrefix(branch, "-") {
+		return "", "", fmt.Errorf("invalid branch %q", branch)
+	}
+	if _, err := m.git(ctx, "check-ref-format", "--branch", branch); err != nil {
 		return "", "", fmt.Errorf("invalid branch %q", branch)
 	}
 	local := "refs/heads/" + branch

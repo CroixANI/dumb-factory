@@ -170,6 +170,11 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 			logger.Error("conflict repair budget exhausted", "repairs", r.repairs)
 			return r.fail(conflictRepairsExhausted)
 		}
+		// Guard against concurrent edits before any write (including the
+		// Draft conversion): only repair the head the factory published.
+		if res := r.verifyPublishedHead(ctx, mc.HeadSHA); res != gateClean {
+			return res
+		}
 		if beforeRepair != nil && !repaired {
 			reason := beforeRepair(ctx)
 			if ctx.Err() != nil {
@@ -239,21 +244,27 @@ func (r *conflictRepairer) checkOnce(ctx context.Context) (runner.MergeCheck, er
 	return mc, nil
 }
 
+// verifyPublishedHead checks that the published PR (if any) is still the
+// factory PR at head. It returns gateClean when the branch may be changed.
+func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string) gateResult {
+	if r.prURL == "" || r.verifyRemote == nil {
+		return gateClean
+	}
+	if err := r.verifyRemote(ctx, r.repo, r.prURL, r.branch, head); err != nil {
+		if ctx.Err() != nil {
+			return gateCanceled
+		}
+		r.log().Error("PR no longer matches the local head; not repairing", "head", head, "err", err)
+		return r.fail(conflictUnsafe)
+	}
+	return gateClean
+}
+
 // repair runs the coder to integrate mc.BaseSHA into the branch, verifies the
-// resolution and pushes it when the branch is published.
+// resolution and pushes it when the branch is published. The caller verifies
+// the published head first (verifyPublishedHead).
 func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gateResult {
 	logger := r.log().With("repair_attempt", r.repairs, "max_repairs", r.budget())
-	if r.prURL != "" && r.verifyRemote != nil {
-		// Guard against concurrent edits: only repair the head the factory
-		// published.
-		if err := r.verifyRemote(ctx, r.repo, r.prURL, r.branch, mc.HeadSHA); err != nil {
-			if ctx.Err() != nil {
-				return gateCanceled
-			}
-			logger.Error("PR no longer matches the local head; not repairing", "err", err)
-			return r.fail(conflictUnsafe)
-		}
-	}
 	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, r.repairs, r.budget())
 	logger.Info("running coder to integrate origin/main", "branch", r.branch, "base", mc.BaseSHA)
 	resp, err := r.newCoder(r.repairs).Run(ctx, prompt, r.workDir)

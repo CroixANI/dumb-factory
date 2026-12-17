@@ -8,6 +8,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
@@ -125,6 +127,29 @@ type publishedRepair struct {
 	draft func(ctx context.Context, repo, prURL string) error
 	// newReviewLoop builds the review loop for the repaired PR.
 	newReviewLoop func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
+
+	// mu guards used.
+	mu sync.Mutex
+	// used counts coder repair runs per PR (registryKey) across repair calls,
+	// so the budget spans every conflict cycle of a PR in this process.
+	used map[string]int
+}
+
+// repairsUsed returns the repair runs already spent on prURL.
+func (p *publishedRepair) repairsUsed(prURL string) int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.used[registryKey(prURL)]
+}
+
+// recordRepairs stores the repair runs spent on prURL.
+func (p *publishedRepair) recordRepairs(prURL string, n int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.used == nil {
+		p.used = map[string]int{}
+	}
+	p.used[registryKey(prURL)] = n
 }
 
 // errRepairSkipped reports that a repair was not attempted because another
@@ -194,6 +219,10 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (c
 	}
 	r := p.newRepairer(dir, snap.HeadRefName, snap.URL, subject, wp, logger)
 	r.prURL = snap.URL
+	// Seed the budget with earlier cycles: a pushed repair followed by a
+	// newer conflicting main must not restart at attempt 1.
+	r.repairs = p.repairsUsed(snap.URL)
+	defer func() { p.recordRepairs(snap.URL, r.repairs) }()
 	newLoop := func() *reviewLoop {
 		return p.newReviewLoop(issue, wp, dir, snap.HeadRefName, snap.URL, logger)
 	}
@@ -204,8 +233,9 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (c
 // for tracked factory PRs (agent:* label, same-repository head, main base)
 // that are Ready while no worker watches them, for example after a human
 // promoted a handed-off Draft or after a restart. Draft PRs and explicit
-// human handoffs (needs-human-review) stay paused. Each PR is attempted at
-// most once per head.
+// human handoffs (needs-human-review) stay paused. UNKNOWN mergeability is
+// re-read a bounded number of times. A head is not attempted again after a
+// pushed repair or a terminal decision; stale GitHub conflicts are rechecked.
 type conflictReconciler struct {
 	repo     string
 	logger   *slog.Logger
@@ -215,9 +245,58 @@ type conflictReconciler struct {
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
 	repair   func(ctx context.Context, snap runner.PRSnapshot) (conflictAction, error)
 	report   func(ctx context.Context, prURL string, reason escalationReason)
+	// sleep waits d or until ctx is done; defaults to sleepCtx.
+	sleep func(ctx context.Context, d time.Duration) error
+	// unknownRetry is the first delay between re-reads of a candidate whose
+	// mergeability is still UNKNOWN; zero uses reconcileUnknownRetry.
+	unknownRetry time.Duration
 
-	// attempted maps a PR key to the head already handled.
+	// attempted maps a PR key to the head already handled (a pushed repair
+	// or a terminal decision). Stale GitHub conflicts are not recorded.
 	attempted map[string]string
+}
+
+const (
+	// reconcileUnknownReads bounds the snapshot reads of one candidate PR
+	// whose mergeability GitHub has not computed yet.
+	reconcileUnknownReads = 4
+	// reconcileUnknownRetry is the first delay between those reads; it
+	// doubles after each read.
+	reconcileUnknownRetry = 5 * time.Second
+)
+
+// candidate reports whether snap is an open Ready factory PR on main that is
+// not handed off, i.e. one whose conflicts the reconciler may repair.
+func (c *conflictReconciler) candidate(snap runner.PRSnapshot) bool {
+	return !snap.IsDraft && !snap.IsMerged() && !snap.IsClosed() &&
+		snap.SameRepo && snap.BaseRefName == "main" && !snap.HasLabel(needsHumanReviewLabel)
+}
+
+// settledSnapshot reads prURL and, while it is a candidate with UNKNOWN
+// mergeability, re-reads it a bounded number of times with backoff (GitHub
+// computes mergeability lazily after main advances).
+func (c *conflictReconciler) settledSnapshot(ctx context.Context, prURL string) (runner.PRSnapshot, error) {
+	sleep := c.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	delay := c.unknownRetry
+	if delay <= 0 {
+		delay = reconcileUnknownRetry
+	}
+	for read := 1; ; read++ {
+		snap, err := c.snapshot(ctx, c.repo, prURL)
+		if err != nil || ctx.Err() != nil {
+			return snap, err
+		}
+		if snap.MergeableKnown() || !c.candidate(snap) || read >= reconcileUnknownReads {
+			return snap, nil
+		}
+		if err := sleep(ctx, delay); err != nil {
+			return snap, err
+		}
+		delay *= 2
+	}
 }
 
 // tracked reports whether pr is a Ready factory PR this reconciler may
@@ -258,7 +337,7 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 			continue
 		}
 		plog := logger.With("pr_url", pr.URL)
-		snap, err := c.snapshot(ctx, c.repo, pr.URL)
+		snap, err := c.settledSnapshot(ctx, pr.URL)
 		if ctx.Err() != nil {
 			return idleResult{changed: res.changed}
 		}
@@ -267,8 +346,14 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 			res.failed = true
 			continue
 		}
-		if !snap.Conflicting() || snap.IsDraft || snap.IsMerged() || snap.IsClosed() ||
-			!snap.SameRepo || snap.BaseRefName != "main" || snap.HasLabel(needsHumanReviewLabel) {
+		if !c.candidate(snap) {
+			continue
+		}
+		if !snap.MergeableKnown() {
+			plog.Info("conflict monitor: PR mergeability still unknown; deferring", "mergeable", snap.Mergeable)
+			continue
+		}
+		if !snap.Conflicting() {
 			continue
 		}
 		key := registryKey(pr.URL)
@@ -288,12 +373,16 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 		if errors.Is(err, errRepairSkipped) {
 			continue
 		}
-		c.attempted[key] = snap.HeadSHA
 		if err != nil {
+			// Transient: retry this head later.
 			plog.Warn("conflict monitor: repair deferred", "err", err)
 			res.failed = true
-			delete(c.attempted, key) // transient: retry this head later
 			continue
+		}
+		if action.head != "" || action.stop {
+			// A stale GitHub conflict (clean local check) is not recorded, so
+			// a later real conflict on the same head is still repaired.
+			c.attempted[key] = snap.HeadSHA
 		}
 		if action.stop && action.escalate != "" && c.report != nil {
 			c.report(ctx, pr.URL, action.escalate)

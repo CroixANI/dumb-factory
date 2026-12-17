@@ -216,13 +216,19 @@ func verifyTaskCompletions(ctx context.Context, workDir, oldHead, base, newHead 
 	}
 	var lost []string
 	for _, p := range sortedSet(paths) {
-		resolved, ok := showFile(ctx, workDir, newHead, p)
+		resolved, ok, err := showFile(ctx, workDir, newHead, p)
+		if err != nil {
+			return err
+		}
 		if !ok {
 			continue // removed or moved (for example archived) by the merge
 		}
 		state := taskStates(resolved)
 		for _, side := range []string{oldHead, base} {
-			content, ok := showFile(ctx, workDir, side, p)
+			content, ok, err := showFile(ctx, workDir, side, p)
+			if err != nil {
+				return err
+			}
 			if !ok {
 				continue
 			}
@@ -266,13 +272,18 @@ func taskStates(content string) map[string]int {
 	return states
 }
 
-// showFile returns the content of p at rev, or ok=false when p is absent.
-func showFile(ctx context.Context, workDir, rev, p string) (string, bool) {
+// showFile returns the content of p at rev, or ok=false when p is absent. It
+// returns ctx's error when ctx was canceled, so cancellation is never
+// mistaken for an absent file.
+func showFile(ctx context.Context, workDir, rev, p string) (string, bool, error) {
 	out, err := gitRunner(ctx, workDir, "show", rev+":"+p)
-	if err != nil {
-		return "", false
+	if cerr := ctx.Err(); cerr != nil {
+		return "", false, fmt.Errorf("verify resolution: %w", cerr)
 	}
-	return out, true
+	if err != nil {
+		return "", false, nil
+	}
+	return out, true, nil
 }
 
 func sortedSet(m map[string]bool) []string {

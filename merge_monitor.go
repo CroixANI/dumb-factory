@@ -145,6 +145,11 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		}
 		wait := poll
 		snap, err := m.snapshot(ctx, m.repo, m.prURL)
+		if err == nil && m.expectedHead == nil && m.head == "" && snap.HeadSHA != "" {
+			// Bind to the first observed head so a later external push is
+			// detected instead of adopted at conflict time.
+			m.head = snap.HeadSHA
+		}
 		switch {
 		case ctx.Err() != nil:
 			continue
