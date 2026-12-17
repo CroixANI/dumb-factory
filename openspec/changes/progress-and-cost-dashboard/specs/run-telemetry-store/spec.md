@@ -47,3 +47,14 @@ The system SHALL compute summary statistics from the telemetry store grouped by 
 #### Scenario: Missing provider metrics
 - **WHEN** a provider omits token usage or cost
 - **THEN** the missing values remain unknown and aggregates distinguish partial coverage from a measured zero
+
+### Requirement: Factory heartbeat
+The single telemetry writer SHALL atomically publish a versioned `state.json` on startup, on state transitions and every 10 seconds while running. It SHALL include the repository, PID, start time, heartbeat timestamp, process status, slot capacity, per-slot activity and optional live dashboard address.
+
+#### Scenario: No worker events
+- **WHEN** the factory is idle, waiting for merge or paused with no stage changes
+- **THEN** the heartbeat advances independently of worker events and the poll interval, without appending run history or regenerating HTML for timer ticks alone
+
+#### Scenario: Orderly shutdown
+- **WHEN** the factory shuts down gracefully
+- **THEN** it stops heartbeat updates, drains pending telemetry and attempts to publish a stopped snapshot before releasing the repository lock

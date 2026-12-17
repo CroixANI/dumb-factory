@@ -31,3 +31,22 @@ The system SHALL admit at most one factory for a case-insensitive GitHub `owner/
 - **WHEN** two factories race to start for one repository
 - **THEN** only one acquires ownership and the loser cannot release the winner's lock
 - **AND** after the owner exits normally or dies abruptly a new invocation can acquire ownership without manual cleanup
+
+### Requirement: Read-only status on duplicate launch
+On repository lock contention the system SHALL report the repository and last available local status to stderr and exit with code `1` in both continuous and `--once` modes. It SHALL NOT contact GitHub, bind a UI port, start workers, modify files or take over the lock.
+
+#### Scenario: Recent heartbeat
+- **WHEN** another invocation holds the lock and the running snapshot for that repository is at most 30 seconds old
+- **THEN** the CLI shows the snapshot age, recorded PID, uptime, occupied and total slots, per-slot activity and any enabled dashboard address without requiring a live HTTP server
+
+#### Scenario: Stale heartbeat while the lock is held
+- **WHEN** the last matching running snapshot is more than 30 seconds old
+- **THEN** the CLI warns that the reported state may be stale and leaves the owner running
+
+#### Scenario: No usable snapshot
+- **WHEN** the lock is held but the snapshot is absent, unreadable, malformed, future-dated, stopped or for another repository
+- **THEN** the CLI reports lock contention and unavailable status without displaying untrusted snapshot details
+
+#### Scenario: Recent snapshot left by a crashed process
+- **WHEN** startup acquires the lock despite a recent heartbeat from an earlier process
+- **THEN** the factory starts normally and replaces the previous status

@@ -12,6 +12,8 @@ Use one factory per repository and scale parallel work with slots. The Go standa
 
 In **0.0.5**, separate runtime directories isolate processes. **0.0.6** will enforce one active factory per repository within a shared local user state directory. Separate repositories can run concurrently, each with its own slots, writer and dashboard. Both clones of the same GitHub repository share the same lock. A second invocation for that repository must exit before picking issues or writing shared state. This local lock cannot coordinate separate machines.
 
+On a duplicate launch, the CLI will read the last local `state.json` snapshot, report the repository and slot activity, and exit with code `1`. The writer will refresh its heartbeat every 10 seconds, even while idle. After 30 seconds without an update, the CLI will warn that the snapshot is stale. Only acquiring the OS lock authorizes a factory to start.
+
 Slots will send events to one telemetry writer. It owns versioned JSON run summaries, append-only JSONL events and the dashboard snapshot. Each harness keeps its own transcript. Worktree cleanup and slot reuse leave history intact. Readers consume snapshots without competing for writes.
 
 The planned dashboard uses embedded HTML, CSS and vanilla JavaScript with no external packages or CDN. The same binary generates an offline HTML snapshot and optionally serves a live view. See the [telemetry design](../openspec/changes/progress-and-cost-dashboard/design.md).
