@@ -23,4 +23,4 @@ Each checkbox maps to one GitHub Task. Dependencies below refer to task IDs. Run
 
 ## 4. Conflict recovery
 
-- [ ] 4.1 After 3.6, check mergeability before publication, review and Ready, then monitor through merge and route conflicts to the coder. Cover issue and archive PRs, resumed monitoring after slot release, bounded repair, cancellation, stale heads and re-review. Reproduce the adjacent task checkbox conflict from PRs #68 and #70 using local git fixtures.
+- [x] 4.1 After 3.6, check mergeability before publication, review and Ready, then monitor through merge and route conflicts to the coder. Cover issue and archive PRs, resumed monitoring after slot release, bounded repair, cancellation, stale heads and re-review. Reproduce the adjacent task checkbox conflict from PRs #68 and #70 using local git fixtures.

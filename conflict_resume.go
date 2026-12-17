@@ -1,0 +1,355 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner"
+)
+
+// resolvePublishedConflict handles a confirmed conflict on a published
+// factory PR whose branch is checked out in r.workDir. When review is
+// configured it first returns a Ready PR to Draft, then lets r repair and
+// push, and finally repeats the configured review on the new head (which
+// promotes the Draft again on approval). Without review the pushed repair
+// is simply monitored further.
+func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *conflictRepairer, snap runner.PRSnapshot,
+	review bool, draft func(ctx context.Context, repo, prURL string) error, newLoop func() *reviewLoop,
+) conflictAction {
+	before := func(ctx context.Context) escalationReason {
+		if !review || snap.IsDraft {
+			return ""
+		}
+		if err := draft(ctx, r.repo, r.prURL); err != nil {
+			if ctx.Err() == nil {
+				logger.Error("failed to return conflicting PR to Draft", "err", err)
+			}
+			return conflictDraftFailed
+		}
+		logger.Info("returned conflicting PR to Draft for repair", "pr_url", r.prURL)
+		return ""
+	}
+	switch r.ensureClean(ctx, before) {
+	case gateClean:
+		logger.Info("GitHub reports a conflict but the local merge check is clean; rechecking later")
+		return conflictAction{}
+	case gateCanceled:
+		return conflictAction{stop: true, outcome: monitorCanceled}
+	case gateFailed:
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
+	}
+	if !review {
+		return conflictAction{head: r.head}
+	}
+	loop := newLoop()
+	if loop == nil {
+		return conflictAction{head: r.head}
+	}
+	loop.conflicts = r
+	switch outcome := loop.run(ctx); outcome {
+	case reviewApproved:
+		co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
+		if err != nil {
+			if ctx.Err() != nil {
+				return conflictAction{stop: true, outcome: monitorCanceled}
+			}
+			logger.Error("cannot read the approved head after conflict repair", "err", err)
+			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}
+		}
+		return conflictAction{head: co.HeadSHA}
+	case reviewCanceled:
+		return conflictAction{stop: true, outcome: monitorCanceled}
+	default:
+		// The review loop already reported and labeled the PR.
+		if loop.handedOff() {
+			return conflictAction{stop: true, outcome: monitorHandoff}
+		}
+		return conflictAction{stop: true, outcome: monitorEscalated}
+	}
+}
+
+// agentLabelPrefix prefixes the attribution label the host applies to every
+// PR it publishes (agent:<provider>); it identifies tracked factory PRs.
+const agentLabelPrefix = "agent:"
+
+// issueBranchRe extracts the issue number from factory branch names such as
+// feat/issue-72-conflicts or fix/issue-7.
+var issueBranchRe = regexp.MustCompile(`(?:^|/)issue-(\d+)(?:-|$)`)
+
+// issueFromBranch returns the issue number encoded in branch, or 0.
+func issueFromBranch(branch string) int {
+	m := issueBranchRe.FindStringSubmatch(branch)
+	if m == nil {
+		return 0
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil {
+		return 0
+	}
+	return n
+}
+
+// isArchiveBranch reports whether branch is an OpenSpec archive branch.
+func isArchiveBranch(branch string) bool {
+	return strings.HasPrefix(branch, strings.TrimSuffix(github.ArchiveBranchName(0), "0"))
+}
+
+// publishedRepair repairs a conflicting factory PR whose worker no longer
+// holds a worktree (archive PRs during merge waiting and Ready PRs found by
+// idle reconciliation). It checks the PR branch out in a fresh worktree
+// without resetting local work, repairs, optionally reviews, and removes the
+// worktree again.
+type publishedRepair struct {
+	repo          string
+	reviewEnabled bool
+	logger        *slog.Logger
+
+	// prepare checks branch out for PR number and returns the worktree, its
+	// head and a release function.
+	prepare func(ctx context.Context, prNumber int, branch string) (dir, head string, release func(), err error)
+	// issue returns the issue implemented by an issue PR.
+	issue func(ctx context.Context, number int) (*github.Issue, error)
+	// workflowPrompt builds the original workflow prompt for issue.
+	workflowPrompt func(issue *github.Issue) (string, error)
+	// newRepairer builds the repairer for the checked-out branch.
+	newRepairer func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer
+	// draft returns a Ready PR to Draft (runner.DraftPR).
+	draft func(ctx context.Context, repo, prURL string) error
+	// newReviewLoop builds the review loop for the repaired PR.
+	newReviewLoop func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
+}
+
+// errRepairSkipped reports that a repair was not attempted because another
+// writer holds the branch; it is retried in a later pass.
+var errRepairSkipped = errors.New("repair skipped")
+
+// repair handles one confirmed GitHub conflict on snap. Archive PRs are
+// repaired without review; issue PRs repeat the configured review.
+func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (conflictAction, error) {
+	logger := p.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger = logger.With("pr_url", snap.URL, "branch", snap.HeadRefName)
+	if err := runner.ValidateBranchName(snap.HeadRefName); err != nil {
+		logger.Error("refusing to repair PR with an unsafe head branch", "err", err)
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+	}
+
+	var issue *github.Issue
+	subject := "OpenSpec archive pull request " + snap.URL
+	review := false
+	if !isArchiveBranch(snap.HeadRefName) {
+		n := issueFromBranch(snap.HeadRefName)
+		if n == 0 {
+			logger.Error("cannot determine the issue of a conflicting factory PR")
+			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+		}
+		iss, err := p.issue(ctx, n)
+		if err != nil {
+			if ctx.Err() != nil {
+				return conflictAction{stop: true, outcome: monitorCanceled}, nil
+			}
+			return conflictAction{}, fmt.Errorf("load issue #%d: %w", n, err)
+		}
+		issue = iss
+		subject = fmt.Sprintf("issue #%d: %s", iss.Number, iss.Title)
+		review = p.reviewEnabled
+	}
+
+	dir, head, release, err := p.prepare(ctx, snap.Number, snap.HeadRefName)
+	if err != nil {
+		switch {
+		case ctx.Err() != nil:
+			return conflictAction{stop: true, outcome: monitorCanceled}, nil
+		case errors.Is(err, git.ErrBranchBusy):
+			logger.Info("branch is checked out by another worker; not repairing now")
+			return conflictAction{}, errRepairSkipped
+		case errors.Is(err, git.ErrBranchDiverged):
+			logger.Error("local branch has unpublished commits; not repairing", "err", err)
+			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+		}
+		return conflictAction{}, fmt.Errorf("prepare branch worktree: %w", err)
+	}
+	defer release()
+	if !strings.EqualFold(head, snap.HeadSHA) {
+		logger.Error("PR head changed before repair; not repairing", "expected", snap.HeadSHA, "fetched", head)
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+	}
+
+	wp := ""
+	if issue != nil && p.workflowPrompt != nil {
+		if wp, err = p.workflowPrompt(issue); err != nil {
+			logger.Warn("could not build the workflow prompt; repairing without it", "err", err)
+			wp = ""
+		}
+	}
+	r := p.newRepairer(dir, snap.HeadRefName, snap.URL, subject, wp, logger)
+	r.prURL = snap.URL
+	newLoop := func() *reviewLoop {
+		return p.newReviewLoop(issue, wp, dir, snap.HeadRefName, snap.URL, logger)
+	}
+	return resolvePublishedConflict(ctx, logger, r, snap, review, p.draft, newLoop), nil
+}
+
+// conflictReconciler resumes conflict monitoring during idle reconciliation
+// for tracked factory PRs (agent:* label, same-repository head, main base)
+// that are Ready while no worker watches them, for example after a human
+// promoted a handed-off Draft or after a restart. Draft PRs and explicit
+// human handoffs (needs-human-review) stay paused. Each PR is attempted at
+// most once per head.
+type conflictReconciler struct {
+	repo     string
+	logger   *slog.Logger
+	registry *prRegistry
+
+	listOpen func(ctx context.Context) ([]github.PullRequest, error)
+	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	repair   func(ctx context.Context, snap runner.PRSnapshot) (conflictAction, error)
+	report   func(ctx context.Context, prURL string, reason escalationReason)
+
+	// attempted maps a PR key to the head already handled.
+	attempted map[string]string
+}
+
+// tracked reports whether pr is a Ready factory PR this reconciler may
+// monitor.
+func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
+	return !pr.Draft &&
+		strings.EqualFold(pr.HeadRepo, c.repo) &&
+		pr.BaseRef == "main" &&
+		pr.HasLabelPrefix(agentLabelPrefix) &&
+		!pr.HasLabel(needsHumanReviewLabel) &&
+		runner.ValidateBranchName(pr.HeadRef) == nil
+}
+
+// onIdle runs one pass. It reports changed when a repair was pushed and
+// failed on failed queries, repairs or escalations.
+func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
+	logger := c.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if c.attempted == nil {
+		c.attempted = map[string]string{}
+	}
+	prs, err := c.listOpen(ctx)
+	if ctx.Err() != nil {
+		return idleResult{}
+	}
+	if err != nil {
+		logger.Warn("conflict monitor: listing open PRs failed; deferring", "err", err)
+		return idleResult{failed: true}
+	}
+	var res idleResult
+	for _, pr := range prs {
+		if ctx.Err() != nil {
+			return idleResult{changed: res.changed}
+		}
+		if !c.tracked(pr) || c.registry.watched(pr.URL) {
+			continue
+		}
+		plog := logger.With("pr_url", pr.URL)
+		snap, err := c.snapshot(ctx, c.repo, pr.URL)
+		if ctx.Err() != nil {
+			return idleResult{changed: res.changed}
+		}
+		if err != nil {
+			plog.Warn("conflict monitor: PR state unavailable; deferring", "err", err)
+			res.failed = true
+			continue
+		}
+		if !snap.Conflicting() || snap.IsDraft || snap.IsMerged() || snap.IsClosed() ||
+			!snap.SameRepo || snap.BaseRefName != "main" || snap.HasLabel(needsHumanReviewLabel) {
+			continue
+		}
+		key := registryKey(pr.URL)
+		if c.attempted[key] == snap.HeadSHA {
+			plog.Debug("conflict monitor: head already handled", "head", snap.HeadSHA)
+			continue
+		}
+		if !c.registry.acquire(pr.URL) {
+			continue
+		}
+		plog.Info("conflict monitor: Ready factory PR conflicts with main; repairing", "head", snap.HeadSHA)
+		action, err := c.repair(ctx, snap)
+		c.registry.release(pr.URL)
+		if ctx.Err() != nil {
+			return idleResult{changed: res.changed}
+		}
+		if errors.Is(err, errRepairSkipped) {
+			continue
+		}
+		c.attempted[key] = snap.HeadSHA
+		if err != nil {
+			plog.Warn("conflict monitor: repair deferred", "err", err)
+			res.failed = true
+			delete(c.attempted, key) // transient: retry this head later
+			continue
+		}
+		if action.stop && action.escalate != "" && c.report != nil {
+			c.report(ctx, pr.URL, action.escalate)
+		}
+		if action.stop && action.outcome == monitorEscalated {
+			res.failed = true
+		}
+		if action.head != "" {
+			res.changed = true
+		}
+	}
+	return res
+}
+
+// newPublishedRepair wires publishedRepair to the worktree manager, gh and
+// the configured coder and reviewer.
+func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, wm *git.WorktreeManager, logger *slog.Logger) *publishedRepair {
+	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger}
+	return &publishedRepair{
+		repo:          cfg.Repo,
+		reviewEnabled: reviewEnabled(cfg),
+		logger:        logger,
+		prepare: func(ctx context.Context, prNumber int, branch string) (string, string, func(), error) {
+			name := "repair-pr-" + strconv.Itoa(prNumber)
+			dir, head, err := wm.PrepareBranch(ctx, name, branch)
+			release := func() {
+				if cerr := wm.CleanupNamed(name); cerr != nil {
+					logger.Warn("failed to clean up repair worktree", "worktree_name", name, "err", cerr)
+				}
+			}
+			if err != nil {
+				release()
+				return "", "", nil, err
+			}
+			return dir, head, release, nil
+		},
+		issue: func(ctx context.Context, n int) (*github.Issue, error) {
+			iss, err := github.GetIssue(ctx, owner, repo, n)
+			if err != nil {
+				return nil, err
+			}
+			return &iss, nil
+		},
+		workflowPrompt: func(issue *github.Issue) (string, error) {
+			return buildPrompt(cfg, repoRoot, issue)
+		},
+		newRepairer: func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer {
+			r := newHostRepairer(cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
+				return w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger)
+			})
+			r.prURL = prURL
+			return r
+		},
+		draft: runner.DraftPR,
+		newReviewLoop: func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
+			return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger)
+		},
+	}
+}

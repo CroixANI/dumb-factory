@@ -171,6 +171,75 @@ func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string
 	return path, nil
 }
 
+// ErrBranchBusy reports that a branch is already checked out in another
+// worktree, for example by an active worker. Callers must not start a second
+// writer on it.
+var ErrBranchBusy = errors.New("branch is checked out in another worktree")
+
+// ErrBranchDiverged reports that the local branch has commits that are not on
+// origin. The branch is left untouched.
+var ErrBranchDiverged = errors.New("local branch diverged from origin")
+
+// PrepareBranch fetches origin main and origin/<branch>, fast-forwards (or
+// creates) the local branch to the fetched remote head and checks it out in a
+// worktree at NamedWorktreePath(name). It never resets local commits: a local
+// branch that is not an ancestor of the remote head fails with
+// ErrBranchDiverged, and one checked out elsewhere fails with ErrBranchBusy.
+// It returns the worktree path and the checked-out commit. Callers validate
+// branch as a publishable branch name first.
+func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string) (string, string, error) {
+	if strings.TrimSpace(name) == "" {
+		return "", "", errors.New("worktree name is empty")
+	}
+	if _, err := m.git(ctx, "check-ref-format", "--branch", branch); err != nil || strings.HasPrefix(branch, "-") {
+		return "", "", fmt.Errorf("invalid branch %q", branch)
+	}
+	local := "refs/heads/" + branch
+	remote := "refs/remotes/origin/" + branch
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if _, err := m.git(ctx, "fetch", "origin", "main", "+"+local+":"+remote); err != nil {
+		return "", "", err
+	}
+	remoteSHA, err := m.git(ctx, "rev-parse", "--verify", "--end-of-options", remote+"^{commit}")
+	if err != nil {
+		return "", "", err
+	}
+	list, err := m.git(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return "", "", err
+	}
+	path := m.NamedWorktreePath(name)
+	for _, line := range strings.Split(list, "\n") {
+		if strings.TrimSpace(line) == "branch "+local {
+			return "", "", fmt.Errorf("%w: %s", ErrBranchBusy, branch)
+		}
+	}
+	if localSHA, lerr := m.git(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", local+"^{commit}"); lerr == nil {
+		if localSHA != remoteSHA {
+			if _, aerr := m.git(ctx, "merge-base", "--is-ancestor", localSHA, remoteSHA); aerr != nil {
+				return "", "", fmt.Errorf("%w: %s", ErrBranchDiverged, branch)
+			}
+			if _, err := m.git(ctx, "update-ref", local, remoteSHA, localSHA); err != nil {
+				return "", "", err
+			}
+		}
+	} else if _, err := m.git(ctx, "branch", "--no-track", branch, remoteSHA); err != nil {
+		return "", "", err
+	}
+
+	if _, statErr := os.Stat(path); statErr == nil {
+		if err := m.removeLocked(ctx, path); err != nil {
+			return "", "", err
+		}
+	}
+	if _, err := m.git(ctx, "worktree", "add", path, branch); err != nil {
+		return "", "", fmt.Errorf("git worktree add %s: %w", filepath.Base(path), err)
+	}
+	return path, remoteSHA, nil
+}
+
 // Cleanup removes the issue's worktree via `git worktree remove --force`,
 // falls back to os.RemoveAll, and prunes stale worktree metadata. It is a
 // no-op if the worktree does not exist. Cleanup does not depend on the work

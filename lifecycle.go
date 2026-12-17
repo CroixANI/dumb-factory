@@ -526,7 +526,9 @@ func (m *lifecycleManager) fail(logger *slog.Logger, msg string, err error, numb
 }
 
 // newLifecycleManager wires a lifecycleManager to GitHub, git, and the coder.
-func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir string, poll time.Duration, wm *git.WorktreeManager, logger *slog.Logger) *lifecycleManager {
+func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir string, poll time.Duration, wm *git.WorktreeManager,
+	logger *slog.Logger, registry *prRegistry, repair *publishedRepair,
+) *lifecycleManager {
 	return &lifecycleManager{
 		autoCloseFeatures:   cfg.AutoCloseFeatures,
 		autoCloseMilestone:  cfg.AutoCloseMilestone,
@@ -567,10 +569,53 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 				return a.run(ctx, ms, changes)
 			},
 			waitForMerge: func(ctx context.Context, prURL string) runner.PROutcome {
-				return runner.WaitForMerge(ctx, prURL, poll, logger)
+				return waitForArchiveMerge(ctx, cfg.Repo, prURL, poll, logger, registry, repair)
 			},
 		},
 	}
+}
+
+// waitForArchiveMerge monitors an archive PR until it is merged or closed.
+// A confirmed conflict is repaired in a fresh worktree of the archive branch
+// and pushed without force; unsafe or exhausted repairs are reported on the
+// PR and end the wait without merge. A PR already watched elsewhere is only
+// waited on, never repaired twice.
+func waitForArchiveMerge(ctx context.Context, repo, prURL string, poll time.Duration, logger *slog.Logger,
+	registry *prRegistry, repair *publishedRepair,
+) runner.PROutcome {
+	if !registry.acquire(prURL) {
+		return runner.WaitForMerge(ctx, prURL, poll, logger)
+	}
+	defer registry.release(prURL)
+	branch := ""
+	mon := &mergeMonitor{
+		repo:     repo,
+		prURL:    prURL,
+		poll:     poll,
+		logger:   logger,
+		snapshot: runner.FetchPRSnapshot,
+		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
+			action, err := repair.repair(ctx, snap)
+			if err != nil && ctx.Err() == nil {
+				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", prURL, "err", err)
+			}
+			return action
+		},
+		report: func(ctx context.Context, reason escalationReason) {
+			escalateConflict(ctx, logger, repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
+		},
+	}
+	// The archive branch name is deterministic but the PR may have been
+	// reused; bind the monitor to the head branch GitHub reports first.
+	mon.snapshot = func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error) {
+		snap, err := runner.FetchPRSnapshot(ctx, repo, prURL)
+		if err == nil && branch == "" && isArchiveBranch(snap.HeadRefName) {
+			branch = snap.HeadRefName
+			mon.branch = branch
+		}
+		return snap, err
+	}
+	return mon.run(ctx).toPROutcome()
 }
 
 // changeExistsOnOriginMain reports whether directory openspec/changes/<name>
@@ -658,6 +703,25 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	})
 	if err != nil {
 		return "", fmt.Errorf("refusing archive publication: %w", err)
+	}
+	// Publish only a head that merges cleanly with refreshed main; a
+	// confirmed conflict goes back to the archive coder first.
+	repairer := newHostRepairer(a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
+		func(attempt int) runner.Coder {
+			return a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger)
+		})
+	if suppliedPR != nil {
+		repairer.prURL = suppliedPR.URL
+	}
+	switch gate := repairer.ensureClean(ctx, nil); gate {
+	case gateClean, gateRepaired:
+	case gateCanceled:
+		return "", fmt.Errorf("archive publication: %w", context.Canceled)
+	default:
+		if suppliedPR != nil {
+			escalateConflict(ctx, logger, a.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
+		}
+		return "", fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
 	}
 	if suppliedPR != nil {
 		logger.Info("verified archive PR reported by coder", "pr_url", suppliedPR.URL, "head", checkout.HeadSHA)
