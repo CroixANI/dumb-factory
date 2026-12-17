@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -20,13 +21,17 @@ import (
 type fakeLifecycle struct {
 	issues          []github.Issue
 	subIssues       map[int][]int
+	related         map[int][]github.RelatedIssue
+	subIssueErr     map[int]error
 	milestones      []github.MilestoneInfo
 	milestoneIssues map[string][]github.Issue
-	existing        map[string]bool
-	openArchivePR   string
-	archiveErr      error
-	archiveURL      string
-	outcome         runner.PROutcome
+	// milestoneIssuesErr fails every Milestone issue listing.
+	milestoneIssuesErr error
+	existing           map[string]bool
+	openArchivePR      string
+	archiveErr         error
+	archiveURL         string
+	outcome            runner.PROutcome
 
 	closedIssues     map[int]string
 	closedMilestones []int
@@ -45,22 +50,37 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 		autoArchiveOpenSpec: archive,
 		poll:                time.Minute,
 		logger:              discardLogger(),
+		owner:               "o",
+		repo:                "r",
 		now:                 func() time.Time { return time.Unix(1000, 0) },
 		deps: lifecycleDeps{
 			listAllIssues: func(context.Context) ([]github.Issue, error) { return f.issues, nil },
-			subIssues: func(_ context.Context, n int) ([]int, error) {
-				if s, ok := f.subIssues[n]; ok {
+			subIssues: func(_ context.Context, n int) ([]github.RelatedIssue, error) {
+				if err := f.subIssueErr[n]; err != nil {
+					return nil, err
+				}
+				if s, ok := f.related[n]; ok {
 					return s, nil
 				}
-				return nil, errors.New("graphql unavailable")
+				if s, ok := f.subIssues[n]; ok {
+					out := make([]github.RelatedIssue, len(s))
+					for i, num := range s {
+						out[i] = github.RelatedIssue{Repo: "o/r", Number: num}
+					}
+					return out, nil
+				}
+				return nil, fmt.Errorf("subIssues: %w", github.ErrUnsupported)
 			},
 			closeIssue: func(_ context.Context, n int, comment string) error {
 				f.closedIssues[n] = comment
 				return nil
 			},
 			listMilestones: func(context.Context) ([]github.MilestoneInfo, error) { return f.milestones, nil },
-			listMilestoneIssues: func(_ context.Context, title string) ([]github.Issue, error) {
-				return f.milestoneIssues[title], nil
+			listMilestoneIssues: func(_ context.Context, ms github.MilestoneInfo) ([]github.Issue, error) {
+				if f.milestoneIssuesErr != nil {
+					return nil, f.milestoneIssuesErr
+				}
+				return f.milestoneIssues[ms.Title], nil
 			},
 			closeMilestone: func(_ context.Context, n int) error {
 				f.closedMilestones = append(f.closedMilestones, n)
@@ -117,6 +137,72 @@ func TestLifecycleFeatureAutoClose(t *testing.T) {
 	}
 	if len(f.closedIssues) != 1 {
 		t.Errorf("unexpected closures: %v", f.closedIssues)
+	}
+}
+
+// TestLifecycleFeatureSubIssueFailureKeepsOpen checks that a transient
+// sub-issue query failure defers closure even when textual children are all
+// closed, while an unsupported relationship falls back to textual children.
+func TestLifecycleFeatureSubIssueFailureKeepsOpen(t *testing.T) {
+	issues := []github.Issue{
+		feature(9, "OPEN", "- [x] #10\n"),
+		task(10, "CLOSED", ""),
+	}
+
+	f := &fakeLifecycle{issues: issues, subIssueErr: map[int]error{9: errors.New("HTTP 502")}}
+	m := f.manager(t, true, false, false)
+	if m.onIdle(context.Background()) || len(f.closedIssues) != 0 {
+		t.Errorf("feature closed despite failed sub-issue query: %v", f.closedIssues)
+	}
+
+	f = &fakeLifecycle{issues: issues, subIssueErr: map[int]error{9: fmt.Errorf("x: %w", github.ErrIncomplete)}}
+	m = f.manager(t, true, false, false)
+	if m.onIdle(context.Background()) || len(f.closedIssues) != 0 {
+		t.Errorf("feature closed despite incomplete sub-issues: %v", f.closedIssues)
+	}
+
+	f = &fakeLifecycle{issues: issues} // default: unsupported
+	m = f.manager(t, true, false, false)
+	if !m.onIdle(context.Background()) || f.closedIssues[9] == "" {
+		t.Errorf("feature with unsupported sub-issues and closed textual children not closed: %v", f.closedIssues)
+	}
+}
+
+// TestLifecycleFeatureLatePageChildKeepsOpen checks that a child discovered
+// only on a late issue page ("Part of #F") or as a native sub-issue keeps the
+// Feature open, and that a sub-issue in another repository is judged by its
+// own state rather than by a same-numbered local issue.
+func TestLifecycleFeatureLatePageChildKeepsOpen(t *testing.T) {
+	issues := []github.Issue{feature(9, "OPEN", "- [x] #10\n"), task(10, "CLOSED", "")}
+	for n := 11; n < 260; n++ {
+		issues = append(issues, task(n, "CLOSED", ""))
+	}
+	issues = append(issues, task(260, "OPEN", "Part of #9"))
+	f := &fakeLifecycle{issues: issues, subIssues: map[int][]int{9: {}}}
+	m := f.manager(t, true, false, false)
+	if m.onIdle(context.Background()) || len(f.closedIssues) != 0 {
+		t.Errorf("feature closed with open late-page child: %v", f.closedIssues)
+	}
+
+	f = &fakeLifecycle{
+		issues: []github.Issue{feature(9, "OPEN", "- [x] #10\n"), task(10, "CLOSED", ""), task(12, "CLOSED", "")},
+		related: map[int][]github.RelatedIssue{9: {
+			{Repo: "O/R", Number: 10, State: "CLOSED"},
+			{Repo: "other/repo", Number: 12, State: "OPEN"},
+		}},
+	}
+	m = f.manager(t, true, false, false)
+	if m.onIdle(context.Background()) || len(f.closedIssues) != 0 {
+		t.Errorf("feature closed with open cross-repository sub-issue: %v", f.closedIssues)
+	}
+
+	f.related[9][1].State = "CLOSED"
+	m = f.manager(t, true, false, false)
+	if !m.onIdle(context.Background()) {
+		t.Fatal("feature with all children closed should close")
+	}
+	if c := f.closedIssues[9]; strings.Contains(c, "#12") {
+		t.Errorf("comment lists local #12 for a foreign sub-issue: %q", c)
 	}
 }
 
@@ -272,6 +358,54 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 				t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
 			}
 		})
+	}
+}
+
+// TestLifecycleArchiveReferencesIncompleteKeepsOpen checks that a failed or
+// incomplete Milestone issue listing (which may hide archive references on a
+// later page) leaves the Milestone open without archiving or closing.
+func TestLifecycleArchiveReferencesIncompleteKeepsOpen(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones:         []github.MilestoneInfo{completeMilestone()},
+		existing:           map[string]bool{},
+		milestoneIssuesErr: fmt.Errorf("page 3: %w", github.ErrIncomplete),
+	}
+	m := f.manager(t, false, true, true)
+	if m.onIdle(context.Background()) {
+		t.Error("onIdle should not report a change")
+	}
+	if len(f.closedMilestones) != 0 || f.archiveRuns != 0 || f.syncs != 0 {
+		t.Errorf("acted on incomplete milestone issues: closed=%v runs=%d syncs=%d",
+			f.closedMilestones, f.archiveRuns, f.syncs)
+	}
+	if _, ok := m.cooldowns[2]; !ok {
+		t.Error("milestone not placed on cooldown after incomplete listing")
+	}
+}
+
+// TestLifecycleArchiveReferenceOnLatePage checks that an OpenSpec change
+// referenced only by a Feature far down the Milestone issue list is archived.
+func TestLifecycleArchiveReferenceOnLatePage(t *testing.T) {
+	ms := completeMilestone()
+	ms.Description = ""
+	var issues []github.Issue
+	for n := 1; n < 250; n++ {
+		issues = append(issues, task(n, "CLOSED", ""))
+	}
+	issues = append(issues, feature(250, "CLOSED", "openspec/changes/late-change"))
+	f := &fakeLifecycle{
+		milestones:      []github.MilestoneInfo{ms},
+		milestoneIssues: map[string][]github.Issue{ms.Title: issues},
+		existing:        map[string]bool{"late-change": true},
+		archiveURL:      "https://github.com/o/r/pull/50",
+		outcome:         runner.PRMerged,
+	}
+	m := f.manager(t, false, true, true)
+	if !m.onIdle(context.Background()) {
+		t.Fatal("onIdle should report a state change")
+	}
+	if !reflect.DeepEqual(f.archiveChanges, []string{"late-change"}) {
+		t.Errorf("archived %v, want [late-change]", f.archiveChanges)
 	}
 }
 

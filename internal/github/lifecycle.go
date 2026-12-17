@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"regexp"
 	"sort"
 	"strconv"
@@ -39,19 +40,15 @@ var partOfPattern = regexp.MustCompile(`(?i)\bpart\s+of\s+#(\d+)\b`)
 // "openspec/changes/<name>".
 var openSpecChangePattern = regexp.MustCompile(`(?i)openspec/changes/([a-z0-9][a-z0-9-]*)`)
 
-// issueListFields is the --json field set used for lifecycle issue listings.
-const issueListFields = "number,title,body,state,labels,milestone"
-
 // ListOpenReleaseMilestones returns open Milestones of owner/repo whose title
-// starts with "release/", sorted by Number ascending.
+// starts with "release/", sorted by Number ascending. Every page is fetched;
+// a failure on any page fails the listing.
 func ListOpenReleaseMilestones(ctx context.Context, owner, repo string) ([]MilestoneInfo, error) {
-	out, err := ghRunner(ctx, "api",
-		fmt.Sprintf("repos/%s/%s/milestones?state=open&per_page=100", owner, repo),
-	)
+	all, err := restList[MilestoneInfo](ctx, fmt.Sprintf("repos/%s/%s/milestones?state=open", owner, repo))
 	if err != nil {
-		return nil, fmt.Errorf("gh api milestones: %w", err)
+		return nil, fmt.Errorf("list milestones: %w", err)
 	}
-	return ParseReleaseMilestones([]byte(out))
+	return filterReleaseMilestones(all), nil
 }
 
 // ParseReleaseMilestones parses a Milestones REST API JSON array and returns
@@ -65,6 +62,11 @@ func ParseReleaseMilestones(raw []byte) ([]MilestoneInfo, error) {
 	if err := json.Unmarshal(raw, &all); err != nil {
 		return nil, fmt.Errorf("parse milestones: %w", err)
 	}
+	return filterReleaseMilestones(all), nil
+}
+
+// filterReleaseMilestones keeps release/* Milestones sorted by Number.
+func filterReleaseMilestones(all []MilestoneInfo) []MilestoneInfo {
 	var out []MilestoneInfo
 	for _, ms := range all {
 		if strings.HasPrefix(strings.TrimSpace(ms.Title), ReleaseMilestonePrefix) {
@@ -72,7 +74,7 @@ func ParseReleaseMilestones(raw []byte) ([]MilestoneInfo, error) {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
-	return out, nil
+	return out
 }
 
 // CloseMilestone closes Milestone number in owner/repo.
@@ -87,97 +89,28 @@ func CloseMilestone(ctx context.Context, owner, repo string, number int) error {
 	return nil
 }
 
-// ListIssuesByMilestone returns all issues (open and closed) assigned to the
-// Milestone titled milestoneTitle, sorted by Number ascending.
-func ListIssuesByMilestone(ctx context.Context, owner, repo, milestoneTitle string) ([]Issue, error) {
-	return listIssues(ctx,
-		"issue", "list",
-		"--repo", owner+"/"+repo,
-		"--state", "all",
-		"--milestone", milestoneTitle,
-		"--limit", "200",
-		"--json", issueListFields,
-	)
+// ListIssuesByMilestone returns every page of issues (open and closed)
+// assigned to Milestone milestoneNumber, sorted by Number ascending.
+func ListIssuesByMilestone(ctx context.Context, owner, repo string, milestoneNumber int) ([]Issue, error) {
+	return listRepoIssues(ctx, owner, repo, "state=all&milestone="+strconv.Itoa(milestoneNumber))
 }
 
-// ListAllIssues returns up to 200 issues (open and closed) of owner/repo,
-// sorted by Number ascending.
+// ListAllIssues returns every page of issues (open and closed) of
+// owner/repo, sorted by Number ascending.
 func ListAllIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
-	return listIssues(ctx,
-		"issue", "list",
-		"--repo", owner+"/"+repo,
-		"--state", "all",
-		"--limit", "200",
-		"--json", issueListFields,
-	)
+	return listRepoIssues(ctx, owner, repo, "state=all")
 }
 
-func listIssues(ctx context.Context, args ...string) ([]Issue, error) {
-	out, err := ghRunner(ctx, args...)
+// SubIssues returns every page of native GitHub sub-issues of featureNumber
+// with their repository and authoritative state. It returns an error wrapping
+// ErrUnsupported when GitHub does not support sub-issues; any other error
+// means the child set is incomplete and the caller must not close the Feature.
+func SubIssues(ctx context.Context, owner, repo string, featureNumber int) ([]RelatedIssue, error) {
+	subs, err := issueConnection(ctx, owner, repo, featureNumber, "subIssues")
 	if err != nil {
-		return nil, fmt.Errorf("gh issue list: %w", err)
+		return nil, fmt.Errorf("sub-issues of #%d: %w", featureNumber, err)
 	}
-	if strings.TrimSpace(out) == "" {
-		return nil, nil
-	}
-	var issues []Issue
-	if err := json.Unmarshal([]byte(out), &issues); err != nil {
-		return nil, fmt.Errorf("parse issue list: %w", err)
-	}
-	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
-	return issues, nil
-}
-
-// SubIssueNumbers returns the sorted issue numbers of the native GitHub
-// sub-issues of featureNumber via GraphQL. It is best-effort: callers should
-// treat an error as "no sub-issue information" rather than a hard failure.
-func SubIssueNumbers(ctx context.Context, owner, repo string, featureNumber int) ([]int, error) {
-	query := `query($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    issue(number: $number) {
-      subIssues(first: 50) {
-        nodes { number state }
-      }
-    }
-  }
-}`
-	out, err := ghRunner(ctx, "api", "graphql",
-		"-f", "query="+query,
-		"-F", "owner="+owner,
-		"-F", "repo="+repo,
-		"-F", fmt.Sprintf("number=%d", featureNumber),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("graphql subIssues: %w", err)
-	}
-
-	var result struct {
-		Data struct {
-			Repository struct {
-				Issue struct {
-					SubIssues struct {
-						Nodes []struct {
-							Number int    `json:"number"`
-							State  string `json:"state"`
-						} `json:"nodes"`
-					} `json:"subIssues"`
-				} `json:"issue"`
-			} `json:"repository"`
-		} `json:"data"`
-		Errors []struct{ Message string } `json:"errors"`
-	}
-	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		return nil, fmt.Errorf("parse subIssues: %w", err)
-	}
-	if len(result.Errors) > 0 {
-		return nil, fmt.Errorf("graphql error: %s", result.Errors[0].Message)
-	}
-
-	var nums []int
-	for _, node := range result.Data.Repository.Issue.SubIssues.Nodes {
-		nums = append(nums, node.Number)
-	}
-	return mergeUniqueInts(nums, nil), nil
+	return subs, nil
 }
 
 // ExtractFeatureChildTasks returns the sorted unique child task numbers of
@@ -264,37 +197,35 @@ func ArchiveBranchName(milestoneNumber int) string {
 	return archiveBranchPrefix + strconv.Itoa(milestoneNumber)
 }
 
-// FindOpenArchivePR returns the URL of an open pull request in owner/repo
-// whose head branch is ArchiveBranchName(milestoneNumber), or "" when none
-// exists.
+// FindOpenArchivePR returns the URL of the lowest-numbered open pull request
+// in owner/repo whose head is owner:ArchiveBranchName(milestoneNumber), or ""
+// when none exists. Every page of matching PRs is fetched.
 func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (string, error) {
 	branch := ArchiveBranchName(milestoneNumber)
-	out, err := ghRunner(ctx, "pr", "list",
-		"--repo", owner+"/"+repo,
-		"--state", "open",
-		"--head", branch,
-		"--limit", "100",
-		"--json", "number,url,headRefName",
-	)
+	path := fmt.Sprintf("repos/%s/%s/pulls?state=open&head=%s",
+		owner, repo, url.QueryEscape(owner+":"+branch))
+	prs, err := restList[struct {
+		Number  int    `json:"number"`
+		HTMLURL string `json:"html_url"`
+		Head    struct {
+			Ref  string `json:"ref"`
+			Repo *struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
+		} `json:"head"`
+	}](ctx, path)
 	if err != nil {
-		return "", fmt.Errorf("gh pr list: %w", err)
-	}
-	if strings.TrimSpace(out) == "" {
-		return "", nil
-	}
-	var prs []struct {
-		Number      int    `json:"number"`
-		URL         string `json:"url"`
-		HeadRefName string `json:"headRefName"`
-	}
-	if err := json.Unmarshal([]byte(out), &prs); err != nil {
-		return "", fmt.Errorf("parse pr list: %w", err)
+		return "", fmt.Errorf("list archive PRs: %w", err)
 	}
 	sort.Slice(prs, func(i, j int) bool { return prs[i].Number < prs[j].Number })
 	for _, pr := range prs {
-		if pr.HeadRefName == branch {
-			return pr.URL, nil
+		if pr.Head.Ref != branch {
+			continue
 		}
+		if pr.Head.Repo != nil && !strings.EqualFold(pr.Head.Repo.FullName, owner+"/"+repo) {
+			continue
+		}
+		return pr.HTMLURL, nil
 	}
 	return "", nil
 }

@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -121,28 +122,14 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 		logger = slog.Default()
 	}
 
-	// List all open issues (up to 100; enough for most repos).
-	out, err := ghRunner(ctx, "issue", "list",
-		"--repo", owner+"/"+repo,
-		"--state", "open",
-		"--json", "number,title,body,state,labels,milestone",
-		"--limit", "100",
-	)
+	// List every page of open issues: a partial listing could hide a lower
+	// eligible issue or an open textual blocker.
+	issues, err := listRepoIssues(ctx, owner, repo, "state=open")
 	if err != nil {
-		return nil, fmt.Errorf("gh issue list: %w", err)
-	}
-
-	var issues []Issue
-	if err := json.Unmarshal([]byte(out), &issues); err != nil {
-		return nil, fmt.Errorf("parse issue list: %w", err)
+		return nil, err
 	}
 
 	logger.Debug("fetched open issues", "repo", owner+"/"+repo, "open_count", len(issues))
-
-	// Sort ascending by number (gh list returns newest-first by default).
-	sort.Slice(issues, func(i, j int) bool {
-		return issues[i].Number < issues[j].Number
-	})
 
 	// Build set of open issue numbers for O(1) lookup in blocked checks.
 	openNums := make(map[int]bool, len(issues))
@@ -177,7 +164,7 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 			return nil, fmt.Errorf("check blockers of issue #%d: %w", iss.Number, ctxErr)
 		}
 		if err != nil {
-			logger.Warn("failed to check blocked status; skipping issue",
+			logger.Warn("blocker data incomplete; deferring issue",
 				"issue", iss.Number,
 				"err", err,
 			)
@@ -203,49 +190,126 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 	return selected, nil
 }
 
-// OpenPRClaimedIssues returns a map of issue number to PR URL for every issue
-// already linked to an open pull request in owner/repo.
-func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
-	out, err := ghRunner(ctx, "pr", "list",
-		"--repo", owner+"/"+repo,
-		"--state", "open",
-		"--limit", "100",
-		"--json", "number,url,body,headRefName,closingIssuesReferences",
-	)
-	if err != nil {
-		return nil, fmt.Errorf("gh pr list: %w", err)
-	}
-	return ParseOpenPRClaims([]byte(out))
+// openPRsQuery lists open pull requests with their closing issue references,
+// following both cursors to exhaustion.
+const openPRsQuery = `query($owner: String!, $repo: String!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequests(states: OPEN, first: 50, after: $endCursor) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number url body headRefName
+        closingIssuesReferences(first: 50) {
+          pageInfo { hasNextPage endCursor }
+          nodes { number repository { nameWithOwner } }
+        }
+      }
+    }
+  }
+}`
+
+// prClosingRefsQuery fetches further pages of one PR's closing references.
+const prClosingRefsQuery = `query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      closingIssuesReferences(first: 100, after: $endCursor) {
+        pageInfo { hasNextPage endCursor }
+        nodes { number repository { nameWithOwner } }
+      }
+    }
+  }
+}`
+
+// closingRefs is a GraphQL closingIssuesReferences connection.
+type closingRefs struct {
+	PageInfo pageInfo      `json:"pageInfo"`
+	Nodes    []relatedNode `json:"nodes"`
 }
 
-// ParseOpenPRClaims parses the JSON output of
-// `gh pr list --json number,url,body,headRefName,closingIssuesReferences`
-// and returns a map of claimed issue number to PR URL.
-//
-// An issue is claimed by a PR when it appears in closingIssuesReferences, is
-// referenced by a closing keyword ("Closes/Fixes/Resolves #N",
-// case-insensitive) in the PR body, or appears as "issue-<N>" (bounded by
-// non-digits) in the head branch name. When several PRs claim the same
-// issue, the lowest-numbered PR wins.
-func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
+// openPR is one open pull request considered for claims.
+type openPR struct {
+	Number                  int         `json:"number"`
+	URL                     string      `json:"url"`
+	Body                    string      `json:"body"`
+	HeadRefName             string      `json:"headRefName"`
+	ClosingIssuesReferences closingRefs `json:"closingIssuesReferences"`
+}
+
+// OpenPRClaimedIssues returns a map of issue number to PR URL for every issue
+// of owner/repo already linked to an open pull request. It follows every page
+// of open PRs and of their closing references and fails instead of returning
+// a partial claim set, so callers never dispatch work an open PR already
+// covers.
+func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
+	vars := map[string]string{"owner": owner, "repo": repo}
+	var prs []openPR
+	cursor := ""
+	for page := 1; ; page++ {
+		var data struct {
+			Repository *struct {
+				PullRequests *struct {
+					PageInfo pageInfo `json:"pageInfo"`
+					Nodes    []openPR `json:"nodes"`
+				} `json:"pullRequests"`
+			} `json:"repository"`
+		}
+		if err := graphQLPage(ctx, openPRsQuery, vars, cursor, "pullRequests", &data); err != nil {
+			return nil, fmt.Errorf("list open PRs: %w", err)
+		}
+		if data.Repository == nil || data.Repository.PullRequests == nil {
+			return nil, fmt.Errorf("list open PRs: repository missing: %w", ErrIncomplete)
+		}
+		for _, pr := range data.Repository.PullRequests.Nodes {
+			if err := completeClosingRefs(ctx, owner, repo, &pr); err != nil {
+				return nil, err
+			}
+			prs = append(prs, pr)
+		}
+		next, err := nextCursor(data.Repository.PullRequests.PageInfo, "pullRequests", page)
+		if err != nil {
+			return nil, fmt.Errorf("list open PRs: %w", err)
+		}
+		if next == "" {
+			break
+		}
+		cursor = next
+	}
+	return claimsFromPRs(prs, owner, repo), nil
+}
+
+// completeClosingRefs fetches the remaining closing reference pages of pr.
+func completeClosingRefs(ctx context.Context, owner, repo string, pr *openPR) error {
+	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(pr.Number)}
+	info := pr.ClosingIssuesReferences.PageInfo
+	for page := 2; info.HasNextPage; page++ {
+		cursor, err := nextCursor(info, "closingIssuesReferences", page-1)
+		if err != nil {
+			return fmt.Errorf("closing references of PR #%d: %w", pr.Number, err)
+		}
+		var data struct {
+			Repository *struct {
+				PullRequest *struct {
+					ClosingIssuesReferences *closingRefs `json:"closingIssuesReferences"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		}
+		if err := graphQLPage(ctx, prClosingRefsQuery, vars, cursor, "closingIssuesReferences", &data); err != nil {
+			return fmt.Errorf("closing references of PR #%d: %w", pr.Number, err)
+		}
+		if data.Repository == nil || data.Repository.PullRequest == nil || data.Repository.PullRequest.ClosingIssuesReferences == nil {
+			return fmt.Errorf("closing references of PR #%d: missing: %w", pr.Number, ErrIncomplete)
+		}
+		refs := data.Repository.PullRequest.ClosingIssuesReferences
+		pr.ClosingIssuesReferences.Nodes = append(pr.ClosingIssuesReferences.Nodes, refs.Nodes...)
+		info = refs.PageInfo
+	}
+	return nil
+}
+
+// claimsFromPRs maps claimed issue numbers of owner/repo to the URL of the
+// lowest-numbered open PR claiming them. Closing references to other
+// repositories are ignored. An empty owner and repo accept every reference.
+func claimsFromPRs(prs []openPR, owner, repo string) map[int]string {
 	claims := make(map[int]string)
-	if len(bytes.TrimSpace(raw)) == 0 {
-		return claims, nil
-	}
-
-	var prs []struct {
-		Number                  int    `json:"number"`
-		URL                     string `json:"url"`
-		Body                    string `json:"body"`
-		HeadRefName             string `json:"headRefName"`
-		ClosingIssuesReferences []struct {
-			Number int `json:"number"`
-		} `json:"closingIssuesReferences"`
-	}
-	if err := json.Unmarshal(raw, &prs); err != nil {
-		return nil, fmt.Errorf("parse pr list: %w", err)
-	}
-
 	sort.SliceStable(prs, func(i, j int) bool { return prs[i].Number < prs[j].Number })
 
 	claim := func(n int, url string) {
@@ -258,8 +322,12 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 	}
 
 	for _, pr := range prs {
-		for _, ref := range pr.ClosingIssuesReferences {
-			claim(ref.Number, pr.URL)
+		for _, ref := range pr.ClosingIssuesReferences.Nodes {
+			r := ref.related()
+			if owner != "" && !r.InRepo(owner, repo) {
+				continue
+			}
+			claim(r.Number, pr.URL)
 		}
 		for _, m := range closingKeywordPattern.FindAllStringSubmatch(pr.Body, -1) {
 			if n, err := strconv.Atoi(m[1]); err == nil {
@@ -272,7 +340,44 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 			}
 		}
 	}
-	return claims, nil
+	return claims
+}
+
+// ParseOpenPRClaims parses the JSON output of
+// `gh pr list --json number,url,body,headRefName,closingIssuesReferences`
+// and returns a map of claimed issue number to PR URL.
+//
+// An issue is claimed by a PR when it appears in closingIssuesReferences, is
+// referenced by a closing keyword ("Closes/Fixes/Resolves #N",
+// case-insensitive) in the PR body, or appears as "issue-<N>" (bounded by
+// non-digits) in the head branch name. When several PRs claim the same
+// issue, the lowest-numbered PR wins.
+func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return make(map[int]string), nil
+	}
+
+	var listed []struct {
+		Number                  int           `json:"number"`
+		URL                     string        `json:"url"`
+		Body                    string        `json:"body"`
+		HeadRefName             string        `json:"headRefName"`
+		ClosingIssuesReferences []relatedNode `json:"closingIssuesReferences"`
+	}
+	if err := json.Unmarshal(raw, &listed); err != nil {
+		return nil, fmt.Errorf("parse pr list: %w", err)
+	}
+	prs := make([]openPR, len(listed))
+	for i, pr := range listed {
+		prs[i] = openPR{
+			Number:                  pr.Number,
+			URL:                     pr.URL,
+			Body:                    pr.Body,
+			HeadRefName:             pr.HeadRefName,
+			ClosingIssuesReferences: closingRefs{Nodes: pr.ClosingIssuesReferences},
+		}
+	}
+	return claimsFromPRs(prs, "", ""), nil
 }
 
 // skipReason returns a human-readable reason to skip iss before checking
@@ -288,42 +393,95 @@ func skipReason(iss Issue, requiredLabel string) string {
 	return ""
 }
 
-// BlockingIssues returns the sorted list of open issue numbers blocking iss,
-// along with the detection source ("body", "graphql", or "body+graphql").
+// BlockingIssues returns the sorted references of open issues blocking iss
+// ("#N" for owner/repo, "other/repo#N" for other repositories), along with
+// the detection source ("body", "graphql", or "body+graphql").
 //
-// Both body-text ("Blocked by #NNN") and GitHub GraphQL native `blockedBy`
-// relationships are evaluated and combined so neither source is silently
-// bypassed when the other returns empty.
-func BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]int, string, error) {
+// Body-text ("Blocked by #NNN") blockers are checked against openNums, which
+// must hold every open issue of owner/repo. Every page of GitHub's native
+// `blockedBy` relationship is evaluated with its authoritative state and
+// repository. Both sources are combined so neither is silently bypassed.
+//
+// Only when GitHub reports the native relationship as unsupported are body
+// blockers used alone. Any other failure is returned so the caller defers the
+// issue instead of selecting it on incomplete data.
+func BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]string, string, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	bodyBlockers := BlockedByInBody(iss.Body, openNums)
+	var body []RelatedIssue
+	for _, n := range BlockedByInBody(iss.Body, openNums) {
+		body = append(body, RelatedIssue{Number: n, State: "OPEN"})
+	}
 
-	gqlBlockers, err := blockedByGraphQL(ctx, owner, repo, iss.Number, openNums)
-	if err != nil {
-		logger.Debug("graphql blockedBy check failed; relying on body text",
+	native, err := issueConnection(ctx, owner, repo, iss.Number, "blockedBy")
+	switch {
+	case errors.Is(err, ErrUnsupported):
+		logger.Debug("native blockedBy unsupported; relying on body text",
 			"issue", iss.Number,
 			"err", err,
 		)
-		if len(bodyBlockers) > 0 {
-			return bodyBlockers, "body", nil
+		native = nil
+	case err != nil:
+		return nil, "", fmt.Errorf("blockedBy of #%d: %w", iss.Number, err)
+	}
+	var gql []RelatedIssue
+	for _, b := range native {
+		if b.IsOpen() {
+			gql = append(gql, b)
 		}
-		return nil, "", nil
 	}
 
-	merged := mergeUniqueInts(bodyBlockers, gqlBlockers)
+	merged := mergeRefs(owner, repo, body, gql)
 	switch {
-	case len(bodyBlockers) > 0 && len(gqlBlockers) > 0:
+	case len(body) > 0 && len(gql) > 0:
 		return merged, "body+graphql", nil
-	case len(bodyBlockers) > 0:
+	case len(body) > 0:
 		return merged, "body", nil
-	case len(gqlBlockers) > 0:
+	case len(gql) > 0:
 		return merged, "graphql", nil
 	default:
 		return nil, "", nil
 	}
+}
+
+// mergeRefs returns the unique references of the given issues, issues of
+// owner/repo first by number, then other repositories by name and number.
+func mergeRefs(owner, repo string, lists ...[]RelatedIssue) []string {
+	type key struct {
+		repo string
+		num  int
+	}
+	seen := make(map[key]bool)
+	var all []RelatedIssue
+	for _, list := range lists {
+		for _, r := range list {
+			k := key{num: r.Number}
+			if !r.InRepo(owner, repo) {
+				k.repo = strings.ToLower(r.Repo)
+			}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			all = append(all, RelatedIssue{Repo: k.repo, Number: r.Number})
+		}
+	}
+	if len(all) == 0 {
+		return nil
+	}
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].Repo != all[j].Repo {
+			return all[i].Repo < all[j].Repo
+		}
+		return all[i].Number < all[j].Number
+	})
+	out := make([]string, len(all))
+	for i, r := range all {
+		out[i] = r.Ref(owner, repo)
+	}
+	return out
 }
 
 // BlockedByInBody scans body for "Blocked by #NNN" references and returns
@@ -343,62 +501,6 @@ func BlockedByInBody(body string, openNums map[int]bool) []int {
 	}
 	sort.Ints(blockers)
 	return blockers
-}
-
-// blockedByGraphQL queries GitHub's native Issue.blockedBy relationship to
-// find open blocking issues.
-func blockedByGraphQL(ctx context.Context, owner, repo string, number int, openNums map[int]bool) ([]int, error) {
-	query := `query($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    issue(number: $number) {
-      blockedBy(first: 20) {
-        nodes { number state }
-      }
-    }
-  }
-}`
-	out, err := ghRunner(ctx, "api", "graphql",
-		"-f", "query="+query,
-		"-F", "owner="+owner,
-		"-F", "repo="+repo,
-		"-F", fmt.Sprintf("number=%d", number),
-	)
-	if err != nil {
-		return nil, fmt.Errorf("graphql: %w", err)
-	}
-
-	var result struct {
-		Data struct {
-			Repository struct {
-				Issue struct {
-					BlockedBy struct {
-						Nodes []struct {
-							Number int    `json:"number"`
-							State  string `json:"state"`
-						} `json:"nodes"`
-					} `json:"blockedBy"`
-				} `json:"issue"`
-			} `json:"repository"`
-		} `json:"data"`
-		Errors []struct{ Message string } `json:"errors"`
-	}
-	if err := json.Unmarshal([]byte(out), &result); err != nil {
-		return nil, err
-	}
-	if len(result.Errors) > 0 {
-		return nil, fmt.Errorf("graphql error: %s", result.Errors[0].Message)
-	}
-
-	var blockers []int
-	seen := make(map[int]bool)
-	for _, node := range result.Data.Repository.Issue.BlockedBy.Nodes {
-		if strings.EqualFold(node.State, "OPEN") && openNums[node.Number] && !seen[node.Number] {
-			seen[node.Number] = true
-			blockers = append(blockers, node.Number)
-		}
-	}
-	sort.Ints(blockers)
-	return blockers, nil
 }
 
 func mergeUniqueInts(a, b []int) []int {
@@ -421,4 +523,34 @@ func mergeUniqueInts(a, b []int) []int {
 	}
 	sort.Ints(out)
 	return out
+}
+
+// restIssue is an item of the REST issues endpoint, which also lists pull
+// requests (marked by a non-null pull_request field).
+type restIssue struct {
+	Issue
+	PullRequest json.RawMessage `json:"pull_request"`
+}
+
+// listRepoIssues returns every page of issues of owner/repo matching the
+// REST query filter (for example "state=open" or "state=all&milestone=3"),
+// excluding pull requests, with upper-case states, sorted by Number
+// ascending. A failure on any page fails the whole listing.
+func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
+	path := fmt.Sprintf("repos/%s/%s/issues?%s&sort=created&direction=asc", owner, repo, filter)
+	items, err := restList[restIssue](ctx, path)
+	if err != nil {
+		return nil, fmt.Errorf("list issues: %w", err)
+	}
+	var issues []Issue
+	for _, it := range items {
+		if len(it.PullRequest) > 0 && string(it.PullRequest) != "null" {
+			continue
+		}
+		iss := it.Issue
+		iss.State = strings.ToUpper(iss.State)
+		issues = append(issues, iss)
+	}
+	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
+	return issues, nil
 }

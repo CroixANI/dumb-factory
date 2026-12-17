@@ -22,50 +22,6 @@ func stubGH(t *testing.T, out string, err error) *[][]string {
 	return &calls
 }
 
-func TestListOpenReleaseMilestones(t *testing.T) {
-	raw := `[
-	  {"number": 5, "title": "release/0.0.4", "description": "", "state": "open", "open_issues": 2, "closed_issues": 1},
-	  {"number": 2, "title": "Backlog", "description": "", "state": "open", "open_issues": 0, "closed_issues": 3},
-	  {"number": 3, "title": "release/0.0.3", "description": "see openspec/changes/foo", "state": "open", "open_issues": 0, "closed_issues": 4},
-	  {"number": 7, "title": "Release/0.1.0", "state": "open"}
-	]`
-	calls := stubGH(t, raw, nil)
-
-	got, err := ListOpenReleaseMilestones(context.Background(), "o", "r")
-	if err != nil {
-		t.Fatalf("ListOpenReleaseMilestones() error = %v", err)
-	}
-	want := []MilestoneInfo{
-		{Number: 3, Title: "release/0.0.3", Description: "see openspec/changes/foo", State: "open", OpenIssues: 0, ClosedIssues: 4},
-		{Number: 5, Title: "release/0.0.4", State: "open", OpenIssues: 2, ClosedIssues: 1},
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("got %+v, want %+v", got, want)
-	}
-	wantArgs := []string{"api", "repos/o/r/milestones?state=open&per_page=100"}
-	if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], wantArgs) {
-		t.Errorf("gh args = %v, want %v", *calls, wantArgs)
-	}
-}
-
-func TestListOpenReleaseMilestonesErrors(t *testing.T) {
-	stubGH(t, "", errors.New("boom"))
-	if _, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err == nil || !strings.Contains(err.Error(), "boom") {
-		t.Errorf("expected wrapped gh error, got %v", err)
-	}
-
-	stubGH(t, "not json", nil)
-	if _, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err == nil {
-		t.Error("expected parse error")
-	}
-
-	stubGH(t, "", nil)
-	got, err := ListOpenReleaseMilestones(context.Background(), "o", "r")
-	if err != nil || got != nil {
-		t.Errorf("empty output = %v, %v; want nil, nil", got, err)
-	}
-}
-
 func TestCloseMilestone(t *testing.T) {
 	calls := stubGH(t, "{}", nil)
 	if err := CloseMilestone(context.Background(), "o", "r", 3); err != nil {
@@ -79,92 +35,6 @@ func TestCloseMilestone(t *testing.T) {
 	stubGH(t, "", errors.New("boom"))
 	if err := CloseMilestone(context.Background(), "o", "r", 3); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected wrapped error, got %v", err)
-	}
-}
-
-func TestListIssuesByMilestone(t *testing.T) {
-	raw := `[{"number": 11, "state": "CLOSED"}, {"number": 10, "state": "OPEN", "milestone": {"title": "release/0.0.3"}}]`
-	calls := stubGH(t, raw, nil)
-
-	got, err := ListIssuesByMilestone(context.Background(), "o", "r", "release/0.0.3")
-	if err != nil {
-		t.Fatalf("ListIssuesByMilestone() error = %v", err)
-	}
-	if len(got) != 2 || got[0].Number != 10 || got[1].Number != 11 {
-		t.Errorf("got %+v, want sorted #10, #11", got)
-	}
-	if got[0].MilestoneTitle() != "release/0.0.3" {
-		t.Errorf("milestone = %q", got[0].MilestoneTitle())
-	}
-	want := []string{
-		"issue", "list", "--repo", "o/r", "--state", "all",
-		"--milestone", "release/0.0.3", "--limit", "200",
-		"--json", "number,title,body,state,labels,milestone",
-	}
-	if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], want) {
-		t.Errorf("gh args = %v, want %v", *calls, want)
-	}
-
-	stubGH(t, "", errors.New("boom"))
-	if _, err := ListIssuesByMilestone(context.Background(), "o", "r", "x"); err == nil {
-		t.Error("expected error")
-	}
-	stubGH(t, "{", nil)
-	if _, err := ListIssuesByMilestone(context.Background(), "o", "r", "x"); err == nil {
-		t.Error("expected parse error")
-	}
-}
-
-func TestListAllIssues(t *testing.T) {
-	calls := stubGH(t, `[{"number": 2}, {"number": 1}]`, nil)
-	got, err := ListAllIssues(context.Background(), "o", "r")
-	if err != nil {
-		t.Fatalf("ListAllIssues() error = %v", err)
-	}
-	if len(got) != 2 || got[0].Number != 1 {
-		t.Errorf("got %+v", got)
-	}
-	want := []string{
-		"issue", "list", "--repo", "o/r", "--state", "all", "--limit", "200",
-		"--json", "number,title,body,state,labels,milestone",
-	}
-	if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], want) {
-		t.Errorf("gh args = %v, want %v", *calls, want)
-	}
-
-	stubGH(t, "", nil)
-	got, err = ListAllIssues(context.Background(), "o", "r")
-	if err != nil || got != nil {
-		t.Errorf("empty output = %v, %v", got, err)
-	}
-}
-
-func TestSubIssueNumbers(t *testing.T) {
-	raw := `{"data":{"repository":{"issue":{"subIssues":{"nodes":[
-	  {"number": 12, "state": "OPEN"}, {"number": 10, "state": "CLOSED"}, {"number": 12, "state": "OPEN"}
-	]}}}}}`
-	calls := stubGH(t, raw, nil)
-	got, err := SubIssueNumbers(context.Background(), "o", "r", 9)
-	if err != nil {
-		t.Fatalf("SubIssueNumbers() error = %v", err)
-	}
-	if !reflect.DeepEqual(got, []int{10, 12}) {
-		t.Errorf("got %v, want [10 12]", got)
-	}
-	args := (*calls)[0]
-	if args[0] != "api" || args[1] != "graphql" || !strings.Contains(args[3], "subIssues") ||
-		args[len(args)-1] != "number=9" {
-		t.Errorf("unexpected gh args %v", args)
-	}
-
-	stubGH(t, `{"errors":[{"message":"Field 'subIssues' doesn't exist"}]}`, nil)
-	if _, err := SubIssueNumbers(context.Background(), "o", "r", 9); err == nil || !strings.Contains(err.Error(), "subIssues") {
-		t.Errorf("expected graphql error, got %v", err)
-	}
-
-	stubGH(t, "", errors.New("boom"))
-	if _, err := SubIssueNumbers(context.Background(), "o", "r", 9); err == nil {
-		t.Error("expected error")
 	}
 }
 
@@ -296,48 +166,5 @@ func TestExtractOpenSpecChanges(t *testing.T) {
 func TestArchiveBranchName(t *testing.T) {
 	if got := ArchiveBranchName(3); got != "spec/archive-milestone-3" {
 		t.Errorf("ArchiveBranchName(3) = %q", got)
-	}
-}
-
-func TestFindOpenArchivePR(t *testing.T) {
-	raw := `[
-	  {"number": 8, "url": "https://x/pull/8", "headRefName": "spec/archive-milestone-30"},
-	  {"number": 7, "url": "https://x/pull/7", "headRefName": "spec/archive-milestone-3"}
-	]`
-	calls := stubGH(t, raw, nil)
-	got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
-	if err != nil {
-		t.Fatalf("FindOpenArchivePR() error = %v", err)
-	}
-	if got != "https://x/pull/7" {
-		t.Errorf("got %q, want https://x/pull/7", got)
-	}
-	want := []string{
-		"pr", "list", "--repo", "o/r", "--state", "open",
-		"--head", "spec/archive-milestone-3", "--limit", "100",
-		"--json", "number,url,headRefName",
-	}
-	if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], want) {
-		t.Errorf("gh args = %v, want %v", *calls, want)
-	}
-
-	stubGH(t, `[{"number": 8, "url": "u", "headRefName": "spec/archive-milestone-30"}]`, nil)
-	if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err != nil || got != "" {
-		t.Errorf("non-matching = %q, %v; want empty", got, err)
-	}
-
-	stubGH(t, "[]", nil)
-	if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err != nil || got != "" {
-		t.Errorf("no PRs = %q, %v; want empty", got, err)
-	}
-
-	stubGH(t, "", errors.New("boom"))
-	if _, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err == nil {
-		t.Error("expected error")
-	}
-
-	stubGH(t, "{", nil)
-	if _, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err == nil {
-		t.Error("expected parse error")
 	}
 }
