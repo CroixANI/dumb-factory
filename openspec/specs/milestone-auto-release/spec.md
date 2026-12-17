@@ -53,3 +53,14 @@ The repository SHALL include `.agents/skills/archive-milestone/SKILL.md` formatt
 #### Scenario: Archive skill enforces host-publish boundary
 - **WHEN** `dumb-factory` invokes the coder with `archive_skill` for Milestone `#M` and active change list
 - **THEN** the skill directs the coder to branch locally from `origin/main` without network calls (`git fetch`, `git push`, `gh`), sync delta specs cleanly into `openspec/specs/` without leaving delta section headers behind, move each change directory into `openspec/changes/archive/YYYY-MM-DD-<name>/`, run `AGENTS.md` checks, commit locally, and return `status`, `prUrl: null`, `branch`, `prTitle`, `prBody`, and `summary`
+
+### Requirement: Fresh release eligibility
+The host SHALL enumerate all release milestones and relevant issue pages and recheck eligibility immediately before closure.
+
+#### Scenario: State changes while waiting for archive merge
+- **WHEN** the milestone has been closed, lost its release title, gained open issues, lost all closed issues or cannot be refreshed
+- **THEN** the host skips closure
+
+#### Scenario: Archive verification
+- **WHEN** automatic archiving is enabled and an archive PR merges
+- **THEN** the host refreshes origin/main and verifies that all original and newly referenced changes are absent before closure, leaving the milestone open on incomplete data or remaining changes
