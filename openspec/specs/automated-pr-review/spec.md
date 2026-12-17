@@ -56,3 +56,21 @@ The repository SHALL include `.agents/skills/review-pr/SKILL.md` formatted per t
 #### Scenario: Review skill defines read-only rubric and JSON contract
 - **WHEN** `dumb-factory` builds the review prompt from `.agents/skills/review-pr/SKILL.md`
 - **THEN** the skill instructs the reviewer not to modify files, to inspect `git diff origin/main...HEAD`, `AGENTS.md`, and any referenced OpenSpec specs, to reserve `request_changes` for genuine bugs/spec violations/missing tests (approving minor nits), and to return valid `{ verdict, summary, comments }` JSON
+
+### Requirement: Validated review decisions
+The host SHALL reject error envelopes, incomplete or malformed verdicts and approvals with blocker findings across all supported output formats.
+
+#### Scenario: Contradictory approval
+- **WHEN** an approval lacks summary or comments, includes a blocker, or appears in an error envelope
+- **THEN** the Draft stays unpromoted and the host escalates using a fixed public message while retaining diagnostics locally
+
+### Requirement: Commit-specific review
+The host SHALL bind each round to the clean worktree HEAD matching the verified open Draft and identify the reviewed SHA in the round comment.
+
+#### Scenario: Change during review
+- **WHEN** the worktree becomes dirty, the local branch or HEAD changes, or the remote head differs or cannot be verified immediately before Ready
+- **THEN** the host withholds promotion and escalates for manual inspection on the verified PR
+
+#### Scenario: Fresh review after a fix
+- **WHEN** the host pushes a correction
+- **THEN** the next round requires the new published SHA to match local HEAD and only approval for that SHA permits promotion
