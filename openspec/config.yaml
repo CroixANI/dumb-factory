@@ -3,6 +3,10 @@ skillsScope: project
 
 context: |
   Go standard library only — do not introduce external Go module dependencies.
+  One local factory per repository, with parallel worker slots and one writer for shared telemetry.
+  Store durable JSON snapshots and JSONL events outside worktrees. No database dependency.
+  Ship a single CGO_ENABLED=0 binary with embedded HTML, CSS and vanilla JS. No frontend packages, build tools or CDNs.
+  Git, gh and configured harness CLIs remain host prerequisites.
   Binaries must cross-compile cleanly for Linux (amd64/arm64), macOS (amd64/arm64), and Windows (amd64).
   Work is tracked on GitHub as Milestones (`release/X.Y.Z`) -> Features (`type:feature`) -> atomic Tasks (`type:task`) with `Blocked by #NNN` dependencies.
   Every code change goes through a dedicated branch and pull request (never merge, never enable auto-merge, never use `--admin`).

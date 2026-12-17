@@ -2,6 +2,18 @@
 
 A minimal, Go standard-library-only terminal orchestrator that picks unblocked GitHub issues, runs a headless coding agent (e.g. `claude -p`) for each in its own git worktree, waits for the resulting PRs to merge, and repeats. Several issues can run in parallel with `--slots`.
 
+## Design principles
+
+1. **One repository, one factory.** Different repositories can run their own factories simultaneously.
+2. **Multiple slots per factory.** Increase `--slots` to process issues in parallel.
+3. **One telemetry writer.** Slots send events to a single writer that owns shared state.
+4. **Filesystem storage.** Keep JSON snapshots and JSONL events outside disposable worktrees.
+5. **Zero external Go dependencies.** Use the standard library for both code and tests.
+6. **Zero frontend dependencies.** Embed HTML, CSS and vanilla JavaScript in the executable.
+7. **One self-contained binary.** Ship the factory and its UI together. The host supplies Git, GitHub CLI and the configured agent CLIs.
+
+Version `0.0.5` supports parallel slots. Automatic instance locking, file-based telemetry and the dashboard are [planned for 0.0.6](docs/roadmap.md).
+
 ## How it works
 
 1. Loads `~/.config/dumb-factory/config.json` (or runs interactive setup on first run).

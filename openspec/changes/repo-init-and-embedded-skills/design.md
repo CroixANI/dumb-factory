@@ -2,7 +2,7 @@
 
 ## Context
 
-Onboarding a new repo to `dumb-factory` currently involves following `docs/repo-setup.md` manually. Bundling default skills and templates via `go:embed` lets `dumb-factory init` provision any repo in one step and simplifies `config.json`. Note that per-step model/effort orchestration belongs to the later declarative YAML Workflows change (`0.1.0`); `init` keeps its bundled skills modular so they remain reusable building blocks. See `proposal.md` and `specs/repo-onboarding-init/spec.md`.
+Onboarding a new repo to `dumb-factory` currently involves following `docs/repo-setup.md` manually. Bundling default skills and templates via `go:embed` lets `dumb-factory init` provision any repo in one step and simplifies `config.json`. Note that per-step model/effort orchestration belongs to the later declarative workflows change (`0.1.0`); `init` keeps its bundled skills modular so they remain reusable building blocks. See `proposal.md` and `specs/repo-onboarding-init/spec.md`.
 
 ## Goals / Non-Goals
 

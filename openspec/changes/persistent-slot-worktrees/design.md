@@ -17,16 +17,16 @@
 
 ## Decisions
 
-### 1. Persistent slot layout & lockfile
-- Persistent slots live at `<UserCacheDir>/dumb-factory/<owner>-<repo>/slots/slot-<S>/` (outside `<timestamp>-pid-<PID>` so they survive restarts).
-- Lockfile `<UserCacheDir>/dumb-factory/<owner>-<repo>/slots/slot-<S>.lock` created with `os.O_CREATE|os.O_EXCL|os.O_WRONLY` containing PID + timestamp (cross-platform stdlib without platform-specific `flock` syscalls!).
-  - On startup/acquire: if the lock file exists, check whether the recorded PID is still alive (best-effort) or skip to the next free slot index (`slot-1`, `slot-2`, ..., `slot-K`); release the lock file in `CleanupSlot` / `Close`.
+### 1. Persistent slot ownership
+- Persistent slots live at `<UserCacheDir>/dumb-factory/<owner>/<repo>/slots/slot-<S>/` (outside `<timestamp>-pid-<PID>` so they survive restarts).
+- Require the repository lock introduced by `progress-and-cost-dashboard` in both modes. Within the owning process, reserve each slot once and release it after cleanup. Keep telemetry outside the cache. Distinct repositories may reuse the same slot number.
 
 ### 2. Deterministic worktree hygiene before each task
 - `PrepareSlot(ctx, slot int)`:
   1. Refresh `origin/main` via `resolveBaseRefLocked`.
   2. If `<slotPath>` does not exist (or `.git` pointer is broken), create it via `git worktree add --detach <slotPath> <baseRef>`.
-  3. If `<slotPath>` already exists:
+  3. Before any destructive operation on an existing path, verify it is a managed worktree of the current clone. Refuse paths owned by another clone, even if its GitHub repository matches.
+  4. For a verified worktree:
      - Best-effort abort leftover states (`git rebase --abort`, `git merge --abort`, `git cherry-pick --abort`).
      - `git -C <slotPath> checkout --detach --force <baseRef>`
      - `git -C <slotPath> reset --hard <baseRef>`
@@ -38,4 +38,4 @@
 ## Risks / Trade-offs
 
 - **Dirty untracked files inside a kept path (`worktree_keep_paths`)** → Explicitly opt-in (`worktree_keep_paths` defaults to empty `[]`, so default behavior runs full `git clean -fdx`).
-- **Stale lockfile after `SIGKILL`** → PID liveness check / clear log message and `dumb-factory` picking next free slot index prevents deadlocks.
+- **Abrupt termination** → The repository lock releases when the process exits. Prepare the reused worktree from a clean base before starting its next task.
