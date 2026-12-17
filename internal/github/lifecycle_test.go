@@ -22,6 +22,45 @@ func stubGH(t *testing.T, out string, err error) *[][]string {
 	return &calls
 }
 
+func TestGetMilestone(t *testing.T) {
+	raw := `{"number": 3, "title": "release/0.0.3", "description": "d", "state": "closed", "open_issues": 1, "closed_issues": 4}`
+	calls := stubGH(t, raw, nil)
+	got, err := GetMilestone(context.Background(), "o", "r", 3)
+	if err != nil {
+		t.Fatalf("GetMilestone() error = %v", err)
+	}
+	want := MilestoneInfo{Number: 3, Title: "release/0.0.3", Description: "d", State: "closed", OpenIssues: 1, ClosedIssues: 4}
+	if got != want {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+	wantArgs := []string{"api", "repos/o/r/milestones/3"}
+	if len(*calls) != 1 || !reflect.DeepEqual((*calls)[0], wantArgs) {
+		t.Errorf("gh args = %v, want %v", *calls, wantArgs)
+	}
+}
+
+func TestGetMilestoneErrors(t *testing.T) {
+	cases := map[string]struct {
+		out string
+		err error
+	}{
+		"gh failure":     {"", errors.New("boom")},
+		"empty output":   {"", nil},
+		"not json":       {"not json", nil},
+		"other number":   {`{"number": 4, "title": "release/x", "state": "open"}`, nil},
+		"missing state":  {`{"number": 3, "title": "release/x"}`, nil},
+		"missing number": {`{"title": "release/x", "state": "open"}`, nil},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			stubGH(t, tc.out, tc.err)
+			if _, err := GetMilestone(context.Background(), "o", "r", 3); err == nil {
+				t.Error("expected error")
+			}
+		})
+	}
+}
+
 func TestCloseMilestone(t *testing.T) {
 	calls := stubGH(t, "{}", nil)
 	if err := CloseMilestone(context.Background(), "o", "r", 3); err != nil {

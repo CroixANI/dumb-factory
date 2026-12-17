@@ -32,6 +32,22 @@ type fakeLifecycle struct {
 	archiveErr         error
 	archiveURL         string
 	outcome            runner.PROutcome
+	// refreshed overrides getMilestone results by number; otherwise the
+	// listed milestone is returned.
+	refreshed  map[int]github.MilestoneInfo
+	refreshErr error
+	// keepAfterMerge lists changes still on origin/main after a merge; every
+	// other existing change is removed when an archive PR merges.
+	keepAfterMerge map[string]bool
+	// afterMerge, when set, mutates state after an archive PR merges.
+	afterMerge func()
+	// issuesErr fails listMilestoneIssues after the given number of calls.
+	issuesErrAfter int
+	issuesErr      error
+	issuesCalls    int
+	// syncErr fails syncOriginMain after the given number of calls.
+	syncErrAfter int
+	syncErr      error
 
 	closedIssues     map[int]string
 	closedMilestones []int
@@ -76,17 +92,45 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 				return nil
 			},
 			listMilestones: func(context.Context) ([]github.MilestoneInfo, error) { return f.milestones, nil },
+			getMilestone: func(_ context.Context, n int) (github.MilestoneInfo, error) {
+				if f.refreshErr != nil {
+					return github.MilestoneInfo{}, f.refreshErr
+				}
+				if ms, ok := f.refreshed[n]; ok {
+					return ms, nil
+				}
+				for _, ms := range f.milestones {
+					if ms.Number == n {
+						return ms, nil
+					}
+				}
+				return github.MilestoneInfo{}, errors.New("not found")
+			},
 			listMilestoneIssues: func(_ context.Context, ms github.MilestoneInfo) ([]github.Issue, error) {
+				f.issuesCalls++
 				if f.milestoneIssuesErr != nil {
 					return nil, f.milestoneIssuesErr
 				}
-				return f.milestoneIssues[ms.Title], nil
+				if f.issuesErr != nil && f.issuesCalls > f.issuesErrAfter {
+					return nil, f.issuesErr
+				}
+				if issues, ok := f.milestoneIssues[ms.Title]; ok {
+					return issues, nil
+				}
+				// Default: one closed task so the milestone stays complete.
+				return []github.Issue{task(100, "CLOSED", "")}, nil
 			},
 			closeMilestone: func(_ context.Context, n int) error {
 				f.closedMilestones = append(f.closedMilestones, n)
 				return nil
 			},
-			syncOriginMain: func(context.Context) error { f.syncs++; return nil },
+			syncOriginMain: func(context.Context) error {
+				f.syncs++
+				if f.syncErr != nil && f.syncs > f.syncErrAfter {
+					return f.syncErr
+				}
+				return nil
+			},
 			changeExists: func(_ context.Context, name string) (bool, error) {
 				return f.existing[name], nil
 			},
@@ -98,6 +142,16 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 			},
 			waitForMerge: func(_ context.Context, url string) runner.PROutcome {
 				f.waited = append(f.waited, url)
+				if f.outcome == runner.PRMerged {
+					for name := range f.existing {
+						if !f.keepAfterMerge[name] {
+							delete(f.existing, name)
+						}
+					}
+					if f.afterMerge != nil {
+						f.afterMerge()
+					}
+				}
 				return f.outcome
 			},
 		},
@@ -279,8 +333,8 @@ func TestLifecycleMilestoneArchiveMergedCloses(t *testing.T) {
 	if !m.onIdle(context.Background()) {
 		t.Fatal("onIdle should report a state change")
 	}
-	if f.syncs != 1 {
-		t.Errorf("origin/main refreshed %d times, want 1", f.syncs)
+	if f.syncs != 2 {
+		t.Errorf("origin/main refreshed %d times, want 2 (resolve and verify)", f.syncs)
 	}
 	if f.archiveRuns != 1 {
 		t.Fatalf("archive runs = %d, want 1", f.archiveRuns)
@@ -457,6 +511,191 @@ func TestLifecycleIneligibleMilestonesSkipped(t *testing.T) {
 	}
 	if len(f.closedMilestones) != 0 {
 		t.Errorf("closed ineligible milestones: %v", f.closedMilestones)
+	}
+}
+
+func TestLifecycleRecheckSkipsChangedMilestone(t *testing.T) {
+	closed := completeMilestone()
+	closed.State = "closed"
+	renamed := completeMilestone()
+	renamed.Title = "release/0.0.9"
+	untitled := completeMilestone()
+	untitled.Title = "Backlog"
+	reopened := completeMilestone()
+	reopened.OpenIssues = 1
+	empty := completeMilestone()
+	empty.ClosedIssues = 0
+
+	cases := map[string]struct {
+		refreshed *github.MilestoneInfo
+		issues    []github.Issue
+	}{
+		"milestone closed":     {refreshed: &closed},
+		"renamed":              {refreshed: &renamed},
+		"lost release title":   {refreshed: &untitled},
+		"open issue count":     {refreshed: &reopened},
+		"no closed issues":     {refreshed: &empty},
+		"reopened issue":       {issues: []github.Issue{task(10, "CLOSED", ""), task(11, "OPEN", "")}},
+		"no closed issue seen": {issues: []github.Issue{}},
+	}
+	for name, tc := range cases {
+		for _, archive := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/archive=%v", name, archive), func(t *testing.T) {
+				f := &fakeLifecycle{
+					milestones: []github.MilestoneInfo{completeMilestone()},
+					existing:   map[string]bool{"lifecycle-auto": true},
+					archiveURL: "https://github.com/o/r/pull/50",
+					outcome:    runner.PRMerged,
+				}
+				f.afterMerge = func() {}
+				apply := func() {
+					if tc.refreshed != nil {
+						f.refreshed = map[int]github.MilestoneInfo{2: *tc.refreshed}
+					}
+					if tc.issues != nil {
+						f.milestoneIssues = map[string][]github.Issue{testMilestoneTitle: tc.issues}
+					}
+				}
+				if archive {
+					// The state changes while waiting for the archive merge.
+					f.afterMerge = apply
+				} else {
+					apply()
+				}
+				m := f.manager(t, false, true, archive)
+				if m.onIdle(context.Background()) {
+					t.Error("onIdle should not report a change")
+				}
+				if len(f.closedMilestones) != 0 {
+					t.Errorf("closed changed milestone: %v", f.closedMilestones)
+				}
+				if archive && f.archiveRuns != 1 {
+					t.Errorf("archive runs = %d, want 1", f.archiveRuns)
+				}
+				if _, ok := m.cooldowns[2]; ok {
+					t.Error("ineligible milestone should not be placed on cooldown")
+				}
+			})
+		}
+	}
+}
+
+func TestLifecycleRefreshFailureKeepsMilestoneOpen(t *testing.T) {
+	cases := map[string]func(f *fakeLifecycle){
+		"milestone refresh": func(f *fakeLifecycle) { f.afterMerge = func() { f.refreshErr = errors.New("api down") } },
+		"issue refresh":     func(f *fakeLifecycle) { f.issuesErrAfter, f.issuesErr = 1, errors.New("api down") },
+		"origin/main fetch": func(f *fakeLifecycle) { f.syncErrAfter, f.syncErr = 1, errors.New("fetch failed") },
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeLifecycle{
+				milestones: []github.MilestoneInfo{completeMilestone()},
+				existing:   map[string]bool{"lifecycle-auto": true},
+				archiveURL: "https://github.com/o/r/pull/50",
+				outcome:    runner.PRMerged,
+			}
+			setup(f)
+			m := f.manager(t, false, true, true)
+			if m.onIdle(context.Background()) {
+				t.Error("onIdle should not report a change")
+			}
+			if len(f.closedMilestones) != 0 {
+				t.Errorf("milestone closed on refresh failure: %v", f.closedMilestones)
+			}
+			if f.archiveRuns != 1 {
+				t.Errorf("archive runs = %d, want 1", f.archiveRuns)
+			}
+			if _, ok := m.cooldowns[2]; !ok {
+				t.Error("refresh failure should place milestone on cooldown")
+			}
+		})
+	}
+}
+
+func TestLifecycleRefreshUnavailableKeepsMilestoneOpen(t *testing.T) {
+	f := &fakeLifecycle{milestones: []github.MilestoneInfo{completeMilestone()}}
+	m := f.manager(t, false, true, false)
+	m.deps.getMilestone = nil
+	if m.onIdle(context.Background()) || len(f.closedMilestones) != 0 {
+		t.Errorf("milestone closed without refresh: %v", f.closedMilestones)
+	}
+}
+
+func TestLifecycleRemainingChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		milestoneIssues: map[string][]github.Issue{
+			testMilestoneTitle: {feature(9, "CLOSED", "openspec/changes/other-change/")},
+		},
+		existing:       map[string]bool{"lifecycle-auto": true, "other-change": true},
+		keepAfterMerge: map[string]bool{"other-change": true},
+		archiveURL:     "https://github.com/o/r/pull/50",
+		outcome:        runner.PRMerged,
+	}
+	m := f.manager(t, false, true, true)
+	if m.onIdle(context.Background()) {
+		t.Error("onIdle should not report a change")
+	}
+	if len(f.closedMilestones) != 0 {
+		t.Errorf("milestone closed with remaining change: %v", f.closedMilestones)
+	}
+	if f.syncs != 2 {
+		t.Errorf("origin/main refreshed %d times, want 2", f.syncs)
+	}
+	if _, ok := m.cooldowns[2]; !ok {
+		t.Error("remaining change should place milestone on cooldown")
+	}
+}
+
+func TestLifecycleNewChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		existing:   map[string]bool{"lifecycle-auto": true},
+		archiveURL: "https://github.com/o/r/pull/50",
+		outcome:    runner.PRMerged,
+	}
+	f.afterMerge = func() {
+		// A new Feature referencing another active change is added while
+		// waiting for the archive merge.
+		f.existing["new-change"] = true
+		f.milestoneIssues = map[string][]github.Issue{
+			testMilestoneTitle: {feature(12, "CLOSED", "openspec/changes/new-change/")},
+		}
+	}
+	m := f.manager(t, false, true, true)
+	if m.onIdle(context.Background()) || len(f.closedMilestones) != 0 {
+		t.Errorf("milestone closed with new active change: %v", f.closedMilestones)
+	}
+	if _, ok := m.cooldowns[2]; !ok {
+		t.Error("new active change should place milestone on cooldown")
+	}
+}
+
+func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
+	listed := completeMilestone() // references lifecycle-auto, already archived
+	fresh := listed
+	fresh.Description = "See openspec/changes/lifecycle-auto/ and openspec/changes/late-change/"
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{listed},
+		refreshed:  map[int]github.MilestoneInfo{2: fresh},
+		existing:   map[string]bool{"late-change": true},
+	}
+	m := f.manager(t, false, true, true)
+	if m.onIdle(context.Background()) || len(f.closedMilestones) != 0 {
+		t.Errorf("milestone closed with newly referenced active change: %v", f.closedMilestones)
+	}
+	if f.syncs != 2 {
+		t.Errorf("origin/main refreshed %d times, want 2", f.syncs)
+	}
+
+	// Once the late change is archived the milestone closes.
+	delete(f.existing, "late-change")
+	m.now = func() time.Time { return time.Unix(1000, 0).Add(m.poll) }
+	if !m.onIdle(context.Background()) {
+		t.Fatal("onIdle should close the milestone after the late change is archived")
+	}
+	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
+		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
 	}
 }
 
