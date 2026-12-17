@@ -337,6 +337,16 @@ func ParsePRURL(prURL string) (string, int, error) {
 // prViewFields are the gh pr view JSON fields needed to verify PR identity.
 const prViewFields = "number,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,headRepository,headRepositoryOwner"
 
+// HeadMismatchError identifies a commit mismatch after all other PR identity
+// checks have passed.
+type HeadMismatchError struct {
+	URL, Published, Local string
+}
+
+func (e *HeadMismatchError) Error() string {
+	return fmt.Sprintf("PR %s head commit %s does not match local %s", e.URL, e.Published, e.Local)
+}
+
 // VerifyPR checks that prURL identifies an open pull request in want.Repo
 // whose source is the same repository and want.Branch at want.HeadSHA, whose
 // base is main, and which is a Draft when want.RequireDraft is set. It only
@@ -393,10 +403,10 @@ func VerifyPR(ctx context.Context, prURL string, want PRExpectation) (*PRInfo, e
 		return nil, fmt.Errorf("PR %s does not come from configured repository %s", prURL, want.Repo)
 	case v.HeadRefName != want.Branch:
 		return nil, fmt.Errorf("PR %s head branch is %q, not %q", prURL, v.HeadRefName, want.Branch)
-	case !strings.EqualFold(v.HeadRefOid, want.HeadSHA):
-		return nil, fmt.Errorf("PR %s head commit %s does not match local %s", prURL, v.HeadRefOid, want.HeadSHA)
 	case want.RequireDraft && !v.IsDraft:
 		return nil, fmt.Errorf("PR %s is not a Draft; refusing automated review", prURL)
+	case !strings.EqualFold(v.HeadRefOid, want.HeadSHA):
+		return nil, &HeadMismatchError{URL: prURL, Published: v.HeadRefOid, Local: want.HeadSHA}
 	}
 
 	canonical := strings.TrimSpace(v.URL)

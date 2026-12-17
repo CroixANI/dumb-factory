@@ -499,3 +499,20 @@ func TestVerifyReviewHead(t *testing.T) {
 		assertNoWrites(t, gh, git)
 	})
 }
+
+func TestReviewHeadMismatchRequiresDraft(t *testing.T) {
+	for _, draft := range []bool{true, false} {
+		p := goodPR()
+		p.IsDraft = draft
+		p.HeadRefOid = strings.Repeat("f", 40)
+		installFakes(t, prGH(t, p), cleanGit("1"))
+		_, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", "https://github.com/o/r/pull/7")
+		var mismatch *HeadMismatchError
+		if err == nil || errors.As(err, &mismatch) != draft {
+			t.Fatalf("draft=%v: %v", draft, err)
+		}
+		if draft && (mismatch.Published != p.HeadRefOid || mismatch.Local != testSHA) {
+			t.Fatal(mismatch)
+		}
+	}
+}
