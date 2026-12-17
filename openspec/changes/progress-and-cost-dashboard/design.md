@@ -33,6 +33,16 @@ One writer goroutine consumes a bounded channel from all slots. Serialize writes
 
 On restart, rebuild statistics from valid run summaries. Show unfinished runs as interrupted, never as active slots. Ignore a torn final event line and warn about unreadable summaries. Do not replay events into cost totals.
 
+### Duplicate launches and heartbeat
+
+Use a nonblocking exclusive lock (`flock` on Linux and macOS, `LockFileEx` on Windows). Distinguish contention from other lock errors such as permission denial. Report other errors as startup failures without claiming another factory is running. Keep the handle out of child processes.
+
+After acquiring the lock, publish an initial snapshot as soon as the writer starts. The same writer refreshes `heartbeat_at` on a 10-second timer independent of worker activity and GitHub polling. Use UTC RFC 3339 timestamps. A heartbeat alone updates only `state.json`, with no new history event or HTML regeneration. On orderly shutdown stop the timer, drain updates and publish a final stopped snapshot before releasing ownership.
+
+On contention, read `state.json` once locally and print a concise diagnostic to stderr. Label it as the last observation because the previous process may have just exited. Include the normalized repository, snapshot age, PID, uptime at observation, busy/total slots, each slot's issue or archive, provider, stage and elapsed time, and the dashboard address if enabled. Only display known fields and strip terminal control characters. Never dump raw JSON, prompts or logs.
+
+Treat a heartbeat age in [0, 30] seconds as recent. Older data may indicate a stalled writer or storage failure. Missing, invalid, future-dated, stopped or wrong-repository snapshots cannot describe the current owner. Report status unavailable in these cases. No timestamp or PID grants permission to bypass a lock. A successful lock acquisition always permits startup regardless of previous snapshot contents.
+
 ### 2. Streaming harness progress (`stream-json` / `--json`)
 - Add `ProgressEvent{Turn int, Activity string, Timestamp time.Time}` and optional `OnProgress func(ProgressEvent)` on `SubprocessCoder` and `SubprocessReviewer`.
 - For `claude` and `agy`, support reading NDJSON lines from `--output-format stream-json --verbose` (extracting assistant/tool activity events into `OnProgress` while decoding the final `"type":"result"` envelope for `structured_output`, `usage.input_tokens`, `usage.output_tokens`, `total_cost_usd`, and still recording every raw line into the per-run transcript file!).

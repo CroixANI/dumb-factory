@@ -26,7 +26,7 @@ All releases follow the [design principles](../README.md#design-principles). Kee
 ### 1. `release/0.0.6` — Progress Streaming, Telemetry Store & Cost Dashboard *(Ideas 5 + 6)*
 - **OpenSpec:** [openspec/changes/progress-and-cost-dashboard/](../openspec/changes/progress-and-cost-dashboard/proposal.md)
 - **Scope:**
-  - Enforce one local factory per repository. Parallel slots feed a single telemetry writer.
+  - Enforce one local factory per repository. Parallel slots feed a single telemetry writer. A duplicate launch reports the last recorded slot status and warns if the heartbeat is stale.
   - Store per-run JSON summaries and JSONL events outside worktrees. Track live stages, streaming progress, tokens, USD costs and step durations across restarts.
   - Self-contained embedded HTML dashboard (`go:embed`) updated atomically as static `dashboard.html` on every transition and optionally served live via `--ui <addr>`.
   - Future dashboard enhancement after provider quota events are available — show a pause notification, affected provider, local reset time, countdown and recovery. Keep static snapshots timestamped.
