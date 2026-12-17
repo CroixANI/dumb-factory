@@ -81,6 +81,13 @@ type reviewLoop struct {
 	// verifyHead returns the commit that is both the clean local HEAD of
 	// branch and the head of the open Draft PR (runner.VerifyReviewHead).
 	verifyHead func(ctx context.Context, repo, workDir, branch, prURL string) (string, error)
+
+	// escalation is the reason of the last escalation, set by escalate.
+	escalation escalationReason
+	// writeFailed records a failed best-effort GitHub write (review comment,
+	// escalation note or label), which makes an escalation an operational
+	// failure rather than a normal handoff.
+	writeFailed bool
 }
 
 // run executes up to EffectiveMaxRounds review rounds. It returns
@@ -156,6 +163,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 				return reviewCanceled
 			}
 			rlog.Warn("failed to post review comment", "err", err)
+			l.writeFailed = true
 		}
 
 		if res.Verdict == runner.VerdictApprove {
@@ -277,14 +285,24 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 		"Automated review could not approve this pull request: %s.\n\n"+
 		"The PR is left as a **Draft** and labeled `%s`. Please review it manually.\n",
 		round, maxRounds, reason, needsHumanReviewLabel)
+	l.escalation = reason
 	if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
 		logger.Warn("failed to post escalation comment", "err", err)
+		l.writeFailed = true
 	}
 	if err := l.addLabel(ctx, l.repo, l.prURL, needsHumanReviewLabel); err != nil {
 		logger.Warn("failed to add label", "label", needsHumanReviewLabel, "err", err)
+		l.writeFailed = true
 	}
 	logger.Warn("review escalated to human; leaving Draft PR open", "reason", reason)
 	return reviewEscalated
+}
+
+// handedOff reports whether the loop escalated only because the review round
+// limit was reached and every review comment, the escalation note and the
+// label were written: a normal human handoff without an operational failure.
+func (l *reviewLoop) handedOff() bool {
+	return l.escalation == roundsExhausted && !l.writeFailed
 }
 
 // toFindings converts reviewer comments to the formatter's finding type.

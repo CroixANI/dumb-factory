@@ -72,6 +72,8 @@ type lifecycleManager struct {
 	now func() time.Time
 	// cooldowns maps Milestone number to the time before which it is skipped.
 	cooldowns map[int]time.Time
+	// passFailed records an operational failure in the current onIdle pass.
+	passFailed bool
 }
 
 // enabled reports whether any lifecycle automation is turned on.
@@ -95,8 +97,17 @@ func (m *lifecycleManager) clock() time.Time {
 
 // onIdle runs one reconciliation pass. It reports whether any GitHub state
 // was changed (a Feature or Milestone was closed), in which case the caller
-// should re-evaluate work immediately.
-func (m *lifecycleManager) onIdle(ctx context.Context) bool {
+// should re-evaluate work immediately, and whether an operational failure (a
+// failed query, archive or write) occurred. Cancellation is not a failure.
+func (m *lifecycleManager) onIdle(ctx context.Context) idleResult {
+	m.passFailed = false
+	changed := m.reconcile(ctx)
+	return idleResult{changed: changed, failed: m.passFailed && ctx.Err() == nil}
+}
+
+// reconcile runs the enabled reconciliation steps and reports whether any
+// GitHub state was changed.
+func (m *lifecycleManager) reconcile(ctx context.Context) bool {
 	changed := false
 	if m.autoCloseFeatures && ctx.Err() == nil {
 		if m.closeCompletedFeatures(ctx) {
@@ -121,6 +132,7 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) bool {
 	}
 	if err != nil {
 		logger.Error("lifecycle: issue listing failed; skipping feature closure", "err", err)
+		m.passFailed = true
 		return false
 	}
 	byNumber := make(map[int]github.Issue, len(issues))
@@ -150,6 +162,7 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) bool {
 			case serr != nil:
 				logger.Warn("lifecycle: sub-issue data incomplete; keeping feature open",
 					"feature", feature.Number, "err", serr)
+				m.passFailed = true
 				continue
 			default:
 				for _, sub := range s {
@@ -189,6 +202,7 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) bool {
 		}
 		if err := m.deps.closeIssue(ctx, feature.Number, comment); err != nil {
 			logger.Error("lifecycle: failed to close feature", "feature", feature.Number, "err", err)
+			m.passFailed = true
 			continue
 		}
 		logger.Info("lifecycle: closed completed feature", "feature", feature.Number, "children", children)
@@ -223,6 +237,7 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) bool {
 	}
 	if err != nil {
 		logger.Error("lifecycle: milestone listing failed", "err", err)
+		m.passFailed = true
 		return false
 	}
 	if m.cooldowns == nil {
@@ -501,8 +516,10 @@ func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms 
 	return outcome, nil
 }
 
-// fail logs err and places Milestone number on cooldown for poll.
+// fail logs err, marks the pass as failed and places Milestone number on
+// cooldown for poll.
 func (m *lifecycleManager) fail(logger *slog.Logger, msg string, err error, number int) {
+	m.passFailed = true
 	until := m.clock().Add(m.poll)
 	m.cooldowns[number] = until
 	logger.Warn(msg, "err", err, "cooldown_until", until.Format(time.RFC3339))
