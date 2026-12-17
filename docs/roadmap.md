@@ -28,12 +28,15 @@ Before opening Milestone `release/0.0.5`, perform a comprehensive repository-wid
   - Fold in hardening fixes from the full repository code review (e.g. `--once` idle log ordering).
 - **Dependencies:** Go stdlib only (`0` external deps).
 
+### Provider quota pauses (proposed, release unassigned)
+- [OpenSpec proposal](../openspec/changes/harness-rate-limit-pause/proposal.md) for shared, cancellable waits and automatic recovery on the configured provider.
 ### 2. `release/0.0.6` — Progress Streaming, Telemetry Store & Cost Dashboard *(Ideas 5 + 6)*
 - **OpenSpec:** [openspec/changes/progress-and-cost-dashboard/](../openspec/changes/progress-and-cost-dashboard/proposal.md)
 - **Scope:**
   - Transition dependency policy in `AGENTS.md` / `openspec/config.yaml` to allow a minimal allowlist of **pure-Go (`CGO_ENABLED=0`)** dependencies, starting with `modernc.org/sqlite`.
   - Per-repository SQLite database (`WAL` mode) recording runs, live stages, streaming progress events (`stream-json` / `--json`), tokens, USD cost, and per-step durations.
   - Self-contained embedded HTML dashboard (`go:embed`) updated atomically as static `dashboard.html` on every transition and optionally served live via `--ui <addr>`.
+  - Future dashboard enhancement after provider quota events are available — show a pause notification, affected provider, local reset time, countdown and recovery. Keep static snapshots timestamped.
 
 ### 3. `release/0.0.7` — Persistent Slot Worktrees for Large Repos *(Idea 9)*
 - **OpenSpec:** [openspec/changes/persistent-slot-worktrees/](../openspec/changes/persistent-slot-worktrees/proposal.md)
