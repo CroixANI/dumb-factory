@@ -82,6 +82,12 @@ type reviewLoop struct {
 	// branch and the head of the open Draft PR (runner.VerifyReviewHead).
 	verifyHead func(ctx context.Context, repo, workDir, branch, prURL string) (string, error)
 
+	// conflicts, when non-nil, verifies that the published head merges
+	// cleanly with refreshed main before each review handoff and before
+	// Ready, and routes confirmed conflicts to the coder. Its prURL must be
+	// the PR under review so repairs are pushed.
+	conflicts *conflictRepairer
+
 	// escalation is the reason of the last escalation, set by escalate.
 	escalation escalationReason
 	// writeFailed records a failed best-effort GitHub write (review comment,
@@ -103,10 +109,16 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 	provider := runner.NormalizeReviewerProvider(l.reviewerCfg.EffectiveProvider(), l.reviewerCfg.EffectiveBinary())
 	model := strings.TrimSpace(l.reviewerCfg.Model)
 
-	for round := 1; round <= maxRounds; round++ {
+	for round := 1; round <= maxRounds; {
 		rlog := logger.With("review_round", round, "max_rounds", maxRounds, "pr_url", l.prURL)
 		if ctx.Err() != nil {
 			return reviewCanceled
+		}
+
+		// Hand off for review only a head that merges cleanly with
+		// refreshed main; a confirmed conflict goes back to the coder.
+		if _, outcome, ok := l.gateConflicts(ctx, rlog, round, maxRounds); !ok {
+			return outcome
 		}
 
 		// Bind the round to the published commit: the clean local HEAD must
@@ -167,6 +179,16 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		}
 
 		if res.Verdict == runner.VerdictApprove {
+			// Main may have advanced during review. A repaired conflict
+			// pushes a new head, which invalidates this approval.
+			repaired, outcome, ok := l.gateConflicts(ctx, rlog, round, maxRounds)
+			if !ok {
+				return outcome
+			}
+			if repaired {
+				rlog.Info("conflict with main repaired after approval; repeating review on the new head")
+				continue
+			}
 			// Query GitHub again immediately before Ready so only an
 			// approval of the current published head promotes the Draft.
 			if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA); !ok {
@@ -193,9 +215,28 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res); !ok {
 			return outcome
 		}
+		round++
 	}
 	// Unreachable: the final round always returns.
 	return reviewEscalated
+}
+
+// gateConflicts runs the conflict gate when one is configured. It reports
+// repaired=true when a conflict was resolved and pushed (a new head), and
+// ok=false with the terminal outcome when the gate failed or was canceled.
+func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, round, maxRounds int) (bool, reviewOutcome, bool) {
+	if l.conflicts == nil {
+		return false, 0, true
+	}
+	switch l.conflicts.ensureClean(ctx, nil) {
+	case gateClean:
+		return false, 0, true
+	case gateRepaired:
+		return true, 0, true
+	case gateCanceled:
+		return false, reviewCanceled, false
+	}
+	return false, l.escalate(ctx, logger, round, maxRounds, l.conflicts.failure), false
 }
 
 // checkHead re-verifies that the clean local HEAD and the open Draft head are

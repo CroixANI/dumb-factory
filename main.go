@@ -141,6 +141,7 @@ func run() int {
 		)
 	}
 
+	registry := newPRRegistry()
 	w := &issueWorker{
 		cfg:      cfg,
 		repoRoot: repoRoot,
@@ -149,7 +150,9 @@ func run() int {
 		slots:    slots,
 		wm:       wm,
 		logger:   logger,
+		registry: registry,
 	}
+	repair := newPublishedRepair(cfg, owner, repo, repoRoot, logDir, wm, logger)
 
 	p := &pool{
 		slots:  slots,
@@ -168,9 +171,24 @@ func run() int {
 		},
 		work: w.run,
 	}
-	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger); lm.enabled() {
-		p.onIdle = lm.onIdle
+	reconciler := &conflictReconciler{
+		repo:     cfg.Repo,
+		logger:   logger,
+		registry: registry,
+		listOpen: func(ctx context.Context) ([]github.PullRequest, error) {
+			return github.ListOpenPRs(ctx, owner, repo)
+		},
+		snapshot: runner.FetchPRSnapshot,
+		repair:   repair.repair,
+		report: func(ctx context.Context, prURL string, reason escalationReason) {
+			escalateConflict(ctx, logger, cfg.Repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
+		},
 	}
+	idle := []func(context.Context) idleResult{reconciler.onIdle}
+	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair); lm.enabled() {
+		idle = append(idle, lm.onIdle)
+	}
+	p.onIdle = combineIdle(idle...)
 	res := p.run(ctx)
 	if !res.exitLogged {
 		logger.Info("shutting down")
@@ -466,6 +484,23 @@ func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger, r *onceRepo
 	return true
 }
 
+// combineIdle runs every idle step in order while ctx is live and merges
+// their results.
+func combineIdle(steps ...func(context.Context) idleResult) func(context.Context) idleResult {
+	return func(ctx context.Context) idleResult {
+		var res idleResult
+		for _, step := range steps {
+			if ctx.Err() != nil {
+				break
+			}
+			r := step(ctx)
+			res.changed = res.changed || r.changed
+			res.failed = res.failed || r.failed
+		}
+		return res
+	}
+}
+
 // idle invokes onIdle when set and ctx is still live and returns its result.
 // It must only be called with zero active workers.
 func (p *pool) idle(ctx context.Context) idleResult {
@@ -595,6 +630,9 @@ type issueWorker struct {
 	slots    int
 	wm       *git.WorktreeManager
 	logger   *slog.Logger
+	// registry records PRs watched by workers so idle reconciliation never
+	// starts a duplicate watcher.
+	registry *prRegistry
 }
 
 // run prepares the issue's worktree, runs the coder in it, publishes the PR
@@ -684,6 +722,26 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 	}
 	branch = checkout.Branch
 
+	// Publish or hand off only a head that merges cleanly with refreshed
+	// main. A confirmed conflict goes back to the coder first.
+	repairer := w.newRepairer(&issue, prompt, dir, branch, logger)
+	if suppliedPR != nil {
+		repairer.prURL = suppliedPR.URL
+	}
+	switch gate := repairer.ensureClean(ctx, nil); gate {
+	case gateClean, gateRepaired:
+	case gateCanceled:
+		logger.Info("shutdown requested; skipping publication")
+		return workFailed
+	default:
+		if suppliedPR != nil {
+			escalateConflict(ctx, logger, w.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
+			return workEscalated
+		}
+		logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
+		return workFailed
+	}
+
 	if suppliedPR != nil {
 		prURL = suppliedPR.URL
 		logger.Info("verified PR reported by coder", "pr_url", prURL, "branch", branch, "head", checkout.HeadSHA)
@@ -710,7 +768,15 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		logger.Info("PR published by host", "pr_url", prURL, "branch", branch)
 	}
 
+	repairer.prURL = prURL
+	if !w.registry.acquire(prURL) {
+		logger.Error("PR is already watched by another worker; not starting a duplicate", "pr_url", prURL)
+		return workFailed
+	}
+	defer w.registry.release(prURL)
+
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
+		loop.conflicts = repairer
 		switch outcome := loop.run(ctx); outcome {
 		case reviewApproved:
 			// Proceed to WaitForMerge below.
@@ -730,12 +796,53 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		}
 	}
 
-	outcome := runner.WaitForMerge(ctx, prURL, w.poll, logger)
+	outcome := w.newMonitor(&issue, prompt, dir, branch, prURL, repairer, logger).run(ctx)
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
-	if outcome != runner.PRMerged {
-		return workFailed
+	switch outcome {
+	case monitorMerged:
+		return workMerged
+	case monitorHandoff:
+		return workHandoff
+	case monitorEscalated:
+		return workEscalated
 	}
-	return workMerged
+	return workFailed
+}
+
+// newRepairer returns the conflict repairer for the issue branch in dir. Its
+// repair budget is shared by publication, review and merge waiting.
+func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, branch string, logger *slog.Logger) *conflictRepairer {
+	subject := fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title)
+	return newHostRepairer(w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
+		return w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger)
+	})
+}
+
+// newMonitor returns the merge monitor for the published issue PR. The
+// expected factory head is the clean local head of the worktree; a confirmed
+// conflict is repaired in place and, when review is configured, the PR is
+// returned to Draft and reviewed again before Ready.
+func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
+	repo := w.cfg.Repo
+	return &mergeMonitor{
+		repo:   repo,
+		prURL:  prURL,
+		branch: branch,
+		poll:   w.poll,
+		logger: logger,
+		expectedHead: func(ctx context.Context) (string, error) {
+			co, err := runner.VerifyCheckout(ctx, dir, repo, branch)
+			return co.HeadSHA, err
+		},
+		snapshot: runner.FetchPRSnapshot,
+		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
+			return resolvePublishedConflict(ctx, logger, repairer, snap, reviewEnabled(w.cfg), runner.DraftPR,
+				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
+		},
+		report: func(ctx context.Context, reason escalationReason) {
+			escalateConflict(ctx, logger, repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
+		},
+	}
 }
 
 // reviewEnabled reports whether the automated Draft PR review loop is

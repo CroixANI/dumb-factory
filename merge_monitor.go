@@ -1,0 +1,293 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"dumb-factory/internal/runner"
+)
+
+// minMonitorRetry is the first retry delay after a failed or inconclusive
+// mergeability read. It doubles up to the poll interval.
+const minMonitorRetry = 10 * time.Second
+
+// monitorOutcome is the terminal state of a mergeMonitor.
+type monitorOutcome int
+
+const (
+	// monitorMerged means the PR was merged.
+	monitorMerged monitorOutcome = iota
+	// monitorClosed means the PR was closed without merge.
+	monitorClosed
+	// monitorCanceled means ctx was canceled.
+	monitorCanceled
+	// monitorEscalated means automated conflict handling stopped and asked
+	// for a human; the PR stays open.
+	monitorEscalated
+	// monitorHandoff means a repeated review reached its round limit and the
+	// Draft was handed off to a human as a normal outcome.
+	monitorHandoff
+)
+
+// String returns a human-readable name for the outcome.
+func (o monitorOutcome) String() string {
+	switch o {
+	case monitorMerged:
+		return "merged"
+	case monitorClosed:
+		return "closed"
+	case monitorCanceled:
+		return "canceled"
+	case monitorEscalated:
+		return "escalated"
+	case monitorHandoff:
+		return "handoff"
+	}
+	return fmt.Sprintf("monitorOutcome(%d)", int(o))
+}
+
+// toPROutcome maps a monitor outcome to the runner outcome used by callers
+// that only distinguish merged, closed and canceled.
+func (o monitorOutcome) toPROutcome() runner.PROutcome {
+	switch o {
+	case monitorMerged:
+		return runner.PRMerged
+	case monitorCanceled:
+		return runner.PRCanceled
+	}
+	return runner.PRClosed
+}
+
+// conflictAction is a conflict handler's decision.
+type conflictAction struct {
+	// stop ends monitoring with outcome.
+	stop    bool
+	outcome monitorOutcome
+	// escalate, when non-empty with stop, asks the monitor to report the
+	// reason on the PR and label it.
+	escalate escalationReason
+	// head is the new factory head after a pushed repair ("" = unchanged).
+	head string
+}
+
+// mergeMonitor polls one factory PR until it is merged or closed, checking
+// state, head, base and mergeability together. Merged and closed are
+// handled first; unknown mergeability and failed reads are retried with
+// bounded backoff and never start a repair. A conflict on a PR the factory
+// still owns at the expected head is passed to onConflict; explicit human
+// handoffs (needs-human-review) stay paused.
+type mergeMonitor struct {
+	repo   string
+	prURL  string
+	branch string
+	poll   time.Duration
+	logger *slog.Logger
+	// minRetry is the first retry delay; zero uses minMonitorRetry.
+	minRetry time.Duration
+
+	// expectedHead returns the head the factory published (for example the
+	// clean local head of the worker's worktree). When nil, the first
+	// observed head is adopted and only repairs may change it.
+	expectedHead func(ctx context.Context) (string, error)
+	// snapshot reads the PR (runner.FetchPRSnapshot).
+	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// onConflict handles a GitHub-reported conflict. Nil only logs.
+	onConflict func(ctx context.Context, snap runner.PRSnapshot) conflictAction
+	// report posts an escalation (escalateConflict). Nil skips reporting.
+	report func(ctx context.Context, reason escalationReason)
+	// sleep waits d or until ctx is done; defaults to sleepCtx.
+	sleep func(ctx context.Context, d time.Duration) error
+
+	head string
+}
+
+func (m *mergeMonitor) log() *slog.Logger {
+	if m.logger == nil {
+		return slog.Default()
+	}
+	return m.logger
+}
+
+// run monitors the PR until a terminal outcome.
+func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
+	logger := m.log().With("pr_url", m.prURL)
+	sleep := m.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	minRetry := m.minRetry
+	if minRetry <= 0 {
+		minRetry = minMonitorRetry
+	}
+	poll := m.poll
+	if poll < minRetry {
+		poll = minRetry
+	}
+	retry := minRetry
+	backoff := func() time.Duration {
+		d := retry
+		retry *= 2
+		if retry > poll {
+			retry = poll
+		}
+		return d
+	}
+	pausedLogged := false
+
+	for {
+		if ctx.Err() != nil {
+			logger.Info("stopped waiting for PR merge", "reason", ctx.Err())
+			return monitorCanceled
+		}
+		wait := poll
+		snap, err := m.snapshot(ctx, m.repo, m.prURL)
+		if err == nil && m.expectedHead == nil && m.head == "" && snap.HeadSHA != "" {
+			// Bind to the first observed head so a later external push is
+			// detected instead of adopted at conflict time.
+			m.head = snap.HeadSHA
+		}
+		switch {
+		case ctx.Err() != nil:
+			continue
+		case err != nil:
+			wait = backoff()
+			logger.Warn("failed to read PR state; retrying", "err", err, "wait", wait.String())
+		case snap.IsMerged():
+			logger.Info("PR merged")
+			return monitorMerged
+		case snap.IsClosed():
+			logger.Warn("PR closed without merging")
+			return monitorClosed
+		case !snap.MergeableKnown():
+			wait = backoff()
+			logger.Info("PR mergeability not known yet; retrying", "mergeable", snap.Mergeable, "wait", wait.String())
+		case !snap.Conflicting():
+			retry = minRetry
+			pausedLogged = false
+			if snap.HeadSHA != "" && m.head != "" && snap.HeadSHA != m.head {
+				logger.Info("PR head changed outside dumb-factory", "expected", m.head, "current", snap.HeadSHA)
+			}
+			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
+				"merge_state", snap.MergeStateStatus, "poll", poll.String())
+		case snap.HasLabel(needsHumanReviewLabel):
+			retry = minRetry
+			if !pausedLogged {
+				logger.Info("PR conflicts with main but is handed off to a human; not repairing")
+				pausedLogged = true
+			}
+		default:
+			if action, done := m.conflict(ctx, logger, snap); done {
+				if action.escalate != "" && m.report != nil && ctx.Err() == nil {
+					m.report(ctx, action.escalate)
+				}
+				return action.outcome
+			}
+			// GitHub recomputes mergeability after a push and may report a
+			// stale conflict meanwhile: re-read with backoff.
+			wait = backoff()
+		}
+		if wait > 0 && sleep(ctx, wait) != nil {
+			logger.Info("stopped waiting for PR merge", "reason", ctx.Err())
+			return monitorCanceled
+		}
+	}
+}
+
+// conflict verifies ownership and the expected head, then delegates to
+// onConflict. It reports done=true with the final action when monitoring
+// must stop.
+func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap runner.PRSnapshot) (conflictAction, bool) {
+	logger = logger.With("head", snap.HeadSHA)
+	if !snap.SameRepo || snap.HeadRefName != m.branch || snap.BaseRefName != "main" {
+		logger.Error("conflicting PR no longer matches the factory branch; not repairing",
+			"head_branch", snap.HeadRefName, "base", snap.BaseRefName, "same_repo", snap.SameRepo)
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, true
+	}
+	expected := m.head
+	if m.expectedHead != nil {
+		h, err := m.expectedHead(ctx)
+		if ctx.Err() != nil {
+			return conflictAction{stop: true, outcome: monitorCanceled}, true
+		}
+		if err != nil {
+			logger.Error("cannot verify the factory head of a conflicting PR", "err", err)
+			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, true
+		}
+		expected = h
+	}
+	if expected == "" {
+		expected = snap.HeadSHA
+	}
+	if !strings.EqualFold(snap.HeadSHA, expected) {
+		logger.Error("conflicting PR head changed outside dumb-factory; not repairing", "expected", expected)
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, true
+	}
+	m.head = expected
+	if m.onConflict == nil {
+		logger.Warn("PR conflicts with main; no repair configured")
+		return conflictAction{}, false
+	}
+	action := m.onConflict(ctx, snap)
+	if ctx.Err() != nil {
+		return conflictAction{stop: true, outcome: monitorCanceled}, true
+	}
+	if action.head != "" {
+		m.head = action.head
+	}
+	return action, action.stop
+}
+
+// prRegistry records the PRs actively watched by workers or lifecycle
+// monitors, so idle reconciliation never starts a duplicate watcher.
+type prRegistry struct {
+	mu     sync.Mutex
+	active map[string]bool
+}
+
+func newPRRegistry() *prRegistry { return &prRegistry{active: map[string]bool{}} }
+
+func registryKey(prURL string) string {
+	if repo, n, err := runner.ParsePRURL(prURL); err == nil {
+		return strings.ToLower(repo) + "#" + fmt.Sprint(n)
+	}
+	return strings.ToLower(strings.TrimSpace(prURL))
+}
+
+// acquire marks prURL as watched and reports false when it already was.
+func (r *prRegistry) acquire(prURL string) bool {
+	if r == nil {
+		return true
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	k := registryKey(prURL)
+	if r.active[k] {
+		return false
+	}
+	r.active[k] = true
+	return true
+}
+
+// release clears prURL.
+func (r *prRegistry) release(prURL string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.active, registryKey(prURL))
+}
+
+// watched reports whether prURL is currently watched.
+func (r *prRegistry) watched(prURL string) bool {
+	if r == nil {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.active[registryKey(prURL)]
+}

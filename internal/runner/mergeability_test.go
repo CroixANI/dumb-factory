@@ -1,0 +1,326 @@
+package runner
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const tasksPath = "openspec/changes/demo/tasks.md"
+
+// isolateGit keeps host git commands under test away from the user's global
+// and system configuration.
+func isolateGit(t *testing.T) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git binary not available")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	t.Setenv("GIT_AUTHOR_NAME", "Test")
+	t.Setenv("GIT_AUTHOR_EMAIL", "test@example.com")
+	t.Setenv("GIT_COMMITTER_NAME", "Test")
+	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
+}
+
+// gitT runs git in dir and fails the test on error unless allowFail.
+func gitT(t *testing.T, dir string, allowFail bool, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	if err := cmd.Run(); err != nil && !allowFail {
+		t.Fatalf("git %s: %v: %s", strings.Join(args, " "), err, errb.String())
+	}
+	return strings.TrimSpace(out.String())
+}
+
+func writeFile(t *testing.T, dir, rel, content string) {
+	t.Helper()
+	p := filepath.Join(dir, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func commitAll(t *testing.T, dir, msg string) string {
+	t.Helper()
+	gitT(t, dir, false, "add", "-A")
+	gitT(t, dir, false, "commit", "-q", "-m", msg)
+	return gitT(t, dir, false, "rev-parse", "HEAD")
+}
+
+func tasks(done ...string) string {
+	var sb strings.Builder
+	sb.WriteString("# Tasks\n\n## 3. Safeguards\n\n")
+	for _, id := range []string{"3.5", "3.6"} {
+		box := " "
+		for _, d := range done {
+			if d == id {
+				box = "x"
+			}
+		}
+		sb.WriteString("- [" + box + "] " + id + " Task " + id + "\n")
+	}
+	return sb.String()
+}
+
+// taskFixture reproduces PRs #68 and #70: a feature branch completes task
+// 3.5 while main (after another PR merged) completes the adjacent task 3.6.
+type taskFixture struct {
+	dir, base, head, main string
+}
+
+func newTaskFixture(t *testing.T) taskFixture {
+	t.Helper()
+	isolateGit(t)
+	dir := t.TempDir()
+	gitT(t, dir, false, "init", "-q", "-b", "main")
+	writeFile(t, dir, tasksPath, tasks())
+	writeFile(t, dir, "README.md", "hello\n")
+	base := commitAll(t, dir, "base")
+
+	gitT(t, dir, false, "checkout", "-q", "-b", "feat/issue-70-x")
+	writeFile(t, dir, tasksPath, tasks("3.5"))
+	writeFile(t, dir, "feature.go", "package demo\n")
+	head := commitAll(t, dir, "complete 3.5")
+
+	gitT(t, dir, false, "checkout", "-q", "main")
+	writeFile(t, dir, tasksPath, tasks("3.6"))
+	main := commitAll(t, dir, "complete 3.6 (#68)")
+	gitT(t, dir, false, "update-ref", originMainRef, main)
+	gitT(t, dir, false, "checkout", "-q", "feat/issue-70-x")
+	return taskFixture{dir: dir, base: base, head: head, main: main}
+}
+
+// resolve merges origin/main into the branch the way a coder would and
+// commits the given tasks.md content as the resolution.
+func (f taskFixture) resolve(t *testing.T, resolved string) string {
+	t.Helper()
+	gitT(t, f.dir, true, "merge", "--no-ff", "--no-edit", f.main)
+	writeFile(t, f.dir, tasksPath, resolved)
+	gitT(t, f.dir, false, "add", "-A")
+	gitT(t, f.dir, false, "commit", "-q", "--no-edit")
+	return gitT(t, f.dir, false, "rev-parse", "HEAD")
+}
+
+func TestCheckMergeAdjacentTaskCompletionsConflict(t *testing.T) {
+	f := newTaskFixture(t)
+	mc, err := CheckMerge(context.Background(), f.dir, "refs/heads/feat/issue-70-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !mc.Conflict || mc.BaseSHA != f.main || mc.HeadSHA != f.head {
+		t.Fatalf("check = %+v, want conflict of %s into %s", mc, f.head, f.main)
+	}
+	// The check is non-mutating: index, worktree and refs are unchanged.
+	if st := gitT(t, f.dir, false, "status", "--porcelain"); st != "" {
+		t.Fatalf("merge check changed the worktree: %q", st)
+	}
+	if h := gitT(t, f.dir, false, "rev-parse", "HEAD"); h != f.head {
+		t.Fatalf("HEAD moved to %s", h)
+	}
+}
+
+func TestCheckMergeCleanBehindIsNotAConflict(t *testing.T) {
+	f := newTaskFixture(t)
+	// Point origin/main at a commit that only touches another file.
+	gitT(t, f.dir, false, "checkout", "-q", "-b", "other", f.base)
+	writeFile(t, f.dir, "README.md", "hello again\n")
+	behind := commitAll(t, f.dir, "docs")
+	gitT(t, f.dir, false, "update-ref", originMainRef, behind)
+	gitT(t, f.dir, false, "checkout", "-q", "feat/issue-70-x")
+
+	mc, err := CheckMerge(context.Background(), f.dir, f.head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mc.Conflict {
+		t.Fatalf("clean branch behind main reported as conflict: %+v", mc)
+	}
+}
+
+func TestCheckMergeFailureIsNotAConflict(t *testing.T) {
+	f := newTaskFixture(t)
+	_, err := CheckMerge(context.Background(), f.dir, "refs/heads/does-not-exist")
+	if !errors.Is(err, ErrMergeCheck) {
+		t.Fatalf("err = %v, want ErrMergeCheck", err)
+	}
+	gitT(t, f.dir, false, "update-ref", "-d", originMainRef)
+	if _, err := CheckMerge(context.Background(), f.dir, f.head); !errors.Is(err, ErrMergeCheck) {
+		t.Fatalf("missing origin/main: err = %v, want ErrMergeCheck", err)
+	}
+}
+
+func TestCheckMergeCanceled(t *testing.T) {
+	f := newTaskFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := CheckMerge(ctx, f.dir, f.head); !errors.Is(err, ErrMergeCheck) {
+		t.Fatalf("err = %v, want ErrMergeCheck", err)
+	}
+}
+
+func TestVerifyConflictResolutionPreservesBothCompletions(t *testing.T) {
+	f := newTaskFixture(t)
+	newHead := f.resolve(t, tasks("3.5", "3.6"))
+	if err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead); err != nil {
+		t.Fatalf("valid resolution rejected: %v", err)
+	}
+	got := gitT(t, f.dir, false, "show", newHead+":"+tasksPath)
+	if !strings.Contains(got, "- [x] 3.5") || !strings.Contains(got, "- [x] 3.6") {
+		t.Fatalf("resolution lost a completion:\n%s", got)
+	}
+}
+
+func TestVerifyConflictResolutionRejectsLostCompletion(t *testing.T) {
+	for name, content := range map[string]string{
+		"ours only":   tasks("3.5"),
+		"theirs only": tasks("3.6"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newTaskFixture(t)
+			newHead := f.resolve(t, content)
+			err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead)
+			if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "task completions lost") {
+				t.Fatalf("err = %v, want lost task completion", err)
+			}
+		})
+	}
+}
+
+func TestVerifyConflictResolutionRejectsMarkers(t *testing.T) {
+	f := newTaskFixture(t)
+	newHead := f.resolve(t, "<<<<<<< HEAD\n"+tasks("3.5")+"=======\n"+tasks("3.6")+">>>>>>> main\n")
+	err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead)
+	if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "conflict markers") {
+		t.Fatalf("err = %v, want conflict markers", err)
+	}
+}
+
+func TestVerifyConflictResolutionRejectsRewrittenHistory(t *testing.T) {
+	f := newTaskFixture(t)
+	// A rebase-like rewrite: start from main and re-apply the change, so the
+	// previous published head is not an ancestor and only a force push
+	// could publish it.
+	gitT(t, f.dir, false, "checkout", "-q", "-B", "feat/issue-70-x", f.main)
+	writeFile(t, f.dir, tasksPath, tasks("3.5", "3.6"))
+	rewritten := commitAll(t, f.dir, "rewritten")
+	err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, rewritten)
+	if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "previous head") {
+		t.Fatalf("err = %v, want rejected rewrite", err)
+	}
+}
+
+func TestVerifyConflictResolutionRejectsMissingBaseAndUnchangedHead(t *testing.T) {
+	f := newTaskFixture(t)
+	if err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, f.head); !errors.Is(err, ErrUnsafeResolution) {
+		t.Fatalf("unchanged head: err = %v", err)
+	}
+	writeFile(t, f.dir, "more.go", "package demo\n")
+	onlyOurs := commitAll(t, f.dir, "more work without merging main")
+	err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, onlyOurs)
+	if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "origin/main") {
+		t.Fatalf("err = %v, want missing origin/main", err)
+	}
+}
+
+func TestConflictMarkerFiles(t *testing.T) {
+	diff := "diff --git a/x.go b/x.go\n+++ b/x.go\n+\t\"<<<<<<< not at line start\"\n" +
+		"diff --git a/y.md b/y.md\n+++ b/y.md\n+>>>>>>> main\n+=======\n"
+	if got := conflictMarkerFiles(diff); len(got) != 1 || got[0] != "y.md" {
+		t.Fatalf("files = %v, want [y.md]", got)
+	}
+}
+
+func snapshotJSON(mergeable, state, mergedAt string, draft, cross bool) string {
+	c := "false"
+	if cross {
+		c = "true"
+	}
+	d := "false"
+	if draft {
+		d = "true"
+	}
+	return `{"number":9,"url":"https://github.com/o/r/pull/9","state":"` + state + `","mergedAt":"` + mergedAt +
+		`","isDraft":` + d + `,"isCrossRepository":` + c + `,"baseRefName":"main","headRefName":"feat/issue-7-x",` +
+		`"headRefOid":"` + strings.ToUpper(testSHA) + `","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},` +
+		`"mergeable":"` + mergeable + `","mergeStateStatus":"DIRTY","labels":[{"name":"agent:claude"}]}`
+}
+
+func TestFetchPRSnapshot(t *testing.T) {
+	gh := &fakeRunner{respond: func([]string) (string, error) {
+		return snapshotJSON("CONFLICTING", "OPEN", "", false, false), nil
+	}}
+	installFakes(t, gh, nil)
+	s, err := FetchPRSnapshot(context.Background(), "o/r", "https://github.com/o/r/pull/9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.Conflicting() || !s.MergeableKnown() || s.IsMerged() || s.IsClosed() || !s.SameRepo ||
+		s.HeadSHA != testSHA || !s.HasLabel("AGENT:CLAUDE") {
+		t.Fatalf("snapshot = %+v", s)
+	}
+	if !hasArgs(gh.calls[0], "pr", "view", "9", "--repo", "o/r") {
+		t.Fatalf("args = %v", gh.calls[0])
+	}
+	if _, err := FetchPRSnapshot(context.Background(), "o/r", "https://github.com/x/y/pull/9"); err == nil {
+		t.Fatal("foreign PR accepted")
+	}
+}
+
+func TestParsePRSnapshotStates(t *testing.T) {
+	cases := []struct {
+		name                      string
+		raw                       string
+		merged, closed, known, cf bool
+		same                      bool
+	}{
+		{"unknown", snapshotJSON("UNKNOWN", "OPEN", "", false, false), false, false, false, false, true},
+		{"clean", snapshotJSON("MERGEABLE", "OPEN", "", false, false), false, false, true, false, true},
+		{"merged", snapshotJSON("UNKNOWN", "MERGED", "2026-01-01T00:00:00Z", false, false), true, false, false, false, true},
+		{"closed", snapshotJSON("CONFLICTING", "CLOSED", "", false, false), false, true, true, true, true},
+		{"cross repository", snapshotJSON("CONFLICTING", "OPEN", "", false, true), false, false, true, true, false},
+	}
+	for _, c := range cases {
+		s, err := parsePRSnapshot(c.raw, "o/r", "https://github.com/o/r/pull/9", 9)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if s.IsMerged() != c.merged || s.IsClosed() != c.closed || s.MergeableKnown() != c.known ||
+			s.Conflicting() != c.cf || s.SameRepo != c.same {
+			t.Errorf("%s: snapshot = %+v", c.name, s)
+		}
+	}
+	if _, err := parsePRSnapshot(`{"number":8,"state":"OPEN"}`, "o/r", "u", 9); err == nil {
+		t.Error("mismatched number accepted")
+	}
+	if _, err := parsePRSnapshot(`{"number":9}`, "o/r", "u", 9); err == nil {
+		t.Error("missing state accepted")
+	}
+	if _, err := parsePRSnapshot(`not json`, "o/r", "u", 9); err == nil {
+		t.Error("invalid JSON accepted")
+	}
+}
+
+func TestDraftPR(t *testing.T) {
+	gh := &fakeRunner{}
+	installFakes(t, gh, nil)
+	if err := DraftPR(context.Background(), "o/r", "https://github.com/o/r/pull/9"); err != nil {
+		t.Fatal(err)
+	}
+	if !hasArgs(gh.calls[0], "pr", "ready", "https://github.com/o/r/pull/9", "--repo", "o/r", "--undo") {
+		t.Fatalf("args = %v", gh.calls[0])
+	}
+	if hasArgs(gh.calls[0], "--force") {
+		t.Fatal("unexpected --force")
+	}
+}
