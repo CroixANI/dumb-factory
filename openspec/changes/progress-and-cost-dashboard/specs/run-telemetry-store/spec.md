@@ -2,16 +2,25 @@
 
 ## Purpose
 
-Defines durable per-repository SQLite storage (`modernc.org/sqlite`, WAL mode, `CGO_ENABLED=0`) for live run stages, streaming harness progress updates, token counts, USD costs, durations, and PR/log references.
+Defines durable local history for parallel runs, progress, costs and timings across factory restarts.
 
 ## ADDED Requirements
 
-### Requirement: Per-repository pure-Go SQLite telemetry store
-The system SHALL persist run and step telemetry in a per-repository SQLite database (`modernc.org/sqlite`, `CGO_ENABLED=0`, WAL mode with `busy_timeout`) located at `<stateDir>/dumb-factory/<owner>-<repo>/state.db` so history survives process restarts and supports concurrent reads.
+### Requirement: File-based telemetry per repository
+The system SHALL use one writer per factory for shared telemetry under `<stateDir>/dumb-factory/<owner>/<repo>/`, using only the Go standard library. Run history SHALL survive slot reuse, worktree removal and factory restarts.
 
-#### Scenario: Database initialization and schema migration on startup
-- **WHEN** `dumb-factory` starts for repository `owner/repo`
-- **THEN** it creates `<stateDir>/dumb-factory/<owner>-<repo>/` (`0700`), opens `state.db` with `PRAGMA journal_mode=WAL` and `PRAGMA busy_timeout=5000`, and applies idempotent schema migrations for `runs` and `run_steps` tables
+#### Scenario: Parallel tasks and repeated attempts
+- **WHEN** slots run concurrently and one issue is retried
+- **THEN** each attempt has a distinct `runs/<run-id>/` with a versioned `run.json` summary and timestamped `events.jsonl`
+- **AND** readers see complete snapshots of `state.json` and run summaries, with private directories and files (0700 and 0600 where supported)
+
+#### Scenario: Recovery after interruption
+- **WHEN** the factory restarts with a truncated final event, an unfinished run and an unreadable summary
+- **THEN** it ignores the incomplete line, flags the unfinished run as interrupted, warns about the bad summary and rebuilds statistics from valid summaries without counting any step twice
+
+#### Scenario: Slow or unavailable telemetry storage
+- **WHEN** telemetry writes fail or the bounded queue fills after ownership is established
+- **THEN** the factory warns about dropped updates and continues processing issues without waiting on storage
 
 #### Scenario: Cross-platform zero-CGO compilation preserved
 - **WHEN** building release binaries with `CGO_ENABLED=0` for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`
@@ -34,3 +43,7 @@ The system SHALL compute summary statistics from the telemetry store grouped by 
 #### Scenario: Aggregating cost and step timing statistics
 - **WHEN** the dashboard or CLI queries run statistics
 - **THEN** the store returns total runs (succeeded, failed, escalated), total `cost_usd`, total `input_tokens`/`output_tokens`, average duration per step role (`coding`, `reviewing`, `fixing`, `waiting_merge`), and breakdown by `provider` and `model`
+
+#### Scenario: Missing provider metrics
+- **WHEN** a provider omits token usage or cost
+- **THEN** the missing values remain unknown and aggregates distinguish partial coverage from a measured zero

@@ -7,22 +7,31 @@
 ## Goals / Non-Goals
 
 **Goals:**
-- Durable per-repo telemetry using `modernc.org/sqlite` (pure Go, `CGO_ENABLED=0`, WAL mode) so cross-platform single-binary releases stay unchanged.
+- Durable per-repository telemetry in one standard-library-only binary (`CGO_ENABLED=0`).
 - Both offline static `dashboard.html` (zero ports, works when process is stopped) and opt-in `--ui <addr>` live server sharing one `go:embed` HTML template.
 - Graceful degradation: telemetry/dashboard write errors MUST log warnings and NEVER crash or block issue execution.
 
 **Non-Goals:**
-- Multi-repo centralized server (each repo owns its own `state.db` and `dashboard.html`).
+- Multi-repo centralized server (each repository owns its history and dashboard).
 - External frontend build toolchain (HTML/CSS/vanilla JS embedded directly via `go:embed`, zero npm/CDN dependencies).
 
 ## Decisions
 
-### 1. Pure-Go SQLite (`modernc.org/sqlite`) + WAL mode
-- Store path: `<stateDir>/dumb-factory/<owner>-<repo>/state.db` where `<stateDir>` resolves via `$XDG_STATE_HOME` / `~/.local/state` (or `os.UserCacheDir()` fallback on Windows/macOS).
-- Schema:
-  - `runs (id, repo, issue_number, issue_title, milestone, slot, stage, status, branch, pr_url, progress_note, started_at, finished_at, duration_ms, total_cost_usd, total_input_tokens, total_output_tokens, summary)`
-  - `run_steps (id, run_id, role, round, provider, model, status, duration_ms, num_turns, input_tokens, output_tokens, cost_usd, session_id, log_file, started_at, finished_at, summary)`
-- Opened with `PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;`.
+### 1. Repository ownership and durable history
+
+Resolve the user state root via `XDG_STATE_HOME` or `~/.local/state` on Linux and a persistent user data directory on macOS and Windows. Use separate lowercase owner and repository path components under `<stateDir>/dumb-factory/` so `a-b/c` and `a/b-c` stay distinct. Validate components before joining. Never derive identity from the checkout path, PID or slot.
+
+Acquire an exclusive OS-backed local lock on `factory.lock` before any work, including `--once`. Keep the handle open through worker shutdown and writer drain. Use platform-specific standard-library code with automatic release on process death. Leave the lock file in place. A PID is diagnostic only. Failure to establish ownership stops startup. This guarantee covers processes sharing the local state root, with no distributed coordination.
+
+Keep durable files outside all worktrees. Use private permissions (0700 for directories and 0600 for files where supported).
+
+- `runs/<run-id>/run.json` holds a versioned summary with issue or archive identity, milestone, slot, branch, PR URL, stage, status, timestamps, duration, summary and per-step metrics. Generate a unique ID per attempt, including repeated work on the same issue.
+- `runs/<run-id>/events.jsonl` contains timestamped stage and progress records. Store transcript paths in summaries and keep raw harness output in separate logs.
+- `state.json` and `dashboard.html` are derived snapshots of active slots, recent history and aggregates. Load summaries once at startup and update aggregates in memory. Treat missing cost and token counts as unknown.
+
+One writer goroutine consumes a bounded channel from all slots. Serialize writes, append complete JSONL lines and replace snapshots using temporary files in the destination directory. Publish immutable snapshots for HTTP readers. Coalesce progress under load. Warn on overflow or storage failures without stalling workers. Drain pending updates on graceful shutdown.
+
+On restart, rebuild statistics from valid run summaries. Show unfinished runs as interrupted, never as active slots. Ignore a torn final event line and warn about unreadable summaries. Do not replay events into cost totals.
 
 ### 2. Streaming harness progress (`stream-json` / `--json`)
 - Add `ProgressEvent{Turn int, Activity string, Timestamp time.Time}` and optional `OnProgress func(ProgressEvent)` on `SubprocessCoder` and `SubprocessReviewer`.
@@ -30,11 +39,11 @@
 - For `codex`, read `--json` JSONL events on stdout while still reading final structured JSON from `-o <outFile>`.
 
 ### 3. Unified embedded dashboard (`internal/dashboard`)
-- Single embedded HTML template (`//go:embed template.html`) rendered via `html/template` (or embedded JSON payload hydrated by vanilla JS with auto-refresh when served over `--ui`).
+- Single embedded HTML template (`//go:embed template.html`) rendered via `html/template` (or embedded JSON payload hydrated by vanilla JS with auto-refresh when served over `--ui`). Give concurrent live dashboards different listen addresses. Escape untrusted text, exclude raw transcripts and timestamp each snapshot.
 - Static file written atomically (`dashboard.html.tmp` -> `os.Rename`) so browsers never see partial HTML.
 - Optional `--ui <addr>` starts a `http.Server` bound only to the requested address and calls `srv.Shutdown` during graceful shutdown.
 
 ## Risks / Trade-offs
 
-- **Binary size increase (~8–10 MB from `modernc.org/sqlite`)** → Acceptable trade-off for full SQL analytics, WAL concurrency, and `CGO_ENABLED=0` cross-platform builds.
+- **Growing history** → Scan summaries at startup only. Bound the recent history shown in HTML and keep full history on disk.
 - **`stream-json` CLI format evolution** → Parser ignores unknown NDJSON event shapes gracefully and always preserves raw lines in the transcript log file.

@@ -1,8 +1,10 @@
 # Tasks
 
-## 1. Pure-Go SQLite Telemetry Store
+## 1. Repository ownership and file telemetry
 
-- [ ] 1.1 Update `AGENTS.md` and `openspec/config.yaml` to document the minimal pure-Go (`CGO_ENABLED=0`) dependency allowlist, add `modernc.org/sqlite` to `go.mod`, and create `internal/store` (`store.go`, `store_test.go`) implementing per-repo WAL SQLite initialization, idempotent migrations (`runs`, `run_steps`), CRUD for runs/steps/progress updates, and SQL aggregation queries (cost, tokens, duration by role/provider/model/day); verify with unit tests (`-race`) and `CGO_ENABLED=0` cross-platform builds plus all `AGENTS.md` checks.
+- [ ] 1.1 Enforce exclusive repository ownership for continuous and `--once` runs before startup work. Test concurrent launches, duplicate clones, different repositories with overlapping slot numbers, crash recovery and clean release. Verify all five `CGO_ENABLED=0` release targets and all `AGENTS.md` checks.
+- [ ] 1.2 Implement versioned per-run JSON summaries, JSONL events, private file permissions and snapshot replacement in `internal/store`. Test slot reuse, unique attempts, malformed files and interrupted runs. Run all `AGENTS.md` checks.
+- [ ] 1.3 Add the bounded single writer, immutable status snapshots and per-day, provider, model and role aggregates (depends on 1.2). Test concurrency, overload, shutdown, write failures, missing metrics and rebuilds without double counting. Run all `AGENTS.md` checks.
 
 ## 2. Streaming Progress & Token Capture
 
@@ -10,10 +12,10 @@
 
 ## 3. Embedded HTML Dashboard & Live `--ui` Server
 
-- [ ] 3.1 Create `internal/dashboard` (`dashboard.go`, `template.html`, `dashboard_test.go`) using `go:embed` to render a self-contained HTML dashboard (active slots/stages, historical runs with PR links and log paths, cost/token/duration statistics), write static `dashboard.html` atomically, and optionally serve `/` and `/api/status` via `net/http` with graceful shutdown; verify with unit tests plus all `AGENTS.md` checks.
+- [ ] 3.1 Create `internal/dashboard` (depends on 1.3) (`dashboard.go`, `template.html`, `dashboard_test.go`) using `go:embed` to render a self-contained HTML dashboard (active slots/stages, historical runs with PR links and log paths, cost/token/duration statistics), write static `dashboard.html` atomically, and optionally serve `/` and `/api/status` via `net/http` with graceful shutdown; verify offline rendering, escaping, transcript exclusion and HTTP behavior with unit tests plus all `AGENTS.md` checks.
 
 ## 4. Wiring & Documentation
 
-- [ ] 4.1 Wire `internal/store` and `internal/dashboard` into `main.go`, `review_loop.go`, and `lifecycle.go` (depends on 1.1, 2.1, 3.1): add `--ui` CLI flag, record every stage transition and streaming progress update (treating telemetry errors as non-fatal warnings), regenerate static `dashboard.html` on transitions, shut down HTTP server and store cleanly on exit, and verify with unit tests plus `CGO_ENABLED=0` cross-platform builds and all `AGENTS.md` checks.
+- [ ] 4.1 Wire `internal/store` and `internal/dashboard` into `main.go`, `review_loop.go`, and `lifecycle.go` (depends on 1.1, 1.3, 2.1, 3.1): add `--ui` CLI flag, record every stage transition and streaming progress update (treating telemetry errors as non-fatal warnings), regenerate static `dashboard.html` on transitions, shut down HTTP server and store cleanly on exit, and verify offline rendering, escaping, transcript exclusion and HTTP behavior with unit tests plus `CGO_ENABLED=0` cross-platform builds and all `AGENTS.md` checks.
 
-- [ ] 4.2 Update `docs/architecture.md`, `docs/tool-setup.md`, and `README.md` (depends on 4.1) to document the SQLite telemetry store, `--ui` flag, static `dashboard.html`, and updated Mermaid diagrams, and verify all `AGENTS.md` checks pass.
+- [ ] 4.2 Update `docs/architecture.md`, `docs/tool-setup.md`, and `README.md` (depends on 4.1) to document repository ownership, JSON/JSONL history, failure recovery, `--ui` flag, static `dashboard.html`, and updated Mermaid diagrams, and verify all `AGENTS.md` checks pass.
