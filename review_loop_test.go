@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
@@ -644,5 +645,50 @@ func TestReviewLoopCanceledDuringHeadVerification(t *testing.T) {
 	}
 	if rev.calls != 0 || len(gh.comments) != 0 || len(gh.labels) != 0 || gh.readies != 0 {
 		t.Fatalf("no actions expected: reviewer=%d comments=%q labels=%v readies=%d", rev.calls, gh.comments, gh.labels, gh.readies)
+	}
+}
+
+func TestRoundHeadRetriesOnlyPreviousCommit(t *testing.T) {
+	a, b, c := publishedSHA(0), publishedSHA(1), publishedSHA(2)
+	mismatch := func(remote, local string) func() (string, error) {
+		return func() (string, error) { return "", &runner.HeadMismatchError{Published: remote, Local: local} }
+	}
+	stale := mismatch(a, b)
+	for _, tc := range []struct {
+		name, previous string
+		sequence       func(int) (string, error)
+		calls          int
+		want           string
+	}{
+		{"catch up", a, headSequence(stale, stale, head(b)), 3, b},
+		{"exhausted", a, headSequence(stale), 4, ""},
+		{"initial round", "", headSequence(stale), 1, ""},
+		{"external push", a, headSequence(mismatch(c, b)), 1, ""},
+		{"local changed", a, headSequence(stale, head(c)), 2, ""},
+		{"local changed while stale", a, headSequence(stale, mismatch(a, c)), 2, ""},
+		{"lookup failed", a, headSequence(stale, headErr("lookup failed")), 2, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := &fakeGH{headFn: tc.sequence}
+			l := reviewLoop{verifyHead: gh.verifyHead}
+			got, err := l.roundHead(context.Background(), slog.Default(), tc.previous, 0, 0, 0)
+			if got != tc.want || (err == nil) != (tc.want != "") || gh.verifies != tc.calls {
+				t.Fatalf("got %q, err=%v, calls=%d, want %q after %d calls", got, err, gh.verifies, tc.want, tc.calls)
+			}
+		})
+	}
+}
+
+func TestRoundHeadCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gh := &fakeGH{headFn: func(int) (string, error) {
+		cancel()
+		return "", &runner.HeadMismatchError{Published: publishedSHA(0), Local: publishedSHA(1)}
+	}}
+	l := reviewLoop{verifyHead: gh.verifyHead}
+	_, err := l.roundHead(ctx, slog.Default(), publishedSHA(0), time.Hour)
+	if !errors.Is(err, context.Canceled) || gh.verifies != 1 {
+		t.Fatalf("err=%v calls=%d", err, gh.verifies)
 	}
 }

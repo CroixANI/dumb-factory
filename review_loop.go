@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
@@ -105,6 +106,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	var previousSHA string
 	maxRounds := l.reviewerCfg.EffectiveMaxRounds()
 	provider := runner.NormalizeReviewerProvider(l.reviewerCfg.EffectiveProvider(), l.reviewerCfg.EffectiveBinary())
 	model := strings.TrimSpace(l.reviewerCfg.Model)
@@ -124,7 +126,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		// Bind the round to the published commit: the clean local HEAD must
 		// be the head of the verified open Draft. After a fix this requires
 		// the newly pushed SHA.
-		headSHA, err := l.verifyHead(ctx, l.repo, l.workDir, l.branch, l.prURL)
+		headSHA, err := l.roundHead(ctx, rlog, previousSHA, time.Second, 2*time.Second, 4*time.Second)
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}
@@ -132,6 +134,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			rlog.Error("failed to verify published head before review", "err", err)
 			return l.escalate(ctx, rlog, round, maxRounds, headUnverified)
 		}
+		previousSHA = headSHA
 		rlog = rlog.With("head_sha", headSHA)
 
 		reviewPrompt, err := buildReviewPrompt(l.repoRoot, l.reviewerCfg.EffectiveSkill(), l.issue, l.prURL, l.branch, round, maxRounds)
@@ -431,4 +434,37 @@ func writeIssueDetails(sb *strings.Builder, issue *github.Issue) {
 		fmt.Fprintf(sb, "**Milestone:** %s\n\n", ms)
 	}
 	fmt.Fprintf(sb, "**Body:**\n\n%s\n", issue.Body)
+}
+
+// roundHead tolerates a stale GitHub read after a fix push only while the
+// PR still reports the last reviewed SHA and the local fix stays unchanged.
+func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previous string, delays ...time.Duration) (string, error) {
+	var expected string
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		sha, err := l.verifyHead(ctx, l.repo, l.workDir, l.branch, l.prURL)
+		if err == nil {
+			if expected != "" && sha != expected {
+				return "", fmt.Errorf("review fix changed during verification: expected %s, got %s", expected, sha)
+			}
+			return sha, nil
+		}
+		var mismatch *runner.HeadMismatchError
+		if previous == "" || attempt >= len(delays) || !errors.As(err, &mismatch) || mismatch.Published != previous ||
+			(expected != "" && mismatch.Local != expected) {
+			return "", err
+		}
+		expected = mismatch.Local
+		delay := delays[attempt]
+		logger.Info("PR still reports previous review head; retrying verification", "previous_sha", previous, "expected_sha", expected, "delay", delay)
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		case <-timer.C:
+		}
+	}
 }

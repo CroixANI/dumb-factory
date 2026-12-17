@@ -233,6 +233,8 @@ Antigravity review prompts up to 120 KiB (12 KiB on Windows) use a single argume
 
 ### Draft PR Review/Fix Loop
 
+After a review fix push, GitHub may briefly report the previous round’s commit. Only in that case, the host retries the full Draft and checkout verification after 1, 2 and 4 seconds before escalating. The local fix must stay unchanged. These checks consume no review rounds and can be canceled. Verification after a verdict and immediately before Ready remains single-attempt.
+
 `review_loop.go` runs in the issue worker after the host publishes the PR as a **Draft** (`gh pr create --draft`), in the same worktree and on the same branch:
 
 1. Build the review prompt: `reviewer.skill` + round `R/max_rounds` + PR URL + branch + issue details (with Milestone).
