@@ -122,18 +122,28 @@ func TestIssueMilestoneUnmarshal(t *testing.T) {
 	}
 }
 
-// fakeGH replaces ghRunner for the duration of a test. Issue list calls
-// return issueJSON; GraphQL calls fail so body-text blockers are used.
+// errUnsupportedBlockedBy is gh's failure when the GraphQL schema lacks
+// Issue.blockedBy.
+var errUnsupportedBlockedBy = errors.New("exit status 1: gh: Field 'blockedBy' doesn't exist on type 'Issue'")
+
+// isIssueList reports whether args request the REST issue listing.
+func isIssueList(args []string) bool {
+	return len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "repos/o/r/issues?")
+}
+
+// fakeGH replaces ghRunner for the duration of a test. The issue listing
+// returns issueJSON as a single page; GraphQL reports blockedBy as
+// unsupported so body-text blockers are used.
 func fakeGH(t *testing.T, issueJSON string) *[][]string {
 	t.Helper()
 	var calls [][]string
 	orig := ghRunner
 	ghRunner = func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, args)
-		if args[0] == "issue" {
+		if isIssueList(args) {
 			return issueJSON, nil
 		}
-		return "", errors.New("graphql unavailable in test")
+		return "", errUnsupportedBlockedBy
 	}
 	t.Cleanup(func() { ghRunner = orig })
 	return &calls
@@ -185,8 +195,8 @@ func TestNextWorkableIssues(t *testing.T) {
 			}
 			if tc.limit > 0 {
 				first := strings.Join((*calls)[0], " ")
-				if !strings.Contains(first, "number,title,body,state,labels,milestone") {
-					t.Errorf("gh issue list args missing milestone: %s", first)
+				if !strings.Contains(first, "repos/o/r/issues?state=open&") || !strings.Contains(first, "page=1") {
+					t.Errorf("unexpected first gh call: %s", first)
 				}
 			} else if len(*calls) != 0 {
 				t.Errorf("zero limit should not call gh, got %v", *calls)
@@ -226,7 +236,7 @@ func TestNextWorkableIssuesStopsOnCancellation(t *testing.T) {
 	var graphQLCalls int
 	orig := ghRunner
 	ghRunner = func(ctx context.Context, args ...string) (string, error) {
-		if args[0] == "issue" {
+		if isIssueList(args) {
 			return testIssueList, nil
 		}
 		graphQLCalls++
@@ -257,10 +267,10 @@ func TestDiscoveryPassesContextToGH(t *testing.T) {
 		if got.Value(key{}) != "discovery" {
 			t.Errorf("gh %v ran without the caller context", args)
 		}
-		if args[0] == "issue" {
+		if isIssueList(args) {
 			return testIssueList, nil
 		}
-		return "[]", nil
+		return emptyConnections, nil
 	}
 	t.Cleanup(func() { ghRunner = orig })
 
@@ -288,12 +298,20 @@ func TestGHErrorsPropagate(t *testing.T) {
 	}
 }
 
+// emptyConnections is a GraphQL response with empty blockedBy and
+// pullRequests connections.
+const emptyConnections = `{"data":{"repository":{
+  "issue":{"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},
+  "pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`
+
 func TestOpenPRClaimedIssuesArgs(t *testing.T) {
 	var got []string
 	orig := ghRunner
 	ghRunner = func(_ context.Context, args ...string) (string, error) {
 		got = args
-		return `[{"number": 3, "url": "u3", "body": "Fixes #9", "headRefName": "x", "closingIssuesReferences": []}]`, nil
+		return `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[
+		  {"number": 3, "url": "u3", "body": "Fixes #9", "headRefName": "x",
+		   "closingIssuesReferences": {"pageInfo":{"hasNextPage":false},"nodes":[]}}]}}}}`, nil
 	}
 	t.Cleanup(func() { ghRunner = orig })
 
@@ -304,11 +322,14 @@ func TestOpenPRClaimedIssuesArgs(t *testing.T) {
 	if claims[9] != "u3" {
 		t.Errorf("claims = %v, want #9 -> u3", claims)
 	}
-	want := []string{
-		"pr", "list", "--repo", "o/r", "--state", "open", "--limit", "100",
-		"--json", "number,url,body,headRefName,closingIssuesReferences",
+	if len(got) < 4 || got[0] != "api" || got[1] != "graphql" ||
+		!strings.Contains(got[3], "pullRequests(states: OPEN") ||
+		!strings.Contains(strings.Join(got, " "), "-F owner=o -F repo=r") {
+		t.Errorf("gh args = %v", got)
 	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("gh args = %v, want %v", got, want)
+	for _, a := range got {
+		if strings.HasPrefix(a, "endCursor=") {
+			t.Errorf("first page must not send a cursor: %v", got)
+		}
 	}
 }
