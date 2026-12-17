@@ -183,16 +183,16 @@ func TestOnceExitLoggedAfterIdle(t *testing.T) {
 	for name, issues := range map[string][]int{"no issues": nil, "after batch": {1}} {
 		t.Run(name, func(t *testing.T) {
 			gh := &fakeGitHub{issues: issues}
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) bool { return true })
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) workResult { return workMerged })
 			p.poll = time.Hour
 			buf, logger := capturePool(p)
-			p.onIdle = func(context.Context) bool {
+			p.onIdle = func(context.Context) idleResult {
 				logger.Info("idle-marker")
-				return false
+				return idleResult{}
 			}
 			var logged bool
 			done := make(chan struct{})
-			go func() { logged = p.run(context.Background()); close(done) }()
+			go func() { logged = p.run(context.Background()).exitLogged; close(done) }()
 			waitDone(t, done)
 
 			if !logged {
@@ -226,11 +226,11 @@ func TestOnceNoFalseBackoff(t *testing.T) {
 	}
 	for name, gh := range cases {
 		t.Run(name, func(t *testing.T) {
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) bool { return false })
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) workResult { return workFailed })
 			p.poll = time.Hour
 			buf, _ := capturePool(p)
 			var idleCalls int
-			p.onIdle = func(context.Context) bool { idleCalls++; return false }
+			p.onIdle = func(context.Context) idleResult { idleCalls++; return idleResult{} }
 			waitDone(t, runPool(context.Background(), t, p))
 
 			out := strings.Join(buf.lines(), "\n")
@@ -255,7 +255,7 @@ func TestContinuousModeStillAnnouncesBackoff(t *testing.T) {
 	gh := &fakeGitHub{claimErr: errors.New("gh down")}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) bool { return true })
+	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) workResult { return workMerged })
 	buf, _ := capturePool(p)
 	// The backoff is logged right after the first failed claim fetch returns,
 	// so a second fetch proves the first failure was already logged.

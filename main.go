@@ -55,7 +55,7 @@ func run() int {
 	})
 	if slotsSet && *slotsFlag <= 0 {
 		logger.Error("invalid --slots value; must be >= 1", "slots", *slotsFlag)
-		return 2
+		return exitUsage
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -66,20 +66,20 @@ func run() int {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
 		logger.Error("failed to load config", "path", cfgPath, "err", err)
-		return 1
+		return exitFailure
 	}
 	if cfg == nil {
 		cfg, err = config.RunSetup(cfgPath)
 		if err != nil {
 			logger.Error("setup failed", "path", cfgPath, "err", err)
-			return 1
+			return exitFailure
 		}
 	}
 
 	slots, err := resolveSlots(*slotsFlag, slotsSet, cfg)
 	if err != nil {
 		logger.Error("invalid slot count", "err", err)
-		return 2
+		return exitUsage
 	}
 
 	repoRoot := gitRepoRoot(ctx)
@@ -87,7 +87,7 @@ func run() int {
 	owner, repo, found := strings.Cut(cfg.Repo, "/")
 	if !found || owner == "" || repo == "" {
 		logger.Error("invalid repo format; expected owner/repo", "repo", cfg.Repo)
-		return 1
+		return exitFailure
 	}
 
 	poll := time.Duration(cfg.EffectivePollInterval()) * time.Second
@@ -96,7 +96,7 @@ func run() int {
 	wm, err := git.NewWorktreeManager(repoRoot, owner, repo)
 	if err != nil {
 		logger.Error("failed to create runtime directory", "repo_root", repoRoot, "err", err)
-		return 1
+		return exitFailure
 	}
 	defer func() {
 		if err := wm.Close(); err != nil {
@@ -171,11 +171,25 @@ func run() int {
 	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger); lm.enabled() {
 		p.onIdle = lm.onIdle
 	}
-	if !p.run(ctx) {
+	res := p.run(ctx)
+	if !res.exitLogged {
 		logger.Info("shutting down")
 	}
-	return 0
+	return res.exitCode()
 }
+
+// Process exit codes. See README.md ("Exit codes").
+const (
+	// exitOK: a run shut down on a signal without an earlier --once failure,
+	// or a --once batch was empty, merged or handed off to a human without an
+	// operational failure.
+	exitOK = 0
+	// exitFailure: startup failed (config, setup, repository format, runtime
+	// directory) or a --once batch had an operational failure.
+	exitFailure = 1
+	// exitUsage: invalid command-line arguments (including --slots < 1).
+	exitUsage = 2
+)
 
 // resolveSlots returns the effective slot count: the --slots flag when it was
 // explicitly set (it must be >= 1), otherwise cfg.EffectiveSlots().
@@ -192,16 +206,94 @@ func resolveSlots(flagValue int, flagSet bool, cfg *config.Config) (int, error) 
 	return cfg.EffectiveSlots(), nil
 }
 
-// workFunc processes one issue in the given slot and reports whether it ended
-// successfully (PR merged). It must return promptly once ctx is canceled and
-// must release all per-issue resources (worktree) before returning.
-type workFunc func(ctx context.Context, slot int, issue github.Issue) bool
+// workResult is the terminal state of one worker.
+type workResult int
+
+const (
+	// workMerged means the issue's PR was merged.
+	workMerged workResult = iota
+	// workHandoff means automated review reached its round limit and the
+	// Draft PR was handed off to a human as a normal outcome.
+	workHandoff
+	// workEscalated means a technical failure was escalated to a human. The
+	// open Draft PR claims the issue, so no failure cooldown applies, but a
+	// --once batch still reports it as a failure.
+	workEscalated
+	// workFailed means the worker failed (including a PR closed without
+	// merge or a canceled run). Continuous mode retries it after a cooldown.
+	workFailed
+)
+
+// String returns a human-readable name for the result.
+func (r workResult) String() string {
+	switch r {
+	case workMerged:
+		return "merged"
+	case workHandoff:
+		return "handoff"
+	case workEscalated:
+		return "escalated"
+	case workFailed:
+		return "failed"
+	}
+	return fmt.Sprintf("workResult(%d)", int(r))
+}
+
+// failed reports whether r is an operational failure for --once reporting.
+func (r workResult) failed() bool {
+	return r == workEscalated || r == workFailed
+}
+
+// workFunc processes one issue in the given slot and reports its terminal
+// result. It must return promptly once ctx is canceled and must release all
+// per-issue resources (worktree) before returning.
+type workFunc func(ctx context.Context, slot int, issue github.Issue) workResult
 
 // workerDone is sent by a worker goroutine to the coordinator when it exits.
 type workerDone struct {
 	slot   int
 	issue  int
+	result workResult
+}
+
+// idleResult reports one idle reconciliation pass.
+type idleResult struct {
+	// changed reports that GitHub state changed (a Feature or Milestone was
+	// closed), so continuous mode re-evaluates work immediately.
+	changed bool
+	// failed reports an operational failure (a failed query or write).
 	failed bool
+}
+
+// runResult is the outcome of pool.run.
+type runResult struct {
+	// exitLogged reports that the final --once exit message was logged.
+	exitLogged bool
+	// failed reports that a --once batch had an operational failure: failed
+	// discovery, a failed or escalated worker, or failed idle reconciliation.
+	failed bool
+}
+
+// exitCode maps the run outcome to the process exit code.
+func (r runResult) exitCode() int {
+	if r.failed {
+		return exitFailure
+	}
+	return exitOK
+}
+
+// onceReport aggregates the single --once batch.
+type onceReport struct {
+	discoveryFailed bool
+	dispatched      int
+	succeeded       int
+	failed          int
+	idleFailed      bool
+}
+
+// anyFailed reports whether the batch had an operational failure.
+func (r *onceReport) anyFailed() bool {
+	return r.discoveryFailed || r.failed > 0 || r.idleFailed
 }
 
 // pool is a coordinator-driven bounded worker pool. All scheduling state
@@ -218,9 +310,10 @@ type pool struct {
 	fetchIssues func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error)
 	work        workFunc
 	// onIdle, when non-nil, runs idle-time reconciliation while no worker is
-	// active and no new issue was dispatched. It reports whether it changed
-	// GitHub state, in which case the coordinator re-evaluates immediately.
-	onIdle func(ctx context.Context) bool
+	// active and no new issue was dispatched. When it changed GitHub state the
+	// coordinator re-evaluates immediately. A failure only affects the --once
+	// exit code; continuous mode relies on the reconciler's own cooldowns.
+	onIdle func(ctx context.Context) idleResult
 	// now returns the current time; defaults to time.Now.
 	now func() time.Time
 }
@@ -231,10 +324,11 @@ const onceExitMessage = "completed single-batch run (--once); exiting"
 
 // run executes the coordinator loop until ctx is canceled (or, under once,
 // until the single batch finishes). It always waits for every dispatched
-// worker to return before returning itself. It reports whether it already
-// logged the final --once exit message, which happens only after idle
-// reconciliation so the exit log is always the last pool message.
-func (p *pool) run(ctx context.Context) bool {
+// worker to return before returning itself. Under once it aggregates the
+// batch and logs the final exit message only after idle reconciliation, so
+// the exit log is always the last pool message. Cancellation itself is not a
+// failure, but failures observed before it still fail a --once run.
+func (p *pool) run(ctx context.Context) runResult {
 	logger := p.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -255,29 +349,42 @@ func (p *pool) run(ctx context.Context) bool {
 
 	batchDone := false // under once: the single batch was already attempted
 	ctxDone := ctx.Done()
+	var report onceReport
 
 	finish := func(d workerDone) {
 		delete(active, d.issue)
 		busy[d.slot] = false
-		// Under once a failed issue is never retried, so no cooldown applies.
-		if d.failed && ctx.Err() == nil && !p.once {
+		canceled := ctx.Err() != nil
+		// Escalated issues keep an open Draft PR that claims them, so only
+		// plain failures cool down. Under once nothing is ever retried.
+		if d.result == workFailed && !canceled && !p.once {
 			until := now().Add(p.poll)
 			cooldowns[d.issue] = until
 			logger.Warn("issue placed on cooldown after failure",
 				"slot", d.slot, "issue", d.issue, "until", until.Format(time.RFC3339))
 		}
-		logger.Info("slot released", "slot", d.slot, "issue", d.issue, "failed", d.failed, "active", len(active))
+		switch {
+		case !d.result.failed():
+			report.succeeded++
+		case !canceled:
+			report.failed++
+		}
+		logger.Info("slot released", "slot", d.slot, "issue", d.issue,
+			"result", d.result.String(), "failed", d.result.failed(), "active", len(active))
+	}
+	result := func(exitLogged bool) runResult {
+		return runResult{exitLogged: exitLogged, failed: p.once && report.anyFailed()}
 	}
 
 	for {
 		stopping := ctx.Err() != nil
 		if stopping && len(active) == 0 {
-			return false
+			return result(false)
 		}
 		if p.once && batchDone && len(active) == 0 {
 			// The dispatched batch drained: reconcile once before exiting.
-			p.idle(ctx)
-			return p.logOnceExit(ctx, logger)
+			report.idleFailed = p.idle(ctx).failed
+			return result(p.logOnceExit(ctx, logger, &report))
 		}
 
 		// waitPoll reports whether to wake up after poll to try dispatching.
@@ -286,12 +393,17 @@ func (p *pool) run(ctx context.Context) bool {
 			dispatched, ok := p.dispatch(ctx, logger, now(), active, busy, cooldowns, doneCh)
 			if p.once {
 				batchDone = true
+				report.dispatched = dispatched
+				if !ok && ctx.Err() == nil {
+					report.discoveryFailed = true
+				}
 				if dispatched == 0 {
+					// Idle reconciliation runs only after successful discovery.
 					if ok {
 						logger.Info("no workable open issues (--once)")
-						p.idle(ctx)
+						report.idleFailed = p.idle(ctx).failed
 					}
-					return p.logOnceExit(ctx, logger)
+					return result(p.logOnceExit(ctx, logger, &report))
 				}
 				continue
 			}
@@ -303,7 +415,7 @@ func (p *pool) run(ctx context.Context) bool {
 			waitPoll = len(active) < slots
 			if dispatched == 0 && ok {
 				logger.Info("no workable open issues", "active", len(active), "wait", p.poll.String())
-				if len(active) == 0 && p.idle(ctx) {
+				if len(active) == 0 && p.idle(ctx).changed {
 					// Lifecycle work changed GitHub state: re-evaluate now.
 					continue
 				}
@@ -332,21 +444,33 @@ func (p *pool) run(ctx context.Context) bool {
 	}
 }
 
-// logOnceExit logs the final --once exit message unless ctx was canceled (the
-// caller then logs a shutdown instead) and reports whether it logged.
-func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger) bool {
+// logOnceExit logs the aggregate --once outcome with the final exit message
+// unless ctx was canceled (the caller then logs a shutdown instead) and
+// reports whether it logged.
+func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger, r *onceReport) bool {
 	if ctx.Err() != nil {
 		return false
 	}
-	logger.Info(onceExitMessage)
+	level, code := slog.LevelInfo, exitOK
+	if r.anyFailed() {
+		level, code = slog.LevelError, exitFailure
+	}
+	logger.Log(ctx, level, onceExitMessage,
+		"dispatched", r.dispatched,
+		"succeeded", r.succeeded,
+		"failed", r.failed,
+		"discovery_failed", r.discoveryFailed,
+		"idle_failed", r.idleFailed,
+		"exit_code", code,
+	)
 	return true
 }
 
-// idle invokes onIdle when set and ctx is still live, reporting whether it
-// changed GitHub state. It must only be called with zero active workers.
-func (p *pool) idle(ctx context.Context) bool {
+// idle invokes onIdle when set and ctx is still live and returns its result.
+// It must only be called with zero active workers.
+func (p *pool) idle(ctx context.Context) idleResult {
 	if p.onIdle == nil || ctx.Err() != nil {
-		return false
+		return idleResult{}
 	}
 	return p.onIdle(ctx)
 }
@@ -444,8 +568,7 @@ func (p *pool) dispatch(
 			"milestone", issue.MilestoneTitle(),
 		)
 		go func(slot int, issue github.Issue) {
-			ok := p.work(ctx, slot, issue)
-			doneCh <- workerDone{slot: slot, issue: issue.Number, failed: !ok}
+			doneCh <- workerDone{slot: slot, issue: issue.Number, result: p.work(ctx, slot, issue)}
 		}(slot, issue)
 	}
 	return started, true
@@ -477,10 +600,12 @@ type issueWorker struct {
 // run prepares the issue's worktree, runs the coder in it, publishes the PR
 // from the host if needed, optionally runs the Draft PR review/fix loop, and
 // waits for the PR to merge or close. The worktree is always removed before
-// run returns. It reports true when the PR was merged or when review was
-// escalated to a human (the open Draft PR prevents duplicate pickup, so no
-// failure cooldown is needed).
-func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) bool {
+// run returns. It reports workMerged when the PR was merged, workHandoff when
+// review reached its round limit with a complete human handoff, workEscalated
+// when a technical failure was escalated to a human (the open Draft PR
+// prevents duplicate pickup, so no failure cooldown is needed) and workFailed
+// otherwise, including a PR closed without merge.
+func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) workResult {
 	base := w.logger
 	if base == nil {
 		base = slog.Default()
@@ -490,7 +615,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	prompt, err := buildPrompt(w.cfg, w.repoRoot, &issue)
 	if err != nil {
 		logger.Error("failed to build prompt", "err", err)
-		return false
+		return workFailed
 	}
 
 	dir, err := w.wm.Prepare(ctx, issue.Number)
@@ -501,7 +626,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 		if cerr := w.wm.Cleanup(issue.Number); cerr != nil {
 			logger.Warn("failed to clean up worktree", "err", cerr)
 		}
-		return false
+		return workFailed
 	}
 	defer func() {
 		if err := w.wm.Cleanup(issue.Number); err != nil {
@@ -516,7 +641,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	resp, err := coder.Run(ctx, prompt, dir)
 	if err != nil {
 		logger.Error("coder run failed", "err", err)
-		return false
+		return workFailed
 	}
 
 	prURL := deref(resp.PRUrl)
@@ -536,7 +661,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 
 	if resp.Status != "success" {
 		logger.Warn("coder did not produce a mergeable PR", "status", resp.Status)
-		return false
+		return workFailed
 	}
 
 	// Verify the actual checkout, origin and any coder-supplied PR before
@@ -544,7 +669,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	// omitted branch is carried consistently into publication and fixes.
 	if ctx.Err() != nil {
 		logger.Info("shutdown requested; skipping publication")
-		return false
+		return workFailed
 	}
 	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
 		Repo:         w.cfg.Repo,
@@ -555,7 +680,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 	})
 	if err != nil {
 		logger.Error("refusing publication: verification failed", "branch", branch, "pr_url", prURL, "err", err)
-		return false
+		return workFailed
 	}
 	branch = checkout.Branch
 
@@ -579,7 +704,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 		})
 		if pubErr != nil {
 			logger.Error("failed to publish PR from host", "branch", branch, "err", pubErr)
-			return false
+			return workFailed
 		}
 		prURL = publishedURL
 		logger.Info("PR published by host", "pr_url", prURL, "branch", branch)
@@ -592,17 +717,25 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) boo
 		case reviewEscalated:
 			// The open Draft PR claims the issue, so it is not picked up
 			// again; release the slot without a failure cooldown.
-			logger.Info("review escalated to human; releasing slot", "pr_url", prURL)
-			return true
+			if loop.handedOff() {
+				logger.Info("review round limit reached; handed off to human; releasing slot", "pr_url", prURL)
+				return workHandoff
+			}
+			logger.Warn("review escalated to human after a technical failure; releasing slot",
+				"pr_url", prURL, "reason", loop.escalation)
+			return workEscalated
 		default:
 			logger.Info("review loop stopped", "pr_url", prURL, "outcome", outcome)
-			return false
+			return workFailed
 		}
 	}
 
 	outcome := runner.WaitForMerge(ctx, prURL, w.poll, logger)
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
-	return outcome == runner.PRMerged
+	if outcome != runner.PRMerged {
+		return workFailed
+	}
+	return workMerged
 }
 
 // reviewEnabled reports whether the automated Draft PR review loop is
