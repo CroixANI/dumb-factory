@@ -59,6 +59,11 @@ func (u *Usage) add(st *Step) {
 		u.DurationMS += st.DurationMS
 	}
 	u.AvgDurationMS = u.DurationMS / int64(u.Steps)
+	// Host steps are not harness invocations, so they report no usage and
+	// must not make cost and token coverage look partial.
+	if st.WorkerID == WorkerHost {
+		return
+	}
 	u.InputTokens.add(validCount(st.InputTokens))
 	u.OutputTokens.add(validCount(st.OutputTokens))
 	u.CostUSD.add(validCost(st.CostUSD))

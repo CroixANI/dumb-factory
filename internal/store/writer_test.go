@@ -25,6 +25,8 @@ type fakeBackend struct {
 	created    map[string]int
 	summaries  map[string]RunSummary
 	events     map[string][]Event
+	provider   []ProviderEvent
+	failProv   error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -90,6 +92,16 @@ func (f *fakeBackend) WriteState(st FactoryState) error {
 	}
 	f.states = append(f.states, st)
 	f.ops = append(f.ops, "state:"+string(st.Status))
+	return nil
+}
+
+func (f *fakeBackend) AppendProviderEvent(e ProviderEvent) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failProv != nil {
+		return f.failProv
+	}
+	f.provider = append(f.provider, e)
 	return nil
 }
 

@@ -49,6 +49,10 @@ type providerGate struct {
 	logger   *slog.Logger
 	// clock times waits; it must match the coordinator's clock.
 	clock runner.Clock
+	// observe, when set, receives the --once exhaustion of a provider as a
+	// sanitized transition. Continuous mode reports through the pause
+	// coordinator's own observer instead. It must not block.
+	observe runner.PauseObserver
 
 	mu        sync.Mutex
 	exhausted map[string]*runner.QuotaError // --once only
@@ -99,6 +103,13 @@ func (g *providerGate) markExhausted(provider, role string, qe *runner.QuotaErro
 	g.mu.Unlock()
 	if seen {
 		return
+	}
+	if g.observe != nil {
+		ev := runner.PauseEvent{Kind: runner.PauseEventPaused, Time: g.clock.Now().UTC(), Provider: provider, Role: role, Reason: qe.Reason}
+		if qe.ResetKnown() {
+			ev.ResetAt = qe.ResetAt.UTC()
+		}
+		g.observe(ev)
 	}
 	attrs := []any{"provider", provider, "role", role, "reason", qe.Reason}
 	if qe.ResetKnown() {
@@ -205,13 +216,24 @@ func (g *providerGate) dispatchReady() (bool, <-chan struct{}, time.Time) {
 // done. It never reserves a probe: the following Acquire does.
 func (g *providerGate) waitAvailable(ctx context.Context, provider string) error {
 	provider = canonicalProvider(provider)
+	// Time spent here is wait time of the run, kept apart from the
+	// execution time of the invocation that follows.
+	tr := traceFrom(ctx)
+	var waitStart time.Time
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		changes := g.pauses.Changes()
 		if g.pauses.Available(provider) {
+			if !waitStart.IsZero() {
+				tr.noteWait(g.clock.Now().Sub(waitStart))
+			}
 			return nil
+		}
+		if waitStart.IsZero() {
+			waitStart = g.clock.Now()
+			tr.progress(describePause(provider), 0)
 		}
 		var timerC <-chan time.Time
 		var timer runner.Timer
@@ -243,7 +265,7 @@ func (c gatedCoder) Run(ctx context.Context, prompt, workDir string) (*runner.Co
 	var resp *runner.CoderResult
 	err := c.gate.invoke(ctx, c.provider, c.role, func(ctx context.Context) error {
 		var err error
-		resp, err = c.inner.Run(ctx, prompt, workDir)
+		resp, err = tracedCoderRun(ctx, c.inner, c.role, c.provider, prompt, workDir)
 		return err
 	})
 	return resp, err
@@ -261,7 +283,7 @@ func (r gatedReviewer) Review(ctx context.Context, prompt, workDir string) (*run
 	var resp *runner.ReviewResult
 	err := r.gate.invoke(ctx, r.provider, roleReview, func(ctx context.Context) error {
 		var err error
-		resp, err = r.inner.Review(ctx, prompt, workDir)
+		resp, err = tracedReviewerRun(ctx, r.inner, r.provider, prompt, workDir)
 		return err
 	})
 	return resp, err
@@ -318,13 +340,13 @@ var errImplementationStale = errors.New("issue no longer eligible after quota pa
 func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string) (*runner.CoderResult, error) {
 	g := w.gate
 	if g == nil {
-		return coder.Run(ctx, prompt, dir)
+		return tracedCoderRun(ctx, coder, roleImplementation, canonicalProvider(provider), prompt, dir)
 	}
 	if g.once {
 		var resp *runner.CoderResult
 		err := g.invoke(ctx, provider, roleImplementation, func(ctx context.Context) error {
 			var err error
-			resp, err = coder.Run(ctx, prompt, dir)
+			resp, err = tracedCoderRun(ctx, coder, roleImplementation, canonicalProvider(provider), prompt, dir)
 			return err
 		})
 		return resp, err
@@ -357,7 +379,7 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		if attempt > 1 {
 			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
 		}
-		resp, err := coder.Run(ctx, attemptPrompt, dir)
+		resp, err := tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
 		permit.Done(err)
 		qe, quota := runner.AsQuotaError(err)
 		if !quota || ctx.Err() != nil {
