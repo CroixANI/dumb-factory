@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -219,7 +220,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 			defer cancel()
 			if tc.name == "issue" {
 				w := &issueWorker{cfg: cfg, repoRoot: dir, logDir: logDir, wm: wm, registry: registry}
-				if got := w.process(ctx, logger, github.Issue{Number: 7, Title: "Do X"}); got != workEscalated {
+				if got := w.process(ctx, logger, github.Issue{Number: 7, Title: "Do X"}); got != factory.WorkEscalated {
 					t.Fatalf("issue result = %v, want escalation", got)
 				}
 			} else {

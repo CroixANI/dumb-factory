@@ -1,6 +1,3 @@
-// Package factory holds the factory's scheduling and dispatch logic, free of
-// CLI concerns. Pure ranking and eligibility rules live in internal/scheduling
-// and GitHub transport lives in internal/github.
 package factory
 
 import (

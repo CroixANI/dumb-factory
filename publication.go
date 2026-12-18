@@ -19,9 +19,9 @@ import (
 //
 // What stays with the scenario: Issue has the worker's lifetime, the Draft
 // stage required by automated review, the closing keyword and the issue's
-// milestone, and maps to workResult. Archive has a named worktree, identity and
-// attribution admission of a supplied PR, no closing keyword and no review,
-// and maps to errors.
+// milestone, and maps to factory.WorkResult. Archive has a named worktree,
+// identity and attribution admission of a supplied PR, no closing keyword and
+// no review, and maps to errors.
 
 // errPRWatched reports that another owner already tracks the PR.
 var errPRWatched = errors.New("PR is already watched by another owner")

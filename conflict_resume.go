@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -378,9 +379,9 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 
 // onIdle runs one pass. It reports changed when a repair was pushed and
 // failed on failed queries, repairs or escalations.
-func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
+func (c *conflictReconciler) onIdle(ctx context.Context) factory.IdleResult {
 	if ctx.Err() != nil {
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	logger := c.logger
 	if logger == nil {
@@ -391,13 +392,13 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 	}
 	prs, err := c.listOpen(ctx)
 	if errors.Is(err, context.Canceled) {
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	if err != nil {
 		logger.Warn("conflict monitor: listing open PRs failed; deferring", "err", err)
-		return idleResult{failed: true}
+		return factory.IdleResult{Failed: true}
 	}
-	var res idleResult
+	var res factory.IdleResult
 	for _, pr := range prs {
 		if ctx.Err() != nil {
 			return res
@@ -420,14 +421,14 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 		if err != nil {
 			// Transient: retry this head later.
 			plog.Warn("conflict monitor: repair deferred", "err", err)
-			res.failed = true
+			res.Failed = true
 			continue
 		}
 		if action.stop && action.outcome == monitorEscalated {
-			res.failed = true
+			res.Failed = true
 		}
 		if action.head != "" {
-			res.changed = true
+			res.Changed = true
 		}
 	}
 	return res

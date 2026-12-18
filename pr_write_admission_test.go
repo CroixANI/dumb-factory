@@ -212,7 +212,7 @@ func TestIdleRepairReportsOnItsNewDraft(t *testing.T) {
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
 		snapshot: read, repair: p.repair, report: reconcilerReport(discardLogger(), p.repo, p.report),
 	}
-	if got := c.onIdle(context.Background()); !got.failed || len(gh.comments) != 1 || len(gh.labels) != 1 || !e.draft {
+	if got := c.onIdle(context.Background()); !got.Failed || len(gh.comments) != 1 || len(gh.labels) != 1 || !e.draft {
 		t.Fatalf("idle result=%+v comments=%v labels=%v draft=%v", got, gh.comments, gh.labels, e.draft)
 	}
 }

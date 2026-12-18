@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -111,21 +112,22 @@ func TestConfiguredCoderQuotaGatesPoolDispatch(t *testing.T) {
 			defer cancel()
 			gh := &fakeGitHub{issues: []int{7}}
 			started := make(chan int, 1)
-			p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) workResult {
+			p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
 				started <- issue.Number
 				<-ctx.Done()
-				return workCanceled
+				return factory.WorkCanceled
 			})
 			buf, logger := capturePool(p)
-			p.gate = newConfiguredProviderGate(config.AgentConfig{Binary: "CODEX.EXE"}, false, logger, nil)
+			gate := newConfiguredProviderGate(config.AgentConfig{Binary: "CODEX.EXE"}, false, logger, nil)
+			p.Gate = gate
 
 			quota := &runner.QuotaError{
 				Provider: tt.pausedProvider,
 				Reason:   runner.QuotaReasonUsageLimit,
 				ResetAt:  time.Now().Add(time.Hour),
 			}
-			err := p.gate.invoke(ctx, tt.pausedProvider, roleImplementation, func(context.Context) error { return quota })
-			if !errors.Is(err, quota) || !p.gate.pauses.Status(tt.pausedProvider).Paused {
+			err := gate.invoke(ctx, tt.pausedProvider, roleImplementation, func(context.Context) error { return quota })
+			if !errors.Is(err, quota) || !gate.pauses.Status(tt.pausedProvider).Paused {
 				t.Fatalf("failed to pause %s: %v", tt.pausedProvider, err)
 			}
 
@@ -162,18 +164,18 @@ func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 
 	gh := &fakeGitHub{issues: []int{7}}
 	started := make(chan int, 1)
-	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) workResult {
+	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
 		started <- issue.Number
 		<-ctx.Done()
-		return workFailed
+		return factory.WorkFailed
 	})
-	p.poll = 5 * time.Millisecond
-	p.now = clock.Now
-	p.gate = newProviderGate(pc, clock, false, "claude", discardLogger())
+	p.Poll = 5 * time.Millisecond
+	p.Now = clock.Now
+	p.Gate = newProviderGate(pc, clock, false, "claude", discardLogger())
 	var idleCalls atomic.Int32
-	p.onIdle = func(context.Context) idleResult {
+	p.OnIdle = func(context.Context) factory.IdleResult {
 		idleCalls.Add(1)
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	buf, _ := capturePool(p)
 
@@ -223,16 +225,16 @@ func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2, 3}}
 	releaseMonitor := make(chan struct{})
 	var started sync.Map
-	p := newTestPool(gh, 3, false, func(ctx context.Context, _ int, issue github.Issue) workResult {
+	p := newTestPool(gh, 3, false, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
 		started.Store(issue.Number, true)
 		switch issue.Number {
 		case 1: // waiting for merge
 			select {
 			case <-releaseMonitor:
 				gh.closeIssue(1)
-				return workMerged
+				return factory.WorkMerged
 			case <-ctx.Done():
-				return workFailed
+				return factory.WorkFailed
 			}
 		case 2: // implementation hits the quota and stays paused
 			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
@@ -242,14 +244,14 @@ func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 			if _, err := w.implement(ctx, discardLogger(), &issue, "p", t.TempDir(), coder, "claude"); err == nil {
 				t.Error("implementation succeeded after shutdown")
 			}
-			return workFailed
+			return factory.WorkFailed
 		}
 		<-ctx.Done()
-		return workFailed
+		return factory.WorkFailed
 	})
-	p.slots = 2
-	p.poll = 5 * time.Millisecond
-	p.gate = gate
+	p.Slots = 2
+	p.Poll = 5 * time.Millisecond
+	p.Gate = gate
 	buf, _ := capturePool(p)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -404,10 +406,10 @@ func TestImplementQuotaAtShutdown(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		once bool
-		want workResult
+		want factory.WorkResult
 	}{
-		{"continuous", false, workCanceled},
-		{"once", true, workFailed},
+		{"continuous", false, factory.WorkCanceled},
+		{"once", true, factory.WorkFailed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -425,8 +427,8 @@ func TestImplementQuotaAtShutdown(t *testing.T) {
 				t.Fatalf("implementation error = %v, coder calls = %d, want %v and one call", err, coder.calls(), tc.want)
 			}
 			if tc.once {
-				if got, ok := runner.AsQuotaError(err); !ok || got != quota || len(gate.exhaustedProviders()) != 1 {
-					t.Fatalf("batch lost quota: error = %v, exhausted = %v", err, gate.exhaustedProviders())
+				if got, ok := runner.AsQuotaError(err); !ok || got != quota || len(gate.ExhaustedProviders()) != 1 {
+					t.Fatalf("batch lost quota: error = %v, exhausted = %v", err, gate.ExhaustedProviders())
 				}
 			} else if !gate.pauses.Status("claude").Paused {
 				t.Fatal("continuous mode did not record the provider pause")
@@ -642,7 +644,7 @@ func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 	first := make(chan struct{})
 	var skippedCalls atomic.Int32
 	gh := &fakeGitHub{issues: []int{1, 2}}
-	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, issue github.Issue) workResult {
+	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
 		if issue.Number == 1 {
 			defer close(first)
 		} else {
@@ -651,21 +653,21 @@ func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 		if errors.Is(call(ctx, roleFix), errProviderPaused) {
 			skippedCalls.Add(1)
 		}
-		return workMerged
+		return factory.WorkMerged
 	})
-	p.poll = time.Hour // a retry or wait would hang the test
-	p.gate = gate
+	p.Poll = time.Hour // a retry or wait would hang the test
+	p.Gate = gate
 	buf, _ := capturePool(p)
-	p.onIdle = func(ctx context.Context) idleResult {
+	p.OnIdle = func(ctx context.Context) factory.IdleResult {
 		if errors.Is(call(ctx, roleArchive), errProviderPaused) {
 			skippedCalls.Add(1)
 		}
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 
-	var res runResult
+	var res factory.Result
 	done := make(chan struct{})
-	go func() { res = p.run(context.Background()); close(done) }()
+	go func() { res = p.Run(context.Background()); close(done) }()
 	waitDone(t, done)
 
 	if harness.calls() != 1 {
@@ -674,10 +676,10 @@ func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 	if skippedCalls.Load() != 2 {
 		t.Errorf("skipped calls = %d, want 2 (sibling and idle)", skippedCalls.Load())
 	}
-	if res.exitCode() != exitFailure || res.report == nil {
+	if exitCode(res) != exitFailure || res.Report == nil {
 		t.Fatalf("result = %+v, want logged exit 1", res)
 	}
-	res.report.logExit(p.logger)
+	logOnceReport(p.Logger, res.Report)
 	lines := buf.lines()
 	last := lines[len(lines)-1]
 	for _, want := range []string{onceExitMessage, "failed=0", "quota_exhausted=claude@" + reset.Format(time.RFC3339), "exit_code=1"} {
