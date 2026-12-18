@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 // featureLabel is the label identifying parent Feature issues.
@@ -703,6 +704,11 @@ func waitForArchiveMerge(ctx context.Context, repo, prURL string, poll time.Dura
 			action, err := repair.repair(ctx, snap)
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", prURL, "err", err)
+			}
+			// A repair moves the run to archiving; once merge monitoring
+			// resumes it is waiting for the merge again.
+			if !action.stop && ctx.Err() == nil {
+				traceFrom(ctx).stage(store.StageWaitingMerge)
 			}
 			return action
 		},

@@ -1017,8 +1017,12 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
 			action := resolvePublishedConflict(ctx, logger, repairer, snap, reviewEnabled(w.cfg), runner.DraftPR,
 				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
-			// After a repair the run goes back to waiting for the merge.
-			traceFrom(ctx).stage(store.StageWaitingMerge)
+			// After a repair the run goes back to waiting for the merge. A
+			// stop or shutdown keeps the last active stage for the run's
+			// terminal record.
+			if !action.stop && ctx.Err() == nil {
+				traceFrom(ctx).stage(store.StageWaitingMerge)
+			}
 			return action
 		},
 		report: func(ctx context.Context, reason escalationReason) {

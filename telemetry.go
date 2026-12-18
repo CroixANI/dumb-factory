@@ -284,10 +284,13 @@ func (tr *runTrace) send(ev *store.Event) {
 	}
 }
 
+// slotIfUsing returns the worker slot of the run when it last used provider.
+// Runs outside the worker slots (archive and idle repair runs have slot 0)
+// are never listed.
 func (tr *runTrace) slotIfUsing(provider string) (int, bool) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	if tr.finished || tr.provider == "" || tr.provider != provider {
+	if tr.finished || tr.sum.Slot <= 0 || tr.provider == "" || tr.provider != provider {
 		return 0, false
 	}
 	return tr.sum.Slot, true
@@ -543,14 +546,21 @@ func (tr *runTrace) finishIssue(res workResult, canceled bool) {
 }
 
 // finishRepair records the end of a repair run: a shutdown interrupts it, an
-// error fails it, and otherwise the PR is left to its monitor and the repair
-// itself completed.
-func (tr *runTrace) finishRepair(canceled bool, err error) {
+// error fails it, a decision to stop with an escalation or hand-off escalates
+// it, a PR that ended unmerged fails it, and otherwise the PR is left to its
+// monitor and the repair itself completed.
+func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error) {
 	switch {
 	case canceled:
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "conflict repair did not run")
+	case action.stop && (action.outcome == monitorEscalated || action.outcome == monitorHandoff):
+		tr.finish(store.StatusEscalated, store.StageEscalated, "conflict repair escalated to a human")
+	case action.stop && action.outcome == monitorClosed:
+		tr.finish(store.StatusFailed, store.StageFailed, "PR closed without merge during conflict repair")
+	case action.stop && action.outcome == monitorCanceled:
+		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	default:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "conflict repair finished")
 	}

@@ -189,7 +189,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (a
 	// repair including a repeated review.
 	if traceFrom(ctx) == nil {
 		tr := p.tele.beginRepair(snap)
-		defer func() { tr.finishRepair(ctx.Err() != nil, err) }()
+		defer func() { tr.finishRepair(ctx.Err() != nil, action, err) }()
 		ctx = withTrace(ctx, tr)
 	}
 	if err := runner.ValidateBranchName(snap.HeadRefName); err != nil {
