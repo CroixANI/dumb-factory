@@ -950,6 +950,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			Repo:          w.cfg.Repo,
 			WorkDir:       dir,
 			Branch:        branch,
+			ExpectedHead:  repairer.head,
 			IssueNumber:   issue.Number,
 			IssueTitle:    issue.Title,
 			Milestone:     issue.MilestoneTitle(),

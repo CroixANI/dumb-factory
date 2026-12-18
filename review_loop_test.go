@@ -70,6 +70,7 @@ type fakeGH struct {
 	pushRepos []string
 	readyErr  error
 	pushErr   error
+	pushHead  string
 	labelErr  error
 	actionLog []string
 	// verifies counts verifyHead calls; headFn overrides the published head
@@ -125,13 +126,22 @@ func (g *fakeGH) addLabel(_ context.Context, _, _, label string) error {
 	return g.labelErr
 }
 
-func (g *fakeGH) push(_ context.Context, repo, _, branch string, _ *slog.Logger) error {
+func (g *fakeGH) push(_ context.Context, repo, _, branch, head string, _ *slog.Logger) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pushes = append(g.pushes, branch)
 	g.pushRepos = append(g.pushRepos, repo)
 	g.actionLog = append(g.actionLog, "push")
-	return g.pushErr
+	if g.pushErr != nil {
+		return "", g.pushErr
+	}
+	if head == "" {
+		head = g.pushHead
+		if head == "" {
+			head = publishedSHA(len(g.pushes))
+		}
+	}
+	return head, nil
 }
 
 func strPtr(s string) *string { return &s }
@@ -218,10 +228,10 @@ func TestReviewLoopCanceledDuringPush(t *testing.T) {
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	l.push = func(ctx context.Context, _, _, _ string, _ *slog.Logger) error {
+	l.push = func(ctx context.Context, _, _, _, _ string, _ *slog.Logger) (string, error) {
 		cancel() // shutdown arrives while git push is stalled
 		<-ctx.Done()
-		return ctx.Err()
+		return "", ctx.Err()
 	}
 
 	if got := l.run(ctx); got != reviewCanceled {

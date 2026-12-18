@@ -147,17 +147,17 @@ func TestPushBranch(t *testing.T) {
 	t.Run("pushes clean branch with explicit refspec", func(t *testing.T) {
 		git := cleanGit("2")
 		installFakes(t, nil, git)
-		if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); err != nil {
-			t.Fatalf("PushBranch: %v", err)
+		if head, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", testSHA, nil); err != nil || head != testSHA {
+			t.Fatalf("PushBranch = %q, %v", head, err)
 		}
 		last := git.calls[len(git.calls)-1]
-		want := []string{"-C", "/w", "push", "origin", "refs/heads/feat/x:refs/heads/feat/x"}
+		want := []string{"-C", "/w", "push", "origin", testSHA + ":refs/heads/feat/x"}
 		if !reflect.DeepEqual(last, want) {
 			t.Errorf("push args = %v, want %v", last, want)
 		}
 		found := false
 		for _, c := range git.calls {
-			if hasArgs(c, "rev-list", "--count", "refs/remotes/origin/feat/x..refs/heads/feat/x") {
+			if hasArgs(c, "rev-list", "--count", "refs/remotes/origin/feat/x.."+testSHA) {
 				found = true
 			}
 		}
@@ -170,7 +170,7 @@ func TestPushBranch(t *testing.T) {
 		t.Run("refuses invalid "+branch, func(t *testing.T) {
 			git := cleanGit("1")
 			installFakes(t, nil, git)
-			if err := PushBranch(context.Background(), "o/r", "/w", branch, nil); err == nil {
+			if _, err := PushBranch(context.Background(), "o/r", "/w", branch, "", nil); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(git.calls) != 0 {
@@ -192,7 +192,7 @@ func TestPushBranch(t *testing.T) {
 		t.Run("refuses "+name, func(t *testing.T) {
 			git := fakeGit(st)
 			installFakes(t, nil, git)
-			if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); err == nil {
+			if _, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", "", nil); err == nil {
 				t.Fatal("expected error")
 			}
 			if p := pushCalls(git); len(p) != 0 {
@@ -212,7 +212,7 @@ func TestPushBranch(t *testing.T) {
 			return inner(args)
 		}
 		installFakes(t, nil, git)
-		if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); err != nil {
+		if _, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", "", nil); err != nil {
 			t.Fatalf("PushBranch: %v", err)
 		}
 		if len(pushCalls(git)) != 1 {
@@ -231,7 +231,7 @@ func TestPushBranch(t *testing.T) {
 			return inner(args)
 		}
 		installFakes(t, nil, git)
-		if err := PushBranch(context.Background(), "o/r", "/w", "feat/x", nil); !errors.Is(err, pushErr) {
+		if _, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", "", nil); !errors.Is(err, pushErr) {
 			t.Fatalf("err = %v, want wrapping %v", err, pushErr)
 		}
 	})

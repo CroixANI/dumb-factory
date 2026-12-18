@@ -100,8 +100,8 @@ type reviewLoop struct {
 	ready func(ctx context.Context, repo, prURL string) error
 	// addLabel labels a PR (runner.AddPRLabel).
 	addLabel func(ctx context.Context, repo, prURL, label string) error
-	// push verifies the checkout and pushes fix commits (runner.PushBranch).
-	push func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error
+	// push verifies the fix checkout and returns the SHA it pushed.
+	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
 	// verifyHead returns the commit that is both the clean local HEAD of
 	// branch and the head of the open Draft PR (runner.VerifyReviewHead).
 	verifyHead func(ctx context.Context, repo, workDir, branch, prURL string) (string, error)
@@ -384,21 +384,8 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
-	var fixHead string
-	if l.conflicts != nil {
-		// Record the verified fix even if the next review stops before it
-		// can read the published head. A failed push keeps the old head.
-		co, err := l.conflicts.verifyCheckout(ctx, l.workDir, l.repo, l.branch)
-		if ctx.Err() != nil {
-			return reviewCanceled, false
-		}
-		if err != nil {
-			logger.Error("failed to verify review fixes before push", "err", err)
-			return l.escalate(ctx, logger, round, maxRounds, pushFailed), false
-		}
-		fixHead = co.HeadSHA
-	}
-	if err := l.push(ctx, l.repo, l.workDir, l.branch, logger); err != nil {
+	fixHead, err := l.push(ctx, l.repo, l.workDir, l.branch, "", logger)
+	if err != nil {
 		if ctx.Err() != nil {
 			return reviewCanceled, false
 		}

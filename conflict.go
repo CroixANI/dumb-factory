@@ -144,7 +144,7 @@ type conflictRepairer struct {
 	// (runner.VerifyConflictResolution).
 	verifyResolution func(ctx context.Context, workDir, oldHead, base, newHead string) error
 	// push publishes the resolution without force (runner.PushBranch).
-	push func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error
+	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
 	// newCoder returns the coder for the given repair attempt.
 	newCoder func(attempt int) runner.Coder
 
@@ -397,15 +397,16 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 
 // pushResolution pushes the verified local head without force.
 func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logger, head string) gateResult {
-	if err := r.push(ctx, r.repo, r.workDir, r.branch, logger); err != nil {
+	pushed, err := r.push(ctx, r.repo, r.workDir, r.branch, head, logger)
+	if err != nil {
 		if ctx.Err() != nil {
 			return gateCanceled
 		}
 		logger.Error("failed to push conflict resolution", "err", err)
 		return r.fail(conflictPushFailed)
 	}
-	r.expectedHead = head
-	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", head)
+	r.expectedHead = pushed
+	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", pushed)
 	return gateRepaired
 }
 

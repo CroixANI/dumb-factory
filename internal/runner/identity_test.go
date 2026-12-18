@@ -346,7 +346,7 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 			t.Fatalf("PublishPR: %v", err)
 		}
 		p := pushCalls(git)
-		if len(p) != 1 || !hasArgs(p[0], "push", "-u", "origin", "refs/heads/feat/x:refs/heads/feat/x") {
+		if len(p) != 1 || !hasArgs(p[0], "push", "origin", testSHA+":refs/heads/feat/x") {
 			t.Errorf("push calls = %v", p)
 		}
 		if len(gh.calls) != 1 || !hasArgs(gh.calls[0], "--head", "feat/x") {

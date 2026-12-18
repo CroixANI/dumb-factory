@@ -477,9 +477,9 @@ func TestReviewLoopConflictRepairAcrossPause(t *testing.T) {
 	e.coderErrs = []error{quotaErr(time.Time{})}
 	e.nextHead = func(int) string { return publishedSHA(1) }
 	p := newPausedRepair(e, l.prURL)
-	p.push = func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error {
+	p.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
 		e.log("push")
-		return gh.push(ctx, repo, workDir, branch, logger)
+		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	l.conflicts = p.conflictRepairer
 

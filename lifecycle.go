@@ -871,6 +871,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		Repo:          a.cfg.Repo,
 		WorkDir:       dir,
 		Branch:        checkout.Branch,
+		ExpectedHead:  repairer.head,
 		IssueNumber:   0,
 		IssueTitle:    "spec: archive OpenSpec changes for " + ms.Title,
 		Milestone:     ms.Title,

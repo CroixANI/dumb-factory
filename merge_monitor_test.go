@@ -273,7 +273,7 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		t.Fatal("could not track the published issue PR")
 	}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
-	gh := &fakeGH{headFn: func(int) (string, error) { return e.head, nil }}
+	gh := &fakeGH{headFn: func(int) (string, error) { return e.head, nil }, pushHead: publishedSHA(2)}
 	fix := successCoder()
 	fix.onCall = func() { e.head = publishedSHA(2) }
 	loop := newTestLoop(t, 2, rev, fix, gh)

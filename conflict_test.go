@@ -90,12 +90,13 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 			e.log("verify-resolution")
 			return e.resolutionErr
 		},
-		push: func(_ context.Context, _, _, branch string, _ *slog.Logger) error {
+		push: func(_ context.Context, _, _, branch, head string, _ *slog.Logger) (string, error) {
 			e.log("push")
 			if e.pushErr == nil {
 				e.pushes = append(e.pushes, branch)
+				return head, nil
 			}
-			return e.pushErr
+			return "", e.pushErr
 		},
 		newCoder: func(int) runner.Coder { return repairCoder{e} },
 		sleep: func(ctx context.Context, d time.Duration) error {
@@ -307,9 +308,9 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	e := newRepairEnv(publishedSHA(0))
 	r := e.repairer(l.prURL)
-	r.push = func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error {
+	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
 		e.log("push")
-		return gh.push(ctx, repo, workDir, branch, logger)
+		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	checks := 0
 	r.check = func(_ context.Context, _, head string) (runner.MergeCheck, error) {
