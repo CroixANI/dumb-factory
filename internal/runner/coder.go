@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -168,20 +166,16 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	)
 	logger.Debug("coder subprocess arguments", "args", inv.args)
 
-	run := runHarness(runCtx, inv, prompt, workDir, "coder", s.RunLabel, s.SuppressStderr, logger)
+	run := runHarness(runCtx, inv, prompt, workDir, harnessOptions{
+		role:           "coder",
+		label:          s.RunLabel,
+		logDir:         s.LogDir,
+		suppressStderr: s.SuppressStderr,
+		logger:         logger,
+	})
 
-	resp, parseErr := ParseCoderOutput(run.output)
-
-	logPath := ""
-	if s.LogDir != "" {
-		var saveErr error
-		logPath, saveErr = writeRunLog(s.LogDir, s.RunLabel, run.startedAt, run.elapsed, inv.binary, workDir, inv.args, run.logStdout, run.stderr, run.runErr, parseErr)
-		if saveErr != nil {
-			logger.Warn("failed to save coder run log", "dir", s.LogDir, "err", saveErr)
-		} else {
-			logger.Info("saved coder run log", "log_file", logPath, "duration", run.elapsed.Round(time.Millisecond).String())
-		}
-	}
+	resp, parseErr := parseHarnessOutput(run, ParseCoderOutput)
+	logPath := run.finish(parseErr)
 
 	if run.runErr != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
@@ -288,47 +282,7 @@ func validateCoderPayload(obj map[string]json.RawMessage) (*CoderResult, error) 
 	return res, nil
 }
 
-func writeRunLog(
-	logDir, label string,
-	startedAt time.Time,
-	elapsed time.Duration,
-	binary, workDir string,
-	args []string,
-	stdout, stderr []byte,
-	runErr, parseErr error,
-) (string, error) {
-	if err := os.MkdirAll(logDir, 0o700); err != nil {
-		return "", err
-	}
-
-	safeLabel := sanitizeLabel(label)
-	name := fmt.Sprintf("%s-%s.log", startedAt.Format("20060102-150405"), safeLabel)
-	path := filepath.Join(logDir, name)
-
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "timestamp: %s\n", startedAt.Format(time.RFC3339))
-	fmt.Fprintf(&sb, "duration:  %s\n", elapsed.Round(time.Millisecond))
-	fmt.Fprintf(&sb, "binary:    %s\n", binary)
-	fmt.Fprintf(&sb, "work_dir:  %s\n", workDir)
-	fmt.Fprintf(&sb, "args:      %s\n", strings.Join(args, " "))
-	if runErr != nil {
-		fmt.Fprintf(&sb, "run_err:   %v\n", runErr)
-	}
-	if parseErr != nil {
-		fmt.Fprintf(&sb, "parse_err: %v\n", parseErr)
-	}
-	sb.WriteString("\n--- STDERR ---\n")
-	sb.Write(stderr)
-	sb.WriteString("\n--- STDOUT ---\n")
-	sb.Write(stdout)
-	sb.WriteByte('\n')
-
-	if err := os.WriteFile(path, []byte(sb.String()), 0o600); err != nil {
-		return "", err
-	}
-	return path, nil
-}
-
+// sanitizeLabel maps a run label to a filename-safe component.
 func sanitizeLabel(s string) string {
 	if s == "" {
 		return "run"

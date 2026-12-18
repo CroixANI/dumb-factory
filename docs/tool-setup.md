@@ -221,9 +221,12 @@ Invalid arguments (unknown flag, malformed value, `--slots` below `1`) exit with
 
 ### Per-run transcript logs
 
-Every coder invocation writes a file to `<log_dir>/<YYYYMMDD-HHMMSS>-issue-<N>.log` containing:
-- Timestamp, duration, binary, working directory, exact CLI args, exit/parse errors.
-- Complete captured `stderr` and raw `stdout` (saved even on timeout, crash, or JSON parse failure).
+Every coder and reviewer invocation reserves its own private file (`0600`, directory `0700`) at `<log_dir>/<YYYYMMDD-HHMMSS>-<random>-<label>.log` (for example `…-issue-<N>.log` or `…-review-issue-<N>-round-<R>.log`). The random part keeps invocations that share a log directory, label and start second (such as two repositories working on the same issue number) from overwriting each other. The file contains:
+- A header with the timestamp, binary, working directory and exact CLI args (never the prompt).
+- Raw `stdout` and `stderr`, streamed to disk as they arrive under `--- STDOUT ---` / `--- STDERR ---` markers, so the transcript survives timeouts, crashes and cancellation.
+- A footer with the codex output file (when present), the duration and any exit or parse error.
+
+Only a bounded stdout prefix (16 MiB, used for structured parsing) and stderr tail (64 KiB) are kept in memory. A larger final payload fails validation. When the transcript cannot be created or written, `dumb-factory` logs a warning, keeps draining the harness output and continues the run.
 
 ### Common issues
 
