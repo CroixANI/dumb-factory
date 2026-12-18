@@ -28,6 +28,10 @@ The system SHALL discover child tasks for a `type:feature` issue from its body c
 - **WHEN** `type:feature` issue `#9` has child tasks `#10` (`CLOSED`) and `#11` (`OPEN`)
 - **THEN** `dumb-factory` leaves `#9` open and logs the remaining open child issue numbers
 
+#### Scenario: Feature closes with only closed native sub-issues in other repositories
+- **WHEN** an open `type:feature` issue has no local child tasks and its native sub-issues `owner/repo-a#10` and `owner/repo-b#10` are both confirmed `CLOSED`
+- **THEN** `dumb-factory` lists both repository-qualified references in the closure comment and closes the Feature
+
 #### Scenario: Empty draft feature is never auto-closed
 - **WHEN** an open `type:feature` issue has zero linked child tasks
 - **THEN** `dumb-factory` skips closing it and logs that no child tasks were found, preventing premature closure of draft features

@@ -323,8 +323,8 @@ sequenceDiagram
             DF->>DF: Children = body checklist "- [ ] #N" + "Part of #F" + subIssues
             alt No child tasks
                 DF->>DF: Skip (empty-feature guard)
-            else Any child OPEN
-                DF->>DF: Log open children, keep F open
+            else Any child lacks confirmed closure
+                DF->>DF: Log unconfirmed children, keep F open
             else All children CLOSED
                 DF->>GH: Comment child list + close F
             end
@@ -370,7 +370,7 @@ sequenceDiagram
 ### Safety Guards
 
 - **Idle-only:** the reconciler runs inside the coordinator goroutine only when zero slots are active and the poll found no workable issue (and once more before exiting under `--once`). It never races with running workers or a partially merged batch.
-- **Empty-feature guard:** a Feature is closed only when at least one child task is found (checklist `- [ ] #N` / `- [x] #N`, `Part of #F` in other issues, or native sub-issues) and every child is `CLOSED`. Draft Features without children are skipped and logged.
+- **Empty-feature guard:** a Feature is closed only when at least one child task is found (checklist `- [ ] #N` / `- [x] #N`, `Part of #F` in other issues, or native sub-issues) and every child is confirmed `CLOSED`. Native children in other repositories can satisfy the guard on their own. Child identity uses the repository and issue number, with case-insensitive repository matching. Closure comments list local children as `#N` and external children as `owner/repo#N`. Draft Features without children are skipped and logged.
 - **Dispatch after merge.** Before filling a slot, the coordinator checks the issue state and counts GitHub reopen events. A closed issue or a failed check skips only that candidate. When a worker observes a merge, the coordinator remembers the count from dispatch for the lifetime of the process. Even if GitHub still reports the issue as open, it must have a newer reopen event to run again. After restart the fresh state check and open PR claims still apply.
 - **Complete GitHub data:** issue, PR, Milestone, archive PR, `blockedBy` and sub-issue queries follow every REST page and GraphQL cursor before any decision. Native references keep their repository, so a sub-issue or blocker in another repository is judged by its own state. If a query fails, hits the page cap or returns a page without a cursor, the host logs a warning and defers the affected issue, Feature or Milestone. It falls back to text references only when GitHub reports `blockedBy` or `subIssues` as an unsupported field.
 - **Eligible Milestones only:** titles must start with `release/`, and the Milestone must have `closed_issues > 0` and `open_issues == 0`, so new empty Milestones are never closed.
