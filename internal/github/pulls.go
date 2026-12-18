@@ -17,6 +17,8 @@ type PullRequest struct {
 	URL string
 	// Draft reports whether the PR is a Draft.
 	Draft bool
+	// DraftKnown reports whether the listing supplied a Draft status.
+	DraftKnown bool
 	// HeadRef is the head branch name.
 	HeadRef string
 	// HeadSHA is the head commit.
@@ -27,6 +29,8 @@ type PullRequest struct {
 	BaseRef string
 	// Labels are the PR label names.
 	Labels []string
+	// MilestoneNumber is the attached milestone number, or zero when absent.
+	MilestoneNumber int
 }
 
 // HasLabel reports whether the PR carries label (case-insensitive).
@@ -56,7 +60,7 @@ func ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error)
 	type restPR struct {
 		Number  int    `json:"number"`
 		HTMLURL string `json:"html_url"`
-		Draft   bool   `json:"draft"`
+		Draft   *bool  `json:"draft"`
 		Head    struct {
 			Ref  string `json:"ref"`
 			SHA  string `json:"sha"`
@@ -67,7 +71,10 @@ func ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error)
 		Base struct {
 			Ref string `json:"ref"`
 		} `json:"base"`
-		Labels []Label `json:"labels"`
+		Labels    []Label `json:"labels"`
+		Milestone *struct {
+			Number int `json:"number"`
+		} `json:"milestone"`
 	}
 	raw, err := restList[restPR](ctx, fmt.Sprintf("repos/%s/%s/pulls?state=open", owner, repo))
 	if err != nil {
@@ -76,15 +83,19 @@ func ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error)
 	out := make([]PullRequest, 0, len(raw))
 	for _, r := range raw {
 		pr := PullRequest{
-			Number:  r.Number,
-			URL:     r.HTMLURL,
-			Draft:   r.Draft,
-			HeadRef: r.Head.Ref,
-			HeadSHA: strings.ToLower(r.Head.SHA),
-			BaseRef: r.Base.Ref,
+			Number:     r.Number,
+			URL:        r.HTMLURL,
+			Draft:      r.Draft != nil && *r.Draft,
+			DraftKnown: r.Draft != nil,
+			HeadRef:    r.Head.Ref,
+			HeadSHA:    strings.ToLower(r.Head.SHA),
+			BaseRef:    r.Base.Ref,
 		}
 		if r.Head.Repo != nil {
 			pr.HeadRepo = r.Head.Repo.FullName
+		}
+		if r.Milestone != nil {
+			pr.MilestoneNumber = r.Milestone.Number
 		}
 		for _, l := range r.Labels {
 			pr.Labels = append(pr.Labels, l.Name)

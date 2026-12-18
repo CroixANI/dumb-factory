@@ -94,10 +94,6 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	}
 }
 
-// agentLabelPrefix prefixes the attribution label the host applies to every
-// PR it publishes (agent:<provider>); it identifies tracked factory PRs.
-const agentLabelPrefix = "agent:"
-
 // issueBranchRe extracts the issue number from factory branch names such as
 // feat/issue-72-conflicts or fix/issue-7.
 var issueBranchRe = regexp.MustCompile(`(?:^|/)issue-(\d+)(?:-|$)`)
@@ -296,17 +292,10 @@ const (
 	reconcileUnknownRetry = 5 * time.Second
 )
 
-// candidate reports whether snap is an open Ready factory PR on main that is
-// not handed off, i.e. one whose conflicts the reconciler may repair.
-func (c *conflictReconciler) candidate(snap runner.PRSnapshot) bool {
-	return !snap.IsDraft && !snap.IsMerged() && !snap.IsClosed() &&
-		snap.SameRepo && snap.BaseRefName == "main" && !automationHeld(snap)
-}
-
-// settledSnapshot reads prURL and, while it is a candidate with UNKNOWN
+// settledSnapshot refreshes pr and, while it is a candidate with UNKNOWN
 // mergeability, re-reads it a bounded number of times with backoff (GitHub
 // computes mergeability lazily after main advances).
-func (c *conflictReconciler) settledSnapshot(ctx context.Context, prURL string) (runner.PRSnapshot, error) {
+func (c *conflictReconciler) settledSnapshot(ctx context.Context, pr github.PullRequest) (runner.PRSnapshot, error) {
 	sleep := c.sleep
 	if sleep == nil {
 		sleep = sleepCtx
@@ -316,11 +305,11 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, prURL string) 
 		delay = reconcileUnknownRetry
 	}
 	for read := 1; ; read++ {
-		snap, err := c.snapshot(ctx, c.repo, prURL)
+		snap, err := c.snapshot(ctx, c.repo, pr.URL)
 		if err != nil || ctx.Err() != nil {
 			return snap, err
 		}
-		if snap.MergeableKnown() || !c.candidate(snap) || read >= reconcileUnknownReads {
+		if snap.MergeableKnown() || !c.candidate(pr, snap) || read >= reconcileUnknownReads {
 			return snap, nil
 		}
 		if err := sleep(ctx, delay); err != nil {
@@ -328,17 +317,6 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, prURL string) 
 		}
 		delay *= 2
 	}
-}
-
-// tracked reports whether pr is a Ready factory PR this reconciler may
-// monitor.
-func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
-	return !pr.Draft &&
-		strings.EqualFold(pr.HeadRepo, c.repo) &&
-		pr.BaseRef == "main" &&
-		pr.HasLabelPrefix(agentLabelPrefix) &&
-		!automationHeld(pr) &&
-		runner.ValidateBranchName(pr.HeadRef) == nil
 }
 
 // onIdle runs one pass. It reports changed when a repair was pushed and
@@ -371,7 +349,7 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 			continue
 		}
 		plog := logger.With("pr_url", pr.URL)
-		snap, err := c.settledSnapshot(ctx, pr.URL)
+		snap, err := c.settledSnapshot(ctx, pr)
 		if errors.Is(err, context.Canceled) {
 			return res
 		}
@@ -383,7 +361,7 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 		if ctx.Err() != nil {
 			return res
 		}
-		if !c.candidate(snap) {
+		if !c.candidate(pr, snap) {
 			continue
 		}
 		if !snap.MergeableKnown() {

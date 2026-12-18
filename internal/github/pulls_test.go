@@ -64,6 +64,24 @@ func TestListOpenPRsFailsOnPartialData(t *testing.T) {
 	}
 }
 
+func TestListOpenPRsKeepsDraftAndMilestoneEvidence(t *testing.T) {
+	ready := restPRJSON(1, false)
+	missingDraft := strings.Replace(restPRJSON(2, false), `"draft":false,`, "", 1)
+	nullDraft := strings.Replace(restPRJSON(3, false), `"draft":false`, `"draft":null`, 1)
+	archive := strings.TrimSuffix(ready, "}") + `,"milestone":{"number":5}}`
+	installGH(t, func([]string) (string, error) {
+		return "[" + strings.Join([]string{archive, missingDraft, nullDraft}, ",") + "]", nil
+	})
+	prs, err := ListOpenPRs(context.Background(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 3 || !prs[0].DraftKnown || prs[0].Draft || prs[0].MilestoneNumber != 5 ||
+		prs[1].DraftKnown || prs[2].DraftKnown || prs[1].MilestoneNumber != 0 {
+		t.Fatalf("listing = %+v", prs)
+	}
+}
+
 func TestGetIssue(t *testing.T) {
 	calls := installGH(t, func([]string) (string, error) {
 		return `{"number":7,"title":"Do X","body":"b","state":"OPEN","labels":[],"milestone":{"title":"release/0.0.5"}}`, nil

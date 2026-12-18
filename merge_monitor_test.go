@@ -472,7 +472,7 @@ func TestPublishedRepairUnsafeOrBusy(t *testing.T) {
 func trackedPR(n int, head string, labels ...string) github.PullRequest {
 	return github.PullRequest{
 		Number: n, URL: "https://github.com/o/r/pull/" + strconv.Itoa(n), HeadRef: "feat/issue-" + strconv.Itoa(n) + "-x",
-		HeadSHA: head, HeadRepo: "o/r", BaseRef: "main", Labels: append([]string{"agent:codex"}, labels...),
+		HeadSHA: head, HeadRepo: "o/r", BaseRef: "main", DraftKnown: true, Labels: append([]string{"agent:codex"}, labels...),
 	}
 }
 
@@ -494,12 +494,10 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 		repo: "o/r", logger: discardLogger(), registry: registry,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
 		snapshot: func(_ context.Context, _, url string) (runner.PRSnapshot, error) {
-			s := snap("CONFLICTING", "OPEN", publishedSHA(0))
-			s.URL = url
 			if url == prs[6].URL {
-				s.Mergeable = "MERGEABLE"
+				return idleSnapshot(prs[6], "MERGEABLE"), nil
 			}
-			return s, nil
+			return idleSnapshot(prs[0], "CONFLICTING"), nil
 		},
 		repair: func(_ context.Context, s runner.PRSnapshot) (conflictAction, error) {
 			repaired = append(repaired, s.URL)
@@ -532,7 +530,7 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
 		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
-			return snap("CONFLICTING", "OPEN", publishedSHA(0)), nil
+			return idleSnapshot(prs[0], "CONFLICTING"), nil
 		},
 		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictRepairsExhausted}, nil
@@ -598,9 +596,7 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 					if url != pr.URL {
 						return runner.PRSnapshot{}, errors.New("snapshot failed")
 					}
-					s := snap("CONFLICTING", "OPEN", head)
-					s.URL, s.Number = pr.URL, pr.Number
-					return s, nil
+					return idleSnapshot(pr, "CONFLICTING"), nil
 				},
 				repair: published.repair,
 				report: func(context.Context, string, escalationReason) {
@@ -707,7 +703,7 @@ func TestConflictReconcilerRetriesStaleConflictOnSameHead(t *testing.T) {
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
 		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
-			return snap("CONFLICTING", "OPEN", publishedSHA(0)), nil
+			return idleSnapshot(prs[0], "CONFLICTING"), nil
 		},
 		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
 			calls++
@@ -746,7 +742,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 				m = results[reads]
 			}
 			reads++
-			return snap(m, "OPEN", publishedSHA(0)), nil
+			return idleSnapshot(prs[0], m), nil
 		},
 		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
 			repaired++
@@ -774,7 +770,8 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 
 	// A PR that merges while re-reading stops the re-reads.
 	reads = 0
-	merged := snap("UNKNOWN", "MERGED", publishedSHA(0))
+	merged := idleSnapshot(prs[0], "UNKNOWN")
+	merged.State = "MERGED"
 	merged.Merged = true
 	c.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
 		reads++
