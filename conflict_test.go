@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
 
@@ -17,20 +18,22 @@ const testBaseSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 // repairEnv is a scripted host for conflictRepairer: a local head, the
 // heads that conflict with main, failing checks and recorded writes.
 type repairEnv struct {
-	mu            sync.Mutex
-	head          string
-	conflicts     map[string]bool
-	checkErrs     int
-	checks        int
-	syncs         int
-	pushes        []string
-	sleeps        []time.Duration
-	remoteErr     error
-	resolutionErr error
-	pushErr       error
-	coderStatus   string
-	coderBranch   string
-	coderErr      error
+	mu              sync.Mutex
+	head            string
+	conflicts       map[string]bool
+	checkErrs       int
+	checks          int
+	syncs           int
+	pushes          []string
+	sleeps          []time.Duration
+	remoteHead      string
+	publishedBranch string
+	draft           bool
+	resolutionErr   error
+	pushErr         error
+	coderStatus     string
+	coderBranch     string
+	coderErr        error
 	// coderErrs are returned by the first coder runs, one per run, before
 	// coderErr applies.
 	coderErrs    []error
@@ -41,7 +44,7 @@ type repairEnv struct {
 }
 
 func newRepairEnv(head string, conflicting ...string) *repairEnv {
-	e := &repairEnv{head: head, conflicts: map[string]bool{}, coderStatus: "success", coderBranch: "feat/issue-7-x"}
+	e := &repairEnv{head: head, remoteHead: head, publishedBranch: "feat/issue-7-x", conflicts: map[string]bool{}, coderStatus: "success", coderBranch: "feat/issue-7-x"}
 	for _, h := range conflicting {
 		e.conflicts[h] = true
 	}
@@ -54,8 +57,18 @@ func (e *repairEnv) log(a string) {
 	e.actions = append(e.actions, a)
 }
 
+func (e *repairEnv) snapshot(_ context.Context, _, url string) (runner.PRSnapshot, error) {
+	s := snap("CONFLICTING", "OPEN", e.remoteHead)
+	_, s.Number, _ = runner.ParsePRURL(url)
+	s.URL = url
+	s.HeadRefName = e.publishedBranch
+	s.MilestoneNumber = github.ParseArchiveBranch(s.HeadRefName)
+	s.IsDraft = e.draft
+	return s, nil
+}
+
 func (e *repairEnv) repairer(prURL string) *conflictRepairer {
-	return &conflictRepairer{
+	r := &conflictRepairer{
 		prRepairState:  &prRepairState{},
 		repo:           "o/r",
 		workDir:        "/w",
@@ -82,9 +95,9 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 		verifyCheckout: func(context.Context, string, string, string) (runner.VerifiedCheckout, error) {
 			return runner.VerifiedCheckout{Branch: e.coderBranch, HeadSHA: e.head}, nil
 		},
-		verifyRemote: func(context.Context, string, string, string, string) error {
-			e.log("verify-remote")
-			return e.remoteErr
+		snapshot: func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+			e.log("snapshot")
+			return e.snapshot(ctx, repo, url)
 		},
 		verifyResolution: func(context.Context, string, string, string, string) error {
 			e.log("verify-resolution")
@@ -94,6 +107,7 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 			e.log("push")
 			if e.pushErr == nil {
 				e.pushes = append(e.pushes, branch)
+				e.remoteHead = head
 				return head, nil
 			}
 			return "", e.pushErr
@@ -104,6 +118,11 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 			return ctx.Err()
 		},
 	}
+	if prURL != "" {
+		r.expectedHead = e.head
+	}
+	r.draft = e.draft
+	return r
 }
 
 // repairCoder simulates the coder integrating main: it moves the local head.
@@ -152,7 +171,7 @@ func TestRepairerRoutesConflictToCoderAndPushes(t *testing.T) {
 	if got := r.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v, want repaired", got)
 	}
-	want := "sync,check,verify-remote,coder,verify-resolution,push,sync,check"
+	want := "sync,check,snapshot,coder,verify-resolution,snapshot,push,sync,check"
 	if got := strings.Join(e.actions, ","); got != want {
 		t.Fatalf("actions = %s, want %s", got, want)
 	}
@@ -174,7 +193,7 @@ func TestRepairerBeforePublicationDoesNotPush(t *testing.T) {
 	if got := r.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v", got)
 	}
-	if len(e.pushes) != 0 || strings.Contains(strings.Join(e.actions, ","), "verify-remote") {
+	if len(e.pushes) != 0 || strings.Contains(strings.Join(e.actions, ","), "snapshot") {
 		t.Fatalf("unpublished repair wrote remotely: %v", e.actions)
 	}
 }
@@ -229,7 +248,7 @@ func TestRepairerUnsafeCases(t *testing.T) {
 		reason escalationReason
 		coder  int
 	}{
-		{"external head change", func(e *repairEnv) { e.remoteErr = errors.New("head moved") }, conflictUnsafe, 0},
+		{"external head change", func(e *repairEnv) { e.remoteHead = publishedSHA(5) }, conflictUnsafe, 0},
 		{"ambiguous resolution", func(e *repairEnv) {
 			e.resolutionErr = runner.ErrUnsafeResolution
 		}, conflictAmbiguous, 1},
@@ -318,6 +337,7 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 		// Second check (before Ready) sees main advanced with a conflict.
 		return runner.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
 	}
+	e.draft, r.draft = true, true
 	l.conflicts = r
 
 	if got := l.run(context.Background()); got != reviewApproved {
@@ -345,18 +365,27 @@ func TestFirstReviewRereadsPreviousHeadAfterConflictRepair(t *testing.T) {
 			e := newRepairEnv(a, a)
 			r := e.repairer(testPRURL)
 			r.expectedHead = a
-			gh := &fakeGH{headFn: func(call int) (string, error) {
-				if len(e.pushes) != 1 {
-					t.Fatalf("head verification ran before the repair was pushed: %v", e.pushes)
-				}
-				if call == 0 {
-					return "", &runner.HeadMismatchError{Published: a, Local: b}
-				}
-				return b, tc.end
-			}}
+			gh := &fakeGH{initialHead: b}
 			rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 			l := newTestLoop(t, 3, rev, successCoder(), gh)
 			l.conflicts = r
+			e.draft, r.draft = true, true
+			reads := 0
+			l.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+				if len(e.pushes) != 1 {
+					t.Fatalf("head verification ran before the repair was pushed: %v", e.pushes)
+				}
+				reads++
+				if reads == 1 {
+					return draftSnapshot(a), nil
+				}
+				s := draftSnapshot(b)
+				if tc.end != nil {
+					s.State = "MERGED"
+				}
+				return s, nil
+			}
+
 			if got := l.run(context.Background()); got != tc.want || len(gh.labels) != 0 {
 				t.Fatalf("review=%v want=%v labels=%v", got, tc.want, gh.labels)
 			}
@@ -377,17 +406,18 @@ func TestRepairerConfirmsPushedHeadBeforeAnotherRepair(t *testing.T) {
 	r := e.repairer(testPRURL)
 	r.expectedHead = a
 	reads := 0
-	r.verifyRemote = func(_ context.Context, _, _, _, head string) error {
-		if head == b {
+	r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+		s, err := e.snapshot(ctx, repo, url)
+		if s.HeadSHA == b {
 			reads++
 			if reads == 1 {
-				return &runner.HeadMismatchError{Published: a, Local: b}
+				s.HeadSHA = a
 			}
 		}
-		return nil
+		return s, err
 	}
 	if got := r.ensureClean(context.Background(), nil); got != gateRepaired ||
-		reads != 2 || len(e.pushes) != 2 || r.previousHead != b || r.expectedHead != publishedSHA(2) {
+		reads != 3 || len(e.pushes) != 2 || r.previousHead != b || r.expectedHead != publishedSHA(2) {
 		t.Fatalf("gate=%v reads=%d pushes=%v previous=%s expected=%s", got, reads, e.pushes, r.previousHead, r.expectedHead)
 	}
 }
@@ -397,7 +427,8 @@ func TestReviewLoopConflictGateFailureEscalates(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
-	e.remoteErr = errors.New("head moved")
+	e.remoteHead = publishedSHA(5)
+	e.draft = true
 	l.conflicts = e.repairer(l.prURL)
 
 	if got := l.run(context.Background()); got != reviewEscalated {

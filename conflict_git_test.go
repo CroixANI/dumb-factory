@@ -136,11 +136,20 @@ func (c *mergingCoder) Run(_ context.Context, prompt, dir string) (*runner.Coder
 	return &runner.CoderResult{Status: "success", Branch: strPtr(c.branch), Summary: "merged main"}, nil
 }
 
-func realRepairer(dir, branch, prURL string, coder runner.Coder, pushes *[]string) *conflictRepairer {
+func realRepairer(t *testing.T, dir, branch, prURL string, coder runner.Coder, pushes *[]string) *conflictRepairer {
 	r := newHostRepairer("o/r", dir, branch, "test", "", discardLogger(), func(int) runner.Coder { return coder })
 	r.prURL = prURL
 	r.syncMain = func(context.Context, string) error { return nil } // origin/main is already set
-	r.verifyRemote = nil
+	if prURL != "" {
+		r.expectedHead = gitFixture(t, dir, "rev-parse", "HEAD")
+	}
+	r.snapshot = func(_ context.Context, _, url string) (runner.PRSnapshot, error) {
+		s := snap("CONFLICTING", "OPEN", r.expectedHead)
+		s.URL = url
+		_, s.Number, _ = runner.ParsePRURL(url)
+		s.HeadRefName = branch
+		return s, nil
+	}
 	r.push = func(_ context.Context, _, _, b, head string, _ *slog.Logger) (string, error) {
 		*pushes = append(*pushes, b)
 		return head, nil
@@ -153,7 +162,7 @@ func TestAdjacentTaskConflictIssuePRRepaired(t *testing.T) {
 	dir, head, main := newAdjacentTaskRepo(t, branch)
 	coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6")}
 	var pushes []string
-	r := realRepairer(dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
+	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
 
 	if got := r.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v (%s), want repaired", got, r.failure)
@@ -180,7 +189,7 @@ func TestAdjacentTaskConflictArchiveBeforePublication(t *testing.T) {
 	dir, _, _ := newAdjacentTaskRepo(t, branch)
 	coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6")}
 	var pushes []string
-	r := realRepairer(dir, branch, "", coder, &pushes)
+	r := realRepairer(t, dir, branch, "", coder, &pushes)
 	if got := r.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v (%s)", got, r.failure)
 	}
@@ -305,7 +314,11 @@ case "$1 $2" in
   "pr create") echo https://github.com/o/r/pull/9 ;;
   "pr view")
     head=$(git --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
-    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$FIXTURE_BRANCH" "$head" ;;
+    milestone=null
+    case "$FIXTURE_BRANCH" in
+      spec/archive-milestone-5) milestone='{"number":5}' ;;
+    esac
+    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":false,"labels":[],"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$milestone" "$FIXTURE_BRANCH" "$head" ;;
   "pr comment") printf '%s\n' "$7" >> "$FIXTURE_EVENTS" ;;
   "pr edit"|"label create") exit 0 ;;
   *) exit 1 ;;
@@ -338,7 +351,7 @@ func TestAdjacentTaskConflictLostCompletionWithheld(t *testing.T) {
 	// A careless "ours" resolution drops main's completion of 3.6.
 	coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5")}
 	var pushes []string
-	r := realRepairer(dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
+	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
 	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictAmbiguous {
 		t.Fatalf("gate = %v (%s), want ambiguous", got, r.failure)
 	}
@@ -360,7 +373,7 @@ func TestCleanBehindBranchNeedsNoRepair(t *testing.T) {
 
 	coder := &mergingCoder{t: t, branch: branch}
 	var pushes []string
-	r := realRepairer(dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
+	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
 	if got := r.ensureClean(context.Background(), nil); got != gateClean {
 		t.Fatalf("gate = %v (%s), want clean", got, r.failure)
 	}

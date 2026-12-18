@@ -42,14 +42,9 @@ func (c *pausingMergeCoder) Run(_ context.Context, prompt, dir string) (*runner.
 
 // pausedRealRepairer is realRepairer set up to resume after a quota pause
 // with the PR open at head.
-func pausedRealRepairer(dir, branch, head string, coder runner.Coder, pushes *[]string) *conflictRepairer {
-	r := realRepairer(dir, branch, "https://github.com/o/r/pull/70", coder, pushes)
+func pausedRealRepairer(t *testing.T, dir, branch string, coder runner.Coder, pushes *[]string) *conflictRepairer {
+	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, pushes)
 	r.provider = "claude"
-	r.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
-		s := snap("CONFLICTING", "OPEN", head)
-		s.HeadRefName = branch
-		return s, nil
-	}
 	return r
 }
 
@@ -63,7 +58,7 @@ func TestPartialMergeRetainedAcrossQuotaPause(t *testing.T) {
 	dir, head, _ := newAdjacentTaskRepo(t, branch)
 	coder := &pausingMergeCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6")}
 	var pushes []string
-	r := pausedRealRepairer(dir, branch, head, coder, &pushes)
+	r := pausedRealRepairer(t, dir, branch, coder, &pushes)
 	paused := false
 	r.waitProvider = func(ctx context.Context, _ string) error {
 		// While paused the worktree holds a merge in progress: the strict
@@ -101,10 +96,10 @@ func TestPartialMergeRetainedAcrossQuotaPause(t *testing.T) {
 // repair was paused is unsafe: nothing is pushed and the coder does not rerun.
 func TestRetainedRepairRefusesDivergedBranch(t *testing.T) {
 	branch := "feat/issue-70-x"
-	dir, head, main := newAdjacentTaskRepo(t, branch)
+	dir, _, main := newAdjacentTaskRepo(t, branch)
 	coder := &pausingMergeCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6")}
 	var pushes []string
-	r := pausedRealRepairer(dir, branch, head, coder, &pushes)
+	r := pausedRealRepairer(t, dir, branch, coder, &pushes)
 	r.waitProvider = func(context.Context, string) error {
 		// Someone abandons the merge and moves the branch onto main.
 		gitFixture(t, dir, "merge", "--abort")

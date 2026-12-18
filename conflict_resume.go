@@ -22,11 +22,11 @@ import (
 // push, and finally repeats the configured review on the new head (which
 // promotes the Draft again on approval). Without review the pushed repair
 // is simply monitored further.
-func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *conflictRepairer, snap runner.PRSnapshot,
+func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	review bool, draft func(ctx context.Context, repo, prURL string) error, newLoop func() *reviewLoop,
 ) conflictAction {
 	before := func(ctx context.Context) escalationReason {
-		if !review || snap.IsDraft {
+		if !review || r.draft {
 			return ""
 		}
 		if err := draft(ctx, r.repo, r.prURL); err != nil {
@@ -35,6 +35,7 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 			}
 			return conflictDraftFailed
 		}
+		r.draft = true
 		logger.Info("returned conflicting PR to Draft for repair", "pr_url", r.prURL)
 		return ""
 	}
@@ -48,7 +49,7 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 		// A provider quota stopped the repair without waiting (--once):
 		// nothing was reported, so the PR is left as it is.
 		return conflictAction{stop: true, outcome: monitorEscalated}
-	case gateHeadUnconfirmed:
+	case gateHeadUnconfirmed, gateBlocked:
 		return conflictAction{stop: true, outcome: monitorEscalated}
 	case gateEnded:
 		return conflictAction{stop: true, outcome: r.ended}
@@ -128,6 +129,8 @@ type publishedRepair struct {
 	repo          string
 	reviewEnabled bool
 	logger        *slog.Logger
+	attributed    bool
+	snapshot      func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
 
 	// prepare checks branch out for PR number and returns the worktree, its
 	// head and a release function.
@@ -148,8 +151,8 @@ type publishedRepair struct {
 	tele *telemetry
 }
 
-// errRepairSkipped reports that a repair was not attempted because another
-// writer holds the branch; it is retried in a later pass.
+// errRepairSkipped defers a repair to a later pass when its branch is busy
+// or the current PR facts prevent admission.
 var errRepairSkipped = errors.New("repair skipped")
 
 // repair handles one confirmed GitHub conflict on snap. Archive PRs are
@@ -171,12 +174,19 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot, st
 	if ctx.Err() != nil {
 		return conflictAction{stop: true, outcome: monitorCanceled}, nil
 	}
+	pr := publishedPR{repo: p.repo, url: snap.URL, branch: snap.HeadRefName, attributed: p.attributed}
+	if err := pr.admit(snap, snap.HeadSHA); err != nil {
+		logger.Warn("PR is not eligible for conflict repair", "err", err)
+		if outcome, ok := endedPR(err); ok {
+			return conflictAction{stop: true, outcome: outcome}, nil
+		}
+		if p.attributed {
+			return conflictAction{}, errRepairSkipped
+		}
+		return conflictAction{stop: true, outcome: monitorEscalated}, nil
+	}
 	if state.expectedHead != "" && !strings.EqualFold(state.expectedHead, snap.HeadSHA) {
 		logger.Error("conflicting PR head changed outside dumb-factory", "expected", state.expectedHead, "head", snap.HeadSHA)
-		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
-	}
-	if err := runner.ValidateBranchName(snap.HeadRefName); err != nil {
-		logger.Error("refusing to repair PR with an unsafe head branch", "err", err)
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
 	}
 
@@ -211,14 +221,14 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot, st
 			return conflictAction{}, errRepairSkipped
 		case errors.Is(err, git.ErrBranchDiverged):
 			logger.Error("local branch has unpublished commits; not repairing", "err", err)
-			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+			return p.reportWorkspaceChange(ctx, logger, pr)
 		}
 		return conflictAction{}, fmt.Errorf("prepare branch worktree: %w", err)
 	}
 	defer release()
 	if !strings.EqualFold(head, snap.HeadSHA) {
 		logger.Error("PR head changed before repair; not repairing", "expected", snap.HeadSHA, "fetched", head)
-		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+		return p.reportWorkspaceChange(ctx, logger, pr)
 	}
 	if state.expectedHead == "" {
 		state.expectedHead = head
@@ -234,10 +244,38 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot, st
 	r := p.newRepairer(dir, snap.HeadRefName, snap.URL, subject, wp, logger)
 	r.prURL = snap.URL
 	r.prRepairState = state
+	r.attributed = p.attributed
 	newLoop := func() *reviewLoop {
 		return p.newReviewLoop(issue, wp, dir, snap.HeadRefName, snap.URL, logger)
 	}
-	return resolvePublishedConflict(ctx, logger, r, snap, review, p.draft, newLoop), nil
+	action = resolvePublishedConflict(ctx, logger, r, review, p.draft, newLoop)
+	if p.attributed && r.failure == prWriteBlocked {
+		return action, errRepairSkipped
+	}
+	return action, nil
+}
+
+// reportWorkspaceChange permits a handoff only if the PR is still eligible
+// after preparing its worktree. A different head is itself a handoff reason.
+func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slog.Logger, pr publishedPR) (conflictAction, error) {
+	snap, err := readPRSnapshot(ctx, pr, p.snapshot)
+	if ctx.Err() != nil {
+		return conflictAction{stop: true, outcome: monitorCanceled}, nil
+	}
+	if err == nil {
+		err = pr.admit(snap, snap.HeadSHA)
+	}
+	if outcome, ok := endedPR(err); ok {
+		return conflictAction{stop: true, outcome: outcome}, nil
+	}
+	if err != nil {
+		logger.Warn("PR cannot be verified for conflict escalation", "err", err)
+		if p.attributed {
+			return conflictAction{}, errRepairSkipped
+		}
+		return conflictAction{stop: true, outcome: monitorEscalated}, nil
+	}
+	return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
 }
 
 // conflictReconciler resumes conflict monitoring during idle reconciliation
@@ -447,6 +485,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 		repo:          cfg.Repo,
 		reviewEnabled: reviewEnabled(cfg),
 		logger:        logger,
+		snapshot:      runner.FetchPRSnapshot,
 		prepare: func(ctx context.Context, prNumber int, branch string) (string, string, func(), error) {
 			name := "repair-pr-" + strconv.Itoa(prNumber)
 			dir, head, err := wm.PrepareBranch(ctx, name, branch)

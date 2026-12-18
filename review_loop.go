@@ -36,11 +36,9 @@ const (
 	reviewEscalated
 	// reviewCanceled means ctx was canceled before the loop finished.
 	reviewCanceled
-	// reviewMerged means the PR was merged while the loop waited for a
-	// provider quota pause; nothing more was posted.
+	// reviewMerged means the loop observed a merge and stopped writing.
 	reviewMerged
-	// reviewClosed means the PR was closed without merge while the loop
-	// waited for a provider quota pause; nothing more was posted.
+	// reviewClosed means the loop observed closure and stopped writing.
 	reviewClosed
 	// reviewPaused means a provider quota stopped the loop in a mode that
 	// does not wait for recovery (--once or no pause gate). The PR stays a
@@ -102,9 +100,8 @@ type reviewLoop struct {
 	addLabel func(ctx context.Context, repo, prURL, label string) error
 	// push verifies the fix checkout and returns the SHA it pushed.
 	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
-	// verifyHead returns the commit that is both the clean local HEAD of
-	// branch and the head of the open Draft PR (runner.VerifyReviewHead).
-	verifyHead func(ctx context.Context, repo, workDir, branch, prURL string) (string, error)
+	// checkoutHead returns the clean local HEAD of the expected branch.
+	checkoutHead func(ctx context.Context, repo, workDir, branch string) (string, error)
 
 	// conflicts, when non-nil, verifies that the published head merges
 	// cleanly with refreshed main before each review handoff and before
@@ -120,8 +117,8 @@ type reviewLoop struct {
 	// admitted again or ctx is done (providerGate.waitAvailable). When nil, a
 	// quota failure stops the loop with reviewPaused instead.
 	waitProvider func(ctx context.Context, provider string) error
-	// snapshot reads the PR state and published head to revalidate it after
-	// a pause (runner.FetchPRSnapshot). Required with waitProvider.
+	// snapshot reads the published PR just before writes and after pauses
+	// (runner.FetchPRSnapshot).
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
 	// retryDelay spaces revalidation reads that failed; zero uses one second.
 	retryDelay time.Duration
@@ -171,15 +168,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			return reviewCanceled
 		}
 		if err != nil {
-			if outcome, ok := reviewEnded(err); ok {
-				return outcome
-			}
-			rlog.Error("failed to verify published head before review", "err", err)
-			if errors.Is(err, errPreviousPRHead) {
-				l.escalation = headUnverified
-				return reviewEscalated
-			}
-			return l.escalate(ctx, rlog, round, maxRounds, headUnverified)
+			return l.rejectWrite(ctx, rlog, round, maxRounds, headUnverified, err)
 		}
 		if l.conflicts != nil && l.conflicts.expectedHead != "" && !strings.EqualFold(headSHA, l.conflicts.expectedHead) {
 			rlog.Error("published head differs from the factory head", "expected", l.conflicts.expectedHead, "current_sha", headSHA)
@@ -254,6 +243,9 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 				rlog.Error("failed to mark PR ready for review", "err", err)
 				return l.escalate(ctx, rlog, round, maxRounds, readyFailed)
 			}
+			if l.conflicts != nil {
+				l.conflicts.draft = false
+			}
 			rlog.Info("review approved; PR marked ready for review")
 			return reviewApproved
 		}
@@ -292,6 +284,9 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 	case gateHeadUnconfirmed:
 		l.escalation = headUnverified
 		return false, reviewEscalated, false
+	case gateBlocked:
+		l.escalation = prWriteBlocked
+		return false, reviewEscalated, false
 	case gateEnded:
 		if l.conflicts.ended == monitorMerged {
 			return false, reviewMerged, false
@@ -305,22 +300,60 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 // still reviewedSHA. It reports ok=true when they are; otherwise it escalates
 // (or reports cancellation) and returns the terminal outcome.
 func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA string) (reviewOutcome, bool) {
-	sha, err := l.verifyHead(ctx, l.repo, l.workDir, l.branch, l.prURL)
+	sha, err := l.verifyReviewHead(ctx, reviewedSHA)
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
 	if err != nil {
-		if outcome, ok := reviewEnded(err); ok {
-			return outcome, false
-		}
-		logger.Error("failed to re-verify published head after review", "err", err)
-		return l.escalate(ctx, logger, round, maxRounds, headChanged), false
+		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
-	if sha != reviewedSHA {
+	if !strings.EqualFold(sha, reviewedSHA) {
 		logger.Error("published head changed during review", "reviewed_sha", reviewedSHA, "current_sha", sha)
 		return l.escalate(ctx, logger, round, maxRounds, headChanged), false
 	}
 	return 0, true
+}
+
+func (l *reviewLoop) publication() publishedPR {
+	return publishedPR{
+		repo: l.repo, url: l.prURL, branch: l.branch, draft: true,
+		attributed: l.conflicts != nil && l.conflicts.attributed,
+	}
+}
+
+func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head string) error {
+	pr := l.publication()
+	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
+	}
+	return pr.admit(snap, head)
+}
+
+func (l *reviewLoop) verifyReviewHead(ctx context.Context, head string) (string, error) {
+	local, err := l.checkoutHead(ctx, l.repo, l.workDir, l.branch)
+	if err != nil {
+		return "", err
+	}
+	if head == "" {
+		head = local
+	}
+	return local, l.verifyPublishedHead(ctx, head)
+}
+
+func (l *reviewLoop) rejectWrite(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason, err error) reviewOutcome {
+	if ctx.Err() != nil {
+		return reviewCanceled
+	}
+	if outcome, ok := reviewEnded(err); ok {
+		return outcome
+	}
+	logger.Warn("could not admit automated PR write", "err", err)
+	if errors.Is(err, errPRWriteBlocked) || errors.Is(err, errPreviousPRHead) {
+		l.escalation = reason
+		return reviewEscalated
+	}
+	return l.escalate(ctx, logger, round, maxRounds, reason)
 }
 
 func reviewEnded(err error) (reviewOutcome, bool) {
@@ -408,6 +441,12 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
+	if err := l.verifyPublishedHead(ctx, publishedSHA); err != nil {
+		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
+	}
+	if ctx.Err() != nil {
+		return reviewCanceled, false
+	}
 	fixHead, err := l.push(ctx, l.repo, l.workDir, l.branch, "", logger)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -482,8 +521,9 @@ func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, roun
 	if delay <= 0 {
 		delay = time.Second
 	}
+	pr := l.publication()
 	for {
-		snap, err := l.snapshot(ctx, l.repo, l.prURL)
+		snap, err := readPRSnapshot(ctx, pr, l.snapshot)
 		switch {
 		case ctx.Err() != nil:
 			return reviewCanceled, false
@@ -493,16 +533,9 @@ func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, roun
 				return reviewCanceled, false
 			}
 			continue
-		case snap.IsMerged():
-			logger.Info("PR merged during provider quota pause; stopping review")
-			return reviewMerged, false
-		case snap.IsClosed():
-			logger.Warn("PR closed during provider quota pause; stopping review")
-			return reviewClosed, false
-		case snap.HeadSHA != publishedSHA:
-			logger.Error("published head changed during provider quota pause",
-				"expected_sha", publishedSHA, "current_sha", snap.HeadSHA)
-			return l.escalate(ctx, logger, round, maxRounds, pauseHeadMoved), false
+		}
+		if err := pr.admit(snap, publishedSHA); err != nil {
+			return l.rejectWrite(ctx, logger, round, maxRounds, pauseHeadMoved, err), false
 		}
 		return 0, true
 	}
@@ -523,11 +556,31 @@ func reviewFixResume(publishedSHA string) string {
 // escalate posts an escalation note, applies the automation-stopped label on
 // a best-effort basis, and leaves the PR as a Draft.
 func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
+	l.escalation = reason
+	pr := l.publication()
+	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
+	if ctx.Err() != nil {
+		if l.handedOff() {
+			return reviewCanceled
+		}
+		return reviewEscalated
+	}
+	if err == nil {
+		// An eligible PR can receive a report about its changed head.
+		err = pr.admit(snap, snap.HeadSHA)
+	}
+	if outcome, ok := reviewEnded(err); ok {
+		return outcome
+	}
+	if err != nil {
+		logger.Warn("PR cannot be verified for review escalation", "err", err)
+		l.writeFailed = true
+		return reviewEscalated
+	}
 	note := fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
 		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
 		round, maxRounds, reason, automationStoppedLabel)
-	l.escalation = reason
 	if ctx.Err() == nil {
 		if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
 			if l.handedOff() && errors.Is(err, context.Canceled) {
@@ -653,7 +706,7 @@ func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previou
 		previous, expected = l.conflicts.previousHead, l.conflicts.expectedHead
 	}
 	sha, err := verifyHeadWithRetry(ctx, logger, previous, expected, delays, sleepCtx, func(ctx context.Context) (string, error) {
-		return l.verifyHead(ctx, l.repo, l.workDir, l.branch, l.prURL)
+		return l.verifyReviewHead(ctx, "")
 	})
 	if err == nil && l.conflicts != nil {
 		l.conflicts.confirmHead(sha)

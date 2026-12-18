@@ -73,11 +73,11 @@ type fakeGH struct {
 	pushHead  string
 	labelErr  error
 	actionLog []string
-	// verifies counts verifyHead calls; headFn overrides the published head
-	// for a given call (0-based). By default the head is publishedSHA(n)
-	// where n is the number of successful pushes so far.
-	verifies int
-	headFn   func(call int) (string, error)
+	// verifies counts local checkout checks; headFn overrides the local
+	// head for a given call (0-based).
+	verifies                int
+	headFn                  func(call int) (string, error)
+	initialHead, remoteHead string
 }
 
 // publishedSHA returns a deterministic full commit id for the n-th published
@@ -86,7 +86,7 @@ func publishedSHA(n int) string {
 	return strings.Repeat(string(rune('a'+n)), 40)
 }
 
-func (g *fakeGH) verifyHead(_ context.Context, _, _, _, _ string) (string, error) {
+func (g *fakeGH) checkoutHead(_ context.Context, _, _, _ string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	call := g.verifies
@@ -95,11 +95,30 @@ func (g *fakeGH) verifyHead(_ context.Context, _, _, _, _ string) (string, error
 	if g.headFn != nil {
 		return g.headFn(call)
 	}
-	n := len(g.pushes)
-	if g.pushErr != nil && n > 0 {
-		n--
+	return g.publishedHead(), nil
+}
+
+func (g *fakeGH) publishedHead() string {
+	if g.remoteHead != "" {
+		return g.remoteHead
 	}
-	return publishedSHA(n), nil
+	if g.initialHead != "" {
+		return g.initialHead
+	}
+	return publishedSHA(0)
+}
+
+func draftSnapshot(sha string) runner.PRSnapshot {
+	s := snap("MERGEABLE", "OPEN", sha)
+	s.IsDraft = true
+	return s
+}
+
+func (g *fakeGH) snapshot(_ context.Context, _, _ string) (runner.PRSnapshot, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.actionLog = append(g.actionLog, "snapshot")
+	return draftSnapshot(g.publishedHead()), nil
 }
 
 func (g *fakeGH) comment(_ context.Context, _, _, body string) error {
@@ -141,6 +160,7 @@ func (g *fakeGH) push(_ context.Context, repo, _, branch, head string, _ *slog.L
 			head = publishedSHA(len(g.pushes))
 		}
 	}
+	g.remoteHead = head
 	return head, nil
 }
 
@@ -190,7 +210,8 @@ func newTestLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCode
 		ready:          gh.ready,
 		addLabel:       gh.addLabel,
 		push:           gh.push,
-		verifyHead:     gh.verifyHead,
+		checkoutHead:   gh.checkoutHead,
+		snapshot:       gh.snapshot,
 	}
 }
 
@@ -301,7 +322,7 @@ func TestReviewLoopRequestChangesThenApprove(t *testing.T) {
 	if rev.calls != 2 || coder.calls != 1 {
 		t.Fatalf("reviewer calls = %d, coder calls = %d", rev.calls, coder.calls)
 	}
-	want := []string{"verify", "verify", "comment", "push", "verify", "verify", "comment", "verify", "ready"}
+	want := []string{"verify", "snapshot", "verify", "snapshot", "comment", "snapshot", "push", "verify", "snapshot", "verify", "snapshot", "comment", "verify", "snapshot", "ready"}
 	if strings.Join(gh.actionLog, ",") != strings.Join(want, ",") {
 		t.Fatalf("actions = %v, want %v", gh.actionLog, want)
 	}
@@ -585,7 +606,7 @@ func TestReviewLoopBindsRoundsToPublishedSHA(t *testing.T) {
 		t.Errorf("round 2 comment does not name only the new SHA %s:\n%s", second, gh.comments[1])
 	}
 	log := gh.actionLog
-	if len(log) < 2 || log[len(log)-1] != "ready" || log[len(log)-2] != "verify" {
+	if len(log) < 2 || log[len(log)-1] != "ready" || log[len(log)-2] != "snapshot" {
 		t.Errorf("Ready must immediately follow head verification: %v", log)
 	}
 }
@@ -710,7 +731,7 @@ func TestReviewLoopCanceledDuringHeadVerification(t *testing.T) {
 	}
 }
 
-func TestRoundHeadRetriesOnlyPreviousCommit(t *testing.T) {
+func TestVerifyHeadRetriesOnlyPreviousCommit(t *testing.T) {
 	a, b, c := publishedSHA(0), publishedSHA(1), publishedSHA(2)
 	mismatch := func(remote, local string) func() (string, error) {
 		return func() (string, error) { return "", &runner.HeadMismatchError{Published: remote, Local: local} }
@@ -732,8 +753,9 @@ func TestRoundHeadRetriesOnlyPreviousCommit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := &fakeGH{headFn: tc.sequence}
-			l := reviewLoop{verifyHead: gh.verifyHead}
-			got, err := l.roundHead(context.Background(), slog.Default(), tc.previous, 0, 0, 0)
+			got, err := verifyHeadWithRetry(context.Background(), slog.Default(), tc.previous, "", []time.Duration{0, 0, 0}, sleepCtx, func(ctx context.Context) (string, error) {
+				return gh.checkoutHead(ctx, "", "", "")
+			})
 			if got != tc.want || (err == nil) != (tc.want != "") || gh.verifies != tc.calls {
 				t.Fatalf("got %q, err=%v, calls=%d, want %q after %d calls", got, err, gh.verifies, tc.want, tc.calls)
 			}
@@ -741,15 +763,16 @@ func TestRoundHeadRetriesOnlyPreviousCommit(t *testing.T) {
 	}
 }
 
-func TestRoundHeadCancellation(t *testing.T) {
+func TestVerifyHeadRetryCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	gh := &fakeGH{headFn: func(int) (string, error) {
 		cancel()
 		return "", &runner.HeadMismatchError{Published: publishedSHA(0), Local: publishedSHA(1)}
 	}}
-	l := reviewLoop{verifyHead: gh.verifyHead}
-	_, err := l.roundHead(ctx, slog.Default(), publishedSHA(0), time.Hour)
+	_, err := verifyHeadWithRetry(ctx, slog.Default(), publishedSHA(0), "", []time.Duration{time.Hour}, sleepCtx, func(ctx context.Context) (string, error) {
+		return gh.checkoutHead(ctx, "", "", "")
+	})
 	if !errors.Is(err, context.Canceled) || gh.verifies != 1 {
 		t.Fatalf("err=%v calls=%d", err, gh.verifies)
 	}
@@ -772,7 +795,7 @@ func (p *pausedPR) read(_ context.Context, _, _ string) (runner.PRSnapshot, erro
 // openDraftAt returns a reader reporting the open Draft at sha.
 func openDraftAt(sha string) *pausedPR {
 	return &pausedPR{snap: func(int) (runner.PRSnapshot, error) {
-		return runner.PRSnapshot{State: "OPEN", IsDraft: true, HeadSHA: sha}, nil
+		return draftSnapshot(sha), nil
 	}}
 }
 
@@ -811,8 +834,8 @@ func TestReviewLoopResumesReviewWithoutConsumingRound(t *testing.T) {
 	if got := l.run(context.Background()); got != reviewApproved {
 		t.Fatalf("outcome = %v, want approved", got)
 	}
-	if rev.calls != 3 || len(*waits) != 2 || pr.reads != 2 {
-		t.Fatalf("reviewer calls=%d waits=%v reads=%d; want 3, 2, 2", rev.calls, *waits, pr.reads)
+	if rev.calls != 3 || len(*waits) != 2 || pr.reads != 5 {
+		t.Fatalf("reviewer calls=%d waits=%v reads=%d; want 3, 2, 5", rev.calls, *waits, pr.reads)
 	}
 	for _, p := range *waits {
 		if p != "codex" {
@@ -846,7 +869,7 @@ func TestReviewLoopResumesFixKeepingFindingsAndRound(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, nil, gh)
 	l.newCoder = func(int) runner.Coder { return coder }
-	pr := openDraftAt(publishedSHA(0))
+	pr := &pausedPR{snap: func(int) (runner.PRSnapshot, error) { return draftSnapshot(gh.publishedHead()), nil }}
 	waits := enablePause(l, pr)
 
 	if got := l.run(context.Background()); got != reviewApproved {
@@ -930,7 +953,7 @@ func TestReviewLoopCanceledDuringQuotaPause(t *testing.T) {
 			if got := l.run(ctx); got != reviewCanceled {
 				t.Fatalf("outcome = %v, want canceled", got)
 			}
-			if rev.calls != 1 || coder.calls > 1 || pr.reads != 0 {
+			if rev.calls != 1 || coder.calls > 1 || pr.reads != wantComments+1 {
 				t.Fatalf("reviewer=%d coder=%d reads=%d after cancellation", rev.calls, coder.calls, pr.reads)
 			}
 			if len(gh.comments) != wantComments || len(gh.labels) != 0 || len(gh.pushes) != 0 || l.escalation != "" {
@@ -951,9 +974,9 @@ func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 		want     reviewOutcome
 		escalate bool
 	}{
-		{"head changed", runner.PRSnapshot{State: "OPEN", IsDraft: true, HeadSHA: publishedSHA(5)}, reviewEscalated, true},
-		{"merged", runner.PRSnapshot{State: "MERGED", Merged: true, HeadSHA: publishedSHA(0)}, reviewMerged, false},
-		{"closed", runner.PRSnapshot{State: "CLOSED", HeadSHA: publishedSHA(0)}, reviewClosed, false},
+		{"head changed", draftSnapshot(publishedSHA(5)), reviewEscalated, true},
+		{"merged", snap("UNKNOWN", "MERGED", publishedSHA(0)), reviewMerged, false},
+		{"closed", snap("UNKNOWN", "CLOSED", publishedSHA(0)), reviewClosed, false},
 	}
 	for _, step := range []string{"review", "fix"} {
 		for _, tc := range cases {
@@ -968,7 +991,12 @@ func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 				gh := &fakeGH{}
 				l := newTestLoop(t, 3, rev, coder, gh)
 				snap := tc.snap
-				enablePause(l, &pausedPR{snap: func(int) (runner.PRSnapshot, error) { return snap, nil }})
+				enablePause(l, &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+					if read <= before+1 {
+						return draftSnapshot(publishedSHA(0)), nil
+					}
+					return snap, nil
+				}})
 
 				if got := l.run(context.Background()); got != tc.want {
 					t.Fatalf("outcome = %v, want %v", got, tc.want)
@@ -1004,17 +1032,36 @@ func TestReviewLoopRetriesFailedRevalidation(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	pr := &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
-		if read == 1 {
+		if read == 2 {
 			return runner.PRSnapshot{}, errors.New("gh down")
 		}
-		return runner.PRSnapshot{State: "OPEN", IsDraft: true, HeadSHA: publishedSHA(0)}, nil
+		return draftSnapshot(publishedSHA(0)), nil
 	}}
 	enablePause(l, pr)
 	if got := l.run(context.Background()); got != reviewApproved {
 		t.Fatalf("outcome = %v, want approved", got)
 	}
-	if pr.reads != 2 || rev.calls != 2 || len(gh.comments) != 1 || len(gh.labels) != 0 {
+	if pr.reads != 5 || rev.calls != 2 || len(gh.comments) != 1 || len(gh.labels) != 0 {
 		t.Fatalf("reads=%d reviewer=%d comments=%q labels=%v", pr.reads, rev.calls, gh.comments, gh.labels)
+	}
+}
+
+func TestReviewLoopStopsWhenHeldDuringQuotaPause(t *testing.T) {
+	rev := &fakeReviewer{errs: []error{reviewQuota()}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+	enablePause(l, &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+		s := draftSnapshot(publishedSHA(0))
+		if read > 1 {
+			s.Labels = []string{needsHumanReviewLabel}
+		}
+		return s, nil
+	}})
+	if got := l.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want escalation without writes", got)
+	}
+	if rev.calls != 1 || len(gh.comments)+len(gh.labels)+len(gh.pushes)+gh.readies != 0 {
+		t.Fatalf("reviewer=%d comments=%v labels=%v pushes=%v ready=%d", rev.calls, gh.comments, gh.labels, gh.pushes, gh.readies)
 	}
 }
 

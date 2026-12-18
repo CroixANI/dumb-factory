@@ -33,6 +33,7 @@ const (
 	conflictUnsafe           escalationReason = "the branch or pull request changed outside dumb-factory, so conflicts with main need a human"
 	conflictDraftFailed      escalationReason = "returning the conflicting PR to Draft failed"
 	conflictPushFailed       escalationReason = "pushing the conflict resolution failed"
+	prWriteBlocked           escalationReason = "the published pull request is not eligible for automated writes"
 	// conflictIneligible is never posted: it only labels a repair that stopped
 	// before publication because the work was no longer eligible after a
 	// provider quota pause.
@@ -65,6 +66,8 @@ const (
 	// gateEnded means the published PR was merged or closed; ended holds
 	// which. Nothing was written after observing the terminal state.
 	gateEnded
+	// gateBlocked means the current PR facts do not authorize any writes.
+	gateBlocked
 )
 
 // String returns a human-readable name for the result.
@@ -84,6 +87,8 @@ func (g gateResult) String() string {
 		return "head unconfirmed"
 	case gateEnded:
 		return "ended"
+	case gateBlocked:
+		return "blocked"
 	}
 	return fmt.Sprintf("gateResult(%d)", int(g))
 }
@@ -105,6 +110,10 @@ type conflictRepairer struct {
 	branch string
 	// prURL is the published PR; empty before publication (no push then).
 	prURL string
+	// draft is the expected stage of the published PR.
+	draft bool
+	// attributed requires an agent label when recovering a Ready PR.
+	attributed bool
 	// subject describes the work in the coder prompt.
 	subject string
 	// workflowPrompt is the original workflow prompt prepended for context.
@@ -144,9 +153,6 @@ type conflictRepairer struct {
 	check func(ctx context.Context, workDir, headRef string) (runner.MergeCheck, error)
 	// verifyCheckout verifies the clean branch checkout (runner.VerifyCheckout).
 	verifyCheckout func(ctx context.Context, workDir, repo, branch string) (runner.VerifiedCheckout, error)
-	// verifyRemote verifies that prURL is still the factory PR at head before
-	// the branch is changed. Nil skips the check.
-	verifyRemote func(ctx context.Context, repo, prURL, branch, head string) error
 	// verifyResolution checks the coder's resolution
 	// (runner.VerifyConflictResolution).
 	verifyResolution func(ctx context.Context, workDir, oldHead, base, newHead string) error
@@ -168,8 +174,8 @@ type conflictRepairer struct {
 	// from, with any merge in progress tolerated (runner.VerifyRepairCheckout).
 	// Nil skips the check.
 	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
-	// snapshot reads the published PR to revalidate it after a pause
-	// (runner.FetchPRSnapshot). Nil skips the check.
+	// snapshot reads the published PR just before writes and after pauses
+	// (runner.FetchPRSnapshot).
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
 	// revalidate rechecks after a pause that an unpublished repair may
 	// continue (issue or milestone ownership and eligibility). An error
@@ -221,7 +227,16 @@ func (r *conflictRepairer) fail(reason escalationReason) gateResult {
 // behind main needs no repair. beforeRepair, when non-nil, runs once before
 // the first repair of this call (for example to return a Ready PR to Draft);
 // its error stops the gate with the returned reason.
-func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ctx context.Context) escalationReason) gateResult {
+func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ctx context.Context) escalationReason) (result gateResult) {
+	defer func() {
+		if result == gateFailed && r.prURL != "" && ctx.Err() == nil {
+			// A local or provider failure can occur after admission. Check
+			// again before callers post a failure comment and stop label.
+			if res := r.verifyPublishedHead(ctx, r.expectedHead); res != gateClean {
+				result = res
+			}
+		}
+	}()
 	logger := r.log()
 	for {
 		mc, res := r.checkWithRetry(ctx)
@@ -333,20 +348,36 @@ func (r *conflictRepairer) checkOnce(ctx context.Context) (runner.MergeCheck, er
 // verifyPublishedHead checks that the published PR (if any) is still the
 // factory PR at head. It returns gateClean when the branch may be changed.
 func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string) gateResult {
-	if r.prURL == "" || r.verifyRemote == nil {
+	if ctx.Err() != nil {
+		return gateCanceled
+	}
+	if r.prURL == "" {
 		return gateClean
 	}
+	pr := r.publication()
 	sleep := r.sleep
 	if sleep == nil {
 		sleep = sleepCtx
 	}
 	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, previousHeadRetryDelays[:], sleep, func(ctx context.Context) (string, error) {
-		return head, r.verifyRemote(ctx, r.repo, r.prURL, r.branch, head)
-	})
-	if err != nil {
-		if ctx.Err() != nil {
-			return gateCanceled
+		snap, err := readPRSnapshot(ctx, pr, r.snapshot)
+		if err != nil {
+			return "", fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 		}
+		return head, pr.admit(snap, head)
+	})
+	return r.publishedCheckResult(ctx, head, err)
+}
+
+func (r *conflictRepairer) publication() publishedPR {
+	return publishedPR{repo: r.repo, url: r.prURL, branch: r.branch, draft: r.draft, attributed: r.attributed}
+}
+
+func (r *conflictRepairer) publishedCheckResult(ctx context.Context, head string, err error) gateResult {
+	if ctx.Err() != nil {
+		return gateCanceled
+	}
+	if err != nil {
 		if outcome, ok := endedPR(err); ok {
 			r.ended = outcome
 			return gateEnded
@@ -356,6 +387,10 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 			return gateHeadUnconfirmed
 		}
 		r.log().Error("PR no longer matches the local head; not repairing", "head", head, "err", err)
+		if errors.Is(err, errPRWriteBlocked) {
+			r.failure = prWriteBlocked
+			return gateBlocked
+		}
 		return r.fail(conflictUnsafe)
 	}
 	r.confirmHead(head)
@@ -423,6 +458,9 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 
 // pushResolution pushes the verified local head without force.
 func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logger, previous, head string) gateResult {
+	if res := r.verifyPublishedHead(ctx, previous); res != gateClean {
+		return res
+	}
 	pushed, err := r.push(ctx, r.repo, r.workDir, r.branch, head, logger)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -450,9 +488,6 @@ func (r *conflictRepairer) remoteHead(mc runner.MergeCheck) string {
 // that the PR is still at the head the repair started from, so an external
 // push or a terminal PR is never overwritten, and pushes exactly once.
 func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult {
-	if res := r.verifyPublishedHead(ctx, r.published); res != gateClean {
-		return res
-	}
 	if res := r.pushResolution(ctx, r.log(), r.published, head); res != gateRepaired {
 		return res
 	}
@@ -542,8 +577,9 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 		if ctx.Err() != nil {
 			return gateCanceled
 		}
-		if r.prURL != "" && r.snapshot != nil {
-			snap, err := r.snapshot(ctx, r.repo, r.prURL)
+		if r.prURL != "" {
+			pr := r.publication()
+			snap, err := readPRSnapshot(ctx, pr, r.snapshot)
 			switch {
 			case ctx.Err() != nil:
 				return gateCanceled
@@ -552,20 +588,10 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 					return gateCanceled
 				}
 				continue
-			case snap.IsMerged():
-				logger.Info("PR merged during provider quota pause; stopping conflict repair")
-				r.ended = monitorMerged
-				return gateEnded
-			case snap.IsClosed():
-				logger.Warn("PR closed during provider quota pause; stopping conflict repair")
-				r.ended = monitorClosed
-				return gateEnded
-			case !snap.SameRepo || snap.HeadRefName != r.branch || snap.BaseRefName != "main" ||
-				!strings.EqualFold(snap.HeadSHA, r.remoteHead(mc)):
-				logger.Error("PR changed during provider quota pause; not repairing",
-					"expected_sha", r.remoteHead(mc), "current_sha", snap.HeadSHA,
-					"head_branch", snap.HeadRefName, "base", snap.BaseRefName, "same_repo", snap.SameRepo)
-				return r.fail(conflictUnsafe)
+			}
+			head := r.remoteHead(mc)
+			if res := r.publishedCheckResult(ctx, head, pr.admit(snap, head)); res != gateClean {
+				return res
 			}
 		}
 		if r.verifyRepair != nil {
@@ -666,12 +692,8 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 		syncMain: func(ctx context.Context, dir string) error {
 			return runner.SyncOriginMain(ctx, dir, logger)
 		},
-		check:          runner.CheckMerge,
-		verifyCheckout: runner.VerifyCheckout,
-		verifyRemote: func(ctx context.Context, repo, prURL, branch, head string) error {
-			_, err := runner.VerifyPR(ctx, prURL, runner.PRExpectation{Repo: repo, Branch: branch, HeadSHA: head})
-			return err
-		},
+		check:            runner.CheckMerge,
+		verifyCheckout:   runner.VerifyCheckout,
 		verifyResolution: runner.VerifyConflictResolution,
 		push:             runner.PushBranch,
 		newCoder:         newCoder,
@@ -700,7 +722,7 @@ func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL stri
 	comment func(ctx context.Context, repo, prURL, body string) error,
 	addLabel func(ctx context.Context, repo, prURL, label string) error,
 ) bool {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || reason == prWriteBlocked {
 		return false
 	}
 	note := fmt.Sprintf("## Merge conflict — automation stopped\n\n"+
