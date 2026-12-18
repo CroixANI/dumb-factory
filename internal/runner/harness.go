@@ -130,9 +130,11 @@ type harnessRun struct {
 	outputFile []byte // codex output file content for the transcript
 	// streamMetrics holds usage reported by progress records (codex).
 	streamMetrics Metrics
-	runErr        error
-	startedAt     time.Time
-	elapsed       time.Duration
+	// quota holds machine-readable rate limit hints from the stream.
+	quota     quotaSignal
+	runErr    error
+	startedAt time.Time
+	elapsed   time.Duration
 
 	transcript *transcript
 	role       string
@@ -277,6 +279,9 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	}
 	splitter.flush()
 	res.streamMetrics = dec.metrics()
+	if qs, ok := dec.(quotaSignaler); ok {
+		res.quota = qs.quotaSignal()
+	}
 	if inv.outPath != "" {
 		res.selectOutputFile(inv.outPath, dec)
 	} else {
