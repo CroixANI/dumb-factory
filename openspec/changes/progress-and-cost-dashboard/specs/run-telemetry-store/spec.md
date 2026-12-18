@@ -63,3 +63,33 @@ The single telemetry writer SHALL atomically publish a versioned `state.json` on
 #### Scenario: Orderly shutdown
 - **WHEN** the factory shuts down gracefully
 - **THEN** it stops heartbeat updates, drains pending telemetry and attempts to publish a stopped snapshot before releasing the repository lock
+
+#### Scenario: Partial metric coverage
+- **WHEN** one invocation reports zero USD and another omits cost
+- **THEN** the measured subtotal is zero with one of two samples available, and token coverage is calculated independently
+
+### Requirement: Bounded provider streams and isolated transcripts
+The runner SHALL process coder and reviewer streams incrementally with bounded memory and reserve a unique private transcript per invocation.
+
+#### Scenario: Simultaneous invocations
+- **WHEN** two repositories start the same issue number and round in the same second under a shared log directory
+- **THEN** their transcript paths differ and neither invocation truncates the other's output
+
+#### Scenario: Provider-specific terminal data
+- **WHEN** Claude, agy or Codex emits progress before completing
+- **THEN** Claude uses its terminal `type=result` envelope, agy uses the nested payload of `event=result` with success and denied-action checks, and Codex uses its final output file
+- **AND** progress alone, a failed process or an invalid final payload cannot authorize publication or approval
+
+#### Scenario: Large streams and log failures
+- **WHEN** a stream exceeds the parser buffer or the transcript sink fails
+- **THEN** the runner keeps draining output with bounded memory, warns on storage failure and preserves cancellation
+- **AND** an oversized progress record cannot hide a valid later result, while an oversized terminal payload fails validation
+- **AND** healthy transcripts preserve raw output including skipped records
+
+### Requirement: Provider pause history
+The writer SHALL record sanitized provider transitions and expose the affected slots without counting a shared pause as a completed run.
+
+#### Scenario: Two slots resume
+- **WHEN** a provider pauses and later resumes across two slots
+- **THEN** each slot retains its run, interrupted stage and logical round, each new invocation has a distinct attempt and wait time is separate from execution time
+- **AND** historical pauses remain visible after restart without restoring an active pause

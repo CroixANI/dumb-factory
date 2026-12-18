@@ -16,3 +16,17 @@ The system SHALL isolate failures per slot so an error on one issue does not int
 #### Scenario: Single batch encounters a quota limit
 - **WHEN** a worker encounters a quota limit under `--once`
 - **THEN** report the reset if known, drain the batch, apply normal cleanup and exit with an operational failure without waiting for quota recovery
+- **AND** skip later invocations of the exhausted provider in this batch, including idle reconciliation, even when other workers succeed
+
+## ADDED Requirements
+
+### Requirement: Final single-batch report
+The CLI SHALL print the aggregate `--once` result as the last log line of a normally completed batch after all shutdown diagnostics.
+
+#### Scenario: Cleanup after a failed batch
+- **WHEN** a quota failure occurs and cleanup or telemetry shutdown emits diagnostics
+- **THEN** the last line reports the batch counts, discovery and idle failure flags and exit code 1 matching the process result
+
+#### Scenario: Successful or empty batch
+- **WHEN** all dispatched work succeeds or no work is selected and idle reconciliation succeeds
+- **THEN** the final summary follows runtime cleanup and reports exit code 0
