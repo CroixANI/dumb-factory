@@ -78,18 +78,31 @@ func Open(stateRoot, owner, repo string) (*Store, error) {
 		return nil, err
 	}
 	runs := filepath.Join(dir, RunsDirName)
-	if err := os.MkdirAll(runs, DirPerm); err != nil {
-		return nil, fmt.Errorf("create telemetry directory %s: %w", runs, err)
+	if err := ensurePrivateDirs(stateRoot, dir, runs); err != nil {
+		return nil, err
+	}
+	return &Store{dir: dir, runsDir: runs, randRead: rand.Read}, nil
+}
+
+// ensurePrivateDirs creates leaf (a directory under repoDir, or repoDir
+// itself) and enforces owner-only permissions on every directory the factory
+// owns between stateRoot and leaf.
+func ensurePrivateDirs(stateRoot, repoDir, leaf string) error {
+	if err := os.MkdirAll(leaf, DirPerm); err != nil {
+		return fmt.Errorf("create telemetry directory %s: %w", leaf, err)
 	}
 	// MkdirAll honors umask and leaves existing directories untouched;
 	// enforce owner-only permissions on every directory the factory owns.
-	app := filepath.Join(stateRoot, AppDirName)
-	for _, d := range []string{app, filepath.Dir(dir), dir, runs} {
+	dirs := []string{filepath.Join(stateRoot, AppDirName), filepath.Dir(repoDir), repoDir}
+	if leaf != repoDir {
+		dirs = append(dirs, leaf)
+	}
+	for _, d := range dirs {
 		if err := os.Chmod(d, DirPerm); err != nil {
-			return nil, fmt.Errorf("set permissions on %s: %w", d, err)
+			return fmt.Errorf("set permissions on %s: %w", d, err)
 		}
 	}
-	return &Store{dir: dir, runsDir: runs, randRead: rand.Read}, nil
+	return nil
 }
 
 // Dir returns the repository telemetry directory.

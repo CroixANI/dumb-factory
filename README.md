@@ -12,7 +12,7 @@ A minimal, Go standard-library-only terminal orchestrator that picks unblocked G
 6. **Zero frontend dependencies.** Embed HTML, CSS and vanilla JavaScript in the executable.
 7. **One self-contained binary.** Ship the factory and its UI together. The host supplies Git, GitHub CLI and the configured agent CLIs.
 
-Version `0.0.5` supports parallel slots. Automatic instance locking, file-based telemetry and the dashboard are [planned for 0.0.6](docs/roadmap.md).
+Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per repository](#repository-ownership); file-based telemetry and the dashboard are [planned for 0.0.6](docs/roadmap.md).
 
 ## How it works
 
@@ -39,10 +39,25 @@ Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` 
 | Code | Meaning |
 |---|---|
 | `0` | A `--once` batch was empty, every PR merged, or review reached `max_rounds` and the Draft was handed off to a human (`needs-human-review`) with no operational failure. Also used when a run stops on `SIGINT`/`SIGTERM` before any `--once` failure. |
-| `1` | Startup failed (config, setup, repository format, runtime directory), or a `--once` batch had an operational failure: discovery failed, a worker failed (coder, publication, PR closed without merge), a technical failure was escalated to a human, or idle reconciliation failed. The code is `1` even if other workers succeeded. |
+| `1` | Startup failed (config, setup, repository format, repository already owned by another local factory or lock error, runtime directory), or a `--once` batch had an operational failure: discovery failed, a worker failed (coder, publication, PR closed without merge), a technical failure was escalated to a human, or idle reconciliation failed. The code is `1` even if other workers succeeded. |
 | `2` | Invalid command-line arguments (unknown flag, malformed value, `--slots` below `1`), before any configuration load or dispatch. |
 
 `--once` never retries: it logs `completed single-batch run (--once); exiting` with `dispatched`, `succeeded`, `failed`, `discovery_failed`, `idle_failed` and `exit_code` as its last line. Continuous mode keeps retrying failed issues after `poll_interval`.
+
+### Repository ownership
+
+Only one factory runs per GitHub repository on a machine. Before it touches git, GitHub, worktrees or telemetry, in both continuous and `--once` mode, the factory takes a nonblocking exclusive OS lock (`flock` on Linux and macOS, `LockFileEx` on Windows) on:
+
+| OS | Lock file |
+|---|---|
+| Linux | `$XDG_STATE_HOME/dumb-factory/<owner>/<repo>/factory.lock` (default `~/.local/state/...`) |
+| macOS | `~/Library/Application Support/dumb-factory/<owner>/<repo>/factory.lock` |
+| Windows | `%LocalAppData%\dumb-factory\<owner>\<repo>\factory.lock` |
+
+- `<owner>` and `<repo>` are the lowercased `repo` from config. The checkout path, PID and slot do not matter, so a second clone of the same repository is refused, while `a-b/c` and `a/b-c` run side by side with their own slots.
+- A duplicate logs `another dumb-factory process already owns this repository` and exits with code `1` before discovery or any change. Other lock errors (for example an unwritable state directory) also exit `1`, but do not claim that another factory is running.
+- The lock is held until workers stop and the runtime directory is removed. The OS drops it when the process exits or crashes, so no manual cleanup is needed. The file stays in place and holds the last owner's PID for diagnostics only. Child processes (git, `gh`, coders) do not inherit the lock.
+- Scope: processes of the same user state directory on one machine. There is no coordination between machines or between users with different state directories.
 
 ## Documentation
 
