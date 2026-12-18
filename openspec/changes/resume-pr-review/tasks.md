@@ -1,0 +1,26 @@
+# Tasks
+
+Each task includes Go standard-library unit tests and the repository checks `gofmt -l .` (empty), `golangci-lint run ./...`, `go vet ./...`, `go test -race ./...` and `go build ./...`. Dependencies below use local task numbers. Release assignment is deferred.
+
+## 1. Recovery evidence
+
+- [ ] 1.1 Add bounded GitHub history and eligibility reads. Test pagination, missing pages, ownership, forks, duplicate claims, holds, conflicts and unknown mergeability with fake gh responses.
+- [ ] 1.2 Parse legacy review and escalation pairs. Test a sanitized #116 fixture, edited comments, mismatched SHAs, spoofed authors and exhausted rounds. Blocked by 1.1.
+- [ ] 1.3 Add versioned private per-PR records under repository ownership and document their lifetime. Test atomic replacement, corruption, isolation and retention with temporary directories. Blocked by the repository lock in progress-and-cost-dashboard.
+- [ ] 1.4 Record normal review phases, effect markers and confirmations. Inject failures around comments, pushes and promotion and verify ordinary review stays bounded. Blocked by 1.3.
+
+## 2. Targeted continuation
+
+- [ ] 2.1 Derive the pending action from remote evidence and local records. Table-test every design row, reduced budgets, ambiguous writes and foreign commits. Blocked by 1.2 and 1.4.
+- [ ] 2.2 Prepare the verified branch and run the pending fix or review through existing quota handling. Use local Git fixtures to verify fast-forward safety, preserved OpenSpec marks, cancellation and retention of dirty work. Blocked by 2.1 and harness-rate-limit-pause.
+- [ ] 2.3 Reconcile publication and technical label cleanup. Verify repeated requests after a crash produce one comment per round, no duplicate pushes, no clearing of human holds and no automatic merge. Blocked by 2.2.
+
+## 3. Scheduler and CLI
+
+- [ ] 3.1 Implement the private mailbox and generation-bound acknowledgements. Test malformed requests, unsafe paths, owner changes, timeouts and expiry with a fake clock. Blocked by 1.3.
+- [ ] 3.2 Integrate admission, slot accounting and sanitized telemetry with the continuous owner. Race duplicate requests against discovery, merge monitors, full slots and shutdown. Verify single-batch isolation. Blocked by 2.3 and 3.1.
+- [ ] 3.3 Add resume argument parsing, targeted foreground execution, client dispatch and operator documentation. Test exit codes, lock errors, lost replies and absence of unrelated work. Blocked by 3.2.
+
+## 4. Integration
+
+- [ ] 4.1 Exercise the #116 recovery end to end with fake harnesses and fake gh, both with a running owner and after restart. Verify one fix, round 2/3 on the new SHA, Ready and correct cleanup. Cross-build with CGO_ENABLED=0 for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64. Blocked by 3.3.
