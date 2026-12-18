@@ -246,10 +246,15 @@ func run() int {
 		listOpen: func(ctx context.Context) ([]github.PullRequest, error) {
 			return github.ListOpenPRs(ctx, owner, repo)
 		},
-		snapshot: runner.FetchPRSnapshot,
-		repair:   repair.repair,
-		report: func(ctx context.Context, prURL string, reason escalationReason) {
-			escalateConflict(ctx, logger, cfg.Repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
+		snapshot:   runner.FetchPRSnapshot,
+		branchHead: fetchBranchHead,
+		repair:     repair.repair,
+		report: func(ctx context.Context, snap runner.PRSnapshot, reason escalationReason, external bool) bool {
+			if external {
+				return reportExternalConflict(ctx, logger, cfg.Repo, snap.URL, snap.Number, snap.HeadRefName, snap.HeadSHA)
+			}
+			escalateConflict(ctx, logger, cfg.Repo, snap.URL, reason, runner.CommentPR, runner.AddPRLabel)
+			return true
 		},
 	}
 	idle := []func(context.Context) idleResult{reconciler.onIdle}
@@ -1081,7 +1086,8 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			co, err := runner.VerifyCheckout(ctx, dir, repo, branch)
 			return co.HeadSHA, err
 		},
-		snapshot: runner.FetchPRSnapshot,
+		snapshot:   runner.FetchPRSnapshot,
+		branchHead: fetchBranchHead,
 		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
 			action := resolvePublishedConflict(ctx, logger, repairer, snap, reviewEnabled(w.cfg), runner.DraftPR,
 				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
@@ -1093,8 +1099,13 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			}
 			return action
 		},
-		report: func(ctx context.Context, reason escalationReason) {
+		report: func(ctx context.Context, head string, reason escalationReason) bool {
+			if repairer.externalHead != "" {
+				_, number, _ := runner.ParsePRURL(prURL)
+				return reportExternalConflict(ctx, logger, repo, prURL, number, branch, head)
+			}
 			escalateConflict(ctx, logger, repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
+			return true
 		},
 	}
 }

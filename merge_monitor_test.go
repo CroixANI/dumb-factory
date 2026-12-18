@@ -19,7 +19,7 @@ const testPRURL = "https://github.com/o/r/pull/9"
 
 func snap(mergeable, state, head string) runner.PRSnapshot {
 	return runner.PRSnapshot{
-		URL: testPRURL, Number: 9, State: state, SameRepo: true, BaseRefName: "main",
+		URL: testPRURL, URLVerified: true, Number: 9, State: state, SameRepo: true, BaseRefName: "main",
 		HeadRefName: "feat/issue-7-x", HeadSHA: head, Mergeable: mergeable,
 	}
 }
@@ -60,7 +60,10 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 			}
 			return s.action(s.conflicts, sn)
 		},
-		report: func(_ context.Context, r escalationReason) { s.reports = append(s.reports, r) },
+		report: func(_ context.Context, _ string, r escalationReason) bool {
+			s.reports = append(s.reports, r)
+			return true
+		},
 		sleep: func(ctx context.Context, d time.Duration) error {
 			s.sleeps = append(s.sleeps, d)
 			return ctx.Err()
@@ -343,7 +346,10 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		},
 		sleep:  func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 		repair: published.repair,
-		report: func(_ context.Context, _ string, reason escalationReason) { reports = append(reports, reason) },
+		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+			reports = append(reports, reason)
+			return true
+		},
 	}
 	for attempt := 2; attempt <= maxConflictRepairs; attempt++ {
 		e.conflicts[e.head] = true
@@ -416,7 +422,10 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 			return idleSnapshot(pr, "CONFLICTING"), nil
 		},
 		repair: p.repair,
-		report: func(_ context.Context, _ string, reason escalationReason) { reports = append(reports, reason) },
+		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+			reports = append(reports, reason)
+			return true
+		},
 	}
 	res := c.onIdle(ctx)
 	state := registry.acquire(s.URL)
@@ -671,7 +680,10 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 			repaired = append(repaired, s.URL)
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
-		report: func(_ context.Context, url string, _ escalationReason) { reported = append(reported, url) },
+		report: func(_ context.Context, snap runner.PRSnapshot, _ escalationReason, _ bool) bool {
+			reported = append(reported, snap.URL)
+			return true
+		},
 	}
 	res := c.onIdle(context.Background())
 	if !res.changed || res.failed {
@@ -703,7 +715,10 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictRepairsExhausted}, nil
 		},
-		report: func(_ context.Context, _ string, r escalationReason) { reported = append(reported, r) },
+		report: func(_ context.Context, _ runner.PRSnapshot, r escalationReason, _ bool) bool {
+			reported = append(reported, r)
+			return true
+		},
 	}
 	if res := c.onIdle(context.Background()); !res.failed || len(reported) != 1 {
 		t.Fatalf("res=%+v reported=%v", res, reported)
@@ -767,8 +782,9 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 					return idleSnapshot(pr, "CONFLICTING"), nil
 				},
 				repair: published.repair,
-				report: func(context.Context, string, escalationReason) {
+				report: func(context.Context, runner.PRSnapshot, escalationReason, bool) bool {
 					t.Error("attempted to report repair after shutdown")
+					return true
 				},
 			}
 			p := newTestPool(&fakeGitHub{}, 1, true, nil)

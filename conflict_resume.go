@@ -252,10 +252,11 @@ type conflictReconciler struct {
 	logger   *slog.Logger
 	registry *prRegistry
 
-	listOpen func(ctx context.Context) ([]github.PullRequest, error)
-	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
-	repair   func(ctx context.Context, snap runner.PRSnapshot, state *prRepairState) (conflictAction, error)
-	report   func(ctx context.Context, prURL string, reason escalationReason)
+	listOpen   func(ctx context.Context) ([]github.PullRequest, error)
+	snapshot   func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	branchHead func(ctx context.Context, repo, branch string) (string, error)
+	repair     func(ctx context.Context, snap runner.PRSnapshot, state *prRepairState) (conflictAction, error)
+	report     func(ctx context.Context, snap runner.PRSnapshot, reason escalationReason, external bool) bool
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
 	// unknownRetry is the first delay between re-reads of a candidate whose
@@ -288,18 +289,27 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 	if delay <= 0 {
 		delay = reconcileUnknownRetry
 	}
-	matches := func(snap runner.PRSnapshot) bool {
-		return c.matchesListedSource(pr, snap) && eligibleForIdleRepair(pr, snap)
+	matchesSource := func(snap runner.PRSnapshot) bool {
+		return matchesLivePRSource(c.repo, pr.Number, pr.HeadRef, snap)
 	}
 	for read := 1; ; read++ {
-		snap, err := state.readSnapshot(ctx, logger, sleep, matches, func(ctx context.Context) (runner.PRSnapshot, error) {
+		snap, err := state.readSnapshot(ctx, logger, sleep, func(snap runner.PRSnapshot) bool {
+			return matchesSource(snap) && eligibleForIdleRepair(pr, snap)
+		}, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return c.snapshot(ctx, c.repo, pr.URL)
 		})
-		if err != nil || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil || !matchesSource(snap) {
 			return snap, err
 		}
-		if snap.MergeableKnown() || !matches(snap) || read >= reconcileUnknownReads ||
+		state.confirmHead(snap.HeadSHA)
+		if !eligibleForIdleRepair(pr, snap) ||
 			state.externalHead != "" || compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) != idleHeadMatches {
+			return snap, nil
+		}
+		if state.expectedHead == "" {
+			state.expectedHead = snap.HeadSHA
+		}
+		if snap.MergeableKnown() || read >= reconcileUnknownReads {
 			return snap, nil
 		}
 		if err := sleep(ctx, delay); err != nil {
@@ -382,7 +392,7 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		return conflictAction{}, ctx.Err()
 	}
 	// An ineligible snapshot can bypass the post-push retry in readSnapshot.
-	if !c.matchesListedSource(pr, snap) || state.isPreviousHead(snap.HeadSHA) {
+	if !matchesLivePRSource(c.repo, pr.Number, pr.HeadRef, snap) || state.isPreviousHead(snap.HeadSHA) {
 		return conflictAction{}, nil
 	}
 	switch compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) {
@@ -393,6 +403,7 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	case idleHeadChangedExternally:
 		if state.externalHead == "" {
 			state.externalHead = snap.HeadSHA
+			state.externalHeadBranch = snap.HeadRefName
 			logger.Warn("conflict monitor: PR head changed outside dumb-factory; repair blocked",
 				"listed", pr.HeadSHA, "expected", state.expectedHead, "observed", snap.HeadSHA)
 		}
@@ -402,13 +413,16 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	}
 	if state.externalHead != "" {
 		// Record head changes even while mergeability settles. Report on
-		// GitHub only once a conflict is confirmed on an eligible PR.
-		if !snap.Conflicting() || state.externalHeadReported {
+		// GitHub only once a conflict is confirmed on the current head.
+		if !snap.Conflicting() || state.externalHeadReported ||
+			(state.isExpectedHead(snap.HeadSHA) && !confirmsBranchHead(ctx, c.branchHead, c.repo, snap)) {
 			return conflictAction{}, nil
 		}
-		state.externalHeadReported = true
-		if c.report != nil && ctx.Err() == nil {
-			c.report(ctx, pr.URL, conflictUnsafe)
+		if ctx.Err() != nil {
+			return conflictAction{}, ctx.Err()
+		}
+		if c.report != nil {
+			state.externalHeadReported = c.report(ctx, snap, conflictUnsafe, true)
 		}
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
 	}
@@ -434,7 +448,7 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		c.attempted[key] = snap.HeadSHA
 	}
 	if action.stop && action.escalate != "" && c.report != nil && ctx.Err() == nil {
-		c.report(ctx, pr.URL, action.escalate)
+		c.report(ctx, snap, action.escalate, false)
 	}
 	return action, nil
 }

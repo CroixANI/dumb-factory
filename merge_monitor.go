@@ -98,7 +98,8 @@ type conflictAction struct {
 // handled first; unknown mergeability and failed reads are retried with
 // bounded backoff and never start a repair. A conflict on a PR the factory
 // still owns at the expected head is passed to onConflict; explicit human
-// handoffs and recorded external head changes leave the monitor read-only.
+// handoffs pause repair. A recorded external head change can be escalated
+// once a fresh snapshot confirms an eligible conflict.
 type mergeMonitor struct {
 	repo   string
 	prURL  string
@@ -114,14 +115,15 @@ type mergeMonitor struct {
 	// Archive monitors have no retained worktree.
 	checkoutHead func(ctx context.Context) (string, error)
 	// snapshot reads the PR (runner.FetchPRSnapshot).
-	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	snapshot   func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	branchHead func(ctx context.Context, repo, branch string) (string, error)
 	// validateSnapshot checks workflow-specific identity before accepting
 	// a state transition or acting on a snapshot.
 	validateSnapshot func(snap runner.PRSnapshot) error
 	// onConflict handles a GitHub-reported conflict. Nil only logs.
 	onConflict func(ctx context.Context, snap runner.PRSnapshot) conflictAction
-	// report posts an escalation (escalateConflict). Nil skips reporting.
-	report func(ctx context.Context, reason escalationReason)
+	// report attempts escalation at head and reports whether a write was attempted.
+	report func(ctx context.Context, head string, reason escalationReason) bool
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
 }
@@ -157,6 +159,9 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		}
 		return d
 	}
+	retryPrevious := func(snap runner.PRSnapshot) bool {
+		return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
+	}
 	pausedLogged := false
 	confirmTerminal := false
 
@@ -166,9 +171,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			return monitorCanceled
 		}
 		wait := poll
-		snap, err := m.state.readSnapshot(ctx, logger, sleep, func(snap runner.PRSnapshot) bool {
-			return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
-		}, func(ctx context.Context) (runner.PRSnapshot, error) {
+		snap, err := m.state.readSnapshot(ctx, logger, sleep, retryPrevious, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return m.snapshot(ctx, m.repo, m.prURL)
 		})
 		if err == nil && m.validateSnapshot != nil {
@@ -189,6 +192,9 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		case confirmTerminal && err == nil:
 			logger.Warn("could not confirm terminal PR state after conflict repair", "state", snap.State)
 			return monitorEscalated
+		}
+		if err == nil && m.state.previousHead != "" && m.matchesLiveSource(snap) {
+			m.state.confirmHead(snap.HeadSHA)
 		}
 		if err == nil && m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
 			m.state.expectedHead = snap.HeadSHA
@@ -212,6 +218,15 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", poll.String())
 		case m.state.externalHead != "" || automationHeld(snap):
+			if m.state.externalHead != "" && m.canEscalateExternalHead(ctx, snap) {
+				if ctx.Err() != nil {
+					return monitorCanceled
+				}
+				if m.report != nil && !m.state.externalHeadReported {
+					m.state.externalHeadReported = m.report(ctx, snap.HeadSHA, conflictUnsafe)
+				}
+				return monitorEscalated
+			}
 			retry = minRetry
 			if !pausedLogged {
 				logger.Info("PR conflicts with main but automation is on hold; not repairing")
@@ -226,7 +241,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 					continue
 				}
 				if action.escalate != "" && m.report != nil && ctx.Err() == nil {
-					m.report(ctx, action.escalate)
+					m.report(ctx, m.state.expectedHead, action.escalate)
 				}
 				return action.outcome
 			}
@@ -243,6 +258,27 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 
 func (m *mergeMonitor) matchesBranch(snap runner.PRSnapshot) bool {
 	return snap.SameRepo && snap.HeadRefName == m.branch && snap.BaseRefName == "main"
+}
+
+func (m *mergeMonitor) matchesLiveSource(snap runner.PRSnapshot) bool {
+	branch := m.branch
+	if m.state.externalHeadBranch != "" {
+		branch = m.state.externalHeadBranch
+	}
+	repo, number, err := runner.ParsePRURL(m.prURL)
+	return err == nil && strings.EqualFold(repo, m.repo) && matchesLivePRSource(m.repo, number, branch, snap)
+}
+
+func (m *mergeMonitor) canEscalateExternalHead(ctx context.Context, snap runner.PRSnapshot) bool {
+	if m.state.isPreviousHead(snap.HeadSHA) || !m.matchesLiveSource(snap) {
+		return false
+	}
+	// An earlier report may have added the operational stop itself.
+	if snap.HasLabel(needsHumanReviewLabel) || (snap.HasLabel(automationStoppedLabel) && !m.state.externalHeadReported) {
+		return false
+	}
+	_, eligible := readyRepairLabels(snap)
+	return eligible && (!m.state.isExpectedHead(snap.HeadSHA) || confirmsBranchHead(ctx, m.branchHead, m.repo, snap))
 }
 
 // conflict verifies ownership and the expected head, then delegates to
@@ -294,6 +330,7 @@ type prRepairState struct {
 
 	// Idle reconciliation retains the first external head it observed.
 	externalHead         string
+	externalHeadBranch   string
 	externalHeadReported bool
 }
 
@@ -304,28 +341,29 @@ func (s *prRepairState) recordPush(previous, head string) {
 }
 
 func (s *prRepairState) confirmHead(head string) {
-	if strings.EqualFold(head, s.expectedHead) {
+	if s.isExpectedHead(head) {
 		s.previousHead = ""
 	}
+}
+
+func (s *prRepairState) isExpectedHead(head string) bool {
+	return s.expectedHead != "" && strings.EqualFold(head, s.expectedHead)
 }
 
 func (s *prRepairState) isPreviousHead(head string) bool {
 	return s.previousHead != "" && strings.EqualFold(head, s.previousHead)
 }
 
-// readSnapshot tolerates propagation lag only on the same PR branch and only
-// for the head replaced by the last push. Terminal snapshots take priority.
+// readSnapshot retries propagation lag on an eligible previous head. Callers
+// confirm the new head separately once they have verified its source.
 func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, sleep func(context.Context, time.Duration) error,
-	matches func(runner.PRSnapshot) bool, read func(context.Context) (runner.PRSnapshot, error),
+	retryPrevious func(runner.PRSnapshot) bool, read func(context.Context) (runner.PRSnapshot, error),
 ) (runner.PRSnapshot, error) {
 	for attempt := 0; ; attempt++ {
 		snap, err := read(ctx)
-		if err != nil || snap.IsMerged() || snap.IsClosed() || ctx.Err() != nil || !matches(snap) {
+		if err != nil || snap.IsMerged() || snap.IsClosed() || ctx.Err() != nil ||
+			!s.isPreviousHead(snap.HeadSHA) || !retryPrevious(snap) {
 			return snap, err
-		}
-		s.confirmHead(snap.HeadSHA)
-		if !s.isPreviousHead(snap.HeadSHA) {
-			return snap, nil
 		}
 		if attempt == len(previousHeadRetryDelays) {
 			return snap, errPreviousPRHead
