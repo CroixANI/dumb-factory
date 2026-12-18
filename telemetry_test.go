@@ -637,7 +637,7 @@ func TestTelemetryResultMapping(t *testing.T) {
 		issue := github.Issue{Number: c.issue}
 		env.tele.beginIssue(1, &issue).finishIssue(c.res)
 	}
-	env.tele.beginArchive(github.MilestoneInfo{Title: "release/1"}, []string{"a", "b"}).finishArchive(runner.PRMerged, nil, false)
+	env.tele.beginArchive(github.MilestoneInfo{Title: "release/1"}, []string{"a", "b"}).finishArchive(runner.PRMerged, nil)
 	runs := env.runs()
 	for _, c := range cases {
 		r := runForIssue(t, runs, c.issue)

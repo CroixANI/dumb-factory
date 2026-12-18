@@ -569,13 +569,11 @@ func (tr *runTrace) finishIssue(res workResult) {
 	}
 }
 
-// finishRepair records the end of a repair run: a shutdown interrupts it, an
-// error fails it, a decision to stop with an escalation or hand-off escalates
-// it, a PR that ended unmerged fails it, and otherwise the PR is left to its
-// monitor and the repair itself completed.
+// finishRepair records the observed repair result. Shutdown interrupts a
+// repair without an error, a terminal outcome or a new head.
 func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error) {
 	switch {
-	case canceled:
+	case errors.Is(err, context.Canceled):
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "conflict repair did not run")
@@ -583,7 +581,8 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 		tr.finish(store.StatusEscalated, store.StageEscalated, "conflict repair escalated to a human")
 	case action.stop && action.outcome == monitorClosed:
 		tr.finish(store.StatusFailed, store.StageFailed, "PR closed without merge during conflict repair")
-	case action.stop && action.outcome == monitorCanceled:
+	case action.stop && action.outcome == monitorCanceled,
+		canceled && !action.stop && action.head == "":
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	default:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "conflict repair finished")
@@ -591,11 +590,11 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 }
 
 // finishArchive records the terminal state of an archive run.
-func (tr *runTrace) finishArchive(outcome runner.PROutcome, err error, canceled bool) {
+func (tr *runTrace) finishArchive(outcome runner.PROutcome, err error) {
 	switch {
 	case err == nil && outcome == runner.PRMerged:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "archive PR merged")
-	case canceled:
+	case errors.Is(err, context.Canceled), outcome == runner.PRCanceled:
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "archive failed")

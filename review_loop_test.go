@@ -237,20 +237,37 @@ func TestReviewLoopCanceledDuringPush(t *testing.T) {
 
 func TestReviewLoopShutdownDuringHandoff(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		err  error
-		want workResult
+		name    string
+		comment bool
+		err     error
+		want    workResult
 	}{
-		{"interrupted handoff", context.Canceled, workCanceled},
-		{"completed handoff", nil, workHandoff},
-		{"failed handoff", errors.New("label failed"), workEscalated},
+		{"interrupted label", false, context.Canceled, workCanceled},
+		{"completed handoff", false, nil, workHandoff},
+		{"failed label", false, errors.New("label failed"), workEscalated},
+		{"interrupted comment", true, context.Canceled, workCanceled},
+		{"completed comment", true, nil, workCanceled},
+		{"failed comment", true, errors.New("comment failed"), workEscalated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
-			l := newTestLoop(t, 1, rev, successCoder(), &fakeGH{})
+			gh := &fakeGH{}
+			l := newTestLoop(t, 1, rev, successCoder(), gh)
+			if tc.comment {
+				l.comment = func(ctx context.Context, repo, prURL, body string) error {
+					if strings.Contains(body, "automation stopped") {
+						cancel()
+						return tc.err
+					}
+					return gh.comment(ctx, repo, prURL, body)
+				}
+			}
 			l.addLabel = func(context.Context, string, string, string) error {
+				if tc.comment {
+					t.Error("attempted label after shutdown during escalation comment")
+				}
 				cancel()
 				return tc.err
 			}

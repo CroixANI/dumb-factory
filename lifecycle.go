@@ -285,7 +285,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 		refs, active, err := m.activeChanges(ctx, ms)
 		referenced = refs
 		if err != nil {
-			if ctx.Err() != nil {
+			if errors.Is(err, context.Canceled) {
 				return idleResult{}
 			}
 			return m.failMilestone(logger, "lifecycle: failed to resolve active OpenSpec changes", err, ms.Number)
@@ -294,7 +294,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			outcome, err := m.archive(ctx, logger, ms, active, m.archiveResume(logger, ms, &referenced))
 			switch {
 			case err == nil:
-			case ctx.Err() != nil:
+			case errors.Is(err, context.Canceled):
 				return idleResult{}
 			case errors.Is(err, errMilestoneIneligible):
 				logger.Info("lifecycle: milestone changed during archive quota pause; leaving it open", "reason", err)
@@ -315,9 +315,6 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 				logger.Info("lifecycle: archive PR wait canceled; leaving milestone open")
 				return idleResult{}
 			default:
-				if ctx.Err() != nil {
-					return idleResult{}
-				}
 				return m.failMilestone(logger, "lifecycle: archive PR not merged; leaving milestone open",
 					fmt.Errorf("archive PR outcome %q", outcome), ms.Number)
 			}
@@ -512,7 +509,7 @@ func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms 
 	// wait, correlated through ctx.
 	tr := m.tele.beginArchive(ms, changes)
 	outcome, err := m.archiveRun(withTrace(ctx, tr), logger, ms, changes, resume)
-	tr.finishArchive(outcome, err, ctx.Err() != nil)
+	tr.finishArchive(outcome, err)
 	return outcome, err
 }
 
@@ -526,6 +523,9 @@ func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, 
 	if prURL != "" {
 		logger.Info("lifecycle: reusing open archive PR", "pr_url", prURL)
 	} else {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		logger.Info("lifecycle: archiving active OpenSpec changes", "changes", changes)
 		prURL, err = m.deps.runArchive(ctx, ms, changes, resume)
 		if err != nil {
@@ -952,8 +952,11 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		if err == nil {
 			return archiveCoderResult{resp: resp, prompt: prompt}, nil
 		}
-		if !isQuotaPause(err) || ctx.Err() != nil || l.gate == nil || l.gate.once || l.resume == nil {
+		if !isQuotaPause(err) || l.gate == nil || l.gate.once || l.resume == nil {
 			return archiveCoderResult{}, fmt.Errorf("archive coder run: %w", err)
+		}
+		if err := ctx.Err(); err != nil {
+			return archiveCoderResult{}, fmt.Errorf("archive quota pause: %w", err)
 		}
 		_, interrupted := runner.AsQuotaError(err)
 		logger.Warn("archive paused by provider quota; keeping worktree and leaving milestone open",
