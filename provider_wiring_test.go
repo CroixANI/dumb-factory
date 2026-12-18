@@ -21,6 +21,8 @@ import (
 func TestAgentSubprocessWiring(t *testing.T) {
 	codexExe := filepath.Join("tools", "CODEX.EXE")
 	agyExe := filepath.Join("tools", "Agy.Exe")
+	spacedCodex := filepath.Join("tools", " codex")
+	spacedAgy := filepath.Join("tools", " agy")
 	cases := []struct {
 		name                             string
 		coder, reviewer                  config.AgentConfig
@@ -51,6 +53,11 @@ func TestAgentSubprocessWiring(t *testing.T) {
 			"native paths with Windows executable names",
 			config.AgentConfig{Binary: codexExe}, config.AgentConfig{Binary: agyExe},
 			"codex", codexExe, "antigravity", agyExe,
+		},
+		{
+			"legacy paths with spaces before known executable names",
+			config.AgentConfig{Binary: spacedCodex}, config.AgentConfig{Binary: spacedAgy},
+			"codex", spacedCodex, "antigravity", spacedAgy,
 		},
 		{
 			"explicit providers take precedence over executable names",

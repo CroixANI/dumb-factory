@@ -139,7 +139,14 @@ func providerFromBinary(binary string) string {
 		return ""
 	}
 	name := strings.ToLower(filepath.Base(binary))
-	return canonicalProvider(strings.TrimSuffix(name, ".exe"))
+	if stem, ok := strings.CutSuffix(name, ".exe"); ok {
+		return canonicalProvider(stem)
+	}
+	// Legacy configurations allowed padding around known names without .exe.
+	if provider := canonicalProvider(strings.TrimSpace(name)); IsSupportedProvider(provider) {
+		return provider
+	}
+	return name
 }
 
 // EffectiveBinary returns the explicit Binary override when set, otherwise the
