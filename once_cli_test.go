@@ -152,6 +152,11 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 		t.Fatal(err)
 	}
 	defer func() { _ = fifo.Close() }()
+	blockFifo, err := os.OpenFile(block, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = os.Remove(block); _ = blockFifo.Close() }()
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if err := cmd.Start(); err != nil {
