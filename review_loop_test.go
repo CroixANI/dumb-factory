@@ -956,16 +956,63 @@ func TestReviewLoopRetriesFailedRevalidation(t *testing.T) {
 	}
 }
 
+// resetClock is a runner.Clock whose time moves only through advance. Its
+// timers fire once the clock has been advanced (also timers created after
+// that), so a wait for the reset ends deterministically.
+type resetClock struct {
+	mu      sync.Mutex
+	now     time.Time
+	fired   bool
+	pending []chan time.Time
+}
+
+func (c *resetClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// advance moves the clock to t and fires every pending and future timer.
+func (c *resetClock) advance(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = t
+	c.fired = true
+	for _, ch := range c.pending {
+		ch <- t
+	}
+	c.pending = nil
+}
+
+func (c *resetClock) NewTimer(time.Duration) runner.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	if c.fired {
+		ch <- c.now
+	} else {
+		c.pending = append(c.pending, ch)
+	}
+	return chanTimer(ch)
+}
+
+type chanTimer chan time.Time
+
+func (t chanTimer) C() <-chan time.Time { return t }
+func (chanTimer) Stop() bool            { return true }
+
 // TestReviewLoopResumesThroughSharedPause runs the loop with the real gate
 // and coordinator: the reviewer's quota failure pauses the provider, the loop
 // waits for the reset, and the repeated review is the recovery probe that
 // lifts the pause.
 func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
-	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
-	gate := newProviderGate(pc, nil, false, "claude", discardLogger())
+	clock := &resetClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+	gate := newProviderGate(pc, clock, false, "claude", discardLogger())
+	reset := clock.Now().Add(time.Hour)
 	rev := &fakeReviewer{
 		results: []*runner.ReviewResult{nil, approve()},
-		errs:    []error{quotaErr(time.Now().Add(20 * time.Millisecond))},
+		errs:    []error{quotaErr(reset)},
 	}
 	gh := &fakeGH{}
 	l := newTestLoop(t, 2, nil, successCoder(), gh)
@@ -974,7 +1021,22 @@ func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
 	enablePause(l, openDraftAt(publishedSHA(0)))
 	l.waitProvider = gate.waitAvailable
 
-	if got := l.run(context.Background()); got != reviewApproved {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan reviewOutcome, 1)
+	go func() { done <- l.run(ctx) }()
+
+	// The quota failure pauses the provider until the reported reset; the
+	// loop waits without retrying until the controlled clock reaches it.
+	waitFor(t, "provider pause", func() bool { return pc.Status("claude").Paused })
+	select {
+	case got := <-done:
+		t.Fatalf("loop finished during the pause with %v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+	clock.advance(reset)
+
+	if got := <-done; got != reviewApproved {
 		t.Fatalf("outcome = %v, want approved", got)
 	}
 	if rev.calls != 2 || len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "round 1/2") {
@@ -982,5 +1044,36 @@ func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
 	}
 	if pc.Status("claude").Paused {
 		t.Error("successful resumed review did not lift the pause")
+	}
+}
+
+// TestReviewWorkResult checks how issueWorker.run maps every review outcome:
+// only an approval continues to the merge wait, and each pause outcome has
+// an explicit worker result.
+func TestReviewWorkResult(t *testing.T) {
+	cases := []struct {
+		name       string
+		outcome    reviewOutcome
+		escalation escalationReason
+		want       workResult
+		done       bool
+	}{
+		{"approved", reviewApproved, "", 0, false},
+		{"merged during pause", reviewMerged, "", workMerged, true},
+		{"closed during pause", reviewClosed, "", workFailed, true},
+		{"paused without waiting", reviewPaused, "", workEscalated, true},
+		{"rounds exhausted", reviewEscalated, roundsExhausted, workHandoff, true},
+		{"technical escalation", reviewEscalated, pauseHeadMoved, workEscalated, true},
+		{"canceled", reviewCanceled, "", workFailed, true},
+		{"unknown", reviewOutcome(99), "", workFailed, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &reviewLoop{escalation: tc.escalation}
+			got, done := reviewWorkResult(l, tc.outcome, "https://github.com/o/r/pull/1", discardLogger())
+			if done != tc.done || (done && got != tc.want) {
+				t.Fatalf("reviewWorkResult(%v) = %v, %v; want %v, %v", tc.outcome, got, done, tc.want, tc.done)
+			}
+		})
 	}
 }

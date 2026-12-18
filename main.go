@@ -875,25 +875,8 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer
-		switch outcome := loop.run(ctx); outcome {
-		case reviewApproved:
-			// Proceed to WaitForMerge below.
-		case reviewMerged:
-			logger.Info("PR merged while review was paused", "pr_url", prURL)
-			return workMerged
-		case reviewEscalated:
-			// The open Draft PR claims the issue, so it is not picked up
-			// again; release the slot without a failure cooldown.
-			if loop.handedOff() {
-				logger.Info("review round limit reached; handed off to human; releasing slot", "pr_url", prURL)
-				return workHandoff
-			}
-			logger.Warn("review escalated to human after a technical failure; releasing slot",
-				"pr_url", prURL, "reason", loop.escalation)
-			return workEscalated
-		default:
-			logger.Info("review loop stopped", "pr_url", prURL, "outcome", outcome)
-			return workFailed
+		if result, done := reviewWorkResult(loop, loop.run(ctx), prURL, logger); done {
+			return result
 		}
 	}
 
@@ -908,6 +891,46 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		return workEscalated
 	}
 	return workFailed
+}
+
+// reviewWorkResult maps the outcome of the Draft review loop to the worker
+// result. It reports done=false only for reviewApproved, after which the
+// worker waits for the merge.
+func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, logger *slog.Logger) (workResult, bool) {
+	switch outcome {
+	case reviewApproved:
+		return 0, false
+	case reviewMerged:
+		logger.Info("PR merged while review was paused", "pr_url", prURL)
+		return workMerged, true
+	case reviewClosed:
+		// Like a PR closed while waiting for merge: the issue is free
+		// again and is retried after the failure cooldown.
+		logger.Warn("PR closed without merge while review was paused", "pr_url", prURL)
+		return workFailed, true
+	case reviewPaused:
+		// A provider quota stopped the review without waiting (--once).
+		// Nothing was reported and the open Draft PR still claims the
+		// issue, so release the slot without a failure cooldown; --once
+		// still reports it as a failure.
+		logger.Warn("review stopped by provider quota; leaving Draft PR for a later run; releasing slot", "pr_url", prURL)
+		return workEscalated, true
+	case reviewEscalated:
+		// The open Draft PR claims the issue, so it is not picked up
+		// again; release the slot without a failure cooldown.
+		if loop.handedOff() {
+			logger.Info("review round limit reached; handed off to human; releasing slot", "pr_url", prURL)
+			return workHandoff, true
+		}
+		logger.Warn("review escalated to human after a technical failure; releasing slot",
+			"pr_url", prURL, "reason", loop.escalation)
+		return workEscalated, true
+	case reviewCanceled:
+		logger.Info("shutdown requested; review loop stopped", "pr_url", prURL)
+		return workFailed, true
+	}
+	logger.Error("unknown review outcome", "pr_url", prURL, "outcome", outcome)
+	return workFailed, true
 }
 
 // newRepairer returns the conflict repairer for the issue branch in dir. Its
