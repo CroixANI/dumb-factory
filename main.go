@@ -212,7 +212,9 @@ func run() int {
 	repair := newPublishedRepair(cfg, owner, repo, repoRoot, logDir, wm, logger, gate)
 	repair.tele = tele
 
+	merged := make(map[int]int)
 	p := &pool{
+		merged: merged,
 		slots:  slots,
 		poll:   poll,
 		once:   *onceFlag,
@@ -223,6 +225,7 @@ func run() int {
 		fetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
 			return github.NextWorkableIssues(ctx, owner, repo, github.FilterOptions{
 				RequiredLabel: cfg.IssueLabel,
+				Merged:        merged,
 				Logger:        logger,
 				Exclude:       exclude,
 			}, limit)
@@ -362,9 +365,10 @@ type workFunc func(ctx context.Context, slot int, issue github.Issue) workResult
 
 // workerDone is sent by a worker goroutine to the coordinator when it exits.
 type workerDone struct {
-	slot   int
-	issue  int
-	result workResult
+	reopenCount int
+	slot        int
+	issue       int
+	result      workResult
 }
 
 // idleResult reports one idle reconciliation pass.
@@ -414,6 +418,8 @@ func (r *onceReport) anyFailed() bool {
 // (active issues, slot occupancy, cooldowns) is owned by the coordinator
 // goroutine in run; workers communicate back only through doneCh.
 type pool struct {
+	// Coordinator-owned reopen counts at dispatch for issues merged in this run.
+	merged map[int]int
 	slots  int
 	poll   time.Duration
 	once   bool
@@ -470,6 +476,9 @@ func (p *pool) run(ctx context.Context) runResult {
 	dispatchPaused := false // the last loop found the coder provider paused
 
 	finish := func(d workerDone) {
+		if d.result == workMerged && p.merged != nil {
+			p.merged[d.issue] = d.reopenCount
+		}
 		delete(active, d.issue)
 		busy[d.slot] = false
 		canceled := ctx.Err() != nil
@@ -730,7 +739,7 @@ func (p *pool) dispatch(
 			"milestone", issue.MilestoneTitle(),
 		)
 		go func(slot int, issue github.Issue) {
-			doneCh <- workerDone{slot: slot, issue: issue.Number, result: p.work(ctx, slot, issue)}
+			doneCh <- workerDone{slot: slot, issue: issue.Number, reopenCount: issue.ReopenCount, result: p.work(ctx, slot, issue)}
 		}(slot, issue)
 	}
 	return started, true

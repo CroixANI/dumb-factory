@@ -49,7 +49,7 @@ esac
 `, 0700)
 			write("gh", `#!/bin/sh
 case "$1 $2" in
- "api graphql") echo '{"data":{"repository":{"issue":{"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}' ;;
+ "api graphql") echo '{"data":{"repository":{"issue":{"number":1,"state":"OPEN","timelineItems":{"totalCount":0},"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}' ;;
  "api repos/o/r/issues?"*) if [ "$BATCH" = empty ]; then echo '[]'; else echo '[{"number":1,"title":"task","state":"open"}]'; fi ;;
  "issue view") echo '{"number":1,"state":"OPEN","title":"task"}' ;;
  "pr create") echo https://github.com/o/r/pull/42 ;;
