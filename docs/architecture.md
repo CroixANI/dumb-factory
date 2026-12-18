@@ -306,7 +306,7 @@ What intentionally differs, and stays outside the shared path:
 | Draft stage | Drafts when a reviewer is configured, for both supplied (required) and created PRs. | A host-created archive PR is Ready and is never reviewed. A supplied or recovered Draft is only observed until merge or closure: it is not gated for repair here and is returned untracked. |
 | Supplied PR admission | Verified identity from `VerifyPublication`. | Also a fresh snapshot: Milestone number, `spec/archive-milestone-<M>` branch, head, and `agent:*` attribution. A Draft or otherwise ineligible one is returned as it is, untracked. |
 | Created PR | `Closes #N` and the issue's Milestone. | No closing keyword and no milestone lookup (issue number 0); the Milestone is attached by title. |
-| Unresolved conflict | A supplied PR is escalated (comment, `automation-stopped`); a never-created PR is withheld without a GitHub write. Maps to `workResult`. | The same reporting, with identity and attribution rechecked before each write. Maps to an error, so the Milestone enters its cooldown. |
+| Unresolved conflict | A supplied PR is escalated (comment, `automation-stopped`); a never-created PR is withheld without a GitHub write. Maps to `factory.WorkResult`. | The same reporting, with identity and attribution rechecked before each write. Maps to an error, so the Milestone enters its cooldown. |
 | Quota pause | Resumes after revalidating that the issue is still open and unclaimed. | Resumes after revalidating Milestone eligibility and any archive PR opened meanwhile. |
 
 ---
@@ -449,10 +449,12 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 | Path | Responsibility |
 |---|---|
-| `main.go` | CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, prompt assembly (`workflow_skill` + issue + Milestone), and the coordinator loop with the bounded worker pool and its `onIdle` hook. |
+| `main.go` | Composition root: CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, concrete wiring of `internal/factory` to GitHub, the issue worker and the idle steps, prompt assembly (`workflow_skill` + issue + Milestone), the final `--once` log line and the exit-code mapping. |
 | `review_loop.go` | Opt-in Draft PR review/fix loop: review prompt (`reviewer.skill` + issue + PR), per-round comments, fix prompts for the coder on the same branch, `gh pr ready` on approval, and `automation-stopped` escalation. |
 | `publication.go` | Shared Issue and archive publication: gate, supplied-vs-created PR, PR tracking handoff, and the explicit host-created PR parameters of each scenario (`issuePROptions`, `archivePROptions`). Scenario policy and result mapping stay in `main.go` and `lifecycle.go`. |
 | `lifecycle.go` | Opt-in idle lifecycle reconciliation: Feature auto-close, active OpenSpec change detection on `origin/main`, archive coder run in a named worktree, archive PR reuse/publish/wait, Milestone close, and per-Milestone cooldowns. |
+| `internal/factory` | Scheduling and worker coordination without a CLI: the bounded `Pool` with its coordinator loop (claim and issue discovery through injected functions, slot assignment, failure cooldowns, dispatch, shutdown drain), `WorkResult`, the `--once` `Report` and `Result`, `IdleResult` and `CombineIdle`, and the narrow `Gate` interface that suspends dispatch. It owns the worker-done channel and starts the worker goroutines. It imports only `internal/github` for the `Issue` type, never `main`, delivery or release code, and has no knowledge of PRs, review or milestones. |
+| `internal/scheduling` | Pure issue-selection policies (eligibility decisions, ranking, post-verification checks). The `internal/github` discovery code calls them and keeps the lazy blocker reads; they never touch I/O. |
 | `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`, `Slots`, `EffectiveArchiveSkill()`), nested `AgentConfig` (`coder`, with legacy string support) and optional `ReviewerConfig` (`reviewer`, `max_rounds`), provider normalization, opt-in lifecycle flags, and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
 | `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup` and `PrepareNamed`/`CleanupNamed`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
 | `internal/github` | Listing open issues (with Milestone) via `gh`, filtering (`type:feature` always skipped, optional `RequiredLabel`, `Exclude` set), multi-issue selection (`NextWorkableIssues`), blocker detection combining GraphQL native `blockedBy` with body-text `Blocked by #NNN` (logical OR), and open-PR claim detection (`OpenPRClaimedIssues`). |
@@ -462,6 +464,31 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 | `internal/runner/identity.go` | Host-side publication verification (`VerifyPublication`, `VerifyCheckout`, `VerifyPR`): the actual checked-out branch and HEAD (not detached, dirty, protected or a refspec), `origin` fetch/push URLs matching the configured repository, and any coder-supplied PR (open, same repository and branch, same head SHA, base `main`, Draft for automated review) before any GitHub write. |
 | `internal/runner/publish.go` | Host-side `git push` and `gh pr create` (optionally `--draft`) after a sandboxed coder commits locally, ensuring `Closes #N` and `--milestone`; `agent:<provider>` attribution (`CoderProvider`, `AgentLabel`, `AddAgentLabel`), each label write guarded by a fresh PR snapshot (`publishedLabelGuard`); review helpers `PushBranch`, `CommentPR`, `ReadyPR`, `AddPRLabel`, and `FormatReviewComment`. |
 | `internal/runner/pr_watcher.go` | Context-aware polling of PR state (`gh pr view`) returning `PRMerged`, `PRClosed`, or `PRCanceled`. |
+
+### Dependency direction
+
+The root package still holds the Issue delivery, review, conflict repair, merge monitoring and release lifecycle code. They move into their own packages in later steps (`internal/delivery`, then `internal/release`), so the rules below apply to those packages in advance:
+
+```mermaid
+flowchart TD
+    Main["main (composition root)"]
+    Factory["internal/factory"]
+    Delivery["internal/delivery (planned)"]
+    Release["internal/release (planned)"]
+    Infra["internal/github · git · runner · scheduling"]
+
+    Main --> Factory
+    Main --> Delivery
+    Main --> Release
+    Factory --> Infra
+    Delivery --> Infra
+    Release --> Infra
+```
+
+- `internal/factory` knows nothing about delivery or release. The root injects the worker (`factory.WorkFunc`), the idle steps (`func(context.Context) factory.IdleResult`) and the quota gate (`factory.Gate`).
+- `internal/delivery` and `internal/release` import neither `internal/factory` nor each other. The root adapts their outcomes to `factory.WorkResult` and `factory.IdleResult`, and passes shared operations such as PR publication and conflict repair to both as functions or small interfaces.
+- No package imports `main`. Slot ownership, cooldowns and the `--once` batch stay in `internal/factory`; the other packages never touch slots.
+- The root keeps the CLI, configuration, final user output, exit-code mapping and every concrete constructor.
 
 ---
 

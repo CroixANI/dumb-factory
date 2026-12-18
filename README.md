@@ -112,15 +112,17 @@ The telemetry writer also renders one self-contained dashboard from the same sna
 
 ```text
 dumb-factory/
-  main.go                      # CLI flags, logging, signal handling, worker pool
+  main.go                      # CLI flags, logging, signal handling, wiring, exit codes
   review_loop.go               # Opt-in Draft PR review/fix loop and automation-stopped escalation
   lifecycle.go                 # Opt-in idle Feature/Milestone lifecycle reconciliation
   internal/
     config/                    # Config load/save, nested coder/reviewer config, lifecycle flags, setup
+    factory/                   # Worker pool coordinator: dispatch, cooldowns, --once report, idle coordination
     git/                       # Per-process runtime dir, issue and named git worktrees
     github/                    # Issues, blockedBy, open-PR claims, Feature/Milestone lifecycle
     runner/                    # Coder subprocess, host PR publishing/review helpers, PR watcher
       reviewer.go              # Reviewer interface and read-only claude/agy/codex adapters
+    scheduling/                # Pure issue-selection policies
   .agents/skills/
     implement-issue/           # Workflow skill for issue coders
     review-pr/                 # Read-only review rubric and verdict JSON contract

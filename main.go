@@ -1,8 +1,9 @@
 // dumb-factory: a terminal agent that finds unblocked GitHub issues,
 // runs a coder (e.g. claude) on each one, then waits for the PR to merge.
 //
-// Wiring, signal handling, and the worker pool coordinator live here.
-// All domain logic is in internal/: config, git, github, runner.
+// Wiring, signal handling, final output and exit codes live here. The
+// scheduler is internal/factory; other domain logic is in internal/: config,
+// git, github, runner.
 package main
 
 import (
@@ -15,13 +16,13 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/dashboard"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -106,10 +107,10 @@ func run() int {
 	}
 
 	// Register before resource cleanup so the batch summary is the last line.
-	var res runResult
+	var res factory.Result
 	defer func() {
-		if res.report != nil {
-			res.report.logExit(logger)
+		if res.Report != nil {
+			logOnceReport(logger, res.Report)
 		}
 	}()
 
@@ -222,16 +223,16 @@ func run() int {
 	recoveredRepair.report = newConflictReporter(logger, hostPRWrites)
 
 	merged := make(map[int]int)
-	p := &pool{
-		merged: merged,
-		slots:  slots,
-		poll:   poll,
-		once:   *onceFlag,
-		logger: logger,
-		fetchClaims: func(ctx context.Context) (map[int]string, error) {
+	p := &factory.Pool{
+		Merged: merged,
+		Slots:  slots,
+		Poll:   poll,
+		Once:   *onceFlag,
+		Logger: logger,
+		FetchClaims: func(ctx context.Context) (map[int]string, error) {
 			return github.OpenPRClaimedIssues(ctx, owner, repo)
 		},
-		fetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+		FetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
 			return github.NextWorkableIssues(ctx, owner, repo, github.FilterOptions{
 				RequiredLabel: cfg.IssueLabel,
 				Merged:        merged,
@@ -239,8 +240,8 @@ func run() int {
 				Exclude:       exclude,
 			}, limit)
 		},
-		work: w.run,
-		gate: gate,
+		Work: w.run,
+		Gate: gate,
 	}
 	reconciler := &conflictReconciler{
 		repo:     cfg.Repo,
@@ -254,17 +255,17 @@ func run() int {
 		repair:     recoveredRepair.repair,
 		report:     reconcilerReport(logger, cfg.Repo, recoveredRepair.report),
 	}
-	idle := []func(context.Context) idleResult{reconciler.onIdle}
+	idle := []func(context.Context) factory.IdleResult{reconciler.onIdle}
 	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair, gate); lm.enabled() {
 		lm.tele = tele
 		idle = append(idle, lm.onIdle)
 	}
-	p.onIdle = combineIdle(idle...)
-	res = p.run(ctx)
-	if res.report == nil {
+	p.OnIdle = factory.CombineIdle(idle...)
+	res = p.Run(ctx)
+	if res.Report == nil {
 		logger.Info("shutting down")
 	}
-	return res.exitCode()
+	return exitCode(res)
 }
 
 // Process exit codes. See README.md ("Exit codes").
@@ -328,447 +329,33 @@ func resolveSlots(flagValue int, flagSet bool, cfg *config.Config) (int, error) 
 	return cfg.EffectiveSlots(), nil
 }
 
-// workResult is the terminal state of one worker.
-type workResult int
+// onceExitMessage is logged exactly once when a --once run finishes, after
+// all workers drained and idle reconciliation completed.
+const onceExitMessage = "completed single-batch run (--once); exiting"
 
-const (
-	// workMerged means the issue's PR was merged.
-	workMerged workResult = iota
-	// workHandoff means automated review reached its round limit and the
-	// Draft PR was handed off to a human as a normal outcome.
-	workHandoff
-	// workEscalated means a technical failure was escalated to a human. The
-	// open Draft PR claims the issue, so no failure cooldown applies, but a
-	// --once batch still reports it as a failure.
-	workEscalated
-	// workFailed means the worker failed, including a PR closed without
-	// merge. Continuous mode retries it after a cooldown.
-	workFailed
-	// workCanceled means shutdown interrupted the attempt.
-	workCanceled
-)
-
-// String returns a human-readable name for the result.
-func (r workResult) String() string {
-	switch r {
-	case workMerged:
-		return "merged"
-	case workHandoff:
-		return "handoff"
-	case workEscalated:
-		return "escalated"
-	case workFailed:
-		return "failed"
-	case workCanceled:
-		return "canceled"
-	}
-	return fmt.Sprintf("workResult(%d)", int(r))
-}
-
-// failed reports whether r is an operational failure for --once reporting.
-func (r workResult) failed() bool {
-	return r == workEscalated || r == workFailed
-}
-
-// workFunc processes one issue in the given slot and reports its terminal
-// result. It must return promptly once ctx is canceled and must release all
-// per-issue resources (worktree) before returning.
-type workFunc func(ctx context.Context, slot int, issue github.Issue) workResult
-
-// workerDone is sent by a worker goroutine to the coordinator when it exits.
-type workerDone struct {
-	reopenCount int
-	slot        int
-	issue       int
-	result      workResult
-}
-
-// idleResult reports one idle reconciliation pass.
-type idleResult struct {
-	// changed reports that GitHub state changed (a Feature or Milestone was
-	// closed), so continuous mode re-evaluates work immediately.
-	changed bool
-	// failed reports an operational failure (a failed query or write).
-	failed bool
-}
-
-// runResult is the outcome of pool.run.
-type runResult struct {
-	// report is present only for a normally completed single batch.
-	report *onceReport
-	// failed reports that a --once batch had an operational failure: failed
-	// discovery, a failed or escalated worker, or failed idle reconciliation.
-	failed bool
-}
-
-// exitCode maps the run outcome to the process exit code.
-func (r runResult) exitCode() int {
-	if r.failed {
+// exitCode maps the scheduler outcome to the process exit code.
+func exitCode(r factory.Result) int {
+	if r.Failed {
 		return exitFailure
 	}
 	return exitOK
 }
 
-// onceReport aggregates the single --once batch.
-type onceReport struct {
-	discoveryFailed bool
-	dispatched      int
-	succeeded       int
-	failed          int
-	idleFailed      bool
-	// quotaExhausted lists providers that reached their quota in the batch
-	// as provider@reset. A quota failure always fails the batch.
-	quotaExhausted []string
-}
-
-// anyFailed reports whether the batch had an operational failure.
-func (r *onceReport) anyFailed() bool {
-	return r.discoveryFailed || r.failed > 0 || r.idleFailed || len(r.quotaExhausted) > 0
-}
-
-// pool is a coordinator-driven bounded worker pool. All scheduling state
-// (active issues, slot occupancy, cooldowns) is owned by the coordinator
-// goroutine in run; workers communicate back only through doneCh.
-type pool struct {
-	// Coordinator-owned reopen counts at dispatch for issues merged in this run.
-	merged map[int]int
-	slots  int
-	poll   time.Duration
-	once   bool
-	logger *slog.Logger
-	// fetchClaims and fetchIssues query GitHub. They receive the pool
-	// context so shutdown cancels a pending query.
-	fetchClaims func(ctx context.Context) (map[int]string, error)
-	fetchIssues func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error)
-	work        workFunc
-	// onIdle, when non-nil, runs idle-time reconciliation while no worker is
-	// active and no new issue was dispatched. When it changed GitHub state the
-	// coordinator re-evaluates immediately. A failure only affects the --once
-	// exit code; continuous mode relies on the reconciler's own cooldowns.
-	onIdle func(ctx context.Context) idleResult
-	// now returns the current time; defaults to time.Now.
-	now func() time.Time
-	// gate, when non-nil, suspends dispatch while the coder provider is
-	// paused (continuous mode) and reports quota exhaustion under once.
-	gate *providerGate
-}
-
-// onceExitMessage is logged exactly once when a --once run finishes, after
-// all workers drained and idle reconciliation completed.
-const onceExitMessage = "completed single-batch run (--once); exiting"
-
-// run executes the coordinator loop until ctx is canceled (or, under once,
-// until the single batch finishes). It always waits for every dispatched
-// worker to return before returning itself. Under once it aggregates the
-// batch and returns the final report only after idle reconciliation, so
-// the exit log is always the last pool message. The batch retains completed
-// failures even when shutdown happens before the pool receives them.
-func (p *pool) run(ctx context.Context) runResult {
-	logger := p.logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	now := p.now
-	if now == nil {
-		now = time.Now
-	}
-	slots := p.slots
-	if slots < 1 {
-		slots = 1
-	}
-
-	active := make(map[int]int) // issue number -> slot
-	busy := make([]bool, slots+1)
-	cooldowns := make(map[int]time.Time)
-	doneCh := make(chan workerDone, slots)
-
-	batchDone := false // under once: the single batch was already attempted
-	ctxDone := ctx.Done()
-	var report onceReport
-	dispatchPaused := false // the last loop found the coder provider paused
-
-	finish := func(d workerDone) {
-		if d.result == workMerged && p.merged != nil {
-			p.merged[d.issue] = d.reopenCount
-		}
-		delete(active, d.issue)
-		busy[d.slot] = false
-		// Escalated issues keep an open Draft PR that claims them, so only
-		// plain failures cool down. Under once nothing is ever retried.
-		if d.result == workFailed && !p.once {
-			until := now().Add(p.poll)
-			cooldowns[d.issue] = until
-			logger.Warn("issue placed on cooldown after failure",
-				"slot", d.slot, "issue", d.issue, "until", until.Format(time.RFC3339))
-		}
-		switch d.result {
-		case workMerged, workHandoff:
-			report.succeeded++
-		case workFailed, workEscalated:
-			report.failed++
-		}
-		logger.Info("slot released", "slot", d.slot, "issue", d.issue,
-			"result", d.result.String(), "failed", d.result.failed(), "active", len(active))
-	}
-	result := func() runResult {
-		if !p.once {
-			return runResult{}
-		}
-		report.quotaExhausted = p.gate.exhaustedProviders()
-		res := runResult{failed: report.anyFailed()}
-		if ctx.Err() == nil {
-			res.report = &report
-		}
-		return res
-	}
-
-	for {
-		stopping := ctx.Err() != nil
-		if stopping && len(active) == 0 {
-			return result()
-		}
-		if p.once && batchDone && len(active) == 0 {
-			// The dispatched batch drained: reconcile once before exiting.
-			report.idleFailed = p.idle(ctx).failed
-			return result()
-		}
-
-		// While the coder provider is paused, neither discovery nor idle work
-		// runs: the coordinator sleeps until a worker finishes, the pause
-		// changes, the next attempt is due or shutdown. Active workers keep
-		// their slots and keep monitoring their PRs.
-		var pauseChanged <-chan struct{}
-		var pauseUntil time.Time
-		paused := false
-		if !stopping && !batchDone && len(active) < slots {
-			var ready bool
-			ready, pauseChanged, pauseUntil = p.gate.dispatchReady()
-			paused = !ready
-			switch {
-			case paused && !dispatchPaused:
-				attrs := []any{"active", len(active)}
-				if !pauseUntil.IsZero() {
-					attrs = append(attrs, "next_attempt", pauseUntil.UTC().Format(time.RFC3339))
-				}
-				logger.Info("dispatch paused: coder provider quota", attrs...)
-			case !paused && dispatchPaused:
-				logger.Info("dispatch resumed after quota pause", "active", len(active))
-			}
-			dispatchPaused = paused
-		}
-
-		// waitPoll reports whether to wake up after poll to try dispatching.
-		waitPoll := false
-		if !stopping && !batchDone && !paused && len(active) < slots {
-			dispatched, ok := p.dispatch(ctx, logger, now(), active, busy, cooldowns, doneCh)
-			if p.once {
-				batchDone = true
-				report.dispatched = dispatched
-				if !ok && ctx.Err() == nil {
-					report.discoveryFailed = true
-				}
-				if dispatched == 0 {
-					// Idle reconciliation runs only after successful discovery.
-					if ok {
-						logger.Info("no workable open issues (--once)")
-						report.idleFailed = p.idle(ctx).failed
-					}
-					return result()
-				}
-				continue
-			}
-			// Retry immediately if slots are still free and work was found;
-			// otherwise wait for the next poll tick or a finished worker.
-			if dispatched > 0 && len(active) < slots {
-				continue
-			}
-			waitPoll = len(active) < slots
-			if dispatched == 0 && ok {
-				logger.Info("no workable open issues", "active", len(active), "wait", p.poll.String())
-				if len(active) == 0 && p.idle(ctx).changed {
-					// Lifecycle work changed GitHub state: re-evaluate now.
-					continue
-				}
-			}
-		}
-
-		var tick <-chan time.Time
-		var timer *time.Timer
-		switch {
-		case waitPoll:
-			timer = time.NewTimer(p.poll)
-			tick = timer.C
-		case paused && !pauseUntil.IsZero():
-			timer = time.NewTimer(max(pauseUntil.Sub(now()), time.Millisecond))
-			tick = timer.C
-		}
-		select {
-		case d := <-doneCh:
-			finish(d)
-		case <-pauseChanged:
-		case <-tick:
-		case <-ctxDone:
-			logger.Info("shutdown requested; waiting for active workers", "active", len(active))
-			// Workers share ctx and are already canceled; stop selecting on
-			// the closed channel and keep draining doneCh until all exit.
-			ctxDone = nil
-		}
-		if timer != nil {
-			timer.Stop()
-		}
-	}
-}
-
-func (r *onceReport) logExit(logger *slog.Logger) {
+// logOnceReport logs the final --once batch line.
+func logOnceReport(logger *slog.Logger, r *factory.Report) {
 	level, code := slog.LevelInfo, exitOK
-	if r.anyFailed() {
+	if r.AnyFailed() {
 		level, code = slog.LevelError, exitFailure
 	}
 	logger.Log(context.Background(), level, onceExitMessage,
-		"dispatched", r.dispatched,
-		"succeeded", r.succeeded,
-		"failed", r.failed,
-		"discovery_failed", r.discoveryFailed,
-		"idle_failed", r.idleFailed,
-		"quota_exhausted", strings.Join(r.quotaExhausted, ","),
+		"dispatched", r.Dispatched,
+		"succeeded", r.Succeeded,
+		"failed", r.Failed,
+		"discovery_failed", r.DiscoveryFailed,
+		"idle_failed", r.IdleFailed,
+		"quota_exhausted", strings.Join(r.QuotaExhausted, ","),
 		"exit_code", code,
 	)
-}
-
-// combineIdle runs every idle step in order while ctx is live and merges
-// their results.
-func combineIdle(steps ...func(context.Context) idleResult) func(context.Context) idleResult {
-	return func(ctx context.Context) idleResult {
-		var res idleResult
-		for _, step := range steps {
-			if ctx.Err() != nil {
-				break
-			}
-			r := step(ctx)
-			res.changed = res.changed || r.changed
-			res.failed = res.failed || r.failed
-		}
-		return res
-	}
-}
-
-// idle invokes onIdle when set and ctx is still live and returns its result.
-// It must only be called with zero active workers.
-func (p *pool) idle(ctx context.Context) idleResult {
-	if p.onIdle == nil || ctx.Err() != nil {
-		return idleResult{}
-	}
-	return p.onIdle(ctx)
-}
-
-// dispatch fetches open-PR claims and workable issues once and starts up to
-// the number of free slots workers. It returns how many workers were started
-// and whether the GitHub fetches succeeded. Once ctx is canceled (including
-// during a fetch) it starts no worker and reports no successful discovery.
-func (p *pool) dispatch(
-	ctx context.Context,
-	logger *slog.Logger,
-	now time.Time,
-	active map[int]int,
-	busy []bool,
-	cooldowns map[int]time.Time,
-	doneCh chan<- workerDone,
-) (int, bool) {
-	free := len(busy) - 1 - len(active)
-	if free <= 0 {
-		return 0, true
-	}
-
-	claims, err := p.fetchClaims(ctx)
-	if ctx.Err() != nil {
-		logger.Info("discovery canceled; dispatching no work")
-		return 0, false
-	}
-	if err != nil {
-		// Never dispatch without claim info: it could duplicate an open PR.
-		p.logFetchFailure(logger, "open PR claim fetch failed", err)
-		return 0, false
-	}
-
-	exclude := make(map[int]bool, len(active)+len(cooldowns)+len(claims))
-	for n := range active {
-		exclude[n] = true
-	}
-	for n, until := range cooldowns {
-		if now.Before(until) {
-			exclude[n] = true
-		} else {
-			delete(cooldowns, n)
-		}
-	}
-	claimed := make([]int, 0, len(claims))
-	for n := range claims {
-		if !exclude[n] {
-			claimed = append(claimed, n)
-		}
-		exclude[n] = true
-	}
-	sort.Ints(claimed)
-	for _, n := range claimed {
-		logger.Debug("issue already has an open PR; skipping", "issue", n, "pr_url", claims[n])
-	}
-
-	issues, err := p.fetchIssues(ctx, exclude, free)
-	if ctx.Err() != nil {
-		logger.Info("discovery canceled; dispatching no work")
-		return 0, false
-	}
-	if err != nil {
-		p.logFetchFailure(logger, "issue fetch failed", err)
-		return 0, false
-	}
-
-	started := 0
-	for _, issue := range issues {
-		if started >= free || ctx.Err() != nil {
-			break
-		}
-		if exclude[issue.Number] {
-			continue
-		}
-		slot := 0
-		for s := 1; s < len(busy); s++ {
-			if !busy[s] {
-				slot = s
-				break
-			}
-		}
-		if slot == 0 {
-			break
-		}
-		busy[slot] = true
-		active[issue.Number] = slot
-		exclude[issue.Number] = true
-		started++
-
-		logger.Info("picked issue",
-			"slot", slot,
-			"issue", issue.Number,
-			"title", issue.Title,
-			"labels", issue.LabelNames(),
-			"milestone", issue.MilestoneTitle(),
-		)
-		go func(slot int, issue github.Issue) {
-			doneCh <- workerDone{slot: slot, issue: issue.Number, reopenCount: issue.ReopenCount, result: p.work(ctx, slot, issue)}
-		}(slot, issue)
-	}
-	return started, true
-}
-
-// logFetchFailure logs a failed discovery fetch. Only continuous mode schedules
-// a retry after the poll interval, so only it announces a backoff; --once
-// never retries and must not promise one.
-func (p *pool) logFetchFailure(logger *slog.Logger, msg string, err error) {
-	if p.once {
-		logger.Error(msg+" (--once); not retrying", "err", err)
-		return
-	}
-	logger.Error(msg+"; backing off", "err", err, "wait", p.poll.String())
 }
 
 // issueWorker holds the dependencies used to process a single issue inside an
@@ -795,12 +382,12 @@ type issueWorker struct {
 // run prepares the issue's worktree, runs the coder in it, publishes the PR
 // from the host if needed, optionally runs the Draft PR review/fix loop, and
 // waits for the PR to merge or close. The worktree is always removed before
-// run returns. It reports workMerged when the PR was merged, workHandoff when
-// review reached its round limit with a complete human handoff, workEscalated
+// run returns. It reports factory.WorkMerged when the PR was merged, factory.WorkHandoff when
+// review reached its round limit with a complete human handoff, factory.WorkEscalated
 // when a technical failure was escalated to a human (the open Draft PR
-// prevents duplicate pickup, so no failure cooldown is needed), workCanceled
-// when shutdown interrupts processing, and workFailed for other failures.
-func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) workResult {
+// prevents duplicate pickup, so no failure cooldown is needed), factory.WorkCanceled
+// when shutdown interrupts processing, and factory.WorkFailed for other failures.
+func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) factory.WorkResult {
 	base := w.logger
 	if base == nil {
 		base = slog.Default()
@@ -816,16 +403,16 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 
 // process is the body of run: it works on issue until the worker reaches a
 // terminal result.
-func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue github.Issue) workResult {
+func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue github.Issue) factory.WorkResult {
 	tr := traceFrom(ctx)
 	if ctx.Err() != nil {
-		return workCanceled
+		return factory.WorkCanceled
 	}
 
 	prompt, err := buildPrompt(w.cfg, w.repoRoot, &issue)
 	if err != nil {
 		logger.Error("failed to build prompt", "err", err)
-		return workFailed
+		return factory.WorkFailed
 	}
 
 	dir, err := w.wm.Prepare(ctx, issue.Number)
@@ -876,7 +463,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	if resp.Status != "success" {
 		logger.Warn("coder did not produce a mergeable PR", "status", resp.Status)
-		return workFailed
+		return factory.WorkFailed
 	}
 
 	pub, res, stop := w.publishIssue(ctx, logger, &issue, prompt, dir, coder, resp)
@@ -900,15 +487,15 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
 	switch outcome {
 	case monitorMerged:
-		return workMerged
+		return factory.WorkMerged
 	case monitorHandoff:
-		return workHandoff
+		return factory.WorkHandoff
 	case monitorEscalated:
-		return workEscalated
+		return factory.WorkEscalated
 	case monitorCanceled:
-		return workCanceled
+		return factory.WorkCanceled
 	}
-	return workFailed
+	return factory.WorkFailed
 }
 
 // issuePublication is the published PR of an issue run.
@@ -925,11 +512,11 @@ type issuePublication struct {
 // hands the issue to a supplied or host-created PR through publish.
 // Issue-specific policy stays here: the Draft stage follows the configured
 // review, an unresolved conflict on a supplied PR is escalated to a human, and
-// every outcome maps to a workResult. stop reports that the worker is finished
+// every outcome maps to a factory.WorkResult. stop reports that the worker is finished
 // with the returned result.
 func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string,
 	coder *runner.SubprocessCoder, resp *runner.CoderResult,
-) (pub issuePublication, result workResult, stop bool) {
+) (pub issuePublication, result factory.WorkResult, stop bool) {
 	tr := traceFrom(ctx)
 	prURL := deref(resp.PRUrl)
 	branch := deref(resp.Branch)
@@ -939,7 +526,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	// omitted branch is carried consistently into publication and fixes.
 	if ctx.Err() != nil {
 		logger.Info("shutdown requested; skipping publication")
-		return pub, workCanceled, true
+		return pub, factory.WorkCanceled, true
 	}
 	tr.stage(store.StagePublishingPR)
 	draft := reviewEnabled(w.cfg)
@@ -970,10 +557,10 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		return pub, w.issueGateResult(ctx, logger, published, repairer, prURL), true
 	case errors.Is(published.err, errPRWatched) && published.supplied:
 		logger.Error("cannot acquire verified PR for conflict checks", "pr_url", published.url)
-		return pub, workFailed, true
+		return pub, factory.WorkFailed, true
 	case errors.Is(published.err, errPRWatched):
 		logger.Error("cannot acquire published PR for monitoring", "pr_url", published.url)
-		return pub, workFailed, true
+		return pub, factory.WorkFailed, true
 	case published.err != nil:
 		return pub, workError(logger, "failed to publish PR from host", published.err, "branch", branch), true
 	case published.supplied:
@@ -989,86 +576,86 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 // worker result. A supplied PR is already visible to humans and claims the
 // issue, so it is escalated instead of retried; without a PR nothing is
 // written to GitHub and the failure cooldown applies.
-func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, published publication, repairer *conflictRepairer, reportedPR string) workResult {
+func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, published publication, repairer *conflictRepairer, reportedPR string) factory.WorkResult {
 	switch published.gate {
 	case gateCanceled:
 		logger.Info("shutdown requested; skipping publication")
-		return workCanceled
+		return factory.WorkCanceled
 	case gatePaused:
 		// A provider quota stopped the repair without waiting (--once). Nothing
 		// was reported; a supplied PR keeps claiming the issue.
 		logger.Warn("conflict repair stopped by provider quota; withholding publication", "pr_url", reportedPR)
 		if published.supplied {
-			return workEscalated
+			return factory.WorkEscalated
 		}
-		return workFailed
+		return factory.WorkFailed
 	case gateHeadUnconfirmed, gateBlocked:
-		return workEscalated
+		return factory.WorkEscalated
 	case gateEnded:
 		logger.Info("supplied PR reached a terminal state; stopping", "pr_url", published.url, "outcome", repairer.ended)
 		if repairer.ended == monitorMerged {
-			return workMerged
+			return factory.WorkMerged
 		}
-		return workFailed
+		return factory.WorkFailed
 	}
 	if published.supplied {
 		report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
 		report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
-		return workEscalated
+		return factory.WorkEscalated
 	}
 	logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
-	return workFailed
+	return factory.WorkFailed
 }
 
 // workError classifies the operation's own error so cleanup and later
 // cancellation cannot change an attempt's outcome.
-func workError(logger *slog.Logger, message string, err error, attrs ...any) workResult {
+func workError(logger *slog.Logger, message string, err error, attrs ...any) factory.WorkResult {
 	if errors.Is(err, context.Canceled) {
 		logger.Info("worker stopped by shutdown", append(attrs, "operation", message, "err", err)...)
-		return workCanceled
+		return factory.WorkCanceled
 	}
 	logger.Error(message, append(attrs, "err", err)...)
-	return workFailed
+	return factory.WorkFailed
 }
 
 // reviewWorkResult maps the outcome of the Draft review loop to the worker
 // result. It reports done=false only for reviewApproved, after which the
 // worker waits for the merge.
-func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, logger *slog.Logger) (workResult, bool) {
+func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, logger *slog.Logger) (factory.WorkResult, bool) {
 	switch outcome {
 	case reviewApproved:
 		return 0, false
 	case reviewMerged:
 		logger.Info("PR merged during automated review", "pr_url", prURL)
-		return workMerged, true
+		return factory.WorkMerged, true
 	case reviewClosed:
 		// Like a PR closed while waiting for merge: the issue is free
 		// again and is retried after the failure cooldown.
 		logger.Warn("PR closed without merge during automated review", "pr_url", prURL)
-		return workFailed, true
+		return factory.WorkFailed, true
 	case reviewPaused:
 		// A provider quota stopped the review without waiting (--once).
 		// Nothing was reported and the open Draft PR still claims the
 		// issue, so release the slot without a failure cooldown; --once
 		// still reports it as a failure.
 		logger.Warn("review stopped by provider quota; leaving Draft PR for a later run; releasing slot", "pr_url", prURL)
-		return workEscalated, true
+		return factory.WorkEscalated, true
 	case reviewEscalated:
 		// The open Draft PR claims the issue, so it is not picked up
 		// again; release the slot without a failure cooldown.
 		if loop.handedOff() {
 			logger.Info("review round limit reached; handed off to human; releasing slot", "pr_url", prURL)
-			return workHandoff, true
+			return factory.WorkHandoff, true
 		}
 		logger.Warn("review stopped after a technical failure; releasing slot",
 			"pr_url", prURL, "reason", loop.escalation)
-		return workEscalated, true
+		return factory.WorkEscalated, true
 	case reviewCanceled:
 		logger.Info("shutdown requested; review loop stopped", "pr_url", prURL)
-		return workCanceled, true
+		return factory.WorkCanceled, true
 	}
 	logger.Error("unknown review outcome", "pr_url", prURL, "outcome", outcome)
-	return workFailed, true
+	return factory.WorkFailed, true
 }
 
 // newRepairer returns the conflict repairer for the issue branch in dir. Its

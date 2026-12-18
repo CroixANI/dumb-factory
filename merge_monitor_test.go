@@ -357,7 +357,7 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 	for attempt := 2; attempt <= maxConflictRepairs; attempt++ {
 		e.conflicts[e.head] = true
 		old := e.head
-		if got := c.onIdle(ctx); !got.changed || got.failed {
+		if got := c.onIdle(ctx); !got.Changed || got.Failed {
 			t.Fatalf("attempt %d: result=%+v reports=%v", attempt, got, reports)
 		}
 		if want := "attempt " + strconv.Itoa(attempt) + "/"; !strings.Contains(e.coderPrompts[attempt-1], want) {
@@ -366,14 +366,14 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		lastHead = old
 	}
 	e.conflicts[e.head] = true
-	if got := c.onIdle(ctx); got.changed || !got.failed || len(reports) != 1 || reports[0] != conflictRepairsExhausted {
+	if got := c.onIdle(ctx); got.Changed || !got.Failed || len(reports) != 1 || reports[0] != conflictRepairsExhausted {
 		t.Fatalf("exhausted: result=%+v reports=%v", got, reports)
 	}
 
 	// An unrelated human push must not replace the known head, even if the
 	// next checkout would match the new snapshot.
 	e.head = publishedSHA(5)
-	if got := c.onIdle(ctx); got.changed || !got.failed || len(reports) != 2 || reports[1] != conflictUnsafe {
+	if got := c.onIdle(ctx); got.Changed || !got.Failed || len(reports) != 2 || reports[1] != conflictUnsafe {
 		t.Fatalf("external head: result=%+v reports=%v", got, reports)
 	}
 	if len(e.coderPrompts) != maxConflictRepairs || len(e.pushes) != maxConflictRepairs-1 {
@@ -432,7 +432,7 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 	}
 	res := c.onIdle(ctx)
 	state := registry.acquire(s.URL)
-	if !res.failed || res.changed || len(reports) != 0 || state == nil || state.repairs != maxConflictRepairs-1 || len(e.coderPrompts) != 0 {
+	if !res.Failed || res.Changed || len(reports) != 0 || state == nil || state.repairs != maxConflictRepairs-1 || len(e.coderPrompts) != 0 {
 		t.Fatalf("idle result=%+v reports=%v state=%+v coder calls=%d", res, reports, state, len(e.coderPrompts))
 	}
 	registry.release(s.URL)
@@ -697,7 +697,7 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 		},
 	}
 	res := c.onIdle(context.Background())
-	if !res.changed || res.failed {
+	if !res.Changed || res.Failed {
 		t.Fatalf("result = %+v", res)
 	}
 	if len(repaired) != 1 || repaired[0] != prs[0].URL || len(reported) != 0 {
@@ -709,7 +709,7 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 
 	// The same head is not attempted twice.
 	repaired = nil
-	if res := c.onIdle(context.Background()); res.changed || len(repaired) != 0 {
+	if res := c.onIdle(context.Background()); res.Changed || len(repaired) != 0 {
 		t.Fatalf("second pass repaired %v", repaired)
 	}
 }
@@ -731,18 +731,18 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 			return true
 		},
 	}
-	if res := c.onIdle(context.Background()); !res.failed || len(reported) != 1 {
+	if res := c.onIdle(context.Background()); !res.Failed || len(reported) != 1 {
 		t.Fatalf("res=%+v reported=%v", res, reported)
 	}
 
 	c.listOpen = func(context.Context) ([]github.PullRequest, error) { return nil, errors.New("rate limited") }
-	if res := c.onIdle(context.Background()); !res.failed || res.changed {
+	if res := c.onIdle(context.Background()); !res.Failed || res.Changed {
 		t.Fatalf("listing failure: %+v", res)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if res := c.onIdle(ctx); res.failed {
+	if res := c.onIdle(ctx); res.Failed {
 		t.Fatal("cancellation reported as failure")
 	}
 }
@@ -799,8 +799,8 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 				},
 			}
 			p := newTestPool(&fakeGitHub{}, 1, true, nil)
-			p.onIdle = c.onIdle
-			if got := p.run(ctx).exitCode(); got != tc.wantExit {
+			p.OnIdle = c.onIdle
+			if got := exitCode(p.Run(ctx)); got != tc.wantExit {
 				t.Errorf("exit code = %d, want %d", got, tc.wantExit)
 			}
 			run := runForIssue(t, env.runs(), pr.Number)
@@ -906,13 +906,13 @@ func TestConflictReconcilerRetriesStaleConflictOnSameHead(t *testing.T) {
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
 	}
-	if res := c.onIdle(context.Background()); res.changed || res.failed {
+	if res := c.onIdle(context.Background()); res.Changed || res.Failed {
 		t.Fatalf("stale pass: %+v", res)
 	}
-	if res := c.onIdle(context.Background()); !res.changed || calls != 2 {
+	if res := c.onIdle(context.Background()); !res.Changed || calls != 2 {
 		t.Fatalf("real conflict pass: res=%+v calls=%d", res, calls)
 	}
-	if res := c.onIdle(context.Background()); res.changed || calls != 2 {
+	if res := c.onIdle(context.Background()); res.Changed || calls != 2 {
 		t.Fatalf("handled head repaired again: res=%+v calls=%d", res, calls)
 	}
 }
@@ -946,7 +946,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 			return ctx.Err()
 		},
 	}
-	if res := c.onIdle(context.Background()); !res.changed || repaired != 1 || reads != 3 {
+	if res := c.onIdle(context.Background()); !res.Changed || repaired != 1 || reads != 3 {
 		t.Fatalf("res=%+v repaired=%d reads=%d", res, repaired, reads)
 	}
 	if len(sleeps) != 2 || sleeps[0] != time.Second || sleeps[1] != 2*time.Second {
@@ -957,7 +957,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 	reads, repaired = 0, 0
 	results = []string{"UNKNOWN"}
 	c.attempted = nil
-	if res := c.onIdle(context.Background()); res.changed || repaired != 0 || reads != reconcileUnknownReads {
+	if res := c.onIdle(context.Background()); res.Changed || repaired != 0 || reads != reconcileUnknownReads {
 		t.Fatalf("res=%+v repaired=%d reads=%d", res, repaired, reads)
 	}
 
@@ -970,18 +970,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 		reads++
 		return merged, nil
 	}
-	if res := c.onIdle(context.Background()); res.changed || repaired != 0 || reads != 1 {
+	if res := c.onIdle(context.Background()); res.Changed || repaired != 0 || reads != 1 {
 		t.Fatalf("merged: res=%+v repaired=%d reads=%d", res, repaired, reads)
-	}
-}
-
-func TestCombineIdle(t *testing.T) {
-	calls := 0
-	step := func(r idleResult) func(context.Context) idleResult {
-		return func(context.Context) idleResult { calls++; return r }
-	}
-	got := combineIdle(step(idleResult{changed: true}), step(idleResult{failed: true}))(context.Background())
-	if !got.changed || !got.failed || calls != 2 {
-		t.Fatalf("got=%+v calls=%d", got, calls)
 	}
 }

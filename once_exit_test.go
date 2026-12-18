@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -20,11 +21,11 @@ import (
 // batch into one exit code, logs it with the final exit message after idle
 // reconciliation and never retries.
 func TestOnceAggregateExitCode(t *testing.T) {
-	merged := func(github.Issue) workResult { return workMerged }
+	merged := func(github.Issue) factory.WorkResult { return factory.WorkMerged }
 	for _, tc := range []struct {
 		name     string
 		gh       *fakeGitHub
-		result   func(github.Issue) workResult
+		result   func(github.Issue) factory.WorkResult
 		idleFail bool
 		wantRuns int
 		wantIdle int
@@ -41,31 +42,31 @@ func TestOnceAggregateExitCode(t *testing.T) {
 		},
 		{
 			name: "review handoff", gh: &fakeGitHub{issues: []int{1}},
-			result:   func(github.Issue) workResult { return workHandoff },
+			result:   func(github.Issue) factory.WorkResult { return factory.WorkHandoff },
 			wantRuns: 1, wantIdle: 1, wantCode: exitOK, wantLog: []string{"succeeded=1", "failed=0"},
 		},
 		{
 			name: "canceled worker", gh: &fakeGitHub{issues: []int{1}},
-			result:   func(github.Issue) workResult { return workCanceled },
+			result:   func(github.Issue) factory.WorkResult { return factory.WorkCanceled },
 			wantRuns: 1, wantIdle: 1, wantCode: exitOK, wantLog: []string{"succeeded=0", "failed=0"},
 		},
 		{
 			name: "mixed", gh: &fakeGitHub{issues: []int{1, 2}},
-			result: func(i github.Issue) workResult {
+			result: func(i github.Issue) factory.WorkResult {
 				if i.Number == 2 {
-					return workFailed
+					return factory.WorkFailed
 				}
-				return workMerged
+				return factory.WorkMerged
 			},
 			wantRuns: 2, wantIdle: 1, wantCode: exitFailure, wantLog: []string{"succeeded=1", "failed=1"},
 		},
 		{
 			name: "escalated", gh: &fakeGitHub{issues: []int{1, 2}},
-			result: func(i github.Issue) workResult {
+			result: func(i github.Issue) factory.WorkResult {
 				if i.Number == 1 {
-					return workEscalated
+					return factory.WorkEscalated
 				}
-				return workMerged
+				return factory.WorkMerged
 			},
 			wantRuns: 2, wantIdle: 1, wantCode: exitFailure, wantLog: []string{"succeeded=1", "failed=1"},
 		},
@@ -88,31 +89,31 @@ func TestOnceAggregateExitCode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var runs atomic.Int32
-			p := newTestPool(tc.gh, 2, true, func(_ context.Context, _ int, issue github.Issue) workResult {
+			p := newTestPool(tc.gh, 2, true, func(_ context.Context, _ int, issue github.Issue) factory.WorkResult {
 				runs.Add(1)
 				return tc.result(issue)
 			})
-			p.poll = time.Hour // a retry would hang the test
+			p.Poll = time.Hour // a retry would hang the test
 			buf, logger := capturePool(p)
 			var idleCalls int
-			p.onIdle = func(context.Context) idleResult {
+			p.OnIdle = func(context.Context) factory.IdleResult {
 				idleCalls++
 				logger.Info("idle-marker")
-				return idleResult{failed: tc.idleFail}
+				return factory.IdleResult{Failed: tc.idleFail}
 			}
 
-			var res runResult
+			var res factory.Result
 			done := make(chan struct{})
-			go func() { res = p.run(context.Background()); close(done) }()
+			go func() { res = p.Run(context.Background()); close(done) }()
 			waitDone(t, done)
 
-			if got := res.exitCode(); got != tc.wantCode {
+			if got := exitCode(res); got != tc.wantCode {
 				t.Errorf("exit code = %d, want %d", got, tc.wantCode)
 			}
-			if res.report == nil {
+			if res.Report == nil {
 				t.Fatal("missing batch report")
 			}
-			res.report.logExit(logger)
+			logOnceReport(logger, res.Report)
 			if got := int(runs.Load()); got != tc.wantRuns {
 				t.Errorf("worker runs = %d, want %d", got, tc.wantRuns)
 			}
@@ -158,25 +159,25 @@ func TestOnceAggregateExitCode(t *testing.T) {
 func TestOnceCancellationIsNotAFailure(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2}}
 	started := make(chan struct{}, 2)
-	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, _ github.Issue) workResult {
+	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, _ github.Issue) factory.WorkResult {
 		started <- struct{}{}
 		<-ctx.Done()
-		return workCanceled
+		return factory.WorkCanceled
 	})
-	p.onIdle = func(context.Context) idleResult {
+	p.OnIdle = func(context.Context) factory.IdleResult {
 		t.Error("idle ran after cancellation")
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	var res runResult
+	var res factory.Result
 	done := make(chan struct{})
-	go func() { res = p.run(ctx); close(done) }()
+	go func() { res = p.Run(ctx); close(done) }()
 	<-started
 	<-started
 	cancel()
 	waitDone(t, done)
-	if res.report != nil || res.exitCode() != exitOK {
-		t.Errorf("result = %+v (exit %d), want no exit log and exit 0", res, res.exitCode())
+	if res.Report != nil || exitCode(res) != exitOK {
+		t.Errorf("result = %+v (exit %d), want no exit log and exit 0", res, exitCode(res))
 	}
 }
 
@@ -199,12 +200,12 @@ func (h logCallback) WithAttrs(attrs []slog.Attr) slog.Handler {
 func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		result workResult
+		result factory.WorkResult
 		quota  bool
 	}{
-		{"failure", workFailed, false},
-		{"technical escalation", workEscalated, false},
-		{"recorded quota", workCanceled, true},
+		{"failure", factory.WorkFailed, false},
+		{"technical escalation", factory.WorkEscalated, false},
+		{"recorded quota", factory.WorkCanceled, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -215,10 +216,10 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 			completed := make(chan struct{})
 			gate := newProviderGate(nil, nil, true, "claude", discardLogger())
 			p := newTestPool(&fakeGitHub{issues: []int{1, 2, 3}}, 3, true,
-				func(ctx context.Context, _ int, issue github.Issue) workResult {
+				func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
 					switch issue.Number {
 					case 1:
-						return workHandoff
+						return factory.WorkHandoff
 					case 2:
 						<-paused
 						if tc.quota {
@@ -228,82 +229,32 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 						return tc.result
 					default:
 						<-ctx.Done()
-						return workCanceled
+						return factory.WorkCanceled
 					}
 				})
-			p.gate = gate
+			p.Gate = gate
 			buf, logger := capturePool(p)
-			p.logger = slog.New(logCallback{Handler: logger.Handler(), onLog: func(record slog.Record) {
+			p.Logger = slog.New(logCallback{Handler: logger.Handler(), onLog: func(record slog.Record) {
 				if record.Message == "slot released" && ctx.Err() == nil {
 					close(paused)
 					<-ctx.Done()
 				}
 			}})
-			p.onIdle = func(context.Context) idleResult {
+			p.OnIdle = func(context.Context) factory.IdleResult {
 				t.Error("idle ran after cancellation")
-				return idleResult{}
+				return factory.IdleResult{}
 			}
-			var res runResult
+			var res factory.Result
 			done := make(chan struct{})
-			go func() { res = p.run(ctx); close(done) }()
+			go func() { res = p.Run(ctx); close(done) }()
 			waitDone(t, completed)
 			cancel()
 			waitDone(t, done)
-			if res.report != nil || res.exitCode() != exitFailure {
-				t.Errorf("result = %+v (exit %d), want no summary and exit 1", res, res.exitCode())
+			if res.Report != nil || exitCode(res) != exitFailure {
+				t.Errorf("result = %+v (exit %d), want no summary and exit 1", res, exitCode(res))
 			}
 			if logs := logText(buf); strings.Count(logs, "slot released") != 3 {
 				t.Errorf("expected three released slots:\n%s", logs)
-			}
-		})
-	}
-}
-
-// TestContinuousModeRetriesUnchanged checks that continuous mode still cools
-// down failed issues, never cools down escalated ones (their open Draft PR
-// claims them) and never reports a failure exit code on shutdown.
-func TestContinuousModeRetriesUnchanged(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		result    workResult
-		wantRetry bool
-	}{
-		{"failed cools down", workFailed, false},
-		{"escalated without cooldown", workEscalated, true},
-		{"handoff without cooldown", workHandoff, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			gh := &fakeGitHub{issues: []int{10}}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			var runs atomic.Int32
-			second := make(chan struct{})
-			p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) workResult {
-				if runs.Add(1) == 2 {
-					close(second)
-				}
-				return tc.result
-			})
-			p.poll = 20 * time.Millisecond
-			frozen := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-			p.now = func() time.Time { return frozen } // a cooldown never expires
-
-			var res runResult
-			done := make(chan struct{})
-			go func() { res = p.run(ctx); close(done) }()
-			retried := false
-			select {
-			case <-second:
-				retried = true
-			case <-time.After(200 * time.Millisecond):
-			}
-			cancel()
-			waitDone(t, done)
-			if retried != tc.wantRetry {
-				t.Errorf("retried = %v, want %v (runs=%d)", retried, tc.wantRetry, runs.Load())
-			}
-			if res.report != nil || res.exitCode() != exitOK {
-				t.Errorf("continuous result = %+v (exit %d), want exit 0", res, res.exitCode())
 			}
 		})
 	}

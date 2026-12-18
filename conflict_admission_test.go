@@ -45,7 +45,7 @@ func assertIdleRepairDeferred(t *testing.T, pr github.PullRequest, sleeps int, s
 			return true
 		},
 	}
-	if res := c.onIdle(context.Background()); res.changed || res.failed {
+	if res := c.onIdle(context.Background()); res.Changed || res.Failed {
 		t.Errorf("idle result = %+v, want deferral", res)
 	}
 	if reads != len(snapshots) || waits != sleeps {
@@ -161,7 +161,7 @@ func TestConflictReconcilerValidatesArchiveMilestone(t *testing.T) {
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
 	}
-	if res := c.onIdle(context.Background()); !res.changed || res.failed || repairs != 1 {
+	if res := c.onIdle(context.Background()); !res.Changed || res.Failed || repairs != 1 {
 		t.Errorf("valid archive PR: result = %+v, repairs = %d", res, repairs)
 	}
 }
@@ -217,7 +217,7 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 			if mergeable == "UNKNOWN" {
 				wantReports, wantReads, wantWaits = 0, 2, 1
 			}
-			if res := c.onIdle(context.Background()); res.changed || res.failed != (wantReports == 1) ||
+			if res := c.onIdle(context.Background()); res.Changed || res.Failed != (wantReports == 1) ||
 				len(reports) != wantReports || reads != wantReads || waits != wantWaits {
 				t.Fatalf("first pass = %+v, reports = %v, reads = %d, waits = %d", res, reports, reads, waits)
 			}
@@ -226,7 +226,7 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 			if mergeable == "UNKNOWN" {
 				external := current
 				current = idleSnapshot(pr, "CONFLICTING")
-				if res := c.onIdle(context.Background()); res.changed || res.failed || len(reports) != 0 {
+				if res := c.onIdle(context.Background()); res.Changed || res.Failed || len(reports) != 0 {
 					t.Fatalf("stale factory head = %+v, reports = %v", res, reports)
 				}
 				wantRefReads++
@@ -241,10 +241,10 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 			// The listing and live snapshot now agree with the branch ref.
 			pr.HeadSHA = current.HeadSHA
 			current.Mergeable = "CONFLICTING"
-			if res := c.onIdle(context.Background()); res.changed || res.failed != (wantReports == 0) {
+			if res := c.onIdle(context.Background()); res.Changed || res.Failed != (wantReports == 0) {
 				t.Fatalf("second pass = %+v, reports = %v", res, reports)
 			}
-			if res := c.onIdle(context.Background()); res.changed || res.failed ||
+			if res := c.onIdle(context.Background()); res.Changed || res.Failed ||
 				len(reports) != 1 || reports[0] != conflictUnsafe || refReads != wantRefReads {
 				t.Fatalf("third pass = %+v, reports = %v, ref reads = %d, want %d", res, reports, refReads, wantRefReads)
 			}
@@ -272,14 +272,14 @@ func TestConflictReconcilerRemembersExternalHeadWhenLabelsChange(t *testing.T) {
 		},
 	}
 
-	if res := c.onIdle(context.Background()); res.changed || res.failed || len(reports) != 0 {
+	if res := c.onIdle(context.Background()); res.Changed || res.Failed || len(reports) != 0 {
 		t.Fatalf("mismatched labels: result = %+v, reports = %v", res, reports)
 	}
 
 	// Once the listing catches up on both fields, the recorded external
 	// head still blocks the repair and can be reported.
 	pr.HeadSHA, pr.Labels = current.HeadSHA, current.Labels
-	if res := c.onIdle(context.Background()); res.changed || !res.failed ||
+	if res := c.onIdle(context.Background()); res.Changed || !res.Failed ||
 		len(reports) != 1 || reports[0] != conflictUnsafe {
 		t.Fatalf("matching new listing: result = %+v, reports = %v", res, reports)
 	}
@@ -310,14 +310,14 @@ func TestConflictReconcilerRetainsFirstEligibleHeadBeforeConflict(t *testing.T) 
 				},
 			}
 
-			if res := c.onIdle(context.Background()); res.changed || res.failed || len(reports) != 0 {
+			if res := c.onIdle(context.Background()); res.Changed || res.Failed || len(reports) != 0 {
 				t.Fatalf("first pass = %+v, reports = %v", res, reports)
 			}
 
 			// A human pushes between passes, so the listing and snapshot
 			// agree on a different head the next time we read them.
 			pr.HeadSHA, mergeable = publishedSHA(1), "CONFLICTING"
-			if res := c.onIdle(context.Background()); res.changed || !res.failed ||
+			if res := c.onIdle(context.Background()); res.Changed || !res.Failed ||
 				len(reports) != 1 || reports[0] != conflictUnsafe {
 				t.Fatalf("after external push = %+v, reports = %v", res, reports)
 			}
@@ -365,7 +365,7 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 					return true
 				},
 			}
-			if res := c.onIdle(context.Background()); res.changed || res.failed {
+			if res := c.onIdle(context.Background()); res.Changed || res.Failed {
 				t.Fatalf("idle result = %+v, want deferral", res)
 			}
 
@@ -548,13 +548,13 @@ func TestConflictReconcilerConfirmsPushedHeadDespiteChangedLabels(t *testing.T) 
 			return true
 		},
 	}
-	if res := c.onIdle(context.Background()); res.changed || res.failed || len(reports) != 0 {
+	if res := c.onIdle(context.Background()); res.Changed || res.Failed || len(reports) != 0 {
 		t.Fatalf("new head with changed labels = %+v, reports = %v", res, reports)
 	}
 
 	pr.Labels = current.Labels
 	current.HeadSHA = previous
-	if res := c.onIdle(context.Background()); res.changed || !res.failed ||
+	if res := c.onIdle(context.Background()); res.Changed || !res.Failed ||
 		len(reports) != 1 || reports[0] != conflictUnsafe {
 		t.Fatalf("head reverted after confirmation = %+v, reports = %v", res, reports)
 	}
@@ -599,14 +599,14 @@ func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
 	}
 
 	labelsChanged = true
-	if res := c.onIdle(context.Background()); res.changed || res.failed || repairs != 0 || len(reports) != 0 ||
+	if res := c.onIdle(context.Background()); res.Changed || res.Failed || repairs != 0 || len(reports) != 0 ||
 		reads != 1 || waits != 0 {
 		t.Fatalf("pending head with changed labels = %+v, reads = %d, waits = %d, repairs = %d, reports = %v",
 			res, reads, waits, repairs, reports)
 	}
 	labelsChanged, reads = false, 0
 
-	if res := c.onIdle(context.Background()); res.changed || res.failed || repairs != 0 || len(reports) != 0 ||
+	if res := c.onIdle(context.Background()); res.Changed || res.Failed || repairs != 0 || len(reports) != 0 ||
 		reads != len(previousHeadRetryDelays)+1 || waits != len(previousHeadRetryDelays) {
 		t.Fatalf("pending head = %+v, reads = %d, waits = %d, repairs = %d, reports = %v", res, reads, waits, repairs, reports)
 	}
@@ -614,18 +614,18 @@ func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
 	freshHead = expected
 	for pass := 0; pass < 2; pass++ {
 		// The listing can still lag after the snapshot confirms the push.
-		if res := c.onIdle(context.Background()); res.changed || res.failed || repairs != 0 || len(reports) != 0 {
+		if res := c.onIdle(context.Background()); res.Changed || res.Failed || repairs != 0 || len(reports) != 0 {
 			t.Fatalf("listing lag = %+v, repairs = %d, reports = %v", res, repairs, reports)
 		}
 	}
 
 	pr.HeadSHA = expected
-	if res := c.onIdle(context.Background()); res.changed || res.failed || repairs != 1 || len(reports) != 0 {
+	if res := c.onIdle(context.Background()); res.Changed || res.Failed || repairs != 1 || len(reports) != 0 {
 		t.Fatalf("confirmed head = %+v, repairs = %d, reports = %v", res, repairs, reports)
 	}
 
 	pr.HeadSHA, freshHead = previous, previous
-	if res := c.onIdle(context.Background()); res.changed || !res.failed || repairs != 1 ||
+	if res := c.onIdle(context.Background()); res.Changed || !res.Failed || repairs != 1 ||
 		len(reports) != 1 || reports[0] != conflictUnsafe || waits != len(previousHeadRetryDelays) {
 		t.Errorf("reverted head = %+v, waits = %d, repairs = %d, reports = %v", res, waits, repairs, reports)
 	}
