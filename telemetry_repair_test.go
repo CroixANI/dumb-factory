@@ -27,13 +27,13 @@ func TestRepairRunTerminalStatus(t *testing.T) {
 		status   store.Status
 		stage    store.Stage
 	}{
-		{"repaired", 11, false, conflictAction{head: "abc"}, nil, store.StatusSucceeded, store.StageCompleted},
+		{"repaired before shutdown", 11, true, conflictAction{head: "abc"}, nil, store.StatusSucceeded, store.StageCompleted},
 		{"merged", 12, false, conflictAction{stop: true, outcome: monitorMerged}, nil, store.StatusSucceeded, store.StageCompleted},
 		{"unsafe escalation", 13, false, conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil, store.StatusEscalated, store.StageEscalated},
 		{"review hand-off", 14, false, conflictAction{stop: true, outcome: monitorHandoff}, nil, store.StatusEscalated, store.StageEscalated},
 		{"closed", 15, false, conflictAction{stop: true, outcome: monitorClosed}, nil, store.StatusFailed, store.StageFailed},
-		{"error", 16, false, conflictAction{}, errRepairSkipped, store.StatusFailed, store.StageFailed},
-		{"shutdown", 17, true, conflictAction{stop: true, outcome: monitorCanceled}, nil, store.StatusInterrupted, store.StageCoding},
+		{"error before shutdown", 16, true, conflictAction{}, errRepairSkipped, store.StatusFailed, store.StageFailed},
+		{"shutdown error", 17, false, conflictAction{}, context.Canceled, store.StatusInterrupted, store.StageCoding},
 		{"shutdown without outcome", 18, true, conflictAction{}, nil, store.StatusInterrupted, store.StageCoding},
 		{"canceled outcome", 19, false, conflictAction{stop: true, outcome: monitorCanceled}, nil, store.StatusInterrupted, store.StageCoding},
 	}
@@ -112,7 +112,7 @@ func TestMergeWaitExcludesConflictRepairTime(t *testing.T) {
 	}
 	now.Add(int64(2 * time.Minute))
 	end("merged")
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	run := runForIssue(t, env.runs(), 21)
 	if len(run.Steps) != 2 {
@@ -167,7 +167,7 @@ func TestImplementBehindActivePauseRecordsWait(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("implementation did not resume after the pause")
 	}
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	run := runForIssue(t, env.runs(), 31)
 	if len(run.Steps) != 1 {
@@ -215,7 +215,7 @@ func TestSlotWaitingBehindPauseIsListed(t *testing.T) {
 	if _, err := tracedCoderRun(ctx, coder, roleImplementation, "claude", "p", "d"); err != nil {
 		t.Fatal(err)
 	}
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	run := runForIssue(t, env.runs(), 41)
 	if len(run.Steps) != 1 || run.Steps[0].WaitMS != time.Hour.Milliseconds() {

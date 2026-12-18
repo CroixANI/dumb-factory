@@ -163,7 +163,7 @@ func TestLiveAndOfflineViewsAgree(t *testing.T) {
 		Kind: runner.PauseEventPaused, Time: time.Now().UTC(), Provider: "claude", Role: "coder",
 		Reason: runner.QuotaReasonUsageLimit, NextAttempt: reset, ResetAt: reset,
 	})
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	var live dashboard.Status
 	waitFor(t, "live view of the finished run", func() bool {
@@ -267,7 +267,7 @@ func TestBindFailureIsIsolated(t *testing.T) {
 	})
 	issue := github.Issue{Number: 3}
 	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 	if run := runForIssue(t, env.runs(), 3); run.Status != store.StatusSucceeded {
 		t.Errorf("run after bind failure = %+v", run)
 	}
@@ -292,7 +292,7 @@ func TestDashboardWriteFailureIsIsolated(t *testing.T) {
 	state := waitState(t, st)
 	issue := github.Issue{Number: 5}
 	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 	waitFor(t, "live view despite a failing static page", func() bool {
 		return len(liveStatus(t, state.DashboardAddr).Recent) == 1
 	})
@@ -343,7 +343,7 @@ func TestShutdownStopsDashboardBeforeLockRelease(t *testing.T) {
 	}
 	issue := github.Issue{Number: 9}
 	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(workFailed, true)
+	tr.finishIssue(workCanceled)
 
 	env.tele.close(5 * time.Second)
 

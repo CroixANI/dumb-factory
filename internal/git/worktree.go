@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -196,7 +197,7 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 		return "", "", fmt.Errorf("invalid branch %q", branch)
 	}
 	if _, err := m.git(ctx, "check-ref-format", "--branch", branch); err != nil {
-		return "", "", fmt.Errorf("invalid branch %q", branch)
+		return "", "", fmt.Errorf("check branch name %q: %w", branch, err)
 	}
 	local := "refs/heads/" + branch
 	remote := "refs/remotes/origin/" + branch
@@ -223,7 +224,12 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 	if localSHA, lerr := m.git(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", local+"^{commit}"); lerr == nil {
 		if localSHA != remoteSHA {
 			if _, aerr := m.git(ctx, "merge-base", "--is-ancestor", localSHA, remoteSHA); aerr != nil {
-				return "", "", fmt.Errorf("%w: %s", ErrBranchDiverged, branch)
+				var exitErr *exec.ExitError
+				if errors.Is(aerr, context.Canceled) || errors.Is(aerr, context.DeadlineExceeded) ||
+					!errors.As(aerr, &exitErr) || exitErr.ExitCode() != 1 {
+					return "", "", aerr
+				}
+				return "", "", fmt.Errorf("%w: %s: %w", ErrBranchDiverged, branch, aerr)
 			}
 			if _, err := m.git(ctx, "update-ref", local, remoteSHA, localSHA); err != nil {
 				return "", "", err

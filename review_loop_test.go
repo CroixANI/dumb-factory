@@ -22,12 +22,16 @@ type fakeReviewer struct {
 	errs    []error
 	calls   int
 	prompts []string
+	onCall  func()
 }
 
 func (f *fakeReviewer) Review(_ context.Context, prompt, _ string) (*runner.ReviewResult, error) {
 	i := f.calls
 	f.calls++
 	f.prompts = append(f.prompts, prompt)
+	if f.onCall != nil {
+		f.onCall()
+	}
 	var err error
 	if i < len(f.errs) {
 		err = f.errs[i]
@@ -44,11 +48,15 @@ type fakeCoder struct {
 	err     error
 	calls   int
 	prompts []string
+	onCall  func()
 }
 
 func (f *fakeCoder) Run(_ context.Context, prompt, _ string) (*runner.CoderResult, error) {
 	f.calls++
 	f.prompts = append(f.prompts, prompt)
+	if f.onCall != nil {
+		f.onCall()
+	}
 	return f.result, f.err
 }
 
@@ -224,6 +232,50 @@ func TestReviewLoopCanceledDuringPush(t *testing.T) {
 	}
 	if rev.calls != 1 {
 		t.Errorf("reviewer ran %d times after cancellation", rev.calls)
+	}
+}
+
+func TestReviewLoopShutdownDuringHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		comment bool
+		err     error
+		want    workResult
+	}{
+		{"interrupted label", false, context.Canceled, workCanceled},
+		{"completed handoff", false, nil, workHandoff},
+		{"failed label", false, errors.New("label failed"), workEscalated},
+		{"interrupted comment", true, context.Canceled, workCanceled},
+		{"completed comment", true, nil, workCanceled},
+		{"failed comment", true, errors.New("comment failed"), workEscalated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
+			gh := &fakeGH{}
+			l := newTestLoop(t, 1, rev, successCoder(), gh)
+			if tc.comment {
+				l.comment = func(ctx context.Context, repo, prURL, body string) error {
+					if strings.Contains(body, "automation stopped") {
+						cancel()
+						return tc.err
+					}
+					return gh.comment(ctx, repo, prURL, body)
+				}
+			}
+			l.addLabel = func(context.Context, string, string, string) error {
+				if tc.comment {
+					t.Error("attempted label after shutdown during escalation comment")
+				}
+				cancel()
+				return tc.err
+			}
+			got, done := reviewWorkResult(l, l.run(ctx), testPRURL, discardLogger())
+			if !done || got != tc.want {
+				t.Fatalf("result = %v, done = %v, want %v and done", got, done, tc.want)
+			}
+		})
 	}
 }
 
@@ -1064,7 +1116,7 @@ func TestReviewWorkResult(t *testing.T) {
 		{"paused without waiting", reviewPaused, "", workEscalated, true},
 		{"rounds exhausted", reviewEscalated, roundsExhausted, workHandoff, true},
 		{"technical escalation", reviewEscalated, pauseHeadMoved, workEscalated, true},
-		{"canceled", reviewCanceled, "", workFailed, true},
+		{"canceled", reviewCanceled, "", workCanceled, true},
 		{"unknown", reviewOutcome(99), "", workFailed, true},
 	}
 	for _, tc := range cases {

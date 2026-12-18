@@ -552,30 +552,28 @@ func (tr *runTrace) finish(status store.Status, stage store.Stage, summary strin
 	tr.t.forget(tr)
 }
 
-// finishIssue records the terminal state of an issue worker. A run stopped by
-// shutdown is interrupted rather than failed, and keeps its last stage.
-func (tr *runTrace) finishIssue(res workResult, canceled bool) {
-	switch {
-	case res == workMerged:
+// finishIssue records the worker's terminal result. Interrupted runs keep
+// their last active stage.
+func (tr *runTrace) finishIssue(res workResult) {
+	switch res {
+	case workMerged:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "merged")
-	case res == workHandoff:
+	case workHandoff:
 		tr.finish(store.StatusEscalated, store.StageEscalated, "handed off to a human after review")
-	case res == workEscalated:
+	case workEscalated:
 		tr.finish(store.StatusEscalated, store.StageEscalated, "escalated to a human")
-	case canceled:
+	case workCanceled:
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	default:
 		tr.finish(store.StatusFailed, store.StageFailed, "failed")
 	}
 }
 
-// finishRepair records the end of a repair run: a shutdown interrupts it, an
-// error fails it, a decision to stop with an escalation or hand-off escalates
-// it, a PR that ended unmerged fails it, and otherwise the PR is left to its
-// monitor and the repair itself completed.
+// finishRepair records the observed repair result. Shutdown interrupts a
+// repair without an error, a terminal outcome or a new head.
 func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error) {
 	switch {
-	case canceled:
+	case errors.Is(err, context.Canceled):
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "conflict repair did not run")
@@ -583,7 +581,8 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 		tr.finish(store.StatusEscalated, store.StageEscalated, "conflict repair escalated to a human")
 	case action.stop && action.outcome == monitorClosed:
 		tr.finish(store.StatusFailed, store.StageFailed, "PR closed without merge during conflict repair")
-	case action.stop && action.outcome == monitorCanceled:
+	case action.stop && action.outcome == monitorCanceled,
+		canceled && !action.stop && action.head == "":
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	default:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "conflict repair finished")
@@ -591,11 +590,11 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 }
 
 // finishArchive records the terminal state of an archive run.
-func (tr *runTrace) finishArchive(outcome runner.PROutcome, err error, canceled bool) {
+func (tr *runTrace) finishArchive(outcome runner.PROutcome, err error) {
 	switch {
 	case err == nil && outcome == runner.PRMerged:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "archive PR merged")
-	case canceled:
+	case errors.Is(err, context.Canceled), outcome == runner.PRCanceled:
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "archive failed")
@@ -605,11 +604,11 @@ func (tr *runTrace) finishArchive(outcome runner.PROutcome, err error, canceled 
 }
 
 // outcomeStatus classifies the error of a harness invocation.
-func outcomeStatus(ctx context.Context, err error) string {
+func outcomeStatus(err error) string {
 	if _, quota := runner.AsQuotaError(err); quota {
 		return stepStatusQuota
 	}
-	if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+	if errors.Is(err, context.Canceled) {
 		return stepStatusCanceled
 	}
 	return stepStatusError
@@ -632,7 +631,7 @@ func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt,
 	}
 	sr := tr.startStep(stepKindForRole(role, tr.blueprint), provider, model, roundFrom(ctx))
 	resp, err := c.Run(ctx, prompt, dir)
-	out := stepOutcome{status: outcomeStatus(ctx, err)}
+	out := stepOutcome{status: outcomeStatus(err)}
 	if err == nil && resp != nil {
 		out = stepOutcome{status: resp.Status, summary: resp.Summary, logFile: resp.LogFile, metrics: resp.Metrics}
 	} else if resp != nil {
@@ -657,7 +656,7 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 	}
 	step := tr.startStep(stepReview, provider, model, roundFrom(ctx))
 	resp, err := r.Review(ctx, prompt, dir)
-	out := stepOutcome{status: outcomeStatus(ctx, err)}
+	out := stepOutcome{status: outcomeStatus(err)}
 	if err == nil && resp != nil {
 		out = stepOutcome{status: resp.Verdict, summary: resp.Summary, logFile: resp.LogFile, metrics: resp.Metrics}
 	} else if resp != nil {

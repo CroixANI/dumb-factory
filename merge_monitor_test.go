@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 const testPRURL = "https://github.com/o/r/pull/9"
@@ -108,6 +109,38 @@ func TestMonitorTerminalStatesFirst(t *testing.T) {
 	}
 }
 
+func TestMonitorKeepsTerminalSnapshotOnShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		err         error
+		want        monitorOutcome
+	}{
+		{"merged", "MERGED", nil, monitorMerged},
+		{"closed", "CLOSED", nil, monitorClosed},
+		{"failed read", "CLOSED", context.Canceled, monitorCanceled},
+		{"open", "OPEN", nil, monitorCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			m := &mergeMonitor{
+				logger: discardLogger(),
+				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+					cancel()
+					return snap("CONFLICTING", tc.state, publishedSHA(0)), tc.err
+				},
+				onConflict: func(context.Context, runner.PRSnapshot) conflictAction {
+					t.Fatal("started conflict repair after shutdown")
+					return conflictAction{}
+				},
+			}
+			if got := m.run(ctx); got != tc.want {
+				t.Fatalf("outcome = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMonitorRepairsConflictAtFactoryHead(t *testing.T) {
 	s := &scriptedMonitor{
 		snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0)), snap("UNKNOWN", "OPEN", publishedSHA(1)),
@@ -120,6 +153,26 @@ func TestMonitorRepairsConflictAtFactoryHead(t *testing.T) {
 	}
 	if s.conflicts != 1 || m.head != publishedSHA(1) {
 		t.Fatalf("conflicts=%d head=%s", s.conflicts, m.head)
+	}
+}
+
+func TestMonitorKeepsTerminalConflictActionOnShutdown(t *testing.T) {
+	for _, outcome := range []monitorOutcome{monitorEscalated, monitorHandoff, monitorCanceled} {
+		t.Run(outcome.String(), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			s := &scriptedMonitor{
+				snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0))},
+				action: func(int, runner.PRSnapshot) conflictAction {
+					action := conflictAction{stop: true, outcome: outcome}
+					cancel()
+					return action
+				},
+			}
+			if got := s.monitor("").run(ctx); got != outcome {
+				t.Fatalf("outcome = %v, want %v", got, outcome)
+			}
+		})
 	}
 }
 
@@ -499,6 +552,74 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 	cancel()
 	if res := c.onIdle(ctx); res.failed {
 		t.Fatal("cancellation reported as failure")
+	}
+}
+
+func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		coderErr    error
+		earlierFail bool
+		wantExit    int
+		status      store.Status
+		stepStatus  string
+	}{
+		{"canceled repair", context.Canceled, false, exitOK, store.StatusInterrupted, stepStatusCanceled},
+		{"completed repair failure", context.DeadlineExceeded, false, exitFailure, store.StatusEscalated, stepStatusError},
+		{"earlier failure and canceled repair", context.Canceled, true, exitFailure, store.StatusInterrupted, stepStatusCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			env := startTeleEnv(t, 1, nil)
+			head := publishedSHA(0)
+			e := newRepairEnv(head, head)
+			e.coderErr = tc.coderErr
+			e.onCoder = func(context.Context) { cancel() }
+			published, _ := fakePublished(e, false, nil, head)
+			published.tele = env.tele
+			newRepairer := published.newRepairer
+			published.newRepairer = func(dir, branch, url, subject, prompt string, logger *slog.Logger) *conflictRepairer {
+				r := newRepairer(dir, branch, url, subject, prompt, logger)
+				r.newCoder = func(int) runner.Coder {
+					return gatedCoder{inner: repairCoder{e}, provider: "claude", role: roleConflict}
+				}
+				return r
+			}
+			pr := trackedPR(7, head)
+			prs := []github.PullRequest{pr}
+			if tc.earlierFail {
+				prs = append([]github.PullRequest{trackedPR(6, head)}, prs...)
+			}
+			c := &conflictReconciler{
+				repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
+				listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
+				snapshot: func(_ context.Context, _, url string) (runner.PRSnapshot, error) {
+					if url != pr.URL {
+						return runner.PRSnapshot{}, errors.New("snapshot failed")
+					}
+					s := snap("CONFLICTING", "OPEN", head)
+					s.URL, s.Number = pr.URL, pr.Number
+					return s, nil
+				},
+				repair: published.repair,
+				report: func(context.Context, string, escalationReason) {
+					t.Error("attempted to report repair after shutdown")
+				},
+			}
+			p := newTestPool(&fakeGitHub{}, 1, true, nil)
+			p.onIdle = c.onIdle
+			if got := p.run(ctx).exitCode(); got != tc.wantExit {
+				t.Errorf("exit code = %d, want %d", got, tc.wantExit)
+			}
+			run := runForIssue(t, env.runs(), pr.Number)
+			if run.Status != tc.status || len(run.Steps) != 1 || run.Steps[0].Status != tc.stepStatus {
+				t.Errorf("status = %s, steps = %v, want %s and step %s", run.Status, run.Steps, tc.status, tc.stepStatus)
+			}
+			if len(e.pushes) != 0 || c.registry.watched(pr.URL) {
+				t.Errorf("pushes = %v, still watched = %v", e.pushes, c.registry.watched(pr.URL))
+			}
+		})
 	}
 }
 

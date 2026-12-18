@@ -192,6 +192,9 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (a
 		defer func() { tr.finishRepair(ctx.Err() != nil, action, err) }()
 		ctx = withTrace(ctx, tr)
 	}
+	if ctx.Err() != nil {
+		return conflictAction{stop: true, outcome: monitorCanceled}, nil
+	}
 	if err := runner.ValidateBranchName(snap.HeadRefName); err != nil {
 		logger.Error("refusing to repair PR with an unsafe head branch", "err", err)
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
@@ -208,7 +211,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (a
 		}
 		iss, err := p.issue(ctx, n)
 		if err != nil {
-			if ctx.Err() != nil {
+			if errors.Is(err, context.Canceled) {
 				return conflictAction{stop: true, outcome: monitorCanceled}, nil
 			}
 			return conflictAction{}, fmt.Errorf("load issue #%d: %w", n, err)
@@ -221,7 +224,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (a
 	dir, head, release, err := p.prepare(ctx, snap.Number, snap.HeadRefName)
 	if err != nil {
 		switch {
-		case ctx.Err() != nil:
+		case errors.Is(err, context.Canceled):
 			return conflictAction{stop: true, outcome: monitorCanceled}, nil
 		case errors.Is(err, git.ErrBranchBusy):
 			logger.Info("branch is checked out by another worker; not repairing now")
@@ -341,6 +344,9 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 // onIdle runs one pass. It reports changed when a repair was pushed and
 // failed on failed queries, repairs or escalations.
 func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
+	if ctx.Err() != nil {
+		return idleResult{}
+	}
 	logger := c.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -349,7 +355,7 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 		c.attempted = map[string]string{}
 	}
 	prs, err := c.listOpen(ctx)
-	if ctx.Err() != nil {
+	if errors.Is(err, context.Canceled) {
 		return idleResult{}
 	}
 	if err != nil {
@@ -359,20 +365,23 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 	var res idleResult
 	for _, pr := range prs {
 		if ctx.Err() != nil {
-			return idleResult{changed: res.changed}
+			return res
 		}
 		if !c.tracked(pr) || c.registry.watched(pr.URL) {
 			continue
 		}
 		plog := logger.With("pr_url", pr.URL)
 		snap, err := c.settledSnapshot(ctx, pr.URL)
-		if ctx.Err() != nil {
-			return idleResult{changed: res.changed}
+		if errors.Is(err, context.Canceled) {
+			return res
 		}
 		if err != nil {
 			plog.Warn("conflict monitor: PR state unavailable; deferring", "err", err)
 			res.failed = true
 			continue
+		}
+		if ctx.Err() != nil {
+			return res
 		}
 		if !c.candidate(snap) {
 			continue
@@ -395,8 +404,8 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 		plog.Info("conflict monitor: Ready factory PR conflicts with main; repairing", "head", snap.HeadSHA)
 		action, err := c.repair(ctx, snap)
 		c.registry.release(pr.URL)
-		if ctx.Err() != nil {
-			return idleResult{changed: res.changed}
+		if errors.Is(err, context.Canceled) || (action.stop && action.outcome == monitorCanceled) {
+			return res
 		}
 		if errors.Is(err, errRepairSkipped) {
 			continue
@@ -412,7 +421,7 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 			// a later real conflict on the same head is still repaired.
 			c.attempted[key] = snap.HeadSHA
 		}
-		if action.stop && action.escalate != "" && c.report != nil {
+		if action.stop && action.escalate != "" && c.report != nil && ctx.Err() == nil {
 			c.report(ctx, pr.URL, action.escalate)
 		}
 		if action.stop && action.outcome == monitorEscalated {

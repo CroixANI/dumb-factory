@@ -383,8 +383,11 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		resp, err := tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
 		permit.Done(err)
 		qe, quota := runner.AsQuotaError(err)
-		if !quota || ctx.Err() != nil {
+		if !quota {
 			return resp, err
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		logger.Warn("implementation paused by provider quota; keeping slot, claim and worktree",
 			"provider", qe.Provider, "attempt", attempt, "reset_known", qe.ResetKnown(), "worktree", dir)

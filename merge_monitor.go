@@ -151,17 +151,17 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			m.head = snap.HeadSHA
 		}
 		switch {
+		case err == nil && snap.IsMerged():
+			logger.Info("PR merged")
+			return monitorMerged
+		case err == nil && snap.IsClosed():
+			logger.Warn("PR closed without merging")
+			return monitorClosed
 		case ctx.Err() != nil:
 			continue
 		case err != nil:
 			wait = backoff()
 			logger.Warn("failed to read PR state; retrying", "err", err, "wait", wait.String())
-		case snap.IsMerged():
-			logger.Info("PR merged")
-			return monitorMerged
-		case snap.IsClosed():
-			logger.Warn("PR closed without merging")
-			return monitorClosed
 		case !snap.MergeableKnown():
 			wait = backoff()
 			logger.Info("PR mergeability not known yet; retrying", "mergeable", snap.Mergeable, "wait", wait.String())
@@ -232,7 +232,7 @@ func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap r
 		return conflictAction{}, false
 	}
 	action := m.onConflict(ctx, snap)
-	if ctx.Err() != nil {
+	if !action.stop && ctx.Err() != nil {
 		return conflictAction{stop: true, outcome: monitorCanceled}, true
 	}
 	if action.head != "" {

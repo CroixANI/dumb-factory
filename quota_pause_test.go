@@ -324,21 +324,59 @@ func TestImplementRetriesTransientRevalidationErrors(t *testing.T) {
 func TestImplementShutdownDuringPause(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	w := &issueWorker{gate: newProviderGate(pc, nil, false, "claude", discardLogger())}
-	ctx, cancel := context.WithCancel(context.Background())
+	deadline, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	ctx, cancel := context.WithCancel(deadline)
+	defer cancel()
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
-		go func() {
-			time.Sleep(20 * time.Millisecond)
-			cancel()
-		}()
 		return nil, quotaErr(time.Now().Add(time.Hour))
 	}}
-	start := time.Now()
-	_, err := w.implement(ctx, discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+	logger := slog.New(logCallback{Handler: discardLogger().Handler(), onLog: func(record slog.Record) {
+		if strings.HasPrefix(record.Message, "implementation paused by provider quota") {
+			cancel()
+		}
+	}})
+	_, err := w.implement(ctx, logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	if time.Since(start) > 5*time.Second || coder.calls() != 1 {
-		t.Errorf("shutdown took %s with %d coder calls", time.Since(start), coder.calls())
+	if coder.calls() != 1 {
+		t.Errorf("coder calls = %d, want 1", coder.calls())
+	}
+}
+
+func TestImplementQuotaAtShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		once bool
+		want workResult
+	}{
+		{"continuous", false, workCanceled},
+		{"once", true, workFailed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			logger := discardLogger()
+			gate := newProviderGate(nil, nil, tc.once, "claude", logger)
+			w := &issueWorker{gate: gate}
+			quota := quotaErr(time.Time{})
+			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
+				cancel()
+				return nil, quota
+			}}
+			_, err := w.implement(ctx, logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+			if err == nil || workError(logger, "coder run failed", err) != tc.want || coder.calls() != 1 {
+				t.Fatalf("implementation error = %v, coder calls = %d, want %v and one call", err, coder.calls(), tc.want)
+			}
+			if tc.once {
+				if got, ok := runner.AsQuotaError(err); !ok || got != quota || len(gate.exhaustedProviders()) != 1 {
+					t.Fatalf("batch lost quota: error = %v, exhausted = %v", err, gate.exhaustedProviders())
+				}
+			} else if !gate.pauses.Status("claude").Paused {
+				t.Fatal("continuous mode did not record the provider pause")
+			}
+		})
 	}
 }
 

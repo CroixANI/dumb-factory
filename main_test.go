@@ -437,18 +437,21 @@ func TestPoolGracefulCancellation(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2, 3}}
 	ctx, cancel := context.WithCancel(context.Background())
 	started := make(chan struct{}, 3)
+	cleanup := make(chan struct{})
 	var cleaned atomic.Int32
 	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, _ github.Issue) workResult {
 		started <- struct{}{}
 		<-ctx.Done()
-		time.Sleep(20 * time.Millisecond) // simulate worktree cleanup
+		<-cleanup
 		cleaned.Add(1)
-		return workFailed
+		return workCanceled
 	})
+	buf, _ := capturePool(p)
 	done := runPool(ctx, t, p)
 	<-started
 	<-started
 	cancel()
+	close(cleanup)
 	waitDone(t, done)
 
 	if cleaned.Load() != 2 {
@@ -456,6 +459,9 @@ func TestPoolGracefulCancellation(t *testing.T) {
 	}
 	if len(started) != 0 {
 		t.Error("new issue dispatched after cancellation")
+	}
+	if logs := logText(buf); strings.Contains(logs, "cooldown") || strings.Count(logs, "result=canceled failed=false") != 2 {
+		t.Errorf("expected two canceled slots and no cooldown:\n%s", logs)
 	}
 }
 
@@ -538,10 +544,9 @@ func TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled(t *testing.T) {
 	var cleaned atomic.Bool
 	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue) workResult {
 		started <- issue.Number
-		<-ctx.Done()                      // a stalled host command honors cancellation
-		time.Sleep(30 * time.Millisecond) // bounded worktree cleanup
+		<-ctx.Done() // a stalled host command honors cancellation
 		cleaned.Store(true)
-		return workFailed
+		return workCanceled
 	})
 	entered := make(chan struct{}, 4)
 	issues := p.fetchIssues

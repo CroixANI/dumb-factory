@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
+	"os/signal"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 )
 
 const repairBranch = "feat/issue-7-x"
@@ -96,6 +100,57 @@ func TestPrepareBranchNeverResetsLocalCommits(t *testing.T) {
 	}
 	if got := runGit(t, clone, "rev-parse", "refs/heads/"+repairBranch); got != local {
 		t.Fatalf("local branch moved to %s", got)
+	}
+}
+
+func TestPrepareBranchPreservesCancellation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Git wrapper requires a POSIX shell and signals")
+	}
+	requireGit(t)
+	gitBinary, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	clone, remote := newRepoWithRemote(t)
+	local := pushRemoteBranch(t, remote, "a.txt")
+	runGit(t, clone, "fetch", "-q", "origin")
+	runGit(t, clone, "branch", repairBranch, "origin/"+repairBranch)
+	pushRemoteBranch(t, remote, "b.txt")
+	m := newTestManager(t, clone)
+
+	wrapper := t.TempDir()
+	const script = `#!/bin/sh
+if [ "$3" = "$DUMB_FACTORY_TEST_CANCEL_GIT" ]; then
+    kill -INT "$PPID"
+    kill -STOP "$$"
+fi
+exec "$DUMB_FACTORY_TEST_REAL_GIT" "$@"
+`
+	if err := os.WriteFile(filepath.Join(wrapper, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DUMB_FACTORY_TEST_REAL_GIT", gitBinary)
+	for _, command := range []string{"check-ref-format", "merge-base"} {
+		t.Run(command, func(t *testing.T) {
+			t.Setenv("DUMB_FACTORY_TEST_CANCEL_GIT", command)
+			signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+			defer stop()
+			ctx, cancel := context.WithTimeout(signalCtx, 10*time.Second)
+			defer cancel()
+			const name = "repair-pr-9"
+			_, _, err := m.PrepareBranch(ctx, name, repairBranch)
+			if !errors.Is(err, context.Canceled) || errors.Is(err, ErrBranchDiverged) {
+				t.Fatalf("PrepareBranch: %v, want cancellation without divergence", err)
+			}
+			if _, err := os.Stat(m.NamedWorktreePath(name)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("worktree exists after cancellation: %v", err)
+			}
+			if got := runGit(t, clone, "rev-parse", "refs/heads/"+repairBranch); got != local {
+				t.Errorf("local branch moved to %s, want %s", got, local)
+			}
+		})
 	}
 }
 

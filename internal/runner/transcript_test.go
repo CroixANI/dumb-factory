@@ -409,8 +409,8 @@ exec sleep 60
 	if elapsed := time.Since(begin); elapsed > 30*time.Second {
 		t.Fatalf("cancellation took %s", elapsed)
 	}
-	if run.runErr == nil {
-		t.Fatal("expected run error after cancellation")
+	if !errors.Is(run.runErr, context.Canceled) {
+		t.Fatalf("run error = %v, want context.Canceled", run.runErr)
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
