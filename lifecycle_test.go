@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -1304,6 +1305,80 @@ func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 	}
 	if _, ok := m.cooldowns[2]; ok {
 		t.Error("ineligible milestone placed on failure cooldown")
+	}
+}
+
+func TestLifecycleArchivePauseIdentityConflictEntersCooldown(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake gh requires /bin/sh")
+	}
+	dir := t.TempDir()
+	const script = `#!/bin/sh
+printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
+`
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	const response = `[{
+		"number":42,"html_url":"https://github.com/o/r/pull/42","state":"open",
+		"head":{"ref":"spec/archive-milestone-2"%s},
+		"base":{"ref":"main","repo":{"full_name":"o/r"}},
+		"milestone":{"number":%d}
+	}]`
+	tests := []struct {
+		name      string
+		responses []string
+	}{
+		{
+			name:      "confirmed mismatch",
+			responses: []string{"[]", fmt.Sprintf(response, `,"repo":{"full_name":"o/r"}`, 4)},
+		},
+		{
+			name:      "deleted head after incomplete response",
+			responses: []string{"[]", fmt.Sprintf(response, "", 2), fmt.Sprintf(response, `,"repo":null`, 2)},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ms := completeMilestone()
+			other := github.MilestoneInfo{Number: 3, Title: "release/0.0.4", State: "open", ClosedIssues: 1}
+			f := &fakeLifecycle{
+				milestones: []github.MilestoneInfo{ms, other},
+				existing:   map[string]bool{"lifecycle-auto": true},
+			}
+			f.onArchive = pauseThenResume(t, func() {}, func(archiveResumePlan) (string, error) {
+				t.Fatal("resumed archive after finding a conflicting PR identity")
+				return "", nil
+			})
+			m := f.manager(t, false, true, true)
+			m.poll = time.Millisecond
+			var lookups int
+			m.deps.findArchivePR = func(ctx context.Context, number int) (string, error) {
+				if lookups >= len(tt.responses) {
+					t.Fatal("retried the lookup after a confirmed identity conflict")
+				}
+				t.Setenv("ARCHIVE_PR_TEST_RESPONSE", tt.responses[lookups])
+				lookups++
+				return github.FindOpenArchivePR(ctx, m.owner, m.repo, number)
+			}
+
+			ctx := context.Background()
+			if got := m.onIdle(ctx); got != (idleResult{changed: true, failed: true}) {
+				t.Errorf("onIdle = %+v, want archive failure and closure of the next milestone", got)
+			}
+			if lookups != len(tt.responses) || f.archiveRuns != 1 || len(f.waited) != 0 ||
+				!reflect.DeepEqual(f.closedMilestones, []int{other.Number}) {
+				t.Errorf("lookups=%d runs=%d waited=%v closed=%v", lookups, f.archiveRuns, f.waited, f.closedMilestones)
+			}
+			if until, want := m.cooldowns[ms.Number], m.clock().Add(m.poll); !until.Equal(want) {
+				t.Errorf("cooldown = %v, want %v", until, want)
+			}
+			f.milestones = f.milestones[:1]
+			if got := m.onIdle(ctx); got != (idleResult{}) {
+				t.Errorf("pass during cooldown = %+v, want no failure or change", got)
+			}
+		})
 	}
 }
 

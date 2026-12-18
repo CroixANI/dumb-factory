@@ -590,8 +590,9 @@ type archiveResumePlan struct {
 	changes []string
 }
 
-// archiveResumeFunc rechecks the Milestone after a provider quota pause. An
-// error wrapping errMilestoneIneligible stops the archive without closure.
+// archiveResumeFunc rechecks the Milestone after a provider quota pause.
+// Ineligibility stops the archive, and a confirmed PR identity conflict fails
+// the attempt so the Milestone enters the normal failure cooldown.
 type archiveResumeFunc func(ctx context.Context) (archiveResumePlan, error)
 
 // errArchiveNotNeeded reports that no referenced OpenSpec change remained
@@ -612,7 +613,7 @@ func (m *lifecycleManager) archiveResume(logger *slog.Logger, ms github.Mileston
 				return plan, nil
 			case ctx.Err() != nil:
 				return archiveResumePlan{}, ctx.Err()
-			case errors.Is(err, errMilestoneIneligible):
+			case errors.Is(err, errMilestoneIneligible), errors.Is(err, github.ErrArchivePRIdentity):
 				return archiveResumePlan{}, err
 			}
 			wait := m.poll
