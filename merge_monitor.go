@@ -98,7 +98,7 @@ type conflictAction struct {
 // handled first; unknown mergeability and failed reads are retried with
 // bounded backoff and never start a repair. A conflict on a PR the factory
 // still owns at the expected head is passed to onConflict; explicit human
-// handoffs (needs-human-review) stay paused.
+// handoffs and recorded external head changes leave the monitor read-only.
 type mergeMonitor struct {
 	repo   string
 	prURL  string
@@ -163,7 +163,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		}
 		wait := poll
 		snap, err := m.state.readSnapshot(ctx, logger, sleep, func(snap runner.PRSnapshot) bool {
-			return m.matchesBranch(snap) && !automationHeld(snap)
+			return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
 		}, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return m.snapshot(ctx, m.repo, m.prURL)
 		})
@@ -177,7 +177,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		case ctx.Err() != nil:
 			continue
 		}
-		if err == nil && m.state.expectedHead == "" && m.matchesBranch(snap) {
+		if err == nil && m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
 			// A reused archive PR may have no known head in this process.
 			m.state.expectedHead = snap.HeadSHA
 		}
@@ -199,7 +199,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			}
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", poll.String())
-		case automationHeld(snap):
+		case m.state.externalHead != "" || automationHeld(snap):
 			retry = minRetry
 			if !pausedLogged {
 				logger.Info("PR conflicts with main but automation is on hold; not repairing")
@@ -291,6 +291,10 @@ func (s *prRepairState) confirmHead(head string) {
 	}
 }
 
+func (s *prRepairState) isPreviousHead(head string) bool {
+	return s.previousHead != "" && strings.EqualFold(head, s.previousHead)
+}
+
 // readSnapshot tolerates propagation lag only on the same PR branch and only
 // for the head replaced by the last push. Terminal snapshots take priority.
 func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, sleep func(context.Context, time.Duration) error,
@@ -302,7 +306,7 @@ func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, s
 			return snap, err
 		}
 		s.confirmHead(snap.HeadSHA)
-		if s.previousHead == "" || !strings.EqualFold(snap.HeadSHA, s.previousHead) {
+		if !s.isPreviousHead(snap.HeadSHA) {
 			return snap, nil
 		}
 		if attempt == len(previousHeadRetryDelays) {

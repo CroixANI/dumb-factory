@@ -22,12 +22,18 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 	return attributed && matchesIdlePR(c.repo, pr.Number, pr.URL)
 }
 
-// candidate verifies the PR's identity and ownership before comparing heads.
-func (c *conflictReconciler) candidate(pr github.PullRequest, snap runner.PRSnapshot) bool {
-	if !snap.URLVerified || snap.Number != pr.Number || !matchesIdlePR(c.repo, pr.Number, snap.URL) ||
-		!strings.EqualFold(snap.State, "OPEN") || snap.IsMerged() || !snap.DraftKnown || snap.IsDraft ||
-		!snap.SameRepo || snap.BaseRefName != "main" || snap.HeadRefName != pr.HeadRef ||
-		!runner.IsFullCommitSHA(snap.HeadSHA) || !snap.LabelsComplete || automationHeld(snap) ||
+// matchesListedSource confirms a live PR and its source branch before the
+// reconciler uses its head as evidence of an external change.
+func (c *conflictReconciler) matchesListedSource(pr github.PullRequest, snap runner.PRSnapshot) bool {
+	return snap.URLVerified && snap.Number == pr.Number && matchesIdlePR(c.repo, pr.Number, snap.URL) &&
+		strings.EqualFold(snap.State, "OPEN") && !snap.IsMerged() &&
+		snap.SameRepo && snap.HeadRefName == pr.HeadRef && runner.IsFullCommitSHA(snap.HeadSHA)
+}
+
+// eligibleForIdleRepair checks repair eligibility for a PR with a confirmed source.
+func eligibleForIdleRepair(pr github.PullRequest, snap runner.PRSnapshot) bool {
+	if !snap.DraftKnown || snap.IsDraft || snap.BaseRefName != "main" ||
+		!snap.LabelsComplete || automationHeld(snap) ||
 		!idleArchiveMatchesMilestone(snap.HeadRefName, snap.MilestoneNumber) {
 		return false
 	}

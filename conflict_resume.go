@@ -288,7 +288,9 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 	if delay <= 0 {
 		delay = reconcileUnknownRetry
 	}
-	matches := func(snap runner.PRSnapshot) bool { return c.candidate(pr, snap) }
+	matches := func(snap runner.PRSnapshot) bool {
+		return c.matchesListedSource(pr, snap) && eligibleForIdleRepair(pr, snap)
+	}
 	for read := 1; ; read++ {
 		snap, err := state.readSnapshot(ctx, logger, sleep, matches, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return c.snapshot(ctx, c.repo, pr.URL)
@@ -379,7 +381,8 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	if ctx.Err() != nil {
 		return conflictAction{}, ctx.Err()
 	}
-	if !c.candidate(pr, snap) {
+	// An ineligible snapshot can bypass the post-push retry in readSnapshot.
+	if !c.matchesListedSource(pr, snap) || state.isPreviousHead(snap.HeadSHA) {
 		return conflictAction{}, nil
 	}
 	switch compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) {
@@ -393,6 +396,9 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 			logger.Warn("conflict monitor: PR head changed outside dumb-factory; repair blocked",
 				"listed", pr.HeadSHA, "expected", state.expectedHead, "observed", snap.HeadSHA)
 		}
+	}
+	if !eligibleForIdleRepair(pr, snap) {
+		return conflictAction{}, nil
 	}
 	if state.externalHead != "" {
 		// Record head changes even while mergeability settles. Report on
