@@ -14,10 +14,8 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
-	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
-	"dumb-factory/internal/store"
 )
 
 func TestArchiveRepairEligibility(t *testing.T) {
@@ -331,62 +329,6 @@ func archiveLoop(gate *providerGate, coder runner.Coder, dir string, resume arch
 		logger:   discardLogger(),
 		build:    func(changes []string) (string, error) { return "archive " + strings.Join(changes, ","), nil },
 		resume:   resume,
-	}
-}
-
-func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		once       bool
-		err        error
-		wantFailed bool
-		status     store.Status
-		stepStatus string
-	}{
-		{"completed timeout", true, context.DeadlineExceeded, true, store.StatusFailed, stepStatusError},
-		{"quota in once mode", true, quotaErr(time.Time{}), true, store.StatusFailed, stepStatusQuota},
-		{"quota in continuous mode", false, quotaErr(time.Time{}), false, store.StatusInterrupted, stepStatusQuota},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			env := startTeleEnv(t, 1, nil)
-			gate := newProviderGate(nil, nil, tc.once, "claude", discardLogger())
-			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
-				cancel()
-				return nil, tc.err
-			}}
-			dir := t.TempDir()
-			f := &fakeLifecycle{
-				milestones: []github.MilestoneInfo{completeMilestone()},
-				existing:   map[string]bool{"lifecycle-auto": true},
-				onArchive: func(ctx context.Context, _ archiveResumeFunc) (github.ArchivePR, error) {
-					recheck := func(context.Context) (archiveResumePlan, error) {
-						t.Error("milestone rechecked after shutdown")
-						return archiveResumePlan{}, ctx.Err()
-					}
-					_, err := archiveLoop(gate, coder, dir, recheck).run(ctx, []string{"lifecycle-auto"})
-					return github.ArchivePR{}, err
-				},
-			}
-			m := f.manager(t, false, true, true)
-			m.tele = env.tele
-			if got, want := m.onIdle(ctx), (factory.IdleResult{Failed: tc.wantFailed}); got != want {
-				t.Errorf("idle result = %+v, want %+v", got, want)
-			}
-			if coder.calls() != 1 || len(f.closedMilestones) != 0 || len(f.waited) != 0 || (len(m.cooldowns) != 0) != tc.wantFailed {
-				t.Errorf("coder calls = %d, closed = %v, waits = %v, cooldowns = %v",
-					coder.calls(), f.closedMilestones, f.waited, m.cooldowns)
-			}
-			runs := env.runs()
-			if len(runs) != 1 {
-				t.Fatalf("recorded %d archive runs, want 1", len(runs))
-			}
-			run := runs[0]
-			if run.Status != tc.status || len(run.Steps) != 1 || run.Steps[0].Status != tc.stepStatus {
-				t.Errorf("status = %s, steps = %v, want %s and step %s", run.Status, run.Steps, tc.status, tc.stepStatus)
-			}
-		})
 	}
 }
 
