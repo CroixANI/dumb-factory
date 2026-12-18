@@ -184,7 +184,7 @@ For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medi
 
 ## 4. Running `dumb-factory`
 
-Run `dumb-factory` from inside a local clone of the target repository (repo root is resolved via `git rev-parse --show-toplevel`).
+Run `dumb-factory` from inside a local checkout of the target repository. After acquiring the repository lock, the factory resolves the Git worktree root and checks that every effective fetch and push URL for `origin` identifies the configured GitHub `owner/repo`. A missing checkout, missing remote URL, or mismatch exits with code `1` and releases the lock before runtime setup, worktree pruning, or GitHub discovery. Publication still checks the remote before each push.
 
 ### CLI flags
 

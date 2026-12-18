@@ -24,7 +24,6 @@ import (
 	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -121,7 +120,11 @@ func run() int {
 		}
 	}()
 
-	repoRoot := gitRepoRoot(ctx)
+	repoRoot, err := runner.VerifyRepository(ctx, "", cfg.Repo)
+	if err != nil {
+		logger.Error("failed to verify local checkout", "repo", cfg.Repo, "err", err)
+		return exitFailure
+	}
 
 	poll := time.Duration(cfg.EffectivePollInterval()) * time.Second
 	logDir := cfg.EffectiveLogDir()
@@ -265,8 +268,8 @@ const (
 	// or a --once batch was empty, merged or handed off to a human without an
 	// operational failure.
 	exitOK = 0
-	// exitFailure: startup failed (config, setup, repository format,
-	// repository lock, runtime directory) or a --once batch had an
+	// exitFailure: startup failed (config, setup, repository format, repository
+	// lock, checkout identity, runtime directory) or a --once batch had an
 	// operational failure.
 	exitFailure = 1
 	// exitUsage: invalid command-line arguments (including --slots < 1).
@@ -1159,17 +1162,6 @@ func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (stri
 	sb.WriteString("\n\n---\n\n")
 	writeIssueDetails(&sb, issue)
 	return sb.String(), nil
-}
-
-// gitRepoRoot returns the git repo root from the current directory.
-// Falls back to cwd if git is not available or the directory is not a repo.
-func gitRepoRoot(ctx context.Context) string {
-	out, err := hostcmd.Git(ctx, "", "rev-parse", "--show-toplevel")
-	if err != nil {
-		cwd, _ := os.Getwd()
-		return cwd
-	}
-	return out
 }
 
 // telemetryCloseTimeout bounds how long shutdown waits for the telemetry

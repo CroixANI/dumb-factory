@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -156,6 +157,26 @@ func branchRef(branch string) string { return "refs/heads/" + branch }
 // branch to the branch of the same name on the remote.
 func pushRefspec(branch string) string { return branchRef(branch) + ":" + branchRef(branch) }
 
+// VerifyRepository resolves the Git worktree root from dir (the current
+// directory when empty) and verifies its origin without making network calls
+// or imposing the branch and cleanliness constraints of publication.
+func VerifyRepository(ctx context.Context, dir, repo string) (string, error) {
+	if _, err := splitRepo(repo); err != nil {
+		return "", err
+	}
+	root, err := gitRunner(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return "", repositoryReadError("resolve Git worktree root", err)
+	}
+	if !filepath.IsAbs(root) {
+		return "", errors.New("missing absolute worktree root from git")
+	}
+	if err := verifyOrigin(ctx, root, repo); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
 // VerifyCheckout verifies that workDir has a clean, attached, non-protected
 // local branch whose origin points at repo, and that it equals wantBranch when
 // wantBranch is non-empty. It returns the actual branch and HEAD commit.
@@ -251,35 +272,42 @@ func VerifyRepairCheckout(ctx context.Context, workDir, repo, wantBranch, oldHea
 // verifyOrigin checks that every fetch and push URL of the origin remote
 // identifies repo on github.com.
 func verifyOrigin(ctx context.Context, workDir, repo string) error {
-	fetchURLs, err := gitRunner(ctx, workDir, "remote", "get-url", "--all", "origin")
-	if err != nil {
-		return fmt.Errorf("read origin fetch URL: %w", err)
-	}
-	pushURLs, err := gitRunner(ctx, workDir, "remote", "get-url", "--push", "--all", "origin")
-	if err != nil {
-		return fmt.Errorf("read origin push URL: %w", err)
-	}
-	var urls []string
-	for _, raw := range []string{fetchURLs, pushURLs} {
+	for _, push := range []bool{false, true} {
+		kind := "fetch"
+		args := []string{"remote", "get-url"}
+		if push {
+			kind = "push"
+			args = append(args, "--push")
+		}
+		raw, err := gitRunner(ctx, workDir, append(args, "--all", "origin")...)
+		if err != nil {
+			return repositoryReadError("read origin "+kind+" URLs", err)
+		}
+		if strings.TrimSpace(raw) == "" {
+			return fmt.Errorf("origin has no %s URL", kind)
+		}
 		for _, line := range strings.Split(raw, "\n") {
-			if u := strings.TrimSpace(line); u != "" {
-				urls = append(urls, u)
+			got, err := ParseGitHubRemote(line)
+			if err != nil {
+				return fmt.Errorf("origin %s URL must identify a repository on github.com", kind)
+			}
+			if !strings.EqualFold(got, repo) {
+				return fmt.Errorf("origin %s URL does not match configured repository %s", kind, repo)
 			}
 		}
 	}
-	if len(urls) == 0 {
-		return errors.New("origin remote has no URL")
-	}
-	for _, u := range urls {
-		got, err := ParseGitHubRemote(u)
-		if err != nil {
-			return fmt.Errorf("origin remote: %w", err)
+	return ctx.Err()
+}
+
+// Git errors can contain config values and remote URLs, including credentials.
+// Preserve cancellation and timeout without including the command's stderr.
+func repositoryReadError(action string, err error) error {
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return fmt.Errorf("%s: %w", action, cause)
 		}
-		if !strings.EqualFold(got, repo) {
-			return fmt.Errorf("origin remote points at %s, not configured repository %s", got, repo)
-		}
 	}
-	return nil
+	return fmt.Errorf("could not %s", action)
 }
 
 // splitRepo validates an "owner/repo" string and returns its two parts.
