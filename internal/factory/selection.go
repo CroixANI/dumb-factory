@@ -98,7 +98,7 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 		}
 		decision := scheduling.BeforeBlockers(
 			opts.Exclude[iss.Number],
-			iss.HasLabel(github.FeatureLabel),
+			iss.HasLabel(scheduling.FeatureLabel),
 			requiredLabel == "" || iss.HasLabel(requiredLabel),
 		)
 		switch decision {
@@ -109,7 +109,7 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 			)
 			continue
 		case scheduling.ParentFeature, scheduling.MissingRequiredLabel:
-			reason := "parent feature (" + github.FeatureLabel + ")"
+			reason := "parent feature (" + scheduling.FeatureLabel + ")"
 			if decision == scheduling.MissingRequiredLabel {
 				reason = "missing required label " + requiredLabel
 			}

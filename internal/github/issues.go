@@ -15,12 +15,7 @@ import (
 	"strings"
 
 	"dumb-factory/internal/hostcmd"
-	"dumb-factory/internal/scheduling"
 )
-
-// FeatureLabel marks parent tracking issues (epics/features) that should not
-// be executed directly by the coder agent.
-const FeatureLabel = scheduling.FeatureLabel
 
 // Label represents a GitHub issue label returned by the gh CLI.
 type Label struct {
