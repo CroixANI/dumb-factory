@@ -167,7 +167,9 @@ case "$1 $2" in
   "pr create") echo "$FIXTURE_CREATE_URL" ;;
   "pr view")
     head=$("$REAL_GIT" --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
-    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":%s,"labels":%s,"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$FIXTURE_DRAFT" "$FIXTURE_LABELS" "$FIXTURE_MILESTONE" "$FIXTURE_BRANCH" "$head" ;;
+    draft=$FIXTURE_DRAFT
+    if [ "${FIXTURE_DRAFT_ONCE:-}" = 1 ] && [ ! -e "$FIXTURE_GH.drafted" ]; then touch "$FIXTURE_GH.drafted"; draft=true; fi
+    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":%s,"labels":%s,"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$draft" "$FIXTURE_LABELS" "$FIXTURE_MILESTONE" "$FIXTURE_BRANCH" "$head" ;;
   "pr comment") printf 'comment\n' >> "$FIXTURE_EVENTS" ;;
   "pr edit"|"label create") exit 0 ;;
   *) exit 1 ;;
@@ -570,4 +572,35 @@ func TestPublicationRejectsUnusableCreatedPR(t *testing.T) {
 			})
 		}
 	}
+}
+
+// TestPublicationSuppliedArchiveStageFollowsFreshSnapshot covers a supplied
+// archive PR that was a Draft when verified and is Ready when admitted: the
+// conflict repair must expect Ready, not the stale Draft stage. A PR that is
+// still a Draft is only observed.
+func TestPublicationSuppliedArchiveStageFollowsFreshSnapshot(t *testing.T) {
+	cell := matrixCell{archive: true, supplied: true, conflict: true}
+	t.Run("ready after verification", func(t *testing.T) {
+		e := newMatrixEnv(t, cell, "resolve", false)
+		t.Setenv("FIXTURE_DRAFT_ONCE", "1")
+		pr, watched, err := e.publishArchive()
+		if err != nil || watched != testPRURL || pr.URL != testPRURL {
+			t.Fatalf("pr %+v watched %q err %v; want a repaired, tracked PR", pr, watched, err)
+		}
+		if got := strings.Count(e.read(e.events), "## Merge conflict repair"); got != 1 || e.headRemote() != pr.HeadSHA {
+			t.Fatalf("repairs = %d, remote head %s, published head %s", got, e.headRemote(), pr.HeadSHA)
+		}
+	})
+	t.Run("still Draft", func(t *testing.T) {
+		e := newMatrixEnv(t, cell, "resolve", false)
+		t.Setenv("FIXTURE_DRAFT", "true")
+		original := e.headRemote()
+		pr, watched, err := e.publishArchive()
+		if err != nil || watched != "" || pr.URL != testPRURL {
+			t.Fatalf("pr %+v watched %q err %v; want the Draft returned untracked", pr, watched, err)
+		}
+		if e.read(e.events) != "" || e.headRemote() != original || strings.Contains(e.read(e.gh), "pr comment") {
+			t.Fatalf("a Draft archive PR was repaired or written to: events %q", e.read(e.events))
+		}
+	})
 }

@@ -1066,6 +1066,9 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 			return supplied, "", nil
 		}
 		repairer.recoveredLabels, _ = idleRepairLabels(snap.Labels)
+		// The fresh snapshot decides the stage: the PR may have left Draft
+		// since it was verified, and the gate must expect the stage it admitted.
+		suppliedPR.IsDraft = snap.IsDraft
 	}
 
 	published := publish(ctx, publishRequest{

@@ -35,8 +35,9 @@ type publishRequest struct {
 	// when the host has to create the PR.
 	checkout runner.VerifiedCheckout
 	supplied *runner.PRInfo
-	// draft is the stage of the PR: a supplied one was verified to be a Draft,
-	// a created one is opened as a Draft.
+	// draft is the stage of a host-created PR, which is also required of a
+	// supplied one by verification. A supplied PR is gated at the stage in
+	// supplied.IsDraft, which the scenario keeps current.
 	draft bool
 	// create holds the scenario's explicit parameters of a created PR (issue
 	// number, milestone, title, attribution). The rest comes from the request.
