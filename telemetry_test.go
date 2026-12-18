@@ -684,3 +684,58 @@ func TestWorkerFailureDuringShutdownKeepsTelemetryOutcome(t *testing.T) {
 		t.Errorf("canceled run recorded as %s/%s", got.Status, got.Stage)
 	}
 }
+
+func TestReviewHarnessFailureAtShutdownKeepsTelemetryOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		fixError     bool
+		err          error
+		wantStatus   string
+		wantComments int
+	}{
+		{"review timeout", false, context.DeadlineExceeded, stepStatusError, 0},
+		{"fix failure", true, errors.New("fix failed"), stepStatusError, 1},
+		{"review quota in once mode", false, reviewQuota(), stepStatusQuota, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := startTeleEnv(t, 1, nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rev := &fakeReviewer{errs: []error{tc.err}, onCall: cancel}
+			coder := successCoder()
+			if tc.fixError {
+				rev = &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
+				coder.err, coder.onCall = tc.err, cancel
+			}
+			gh := &fakeGH{}
+			loop := newTestLoop(t, 3, rev, coder, gh)
+			gate := newProviderGate(nil, nil, true, "claude", discardLogger())
+			loop.newReviewer = func(int) runner.Reviewer {
+				return gatedReviewer{gate: gate, inner: rev, provider: "codex"}
+			}
+			loop.newCoder = func(int) runner.Coder {
+				return gatedCoder{gate: gate, inner: coder, provider: "claude", role: roleFix}
+			}
+			tr := env.tele.beginIssue(1, loop.issue)
+			outcome := loop.run(withTrace(ctx, tr))
+			result, done := reviewWorkResult(loop, outcome, loop.prURL, discardLogger())
+			tr.finishIssue(result)
+			if !done || result != workEscalated {
+				t.Fatalf("outcome = %v, result = %v, want terminal escalation", outcome, result)
+			}
+			if len(gh.comments) != tc.wantComments || len(gh.labels)+len(gh.pushes)+gh.readies != 0 {
+				t.Fatalf("comments = %v, labels = %v, pushes = %v, readies = %d", gh.comments, gh.labels, gh.pushes, gh.readies)
+			}
+			run := runForIssue(t, env.runs(), loop.issue.Number)
+			if run.Status != store.StatusEscalated || len(run.Steps) != 1+tc.wantComments {
+				t.Fatalf("run status = %s, steps = %v", run.Status, run.Steps)
+			}
+			if got := run.Steps[len(run.Steps)-1].Status; got != tc.wantStatus {
+				t.Errorf("last step status = %q, want %q", got, tc.wantStatus)
+			}
+			if tc.wantStatus == stepStatusQuota && (outcome != reviewPaused || len(gate.exhaustedProviders()) != 1) {
+				t.Errorf("outcome = %v, exhausted = %v, want a recorded quota pause", outcome, gate.exhaustedProviders())
+			}
+		})
+	}
+}

@@ -428,7 +428,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		if err == nil {
 			return resp, gateRepaired
 		}
-		if ctx.Err() != nil {
+		if errors.Is(err, context.Canceled) {
 			return nil, gateCanceled
 		}
 		if !isQuotaPause(err) {
@@ -644,6 +644,9 @@ func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL stri
 	comment func(ctx context.Context, repo, prURL, body string) error,
 	addLabel func(ctx context.Context, repo, prURL, label string) error,
 ) bool {
+	if ctx.Err() != nil {
+		return false
+	}
 	note := fmt.Sprintf("## Merge conflict — automation stopped\n\n"+
 		"dumb-factory stopped automated conflict handling: %s.\n\n"+
 		"No further automated writes will be attempted on this branch (`%s`).\n",
@@ -652,6 +655,9 @@ func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL stri
 	if err := comment(ctx, repo, prURL, note); err != nil {
 		logger.Warn("failed to post conflict escalation comment", "err", err)
 		ok = false
+	}
+	if ctx.Err() != nil {
+		return false
 	}
 	if err := addLabel(ctx, repo, prURL, automationStoppedLabel); err != nil {
 		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)

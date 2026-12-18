@@ -22,12 +22,16 @@ type fakeReviewer struct {
 	errs    []error
 	calls   int
 	prompts []string
+	onCall  func()
 }
 
 func (f *fakeReviewer) Review(_ context.Context, prompt, _ string) (*runner.ReviewResult, error) {
 	i := f.calls
 	f.calls++
 	f.prompts = append(f.prompts, prompt)
+	if f.onCall != nil {
+		f.onCall()
+	}
 	var err error
 	if i < len(f.errs) {
 		err = f.errs[i]
@@ -44,11 +48,15 @@ type fakeCoder struct {
 	err     error
 	calls   int
 	prompts []string
+	onCall  func()
 }
 
 func (f *fakeCoder) Run(_ context.Context, prompt, _ string) (*runner.CoderResult, error) {
 	f.calls++
 	f.prompts = append(f.prompts, prompt)
+	if f.onCall != nil {
+		f.onCall()
+	}
 	return f.result, f.err
 }
 

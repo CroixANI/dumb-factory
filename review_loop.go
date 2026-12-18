@@ -317,7 +317,7 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 		if err == nil {
 			return res, 0, true
 		}
-		if ctx.Err() != nil {
+		if errors.Is(err, context.Canceled) {
 			return nil, reviewCanceled, false
 		}
 		if !isQuotaPause(err) {
@@ -348,7 +348,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 		if err == nil {
 			break
 		}
-		if ctx.Err() != nil {
+		if errors.Is(err, context.Canceled) {
 			return reviewCanceled, false
 		}
 		if !isQuotaPause(err) {
@@ -496,19 +496,25 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
 		round, maxRounds, reason, automationStoppedLabel)
 	l.escalation = reason
-	if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
-		if reason == roundsExhausted && !l.writeFailed && errors.Is(err, context.Canceled) {
-			return reviewCanceled
+	if ctx.Err() == nil {
+		if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
+			if l.handedOff() && errors.Is(err, context.Canceled) {
+				return reviewCanceled
+			}
+			logger.Warn("failed to post escalation comment", "err", err)
+			l.writeFailed = true
 		}
-		logger.Warn("failed to post escalation comment", "err", err)
-		l.writeFailed = true
 	}
-	if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel); err != nil {
-		if reason == roundsExhausted && !l.writeFailed && errors.Is(err, context.Canceled) {
-			return reviewCanceled
+	if ctx.Err() == nil {
+		if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel); err != nil {
+			if l.handedOff() && errors.Is(err, context.Canceled) {
+				return reviewCanceled
+			}
+			logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
+			l.writeFailed = true
 		}
-		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
-		l.writeFailed = true
+	} else if l.handedOff() {
+		return reviewCanceled
 	}
 	logger.Warn("automated review stopped; leaving Draft PR open", "reason", reason)
 	return reviewEscalated

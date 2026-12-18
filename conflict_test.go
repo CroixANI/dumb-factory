@@ -252,17 +252,29 @@ func TestRepairerUnsafeCases(t *testing.T) {
 }
 
 func TestRepairerCancellationDuringCoder(t *testing.T) {
-	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	e.onCoder = func(context.Context) { cancel() }
-	e.coderErr = context.Canceled
-	r := e.repairer("https://github.com/o/r/pull/9")
-	if got := r.ensureClean(ctx, nil); got != gateCanceled {
-		t.Fatalf("gate = %v, want canceled", got)
-	}
-	if len(e.pushes) != 0 {
-		t.Fatal("pushed after cancellation")
+	for _, tc := range []struct {
+		name string
+		err  error
+		want gateResult
+	}{
+		{"interrupted", context.Canceled, gateCanceled},
+		{"failed", context.DeadlineExceeded, gateFailed},
+		{"quota in once mode", quotaErr(time.Time{}), gatePaused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.onCoder = func(context.Context) { cancel() }
+			e.coderErr = tc.err
+			r := e.repairer(testPRURL)
+			if got := r.ensureClean(ctx, nil); got != tc.want {
+				t.Fatalf("gate = %v, want %v", got, tc.want)
+			}
+			if len(e.pushes) != 0 {
+				t.Fatal("pushed after cancellation")
+			}
+		})
 	}
 }
 
@@ -342,5 +354,23 @@ func TestConflictStopReportsCauseWithoutRiskLabel(t *testing.T) {
 		len(gh.labels) != 1 || gh.labels[0] != "automation-stopped" || len(gh.comments) != 1 ||
 		strings.Contains(gh.comments[0], needsHumanReviewLabel) || !strings.Contains(gh.comments[0], string(conflictRepairsExhausted)) {
 		t.Fatalf("labels=%v comments=%v", gh.labels, gh.comments)
+	}
+}
+
+func TestConflictEscalationSkipsWritesAfterShutdown(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	gh := &fakeGH{}
+	comment := func(ctx context.Context, repo, prURL, body string) error {
+		defer cancel()
+		return gh.comment(ctx, repo, prURL, body)
+	}
+	for i := 0; i < 2; i++ {
+		if escalateConflict(ctx, discardLogger(), "o/r", testPRURL, conflictRepairFailed, comment, gh.addLabel) {
+			t.Fatal("interrupted escalation reported both writes completed")
+		}
+	}
+	if len(gh.comments) != 1 || len(gh.labels) != 0 {
+		t.Fatalf("comments = %v, labels = %v, want one comment and no label", gh.comments, gh.labels)
 	}
 }
