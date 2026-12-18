@@ -16,9 +16,14 @@ func agyInlineLimit() int {
 	return 120 << 10
 }
 
-// prepareAgyStream sends one complete user turn. In stream mode -p= selects
-// noninteractive input without consuming the next flag as a prompt.
-func prepareAgyStream(inv *harnessInvocation, prompt string) (string, error) {
+// prepareAgyInput keeps prompts up to agyInlineLimit as one -p=<prompt>
+// argument. Larger prompts are sent as one complete stream-json user turn on
+// stdin; in that mode -p= selects noninteractive input without consuming the
+// next flag as a prompt. It returns the stdin content to send.
+func prepareAgyInput(inv *harnessInvocation, prompt string) (string, error) {
+	if len(prompt) <= agyInlineLimit() {
+		return prompt, nil
+	}
 	var input bytes.Buffer
 	err := json.NewEncoder(&input).Encode(map[string]any{
 		"event": "user", "message": map[string]string{"content": prompt},
@@ -26,56 +31,94 @@ func prepareAgyStream(inv *harnessInvocation, prompt string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	for i, arg := range inv.args {
-		if arg == "--output-format" && i+1 < len(inv.args) {
-			inv.args[i+1] = "stream-json"
-			inv.args = append(inv.args, "--input-format", "stream-json", "-p=")
-			inv.agyStream = true
-			return input.String(), nil
-		}
-	}
-	return "", errors.New("missing agy output format")
+	inv.args = append(inv.args, "--input-format", "stream-json", "-p=")
+	inv.agyStream = true
+	return input.String(), nil
 }
 
-// parseAgyStream ignores intermediate events, including plausible verdicts
-// in model text. Require one terminal result for our single user turn.
-func parseAgyStream(raw []byte) (*ReviewResult, error) {
-	var result json.RawMessage
-	for len(raw) > 0 {
-		var line []byte
-		line, raw, _ = bytes.Cut(raw, []byte("\n"))
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		if result != nil {
-			return nil, errors.New("unexpected event after agy result")
-		}
-		var event struct {
-			Event  string          `json:"event"`
-			Result json.RawMessage `json:"result"`
-		}
-		if err := json.Unmarshal(line, &event); err != nil {
-			return nil, fmt.Errorf("decode agy stream: %w", err)
-		}
-		if event.Event == "" || event.Event == "error" {
-			return nil, errors.New("invalid or failed agy stream event")
-		}
-		if event.Event == "result" {
-			if len(event.Result) == 0 {
-				return nil, errors.New("empty agy result event")
-			}
-			result = event.Result
-		}
+// agyDecoder reads `agy --output-format stream-json` output. Intermediate
+// events only report progress, including plausible verdicts in model text.
+// It requires exactly one terminal `event=result` record for our single
+// user turn and returns its nested result after the status and
+// denied-action checks.
+type agyDecoder struct {
+	progress *progressEmitter
+	// allowLegacy accepts output without any stream event as a whole JSON
+	// envelope (inline prompts with older or custom binaries).
+	allowLegacy bool
+	final       json.RawMessage
+	sawEvent    bool
+	oversize    bool
+	err         error
+}
+
+func (d *agyDecoder) fail(err error) {
+	if d.err == nil {
+		d.err = err
 	}
-	if result == nil {
-		return nil, errors.New("agy stream ended without a result")
+}
+
+func (d *agyDecoder) line(b []byte) {
+	if d.final != nil {
+		d.fail(errors.New("unexpected event after agy result"))
+		return
+	}
+	var event struct {
+		Event  string          `json:"event"`
+		Result json.RawMessage `json:"result"`
+		Name   string          `json:"name"`
+		Tool   string          `json:"tool"`
+	}
+	if err := json.Unmarshal(b, &event); err != nil {
+		d.fail(fmt.Errorf("decode agy stream: %w", err))
+		return
+	}
+	if event.Event != "" {
+		d.sawEvent = true
+	}
+	switch event.Event {
+	case "", "error":
+		d.fail(errors.New("invalid or failed agy stream event"))
+	case "result":
+		if len(event.Result) == 0 || isJSONNull(event.Result) {
+			d.fail(errors.New("empty agy result event"))
+			return
+		}
+		d.final = append(json.RawMessage(nil), event.Result...)
+	default:
+		label := event.Event
+		if tool := event.Name + event.Tool; tool != "" {
+			label += " " + tool
+		}
+		d.progress.emit(label, 0)
+	}
+}
+
+func (d *agyDecoder) oversized() {
+	d.oversize = true
+	if d.final != nil {
+		d.fail(errors.New("unexpected event after agy result"))
+	}
+}
+
+func (d *agyDecoder) result() ([]byte, bool, error) {
+	if !d.sawEvent && !d.oversize && d.allowLegacy {
+		return nil, true, nil
+	}
+	if d.err != nil {
+		return nil, false, d.err
+	}
+	if d.final == nil {
+		return nil, false, missingResultErr("agy", d.oversize)
 	}
 	var meta struct {
 		Status string            `json:"status"`
 		Denied []json.RawMessage `json:"denied_actions"`
 	}
-	if err := json.Unmarshal(result, &meta); err != nil || !isSuccessEnvelopeStatus(meta.Status) || len(meta.Denied) > 0 {
-		return nil, errors.New("agy stream failed or required denied actions")
+	if err := json.Unmarshal(d.final, &meta); err != nil || !isSuccessEnvelopeStatus(meta.Status) || len(meta.Denied) > 0 {
+		return nil, false, errors.New("agy stream failed or required denied actions")
 	}
-	return ParseReviewOutput(result)
+	return d.final, false, nil
 }
+
+func (d *agyDecoder) metrics() Metrics { return Metrics{} }

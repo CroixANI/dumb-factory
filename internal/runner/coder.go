@@ -46,6 +46,8 @@ type CoderResult struct {
 	SessionID  string  `json:"-"`
 	DurationMS int64   `json:"-"`
 	LogFile    string  `json:"-"`
+	// Metrics holds presence-aware usage; nil fields were not reported.
+	Metrics Metrics `json:"-"`
 }
 
 // Coder runs a task and returns a result. The default implementation spawns
@@ -81,6 +83,9 @@ type SubprocessCoder struct {
 	// buffer (saved under LogDir) instead of also streaming it to os.Stderr.
 	// Multi-slot runs set this to avoid interleaved terminal output.
 	SuppressStderr bool
+	// OnProgress, when set, receives bounded live progress updates decoded
+	// from the harness stream. It must return quickly.
+	OnProgress ProgressFunc
 }
 
 // provider resolves the canonical provider for this coder. An empty
@@ -120,9 +125,9 @@ func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, e
 	case ProviderClaude:
 		inv.args = s.buildArgs()
 	case ProviderAntigravity:
-		// The prompt is appended as a single -p=<prompt> argument at run time.
+		// Large prompts switch to stream-json input before execution.
 		inv.args = appendModelEffort([]string{
-			"--output-format", "json",
+			"--output-format", "stream-json",
 			"--json-schema", coderJSONSchema,
 			"--mode", "accept-edits",
 			"--sandbox",
@@ -154,6 +159,12 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	}
 	defer inv.cleanup()
 
+	promptBytes := len(prompt)
+	if inv.provider == ProviderAntigravity {
+		if prompt, err = prepareAgyInput(inv, prompt); err != nil {
+			return nil, err
+		}
+	}
 	runCtx, cancel := context.WithTimeout(ctx, CoderTimeout)
 	defer cancel()
 
@@ -161,7 +172,8 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		"provider", inv.provider,
 		"binary", inv.binary,
 		"work_dir", workDir,
-		"prompt_bytes", len(prompt),
+		"prompt_bytes", promptBytes,
+		"agy_stream", inv.agyStream,
 		"timeout", CoderTimeout.String(),
 	)
 	logger.Debug("coder subprocess arguments", "args", inv.args)
@@ -172,6 +184,7 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		logDir:         s.LogDir,
 		suppressStderr: s.SuppressStderr,
 		logger:         logger,
+		progress:       s.OnProgress,
 	})
 
 	resp, parseErr := parseHarnessOutput(run, ParseCoderOutput)
@@ -192,13 +205,16 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	}
 
 	resp.LogFile = logPath
+	resp.setMetrics(resp.Metrics.orElse(run.streamMetrics))
 	if resp.DurationMS == 0 {
 		resp.DurationMS = run.elapsed.Milliseconds()
 	}
 	return resp, nil
 }
 
-// buildArgs returns the Claude Code CLI arguments for a coder run, forwarding
+// buildArgs returns the Claude Code CLI arguments for a coder run. Output is
+// streamed as stream-json (which requires --verbose) for live progress,
+// forwarding
 // optional Model and Effort settings only when configured.
 func (s *SubprocessCoder) buildArgs() []string {
 	allowedTools := s.AllowedTools
@@ -207,7 +223,8 @@ func (s *SubprocessCoder) buildArgs() []string {
 	}
 	args := []string{
 		"-p",
-		"--output-format", "json",
+		"--output-format", "stream-json",
+		"--verbose",
 		"--json-schema", coderJSONSchema,
 		"--permission-mode", "acceptEdits",
 		"--allowedTools", allowedTools,
@@ -242,11 +259,30 @@ func ParseCoderOutput(raw []byte) (*CoderResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	res.NumTurns = dec.env.NumTurns
-	res.CostUSD = dec.env.TotalCostUSD
+	res.setMetrics(dec.env.metrics)
 	res.SessionID = dec.env.SessionID
 	res.DurationMS = dec.env.DurationMS
 	return res, nil
+}
+
+// setMetrics stores m and mirrors known turn and cost values into the legacy
+// NumTurns and CostUSD fields.
+func (r *CoderResult) setMetrics(m Metrics) {
+	r.Metrics = m
+	r.NumTurns, r.CostUSD = legacyMetrics(m)
+}
+
+// legacyMetrics returns turn and cost values, using zero for missing data.
+func legacyMetrics(m Metrics) (int, float64) {
+	var turns int
+	var cost float64
+	if m.NumTurns != nil {
+		turns = *m.NumTurns
+	}
+	if m.CostUSD != nil {
+		cost = *m.CostUSD
+	}
+	return turns, cost
 }
 
 // validateCoderPayload checks presence, types and allowed values of coder

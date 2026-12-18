@@ -46,7 +46,7 @@ func TestCoderBuildInvocationClaude(t *testing.T) {
 		t.Fatalf("unexpected invocation: %+v", inv)
 	}
 	want := []string{
-		"-p", "--output-format", "json", "--json-schema", coderJSONSchema,
+		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", coderJSONSchema,
 		"--permission-mode", "acceptEdits", "--allowedTools", DefaultAllowedTools,
 		"--max-turns", "200", "--model", "opus", "--effort", "high",
 	}
@@ -75,7 +75,7 @@ func TestCoderBuildInvocationAntigravity(t *testing.T) {
 				t.Fatalf("unexpected invocation: %+v", inv)
 			}
 			want := []string{
-				"--output-format", "json", "--json-schema", coderJSONSchema,
+				"--output-format", "stream-json", "--json-schema", coderJSONSchema,
 				"--mode", "accept-edits", "--sandbox", "--model", "gem", "--effort", "medium",
 			}
 			if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
@@ -99,7 +99,7 @@ func TestCoderBuildInvocationCodex(t *testing.T) {
 	}
 	schemaPath := filepath.Join(inv.tempDir, "schema.json")
 	want := []string{
-		"exec", "-s", "workspace-write", "--ephemeral",
+		"exec", "--json", "-s", "workspace-write", "--ephemeral",
 		"--output-schema", schemaPath,
 		"-o", inv.outPath,
 		"-C", "/work",
@@ -366,7 +366,7 @@ func TestSubprocessCoderCodexOutputFileAndCleanup(t *testing.T) {
 		wantErr  string
 	}{
 		{name: "output file", payload: `{"status":"success","prUrl":null,"branch":"feat/x","prTitle":"feat: x","prBody":"Closes #1","summary":"done"}`},
-		{name: "stdout fallback", payload: `{"status":"failed","prUrl":null,"branch":null,"prTitle":null,"prBody":null,"summary":"tests fail"}`, toStdout: true},
+		{name: "stdout does not replace output file", payload: `{"status":"failed","prUrl":null,"branch":null,"prTitle":null,"prBody":null,"summary":"tests fail"}`, toStdout: true, wantErr: "missing final output file"},
 		{name: "invalid payload still cleans up", payload: `{"status":"success","summary":"no prUrl"}`, wantErr: `"prUrl"`},
 	}
 	for _, tc := range cases {
