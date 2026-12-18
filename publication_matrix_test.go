@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -266,7 +267,7 @@ func (e *matrixEnv) issue() *github.Issue {
 }
 
 // publishIssue runs the Issue publication step.
-func (e *matrixEnv) publishIssue() (issuePublication, workResult, bool) {
+func (e *matrixEnv) publishIssue() (issuePublication, factory.WorkResult, bool) {
 	logger := discardLogger()
 	w := &issueWorker{cfg: e.cfg, repoRoot: e.repo, logDir: e.logDir, wm: e.wm, registry: e.registry, logger: logger}
 	coder := w.newCoder("issue-7", logger)
@@ -426,7 +427,7 @@ func TestPublicationDraftFollowsReview(t *testing.T) {
 		e := newMatrixEnv(t, matrixCell{supplied: true}, "resolve", true)
 		t.Setenv("FIXTURE_DRAFT", "false")
 		pub, res, stop := e.publishIssue()
-		if !stop || res != workFailed || pub.watched != "" || e.created() != "" {
+		if !stop || res != factory.WorkFailed || pub.watched != "" || e.created() != "" {
 			t.Fatalf("supplied Ready PR with review configured: result %v stop %v watched %q", res, stop, pub.watched)
 		}
 	})
@@ -449,9 +450,9 @@ func TestPublicationConflictRepairFailure(t *testing.T) {
 				} else {
 					pub, res, stop := e.publishIssue()
 					failed, detail, watched = stop, fmt.Sprint(res), pub.watched
-					wantResult := workFailed
+					wantResult := factory.WorkFailed
 					if supplied {
-						wantResult = workEscalated
+						wantResult = factory.WorkEscalated
 					}
 					if res != wantResult {
 						t.Fatalf("result = %v, want %v", res, wantResult)
@@ -545,7 +546,7 @@ func TestPublicationRejectsUnusableCreatedPR(t *testing.T) {
 				if tc.watched {
 					e.registry.acquire(testPRURL)
 				}
-				// Issue maps every failure to workFailed; archive keeps the cause.
+				// Issue maps every failure to factory.WorkFailed; archive keeps the cause.
 				var watched string
 				if archive {
 					_, w, err := e.publishArchive()
@@ -559,7 +560,7 @@ func TestPublicationRejectsUnusableCreatedPR(t *testing.T) {
 				} else {
 					pub, res, stop := e.publishIssue()
 					watched = pub.watched
-					if !stop || res != workFailed {
+					if !stop || res != factory.WorkFailed {
 						t.Fatalf("result = %v stop %v, want failure", res, stop)
 					}
 				}

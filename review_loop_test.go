@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -281,14 +282,14 @@ func TestReviewLoopShutdownDuringHandoff(t *testing.T) {
 		name    string
 		comment bool
 		err     error
-		want    workResult
+		want    factory.WorkResult
 	}{
-		{"interrupted label", false, context.Canceled, workCanceled},
-		{"completed handoff", false, nil, workHandoff},
-		{"failed label", false, errors.New("label failed"), workEscalated},
-		{"interrupted comment", true, context.Canceled, workCanceled},
-		{"completed comment", true, nil, workCanceled},
-		{"failed comment", true, errors.New("comment failed"), workEscalated},
+		{"interrupted label", false, context.Canceled, factory.WorkCanceled},
+		{"completed handoff", false, nil, factory.WorkHandoff},
+		{"failed label", false, errors.New("label failed"), factory.WorkEscalated},
+		{"interrupted comment", true, context.Canceled, factory.WorkCanceled},
+		{"completed comment", true, nil, factory.WorkCanceled},
+		{"failed comment", true, errors.New("comment failed"), factory.WorkEscalated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -1174,17 +1175,17 @@ func TestReviewWorkResult(t *testing.T) {
 		name       string
 		outcome    reviewOutcome
 		escalation escalationReason
-		want       workResult
+		want       factory.WorkResult
 		done       bool
 	}{
 		{"approved", reviewApproved, "", 0, false},
-		{"merged during pause", reviewMerged, "", workMerged, true},
-		{"closed during pause", reviewClosed, "", workFailed, true},
-		{"paused without waiting", reviewPaused, "", workEscalated, true},
-		{"rounds exhausted", reviewEscalated, roundsExhausted, workHandoff, true},
-		{"technical escalation", reviewEscalated, pauseHeadMoved, workEscalated, true},
-		{"canceled", reviewCanceled, "", workCanceled, true},
-		{"unknown", reviewOutcome(99), "", workFailed, true},
+		{"merged during pause", reviewMerged, "", factory.WorkMerged, true},
+		{"closed during pause", reviewClosed, "", factory.WorkFailed, true},
+		{"paused without waiting", reviewPaused, "", factory.WorkEscalated, true},
+		{"rounds exhausted", reviewEscalated, roundsExhausted, factory.WorkHandoff, true},
+		{"technical escalation", reviewEscalated, pauseHeadMoved, factory.WorkEscalated, true},
+		{"canceled", reviewCanceled, "", factory.WorkCanceled, true},
+		{"unknown", reviewOutcome(99), "", factory.WorkFailed, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

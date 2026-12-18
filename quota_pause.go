@@ -133,9 +133,9 @@ func (g *providerGate) markExhausted(provider, role string, qe *runner.QuotaErro
 	g.logger.Error("harness quota reached (--once); not waiting for reset and skipping further calls to this provider", attrs...)
 }
 
-// exhaustedProviders lists the providers exhausted in this --once batch with
+// ExhaustedProviders lists the providers exhausted in this --once batch with
 // their reset times, sorted for stable logs. It is empty in continuous mode.
-func (g *providerGate) exhaustedProviders() []string {
+func (g *providerGate) ExhaustedProviders() []string {
 	if g == nil {
 		return nil
 	}
@@ -205,12 +205,12 @@ func (g *providerGate) pauseAttrs(provider, role string) []any {
 	return attrs
 }
 
-// dispatchReady reports whether new issues may be dispatched. When the coder
+// DispatchReady reports whether new issues may be dispatched. When the coder
 // provider is paused it returns a channel closed on the next pause change
 // and the next attempt time (zero while a recovery probe is in flight), so
 // the scheduler sleeps instead of polling GitHub. Under once it always
 // reports ready: a single batch is dispatched before any quota failure.
-func (g *providerGate) dispatchReady() (bool, <-chan struct{}, time.Time) {
+func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	if g == nil || g.once {
 		return true, nil, time.Time{}
 	}

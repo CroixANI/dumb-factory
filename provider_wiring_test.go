@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -214,10 +214,10 @@ func (b *syncBuffer) lines() []string {
 	return strings.Split(strings.TrimSpace(b.buf.String()), "\n")
 }
 
-func capturePool(p *pool) (*syncBuffer, *slog.Logger) {
+func capturePool(p *factory.Pool) (*syncBuffer, *slog.Logger) {
 	buf := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(buf, nil))
-	p.logger = logger
+	p.Logger = logger
 	return buf, logger
 }
 
@@ -237,20 +237,20 @@ func TestOnceExitLoggedAfterIdle(t *testing.T) {
 	for name, issues := range map[string][]int{"no issues": nil, "after batch": {1}} {
 		t.Run(name, func(t *testing.T) {
 			gh := &fakeGitHub{issues: issues}
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) workResult { return workMerged })
-			p.poll = time.Hour
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) factory.WorkResult { return factory.WorkMerged })
+			p.Poll = time.Hour
 			buf, logger := capturePool(p)
-			p.onIdle = func(context.Context) idleResult {
+			p.OnIdle = func(context.Context) factory.IdleResult {
 				logger.Info("idle-marker")
-				return idleResult{}
+				return factory.IdleResult{}
 			}
 			var logged bool
 			done := make(chan struct{})
 			go func() {
-				res := p.run(context.Background())
-				logged = res.report != nil
+				res := p.Run(context.Background())
+				logged = res.Report != nil
 				if logged {
-					res.report.logExit(logger)
+					logOnceReport(logger, res.Report)
 				}
 				close(done)
 			}()
@@ -274,75 +274,5 @@ func TestOnceExitLoggedAfterIdle(t *testing.T) {
 				t.Errorf("exit announced %d times, want 1", n)
 			}
 		})
-	}
-}
-
-// TestOnceNoFalseBackoff checks that --once never promises a retry: fetch
-// failures do not announce a backoff and failed workers get no cooldown.
-func TestOnceNoFalseBackoff(t *testing.T) {
-	cases := map[string]*fakeGitHub{
-		"claim fetch failure": {issues: []int{1}, claimErr: errors.New("gh down")},
-		"issue fetch failure": {issues: []int{1}, issuesErr: errors.New("gh down")},
-		"failed worker":       {issues: []int{1, 2}},
-	}
-	for name, gh := range cases {
-		t.Run(name, func(t *testing.T) {
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) workResult { return workFailed })
-			p.poll = time.Hour
-			buf, _ := capturePool(p)
-			var idleCalls int
-			p.onIdle = func(context.Context) idleResult { idleCalls++; return idleResult{} }
-			waitDone(t, runPool(context.Background(), t, p))
-
-			out := strings.Join(buf.lines(), "\n")
-			for _, banned := range []string{"backing off", "cooldown", "wait="} {
-				if strings.Contains(out, banned) {
-					t.Errorf("--once log promises a retry (%q):\n%s", banned, out)
-				}
-			}
-			if _, claimCalls, _ := gh.snapshot(); claimCalls != 1 {
-				t.Errorf("claims fetched %d times, want 1", claimCalls)
-			}
-			if (gh.claimErr != nil || gh.issuesErr != nil) && idleCalls != 0 {
-				t.Errorf("idle ran %d times after failed discovery, want 0", idleCalls)
-			}
-		})
-	}
-}
-
-// TestContinuousModeStillAnnouncesBackoff checks that continuous mode keeps
-// announcing the scheduled retry on fetch failure.
-func TestContinuousModeStillAnnouncesBackoff(t *testing.T) {
-	gh := &fakeGitHub{claimErr: errors.New("gh down")}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) workResult { return workMerged })
-	buf, _ := capturePool(p)
-	// The backoff is logged right after the first failed claim fetch returns,
-	// so a second fetch proves the first failure was already logged.
-	retried := make(chan struct{})
-	var calls int
-	fetch := p.fetchClaims
-	p.fetchClaims = func(ctx context.Context) (map[int]string, error) {
-		calls++ // only the pool goroutine calls fetchClaims
-		if calls == 2 {
-			close(retried)
-		}
-		return fetch(ctx)
-	}
-	done := runPool(ctx, t, p)
-	select {
-	case <-retried:
-	case <-time.After(5 * time.Second):
-		t.Fatal("pool did not retry the claim fetch")
-	}
-	cancel()
-	waitDone(t, done)
-	out := strings.Join(buf.lines(), "\n")
-	if !strings.Contains(out, "backing off") {
-		t.Errorf("continuous mode lost backoff log:\n%s", out)
-	}
-	if strings.Contains(out, onceExitMessage) {
-		t.Errorf("continuous mode logged --once exit:\n%s", out)
 	}
 }

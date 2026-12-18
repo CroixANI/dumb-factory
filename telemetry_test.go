@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -129,7 +130,7 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		tr := env.tele.beginIssue(1, &issue)
 		w := &issueWorker{gate: gate, poll: 5 * time.Millisecond, tele: env.tele}
 		_, err := w.implement(withTrace(ctx, tr), discardLogger(), &issue, "ROLE=implementation", workDir, newCoder("issue-1"), "claude")
-		tr.finishIssue(workMerged)
+		tr.finishIssue(factory.WorkMerged)
 		errs <- err
 	}()
 	go func() {
@@ -147,7 +148,7 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 				return fix.Run(ctx2, "ROLE=fix", workDir)
 			})
 		}
-		tr.finishIssue(workMerged)
+		tr.finishIssue(factory.WorkMerged)
 		errs <- err
 	}()
 
@@ -346,7 +347,7 @@ func TestTelemetryRecoversInterruptedHistoryAndContinues(t *testing.T) {
 	// The retry of issue 7 is a new run beside the interrupted one.
 	issue := github.Issue{Number: 7}
 	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(workMerged)
+	tr.finishIssue(factory.WorkMerged)
 	runs := env.runs()
 	var interrupted, succeeded int
 	for _, r := range runs {
@@ -391,7 +392,7 @@ func TestTelemetryStorageFailuresAreNonFatal(t *testing.T) {
 	if err != nil || resp.Status != "success" {
 		t.Fatalf("worker was affected by a storage failure: %v, %+v", err, resp)
 	}
-	tr.finishIssue(workMerged)
+	tr.finishIssue(factory.WorkMerged)
 	env.tele.close(5 * time.Second)
 
 	snap := env.tele.w.Snapshot()
@@ -434,7 +435,7 @@ func TestStartTelemetryFailureDisablesRecording(t *testing.T) {
 			tr.waitMerge()("merged")
 			tr.noteWait(time.Second)
 			tr.progress("x", 1)
-			tr.finishIssue(workFailed)
+			tr.finishIssue(factory.WorkFailed)
 			tele.observePause(runner.PauseEvent{Kind: runner.PauseEventPaused, Provider: "claude"})
 			tele.close(time.Second)
 			coder := staticCoder{res: &runner.CoderResult{Status: "success"}}
@@ -487,7 +488,7 @@ func TestTelemetryPartialMetricsStayUnknown(t *testing.T) {
 	}
 	end := tr.waitMerge()
 	end("merged")
-	tr.finishIssue(workMerged)
+	tr.finishIssue(factory.WorkMerged)
 
 	run := runForIssue(t, env.runs(), 9)
 	if len(run.Steps) != 4 {
@@ -545,7 +546,7 @@ func TestTelemetryOnceQuotaIsRecordedAsProviderTransition(t *testing.T) {
 	}); !errors.Is(err, errProviderPaused) {
 		t.Fatalf("second call err = %v, want errProviderPaused", err)
 	}
-	tr.finishIssue(workEscalated)
+	tr.finishIssue(factory.WorkEscalated)
 
 	run := runForIssue(t, env.runs(), 4)
 	var quotaSteps int
@@ -602,7 +603,7 @@ func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 	})
 
 	// Shutdown interrupts the worker at its current stage.
-	tr.finishIssue(workCanceled)
+	tr.finishIssue(factory.WorkCanceled)
 	env.tele.close(5 * time.Second)
 	final, err := st.ReadState()
 	if err != nil || final.Status != store.ProcessStopped || final.BusySlots != 0 {
@@ -614,7 +615,7 @@ func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 	}
 	// Close is idempotent and later calls are harmless.
 	env.tele.close(time.Second)
-	tr.finishIssue(workMerged)
+	tr.finishIssue(factory.WorkMerged)
 }
 
 // TestTelemetryResultMapping checks the terminal status of each worker
@@ -623,15 +624,15 @@ func TestTelemetryResultMapping(t *testing.T) {
 	env := startTeleEnv(t, 1, nil)
 	cases := []struct {
 		issue  int
-		res    workResult
+		res    factory.WorkResult
 		status store.Status
 		stage  store.Stage
 	}{
-		{1, workMerged, store.StatusSucceeded, store.StageCompleted},
-		{2, workHandoff, store.StatusEscalated, store.StageEscalated},
-		{3, workEscalated, store.StatusEscalated, store.StageEscalated},
-		{4, workFailed, store.StatusFailed, store.StageFailed},
-		{5, workCanceled, store.StatusInterrupted, store.StagePreparingWorktree},
+		{1, factory.WorkMerged, store.StatusSucceeded, store.StageCompleted},
+		{2, factory.WorkHandoff, store.StatusEscalated, store.StageEscalated},
+		{3, factory.WorkEscalated, store.StatusEscalated, store.StageEscalated},
+		{4, factory.WorkFailed, store.StatusFailed, store.StageFailed},
+		{5, factory.WorkCanceled, store.StatusInterrupted, store.StagePreparingWorktree},
 	}
 	for _, c := range cases {
 		issue := github.Issue{Number: c.issue}
@@ -670,10 +671,10 @@ func TestWorkerFailureDuringShutdownKeepsTelemetryOutcome(t *testing.T) {
 			}
 		}}),
 	}
-	if got := w.run(ctx, 1, github.Issue{Number: 1}); got != workFailed || ctx.Err() == nil {
+	if got := w.run(ctx, 1, github.Issue{Number: 1}); got != factory.WorkFailed || ctx.Err() == nil {
 		t.Fatalf("worker result = %v, context error = %v, want failed and canceled context", got, ctx.Err())
 	}
-	if got := w.run(ctx, 1, github.Issue{Number: 2}); got != workCanceled {
+	if got := w.run(ctx, 1, github.Issue{Number: 2}); got != factory.WorkCanceled {
 		t.Fatalf("worker result with canceled context = %v, want canceled", got)
 	}
 	runs := env.runs()
@@ -720,7 +721,7 @@ func TestReviewHarnessFailureAtShutdownKeepsTelemetryOutcome(t *testing.T) {
 			outcome := loop.run(withTrace(ctx, tr))
 			result, done := reviewWorkResult(loop, outcome, loop.prURL, discardLogger())
 			tr.finishIssue(result)
-			if !done || result != workEscalated {
+			if !done || result != factory.WorkEscalated {
 				t.Fatalf("outcome = %v, result = %v, want terminal escalation", outcome, result)
 			}
 			if len(gh.comments) != tc.wantComments || len(gh.labels)+len(gh.pushes)+gh.readies != 0 {
@@ -733,8 +734,8 @@ func TestReviewHarnessFailureAtShutdownKeepsTelemetryOutcome(t *testing.T) {
 			if got := run.Steps[len(run.Steps)-1].Status; got != tc.wantStatus {
 				t.Errorf("last step status = %q, want %q", got, tc.wantStatus)
 			}
-			if tc.wantStatus == stepStatusQuota && (outcome != reviewPaused || len(gate.exhaustedProviders()) != 1) {
-				t.Errorf("outcome = %v, exhausted = %v, want a recorded quota pause", outcome, gate.exhaustedProviders())
+			if tc.wantStatus == stepStatusQuota && (outcome != reviewPaused || len(gate.ExhaustedProviders()) != 1) {
+				t.Errorf("outcome = %v, exhausted = %v, want a recorded quota pause", outcome, gate.ExhaustedProviders())
 			}
 		})
 	}

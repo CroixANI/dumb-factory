@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
@@ -102,42 +103,35 @@ func (m *lifecycleManager) clock() time.Time {
 // was changed (a Feature or Milestone was closed), in which case the caller
 // should re-evaluate work immediately, and whether an operational failure (a
 // failed query, archive or write) occurred before the pass stopped.
-func (m *lifecycleManager) onIdle(ctx context.Context) idleResult {
-	var result idleResult
+func (m *lifecycleManager) onIdle(ctx context.Context) factory.IdleResult {
+	var result factory.IdleResult
 	if m.autoCloseFeatures && ctx.Err() == nil {
 		result = m.closeCompletedFeatures(ctx)
 	}
 	if m.autoCloseMilestone && ctx.Err() == nil {
-		result = result.combine(m.closeCompletedMilestones(ctx))
+		result = result.Combine(m.closeCompletedMilestones(ctx))
 	}
 	return result
 }
 
-func (r idleResult) combine(other idleResult) idleResult {
-	return idleResult{
-		changed: r.changed || other.changed,
-		failed:  r.failed || other.failed,
-	}
-}
-
 // closeCompletedFeatures closes open type:feature issues whose discovered
 // child tasks are all CLOSED. Features without any child task are skipped.
-func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResult {
+func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) factory.IdleResult {
 	logger := m.log()
 	issues, err := m.deps.listAllIssues(ctx)
 	if ctx.Err() != nil {
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	if err != nil {
 		logger.Error("lifecycle: issue listing failed; skipping feature closure", "err", err)
-		return idleResult{failed: true}
+		return factory.IdleResult{Failed: true}
 	}
 	byNumber := make(map[int]github.Issue, len(issues))
 	for _, iss := range issues {
 		byNumber[iss.Number] = iss
 	}
 
-	var result idleResult
+	var result factory.IdleResult
 	for _, feature := range issues {
 		if ctx.Err() != nil {
 			return result
@@ -158,7 +152,7 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 			case serr != nil:
 				logger.Warn("lifecycle: sub-issue data incomplete; keeping feature open",
 					"feature", feature.Number, "err", serr)
-				result.failed = true
+				result.Failed = true
 				continue
 			default:
 				native = s
@@ -188,11 +182,11 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 				return result
 			}
 			logger.Error("lifecycle: failed to close feature", "feature", feature.Number, "err", err)
-			result.failed = true
+			result.Failed = true
 			continue
 		}
 		logger.Info("lifecycle: closed completed feature", "feature", feature.Number, "children", children)
-		result.changed = true
+		result.Changed = true
 	}
 	return result
 }
@@ -261,21 +255,21 @@ func isOpen(iss github.Issue) bool {
 
 // closeCompletedMilestones closes eligible release/* Milestones, archiving
 // their active OpenSpec changes via a PR first when enabled.
-func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleResult {
+func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) factory.IdleResult {
 	logger := m.log()
 	milestones, err := m.deps.listMilestones(ctx)
 	if ctx.Err() != nil {
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	if err != nil {
 		logger.Error("lifecycle: milestone listing failed", "err", err)
-		return idleResult{failed: true}
+		return factory.IdleResult{Failed: true}
 	}
 	if m.cooldowns == nil {
 		m.cooldowns = make(map[int]time.Time)
 	}
 
-	var result idleResult
+	var result factory.IdleResult
 	var openPRBranches map[string]bool
 	for _, ms := range milestones {
 		if ctx.Err() != nil {
@@ -305,7 +299,7 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleRes
 				}
 				if err != nil {
 					logger.Warn("lifecycle: could not look for archives on incomplete milestones", "err", err)
-					result.failed = true
+					result.Failed = true
 				} else {
 					for _, pr := range prs {
 						openPRBranches[pr.HeadRef] = true
@@ -316,7 +310,7 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleRes
 				continue
 			}
 		}
-		result = result.combine(m.reconcileMilestone(ctx, ms, reuseOnly))
+		result = result.Combine(m.reconcileMilestone(ctx, ms, reuseOnly))
 	}
 	return result
 }
@@ -327,7 +321,7 @@ var errMilestoneIneligible = errors.New("milestone no longer eligible for closur
 // reconcileMilestone refreshes the Milestone and its issues before resolving
 // archive work. Before closure it rechecks eligibility and, when archiving is
 // enabled, verifies that every previously and newly referenced change is archived.
-func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.MilestoneInfo, reuseOnly bool) idleResult {
+func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.MilestoneInfo, reuseOnly bool) factory.IdleResult {
 	logger := m.log().With("milestone", ms.Title, "milestone_number", ms.Number)
 
 	var referenced []string
@@ -336,10 +330,10 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 		fresh, issues, pr, err := m.refreshArchiveMilestone(ctx, ms, reuseOnly)
 		switch {
 		case ctx.Err() != nil || errors.Is(err, context.Canceled):
-			return idleResult{}
+			return factory.IdleResult{}
 		case errors.Is(err, errMilestoneIneligible):
 			logger.Info("lifecycle: milestone no longer eligible for archive; skipping", "reason", err)
-			return idleResult{}
+			return factory.IdleResult{}
 		case err != nil:
 			return m.failMilestone(logger, "lifecycle: failed to refresh milestone before archive", err, ms.Number)
 		}
@@ -350,7 +344,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			active, err = m.existingChanges(ctx, referenced)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
-					return idleResult{}
+					return factory.IdleResult{}
 				}
 				return m.failMilestone(logger, "lifecycle: failed to resolve active OpenSpec changes", err, ms.Number)
 			}
@@ -358,7 +352,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 		if pr.Number == 0 {
 			pr, err = m.deps.findArchivePR(ctx, ms.Number)
 			if ctx.Err() != nil {
-				return idleResult{}
+				return factory.IdleResult{}
 			}
 			if err != nil {
 				return m.failMilestone(logger, "lifecycle: failed to find open archive PR", err, ms.Number)
@@ -369,10 +363,10 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			switch {
 			case err == nil:
 			case errors.Is(err, context.Canceled):
-				return idleResult{}
+				return factory.IdleResult{}
 			case errors.Is(err, errMilestoneIneligible):
 				logger.Info("lifecycle: milestone changed during archive quota pause; leaving it open", "reason", err)
-				return idleResult{}
+				return factory.IdleResult{}
 			case errors.Is(err, errArchiveNotNeeded):
 				// Every referenced change left origin/main during the
 				// pause. Verify that on a refreshed origin/main below
@@ -387,7 +381,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 				archived = true
 			case runner.PRCanceled:
 				logger.Info("lifecycle: archive PR wait canceled; leaving milestone open")
-				return idleResult{}
+				return factory.IdleResult{}
 			default:
 				return m.failMilestone(logger, "lifecycle: archive PR not merged; leaving milestone open",
 					fmt.Errorf("archive PR outcome %q", outcome), ms.Number)
@@ -398,7 +392,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 	}
 
 	if ctx.Err() != nil {
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	fresh, issues, err := m.refreshMilestone(ctx, ms)
 	if err != nil {
@@ -412,7 +406,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			remaining, err := m.existingChanges(ctx, names)
 			if err != nil {
 				if ctx.Err() != nil {
-					return idleResult{}
+					return factory.IdleResult{}
 				}
 				return m.failMilestone(logger, "lifecycle: failed to verify archived OpenSpec changes; leaving milestone open", err, ms.Number)
 			}
@@ -423,7 +417,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			// The verification refreshed origin/main; recheck the
 			// Milestone so the eligibility check stays adjacent to closure.
 			if ctx.Err() != nil {
-				return idleResult{}
+				return factory.IdleResult{}
 			}
 			final, finalIssues, err := m.refreshMilestone(ctx, ms)
 			if err != nil {
@@ -434,33 +428,33 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			latest := milestoneChangeReferences(final, finalIssues)
 			if _, verify := changesToVerify(names, latest, false); verify {
 				logger.Info("lifecycle: OpenSpec references changed during verification; leaving milestone open")
-				return idleResult{}
+				return factory.IdleResult{}
 			}
 		}
 	}
 
 	if ctx.Err() != nil {
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	if err := m.deps.closeMilestone(ctx, ms.Number); err != nil {
 		if ctx.Err() != nil {
-			return idleResult{}
+			return factory.IdleResult{}
 		}
 		return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms.Number)
 	}
 	logger.Info("lifecycle: closed completed milestone")
-	return idleResult{changed: true}
+	return factory.IdleResult{Changed: true}
 }
 
 // recheckFailure reports operational refresh errors and skips Milestones
 // whose eligibility changed during the pass.
-func (m *lifecycleManager) recheckFailure(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, err error) idleResult {
+func (m *lifecycleManager) recheckFailure(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, err error) factory.IdleResult {
 	if ctx.Err() != nil {
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	if errors.Is(err, errMilestoneIneligible) {
 		logger.Info("lifecycle: milestone changed before closure; leaving it open", "reason", err)
-		return idleResult{}
+		return factory.IdleResult{}
 	}
 	return m.failMilestone(logger, "lifecycle: failed to refresh milestone before closure; leaving it open", err, ms.Number)
 }
@@ -734,11 +728,11 @@ func (m *lifecycleManager) resumePlan(ctx context.Context, ms github.MilestoneIn
 }
 
 // failMilestone logs err, puts the Milestone on cooldown and returns a failed result.
-func (m *lifecycleManager) failMilestone(logger *slog.Logger, msg string, err error, number int) idleResult {
+func (m *lifecycleManager) failMilestone(logger *slog.Logger, msg string, err error, number int) factory.IdleResult {
 	until := m.clock().Add(m.poll)
 	m.cooldowns[number] = until
 	logger.Warn(msg, "err", err, "cooldown_until", until.Format(time.RFC3339))
-	return idleResult{failed: true}
+	return factory.IdleResult{Failed: true}
 }
 
 // newLifecycleManager wires a lifecycleManager to GitHub, git, and the coder.

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -554,15 +555,15 @@ func (tr *runTrace) finish(status store.Status, stage store.Stage, summary strin
 
 // finishIssue records the worker's terminal result. Interrupted runs keep
 // their last active stage.
-func (tr *runTrace) finishIssue(res workResult) {
+func (tr *runTrace) finishIssue(res factory.WorkResult) {
 	switch res {
-	case workMerged:
+	case factory.WorkMerged:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "merged")
-	case workHandoff:
+	case factory.WorkHandoff:
 		tr.finish(store.StatusEscalated, store.StageEscalated, "handed off to a human after review")
-	case workEscalated:
+	case factory.WorkEscalated:
 		tr.finish(store.StatusEscalated, store.StageEscalated, "escalated to a human")
-	case workCanceled:
+	case factory.WorkCanceled:
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	default:
 		tr.finish(store.StatusFailed, store.StageFailed, "failed")
