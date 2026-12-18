@@ -66,15 +66,16 @@ func TestParseGitHubRemote(t *testing.T) {
 }
 
 func TestVerifyRepositoryDiagnostics(t *testing.T) {
-	const secret = "fixture-secret"
-	gitErr := errors.New("git stderr: " + secret)
-	timeoutErr := fmt.Errorf("%w: %w: %s", hostcmd.ErrTimeout, context.DeadlineExceeded, secret)
+	const stderrMarker = "fixture git diagnostic"
+	const relativeRoot = "relative-fixture-checkout"
+	gitErr := errors.New(stderrMarker)
+	timeoutErr := fmt.Errorf("%w: %w: %s", hostcmd.ErrTimeout, context.DeadlineExceeded, stderrMarker)
 	root := t.TempDir()
 	for _, tc := range []struct {
 		name, command, output, want string
 		gitErr, cause               error
 	}{
-		{name: "relative worktree root", command: "rev-parse --show-toplevel", output: secret, want: "missing absolute worktree root"},
+		{name: "relative worktree root", command: "rev-parse --show-toplevel", output: relativeRoot, want: "missing absolute worktree root"},
 		{name: "root error", command: "rev-parse --show-toplevel", gitErr: gitErr, want: "resolve Git worktree root"},
 		{name: "fetch URL timeout", command: "remote get-url --all origin", gitErr: timeoutErr, want: "read origin fetch URLs", cause: context.DeadlineExceeded},
 		{name: "push URL error", command: "remote get-url --push --all origin", gitErr: gitErr, want: "read origin push URLs"},
@@ -92,7 +93,8 @@ func TestVerifyRepositoryDiagnostics(t *testing.T) {
 				}
 			}})
 			got, err := VerifyRepository(context.Background(), root, "o/r")
-			if got != "" || err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), secret) {
+			if got != "" || err == nil || !strings.Contains(err.Error(), tc.want) ||
+				strings.Contains(err.Error(), stderrMarker) || strings.Contains(err.Error(), relativeRoot) {
 				t.Fatalf("VerifyRepository = %q, %v; want a redacted %q error", got, err, tc.want)
 			}
 			if tc.cause != nil && !errors.Is(err, tc.cause) {

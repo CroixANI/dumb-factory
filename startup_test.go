@@ -29,8 +29,10 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 
 	const httpsOrigin = "https://github.com/o/r.git"
 	const sshOrigin = "git@github.com:O/R.git"
-	const wrongOrigin = "https://fixture-user:fixture-secret@github.com/other/r.git"
-	const malformedOrigin = "https://fixture-user:fixture-secret@github.com:invalid/o/r.git"
+	const wrongPath = "unrelated-checkout/r.git"
+	const malformedPath = "o/invalid-remote-path.git"
+	const wrongOrigin = "https://github.com/" + wrongPath
+	const malformedOrigin = "https://github.com:invalid/" + malformedPath
 	for _, tc := range []struct {
 		name        string
 		noCheckout  bool
@@ -149,7 +151,7 @@ esac
 			}
 
 			if !strings.Contains(string(out), tc.wantFailure) || !strings.Contains(string(out), "repo=o/r") ||
-				strings.Contains(string(out), "fixture-user") || strings.Contains(string(out), "fixture-secret") {
+				strings.Contains(string(out), wrongPath) || strings.Contains(string(out), malformedPath) {
 				t.Errorf("unexpected failure diagnostic:\n%s", out)
 			}
 			for _, call := range strings.Split(strings.TrimSpace(string(calls)), "\n") {
