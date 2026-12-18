@@ -122,6 +122,8 @@ type reviewLoop struct {
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
 	// retryDelay spaces revalidation reads that failed; zero uses one second.
 	retryDelay time.Duration
+	// sleep waits d or until ctx is done before a retried PR read; defaults to sleepCtx.
+	sleep func(ctx context.Context, d time.Duration) error
 
 	// escalation is the reason of the last escalation, set by escalate.
 	escalation escalationReason
@@ -331,6 +333,21 @@ func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head string) error
 	return pr.admit(snap, head)
 }
 
+// verifyFixHead admits the push of the prepared review-fix commit. A failed
+// read is retried; the commit stays as it is and the coder is not rerun.
+func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, head string) error {
+	sleep := l.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	pr := l.publication()
+	snap, err := readPRBeforeWrite(ctx, logger, pr, l.snapshot, sleep)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
+	}
+	return pr.admit(snap, head)
+}
+
 func (l *reviewLoop) verifyReviewHead(ctx context.Context, head string) (string, error) {
 	local, err := l.checkoutHead(ctx, l.repo, l.workDir, l.branch)
 	if err != nil {
@@ -442,7 +459,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
-	if err := l.verifyPublishedHead(ctx, publishedSHA); err != nil {
+	if err := l.verifyFixHead(ctx, logger, publishedSHA); err != nil {
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
 	if ctx.Err() != nil {

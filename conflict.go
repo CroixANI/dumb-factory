@@ -360,7 +360,7 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 		sleep = sleepCtx
 	}
 	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, previousHeadRetryDelays[:], sleep, func(ctx context.Context) (string, error) {
-		snap, err := r.readBeforeWrite(ctx, pr, sleep)
+		snap, err := readPRBeforeWrite(ctx, r.log(), pr, r.snapshot, sleep)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 		}
@@ -369,18 +369,20 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 	return r.publishedCheckResult(ctx, head, err)
 }
 
-// readBeforeWrite rereads the PR for admission. A failed read is retried a
+// readPRBeforeWrite rereads the PR for admission. A failed read is retried a
 // bounded number of times so that a transient GitHub error does not strand a
 // verified local commit. A successful read is never repeated, so an admission
 // denial is final.
-func (r *conflictRepairer) readBeforeWrite(ctx context.Context, pr publishedPR, sleep func(context.Context, time.Duration) error) (runner.PRSnapshot, error) {
+func readPRBeforeWrite(ctx context.Context, logger *slog.Logger, pr publishedPR,
+	read func(context.Context, string, string) (runner.PRSnapshot, error), sleep func(context.Context, time.Duration) error,
+) (runner.PRSnapshot, error) {
 	for attempt := 0; ; attempt++ {
-		snap, err := readPRSnapshot(ctx, pr, r.snapshot)
+		snap, err := readPRSnapshot(ctx, pr, read)
 		if err == nil || ctx.Err() != nil || attempt == len(previousHeadRetryDelays) {
 			return snap, err
 		}
 		delay := previousHeadRetryDelays[attempt]
-		r.log().Warn("failed to read the PR before a write; retrying", "err", err, "delay", delay)
+		logger.Warn("failed to read the PR before a write; retrying", "err", err, "delay", delay)
 		if err := sleep(ctx, delay); err != nil {
 			return snap, err
 		}

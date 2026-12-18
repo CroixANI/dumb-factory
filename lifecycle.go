@@ -1062,6 +1062,9 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
 	case gateHeadUnconfirmed:
 		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", errPreviousPRHead)
+	case gateBlocked:
+		// The PR is not eligible for writes: read and write nothing more.
+		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", errPRWriteBlocked)
 	case gateEnded:
 		return github.ArchivePR{}, fmt.Errorf("archive PR %s reached a terminal state: %s", suppliedPR.URL, repairer.ended)
 	default:

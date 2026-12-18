@@ -557,3 +557,55 @@ func TestConflictReportRevalidatesAfterLabelPreparation(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewFixPushRetriesOnlyFailedReads(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int  // failed reads between the fix and its push
+		hold     bool // a manual hold appears after the fix
+		cancel   bool
+		want     reviewOutcome
+		pushes   int
+		sleeps   int
+	}{
+		{name: "transient failure", failures: 1, want: reviewApproved, pushes: 1, sleeps: 1},
+		{name: "exhausted retries", failures: 100, want: reviewEscalated, sleeps: len(previousHeadRetryDelays)},
+		{name: "canceled while waiting", failures: 100, cancel: true, want: reviewCanceled, sleeps: 1},
+		{name: "denial is not retried", hold: true, want: reviewEscalated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+			coder := successCoder()
+			gh := &fakeGH{}
+			l := newTestLoop(t, 3, rev, coder, gh)
+			failures, sleeps := tc.failures, 0
+			l.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+				afterFix := coder.calls > 0 && len(gh.pushes) == 0
+				if afterFix && failures > 0 {
+					failures--
+					return runner.PRSnapshot{}, errors.New("temporary GitHub failure")
+				}
+				s, err := gh.snapshot(ctx, repo, url)
+				if afterFix && tc.hold {
+					s.Labels = []string{needsHumanReviewLabel}
+				}
+				return s, err
+			}
+			l.sleep = func(ctx context.Context, _ time.Duration) error {
+				sleeps++
+				if tc.cancel {
+					cancel()
+				}
+				return ctx.Err()
+			}
+			if got := l.run(ctx); got != tc.want {
+				t.Fatalf("outcome = %v, want %v", got, tc.want)
+			}
+			if coder.calls != 1 || len(gh.pushes) != tc.pushes || sleeps != tc.sleeps {
+				t.Fatalf("coder runs=%d pushes=%v sleeps=%d, want 1 run, %d pushes, %d sleeps", coder.calls, gh.pushes, sleeps, tc.pushes, tc.sleeps)
+			}
+		})
+	}
+}
