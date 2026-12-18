@@ -5,7 +5,7 @@
 // are kept in separate logs; summaries only reference their paths.
 //
 // The store is not safe for concurrent writers. The factory owns it through a
-// single telemetry writer goroutine.
+// single telemetry Writer goroutine.
 package store
 
 import (
@@ -145,24 +145,62 @@ func (s *Store) StartRun(r RunSummary, now time.Time) (RunSummary, error) {
 // createRunDir reserves runs/<id> with an exclusive mkdir so two attempts
 // started in the same second can never share a directory.
 func (s *Store) createRunDir(t time.Time) (string, error) {
-	buf := make([]byte, runIDRandBytes)
 	for i := 0; i < maxRunIDTries; i++ {
-		if _, err := s.randRead(buf); err != nil {
-			return "", fmt.Errorf("generate run id: %w", err)
+		id, err := s.NewRunID(t)
+		if err != nil {
+			return "", err
 		}
-		id := t.UTC().Format(runIDTimeLayout) + "-" + hex.EncodeToString(buf)
-		err := os.Mkdir(filepath.Join(s.runsDir, id), DirPerm)
+		err = s.CreateRunDir(id)
 		if err == nil {
-			if err := os.Chmod(filepath.Join(s.runsDir, id), DirPerm); err != nil {
-				return "", fmt.Errorf("set permissions on run %s: %w", id, err)
-			}
 			return id, nil
 		}
 		if !errors.Is(err, fs.ErrExist) {
-			return "", fmt.Errorf("create run directory %s: %w", id, err)
+			return "", err
 		}
 	}
 	return "", errors.New("generate run id: too many collisions")
+}
+
+// NewRunID returns a candidate run ID for a run started at t without touching
+// the file system. CreateRunDir reserves it exclusively.
+func (s *Store) NewRunID(t time.Time) (string, error) {
+	buf := make([]byte, runIDRandBytes)
+	if _, err := s.randRead(buf); err != nil {
+		return "", fmt.Errorf("generate run id: %w", err)
+	}
+	return t.UTC().Format(runIDTimeLayout) + "-" + hex.EncodeToString(buf), nil
+}
+
+// CreateRunDir creates the private directory of run id with an exclusive
+// mkdir. An existing directory yields an error matching fs.ErrExist.
+func (s *Store) CreateRunDir(id string) error {
+	dir, err := s.RunDir(id)
+	if err != nil {
+		return err
+	}
+	if err := os.Mkdir(dir, DirPerm); err != nil {
+		return fmt.Errorf("create run directory %s: %w", id, err)
+	}
+	if err := os.Chmod(dir, DirPerm); err != nil {
+		return fmt.Errorf("set permissions on run %s: %w", id, err)
+	}
+	return nil
+}
+
+// RunIDs lists the names of all valid run directories, including runs whose
+// summaries are unreadable, so new IDs never reuse them.
+func (s *Store) RunIDs() ([]string, error) {
+	entries, err := os.ReadDir(s.runsDir)
+	if err != nil {
+		return nil, fmt.Errorf("list runs: %w", err)
+	}
+	ids := make([]string, 0, len(entries))
+	for _, ent := range entries {
+		if ent.IsDir() && ValidateRunID(ent.Name()) == nil {
+			ids = append(ids, ent.Name())
+		}
+	}
+	return ids, nil
 }
 
 // WriteSummary atomically replaces runs/<run-id>/run.json. The run directory
