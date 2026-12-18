@@ -295,6 +295,32 @@ func TestLifecycleFeatureUnknownChildKeepsOpen(t *testing.T) {
 	}
 }
 
+func TestLifecycleFeatureConflictingLocalChildStateKeepsOpen(t *testing.T) {
+	cases := map[string]struct {
+		rest   []github.Issue
+		native string
+	}{
+		"native open":    {[]github.Issue{task(10, "CLOSED", "")}, "OPEN"},
+		"listed open":    {[]github.Issue{task(10, "OPEN", "")}, "CLOSED"},
+		"listed unknown": {[]github.Issue{task(10, "", "")}, "CLOSED"},
+		"listed absent":  {nil, "CLOSED"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := &fakeLifecycle{
+				issues: append([]github.Issue{feature(9, "OPEN", "")}, tc.rest...),
+				related: map[int][]github.RelatedIssue{9: {
+					{Repo: "o/r", Number: 10, State: tc.native},
+				}},
+			}
+			m := f.manager(t, true, false, false)
+			if got := m.onIdle(context.Background()); got != (idleResult{}) || len(f.closedIssues) != 0 {
+				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
+			}
+		})
+	}
+}
+
 func TestLifecycleFeatureWithOnlyForeignChildrenStaysOpen(t *testing.T) {
 	for _, state := range []string{"CLOSED", "OPEN", ""} {
 		t.Run(fmt.Sprintf("state=%q", state), func(t *testing.T) {
@@ -305,8 +331,13 @@ func TestLifecycleFeatureWithOnlyForeignChildrenStaysOpen(t *testing.T) {
 				}},
 			}
 			m := f.manager(t, true, false, false)
+			var logs bytes.Buffer
+			m.logger = slog.New(slog.NewTextHandler(&logs, nil))
 			if got := m.onIdle(context.Background()); got != (idleResult{}) || len(f.closedIssues) != 0 {
 				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
+			}
+			if !strings.Contains(logs.String(), "feature has only sub-issues in other repositories") {
+				t.Errorf("expected a log explaining the foreign-only guard, got %q", logs.String())
 			}
 		})
 	}
@@ -582,10 +613,6 @@ func TestLifecycleSkipsArchiveWhenInitialMilestoneIssuesAreIneligible(t *testing
 				existing:        map[string]bool{"lifecycle-auto": true},
 			}
 			m := f.manager(t, false, true, true)
-			m.deps.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
-				t.Fatal("unexpected Milestone refresh for an ineligible issue list")
-				return github.MilestoneInfo{}, nil
-			}
 			m.deps.findArchivePR = func(context.Context, int) (string, error) {
 				t.Fatal("unexpected archive PR lookup for an ineligible issue list")
 				return "", nil
@@ -596,6 +623,56 @@ func TestLifecycleSkipsArchiveWhenInitialMilestoneIssuesAreIneligible(t *testing
 			if f.issuesCalls != 1 || f.syncs != 0 || f.archiveRuns != 0 || len(f.closedMilestones) != 0 {
 				t.Errorf("issue listings=%d, syncs=%d, archive runs=%d, closed Milestones=%v",
 					f.issuesCalls, f.syncs, f.archiveRuns, f.closedMilestones)
+			}
+		})
+	}
+}
+
+func TestLifecycleRefreshesNextMilestoneBeforeArchive(t *testing.T) {
+	for _, state := range []string{"closed", "open"} {
+		t.Run(state, func(t *testing.T) {
+			first := completeMilestone()
+			second := completeMilestone()
+			second.Number++
+			second.Title = "release/0.0.4"
+			second.Description = "openspec/changes/stale-change/"
+			fresh := second
+			fresh.State = state
+			fresh.Description = "openspec/changes/fresh-change/"
+			f := &fakeLifecycle{
+				milestones:     []github.MilestoneInfo{first, second},
+				existing:       map[string]bool{"lifecycle-auto": true, "stale-change": true, "fresh-change": true},
+				keepAfterMerge: map[string]bool{"stale-change": true, "fresh-change": true},
+				archiveURL:     "https://github.com/o/r/pull/50",
+				outcome:        runner.PRMerged,
+			}
+			f.afterMerge = func() {
+				if f.archiveRuns == 1 {
+					f.refreshed = map[int]github.MilestoneInfo{second.Number: fresh}
+				} else {
+					delete(f.existing, "fresh-change")
+				}
+			}
+			m := f.manager(t, false, true, true)
+			runArchive := m.deps.runArchive
+			m.deps.runArchive = func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
+				if ms.Number == second.Number && (ms != fresh || !reflect.DeepEqual(changes, []string{"fresh-change"})) {
+					t.Errorf("second archive received Milestone %+v and changes %v, want fresh details and references", ms, changes)
+				}
+				return runArchive(ctx, ms, changes, resume)
+			}
+			wantClosed := []int{first.Number}
+			wantRuns := 1
+			if state == "open" {
+				wantClosed = append(wantClosed, second.Number)
+				wantRuns++
+			}
+			if got := m.onIdle(context.Background()); got != (idleResult{changed: true}) || len(m.cooldowns) != 0 {
+				t.Errorf("onIdle = %+v, cooldowns = %v", got, m.cooldowns)
+			}
+			if !reflect.DeepEqual(f.closedMilestones, wantClosed) || f.archiveRuns != wantRuns || f.issuesCalls != 3*wantRuns {
+				t.Errorf("closed Milestones = %v, archive runs = %d, issue listings = %d, want %v, %d, %d",
+					f.closedMilestones, f.archiveRuns, f.issuesCalls, wantClosed, wantRuns, 3*wantRuns)
 			}
 		})
 	}
@@ -809,10 +886,17 @@ func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
 	fresh.Description = "See openspec/changes/lifecycle-auto/ and openspec/changes/late-change/"
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{listed},
-		refreshed:  map[int]github.MilestoneInfo{2: fresh},
 		existing:   map[string]bool{"late-change": true},
 	}
 	m := f.manager(t, false, true, true)
+	syncMain := m.deps.syncOriginMain
+	m.deps.syncOriginMain = func(ctx context.Context) error {
+		err := syncMain(ctx)
+		if f.syncs == 1 {
+			f.refreshed = map[int]github.MilestoneInfo{listed.Number: fresh}
+		}
+		return err
+	}
 	if m.onIdle(context.Background()).changed || len(f.closedMilestones) != 0 {
 		t.Errorf("milestone closed with newly referenced active change: %v", f.closedMilestones)
 	}
