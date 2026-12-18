@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -26,6 +27,7 @@ func TestOnceCLIFinalLine(t *testing.T) {
 		{"failed", "dispatched=1 succeeded=0 failed=1", 1},
 		{"quota", "dispatched=1 succeeded=0 failed=1", 1},
 		{"mixed", "dispatched=2 succeeded=1 failed=1", 1},
+		{"canceled", "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -35,14 +37,18 @@ func TestOnceCLIFinalLine(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			write("config.json", `{"repo":"o/r","log_dir":"logs","workflow_skill":"skill.md","coder":"claude","slots":2,"poll_interval":1}`, 0600)
+			slots := 1
+			if tc.name == "mixed" {
+				slots = 2
+			}
+			write("config.json", `{"repo":"o/r","log_dir":"logs","workflow_skill":"skill.md","coder":"claude","slots":`+strconv.Itoa(slots)+`,"poll_interval":1}`, 0600)
 			write("skill.md", "offline test", 0600)
 			write("git", `#!/bin/sh
 if [ "$1" = -C ]; then shift 2; fi
 case "$1 $2" in
  "rev-parse --show-toplevel") pwd ;;
- "worktree add") /bin/mkdir -p "$4" ;;
- "worktree remove") printf "cleanup %s\n" "$4" >> "$EVENTS" ;;
+ "worktree add") /bin/mkdir -p "$4"; printf "%s\n" "$4" > "$WORKTREE" ;;
+ "worktree remove") /bin/rm -rf "$4"; printf "cleanup %s\n" "$4" >> "$EVENTS" ;;
  "symbolic-ref "*) echo refs/heads/feat/test ;;
  "remote get-url") echo https://github.com/o/r.git ;;
  "rev-parse "*) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
@@ -52,8 +58,8 @@ esac
 			write("gh", `#!/bin/sh
 case "$1 $2" in
  "api graphql") number=1; for arg do case "$arg" in number=*) number=${arg#number=} ;; esac; done; printf '{"data":{"repository":{"issue":{"number":%s,"state":"OPEN","timelineItems":{"totalCount":0},"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}\n' "$number" ;;
- "api repos/o/r/pulls?"*) printf "pulls\n" >> "$EVENTS"; echo '[]' ;;
- "api repos/o/r/issues?"*) printf "discovery\n" >> "$EVENTS"; if [ "$BATCH" = empty ]; then echo '[]'; elif [ "$BATCH" = mixed ]; then echo '[{"number":1,"title":"task","state":"open"},{"number":2,"title":"task","state":"open"}]'; else echo '[{"number":1,"title":"task","state":"open"}]'; fi ;;
+ "api repos/o/r/pulls?"*) if [ -f "$WORKTREE" ]; then IFS= read -r worktree < "$WORKTREE"; fi; if [ -d "${worktree%/worktrees/*}" ]; then printf "pulls-live\n" >> "$EVENTS"; else printf "pulls-dead\n" >> "$EVENTS"; fi; echo '[]' ;;
+ "api repos/o/r/issues?"*) printf "discovery\n" >> "$EVENTS"; if [ "$BATCH" = empty ]; then echo '[]'; elif [ "$BATCH" = mixed ]; then echo '[{"number":1,"title":"task","state":"open"},{"number":2,"title":"task","state":"open"},{"number":3,"title":"task","state":"open"}]'; else echo '[{"number":1,"title":"task","state":"open"}]'; fi ;;
  "issue view") printf '{"number":%s,"state":"OPEN","title":"task"}\n' "$3" ;;
  "pr create") echo https://github.com/o/r/pull/42 ;;
  "pr view") echo '{"number":42,"state":"MERGED","mergedAt":"2026-01-01T00:00:00Z"}' ;;
@@ -64,6 +70,7 @@ esac
 /bin/cat >/dev/null
 case "$BATCH" in
  quota) echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1997440400,"rateLimitType":"five_hour"}}'; echo '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}'; exit 1 ;;
+ canceled) printf "ready\n" > "$READY"; exec /bin/cat "$BLOCK" ;;
  failed) exit 1 ;;
  mixed) case "$PWD" in */issue-2) exit 1 ;; esac; echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
  merged) echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
@@ -73,10 +80,24 @@ esac
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcessRun$", "--", "--config", filepath.Join(dir, "config.json"), "--once") //nolint:gosec // test binary
 			cmd.Dir = dir
-			cmd.Env = []string{"HOME=" + os.Getenv("HOME"), "XDG_CONFIG_HOME=" + os.Getenv("XDG_CONFIG_HOME"), helperRunEnv + "=1", "BATCH=" + tc.name, "EVENTS=" + filepath.Join(dir, "events"), "PATH=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_STATE_HOME=" + dir, "XDG_DATA_HOME=" + dir}
-			out, err := cmd.CombinedOutput()
+			cmd.Env = []string{helperRunEnv + "=1", "BATCH=" + tc.name, "EVENTS=" + filepath.Join(dir, "events"), "WORKTREE=" + filepath.Join(dir, "worktree"), "READY=" + filepath.Join(dir, "ready"), "BLOCK=" + filepath.Join(dir, "block"), "PATH=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_STATE_HOME=" + dir, "XDG_DATA_HOME=" + dir}
+			var out []byte
+			var err error
+			if tc.name == "canceled" {
+				out, err = runUntilCoderReady(ctx, t, cmd, dir)
+			} else {
+				out, err = cmd.CombinedOutput()
+			}
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code {
 				t.Fatalf("exit: %v\n%s", err, out)
+			}
+			if tc.name == "canceled" {
+				events, readErr := os.ReadFile(filepath.Join(dir, "events"))
+				if readErr != nil || !strings.Contains(string(events), "cleanup ") || strings.Contains(string(events), "pulls") ||
+					!strings.Contains(string(out), "removed worktree") || !strings.Contains(string(out), "removed runtime directory") || strings.Contains(string(out), onceExitMessage) {
+					t.Fatalf("canceled shutdown: events=%q err=%v\n%s", events, readErr, out)
+				}
+				return
 			}
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 			last := lines[len(lines)-1]
@@ -94,7 +115,7 @@ esac
 					t.Fatal(readErr)
 				}
 				eventLines := strings.Split(strings.TrimSpace(string(events)), "\n")
-				if len(eventLines) != 4 || eventLines[0] != "discovery" || eventLines[3] != "pulls" ||
+				if len(eventLines) != 4 || eventLines[0] != "discovery" || eventLines[3] != "pulls-live" ||
 					(strings.HasSuffix(eventLines[1], "/issue-1") == strings.HasSuffix(eventLines[2], "/issue-1")) ||
 					(strings.HasSuffix(eventLines[1], "/issue-2") == strings.HasSuffix(eventLines[2], "/issue-2")) ||
 					!strings.HasPrefix(eventLines[1], "cleanup ") || !strings.HasPrefix(eventLines[2], "cleanup ") {
@@ -106,4 +127,47 @@ esac
 			}
 		})
 	}
+}
+
+// runUntilCoderReady interrupts the CLI only after its coder has started in a worktree.
+func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string) ([]byte, error) {
+	t.Helper()
+	ready := filepath.Join(dir, "ready")
+	block := filepath.Join(dir, "block")
+	if out, err := exec.CommandContext(ctx, "/usr/bin/mkfifo", ready, block).CombinedOutput(); err != nil {
+		t.Fatalf("mkfifo: %v: %s", err, out)
+	}
+	fifo, err := os.OpenFile(ready, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = fifo.Close() }()
+	var output bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &output, &output
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	readyCh := make(chan error, 1)
+	go func() {
+		var b [1]byte
+		_, readErr := fifo.Read(b[:])
+		readyCh <- readErr
+	}()
+	select {
+	case err := <-readyCh:
+		if err != nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+			t.Fatal(err)
+		}
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			_ = cmd.Wait()
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		_ = cmd.Wait()
+		t.Fatalf("coder did not become ready: %v\n%s", ctx.Err(), output.String())
+	}
+	err = cmd.Wait()
+	return output.Bytes(), err
 }
