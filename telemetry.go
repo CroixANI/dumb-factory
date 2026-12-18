@@ -355,6 +355,20 @@ func (tr *runTrace) progress(note string, turn int) {
 	}
 }
 
+// noteProvider records the provider the run is about to use, so a slot that is
+// still waiting behind a pause before its first invocation is listed as
+// affected by the provider's transitions.
+func (tr *runTrace) noteProvider(provider string) {
+	if tr == nil || provider == "" {
+		return
+	}
+	tr.mu.Lock()
+	if !tr.finished {
+		tr.provider = provider
+	}
+	tr.mu.Unlock()
+}
+
 // noteWait accumulates time spent waiting for a paused provider. It is
 // attached to the next invocation, apart from its execution time.
 func (tr *runTrace) noteWait(d time.Duration) {

@@ -178,3 +178,47 @@ func TestImplementBehindActivePauseRecordsWait(t *testing.T) {
 		t.Errorf("wait = %d ms, want one hour", run.Steps[0].WaitMS)
 	}
 }
+
+// TestSlotWaitingBehindPauseIsListed checks a slot that waits for an already
+// paused provider before its first invocation: it counts as affected by the
+// provider's later transitions, and its whole wait is recorded as wait time
+// apart from execution.
+func TestSlotWaitingBehindPauseIsListed(t *testing.T) {
+	env := startTeleEnv(t, 2, nil)
+	start := time.Now().Truncate(time.Second)
+	clock := &firingClock{now: start}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger(), Observer: env.tele.observePause})
+	gate := newProviderGate(pc, clock, false, "claude", discardLogger())
+	reset := start.Add(time.Hour)
+	pauseProvider(t, pc, reset)
+
+	tr := env.tele.beginIssue(2, &github.Issue{Number: 41})
+	ctx := withTrace(context.Background(), tr)
+	waited := make(chan error, 1)
+	go func() { waited <- gate.waitAvailable(ctx, "claude") }()
+
+	waitFor(t, "slot listed while it waits", func() bool {
+		got := env.tele.slotsUsing("claude")
+		return len(got) == 1 && got[0] == 2
+	})
+	waitFor(t, "slot asleep behind the pause", func() bool { return clock.timerCount() == 1 })
+	clock.advance(reset)
+	select {
+	case err := <-waited:
+		if err != nil {
+			t.Fatalf("waitAvailable: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("wait did not end after the pause")
+	}
+	coder := staticCoder{res: &runner.CoderResult{Status: "success"}}
+	if _, err := tracedCoderRun(ctx, coder, roleImplementation, "claude", "p", "d"); err != nil {
+		t.Fatal(err)
+	}
+	tr.finishIssue(workMerged, false)
+
+	run := runForIssue(t, env.runs(), 41)
+	if len(run.Steps) != 1 || run.Steps[0].WaitMS != time.Hour.Milliseconds() {
+		t.Errorf("steps = %v, want one step waiting one hour", run.Steps)
+	}
+}
