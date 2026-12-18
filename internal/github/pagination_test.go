@@ -316,10 +316,15 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 
 	// A valid first-page candidate cannot hide an ambiguous or incomplete result.
 	items[0] = archivePRFixture(1)
-	t.Run("ambiguous across pages", func(t *testing.T) {
+	t.Run("ambiguous across pages despite incomplete candidate", func(t *testing.T) {
+		original := items[1]
+		incomplete := archivePRFixture(2)
+		incomplete["head"] = map[string]any{"ref": "spec/archive-milestone-3", "repo": nil}
+		items[1] = incomplete
+		t.Cleanup(func() { items[1] = original })
 		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, ErrIncomplete) {
-			t.Errorf("got %q, %v; want incomplete result", got, err)
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, ErrArchivePRIdentity) {
+			t.Errorf("got %q, %v; want identity conflict", got, err)
 		}
 	})
 	t.Run("later page failure", func(t *testing.T) {
@@ -336,7 +341,7 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 	})
 	t.Run("unverifiable match after verified match", func(t *testing.T) {
 		unverified := archivePRFixture(101)
-		unverified["milestone"] = nil
+		delete(unverified, "milestone")
 		items[restPerPage] = unverified
 		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
 		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, ErrIncomplete) {

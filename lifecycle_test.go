@@ -1139,6 +1139,59 @@ func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 	}
 }
 
+func TestLifecycleArchivePauseIdentityConflictEntersCooldown(t *testing.T) {
+	tests := []struct {
+		name       string
+		resumeErrs []error
+	}{
+		{name: "confirmed mismatch", resumeErrs: []error{github.ErrArchivePRIdentity}},
+		{name: "after incomplete response", resumeErrs: []error{github.ErrIncomplete, github.ErrArchivePRIdentity}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ms := completeMilestone()
+			other := github.MilestoneInfo{Number: 3, Title: "release/0.0.4", State: "open", ClosedIssues: 1}
+			f := &fakeLifecycle{
+				milestones: []github.MilestoneInfo{ms, other},
+				existing:   map[string]bool{"lifecycle-auto": true},
+			}
+			f.onArchive = pauseThenResume(t, func() {}, func(archiveResumePlan) (string, error) {
+				t.Fatal("resumed archive after finding a conflicting PR identity")
+				return "", nil
+			})
+			m := f.manager(t, false, true, true)
+			m.poll = time.Millisecond
+			var lookups int
+			m.deps.findArchivePR = func(context.Context, int) (string, error) {
+				lookups++
+				if lookups == 1 {
+					return "", nil
+				}
+				if lookups > len(tt.resumeErrs)+1 {
+					t.Fatal("retried the lookup after a confirmed identity conflict")
+				}
+				return "", fmt.Errorf("archive PR lookup: %w", tt.resumeErrs[lookups-2])
+			}
+
+			ctx := context.Background()
+			if got := m.onIdle(ctx); got != (idleResult{changed: true, failed: true}) {
+				t.Errorf("onIdle = %+v, want archive failure and closure of the next milestone", got)
+			}
+			if lookups != len(tt.resumeErrs)+1 || f.archiveRuns != 1 || len(f.waited) != 0 ||
+				!reflect.DeepEqual(f.closedMilestones, []int{other.Number}) {
+				t.Errorf("lookups=%d runs=%d waited=%v closed=%v", lookups, f.archiveRuns, f.waited, f.closedMilestones)
+			}
+			if until, want := m.cooldowns[ms.Number], m.clock().Add(m.poll); !until.Equal(want) {
+				t.Errorf("cooldown = %v, want %v", until, want)
+			}
+			f.milestones = f.milestones[:1]
+			if got := m.onIdle(ctx); got != (idleResult{}) {
+				t.Errorf("pass during cooldown = %+v, want no failure or change", got)
+			}
+		})
+	}
+}
+
 // TestLifecycleArchivePauseReusesOpenArchivePR checks that an archive PR
 // opened during the pause is reused: no second archive PR is created and the
 // milestone closes only after that PR merges and the final checks pass.

@@ -268,29 +268,31 @@ func TestFindOpenArchivePRIdentity(t *testing.T) {
 		name     string
 		override map[string]any
 		wantURL  string
-		wantErr  bool
+		wantErr  error
 	}{
 		{name: "verified", wantURL: "https://github.com/O/R/pull/42"},
 		{name: "draft", override: map[string]any{"draft": true}, wantURL: "https://github.com/O/R/pull/42"},
 		{name: "foreign head", override: map[string]any{"head": head(branch, map[string]any{"full_name": "fork/r"})}},
 		{name: "different milestone branch", override: map[string]any{"head": head("spec/archive-milestone-4", sameRepo)}},
 		{name: "noncanonical branch", override: map[string]any{"head": head("spec/archive-milestone-03", sameRepo)}},
-		{name: "missing head ref", override: map[string]any{"head": map[string]any{"repo": sameRepo}}, wantErr: true},
-		{name: "deleted head repo", override: map[string]any{"head": head(branch, nil)}, wantErr: true},
-		{name: "missing head repo", override: map[string]any{"head": map[string]any{"ref": branch}}, wantErr: true},
-		{name: "missing head repo name", override: map[string]any{"head": head(branch, map[string]any{"id": 6271})}, wantErr: true},
-		{name: "wrong base", override: map[string]any{"base": map[string]any{"ref": "release"}}, wantErr: true},
-		{name: "missing base", override: map[string]any{"base": nil}, wantErr: true},
-		{name: "wrong base repo", override: map[string]any{"base": head("main", map[string]any{"full_name": "fork/r"})}, wantErr: true},
-		{name: "wrong milestone", override: map[string]any{"milestone": map[string]any{"number": 4}}, wantErr: true},
-		{name: "no milestone", override: map[string]any{"milestone": nil}, wantErr: true},
-		{name: "closed", override: map[string]any{"state": "closed"}, wantErr: true},
-		{name: "missing state", override: map[string]any{"state": nil}, wantErr: true},
-		{name: "missing PR number", override: map[string]any{"number": nil}, wantErr: true},
-		{name: "missing URL", override: map[string]any{"html_url": ""}, wantErr: true},
-		{name: "wrong URL number", override: map[string]any{"html_url": "https://github.com/O/R/pull/43"}, wantErr: true},
-		{name: "wrong URL repo", override: map[string]any{"html_url": "https://github.com/O/other/pull/42"}, wantErr: true},
-		{name: "wrong URL host", override: map[string]any{"html_url": "https://example.com/O/R/pull/42"}, wantErr: true},
+		{name: "missing head ref", override: map[string]any{"head": map[string]any{"repo": sameRepo}}, wantErr: ErrIncomplete},
+		{name: "deleted head repo", override: map[string]any{"head": head(branch, nil)}, wantErr: ErrIncomplete},
+		{name: "missing head repo", override: map[string]any{"head": map[string]any{"ref": branch}}, wantErr: ErrIncomplete},
+		{name: "missing head repo name", override: map[string]any{"head": head(branch, map[string]any{"id": 6271})}, wantErr: ErrIncomplete},
+		{name: "wrong base", override: map[string]any{"base": map[string]any{"ref": "release"}}, wantErr: ErrArchivePRIdentity},
+		{name: "missing base", override: map[string]any{"base": nil}, wantErr: ErrIncomplete},
+		{name: "wrong base repo", override: map[string]any{"base": head("main", map[string]any{"full_name": "fork/r"})}, wantErr: ErrArchivePRIdentity},
+		{name: "wrong milestone", override: map[string]any{"milestone": map[string]any{"number": 4}}, wantErr: ErrArchivePRIdentity},
+		{name: "no milestone", override: map[string]any{"milestone": nil}, wantErr: ErrArchivePRIdentity},
+		{name: "milestone number missing", override: map[string]any{"milestone": map[string]any{"title": "release/0.0.3"}}, wantErr: ErrIncomplete},
+		{name: "closed", override: map[string]any{"state": "closed"}, wantErr: ErrArchivePRIdentity},
+		{name: "missing state", override: map[string]any{"state": nil}, wantErr: ErrIncomplete},
+		{name: "missing PR number", override: map[string]any{"number": nil}, wantErr: ErrIncomplete},
+		{name: "missing URL", override: map[string]any{"html_url": ""}, wantErr: ErrIncomplete},
+		{name: "wrong URL number", override: map[string]any{"html_url": "https://github.com/O/R/pull/43"}, wantErr: ErrArchivePRIdentity},
+		{name: "wrong URL repo", override: map[string]any{"html_url": "https://github.com/O/other/pull/42"}, wantErr: ErrArchivePRIdentity},
+		{name: "wrong URL host", override: map[string]any{"html_url": "https://example.com/O/R/pull/42"}, wantErr: ErrArchivePRIdentity},
+		{name: "URL with credentials and a query", override: map[string]any{"html_url": "https://fake-user:fake-password@github.com/O/R/pull/42?token=fake-query"}, wantErr: ErrArchivePRIdentity},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -302,8 +304,11 @@ func TestFindOpenArchivePRIdentity(t *testing.T) {
 			}
 			stubGH(t, string(raw), nil)
 			got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
-			if got != tt.wantURL || (tt.wantErr && !errors.Is(err, ErrIncomplete)) || (!tt.wantErr && err != nil) {
-				t.Errorf("FindOpenArchivePR() = %q, %v, want %q (incomplete: %t)", got, err, tt.wantURL, tt.wantErr)
+			if got != tt.wantURL || !errors.Is(err, tt.wantErr) {
+				t.Errorf("FindOpenArchivePR() = %q, %v, want %q, %v", got, err, tt.wantURL, tt.wantErr)
+			}
+			if err != nil && (strings.Contains(err.Error(), "fake-password") || strings.Contains(err.Error(), "fake-query")) {
+				t.Error("error contains data from the invalid URL")
 			}
 		})
 	}
