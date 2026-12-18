@@ -143,12 +143,16 @@ func sanitizeProgressLabel(s string) string {
 			space = sb.Len() > 0
 			continue
 		}
+		need := utf8.RuneLen(r)
+		if space {
+			need++
+		}
+		if sb.Len()+need > progressLabelLimit {
+			break
+		}
 		if space {
 			sb.WriteByte(' ')
 			space = false
-		}
-		if sb.Len()+utf8.RuneLen(r) > progressLabelLimit {
-			break
 		}
 		sb.WriteRune(r)
 	}
@@ -292,15 +296,9 @@ type claudeDecoder struct {
 
 func (d *claudeDecoder) line(b []byte) {
 	var ev struct {
-		Type    string `json:"type"`
-		Subtype string `json:"subtype"`
-		Message *struct {
-			ID      string `json:"id"`
-			Content []struct {
-				Type string `json:"type"`
-				Name string `json:"name"`
-			} `json:"content"`
-		} `json:"message"`
+		Type    string          `json:"type"`
+		Subtype string          `json:"subtype"`
+		Message json.RawMessage `json:"message"`
 	}
 	if json.Unmarshal(b, &ev) != nil || ev.Type == "" {
 		return // unknown or non-JSON output is ignored but kept in the transcript
@@ -315,15 +313,22 @@ func (d *claudeDecoder) line(b []byte) {
 			d.progress.emit("started", d.turn)
 		}
 	case "assistant":
-		if ev.Message == nil {
+		var msg struct {
+			ID      string `json:"id"`
+			Content []struct {
+				Type string `json:"type"`
+				Name string `json:"name"`
+			} `json:"content"`
+		}
+		if len(ev.Message) == 0 || isJSONNull(ev.Message) || json.Unmarshal(ev.Message, &msg) != nil {
 			return
 		}
-		if ev.Message.ID == "" || ev.Message.ID != d.lastMsgID {
+		if msg.ID == "" || msg.ID != d.lastMsgID {
 			d.turn++
-			d.lastMsgID = ev.Message.ID
+			d.lastMsgID = msg.ID
 		}
 		label := "responding"
-		for _, c := range ev.Message.Content {
+		for _, c := range msg.Content {
 			switch {
 			case c.Type == "tool_use" && c.Name != "":
 				label = "tool " + c.Name

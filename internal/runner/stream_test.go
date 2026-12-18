@@ -258,6 +258,37 @@ func TestSanitizeProgressLabel(t *testing.T) {
 	if got := sanitizeProgressLabel(strings.Repeat("ж", 100)); len(got) > progressLabelLimit {
 		t.Fatalf("label too long: %d", len(got))
 	}
+	full := strings.Repeat("a", progressLabelLimit)
+	if got := sanitizeProgressLabel(full + " b"); got != full {
+		t.Fatalf("boundary word: got %q (len %d)", got, len(got))
+	}
+	almost := strings.Repeat("a", progressLabelLimit-2)
+	if got := sanitizeProgressLabel(almost + " ж"); got != almost {
+		t.Fatalf("boundary multi-byte rune: got %q (len %d)", got, len(got))
+	}
+}
+
+func TestAgyStreamIgnoresNonStringToolFields(t *testing.T) {
+	rec := &progressRecorder{}
+	raw := `{"event":"tool_call","tool":{"name":"read_file"},"name":7}
+{"event":"tool_call","name":"write_file","tool":"edit"}
+{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}
+`
+	if _, err := parseStream(&agyDecoder{progress: &progressEmitter{fn: rec.record}}, raw, ParseReviewOutput); err != nil {
+		t.Fatalf("non-string progress fields must not fail the stream: %v", err)
+	}
+	if got := strings.Join(rec.labels(), "|"); got != "tool_call|tool_call write_file" {
+		t.Fatalf("labels = %q", got)
+	}
+}
+
+func TestClaudeStreamResultWithUnexpectedMessageShape(t *testing.T) {
+	raw := `{"type":"assistant","message":"text"}
+{"type":"result","message":["x"],"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}
+`
+	if _, err := parseStream(&claudeDecoder{}, raw, ParseReviewOutput); err != nil {
+		t.Fatalf("result with unexpected message field must still parse: %v", err)
+	}
 }
 
 func TestProgressEmitterDeduplicates(t *testing.T) {

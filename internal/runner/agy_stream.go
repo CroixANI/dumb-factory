@@ -66,8 +66,8 @@ func (d *agyDecoder) line(b []byte) {
 	var event struct {
 		Event  string          `json:"event"`
 		Result json.RawMessage `json:"result"`
-		Name   string          `json:"name"`
-		Tool   string          `json:"tool"`
+		Name   json.RawMessage `json:"name"`
+		Tool   json.RawMessage `json:"tool"`
 	}
 	if err := json.Unmarshal(b, &event); err != nil {
 		d.fail(fmt.Errorf("decode agy stream: %w", err))
@@ -87,11 +87,24 @@ func (d *agyDecoder) line(b []byte) {
 		d.final = append(json.RawMessage(nil), event.Result...)
 	default:
 		label := event.Event
-		if tool := event.Name + event.Tool; tool != "" {
+		if tool := firstJSONString(event.Name, event.Tool); tool != "" {
 			label += " " + tool
 		}
 		d.progress.emit(label, 0)
 	}
+}
+
+// firstJSONString returns the first value that decodes as a non-empty JSON
+// string. Values of any other shape are ignored so unknown progress event
+// layouts never fail the stream.
+func firstJSONString(values ...json.RawMessage) string {
+	for _, v := range values {
+		var s string
+		if len(v) > 0 && json.Unmarshal(v, &s) == nil && s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 func (d *agyDecoder) oversized() {
