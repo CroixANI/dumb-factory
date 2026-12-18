@@ -144,13 +144,15 @@ func TestMonitorForeignBranchIsNotRepaired(t *testing.T) {
 
 func TestMonitorHumanHandoffStaysPaused(t *testing.T) {
 	paused := snap("CONFLICTING", "OPEN", publishedSHA(0))
-	paused.Labels = []string{needsHumanReviewLabel}
-	s := &scriptedMonitor{snaps: []runner.PRSnapshot{paused, paused, snap("", "MERGED", publishedSHA(3))}}
-	if got := s.monitor(publishedSHA(0)).run(context.Background()); got != monitorMerged {
-		t.Fatalf("outcome = %v", got)
-	}
-	if s.conflicts != 0 || len(s.reports) != 0 {
-		t.Fatalf("handed-off PR was repaired: conflicts=%d reports=%v", s.conflicts, s.reports)
+	for _, label := range []string{needsHumanReviewLabel, automationStoppedLabel} {
+		paused.Labels = []string{label}
+		s := &scriptedMonitor{snaps: []runner.PRSnapshot{paused, paused, snap("", "MERGED", publishedSHA(3))}}
+		if got := s.monitor(publishedSHA(0)).run(context.Background()); got != monitorMerged {
+			t.Fatalf("outcome = %v", got)
+		}
+		if s.conflicts != 0 || len(s.reports) != 0 {
+			t.Fatalf("handed-off PR was repaired: conflicts=%d reports=%v", s.conflicts, s.reports)
+		}
 	}
 }
 
@@ -430,7 +432,7 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 	foreign.HeadRepo = "fork/r"
 	prs := []github.PullRequest{
 		trackedPR(10, publishedSHA(0)), draft, untracked, foreign,
-		trackedPR(14, publishedSHA(0), needsHumanReviewLabel), trackedPR(15, publishedSHA(0)), trackedPR(16, publishedSHA(0)),
+		trackedPR(14, publishedSHA(0), needsHumanReviewLabel), trackedPR(15, publishedSHA(0)), trackedPR(16, publishedSHA(0)), trackedPR(17, publishedSHA(0), automationStoppedLabel),
 	}
 	registry := newPRRegistry()
 	registry.acquire(prs[5].URL) // #15 is watched by an active worker

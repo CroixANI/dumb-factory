@@ -514,7 +514,7 @@ func TestPoolCancellationDuringDiscovery(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan bool, 1)
-			go func() { done <- p.run(ctx).exitLogged }()
+			go func() { done <- (p.run(ctx).report != nil) }()
 			<-entered
 			cancel()
 			select {
@@ -574,5 +574,94 @@ func TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled(t *testing.T) {
 	case n := <-started:
 		t.Errorf("issue #%d dispatched after cancellation", n)
 	default:
+	}
+}
+
+// Keep the open list stale across a merge. The second slot stays occupied
+// while the first must advance past both a completed and an unverifiable issue.
+func TestPoolVerifiesDispatchAfterMerge(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		want        int
+	}{
+		{"closure delayed", `"state":"OPEN","timelineItems":{"totalCount":1}`, 111},
+		{"stale list", `"state":"CLOSED","timelineItems":{"totalCount":1}`, 111},
+		{"missing history", `"state":"OPEN"`, 111},
+		{"reopened", `"state":"OPEN","timelineItems":{"totalCount":2}`, 109},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			const script = `#!/bin/sh
+case "$*" in
+ "api repos/o/r/issues?"*) echo '[{"number":107,"state":"open"},{"number":108,"state":"open"},{"number":109,"state":"open"},{"number":110,"state":"open"},{"number":111,"state":"open"}]' ;;
+ *blockedBy*) echo '{"data":{"repository":{"issue":{"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}' ;;
+ *timelineItems*)
+  case "$*" in
+   *number=107*) exit 1 ;;
+   *number=108*) echo '{"data":{"repository":{"issue":{"number":108,"state":"CLOSED","timelineItems":{"totalCount":0}}}}}' ; exit 0 ;;
+   *number=109*) n=109 ;;
+   *number=110*) n=110 ;;
+   *number=111*) n=111 ;;
+   *) exit 1 ;;
+  esac
+  state='"state":"OPEN","timelineItems":{"totalCount":1}'
+  if [ "$n" = 109 ] && [ -f "$PATH/merged" ]; then state=$AFTER; fi
+  echo '{"data":{"repository":{"issue":{"number":'$n','"$state"'}}}}' ;;
+ *) exit 1 ;;
+esac
+`
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir)
+			t.Setenv("AFTER", tc.state)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			var calls, cleaned [3]atomic.Int32
+			p := newTestPool(&fakeGitHub{}, 2, false, func(ctx context.Context, _ int, issue github.Issue) workResult {
+				if issue.Number < 109 {
+					t.Errorf("started unverified or closed issue #%d", issue.Number)
+					cancel()
+					return workFailed
+				}
+				i := issue.Number - 109
+				defer cleaned[i].Add(1)
+				count := calls[i].Add(1)
+				switch {
+				case issue.Number == 110:
+					<-ctx.Done()
+				case issue.Number == 109 && count == 1:
+					if err := os.WriteFile(filepath.Join(dir, "merged"), nil, 0600); err != nil {
+						t.Error(err)
+					}
+				default:
+					if cleaned[0].Load() != 1 {
+						t.Error("dispatched before cleanup")
+					}
+					cancel()
+				}
+				return workMerged
+			})
+			p.merged = make(map[int]int)
+			p.fetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+				return github.NextWorkableIssues(ctx, "o", "r", github.FilterOptions{Merged: p.merged, Exclude: exclude, Logger: p.logger}, limit)
+			}
+			p.run(ctx)
+			if ctx.Err() != context.Canceled {
+				t.Fatal("no next worker dispatched")
+			}
+			for i := range calls {
+				var want int32
+				if i < 2 {
+					want++
+				}
+				if i+109 == tc.want {
+					want++
+				}
+				if calls[i].Load() != want || cleaned[i].Load() != want {
+					t.Errorf("#%d starts=%d cleanup=%d want %d", 109+i, calls[i].Load(), cleaned[i].Load(), want)
+				}
+			}
+		})
 	}
 }

@@ -98,3 +98,23 @@ The host SHALL monitor open factory PRs during merge waiting and resume monitori
 #### Scenario: Unsafe or repeated repair
 - **WHEN** the head changes externally, ownership is uncertain, resolution requires human judgment or the repair budget is exhausted
 - **THEN** the host stops automated writes to the branch and reports the need for human intervention without overwriting work
+
+#### Scenario: Operational stop or manual hold
+- **WHEN** a conflict repair stops because it is unsafe or exhausted
+- **THEN** the host reports the cause and attempts to add `automation-stopped` without assigning a risk label
+- **AND** both active monitors and idle reconciliation respect either `automation-stopped` or `needs-human-review` without removing either label
+
+### Requirement: Verify candidates before dispatch
+The coordinator SHALL verify that each selected issue is open before dispatch. After a worker observes a merge, the same process SHALL require a new reopen event before dispatching that issue again.
+
+#### Scenario: Closure lags behind merge
+- **WHEN** a merged issue still appears open and its reopen count has not increased since dispatch
+- **THEN** the coordinator skips it and continues filling free slots from other candidates
+
+#### Scenario: Stale or unverifiable candidate
+- **WHEN** the current state is closed or the state or reopen count cannot be verified
+- **THEN** the coordinator defers that candidate without starting a coder or blocking other eligible issues
+
+#### Scenario: Reopened between polls
+- **WHEN** the issue is open with a higher reopen count after a merge
+- **THEN** it is eligible again subject to the normal label, blocker and claim checks

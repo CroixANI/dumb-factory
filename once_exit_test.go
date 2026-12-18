@@ -103,9 +103,10 @@ func TestOnceAggregateExitCode(t *testing.T) {
 			if got := res.exitCode(); got != tc.wantCode {
 				t.Errorf("exit code = %d, want %d", got, tc.wantCode)
 			}
-			if !res.exitLogged {
-				t.Error("exit message not logged")
+			if res.report == nil {
+				t.Fatal("missing batch report")
 			}
+			res.report.logExit(logger)
 			if got := int(runs.Load()); got != tc.wantRuns {
 				t.Errorf("worker runs = %d, want %d", got, tc.wantRuns)
 			}
@@ -168,7 +169,7 @@ func TestOnceCancellationIsNotAFailure(t *testing.T) {
 	<-started
 	cancel()
 	waitDone(t, done)
-	if res.exitLogged || res.exitCode() != exitOK {
+	if res.report != nil || res.exitCode() != exitOK {
 		t.Errorf("result = %+v (exit %d), want no exit log and exit 0", res, res.exitCode())
 	}
 }
@@ -216,7 +217,7 @@ func TestContinuousModeRetriesUnchanged(t *testing.T) {
 			if retried != tc.wantRetry {
 				t.Errorf("retried = %v, want %v (runs=%d)", retried, tc.wantRetry, runs.Load())
 			}
-			if res.exitLogged || res.exitCode() != exitOK {
+			if res.report != nil || res.exitCode() != exitOK {
 				t.Errorf("continuous result = %+v (exit %d), want exit 0", res, res.exitCode())
 			}
 		})

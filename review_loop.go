@@ -15,9 +15,16 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// needsHumanReviewLabel is applied to a Draft PR when automated review cannot
-// reach an approval (rounds exhausted, reviewer error, or failed fix round).
-const needsHumanReviewLabel = "needs-human-review"
+// A manual risk hold and an operational stop both prevent automatic repair.
+// Only the latter is written by the factory. Change Risk is not scored yet.
+const (
+	needsHumanReviewLabel  = "needs-human-review"
+	automationStoppedLabel = "automation-stopped"
+)
+
+func automationHeld(pr interface{ HasLabel(string) bool }) bool {
+	return pr.HasLabel(needsHumanReviewLabel) || pr.HasLabel(automationStoppedLabel)
+}
 
 // reviewOutcome is the terminal state of a Draft PR review/fix loop.
 type reviewOutcome int
@@ -129,7 +136,7 @@ type reviewLoop struct {
 
 // run executes up to EffectiveMaxRounds review rounds. It returns
 // reviewApproved once the reviewer approves and the PR is marked ready,
-// reviewEscalated when the PR is left as a Draft labeled needs-human-review,
+// reviewEscalated when the PR is left as a Draft labeled automation-stopped,
 // or reviewCanceled when ctx is canceled.
 func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 	logger := l.logger
@@ -481,23 +488,23 @@ func reviewFixResume(publishedSHA string) string {
 		"- Finish addressing the reviewer findings above, rerun every required check and commit, then return the structured JSON response.\n"
 }
 
-// escalate posts an escalation note, applies the needs-human-review label on
+// escalate posts an escalation note, applies the automation-stopped label on
 // a best-effort basis, and leaves the PR as a Draft.
 func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
-	note := fmt.Sprintf("## Automated review — escalated to human review (round %d/%d)\n\n"+
+	note := fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
-		"The PR is left as a **Draft** and labeled `%s`. Please review it manually.\n",
-		round, maxRounds, reason, needsHumanReviewLabel)
+		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
+		round, maxRounds, reason, automationStoppedLabel)
 	l.escalation = reason
 	if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
 		logger.Warn("failed to post escalation comment", "err", err)
 		l.writeFailed = true
 	}
-	if err := l.addLabel(ctx, l.repo, l.prURL, needsHumanReviewLabel); err != nil {
-		logger.Warn("failed to add label", "label", needsHumanReviewLabel, "err", err)
+	if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel); err != nil {
+		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
 		l.writeFailed = true
 	}
-	logger.Warn("review escalated to human; leaving Draft PR open", "reason", reason)
+	logger.Warn("automated review stopped; leaving Draft PR open", "reason", reason)
 	return reviewEscalated
 }
 

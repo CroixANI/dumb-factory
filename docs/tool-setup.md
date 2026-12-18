@@ -21,7 +21,7 @@ If you authenticate `gh` with a **Fine-Grained Personal Access Token**, grant th
 
 - **Contents:** Read and write (branches, pushes)
 - **Pull requests:** Read and write (creating and viewing PRs)
-- **Issues:** Read and write (listing issues, reading `blockedBy`, managing labels/issues, creating the `agent:<provider>`, `model:<name>`, `effort:<level>` and `needs-human-review` labels when missing)
+- **Issues:** Read and write (listing issues, reading `blockedBy`, managing labels/issues, creating the `agent:<provider>`, `model:<name>`, `effort:<level>` and `automation-stopped` labels when missing)
 - **Metadata:** Read-only (granted automatically)
 
 Verify access before running `dumb-factory`:
@@ -175,7 +175,7 @@ For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medi
   gh label create "agent:codex"       --repo "$REPO" --color "0e8a16" --description "Pull request authored by the codex coding agent"
   ```
 - **Coder settings:** New issue and archive PRs also show the model and effort passed to the coder CLI, for example `model:sonnet` and `effort:high`. Aliases stay as supplied. The host skips CLI defaults and unsupported options. Values must start with an ASCII letter or digit and use only ASCII letters, digits or `._:/+-`. The complete label must fit in 50 characters. Each label is applied independently using the same metadata safeguards as the provider label.
-- **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is a separate, optional issue label (`issue_label`). Red stays reserved for `needs-human-review`.
+- **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is a separate, optional issue label (`issue_label`). A manual `needs-human-review` hold is preserved. Remove `automation-stopped` only after resolving the reported cause.
 - **Trailers:** the `implement-issue` and `archive-milestone` skills tell the coder to add its own trailer. If the harness already prescribes an attribution line (Claude Code may name a specific model), that line is used instead. GitHub shows the agent avatar only when the trailer email belongs to a GitHub account; the trailer stays in `git log` regardless. If you use custom skills via `workflow_skill` or `archive_skill`, copy this convention into them.
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
@@ -194,7 +194,7 @@ Run `dumb-factory` from inside a local clone of the target repository (repo root
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
 | `--slots <n>` | `slots` from config (`1`) | *(upcoming, release 0.0.2)* Override the number of parallel worker slots for this run; must be `>= 1`. |
 | `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](../README.md#dashboard). |
-| `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. Exits `0` when the batch was empty, merged or handed off to a human after `max_rounds`, and `1` on any failure (see [Exit codes](../README.md#exit-codes)). |
+| `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. The final batch line follows cleanup and includes counts, discovery and idle failures, exhausted providers and the process exit code. Exits `0` when the batch was empty, merged or handed off to a human after `max_rounds`, and `1` on any failure (see [Exit codes](../README.md#exit-codes)). |
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 

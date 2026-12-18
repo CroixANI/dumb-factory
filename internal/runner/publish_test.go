@@ -257,11 +257,11 @@ func TestGHPRHelpers(t *testing.T) {
 		},
 		{
 			name: "AddPRLabel",
-			call: func() error { return AddPRLabel(context.Background(), repo, url, "needs-human-review") },
+			call: func() error { return AddPRLabel(context.Background(), repo, url, "automation-stopped") },
 			want: [][]string{
-				{"label", "list", "--repo", repo, "--search", "needs-human-review", "--json", "name", "--limit", "1000"},
-				{"label", "create", "needs-human-review", "--repo", repo, "--color", "d93f0b"},
-				{"pr", "edit", url, "--repo", repo, "--add-label", "needs-human-review"},
+				{"label", "list", "--repo", repo, "--search", "automation-stopped", "--json", "name", "--limit", "1000"},
+				{"label", "create", "automation-stopped", "--repo", repo, "--color", "d93f0b"},
+				{"pr", "edit", url, "--repo", repo, "--add-label", "automation-stopped"},
 			},
 		},
 	}
@@ -296,7 +296,7 @@ func TestGHPRHelpers(t *testing.T) {
 			return "", nil
 		}}
 		installFakes(t, gh, nil)
-		if err := AddPRLabel(context.Background(), repo, url, "needs-human-review"); err != nil {
+		if err := AddPRLabel(context.Background(), repo, url, "automation-stopped"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if len(gh.calls) != 3 {

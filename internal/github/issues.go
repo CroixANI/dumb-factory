@@ -33,12 +33,13 @@ type Milestone struct {
 
 // Issue holds the fields we care about from gh issue list / view.
 type Issue struct {
-	Number    int        `json:"number"`
-	Title     string     `json:"title"`
-	Body      string     `json:"body"`
-	State     string     `json:"state"`
-	Labels    []Label    `json:"labels"`
-	Milestone *Milestone `json:"milestone"`
+	ReopenCount int        `json:"-"`
+	Number      int        `json:"number"`
+	Title       string     `json:"title"`
+	Body        string     `json:"body"`
+	State       string     `json:"state"`
+	Labels      []Label    `json:"labels"`
+	Milestone   *Milestone `json:"milestone"`
 }
 
 // MilestoneTitle returns the issue's Milestone title, or "" when the issue
@@ -78,6 +79,9 @@ type FilterOptions struct {
 	// Exclude lists issue numbers that must not be selected (for example,
 	// issues already claimed by a running slot or linked to an open PR).
 	Exclude map[int]bool
+	// A non-nil Merged enables fresh dispatch checks. Each entry records the
+	// reopen count when the worker that observed a merge was dispatched.
+	Merged map[int]int
 }
 
 // blockedByPattern matches lines like "Blocked by #42" or "blocked by #42".
@@ -180,6 +184,22 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 			continue
 		}
 
+		if opts.Merged != nil {
+			count, open, err := dispatchState(ctx, owner, repo, iss.Number)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if err != nil {
+				logger.Warn("cannot verify issue before dispatch", "issue", iss.Number)
+				continue
+			}
+			previous, merged := opts.Merged[iss.Number]
+			if !open || (merged && count <= previous) {
+				logger.Debug("skipping closed or already merged issue", "issue", iss.Number)
+				continue
+			}
+			iss.ReopenCount = count
+		}
 		logger.Debug("selected workable issue",
 			"issue", iss.Number,
 			"title", iss.Title,
@@ -553,4 +573,36 @@ func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, e
 	}
 	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
 	return issues, nil
+}
+
+// A fresh state alone can still be OPEN between merge and issue closure.
+// Count reopen events so a close and reopen between polls also works.
+func dispatchState(ctx context.Context, owner, repo string, number int) (int, bool, error) {
+	const query = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      number state
+      timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { totalCount }
+    }
+  }
+}`
+	var data struct {
+		Repository struct {
+			Issue struct {
+				Number        int
+				State         string
+				TimelineItems struct{ TotalCount *int }
+			}
+		}
+	}
+	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(number)}
+	if err := graphQLPage(ctx, query, vars, "", "timelineItems", &data); err != nil {
+		return 0, false, err
+	}
+	issue := data.Repository.Issue
+	count := issue.TimelineItems.TotalCount
+	if issue.Number != number || (issue.State != "OPEN" && issue.State != "CLOSED") || count == nil || *count < 0 {
+		return 0, false, ErrIncomplete
+	}
+	return *count, issue.State == "OPEN", nil
 }

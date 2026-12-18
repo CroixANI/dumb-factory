@@ -581,9 +581,10 @@ func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 	if skippedCalls.Load() != 2 {
 		t.Errorf("skipped calls = %d, want 2 (sibling and idle)", skippedCalls.Load())
 	}
-	if res.exitCode() != exitFailure || !res.exitLogged {
+	if res.exitCode() != exitFailure || res.report == nil {
 		t.Fatalf("result = %+v, want logged exit 1", res)
 	}
+	res.report.logExit(p.logger)
 	lines := buf.lines()
 	last := lines[len(lines)-1]
 	for _, want := range []string{onceExitMessage, "failed=0", "quota_exhausted=claude@" + reset.Format(time.RFC3339), "exit_code=1"} {

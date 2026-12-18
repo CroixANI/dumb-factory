@@ -331,7 +331,16 @@ func TestReviewLoopConflictGateFailureEscalates(t *testing.T) {
 	if rev.calls != 0 || gh.readies != 0 || l.escalation != conflictUnsafe {
 		t.Fatalf("reviews=%d readies=%d escalation=%s", rev.calls, gh.readies, l.escalation)
 	}
-	if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+	if len(gh.labels) != 1 || gh.labels[0] != automationStoppedLabel {
 		t.Fatalf("labels = %v", gh.labels)
+	}
+}
+
+func TestConflictStopReportsCauseWithoutRiskLabel(t *testing.T) {
+	gh := &fakeGH{}
+	if !escalateConflict(context.Background(), discardLogger(), "o/r", testPRURL, conflictRepairsExhausted, gh.comment, gh.addLabel) ||
+		len(gh.labels) != 1 || gh.labels[0] != "automation-stopped" || len(gh.comments) != 1 ||
+		strings.Contains(gh.comments[0], needsHumanReviewLabel) || !strings.Contains(gh.comments[0], string(conflictRepairsExhausted)) {
+		t.Fatalf("labels=%v comments=%v", gh.labels, gh.comments)
 	}
 }

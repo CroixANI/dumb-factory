@@ -63,7 +63,7 @@ flowchart LR
     POOL -.->|"review_skill prompt (reviewer enabled)"| REVIEWER
     REVIEWER -.->|"read-only: git diff origin/main...HEAD"| WT
     REVIEWER -.->|"verdict JSON {verdict, summary, comments}"| POOL
-    POOL -.->|"round comments, push fixes, gh pr ready / needs-human-review label"| GHCLI
+    POOL -.->|"round comments, push fixes, gh pr ready / automation-stopped label"| GHCLI
     GHCLI <-->|"REST / GraphQL"| ISS
     GHCLI <-->|"PR state"| PR
     PR -->|"human review & merge"| ISS
@@ -104,6 +104,7 @@ sequenceDiagram
         GH-->>DF: Issues sorted ascending by #
         DF->>DF: Skip type:feature, missing issue_label, active, cooled-down, PR-claimed
         DF->>GH: GraphQL Issue.blockedBy + scan body "Blocked by #NNN"
+        DF->>GH: Verify current issue state and number of reopen events
         GH-->>DF: Up to free-slot count of unblocked issues
 
         alt No workable issue
@@ -137,7 +138,7 @@ sequenceDiagram
                             Agent-->>W: JSON {status, branch}
                             W->>GH: git push (PushBranch)
                         else request_changes on last round, reviewer/fix/push error
-                            W->>GH: Escalation comment + label needs-human-review (PR stays Draft)
+                            W->>GH: Escalation comment + label automation-stopped (PR stays Draft)
                             Note over W: Release slot without cooldown (open Draft PR claims #N)
                         end
                     end
@@ -155,7 +156,10 @@ sequenceDiagram
         end
     end
 
-    Note over DF: SIGINT/SIGTERM or --once batch done: stop dispatching, wait for workers (under --once, run one idle lifecycle pass), remove runtime dir
+    Note over DF: SIGINT/SIGTERM or --once batch done: stop dispatching, wait for workers (under --once, run one idle lifecycle pass), drain telemetry, remove runtime dir, release lock
+    opt Normal --once completion
+        DF->>DF: Print final counts, failure flags, quota and exit code
+    end
 ```
 
 ---
@@ -226,7 +230,7 @@ Label conventions:
 
 - `agent:<provider>` on a **PR** names the coder that wrote it; the reviewer is not labeled (it is named in each round comment). `agent:ready` on an **issue** is the optional readiness gate (`issue_label`); the two never apply to the same kind of item.
 - The `agy` alias always maps to `agent:antigravity`, so one provider never produces two labels.
-- Red (`d93f0b`) is reserved for `needs-human-review` escalation and is never used for attribution labels. Labels created by hand keep whatever color they have.
+- Red (`d93f0b`) is reserved for `automation-stopped` escalation and is never used for attribution labels. Labels created by hand keep whatever color they have.
 
 ### `Reviewer` Interface & Harness Adapters
 
@@ -263,7 +267,9 @@ After a review fix push, GitHub may briefly report the previous round’s commit
 2. Run the reviewer and post a round comment (`FormatReviewComment`: provider, model, verdict, summary, findings) with `gh pr comment`.
 3. **`approve`:** the host re-checks mergeability against refreshed `origin/main` (a repaired conflict invalidates the approval and repeats the review on the new head), then `gh pr ready` promotes the Draft and the worker monitors the PR until a human merges it.
 4. **`request_changes` with rounds left:** re-run the coder with the original workflow prompt plus the findings, instructed to stay on the current branch; then `PushBranch` verifies that the clean checked-out branch is still the published branch and that `origin` is the configured repository, and pushes the fix commits with an explicit `refs/heads/<branch>` refspec, and the next round starts.
-5. **Escalation:** if the last round still requests changes, or the reviewer, fix coder, branch check, push, or `gh pr ready` fails, the worker posts an escalation comment, adds the `needs-human-review` label (created if missing, best-effort), and leaves the PR as a Draft.
+5. **Escalation:** if the last round still requests changes, or the reviewer, fix coder, branch check, push, or `gh pr ready` fails, the worker posts an escalation comment, adds the `automation-stopped` label (created if missing, best-effort), and leaves the PR as a Draft.
+
+The factory preserves manual `needs-human-review` labels. Automatic assignment is reserved for a future Change Risk score strictly above the configured threshold. Missing or equal scores do not qualify. A quota pause keeps findings and the pending step without applying either label.
 
 After escalation the worker removes its worktree and releases the slot **without** a failure cooldown and without waiting for merge: the open Draft PR still claims `#N`, so the issue is not picked up again until a human resolves it. Canceling the context (`SIGINT`/`SIGTERM`) stops the loop without escalating.
 
@@ -274,9 +280,9 @@ Parallel branches start from the same `origin/main`, so one merged PR can make a
 1. **Gate.** Before publishing an issue or archive branch, before each review handoff and immediately before `gh pr ready`, the host verifies the clean local checkout, fetches `origin/main` and runs `git merge-tree --write-tree` on the exact pair of commits. This never touches the index, worktree or refs. Exit status `1` is a conflict. Any other failure is a check error: it is retried up to 3 times with a growing delay and never starts a repair. A branch that is only behind main is clean and needs no repair.
 2. **Repair.** On a confirmed conflict the coder runs on the same branch with instructions to `git merge --no-ff --no-edit <base>` locally, preserve both sides' independent edits (for example every `- [x]` task), re-run the `AGENTS.md` checks and commit. Before running it on a published branch the host verifies that the PR head is still the local head. Afterwards it requires a clean checkout of the same branch and a new head that descends from both the previous head and the base, merges cleanly, adds no conflict markers and keeps every OpenSpec task completion present on either side. Only then does it push with `PushBranch` (an explicit refspec, never forced). Repairs are bounded (3 per branch, shared by publication, review and merge waiting) and separate from review rounds.
 3. **Monitor.** Issue workers and archive waits use a merge monitor instead of `runner.WaitForMerge`. It reads state, head, base, mergeability and labels together. Merged and closed are handled first. `UNKNOWN` mergeability and failed reads are retried with a backoff that doubles up to `poll_interval`. On `CONFLICTING` the monitor confirms the factory still owns the PR (same-repository head branch, `main` base, head equal to the factory's head) and confirms the conflict locally. With review configured it returns the Ready PR to Draft (`gh pr ready --undo`), repairs, and repeats the configured review on the new SHA before Ready. Without review the pushed repair is monitored further.
-4. **Stop.** An external head change, uncertain ownership, a resolution that needs human judgment, a failed Draft/push or an exhausted repair budget stops automated writes. The host posts a fixed escalation comment, adds `needs-human-review` and releases the slot (`workEscalated`). PRs labeled `needs-human-review` are explicit human handoffs and stay paused. They are never repaired, even while waiting for merge.
+4. **Stop.** An external head change, uncertain ownership, a resolution that needs human judgment, a failed Draft/push or an exhausted repair budget stops automated writes. The host posts a fixed escalation comment, adds `automation-stopped` and releases the slot (`workEscalated`). Both `automation-stopped` and manually applied `needs-human-review` hold conflict repairs. They are never repaired, even while waiting for merge.
 5. **Archive PRs** use the same gate before publication and the same monitor while the lifecycle waits for merge. Repairs check the archive branch out in a fresh `repair-pr-<N>` worktree. Archive PRs have no review.
-6. **Resume after slot release.** During idle reconciliation the host lists open PRs and checks every Ready factory PR (with an `agent:*` label, a same-repository head, a `main` base and no `needs-human-review` label) that no worker or lifecycle monitor is watching. This covers, for example, a handed-off Draft that a human promoted, or PRs left over from a restart. A conflicting PR is repaired in a fresh worktree (`WorktreeManager.PrepareBranch` fast-forwards the local branch, refuses to reset local commits and refuses branches checked out elsewhere) and re-reviewed. Each PR is attempted at most once per head, and a shared registry deduplicates PRs across active watchers.
+6. **Resume after slot release.** During idle reconciliation the host lists open PRs and checks every Ready factory PR (with an `agent:*` label, a same-repository head, a `main` base and neither an `automation-stopped` nor a `needs-human-review` label) that no worker or lifecycle monitor is watching. This covers, for example, a handed-off Draft that a human promoted, or PRs left over from a restart. A conflicting PR is repaired in a fresh worktree (`WorktreeManager.PrepareBranch` fast-forwards the local branch, refuses to reset local commits and refuses branches checked out elsewhere) and re-reviewed. Each PR is attempted at most once per head, and a shared registry deduplicates PRs across active watchers.
 
 The host never force-pushes, merges a PR or rewrites history. Cancellation is honored between every step.
 
@@ -365,6 +371,7 @@ sequenceDiagram
 
 - **Idle-only:** the reconciler runs inside the coordinator goroutine only when zero slots are active and the poll found no workable issue (and once more before exiting under `--once`). It never races with running workers or a partially merged batch.
 - **Empty-feature guard:** a Feature is closed only when at least one child task is found (checklist `- [ ] #N` / `- [x] #N`, `Part of #F` in other issues, or native sub-issues) and every child is `CLOSED`. Draft Features without children are skipped and logged.
+- **Dispatch after merge.** Before filling a slot, the coordinator checks the issue state and counts GitHub reopen events. A closed issue or a failed check skips only that candidate. When a worker observes a merge, the coordinator remembers the count from dispatch for the lifetime of the process. Even if GitHub still reports the issue as open, it must have a newer reopen event to run again. After restart the fresh state check and open PR claims still apply.
 - **Complete GitHub data:** issue, PR, Milestone, archive PR, `blockedBy` and sub-issue queries follow every REST page and GraphQL cursor before any decision. Native references keep their repository, so a sub-issue or blocker in another repository is judged by its own state. If a query fails, hits the page cap or returns a page without a cursor, the host logs a warning and defers the affected issue, Feature or Milestone. It falls back to text references only when GitHub reports `blockedBy` or `subIssues` as an unsupported field.
 - **Eligible Milestones only:** titles must start with `release/`, and the Milestone must have `closed_issues > 0` and `open_issues == 0`, so new empty Milestones are never closed.
 - **Active-change check on `origin/main`:** OpenSpec change names are taken from the Milestone description and its Feature bodies (`openspec/changes/<name>`, excluding `archive`). Changes already archived manually are absent from `origin/main`, so the Milestone closes directly without an archive PR.
@@ -410,7 +417,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 - **One poll per tick:** the coordinator fetches claims and issues once per tick and dispatches up to the number of free slots, regardless of slot count.
 - **No duplicate work:** an issue is skipped if it is already active in this process, on failure cooldown (`poll_interval`), or claimed by an open PR. A PR claims issue `#N` when GitHub lists it in `closingIssuesReferences`, its body contains `Closes/Fixes/Resolves #N`, or its head branch contains `issue-<N>`. Claims come from GitHub, so they survive restarts and also cover other `dumb-factory` processes; no labels are added or removed.
 - **Milestone propagation:** the issue's Milestone title is added to the prompt as `**Milestone:** <title>` and passed to `gh pr create --milestone` when the host opens the PR, together with `Closes #N` for the Development link.
-- **`--once`:** dispatches a single batch of up to `slots` issues, waits for all of them to finish (PR merged/closed or failure), runs enabled idle reconciliation once (skipped after failed discovery), logs the aggregate result and exits without retrying. The exit code is `1` if discovery, any worker (including a technical failure escalated to a human or a PR closed without merge) or idle reconciliation failed, otherwise `0`; a review that reaches `max_rounds` and hands the Draft to a human counts as success. See [Exit codes](../README.md#exit-codes).
+- **`--once`:** dispatches a single batch of up to `slots` issues, waits for all of them to finish (PR merged/closed or failure), runs enabled idle reconciliation once (skipped after failed discovery), drains telemetry, removes the runtime directory, releases ownership, logs the aggregate result and exits without retrying. The exit code is `1` if discovery, any worker (including a technical failure escalated to a human or a PR closed without merge) or idle reconciliation failed, otherwise `0`; a review that reaches `max_rounds` and hands the Draft to a human counts as success. See [Exit codes](../README.md#exit-codes).
 - **Shutdown:** on `SIGINT`/`SIGTERM` the coordinator stops dispatching, cancels running workers, waits for them (`wg.Wait()`) so each worktree is cleaned up, then removes the runtime directory.
 
 ---
@@ -420,7 +427,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 | Path | Responsibility |
 |---|---|
 | `main.go` | CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, prompt assembly (`workflow_skill` + issue + Milestone), and the coordinator loop with the bounded worker pool and its `onIdle` hook. |
-| `review_loop.go` | Opt-in Draft PR review/fix loop: review prompt (`reviewer.skill` + issue + PR), per-round comments, fix prompts for the coder on the same branch, `gh pr ready` on approval, and `needs-human-review` escalation. |
+| `review_loop.go` | Opt-in Draft PR review/fix loop: review prompt (`reviewer.skill` + issue + PR), per-round comments, fix prompts for the coder on the same branch, `gh pr ready` on approval, and `automation-stopped` escalation. |
 | `lifecycle.go` | Opt-in idle lifecycle reconciliation: Feature auto-close, active OpenSpec change detection on `origin/main`, archive coder run in a named worktree, archive PR reuse/publish/wait, Milestone close, and per-Milestone cooldowns. |
 | `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`, `Slots`, `EffectiveArchiveSkill()`), nested `AgentConfig` (`coder`, with legacy string support) and optional `ReviewerConfig` (`reviewer`, `max_rounds`), provider normalization, opt-in lifecycle flags, and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
 | `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup` and `PrepareNamed`/`CleanupNamed`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
@@ -477,7 +484,7 @@ Pauses are process-local, so a restart forgets the timer. The provider key is sh
 - **Supported providers only:** coder and reviewer each support `claude`, `antigravity` (`agy`), and `codex`. Another harness needs a new adapter or a custom `runner.Coder` implementation.
 - **Attribution depends on the coder:** the host applies the `agent:<provider>` PR label, but the `Co-Authored-By` trailer is written by the coder following the workflow skill, so a harness that ignores the skill leaves commits without it.
 - **Slots stay busy until merge:** a slot is held from worktree creation until its PR is merged or closed (or review is escalated), so throughput is bounded by review speed. Parallel PRs branch from the same `origin/main` and can conflict; the host routes confirmed conflicts back to the coder (bounded), but keep `slots` small (2–3) and use `Blocked by` for overlapping tasks.
-- **Human-in-the-loop merge:** `dumb-factory` never merges PRs or enables auto-merge. The optional automated reviewer only gates when a Draft PR is marked ready; each worker then monitors the PR (state, head and mergeability) until a human (or external merge flow) merges or closes it, repairing conflicts with main as described in [Conflict Recovery](#conflict-recovery-during-publication-and-merge-waiting). Escalated Draft PRs (`needs-human-review`) need a human to finish them.
+- **Human-in-the-loop merge:** `dumb-factory` never merges PRs or enables auto-merge. The optional automated reviewer only gates when a Draft PR is marked ready; each worker then monitors the PR (state, head and mergeability) until a human (or external merge flow) merges or closes it, repairing conflicts with main as described in [Conflict Recovery](#conflict-recovery-during-publication-and-merge-waiting). Escalated Draft PRs (`automation-stopped`) need a human to finish them.
 - **Review cost:** each review round runs a reviewer (up to `ReviewerTimeout`, 15 minutes) and, on `request_changes`, another coder run, so `max_rounds` bounds the extra time and cost per issue.
 - **Archive PR wait blocks dispatch:** the lifecycle reconciler runs in the coordinator goroutine, so while it waits for an archive PR to merge no new issues are dispatched. This is normally harmless because an eligible Milestone has no open issues left.
 - **One repository per process:** each process targets one `repo` from its config file; running multiple repositories requires separate processes with `--config <path>`. Their runtime directories are isolated automatically.
