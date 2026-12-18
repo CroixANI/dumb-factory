@@ -433,6 +433,8 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 		outcome:       runner.PRMerged,
 	}
 	m := f.manager(t, false, true, true)
+	env := startTeleEnv(t, 1, nil)
+	m.tele = env.tele
 	m.onIdle(context.Background())
 	if f.archiveRuns != 0 {
 		t.Errorf("archive coder ran %d times despite an open archive PR", f.archiveRuns)
@@ -442,6 +444,13 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 	}
 	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
 		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
+	}
+	runs := env.runs()
+	if len(runs) != 1 || runs[0].Kind != store.KindArchive {
+		t.Fatalf("runs = %+v, want one archive run", runs)
+	}
+	if got, want := runs[0].Branch, "spec/archive-milestone-2"; got != want {
+		t.Errorf("archive run branch = %q, want %q", got, want)
 	}
 }
 

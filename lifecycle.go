@@ -654,7 +654,7 @@ func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, 
 		pr = published
 		logger.Info("lifecycle: archive PR ready", "pr_url", pr.URL)
 	}
-	tr.published(pr.URL, pr.HeadSHA)
+	tr.published(pr.URL, pr.Branch)
 	endWait := tr.waitMerge()
 	outcome := m.deps.waitForMerge(ctx, pr)
 	endWait(string(outcome))
