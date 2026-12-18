@@ -343,16 +343,23 @@ func TestSubIssuesFollowsCursors(t *testing.T) {
 }
 
 func TestSubIssuesErrors(t *testing.T) {
+	const schemaError = "Field 'subIssues' doesn't exist on type 'Issue'"
 	tests := []struct {
 		name string
 		out  string
 		err  error
 		want error
 	}{
-		{name: "unsupported exit", err: errors.New("gh: Field 'subIssues' doesn't exist on type 'Issue'"), want: ErrUnsupported},
+		{name: "unsupported exit", err: errors.New("gh: " + schemaError), want: ErrUnsupported},
+		{name: "unsupported exit with process status", err: errors.New("exit status 1: gh: " + schemaError + "\n"), want: ErrUnsupported},
+		{name: "mixed errors on exit", err: errors.New("exit status 1: gh: " + schemaError + "\ngh: API rate limit exceeded"), want: ErrIncomplete},
+		{name: "trailing error on same line", err: errors.New("exit status 1: gh: " + schemaError + "; gh: API rate limit exceeded"), want: ErrIncomplete},
+		{name: "canceled with schema error", err: fmt.Errorf("%w: exit status 1: gh: %s", context.Canceled, schemaError), want: context.Canceled},
+		{name: "deadline with schema error", err: fmt.Errorf("%w: exit status 1: gh: %s", context.DeadlineExceeded, schemaError), want: context.DeadlineExceeded},
 		{name: "unsupported body", out: `{"errors":[{"type":"undefinedField","message":"Field 'subIssues' doesn't exist on type 'Issue'"}]}`, want: ErrUnsupported},
 		{name: "unrelated undefined field", out: `{"errors":[{"type":"undefinedField","message":"Field 'state' doesn't exist on type 'Issue'"}]}`, want: ErrIncomplete},
 		{name: "mixed errors", out: `{"errors":[{"message":"Field 'subIssues' doesn't exist on type 'Issue'"},{"message":"API rate limit exceeded"}]}`, want: ErrIncomplete},
+		{name: "trailing error in JSON message", out: `{"errors":[{"message":"Field 'subIssues' doesn't exist on type 'Issue'; API rate limit exceeded"}]}`, want: ErrIncomplete},
 		{name: "transient", err: errors.New("HTTP 502")},
 		{name: "rate limit", out: `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`, want: ErrIncomplete},
 		{name: "missing cursor", out: `{"data":{"repository":{"issue":{"subIssues":{"pageInfo":{"hasNextPage":true},"nodes":[]}}}}}`, want: ErrIncomplete},
@@ -369,6 +376,12 @@ func TestSubIssuesErrors(t *testing.T) {
 			}
 			if tc.want != nil && !errors.Is(err, tc.want) {
 				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+			if !errors.Is(tc.want, ErrUnsupported) && errors.Is(err, ErrUnsupported) {
+				t.Errorf("err = %v, unexpectedly wraps ErrUnsupported", err)
+			}
+			if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Errorf("err = %v, want original error %v preserved", err, tc.err)
 			}
 		})
 	}
@@ -626,6 +639,9 @@ func incompleteConnectionPages() map[string]string {
 func TestOpenPRClaimedIssuesRejectsIncompleteConnections(t *testing.T) {
 	tests := incompleteConnectionPages()
 	tests["missing PR claim text"] = connPage("", `{"number":2,"url":"u","headRefName":"issue-9","closingIssuesReferences":`+connPage("")+`}`)
+	tests["missing PR headRefName"] = connPage("", `{"number":2,"url":"u","body":"Fixes #9","closingIssuesReferences":`+connPage("")+`}`)
+	tests["missing PR url"] = connPage("", `{"number":2,"body":"Fixes #9","headRefName":"issue-9","closingIssuesReferences":`+connPage("")+`}`)
+	tests["blank PR url"] = connPage("", `{"number":2,"url":" ","body":"Fixes #9","headRefName":"issue-9","closingIssuesReferences":`+connPage("")+`}`)
 	for name, page := range tests {
 		for _, cursor := range []string{"", "p2"} {
 			t.Run(fmt.Sprintf("%s/cursor_%q", name, cursor), func(t *testing.T) {
@@ -694,14 +710,26 @@ func TestNativeIssueRelationshipsRejectIncompletePages(t *testing.T) {
 }
 
 func TestSubIssuesRejectsUnsupportedErrorAfterFirstPage(t *testing.T) {
-	routeGH(t, func(args []string) (string, error) {
-		if argValue(args, "endCursor") == "" {
-			return `{"data":{"repository":{"issue":{"subIssues":` + connPage("p2", node("o/r", 11, "CLOSED")) + `}}}}`, nil
-		}
-		return "", errors.New("gh: Field 'subIssues' doesn't exist on type 'Issue'")
-	})
-	got, err := SubIssues(context.Background(), "o", "r", 9)
-	if got != nil || !errors.Is(err, ErrIncomplete) || errors.Is(err, ErrUnsupported) {
-		t.Errorf("got %v, %v; want ErrIncomplete without issues", got, err)
+	tests := []struct {
+		name string
+		out  string
+		err  error
+	}{
+		{name: "exit error", err: errors.New("gh: Field 'subIssues' doesn't exist on type 'Issue'")},
+		{name: "JSON error", out: `{"errors":[{"message":"Field 'subIssues' doesn't exist on type 'Issue'"}]}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			routeGH(t, func(args []string) (string, error) {
+				if argValue(args, "endCursor") == "" {
+					return `{"data":{"repository":{"issue":{"subIssues":` + connPage("p2", node("o/r", 11, "CLOSED")) + `}}}}`, nil
+				}
+				return tc.out, tc.err
+			})
+			got, err := SubIssues(context.Background(), "o", "r", 9)
+			if got != nil || !errors.Is(err, ErrIncomplete) || errors.Is(err, ErrUnsupported) {
+				t.Errorf("got %v, %v; want ErrIncomplete without issues", got, err)
+			}
+		})
 	}
 }

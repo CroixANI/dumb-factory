@@ -117,10 +117,16 @@ func graphQLPage(ctx context.Context, query string, vars map[string]string, curs
 	if cursor != "" {
 		args = append(args, "-f", "endCursor="+cursor)
 	}
+	schemaError := unsupportedFieldMessage(field)
 	out, err := ghRunner(ctx, args...)
 	if err != nil {
-		if unsupportedField(err.Error(), field) {
-			if cursor == "" {
+		msg := strings.TrimSpace(err.Error())
+		if schemaError != "" && strings.Contains(msg, schemaError) {
+			// hostcmd wraps gh's stderr with the process exit status.
+			detail := strings.TrimPrefix(msg, "exit status 1: ")
+			detail = strings.TrimPrefix(detail, "gh: ")
+			if cursor == "" && detail == schemaError &&
+				!errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 				return fmt.Errorf("graphql %s: %w: %w", field, ErrUnsupported, err)
 			}
 			return fmt.Errorf("graphql %s: %w: %w", field, ErrIncomplete, err)
@@ -138,7 +144,7 @@ func graphQLPage(ctx context.Context, query string, vars map[string]string, curs
 	}
 	if len(resp.Errors) > 0 {
 		msg := resp.Errors[0].Message
-		if cursor == "" && len(resp.Errors) == 1 && unsupportedField(msg, field) {
+		if cursor == "" && len(resp.Errors) == 1 && schemaError != "" && strings.TrimSpace(msg) == schemaError {
 			return fmt.Errorf("graphql %s: %w: %s", field, ErrUnsupported, msg)
 		}
 		return fmt.Errorf("graphql %s: %w: %s", field, ErrIncomplete, msg)
@@ -152,11 +158,13 @@ func graphQLPage(ctx context.Context, query string, vars map[string]string, curs
 	return nil
 }
 
-// unsupportedField matches GitHub's schema error for the requested native
-// Issue relationship.
-func unsupportedField(msg, field string) bool {
-	return (field == "blockedBy" || field == "subIssues") &&
-		strings.Contains(msg, "Field '"+field+"' doesn't exist on type 'Issue'")
+// unsupportedFieldMessage returns GitHub's schema error for a native Issue
+// relationship that can use textual fallback.
+func unsupportedFieldMessage(field string) string {
+	if field == "blockedBy" || field == "subIssues" {
+		return "Field '" + field + "' doesn't exist on type 'Issue'"
+	}
+	return ""
 }
 
 // nextCursor validates the connection and returns the cursor of the next page, or ""
