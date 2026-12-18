@@ -33,8 +33,9 @@ var errProviderPaused = errors.New("harness provider quota pause; call skipped")
 //
 // In continuous mode it wraps the shared runner.PauseCoordinator: the
 // implementation role waits for the pause to end outside any subprocess
-// deadline, while the other roles skip the call during a pause (their
-// retries are integrated separately). Under --once it never waits: the
+// deadline, while the other roles skip the call during a pause and their
+// callers decide whether to wait (the review loop waits with waitAvailable
+// and repeats only the interrupted review or fix). Under --once it never waits: the
 // first verified quota failure marks the provider exhausted for the rest
 // of the batch and every later call to it is skipped, including idle
 // reconciliation.

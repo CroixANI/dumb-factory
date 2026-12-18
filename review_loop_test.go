@@ -692,3 +692,388 @@ func TestRoundHeadCancellation(t *testing.T) {
 		t.Fatalf("err=%v calls=%d", err, gh.verifies)
 	}
 }
+
+// pausedPR is a fake PR reader for revalidation after a quota pause.
+type pausedPR struct {
+	mu    sync.Mutex
+	reads int
+	snap  func(read int) (runner.PRSnapshot, error)
+}
+
+func (p *pausedPR) read(_ context.Context, _, _ string) (runner.PRSnapshot, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.reads++
+	return p.snap(p.reads)
+}
+
+// openDraftAt returns a reader reporting the open Draft at sha.
+func openDraftAt(sha string) *pausedPR {
+	return &pausedPR{snap: func(int) (runner.PRSnapshot, error) {
+		return runner.PRSnapshot{State: "OPEN", IsDraft: true, HeadSHA: sha}, nil
+	}}
+}
+
+// enablePause makes l resume after quota pauses, recording the providers it
+// waited for.
+func enablePause(l *reviewLoop, pr *pausedPR) *[]string {
+	var waits []string
+	l.coderProvider = "claude"
+	l.retryDelay = time.Millisecond
+	l.snapshot = pr.read
+	l.waitProvider = func(ctx context.Context, provider string) error {
+		waits = append(waits, provider)
+		return ctx.Err()
+	}
+	return &waits
+}
+
+func reviewQuota() error {
+	return &runner.QuotaError{Provider: "codex", Role: "reviewer", Reason: runner.QuotaReasonUsageLimit}
+}
+
+// TestReviewLoopResumesReviewWithoutConsumingRound checks that a quota
+// failure and a call skipped during the pause repeat only the review call in
+// the same round, after waiting and revalidating the published head, and
+// post exactly one review comment.
+func TestReviewLoopResumesReviewWithoutConsumingRound(t *testing.T) {
+	rev := &fakeReviewer{
+		results: []*runner.ReviewResult{nil, nil, approve()},
+		errs:    []error{reviewQuota(), skipped("codex", nil)},
+	}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+	pr := openDraftAt(publishedSHA(0))
+	waits := enablePause(l, pr)
+
+	if got := l.run(context.Background()); got != reviewApproved {
+		t.Fatalf("outcome = %v, want approved", got)
+	}
+	if rev.calls != 3 || len(*waits) != 2 || pr.reads != 2 {
+		t.Fatalf("reviewer calls=%d waits=%v reads=%d; want 3, 2, 2", rev.calls, *waits, pr.reads)
+	}
+	for _, p := range *waits {
+		if p != "codex" {
+			t.Errorf("waited for %q, want the reviewer provider codex", p)
+		}
+	}
+	for i, p := range rev.prompts {
+		if !strings.Contains(p, "Review round 1/3") {
+			t.Errorf("review attempt %d left round 1: %q", i+1, p)
+		}
+	}
+	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "round 1/3") {
+		t.Fatalf("comments = %q; want one round 1/3 comment", gh.comments)
+	}
+	if len(gh.labels) != 0 || gh.readies != 1 || l.escalation != "" {
+		t.Fatalf("labels=%v readies=%d escalation=%q", gh.labels, gh.readies, l.escalation)
+	}
+}
+
+// TestReviewLoopResumesFixKeepingFindingsAndRound checks that a fix coder
+// interrupted by a quota resumes with the same findings and a continuation
+// instruction, without consuming a round or repeating the review comment.
+func TestReviewLoopResumesFixKeepingFindingsAndRound(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+	coder := &scriptedCoder{step: func(n int, _, _ string) (*runner.CoderResult, error) {
+		if n == 1 {
+			return nil, quotaErr(time.Time{})
+		}
+		return &runner.CoderResult{Status: "success", Branch: strPtr("feat/issue-7-x")}, nil
+	}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, nil, gh)
+	l.newCoder = func(int) runner.Coder { return coder }
+	pr := openDraftAt(publishedSHA(0))
+	waits := enablePause(l, pr)
+
+	if got := l.run(context.Background()); got != reviewApproved {
+		t.Fatalf("outcome = %v, want approved", got)
+	}
+	if coder.calls() != 2 || rev.calls != 2 || len(gh.pushes) != 1 {
+		t.Fatalf("coder=%d reviewer=%d pushes=%v; want 2, 2, one push", coder.calls(), rev.calls, gh.pushes)
+	}
+	if len(*waits) != 1 || (*waits)[0] != "claude" {
+		t.Fatalf("waits = %v, want the coder provider once", *waits)
+	}
+	first, resumed := coder.prompts[0], coder.prompts[1]
+	if strings.Contains(first, "Resuming after a provider quota pause") {
+		t.Error("first fix attempt used the continuation prompt")
+	}
+	for _, want := range []string{"Resuming after a provider quota pause", "after review round 1/3", "add a test for X", publishedSHA(0) + "..HEAD"} {
+		if !strings.Contains(resumed, want) {
+			t.Errorf("resumed fix prompt lacks %q", want)
+		}
+	}
+	if len(gh.comments) != 2 || !strings.Contains(gh.comments[0], "round 1/3") || !strings.Contains(gh.comments[1], "round 2/3") {
+		t.Fatalf("comments = %q; want rounds 1/3 and 2/3 once each", gh.comments)
+	}
+	if len(gh.labels) != 0 {
+		t.Fatalf("labels = %v", gh.labels)
+	}
+}
+
+// TestReviewLoopQuotaWithoutWaitingNeverEscalates checks that without a
+// pause hook (--once) a quota failure stops the loop without any comment,
+// escalation or label.
+func TestReviewLoopQuotaWithoutWaitingNeverEscalates(t *testing.T) {
+	t.Run("review", func(t *testing.T) {
+		rev := &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
+		gh := &fakeGH{}
+		l := newTestLoop(t, 3, rev, successCoder(), gh)
+		if got := l.run(context.Background()); got != reviewPaused {
+			t.Fatalf("outcome = %v, want paused", got)
+		}
+		if len(gh.comments) != 0 || len(gh.labels) != 0 || l.escalation != "" {
+			t.Fatalf("comments=%q labels=%v escalation=%q", gh.comments, gh.labels, l.escalation)
+		}
+	})
+	t.Run("fix", func(t *testing.T) {
+		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
+		coder := &fakeCoder{err: skipped("claude", quotaErr(time.Time{}))}
+		gh := &fakeGH{}
+		l := newTestLoop(t, 3, rev, coder, gh)
+		if got := l.run(context.Background()); got != reviewPaused {
+			t.Fatalf("outcome = %v, want paused", got)
+		}
+		if len(gh.comments) != 1 || len(gh.labels) != 0 || len(gh.pushes) != 0 || l.escalation != "" {
+			t.Fatalf("comments=%q labels=%v pushes=%v escalation=%q", gh.comments, gh.labels, gh.pushes, l.escalation)
+		}
+	})
+}
+
+// TestReviewLoopCanceledDuringQuotaPause checks that shutdown during the
+// pause ends the loop without another harness call or GitHub write.
+func TestReviewLoopCanceledDuringQuotaPause(t *testing.T) {
+	for _, step := range []string{"review", "fix"} {
+		t.Run(step, func(t *testing.T) {
+			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
+			coder := &fakeCoder{err: quotaErr(time.Time{})}
+			wantComments := 1 // the round 1 review comment precedes the fix
+			if step == "review" {
+				rev = &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
+				wantComments = 0
+			}
+			gh := &fakeGH{}
+			l := newTestLoop(t, 3, rev, coder, gh)
+			pr := openDraftAt(publishedSHA(0))
+			enablePause(l, pr)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			l.waitProvider = func(ctx context.Context, _ string) error {
+				cancel()
+				<-ctx.Done()
+				return ctx.Err()
+			}
+			if got := l.run(ctx); got != reviewCanceled {
+				t.Fatalf("outcome = %v, want canceled", got)
+			}
+			if rev.calls != 1 || coder.calls > 1 || pr.reads != 0 {
+				t.Fatalf("reviewer=%d coder=%d reads=%d after cancellation", rev.calls, coder.calls, pr.reads)
+			}
+			if len(gh.comments) != wantComments || len(gh.labels) != 0 || len(gh.pushes) != 0 || l.escalation != "" {
+				t.Fatalf("comments=%q labels=%v pushes=%v escalation=%q", gh.comments, gh.labels, gh.pushes, l.escalation)
+			}
+		})
+	}
+}
+
+// TestReviewLoopRevalidatesPRAfterQuotaPause checks that an external head
+// change escalates to a human while merged and closed PRs stop silently, for
+// both an interrupted review and an interrupted fix, without repeating the
+// interrupted call.
+func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
+	cases := []struct {
+		name     string
+		snap     runner.PRSnapshot
+		want     reviewOutcome
+		escalate bool
+	}{
+		{"head changed", runner.PRSnapshot{State: "OPEN", IsDraft: true, HeadSHA: publishedSHA(5)}, reviewEscalated, true},
+		{"merged", runner.PRSnapshot{State: "MERGED", Merged: true, HeadSHA: publishedSHA(0)}, reviewMerged, false},
+		{"closed", runner.PRSnapshot{State: "CLOSED", HeadSHA: publishedSHA(0)}, reviewClosed, false},
+	}
+	for _, step := range []string{"review", "fix"} {
+		for _, tc := range cases {
+			t.Run(step+"/"+tc.name, func(t *testing.T) {
+				rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
+				coder := &fakeCoder{err: quotaErr(time.Time{})}
+				before := 1 // the round 1 review comment precedes the fix
+				if step == "review" {
+					rev = &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
+					before = 0
+				}
+				gh := &fakeGH{}
+				l := newTestLoop(t, 3, rev, coder, gh)
+				snap := tc.snap
+				enablePause(l, &pausedPR{snap: func(int) (runner.PRSnapshot, error) { return snap, nil }})
+
+				if got := l.run(context.Background()); got != tc.want {
+					t.Fatalf("outcome = %v, want %v", got, tc.want)
+				}
+				if rev.calls != 1 || coder.calls > 1 || len(gh.pushes) != 0 || gh.readies != 0 {
+					t.Fatalf("reviewer=%d coder=%d pushes=%v readies=%d; interrupted call repeated",
+						rev.calls, coder.calls, gh.pushes, gh.readies)
+				}
+				if !tc.escalate {
+					if len(gh.comments) != before || len(gh.labels) != 0 || l.escalation != "" {
+						t.Fatalf("comments=%q labels=%v escalation=%q; want no writes", gh.comments, gh.labels, l.escalation)
+					}
+					return
+				}
+				if l.escalation != pauseHeadMoved || len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+					t.Fatalf("escalation=%q labels=%v", l.escalation, gh.labels)
+				}
+				if len(gh.comments) != before+1 || !strings.Contains(gh.comments[before], "paused for a provider usage limit") {
+					t.Fatalf("comments = %q", gh.comments)
+				}
+				if l.handedOff() {
+					t.Error("a head change was reported as a normal handoff")
+				}
+			})
+		}
+	}
+}
+
+// TestReviewLoopRetriesFailedRevalidation checks that a failed PR read after
+// the pause is retried instead of escalating or abandoning the round.
+func TestReviewLoopRetriesFailedRevalidation(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{nil, approve()}, errs: []error{reviewQuota()}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, successCoder(), gh)
+	pr := &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+		if read == 1 {
+			return runner.PRSnapshot{}, errors.New("gh down")
+		}
+		return runner.PRSnapshot{State: "OPEN", IsDraft: true, HeadSHA: publishedSHA(0)}, nil
+	}}
+	enablePause(l, pr)
+	if got := l.run(context.Background()); got != reviewApproved {
+		t.Fatalf("outcome = %v, want approved", got)
+	}
+	if pr.reads != 2 || rev.calls != 2 || len(gh.comments) != 1 || len(gh.labels) != 0 {
+		t.Fatalf("reads=%d reviewer=%d comments=%q labels=%v", pr.reads, rev.calls, gh.comments, gh.labels)
+	}
+}
+
+// resetClock is a runner.Clock whose time moves only through advance. Its
+// timers fire once the clock has been advanced (also timers created after
+// that), so a wait for the reset ends deterministically.
+type resetClock struct {
+	mu      sync.Mutex
+	now     time.Time
+	fired   bool
+	pending []chan time.Time
+}
+
+func (c *resetClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// advance moves the clock to t and fires every pending and future timer.
+func (c *resetClock) advance(t time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = t
+	c.fired = true
+	for _, ch := range c.pending {
+		ch <- t
+	}
+	c.pending = nil
+}
+
+func (c *resetClock) NewTimer(time.Duration) runner.Timer {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	if c.fired {
+		ch <- c.now
+	} else {
+		c.pending = append(c.pending, ch)
+	}
+	return chanTimer(ch)
+}
+
+type chanTimer chan time.Time
+
+func (t chanTimer) C() <-chan time.Time { return t }
+func (chanTimer) Stop() bool            { return true }
+
+// TestReviewLoopResumesThroughSharedPause runs the loop with the real gate
+// and coordinator: the reviewer's quota failure pauses the provider, the loop
+// waits for the reset, and the repeated review is the recovery probe that
+// lifts the pause.
+func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
+	clock := &resetClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+	gate := newProviderGate(pc, clock, false, "claude", discardLogger())
+	reset := clock.Now().Add(time.Hour)
+	rev := &fakeReviewer{
+		results: []*runner.ReviewResult{nil, approve()},
+		errs:    []error{quotaErr(reset)},
+	}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 2, nil, successCoder(), gh)
+	l.reviewerCfg = &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "claude"}, MaxRounds: 2}
+	l.newReviewer = func(int) runner.Reviewer { return gatedReviewer{gate: gate, inner: rev, provider: "claude"} }
+	enablePause(l, openDraftAt(publishedSHA(0)))
+	l.waitProvider = gate.waitAvailable
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan reviewOutcome, 1)
+	go func() { done <- l.run(ctx) }()
+
+	// The quota failure pauses the provider until the reported reset; the
+	// loop waits without retrying until the controlled clock reaches it.
+	waitFor(t, "provider pause", func() bool { return pc.Status("claude").Paused })
+	select {
+	case got := <-done:
+		t.Fatalf("loop finished during the pause with %v", got)
+	case <-time.After(20 * time.Millisecond):
+	}
+	clock.advance(reset)
+
+	if got := <-done; got != reviewApproved {
+		t.Fatalf("outcome = %v, want approved", got)
+	}
+	if rev.calls != 2 || len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "round 1/2") {
+		t.Fatalf("reviewer=%d comments=%q", rev.calls, gh.comments)
+	}
+	if pc.Status("claude").Paused {
+		t.Error("successful resumed review did not lift the pause")
+	}
+}
+
+// TestReviewWorkResult checks how issueWorker.run maps every review outcome:
+// only an approval continues to the merge wait, and each pause outcome has
+// an explicit worker result.
+func TestReviewWorkResult(t *testing.T) {
+	cases := []struct {
+		name       string
+		outcome    reviewOutcome
+		escalation escalationReason
+		want       workResult
+		done       bool
+	}{
+		{"approved", reviewApproved, "", 0, false},
+		{"merged during pause", reviewMerged, "", workMerged, true},
+		{"closed during pause", reviewClosed, "", workFailed, true},
+		{"paused without waiting", reviewPaused, "", workEscalated, true},
+		{"rounds exhausted", reviewEscalated, roundsExhausted, workHandoff, true},
+		{"technical escalation", reviewEscalated, pauseHeadMoved, workEscalated, true},
+		{"canceled", reviewCanceled, "", workFailed, true},
+		{"unknown", reviewOutcome(99), "", workFailed, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &reviewLoop{escalation: tc.escalation}
+			got, done := reviewWorkResult(l, tc.outcome, "https://github.com/o/r/pull/1", discardLogger())
+			if done != tc.done || (done && got != tc.want) {
+				t.Fatalf("reviewWorkResult(%v) = %v, %v; want %v, %v", tc.outcome, got, done, tc.want, tc.done)
+			}
+		})
+	}
+}

@@ -29,6 +29,16 @@ const (
 	reviewEscalated
 	// reviewCanceled means ctx was canceled before the loop finished.
 	reviewCanceled
+	// reviewMerged means the PR was merged while the loop waited for a
+	// provider quota pause; nothing more was posted.
+	reviewMerged
+	// reviewClosed means the PR was closed without merge while the loop
+	// waited for a provider quota pause; nothing more was posted.
+	reviewClosed
+	// reviewPaused means a provider quota stopped the loop in a mode that
+	// does not wait for recovery (--once or no pause gate). The PR stays a
+	// Draft and is neither escalated nor labeled.
+	reviewPaused
 )
 
 // String returns a human-readable name for the outcome.
@@ -40,6 +50,12 @@ func (o reviewOutcome) String() string {
 		return "escalated"
 	case reviewCanceled:
 		return "canceled"
+	case reviewMerged:
+		return "merged"
+	case reviewClosed:
+		return "closed"
+	case reviewPaused:
+		return "paused"
 	}
 	return fmt.Sprintf("reviewOutcome(%d)", int(o))
 }
@@ -88,6 +104,20 @@ type reviewLoop struct {
 	// Ready, and routes confirmed conflicts to the coder. Its prURL must be
 	// the PR under review so repairs are pushed.
 	conflicts *conflictRepairer
+
+	// coderProvider is the canonical provider of the fix coder, used to wait
+	// for its quota pause.
+	coderProvider string
+	// waitProvider, when non-nil, enables resuming after a provider quota
+	// pause (continuous mode): it blocks until a call to provider could be
+	// admitted again or ctx is done (providerGate.waitAvailable). When nil, a
+	// quota failure stops the loop with reviewPaused instead.
+	waitProvider func(ctx context.Context, provider string) error
+	// snapshot reads the PR state and published head to revalidate it after
+	// a pause (runner.FetchPRSnapshot). Required with waitProvider.
+	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// retryDelay spaces revalidation reads that failed; zero uses one second.
+	retryDelay time.Duration
 
 	// escalation is the reason of the last escalation, set by escalate.
 	escalation escalationReason
@@ -150,13 +180,9 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		}
 
 		rlog.Info("starting PR review", "reviewer_provider", provider, "reviewer_model", model)
-		res, err := l.newReviewer(round).Review(ctx, reviewPrompt, l.workDir)
-		if err != nil {
-			if ctx.Err() != nil {
-				return reviewCanceled
-			}
-			rlog.Error("reviewer failed", "err", err)
-			return l.escalate(ctx, rlog, round, maxRounds, reviewerFailed)
+		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, provider, reviewPrompt, headSHA)
+		if !ok {
+			return outcome
 		}
 		rlog.Info("review finished",
 			"verdict", res.Verdict,
@@ -215,7 +241,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			return l.escalate(ctx, rlog, round, maxRounds, roundsExhausted)
 		}
 
-		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res); !ok {
+		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res, headSHA); !ok {
 			return outcome
 		}
 		round++
@@ -261,19 +287,60 @@ func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, 
 	return 0, true
 }
 
+// review runs the reviewer on the round's prompt. A provider quota pause
+// keeps the round: after recovery and a successful revalidation of the PR at
+// headSHA only the interrupted review call is repeated, so no comment is
+// posted twice and the round is not consumed. It reports ok=false with the
+// terminal outcome otherwise.
+func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, maxRounds int, provider, prompt, headSHA string) (*runner.ReviewResult, reviewOutcome, bool) {
+	for attempt := 1; ; attempt++ {
+		res, err := l.newReviewer(round).Review(ctx, prompt, l.workDir)
+		if err == nil {
+			return res, 0, true
+		}
+		if ctx.Err() != nil {
+			return nil, reviewCanceled, false
+		}
+		if !isQuotaPause(err) {
+			logger.Error("reviewer failed", "err", err)
+			return nil, l.escalate(ctx, logger, round, maxRounds, reviewerFailed), false
+		}
+		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, provider, roleReview, headSHA, err); !ok {
+			return nil, outcome, false
+		}
+		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", provider, "attempt", attempt+1)
+	}
+}
+
 // fix runs the coder with the review findings on the current branch and
-// pushes the resulting commits. It reports ok=true when the next round may
-// start; otherwise it returns the terminal outcome.
-func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult) (reviewOutcome, bool) {
+// pushes the resulting commits. publishedSHA is the reviewed head the fix
+// starts from. A provider quota pause keeps the round, the findings and any
+// partial edits: after recovery and a successful revalidation only the fix
+// call is repeated, with a continuation instruction. It reports ok=true when
+// the next round may start; otherwise it returns the terminal outcome.
+func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult, publishedSHA string) (reviewOutcome, bool) {
 	fixPrompt := buildReviewFixPrompt(l.workflowPrompt, l.branch, l.prURL, round, maxRounds, res)
 	logger.Info("running coder to address review findings", "branch", l.branch)
-	resp, err := l.newCoder(round).Run(ctx, fixPrompt, l.workDir)
-	if err != nil {
+	prompt := fixPrompt
+	var resp *runner.CoderResult
+	for attempt := 1; ; attempt++ {
+		var err error
+		resp, err = l.newCoder(round).Run(ctx, prompt, l.workDir)
+		if err == nil {
+			break
+		}
 		if ctx.Err() != nil {
 			return reviewCanceled, false
 		}
-		logger.Error("review fix coder run failed", "err", err)
-		return l.escalate(ctx, logger, round, maxRounds, fixFailed), false
+		if !isQuotaPause(err) {
+			logger.Error("review fix coder run failed", "err", err)
+			return l.escalate(ctx, logger, round, maxRounds, fixFailed), false
+		}
+		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, l.coderProvider, roleFix, publishedSHA, err); !ok {
+			return outcome, false
+		}
+		logger.Info("resuming interrupted review fix after provider quota pause", "provider", l.coderProvider, "attempt", attempt+1)
+		prompt = fixPrompt + reviewFixResume(publishedSHA)
 	}
 	logger.Info("review fix coder finished",
 		"status", resp.Status,
@@ -320,7 +387,87 @@ const (
 	pushFailed      escalationReason = "pushing review fixes failed"
 	headUnverified  escalationReason = "the local commit could not be verified as the published Draft head"
 	headChanged     escalationReason = "the branch or published head changed during review, so the reviewed commit is no longer current"
+	pauseHeadMoved  escalationReason = "the published head changed while automated review was paused for a provider usage limit"
 )
+
+// isQuotaPause reports whether err stopped a harness call because of a
+// provider quota: a verified quota failure, or a call skipped because the
+// provider is paused or exhausted.
+func isQuotaPause(err error) bool {
+	if _, ok := runner.AsQuotaError(err); ok {
+		return true
+	}
+	return errors.Is(err, errProviderPaused)
+}
+
+// awaitResume handles a provider quota pause that interrupted a review or fix
+// call. Without waitProvider it stops with reviewPaused and writes nothing
+// to GitHub. Otherwise it keeps the round, waits until provider may be called
+// again and revalidates the PR at publishedSHA. It reports ok=true when the
+// interrupted call may be repeated; otherwise the terminal outcome.
+func (l *reviewLoop) awaitResume(ctx context.Context, logger *slog.Logger, round, maxRounds int, provider, role, publishedSHA string, cause error) (reviewOutcome, bool) {
+	qe, _ := runner.AsQuotaError(cause)
+	attrs := []any{"provider", provider, "role", role, "head_sha", publishedSHA}
+	if qe != nil {
+		attrs = append(attrs, "reset_known", qe.ResetKnown())
+	}
+	if l.waitProvider == nil {
+		logger.Warn("review stopped by provider quota; leaving Draft PR without escalation", attrs...)
+		return reviewPaused, false
+	}
+	logger.Warn("review paused by provider quota; keeping round, findings and worktree", attrs...)
+	if err := l.waitProvider(ctx, provider); err != nil || ctx.Err() != nil {
+		return reviewCanceled, false
+	}
+	return l.revalidatePR(ctx, logger, round, maxRounds, publishedSHA)
+}
+
+// revalidatePR checks after a pause that the PR is still open at
+// publishedSHA. A merged or closed PR stops the loop without writes; an
+// unexpected published head escalates to a human. A failed read is retried
+// after retryDelay so a transient error never abandons the round.
+func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, round, maxRounds int, publishedSHA string) (reviewOutcome, bool) {
+	delay := l.retryDelay
+	if delay <= 0 {
+		delay = time.Second
+	}
+	for {
+		snap, err := l.snapshot(ctx, l.repo, l.prURL)
+		switch {
+		case ctx.Err() != nil:
+			return reviewCanceled, false
+		case err != nil:
+			logger.Warn("could not revalidate PR after quota pause; retrying", "err", err, "wait", delay.String())
+			if sleepCtx(ctx, delay) != nil {
+				return reviewCanceled, false
+			}
+			continue
+		case snap.IsMerged():
+			logger.Info("PR merged during provider quota pause; stopping review")
+			return reviewMerged, false
+		case snap.IsClosed():
+			logger.Warn("PR closed during provider quota pause; stopping review")
+			return reviewClosed, false
+		case snap.HeadSHA != publishedSHA:
+			logger.Error("published head changed during provider quota pause",
+				"expected_sha", publishedSHA, "current_sha", snap.HeadSHA)
+			return l.escalate(ctx, logger, round, maxRounds, pauseHeadMoved), false
+		}
+		return 0, true
+	}
+}
+
+// reviewFixResume returns the continuation appended to the fix prompt when a
+// review fix interrupted by a provider quota resumes in the same worktree.
+func reviewFixResume(publishedSHA string) string {
+	return "\n\n---\n\n## Resuming after a provider quota pause\n\n" +
+		"A previous run of this review fix was interrupted because the coding harness reached its usage limit. " +
+		"The worktree was kept as it was, including any fix commits and uncommitted edits.\n\n" +
+		"Before editing anything:\n" +
+		"- Inspect `git status`, `git branch --show-current` and `git log --oneline " + publishedSHA + "..HEAD`.\n" +
+		"- Stay on the current branch and continue from the existing changes. Never reset, stash, clean or discard them.\n" +
+		"- Finish addressing the reviewer findings above, rerun every required check and commit, then return the structured JSON response.\n"
+}
 
 // escalate posts an escalation note, applies the needs-human-review label on
 // a best-effort basis, and leaves the PR as a Draft.
