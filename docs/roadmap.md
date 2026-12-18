@@ -21,7 +21,7 @@ This document tracks the planned release order after **`release/0.0.5`**, linkin
 All releases follow the [design principles](../README.md#design-principles). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
 
 ### 1. `release/0.0.6` — Progress Streaming, Telemetry Store, Cost Dashboard & Provider Quota Pauses
-- **OpenSpec:** [Progress and cost dashboard](../openspec/changes/progress-and-cost-dashboard/proposal.md) and [provider quota pauses](../openspec/changes/harness-rate-limit-pause/proposal.md)
+- **OpenSpec:** [Progress and cost dashboard](../openspec/changes/archive/2026-12-18-progress-and-cost-dashboard/proposal.md) and [provider quota pauses](../openspec/changes/archive/2026-12-18-harness-rate-limit-pause/proposal.md)
 - **Scope:**
   - Enforce one local factory per repository. Parallel slots feed a single telemetry writer. A duplicate launch reports the last recorded slot status and warns if the heartbeat is stale.
   - Store per-run JSON summaries and JSONL events outside worktrees. Track live stages, streaming progress, tokens, USD costs and step durations across restarts.

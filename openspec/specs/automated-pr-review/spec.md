@@ -52,8 +52,13 @@ When a reviewer is configured, the system SHALL open the PR as a Draft, post a s
 - **AND** the factory never assigns `needs-human-review` without an evaluated Change Risk strictly above the configured threshold. Risk scoring is outside this change.
 
 #### Scenario: Exhausted review rounds stop automation
-- **WHEN** the final round (`round == max_rounds`) still returns `verdict: "request_changes"` (or the reviewer fails with an error)
+- **WHEN** the final round (`round == max_rounds`) still returns `verdict: "request_changes"` (or the reviewer fails with a non-quota error)
 - **THEN** the host posts the final review/escalation comment, leaves the PR in Draft state, applies the `automation-stopped` label (creating it if absent, best-effort), and releases the slot without closing the PR or retrying the issue
+
+#### Scenario: Quota reached during review or fix
+- **WHEN** the reviewer or fix coder hits a quota limit in continuous mode
+- **THEN** keep the Draft, preserve the current logical round and findings, and retry only the interrupted step after recovery without duplicate comments or escalation solely due to the limit
+- **AND** revalidate the PR and expected published SHA before resuming, stop on closure or merge, and request human attention on an unexpected head change
 
 ### Requirement: Repository PR review skill
 The repository SHALL include `.agents/skills/review-pr/SKILL.md` formatted per the Agent Skills Specification guiding the read-only reviewer to audit the diff against `AGENTS.md` and OpenSpec specifications and return structured review JSON.
