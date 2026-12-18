@@ -233,7 +233,8 @@ func run() int {
 			return github.OpenPRClaimedIssues(ctx, owner, repo)
 		},
 		FetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
-			return github.NextWorkableIssues(ctx, owner, repo, github.FilterOptions{
+			return factory.SelectIssues(ctx, factory.GitHubIssues{Owner: owner, Repo: repo}, factory.SelectOptions{
+				Repo:          owner + "/" + repo,
 				RequiredLabel: cfg.IssueLabel,
 				Merged:        merged,
 				Logger:        logger,

@@ -117,7 +117,7 @@ dumb-factory/
   lifecycle.go                 # Opt-in idle Feature/Milestone lifecycle reconciliation
   internal/
     config/                    # Config load/save, nested coder/reviewer config, lifecycle flags, setup
-    factory/                   # Worker pool coordinator: dispatch, cooldowns, --once report, idle coordination
+    factory/                   # Worker pool coordinator and issue selection: dispatch, cooldowns, --once report, idle coordination
     git/                       # Per-process runtime dir, issue and named git worktrees
     github/                    # Issues, blockedBy, open-PR claims, Feature/Milestone lifecycle
     runner/                    # Coder subprocess, host PR publishing/review helpers, PR watcher
