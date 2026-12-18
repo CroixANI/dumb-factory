@@ -24,7 +24,6 @@ import (
 // fakeLifecycle records lifecycle side effects and serves canned responses.
 type fakeLifecycle struct {
 	issues          []github.Issue
-	subIssues       map[int][]int
 	related         map[int][]github.RelatedIssue
 	subIssueErr     map[int]error
 	milestones      []github.MilestoneInfo
@@ -84,13 +83,6 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 				}
 				if s, ok := f.related[n]; ok {
 					return s, nil
-				}
-				if s, ok := f.subIssues[n]; ok {
-					out := make([]github.RelatedIssue, len(s))
-					for i, num := range s {
-						out[i] = github.RelatedIssue{Repo: "o/r", Number: num}
-					}
-					return out, nil
 				}
 				return nil, fmt.Errorf("subIssues: %w", github.ErrUnsupported)
 			},
@@ -201,7 +193,7 @@ func TestLifecycleFeatureAutoClose(t *testing.T) {
 			task(11, "CLOSED", "Part of #9"),
 			task(12, "CLOSED", ""),
 		},
-		subIssues: map[int][]int{9: {12}},
+		related: map[int][]github.RelatedIssue{9: {{Repo: "o/r", Number: 12, State: "CLOSED"}}},
 	}
 	m := f.manager(t, true, false, false)
 	if !m.onIdle(context.Background()).changed {
@@ -259,7 +251,7 @@ func TestLifecycleFeatureLatePageChildKeepsOpen(t *testing.T) {
 		issues = append(issues, task(n, "CLOSED", ""))
 	}
 	issues = append(issues, task(260, "OPEN", "Part of #9"))
-	f := &fakeLifecycle{issues: issues, subIssues: map[int][]int{9: {}}}
+	f := &fakeLifecycle{issues: issues, related: map[int][]github.RelatedIssue{9: {}}}
 	m := f.manager(t, true, false, false)
 	if m.onIdle(context.Background()).changed || len(f.closedIssues) != 0 {
 		t.Errorf("feature closed with open late-page child: %v", f.closedIssues)
@@ -282,8 +274,8 @@ func TestLifecycleFeatureLatePageChildKeepsOpen(t *testing.T) {
 	if !m.onIdle(context.Background()).changed {
 		t.Fatal("feature with all children closed should close")
 	}
-	if c := f.closedIssues[9]; strings.Contains(c, "#12") {
-		t.Errorf("comment lists local #12 for a foreign sub-issue: %q", c)
+	if c := f.closedIssues[9]; !strings.Contains(c, "\n- other/repo#12\n") || strings.Contains(c, "\n- #12\n") {
+		t.Errorf("comment should list the qualified foreign sub-issue only: %q", c)
 	}
 }
 
@@ -322,6 +314,7 @@ func TestLifecycleFeatureConflictingLocalChildStateKeepsOpen(t *testing.T) {
 		"listed open":    {[]github.Issue{task(10, "OPEN", "")}, "CLOSED"},
 		"listed unknown": {[]github.Issue{task(10, "", "")}, "CLOSED"},
 		"listed absent":  {nil, "CLOSED"},
+		"native unknown": {[]github.Issue{task(10, "CLOSED", "")}, ""},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -339,23 +332,61 @@ func TestLifecycleFeatureConflictingLocalChildStateKeepsOpen(t *testing.T) {
 	}
 }
 
-func TestLifecycleFeatureWithOnlyForeignChildrenStaysOpen(t *testing.T) {
-	for _, state := range []string{"CLOSED", "OPEN", ""} {
-		t.Run(fmt.Sprintf("state=%q", state), func(t *testing.T) {
+func TestLifecycleFeatureWithOnlyForeignChildren(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		states []string
+		close  bool
+	}{
+		{name: "all closed", states: []string{"CLOSED", "CLOSED"}, close: true},
+		{name: "one open", states: []string{"CLOSED", "OPEN"}},
+		{name: "one unknown", states: []string{"CLOSED", ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			f := &fakeLifecycle{
 				issues: []github.Issue{feature(9, "OPEN", ""), task(10, "CLOSED", "")},
 				related: map[int][]github.RelatedIssue{9: {
-					{Repo: "other/repo", Number: 10, State: state},
+					{Repo: "other/repo", Number: 10, State: tc.states[0]},
+					{Repo: "other/tools", Number: 10, State: tc.states[1]},
 				}},
 			}
 			m := f.manager(t, true, false, false)
-			var logs bytes.Buffer
-			m.logger = slog.New(slog.NewTextHandler(&logs, nil))
-			if got := m.onIdle(context.Background()); got != (idleResult{}) || len(f.closedIssues) != 0 {
+			got := m.onIdle(context.Background())
+			comment, closed := f.closedIssues[9]
+			if got != (idleResult{changed: tc.close}) || closed != tc.close {
 				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
 			}
-			if !strings.Contains(logs.String(), "feature has only sub-issues in other repositories") {
-				t.Errorf("expected a log explaining the foreign-only guard, got %q", logs.String())
+			if closed && !strings.Contains(comment, "\n- other/repo#10\n- other/tools#10\n\n") {
+				t.Errorf("comment should list both foreign children: %q", comment)
+			}
+		})
+	}
+}
+
+func TestLifecycleFeatureDeduplicatesChildrenByRepositoryAndNumber(t *testing.T) {
+	for _, duplicateState := range []string{"CLOSED", "OPEN"} {
+		t.Run(duplicateState, func(t *testing.T) {
+			f := &fakeLifecycle{
+				issues: []github.Issue{
+					feature(9, "OPEN", "- [x] #10\n"), task(10, "CLOSED", "Part of #9"),
+				},
+				related: map[int][]github.RelatedIssue{9: {
+					{Repo: "o/r", Number: 10, State: "CLOSED"},
+					{Repo: "O/R", Number: 10, State: "CLOSED"},
+					{Repo: "Other/Tools", Number: 10, State: "CLOSED"},
+					{Repo: "Other/Repo", Number: 10, State: duplicateState},
+					{Repo: "other/repo", Number: 10, State: "CLOSED"},
+				}},
+			}
+			m := f.manager(t, true, false, false)
+			wantClosed := duplicateState == "CLOSED"
+			got := m.onIdle(context.Background())
+			comment, closed := f.closedIssues[9]
+			if got != (idleResult{changed: wantClosed}) || closed != wantClosed {
+				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
+			}
+			if closed && !strings.Contains(comment, "\n\n- #10\n- other/repo#10\n- other/tools#10\n\n") {
+				t.Errorf("comment should list each child once in order: %q", comment)
 			}
 		})
 	}
@@ -489,6 +520,7 @@ esac
 		openCount   int
 		change      func(*runner.PRSnapshot)
 		newIssue    bool
+		external    bool
 		reopen      bool
 		wantWait    bool
 		wantChanged bool
@@ -496,6 +528,7 @@ esac
 	}{
 		{name: "PR excluded from count", wantWait: true, wantChanged: true},
 		{name: "PR included in count", openCount: 1, wantWait: true, wantChanged: true},
+		{name: "observe a verified PR with an external head hold", external: true, wantWait: true, wantChanged: true},
 		{name: "actual open issue despite matching PR", openCount: 1, newIssue: true},
 		{name: "head moved before repair", openCount: 1, wantWait: true, wantFailed: true,
 			change: func(s *runner.PRSnapshot) { s.State, s.HeadSHA = "OPEN", publishedSHA(1) }},
@@ -547,7 +580,13 @@ esac
 					return "", "", nil, nil
 				},
 			}
-			m := newLifecycleManager(cfg, "o", "r", dir, dir, time.Minute, nil, discardLogger(), newPRRegistry(), repair, nil)
+			registry := newPRRegistry()
+			if tt.external {
+				state := registry.acquire(pr.URL)
+				state.externalHead = pr.HeadSHA
+				registry.release(pr.URL)
+			}
+			m := newLifecycleManager(cfg, "o", "r", dir, dir, time.Minute, nil, discardLogger(), registry, repair, nil)
 			m.deps.runArchive = func(context.Context, github.MilestoneInfo, []string, archiveResumeFunc) (github.ArchivePR, error) {
 				t.Fatal("coder launched for an existing archive PR")
 				return github.ArchivePR{}, nil
@@ -576,6 +615,13 @@ esac
 			defer cancel()
 			if got, want := m.onIdle(ctx), (idleResult{changed: tt.wantChanged, failed: tt.wantFailed}); got != want {
 				t.Errorf("onIdle = %+v, want %+v", got, want)
+			}
+			if tt.external {
+				state := registry.acquire(pr.URL)
+				defer registry.release(pr.URL)
+				if state == nil || state.expectedHead != "" || state.externalHead != pr.HeadSHA {
+					t.Fatalf("registry state = %+v, want the external head held without a factory head", state)
+				}
 			}
 			raw, err := os.ReadFile(callsFile)
 			if err != nil {

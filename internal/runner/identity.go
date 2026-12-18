@@ -119,6 +119,11 @@ var branchComponentRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 // shaRe matches a full SHA-1 or SHA-256 object name.
 var shaRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
+// IsFullCommitSHA reports whether sha is a full SHA-1 or SHA-256 object name.
+func IsFullCommitSHA(sha string) bool {
+	return shaRe.MatchString(strings.ToLower(sha))
+}
+
 // ValidateBranchName checks that branch is a plain, publishable local branch
 // name. It rejects empty and protected names (HEAD, main, master), options,
 // refspecs, fully qualified refs and anything git check-ref-format forbids,

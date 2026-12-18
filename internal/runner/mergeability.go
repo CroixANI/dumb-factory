@@ -359,6 +359,8 @@ type PRSnapshot struct {
 	Merged bool
 	// IsDraft reports whether the PR is a Draft.
 	IsDraft bool
+	// DraftKnown reports whether GitHub supplied a Draft status.
+	DraftKnown bool
 	// SameRepo reports that the head branch lives in the configured repository.
 	SameRepo bool
 	// BaseRefName is the PR base branch.
@@ -373,6 +375,9 @@ type PRSnapshot struct {
 	MergeStateStatus string
 	// Labels are the PR label names.
 	Labels []string
+	// LabelsComplete reports whether the response includes labels below the
+	// gh export limit, so an omitted label can be treated as absent.
+	LabelsComplete bool
 	// MilestoneNumber is the attached milestone number, or zero when absent.
 	MilestoneNumber int
 }
@@ -411,6 +416,9 @@ func (s PRSnapshot) HasLabel(label string) bool {
 const prSnapshotFields = "number,url,state,mergedAt,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid," +
 	"headRepository,headRepositoryOwner,mergeable,mergeStateStatus,labels,milestone"
 
+// gh pr view exports at most 100 labels without an indication of truncation.
+const prSnapshotLabelLimit = 100
+
 // FetchPRSnapshot reads the state, head, base, mergeability and labels of the
 // pull request prURL in repo with a single gh call. It only reads.
 func FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error) {
@@ -434,7 +442,7 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 		URL               string `json:"url"`
 		State             string `json:"state"`
 		MergedAt          string `json:"mergedAt"`
-		IsDraft           bool   `json:"isDraft"`
+		IsDraft           *bool  `json:"isDraft"`
 		IsCrossRepository *bool  `json:"isCrossRepository"`
 		BaseRefName       string `json:"baseRefName"`
 		HeadRefName       string `json:"headRefName"`
@@ -470,12 +478,14 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 		Number:           v.Number,
 		State:            strings.ToUpper(strings.TrimSpace(v.State)),
 		Merged:           strings.TrimSpace(v.MergedAt) != "",
-		IsDraft:          v.IsDraft,
+		IsDraft:          v.IsDraft != nil && *v.IsDraft,
+		DraftKnown:       v.IsDraft != nil,
 		BaseRefName:      v.BaseRefName,
 		HeadRefName:      v.HeadRefName,
 		HeadSHA:          strings.ToLower(strings.TrimSpace(v.HeadRefOid)),
 		Mergeable:        strings.ToUpper(strings.TrimSpace(v.Mergeable)),
 		MergeStateStatus: strings.ToUpper(strings.TrimSpace(v.MergeStateStatus)),
+		LabelsComplete:   v.Labels != nil && len(v.Labels) < prSnapshotLabelLimit,
 	}
 	s.SameRepo = v.IsCrossRepository != nil && !*v.IsCrossRepository &&
 		v.HeadRepository != nil && v.HeadRepositoryOwner != nil &&

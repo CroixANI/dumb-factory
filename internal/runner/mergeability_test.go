@@ -412,7 +412,7 @@ func TestFetchPRSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !s.Conflicting() || !s.MergeableKnown() || s.IsMerged() || s.IsClosed() || !s.SameRepo ||
-		s.HeadSHA != testSHA || !s.HasLabel("AGENT:CLAUDE") {
+		s.HeadSHA != testSHA || !s.HasLabel("AGENT:CLAUDE") || !s.URLVerified || !s.DraftKnown || s.IsDraft || !s.LabelsComplete {
 		t.Fatalf("snapshot = %+v", s)
 	}
 	if !hasArgs(gh.calls[0], "pr", "view", "9", "--repo", "o/r") {
@@ -454,6 +454,38 @@ func TestParsePRSnapshotStates(t *testing.T) {
 	}
 	if _, err := parsePRSnapshot(`not json`, "o/r", "u", 9); err == nil {
 		t.Error("invalid JSON accepted")
+	}
+}
+
+func TestParsePRSnapshotKeepsIdleAdmissionEvidence(t *testing.T) {
+	const url = "https://github.com/o/r/pull/9"
+	full := snapshotJSON("CONFLICTING", "OPEN", "", false, false)
+	for _, tc := range []struct {
+		name, raw                         string
+		urlVerified, draftKnown, complete bool
+		milestone                         int
+	}{
+		{"attached milestone", strings.TrimSuffix(full, "}") + `,"milestone":{"number":5}}`, true, true, true, 5},
+		{"Draft missing", strings.Replace(full, `"isDraft":false,`, "", 1), true, false, true, 0},
+		{"Draft null", strings.Replace(full, `"isDraft":false`, `"isDraft":null`, 1), true, false, true, 0},
+		{"URL missing", strings.Replace(full, `"url":"`+url+`",`, "", 1), false, true, true, 0},
+		{"URL mismatch", strings.Replace(full, url, "https://github.com/other/r/pull/9", 1), false, true, true, 0},
+		{"labels missing", strings.Replace(full, `,"labels":[{"name":"agent:claude"}]`, "", 1), true, true, false, 0},
+		{"labels null", strings.Replace(full, `[{"name":"agent:claude"}]`, "null", 1), true, true, false, 0},
+		{"labels empty", strings.Replace(full, `[{"name":"agent:claude"}]`, "[]", 1), true, true, true, 0},
+		{"labels at export limit", strings.Replace(full, `{"name":"agent:claude"}`,
+			strings.Repeat(`{"name":"other"},`, 99)+`{"name":"agent:claude"}`, 1), true, true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, err := parsePRSnapshot(tc.raw, "o/r", url, 9)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.URL != url || s.URLVerified != tc.urlVerified || s.DraftKnown != tc.draftKnown ||
+				s.LabelsComplete != tc.complete || s.MilestoneNumber != tc.milestone {
+				t.Errorf("snapshot = %+v", s)
+			}
+		})
 	}
 }
 
