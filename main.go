@@ -1,9 +1,10 @@
 // dumb-factory: a terminal agent that finds unblocked GitHub issues,
 // runs a coder (e.g. claude) on each one, then waits for the PR to merge.
 //
-// Wiring, signal handling, final output and exit codes live here. The
-// scheduler is internal/factory; other domain logic is in internal/: config,
-// git, github, runner.
+// Wiring, signal handling, telemetry startup, final output and exit codes
+// live here. The scheduler is internal/factory and issue delivery is
+// internal/delivery; other domain logic is in internal/: config, git, github,
+// runner.
 package main
 
 import (
@@ -21,6 +22,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/dashboard"
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
@@ -200,26 +202,19 @@ func run() int {
 		)
 	}
 
-	registry := newPRRegistry()
-	gate := newConfiguredProviderGate(cfg.Coder, *onceFlag, logger, tele.observePause)
-	w := &issueWorker{
-		tele:       tele,
-		cfg:        cfg,
-		repoRoot:   repoRoot,
-		logDir:     logDir,
-		poll:       poll,
-		slots:      slots,
-		wm:         wm,
-		logger:     logger,
-		registry:   registry,
-		gate:       gate,
-		revalidate: githubIssueRevalidator(owner, repo),
-	}
-	repair := newPublishedRepair(cfg, owner, repo, repoRoot, logDir, wm, logger, gate)
-	repair.tele = tele
-	recoveredRepair := *repair
-	recoveredRepair.attributed = true
-	recoveredRepair.report = newConflictReporter(logger, hostPRWrites)
+	d := delivery.New(delivery.Options{
+		Config:    cfg,
+		Owner:     owner,
+		Repo:      repo,
+		RepoRoot:  repoRoot,
+		LogDir:    logDir,
+		Poll:      poll,
+		Slots:     slots,
+		Once:      *onceFlag,
+		Worktrees: wm,
+		Logger:    logger,
+		Telemetry: tele.recorder(),
+	})
 
 	merged := make(map[int]int)
 	p := &factory.Pool{
@@ -240,24 +235,16 @@ func run() int {
 				Exclude:       exclude,
 			}, limit)
 		},
-		Work: w.run,
-		Gate: gate,
-	}
-	reconciler := &conflictReconciler{
-		repo:     cfg.Repo,
-		logger:   logger,
-		registry: registry,
-		listOpen: func(ctx context.Context) ([]github.PullRequest, error) {
-			return github.ListOpenPRs(ctx, owner, repo)
+		Work: func(ctx context.Context, slot int, issue github.Issue) factory.WorkResult {
+			return workResult(d.RunIssue(ctx, slot, issue))
 		},
-		snapshot:   runner.FetchPRSnapshot,
-		branchHead: fetchBranchHead,
-		repair:     recoveredRepair.repair,
-		report:     reconcilerReport(logger, cfg.Repo, recoveredRepair.report),
+		Gate: d,
 	}
-	idle := []func(context.Context) factory.IdleResult{reconciler.onIdle}
-	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair, gate); lm.enabled() {
-		lm.tele = tele
+	idle := []func(context.Context) factory.IdleResult{
+		func(ctx context.Context) factory.IdleResult { return idleResult(d.ReconcileIdle(ctx)) },
+	}
+	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, poll, logger, d); lm.enabled() {
+		lm.tele = tele.recorder()
 		idle = append(idle, lm.onIdle)
 	}
 	p.OnIdle = factory.CombineIdle(idle...)
@@ -414,7 +401,47 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		return nil
 	}
 	logger.Debug("telemetry started", "dir", st.Dir())
-	t := newTelemetry(w, logger)
-	t.dash = dash
-	return t
+	return &telemetry{
+		rec:    delivery.NewTelemetry(w, logger, dash.observePause),
+		w:      w,
+		logger: logger,
+		dash:   dash,
+	}
+}
+
+// telemetry is the process-wide telemetry started by startTelemetry: the
+// single writer, the dashboard feed and the run recorder handed to delivery.
+// Every method is safe on a nil *telemetry, which stands for a factory
+// running without telemetry.
+type telemetry struct {
+	rec    *delivery.Telemetry
+	w      *store.Writer
+	logger *slog.Logger
+	// dash feeds the offline and live dashboards.
+	dash *dashboardFeed
+}
+
+// recorder returns the run recorder for delivery; nil disables recording.
+func (t *telemetry) recorder() *delivery.Telemetry {
+	if t == nil {
+		return nil
+	}
+	return t.rec
+}
+
+// close stops the live dashboard server, then drains pending updates and
+// publishes the stopped snapshot, which also becomes the final offline
+// dashboard. It waits at most timeout for the writer. A failure is only
+// logged: shutdown continues without it, so the caller can release the
+// repository lock right after close returns.
+func (t *telemetry) close(timeout time.Duration) {
+	if t == nil {
+		return
+	}
+	t.dash.shutdown(dashboardShutdownTimeout)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := t.w.Close(ctx); err != nil {
+		t.logger.Warn("telemetry did not drain before shutdown", "timeout", timeout.String(), "err", err)
+	}
 }

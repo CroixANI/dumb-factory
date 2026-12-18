@@ -11,8 +11,8 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/factory"
-	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
@@ -50,7 +50,7 @@ type lifecycleDeps struct {
 	findArchivePR func(ctx context.Context, milestoneNumber int) (github.ArchivePR, error)
 	// runArchive runs the archive coder for a Milestone and publishes its PR
 	// from the host, or returns an existing PR verified after a quota pause.
-	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error)
+	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error)
 	// waitForMerge blocks until the PR is merged, closed, or ctx is canceled.
 	waitForMerge func(ctx context.Context, pr github.ArchivePR) runner.PROutcome
 }
@@ -70,7 +70,7 @@ type lifecycleManager struct {
 	owner, repo string
 	deps        lifecycleDeps
 	// tele records archive runs; nil disables telemetry.
-	tele *telemetry
+	tele *delivery.Telemetry
 	// now returns the current time; defaults to time.Now.
 	now func() time.Time
 	// cooldowns maps Milestone number to the time before which it is skipped.
@@ -364,7 +364,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			case errors.Is(err, errMilestoneIneligible):
 				logger.Info("lifecycle: milestone changed during archive quota pause; leaving it open", "reason", err)
 				return factory.IdleResult{}
-			case errors.Is(err, errArchiveNotNeeded):
+			case errors.Is(err, delivery.ErrArchiveNotNeeded):
 				// Every referenced change left origin/main during the
 				// pause. Verify that on a refreshed origin/main below
 				// exactly as after an archive merge.
@@ -618,18 +618,17 @@ func unionStrings(a, b []string) []string {
 
 // archive reuses an open archive PR for ms or creates one via the archive
 // coder, then waits for it to merge or close.
-func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
+func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (runner.PROutcome, error) {
 	// One run covers the archive coder, its conflict repairs and the merge
 	// wait, correlated through ctx.
-	tr := m.tele.beginArchive(ms, changes)
-	outcome, err := m.archiveRun(withTrace(ctx, tr), logger, ms, pr, changes, resume)
-	tr.finishArchive(outcome, err)
+	tr := m.tele.BeginArchive(ms, changes)
+	outcome, err := m.archiveRun(tr.Context(ctx), tr, logger, ms, pr, changes, resume)
+	tr.Finish(outcome, err)
 	return outcome, err
 }
 
 // archiveRun archives changes and waits for the archive PR to merge.
-func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
-	tr := traceFrom(ctx)
+func (m *lifecycleManager) archiveRun(ctx context.Context, tr *delivery.ArchiveTrace, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (runner.PROutcome, error) {
 	if pr.Number != 0 {
 		logger.Info("lifecycle: reusing open archive PR", "pr_url", pr.URL)
 	} else {
@@ -644,10 +643,10 @@ func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, 
 		pr = published
 		logger.Info("lifecycle: archive PR ready", "pr_url", pr.URL)
 	}
-	tr.published(pr.URL, pr.Branch)
-	endWait := tr.waitMerge()
+	tr.Published(pr)
+	endWait := tr.WaitMerge()
 	outcome := m.deps.waitForMerge(ctx, pr)
-	endWait(string(outcome))
+	endWait(outcome)
 	logger.Info("lifecycle: archive PR wait completed", "pr_url", pr.URL, "outcome", outcome)
 	return outcome, nil
 }
@@ -657,17 +656,17 @@ func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, 
 // referenced changes on a refreshed origin/main, adding new references to
 // *referenced so the final closure checks cover them. Transient failures are
 // retried after the poll interval so the retained worktree is not discarded.
-func (m *lifecycleManager) archiveResume(logger *slog.Logger, ms github.MilestoneInfo, referenced *[]string) archiveResumeFunc {
-	return func(ctx context.Context) (archiveResumePlan, error) {
+func (m *lifecycleManager) archiveResume(logger *slog.Logger, ms github.MilestoneInfo, referenced *[]string) delivery.ArchiveResumeFunc {
+	return func(ctx context.Context) (delivery.ArchiveResumePlan, error) {
 		for {
 			plan, err := m.resumePlan(ctx, ms, referenced)
 			switch {
 			case err == nil:
 				return plan, nil
 			case ctx.Err() != nil:
-				return archiveResumePlan{}, ctx.Err()
+				return delivery.ArchiveResumePlan{}, ctx.Err()
 			case errors.Is(err, errMilestoneIneligible), errors.Is(err, github.ErrArchivePRIdentity):
-				return archiveResumePlan{}, err
+				return delivery.ArchiveResumePlan{}, err
 			}
 			wait := m.poll
 			if wait <= 0 {
@@ -675,33 +674,33 @@ func (m *lifecycleManager) archiveResume(logger *slog.Logger, ms github.Mileston
 			}
 			logger.Warn("lifecycle: could not recheck milestone after quota pause; retrying", "err", err, "wait", wait.String())
 			if err := sleepCtx(ctx, wait); err != nil {
-				return archiveResumePlan{}, err
+				return delivery.ArchiveResumePlan{}, err
 			}
 		}
 	}
 }
 
 // resumePlan performs one post-pause recheck of ms for archiveResume.
-func (m *lifecycleManager) resumePlan(ctx context.Context, ms github.MilestoneInfo, referenced *[]string) (archiveResumePlan, error) {
+func (m *lifecycleManager) resumePlan(ctx context.Context, ms github.MilestoneInfo, referenced *[]string) (delivery.ArchiveResumePlan, error) {
 	fresh, issues, pr, err := m.refreshArchiveMilestone(ctx, ms, false)
 	if err != nil {
-		return archiveResumePlan{}, err
+		return delivery.ArchiveResumePlan{}, err
 	}
 	*referenced = unionStrings(*referenced, milestoneChangeReferences(fresh, issues))
 	if pr.Number == 0 {
 		pr, err = m.deps.findArchivePR(ctx, ms.Number)
 		if err != nil {
-			return archiveResumePlan{}, fmt.Errorf("find open archive PR: %w", err)
+			return delivery.ArchiveResumePlan{}, fmt.Errorf("find open archive PR: %w", err)
 		}
 	}
 	if pr.Number != 0 {
-		return archiveResumePlan{openPR: pr}, nil
+		return delivery.ArchiveResumePlan{OpenPR: pr}, nil
 	}
 	active, err := m.existingChanges(ctx, *referenced)
 	if err != nil {
-		return archiveResumePlan{}, err
+		return delivery.ArchiveResumePlan{}, err
 	}
-	return archiveResumePlan{changes: active}, nil
+	return delivery.ArchiveResumePlan{Changes: active}, nil
 }
 
 // failMilestone logs err, puts the Milestone on cooldown and returns a failed result.
@@ -712,9 +711,10 @@ func (m *lifecycleManager) failMilestone(logger *slog.Logger, msg string, err er
 	return factory.IdleResult{Failed: true}
 }
 
-// newLifecycleManager wires a lifecycleManager to GitHub, git, and the coder.
-func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir string, poll time.Duration, wm *git.WorktreeManager,
-	logger *slog.Logger, registry *prRegistry, repair *publishedRepair, gate *providerGate,
+// newLifecycleManager wires a lifecycleManager to GitHub, git and the archive
+// execution of d.
+func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot string, poll time.Duration,
+	logger *slog.Logger, d *delivery.Delivery,
 ) *lifecycleManager {
 	return &lifecycleManager{
 		autoCloseFeatures:   cfg.AutoCloseFeatures,
@@ -754,13 +754,8 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 			findArchivePR: func(ctx context.Context, n int) (github.ArchivePR, error) {
 				return github.FindOpenArchivePR(ctx, owner, repo, n)
 			},
-			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error) {
-				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate, registry: registry}
-				return a.run(ctx, ms, changes, resume)
-			},
-			waitForMerge: func(ctx context.Context, pr github.ArchivePR) runner.PROutcome {
-				return waitForArchiveMerge(ctx, cfg.Repo, pr, poll, logger, registry, repair)
-			},
+			runArchive:   d.RunArchive,
+			waitForMerge: d.WaitArchiveMerge,
 		},
 	}
 }
@@ -774,4 +769,19 @@ func changeExistsOnOriginMain(ctx context.Context, repoRoot, name string) (bool,
 		return false, fmt.Errorf("git ls-tree: %w", err)
 	}
 	return out != "", nil
+}
+
+// sleepCtx waits d or until ctx is done and returns ctx.Err() in that case.
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }

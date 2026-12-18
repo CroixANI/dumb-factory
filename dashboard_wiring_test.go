@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -16,8 +15,6 @@ import (
 	"time"
 
 	"dumb-factory/internal/dashboard"
-	"dumb-factory/internal/factory"
-	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -150,21 +147,32 @@ func TestLiveAndOfflineViewsAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	issue := github.Issue{Number: 7}
-	tr := env.tele.beginIssue(2, &issue)
-	ctx := withTrace(context.Background(), tr)
+	// The issueRun of issue 7 in slot 2: one coder step with a transcript, a
+	// published PR, a shared provider pause that lists the slot, then merged.
+	issueRun := env.beginIssueRun(2, 7)
 	prURL, branch := "https://example.test/o/r/pull/70", "feat/issue-7-x"
-	coder := staticCoder{res: &runner.CoderResult{Status: "success", Summary: "implemented", LogFile: transcript, PRUrl: &prURL, Branch: &branch}}
-	if _, err := tracedCoderRun(ctx, coder, roleImplementation, "claude", "p", "d"); err != nil {
-		t.Fatal(err)
+	started := time.Now().UTC().Add(-time.Second)
+	finishedStep := started.Add(time.Second)
+	issueRun.Steps = append(issueRun.Steps, store.Step{
+		BlueprintID: store.BlueprintIssue, StageID: "implementation", WorkerID: "coder", Attempt: 1, Role: "coding",
+		Provider: "claude", StartedAt: &started, FinishedAt: &finishedStep, DurationMS: 1000,
+		Status: "success", LogFile: transcript, Summary: "implemented",
+	})
+	issueRun.PRURL, issueRun.Branch = prURL, branch
+	if !env.tele.w.Update(issueRun, &store.Event{Type: store.EventStep, Stage: issueRun.Stage, Status: store.StatusRunning, BlueprintID: issueRun.BlueprintID, Step: &issueRun.Steps[0]}) {
+		t.Fatal("telemetry dropped the step")
 	}
-	tr.published(prURL, branch)
 	reset := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
-	env.tele.observePause(runner.PauseEvent{
+	pause := runner.PauseEvent{
 		Kind: runner.PauseEventPaused, Time: time.Now().UTC(), Provider: "claude", Role: "coder",
 		Reason: runner.QuotaReasonUsageLimit, NextAttempt: reset, ResetAt: reset,
+	}
+	env.tele.dash.observePause(pause, []int{2})
+	env.tele.w.RecordProvider(store.ProviderEvent{
+		Time: pause.Time, Kind: pause.Kind, Provider: pause.Provider, Role: pause.Role, Reason: pause.Reason,
+		Slots: []int{2}, NextAttempt: &reset, ResetAt: &reset,
 	})
-	tr.finishIssue(factory.WorkMerged)
+	env.finishRun(issueRun, store.StatusSucceeded, store.StageCompleted)
 
 	var live dashboard.Status
 	waitFor(t, "live view of the finished run", func() bool {
@@ -266,9 +274,7 @@ func TestBindFailureIsIsolated(t *testing.T) {
 		s, err := st.ReadState()
 		return err == nil && s.DashboardAddr == ""
 	})
-	issue := github.Issue{Number: 3}
-	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(factory.WorkMerged)
+	env.finishRun(env.beginIssueRun(1, 3), store.StatusSucceeded, store.StageCompleted)
 	if run := runForIssue(t, env.runs(), 3); run.Status != store.StatusSucceeded {
 		t.Errorf("run after bind failure = %+v", run)
 	}
@@ -291,9 +297,7 @@ func TestDashboardWriteFailureIsIsolated(t *testing.T) {
 	}
 	env := startTeleEnvUI(t, root, 1, "127.0.0.1:0")
 	state := waitState(t, st)
-	issue := github.Issue{Number: 5}
-	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(factory.WorkMerged)
+	env.finishRun(env.beginIssueRun(1, 5), store.StatusSucceeded, store.StageCompleted)
 	waitFor(t, "live view despite a failing static page", func() bool {
 		return len(liveStatus(t, state.DashboardAddr).Recent) == 1
 	})
@@ -342,9 +346,7 @@ func TestShutdownStopsDashboardBeforeLockRelease(t *testing.T) {
 	if !listening(addr) {
 		t.Fatal("live dashboard is not listening")
 	}
-	issue := github.Issue{Number: 9}
-	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(factory.WorkCanceled)
+	env.finishRun(env.beginIssueRun(1, 9), store.StatusInterrupted, "")
 
 	env.tele.close(5 * time.Second)
 
