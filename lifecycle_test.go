@@ -526,9 +526,9 @@ func TestLifecycleArchiveDisabledClosesDirectly(t *testing.T) {
 func TestLifecycleIneligibleMilestonesSkipped(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{
-			{Number: 1, Title: "Backlog", ClosedIssues: 3},
-			{Number: 2, Title: testMilestoneTitle, OpenIssues: 1, ClosedIssues: 3},
-			{Number: 3, Title: "release/0.0.4"},
+			{Number: 1, Title: "Backlog", State: "open", ClosedIssues: 3},
+			{Number: 2, Title: testMilestoneTitle, State: "open", OpenIssues: 1, ClosedIssues: 3},
+			{Number: 3, Title: "release/0.0.4", State: "open"},
 		},
 	}
 	m := f.manager(t, false, true, false)
@@ -537,6 +537,33 @@ func TestLifecycleIneligibleMilestonesSkipped(t *testing.T) {
 	}
 	if len(f.closedMilestones) != 0 {
 		t.Errorf("closed ineligible milestones: %v", f.closedMilestones)
+	}
+}
+
+func TestLifecycleSkipsMilestoneWithClosedOrMissingListedState(t *testing.T) {
+	for _, state := range []string{"closed", ""} {
+		t.Run(fmt.Sprintf("state=%q", state), func(t *testing.T) {
+			ms := completeMilestone()
+			ms.State = state
+			f := &fakeLifecycle{
+				milestones: []github.MilestoneInfo{ms},
+				existing:   map[string]bool{"lifecycle-auto": true},
+				archiveURL: "https://github.com/o/r/pull/50",
+				outcome:    runner.PRMerged,
+			}
+			m := f.manager(t, false, true, true)
+			m.deps.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
+				t.Fatal("unexpected Milestone refresh for an ineligible listing")
+				return github.MilestoneInfo{}, nil
+			}
+			if got := m.onIdle(context.Background()); got != (idleResult{}) {
+				t.Errorf("onIdle = %+v, want zero result", got)
+			}
+			if f.issuesCalls != 0 || f.syncs != 0 || f.archiveRuns != 0 || len(f.closedMilestones) != 0 {
+				t.Errorf("unexpected work: issue listings=%d, syncs=%d, archive runs=%d, closed Milestones=%v",
+					f.issuesCalls, f.syncs, f.archiveRuns, f.closedMilestones)
+			}
+		})
 	}
 }
 

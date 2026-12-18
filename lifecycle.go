@@ -270,12 +270,8 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleRes
 		if ctx.Err() != nil {
 			return result
 		}
-		// The listing already requests open Milestones.
 		if err := milestoneEligibility(ms, ms.Title); err != nil {
-			if isReleaseMilestone(ms) {
-				logger.Debug("lifecycle: milestone not complete; skipping",
-					"milestone", ms.Title, "open_issues", ms.OpenIssues, "closed_issues", ms.ClosedIssues)
-			}
+			logger.Debug("lifecycle: milestone not eligible; skipping", "milestone", ms.Title, "reason", err)
 			continue
 		}
 		if until, ok := m.cooldowns[ms.Number]; ok {
@@ -424,9 +420,6 @@ func (m *lifecycleManager) refreshMilestone(ctx context.Context, ms github.Miles
 	if err != nil {
 		return github.MilestoneInfo{}, nil, fmt.Errorf("refresh milestone: %w", err)
 	}
-	if !strings.EqualFold(strings.TrimSpace(fresh.State), "open") {
-		return fresh, nil, fmt.Errorf("%w: state %q", errMilestoneIneligible, fresh.State)
-	}
 	if err := milestoneEligibility(fresh, ms.Title); err != nil {
 		return fresh, nil, err
 	}
@@ -440,13 +433,11 @@ func (m *lifecycleManager) refreshMilestone(ctx context.Context, ms github.Miles
 	return fresh, issues, nil
 }
 
-func isReleaseMilestone(ms github.MilestoneInfo) bool {
-	return strings.HasPrefix(strings.TrimSpace(ms.Title), github.ReleaseMilestonePrefix)
-}
-
 func milestoneEligibility(ms github.MilestoneInfo, originalTitle string) error {
 	switch {
-	case !isReleaseMilestone(ms):
+	case !strings.EqualFold(strings.TrimSpace(ms.State), "open"):
+		return fmt.Errorf("%w: state %q", errMilestoneIneligible, ms.State)
+	case !strings.HasPrefix(strings.TrimSpace(ms.Title), github.ReleaseMilestonePrefix):
 		return fmt.Errorf("%w: title %q is not a release title", errMilestoneIneligible, ms.Title)
 	case ms.Title != originalTitle:
 		return fmt.Errorf("%w: renamed to %q", errMilestoneIneligible, ms.Title)
