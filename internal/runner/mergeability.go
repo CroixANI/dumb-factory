@@ -116,8 +116,9 @@ var ErrUnsafeResolution = errors.New("unsafe conflict resolution")
 // the branch before the host pushes it. newHead must descend from oldHead (so
 // a normal push fast-forwards) and from base, it must merge cleanly with
 // base, the changes it would add to base must not contain conflict markers,
-// and every OpenSpec task completion present in oldHead or base must still be
-// complete in newHead. Rejections wrap ErrUnsafeResolution.
+// and OpenSpec task completions must survive from both parents, including
+// when an active checklist moves to the archive. Rejections wrap
+// ErrUnsafeResolution.
 func VerifyConflictResolution(ctx context.Context, workDir, oldHead, base, newHead string) error {
 	for _, sha := range []string{oldHead, base, newHead} {
 		if !shaRe.MatchString(sha) {
@@ -184,104 +185,145 @@ func conflictMarkerFiles(diff string) []string {
 	return files
 }
 
-// taskLineRe matches a markdown checklist item: indentation, bullet, box and
-// text.
-var taskLineRe = regexp.MustCompile(`^\s*[-*]\s+\[([ xX])\]\s+(.+?)\s*$`)
+// completedTaskRe captures the text of a checked Markdown checklist item.
+var completedTaskRe = regexp.MustCompile(`^\s*[-*]\s+\[[xX]\]\s+(.+?)\s*$`)
 
 // isTasksFile reports whether p is an OpenSpec tasks checklist.
 func isTasksFile(p string) bool {
 	return strings.HasPrefix(p, "openspec/") && path.Base(p) == "tasks.md"
 }
 
-// verifyTaskCompletions checks that every OpenSpec task completed in oldHead
-// or base is still completed in newHead, so a resolution of the adjacent
-// checkbox conflict (one side completes 1.1, the other 1.2) keeps both.
+// verifyTaskCompletions compares the resolution to each parent. This also
+// checks files changed only during the repair.
 func verifyTaskCompletions(ctx context.Context, workDir, oldHead, base, newHead string) error {
-	mergeBase, err := gitRunner(ctx, workDir, "merge-base", oldHead, base)
-	if err != nil {
-		return fmt.Errorf("verify resolution: git merge-base: %w", err)
-	}
-	mergeBase = strings.TrimSpace(mergeBase)
-	paths := map[string]bool{}
+	lost := map[string]bool{}
 	for _, side := range []string{oldHead, base} {
-		out, err := gitRunner(ctx, workDir, "diff", "--no-color", "--no-renames", "--name-only", mergeBase, side, "--")
+		out, err := gitRunner(ctx, workDir, "diff", "--no-color", "--no-renames", "--name-only", "-z", side, newHead, "--")
 		if err != nil {
 			return fmt.Errorf("verify resolution: git diff --name-only: %w", err)
 		}
-		for _, p := range strings.Split(out, "\n") {
-			if p = strings.TrimSpace(p); isTasksFile(p) {
-				paths[p] = true
+		paths := strings.Split(out, "\x00")
+		for _, p := range paths {
+			if !isTasksFile(p) {
+				continue
 			}
-		}
-	}
-	var lost []string
-	for _, p := range sortedSet(paths) {
-		resolved, ok, err := showFile(ctx, workDir, newHead, p)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue // removed or moved (for example archived) by the merge
-		}
-		state := taskStates(resolved)
-		for _, side := range []string{oldHead, base} {
-			content, ok, err := showFile(ctx, workDir, side, p)
+			before, _, err := showFile(ctx, workDir, side, p)
 			if err != nil {
 				return err
 			}
-			if !ok {
-				continue
+			resolved, exists, err := showFile(ctx, workDir, newHead, p)
+			if err != nil {
+				return err
 			}
-			for task, st := range taskStates(content) {
-				if st == taskDone && state[task] == taskOpen {
-					lost = append(lost, p+": "+task)
+			completed := completedTasks(before)
+			if !exists && len(completed) > 0 {
+				resolved, err = archivedChecklist(ctx, workDir, side, newHead, p, paths)
+				if err != nil {
+					return err
+				}
+			}
+			kept := completedTasks(resolved)
+			for task := range completed {
+				if !kept[task] {
+					lost[p+": "+task] = true
 				}
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return fmt.Errorf("verify resolution: %w", err)
+	}
 	if len(lost) > 0 {
-		return fmt.Errorf("%w: task completions lost: %s", ErrUnsafeResolution, strings.Join(dedupe(lost), "; "))
+		return fmt.Errorf("%w: task completions lost: %s", ErrUnsafeResolution, strings.Join(sortedSet(lost), "; "))
 	}
 	return nil
 }
 
-// Task checkbox states returned by taskStates for a resolved file.
-const (
-	_ = iota // the zero value means "no such task"
-	taskOpen
-	taskDone
-)
+const changesDir = "openspec/changes/"
+const archiveDir = changesDir + "archive/"
 
-// taskStates maps each checklist item text of content to taskOpen or
-// taskDone. A completed duplicate wins.
-func taskStates(content string) map[string]int {
-	states := map[string]int{}
-	for _, line := range strings.Split(content, "\n") {
-		m := taskLineRe.FindStringSubmatch(line)
-		if m == nil {
+var archiveDatePrefix = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-`)
+
+// archivedChecklist looks for the documented move of an active change into
+// one new archive directory relative to this parent. A pre-existing archive
+// or an archive copy beside a surviving active change cannot satisfy a move.
+func archivedChecklist(ctx context.Context, workDir, parent, newHead, source string, changedPaths []string) (string, error) {
+	relative, active := strings.CutPrefix(source, changesDir)
+	name, file, _ := strings.Cut(relative, "/")
+	if !active || name == "archive" || file != "tasks.md" {
+		return "", nil
+	}
+	entry, err := treeEntryMode(ctx, workDir, newHead, changesDir+name)
+	if err != nil || entry != "" {
+		return "", err
+	}
+
+	var destination string
+	for _, p := range changedPaths {
+		relative, archived := strings.CutPrefix(p, archiveDir)
+		dir, file, _ := strings.Cut(relative, "/")
+		date := archiveDatePrefix.FindString(dir)
+		if !archived || file != "tasks.md" || date == "" || (dir != name && dir[len(date):] != name) {
 			continue
 		}
-		st := taskOpen
-		if m[1] != " " {
-			st = taskDone
+		entry, err := treeEntryMode(ctx, workDir, parent, archiveDir+dir)
+		if err != nil {
+			return "", err
 		}
-		if st > states[m[2]] {
-			states[m[2]] = st
+		if entry != "" {
+			continue
 		}
+		if destination != "" {
+			return "", fmt.Errorf("%w: multiple archive destinations for %s", ErrUnsafeResolution, source)
+		}
+		destination = p
 	}
-	return states
+	if destination == "" {
+		return "", nil
+	}
+	content, _, err := showFile(ctx, workDir, newHead, destination)
+	return content, err
 }
 
-// showFile returns the content of p at rev, or ok=false when p is absent. It
-// returns ctx's error when ctx was canceled, so cancellation is never
-// mistaken for an absent file.
+func completedTasks(content string) map[string]bool {
+	completed := map[string]bool{}
+	for _, line := range strings.Split(content, "\n") {
+		if m := completedTaskRe.FindStringSubmatch(line); m != nil {
+			completed[m[1]] = true
+		}
+	}
+	return completed
+}
+
+// treeEntryMode returns an empty result only after Git successfully searches
+// the tree for the literal path. NUL termination preserves the exact output.
+func treeEntryMode(ctx context.Context, workDir, rev, p string) (string, error) {
+	out, err := gitRunner(ctx, workDir, "--literal-pathspecs", "ls-tree", "-z", "--format=%(objectmode)", rev, "--", p)
+	if cerr := ctx.Err(); cerr != nil {
+		return "", fmt.Errorf("verify resolution: %w", cerr)
+	}
+	if err != nil {
+		return "", fmt.Errorf("verify resolution: git ls-tree %s:%s: %w", rev, p, err)
+	}
+	return out, nil
+}
+
+// showFile reads a regular file. Only a successful tree lookup can establish
+// that it is absent.
 func showFile(ctx context.Context, workDir, rev, p string) (string, bool, error) {
+	mode, err := treeEntryMode(ctx, workDir, rev, p)
+	if err != nil || mode == "" {
+		return "", false, err
+	}
+	if mode != "100644\x00" && mode != "100755\x00" {
+		return "", false, fmt.Errorf("%w: expected a regular checklist file at %s:%s", ErrUnsafeResolution, rev, p)
+	}
 	out, err := gitRunner(ctx, workDir, "show", rev+":"+p)
 	if cerr := ctx.Err(); cerr != nil {
 		return "", false, fmt.Errorf("verify resolution: %w", cerr)
 	}
 	if err != nil {
-		return "", false, nil
+		return "", false, fmt.Errorf("verify resolution: git show %s:%s: %w", rev, p, err)
 	}
 	return out, true, nil
 }
@@ -292,18 +334,6 @@ func sortedSet(m map[string]bool) []string {
 		out = append(out, k)
 	}
 	sort.Strings(out)
-	return out
-}
-
-func dedupe(in []string) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, s := range in {
-		if !seen[s] {
-			seen[s] = true
-			out = append(out, s)
-		}
-	}
 	return out
 }
 
