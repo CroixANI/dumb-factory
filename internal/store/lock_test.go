@@ -257,13 +257,34 @@ func TestRepoLockCrashRecovery(t *testing.T) {
 }
 
 // TestRepoLockNotInheritedByChildren checks that a child process started while
-// the lock is held does not keep ownership after the factory releases it.
+// the lock is held does not keep ownership once the factory's handle is gone.
+// It closes the handle without an explicit unlock, like a dying factory: with
+// flock, LOCK_UN would drop the lock even if the child had inherited a
+// duplicate descriptor, so only a plain close proves close-on-exec works.
 func TestRepoLockNotInheritedByChildren(t *testing.T) {
 	root := t.TempDir()
 	l := mustAcquire(t, root, "o", "r")
 	startHelper(t, "sleep", root)
-	if err := l.Release(); err != nil {
+
+	l.mu.Lock()
+	f := l.f
+	l.f = nil
+	l.mu.Unlock()
+	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mustAcquire(t, root, "o", "r")
+
+	// Windows may release a lock asynchronously after its handle closes.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got, err := AcquireRepoLock(root, "o", "r")
+		if err == nil {
+			t.Cleanup(func() { _ = got.Release() })
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("lock still held after closing the factory handle while a child runs: %v", err)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
