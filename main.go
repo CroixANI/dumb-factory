@@ -901,6 +901,8 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			Summary:       resp.Summary,
 			Draft:         reviewEnabled(w.cfg),
 			CoderProvider: coder.EffectiveProvider(),
+			CoderModel:    coder.Model,
+			CoderEffort:   coder.Effort,
 			Logger:        logger,
 		})
 		if pubErr != nil {

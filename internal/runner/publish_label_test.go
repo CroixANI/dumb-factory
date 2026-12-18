@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -245,4 +246,61 @@ func TestAddAgentLabel(t *testing.T) {
 			t.Errorf("label create args mismatch; calls %v", gh.calls)
 		}
 	})
+}
+
+func TestPublishPRCoderSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider, model, effort string
+		issue                         int
+		want                          []string
+	}{
+		{"issue", "claude", "sonnet", "high", 5, []string{"agent:claude", "model:sonnet", "effort:high"}},
+		{"archive", "agy", "gemini-4-neon-high", "high", 0, []string{"agent:antigravity", "model:gemini-4-neon-high", "effort:high"}},
+		{"codex ignores effort", "codex", "gpt-5.2", "high", 5, []string{"agent:codex", "model:gpt-5.2"}},
+		{"default model", "claude", "", "medium", 5, []string{"agent:claude", "effort:medium"}},
+		{"invalid list", "claude", "sonnet,agent:ready", "high", 5, []string{"agent:claude", "effort:high"}},
+		{"long model", "claude", strings.Repeat("x", 45), "", 5, []string{"agent:claude"}},
+		{"missing provider", "", "sonnet", "high", 5, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := labelGH{existing: `[{"name":"MODEL:sonnet"}]`}.fake()
+			installFakes(t, gh, cleanGit("1"))
+			url, err := PublishPR(context.Background(), PublishOptions{
+				Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: tc.issue, Milestone: "m1", Title: "t", Body: "b",
+				CoderProvider: tc.provider, CoderModel: tc.model, CoderEffort: tc.effort,
+			})
+			if err != nil || url != labelTestURL {
+				t.Fatalf("publish = %q, %v", url, err)
+			}
+			if countCalls(gh.calls, "--add-label") != len(tc.want) {
+				t.Fatalf("unexpected labels: %v", gh.calls)
+			}
+			for _, label := range tc.want {
+				if countCalls(gh.calls, "--add-label", label) != 1 {
+					t.Errorf("missing label %q: %v", label, gh.calls)
+				}
+			}
+			if countCalls(gh.calls, "label", "create", "model:sonnet") != 0 {
+				t.Error("recreated existing model label")
+			}
+			assertNoMetadataOverwrite(t, gh.calls)
+		})
+	}
+}
+
+func TestPublishPRSettingLabelFailuresAreIndependent(t *testing.T) {
+	gh := labelGH{editErr: errors.New("label denied")}.fake()
+	installFakes(t, gh, cleanGit("1"))
+	url, err := PublishPR(context.Background(), PublishOptions{
+		Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5, Title: "t", Body: "b",
+		CoderProvider: "claude", CoderModel: "sonnet", CoderEffort: "high",
+	})
+	if err != nil || url != labelTestURL {
+		t.Fatalf("publish = %q, %v", url, err)
+	}
+	for _, label := range []string{"agent:claude", "model:sonnet", "effort:high"} {
+		if countCalls(gh.calls, "label", "create", label) != 1 || countCalls(gh.calls, "--add-label", label) != 1 {
+			t.Errorf("missing attempt for %q: %v", label, gh.calls)
+		}
+	}
 }

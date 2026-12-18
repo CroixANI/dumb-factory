@@ -122,7 +122,7 @@ sequenceDiagram
 
             alt status == "success"
                 W->>GH: git push + gh pr create [--draft if reviewer] --milestone <title> (Closes #N), unless prUrl given
-                W->>GH: Add label agent:<provider> (created if absent, best-effort)
+                W->>GH: Add coder provider, model and effort labels when known
                 opt reviewer configured (Draft PR review/fix loop)
                     loop round = 1..max_rounds
                         W->>Rev: review_skill + issue + PR URL + branch + round (stdin)
@@ -213,7 +213,7 @@ The same provider runs the issue implementation, the review fixes and the archiv
 
 Agent-authored work is marked in two places:
 
-- **PR label (host):** after `gh pr create` succeeds, `PublishPR` attaches `agent:<provider>` for the effective coder provider. This applies to issue PRs and archive PRs alike. The label is created only if it is absent (never with `--force`), so existing or concurrently created labels keep their name, color and description. Labeling failures are logged as warnings and never fail the already created PR. With an empty provider, no label is attempted.
+- **PR label (host):** after `gh pr create` succeeds, `PublishPR` attaches `agent:<provider>` for the effective coder provider. It also labels explicit coder CLI settings with `model:<name>` and `effort:<level>` when the adapter forwards them. This applies to issue PRs and archive PRs alike. The label is created only if it is absent (never with `--force`), so existing or concurrently created labels keep their name, color and description. Labeling failures are logged as warnings and never fail the already created PR. With an empty provider, no label is attempted.
 - **Commit trailer (coder):** the workflow skills (`implement-issue`, `archive-milestone`) tell the coder to end each commit message with a `Co-Authored-By` trailer that names itself.
 
 | Coder provider | PR label (color when created) | `Co-Authored-By` trailer |

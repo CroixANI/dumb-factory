@@ -49,6 +49,9 @@ type PublishOptions struct {
 	// "claude", "antigravity", "codex"). When non-empty, PublishPR applies the
 	// agent:<provider> label to the created PR on a best-effort basis.
 	CoderProvider string
+	// CoderModel and CoderEffort are the publishing coder's settings.
+	CoderModel  string
+	CoderEffort string
 	// Logger receives structured logs. Uses slog.Default() when nil.
 	Logger *slog.Logger
 }
@@ -145,8 +148,33 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 			logger.Warn("failed to apply agent label to published PR",
 				"pr", prURL, "provider", opts.CoderProvider, "err", err)
 		}
+		provider := config.AgentConfig{Provider: opts.CoderProvider}.EffectiveProvider()
+		if provider == ProviderClaude || provider == ProviderAntigravity || provider == ProviderCodex {
+			addCoderSettingLabel(ctx, opts.Repo, prURL, "model", opts.CoderModel, "bfdadc", logger)
+		}
+		// Codex receives only --model in codexExecArgs.
+		if provider == ProviderClaude || provider == ProviderAntigravity {
+			addCoderSettingLabel(ctx, opts.Repo, prURL, "effort", opts.CoderEffort, "d4c5f9", logger)
+		}
 	}
 	return prURL, nil
+}
+
+// Keep each public label a single CLI argument and within GitHub's 50-character limit.
+var coderSettingRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/+-]*$`)
+
+func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color string, logger *slog.Logger) {
+	if value == "" {
+		return
+	}
+	label := key + ":" + value
+	if len(label) > 50 || !coderSettingRe.MatchString(value) {
+		logger.Warn("skipping invalid coder setting label", "pr", prURL, "setting", key)
+		return
+	}
+	if err := addPRLabel(ctx, repo, prURL, label, color, "Coder "+key+" used for this pull request", logger); err != nil {
+		logger.Warn("failed to apply coder setting label", "pr", prURL, "setting", key, "err", err)
+	}
 }
 
 // EnsurePRTitle returns a clean PR title, preferring coderTitle, then stripping
