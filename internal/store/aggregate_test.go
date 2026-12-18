@@ -204,3 +204,16 @@ func TestAggregatesDistinguishZeroAfterRestart(t *testing.T) {
 		t.Errorf("claude breakdown lost the measured zero: %s", data)
 	}
 }
+
+func TestStepTimeSkipsZeroTimestamps(t *testing.T) {
+	r := RunSummary{StartedAt: t0}
+	start := t0.Add(24 * time.Hour)
+	st := Step{FinishedAt: &time.Time{}, StartedAt: &start}
+	if got := stepTime(&r, &st); got != start {
+		t.Errorf("got %v, want step start %v", got, start)
+	}
+	st.StartedAt = &time.Time{}
+	if got := stepTime(&r, &st); got != t0 {
+		t.Errorf("got %v, want run start %v", got, t0)
+	}
+}

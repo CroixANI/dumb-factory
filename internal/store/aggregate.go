@@ -208,9 +208,9 @@ func Aggregate(runs []RunSummary) Aggregates {
 // stepTime is the time used to assign a step to a day.
 func stepTime(r *RunSummary, st *Step) time.Time {
 	switch {
-	case st.FinishedAt != nil:
+	case st.FinishedAt != nil && !st.FinishedAt.IsZero():
 		return *st.FinishedAt
-	case st.StartedAt != nil:
+	case st.StartedAt != nil && !st.StartedAt.IsZero():
 		return *st.StartedAt
 	default:
 		return r.StartedAt

@@ -374,15 +374,20 @@ func TestWriterRecoversFromDroppedBegin(t *testing.T) {
 	be.gate = make(chan struct{})
 	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 1})
 
-	// Fill the queue (the writer goroutine holds one update while blocked).
-	for i := 0; i < 3; i++ {
-		if _, err := w.Begin(RunSummary{Slot: 1}); err != nil {
-			t.Fatal(err)
-		}
+	// The gate holds the first write. The second fills the only queue slot.
+	if _, err := w.Begin(RunSummary{Slot: 1}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, w, "first dequeue", func(*Snapshot) bool { return len(w.ch) == 0 })
+	if _, err := w.Begin(RunSummary{Slot: 1}); err != nil {
+		t.Fatal(err)
 	}
 	r, err := w.Begin(RunSummary{Slot: 2, IssueNumber: 5})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if got := w.dropped.Load(); got != 1 {
+		t.Fatalf("dropped %d updates, want exactly the third Begin", got)
 	}
 	be.set(func(f *fakeBackend) { close(f.gate); f.gate = nil })
 	waitFor(t, w, "queue drained", func(*Snapshot) bool { return w.Update(r, nil) })
@@ -646,5 +651,130 @@ func TestTruncateUTF8(t *testing.T) {
 		if got := truncateUTF8(c.in, c.n); got != c.want {
 			t.Errorf("truncateUTF8(%q, %d) = %q, want %q", c.in, c.n, got, c.want)
 		}
+	}
+}
+
+func TestWriterBeginOwnsQueuedSummary(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{})
+	cost := 1.0
+	r, err := w.Begin(RunSummary{Steps: []Step{{Role: "coding", CostUSD: &cost}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cost = 2
+	if *r.Steps[0].CostUSD != 1 {
+		t.Fatal("returned summary aliases input")
+	}
+	*r.Steps[0].CostUSD = 3
+	r.Steps[0].Role = "changed"
+	close(be.gate)
+	closeWriter(t, w)
+	for _, got := range []RunSummary{be.summaries[r.RunID], w.Snapshot().Active[0]} {
+		if st := got.Steps[0]; st.Role != "coding" || *st.CostUSD != 1 {
+			t.Errorf("Begin retained caller data: %+v, cost %v", st, *st.CostUSD)
+		}
+	}
+}
+
+func TestWriterPublishesDuringRefill(t *testing.T) {
+	s, _ := openTest(t)
+	var w *Writer
+	var initial *Snapshot
+	var calls int
+	// An unknown run triggers a warning synchronously on the writer.
+	// Refill the channel on every warning until a snapshot is published.
+	published := make(chan int, 1)
+	w = newWriter(s, newFakeBackend(), nil, nil, WriterOptions{QueueSize: 1, Warn: func(error) {
+		calls++
+		if w.Snapshot() != initial || calls == 10 {
+			published <- calls
+			return
+		}
+		w.Update(RunSummary{}, nil)
+	}})
+	defer closeWriter(t, w)
+	initial = w.Snapshot()
+	w.Update(RunSummary{}, nil)
+	select {
+	case n := <-published:
+		if n > 3 {
+			t.Errorf("first snapshot still missing after %d updates", n-1)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("writer stalled")
+	}
+}
+
+func TestWriterUsesUTC(t *testing.T) {
+	be := newFakeBackend()
+	now := t0.In(time.FixedZone("local", 3600))
+	w, _ := newFakeWriter(t, be, WriterOptions{Now: func() time.Time { return now }})
+	r, err := w.Begin(RunSummary{Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Update(r, &Event{Type: EventStage})
+	explicit := now.Add(-time.Minute)
+	w.Update(r, &Event{Type: EventStage, Time: explicit, Step: &Step{StartedAt: &explicit}})
+	w.Progress(r.RunID, "working", 1)
+	closeWriter(t, w)
+	events := be.events[r.RunID]
+	if len(events) != 4 {
+		t.Fatalf("got %d events, want 4", len(events))
+	}
+	for i, want := range []time.Time{now, now, explicit, now} {
+		if got := events[i].Time; got != want.UTC() {
+			t.Errorf("event %d time = %v, want %v", i, got, want.UTC())
+		}
+	}
+	if *events[2].Step.StartedAt != explicit.UTC() || w.Snapshot().Active[0].UpdatedAt != now.UTC() {
+		t.Error("step or progress timestamp not normalized")
+	}
+}
+
+func TestWriterRejectsUnexpectedDirectory(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{})
+	r, err := w.Begin(RunSummary{Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	be.set(func(f *fakeBackend) {
+		f.created[r.RunID] = 1
+		close(f.gate)
+	})
+	closeWriter(t, w)
+	if len(be.summaries) != 0 || len(be.events) != 0 || w.Snapshot().Health.StorageErrors != 1 {
+		t.Fatal("writer did not reject an unexpected run directory")
+	}
+}
+
+func TestWriterPendingProgressBoundedAndStageScoped(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 1})
+	r, err := w.Begin(RunSummary{Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, w, "blocked write", func(*Snapshot) bool { return len(w.ch) == 0 })
+	w.Progress(r.RunID, "coding", 1)
+	w.Progress(r.RunID, "still coding", 2)
+	w.Progress("another-run", "overflow", 1)
+	r.Stage = StageReviewing
+	if !w.Update(r, nil) {
+		t.Fatal("stage update dropped")
+	}
+	close(be.gate)
+	closeWriter(t, w)
+	s := w.Snapshot()
+	if s.Health.DroppedUpdates != 1 || s.Health.CoalescedProgress != 1 {
+		t.Fatalf("unexpected progress accounting: %+v", s.Health)
+	}
+	if got := s.Active[0]; got.Stage != StageReviewing || got.ProgressNote != "" || got.CurrentTurn != 0 {
+		t.Fatalf("stale progress crossed stage boundary: %+v", got)
 	}
 }

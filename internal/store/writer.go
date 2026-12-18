@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -35,7 +34,7 @@ type backend interface {
 
 // WriterOptions configures a Writer. Zero values select defaults.
 type WriterOptions struct {
-	// QueueSize bounds the number of pending run updates.
+	// QueueSize bounds queued summaries and, separately, pending progress IDs.
 	QueueSize int
 	// RecentLimit bounds the finished runs listed in a snapshot.
 	RecentLimit int
@@ -86,8 +85,9 @@ type progressUpdate struct {
 }
 
 type runState struct {
-	sum     RunSummary
-	created bool
+	sum        RunSummary
+	created    bool
+	stageSince time.Time
 }
 
 // Writer is the single telemetry writer of a factory. Any goroutine may call
@@ -178,7 +178,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 // Update calls. A full queue drops only the initial write: the next Update
 // carries the complete summary and creates the run.
 func (w *Writer) Begin(r RunSummary) (RunSummary, error) {
-	now := w.opts.Now()
+	now := w.opts.Now().UTC()
 	if r.StartedAt.IsZero() {
 		r.StartedAt = now
 	}
@@ -192,12 +192,12 @@ func (w *Writer) Begin(r RunSummary) (RunSummary, error) {
 		return RunSummary{}, err
 	}
 	r.RunID = id
-	r = w.st.normalized(r)
+	r = w.st.normalized(cloneSummary(r))
 	var ev *Event
 	if r.Stage != "" {
 		ev = &Event{Time: now, Type: EventStage, Stage: r.Stage, Status: r.Status, BlueprintID: r.BlueprintID}
 	}
-	if !w.send(r, ev) && w.isClosed() {
+	if !w.send(cloneSummary(r), ev) && w.isClosed() {
 		return r, ErrWriterClosed
 	}
 	return r, nil
@@ -232,7 +232,7 @@ func (w *Writer) isReserved(id string) bool {
 // dropped because the queue is full or the writer is closed. Because each
 // update replaces the whole summary, a dropped update loses only its event.
 func (w *Writer) Update(r RunSummary, ev *Event) bool {
-	now := w.opts.Now()
+	now := w.opts.Now().UTC()
 	r.UpdatedAt = now
 	if ev != nil {
 		e := *ev
@@ -242,6 +242,8 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 		}
 		if e.Time.IsZero() {
 			e.Time = now
+		} else {
+			e.Time = e.Time.UTC()
 		}
 		ev = &e
 	}
@@ -274,7 +276,7 @@ func (w *Writer) isClosed() bool {
 // per run is kept until the writer persists it, so progress never fills the
 // queue. Notes longer than MaxProgressNoteBytes are truncated.
 func (w *Writer) Progress(runID, note string, turn int) {
-	p := progressUpdate{note: truncateUTF8(note, MaxProgressNoteBytes), turn: turn, at: w.opts.Now()}
+	p := progressUpdate{note: truncateUTF8(note, MaxProgressNoteBytes), turn: turn, at: w.opts.Now().UTC()}
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	if w.closed {
@@ -283,6 +285,11 @@ func (w *Writer) Progress(runID, note string, turn int) {
 	w.progMu.Lock()
 	if _, pending := w.progress[runID]; pending {
 		w.coalesced.Add(1)
+	} else if len(w.progress) >= w.opts.QueueSize {
+		w.progMu.Unlock()
+		w.dropped.Add(1)
+		w.signal()
+		return
 	}
 	w.progress[runID] = p
 	w.progMu.Unlock()
@@ -323,36 +330,27 @@ func (w *Writer) loop() {
 		open := true
 		select {
 		case u, ok := <-w.ch:
+			open = ok
 			if ok {
 				w.apply(u)
-				open = w.drainQueue()
-			} else {
-				open = false
 			}
 		case <-w.wake:
-			open = w.drainQueue()
 		}
-		w.applyProgress()
+		// Capture progress first so its preceding Begin is included in
+		// this batch. Only this goroutine consumes ch. Limit the drain to
+		// the current backlog so continuous refills cannot starve snapshots.
+		w.progMu.Lock()
+		pending := w.progress
+		w.progress = make(map[string]progressUpdate)
+		w.progMu.Unlock()
+		for n := len(w.ch); n > 0; n-- {
+			w.apply(<-w.ch)
+		}
+		w.applyProgress(pending)
 		w.reportDrops()
 		w.publish()
 		if !open {
 			return
-		}
-	}
-}
-
-// drainQueue applies every queued update without blocking. It reports
-// whether the queue is still open.
-func (w *Writer) drainQueue() bool {
-	for {
-		select {
-		case u, ok := <-w.ch:
-			if !ok {
-				return false
-			}
-			w.apply(u)
-		default:
-			return true
 		}
 	}
 }
@@ -375,16 +373,15 @@ func (w *Writer) apply(u update) {
 		u.sum.ProgressNote = rs.sum.ProgressNote
 		u.sum.CurrentTurn = rs.sum.CurrentTurn
 	}
+	if u.sum.Stage != rs.sum.Stage {
+		rs.stageSince = u.sum.UpdatedAt
+	}
 	rs.sum = u.sum
 	w.aggDirty = true
 	w.persist(rs, u.ev)
 }
 
-func (w *Writer) applyProgress() {
-	w.progMu.Lock()
-	pending := w.progress
-	w.progress = map[string]progressUpdate{}
-	w.progMu.Unlock()
+func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 	ids := make([]string, 0, len(pending))
 	for id := range pending {
 		ids = append(ids, id)
@@ -396,9 +393,15 @@ func (w *Writer) applyProgress() {
 			continue
 		}
 		p := pending[id]
+		// A later stage transition can overtake coalesced progress.
+		if p.at.Before(rs.stageSince) {
+			continue
+		}
 		rs.sum.ProgressNote = p.note
 		rs.sum.CurrentTurn = p.turn
-		rs.sum.UpdatedAt = p.at
+		if p.at.After(rs.sum.UpdatedAt) {
+			rs.sum.UpdatedAt = p.at
+		}
 		w.persist(rs, &Event{Time: p.at, Type: EventProgress, Stage: rs.sum.Stage, Note: p.note, Turn: p.turn})
 	}
 }
@@ -409,9 +412,8 @@ func (w *Writer) applyProgress() {
 func (w *Writer) persist(rs *runState, ev *Event) {
 	id := rs.sum.RunID
 	if !rs.created {
-		// The ID was reserved against every existing directory at startup,
-		// so an existing directory is one this writer created earlier.
-		if err := w.be.CreateRunDir(id); err != nil && !errors.Is(err, fs.ErrExist) {
+		// Only recovered runs and successful creates establish ownership.
+		if err := w.be.CreateRunDir(id); err != nil {
 			w.storageFailed(err)
 			return
 		}
@@ -533,8 +535,8 @@ func cloneSummary(r RunSummary) RunSummary {
 }
 
 func cloneStep(s Step) Step {
-	s.StartedAt = clonePtr(s.StartedAt)
-	s.FinishedAt = clonePtr(s.FinishedAt)
+	s.StartedAt = utcPtr(s.StartedAt)
+	s.FinishedAt = utcPtr(s.FinishedAt)
 	s.NumTurns = clonePtr(s.NumTurns)
 	s.InputTokens = clonePtr(s.InputTokens)
 	s.OutputTokens = clonePtr(s.OutputTokens)
