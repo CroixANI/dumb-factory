@@ -266,8 +266,18 @@ func TestHeartbeatWriteFailures(t *testing.T) {
 	if n := h.ws.matching("state.json write failed"); n != 1 {
 		t.Errorf("failure warnings = %d, want 1 per streak: %v", n, h.ws.list)
 	}
-	if st, ok := h.w.State(); !ok || st.BusySlots != 1 {
-		t.Errorf("in-memory state = %+v, %v", st, ok)
+	// The snapshot is published before state.json is rebuilt, so poll the
+	// in-memory state until it reflects Begin before clearing the failure.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, ok := h.w.State()
+		if ok && st.BusySlots == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("in-memory state = %+v, %v", st, ok)
+		}
+		time.Sleep(time.Millisecond)
 	}
 
 	h.be.set(func(f *fakeBackend) { f.failState = nil })
@@ -277,12 +287,27 @@ func TestHeartbeatWriteFailures(t *testing.T) {
 	if st.BusySlots != 1 || st.SlotActivity[0].RunID != r.RunID {
 		t.Errorf("recovered state = %+v", st)
 	}
-	deadline := time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	for h.ws.matching("state.json recovered") == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("no recovery warning: %v", h.ws.list)
 		}
 		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestHeartbeatIdleWriteFailureUpdatesHealth(t *testing.T) {
+	h := newHeartbeatWriter(t, 1)
+	h.waitState(t, 1, nil)
+	h.be.set(func(f *fakeBackend) { f.failState = errors.New("disk full") })
+	h.ticker.tick(t, h.clock.Advance(DefaultHeartbeatInterval))
+	// An idle heartbeat failure is visible in the snapshot health without a
+	// snapshot callback.
+	waitFor(t, h.w, "idle state failure in health", func(s *Snapshot) bool {
+		return s.Health.StorageErrors == 1 && s.Health.LastError == "disk full"
+	})
+	if h.snapshots() != 1 {
+		t.Errorf("failed heartbeat triggered %d snapshot callbacks, want only the initial one", h.snapshots())
 	}
 }
 
@@ -334,7 +359,11 @@ func TestHeartbeatShutdownOrder(t *testing.T) {
 	if stopAt < 0 || lastSummary < 0 || ops[lastSummary] != "summary:succeeded" {
 		t.Fatalf("want ticker stop and drained run updates; ops %v", ops)
 	}
-	// Both happen before the stopped state, and no heartbeat follows the stop.
+	// Close stops the timer before the writer drains pending updates.
+	if stopAt > lastSummary {
+		t.Errorf("ticker stopped after draining updates: %v", ops)
+	}
+	// No running state follows the stop; the stopped state comes last.
 	for _, op := range ops[stopAt+1 : len(ops)-1] {
 		if op == "state:running" {
 			t.Errorf("running state written after ticker stop: %v", ops)
@@ -402,7 +431,7 @@ func TestReadStateRejectsBadFiles(t *testing.T) {
 	if _, err := s.ReadState(); err == nil {
 		t.Error("missing state.json accepted")
 	}
-	for _, data := range []string{"{not json", `{"schema_version": 99}`} {
+	for _, data := range []string{"{not json", `{"schema_version": 99}`, `{}`, `{"schema_version": 0}`} {
 		if err := WriteFileAtomic(s.StatePath(), []byte(data)); err != nil {
 			t.Fatal(err)
 		}
@@ -426,5 +455,16 @@ func TestBuildStateExtraAndUnnumberedSlots(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "a,b,,d" || st.BusySlots != 3 {
 		t.Errorf("slots = %q busy %d", got, st.BusySlots)
+	}
+}
+
+func TestBuildStateClampsNegativeSlotsAndOmitsZeroStart(t *testing.T) {
+	st := buildState(FactoryState{Slots: -3}, nil, nil)
+	if st.Slots != 0 || len(st.SlotActivity) != 0 || st.BusySlots != 0 {
+		t.Errorf("negative slots = %+v", st)
+	}
+	st = buildState(FactoryState{Slots: -1}, []RunSummary{{RunID: "a", Slot: 0}}, nil)
+	if len(st.SlotActivity) != 1 || st.SlotActivity[0].StartedAt != nil || st.SlotActivity[0].StageSince != nil {
+		t.Errorf("zero start = %+v", st.SlotActivity)
 	}
 }

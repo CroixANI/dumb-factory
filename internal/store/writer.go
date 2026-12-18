@@ -145,6 +145,9 @@ type Writer struct {
 	mu     sync.RWMutex // guards closed against sends on a closed channel
 	closed bool
 
+	ticker   Ticker
+	stopOnce sync.Once
+
 	idMu     sync.Mutex
 	reserved map[string]struct{}
 
@@ -212,6 +215,9 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		aggDirty: true,
 	}
 	w.startedAt = opts.Now().UTC()
+	// The ticker exists before the goroutine starts so Close can stop it
+	// before the writer drains pending updates.
+	w.ticker = opts.NewTicker(opts.HeartbeatInterval)
 	for _, id := range ids {
 		w.reserved[id] = struct{}{}
 	}
@@ -378,6 +384,9 @@ func (w *Writer) Close(ctx context.Context) error {
 	w.mu.Lock()
 	if !w.closed {
 		w.closed = true
+		// Stop heartbeats first: the writer then drains pending updates and
+		// publishes the stopped state last.
+		w.stopTicker()
 		close(w.ch)
 	}
 	w.mu.Unlock()
@@ -389,17 +398,12 @@ func (w *Writer) Close(ctx context.Context) error {
 	}
 }
 
+// stopTicker stops the heartbeat ticker exactly once.
+func (w *Writer) stopTicker() { w.stopOnce.Do(w.ticker.Stop) }
+
 func (w *Writer) loop() {
 	defer close(w.done)
-	ticker := w.opts.NewTicker(w.opts.HeartbeatInterval)
-	ticking := true
-	stopTicker := func() {
-		if ticking {
-			ticker.Stop()
-			ticking = false
-		}
-	}
-	defer stopTicker()
+	defer w.stopTicker()
 	// Startup publishes immediately, before any worker event.
 	w.notify()
 	w.writeState(ProcessRunning)
@@ -412,16 +416,14 @@ func (w *Writer) loop() {
 				w.apply(u)
 			}
 		case <-w.wake:
-		case <-ticker.C():
+		case <-w.ticker.C():
 			// A heartbeat alone refreshes only state.json: no snapshot
-			// callback and no run history. Close stops heartbeats.
+			// callback and no run history. Close stops heartbeats; a tick
+			// already delivered before the stop is ignored.
 			if !w.isClosed() {
 				w.writeState(ProcessRunning)
 			}
 			continue
-		}
-		if !open {
-			stopTicker()
 		}
 		// Capture progress first so its preceding Begin is included in
 		// this batch. Only this goroutine consumes ch. Limit the drain to
@@ -441,7 +443,8 @@ func (w *Writer) loop() {
 			w.writeState(ProcessStopped)
 			return
 		}
-		if w.stateDirty {
+		// After Close begins only the final stopped state is written.
+		if w.stateDirty && !w.isClosed() {
 			w.writeState(ProcessRunning)
 		}
 	}
@@ -454,7 +457,9 @@ func (w *Writer) notify() {
 }
 
 // writeState builds state.json from the latest snapshot and writes it.
-// Failures are counted like other storage errors; the next heartbeat retries.
+// Failures are counted like other storage errors and republished in the
+// snapshot health without calling OnSnapshot, so HTML and run history stay
+// untouched; the next heartbeat retries.
 func (w *Writer) writeState(status ProcessStatus) {
 	snap := w.snap.Load()
 	since := make(map[string]time.Time, len(snap.Active))
@@ -483,6 +488,7 @@ func (w *Writer) writeState(status ProcessStatus) {
 		if w.stateFailing == 1 {
 			w.warn(fmt.Errorf("telemetry state.json write failed, continuing without it: %w", err))
 		}
+		w.publish()
 		return
 	}
 	if w.stateFailing > 0 {

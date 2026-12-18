@@ -75,8 +75,8 @@ func (s *Store) WriteState(st FactoryState) error {
 	return WriteFileAtomic(s.StatePath(), append(data, '\n'))
 }
 
-// ReadState reads and decodes state.json. A state written by a newer,
-// unsupported schema version is rejected.
+// ReadState reads and decodes state.json. A state without a schema version
+// or written by a newer, unsupported schema version is rejected.
 func (s *Store) ReadState() (FactoryState, error) {
 	data, err := os.ReadFile(s.StatePath())
 	if err != nil {
@@ -86,7 +86,7 @@ func (s *Store) ReadState() (FactoryState, error) {
 	if err := json.Unmarshal(data, &st); err != nil {
 		return FactoryState{}, fmt.Errorf("decode factory state: %w", err)
 	}
-	if st.SchemaVersion > StateSchemaVersion {
+	if st.SchemaVersion < 1 || st.SchemaVersion > StateSchemaVersion {
 		return FactoryState{}, fmt.Errorf("factory state: unsupported schema version %d", st.SchemaVersion)
 	}
 	return st, nil
@@ -98,6 +98,9 @@ func (s *Store) ReadState() (FactoryState, error) {
 func buildState(info FactoryState, active []RunSummary, stageSince map[string]time.Time) FactoryState {
 	st := info
 	st.SchemaVersion = StateSchemaVersion
+	if st.Slots < 0 {
+		st.Slots = 0
+	}
 	bySlot := map[int]SlotState{}
 	maxSlot := st.Slots
 	for _, r := range active {
@@ -117,8 +120,10 @@ func buildState(info FactoryState, active []RunSummary, stageSince map[string]ti
 			Provider:      lastProvider(r.Steps),
 			Stage:         r.Stage,
 		}
-		started := r.StartedAt.UTC()
-		ss.StartedAt = &started
+		if !r.StartedAt.IsZero() {
+			started := r.StartedAt.UTC()
+			ss.StartedAt = &started
+		}
 		if t, ok := stageSince[r.RunID]; ok && !t.IsZero() {
 			u := t.UTC()
 			ss.StageSince = &u
