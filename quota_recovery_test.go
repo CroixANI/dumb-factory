@@ -35,16 +35,32 @@ type firingClock struct {
 }
 
 type firingTimer struct {
+	clock   *firingClock
 	at      time.Time
 	ch      chan time.Time
-	stopped bool
+	stopped bool // guarded by clock.mu
 }
 
 func (t *firingTimer) C() <-chan time.Time { return t.ch }
 
 func (t *firingTimer) Stop() bool {
+	t.clock.mu.Lock()
+	defer t.clock.mu.Unlock()
 	t.stopped = true
 	return true
+}
+
+// timerCount reports how many timers are armed: neither fired nor stopped.
+func (c *firingClock) timerCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n := 0
+	for _, t := range c.timers {
+		if !t.stopped {
+			n++
+		}
+	}
+	return n
 }
 
 func (c *firingClock) Now() time.Time {
@@ -57,7 +73,7 @@ func (c *firingClock) Now() time.Time {
 func (c *firingClock) NewTimer(d time.Duration) runner.Timer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	t := &firingTimer{at: c.now.Add(d), ch: make(chan time.Time, 1)}
+	t := &firingTimer{clock: c, at: c.now.Add(d), ch: make(chan time.Time, 1)}
 	if d <= 0 {
 		t.ch <- c.now
 		return t
@@ -217,7 +233,11 @@ func (h *fakeHarness) callLines() []string {
 	if err != nil {
 		return nil
 	}
-	return strings.Split(strings.TrimSpace(string(b)), "\n")
+	text := strings.TrimSpace(string(b))
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
 }
 
 // held counts invocations that reached the hold step.
@@ -331,10 +351,11 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 	waitFor(t, "shared pause", func() bool { return pc.Status("claude").Paused })
 	waitFor(t, "both harness calls", func() bool { return len(h.callLines()) == 2 })
 	waitFor(t, "pause event", func() bool { return events.kinds() == runner.PauseEventPaused })
+	// Both slots have finished their limited call and sleep in the pause.
+	waitFor(t, "both slots asleep", func() bool { return clock.timerCount() == 2 })
 	if st := pc.Status("claude"); !st.NextAttempt.Equal(first) || !st.ResetAt.Equal(first) || st.Probing {
 		t.Fatalf("pause = %+v, want one deadline %s", st, first)
 	}
-	time.Sleep(50 * time.Millisecond)
 	if got := events.kinds(); got != runner.PauseEventPaused {
 		t.Fatalf("two slots on one window emitted %q, want a single paused event", got)
 	}
@@ -376,7 +397,7 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		st := pc.Status("claude")
 		return st.Paused && !st.Probing && st.NextAttempt.Equal(second)
 	})
-	time.Sleep(100 * time.Millisecond)
+	waitFor(t, "both slots asleep again", func() bool { return clock.timerCount() == 2 })
 	if n := len(h.callLines()); n != 3 {
 		t.Fatalf("calls = %d after a failed probe, want 3", n)
 	}
