@@ -19,6 +19,8 @@ import (
 )
 
 func TestAgentSubprocessWiring(t *testing.T) {
+	codexExe := filepath.Join("tools", "CODEX.EXE")
+	agyExe := filepath.Join("tools", "Agy.Exe")
 	cases := []struct {
 		name                             string
 		coder, reviewer                  config.AgentConfig
@@ -46,9 +48,9 @@ func TestAgentSubprocessWiring(t *testing.T) {
 			"claude", "/opt/bin/my-wrapper", "codex", "/opt/bin/review",
 		},
 		{
-			"Windows executable names",
-			config.AgentConfig{Binary: `C:\tools\CODEX.EXE`}, config.AgentConfig{Binary: `C:\tools\Agy.Exe`},
-			"codex", `C:\tools\CODEX.EXE`, "antigravity", `C:\tools\Agy.Exe`,
+			"native paths with Windows executable names",
+			config.AgentConfig{Binary: codexExe}, config.AgentConfig{Binary: agyExe},
+			"codex", codexExe, "antigravity", agyExe,
 		},
 		{
 			"explicit providers take precedence over executable names",

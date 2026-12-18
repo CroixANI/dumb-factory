@@ -80,7 +80,7 @@ func TestAgentConfigUnmarshalLegacyString(t *testing.T) {
 		{`"agy"`, AgentConfig{Provider: "antigravity", Binary: "agy"}, "antigravity"},
 		{`"/usr/local/bin/codex"`, AgentConfig{Provider: "codex", Binary: "/usr/local/bin/codex"}, "codex"},
 		{`"CODEX.EXE"`, AgentConfig{Provider: "codex", Binary: "CODEX.EXE"}, "codex"},
-		{`"C:\\tools\\Agy.Exe"`, AgentConfig{Provider: "antigravity", Binary: `C:\tools\Agy.Exe`}, "antigravity"},
+		{`"Agy.Exe"`, AgentConfig{Provider: "antigravity", Binary: "Agy.Exe"}, "antigravity"},
 		{`"my-coder"`, AgentConfig{Binary: "my-coder"}, ""},
 		{`""`, AgentConfig{}, ""},
 		{`  "claude"  `, AgentConfig{Provider: "claude", Binary: "claude"}, "claude"},

@@ -135,9 +135,7 @@ func providerFromBinary(binary string) string {
 	if binary == "" {
 		return ""
 	}
-	// Recognize Windows paths in configuration on any host.
-	base := filepath.Base(strings.ReplaceAll(binary, "\\", "/"))
-	name := strings.ToLower(base)
+	name := strings.ToLower(filepath.Base(binary))
 	return normalizeProvider(strings.TrimSuffix(name, ".exe"))
 }
 

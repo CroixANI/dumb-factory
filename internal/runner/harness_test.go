@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/config"
 )
 
 func TestCoderProviderResolution(t *testing.T) {
@@ -35,6 +37,36 @@ func TestCoderProviderResolution(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAgentBinaryWithLiteralBackslash(t *testing.T) {
+	if filepath.Separator == '\\' {
+		t.Skip("backslashes are path separators on Windows")
+	}
+	const name = `wrapper\codex`
+	dir := t.TempDir()
+	binary := filepath.Join(dir, name)
+	agent := config.AgentConfig{Binary: binary}
+
+	t.Run("coder keeps Claude fallback", func(t *testing.T) {
+		coder := NewSubprocessCoder(agent, SubprocessOptions{})
+		inv, err := coder.buildInvocation(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(inv.cleanup)
+		if inv.provider != ProviderClaude || inv.binary != binary || !containsPair(inv.args, "--permission-mode", "acceptEdits") {
+			t.Errorf("invocation = %+v, want Claude flags with binary %q", inv, binary)
+		}
+	})
+	t.Run("reviewer rejects unknown wrapper", func(t *testing.T) {
+		reviewer := NewSubprocessReviewer(agent, SubprocessOptions{})
+		inv, err := reviewer.buildInvocation(dir)
+		t.Cleanup(inv.cleanup)
+		if reviewer.EffectiveProvider() != name || inv != nil || err == nil || !strings.Contains(err.Error(), "unsupported reviewer provider") {
+			t.Errorf("provider = %q, invocation = %v, error = %v, want rejection of %q", reviewer.EffectiveProvider(), inv, err, name)
+		}
+	})
 }
 
 func TestCoderBuildInvocationClaude(t *testing.T) {
