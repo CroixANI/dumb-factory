@@ -29,6 +29,8 @@ Keep durable files outside all worktrees. Use private permissions (0700 for dire
 - `runs/<run-id>/events.jsonl` contains timestamped stage and progress records. Store transcript paths in summaries and keep raw harness output in separate logs.
 - `state.json` and `dashboard.html` are derived snapshots of active slots, recent history and aggregates. Load summaries once at startup and update aggregates in memory. Treat missing cost and token counts as unknown.
 
+Use `blueprint_id` for the workflow (initially `builtin-issue` or `builtin-archive`), `stage_id` for a logical step, `worker_id` for its agent role or host coordinator and `attempt` for its one-based occurrence within that run and stage. Include these identifiers in step summaries and corresponding events. Keep lifecycle stage, review round, slot, provider and model separate. Treat missing identifiers in older summaries as unknown. These labels require no graph parser.
+
 One writer goroutine consumes a bounded channel from all slots. Serialize writes, append complete JSONL lines and replace snapshots using temporary files in the destination directory. Publish immutable snapshots for HTTP readers. Coalesce progress under load. Warn on overflow or storage failures without stalling workers. Drain pending updates on graceful shutdown.
 
 On restart, rebuild statistics from valid run summaries. Show unfinished runs as interrupted, never as active slots. Ignore a torn final event line and warn about unreadable summaries. Do not replay events into cost totals.

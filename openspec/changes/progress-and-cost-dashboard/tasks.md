@@ -3,7 +3,7 @@
 ## 1. Repository ownership and file telemetry
 
 - [ ] 1.1 Enforce exclusive repository ownership for continuous and `--once` runs before startup work. Test concurrent launches, duplicate clones, different repositories with overlapping slot numbers, crash recovery and clean release. Verify all five `CGO_ENABLED=0` release targets and all `AGENTS.md` checks.
-- [ ] 1.2 Implement versioned per-run JSON summaries, JSONL events, private file permissions and snapshot replacement in `internal/store`. Test slot reuse, unique attempts, malformed files and interrupted runs. Run all `AGENTS.md` checks.
+- [ ] 1.2 Implement versioned per-run JSON summaries, JSONL events, private file permissions and snapshot replacement in `internal/store`. Record blueprint, stage, worker and attempt identifiers in step summaries and events. Test repeated reviews, older summaries, slot reuse, unique attempts, malformed files and interrupted runs. Run all `AGENTS.md` checks.
 - [ ] 1.3 Add the bounded single writer, immutable status snapshots and per-day, provider, model and role aggregates (depends on 1.2). Test concurrency, overload, shutdown, write failures, missing metrics and rebuilds without double counting. Run all `AGENTS.md` checks.
 - [ ] 1.4 Add the heartbeat timer and stopped snapshot to the single writer (depends on 1.3). Use a fake clock to test idle and busy slots, independent polling, write failures and shutdown ordering. Run all `AGENTS.md` checks.
 - [ ] 1.5 Report the last snapshot on lock contention (depends on 1.1, 1.4). Test both CLI modes, exit code 1, the 30-second boundary, unusable snapshots, safe terminal output, unrelated lock errors and successful restart with a recent snapshot. Verify no side effects and run all `AGENTS.md` checks.

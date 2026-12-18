@@ -33,6 +33,11 @@ The system SHALL record each run's current lifecycle stage (`preparing_worktree`
 - **WHEN** a coder or reviewer step finishes
 - **THEN** the store records the step's `role`, `provider`, `model`, `round`, `duration_ms`, `num_turns`, `input_tokens`, `output_tokens`, `cost_usd`, `status`, `log_file`, and `summary`
 
+#### Scenario: Correlating built-in stages before configurable workflows
+- **WHEN** a single issue returns to review after a fix
+- **THEN** step summaries and their events share the same `blueprint_id`, review `stage_id` and `worker_id` with distinct one-based `attempt` values
+- **AND** older summaries without these fields remain readable without inventing identifiers
+
 #### Scenario: Live progress updates from headless stream events
 - **WHEN** a headless harness emits progress events (`stream-json` for `claude`/`agy` or `--json` JSONL for `codex`)
 - **THEN** `dumb-factory` updates the active run's `progress_note` / `current_turn` in the store without corrupting final structured JSON output parsing or per-run transcript logs
