@@ -28,6 +28,9 @@ const (
 	resetGrace = 5 * time.Minute
 	// resetSettle is the short delay used for a reset that was just reached.
 	resetSettle = time.Minute
+	// dstSlack is the largest wall clock shift a DST transition can cause. A
+	// nonexistent or ambiguous candidate earlier than this is safely past.
+	dstSlack = 2 * time.Hour
 )
 
 // QuotaError reports a verified harness quota failure. It is returned by
@@ -232,13 +235,11 @@ func parseClaudeReset(spec, zone string, now time.Time) (time.Time, bool) {
 	if err != nil {
 		return time.Time{}, false
 	}
-	for _, year := range []int{local.Year(), local.Year() + 1} {
-		t, ok := exactLocalTime(year, month, day, hour, minute, loc)
-		if !ok {
-			return time.Time{}, false
-		}
-		if !t.Before(now.Add(-resetGrace)) {
-			return credibleDeadline(t, now)
+	// The previous year catches "Dec 31 11:59pm" observed just after the new
+	// year within resetGrace.
+	for _, year := range []int{local.Year() - 1, local.Year(), local.Year() + 1} {
+		if t, done, ok := resolveReset(year, month, day, hour, minute, loc, now); done {
+			return t, ok
 		}
 	}
 	return time.Time{}, false
@@ -246,29 +247,49 @@ func parseClaudeReset(spec, zone string, now time.Time) (time.Time, bool) {
 
 // nextDailyReset returns the next occurrence of hour:minute in loc. A time
 // that passed within resetGrace counts as reached rather than tomorrow's, so
-// skew at the reset minute never schedules a day-long delay.
+// skew at the reset minute (including across midnight) never schedules a
+// day-long delay.
 func nextDailyReset(local time.Time, hour, minute int, loc *time.Location, now time.Time) (time.Time, bool) {
-	for days := 0; days <= 1; days++ {
+	for days := -1; days <= 1; days++ {
 		d := local.AddDate(0, 0, days)
-		t, ok := exactLocalTime(d.Year(), d.Month(), d.Day(), hour, minute, loc)
-		if !ok {
-			return time.Time{}, false
-		}
-		if !t.Before(now.Add(-resetGrace)) {
-			return credibleDeadline(t, now)
+		if t, done, ok := resolveReset(d.Year(), d.Month(), d.Day(), hour, minute, loc, now); done {
+			return t, ok
 		}
 	}
 	return time.Time{}, false
 }
 
+// resolveReset evaluates the candidate reset at the given local date and
+// clock. done=false means the candidate is clearly in the past and the caller
+// should try the next date. A candidate that is nonexistent, ambiguous or an
+// invalid date is skipped only when it lies in the past even allowing for a
+// DST shift; otherwise it resolves to an unknown deadline (done=true,
+// ok=false).
+func resolveReset(year int, month time.Month, day, hour, minute int, loc *time.Location, now time.Time) (t time.Time, done, ok bool) {
+	t, exact := exactLocalTime(year, month, day, hour, minute, loc)
+	if !exact {
+		approx := time.Date(year, month, day, hour, minute, 0, 0, loc)
+		if approx.Before(now.Add(-resetGrace - dstSlack)) {
+			return time.Time{}, false, false
+		}
+		return time.Time{}, true, false
+	}
+	if t.Before(now.Add(-resetGrace)) {
+		return time.Time{}, false, false
+	}
+	t, ok = credibleDeadline(t, now)
+	return t, true, ok
+}
+
 // credibleDeadline validates a reset time against now. Stale times (more
 // than resetGrace in the past) and times beyond maxResetHorizon are not
-// credible. A reset reached within resetGrace yields now+resetSettle.
+// credible. A reset reached within resetGrace (or exactly now) yields
+// now+resetSettle.
 func credibleDeadline(t, now time.Time) (time.Time, bool) {
 	switch {
 	case t.Before(now.Add(-resetGrace)), t.After(now.Add(maxResetHorizon)):
 		return time.Time{}, false
-	case t.Before(now):
+	case !t.After(now):
 		return now.Add(resetSettle), true
 	default:
 		return t, true
