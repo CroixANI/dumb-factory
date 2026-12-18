@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -742,5 +743,54 @@ func TestReviewHarnessFailureAtShutdownKeepsTelemetryOutcome(t *testing.T) {
 				t.Errorf("outcome = %v, exhausted = %v, want a recorded quota pause", outcome, gate.ExhaustedProviders())
 			}
 		})
+	}
+}
+
+// TestObservePauseNotifiesBeforeRecording checks the onPause callback of the
+// recorder: it receives the event unchanged together with the slots of active
+// runs that last used the provider, it runs before the transition reaches the
+// writer, and the transitions are then recorded in the same order. A finished
+// run and a run on another provider are not listed.
+func TestObservePauseNotifiesBeforeRecording(t *testing.T) {
+	env := startTeleEnv(t, 3, nil)
+	type notice struct {
+		ev       runner.PauseEvent
+		slots    []int
+		recorded int // provider transitions already in the snapshot
+	}
+	var notices []notice
+	tele := NewTelemetry(env.w, env.logger, func(ev runner.PauseEvent, slots []int) {
+		notices = append(notices, notice{ev, slots, len(env.w.Snapshot().Providers)})
+	})
+
+	active, other, finished := github.Issue{Number: 1}, github.Issue{Number: 2}, github.Issue{Number: 3}
+	tr1 := tele.beginIssue(2, &active)
+	tr1.noteProvider("claude")
+	tr2 := tele.beginIssue(1, &other)
+	tr2.noteProvider("codex")
+	tr3 := tele.beginIssue(3, &finished)
+	tr3.noteProvider("claude")
+	tr3.finishIssue(ResultMerged)
+
+	paused := runner.PauseEvent{Kind: runner.PauseEventPaused, Time: time.Unix(100, 0).UTC(), Provider: "claude", Role: roleImplementation, Reason: runner.QuotaReasonUsageLimit}
+	recovered := runner.PauseEvent{Kind: runner.PauseEventRecovered, Time: time.Unix(200, 0).UTC(), Provider: "claude", Role: roleImplementation}
+	tele.observePause(paused)
+	tele.observePause(recovered)
+
+	if len(notices) != 2 || notices[0].ev != paused || notices[1].ev != recovered {
+		t.Fatalf("notices = %+v, want the paused then the recovered event unchanged", notices)
+	}
+	if !reflect.DeepEqual(notices[0].slots, []int{2}) {
+		t.Errorf("affected slots = %v, want only the active claude run in slot 2", notices[0].slots)
+	}
+	if notices[0].recorded != 0 {
+		t.Errorf("first notice saw %d recorded transitions, want it delivered before recording", notices[0].recorded)
+	}
+
+	env.close(5 * time.Second)
+	got := env.w.Snapshot().Providers
+	if len(got) != 2 || got[0].Kind != runner.PauseEventPaused || got[1].Kind != runner.PauseEventRecovered ||
+		!reflect.DeepEqual(got[0].Slots, []int{2}) || got[0].Provider != "claude" || got[0].Reason != paused.Reason {
+		t.Errorf("recorded transitions = %+v, want paused then recovered for slot 2", got)
 	}
 }

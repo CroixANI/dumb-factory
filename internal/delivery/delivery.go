@@ -90,7 +90,8 @@ type Options struct {
 	Once bool
 	// Worktrees prepares and removes the isolated worktrees.
 	Worktrees *git.WorktreeManager
-	Logger    *slog.Logger
+	// Logger receives every delivery log; nil uses slog.Default().
+	Logger *slog.Logger
 	// Telemetry records runs; nil disables recording.
 	Telemetry *Telemetry
 }
@@ -119,6 +120,9 @@ type Delivery struct {
 // every scenario shares.
 func New(opts Options) *Delivery {
 	cfg, logger := opts.Config, opts.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	owner, repo := opts.Owner, opts.Repo
 	registry := newPRRegistry()
 	gate := newConfiguredProviderGate(cfg.Coder, opts.Once, logger, opts.Telemetry.observePause)

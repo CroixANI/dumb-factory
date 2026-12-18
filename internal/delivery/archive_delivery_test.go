@@ -520,3 +520,60 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 		})
 	}
 }
+
+// TestWaitArchiveMergeExternalHeadAloneCannotMerge covers the registry state
+// that exists when an external push was recorded before any factory head was:
+// only the external head and its branch are held. The PR is observed at the
+// head the lifecycle discovered and reported merged, but no factory head backs
+// it, so the wait must end as closed, write nothing, start no repair and
+// never promote the discovered head to the expected head.
+func TestWaitArchiveMergeExternalHeadAloneCannotMerge(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake gh requires /bin/sh")
+	}
+	const script = `#!/bin/sh
+set -eu
+printf '%s %s\n' "$1" "$2" >> "$ARCHIVE_CALLS"
+case "$1 $2" in
+  "pr view") printf '%s\n' "$ARCHIVE_SNAPSHOT" ;;
+  *) exit 1 ;;
+esac
+`
+	pr := testArchivePR(testPRURL, 2)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(dir, "calls")
+	t.Setenv("PATH", dir)
+	t.Setenv("ARCHIVE_CALLS", calls)
+	t.Setenv("ARCHIVE_SNAPSHOT", fmt.Sprintf(`{"number":%d,"url":%q,"state":"MERGED","isDraft":false,
+		"isCrossRepository":false,"baseRefName":"main","headRefName":%q,"headRefOid":%q,
+		"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"UNKNOWN",
+		"milestone":{"number":2},"labels":[{"name":"agent:claude"}]}`, pr.Number, pr.URL, pr.Branch, pr.HeadSHA))
+
+	// A real Delivery without a worktree manager or telemetry: a repair
+	// attempt would reach the missing manager and fail the test.
+	d := New(Options{Config: &config.Config{Repo: "o/r"}, Owner: "o", Repo: "r", Poll: time.Minute, Logger: discardLogger()})
+	state := d.registry.acquire(pr.URL)
+	state.externalHead, state.externalHeadBranch = publishedSHA(1), pr.Branch
+	d.registry.release(pr.URL)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if got := d.WaitArchiveMerge(ctx, pr); got != runner.PRClosed {
+		t.Fatalf("archive wait = %v, want %v", got, runner.PRClosed)
+	}
+	raw, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(raw); got != "pr view\n" {
+		t.Errorf("GitHub calls = %q, want one read and no writes", got)
+	}
+	state = d.registry.acquire(pr.URL)
+	defer d.registry.release(pr.URL)
+	if state.expectedHead != "" || state.externalHead != publishedSHA(1) || state.externalHeadBranch != pr.Branch || state.externalHeadReported {
+		t.Errorf("registry state = %+v, want only the external head held, unpromoted and unreported", state)
+	}
+}

@@ -696,6 +696,38 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 	}
 }
 
+// TestLifecycleExistingArchivePRClosedBlocksMilestoneClose checks the idle
+// pass when waiting on an already open archive PR ends in PRClosed, which is
+// what delivery reports for a PR whose head changed outside the factory: the
+// Milestone is not closed, the pass fails and the Milestone cools down. No
+// archive coder runs for the existing PR. The delivery tests cover why the
+// wait ends this way.
+func TestLifecycleExistingArchivePRClosedBlocksMilestoneClose(t *testing.T) {
+	const prURL = "https://github.com/o/r/pull/42"
+	f := &fakeLifecycle{
+		milestones:    []github.MilestoneInfo{completeMilestone()},
+		existing:      map[string]bool{"lifecycle-auto": true},
+		openArchivePR: prURL,
+		outcome:       runner.PRClosed,
+	}
+	m := f.manager(t, false, true, true)
+	current := time.Unix(1000, 0)
+	m.now = func() time.Time { return current }
+
+	if got, want := m.onIdle(context.Background()), (factory.IdleResult{Failed: true}); got != want {
+		t.Errorf("onIdle = %+v, want %+v", got, want)
+	}
+	if f.archiveRuns != 0 || !reflect.DeepEqual(f.waited, []string{prURL}) {
+		t.Errorf("archive runs = %d, waited on %v; want the existing PR only", f.archiveRuns, f.waited)
+	}
+	if len(f.closedMilestones) != 0 {
+		t.Errorf("milestone closed although the archive PR was not merged: %v", f.closedMilestones)
+	}
+	if until := m.cooldowns[2]; !until.Equal(current.Add(m.poll)) {
+		t.Errorf("cooldown = %v, want %v", until, current.Add(m.poll))
+	}
+}
+
 // TestLifecycleArchiveReferencesIncompleteKeepsOpen checks that a failed or
 // incomplete Milestone issue listing (which may hide archive references on a
 // later page) leaves the Milestone open without archiving or closing.
