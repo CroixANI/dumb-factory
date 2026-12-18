@@ -257,11 +257,13 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 	repository := owner + "/" + repo
 	path := fmt.Sprintf("repos/%s/%s/pulls?state=open&head=%s",
 		owner, repo, url.QueryEscape(owner+":"+branch))
+	// Keep an explicit null repository distinct from an omitted field.
 	type ref struct {
-		Ref  string `json:"ref"`
-		Repo *struct {
-			FullName string `json:"full_name"`
-		} `json:"repo"`
+		Ref  string          `json:"ref"`
+		Repo json.RawMessage `json:"repo"`
+	}
+	type repoIdentity struct {
+		FullName string `json:"full_name"`
 	}
 	prs, err := restList[struct {
 		Number    int             `json:"number"`
@@ -284,11 +286,15 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 		if pr.Head.Ref != branch {
 			continue
 		}
-		if pr.Head.Repo == nil || !archiveRepoFullName.MatchString(pr.Head.Repo.FullName) {
+		if string(pr.Head.Repo) == "null" {
+			return "", fmt.Errorf("archive PR #%d for %s: head repository was deleted: %w", pr.Number, branch, ErrArchivePRIdentity)
+		}
+		var headRepo repoIdentity
+		if err := json.Unmarshal(pr.Head.Repo, &headRepo); err != nil || !archiveRepoFullName.MatchString(headRepo.FullName) {
 			incomplete = fmt.Errorf("archive PR #%d for %s: missing or invalid head repository: %w", pr.Number, branch, ErrIncomplete)
 			continue
 		}
-		if !strings.EqualFold(pr.Head.Repo.FullName, repository) {
+		if !strings.EqualFold(headRepo.FullName, repository) {
 			continue
 		}
 
@@ -297,10 +303,8 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 			Number int `json:"number"`
 		}
 		milestoneErr := json.Unmarshal(pr.Milestone, &milestone)
-		var baseRepo string
-		if pr.Base.Repo != nil {
-			baseRepo = pr.Base.Repo.FullName
-		}
+		var baseRepo repoIdentity
+		baseRepoKnown := json.Unmarshal(pr.Base.Repo, &baseRepo) == nil && archiveRepoFullName.MatchString(baseRepo.FullName)
 		urlRepo, hasPullPath := strings.CutSuffix(pr.HTMLURL, "/pull/"+strconv.Itoa(pr.Number))
 		urlMatches := hasPullPath && strings.EqualFold(urlRepo, "https://github.com/"+repository)
 		var problem string
@@ -309,7 +313,7 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 			problem = "expected open state"
 		case pr.Base.Ref != "" && pr.Base.Ref != "main":
 			problem = "expected main base"
-		case baseRepo != "" && !strings.EqualFold(baseRepo, repository):
+		case baseRepoKnown && !strings.EqualFold(baseRepo.FullName, repository):
 			problem = "unexpected base repository"
 		case string(pr.Milestone) == "null":
 			problem = fmt.Sprintf("expected milestone #%d, PR has no milestone", milestoneNumber)
@@ -319,7 +323,7 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 			problem = "invalid pull request number"
 		case pr.Number > 0 && pr.HTMLURL != "" && !urlMatches:
 			problem = "pull request URL does not match the repository and number"
-		case pr.State == "" || pr.Base.Ref == "" || (pr.Base.Repo != nil && baseRepo == "") ||
+		case pr.State == "" || pr.Base.Ref == "" || !baseRepoKnown ||
 			milestoneErr != nil || milestone.Number <= 0 || pr.Number == 0 || pr.HTMLURL == "":
 			incomplete = fmt.Errorf("archive PR #%d for %s: missing or invalid identity fields: %w", pr.Number, branch, ErrIncomplete)
 			continue

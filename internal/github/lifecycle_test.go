@@ -259,7 +259,7 @@ func archivePRFixture(number int) map[string]any {
 }
 
 func TestFindOpenArchivePRIdentity(t *testing.T) {
-	head := func(ref string, repo any) map[string]any {
+	withRepo := func(ref string, repo any) map[string]any {
 		return map[string]any{"ref": ref, "repo": repo}
 	}
 	const branch = "spec/archive-milestone-3"
@@ -272,16 +272,19 @@ func TestFindOpenArchivePRIdentity(t *testing.T) {
 	}{
 		{name: "verified", wantURL: "https://github.com/O/R/pull/42"},
 		{name: "draft", override: map[string]any{"draft": true}, wantURL: "https://github.com/O/R/pull/42"},
-		{name: "foreign head", override: map[string]any{"head": head(branch, map[string]any{"full_name": "fork/r"})}},
-		{name: "different milestone branch", override: map[string]any{"head": head("spec/archive-milestone-4", sameRepo)}},
-		{name: "noncanonical branch", override: map[string]any{"head": head("spec/archive-milestone-03", sameRepo)}},
+		{name: "foreign head", override: map[string]any{"head": withRepo(branch, map[string]any{"full_name": "fork/r"})}},
+		{name: "different milestone branch", override: map[string]any{"head": withRepo("spec/archive-milestone-4", sameRepo)}},
+		{name: "noncanonical branch", override: map[string]any{"head": withRepo("spec/archive-milestone-03", sameRepo)}},
 		{name: "missing head ref", override: map[string]any{"head": map[string]any{"repo": sameRepo}}, wantErr: ErrIncomplete},
-		{name: "deleted head repo", override: map[string]any{"head": head(branch, nil)}, wantErr: ErrIncomplete},
+		{name: "deleted head repo", override: map[string]any{"head": withRepo(branch, nil)}, wantErr: ErrArchivePRIdentity},
 		{name: "missing head repo", override: map[string]any{"head": map[string]any{"ref": branch}}, wantErr: ErrIncomplete},
-		{name: "missing head repo name", override: map[string]any{"head": head(branch, map[string]any{"id": 6271})}, wantErr: ErrIncomplete},
-		{name: "wrong base", override: map[string]any{"base": map[string]any{"ref": "release"}}, wantErr: ErrArchivePRIdentity},
+		{name: "missing head repo name", override: map[string]any{"head": withRepo(branch, map[string]any{"id": 6271})}, wantErr: ErrIncomplete},
+		{name: "wrong base", override: map[string]any{"base": withRepo("release", sameRepo)}, wantErr: ErrArchivePRIdentity},
 		{name: "missing base", override: map[string]any{"base": nil}, wantErr: ErrIncomplete},
-		{name: "wrong base repo", override: map[string]any{"base": head("main", map[string]any{"full_name": "fork/r"})}, wantErr: ErrArchivePRIdentity},
+		{name: "missing base repo", override: map[string]any{"base": map[string]any{"ref": "main"}}, wantErr: ErrIncomplete},
+		{name: "null base repo", override: map[string]any{"base": withRepo("main", nil)}, wantErr: ErrIncomplete},
+		{name: "missing base repo name", override: map[string]any{"base": withRepo("main", map[string]any{"id": 6271})}, wantErr: ErrIncomplete},
+		{name: "wrong base repo", override: map[string]any{"base": withRepo("main", map[string]any{"full_name": "fork/r"})}, wantErr: ErrArchivePRIdentity},
 		{name: "wrong milestone", override: map[string]any{"milestone": map[string]any{"number": 4}}, wantErr: ErrArchivePRIdentity},
 		{name: "no milestone", override: map[string]any{"milestone": nil}, wantErr: ErrArchivePRIdentity},
 		{name: "milestone number missing", override: map[string]any{"milestone": map[string]any{"title": "release/0.0.3"}}, wantErr: ErrIncomplete},

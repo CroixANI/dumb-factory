@@ -319,7 +319,7 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 	t.Run("ambiguous across pages despite incomplete candidate", func(t *testing.T) {
 		original := items[1]
 		incomplete := archivePRFixture(2)
-		incomplete["head"] = map[string]any{"ref": "spec/archive-milestone-3", "repo": nil}
+		incomplete["head"] = map[string]any{"ref": "spec/archive-milestone-3"}
 		items[1] = incomplete
 		t.Cleanup(func() { items[1] = original })
 		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
