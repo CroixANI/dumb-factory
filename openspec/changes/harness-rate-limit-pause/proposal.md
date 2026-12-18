@@ -1,5 +1,7 @@
 # Proposal
 
+Planned for `release/0.0.6` alongside [progress-and-cost-dashboard](../progress-and-cost-dashboard/proposal.md).
+
 ## Why
 
 Two slots retried the same exhausted Claude quota hundreds of times before the reported reset. A quota pause should preserve the current work and keep unrelated PR monitoring running.
@@ -8,7 +10,9 @@ Two slots retried the same exhausted Claude quota hundreds of times before the r
 
 - Recognize verified harness quota errors and wait until the reported reset. Use bounded backoff when the deadline is unknown.
 - Coordinate coder, review, fix and archive calls sharing a provider. Resume on the configured provider and preserve the logical review round.
-- Record safe pause and recovery events for operators. A future HTML dashboard can display those transitions.
+- Retain conflict repair work across a pause and recheck ownership before resuming.
+- Emit safe provider transitions for the 0.0.6 dashboard. Keep scheduling independent of the telemetry writer.
+- Under `--once`, fail the batch without waiting for quota recovery and print the final summary after cleanup.
 
 ## Capabilities
 

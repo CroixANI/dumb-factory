@@ -20,17 +20,16 @@ This document tracks the planned release order after **`release/0.0.5`**, linkin
 
 All releases follow the [design principles](../README.md#design-principles). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
 
-### Provider quota pauses (proposed, release unassigned)
-- [OpenSpec proposal](../openspec/changes/harness-rate-limit-pause/proposal.md) for shared, cancellable waits and automatic recovery on the configured provider.
-
-### 1. `release/0.0.6` — Progress Streaming, Telemetry Store & Cost Dashboard *(Ideas 5 + 6)*
-- **OpenSpec:** [openspec/changes/progress-and-cost-dashboard/](../openspec/changes/progress-and-cost-dashboard/proposal.md)
+### 1. `release/0.0.6` — Progress Streaming, Telemetry Store, Cost Dashboard & Provider Quota Pauses
+- **OpenSpec:** [Progress and cost dashboard](../openspec/changes/progress-and-cost-dashboard/proposal.md) and [provider quota pauses](../openspec/changes/harness-rate-limit-pause/proposal.md)
 - **Scope:**
   - Enforce one local factory per repository. Parallel slots feed a single telemetry writer. A duplicate launch reports the last recorded slot status and warns if the heartbeat is stale.
   - Store per-run JSON summaries and JSONL events outside worktrees. Track live stages, streaming progress, tokens, USD costs and step durations across restarts.
   - Record blueprint, stage, worker and attempt identifiers for the built-in workflow before introducing configurable graphs.
   - Self-contained embedded HTML dashboard (`go:embed`) updated atomically as static `dashboard.html` on every transition and optionally served live via `--ui <addr>`.
-  - Future dashboard enhancement after provider quota events are available — show a pause notification, affected provider, local reset time, countdown and recovery. Keep static snapshots timestamped.
+  - In continuous mode, pause calls to an exhausted provider across slots. Retain worktrees and review rounds, keep monitoring other PRs and resume on the configured provider. Under `--once`, report failure without waiting for a reset.
+  - Show provider pauses, local reset times when known, next attempts and recovery. The live dashboard counts down to the next attempt. Offline snapshots show the observation time.
+  - Keep transcripts unique across repositories, bound stream processing memory and distinguish absent metrics from measured zeros. Verify the final `--once` summary after cleanup and build all five release targets in PR CI.
 
 ### 2. `release/0.0.7` — Persistent Slot Worktrees for Large Repos *(Idea 9)*
 - **OpenSpec:** [openspec/changes/persistent-slot-worktrees/](../openspec/changes/persistent-slot-worktrees/proposal.md)

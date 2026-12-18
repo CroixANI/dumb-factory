@@ -45,12 +45,27 @@ On contention, read `state.json` once locally and print a concise diagnostic to 
 
 Treat a heartbeat age in [0, 30] seconds as recent. Older data may indicate a stalled writer or storage failure. Missing, invalid, future-dated, stopped or wrong-repository snapshots cannot describe the current owner. Report status unavailable in these cases. No timestamp or PID grants permission to bypass a lock. A successful lock acquisition always permits startup regardless of previous snapshot contents.
 
-### 2. Streaming harness progress (`stream-json` / `--json`)
-- Add `ProgressEvent{Turn int, Activity string, Timestamp time.Time}` and optional `OnProgress func(ProgressEvent)` on `SubprocessCoder` and `SubprocessReviewer`.
-- For `claude` and `agy`, support reading NDJSON lines from `--output-format stream-json --verbose` (extracting assistant/tool activity events into `OnProgress` while decoding the final `"type":"result"` envelope for `structured_output`, `usage.input_tokens`, `usage.output_tokens`, `total_cost_usd`, and still recording every raw line into the per-run transcript file!).
-- For `codex`, read `--json` JSONL events on stdout while still reading final structured JSON from `-o <outFile>`.
+### 2. Streaming harness progress
 
-### 3. Unified embedded dashboard (`internal/dashboard`)
+Use a separate decoder for each provider behind an optional `OnProgress` callback on both coder and reviewer. Forward bounded activity labels, turns and timestamps. Keep prompts, tool arguments and raw diagnostics out of telemetry. Pass verified failures to quota detection before returning a generic process or parse error.
+
+- Claude uses `--output-format stream-json --verbose`. Decode the terminal `type=result` envelope, including `structured_output`, usage and cost when present.
+- Antigravity uses `--output-format stream-json`. Preserve the existing large-prompt stdin transport with `--input-format stream-json`. Read the nested `result` of the terminal `event=result` record. Keep status and denied-action checks.
+- Codex uses `--json` for progress and usage. Read the final structured payload from the private `-o` file before removing it. Progress cannot stand in for a missing final payload.
+
+Reserve an exclusive private file under `log_dir` for each invocation, even before a run ID is available. Stream both output channels to the transcript as they arrive. Bound line, final payload and diagnostic buffers independently of total output. Drain oversized lines and keep reading after transcript write errors. Warn on log failure. Ignore unknown progress events, but fail closed on an invalid, missing, oversized or contradictory final result. Preserve cancellation and subprocess deadlines.
+
+Use optional numeric fields for input tokens, output tokens and USD cost. Aggregate known samples separately per metric and publish measured and eligible counts. Keep all-missing totals unknown. Count each invocation once, including retries with reported usage.
+
+### 3. Quota events and shutdown
+
+Consume the provider coordinator's sanitized transitions through the single writer. Keep provider state separate from run history. A pause can affect several slots and does not finish a run. Keep the interrupted stage and logical review round, with a new attempt on each invocation. Record wait time separately from active execution. Rebuild historical events without reinstating process-local pauses on restart.
+
+Render provider changes in both views. The served page refreshes status and counts down to the next attempt. An expired timer alone never signals recovery. The offline file shows times as observed. Heartbeats alone never regenerate HTML.
+
+On normal `--once` completion, drain workers, stop HTTP and heartbeat activity, flush the writer, finish runtime cleanup and release ownership before printing the final batch summary. Keep startup failures and signal cancellation distinct from completed batches.
+
+### 4. Unified embedded dashboard (`internal/dashboard`)
 - Single embedded HTML template (`//go:embed template.html`) rendered via `html/template` (or embedded JSON payload hydrated by vanilla JS with auto-refresh when served over `--ui`). Give concurrent live dashboards different listen addresses. Escape untrusted text, exclude raw transcripts and timestamp each snapshot.
 - Static file written atomically (`dashboard.html.tmp` -> `os.Rename`) so browsers never see partial HTML.
 - Optional `--ui <addr>` starts a `http.Server` bound only to the requested address and calls `srv.Shutdown` during graceful shutdown.

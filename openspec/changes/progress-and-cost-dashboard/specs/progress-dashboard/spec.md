@@ -28,3 +28,16 @@ The system SHALL support an optional `--ui <addr>` CLI flag (e.g. `--ui 127.0.0.
 #### Scenario: HTTP server disabled by default
 - **WHEN** `--ui` is omitted
 - **THEN** `dumb-factory` binds no network ports and only maintains the static `dashboard.html` file
+
+### Requirement: Provider availability and metric coverage
+The dashboard and read-only status API SHALL expose sanitized provider availability and measured sample counts for each usage metric.
+
+#### Scenario: Shared pause and recovery
+- **WHEN** several slots wait on the same provider
+- **THEN** the live view shows one notice for that provider, affected slots, local reset time if known and a countdown to the next attempt
+- **AND** the notice reflects deadline extensions and remains pending until recovery is reported
+- **AND** an offline snapshot shows the observation time and absolute deadlines without implying live recovery
+
+#### Scenario: Unknown cost
+- **WHEN** only some invocations report cost or tokens
+- **THEN** the dashboard and API identify partial totals and distinguish unknown values from measured zeros

@@ -46,3 +46,20 @@ The factory SHALL emit structured pause, deadline change, retry and recovery eve
 #### Scenario: Shared pause in two slots
 - **WHEN** both slots observe the same quota window
 - **THEN** the operator sees one pause transition with provider, affected role and next attempt time, followed by a recovery event after successful resumption
+
+#### Scenario: Deadline changes and recovery probes
+- **WHEN** the coordinator extends a pause, admits a probe or observes recovery
+- **THEN** it emits one event per transition with the UTC observation time, provider, role, reason category and applicable next attempt and reset timestamps
+- **AND** unavailable telemetry cannot delay a probe or change scheduling
+
+### Requirement: Conflict repair across a provider pause
+In continuous mode the factory SHALL preserve interrupted issue and archive conflict repairs across a quota pause, including work begun during idle reconciliation.
+
+#### Scenario: Safe continuation
+- **WHEN** quota interrupts a repair with a merge in progress
+- **THEN** retain the worktree, partial edits and remaining repair budget, revalidate ownership and eligibility and continue on the configured provider without repeating completed host actions
+- **AND** recheck mergeability against refreshed main before publishing
+
+#### Scenario: State changes while paused
+- **WHEN** the PR closes, merges or acquires an unexpected head during the pause
+- **THEN** stop the repair without pushing, requesting human attention for an unexpected head
