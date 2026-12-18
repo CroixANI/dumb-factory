@@ -505,6 +505,63 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 	})
 }
 
+func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
+	pr := testArchivePR(testPRURL, 2)
+	open := snap("CONFLICTING", "OPEN", pr.HeadSHA)
+	open.HeadRefName = pr.Branch
+	open.MilestoneNumber = pr.MilestoneNumber
+	open.URLVerified = true
+	for _, tc := range []struct {
+		name             string
+		change           func(*runner.PRSnapshot)
+		confirmationOpen bool
+		want             monitorOutcome
+	}{
+		{name: "verified merge", want: monitorMerged},
+		{name: "different SHA merged", want: monitorEscalated,
+			change: func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
+		{name: "milestone changed before merge", want: monitorEscalated,
+			change: func(s *runner.PRSnapshot) { s.MilestoneNumber++ }},
+		{name: "merge unconfirmed", confirmationOpen: true, want: monitorEscalated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged := open
+			merged.State = "MERGED"
+			if tc.change != nil {
+				tc.change(&merged)
+			}
+			e := newRepairEnv(pr.HeadSHA, pr.HeadSHA)
+			e.coderErrs = []error{quotaErr(time.Time{})}
+			p := newPausedRepair(e, pr.URL)
+			p.branch = pr.Branch
+			p.snapFn = func(int) (runner.PRSnapshot, error) { return merged, nil }
+			confirmation := merged
+			if tc.confirmationOpen {
+				confirmation = open
+			}
+			s := &scriptedMonitor{snaps: []runner.PRSnapshot{open, confirmation}}
+			m := s.monitor(pr.HeadSHA)
+			m.branch = pr.Branch
+			m.validateSnapshot = func(snap runner.PRSnapshot) error {
+				return verifyArchiveSnapshot(pr, snap, m.state.expectedHead)
+			}
+			s.action = func(_ int, snap runner.PRSnapshot) conflictAction {
+				p.prRepairState = m.state
+				return resolvePublishedConflict(context.Background(), discardLogger(), p.conflictRepairer, snap, false, nil, nil)
+			}
+
+			if got := m.run(context.Background()); got != tc.want {
+				t.Errorf("outcome = %v, want %v", got, tc.want)
+			}
+			if s.reads != 2 || s.conflicts != 1 || p.reads != 1 || len(p.waits) != 1 ||
+				len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(s.reports) != 0 {
+				t.Errorf("monitor reads=%d, conflicts=%d, reports=%v, repair actions=%s; want one paused repair, a confirmation read, and no writes",
+					s.reads, s.conflicts, s.reports, p.actions())
+			}
+		})
+	}
+}
+
 // TestReviewLoopConflictRepairAcrossPause checks the repair inside the review
 // loop: a quota pause during the conflict repair keeps the round, posts no
 // extra comment, leaves the repair budget alone and then reviews the pushed

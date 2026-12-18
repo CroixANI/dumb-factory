@@ -158,6 +158,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		return d
 	}
 	pausedLogged := false
+	confirmTerminal := false
 
 	for {
 		if ctx.Err() != nil {
@@ -185,6 +186,9 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			return monitorClosed
 		case ctx.Err() != nil:
 			continue
+		case confirmTerminal:
+			logger.Warn("could not confirm terminal PR state after conflict repair", "state", snap.State, "err", err)
+			return monitorEscalated
 		}
 		if err == nil && m.state.expectedHead == "" && m.matchesBranch(snap) {
 			m.state.expectedHead = snap.HeadSHA
@@ -215,6 +219,12 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			}
 		default:
 			if action, done := m.conflict(ctx, logger, snap); done {
+				if m.validateSnapshot != nil && (action.outcome == monitorMerged || action.outcome == monitorClosed) {
+					// The repair may have stopped on a terminal state during
+					// a quota pause. Confirm it through the monitor's validator.
+					confirmTerminal = true
+					continue
+				}
 				if action.escalate != "" && m.report != nil && ctx.Err() == nil {
 					m.report(ctx, action.escalate)
 				}
