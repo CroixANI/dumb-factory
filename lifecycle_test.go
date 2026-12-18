@@ -567,6 +567,40 @@ func TestLifecycleSkipsMilestoneWithClosedOrMissingListedState(t *testing.T) {
 	}
 }
 
+func TestLifecycleSkipsArchiveWhenInitialMilestoneIssuesAreIneligible(t *testing.T) {
+	cases := map[string][]github.Issue{
+		"new open task": {task(10, "CLOSED", ""), task(11, "OPEN", "")},
+		"missing state": {task(10, "CLOSED", ""), task(11, "", "")},
+		"empty list":    {},
+	}
+	for name, issues := range cases {
+		t.Run(name, func(t *testing.T) {
+			ms := completeMilestone()
+			f := &fakeLifecycle{
+				milestones:      []github.MilestoneInfo{ms},
+				milestoneIssues: map[string][]github.Issue{ms.Title: issues},
+				existing:        map[string]bool{"lifecycle-auto": true},
+			}
+			m := f.manager(t, false, true, true)
+			m.deps.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
+				t.Fatal("unexpected Milestone refresh for an ineligible issue list")
+				return github.MilestoneInfo{}, nil
+			}
+			m.deps.findArchivePR = func(context.Context, int) (string, error) {
+				t.Fatal("unexpected archive PR lookup for an ineligible issue list")
+				return "", nil
+			}
+			if got := m.onIdle(context.Background()); got != (idleResult{}) || len(m.cooldowns) != 0 {
+				t.Errorf("onIdle = %+v, cooldowns = %v, want a skip", got, m.cooldowns)
+			}
+			if f.issuesCalls != 1 || f.syncs != 0 || f.archiveRuns != 0 || len(f.closedMilestones) != 0 {
+				t.Errorf("issue listings=%d, syncs=%d, archive runs=%d, closed Milestones=%v",
+					f.issuesCalls, f.syncs, f.archiveRuns, f.closedMilestones)
+			}
+		})
+	}
+}
+
 func TestLifecycleRecheckSkipsChangedMilestone(t *testing.T) {
 	closed := completeMilestone()
 	closed.State = "closed"

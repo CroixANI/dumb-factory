@@ -286,8 +286,7 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleRes
 	return result
 }
 
-// errMilestoneIneligible marks a refreshed Milestone that must not be closed
-// in this pass (closed, renamed or no longer complete).
+// errMilestoneIneligible marks a Milestone that must be skipped in this pass.
 var errMilestoneIneligible = errors.New("milestone no longer eligible for closure")
 
 // reconcileMilestone archives active OpenSpec changes (when enabled) and
@@ -302,10 +301,14 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 	if m.autoArchiveOpenSpec {
 		refs, active, err := m.activeChanges(ctx, ms)
 		referenced = refs
-		if err != nil {
-			if errors.Is(err, context.Canceled) {
-				return idleResult{}
-			}
+		switch {
+		case err == nil:
+		case errors.Is(err, context.Canceled):
+			return idleResult{}
+		case errors.Is(err, errMilestoneIneligible):
+			logger.Info("lifecycle: milestone issues changed before archive; leaving it open", "reason", err)
+			return idleResult{}
+		default:
 			return m.failMilestone(logger, "lifecycle: failed to resolve active OpenSpec changes", err, ms.Number)
 		}
 		if len(active) > 0 {
@@ -463,13 +466,15 @@ func milestoneIssueEligibility(issues []github.Issue) error {
 	return nil
 }
 
-// activeChanges returns the OpenSpec changes referenced by ms (description and
-// Feature bodies) and the subset that still exists under openspec/changes/ on
-// origin/main.
+// activeChanges checks the listed issues before resolving referenced OpenSpec
+// changes and the subset that still exists on origin/main.
 func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.MilestoneInfo) (referenced, active []string, err error) {
 	issues, err := m.deps.listMilestoneIssues(ctx, ms)
 	if err != nil {
 		return nil, nil, fmt.Errorf("list milestone issues: %w", err)
+	}
+	if err := milestoneIssueEligibility(issues); err != nil {
+		return nil, nil, err
 	}
 	referenced = milestoneChangeReferences(ms, issues)
 	if len(referenced) == 0 {
