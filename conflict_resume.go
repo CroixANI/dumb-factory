@@ -288,18 +288,27 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 	if delay <= 0 {
 		delay = reconcileUnknownRetry
 	}
-	matches := func(snap runner.PRSnapshot) bool {
-		return c.matchesListedSource(pr, snap) && eligibleForIdleRepair(pr, snap)
+	matchesSource := func(snap runner.PRSnapshot) bool {
+		return matchesLivePRSource(c.repo, pr.Number, pr.HeadRef, snap)
 	}
 	for read := 1; ; read++ {
-		snap, err := state.readSnapshot(ctx, logger, sleep, matches, func(ctx context.Context) (runner.PRSnapshot, error) {
+		snap, err := state.readSnapshot(ctx, logger, sleep, func(snap runner.PRSnapshot) bool {
+			return matchesSource(snap) && eligibleForIdleRepair(pr, snap)
+		}, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return c.snapshot(ctx, c.repo, pr.URL)
 		})
-		if err != nil || ctx.Err() != nil {
+		if err != nil || ctx.Err() != nil || !matchesSource(snap) {
 			return snap, err
 		}
-		if snap.MergeableKnown() || !matches(snap) || read >= reconcileUnknownReads ||
+		state.confirmHead(snap.HeadSHA)
+		if !eligibleForIdleRepair(pr, snap) ||
 			state.externalHead != "" || compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) != idleHeadMatches {
+			return snap, nil
+		}
+		if state.expectedHead == "" {
+			state.expectedHead = snap.HeadSHA
+		}
+		if snap.MergeableKnown() || read >= reconcileUnknownReads {
 			return snap, nil
 		}
 		if err := sleep(ctx, delay); err != nil {
@@ -382,7 +391,7 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		return conflictAction{}, ctx.Err()
 	}
 	// An ineligible snapshot can bypass the post-push retry in readSnapshot.
-	if !c.matchesListedSource(pr, snap) || state.isPreviousHead(snap.HeadSHA) {
+	if !matchesLivePRSource(c.repo, pr.Number, pr.HeadRef, snap) || state.isPreviousHead(snap.HeadSHA) {
 		return conflictAction{}, nil
 	}
 	switch compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) {
@@ -393,6 +402,7 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	case idleHeadChangedExternally:
 		if state.externalHead == "" {
 			state.externalHead = snap.HeadSHA
+			state.externalHeadBranch = snap.HeadRefName
 			logger.Warn("conflict monitor: PR head changed outside dumb-factory; repair blocked",
 				"listed", pr.HeadSHA, "expected", state.expectedHead, "observed", snap.HeadSHA)
 		}
@@ -406,8 +416,10 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		if !snap.Conflicting() || state.externalHeadReported {
 			return conflictAction{}, nil
 		}
-		state.externalHeadReported = true
-		if c.report != nil && ctx.Err() == nil {
+		if ctx.Err() != nil {
+			return conflictAction{}, ctx.Err()
+		}
+		if c.report != nil && state.claimExternalHeadReport() {
 			c.report(ctx, pr.URL, conflictUnsafe)
 		}
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil

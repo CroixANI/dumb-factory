@@ -22,24 +22,29 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 	return attributed && matchesIdlePR(c.repo, pr.Number, pr.URL)
 }
 
-// matchesListedSource confirms a live PR and its source branch before the
-// reconciler uses its head as evidence of an external change.
-func (c *conflictReconciler) matchesListedSource(pr github.PullRequest, snap runner.PRSnapshot) bool {
-	return snap.URLVerified && snap.Number == pr.Number && matchesIdlePR(c.repo, pr.Number, snap.URL) &&
+// matchesLivePRSource confirms the identity and source of a live PR.
+func matchesLivePRSource(repo string, number int, branch string, snap runner.PRSnapshot) bool {
+	return snap.URLVerified && snap.Number == number && matchesIdlePR(repo, number, snap.URL) &&
 		strings.EqualFold(snap.State, "OPEN") && !snap.IsMerged() &&
-		snap.SameRepo && snap.HeadRefName == pr.HeadRef && runner.IsFullCommitSHA(snap.HeadSHA)
+		snap.SameRepo && branch != "" && snap.HeadRefName == branch && runner.IsFullCommitSHA(snap.HeadSHA)
 }
 
 // eligibleForIdleRepair checks repair eligibility for a PR with a confirmed source.
 func eligibleForIdleRepair(pr github.PullRequest, snap runner.PRSnapshot) bool {
+	currentLabels, eligible := readyRepairLabels(snap)
+	listedLabels, _ := idleRepairLabels(pr.Labels)
+	return eligible && maps.Equal(listedLabels, currentLabels)
+}
+
+// readyRepairLabels verifies current Ready status and label evidence,
+// including attribution and automation holds.
+func readyRepairLabels(snap runner.PRSnapshot) (map[string]struct{}, bool) {
 	if !snap.DraftKnown || snap.IsDraft || snap.BaseRefName != "main" ||
 		!snap.LabelsComplete || automationHeld(snap) ||
 		!idleArchiveMatchesMilestone(snap.HeadRefName, snap.MilestoneNumber) {
-		return false
+		return nil, false
 	}
-	listedLabels, _ := idleRepairLabels(pr.Labels)
-	currentLabels, attributed := idleRepairLabels(snap.Labels)
-	return attributed && maps.Equal(listedLabels, currentLabels)
+	return idleRepairLabels(snap.Labels)
 }
 
 type idleHeadStatus int
