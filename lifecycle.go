@@ -168,13 +168,11 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 		if len(closure.children) == 0 {
 			switch {
 			case len(closure.foreignOpen) > 0:
-				logger.Info("lifecycle: feature still has open sub-issues in other repositories",
+				logger.Info("lifecycle: feature has sub-issues in other repositories without confirmed closure",
 					"feature", feature.Number, "open_children", closure.foreignOpen)
 			case len(closure.localOpen) > 0:
-				logger.Info("lifecycle: feature still has open child tasks",
+				logger.Info("lifecycle: feature has local child tasks without confirmed closure",
 					"feature", feature.Number, "open_children", closure.localOpen)
-			case closure.foreignOnly:
-				logger.Info("lifecycle: feature has only sub-issues in other repositories; skipping", "feature", feature.Number)
 			default:
 				logger.Info("lifecycle: feature has no child tasks; skipping", "feature", feature.Number)
 			}
@@ -200,58 +198,59 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 }
 
 type featureClosure struct {
-	children    []int // local children to report when closure is allowed
+	children    []string // child references to report when closure is allowed
 	localOpen   []int
 	foreignOpen []string
-	foreignOnly bool
 }
 
 func evaluateFeatureClosure(feature github.Issue, issues []github.Issue, byNumber map[int]github.Issue, native []github.RelatedIssue, owner, repo string) featureClosure {
 	var local []int
-	var foreignOpen []string
-	nativeOpen := make(map[int]bool)
-	hasForeign := false
+	localBlocked := make(map[int]bool)
+	foreignBlocked := make(map[string]bool)
 	for _, sub := range native {
+		closed := strings.EqualFold(sub.State, "CLOSED")
 		if sub.InRepo(owner, repo) {
 			local = append(local, sub.Number)
-			if sub.IsOpen() {
-				nativeOpen[sub.Number] = true
-			}
-			continue
-		}
-		hasForeign = true
-		if !strings.EqualFold(sub.State, "CLOSED") {
-			foreignOpen = append(foreignOpen, sub.Ref(owner, repo))
+			localBlocked[sub.Number] = localBlocked[sub.Number] || !closed
+		} else {
+			ref := strings.ToLower(sub.Ref(owner, repo))
+			foreignBlocked[ref] = foreignBlocked[ref] || !closed
 		}
 	}
-	children := github.ExtractFeatureChildTasks(feature, issues, local)
-	// Preserve the local-child requirement even when all foreign children are closed.
-	switch {
-	case len(children) == 0:
-		return featureClosure{foreignOnly: hasForeign}
-	case len(foreignOpen) > 0:
+	var foreignRefs, foreignOpen []string
+	for ref, blocked := range foreignBlocked {
+		if blocked {
+			foreignOpen = append(foreignOpen, ref)
+		}
+		foreignRefs = append(foreignRefs, ref)
+	}
+	if len(foreignOpen) > 0 {
+		sort.Strings(foreignOpen)
 		return featureClosure{foreignOpen: foreignOpen}
 	}
+
+	localChildren := github.ExtractFeatureChildTasks(feature, issues, local)
 	var localOpen []int
-	for _, n := range children {
-		if nativeOpen[n] || !strings.EqualFold(byNumber[n].State, "CLOSED") {
+	for _, n := range localChildren {
+		if localBlocked[n] || !strings.EqualFold(byNumber[n].State, "CLOSED") {
 			localOpen = append(localOpen, n)
 		}
 	}
 	if len(localOpen) > 0 {
 		return featureClosure{localOpen: localOpen}
 	}
-	return featureClosure{children: children}
+	sort.Strings(foreignRefs)
+	children := make([]string, 0, len(localChildren)+len(foreignRefs))
+	for _, n := range localChildren {
+		children = append(children, "#"+strconv.Itoa(n))
+	}
+	return featureClosure{children: append(children, foreignRefs...)}
 }
 
 // featureCloseComment builds the summary comment posted on a closed Feature.
-func featureCloseComment(children []int) string {
-	refs := make([]string, len(children))
-	for i, n := range children {
-		refs[i] = "- #" + strconv.Itoa(n)
-	}
+func featureCloseComment(children []string) string {
 	return "All child tasks of this Feature are closed:\n\n" +
-		strings.Join(refs, "\n") +
+		"- " + strings.Join(children, "\n- ") +
 		"\n\nClosed automatically by dumb-factory."
 }
 
