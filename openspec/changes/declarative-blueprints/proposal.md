@@ -8,7 +8,7 @@ Today the PR lifecycle determines when to run an agent and how to interpret its 
 
 - Offer an opt-in, versioned JSON blueprint with named stages, workers, typed results and bounded transitions. Keep the existing workflow as the default.
 - Run agent stages through the existing harness adapters. Go executes host actions and waits for human decisions.
-- Reuse the [embedded skills](../repo-init-and-embedded-skills/proposal.md) and [telemetry identifiers](../progress-and-cost-dashboard/proposal.md). Follow the [Open Factory design notes](../../../docs/open-factory-spec.md).
+- Reuse the [embedded skills](../repo-init-and-embedded-skills/proposal.md) and [telemetry identifiers](../archive/2026-12-18-progress-and-cost-dashboard/proposal.md). Follow the [Open Factory design notes](../../../docs/open-factory-spec.md).
 
 ## Capabilities
 
