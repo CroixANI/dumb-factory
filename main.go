@@ -219,7 +219,7 @@ func run() int {
 	repair.tele = tele
 	recoveredRepair := *repair
 	recoveredRepair.attributed = true
-	recoveredRepair.report = newConflictReporter(logger, runner.FetchPRSnapshot, runner.CommentPR, runner.AddPRLabel)
+	recoveredRepair.report = newConflictReporter(logger, hostPRWrites)
 
 	merged := make(map[int]int)
 	p := &pool{
@@ -249,9 +249,10 @@ func run() int {
 		listOpen: func(ctx context.Context) ([]github.PullRequest, error) {
 			return github.ListOpenPRs(ctx, owner, repo)
 		},
-		snapshot: runner.FetchPRSnapshot,
-		repair:   recoveredRepair.repair,
-		report:   recoveredRepair.report,
+		snapshot:   runner.FetchPRSnapshot,
+		branchHead: fetchBranchHead,
+		repair:     recoveredRepair.repair,
+		report:     reconcilerReport(logger, cfg.Repo, recoveredRepair.report),
 	}
 	idle := []func(context.Context) idleResult{reconciler.onIdle}
 	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair, gate); lm.enabled() {
@@ -933,7 +934,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return workFailed
 	default:
 		if suppliedPR != nil {
-			report := newConflictReporter(logger, repairer.snapshot, runner.CommentPR, runner.AddPRLabel)
+			report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
 			report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
 			return workEscalated
 		}
@@ -1074,7 +1075,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 // returned to Draft and reviewed again before Ready.
 func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
 	repo := w.cfg.Repo
-	report := newConflictReporter(logger, repairer.snapshot, runner.CommentPR, runner.AddPRLabel)
+	report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
 	return &mergeMonitor{
 		repo:   repo,
 		prURL:  prURL,
@@ -1086,7 +1087,8 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			co, err := runner.VerifyCheckout(ctx, dir, repo, branch)
 			return co.HeadSHA, err
 		},
-		snapshot: runner.FetchPRSnapshot,
+		snapshot:   runner.FetchPRSnapshot,
+		branchHead: fetchBranchHead,
 		onConflict: func(ctx context.Context, _ runner.PRSnapshot) conflictAction {
 			action := resolvePublishedConflict(ctx, logger, repairer, reviewEnabled(w.cfg), runner.DraftPR,
 				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
@@ -1098,8 +1100,12 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			}
 			return action
 		},
-		report: func(ctx context.Context, reason escalationReason) {
-			report(ctx, repairer.publication(), repairer.expectedHead, reason)
+		report: func(ctx context.Context, head string, reason escalationReason) bool {
+			if repairer.externalHead != "" {
+				_, number, _ := runner.ParsePRURL(prURL)
+				return reportExternalConflict(ctx, logger, repo, prURL, number, branch, head, nil)
+			}
+			return report(ctx, repairer.publication(), head, reason)
 		},
 	}
 }
@@ -1152,7 +1158,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		},
 		comment:  runner.CommentPR,
 		ready:    runner.ReadyPR,
-		addLabel: runner.AddPRLabel,
+		addLabel: runner.AddPRLabelIf,
 		push:     runner.PushBranch,
 		checkoutHead: func(ctx context.Context, repo, workDir, branch string) (string, error) {
 			co, err := runner.VerifyCheckout(ctx, workDir, repo, branch)

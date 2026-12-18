@@ -61,7 +61,10 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 			}
 			return s.action(s.conflicts, sn)
 		},
-		report: func(_ context.Context, r escalationReason) { s.reports = append(s.reports, r) },
+		report: func(_ context.Context, _ string, r escalationReason) bool {
+			s.reports = append(s.reports, r)
+			return true
+		},
 		sleep: func(ctx context.Context, d time.Duration) error {
 			s.sleeps = append(s.sleeps, d)
 			return ctx.Err()
@@ -346,7 +349,7 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		},
 		sleep:  func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 		repair: published.repair,
-		report: func(_ context.Context, _ publishedPR, _ string, reason escalationReason) bool {
+		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
 			return true
 		},
@@ -422,7 +425,7 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 			return idleSnapshot(pr, "CONFLICTING"), nil
 		},
 		repair: p.repair,
-		report: func(_ context.Context, _ publishedPR, _ string, reason escalationReason) bool {
+		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
 			return true
 		},
@@ -688,8 +691,8 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 			repaired = append(repaired, s.URL)
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
-		report: func(_ context.Context, pr publishedPR, _ string, _ escalationReason) bool {
-			reported = append(reported, pr.url)
+		report: func(_ context.Context, snap runner.PRSnapshot, _ escalationReason, _ bool) bool {
+			reported = append(reported, snap.URL)
 			return true
 		},
 	}
@@ -723,7 +726,7 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictRepairsExhausted}, nil
 		},
-		report: func(_ context.Context, _ publishedPR, _ string, r escalationReason) bool {
+		report: func(_ context.Context, _ runner.PRSnapshot, r escalationReason, _ bool) bool {
 			reported = append(reported, r)
 			return true
 		},
@@ -790,7 +793,7 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 					return idleSnapshot(pr, "CONFLICTING"), nil
 				},
 				repair: published.repair,
-				report: func(context.Context, publishedPR, string, escalationReason) bool {
+				report: func(context.Context, runner.PRSnapshot, escalationReason, bool) bool {
 					t.Error("attempted to report repair after shutdown")
 					return true
 				},

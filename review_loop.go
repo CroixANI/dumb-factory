@@ -96,8 +96,8 @@ type reviewLoop struct {
 	comment func(ctx context.Context, repo, prURL, body string) error
 	// ready promotes a Draft PR (runner.ReadyPR).
 	ready func(ctx context.Context, repo, prURL string) error
-	// addLabel labels a PR (runner.AddPRLabel).
-	addLabel func(ctx context.Context, repo, prURL, label string) error
+	// addLabel labels a PR after guard passes (runner.AddPRLabelIf).
+	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
 	// push verifies the fix checkout and returns the SHA it pushed.
 	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
 	// checkoutHead returns the clean local HEAD of the expected branch.
@@ -564,8 +564,8 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 		head = l.conflicts.expectedHead
 	}
 	allowExternal := reason == headUnverified || reason == headChanged || reason == pauseHeadMoved || reason == conflictUnsafe
-	reportedHead, err := pr.escalationHead(ctx, l.snapshot, head, allowExternal)
-	if ctx.Err() != nil || err != nil {
+	check := pr.escalationCheck(l.snapshot, head, allowExternal)
+	if err := check(ctx); ctx.Err() != nil || err != nil {
 		return l.escalationBlocked(ctx, logger, err)
 	}
 	note := fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
@@ -581,10 +581,19 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 			l.writeFailed = true
 		}
 	}
-	if _, err := pr.escalationHead(ctx, l.snapshot, reportedHead, false); ctx.Err() != nil || err != nil {
-		return l.escalationBlocked(ctx, logger, err)
+	if ctx.Err() != nil {
+		return l.escalationBlocked(ctx, logger, ctx.Err())
 	}
-	if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel); err != nil {
+	// The check runs again after the label is prepared, right before it is attached.
+	var blocked error
+	guard := func(ctx context.Context) error {
+		blocked = check(ctx)
+		return blocked
+	}
+	if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel, guard); err != nil {
+		if blocked != nil {
+			return l.escalationBlocked(ctx, logger, blocked)
+		}
 		if l.handedOff() && errors.Is(err, context.Canceled) {
 			return reviewCanceled
 		}

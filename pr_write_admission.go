@@ -65,22 +65,34 @@ func (p publishedPR) admit(s runner.PRSnapshot, head string) error {
 	return nil
 }
 
-// escalationHead verifies a fresh snapshot and returns the head it admitted.
-// A report can describe an external change after the other checks pass.
-func (p publishedPR) escalationHead(ctx context.Context, read func(context.Context, string, string) (runner.PRSnapshot, error), head string, allowExternal bool) (string, error) {
-	snap, err := readPRSnapshot(ctx, p, read)
-	if err != nil {
-		return "", err
+// escalationCheck returns a check that rereads the PR and admits one write of
+// an escalation. A changed head is itself a reason to escalate when
+// allowExternal is set, but only on the first admission: later writes
+// require the head that admission saw. An empty head adopts the first read.
+func (p publishedPR) escalationCheck(read func(context.Context, string, string) (runner.PRSnapshot, error), head string, allowExternal bool) func(context.Context) error {
+	pinned := ""
+	return func(ctx context.Context) error {
+		snap, err := readPRSnapshot(ctx, p, read)
+		if err != nil {
+			return err
+		}
+		want, tolerate := head, allowExternal
+		if pinned != "" {
+			want, tolerate = pinned, false
+		}
+		if want == "" {
+			want = snap.HeadSHA
+		}
+		err = p.admit(snap, want)
+		var mismatch *runner.HeadMismatchError
+		if tolerate && errors.As(err, &mismatch) {
+			err = nil
+		}
+		if err == nil && pinned == "" {
+			pinned = snap.HeadSHA
+		}
+		return err
 	}
-	if head == "" {
-		head = snap.HeadSHA
-	}
-	err = p.admit(snap, head)
-	var mismatch *runner.HeadMismatchError
-	if allowExternal && errors.As(err, &mismatch) {
-		err = nil
-	}
-	return snap.HeadSHA, err
 }
 
 // readPRSnapshot honors cancellation even if the snapshot reader succeeds.

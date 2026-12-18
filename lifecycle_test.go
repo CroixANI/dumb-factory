@@ -530,7 +530,7 @@ esac
 		{name: "PR excluded from count", wantWait: true, wantChanged: true},
 		{name: "PR included in count", openCount: 1, wantWait: true, wantChanged: true},
 		{name: "merge remains observable without labels", labels: "null", wantWait: true, wantChanged: true},
-		{name: "observe a verified PR with an external head hold", external: true, wantWait: true, wantChanged: true},
+		{name: "external head alone cannot close a milestone", external: true, wantWait: true, wantFailed: true},
 		{name: "actual open issue despite matching PR", openCount: 1, newIssue: true},
 		{name: "head moved before repair", openCount: 1, wantWait: true, wantFailed: true,
 			change: func(s *runner.PRSnapshot) { s.State, s.HeadSHA = "OPEN", publishedSHA(1) }},
@@ -589,7 +589,7 @@ esac
 			registry := newPRRegistry()
 			if tt.external {
 				state := registry.acquire(pr.URL)
-				state.externalHead = pr.HeadSHA
+				state.externalHead, state.externalHeadBranch = pr.HeadSHA, pr.Branch
 				registry.release(pr.URL)
 			}
 			m := newLifecycleManager(cfg, "o", "r", dir, dir, time.Minute, nil, discardLogger(), registry, repair, nil)
@@ -719,13 +719,13 @@ esac
 		draft        bool
 		wantCalls    string
 	}{
-		{name: "eligible for both writes", wantCalls: "pr view\npr view\npr comment\npr view\nlabel list\nlabel create\npr edit\n"},
+		{name: "eligible for both writes", wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\npr edit\n"},
 		{name: "manual hold added during repair", duringRepair: snapshotJSON(2, held), wantCalls: "pr view\npr view\n"},
 		{name: "milestone changed during repair", duringRepair: snapshotJSON(3, attributed), wantCalls: "pr view\npr view\n"},
 		{name: "attribution removed during repair", duringRepair: snapshotJSON(2, "[]"), wantCalls: "pr view\npr view\n"},
 		{name: "attribution replaced during repair", duringRepair: snapshotJSON(2, `[{"name":"agent:codex"}]`), wantCalls: "pr view\npr view\n"},
-		{name: "hold added after comment", afterComment: snapshotJSON(2, held), wantCalls: "pr view\npr view\npr comment\npr view\n"},
-		{name: "attribution replaced after comment", afterComment: snapshotJSON(2, `[{"name":"agent:codex"}]`), wantCalls: "pr view\npr view\npr comment\npr view\n"},
+		{name: "hold added after comment", afterComment: snapshotJSON(2, held), wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\n"},
+		{name: "attribution replaced after comment", afterComment: snapshotJSON(2, `[{"name":"agent:codex"}]`), wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\n"},
 		{name: "recovered Draft is observed until merge", draft: true, wantCalls: "pr view\npr view\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -787,6 +787,133 @@ esac
 			}
 			if got := string(raw); got != tt.wantCalls {
 				t.Errorf("GitHub calls = %q, want %q", got, tt.wantCalls)
+			}
+		})
+	}
+}
+
+func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake gh requires /bin/sh")
+	}
+	const script = `#!/bin/sh
+set -eu
+printf '%s %s\n' "$1" "$2" >> "$ARCHIVE_CALLS"
+case "$1 $2" in
+  "pr view")
+    if [ -f "$ARCHIVE_COMMENTED" ]; then
+      printf '%s\n' "$ARCHIVE_AFTER_COMMENT"
+    elif [ -f "$ARCHIVE_VIEWED" ]; then
+      printf '%s\n' "$ARCHIVE_BEFORE_COMMENT"
+    else
+      : > "$ARCHIVE_VIEWED"
+      printf '%s\n' "$ARCHIVE_SNAPSHOT"
+    fi ;;
+  "pr comment") : > "$ARCHIVE_COMMENTED" ;;
+  "label list") printf '[]\n' ;;
+  "label create"|"pr edit") ;;
+  "api repos/o/r/git/ref/heads/spec%2Farchive-milestone-2") printf '%s\n' "$ARCHIVE_BRANCH_HEAD" ;;
+  *) exit 1 ;;
+esac
+`
+	pr := testArchivePR(testPRURL, 2)
+	expected, external := pr.HeadSHA, publishedSHA(1)
+	const attributed = `[{"name":"agent:claude"}]`
+	const held = `[{"name":"agent:claude"},{"name":"needs-human-review"}]`
+	const stopped = `[{"name":"agent:claude"},{"name":"automation-stopped"}]`
+	snapshot := func(head, state, labels string) string {
+		return fmt.Sprintf(`{"number":%d,"url":%q,"state":%q,"isDraft":false,"isCrossRepository":false,
+			"baseRefName":"main","headRefName":%q,"headRefOid":%q,"headRepository":{"name":"r"},
+			"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING","milestone":{"number":2},"labels":%s}`,
+			pr.Number, pr.URL, state, pr.Branch, head, labels)
+	}
+	conflict := snapshot(external, "OPEN", attributed)
+	rollback := snapshot(expected, "OPEN", attributed)
+	const confirmRef = "api repos/o/r/git/ref/heads/spec%2Farchive-milestone-2\n"
+	const writes = "pr view\npr comment\nlabel list\nlabel create\npr view\npr edit\n"
+	for _, tc := range []struct {
+		name, discovery, ref, initial, beforeComment, afterComment string
+		wantCalls, reenter                                         string
+		want                                                       runner.PROutcome
+		attempted                                                  bool
+	}{
+		{name: "external discovery", discovery: external, initial: conflict, wantCalls: "pr view\n" + writes + "pr view\n",
+			want: runner.PRClosed, reenter: snapshot(external, "OPEN", stopped), attempted: true},
+		{name: "stale discovery", discovery: expected, initial: conflict, wantCalls: "pr view\n" + writes,
+			want: runner.PRClosed, attempted: true},
+		{name: "hold after comment", discovery: external, initial: conflict, afterComment: snapshot(external, "OPEN", held),
+			wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\npr view\n", want: runner.PRClosed, reenter: conflict, attempted: true},
+		{name: "head changed before comment", discovery: external, initial: conflict, beforeComment: rollback,
+			wantCalls: "pr view\npr view\n", want: runner.PRClosed},
+		{name: "head changed after comment", discovery: external, initial: conflict, afterComment: rollback,
+			wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\n", want: runner.PRClosed, attempted: true},
+		{name: "held external conflict", discovery: external, initial: snapshot(external, "OPEN", held),
+			wantCalls: "pr view\n", want: runner.PRCanceled},
+		{name: "merged external head", discovery: external, initial: snapshot(external, "MERGED", attributed),
+			wantCalls: "pr view\n", want: runner.PRClosed},
+		{name: "merged expected head", discovery: external, initial: snapshot(expected, "MERGED", attributed),
+			wantCalls: "pr view\n", want: runner.PRMerged},
+		{name: "stale expected snapshot", discovery: expected, ref: external, initial: rollback,
+			wantCalls: "pr view\n" + confirmRef, want: runner.PRCanceled},
+		{name: "confirmed rollback", discovery: expected, ref: expected, initial: rollback,
+			wantCalls: "pr view\n" + confirmRef + writes, want: runner.PRClosed, attempted: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(dir, "calls")
+			t.Setenv("PATH", dir)
+			t.Setenv("ARCHIVE_CALLS", calls)
+			t.Setenv("ARCHIVE_VIEWED", filepath.Join(dir, "viewed"))
+			t.Setenv("ARCHIVE_COMMENTED", filepath.Join(dir, "commented"))
+			t.Setenv("ARCHIVE_SNAPSHOT", tc.initial)
+			t.Setenv("ARCHIVE_BRANCH_HEAD", tc.ref)
+			before := tc.initial
+			if tc.beforeComment != "" {
+				before = tc.beforeComment
+			}
+			after := tc.initial
+			if tc.afterComment != "" {
+				after = tc.afterComment
+			}
+			t.Setenv("ARCHIVE_BEFORE_COMMENT", before)
+			t.Setenv("ARCHIVE_AFTER_COMMENT", after)
+
+			registry := newPRRegistry()
+			state := registry.acquire(pr.URL)
+			state.expectedHead, state.externalHead, state.externalHeadBranch = expected, external, pr.Branch
+			registry.release(pr.URL)
+			discovered := pr
+			discovered.HeadSHA = tc.discovery
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if tc.want == runner.PRCanceled {
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+				defer cancel()
+			}
+			// No repair dependencies are supplied: the external hold must block repair.
+			if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, discardLogger(), registry, nil); got != tc.want {
+				t.Fatalf("archive wait = %v, want %v", got, tc.want)
+			}
+			state = registry.acquire(pr.URL)
+			if state.expectedHead != expected || state.externalHeadReported != tc.attempted {
+				t.Errorf("unexpected repair state: %+v", state)
+			}
+			registry.release(pr.URL)
+			if tc.reenter != "" {
+				t.Setenv("ARCHIVE_AFTER_COMMENT", tc.reenter)
+				if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, discardLogger(), registry, nil); got != runner.PRClosed {
+					t.Errorf("archive wait after report = %v, want escalation", got)
+				}
+			}
+			raw, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(raw); got != tc.wantCalls {
+				t.Errorf("GitHub calls = %q, want %q", got, tc.wantCalls)
 			}
 		})
 	}

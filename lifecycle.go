@@ -813,7 +813,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 	} else {
 		state = &prRepairState{}
 	}
-	if state.expectedHead != "" && !strings.EqualFold(state.expectedHead, pr.HeadSHA) {
+	if state.externalHead == "" && state.expectedHead != "" && !state.isExpectedHead(pr.HeadSHA) {
 		logger.Warn("lifecycle: discovered archive head differs from the tracked head", "pr_url", pr.URL,
 			"expected", state.expectedHead, "discovered", pr.HeadSHA)
 		return runner.PRClosed
@@ -822,24 +822,28 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 		state.expectedHead = pr.HeadSHA
 	}
 	mon := &mergeMonitor{
-		repo:     repo,
-		prURL:    pr.URL,
-		branch:   pr.Branch,
-		poll:     poll,
-		logger:   logger,
-		state:    state,
-		snapshot: runner.FetchPRSnapshot,
+		repo:       repo,
+		prURL:      pr.URL,
+		branch:     pr.Branch,
+		poll:       poll,
+		logger:     logger,
+		state:      state,
+		snapshot:   runner.FetchPRSnapshot,
+		branchHead: fetchBranchHead,
 		validateSnapshot: func(snap runner.PRSnapshot) error {
 			head := state.expectedHead
-			if head == "" {
-				// An external head hold permits observation at the discovered SHA.
-				head = pr.HeadSHA
+			if state.externalHead != "" && !snap.IsMerged() && runner.IsFullCommitSHA(snap.HeadSHA) {
+				// Observe the changed branch without adopting its head for repair or merge.
+				head = snap.HeadSHA
 			}
 			return verifyArchiveSnapshot(pr, snap, head)
 		},
 	}
 	if ownsPR {
-		archiveRepair := *repair
+		var archiveRepair publishedRepair
+		if repair != nil {
+			archiveRepair = *repair
+		}
 		archiveRepair.attributed = !pr.PublishedByHost
 		var recoveredLabels map[string]struct{}
 		mon.onConflict = func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
@@ -864,8 +868,8 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 			}
 			return action
 		}
-		mon.report = func(ctx context.Context, reason escalationReason) {
-			reportArchiveConflict(ctx, logger, repo, pr, state.expectedHead, recoveredLabels, reason)
+		mon.report = func(ctx context.Context, head string, reason escalationReason) bool {
+			return reportArchiveConflict(ctx, logger, repo, pr, head, recoveredLabels, reason)
 		}
 	}
 	return mon.run(ctx).toPROutcome()
@@ -883,40 +887,14 @@ func archiveRepairEligible(pr github.ArchivePR, snap runner.PRSnapshot) bool {
 }
 
 // reportArchiveConflict rechecks admission separately for each escalation write.
-func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, recoveredLabels map[string]struct{}, reason escalationReason) {
-	if !pr.PublishedByHost && recoveredLabels == nil {
-		return
-	}
+func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, recoveredLabels map[string]struct{}, reason escalationReason) bool {
+	// A recovered PR needs agent attribution on every fresh read; one repaired
+	// earlier also keeps the labels that proved it.
 	publication := publishedPR{repo: repo, url: pr.URL, branch: pr.Branch, recoveredLabels: recoveredLabels}
-	check := func(ctx context.Context) error {
-		snap, err := readPRSnapshot(ctx, publication, runner.FetchPRSnapshot)
-		if err != nil {
-			return err
-		}
-		if err := verifyArchiveSnapshot(pr, snap, head); err != nil {
-			return err
-		}
-		if err := publication.admit(snap, head); err != nil {
-			return err
-		}
-		if !snap.Conflicting() {
-			return errors.New("archive PR is no longer eligible for conflict escalation")
-		}
-		return ctx.Err()
-	}
-	if err := check(ctx); err != nil {
-		if ctx.Err() == nil {
-			logger.Warn("lifecycle: archive conflict escalation skipped", "pr_url", pr.URL, "err", err)
-		}
-		return
-	}
-	addLabel := func(ctx context.Context, repo, prURL, label string) error {
-		if err := check(ctx); err != nil {
-			return err
-		}
-		return runner.AddPRLabel(ctx, repo, prURL, label)
-	}
-	escalateConflict(ctx, logger, repo, pr.URL, reason, runner.CommentPR, addLabel)
+	return reportConflictWithAdmission(ctx, logger, repo, pr.URL, reason, func(snap runner.PRSnapshot) bool {
+		return verifyArchiveSnapshot(pr, snap, head) == nil && publication.admit(snap, head) == nil &&
+			archiveRepairEligible(pr, snap)
+	})
 }
 
 func verifyArchiveSnapshot(pr github.ArchivePR, snap runner.PRSnapshot, head string) error {
@@ -927,7 +905,7 @@ func verifyArchiveSnapshot(pr github.ArchivePR, snap runner.PRSnapshot, head str
 		return fmt.Errorf("%w: expected branch %s in the configured repository targeting main", github.ErrArchivePRIdentity, pr.Branch)
 	case snap.MilestoneNumber != pr.MilestoneNumber:
 		return fmt.Errorf("%w: expected milestone #%d, got #%d", github.ErrArchivePRIdentity, pr.MilestoneNumber, snap.MilestoneNumber)
-	case !strings.EqualFold(snap.HeadSHA, head):
+	case !runner.IsFullCommitSHA(head) || !strings.EqualFold(snap.HeadSHA, head):
 		return fmt.Errorf("%w: expected head %s, got %q", github.ErrArchivePRIdentity, head, snap.HeadSHA)
 	case !snap.IsMerged() && !snap.IsClosed() && snap.State != "OPEN":
 		return fmt.Errorf("%w: unknown PR state %q", github.ErrArchivePRIdentity, snap.State)

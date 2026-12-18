@@ -360,13 +360,31 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 		sleep = sleepCtx
 	}
 	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, previousHeadRetryDelays[:], sleep, func(ctx context.Context) (string, error) {
-		snap, err := readPRSnapshot(ctx, pr, r.snapshot)
+		snap, err := r.readBeforeWrite(ctx, pr, sleep)
 		if err != nil {
 			return "", fmt.Errorf("%w: %w", errPRWriteBlocked, err)
 		}
 		return head, pr.admit(snap, head)
 	})
 	return r.publishedCheckResult(ctx, head, err)
+}
+
+// readBeforeWrite rereads the PR for admission. A failed read is retried a
+// bounded number of times so that a transient GitHub error does not strand a
+// verified local commit. A successful read is never repeated, so an admission
+// denial is final.
+func (r *conflictRepairer) readBeforeWrite(ctx context.Context, pr publishedPR, sleep func(context.Context, time.Duration) error) (runner.PRSnapshot, error) {
+	for attempt := 0; ; attempt++ {
+		snap, err := readPRSnapshot(ctx, pr, r.snapshot)
+		if err == nil || ctx.Err() != nil || attempt == len(previousHeadRetryDelays) {
+			return snap, err
+		}
+		delay := previousHeadRetryDelays[attempt]
+		r.log().Warn("failed to read the PR before a write; retrying", "err", err, "delay", delay)
+		if err := sleep(ctx, delay); err != nil {
+			return snap, err
+		}
+	}
 }
 
 func (r *conflictRepairer) publication() publishedPR {
@@ -716,31 +734,79 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 	return r
 }
 
-// conflictReporter reports whether an escalation passed admission and was
-// attempted. A skipped report can be reconsidered on a later idle pass.
+// prWrites are the GitHub operations behind an escalation; tests substitute
+// fakes.
+type prWrites struct {
+	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	comment  func(ctx context.Context, repo, prURL, body string) error
+	// addLabel runs guard after the label exists and right before it is
+	// attached (runner.AddPRLabelIf).
+	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
+}
+
+var hostPRWrites = prWrites{snapshot: runner.FetchPRSnapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf}
+
+// escalate reports reason on prURL only while check admits the PR: before the
+// comment and, separately, right before the label is attached. It returns
+// whether the comment was attempted, even if a write failed. Retrying an
+// uncertain write can duplicate it.
+func (w prWrites) escalate(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
+	check func(context.Context) error,
+) bool {
+	if err := check(ctx); err != nil {
+		if ctx.Err() == nil {
+			logger.Warn("conflict escalation skipped", "pr_url", prURL, "err", err)
+		}
+		return false
+	}
+	attempted := false
+	comment := func(ctx context.Context, repo, prURL, body string) error {
+		attempted = true
+		return w.comment(ctx, repo, prURL, body)
+	}
+	addLabel := func(ctx context.Context, repo, prURL, label string) error {
+		return w.addLabel(ctx, repo, prURL, label, check)
+	}
+	escalateConflict(ctx, logger, repo, prURL, reason, comment, addLabel)
+	return attempted
+}
+
+// admission rereads the PR on every call and requires admit to accept it.
+func (w prWrites) admission(repo, prURL string, admit func(runner.PRSnapshot) bool) func(context.Context) error {
+	return func(ctx context.Context) error {
+		snap, err := w.snapshot(ctx, repo, prURL)
+		if err != nil {
+			return err
+		}
+		if !admit(snap) {
+			return errors.New("PR is no longer eligible for conflict escalation")
+		}
+		return ctx.Err()
+	}
+}
+
+// reportConflictWithAdmission escalates a confirmed conflict that admit still
+// accepts on a fresh snapshot before each write.
+func reportConflictWithAdmission(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
+	admit func(runner.PRSnapshot) bool,
+) bool {
+	check := hostPRWrites.admission(repo, prURL, func(snap runner.PRSnapshot) bool {
+		return snap.Conflicting() && admit(snap)
+	})
+	return hostPRWrites.escalate(ctx, logger, repo, prURL, reason, check)
+}
+
+// conflictReporter reports whether an escalation was attempted. A skipped
+// report can be reconsidered on a later idle pass.
 type conflictReporter func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool
 
-func newConflictReporter(logger *slog.Logger,
-	read func(context.Context, string, string) (runner.PRSnapshot, error),
-	comment func(context.Context, string, string, string) error,
-	addLabel func(context.Context, string, string, string) error,
-) conflictReporter {
+func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
 	return func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool {
 		if !runner.IsFullCommitSHA(head) || reason == prWriteBlocked {
 			return false
 		}
-		reportedHead, err := pr.escalationHead(ctx, read, head, reason == conflictUnsafe)
-		if err != nil {
-			logger.Warn("conflict escalation blocked", "pr_url", pr.url, "err", err)
-			return false
-		}
-		escalateConflict(ctx, logger, pr.repo, pr.url, reason, comment, func(ctx context.Context, repo, url, label string) error {
-			if _, err := pr.escalationHead(ctx, read, reportedHead, false); err != nil {
-				return err
-			}
-			return addLabel(ctx, repo, url, label)
-		})
-		return true
+		check := pr.escalationCheck(w.snapshot, head, reason == conflictUnsafe)
+		return w.escalate(ctx, logger, pr.repo, pr.url, reason, check)
 	}
 }
 

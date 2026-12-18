@@ -145,6 +145,16 @@ func (g *fakeGH) addLabel(_ context.Context, _, _, label string) error {
 	return g.labelErr
 }
 
+// addLabelIf attaches the label only if guard still passes, like runner.AddPRLabelIf.
+func (g *fakeGH) addLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
+	if guard != nil {
+		if err := guard(ctx); err != nil {
+			return err
+		}
+	}
+	return g.addLabel(ctx, repo, prURL, label)
+}
+
 func (g *fakeGH) push(_ context.Context, repo, _, branch, head string, _ *slog.Logger) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -208,7 +218,7 @@ func newTestLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCode
 		newCoder:       func(int) runner.Coder { return coder },
 		comment:        gh.comment,
 		ready:          gh.ready,
-		addLabel:       gh.addLabel,
+		addLabel:       gh.addLabelIf,
 		push:           gh.push,
 		checkoutHead:   gh.checkoutHead,
 		snapshot:       gh.snapshot,
@@ -295,7 +305,7 @@ func TestReviewLoopShutdownDuringHandoff(t *testing.T) {
 					return gh.comment(ctx, repo, prURL, body)
 				}
 			}
-			l.addLabel = func(context.Context, string, string, string) error {
+			l.addLabel = func(context.Context, string, string, string, func(context.Context) error) error {
 				if tc.comment {
 					t.Error("attempted label after shutdown during escalation comment")
 				}

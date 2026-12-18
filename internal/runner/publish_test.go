@@ -288,6 +288,38 @@ func TestGHPRHelpers(t *testing.T) {
 		})
 	}
 
+	t.Run("AddPRLabelIf checks after label preparation and before the edit", func(t *testing.T) {
+		gh := &fakeRunner{}
+		installFakes(t, gh, nil)
+		var seen [][]string
+		err := AddPRLabelIf(context.Background(), repo, url, "automation-stopped", func(context.Context) error {
+			seen = append([][]string(nil), gh.calls...)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(seen) != 2 || !hasArgs(seen[0], "label", "list") || !hasArgs(seen[1], "label", "create") ||
+			len(gh.calls) != 3 || !hasArgs(gh.calls[2], "pr", "edit") {
+			t.Errorf("guard saw %v; all calls %v", seen, gh.calls)
+		}
+	})
+
+	t.Run("AddPRLabelIf does not attach after a guard error", func(t *testing.T) {
+		gh := &fakeRunner{}
+		installFakes(t, gh, nil)
+		denied := errors.New("PR changed")
+		err := AddPRLabelIf(context.Background(), repo, url, "automation-stopped", func(context.Context) error { return denied })
+		if !errors.Is(err, denied) {
+			t.Fatalf("err = %v, want %v", err, denied)
+		}
+		for _, call := range gh.calls {
+			if hasArgs(call, "pr", "edit") {
+				t.Errorf("label attached despite the guard error: %v", gh.calls)
+			}
+		}
+	})
+
 	t.Run("AddPRLabel ignores label create failure", func(t *testing.T) {
 		gh := &fakeRunner{respond: func(args []string) (string, error) {
 			if hasArgs(args, "label", "create") {

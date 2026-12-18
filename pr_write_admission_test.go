@@ -204,13 +204,13 @@ func TestIdleRepairReportsOnItsNewDraft(t *testing.T) {
 		return r
 	}
 	gh := &fakeGH{}
-	p.report = newConflictReporter(discardLogger(), read, gh.comment, gh.addLabel)
+	p.report = newConflictReporter(discardLogger(), prWrites{snapshot: read, comment: gh.comment, addLabel: gh.addLabelIf})
 	pr := trackedPR(9, head)
 	pr.HeadRef = e.publishedBranch
 	c := &conflictReconciler{
 		repo: p.repo, registry: newPRRegistry(), logger: discardLogger(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: read, repair: p.repair, report: p.report,
+		snapshot: read, repair: p.repair, report: reconcilerReport(discardLogger(), p.repo, p.report),
 	}
 	if got := c.onIdle(context.Background()); !got.failed || len(gh.comments) != 1 || len(gh.labels) != 1 || !e.draft {
 		t.Fatalf("idle result=%+v comments=%v labels=%v draft=%v", got, gh.comments, gh.labels, e.draft)
@@ -225,13 +225,14 @@ func TestIdleExternalConflictReportsWhenFreshAdmissionPasses(t *testing.T) {
 	registry.release(pr.URL)
 	held := true
 	gh := &fakeGH{}
-	report := newConflictReporter(discardLogger(), func(context.Context, string, string) (runner.PRSnapshot, error) {
+	useHostWrites(t, prWrites{snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
 		s := idleSnapshot(pr, "CONFLICTING")
 		if held {
 			s.Labels = append(s.Labels, needsHumanReviewLabel)
 		}
 		return s, nil
-	}, gh.comment, gh.addLabel)
+	}, comment: gh.comment, addLabel: gh.addLabelIf})
+	report := reconcilerReport(discardLogger(), "o/r", nil)
 	c := &conflictReconciler{
 		repo: "o/r", registry: registry, logger: discardLogger(), report: report,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
@@ -400,5 +401,159 @@ func TestRecoveredReviewFixRevalidatesAttributionAfterQuota(t *testing.T) {
 	}
 	if coder.calls != 1 || len(gh.comments) != 1 || len(gh.labels)+len(gh.pushes)+gh.readies != 0 {
 		t.Fatalf("fix attempts=%d comments=%v labels=%v pushes=%v ready=%d", coder.calls, gh.comments, gh.labels, gh.pushes, gh.readies)
+	}
+}
+
+// useHostWrites replaces the GitHub writes of escalations for one test.
+func useHostWrites(t *testing.T, w prWrites) {
+	t.Helper()
+	saved := hostPRWrites
+	hostPRWrites = w
+	t.Cleanup(func() { hostPRWrites = saved })
+}
+
+func TestConflictPushRetriesTransientReadWithoutRerunningCoder(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		failures int
+		want     gateResult
+		pushes   int
+	}{
+		{"one failed read", 1, gateRepaired, 1},
+		{"read keeps failing", len(previousHeadRetryDelays) + 1, gateBlocked, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			head := publishedSHA(0)
+			e := newRepairEnv(head, head)
+			r := e.repairer(testPRURL)
+			failures := tc.failures
+			var slept []time.Duration
+			r.sleep = func(_ context.Context, d time.Duration) error {
+				slept = append(slept, d)
+				return nil
+			}
+			r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+				// Only the read right before the push fails.
+				if e.head != head && failures > 0 {
+					failures--
+					return runner.PRSnapshot{}, errors.New("temporary GitHub failure")
+				}
+				return e.snapshot(ctx, repo, url)
+			}
+			if got := r.ensureClean(context.Background(), nil); got != tc.want {
+				t.Fatalf("gate=%v (%s), want %v", got, r.failure, tc.want)
+			}
+			if len(e.coderPrompts) != 1 || len(e.pushes) != tc.pushes {
+				t.Fatalf("coder runs=%d pushes=%v, want one coder run and %d pushes", len(e.coderPrompts), e.pushes, tc.pushes)
+			}
+			if want := min(tc.failures, len(previousHeadRetryDelays)); len(slept) != want {
+				t.Fatalf("retry delays = %v, want %d bounded retries", slept, want)
+			}
+		})
+	}
+}
+
+func TestConflictPushReadRetryStopsOnCancellationAndDenial(t *testing.T) {
+	head := publishedSHA(0)
+	t.Run("canceled while waiting", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		e := newRepairEnv(head, head)
+		r := e.repairer(testPRURL)
+		r.sleep = func(ctx context.Context, _ time.Duration) error {
+			cancel()
+			return ctx.Err()
+		}
+		r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+			if e.head != head {
+				return runner.PRSnapshot{}, errors.New("temporary GitHub failure")
+			}
+			return e.snapshot(ctx, repo, url)
+		}
+		if got := r.ensureClean(ctx, nil); got != gateCanceled || len(e.pushes) != 0 {
+			t.Fatalf("gate=%v pushes=%v, want canceled without a push", got, e.pushes)
+		}
+	})
+	t.Run("denied read is not retried", func(t *testing.T) {
+		e := newRepairEnv(head, head)
+		r := e.repairer(testPRURL)
+		r.sleep = func(context.Context, time.Duration) error {
+			t.Error("a denial must not be retried")
+			return nil
+		}
+		reads := 0
+		r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+			s, err := e.snapshot(ctx, repo, url)
+			if e.head != head {
+				reads++
+				s.Labels = []string{needsHumanReviewLabel}
+			}
+			return s, err
+		}
+		if got := r.ensureClean(context.Background(), nil); got != gateBlocked || len(e.pushes) != 0 || reads == 0 {
+			t.Fatalf("gate=%v pushes=%v reads=%d, want blocked without a push", got, e.pushes, reads)
+		}
+	})
+}
+
+func TestReviewEscalationRevalidatesAfterLabelPreparation(t *testing.T) {
+	head := publishedSHA(0)
+	gh := &fakeGH{}
+	l := newTestLoop(t, 1, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder(), gh)
+	held := false
+	l.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+		s := draftSnapshot(head)
+		if held {
+			s.Labels = []string{needsHumanReviewLabel}
+		}
+		return s, nil
+	}
+	l.addLabel = func(ctx context.Context, repo, url, label string, guard func(context.Context) error) error {
+		held = true // a human adds the hold while the label is looked up or created
+		return gh.addLabelIf(ctx, repo, url, label, guard)
+	}
+	if got := l.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want %v", got, reviewEscalated)
+	}
+	if len(gh.labels) != 0 || l.handedOff() {
+		t.Fatalf("labels=%v handed off=%v, want no label and no clean handoff", gh.labels, l.handedOff())
+	}
+}
+
+func TestConflictReportRevalidatesAfterLabelPreparation(t *testing.T) {
+	head := publishedSHA(0)
+	listed := trackedPR(7, head)
+	pr := publishedPR{repo: "o/r", url: listed.URL, branch: listed.HeadRef}
+	for _, tc := range []struct {
+		name       string
+		change     func(*runner.PRSnapshot)
+		wantLabels int
+	}{
+		{"unchanged", func(*runner.PRSnapshot) {}, 1},
+		{"manual hold", func(s *runner.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, 0},
+		{"head changed", func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }, 0},
+		{"closed", func(s *runner.PRSnapshot) { s.State = "CLOSED" }, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := &fakeGH{}
+			prepared := false
+			report := newConflictReporter(discardLogger(), prWrites{
+				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+					s := idleSnapshot(listed, "CONFLICTING")
+					if prepared {
+						tc.change(&s)
+					}
+					return s, nil
+				},
+				comment: gh.comment,
+				addLabel: func(ctx context.Context, repo, url, label string, guard func(context.Context) error) error {
+					prepared = true
+					return gh.addLabelIf(ctx, repo, url, label, guard)
+				},
+			})
+			if !report(context.Background(), pr, head, conflictPushFailed) || len(gh.comments) != 1 || len(gh.labels) != tc.wantLabels {
+				t.Fatalf("comments=%v labels=%v, want one comment and %d labels", gh.comments, gh.labels, tc.wantLabels)
+			}
+		})
 	}
 }
