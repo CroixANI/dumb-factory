@@ -38,6 +38,16 @@ All releases follow the [design principles](../README.md#design-principles). Kee
   - Deterministic hard reset/clean between tasks with opt-in `worktree_keep_paths` to preserve heavy build/dependency caches (`node_modules`, `.venv`, etc.).
 - Requires repository locking from `0.0.6`.
 
+#### Worker settings for this repository’s 0.0.7 release run
+
+Before starting the factory or marking the first tasks `agent:ready`, verify the following settings for the full release. Keep the 0.0.6 run unchanged.
+
+- [ ] Use Antigravity (`agy`) as coder with model `gemini-4-neon-high` and effort `high`.
+- [ ] Use Claude (`claude`) as reviewer with model `sonnet`, effort `medium` and `max_rounds: 3`.
+- [ ] Check that any explicit binary paths match the new roles and confirm the effective settings in the startup log before dispatch.
+
+After the release, compare tokens by provider per completed task, task duration, review rounds and manual interventions against available 0.0.6 data. Record missing measurements as unavailable.
+
 ### 3. `release/0.0.8` — Embedded Skills & Workers
 
 - [OpenSpec change](../openspec/changes/repo-init-and-embedded-skills/proposal.md)
