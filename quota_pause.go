@@ -136,9 +136,10 @@ func skipped(provider string, qe *runner.QuotaError) error {
 	return fmt.Errorf("%w (%s)", errProviderPaused, provider)
 }
 
-// invoke runs call under the gate. wait selects whether a paused provider is
-// waited for (continuous implementation) or the call is skipped.
-func (g *providerGate) invoke(ctx context.Context, provider, role string, wait bool, call func(context.Context) error) error {
+// invoke runs call under the gate without ever waiting: when the provider is
+// paused (continuous mode) or exhausted (--once) the call is skipped and an
+// errProviderPaused error is returned.
+func (g *providerGate) invoke(ctx context.Context, provider, role string, call func(context.Context) error) error {
 	if g == nil {
 		return call(ctx)
 	}
@@ -154,19 +155,29 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, wait b
 		}
 		return err
 	}
-	if !wait && !g.pauses.Available(provider) {
-		st := g.pauses.Status(provider)
-		g.logger.Warn("skipping harness call: provider paused", "provider", provider, "role", role,
-			"next_attempt", st.NextAttempt.UTC().Format(time.RFC3339))
+	permit, ok := g.pauses.TryAcquire(provider, role)
+	if !ok {
+		g.logger.Warn("skipping harness call: provider paused", g.pauseAttrs(provider, role)...)
 		return skipped(provider, nil)
 	}
-	permit, err := g.pauses.Acquire(ctx, provider, role)
-	if err != nil {
-		return err
-	}
-	err = call(ctx)
+	err := call(ctx)
 	permit.Done(err)
 	return err
+}
+
+// pauseAttrs returns log attributes describing the pause of provider. The
+// next attempt is only reported when known: while a recovery probe is in
+// flight it is logged as probing instead.
+func (g *providerGate) pauseAttrs(provider, role string) []any {
+	attrs := []any{"provider", provider, "role", role}
+	st := g.pauses.Status(provider)
+	switch {
+	case st.Probing:
+		attrs = append(attrs, "probing", true)
+	case !st.NextAttempt.IsZero():
+		attrs = append(attrs, "next_attempt", st.NextAttempt.UTC().Format(time.RFC3339))
+	}
+	return attrs
 }
 
 // dispatchReady reports whether new issues may be dispatched. When the coder
@@ -229,7 +240,7 @@ type gatedCoder struct {
 // Run implements runner.Coder. It never waits for a paused provider.
 func (c gatedCoder) Run(ctx context.Context, prompt, workDir string) (*runner.CoderResult, error) {
 	var resp *runner.CoderResult
-	err := c.gate.invoke(ctx, c.provider, c.role, false, func(ctx context.Context) error {
+	err := c.gate.invoke(ctx, c.provider, c.role, func(ctx context.Context) error {
 		var err error
 		resp, err = c.inner.Run(ctx, prompt, workDir)
 		return err
@@ -247,7 +258,7 @@ type gatedReviewer struct {
 // Review implements runner.Reviewer. It never waits for a paused provider.
 func (r gatedReviewer) Review(ctx context.Context, prompt, workDir string) (*runner.ReviewResult, error) {
 	var resp *runner.ReviewResult
-	err := r.gate.invoke(ctx, r.provider, roleReview, false, func(ctx context.Context) error {
+	err := r.gate.invoke(ctx, r.provider, roleReview, func(ctx context.Context) error {
 		var err error
 		resp, err = r.inner.Review(ctx, prompt, workDir)
 		return err
@@ -293,39 +304,69 @@ Before editing anything:
 // after a pause: it was closed, claimed by an open PR or lost its worktree.
 var errImplementationStale = errors.New("issue no longer eligible after quota pause")
 
-// implement runs the implementation coder. In continuous mode a verified
-// quota failure keeps the worktree and its partial edits: the worker waits
-// for the shared pause to end (outside the subprocess timeout), revalidates
-// the worktree and the issue, and resumes on the same provider with a
-// continuation instruction. Under --once or without a gate the first
-// outcome is returned unchanged.
+// implement runs the implementation coder. In continuous mode availability
+// is checked before every invocation, including the first: whenever the
+// provider is paused, or an attempt hits a verified quota failure, the worker
+// keeps its worktree and partial edits, waits for the shared pause to end
+// (outside the subprocess timeout), and revalidates the worktree and the
+// issue before trying again. The admission itself never blocks, so the
+// harness only starts right after a successful revalidation. A resume after
+// a quota failure stays on the same provider with a continuation
+// instruction. Under --once or without a gate the first outcome is returned
+// unchanged.
 func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string) (*runner.CoderResult, error) {
 	g := w.gate
 	if g == nil {
 		return coder.Run(ctx, prompt, dir)
 	}
-	attemptPrompt := prompt
-	for attempt := 1; ; attempt++ {
+	if g.once {
 		var resp *runner.CoderResult
-		err := g.invoke(ctx, provider, roleImplementation, true, func(ctx context.Context) error {
+		err := g.invoke(ctx, provider, roleImplementation, func(ctx context.Context) error {
 			var err error
-			resp, err = coder.Run(ctx, attemptPrompt, dir)
+			resp, err = coder.Run(ctx, prompt, dir)
 			return err
 		})
+		return resp, err
+	}
+	provider = canonicalProvider(provider)
+	attemptPrompt := prompt
+	attempt := 1
+	waited := false
+	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		if waited {
+			if err := g.waitAvailable(ctx, provider); err != nil {
+				return nil, err
+			}
+			if err := w.revalidateAfterPause(ctx, logger, issue, dir); err != nil {
+				return nil, err
+			}
+		}
+		// Admission must not block: a wait here would skip the
+		// revalidation above, so a lost race goes back to waiting.
+		permit, ok := g.pauses.TryAcquire(provider, roleImplementation)
+		if !ok {
+			logger.Info("implementation waiting for provider quota pause; keeping slot, claim and worktree",
+				append(g.pauseAttrs(provider, roleImplementation), "attempt", attempt, "worktree", dir)...)
+			waited = true
+			continue
+		}
+		if attempt > 1 {
+			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
+		}
+		resp, err := coder.Run(ctx, attemptPrompt, dir)
+		permit.Done(err)
 		qe, quota := runner.AsQuotaError(err)
-		if !quota || g.once || ctx.Err() != nil {
+		if !quota || ctx.Err() != nil {
 			return resp, err
 		}
 		logger.Warn("implementation paused by provider quota; keeping slot, claim and worktree",
 			"provider", qe.Provider, "attempt", attempt, "reset_known", qe.ResetKnown(), "worktree", dir)
-		if err := g.waitAvailable(ctx, provider); err != nil {
-			return nil, err
-		}
-		if err := w.revalidateAfterPause(ctx, logger, issue, dir); err != nil {
-			return nil, err
-		}
-		logger.Info("resuming implementation after quota pause", "provider", qe.Provider, "attempt", attempt+1)
+		attempt++
 		attemptPrompt = prompt + implementationResume
+		waited = true
 	}
 }
 

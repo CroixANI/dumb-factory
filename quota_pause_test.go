@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -351,6 +352,165 @@ func TestNonImplementationRolesSkipWhilePaused(t *testing.T) {
 	_, err := gate.gateCoder(inner, roleFix).Run(context.Background(), "p", t.TempDir())
 	if !errors.Is(err, errProviderPaused) {
 		t.Fatalf("err = %v, want errProviderPaused", err)
+	}
+}
+
+// TestNonImplementationRolesSkipDuringProbe checks that a non-waiting call
+// does not block while a recovery probe is in flight and logs the probe
+// instead of a zero or stale next attempt.
+func TestNonImplementationRolesSkipDuringProbe(t *testing.T) {
+	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+	reset := clock.Now().Add(time.Hour)
+	pauseProvider(t, pc, reset)
+	clock.set(reset)
+	probe, ok := pc.TryAcquire("claude", roleImplementation)
+	if !ok || !probe.Probe() {
+		t.Fatalf("probe = %+v, %v", probe, ok)
+	}
+	defer probe.Release()
+
+	buf := &syncBuffer{}
+	gate := newProviderGate(pc, clock, false, "claude", slog.New(slog.NewTextHandler(buf, nil)))
+	harness := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+	done := make(chan error, 1)
+	go func() {
+		_, err := gatedCoder{gate: gate, inner: harness, provider: "claude", role: roleArchive}.Run(context.Background(), "p", "")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, errProviderPaused) {
+			t.Fatalf("err = %v, want errProviderPaused", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("non-waiting call blocked on the in-flight probe")
+	}
+	if harness.calls() != 0 {
+		t.Errorf("harness calls = %d, want 0", harness.calls())
+	}
+	out := logText(buf)
+	if !strings.Contains(out, "probing=true") || strings.Contains(out, "next_attempt") {
+		t.Errorf("skip log should report the probe without a next attempt:\n%s", out)
+	}
+}
+
+// staleAfterWait sets up a worker whose issue becomes stale while it waits
+// for a pause, and returns the worker, its log and the stale switch.
+func staleAfterWait(gate *providerGate) (*issueWorker, *syncBuffer, *atomic.Bool, *atomic.Int32) {
+	var stale atomic.Bool
+	var revalidations atomic.Int32
+	w := &issueWorker{
+		gate: gate,
+		revalidate: func(context.Context, int) error {
+			revalidations.Add(1)
+			if stale.Load() {
+				return errImplementationStale
+			}
+			return nil
+		},
+	}
+	return w, &syncBuffer{}, &stale, &revalidations
+}
+
+// TestImplementRevalidatesAfterWaitingBeforeFirstAttempt checks that a worker
+// whose first attempt finds the provider paused by a sibling waits outside
+// the harness and revalidates the issue before starting it.
+func TestImplementRevalidatesAfterWaitingBeforeFirstAttempt(t *testing.T) {
+	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+	gate := newProviderGate(pc, clock, false, "claude", discardLogger())
+	reset := clock.Now().Add(time.Hour)
+	pauseProvider(t, pc, reset)
+
+	w, buf, stale, revalidations := staleAfterWait(gate)
+	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.implement(context.Background(), slog.New(slog.NewTextHandler(buf, nil)), &github.Issue{Number: 9}, "p", t.TempDir(), coder, "claude")
+		done <- err
+	}()
+	waitFor(t, "worker waiting", func() bool { return strings.Contains(logText(buf), "implementation waiting for provider quota pause") })
+
+	// The issue is claimed elsewhere while paused; a sibling probe recovers.
+	stale.Store(true)
+	clock.set(reset)
+	probe, ok := pc.TryAcquire("claude", roleReview)
+	if !ok {
+		t.Fatal("sibling probe not admitted")
+	}
+	probe.Done(nil)
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, errImplementationStale) {
+			t.Fatalf("err = %v, want errImplementationStale", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not stop after the pause")
+	}
+	if coder.calls() != 0 || revalidations.Load() != 1 {
+		t.Errorf("coder calls = %d, revalidations = %d; want 0 and 1", coder.calls(), revalidations.Load())
+	}
+}
+
+// TestImplementRevalidatesAfterWaitingOnExtendedProbe checks that a second
+// paused worker that loses the recovery probe waits across the probe and its
+// deadline extension, revalidates before it would run, and never ends the
+// pause itself when the issue turned stale meanwhile.
+func TestImplementRevalidatesAfterWaitingOnExtendedProbe(t *testing.T) {
+	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
+	gate := newProviderGate(pc, clock, false, "claude", discardLogger())
+	reset := clock.Now().Add(time.Hour)
+	pauseProvider(t, pc, reset)
+
+	// A sibling wins the probe at expiry.
+	clock.set(reset)
+	probe, ok := pc.TryAcquire("claude", roleImplementation)
+	if !ok || !probe.Probe() {
+		t.Fatalf("probe = %+v, %v", probe, ok)
+	}
+
+	w, buf, stale, revalidations := staleAfterWait(gate)
+	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+	done := make(chan error, 1)
+	go func() {
+		_, err := w.implement(context.Background(), slog.New(slog.NewTextHandler(buf, nil)), &github.Issue{Number: 9}, "p", t.TempDir(), coder, "claude")
+		done <- err
+	}()
+	waitFor(t, "worker waiting on probe", func() bool { return strings.Contains(logText(buf), "probing=true") })
+
+	// The probe hits the quota again: the pause is extended.
+	reset2 := reset.Add(time.Hour)
+	probe.Done(quotaErr(reset2))
+	time.Sleep(20 * time.Millisecond)
+	if coder.calls() != 0 || revalidations.Load() != 0 {
+		t.Fatalf("worker ran during the extension: calls=%d revalidations=%d", coder.calls(), revalidations.Load())
+	}
+
+	// The issue goes stale; the extended pause expires and the worker wakes
+	// with the probe available.
+	stale.Store(true)
+	clock.set(reset2)
+	if p, ok := pc.TryAcquire("claude", roleReview); ok {
+		p.Release() // wake waiters without changing the pause
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, errImplementationStale) {
+			t.Fatalf("err = %v, want errImplementationStale", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker did not stop after the extended pause")
+	}
+	if coder.calls() != 0 || revalidations.Load() != 1 {
+		t.Errorf("coder calls = %d, revalidations = %d; want 0 and 1", coder.calls(), revalidations.Load())
+	}
+	st := pc.Status("claude")
+	if !st.Paused || st.Probing || !pc.Available("claude") {
+		t.Errorf("stale worker changed the pause: %+v", st)
 	}
 }
 

@@ -249,30 +249,10 @@ func (c *PauseCoordinator) Acquire(ctx context.Context, provider, role string) (
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		c.mu.Lock()
-		st := c.state(provider)
-		now := c.clock.Now()
-		if !st.paused {
-			gen := st.gen
-			c.mu.Unlock()
-			return &Permit{c: c, provider: provider, role: role, gen: gen}, nil
-		}
-		if st.probe == 0 && !now.Before(st.deadline) {
-			c.tokens++
-			st.probe = c.tokens
-			ev := PauseEvent{Kind: PauseEventProbe, Time: now.UTC(), Provider: provider, Role: role, Reason: st.reason, ResetAt: utcOrZero(st.resetAt)}
-			p := &Permit{c: c, provider: provider, role: role, gen: st.gen, token: st.probe}
-			c.broadcast()
-			c.mu.Unlock()
-			c.emit(ev)
+		p, changed, wait := c.tryAcquire(provider, role)
+		if p != nil {
 			return p, nil
 		}
-		changed := c.changed
-		var wait time.Duration
-		if st.probe == 0 {
-			wait = st.deadline.Sub(now)
-		}
-		c.mu.Unlock()
 
 		var timerC <-chan time.Time
 		var timer Timer
@@ -289,6 +269,47 @@ func (c *PauseCoordinator) Acquire(ctx context.Context, provider, role string) (
 			timer.Stop()
 		}
 	}
+}
+
+// TryAcquire admits a call to provider only if that is possible right now:
+// the provider is not paused, or a recovery probe is due and unreserved (the
+// returned permit is then that probe). It never blocks; ok is false when the
+// call must not start. Checking and reserving happen under one lock, so a
+// concurrent pause or probe cannot slip in between.
+func (c *PauseCoordinator) TryAcquire(provider, role string) (p *Permit, ok bool) {
+	p, _, _ = c.tryAcquire(canonicalPauseProvider(provider), role)
+	return p, p != nil
+}
+
+// tryAcquire admits a call if possible. Otherwise it returns the change
+// channel to wait on and the delay until the deadline (zero while a probe is
+// in flight). provider must be canonical.
+func (c *PauseCoordinator) tryAcquire(provider, role string) (*Permit, <-chan struct{}, time.Duration) {
+	c.mu.Lock()
+	st := c.state(provider)
+	now := c.clock.Now()
+	if !st.paused {
+		gen := st.gen
+		c.mu.Unlock()
+		return &Permit{c: c, provider: provider, role: role, gen: gen}, nil, 0
+	}
+	if st.probe == 0 && !now.Before(st.deadline) {
+		c.tokens++
+		st.probe = c.tokens
+		ev := PauseEvent{Kind: PauseEventProbe, Time: now.UTC(), Provider: provider, Role: role, Reason: st.reason, ResetAt: utcOrZero(st.resetAt)}
+		p := &Permit{c: c, provider: provider, role: role, gen: st.gen, token: st.probe}
+		c.broadcast()
+		c.mu.Unlock()
+		c.emit(ev)
+		return p, nil, 0
+	}
+	changed := c.changed
+	var wait time.Duration
+	if st.probe == 0 {
+		wait = st.deadline.Sub(now)
+	}
+	c.mu.Unlock()
+	return nil, changed, wait
 }
 
 // Release returns the permit without an outcome, for example when the call
