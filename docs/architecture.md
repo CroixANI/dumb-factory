@@ -6,7 +6,7 @@ It intentionally stays thin: it does **not** clone repositories, manage GitHub c
 
 A bounded pool of worker **slots** (`slots` in config, `--slots` on the command line, default `1`) processes several unblocked issues concurrently. Each active issue runs in its own detached `git worktree` inside a per-process runtime directory, so slots never share a working tree and never touch the repository's primary checkout.
 
-## Architecture principles and planned enforcement
+## Architecture principles and enforcement
 
 Use one factory per repository and scale parallel work with slots. The Go standard library covers production and test code. Release builds use `CGO_ENABLED=0`. The factory ships as one executable and delegates Git, GitHub and agent operations to host CLIs.
 

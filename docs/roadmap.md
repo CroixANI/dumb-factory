@@ -43,7 +43,7 @@ All releases follow the [design principles](../README.md#design-principles). Kee
 
 #### Worker settings for this repository’s 0.0.7 release run
 
-Before starting the factory or marking the first tasks `agent:ready`, verify the following settings for the full release. Keep the 0.0.6 run unchanged.
+Before starting the factory or marking the first tasks `agent:ready`, verify the following settings for the full release.
 
 - [ ] Use Antigravity (`agy`) as coder with model `gemini-4-neon-high` and effort `high`.
 - [ ] Use Claude (`claude`) as reviewer with model `sonnet`, effort `medium` and `max_rounds: 3`.
