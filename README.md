@@ -12,7 +12,7 @@ A minimal, Go standard-library-only terminal orchestrator that picks unblocked G
 6. **Zero frontend dependencies.** Embed HTML, CSS and vanilla JavaScript in the executable.
 7. **One self-contained binary.** Ship the factory and its UI together. The host supplies Git, GitHub CLI and the configured agent CLIs.
 
-Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per repository](#repository-ownership); file-based [run history](#run-history-and-recovery) is recorded, and the dashboard is [planned for 0.0.6](docs/roadmap.md).
+Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per repository](#repository-ownership), file-based [run history](#run-history-and-recovery) and the [progress and cost dashboard](#dashboard) (`dashboard.html`, plus an optional live view with `--ui`).
 
 ## How it works
 
@@ -30,9 +30,10 @@ Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per 
 go build -o dumb-factory .
 ./dumb-factory --once --debug   # run a single batch with verbose logs
 ./dumb-factory --slots 3        # continuous loop, up to 3 issues in parallel
+./dumb-factory --ui 127.0.0.1:8080   # also serve the live dashboard
 ```
 
-Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` in config, default `1`).
+Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` in config, default `1`), `--ui <host:port>` (serve the live [dashboard](#dashboard); default: no port is opened).
 
 ### Exit codes
 
@@ -81,6 +82,21 @@ After taking the lock, and before the first dispatch, the factory starts one tel
 - **Recovery after a crash.** At startup the factory reads the stored summaries once. Runs left unfinished become `interrupted` (and are never shown as active slots), an incomplete final event line is ignored, and an unreadable summary is skipped with a warning. Statistics are rebuilt from valid summaries only, so no step is counted twice. Earlier provider pauses stay visible as history; a pause is never restored, so a restarted factory probes the provider itself.
 - **Telemetry never blocks work.** The writer uses a bounded queue and coalesces progress. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start at all, it logs `telemetry disabled` and runs without history.
 - **Shutdown.** After the workers stop, the writer drains its queue, publishes a final `stopped` snapshot and only then are the runtime directory removed and the lock released.
+
+### Dashboard
+
+The telemetry writer also renders one self-contained dashboard from the same snapshots: active slots with their stage and progress, recent runs with PR links and transcript paths, cost, token and duration cards with metric coverage (measured out of eligible invocations; unknown is shown as unknown, not `0`), and provider quota pauses. HTML, CSS and JavaScript are embedded in the binary, so no network access, CDN or build step is needed.
+
+| View | How to get it | Content |
+|---|---|---|
+| Offline file | Always: `dashboard.html` next to `state.json` (`<state>/dumb-factory/<owner>/<repo>/dashboard.html`) | A timestamped snapshot. Open it from disk, even when the factory is stopped. |
+| Live page and API | Only with `--ui <host:port>`, for example `--ui 127.0.0.1:8080`: `GET /` and read-only JSON at `GET /api/status` | The same data. The page polls every 5 seconds and counts down to the next attempt of a paused provider. |
+
+- **No port by default.** Without `--ui` the factory binds nothing. With `--ui` it binds exactly the address you give, after taking the repository lock, so a duplicate launch never opens a port. There is no authentication: use a loopback address such as `127.0.0.1:8080`, because an address like `:8080` listens on every interface. Give each repository you run at the same time its own address. A malformed address exits with code `2`. The bound address is stored in `state.json` and shown in a duplicate launch's status report.
+- **Freshness.** The file is written atomically (temporary file and rename) at startup and after every recorded change: a run starting, a stage or step transition, a progress note, a provider pause or recovery and the final `stopped` snapshot. The 10-second heartbeat refreshes only `state.json`, not the HTML, so an idle or waiting factory shows the time of its last change. The page's `generated at` time and the heartbeat in `state.json` tell a stale view from a stopped factory. An offline file never implies live recovery: it lists pauses with the time they were observed and their absolute deadlines.
+- **Private output.** Both views are escaped and carry the path of each transcript, never its content, and no prompts or raw harness output.
+- **Failures never stop work.** If `dashboard.html` cannot be written, or the `--ui` address cannot be bound (for example it is in use), the factory logs one warning per failure streak (or an error for the bind) and keeps processing issues with the remaining view. Telemetry history is unaffected. If telemetry itself is disabled, `--ui` is ignored with a warning.
+- **Shutdown.** On `SIGINT`, `SIGTERM` or the end of a `--once` batch the workers drain first. Then the live server stops (in-flight requests get 5 seconds), the writer drains and writes the final snapshot and `dashboard.html`, and only then are the runtime directory removed and the repository lock released.
 
 ## Documentation
 

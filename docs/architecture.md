@@ -16,7 +16,7 @@ On a duplicate launch, the CLI reads the last local `state.json` snapshot once, 
 
 Slots send events to one telemetry writer (see [Run history and recovery](../README.md#run-history-and-recovery)). It owns versioned JSON run summaries, append-only JSONL events and the dashboard snapshot. Each harness keeps its own transcript. Worktree cleanup and slot reuse leave history intact. Readers consume snapshots without competing for writes.
 
-The planned dashboard uses embedded HTML, CSS and vanilla JavaScript with no external packages or CDN. The same binary generates an offline HTML snapshot and optionally serves a live view. See the [telemetry design](../openspec/changes/progress-and-cost-dashboard/design.md).
+The dashboard uses embedded HTML, CSS and vanilla JavaScript with no external packages or CDN. The writer's snapshot callback regenerates the offline `dashboard.html` at startup and on every transition, never on a heartbeat alone. With `--ui <host:port>` the same snapshots also feed a live server, bound only after the repository lock is held. On shutdown the workers drain, the server stops, the writer drains and publishes its final snapshot, and only then is the lock released. Dashboard failures are warnings and never stop issue work (see the [README](../README.md#dashboard)). See the [telemetry design](../openspec/changes/progress-and-cost-dashboard/design.md).
 
 ---
 
