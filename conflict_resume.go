@@ -97,10 +97,6 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	}
 }
 
-// agentLabelPrefix prefixes the attribution label the host applies to every
-// PR it publishes (agent:<provider>); it identifies tracked factory PRs.
-const agentLabelPrefix = "agent:"
-
 // issueBranchRe extracts the issue number from factory branch names such as
 // feat/issue-72-conflicts or fix/issue-7.
 var issueBranchRe = regexp.MustCompile(`(?:^|/)issue-(\d+)(?:-|$)`)
@@ -280,14 +276,7 @@ const (
 	reconcileUnknownRetry = 5 * time.Second
 )
 
-// candidate reports whether snap is an open Ready factory PR on main that is
-// not handed off, i.e. one whose conflicts the reconciler may repair.
-func (c *conflictReconciler) candidate(snap runner.PRSnapshot) bool {
-	return !snap.IsDraft && !snap.IsMerged() && !snap.IsClosed() &&
-		snap.SameRepo && snap.BaseRefName == "main" && !automationHeld(snap)
-}
-
-// settledSnapshot reads prURL and, while it is a candidate with UNKNOWN
+// settledSnapshot refreshes pr and, while it is a candidate with UNKNOWN
 // mergeability, re-reads it a bounded number of times with backoff (GitHub
 // computes mergeability lazily after main advances).
 func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.Logger, pr github.PullRequest, state *prRepairState) (runner.PRSnapshot, error) {
@@ -299,16 +288,18 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 	if delay <= 0 {
 		delay = reconcileUnknownRetry
 	}
+	matches := func(snap runner.PRSnapshot) bool {
+		return c.matchesListedSource(pr, snap) && eligibleForIdleRepair(pr, snap)
+	}
 	for read := 1; ; read++ {
-		snap, err := state.readSnapshot(ctx, logger, sleep, func(snap runner.PRSnapshot) bool {
-			return c.candidate(snap) && snap.HeadRefName == pr.HeadRef
-		}, func(ctx context.Context) (runner.PRSnapshot, error) {
+		snap, err := state.readSnapshot(ctx, logger, sleep, matches, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return c.snapshot(ctx, c.repo, pr.URL)
 		})
 		if err != nil || ctx.Err() != nil {
 			return snap, err
 		}
-		if snap.MergeableKnown() || !c.candidate(snap) || read >= reconcileUnknownReads {
+		if snap.MergeableKnown() || !matches(snap) || read >= reconcileUnknownReads ||
+			state.externalHead != "" || compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) != idleHeadMatches {
 			return snap, nil
 		}
 		if err := sleep(ctx, delay); err != nil {
@@ -316,17 +307,6 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 		}
 		delay *= 2
 	}
-}
-
-// tracked reports whether pr is a Ready factory PR this reconciler may
-// monitor.
-func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
-	return !pr.Draft &&
-		strings.EqualFold(pr.HeadRepo, c.repo) &&
-		pr.BaseRef == "main" &&
-		pr.HasLabelPrefix(agentLabelPrefix) &&
-		!automationHeld(pr) &&
-		runner.ValidateBranchName(pr.HeadRef) == nil
 }
 
 // onIdle runs one pass. It reports changed when a repair was pushed and
@@ -401,8 +381,36 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	if ctx.Err() != nil {
 		return conflictAction{}, ctx.Err()
 	}
-	if !c.candidate(snap) {
+	// An ineligible snapshot can bypass the post-push retry in readSnapshot.
+	if !c.matchesListedSource(pr, snap) || state.isPreviousHead(snap.HeadSHA) {
 		return conflictAction{}, nil
+	}
+	switch compareIdleHeads(pr.HeadSHA, snap.HeadSHA, state.expectedHead) {
+	case idleHeadListingDiffers:
+		logger.Info("conflict monitor: listed head differs from confirmed factory head; deferring",
+			"listed", pr.HeadSHA, "confirmed", snap.HeadSHA)
+		return conflictAction{}, nil
+	case idleHeadChangedExternally:
+		if state.externalHead == "" {
+			state.externalHead = snap.HeadSHA
+			logger.Warn("conflict monitor: PR head changed outside dumb-factory; repair blocked",
+				"listed", pr.HeadSHA, "expected", state.expectedHead, "observed", snap.HeadSHA)
+		}
+	}
+	if !eligibleForIdleRepair(pr, snap) {
+		return conflictAction{}, nil
+	}
+	if state.externalHead != "" {
+		// Record head changes even while mergeability settles. Report on
+		// GitHub only once a conflict is confirmed on an eligible PR.
+		if !snap.Conflicting() || state.externalHeadReported {
+			return conflictAction{}, nil
+		}
+		state.externalHeadReported = true
+		if c.report != nil && ctx.Err() == nil {
+			c.report(ctx, pr.URL, conflictUnsafe)
+		}
+		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
 	}
 	if !snap.MergeableKnown() {
 		logger.Info("conflict monitor: PR mergeability still unknown; deferring", "mergeable", snap.Mergeable)
