@@ -819,7 +819,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	repairer := newHostRepairer(a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
-		})
+		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))
 	if suppliedPR != nil {
 		repairer.prURL = suppliedPR.URL
 	}
@@ -827,7 +827,16 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	case gateClean, gateRepaired:
 	case gateCanceled:
 		return "", fmt.Errorf("archive publication: %w", context.Canceled)
+	case gatePaused:
+		return "", fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
+	case gateEnded:
+		return "", fmt.Errorf("archive PR %s ended during provider quota pause: %s", suppliedPR.URL, repairer.ended)
 	default:
+		if repairer.failure == conflictIneligible && repairer.staleErr != nil {
+			// The milestone changed while the repair was paused: nothing is
+			// reported and the cause keeps its closure semantics.
+			return "", fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
+		}
 		if suppliedPR != nil {
 			escalateConflict(ctx, logger, a.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
 		}
@@ -965,6 +974,31 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 			attemptPrompt += archiveResumeNote
 		}
 		logger.Info("resuming archive after quota pause", "provider", l.provider, "attempt", attempt+1, "changes", plan.changes)
+	}
+}
+
+// archiveRepairRevalidator adapts the post-pause milestone recheck for an
+// archive conflict repair that was interrupted before the archive PR was
+// published. An open archive PR or nothing left to archive means the work is
+// no longer ours to continue; a failed recheck stops it as well, like an
+// interrupted archive coder. A nil resume skips the check.
+func archiveRepairRevalidator(resume archiveResumeFunc) func(ctx context.Context) error {
+	if resume == nil {
+		return nil
+	}
+	return func(ctx context.Context) error {
+		plan, err := resume(ctx)
+		switch {
+		case ctx.Err() != nil:
+			return ctx.Err()
+		case err != nil:
+			return fmt.Errorf("%w: recheck milestone: %w", errImplementationStale, err)
+		case plan.openPR != "":
+			return fmt.Errorf("%w: archive PR %s is already open", errImplementationStale, plan.openPR)
+		case len(plan.changes) == 0:
+			return fmt.Errorf("%w: %w", errImplementationStale, errArchiveNotNeeded)
+		}
+		return nil
 	}
 }
 

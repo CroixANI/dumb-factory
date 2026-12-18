@@ -208,6 +208,46 @@ func VerifyCheckout(ctx context.Context, workDir, repo, wantBranch string) (Veri
 	return VerifiedCheckout{Branch: actual, HeadSHA: sha}, nil
 }
 
+// VerifyRepairCheckout verifies that an interrupted conflict repair in workDir
+// may continue: HEAD is attached to wantBranch, origin points at repo and the
+// branch tip is oldHead or a descendant of it (the coder may already have
+// committed the merge). Unlike VerifyCheckout it tolerates uncommitted edits
+// and a merge in progress, which a repair interrupted by a provider quota
+// leaves behind on purpose. It performs no writes.
+func VerifyRepairCheckout(ctx context.Context, workDir, repo, wantBranch, oldHead string) error {
+	want := strings.TrimSpace(wantBranch)
+	if err := ValidateBranchName(want); err != nil {
+		return fmt.Errorf("refusing repair branch: %w", err)
+	}
+	if _, err := splitRepo(repo); err != nil {
+		return err
+	}
+	if !shaRe.MatchString(oldHead) {
+		return fmt.Errorf("verify repair checkout: invalid commit id %q", oldHead)
+	}
+	ref, err := gitRunner(ctx, workDir, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil {
+		return fmt.Errorf("refusing detached HEAD: %w", err)
+	}
+	if actual, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); !ok || actual != want {
+		return fmt.Errorf("checked-out ref %q is not repair branch %q", strings.TrimSpace(ref), want)
+	}
+	tip, err := resolveCommit(ctx, workDir, branchRef(want))
+	if err != nil {
+		return fmt.Errorf("resolve tip of %q: %w", want, err)
+	}
+	if tip != oldHead {
+		ok, err := isAncestor(ctx, workDir, oldHead, tip)
+		if err != nil {
+			return fmt.Errorf("verify repair checkout: %w", err)
+		}
+		if !ok {
+			return fmt.Errorf("branch %q moved from %s to %s, which does not contain it", want, oldHead, tip)
+		}
+	}
+	return verifyOrigin(ctx, workDir, repo)
+}
+
 // verifyOrigin checks that every fetch and push URL of the origin remote
 // identifies repo on github.com.
 func verifyOrigin(ctx context.Context, workDir, repo string) error {

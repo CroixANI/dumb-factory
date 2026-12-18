@@ -33,6 +33,10 @@ const (
 	conflictUnsafe           escalationReason = "the branch or pull request changed outside dumb-factory, so conflicts with main need a human"
 	conflictDraftFailed      escalationReason = "returning the conflicting PR to Draft failed"
 	conflictPushFailed       escalationReason = "pushing the conflict resolution failed"
+	// conflictIneligible is never posted: it only labels a repair that stopped
+	// before publication because the work was no longer eligible after a
+	// provider quota pause.
+	conflictIneligible escalationReason = "the work is no longer eligible after a provider quota pause"
 )
 
 // gateResult is the outcome of conflictRepairer.ensureClean.
@@ -51,6 +55,14 @@ const (
 	// gateFailed means the gate could not reach a clean head; failure holds
 	// the public reason.
 	gateFailed
+	// gatePaused means a provider quota stopped the repair in a mode that does
+	// not wait for recovery (--once or no pause gate). Nothing was reported
+	// and the branch is left as it is.
+	gatePaused
+	// gateEnded means the published PR was merged or closed while the repair
+	// waited for a provider quota pause; ended holds which. Nothing was
+	// written.
+	gateEnded
 )
 
 // String returns a human-readable name for the result.
@@ -64,6 +76,10 @@ func (g gateResult) String() string {
 		return "canceled"
 	case gateFailed:
 		return "failed"
+	case gatePaused:
+		return "paused"
+	case gateEnded:
+		return "ended"
 	}
 	return fmt.Sprintf("gateResult(%d)", int(g))
 }
@@ -102,6 +118,19 @@ type conflictRepairer struct {
 	head string
 	// failure is the public reason of the last gateFailed result.
 	failure escalationReason
+	// ended is monitorMerged or monitorClosed after a gateEnded result.
+	ended monitorOutcome
+	// staleErr is the revalidate error behind a conflictIneligible failure, so
+	// callers can tell why the work stopped.
+	staleErr error
+	// pendingPush reports that a resumed repair was resolved locally but not
+	// pushed yet: the push waits for a merge check against refreshed main.
+	pendingPush bool
+	// published is the PR head that pendingPush will fast-forward.
+	published string
+	// deferPush makes the next repair of a published branch wait for that
+	// recheck before pushing. It is set once a repair resumed after a pause.
+	deferPush bool
 
 	// syncMain refreshes origin/main (runner.SyncOriginMain).
 	syncMain func(ctx context.Context, workDir string) error
@@ -119,6 +148,29 @@ type conflictRepairer struct {
 	push func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error
 	// newCoder returns the coder for the given repair attempt.
 	newCoder func(attempt int) runner.Coder
+
+	// provider is the canonical coder provider waited on after a quota pause.
+	provider string
+	// waitProvider, when non-nil, enables resuming an interrupted repair after
+	// a provider quota pause (continuous mode): it blocks until a call to
+	// provider could be admitted again or ctx is done
+	// (providerGate.waitAvailable). When nil, a quota failure stops the repair
+	// with gatePaused instead.
+	waitProvider func(ctx context.Context, provider string) error
+	// verifyRepair verifies that the retained worktree still holds the repair:
+	// the branch, origin and a tip that contains the head the repair started
+	// from, with any merge in progress tolerated (runner.VerifyRepairCheckout).
+	// Nil skips the check.
+	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
+	// snapshot reads the published PR to revalidate it after a pause
+	// (runner.FetchPRSnapshot). Nil skips the check.
+	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// revalidate rechecks after a pause that an unpublished repair may
+	// continue (issue or milestone ownership and eligibility). An error
+	// wrapping errImplementationStale stops the repair; other errors are
+	// retried. It is only used while prURL is empty; a published repair
+	// revalidates through snapshot. Nil skips the check.
+	revalidate func(ctx context.Context) error
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
 }
@@ -157,6 +209,13 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 			return res
 		}
 		if !mc.Conflict {
+			if r.pendingPush {
+				// A resumed repair is published only after this check against
+				// refreshed main found its head clean.
+				if res := r.publish(ctx, mc.HeadSHA); res != gateRepaired {
+					return res
+				}
+			}
 			if repaired {
 				logger.Info("conflict resolution merges cleanly with origin/main", "head", mc.HeadSHA, "base", mc.BaseSHA)
 				return gateRepaired
@@ -172,7 +231,7 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 		}
 		// Guard against concurrent edits before any write (including the
 		// Draft conversion): only repair the head the factory published.
-		if res := r.verifyPublishedHead(ctx, mc.HeadSHA); res != gateClean {
+		if res := r.verifyPublishedHead(ctx, r.remoteHead(mc)); res != gateClean {
 			return res
 		}
 		if beforeRepair != nil && !repaired {
@@ -267,13 +326,9 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 	logger := r.log().With("repair_attempt", r.repairs, "max_repairs", r.budget())
 	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, r.repairs, r.budget())
 	logger.Info("running coder to integrate origin/main", "branch", r.branch, "base", mc.BaseSHA)
-	resp, err := r.newCoder(r.repairs).Run(ctx, prompt, r.workDir)
-	if err != nil {
-		if ctx.Err() != nil {
-			return gateCanceled
-		}
-		logger.Error("conflict repair coder run failed", "err", err)
-		return r.fail(conflictRepairFailed)
+	resp, res := r.runCoder(ctx, logger, mc, prompt)
+	if res != gateRepaired {
+		return res
 	}
 	logger.Info("conflict repair coder finished", "status", resp.Status, "branch", deref(resp.Branch),
 		"cost_usd", resp.CostUSD, "log_file", resp.LogFile, "summary", resp.Summary)
@@ -310,6 +365,20 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 		logger.Info("conflict resolved locally before publication", "new_head", co.HeadSHA)
 		return gateRepaired
 	}
+	if r.deferPush {
+		if !r.pendingPush {
+			r.published = mc.HeadSHA
+		}
+		r.pendingPush = true
+		logger.Info("conflict resolved locally after a quota pause; rechecking refreshed main before publishing",
+			"new_head", co.HeadSHA, "published_head", r.published)
+		return gateRepaired
+	}
+	return r.pushResolution(ctx, logger, co.HeadSHA)
+}
+
+// pushResolution pushes the verified local head without force.
+func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logger, head string) gateResult {
 	if err := r.push(ctx, r.repo, r.workDir, r.branch, logger); err != nil {
 		if ctx.Err() != nil {
 			return gateCanceled
@@ -317,8 +386,174 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 		logger.Error("failed to push conflict resolution", "err", err)
 		return r.fail(conflictPushFailed)
 	}
-	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", co.HeadSHA)
+	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", head)
 	return gateRepaired
+}
+
+// remoteHead returns the head the published PR is expected to have while the
+// repair of mc runs: the last pushed head, or the published head that a
+// resumed repair has not fast-forwarded yet.
+func (r *conflictRepairer) remoteHead(mc runner.MergeCheck) string {
+	if r.pendingPush {
+		return r.published
+	}
+	return mc.HeadSHA
+}
+
+// publish pushes a resolution that a resumed repair kept local. It re-verifies
+// that the PR is still at the head the repair started from, so an external
+// push or a terminal PR is never overwritten, and pushes exactly once.
+func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult {
+	if res := r.verifyPublishedHead(ctx, r.published); res != gateClean {
+		return res
+	}
+	if res := r.pushResolution(ctx, r.log(), head); res != gateRepaired {
+		return res
+	}
+	r.pendingPush, r.deferPush, r.published = false, false, ""
+	return gateRepaired
+}
+
+// runCoder runs the repair coder. A provider quota pause keeps the worktree,
+// any merge in progress and the repair attempt: in continuous mode it waits
+// for the provider, revalidates the work and repeats only the interrupted
+// call with a continuation instruction, so the budget is not spent twice.
+// Without waitProvider (--once) it stops with gatePaused and writes nothing.
+// It returns gateRepaired with the response when the coder finished.
+func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc runner.MergeCheck, prompt string) (*runner.CoderResult, gateResult) {
+	attemptPrompt := prompt
+	resumed := false
+	for attempt := 1; ; attempt++ {
+		resp, err := r.newCoder(r.repairs).Run(ctx, attemptPrompt, r.workDir)
+		if err == nil {
+			return resp, gateRepaired
+		}
+		if ctx.Err() != nil {
+			return nil, gateCanceled
+		}
+		if !isQuotaPause(err) {
+			logger.Error("conflict repair coder run failed", "err", err)
+			return nil, r.fail(conflictRepairFailed)
+		}
+		_, interrupted := runner.AsQuotaError(err)
+		if r.waitProvider == nil {
+			logger.Warn("conflict repair stopped by provider quota; leaving the branch without escalation", "interrupted", interrupted)
+			return nil, gatePaused
+		}
+		logger.Warn("conflict repair paused by provider quota; keeping worktree, partial merge and repair budget",
+			"provider", r.provider, "attempt", attempt, "interrupted", interrupted, "worktree", r.workDir)
+		if err := r.waitProvider(ctx, r.provider); err != nil || ctx.Err() != nil {
+			return nil, gateCanceled
+		}
+		if res := r.revalidateAfterPause(ctx, logger, mc); res != gateClean {
+			return nil, res
+		}
+		// A call skipped before it started changed nothing, but once any
+		// attempt was interrupted every later one continues its work.
+		resumed = resumed || interrupted
+		r.deferPush = true
+		attemptPrompt = prompt
+		if resumed {
+			attemptPrompt += conflictResumeNote(mc)
+		}
+		logger.Info("resuming conflict repair after quota pause", "provider", r.provider, "attempt", attempt+1)
+	}
+}
+
+// revalidateAfterPause checks, before an interrupted repair of mc resumes,
+// that the retained work is still ours to continue. A published repair needs
+// its PR open at the expected head (merged or closed ends it without writes,
+// an unexpected head is unsafe); an unpublished one needs its issue or
+// milestone to be eligible. Both need the retained branch and origin. A failed
+// read is retried after the retry delay so a transient error never discards
+// the partial merge. It returns gateClean when the repair may continue.
+func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slog.Logger, mc runner.MergeCheck) gateResult {
+	delay := r.retryDelay
+	if delay <= 0 {
+		delay = mergeCheckRetryDelay
+	}
+	sleep := r.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	retry := func(err error) gateResult {
+		logger.Warn("could not revalidate conflict repair after quota pause; retrying", "err", err, "wait", delay.String())
+		if sleep(ctx, delay) != nil {
+			return gateCanceled
+		}
+		return gateClean
+	}
+	for {
+		if ctx.Err() != nil {
+			return gateCanceled
+		}
+		if r.prURL != "" && r.snapshot != nil {
+			snap, err := r.snapshot(ctx, r.repo, r.prURL)
+			switch {
+			case ctx.Err() != nil:
+				return gateCanceled
+			case err != nil:
+				if retry(err) == gateCanceled {
+					return gateCanceled
+				}
+				continue
+			case snap.IsMerged():
+				logger.Info("PR merged during provider quota pause; stopping conflict repair")
+				r.ended = monitorMerged
+				return gateEnded
+			case snap.IsClosed():
+				logger.Warn("PR closed during provider quota pause; stopping conflict repair")
+				r.ended = monitorClosed
+				return gateEnded
+			case !snap.SameRepo || snap.HeadRefName != r.branch || snap.BaseRefName != "main" ||
+				!strings.EqualFold(snap.HeadSHA, r.remoteHead(mc)):
+				logger.Error("PR changed during provider quota pause; not repairing",
+					"expected_sha", r.remoteHead(mc), "current_sha", snap.HeadSHA,
+					"head_branch", snap.HeadRefName, "base", snap.BaseRefName, "same_repo", snap.SameRepo)
+				return r.fail(conflictUnsafe)
+			}
+		}
+		if r.verifyRepair != nil {
+			if err := r.verifyRepair(ctx, r.workDir, r.repo, r.branch, mc.HeadSHA); err != nil {
+				if ctx.Err() != nil {
+					return gateCanceled
+				}
+				logger.Error("retained conflict repair no longer matches the expected local state", "err", err)
+				return r.fail(conflictUnsafe)
+			}
+		}
+		if r.prURL == "" && r.revalidate != nil {
+			err := r.revalidate(ctx)
+			switch {
+			case err == nil:
+			case ctx.Err() != nil:
+				return gateCanceled
+			case errors.Is(err, errImplementationStale):
+				logger.Warn("work no longer eligible after provider quota pause; stopping conflict repair", "err", err)
+				r.staleErr = err
+				return r.fail(conflictIneligible)
+			default:
+				if retry(err) == gateCanceled {
+					return gateCanceled
+				}
+				continue
+			}
+		}
+		return gateClean
+	}
+}
+
+// conflictResumeNote returns the continuation appended to the conflict prompt
+// when a repair interrupted by a provider quota resumes in the same worktree.
+func conflictResumeNote(mc runner.MergeCheck) string {
+	return "\n\n---\n\n## Resuming after a provider quota pause\n\n" +
+		"A previous run of this conflict repair was interrupted because the coding harness reached its usage limit. " +
+		"The worktree was kept as it was, including a merge in progress, partial conflict resolutions and uncommitted edits.\n\n" +
+		"Before editing anything:\n" +
+		"- Inspect `git status`, `git branch --show-current` and `git log --oneline " + mc.HeadSHA + "..HEAD`.\n" +
+		"- If the merge of `" + mc.BaseSHA + "` is in progress, finish it; if it is already committed, only rerun the checks. " +
+		"Never run `git merge --abort`, reset, stash, clean or discard existing work, and do NOT run `git fetch`.\n" +
+		"- Rerun every required check, commit the merge with a clean working tree, then return the structured JSON response.\n"
 }
 
 // buildConflictPrompt asks the coder to merge the checked base commit into the
@@ -384,7 +619,23 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 		verifyResolution: runner.VerifyConflictResolution,
 		push:             runner.PushBranch,
 		newCoder:         newCoder,
+		verifyRepair:     runner.VerifyRepairCheckout,
+		snapshot:         runner.FetchPRSnapshot,
 	}
+}
+
+// resumeAfterPause lets a repair interrupted by a provider quota wait for g in
+// continuous mode and continue in its retained worktree. revalidate, when
+// non-nil, rechecks an unpublished repair's ownership and eligibility. Under
+// --once or without a gate the repair never waits and stops with gatePaused.
+func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx context.Context) error) *conflictRepairer {
+	if g == nil || g.once {
+		return r
+	}
+	r.provider = g.provider
+	r.waitProvider = g.waitAvailable
+	r.revalidate = revalidate
+	return r
 }
 
 // escalateConflict reports on prURL that automated conflict handling stopped
