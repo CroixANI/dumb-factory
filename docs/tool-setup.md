@@ -190,9 +190,10 @@ Run `dumb-factory` from inside a local clone of the target repository (repo root
 | `--config <path>` | `~/.config/dumb-factory/config.json` | Override the configuration file path. |
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
 | `--slots <n>` | `slots` from config (`1`) | *(upcoming, release 0.0.2)* Override the number of parallel worker slots for this run; must be `>= 1`. |
+| `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](../README.md#dashboard). |
 | `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. Exits `0` when the batch was empty, merged or handed off to a human after `max_rounds`, and `1` on any failure (see [Exit codes](../README.md#exit-codes)). |
 
-Invalid arguments (unknown flag, malformed value, `--slots` below `1`) exit with code `2` before the configuration is loaded.
+Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 
 ### Recommended workflow
 
@@ -206,6 +207,11 @@ Invalid arguments (unknown flag, malformed value, `--slots` below `1`) exit with
    ./dumb-factory
    ```
    Stops cleanly on `Ctrl+C` (`SIGINT` / `SIGTERM`).
+3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (it exists whether or not the factory runs), or start the factory with a live view:
+   ```sh
+   ./dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
+   ```
+   The file changes on each recorded transition, not on the 10-second heartbeat, so it can look idle while a long harness call runs. If the address is already in use, the factory logs `live dashboard not started` and continues with the file only.
 
 ---
 

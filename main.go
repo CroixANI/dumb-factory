@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
@@ -40,6 +41,7 @@ func run() int {
 	debugFlag := flag.Bool("debug", false, "enable debug logging")
 	onceFlag := flag.Bool("once", false, "process a single batch of up to slots workable issues and exit")
 	slotsFlag := flag.Int("slots", 0, "number of concurrent worker slots (overrides config slots; must be >= 1)")
+	uiFlag := flag.String("ui", "", "serve the live dashboard on this host:port, e.g. 127.0.0.1:8080 (default: no port is opened)")
 	flag.Parse()
 
 	level := slog.LevelInfo
@@ -49,15 +51,25 @@ func run() int {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 
-	slotsSet := false
+	slotsSet, uiSet := false, false
 	flag.Visit(func(f *flag.Flag) {
-		if f.Name == "slots" {
+		switch f.Name {
+		case "slots":
 			slotsSet = true
+		case "ui":
+			uiSet = true
 		}
 	})
 	if slotsSet && *slotsFlag <= 0 {
 		logger.Error("invalid --slots value; must be >= 1", "slots", *slotsFlag)
 		return exitUsage
+	}
+
+	if uiSet {
+		if err := validateUIAddr(*uiFlag); err != nil {
+			logger.Error("invalid --ui value", "err", err)
+			return exitUsage
+		}
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -127,9 +139,15 @@ func run() int {
 
 	// The single telemetry writer starts before any dispatch and stops
 	// before the runtime directory is removed and ownership is released.
-	// Storage problems only produce warnings: the factory runs without it.
-	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, time.Now, nil)
+	// The optional live dashboard binds only after the repository lock is
+	// held and stops, with the writer drained, before it is released.
+	// Storage and dashboard problems only produce warnings: the factory runs
+	// without them.
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, *uiFlag, time.Now, nil)
 	defer tele.close(telemetryCloseTimeout)
+	if tele == nil && *uiFlag != "" {
+		logger.Warn("--ui ignored: telemetry is unavailable, so there is nothing to serve", "ui", *uiFlag)
+	}
 
 	logger.Info("dumb-factory started",
 		"repo", cfg.Repo,
@@ -145,6 +163,7 @@ func run() int {
 		"issue_label", cfg.IssueLabel,
 		"log_dir", logDir,
 		"slots", slots,
+		"ui", *uiFlag,
 		"once", *onceFlag,
 		"auto_close_features", cfg.AutoCloseFeatures,
 		"auto_close_milestone", cfg.AutoCloseMilestone,
@@ -1149,9 +1168,12 @@ const telemetryCloseTimeout = 10 * time.Second
 // unfinished by a previous process as interrupted and starts the single
 // writer, which publishes its first snapshot before returning and refreshes
 // state.json on its own timer. Any failure is logged and returns nil: the
-// factory then runs without telemetry. newTicker, when set, replaces the
-// real heartbeat ticker.
-func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo string, slots int, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
+// factory then runs without telemetry. The writer keeps the offline
+// dashboard.html current; a non-empty uiAddr also serves the live dashboard
+// on exactly that address, and no port is opened otherwise. A failed bind
+// only logs an error. newTicker, when set, replaces the real heartbeat
+// ticker.
+func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo string, slots int, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
 	if err != nil {
 		logger.Warn("telemetry disabled: cannot resolve state directory", "err", err)
@@ -1173,17 +1195,28 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 	if len(rec.Interrupted) > 0 {
 		logger.Info("recovered interrupted runs from a previous process", "count", len(rec.Interrupted), "runs", rec.Interrupted)
 	}
+	repository := strings.ToLower(owner) + "/" + strings.ToLower(repo)
+	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), repository, slots)
+	boundAddr := ""
+	if uiAddr != "" {
+		boundAddr = dash.listen(uiAddr, repository, slots)
+	}
 	w, err := store.NewWriter(st, rec, store.WriterOptions{
-		Repository: strings.ToLower(owner) + "/" + strings.ToLower(repo),
-		Slots:      slots,
-		Now:        now,
-		NewTicker:  newTicker,
-		Warn:       func(err error) { logger.Warn("telemetry", "err", err) },
+		Repository:    repository,
+		Slots:         slots,
+		DashboardAddr: boundAddr,
+		Now:           now,
+		NewTicker:     newTicker,
+		Warn:          func(err error) { logger.Warn("telemetry", "err", err) },
+		OnSnapshot:    dash.publish,
 	})
 	if err != nil {
+		dash.shutdown(dashboardShutdownTimeout)
 		logger.Warn("telemetry disabled: cannot start writer", "dir", st.Dir(), "err", err)
 		return nil
 	}
 	logger.Debug("telemetry started", "dir", st.Dir())
-	return newTelemetry(w, logger)
+	t := newTelemetry(w, logger)
+	t.dash = dash
+	return t
 }

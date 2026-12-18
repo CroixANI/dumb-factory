@@ -87,6 +87,8 @@ func stepKindForRole(role, blueprint string) stepKind {
 type telemetry struct {
 	w      *store.Writer
 	logger *slog.Logger
+	// dash feeds the offline and live dashboards; nil without a dashboard.
+	dash *dashboardFeed
 
 	mu     sync.Mutex
 	active map[*runTrace]struct{}
@@ -104,12 +106,16 @@ func newTelemetry(w *store.Writer, logger *slog.Logger) *telemetry {
 	return &telemetry{w: w, logger: logger, active: map[*runTrace]struct{}{}}
 }
 
-// close drains pending updates and publishes the stopped snapshot, waiting at
-// most timeout. A failure is only logged: shutdown continues without it.
+// close stops the live dashboard server, then drains pending updates and
+// publishes the stopped snapshot, which also becomes the final offline
+// dashboard. It waits at most timeout for the writer. A failure is only
+// logged: shutdown continues without it, so the caller can release the
+// repository lock right after close returns.
 func (t *telemetry) close(timeout time.Duration) {
 	if t == nil {
 		return
 	}
+	t.dash.shutdown(dashboardShutdownTimeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if err := t.w.Close(ctx); err != nil {
@@ -185,13 +191,17 @@ func (t *telemetry) observePause(ev runner.PauseEvent) {
 	if t == nil {
 		return
 	}
+	slots := t.slotsUsing(ev.Provider)
+	if t.dash != nil {
+		t.dash.observePause(ev, slots)
+	}
 	pe := store.ProviderEvent{
 		Time:     ev.Time,
 		Kind:     ev.Kind,
 		Provider: ev.Provider,
 		Role:     ev.Role,
 		Reason:   ev.Reason,
-		Slots:    t.slotsUsing(ev.Provider),
+		Slots:    slots,
 	}
 	if !ev.NextAttempt.IsZero() {
 		next := ev.NextAttempt
