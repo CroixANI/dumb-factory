@@ -30,3 +30,14 @@ The host SHALL preserve existing label metadata for attribution and human escala
 #### Scenario: Existing or concurrently created label
 - **WHEN** the target label already exists or another worker creates it concurrently
 - **THEN** the host attempts attachment without overwriting its name, color or description and warns if attachment fails
+
+### Requirement: Coder settings on published PRs
+The host SHALL independently attach `model:<name>` and `effort:<level>` for explicit settings forwarded to the publishing coder CLI on issue and archive PRs. It SHALL omit missing, unsupported or invalid settings and preserve the published PR if labeling fails.
+
+#### Scenario: Explicit settings
+- **WHEN** the Claude coder publishes with model `sonnet` and effort `high`
+- **THEN** the PR receives `agent:claude`, `model:sonnet` and `effort:high` regardless of reviewer settings
+
+#### Scenario: Only model forwarded
+- **WHEN** the coder CLI receives a model and no effort option
+- **THEN** the host adds the model label alongside the provider label and omits the effort label

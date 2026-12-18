@@ -871,6 +871,8 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 			Summary:       resp.Summary,
 			Draft:         reviewEnabled(w.cfg),
 			CoderProvider: coder.EffectiveProvider(),
+			CoderModel:    coder.Model,
+			CoderEffort:   coder.Effort,
 			Logger:        logger,
 		})
 		if pubErr != nil {

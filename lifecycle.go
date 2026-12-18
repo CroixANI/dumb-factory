@@ -858,6 +858,8 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		Body:          deref(resp.PRBody),
 		Summary:       resp.Summary,
 		CoderProvider: coder.EffectiveProvider(),
+		CoderModel:    coder.Model,
+		CoderEffort:   coder.Effort,
 		Logger:        logger,
 	})
 	if err != nil {

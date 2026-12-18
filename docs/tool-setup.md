@@ -21,7 +21,7 @@ If you authenticate `gh` with a **Fine-Grained Personal Access Token**, grant th
 
 - **Contents:** Read and write (branches, pushes)
 - **Pull requests:** Read and write (creating and viewing PRs)
-- **Issues:** Read and write (listing issues, reading `blockedBy`, managing labels/issues, creating the `agent:<provider>` and `needs-human-review` labels when missing)
+- **Issues:** Read and write (listing issues, reading `blockedBy`, managing labels/issues, creating the `agent:<provider>`, `model:<name>`, `effort:<level>` and `needs-human-review` labels when missing)
 - **Metadata:** Read-only (granted automatically)
 
 Verify access before running `dumb-factory`:
@@ -172,6 +172,7 @@ The `coder` provider is used for issue implementation, review fixes and Mileston
   gh label create "agent:antigravity" --repo "$REPO" --color "1d76db" --description "Pull request authored by the antigravity coding agent"
   gh label create "agent:codex"       --repo "$REPO" --color "0e8a16" --description "Pull request authored by the codex coding agent"
   ```
+- **Coder settings:** New issue and archive PRs also show the model and effort passed to the coder CLI, for example `model:sonnet` and `effort:high`. Aliases stay as supplied. The host skips CLI defaults and unsupported options (including Codex effort). Values must start with an ASCII letter or digit and use only ASCII letters, digits or `._:/+-`. The complete label must fit in 50 characters. Each label is applied independently using the same metadata safeguards as the provider label.
 - **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is a separate, optional issue label (`issue_label`). Red stays reserved for `needs-human-review`.
 - **Trailers:** the `implement-issue` and `archive-milestone` skills tell the coder to add its own trailer. If the harness already prescribes an attribution line (Claude Code may name a specific model), that line is used instead. GitHub shows the agent avatar only when the trailer email belongs to a GitHub account; the trailer stays in `git log` regardless. If you use custom skills via `workflow_skill` or `archive_skill`, copy this convention into them.
 
