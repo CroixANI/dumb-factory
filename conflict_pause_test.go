@@ -99,7 +99,7 @@ func TestRepairerResumesAfterQuotaWithoutSpendingBudget(t *testing.T) {
 // retry uses the plain prompt.
 func TestRepairerSkippedCallResumesWithoutContinuationNote(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
-	e.coderErrs = []error{skipped("claude", nil)}
+	e.coderErrs = []error{skipped("claude", quotaErr(time.Time{}))}
 	p := newPausedRepair(e, testPRURL)
 	if got := p.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v (%s)", got, p.failure)
@@ -242,6 +242,39 @@ func TestRepairerHeadChangesBeforePublishing(t *testing.T) {
 	}
 }
 
+func TestRepairerRejectsLocalHeadChangeAfterResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name, prURL, expectedHead string
+	}{
+		{name: "before publication"},
+		{name: "after quota pause", prURL: testPRURL, expectedHead: publishedSHA(0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+			r := e.repairer(tc.prURL)
+			if tc.prURL != "" {
+				e.coderErrs = []error{quotaErr(time.Time{})}
+				r = newPausedRepair(e, tc.prURL).conflictRepairer
+			}
+			r.expectedHead = tc.expectedHead
+			var verifiedHead string
+			r.verifyResolution = func(_ context.Context, _, _, _, head string) error {
+				verifiedHead = head
+				e.head = publishedSHA(4)
+				return nil
+			}
+			if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe {
+				t.Fatalf("gate = %v (%s), want unsafe", got, r.failure)
+			}
+			if verifiedHead == "" || verifiedHead == e.head || r.head == e.head ||
+				len(e.pushes) != 0 || r.expectedHead != tc.expectedHead || r.repairs != 1 {
+				t.Fatalf("verified=%s checked=%s local=%s expected=%s pushes=%v repairs=%d",
+					verifiedHead, r.head, e.head, r.expectedHead, e.pushes, r.repairs)
+			}
+		})
+	}
+}
+
 // TestRepairerRetriesFailedRevalidation checks that a failed PR read after
 // the pause is retried instead of abandoning the retained repair.
 func TestRepairerRetriesFailedRevalidation(t *testing.T) {
@@ -306,15 +339,22 @@ func TestRepairerUnpublishedRevalidatesEligibility(t *testing.T) {
 // TestRepairerWithoutWaitingNeverEscalates checks --once semantics: a quota
 // failure stops the repair without waiting, escalating or pushing.
 func TestRepairerWithoutWaitingNeverEscalates(t *testing.T) {
-	for _, err := range []error{quotaErr(time.Time{}), skipped("claude", nil)} {
+	for _, tc := range []struct {
+		err     error
+		repairs int
+	}{
+		{quotaErr(time.Time{}), 1},
+		{skipped("claude", nil), 0},
+		{skipped("claude", quotaErr(time.Time{})), 0},
+	} {
 		e := newRepairEnv(publishedSHA(0), publishedSHA(0))
-		e.coderErrs = []error{err}
+		e.coderErrs = []error{tc.err}
 		r := e.repairer(testPRURL)
 		if got := r.ensureClean(context.Background(), nil); got != gatePaused || r.failure != "" {
 			t.Fatalf("gate = %v (%q), want paused without a failure reason", got, r.failure)
 		}
-		if len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(e.sleeps) != 0 {
-			t.Fatalf("coder=%d pushes=%v sleeps=%v", len(e.coderPrompts), e.pushes, e.sleeps)
+		if r.repairs != tc.repairs || len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(e.sleeps) != 0 {
+			t.Fatalf("err=%v repairs=%d want=%d coder=%d pushes=%v sleeps=%v", tc.err, r.repairs, tc.repairs, len(e.coderPrompts), e.pushes, e.sleeps)
 		}
 	}
 }
@@ -475,10 +515,11 @@ func TestReviewLoopConflictRepairAcrossPause(t *testing.T) {
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{})}
+	e.nextHead = func(int) string { return publishedSHA(1) }
 	p := newPausedRepair(e, l.prURL)
-	p.push = func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error {
+	p.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
 		e.log("push")
-		return gh.push(ctx, repo, workDir, branch, logger)
+		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	l.conflicts = p.conflictRepairer
 
@@ -556,15 +597,16 @@ func TestPublishedRepairResumesInRetainedWorktree(t *testing.T) {
 		}
 		return pr.conflictRepairer
 	}
-	action, err := p.repair(context.Background(), s)
+	state := &prRepairState{}
+	action, err := p.repair(context.Background(), s, state)
 	if err != nil || action.stop || action.head != publishedSHA(2) {
 		t.Fatalf("action=%+v err=%v", action, err)
 	}
 	if got, want := strings.Join(*calls, ","), "prepare:"+s.HeadRefName+",wait,release"; got != want {
 		t.Fatalf("calls = %s, want %s (worktree kept during the pause)", got, want)
 	}
-	if len(e.pushes) != 1 || p.repairsUsed(s.URL) != 1 {
-		t.Fatalf("pushes=%v repairs recorded=%d, want 1 push and 1 repair", e.pushes, p.repairsUsed(s.URL))
+	if len(e.pushes) != 1 || state.repairs != 1 {
+		t.Fatalf("pushes=%v repairs recorded=%d, want 1 push and 1 repair", e.pushes, state.repairs)
 	}
 }
 

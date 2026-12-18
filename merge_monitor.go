@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -14,6 +15,11 @@ import (
 // minMonitorRetry is the first retry delay after a failed or inconclusive
 // mergeability read. It doubles up to the poll interval.
 const minMonitorRetry = 10 * time.Second
+
+var (
+	previousHeadRetryDelays = [...]time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
+	errPreviousPRHead       = errors.New("PR still reports the previously published head")
+)
 
 // monitorOutcome is the terminal state of a mergeMonitor.
 type monitorOutcome int
@@ -62,6 +68,19 @@ func (o monitorOutcome) toPROutcome() runner.PROutcome {
 	return runner.PRClosed
 }
 
+func endedPR(err error) (monitorOutcome, bool) {
+	var state *runner.PRNotOpenError
+	if errors.As(err, &state) {
+		switch strings.ToUpper(state.State) {
+		case "MERGED":
+			return monitorMerged, true
+		case "CLOSED":
+			return monitorClosed, true
+		}
+	}
+	return 0, false
+}
+
 // conflictAction is a conflict handler's decision.
 type conflictAction struct {
 	// stop ends monitoring with outcome.
@@ -89,10 +108,11 @@ type mergeMonitor struct {
 	// minRetry is the first retry delay; zero uses minMonitorRetry.
 	minRetry time.Duration
 
-	// expectedHead returns the head the factory published (for example the
-	// clean local head of the worker's worktree). When nil, the first
-	// observed head is adopted and only repairs may change it.
-	expectedHead func(ctx context.Context) (string, error)
+	// state belongs to this monitor's PR owner for the duration of the wait.
+	state *prRepairState
+	// checkoutHead verifies the retained issue worktree before conflict work.
+	// Archive monitors have no retained worktree.
+	checkoutHead func(ctx context.Context) (string, error)
 	// snapshot reads the PR (runner.FetchPRSnapshot).
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
 	// onConflict handles a GitHub-reported conflict. Nil only logs.
@@ -101,8 +121,6 @@ type mergeMonitor struct {
 	report func(ctx context.Context, reason escalationReason)
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
-
-	head string
 }
 
 func (m *mergeMonitor) log() *slog.Logger {
@@ -144,12 +162,11 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			return monitorCanceled
 		}
 		wait := poll
-		snap, err := m.snapshot(ctx, m.repo, m.prURL)
-		if err == nil && m.expectedHead == nil && m.head == "" && snap.HeadSHA != "" {
-			// Bind to the first observed head so a later external push is
-			// detected instead of adopted at conflict time.
-			m.head = snap.HeadSHA
-		}
+		snap, err := m.state.readSnapshot(ctx, logger, sleep, func(snap runner.PRSnapshot) bool {
+			return m.matchesBranch(snap) && !automationHeld(snap)
+		}, func(ctx context.Context) (runner.PRSnapshot, error) {
+			return m.snapshot(ctx, m.repo, m.prURL)
+		})
 		switch {
 		case err == nil && snap.IsMerged():
 			logger.Info("PR merged")
@@ -159,6 +176,15 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			return monitorClosed
 		case ctx.Err() != nil:
 			continue
+		}
+		if err == nil && m.state.expectedHead == "" && m.matchesBranch(snap) {
+			// A reused archive PR may have no known head in this process.
+			m.state.expectedHead = snap.HeadSHA
+		}
+		switch {
+		case errors.Is(err, errPreviousPRHead):
+			logger.Warn("could not confirm the pushed PR head", "expected", m.state.expectedHead)
+			return monitorEscalated
 		case err != nil:
 			wait = backoff()
 			logger.Warn("failed to read PR state; retrying", "err", err, "wait", wait.String())
@@ -168,8 +194,8 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		case !snap.Conflicting():
 			retry = minRetry
 			pausedLogged = false
-			if snap.HeadSHA != "" && m.head != "" && snap.HeadSHA != m.head {
-				logger.Info("PR head changed outside dumb-factory", "expected", m.head, "current", snap.HeadSHA)
+			if snap.HeadSHA != "" && m.state.expectedHead != "" && !strings.EqualFold(snap.HeadSHA, m.state.expectedHead) {
+				logger.Info("PR head changed outside dumb-factory", "expected", m.state.expectedHead, "current", snap.HeadSHA)
 			}
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", poll.String())
@@ -197,36 +223,35 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 	}
 }
 
+func (m *mergeMonitor) matchesBranch(snap runner.PRSnapshot) bool {
+	return snap.SameRepo && snap.HeadRefName == m.branch && snap.BaseRefName == "main"
+}
+
 // conflict verifies ownership and the expected head, then delegates to
 // onConflict. It reports done=true with the final action when monitoring
 // must stop.
 func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap runner.PRSnapshot) (conflictAction, bool) {
 	logger = logger.With("head", snap.HeadSHA)
-	if !snap.SameRepo || snap.HeadRefName != m.branch || snap.BaseRefName != "main" {
+	if !m.matchesBranch(snap) {
 		logger.Error("conflicting PR no longer matches the factory branch; not repairing",
 			"head_branch", snap.HeadRefName, "base", snap.BaseRefName, "same_repo", snap.SameRepo)
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, true
 	}
-	expected := m.head
-	if m.expectedHead != nil {
-		h, err := m.expectedHead(ctx)
-		if ctx.Err() != nil {
-			return conflictAction{stop: true, outcome: monitorCanceled}, true
-		}
-		if err != nil {
-			logger.Error("cannot verify the factory head of a conflicting PR", "err", err)
-			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, true
-		}
-		expected = h
-	}
-	if expected == "" {
-		expected = snap.HeadSHA
-	}
-	if !strings.EqualFold(snap.HeadSHA, expected) {
+	if expected := m.state.expectedHead; !strings.EqualFold(snap.HeadSHA, expected) {
 		logger.Error("conflicting PR head changed outside dumb-factory; not repairing", "expected", expected)
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, true
 	}
-	m.head = expected
+	if m.checkoutHead != nil {
+		head, err := m.checkoutHead(ctx)
+		if ctx.Err() != nil {
+			return conflictAction{stop: true, outcome: monitorCanceled}, true
+		}
+		if err != nil || !strings.EqualFold(head, m.state.expectedHead) {
+			logger.Error("checkout does not match the factory head of the conflicting PR",
+				"expected", m.state.expectedHead, "local_head", head, "err", err)
+			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, true
+		}
+	}
 	if m.onConflict == nil {
 		logger.Warn("PR conflicts with main; no repair configured")
 		return conflictAction{}, false
@@ -236,50 +261,117 @@ func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap r
 		return conflictAction{stop: true, outcome: monitorCanceled}, true
 	}
 	if action.head != "" {
-		m.head = action.head
+		m.state.recordPush(snap.HeadSHA, action.head)
 	}
 	return action, action.stop
 }
 
-// prRegistry records the PRs actively watched by workers or lifecycle
-// monitors, so idle reconciliation never starts a duplicate watcher.
-type prRegistry struct {
-	mu     sync.Mutex
-	active map[string]bool
+// prRepairState follows the PR across worktrees and owners. Only the current
+// owner accesses it. A known expected head advances on a successful factory
+// push. Review rounds and technical retries have their own limits.
+type prRepairState struct {
+	repairs      int
+	expectedHead string
+	previousHead string
 }
 
-func newPRRegistry() *prRegistry { return &prRegistry{active: map[string]bool{}} }
+func (s *prRepairState) recordPush(previous, head string) {
+	if !strings.EqualFold(head, s.expectedHead) {
+		s.previousHead, s.expectedHead = previous, head
+	}
+}
+
+func (s *prRepairState) confirmHead(head string) {
+	if strings.EqualFold(head, s.expectedHead) {
+		s.previousHead = ""
+	}
+}
+
+// readSnapshot tolerates propagation lag only on the same PR branch and only
+// for the head replaced by the last push. Terminal snapshots take priority.
+func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, sleep func(context.Context, time.Duration) error,
+	matches func(runner.PRSnapshot) bool, read func(context.Context) (runner.PRSnapshot, error),
+) (runner.PRSnapshot, error) {
+	for attempt := 0; ; attempt++ {
+		snap, err := read(ctx)
+		if err != nil || snap.IsMerged() || snap.IsClosed() || ctx.Err() != nil || !matches(snap) {
+			return snap, err
+		}
+		s.confirmHead(snap.HeadSHA)
+		if s.previousHead == "" || !strings.EqualFold(snap.HeadSHA, s.previousHead) {
+			return snap, nil
+		}
+		if attempt == len(previousHeadRetryDelays) {
+			return snap, errPreviousPRHead
+		}
+		delay := previousHeadRetryDelays[attempt]
+		logger.Info("PR still reports previous head after push; retrying", "previous_sha", s.previousHead, "expected_sha", s.expectedHead, "delay", delay)
+		if err := sleep(ctx, delay); err != nil {
+			return runner.PRSnapshot{}, err
+		}
+	}
+}
+
+// prRegistry transfers exclusive ownership of repair state across workflows.
+// Entries live for the process so a PR can be picked up again after release.
+type prRegistry struct {
+	mu      sync.Mutex
+	entries map[string]*prRegistryEntry
+}
+
+type prRegistryEntry struct {
+	active bool
+	state  prRepairState
+}
+
+func newPRRegistry() *prRegistry { return &prRegistry{entries: map[string]*prRegistryEntry{}} }
 
 func registryKey(prURL string) string {
 	if repo, n, err := runner.ParsePRURL(prURL); err == nil {
 		return strings.ToLower(repo) + "#" + fmt.Sprint(n)
 	}
-	return strings.ToLower(strings.TrimSpace(prURL))
+	return ""
 }
 
-// acquire marks prURL as watched and reports false when it already was.
-func (r *prRegistry) acquire(prURL string) bool {
+// acquire lends the state to one owner until release. It returns nil for an
+// invalid URL or if the PR is already watched.
+func (r *prRegistry) acquire(prURL string) *prRepairState {
+	key := registryKey(prURL)
+	if key == "" {
+		return nil
+	}
 	if r == nil {
-		return true
+		return &prRepairState{}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	k := registryKey(prURL)
-	if r.active[k] {
-		return false
+	entry := r.entries[key]
+	if entry == nil {
+		entry = &prRegistryEntry{}
+		r.entries[key] = entry
 	}
-	r.active[k] = true
-	return true
+	if entry.active {
+		return nil
+	}
+	entry.active = true
+	return &entry.state
 }
 
-// release clears prURL.
+// release relinquishes the PR. The caller must stop accessing its state.
 func (r *prRegistry) release(prURL string) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.active, registryKey(prURL))
+	key := registryKey(prURL)
+	if entry := r.entries[key]; entry != nil {
+		if entry.state == (prRepairState{}) {
+			delete(r.entries, key)
+		} else {
+			entry.active = false
+		}
+	}
 }
 
 // watched reports whether prURL is currently watched.
@@ -289,5 +381,6 @@ func (r *prRegistry) watched(prURL string) bool {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.active[registryKey(prURL)]
+	entry := r.entries[registryKey(prURL)]
+	return entry != nil && entry.active
 }
