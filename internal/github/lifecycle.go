@@ -225,35 +225,88 @@ func ArchiveBranchName(milestoneNumber int) string {
 	return archiveBranchPrefix + strconv.Itoa(milestoneNumber)
 }
 
-// FindOpenArchivePR returns the URL of the lowest-numbered open pull request
-// in owner/repo whose head is owner:ArchiveBranchName(milestoneNumber), or ""
-// when none exists. Every page of matching PRs is fetched.
+// ParseArchiveBranch returns the milestone number of a canonical archive
+// branch, or zero if branch does not name one.
+func ParseArchiveBranch(branch string) int {
+	suffix, ok := strings.CutPrefix(branch, archiveBranchPrefix)
+	if !ok {
+		return 0
+	}
+	number, err := strconv.Atoi(suffix)
+	if err != nil || number <= 0 || strconv.Itoa(number) != suffix {
+		return 0
+	}
+	return number
+}
+
+var archiveRepoFullName = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+
+// FindOpenArchivePR returns the URL of the verified open archive PR for the
+// milestone, or "" when no candidate exists. Every page is fetched. Incomplete
+// or inconsistent candidates and multiple matches return an error.
 func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (string, error) {
+	if milestoneNumber <= 0 {
+		return "", fmt.Errorf("invalid archive milestone number %d", milestoneNumber)
+	}
 	branch := ArchiveBranchName(milestoneNumber)
+	repository := owner + "/" + repo
 	path := fmt.Sprintf("repos/%s/%s/pulls?state=open&head=%s",
 		owner, repo, url.QueryEscape(owner+":"+branch))
+	type ref struct {
+		Ref  string `json:"ref"`
+		Repo *struct {
+			FullName string `json:"full_name"`
+		} `json:"repo"`
+	}
 	prs, err := restList[struct {
-		Number  int    `json:"number"`
-		HTMLURL string `json:"html_url"`
-		Head    struct {
-			Ref  string `json:"ref"`
-			Repo *struct {
-				FullName string `json:"full_name"`
-			} `json:"repo"`
-		} `json:"head"`
+		Number    int    `json:"number"`
+		HTMLURL   string `json:"html_url"`
+		State     string `json:"state"`
+		Head      ref    `json:"head"`
+		Base      ref    `json:"base"`
+		Milestone struct {
+			Number int `json:"number"`
+		} `json:"milestone"`
 	}](ctx, path)
 	if err != nil {
 		return "", fmt.Errorf("list archive PRs: %w", err)
 	}
-	sort.Slice(prs, func(i, j int) bool { return prs[i].Number < prs[j].Number })
+	var found string
 	for _, pr := range prs {
+		if pr.Head.Ref == "" {
+			return "", fmt.Errorf("archive PR lookup for %s: PR #%d missing head ref: %w", branch, pr.Number, ErrIncomplete)
+		}
 		if pr.Head.Ref != branch {
 			continue
 		}
-		if pr.Head.Repo != nil && !strings.EqualFold(pr.Head.Repo.FullName, owner+"/"+repo) {
+		if pr.Head.Repo == nil || !archiveRepoFullName.MatchString(pr.Head.Repo.FullName) {
+			return "", fmt.Errorf("archive PR #%d for %s: missing or invalid head repository: %w", pr.Number, branch, ErrIncomplete)
+		}
+		if !strings.EqualFold(pr.Head.Repo.FullName, repository) {
 			continue
 		}
-		return pr.HTMLURL, nil
+
+		// The HTML URL also identifies the target repository and PR number.
+		urlRepo, hasPullPath := strings.CutSuffix(pr.HTMLURL, "/pull/"+strconv.Itoa(pr.Number))
+		var problem string
+		switch {
+		case pr.State != "open":
+			problem = fmt.Sprintf("expected open state, got %q", pr.State)
+		case pr.Base.Ref != "main":
+			problem = fmt.Sprintf("expected main base, got %q", pr.Base.Ref)
+		case pr.Base.Repo != nil && !strings.EqualFold(pr.Base.Repo.FullName, repository):
+			problem = fmt.Sprintf("unexpected base repository %q", pr.Base.Repo.FullName)
+		case pr.Milestone.Number != milestoneNumber:
+			problem = fmt.Sprintf("expected milestone #%d, got #%d", milestoneNumber, pr.Milestone.Number)
+		case pr.Number <= 0 || !hasPullPath || !strings.EqualFold(urlRepo, "https://github.com/"+repository):
+			problem = fmt.Sprintf("invalid pull request URL %q or number", pr.HTMLURL)
+		case found != "":
+			problem = "multiple matching pull requests"
+		}
+		if problem != "" {
+			return "", fmt.Errorf("archive PR #%d for %s: %s: %w", pr.Number, branch, problem, ErrIncomplete)
+		}
+		found = pr.HTMLURL
 	}
-	return "", nil
+	return found, nil
 }

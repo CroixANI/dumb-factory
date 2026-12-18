@@ -117,7 +117,7 @@ func issueFromBranch(branch string) int {
 
 // isArchiveBranch reports whether branch is an OpenSpec archive branch.
 func isArchiveBranch(branch string) bool {
-	return strings.HasPrefix(branch, strings.TrimSuffix(github.ArchiveBranchName(0), "0"))
+	return github.ParseArchiveBranch(branch) > 0
 }
 
 // publishedRepair repairs a conflicting factory PR whose worker no longer

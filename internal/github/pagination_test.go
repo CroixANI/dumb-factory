@@ -286,35 +286,69 @@ func TestListOpenReleaseMilestonesPaginates(t *testing.T) {
 	}
 }
 
-func TestFindOpenArchivePR(t *testing.T) {
+func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 	var items []any
-	for n := 1; n <= 100; n++ {
-		items = append(items, map[string]any{"number": n, "html_url": "u", "head": map[string]any{"ref": "other"}})
+	for n := 1; n < restPerPage; n++ {
+		pr := archivePRFixture(n)
+		pr["head"] = map[string]any{"ref": "other"}
+		items = append(items, pr)
 	}
-	items = append(items,
-		map[string]any{"number": 300, "html_url": "https://x/pull/300", "head": map[string]any{
-			"ref": "spec/archive-milestone-3", "repo": map[string]any{"full_name": "fork/r"}}},
-		map[string]any{"number": 200, "html_url": "https://x/pull/200", "head": map[string]any{
-			"ref": "spec/archive-milestone-3", "repo": map[string]any{"full_name": "O/R"}}},
-	)
-	calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-	got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
-	if err != nil || got != "https://x/pull/200" {
-		t.Fatalf("got %q, %v; want late-page https://x/pull/200", got, err)
+	foreign := archivePRFixture(100)
+	foreign["head"] = map[string]any{
+		"ref": "spec/archive-milestone-3", "repo": map[string]any{"full_name": "O/R-fork"},
 	}
-	q := restQuery(t, (*calls)[0][1])
-	if q.Get("head") != "o:spec/archive-milestone-3" || q.Get("state") != "open" || !strings.HasPrefix((*calls)[0][1], "repos/o/r/pulls?") {
-		t.Errorf("query = %v", (*calls)[0])
-	}
+	items = append(items, foreign, archivePRFixture(101))
 
-	routeGH(t, func([]string) (string, error) { return "[]", nil })
-	if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err != nil || got != "" {
-		t.Errorf("none = %q, %v", got, err)
-	}
-	routeGH(t, func([]string) (string, error) { return "", errors.New("boom") })
-	if _, err := FindOpenArchivePR(context.Background(), "o", "r", 3); err == nil {
-		t.Error("expected error")
-	}
+	t.Run("reuse on later page", func(t *testing.T) {
+		calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+		got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
+		if err != nil || got != "https://github.com/O/R/pull/101" {
+			t.Fatalf("got %q, %v; want late-page https://github.com/O/R/pull/101", got, err)
+		}
+		if len(*calls) != 2 {
+			t.Fatalf("got %d calls, want 2", len(*calls))
+		}
+		q := restQuery(t, (*calls)[0][1])
+		if q.Get("head") != "o:spec/archive-milestone-3" || q.Get("state") != "open" || !strings.HasPrefix((*calls)[0][1], "repos/o/r/pulls?") {
+			t.Errorf("query = %v", (*calls)[0])
+		}
+	})
+
+	// A valid first-page candidate cannot hide an ambiguous or incomplete result.
+	items[0] = archivePRFixture(1)
+	t.Run("ambiguous across pages", func(t *testing.T) {
+		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, ErrIncomplete) {
+			t.Errorf("got %q, %v; want incomplete result", got, err)
+		}
+	})
+	t.Run("later page failure", func(t *testing.T) {
+		failed := errors.New("page failed")
+		routeGH(t, func(args []string) (string, error) {
+			if restQuery(t, args[1]).Get("page") == "2" {
+				return "", failed
+			}
+			return restPage(t, args[1], items), nil
+		})
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, failed) {
+			t.Errorf("got %q, %v; want wrapped page failure", got, err)
+		}
+	})
+	t.Run("unverifiable match after verified match", func(t *testing.T) {
+		unverified := archivePRFixture(101)
+		unverified["milestone"] = nil
+		items[restPerPage] = unverified
+		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, ErrIncomplete) {
+			t.Errorf("got %q, %v; want incomplete result", got, err)
+		}
+	})
+	t.Run("empty listing", func(t *testing.T) {
+		stubGH(t, "[]", nil)
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || err != nil {
+			t.Errorf("got %q, %v; want empty result", got, err)
+		}
+	})
 }
 
 func TestSubIssuesFollowsCursors(t *testing.T) {
