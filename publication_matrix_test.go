@@ -366,10 +366,13 @@ func TestPublicationMatrix(t *testing.T) {
 
 			create := e.created()
 			if cell.supplied {
-				if create != "" {
-					t.Fatalf("host created a PR although the coder supplied one: %s", create)
+				if create != "" || strings.Contains(e.read(e.gh), "--add-label") {
+					t.Fatalf("host wrote to a PR the coder supplied: %s", e.read(e.gh))
 				}
 				return
+			}
+			if !strings.Contains(e.read(e.gh), "--add-label agent:claude") {
+				t.Fatalf("host-created PR was not attributed: %s", e.read(e.gh))
 			}
 			for _, want := range []string{"--base main", "--head " + cell.branch(), "--title Coder title"} {
 				if !strings.Contains(create, want) {
@@ -403,6 +406,10 @@ func TestPublicationDraftFollowsReview(t *testing.T) {
 		}
 		if !pub.repairer.draft || !strings.Contains(e.created(), "--draft") {
 			t.Fatalf("draft = %v, pr create = %q", pub.repairer.draft, e.created())
+		}
+		// The attribution guard expects the same Draft stage the PR was created in.
+		if !strings.Contains(e.read(e.gh), "--add-label agent:claude") {
+			t.Fatalf("Draft PR was not attributed: %s", e.read(e.gh))
 		}
 	})
 	t.Run("supplied Draft", func(t *testing.T) {
@@ -466,6 +473,44 @@ func TestPublicationConflictRepairFailure(t *testing.T) {
 				comments := strings.Count(e.read(e.events), "comment")
 				if supplied != (comments == 1) {
 					t.Fatalf("escalation comments = %d for supplied=%v", comments, supplied)
+				}
+			})
+		}
+	}
+}
+
+// TestPublicationAttributionIsBestEffort checks that the host-created PR is
+// still published and tracked when its state no longer permits the
+// attribution labels, for both scenarios.
+func TestPublicationAttributionIsBestEffort(t *testing.T) {
+	for _, archive := range []bool{false, true} {
+		for _, tc := range []struct{ name, key, value string }{
+			{"hold label", "FIXTURE_LABELS", `[{"name":"needs-human-review"}]`},
+			{"stage changed", "FIXTURE_DRAFT", "true"},
+		} {
+			cell := matrixCell{archive: archive}
+			t.Run(cell.name()+"/"+tc.name, func(t *testing.T) {
+				e := newMatrixEnv(t, cell, "resolve", false)
+				t.Setenv(tc.key, tc.value)
+				var prURL, watched string
+				if archive {
+					pr, w, err := e.publishArchive()
+					if err != nil {
+						t.Fatal(err)
+					}
+					prURL, watched = pr.URL, w
+				} else {
+					pub, res, stop := e.publishIssue()
+					if stop {
+						t.Fatalf("publishIssue stopped with %v", res)
+					}
+					prURL, watched = pub.prURL, pub.watched
+				}
+				if prURL != testPRURL || watched != testPRURL || e.created() == "" {
+					t.Fatalf("PR %q watched %q created %q", prURL, watched, e.created())
+				}
+				if strings.Contains(e.read(e.gh), "--add-label") {
+					t.Fatalf("labels written to a PR that failed revalidation: %s", e.read(e.gh))
 				}
 			})
 		}
