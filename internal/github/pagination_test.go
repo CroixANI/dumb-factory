@@ -105,8 +105,13 @@ func TestRestListFollowsPages(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListAllIssues: %v", err)
 	}
-	if len(got) != 250 || got[0].Number != 1 || got[249].Number != 250 {
-		t.Fatalf("got %d issues (first %v), want 250 sorted", len(got), issueNumbers(got[:1]))
+	if len(got) != 250 {
+		t.Fatalf("got %d issues, want 250", len(got))
+	}
+	for i, issue := range got {
+		if issue.Number != i+1 {
+			t.Fatalf("issue at index %d = #%d, want #%d", i, issue.Number, i+1)
+		}
 	}
 	if got[0].State != "OPEN" {
 		t.Errorf("state = %q, want upper-case OPEN", got[0].State)
@@ -235,10 +240,18 @@ func TestListRepoIssuesSkipsPullRequests(t *testing.T) {
 }
 
 func TestListIssuesByMilestoneUsesNumber(t *testing.T) {
-	calls := routeGH(t, func([]string) (string, error) { return `[{"number": 4, "state": "open"}]`, nil })
+	calls := routeGH(t, func([]string) (string, error) {
+		return `[{"number": 4, "state": "open"}, {"number": 2, "state": "closed"}, {"number": 3, "state": "open"}]`, nil
+	})
 	got, err := ListIssuesByMilestone(context.Background(), "o", "r", 7)
-	if err != nil || len(got) != 1 {
-		t.Fatalf("got %v, %v", got, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nums := issueNumbers(got); !reflect.DeepEqual(nums, []int{2, 3, 4}) {
+		t.Errorf("issue numbers = %v, want [2 3 4]", nums)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("calls = %d, want 1", len(*calls))
 	}
 	q := restQuery(t, (*calls)[0][1])
 	if q.Get("milestone") != "7" || q.Get("state") != "all" {

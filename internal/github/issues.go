@@ -133,6 +133,7 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 	if err != nil {
 		return nil, err
 	}
+	scheduling.Rank(issues, func(issue Issue) int { return issue.Number })
 
 	logger.Debug("fetched open issues", "repo", owner+"/"+repo, "open_count", len(issues))
 
@@ -556,9 +557,8 @@ type restIssue struct {
 }
 
 // listRepoIssues returns every page of issues of owner/repo matching the
-// REST query filter (for example "state=open" or "state=all&milestone=3"),
-// excluding pull requests, with upper-case states, sorted by Number
-// ascending. A failure on any page fails the whole listing.
+// REST query filter in API order, excluding pull requests and normalizing
+// states to upper case. A failure on any page fails the whole listing.
 func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
 	path := fmt.Sprintf("repos/%s/%s/issues?%s&sort=created&direction=asc", owner, repo, filter)
 	items, err := restList[restIssue](ctx, path)
@@ -574,7 +574,6 @@ func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, e
 		iss.State = strings.ToUpper(iss.State)
 		issues = append(issues, iss)
 	}
-	scheduling.Rank(issues, func(issue Issue) int { return issue.Number })
 	return issues, nil
 }
 

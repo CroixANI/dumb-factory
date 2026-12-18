@@ -120,13 +120,22 @@ func CloseMilestone(ctx context.Context, owner, repo string, number int) error {
 // ListIssuesByMilestone returns every page of issues (open and closed)
 // assigned to Milestone milestoneNumber, sorted by Number ascending.
 func ListIssuesByMilestone(ctx context.Context, owner, repo string, milestoneNumber int) ([]Issue, error) {
-	return listRepoIssues(ctx, owner, repo, "state=all&milestone="+strconv.Itoa(milestoneNumber))
+	return listRepoIssuesByNumber(ctx, owner, repo, "state=all&milestone="+strconv.Itoa(milestoneNumber))
 }
 
 // ListAllIssues returns every page of issues (open and closed) of
 // owner/repo, sorted by Number ascending.
 func ListAllIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
-	return listRepoIssues(ctx, owner, repo, "state=all")
+	return listRepoIssuesByNumber(ctx, owner, repo, "state=all")
+}
+
+func listRepoIssuesByNumber(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
+	issues, err := listRepoIssues(ctx, owner, repo, filter)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
+	return issues, nil
 }
 
 // SubIssues returns every page of native GitHub sub-issues of featureNumber
