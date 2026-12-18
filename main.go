@@ -24,6 +24,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 func main() {
@@ -82,13 +83,27 @@ func run() int {
 		return exitUsage
 	}
 
-	repoRoot := gitRepoRoot(ctx)
-
 	owner, repo, found := strings.Cut(cfg.Repo, "/")
 	if !found || owner == "" || repo == "" {
 		logger.Error("invalid repo format; expected owner/repo", "repo", cfg.Repo)
 		return exitFailure
 	}
+
+	// Exclusive repository ownership comes before any git, GitHub, worktree
+	// or telemetry work in both continuous and --once modes. Deferred first,
+	// the release runs last: after workers drain and the runtime directory
+	// is removed.
+	ownership, code := acquireOwnership(logger, store.StateRoot, owner, repo)
+	if ownership == nil {
+		return code
+	}
+	defer func() {
+		if err := ownership.Release(); err != nil {
+			logger.Warn("failed to release repository lock", "lock", ownership.Path(), "err", err)
+		}
+	}()
+
+	repoRoot := gitRepoRoot(ctx)
 
 	poll := time.Duration(cfg.EffectivePollInterval()) * time.Second
 	logDir := cfg.EffectiveLogDir()
@@ -202,12 +217,40 @@ const (
 	// or a --once batch was empty, merged or handed off to a human without an
 	// operational failure.
 	exitOK = 0
-	// exitFailure: startup failed (config, setup, repository format, runtime
-	// directory) or a --once batch had an operational failure.
+	// exitFailure: startup failed (config, setup, repository format,
+	// repository lock, runtime directory) or a --once batch had an
+	// operational failure.
 	exitFailure = 1
 	// exitUsage: invalid command-line arguments (including --slots < 1).
 	exitUsage = 2
 )
+
+// acquireOwnership takes the exclusive local lock for owner/repo under the
+// user state root. On failure it logs a repository-specific diagnostic and
+// returns a nil lock with the exit code: contention and other lock errors
+// (state directory, permissions) both stop startup with exitFailure, but only
+// contention claims that another factory owns the repository.
+func acquireOwnership(logger *slog.Logger, stateRoot func() (string, error), owner, repo string) (*store.RepoLock, int) {
+	root, err := stateRoot()
+	if err != nil {
+		logger.Error("failed to resolve state directory for repository lock", "repo", owner+"/"+repo, "err", err)
+		return nil, exitFailure
+	}
+	lock, err := store.AcquireRepoLock(root, owner, repo)
+	switch {
+	case err == nil:
+		logger.Debug("acquired repository lock", "repo", owner+"/"+repo, "lock", lock.Path())
+		return lock, exitOK
+	case errors.Is(err, store.ErrRepoLocked):
+		lockPath, _ := store.LockPath(root, owner, repo)
+		logger.Error("another dumb-factory process already owns this repository; exiting",
+			"repo", owner+"/"+repo, "lock", lockPath)
+		return nil, exitFailure
+	default:
+		logger.Error("failed to acquire repository lock", "repo", owner+"/"+repo, "err", err)
+		return nil, exitFailure
+	}
+}
 
 // resolveSlots returns the effective slot count: the --slots flag when it was
 // explicitly set (it must be >= 1), otherwise cfg.EffectiveSlots().
