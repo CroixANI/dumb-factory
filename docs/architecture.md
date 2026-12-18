@@ -180,7 +180,7 @@ Both roles use the same nested `AgentConfig` (`internal/config`). The legacy str
 | `provider` | `coder`, `reviewer` | inferred from `binary`, else `claude` | Harness adapter: `claude`, `antigravity` (alias `agy`), or `codex`. |
 | `binary` | `coder`, `reviewer` | `claude` / `agy` / `codex` per provider | Executable name or path override. |
 | `model` | `coder`, `reviewer` | harness default | Forwarded as `--model` when non-empty. |
-| `effort` | `coder`, `reviewer` | harness default | Forwarded as `--effort` when non-empty (`claude`, `agy`; ignored by `codex`). |
+| `effort` | `coder`, `reviewer` | harness default | When set, use `--effort` for Claude and Antigravity or `-c model_reasoning_effort="<level>"` for Codex. |
 | `skill` | `reviewer` | `.agents/skills/review-pr/SKILL.md` | Review rubric and JSON output contract (relative to the repository root). |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalation. |
 
@@ -205,7 +205,7 @@ Here `agy` is normalized to `antigravity`. `dumb-factory` runs `agy` for the imp
 |---|---|---|
 | `claude` | `claude` | `claude -p --output-format stream-json --verbose --json-schema <schema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200 [--model] [--effort]` (prompt on stdin) |
 | `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format stream-json --json-schema <schema> --mode accept-edits --sandbox [--model] [--effort]` (whole prompt in one argument), or stdin stream mode for large prompts as described for the reviewer |
-| `codex` | `codex` | `codex exec --json -s workspace-write --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (prompt on stdin; result read only from `output.json`; temp files removed after the run) |
+| `codex` | `codex` | `codex exec --json -s workspace-write --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model <model>] [-c model_reasoning_effort="<level>"] -` (prompt on stdin; result read only from `output.json`; temp files removed after the run) |
 
 The same provider runs the issue implementation, the review fixes and the archive run. Publication, pushes and labels always stay on the host.
 
@@ -241,7 +241,7 @@ Antigravity review prompts up to 120 KiB (12 KiB on Windows) use a single argume
 |---|---|---|
 | `claude` | `claude` | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` |
 | `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format stream-json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` (inline), or stdin stream mode as described above |
-| `codex` | `codex` | `codex exec --json -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (temp files removed after the run) |
+| `codex` | `codex` | `codex exec --json -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model <model>] [-c model_reasoning_effort="<level>"] -` (temp files removed after the run) |
 
 ### Streaming progress and usage metrics
 
@@ -474,7 +474,7 @@ Pauses are process-local, so a restart forgets the timer. The provider key is sh
 ## Constraints & Current Limitations
 
 - **Headless LLM harnesses only:** `SubprocessCoder` invokes the coder in non-interactive batch mode using the adapters in [Coder Harness Adapters](#coder-harness-adapters). Harnesses that require an interactive TTY, browser prompts, or manual tool approvals will hang or fail.
-- **Supported providers only:** coder and reviewer each support `claude`, `antigravity` (`agy`), and `codex`. Another harness needs a new adapter or a custom `runner.Coder` implementation. `effort` is not forwarded to `codex`.
+- **Supported providers only:** coder and reviewer each support `claude`, `antigravity` (`agy`), and `codex`. Another harness needs a new adapter or a custom `runner.Coder` implementation.
 - **Attribution depends on the coder:** the host applies the `agent:<provider>` PR label, but the `Co-Authored-By` trailer is written by the coder following the workflow skill, so a harness that ignores the skill leaves commits without it.
 - **Slots stay busy until merge:** a slot is held from worktree creation until its PR is merged or closed (or review is escalated), so throughput is bounded by review speed. Parallel PRs branch from the same `origin/main` and can conflict; the host routes confirmed conflicts back to the coder (bounded), but keep `slots` small (2–3) and use `Blocked by` for overlapping tasks.
 - **Human-in-the-loop merge:** `dumb-factory` never merges PRs or enables auto-merge. The optional automated reviewer only gates when a Draft PR is marked ready; each worker then monitors the PR (state, head and mergeability) until a human (or external merge flow) merges or closes it, repairing conflicts with main as described in [Conflict Recovery](#conflict-recovery-during-publication-and-merge-waiting). Escalated Draft PRs (`needs-human-review`) need a human to finish them.

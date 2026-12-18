@@ -19,7 +19,7 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 
 #### Scenario: Codex coder invocation
 - **WHEN** `coder.provider` resolves to `codex`
-- **THEN** `SubprocessCoder` writes the coder JSON schema to a temporary file, runs `codex exec -s workspace-write --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (plus `--model` when configured), parses `CoderResult` from `<outFile>` (falling back to stdout), and removes temporary files via `defer`
+- **THEN** `SubprocessCoder` writes the coder JSON schema to a temporary file, runs `codex exec --json -s workspace-write --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (plus `--model` and `-c model_reasoning_effort="<level>"` independently when configured), parses `CoderResult` from `<outFile>` (falling back to stdout), and removes temporary files via `defer`
 
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name

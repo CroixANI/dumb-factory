@@ -75,7 +75,7 @@ type SubprocessReviewer struct {
 	Binary string
 	// Model, when non-empty, is forwarded as --model.
 	Model string
-	// Effort, when non-empty, is forwarded as --effort (claude and agy only).
+	// Effort, when non-empty, is forwarded as --effort or a Codex config override.
 	Effort string
 	// LogDir, when non-empty, receives a timestamped transcript file per round.
 	LogDir string
@@ -137,7 +137,7 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 		}
 		inv.tempDir = dir
 		inv.outPath = outPath
-		inv.args = codexExecArgs("read-only", schemaPath, outPath, workDir, r.Model)
+		inv.args = codexExecArgs("read-only", schemaPath, outPath, workDir, r.Model, r.Effort)
 	}
 	return inv, nil
 }

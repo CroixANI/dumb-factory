@@ -70,8 +70,7 @@ type SubprocessCoder struct {
 	AllowedTools string
 	// Model, when non-empty, is forwarded to the coder CLI as --model.
 	Model string
-	// Effort, when non-empty, is forwarded to the coder CLI as --effort
-	// (claude and agy only).
+	// Effort, when non-empty, is forwarded as --effort or a Codex config override.
 	Effort string
 	// LogDir, when non-empty, receives a timestamped transcript file per run.
 	LogDir string
@@ -139,7 +138,7 @@ func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, e
 		}
 		inv.tempDir = dir
 		inv.outPath = outPath
-		inv.args = codexExecArgs("workspace-write", schemaPath, outPath, workDir, s.Model)
+		inv.args = codexExecArgs("workspace-write", schemaPath, outPath, workDir, s.Model, s.Effort)
 	}
 	return inv, nil
 }

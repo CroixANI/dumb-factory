@@ -25,7 +25,7 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 
 #### Scenario: Codex (`codex`) read-only review invocation
 - **WHEN** reviewer provider is `codex`
-- **THEN** the reviewer writes the review JSON schema to a temporary file, runs `codex exec -s read-only --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (adding `--model` when configured) with the review prompt on `stdin`, parses the structured JSON from `<outFile>`, and cleans up temporary files via `defer`
+- **THEN** the reviewer writes the review JSON schema to a temporary file, runs `codex exec --json -s read-only --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (adding `--model` and `-c model_reasoning_effort="<level>"` independently when configured) with the review prompt on `stdin`, parses the structured JSON from `<outFile>`, and cleans up temporary files via `defer`
 
 #### Scenario: Claude (`claude`) read-only review invocation
 - **WHEN** reviewer provider is `claude`
