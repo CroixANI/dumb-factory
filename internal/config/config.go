@@ -65,21 +65,29 @@ func agentConfigFromString(s string) AgentConfig {
 	if s == "" {
 		return AgentConfig{}
 	}
-	return AgentConfig{Provider: knownProvider(filepath.Base(s)), Binary: s}
+	a := AgentConfig{Binary: s}
+	a.Provider = a.EffectiveProvider()
+	return a
 }
 
-// knownProvider normalizes name to a canonical provider, or returns "" when
-// name does not identify a supported provider.
-func knownProvider(name string) string {
-	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "claude":
-		return ProviderClaude
-	case "antigravity", "agy":
+func normalizeProvider(name string) string {
+	return canonicalProvider(strings.ToLower(strings.TrimSpace(name)))
+}
+
+func canonicalProvider(name string) string {
+	if name == "agy" {
 		return ProviderAntigravity
-	case "codex":
-		return ProviderCodex
 	}
-	return ""
+	return name
+}
+
+// IsSupportedProvider reports whether provider is a canonical harness name.
+func IsSupportedProvider(provider string) bool {
+	switch provider {
+	case ProviderClaude, ProviderAntigravity, ProviderCodex:
+		return true
+	}
+	return false
 }
 
 // isJSONString reports whether the raw JSON value is a string literal.
@@ -117,35 +125,73 @@ func (a AgentConfig) IsZero() bool {
 // base name of Binary (empty if it is not a known harness). Unknown explicit
 // providers are returned lower-cased.
 func (a AgentConfig) EffectiveProvider() string {
-	if p := strings.TrimSpace(a.Provider); p != "" {
-		if known := knownProvider(p); known != "" {
-			return known
-		}
-		return strings.ToLower(p)
+	if p := normalizeProvider(a.Provider); p != "" {
+		return p
 	}
-	if b := strings.TrimSpace(a.Binary); b != "" {
-		return knownProvider(filepath.Base(b))
+	if p := providerFromBinary(strings.TrimSpace(a.Binary)); IsSupportedProvider(p) {
+		return p
 	}
 	return ""
 }
 
+func providerFromBinary(binary string) string {
+	if binary == "" {
+		return ""
+	}
+	name := strings.ToLower(filepath.Base(binary))
+	if stem, ok := strings.CutSuffix(name, ".exe"); ok {
+		return canonicalProvider(stem)
+	}
+	// Legacy configurations allowed padding around known names without .exe.
+	if provider := canonicalProvider(strings.TrimSpace(name)); IsSupportedProvider(provider) {
+		return provider
+	}
+	return name
+}
+
 // EffectiveBinary returns the explicit Binary override when set, otherwise the
 // default executable for the provider: claude -> "claude",
-// antigravity/agy -> "agy", codex -> "codex". Unknown providers are returned
-// as-is so a custom executable name keeps working.
+// antigravity/agy -> "agy", codex -> "codex". Unknown provider names retain
+// their original spelling.
 func (a AgentConfig) EffectiveBinary() string {
+	return a.binaryFor(a.EffectiveProvider())
+}
+
+func (a AgentConfig) binaryFor(provider string) string {
 	if b := strings.TrimSpace(a.Binary); b != "" {
 		return b
 	}
-	switch a.EffectiveProvider() {
-	case ProviderClaude:
-		return "claude"
-	case ProviderAntigravity:
+	if provider == ProviderAntigravity {
 		return "agy"
-	case ProviderCodex:
-		return "codex"
+	}
+	if IsSupportedProvider(provider) {
+		return provider
 	}
 	return strings.TrimSpace(a.Provider)
+}
+
+// ResolvedCoder applies the Claude fallback for legacy custom coder binaries.
+func (a AgentConfig) ResolvedCoder() AgentConfig {
+	return a.resolved(a.EffectiveProvider())
+}
+
+// ResolvedReviewer retains unknown executable names for the reviewer to
+// reject. Custom reviewer binaries require an explicit supported provider.
+func (a AgentConfig) ResolvedReviewer() AgentConfig {
+	p := normalizeProvider(a.Provider)
+	if p == "" {
+		p = providerFromBinary(strings.TrimSpace(a.Binary))
+	}
+	return a.resolved(p)
+}
+
+func (a AgentConfig) resolved(provider string) AgentConfig {
+	if provider == "" {
+		provider = ProviderClaude
+	}
+	a.Binary = a.binaryFor(provider)
+	a.Provider = provider
+	return a
 }
 
 // ReviewerConfig configures the optional automated PR reviewer agent.

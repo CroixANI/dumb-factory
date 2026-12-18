@@ -22,18 +22,41 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 	return attributed && matchesIdlePR(c.repo, pr.Number, pr.URL)
 }
 
-// candidate compares every fresh read with the listing that selected the PR.
+// candidate verifies the PR's identity and ownership before comparing heads.
 func (c *conflictReconciler) candidate(pr github.PullRequest, snap runner.PRSnapshot) bool {
 	if !snap.URLVerified || snap.Number != pr.Number || !matchesIdlePR(c.repo, pr.Number, snap.URL) ||
 		!strings.EqualFold(snap.State, "OPEN") || snap.IsMerged() || !snap.DraftKnown || snap.IsDraft ||
 		!snap.SameRepo || snap.BaseRefName != "main" || snap.HeadRefName != pr.HeadRef ||
-		!strings.EqualFold(snap.HeadSHA, pr.HeadSHA) || !snap.LabelsComplete || automationHeld(snap) ||
+		!runner.IsFullCommitSHA(snap.HeadSHA) || !snap.LabelsComplete || automationHeld(snap) ||
 		!idleArchiveMatchesMilestone(snap.HeadRefName, snap.MilestoneNumber) {
 		return false
 	}
 	listedLabels, _ := idleRepairLabels(pr.Labels)
 	currentLabels, attributed := idleRepairLabels(snap.Labels)
 	return attributed && maps.Equal(listedLabels, currentLabels)
+}
+
+type idleHeadStatus int
+
+const (
+	idleHeadMatches idleHeadStatus = iota
+	idleHeadListingDiffers
+	idleHeadChangedExternally
+)
+
+// compareIdleHeads uses the head the factory already owns when available.
+// readSnapshot has already handled the pending pre-push head.
+func compareIdleHeads(listed, current, expected string) idleHeadStatus {
+	if expected == "" {
+		expected = listed
+	}
+	if !strings.EqualFold(current, expected) {
+		return idleHeadChangedExternally
+	}
+	if !strings.EqualFold(current, listed) {
+		return idleHeadListingDiffers
+	}
+	return idleHeadMatches
 }
 
 func matchesIdlePR(repo string, number int, prURL string) bool {
@@ -62,7 +85,9 @@ func idleRepairLabels(labels []string) (map[string]struct{}, bool) {
 // idleArchiveMatchesMilestone reserves the archive branch namespace for PRs
 // attached to the milestone encoded in the canonical branch name.
 func idleArchiveMatchesMilestone(branch string, milestone int) bool {
+	if number := github.ParseArchiveBranch(branch); number > 0 {
+		return number == milestone
+	}
 	prefix := strings.TrimSuffix(github.ArchiveBranchName(0), "0")
-	return !strings.HasPrefix(branch, prefix) ||
-		(milestone > 0 && branch == github.ArchiveBranchName(milestone))
+	return !strings.HasPrefix(branch, prefix)
 }

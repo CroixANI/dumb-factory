@@ -160,9 +160,9 @@ func ValidateBranchName(branch string) error {
 // branchRef returns the fully qualified local ref for a validated branch.
 func branchRef(branch string) string { return "refs/heads/" + branch }
 
-// pushRefspec returns the explicit refspec that publishes a validated local
-// branch to the branch of the same name on the remote.
-func pushRefspec(branch string) string { return branchRef(branch) + ":" + branchRef(branch) }
+// pushRefspec uses a commit expression so Git cannot resolve the source as a
+// ref named after the SHA. The destination is updated without force.
+func pushRefspec(headSHA, branch string) string { return headSHA + "^{commit}:" + branchRef(branch) }
 
 // VerifyRepository resolves the Git worktree root from dir (the current
 // directory when empty) and verifies its origin without making network calls
@@ -423,6 +423,15 @@ func (e *HeadMismatchError) Error() string {
 	return fmt.Sprintf("PR %s head commit %s does not match local %s", e.URL, e.Published, e.Local)
 }
 
+// PRNotOpenError identifies a pull request that can no longer be updated.
+type PRNotOpenError struct {
+	URL, State string
+}
+
+func (e *PRNotOpenError) Error() string {
+	return fmt.Sprintf("PR %s is %s, not open", e.URL, e.State)
+}
+
 // VerifyPR checks that prURL identifies an open pull request in want.Repo
 // whose source is the same repository and want.Branch at want.HeadSHA, whose
 // base is main, and which is a Draft when want.RequireDraft is set. It only
@@ -470,7 +479,7 @@ func VerifyPR(ctx context.Context, prURL string, want PRExpectation) (*PRInfo, e
 	case v.Number != number:
 		return nil, fmt.Errorf("PR %s: GitHub returned PR #%d", prURL, v.Number)
 	case !strings.EqualFold(v.State, "OPEN"):
-		return nil, fmt.Errorf("PR %s is %s, not open", prURL, v.State)
+		return nil, &PRNotOpenError{URL: prURL, State: v.State}
 	case v.BaseRefName != "main":
 		return nil, fmt.Errorf("PR %s targets %q, not main", prURL, v.BaseRefName)
 	case v.IsCrossRepository == nil || *v.IsCrossRepository ||

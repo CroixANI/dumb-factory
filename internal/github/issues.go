@@ -15,11 +15,12 @@ import (
 	"strings"
 
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/scheduling"
 )
 
 // FeatureLabel marks parent tracking issues (epics/features) that should not
 // be executed directly by the coder agent.
-const FeatureLabel = "type:feature"
+const FeatureLabel = scheduling.FeatureLabel
 
 // Label represents a GitHub issue label returned by the gh CLI.
 type Label struct {
@@ -132,6 +133,7 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 	if err != nil {
 		return nil, err
 	}
+	scheduling.Rank(issues, func(issue Issue) int { return issue.Number })
 
 	logger.Debug("fetched open issues", "repo", owner+"/"+repo, "open_count", len(issues))
 
@@ -142,18 +144,28 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 	}
 
 	var selected []Issue
+	requiredLabel := strings.TrimSpace(opts.RequiredLabel)
 	for _, iss := range issues {
 		if len(selected) >= limit {
 			break
 		}
-		if opts.Exclude[iss.Number] {
+		decision := scheduling.BeforeBlockers(
+			opts.Exclude[iss.Number],
+			iss.HasLabel(FeatureLabel),
+			requiredLabel == "" || iss.HasLabel(requiredLabel),
+		)
+		switch decision {
+		case scheduling.Excluded:
 			logger.Debug("skipping excluded issue",
 				"issue", iss.Number,
 				"title", iss.Title,
 			)
 			continue
-		}
-		if reason := skipReason(iss, opts.RequiredLabel); reason != "" {
+		case scheduling.ParentFeature, scheduling.MissingRequiredLabel:
+			reason := "parent feature (" + FeatureLabel + ")"
+			if decision == scheduling.MissingRequiredLabel {
+				reason = "missing required label " + requiredLabel
+			}
 			logger.Debug("skipping issue",
 				"issue", iss.Number,
 				"title", iss.Title,
@@ -167,14 +179,14 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("check blockers of issue #%d: %w", iss.Number, ctxErr)
 		}
-		if err != nil {
+		switch scheduling.AfterBlockers(err == nil, len(blockers) > 0) {
+		case scheduling.IncompleteBlockers:
 			logger.Warn("blocker data incomplete; deferring issue",
 				"issue", iss.Number,
 				"err", err,
 			)
 			continue
-		}
-		if len(blockers) > 0 {
+		case scheduling.Blocked:
 			logger.Info("skipping blocked issue",
 				"issue", iss.Number,
 				"title", iss.Title,
@@ -189,12 +201,12 @@ func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOpti
 			if ctx.Err() != nil {
 				return nil, ctx.Err()
 			}
-			if err != nil {
+			previous, merged := opts.Merged[iss.Number]
+			switch scheduling.AfterVerification(err == nil, open, count, previous, merged) {
+			case scheduling.Unverified:
 				logger.Warn("cannot verify issue before dispatch", "issue", iss.Number)
 				continue
-			}
-			previous, merged := opts.Merged[iss.Number]
-			if !open || (merged && count <= previous) {
+			case scheduling.ClosedOrMerged:
 				logger.Debug("skipping closed or already merged issue", "issue", iss.Number)
 				continue
 			}
@@ -405,19 +417,6 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 	return claimsFromPRs(prs, "", ""), nil
 }
 
-// skipReason returns a human-readable reason to skip iss before checking
-// blockers, or "" if the issue is eligible.
-func skipReason(iss Issue, requiredLabel string) string {
-	if iss.HasLabel(FeatureLabel) {
-		return "parent feature (" + FeatureLabel + ")"
-	}
-	req := strings.TrimSpace(requiredLabel)
-	if req != "" && !iss.HasLabel(req) {
-		return "missing required label " + req
-	}
-	return ""
-}
-
 // BlockingIssues returns the sorted references of open issues blocking iss
 // ("#N" for owner/repo, "other/repo#N" for other repositories), along with
 // the detection source ("body", "graphql", or "body+graphql").
@@ -558,9 +557,8 @@ type restIssue struct {
 }
 
 // listRepoIssues returns every page of issues of owner/repo matching the
-// REST query filter (for example "state=open" or "state=all&milestone=3"),
-// excluding pull requests, with upper-case states, sorted by Number
-// ascending. A failure on any page fails the whole listing.
+// REST query filter in API order, excluding pull requests and normalizing
+// states to upper case. A failure on any page fails the whole listing.
 func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
 	path := fmt.Sprintf("repos/%s/%s/issues?%s&sort=created&direction=asc", owner, repo, filter)
 	items, err := restList[restIssue](ctx, path)
@@ -576,7 +574,6 @@ func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, e
 		iss.State = strings.ToUpper(iss.State)
 		issues = append(issues, iss)
 	}
-	sort.Slice(issues, func(i, j int) bool { return issues[i].Number < issues[j].Number })
 	return issues, nil
 }
 

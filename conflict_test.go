@@ -56,6 +56,7 @@ func (e *repairEnv) log(a string) {
 
 func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 	return &conflictRepairer{
+		prRepairState:  &prRepairState{},
 		repo:           "o/r",
 		workDir:        "/w",
 		branch:         "feat/issue-7-x",
@@ -89,12 +90,13 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 			e.log("verify-resolution")
 			return e.resolutionErr
 		},
-		push: func(_ context.Context, _, _, branch string, _ *slog.Logger) error {
+		push: func(_ context.Context, _, _, branch, head string, _ *slog.Logger) (string, error) {
 			e.log("push")
 			if e.pushErr == nil {
 				e.pushes = append(e.pushes, branch)
+				return head, nil
 			}
-			return e.pushErr
+			return "", e.pushErr
 		},
 		newCoder: func(int) runner.Coder { return repairCoder{e} },
 		sleep: func(ctx context.Context, d time.Duration) error {
@@ -306,9 +308,9 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	e := newRepairEnv(publishedSHA(0))
 	r := e.repairer(l.prURL)
-	r.push = func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error {
+	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
 		e.log("push")
-		return gh.push(ctx, repo, workDir, branch, logger)
+		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	checks := 0
 	r.check = func(_ context.Context, _, head string) (runner.MergeCheck, error) {
@@ -326,6 +328,67 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 	}
 	if !strings.Contains(gh.comments[1], publishedSHA(1)) {
 		t.Fatalf("second review not bound to the repaired head: %q", gh.comments[1])
+	}
+}
+
+func TestFirstReviewRereadsPreviousHeadAfterConflictRepair(t *testing.T) {
+	a, b := publishedSHA(0), publishedSHA(1)
+	for _, tc := range []struct {
+		name string
+		end  error
+		want reviewOutcome
+	}{
+		{"catch up", nil, reviewApproved},
+		{"merged while stale", &runner.PRNotOpenError{URL: testPRURL, State: "MERGED"}, reviewMerged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRepairEnv(a, a)
+			r := e.repairer(testPRURL)
+			r.expectedHead = a
+			gh := &fakeGH{headFn: func(call int) (string, error) {
+				if len(e.pushes) != 1 {
+					t.Fatalf("head verification ran before the repair was pushed: %v", e.pushes)
+				}
+				if call == 0 {
+					return "", &runner.HeadMismatchError{Published: a, Local: b}
+				}
+				return b, tc.end
+			}}
+			rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+			l := newTestLoop(t, 3, rev, successCoder(), gh)
+			l.conflicts = r
+			if got := l.run(context.Background()); got != tc.want || len(gh.labels) != 0 {
+				t.Fatalf("review=%v want=%v labels=%v", got, tc.want, gh.labels)
+			}
+			if tc.end == nil {
+				if gh.verifies != 4 || rev.calls != 1 || gh.readies != 1 || len(gh.comments) != 1 || !strings.Contains(gh.comments[0], b) {
+					t.Fatalf("reviews=%d verifies=%d readies=%d comments=%q", rev.calls, gh.verifies, gh.readies, gh.comments)
+				}
+			} else if gh.verifies != 2 || rev.calls != 0 || len(gh.comments) != 0 || gh.readies != 0 {
+				t.Fatalf("terminal PR: reviews=%d verifies=%d comments=%q readies=%d", rev.calls, gh.verifies, gh.comments, gh.readies)
+			}
+		})
+	}
+}
+
+func TestRepairerConfirmsPushedHeadBeforeAnotherRepair(t *testing.T) {
+	a, b := publishedSHA(0), publishedSHA(1)
+	e := newRepairEnv(a, a, b)
+	r := e.repairer(testPRURL)
+	r.expectedHead = a
+	reads := 0
+	r.verifyRemote = func(_ context.Context, _, _, _, head string) error {
+		if head == b {
+			reads++
+			if reads == 1 {
+				return &runner.HeadMismatchError{Published: a, Local: b}
+			}
+		}
+		return nil
+	}
+	if got := r.ensureClean(context.Background(), nil); got != gateRepaired ||
+		reads != 2 || len(e.pushes) != 2 || r.previousHead != b || r.expectedHead != publishedSHA(2) {
+		t.Fatalf("gate=%v reads=%d pushes=%v previous=%s expected=%s", got, reads, e.pushes, r.previousHead, r.expectedHead)
 	}
 }
 

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/config"
 )
 
 // ReviewerTimeout is the maximum wall-clock time a single review round may take.
@@ -92,25 +94,25 @@ type SubprocessReviewer struct {
 	OnProgress ProgressFunc
 }
 
-// NormalizeReviewerProvider maps provider aliases to canonical names
-// ("agy" -> "antigravity"). When provider is empty it is inferred from the
-// binary base name, defaulting to "claude".
-func NormalizeReviewerProvider(provider, binary string) string {
-	return normalizeProvider(provider, binary)
+func (r *SubprocessReviewer) settings() config.AgentConfig {
+	return config.AgentConfig{Provider: r.Provider, Binary: r.Binary}.ResolvedReviewer()
+}
+
+// EffectiveProvider returns the canonical provider, resolved as Review does.
+func (r *SubprocessReviewer) EffectiveProvider() string {
+	return r.settings().Provider
 }
 
 // buildInvocation prepares the command for the configured provider. For codex
 // it creates a temporary directory containing the schema file; the caller must
 // call inv.cleanup().
 func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation, error) {
-	provider := NormalizeReviewerProvider(r.Provider, r.Binary)
-	if !isKnownProvider(provider) {
+	settings := r.settings()
+	provider := settings.Provider
+	if !config.IsSupportedProvider(provider) {
 		return nil, fmt.Errorf("unsupported reviewer provider %q (expected claude, antigravity/agy or codex)", provider)
 	}
-	inv := &harnessInvocation{provider: provider, binary: r.Binary}
-	if inv.binary == "" {
-		inv.binary = defaultProviderBinary(provider)
-	}
+	inv := &harnessInvocation{provider: provider, binary: settings.Binary}
 
 	switch provider {
 	case ProviderClaude:

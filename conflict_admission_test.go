@@ -36,7 +36,7 @@ func assertIdleRepairDeferred(t *testing.T, pr github.PullRequest, sleeps int, s
 			waits++
 			return nil
 		},
-		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
+		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			t.Fatal("repair invoked for an ineligible PR")
 			return conflictAction{}, nil
 		},
@@ -85,8 +85,8 @@ func TestConflictReconcilerRevalidatesOwnershipAfterEachRead(t *testing.T) {
 		name   string
 		change func(*runner.PRSnapshot)
 	}{
-		{"head changed", func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
 		{"head missing", func(s *runner.PRSnapshot) { s.HeadSHA = "" }},
+		{"head abbreviated", func(s *runner.PRSnapshot) { s.HeadSHA = "abcdef0" }},
 		{"branch changed", func(s *runner.PRSnapshot) { s.HeadRefName = "fix/issue-9-other" }},
 		{"number changed", func(s *runner.PRSnapshot) { s.Number++ }},
 		{"URL changed", func(s *runner.PRSnapshot) { s.URL = "https://github.com/o/r/pull/10" }},
@@ -101,10 +101,16 @@ func TestConflictReconcilerRevalidatesOwnershipAfterEachRead(t *testing.T) {
 		{"attribution removed", func(s *runner.PRSnapshot) { s.Labels = []string{"bug"} }},
 		{"attribution replaced", func(s *runner.PRSnapshot) { s.Labels = []string{"agent:claude", "bug"} }},
 		{"label set changed", func(s *runner.PRSnapshot) { s.Labels = []string{"agent:codex", "other"} }},
-		{"human hold", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, "Needs-Human-Review") }},
+		{"human hold on changed head", func(s *runner.PRSnapshot) {
+			s.Labels = append(s.Labels, "Needs-Human-Review")
+			s.HeadSHA = publishedSHA(1)
+		}},
 		{"operational stop", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
 		{"labels absent", func(s *runner.PRSnapshot) { s.Labels = nil }},
-		{"labels incomplete", func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
+		{"labels incomplete on changed head", func(s *runner.PRSnapshot) {
+			s.LabelsComplete = false
+			s.HeadSHA = publishedSHA(1)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Run("before repair", func(t *testing.T) {
@@ -149,12 +155,123 @@ func TestConflictReconcilerValidatesArchiveMilestone(t *testing.T) {
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
 		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) { return current, nil },
-		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
+		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			repairs++
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
 	}
 	if res := c.onIdle(context.Background()); !res.changed || res.failed || repairs != 1 {
 		t.Errorf("valid archive PR: result = %+v, repairs = %d", res, repairs)
+	}
+}
+
+func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
+	for _, mergeable := range []string{"CONFLICTING", "UNKNOWN"} {
+		t.Run(mergeable, func(t *testing.T) {
+			pr := trackedPR(9, publishedSHA(0))
+			current := idleSnapshot(pr, mergeable)
+			current.HeadSHA = publishedSHA(1)
+			var reports []escalationReason
+			reads, waits := 0, 0
+			c := &conflictReconciler{
+				repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
+				listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
+				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+					reads++
+					if reads == 1 && mergeable == "UNKNOWN" {
+						return idleSnapshot(pr, "UNKNOWN"), nil
+					}
+					return current, nil
+				},
+				sleep: func(context.Context, time.Duration) error {
+					waits++
+					return nil
+				},
+				repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+					t.Fatal("repair invoked on an externally changed head")
+					return conflictAction{}, nil
+				},
+				report: func(_ context.Context, _ string, reason escalationReason) {
+					reports = append(reports, reason)
+				},
+			}
+			wantReports, wantReads, wantWaits := 1, 1, 0
+			if mergeable == "UNKNOWN" {
+				wantReports, wantReads, wantWaits = 0, 2, 1
+			}
+			if res := c.onIdle(context.Background()); res.changed || res.failed != (wantReports == 1) ||
+				len(reports) != wantReports || reads != wantReads || waits != wantWaits {
+				t.Fatalf("first pass = %+v, reports = %v, reads = %d, waits = %d", res, reports, reads, waits)
+			}
+
+			// Both GitHub reads now agree on the new head.
+			pr.HeadSHA = current.HeadSHA
+			current.Mergeable = "CONFLICTING"
+			if res := c.onIdle(context.Background()); res.changed || res.failed != (wantReports == 0) {
+				t.Fatalf("second pass = %+v, reports = %v", res, reports)
+			}
+			if res := c.onIdle(context.Background()); res.changed || res.failed ||
+				len(reports) != 1 || reports[0] != conflictUnsafe {
+				t.Fatalf("third pass = %+v, reports = %v", res, reports)
+			}
+		})
+	}
+}
+
+func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
+	previous, expected := publishedSHA(0), publishedSHA(1)
+	pr := trackedPR(9, previous)
+	registry := newPRRegistry()
+	state := registry.acquire(pr.URL)
+	state.recordPush(previous, expected)
+	registry.release(pr.URL)
+
+	freshHead := previous
+	reads, waits, repairs := 0, 0, 0
+	var reports []escalationReason
+	c := &conflictReconciler{
+		repo: "o/r", logger: discardLogger(), registry: registry,
+		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
+		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+			reads++
+			s := idleSnapshot(pr, "CONFLICTING")
+			s.HeadSHA = freshHead
+			return s, nil
+		},
+		sleep: func(context.Context, time.Duration) error {
+			waits++
+			return nil
+		},
+		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+			repairs++
+			return conflictAction{}, nil
+		},
+		report: func(_ context.Context, _ string, reason escalationReason) {
+			reports = append(reports, reason)
+		},
+	}
+
+	if res := c.onIdle(context.Background()); res.changed || res.failed || repairs != 0 || len(reports) != 0 ||
+		reads != len(previousHeadRetryDelays)+1 || waits != len(previousHeadRetryDelays) {
+		t.Fatalf("pending head = %+v, reads = %d, waits = %d, repairs = %d, reports = %v", res, reads, waits, repairs, reports)
+	}
+
+	freshHead = expected
+	for pass := 0; pass < 2; pass++ {
+		// The listing can still lag after the snapshot confirms the push.
+		if res := c.onIdle(context.Background()); res.changed || res.failed || repairs != 0 || len(reports) != 0 {
+			t.Fatalf("listing lag = %+v, repairs = %d, reports = %v", res, repairs, reports)
+		}
+	}
+
+	pr.HeadSHA = expected
+	if res := c.onIdle(context.Background()); res.changed || res.failed || repairs != 1 || len(reports) != 0 {
+		t.Fatalf("confirmed head = %+v, repairs = %d, reports = %v", res, repairs, reports)
+	}
+
+	pr.HeadSHA, freshHead = previous, previous
+	if res := c.onIdle(context.Background()); res.changed || !res.failed || repairs != 1 ||
+		len(reports) != 1 || reports[0] != conflictUnsafe || waits != len(previousHeadRetryDelays) {
+		t.Errorf("reverted head = %+v, waits = %d, repairs = %d, reports = %v", res, waits, repairs, reports)
 	}
 }

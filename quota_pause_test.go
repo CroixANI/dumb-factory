@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -93,6 +94,60 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
 		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func TestConfiguredCoderQuotaGatesPoolDispatch(t *testing.T) {
+	tests := []struct {
+		pausedProvider string
+		wantBlocked    bool
+	}{
+		{runner.ProviderCodex, true},
+		{runner.ProviderClaude, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.pausedProvider, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			gh := &fakeGitHub{issues: []int{7}}
+			started := make(chan int, 1)
+			p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) workResult {
+				started <- issue.Number
+				<-ctx.Done()
+				return workCanceled
+			})
+			buf, logger := capturePool(p)
+			p.gate = newConfiguredProviderGate(config.AgentConfig{Binary: "CODEX.EXE"}, false, logger, nil)
+
+			quota := &runner.QuotaError{
+				Provider: tt.pausedProvider,
+				Reason:   runner.QuotaReasonUsageLimit,
+				ResetAt:  time.Now().Add(time.Hour),
+			}
+			err := p.gate.invoke(ctx, tt.pausedProvider, roleImplementation, func(context.Context) error { return quota })
+			if !errors.Is(err, quota) || !p.gate.pauses.Status(tt.pausedProvider).Paused {
+				t.Fatalf("failed to pause %s: %v", tt.pausedProvider, err)
+			}
+
+			done := runPool(ctx, t, p)
+			if tt.wantBlocked {
+				waitFor(t, "dispatch pause", func() bool { return strings.Contains(logText(buf), "dispatch paused") })
+				if issues, claims, _ := gh.snapshot(); issues != 0 || claims != 0 {
+					t.Errorf("paused pool fetched issues %d times and claims %d times", issues, claims)
+				}
+			} else {
+				select {
+				case issue := <-started:
+					if issue != 7 {
+						t.Errorf("dispatched #%d, want #7", issue)
+					}
+				case <-time.After(5 * time.Second):
+					t.Error("pool did not dispatch with only Claude paused")
+				}
+			}
+			cancel()
+			waitDone(t, done)
+		})
 	}
 }
 
