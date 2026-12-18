@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/config"
 )
 
 // CoderTimeout is the maximum wall-clock time a single coder run may take.
@@ -87,38 +89,27 @@ type SubprocessCoder struct {
 	OnProgress ProgressFunc
 }
 
-// provider resolves the canonical provider for this coder. An empty
-// Provider is inferred from Binary when it names a known harness and otherwise
-// defaults to "claude", preserving legacy configs with custom executables.
-func (s *SubprocessCoder) provider() string {
-	if strings.TrimSpace(s.Provider) == "" {
-		if p := normalizeProvider("", s.Binary); isKnownProvider(p) {
-			return p
-		}
-		return ProviderClaude
-	}
-	return normalizeProvider(s.Provider, "")
+func (s *SubprocessCoder) settings() config.AgentConfig {
+	return config.AgentConfig{Provider: s.Provider, Binary: s.Binary}.ResolvedCoder()
 }
 
 // EffectiveProvider returns the canonical provider this coder runs ("claude",
 // "antigravity" or "codex"), resolved exactly as Run resolves it. Unknown
 // explicit providers are returned lower-cased; Run rejects them.
 func (s *SubprocessCoder) EffectiveProvider() string {
-	return s.provider()
+	return s.settings().Provider
 }
 
 // buildInvocation prepares the command for the configured provider. For codex
 // it creates a temporary directory containing the schema file; the caller must
 // call inv.cleanup().
 func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, error) {
-	provider := s.provider()
-	inv := &harnessInvocation{provider: provider, binary: s.Binary}
-	if !isKnownProvider(provider) {
+	settings := s.settings()
+	provider := settings.Provider
+	if !config.IsSupportedProvider(provider) {
 		return nil, fmt.Errorf("unsupported coder provider %q (expected claude, antigravity/agy or codex)", provider)
 	}
-	if inv.binary == "" {
-		inv.binary = defaultProviderBinary(provider)
-	}
+	inv := &harnessInvocation{provider: provider, binary: settings.Binary}
 
 	switch provider {
 	case ProviderClaude:

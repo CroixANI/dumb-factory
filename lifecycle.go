@@ -918,15 +918,11 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 // newCoder returns the archive coder subprocess using the configured coder
 // provider, binary, model and effort.
 func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
-	return &runner.SubprocessCoder{
-		Provider: a.cfg.Coder.EffectiveProvider(),
-		Binary:   a.cfg.Coder.EffectiveBinary(),
-		Model:    a.cfg.Coder.Model,
-		Effort:   a.cfg.Coder.Effort,
+	return runner.NewSubprocessCoder(a.cfg.Coder, runner.SubprocessOptions{
 		LogDir:   a.logDir,
 		RunLabel: runLabel,
 		Logger:   logger,
-	}
+	})
 }
 
 // archiveResumeNote is appended to the archive prompt when an archive

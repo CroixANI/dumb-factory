@@ -145,7 +145,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 	}
 	var previousSHA string
 	maxRounds := l.reviewerCfg.EffectiveMaxRounds()
-	provider := runner.NormalizeReviewerProvider(l.reviewerCfg.EffectiveProvider(), l.reviewerCfg.EffectiveBinary())
+	provider := l.reviewerCfg.ResolvedReviewer().Provider
 	model := strings.TrimSpace(l.reviewerCfg.Model)
 
 	for round := 1; round <= maxRounds; {

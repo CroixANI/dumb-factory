@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-func TestNormalizeReviewerProvider(t *testing.T) {
+func TestReviewerEffectiveProvider(t *testing.T) {
 	cases := []struct {
 		provider, binary, want string
 	}{
@@ -25,10 +25,25 @@ func TestNormalizeReviewerProvider(t *testing.T) {
 		{"", "CODEX.EXE", "codex"},
 		{"", "Agy.Exe", "antigravity"},
 		{"", "/opt/claude", "claude"},
+		{"", "/opt/bin/my-wrapper", "my-wrapper"},
+		{"Other", "claude", "other"},
 	}
 	for _, c := range cases {
-		if got := NormalizeReviewerProvider(c.provider, c.binary); got != c.want {
-			t.Errorf("NormalizeReviewerProvider(%q, %q) = %q, want %q", c.provider, c.binary, got, c.want)
+		r := &SubprocessReviewer{Provider: c.provider, Binary: c.binary}
+		if got := r.EffectiveProvider(); got != c.want {
+			t.Errorf("reviewer provider for (%q, %q) = %q, want %q", c.provider, c.binary, got, c.want)
+		}
+	}
+}
+
+func TestReviewerRejectsUnknownProvider(t *testing.T) {
+	for _, reviewer := range []*SubprocessReviewer{
+		{Binary: "/opt/bin/my-wrapper"},
+		{Provider: "my-wrapper", Binary: "claude"},
+	} {
+		inv, err := reviewer.buildInvocation(t.TempDir())
+		if inv != nil || err == nil || !strings.Contains(err.Error(), `unsupported reviewer provider "my-wrapper"`) {
+			t.Errorf("buildInvocation = (%v, %v), want unsupported provider error", inv, err)
 		}
 	}
 }

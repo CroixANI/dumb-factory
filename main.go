@@ -165,12 +165,13 @@ func run() int {
 		logger.Warn("--ui ignored: telemetry is unavailable, so there is nothing to serve", "ui", *uiFlag)
 	}
 
+	coder := cfg.Coder.ResolvedCoder()
 	logger.Info("dumb-factory started",
 		"repo", cfg.Repo,
-		"coder", cfg.Coder.EffectiveBinary(),
-		"coder_provider", cfg.Coder.EffectiveProvider(),
-		"coder_model", cfg.Coder.Model,
-		"coder_effort", cfg.Coder.Effort,
+		"coder", coder.Binary,
+		"coder_provider", coder.Provider,
+		"coder_model", coder.Model,
+		"coder_effort", coder.Effort,
 		"reviewer_enabled", cfg.Reviewer.Enabled(),
 		"workflow_skill", cfg.WorkflowSkill,
 		"repo_root", repoRoot,
@@ -188,25 +189,19 @@ func run() int {
 		"debug", *debugFlag,
 	)
 	if cfg.Reviewer.Enabled() {
+		reviewer := cfg.Reviewer.ResolvedReviewer()
 		logger.Info("automated PR review enabled",
-			"reviewer", cfg.Reviewer.EffectiveBinary(),
-			"reviewer_provider", cfg.Reviewer.EffectiveProvider(),
-			"reviewer_model", cfg.Reviewer.Model,
-			"reviewer_effort", cfg.Reviewer.Effort,
+			"reviewer", reviewer.Binary,
+			"reviewer_provider", reviewer.Provider,
+			"reviewer_model", reviewer.Model,
+			"reviewer_effort", reviewer.Effort,
 			"review_skill", cfg.Reviewer.EffectiveSkill(),
 			"max_rounds", cfg.Reviewer.EffectiveMaxRounds(),
 		)
 	}
 
 	registry := newPRRegistry()
-	// One gate shares quota pauses of every role in this process. Under --once
-	// it never waits: an exhausted provider stays skipped for the batch.
-	var pauses *runner.PauseCoordinator
-	if !*onceFlag {
-		pauses = runner.NewPauseCoordinator(runner.PauseOptions{Clock: runner.SystemClock{}, Logger: logger, Observer: tele.observePause})
-	}
-	gate := newProviderGate(pauses, nil, *onceFlag, cfg.Coder.EffectiveProvider(), logger)
-	gate.observe = tele.observePause
+	gate := newConfiguredProviderGate(cfg.Coder, *onceFlag, logger, tele.observePause)
 	w := &issueWorker{
 		tele:       tele,
 		cfg:        cfg,
@@ -1099,20 +1094,14 @@ func reviewEnabled(cfg *config.Config) bool {
 	return cfg != nil && cfg.Reviewer.Enabled()
 }
 
-// newCoder returns the configured coder subprocess for one run. It is used
-// for both the initial implementation and review fixes, so both run on the
-// configured coder provider.
+// newCoder returns the configured subprocess for implementation or repair.
 func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
-	return &runner.SubprocessCoder{
-		Provider:       w.cfg.Coder.EffectiveProvider(),
-		Binary:         w.cfg.Coder.EffectiveBinary(),
-		Model:          w.cfg.Coder.Model,
-		Effort:         w.cfg.Coder.Effort,
+	return runner.NewSubprocessCoder(w.cfg.Coder, runner.SubprocessOptions{
 		LogDir:         w.logDir,
 		RunLabel:       runLabel,
 		Logger:         logger,
 		SuppressStderr: w.slots > 1,
-	}
+	})
 }
 
 // newReviewLoop returns the Draft PR review/fix loop for the published PR,
@@ -1134,16 +1123,13 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		workflowPrompt: workflowPrompt,
 		logger:         logger,
 		newReviewer: func(round int) runner.Reviewer {
-			return w.gate.gateReviewer(&runner.SubprocessReviewer{
-				Provider:       rc.EffectiveProvider(),
-				Binary:         rc.EffectiveBinary(),
-				Model:          rc.Model,
-				Effort:         rc.Effort,
+			reviewer := runner.NewSubprocessReviewer(rc.AgentConfig, runner.SubprocessOptions{
 				LogDir:         w.logDir,
 				RunLabel:       fmt.Sprintf("review-issue-%d-round-%d", issue.Number, round),
 				Logger:         logger,
 				SuppressStderr: w.slots > 1,
 			})
+			return w.gate.gateReviewer(reviewer)
 		},
 		newCoder: func(round int) runner.Coder {
 			return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger), roleFix)
@@ -1153,7 +1139,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		addLabel:      runner.AddPRLabel,
 		push:          runner.PushBranch,
 		verifyHead:    runner.VerifyReviewHead,
-		coderProvider: canonicalProvider(w.cfg.Coder.EffectiveProvider()),
+		coderProvider: w.cfg.Coder.ResolvedCoder().Provider,
 		snapshot:      runner.FetchPRSnapshot,
 		retryDelay:    w.poll,
 	}

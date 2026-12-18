@@ -15,54 +15,17 @@ import (
 	"strings"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/hostcmd"
 )
 
 // Canonical harness provider names shared by SubprocessCoder and
 // SubprocessReviewer.
 const (
-	ProviderClaude      = "claude"
-	ProviderAntigravity = "antigravity"
-	ProviderCodex       = "codex"
+	ProviderClaude      = config.ProviderClaude
+	ProviderAntigravity = config.ProviderAntigravity
+	ProviderCodex       = config.ProviderCodex
 )
-
-// normalizeProvider maps provider aliases to canonical names
-// ("agy" -> "antigravity"). When provider is empty it is inferred from the
-// binary base name, defaulting to "claude". Unknown names are returned
-// lower-cased so callers can report them.
-func normalizeProvider(provider, binary string) string {
-	p := strings.ToLower(strings.TrimSpace(provider))
-	if p == "" && binary != "" {
-		p = strings.TrimSuffix(strings.ToLower(filepath.Base(binary)), ".exe")
-	}
-	switch p {
-	case "agy", ProviderAntigravity:
-		return ProviderAntigravity
-	case ProviderCodex:
-		return ProviderCodex
-	case "", ProviderClaude:
-		return ProviderClaude
-	default:
-		return p
-	}
-}
-
-// isKnownProvider reports whether p is a canonical supported provider.
-func isKnownProvider(p string) bool {
-	switch p {
-	case ProviderClaude, ProviderAntigravity, ProviderCodex:
-		return true
-	}
-	return false
-}
-
-// defaultProviderBinary returns the default executable for a canonical provider.
-func defaultProviderBinary(provider string) string {
-	if provider == ProviderAntigravity {
-		return "agy"
-	}
-	return provider
-}
 
 // writeTempSchema creates a private temporary directory holding schema.json
 // with the given content. It returns the directory (which the caller must
