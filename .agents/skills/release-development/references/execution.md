@@ -1,0 +1,35 @@
+# Continuing an approved release
+
+Use the [audit and checks](../SKILL.md#checks) for current evidence. Before resuming, refresh GitHub state, the approved scope, the relevant main revision and factory activity. Reconcile partially completed steps and reuse existing milestones, issues, branches and PRs. After an ambiguous network failure, check the remote result before retrying a write.
+
+## 4. Prepare the approved scope
+
+- Resolve outstanding design decisions with the maintainer. Put approved pre-release fixes on separate branches and PRs. Wait for human merge before relying on them.
+- Use the relevant OpenSpec skills to update or propose the agreed change. Reconcile proposal, design, delta specs, tasks and roadmap. Keep tasks independently reviewable, identify dependencies and serialize edits to shared files where practical. Note likely parallel worktree conflicts.
+- Run strict OpenSpec validation and the required checks before publishing a documentation PR. If the agreed change is already complete on main, verify it and skip redundant work.
+- After human merge, fast-forward main safely and verify the actual change files and tasks on `origin/main`. Do not plan GitHub work from an unmerged draft.
+
+## 5. Create the release graph only with explicit permission
+
+1. Confirm the approved release version, specifications on main and absence of another open release milestone. An unfinished previous release takes precedence. Check active factory processes and the configured issue filter **before** creating any issue.
+2. Keep tasks undiscoverable until the whole graph is verified and execution is authorized. With an active `issue_label: "agent:ready"` filter, omit that label initially and check template defaults. Without a reliable gate, arrange an authorized idle stop before creating tasks. Never interrupt active workers. If the factory is already stopped, keep it stopped through planning.
+3. Create or reuse one `release/X.Y.Z` milestone and a parent `type:feature` issue following the live templates. Include the OpenSpec change path, goals, scope and acceptance criteria.
+4. Create atomic `type:task` issues in dependency order. Include the same milestone, Parent Feature, goal, context, scope, acceptance criteria, tests, mandatory checks and an OpenSpec Reference pointing to the exact change, requirements, design and task IDs. Write each actual dependency as a standalone `Blocked by #NNN` line using the real issue number. Leave the dependencies section empty for independent tasks.
+5. Update the Feature's Child Tasks checklist with real links such as `- [ ] #123 Implement the parser`. Read back labels, milestone assignments and both directions of parent linkage. Check for missing tasks, cycles, self-dependencies and conflicting edits. Provide a task table, dependency graph, likely parallel waves and readiness state.
+6. Apply `agent:ready` to the verified set when safe. If applying it can trigger a running factory, wait for execution permission and complete phase 6 preflight first. An incomplete graph must never become runnable.
+
+## 6. Run and monitor only with explicit execution permission
+
+- Recheck main, active slots, service, worktrees, actual binary SHA, host tools and non-secret coder/reviewer configuration. Ensure no second process will operate on this repository. Preserve an existing healthy instance when appropriate.
+- If a rebuild is needed, build the verified clean main revision with `CGO_ENABLED=0 go build -trimpath` to a temporary location outside the checkout. Verify build metadata before replacing the installed binary and recheck the running executable after restart. Obtain approval for configuration changes or interruption of active work.
+- Prefer the existing user systemd service when available. Inspect its actual unit and log destination. Start with `--debug` and confirm the PID, repository, slots, harnesses and startup logs. For an already running gated instance, release the verified tasks only after preflight. Never start a competing process.
+- Let dumb-factory drive implementation and automatic review. Keep host networking and GitHub credentials outside offline agent sandboxes. Preserve configured harnesses on quota exhaustion. Do not silently take over task implementation, change providers or bypass policy.
+- Monitor runtime logs for slot assignment, worktree setup, coder and review rounds, publication, CI, conflicts, timeouts, quota pauses and cleanup. Distinguish requested changes, technical failures and manual handoff. Report ready PR links, verified head, check state and actionable blockers. Redact raw agent output and secrets.
+- After each reported merge, confirm what happened in GitHub and the service logs. Diagnose failures and propose fixes within the authorized scope. Report the last observed state if monitoring ends. Claim background monitoring only when it is actually active.
+
+## 7. Verify completion
+
+1. Reconcile every Task closure with its merged PR and confirm Feature closure. Inspect the OpenSpec archive PR when applicable. Check the resulting specs, archived change and remaining active changes. Wait for human merge.
+2. Confirm automated milestone closure and the expected release workflow for that revision. If lifecycle automation is disabled or failed, report the reason before intervening. Avoid manual closure or duplicate release triggers.
+3. Verify publication, tag target (dereference annotated tags), workflow result, expected platform files and `SHA256SUMS.txt` against the release workflow. Download assets to a fresh temporary directory. Verify the manifest covers all expected binaries and compute each digest. Report any missing or unverified artifact.
+4. Synchronize main safely and compare it with installed and running revisions. Report whether a rebuild is needed. Summarize delivered changes, issues, PRs, dogfooding problems, hotfixes, known limitations, debt, available metrics and the next roadmap item. Stop without starting another release.

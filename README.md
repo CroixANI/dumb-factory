@@ -49,7 +49,8 @@ Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` 
 - [Architecture](docs/architecture.md) — system diagrams, execution lifecycle, automated Draft PR review, Feature/Milestone lifecycle automation, runtime directory and parallel slots, environment/GitHub requirements, headless constraints, and v2 extension points.
 - [Tool Setup & Configuration](docs/tool-setup.md) — prerequisites, PAT permissions, `config.json` reference (nested `coder`/`reviewer`), CLI flags, logs, and troubleshooting.
 - [Repository Setup](docs/repo-setup.md) — preparing a target repo (`.agents/skills/`, OpenSpec, Issue/PR templates, labels, and `Blocked by` conventions).
-- [Roadmap](docs/roadmap.md) — planned release order (`0.0.5` through `0.2.0`) and linked OpenSpec specifications.
+- [Roadmap](docs/roadmap.md) — planned release order and linked OpenSpec changes.
+- [Release development](.agents/skills/release-development/SKILL.md) — maintainers can invoke `$release-development` in Codex or `/release-development` in Claude Code to audit this repository, review the code and propose the next release. The first run stops for scope approval.
 - [AGENTS.md](AGENTS.md) — repository rules and mandatory pre-PR checks.
 
 ## Project Structure
