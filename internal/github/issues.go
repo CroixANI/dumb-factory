@@ -239,19 +239,13 @@ const prClosingRefsQuery = `query($owner: String!, $repo: String!, $number: Int!
   }
 }`
 
-// closingRefs is a GraphQL closingIssuesReferences connection.
-type closingRefs struct {
-	PageInfo pageInfo      `json:"pageInfo"`
-	Nodes    []relatedNode `json:"nodes"`
-}
-
 // openPR is one open pull request considered for claims.
 type openPR struct {
-	Number                  int         `json:"number"`
-	URL                     string      `json:"url"`
-	Body                    string      `json:"body"`
-	HeadRefName             string      `json:"headRefName"`
-	ClosingIssuesReferences closingRefs `json:"closingIssuesReferences"`
+	Number                  int                      `json:"number"`
+	URL                     string                   `json:"url"`
+	Body                    *string                  `json:"body"`
+	HeadRefName             *string                  `json:"headRefName"`
+	ClosingIssuesReferences *connection[relatedNode] `json:"closingIssuesReferences"`
 }
 
 // OpenPRClaimedIssues returns a map of issue number to PR URL for every issue
@@ -266,27 +260,28 @@ func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]strin
 	for page := 1; ; page++ {
 		var data struct {
 			Repository *struct {
-				PullRequests *struct {
-					PageInfo pageInfo `json:"pageInfo"`
-					Nodes    []openPR `json:"nodes"`
-				} `json:"pullRequests"`
+				PullRequests *connection[openPR] `json:"pullRequests"`
 			} `json:"repository"`
 		}
 		if err := graphQLPage(ctx, openPRsQuery, vars, cursor, "pullRequests", &data); err != nil {
 			return nil, fmt.Errorf("list open PRs: %w", err)
 		}
-		if data.Repository == nil || data.Repository.PullRequests == nil {
+		if data.Repository == nil {
 			return nil, fmt.Errorf("list open PRs: repository missing: %w", ErrIncomplete)
 		}
-		for _, pr := range data.Repository.PullRequests.Nodes {
+		conn := data.Repository.PullRequests
+		next, err := conn.nextCursor("pullRequests", page)
+		if err != nil {
+			return nil, fmt.Errorf("list open PRs: %w", err)
+		}
+		for _, pr := range conn.Nodes {
+			if pr.Number <= 0 || strings.TrimSpace(pr.URL) == "" || pr.Body == nil || pr.HeadRefName == nil {
+				return nil, fmt.Errorf("list open PRs: invalid pull request node: %w", ErrIncomplete)
+			}
 			if err := completeClosingRefs(ctx, owner, repo, &pr); err != nil {
 				return nil, err
 			}
 			prs = append(prs, pr)
-		}
-		next, err := nextCursor(data.Repository.PullRequests.PageInfo, "pullRequests", page)
-		if err != nil {
-			return nil, fmt.Errorf("list open PRs: %w", err)
 		}
 		if next == "" {
 			break
@@ -296,33 +291,42 @@ func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]strin
 	return claimsFromPRs(prs, owner, repo), nil
 }
 
-// completeClosingRefs fetches the remaining closing reference pages of pr.
+// completeClosingRefs validates the first closing reference page of pr and
+// fetches and validates the remaining pages.
 func completeClosingRefs(ctx context.Context, owner, repo string, pr *openPR) error {
 	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(pr.Number)}
-	info := pr.ClosingIssuesReferences.PageInfo
-	for page := 2; info.HasNextPage; page++ {
-		cursor, err := nextCursor(info, "closingIssuesReferences", page-1)
+	refs := pr.ClosingIssuesReferences
+	var nodes []relatedNode
+	for page := 1; ; page++ {
+		cursor, err := refs.nextCursor("closingIssuesReferences", page)
 		if err != nil {
 			return fmt.Errorf("closing references of PR #%d: %w", pr.Number, err)
+		}
+		for _, ref := range refs.Nodes {
+			if !ref.related().hasIdentity() {
+				return fmt.Errorf("closing references of PR #%d: invalid issue node: %w", pr.Number, ErrIncomplete)
+			}
+		}
+		nodes = append(nodes, refs.Nodes...)
+		if cursor == "" {
+			pr.ClosingIssuesReferences.Nodes = nodes
+			return nil
 		}
 		var data struct {
 			Repository *struct {
 				PullRequest *struct {
-					ClosingIssuesReferences *closingRefs `json:"closingIssuesReferences"`
+					ClosingIssuesReferences *connection[relatedNode] `json:"closingIssuesReferences"`
 				} `json:"pullRequest"`
 			} `json:"repository"`
 		}
 		if err := graphQLPage(ctx, prClosingRefsQuery, vars, cursor, "closingIssuesReferences", &data); err != nil {
 			return fmt.Errorf("closing references of PR #%d: %w", pr.Number, err)
 		}
-		if data.Repository == nil || data.Repository.PullRequest == nil || data.Repository.PullRequest.ClosingIssuesReferences == nil {
-			return fmt.Errorf("closing references of PR #%d: missing: %w", pr.Number, ErrIncomplete)
+		if data.Repository == nil || data.Repository.PullRequest == nil {
+			return fmt.Errorf("closing references of PR #%d: pull request missing: %w", pr.Number, ErrIncomplete)
 		}
-		refs := data.Repository.PullRequest.ClosingIssuesReferences
-		pr.ClosingIssuesReferences.Nodes = append(pr.ClosingIssuesReferences.Nodes, refs.Nodes...)
-		info = refs.PageInfo
+		refs = data.Repository.PullRequest.ClosingIssuesReferences
 	}
-	return nil
 }
 
 // claimsFromPRs maps claimed issue numbers of owner/repo to the URL of the
@@ -349,12 +353,12 @@ func claimsFromPRs(prs []openPR, owner, repo string) map[int]string {
 			}
 			claim(r.Number, pr.URL)
 		}
-		for _, m := range closingKeywordPattern.FindAllStringSubmatch(pr.Body, -1) {
+		for _, m := range closingKeywordPattern.FindAllStringSubmatch(*pr.Body, -1) {
 			if n, err := strconv.Atoi(m[1]); err == nil {
 				claim(n, pr.URL)
 			}
 		}
-		for _, m := range issueBranchPattern.FindAllStringSubmatch(pr.HeadRefName, -1) {
+		for _, m := range issueBranchPattern.FindAllStringSubmatch(*pr.HeadRefName, -1) {
 			if n, err := strconv.Atoi(m[1]); err == nil {
 				claim(n, pr.URL)
 			}
@@ -388,13 +392,14 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 		return nil, fmt.Errorf("parse pr list: %w", err)
 	}
 	prs := make([]openPR, len(listed))
-	for i, pr := range listed {
+	for i := range listed {
+		pr := &listed[i]
 		prs[i] = openPR{
 			Number:                  pr.Number,
 			URL:                     pr.URL,
-			Body:                    pr.Body,
-			HeadRefName:             pr.HeadRefName,
-			ClosingIssuesReferences: closingRefs{Nodes: pr.ClosingIssuesReferences},
+			Body:                    &pr.Body,
+			HeadRefName:             &pr.HeadRefName,
+			ClosingIssuesReferences: &connection[relatedNode]{Nodes: pr.ClosingIssuesReferences},
 		}
 	}
 	return claimsFromPRs(prs, "", ""), nil
