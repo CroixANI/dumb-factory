@@ -27,6 +27,14 @@ Keep omitted paths distinct from defaults during setup. Only absent implicit can
 
 Map current coder and reviewer settings to named worker roles with provider, binary, model and effort. Keep reviewer opt-in. Use coder settings for implementation, review fixes, conflict repair and archive work. Bind each to its own skill and existing coder response contract. Preserve project checks and original task context during repair. Review stays read-only and uses its reviewer contract.
 
+### Per-issue coder settings for 0.0.8
+
+Use existing GitHub issue labels so maintainers can choose settings during task decomposition. No Projects field or automatic label creation is required. An optional allowlist in local coder configuration defines permitted model and effort pairs for the selected provider. Omission disables label handling. A pair may explicitly allow an unset field to retain a CLI default.
+
+Before dispatch, copy the configured coder settings for that issue. Match label prefixes and values case-insensitively against configured names, preserving canonical values for the CLI. Replace only the fields supplied and validate the resulting pair. For example, with `sonnet` and `high` configured, `effort:medium` requests `sonnet` and `medium`. Reject ambiguous, empty or disallowed requests before launching a coder. Identify the issue and invalid field in a diagnostic, continue selecting other work and reconsider corrected labels on a later poll.
+
+Keep this binding through retries, quota pauses, review fixes and conflict repairs for the same assignment. A fresh assignment resolves labels again. Never pass raw label text to a shell or change the provider, binary, skill, reviewer, archive worker or another slot. Record the model and effort supplied to the CLI per attempt. Display omitted settings as CLI defaults and keep provider-reported usage separate.
+
 ### Repository footprint
 
 A configured run needs no factory-owned repository files. Existing logs, locks and state stay outside the checkout. Normal issue work, PR publication and labels applied during processing remain possible. Archive only when enabled and applicable. A project without OpenSpec can use the default issue and review flow.
