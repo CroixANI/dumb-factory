@@ -54,6 +54,8 @@ type ReviewResult struct {
 	SessionID  string          `json:"-"`
 	DurationMS int64           `json:"-"`
 	LogFile    string          `json:"-"`
+	// Metrics holds presence-aware usage; nil fields were not reported.
+	Metrics Metrics `json:"-"`
 }
 
 // Reviewer performs a read-only review of the work in workDir and returns a
@@ -85,6 +87,9 @@ type SubprocessReviewer struct {
 	// SuppressStderr, when true, captures reviewer stderr only into the run
 	// log instead of also streaming it to os.Stderr.
 	SuppressStderr bool
+	// OnProgress, when set, receives bounded live progress updates decoded
+	// from the harness stream. It must return quickly.
+	OnProgress ProgressFunc
 }
 
 // NormalizeReviewerProvider maps provider aliases to canonical names
@@ -111,15 +116,16 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 	case ProviderClaude:
 		inv.args = appendModelEffort([]string{
 			"-p",
-			"--output-format", "json",
+			"--output-format", "stream-json",
+			"--verbose",
 			"--json-schema", reviewJSONSchema,
 			"--allowedTools", ReadOnlyReviewerTools,
 			"--max-turns", "50",
 		}, r.Model, r.Effort)
 	case ProviderAntigravity:
-		// Large reviews switch to stream-json before execution.
+		// Large reviews switch to stream-json input before execution.
 		inv.args = appendModelEffort([]string{
-			"--output-format", "json",
+			"--output-format", "stream-json",
 			"--json-schema", reviewJSONSchema,
 			"--mode", "plan",
 			"--sandbox",
@@ -151,9 +157,8 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	defer inv.cleanup()
 
 	promptBytes := len(prompt)
-	if inv.provider == ProviderAntigravity && promptBytes > agyInlineLimit() {
-		prompt, err = prepareAgyStream(inv, prompt)
-		if err != nil {
+	if inv.provider == ProviderAntigravity {
+		if prompt, err = prepareAgyInput(inv, prompt); err != nil {
 			return nil, err
 		}
 	}
@@ -177,13 +182,10 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		logDir:         r.LogDir,
 		suppressStderr: r.SuppressStderr,
 		logger:         logger,
+		progress:       r.OnProgress,
 	})
 
-	parse := ParseReviewOutput
-	if inv.agyStream {
-		parse = parseAgyStream
-	}
-	res, parseErr := parseHarnessOutput(run, parse)
+	res, parseErr := parseHarnessOutput(run, ParseReviewOutput)
 	logPath := run.finish(parseErr)
 
 	if run.runErr != nil {
@@ -198,6 +200,7 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	}
 
 	res.LogFile = logPath
+	res.setMetrics(res.Metrics.orElse(run.streamMetrics))
 	if res.DurationMS == 0 {
 		res.DurationMS = run.elapsed.Milliseconds()
 	}
@@ -240,11 +243,17 @@ func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	res.NumTurns = dec.env.NumTurns
-	res.CostUSD = dec.env.TotalCostUSD
+	res.setMetrics(dec.env.metrics)
 	res.SessionID = dec.env.SessionID
 	res.DurationMS = dec.env.DurationMS
 	return res, nil
+}
+
+// setMetrics stores m and mirrors known turn and cost values into the legacy
+// NumTurns and CostUSD fields.
+func (r *ReviewResult) setMetrics(m Metrics) {
+	r.Metrics = m
+	r.NumTurns, r.CostUSD = legacyMetrics(m)
 }
 
 // validateReviewPayload checks presence, types and allowed values of review

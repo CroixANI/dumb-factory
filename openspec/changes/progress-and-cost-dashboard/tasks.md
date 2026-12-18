@@ -4,7 +4,7 @@ For `release/0.0.6`, D denotes this change and Q denotes [harness-rate-limit-pau
 
 ## 1. Repository ownership and file telemetry
 
-- [ ] 1.1 Enforce exclusive ownership before startup work in both CLI modes. Test concurrent launches, duplicate clones, different repositories with overlapping slots, crash recovery and clean release. Document lock scope and expand PR CI to compile all five CGO-disabled release targets.
+- [x] 1.1 Enforce exclusive ownership before startup work in both CLI modes. Test concurrent launches, duplicate clones, different repositories with overlapping slots, crash recovery and clean release. Document lock scope and expand PR CI to compile all five CGO-disabled release targets.
 - [x] 1.2 Implement private versioned run summaries, JSONL events and atomic replacement in internal/store. Test unique runs, slot reuse, repeated stage attempts, blueprint and worker IDs, older summaries, malformed files, torn events and interrupted runs.
 - [x] 1.3 After D1.2, add the bounded single writer, immutable snapshots and aggregates by day, provider, model and role. Test concurrency, overload, drain, storage failures, unknown metrics and restart without double counting.
 - [ ] 1.4 After D1.3, publish initial, periodic and stopped snapshots. Use a fake clock to test idle and busy slots, independent polling, write failures and shutdown order.
@@ -13,7 +13,7 @@ For `release/0.0.6`, D denotes this change and Q denotes [harness-rate-limit-pau
 ## 2. Streaming and transcripts
 
 - [x] 2.1 Reserve unique private transcripts and stream stdout and stderr to disk with bounded diagnostics. Test two repositories with the same label and timestamp, large outputs, partial writes, cancellation, log failures and cleanup.
-- [ ] 2.2 After D2.1, add optional progress callbacks and presence-aware metrics to coder and reviewer adapters. Test Claude and agy separately, including large agy stdin, Codex JSONL with final output file, missing metrics, oversized lines, malformed terminal results and preserved transcripts.
+- [x] 2.2 After D2.1, add optional progress callbacks and presence-aware metrics to coder and reviewer adapters. Test Claude and agy separately, including large agy stdin, Codex JSONL with final output file, missing metrics, oversized lines, malformed terminal results and preserved transcripts.
 
 ## 3. Dashboard
 
