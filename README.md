@@ -12,7 +12,7 @@ A minimal, Go standard-library-only terminal orchestrator that picks unblocked G
 6. **Zero frontend dependencies.** Embed HTML, CSS and vanilla JavaScript in the executable.
 7. **One self-contained binary.** Ship the factory and its UI together. The host supplies Git, GitHub CLI and the configured agent CLIs.
 
-Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per repository](#repository-ownership); file-based telemetry and the dashboard are [planned for 0.0.6](docs/roadmap.md).
+Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per repository](#repository-ownership); file-based [run history](#run-history-and-recovery) is recorded, and the dashboard is [planned for 0.0.6](docs/roadmap.md).
 
 ## How it works
 
@@ -62,6 +62,25 @@ Only one factory runs per GitHub repository on a machine. Before it touches git,
   - The snapshot never decides ownership. A heartbeat or PID cannot override a held lock, and a new invocation that acquires the lock starts normally even if a crashed process left a recent heartbeat.
 - The lock is held until workers stop and the runtime directory is removed. The OS drops it when the process exits or crashes, so no manual cleanup is needed. The file stays in place and holds the last owner's PID for diagnostics only. Child processes (git, `gh`, coders) do not inherit the lock.
 - Scope: processes of the same user state directory on one machine. There is no coordination between machines or between users with different state directories.
+
+### Run history and recovery
+
+After taking the lock, and before the first dispatch, the factory starts one telemetry writer for the repository. Every worker slot, review round, fix, conflict repair, merge wait and archive sends its updates to it, and it stores them next to `factory.lock` under `<owner>/<repo>/` of the state directory (private: `0700` directories, `0600` files):
+
+| File | Content |
+|---|---|
+| `runs/<run-id>/run.json` | Versioned summary of one run: issue or archive identity, milestone, slot, branch, PR, stage, status, timestamps and its steps. |
+| `runs/<run-id>/events.jsonl` | Timestamped stage, progress and step events of that run. |
+| `provider-events.jsonl` | Sanitized provider quota transitions (`paused`, `deadline_extended`, `probe`, `recovered`) with the affected slots. |
+| `state.json` | Heartbeat snapshot of the process and its slots, refreshed every 10 seconds even while idle. |
+
+- **One run per attempt.** Each attempt on an issue, including a retry of the same issue or a reused slot, has its own run ID. The run moves through `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving` and ends as `completed`, `escalated` or `failed`. A run stopped by shutdown is `interrupted` and keeps its last stage.
+- **Steps are correlated.** Every harness invocation is a step with `blueprint_id` (`builtin-issue` or `builtin-archive`), `stage_id` (`implementation`, `review`, `fix`, `conflict-repair`, `archive`, `merge-wait`), `worker_id` (`coder`, `reviewer`, `host`), a one-based `attempt` within the run and stage, and the review `round`. Its events carry the same identifiers. Waiting for the merge is a `host` step that excludes the repairs and reviews done meanwhile.
+- **Quota pauses.** A shared pause is one provider transition and never ends a run. Each affected slot keeps its run, stage and review round. The invocation after the pause is a new attempt of the same stage and round. The time spent waiting for the provider is stored as `wait_ms` on that step, apart from its execution `duration_ms`. Under `--once` the exhausted provider is recorded as one `paused` transition with its reset time.
+- **Unknown is not zero.** Tokens, cost and turns that a provider does not report stay unknown. Aggregates report how many invocations were measured out of those eligible, so a measured `0` USD differs from a missing value. Host steps do not count as invocations for metric coverage.
+- **Recovery after a crash.** At startup the factory reads the stored summaries once. Runs left unfinished become `interrupted` (and are never shown as active slots), an incomplete final event line is ignored, and an unreadable summary is skipped with a warning. Statistics are rebuilt from valid summaries only, so no step is counted twice. Earlier provider pauses stay visible as history; a pause is never restored, so a restarted factory probes the provider itself.
+- **Telemetry never blocks work.** The writer uses a bounded queue and coalesces progress. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start at all, it logs `telemetry disabled` and runs without history.
+- **Shutdown.** After the workers stop, the writer drains its queue, publishes a final `stopped` snapshot and only then are the runtime directory removed and the lock released.
 
 ## Documentation
 

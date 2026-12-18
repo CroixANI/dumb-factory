@@ -144,6 +144,10 @@ type publishedRepair struct {
 	// newReviewLoop builds the review loop for the repaired PR.
 	newReviewLoop func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
 
+	// tele records repairs that no worker or archive run already records;
+	// nil disables telemetry.
+	tele *telemetry
+
 	// mu guards used.
 	mu sync.Mutex
 	// used counts coder repair runs per PR (registryKey) across repair calls,
@@ -174,12 +178,20 @@ var errRepairSkipped = errors.New("repair skipped")
 
 // repair handles one confirmed GitHub conflict on snap. Archive PRs are
 // repaired without review; issue PRs repeat the configured review.
-func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (conflictAction, error) {
+func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (action conflictAction, err error) {
 	logger := p.logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 	logger = logger.With("pr_url", snap.URL, "branch", snap.HeadRefName)
+	// A repair inside a recorded run (an archive waiting for its merge)
+	// belongs to that run; any other starts its own, covering the whole
+	// repair including a repeated review.
+	if traceFrom(ctx) == nil {
+		tr := p.tele.beginRepair(snap)
+		defer func() { tr.finishRepair(ctx.Err() != nil, action, err) }()
+		ctx = withTrace(ctx, tr)
+	}
 	if err := runner.ValidateBranchName(snap.HeadRefName); err != nil {
 		logger.Error("refusing to repair PR with an unsafe head branch", "err", err)
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil

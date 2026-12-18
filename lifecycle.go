@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 // featureLabel is the label identifying parent Feature issues.
@@ -70,6 +71,8 @@ type lifecycleManager struct {
 	// sub-issues of other repositories are not confused with local issues.
 	owner, repo string
 	deps        lifecycleDeps
+	// tele records archive runs; nil disables telemetry.
+	tele *telemetry
 	// now returns the current time; defaults to time.Now.
 	now func() time.Time
 	// cooldowns maps Milestone number to the time before which it is skipped.
@@ -517,6 +520,17 @@ func unionStrings(a, b []string) []string {
 // archive reuses an open archive PR for ms or creates one via the archive
 // coder, then waits for it to merge or close.
 func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
+	// One run covers the archive coder, its conflict repairs and the merge
+	// wait, correlated through ctx.
+	tr := m.tele.beginArchive(ms, changes)
+	outcome, err := m.archiveRun(withTrace(ctx, tr), logger, ms, changes, resume)
+	tr.finishArchive(outcome, err, ctx.Err() != nil)
+	return outcome, err
+}
+
+// archiveRun archives changes and waits for the archive PR to merge.
+func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
+	tr := traceFrom(ctx)
 	prURL, err := m.deps.findArchivePR(ctx, ms.Number)
 	if err != nil {
 		return "", fmt.Errorf("find open archive PR: %w", err)
@@ -531,7 +545,10 @@ func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms 
 		}
 		logger.Info("lifecycle: archive PR ready", "pr_url", prURL)
 	}
+	tr.published(prURL, "")
+	endWait := tr.waitMerge()
 	outcome := m.deps.waitForMerge(ctx, prURL)
+	endWait(string(outcome))
 	logger.Info("lifecycle: archive PR wait completed", "pr_url", prURL, "outcome", outcome)
 	return outcome, nil
 }
@@ -687,6 +704,11 @@ func waitForArchiveMerge(ctx context.Context, repo, prURL string, poll time.Dura
 			action, err := repair.repair(ctx, snap)
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", prURL, "err", err)
+			}
+			// A repair moves the run to archiving; once merge monitoring
+			// resumes it is waiting for the merge again.
+			if !action.stop && ctx.Err() == nil {
+				traceFrom(ctx).stage(store.StageWaitingMerge)
 			}
 			return action
 		},

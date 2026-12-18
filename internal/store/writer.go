@@ -32,6 +32,7 @@ type backend interface {
 	WriteSummary(r RunSummary) error
 	AppendEvent(runID string, e Event) error
 	WriteState(st FactoryState) error
+	AppendProviderEvent(e ProviderEvent) error
 }
 
 // Ticker delivers heartbeat ticks. It mirrors *time.Ticker so tests can
@@ -78,6 +79,13 @@ type WriterOptions struct {
 	HeartbeatInterval time.Duration
 	// NewTicker creates the heartbeat ticker (a time.Ticker by default).
 	NewTicker func(time.Duration) Ticker
+	// ProviderHistory seeds the provider transitions shown in snapshots, for
+	// example the history stored by a previous process. It never restores an
+	// active pause.
+	ProviderHistory []ProviderEvent
+	// ProviderHistoryLimit bounds the transitions kept in a snapshot
+	// (DefaultProviderHistoryLimit by default).
+	ProviderHistoryLimit int
 	// OnSnapshot, if set, receives every snapshot published because of
 	// startup, run updates, progress or shutdown, for example to render
 	// HTML. Heartbeat-only ticks never call it. It is called only from the
@@ -109,12 +117,18 @@ type Snapshot struct {
 	Recent     []RunSummary    `json:"recent"`
 	Aggregates Aggregates      `json:"aggregates"`
 	Health     TelemetryHealth `json:"telemetry"`
+	// Providers lists the most recent provider pause transitions, oldest
+	// first. It is history only: a pause of a previous process is never
+	// reinstated.
+	Providers []ProviderEvent `json:"providers"`
 }
 
 // update is a full replacement of a run summary with an optional event.
 type update struct {
 	sum RunSummary
 	ev  *Event
+	// prov, when set, is a provider transition and sum is unused.
+	prov *ProviderEvent
 }
 
 type progressUpdate struct {
@@ -170,6 +184,7 @@ type Writer struct {
 	reportedDrops int64
 	stateDirty    bool
 	stateFailing  int64
+	providers     []ProviderEvent
 }
 
 // NewWriter starts the telemetry writer for st, seeded with the runs found
@@ -179,6 +194,21 @@ func NewWriter(st *Store, rec Recovery, opts WriterOptions) (*Writer, error) {
 	ids, err := st.RunIDs()
 	if err != nil {
 		return nil, err
+	}
+	if opts.ProviderHistory == nil {
+		limit := opts.ProviderHistoryLimit
+		if limit <= 0 {
+			limit = DefaultProviderHistoryLimit
+		}
+		hist, skipped, herr := st.ReadProviderEvents(limit)
+		opts.ProviderHistory = hist
+		// The writer goroutine has not started, so this is the only caller.
+		if herr != nil && opts.Warn != nil {
+			opts.Warn(fmt.Errorf("telemetry provider history unreadable, starting without it: %w", herr))
+		}
+		if skipped > 0 && opts.Warn != nil {
+			opts.Warn(fmt.Errorf("telemetry provider history: ignored %d unreadable lines", skipped))
+		}
 	}
 	return newWriter(st, st, ids, rec.Runs, opts), nil
 }
@@ -202,6 +232,9 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 	if opts.NewTicker == nil {
 		opts.NewTicker = newRealTicker
 	}
+	if opts.ProviderHistoryLimit <= 0 {
+		opts.ProviderHistoryLimit = DefaultProviderHistoryLimit
+	}
 	w := &Writer{
 		st:       st,
 		be:       be,
@@ -215,6 +248,9 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		aggDirty: true,
 	}
 	w.startedAt = opts.Now().UTC()
+	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
+		w.providers = append(w.providers, cloneProviderEvent(e))
+	}
 	// The ticker exists before the goroutine starts so Close can stop it
 	// before the writer drains pending updates.
 	w.ticker = opts.NewTicker(opts.HeartbeatInterval)
@@ -309,14 +345,29 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 	return w.send(w.st.normalized(cloneSummary(r)), ev)
 }
 
+// RecordProvider queues a sanitized provider pause transition for history.
+// A zero Time defaults to now. It never blocks: it returns false if the
+// transition was dropped because the queue is full or the writer is closed.
+func (w *Writer) RecordProvider(e ProviderEvent) bool {
+	if e.Time.IsZero() {
+		e.Time = w.opts.Now()
+	}
+	e = cloneProviderEvent(e)
+	return w.sendUpdate(update{prov: &e})
+}
+
 func (w *Writer) send(r RunSummary, ev *Event) bool {
+	return w.sendUpdate(update{sum: r, ev: ev})
+}
+
+func (w *Writer) sendUpdate(u update) bool {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 	if w.closed {
 		return false
 	}
 	select {
-	case w.ch <- update{sum: r, ev: ev}:
+	case w.ch <- u:
 		return true
 	default:
 		w.dropped.Add(1)
@@ -361,6 +412,10 @@ func (w *Writer) signal() {
 	default:
 	}
 }
+
+// Now returns the writer's current time in UTC, so callers timestamp steps
+// with the same clock as the stored records.
+func (w *Writer) Now() time.Time { return w.opts.Now().UTC() }
 
 // Snapshot returns the latest published snapshot. It is never nil.
 func (w *Writer) Snapshot() *Snapshot { return w.snap.Load() }
@@ -498,6 +553,10 @@ func (w *Writer) writeState(status ProcessStatus) {
 }
 
 func (w *Writer) apply(u update) {
+	if u.prov != nil {
+		w.applyProvider(*u.prov)
+		return
+	}
 	id := u.sum.RunID
 	rs := w.runs[id]
 	if rs == nil {
@@ -522,6 +581,20 @@ func (w *Writer) apply(u update) {
 	w.aggDirty = true
 	w.stateDirty = true
 	w.persist(rs, u.ev)
+}
+
+// applyProvider keeps the transition in the snapshot history and appends it
+// to provider-events.jsonl. A failed append keeps the in-memory history.
+func (w *Writer) applyProvider(e ProviderEvent) {
+	w.providers = append(w.providers, e)
+	if n := len(w.providers) - w.opts.ProviderHistoryLimit; n > 0 {
+		w.providers = append([]ProviderEvent(nil), w.providers[n:]...)
+	}
+	if err := w.be.AppendProviderEvent(e); err != nil {
+		w.storageFailed(err)
+		return
+	}
+	w.storageOK()
 }
 
 func (w *Writer) applyProgress(pending map[string]progressUpdate) {
@@ -628,6 +701,10 @@ func (w *Writer) publish() {
 			StorageErrors:     w.storageErrors,
 			LastError:         w.lastErr,
 		},
+		Providers: make([]ProviderEvent, 0, len(w.providers)),
+	}
+	for _, e := range w.providers {
+		snap.Providers = append(snap.Providers, cloneProviderEvent(e))
 	}
 	var recent []RunSummary
 	for i := range all {

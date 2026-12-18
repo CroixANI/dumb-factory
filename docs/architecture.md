@@ -14,7 +14,7 @@ In **0.0.5**, separate runtime directories isolate processes. **0.0.6** will enf
 
 On a duplicate launch, the CLI reads the last local `state.json` snapshot once, prints the repository and sanitized slot activity to stderr, and exits with code `1` in both modes without contacting GitHub or writing files. The writer refreshes its heartbeat every 10 seconds, even while idle. A heartbeat at most 30 seconds old is recent; an older one is reported with a stale warning. Missing, malformed, future-dated, stopped or other-repository snapshots are reported as unavailable. Only acquiring the OS lock authorizes a factory to start.
 
-Slots will send events to one telemetry writer. It owns versioned JSON run summaries, append-only JSONL events and the dashboard snapshot. Each harness keeps its own transcript. Worktree cleanup and slot reuse leave history intact. Readers consume snapshots without competing for writes.
+Slots send events to one telemetry writer (see [Run history and recovery](../README.md#run-history-and-recovery)). It owns versioned JSON run summaries, append-only JSONL events and the dashboard snapshot. Each harness keeps its own transcript. Worktree cleanup and slot reuse leave history intact. Readers consume snapshots without competing for writes.
 
 The planned dashboard uses embedded HTML, CSS and vanilla JavaScript with no external packages or CDN. The same binary generates an offline HTML snapshot and optionally serves a live view. See the [telemetry design](../openspec/changes/progress-and-cost-dashboard/design.md).
 

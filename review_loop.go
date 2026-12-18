@@ -146,6 +146,9 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}
+		// Every invocation of this logical round, including a resumed one
+		// after a quota pause, is recorded under the same round.
+		ctx := withRound(ctx, round)
 
 		// Hand off for review only a head that merges cleanly with
 		// refreshed main; a confirmed conflict goes back to the coder.

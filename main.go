@@ -125,6 +125,12 @@ func run() int {
 		logger.Warn("startup git worktree prune failed", "repo_root", repoRoot, "err", err)
 	}
 
+	// The single telemetry writer starts before any dispatch and stops
+	// before the runtime directory is removed and ownership is released.
+	// Storage problems only produce warnings: the factory runs without it.
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, time.Now, nil)
+	defer tele.close(telemetryCloseTimeout)
+
 	logger.Info("dumb-factory started",
 		"repo", cfg.Repo,
 		"coder", cfg.Coder.EffectiveBinary(),
@@ -160,8 +166,14 @@ func run() int {
 	registry := newPRRegistry()
 	// One gate shares quota pauses of every role in this process. Under --once
 	// it never waits: an exhausted provider stays skipped for the batch.
-	gate := newProviderGate(nil, nil, *onceFlag, cfg.Coder.EffectiveProvider(), logger)
+	var pauses *runner.PauseCoordinator
+	if !*onceFlag {
+		pauses = runner.NewPauseCoordinator(runner.PauseOptions{Clock: runner.SystemClock{}, Logger: logger, Observer: tele.observePause})
+	}
+	gate := newProviderGate(pauses, nil, *onceFlag, cfg.Coder.EffectiveProvider(), logger)
+	gate.observe = tele.observePause
 	w := &issueWorker{
+		tele:       tele,
 		cfg:        cfg,
 		repoRoot:   repoRoot,
 		logDir:     logDir,
@@ -174,6 +186,7 @@ func run() int {
 		revalidate: githubIssueRevalidator(owner, repo),
 	}
 	repair := newPublishedRepair(cfg, owner, repo, repoRoot, logDir, wm, logger, gate)
+	repair.tele = tele
 
 	p := &pool{
 		slots:  slots,
@@ -208,6 +221,7 @@ func run() int {
 	}
 	idle := []func(context.Context) idleResult{reconciler.onIdle}
 	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair, gate); lm.enabled() {
+		lm.tele = tele
 		idle = append(idle, lm.onIdle)
 	}
 	p.onIdle = combineIdle(idle...)
@@ -731,6 +745,8 @@ type issueWorker struct {
 	// revalidate checks that the issue is still open and unclaimed before
 	// an implementation resumes after a quota pause; nil skips the check.
 	revalidate func(ctx context.Context, issue int) error
+	// tele records the run; nil disables telemetry.
+	tele *telemetry
 }
 
 // run prepares the issue's worktree, runs the coder in it, publishes the PR
@@ -747,6 +763,18 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		base = slog.Default()
 	}
 	logger := base.With("slot", slot, "issue", issue.Number)
+
+	// One run per attempt, correlated through ctx with every step below.
+	tr := w.tele.beginIssue(slot, &issue)
+	res := w.process(withTrace(ctx, tr), logger, issue)
+	tr.finishIssue(res, ctx.Err() != nil)
+	return res
+}
+
+// process is the body of run: it works on issue until the worker reaches a
+// terminal result.
+func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue github.Issue) workResult {
+	tr := traceFrom(ctx)
 
 	prompt, err := buildPrompt(w.cfg, w.repoRoot, &issue)
 	if err != nil {
@@ -807,6 +835,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		logger.Info("shutdown requested; skipping publication")
 		return workFailed
 	}
+	tr.stage(store.StagePublishingPR)
 	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
 		Repo:         w.cfg.Repo,
 		WorkDir:      dir,
@@ -819,6 +848,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		return workFailed
 	}
 	branch = checkout.Branch
+	tr.published("", branch)
 
 	// Publish or hand off only a head that merges cleanly with refreshed
 	// main. A confirmed conflict goes back to the coder first.
@@ -881,6 +911,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		logger.Info("PR published by host", "pr_url", prURL, "branch", branch)
 	}
 
+	tr.published(prURL, branch)
 	repairer.prURL = prURL
 	if !w.registry.acquire(prURL) {
 		logger.Error("PR is already watched by another worker; not starting a duplicate", "pr_url", prURL)
@@ -895,7 +926,9 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		}
 	}
 
+	endWait := tr.waitMerge()
 	outcome := w.newMonitor(&issue, prompt, dir, branch, prURL, repairer, logger).run(ctx)
+	endWait(outcome.String())
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
 	switch outcome {
 	case monitorMerged:
@@ -982,8 +1015,15 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		},
 		snapshot: runner.FetchPRSnapshot,
 		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
-			return resolvePublishedConflict(ctx, logger, repairer, snap, reviewEnabled(w.cfg), runner.DraftPR,
+			action := resolvePublishedConflict(ctx, logger, repairer, snap, reviewEnabled(w.cfg), runner.DraftPR,
 				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
+			// After a repair the run goes back to waiting for the merge. A
+			// stop or shutdown keeps the last active stage for the run's
+			// terminal record.
+			if !action.stop && ctx.Err() == nil {
+				traceFrom(ctx).stage(store.StageWaitingMerge)
+			}
+			return action
 		},
 		report: func(ctx context.Context, reason escalationReason) {
 			escalateConflict(ctx, logger, repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
@@ -1099,4 +1139,51 @@ func gitRepoRoot(ctx context.Context) string {
 		return cwd
 	}
 	return out
+}
+
+// telemetryCloseTimeout bounds how long shutdown waits for the telemetry
+// writer to drain and publish the stopped snapshot.
+const telemetryCloseTimeout = 10 * time.Second
+
+// startTelemetry opens the repository's telemetry history, flags runs left
+// unfinished by a previous process as interrupted and starts the single
+// writer, which publishes its first snapshot before returning and refreshes
+// state.json on its own timer. Any failure is logged and returns nil: the
+// factory then runs without telemetry. newTicker, when set, replaces the
+// real heartbeat ticker.
+func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo string, slots int, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
+	root, err := stateRoot()
+	if err != nil {
+		logger.Warn("telemetry disabled: cannot resolve state directory", "err", err)
+		return nil
+	}
+	st, err := store.Open(root, owner, repo)
+	if err != nil {
+		logger.Warn("telemetry disabled: cannot open history", "repo", owner+"/"+repo, "err", err)
+		return nil
+	}
+	rec, err := st.Recover(now().UTC())
+	if err != nil {
+		logger.Warn("telemetry disabled: cannot read history", "dir", st.Dir(), "err", err)
+		return nil
+	}
+	for _, werr := range rec.Warnings {
+		logger.Warn("telemetry history problem", "err", werr)
+	}
+	if len(rec.Interrupted) > 0 {
+		logger.Info("recovered interrupted runs from a previous process", "count", len(rec.Interrupted), "runs", rec.Interrupted)
+	}
+	w, err := store.NewWriter(st, rec, store.WriterOptions{
+		Repository: strings.ToLower(owner) + "/" + strings.ToLower(repo),
+		Slots:      slots,
+		Now:        now,
+		NewTicker:  newTicker,
+		Warn:       func(err error) { logger.Warn("telemetry", "err", err) },
+	})
+	if err != nil {
+		logger.Warn("telemetry disabled: cannot start writer", "dir", st.Dir(), "err", err)
+		return nil
+	}
+	logger.Debug("telemetry started", "dir", st.Dir())
+	return newTelemetry(w, logger)
 }

@@ -64,26 +64,34 @@ const (
 	EventInterrupted = "interrupted"
 )
 
+// WorkerHost is the worker ID of steps performed by the factory itself, such
+// as waiting for a merge, rather than by a harness invocation.
+const WorkerHost = "host"
+
 // Step is the summary of one coder, reviewer or host coordinator invocation.
 // Metrics a provider did not report stay nil so aggregates can distinguish
 // unknown values from a measured zero.
 type Step struct {
-	BlueprintID  string     `json:"blueprint_id,omitempty"`
-	StageID      string     `json:"stage_id,omitempty"`
-	WorkerID     string     `json:"worker_id,omitempty"`
-	Attempt      int        `json:"attempt,omitempty"`
-	Role         string     `json:"role,omitempty"`
-	Provider     string     `json:"provider,omitempty"`
-	Model        string     `json:"model,omitempty"`
-	Round        int        `json:"round,omitempty"`
-	StartedAt    *time.Time `json:"started_at,omitempty"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
-	DurationMS   int64      `json:"duration_ms"`
-	NumTurns     *int       `json:"num_turns,omitempty"`
-	InputTokens  *int64     `json:"input_tokens,omitempty"`
-	OutputTokens *int64     `json:"output_tokens,omitempty"`
-	CostUSD      *float64   `json:"cost_usd,omitempty"`
-	Status       string     `json:"status,omitempty"`
+	BlueprintID string     `json:"blueprint_id,omitempty"`
+	StageID     string     `json:"stage_id,omitempty"`
+	WorkerID    string     `json:"worker_id,omitempty"`
+	Attempt     int        `json:"attempt,omitempty"`
+	Role        string     `json:"role,omitempty"`
+	Provider    string     `json:"provider,omitempty"`
+	Model       string     `json:"model,omitempty"`
+	Round       int        `json:"round,omitempty"`
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	DurationMS  int64      `json:"duration_ms"`
+	// WaitMS is the time spent waiting for a paused provider before this
+	// invocation started. It is kept apart from DurationMS, the active
+	// execution time.
+	WaitMS       int64    `json:"wait_ms,omitempty"`
+	NumTurns     *int     `json:"num_turns,omitempty"`
+	InputTokens  *int64   `json:"input_tokens,omitempty"`
+	OutputTokens *int64   `json:"output_tokens,omitempty"`
+	CostUSD      *float64 `json:"cost_usd,omitempty"`
+	Status       string   `json:"status,omitempty"`
 	// LogFile is the path of the raw transcript. Transcript content is never
 	// copied into telemetry.
 	LogFile string `json:"log_file,omitempty"`
