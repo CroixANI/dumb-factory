@@ -128,7 +128,7 @@ func run() int {
 	if err != nil {
 		if verificationCanceled(err, ctx.Err()) {
 			logger.Info("shutdown requested during repository verification")
-			return 0
+			return exitOK
 		}
 		logger.Error("failed to verify local checkout", "repo", cfg.Repo, "err", err)
 		return exitFailure

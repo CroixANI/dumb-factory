@@ -199,6 +199,10 @@ func TestStartupHelperProcess(t *testing.T) {
 	if cfgPath == "" {
 		t.Skip("helper process only")
 	}
+	if err := os.Setenv("STARTUP_HELPER_PID", fmt.Sprint(os.Getpid())); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
 	os.Args = []string{"dumb-factory", "--config", cfgPath, "--once", "--debug"}
 	code := run()
 	// Reacquire before exiting so OS cleanup cannot mask a missing Release.
@@ -219,5 +223,55 @@ func TestStartupRepositoryCheckCanceled(t *testing.T) {
 	cancel()
 	if _, err := runner.VerifyRepository(ctx, t.TempDir(), "o/r"); !errors.Is(err, context.Canceled) {
 		t.Errorf("verify repository with canceled context: %v", err)
+	}
+}
+
+func TestStartupSignalDuringRepositoryVerification(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("uses Linux signals and shell stubs")
+	}
+	dir := t.TempDir()
+	state, cache := t.TempDir(), t.TempDir()
+	callsPath := filepath.Join(dir, "calls")
+	writeFixture(t, dir, "config.json", `{"repo":"o/r","coder":"claude","log_dir":"logs"}`)
+	writeStartupStub(t, dir, "git", `
+echo "git $*" >> "$STARTUP_CALLS"
+[ "$PPID" = "$STARTUP_HELPER_PID" ] || exit 1
+kill -TERM "$PPID" || exit 1
+exec /bin/sleep 5
+`)
+	writeStartupStub(t, dir, "gh", `echo gh >> "$STARTUP_CALLS"; exit 1`)
+	writeStartupStub(t, dir, "claude", `echo claude >> "$STARTUP_CALLS"; exit 1`)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$") //nolint:gosec // isolated helper process
+	cmd.Dir = dir
+	cmd.Env = append(startupGitEnv(dir),
+		"STARTUP_CONFIG="+filepath.Join(dir, "config.json"),
+		"STARTUP_CALLS="+callsPath,
+		"PATH="+dir,
+		"XDG_STATE_HOME="+state,
+		"XDG_CACHE_HOME="+cache,
+	)
+	out, err := cmd.CombinedOutput()
+	if err != nil || cmd.ProcessState.ExitCode() != exitOK {
+		t.Fatalf("exit: %v\n%s", err, out)
+	}
+	if !strings.Contains(string(out), "shutdown requested during repository verification") || strings.Contains(string(out), "failed to verify local checkout") {
+		t.Errorf("unexpected shutdown diagnostic:\n%s", out)
+	}
+	calls, err := os.ReadFile(callsPath)
+	if err != nil || string(calls) != "git rev-parse --show-toplevel\n" {
+		t.Errorf("unexpected startup calls: %q, %v", calls, err)
+	}
+	if entries := dirNames(t, cache); len(entries) != 0 {
+		t.Errorf("startup created runtime files: %v", entries)
+	}
+	repoState, err := store.RepoDir(state, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if entries := dirNames(t, repoState); strings.Join(entries, ",") != store.LockFileName {
+		t.Errorf("startup wrote state beyond the lock: %v", entries)
 	}
 }
