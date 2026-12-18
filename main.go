@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -93,7 +94,7 @@ func run() int {
 	// or telemetry work in both continuous and --once modes. Deferred first,
 	// the release runs last: after workers drain and the runtime directory
 	// is removed.
-	ownership, code := acquireOwnership(logger, store.StateRoot, owner, repo)
+	ownership, code := acquireOwnership(logger, os.Stderr, time.Now, store.StateRoot, owner, repo)
 	if ownership == nil {
 		return code
 	}
@@ -229,8 +230,10 @@ const (
 // user state root. On failure it logs a repository-specific diagnostic and
 // returns a nil lock with the exit code: contention and other lock errors
 // (state directory, permissions) both stop startup with exitFailure, but only
-// contention claims that another factory owns the repository.
-func acquireOwnership(logger *slog.Logger, stateRoot func() (string, error), owner, repo string) (*store.RepoLock, int) {
+// contention claims that another factory owns the repository. On contention
+// only, it reads the owner's last local state.json once and prints a
+// sanitized status to stderr; the snapshot never overrides the OS lock.
+func acquireOwnership(logger *slog.Logger, stderr io.Writer, now func() time.Time, stateRoot func() (string, error), owner, repo string) (*store.RepoLock, int) {
 	root, err := stateRoot()
 	if err != nil {
 		logger.Error("failed to resolve state directory for repository lock", "repo", owner+"/"+repo, "err", err)
@@ -245,6 +248,9 @@ func acquireOwnership(logger *slog.Logger, stateRoot func() (string, error), own
 		lockPath, _ := store.LockPath(root, owner, repo)
 		logger.Error("another dumb-factory process already owns this repository; exiting",
 			"repo", owner+"/"+repo, "lock", lockPath)
+		if werr := store.WriteContentionReport(stderr, store.ObserveContention(root, owner, repo, now())); werr != nil {
+			logger.Warn("failed to report repository status", "repo", owner+"/"+repo, "err", werr)
+		}
 		return nil, exitFailure
 	default:
 		logger.Error("failed to acquire repository lock", "repo", owner+"/"+repo, "err", err)
