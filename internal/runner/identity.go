@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 // VerifiedCheckout is the branch and commit actually checked out in a worktree
@@ -164,6 +166,7 @@ func VerifyRepository(ctx context.Context, dir, repo string) (string, error) {
 	if _, err := splitRepo(repo); err != nil {
 		return "", err
 	}
+	ctx = hostcmd.IsolateProcessGroup(ctx)
 	root, err := gitRunner(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", repositoryReadError("resolve Git worktree root", err)

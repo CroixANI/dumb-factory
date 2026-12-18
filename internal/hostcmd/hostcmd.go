@@ -10,9 +10,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -49,6 +47,14 @@ type Options struct {
 	WaitDelay time.Duration
 }
 
+type isolatedProcessGroupKey struct{}
+
+// IsolateProcessGroup keeps commands out of the caller's terminal process
+// group. Cancellation still stops the command through its context.
+func IsolateProcessGroup(ctx context.Context) context.Context {
+	return context.WithValue(ctx, isolatedProcessGroupKey{}, true)
+}
+
 // Run executes name with args under ctx and opts and returns its stdout with
 // surrounding whitespace trimmed. A failed command returns an error wrapping
 // the exec error together with trimmed stderr. When ctx is canceled the error
@@ -72,6 +78,9 @@ func Run(ctx context.Context, opts Options, name string, args ...string) (string
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, name, args...)
+	if ctx.Value(isolatedProcessGroupKey{}) != nil {
+		isolateProcessGroup(cmd)
+	}
 	cmd.Dir = opts.Dir
 	if opts.Env != nil {
 		cmd.Env = opts.Env
@@ -97,16 +106,10 @@ func Run(ctx context.Context, opts Options, name string, args ...string) (string
 	if err == nil {
 		return strings.TrimSpace(stdout.String()), nil
 	}
-	return "", commandError(err, processStopCause(stopErr, cmd.ProcessState), timeout, strings.TrimSpace(stderr.String()))
-}
-
-// A successful kill can race with a normally exited POSIX process. Windows
-// reports Exited for killed processes too, so its status cannot decide this.
-func processStopCause(stopErr error, state *os.ProcessState) error {
-	if runtime.GOOS != "windows" && state != nil && state.Exited() {
-		return nil
+	if cmd.ProcessState == nil && errors.Is(err, context.DeadlineExceeded) && errors.Is(context.Cause(cmdCtx), timeoutCause) {
+		stopErr = ErrTimeout
 	}
-	return stopErr
+	return "", commandError(err, processStopCause(stopErr, cmd.ProcessState), timeout, strings.TrimSpace(stderr.String()))
 }
 
 // commandError uses the cause recorded when cancellation stopped the process,

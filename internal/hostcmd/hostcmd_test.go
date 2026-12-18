@@ -197,3 +197,10 @@ func TestProcessStopCauseKeepsNormalExit(t *testing.T) {
 		t.Fatalf("normal exit classified as cancellation: %v", got)
 	}
 }
+
+func TestRunCommandTimeoutBeforeStart(t *testing.T) {
+	_, err := Run(context.Background(), helperOpts("echo", time.Nanosecond), os.Args[0])
+	if !errors.Is(err, ErrTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want command timeout and deadline", err)
+	}
+}
