@@ -671,6 +671,45 @@ func TestLifecycleNewChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 	}
 }
 
+func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
+	for _, source := range []string{"milestone", "feature"} {
+		t.Run(source, func(t *testing.T) {
+			f := &fakeLifecycle{
+				milestones: []github.MilestoneInfo{completeMilestone()},
+				existing:   map[string]bool{"lifecycle-auto": true},
+				archiveURL: "https://github.com/o/r/pull/50",
+				outcome:    runner.PRMerged,
+			}
+			m := f.manager(t, false, true, true)
+			syncMain := m.deps.syncOriginMain
+			m.deps.syncOriginMain = func(ctx context.Context) error {
+				err := syncMain(ctx)
+				if f.syncs == 2 {
+					// The set being verified is already fixed. Replace the
+					// reference so comparing only the counts would miss it.
+					const ref = "openspec/changes/late-change/"
+					f.existing["late-change"] = true
+					f.milestones[0].Description = ""
+					if source == "milestone" {
+						f.milestones[0].Description = ref
+					} else {
+						f.milestoneIssues = map[string][]github.Issue{
+							testMilestoneTitle: {feature(12, "CLOSED", ref)},
+						}
+					}
+				}
+				return err
+			}
+			if got := m.onIdle(context.Background()); got.changed || got.failed || len(f.closedMilestones) != 0 {
+				t.Fatalf("expected deferral, got %+v, closed %v", got, f.closedMilestones)
+			}
+			if !m.onIdle(context.Background()).changed || !reflect.DeepEqual(f.archiveChanges, []string{"late-change"}) {
+				t.Fatalf("expected archive of late change before closure, got %v", f.archiveChanges)
+			}
+		})
+	}
+}
+
 func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
 	listed := completeMilestone() // references lifecycle-auto, already archived
 	fresh := listed

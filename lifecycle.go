@@ -345,7 +345,15 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			}
 			// The verification refreshed origin/main; recheck the
 			// Milestone so the eligibility check stays adjacent to closure.
-			if _, _, ok := m.recheck(ctx, logger, ms); !ok {
+			final, finalIssues, ok := m.recheck(ctx, logger, ms)
+			if !ok {
+				return false
+			}
+			// A new reference needs its own archive check. Defer to the
+			// next pass so concurrent edits cannot cause an unbounded loop.
+			latest := github.ExtractOpenSpecChanges(changeTexts(final, finalIssues)...)
+			if len(unionStrings(names, latest)) > len(names) {
+				logger.Info("lifecycle: OpenSpec references changed during verification; leaving milestone open")
 				return false
 			}
 		}
