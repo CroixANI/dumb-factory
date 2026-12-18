@@ -13,4 +13,4 @@ For `release/0.0.6`, Q denotes this change and D denotes [progress-and-cost-dash
 - [x] 2.2 After Q2.1, integrate review and fix retries. Test unchanged round counts, no duplicate comments, cancellation, external head changes and terminal PR states.
 - [x] 2.3 After Q2.2, integrate archive retries. Test refreshed milestone eligibility, retained worktrees and deduplication of archive PRs.
 - [x] 2.4 After Q2.3, resume conflict repairs before and after publication, including idle and archive paths. Test retained partial merges, repair budgets, refreshed main, changed heads, closed PRs and no repeated pushes or Draft transitions.
-- [ ] 2.5 After Q2.4, document operations and run an offline two-slot regression with fake CLIs. Verify one recovery probe and safe notification events across roles.
+- [x] 2.5 After Q2.4, document operations and run an offline two-slot regression with fake CLIs. Verify one recovery probe and safe notification events across roles.

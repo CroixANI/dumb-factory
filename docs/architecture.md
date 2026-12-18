@@ -457,6 +457,18 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 - **Explicit workflow skill file:** a markdown skill file at `workflow_skill` (e.g. `.agents/skills/implement-issue/SKILL.md`, formatted per the [Agent Skills Specification](https://agentskills.io/specification)) describing repo rules, verification checks, branching from `origin/main` (never `git checkout main` inside a worktree), PR conventions (`Closes #NNN`, Milestone), and the required JSON output contract.
 - **Specifications (optional, recommended):** OpenSpec (`openspec/config.yaml`, `openspec/specs/`, `openspec/changes/`) referenced from Milestone descriptions and the `OpenSpec Reference` field in Feature/Task issues.
 
+### Provider Quota Pause
+
+`internal/runner` classifies a verified harness usage limit as a `QuotaError` before generic exit and parse handling (`quota.go`; the Claude envelope has `is_error=true` with a success subtype). `runner.PauseCoordinator` (`pause.go`) keeps one in-memory pause per canonical provider, shared by all slots and roles. The `providerGate` in `quota_pause.go` applies it to the workflow:
+
+- **One deadline, one probe.** The pause lasts until the later valid reset (or a 5 minute to 1 hour exponential backoff when it is unknown). At expiry exactly one caller is admitted as a recovery probe. A quota failure extends the pause, a success lifts it, and results of older generations cannot lift a newer pause. The lock is never held while waiting, running a subprocess or notifying observers.
+- **Roles.** Implementation waits outside the subprocess timeout, keeping the slot, claim and worktree, and revalidates the issue before resuming with a continuation prompt. Review, fix, conflict repair and archive calls are skipped during a pause and the caller waits (`waitAvailable`) and repeats only the interrupted call, without consuming review rounds or repair budget. Dispatch and idle reconciliation sleep until the next deadline or a pause change, while PR merge monitoring continues.
+- **`--once`.** The gate never waits. The first verified failure marks the provider exhausted for the batch and the final summary reports it with exit code 1.
+- **Events.** The coordinator emits `paused`, `deadline_extended`, `probe` and `recovered` once per transition, outside its lock, as a log line and to an optional `PauseObserver`. Events carry the UTC time, provider, role, reason category and the next-attempt and reset times, never harness output, prompts or paths. A lost notification cannot change scheduling.
+- **Verification.** `quota_recovery_test.go` runs two slots with fake `claude` executables and a controllable clock through all five roles, one failed and one successful probe, shutdown during a pause and the absence of sensitive text in events and logs.
+
+Pauses are process-local, so a restart forgets the timer. The provider key is shared by every model of a provider and may pause a model with a separate quota.
+
 ---
 
 ## Constraints & Current Limitations
