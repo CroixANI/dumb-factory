@@ -1,12 +1,37 @@
 package main
 
 import (
+	"context"
+	"log/slog"
 	"maps"
+	"net/url"
 	"strings"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 )
+
+func reportExternalConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, number int, branch, head string) bool {
+	return reportConflictWithAdmission(ctx, logger, repo, prURL, conflictUnsafe, func(snap runner.PRSnapshot) bool {
+		_, eligible := readyRepairLabels(snap)
+		return eligible && !automationHeld(snap) && strings.EqualFold(snap.HeadSHA, head) &&
+			matchesLivePRSource(repo, number, branch, snap)
+	})
+}
+
+// fetchBranchHead reads the current branch ref independently of PR snapshots.
+func fetchBranchHead(ctx context.Context, repo, branch string) (string, error) {
+	return hostcmd.GH(ctx, "api", "repos/"+repo+"/git/ref/heads/"+url.PathEscape(branch), "--jq", ".object.sha")
+}
+
+func confirmsBranchHead(ctx context.Context, read func(context.Context, string, string) (string, error), repo string, snap runner.PRSnapshot) bool {
+	if read == nil {
+		return false
+	}
+	head, err := read(ctx, repo, snap.HeadRefName)
+	return err == nil && strings.EqualFold(head, snap.HeadSHA)
+}
 
 const agentLabelPrefix = "agent:"
 

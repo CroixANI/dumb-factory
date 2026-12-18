@@ -252,10 +252,11 @@ type conflictReconciler struct {
 	logger   *slog.Logger
 	registry *prRegistry
 
-	listOpen func(ctx context.Context) ([]github.PullRequest, error)
-	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
-	repair   func(ctx context.Context, snap runner.PRSnapshot, state *prRepairState) (conflictAction, error)
-	report   func(ctx context.Context, prURL string, reason escalationReason)
+	listOpen   func(ctx context.Context) ([]github.PullRequest, error)
+	snapshot   func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	branchHead func(ctx context.Context, repo, branch string) (string, error)
+	repair     func(ctx context.Context, snap runner.PRSnapshot, state *prRepairState) (conflictAction, error)
+	report     func(ctx context.Context, snap runner.PRSnapshot, reason escalationReason, external bool) bool
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
 	// unknownRetry is the first delay between re-reads of a candidate whose
@@ -412,15 +413,16 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	}
 	if state.externalHead != "" {
 		// Record head changes even while mergeability settles. Report on
-		// GitHub only once a conflict is confirmed on an eligible external head.
-		if !snap.Conflicting() || state.isExpectedHead(snap.HeadSHA) || state.externalHeadReported {
+		// GitHub only once a conflict is confirmed on the current head.
+		if !snap.Conflicting() || state.externalHeadReported ||
+			(state.isExpectedHead(snap.HeadSHA) && !confirmsBranchHead(ctx, c.branchHead, c.repo, snap)) {
 			return conflictAction{}, nil
 		}
 		if ctx.Err() != nil {
 			return conflictAction{}, ctx.Err()
 		}
-		if c.report != nil && state.claimExternalHeadReport() {
-			c.report(ctx, pr.URL, conflictUnsafe)
+		if c.report != nil {
+			state.externalHeadReported = c.report(ctx, snap, conflictUnsafe, true)
 		}
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
 	}
@@ -446,7 +448,7 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		c.attempted[key] = snap.HeadSHA
 	}
 	if action.stop && action.escalate != "" && c.report != nil && ctx.Err() == nil {
-		c.report(ctx, pr.URL, action.escalate)
+		c.report(ctx, snap, action.escalate, false)
 	}
 	return action, nil
 }

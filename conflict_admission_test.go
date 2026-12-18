@@ -40,8 +40,9 @@ func assertIdleRepairDeferred(t *testing.T, pr github.PullRequest, sleeps int, s
 			t.Fatal("repair invoked for an ineligible PR")
 			return conflictAction{}, nil
 		},
-		report: func(context.Context, string, escalationReason) {
+		report: func(context.Context, runner.PRSnapshot, escalationReason, bool) bool {
 			t.Fatal("ineligible PR was escalated")
+			return true
 		},
 	}
 	if res := c.onIdle(context.Background()); res.changed || res.failed {
@@ -166,13 +167,22 @@ func TestConflictReconcilerValidatesArchiveMilestone(t *testing.T) {
 }
 
 func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
-	for _, mergeable := range []string{"CONFLICTING", "UNKNOWN"} {
-		t.Run(mergeable, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, mergeable string
+		rollback        bool
+	}{
+		{name: "conflicting", mergeable: "CONFLICTING"},
+		{name: "unknown", mergeable: "UNKNOWN"},
+		{name: "confirmed rollback", mergeable: "UNKNOWN", rollback: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mergeable := tc.mergeable
 			pr := trackedPR(9, publishedSHA(0))
 			current := idleSnapshot(pr, mergeable)
 			current.HeadSHA = publishedSHA(1)
+			branchHead := current.HeadSHA
 			var reports []escalationReason
-			reads, waits := 0, 0
+			reads, waits, refReads := 0, 0, 0
 			c := &conflictReconciler{
 				repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 				listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
@@ -183,6 +193,13 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 					}
 					return current, nil
 				},
+				branchHead: func(_ context.Context, repo, branch string) (string, error) {
+					if repo != "o/r" || branch != pr.HeadRef {
+						t.Fatalf("unexpected branch lookup for %s %s", repo, branch)
+					}
+					refReads++
+					return branchHead, nil
+				},
 				sleep: func(context.Context, time.Duration) error {
 					waits++
 					return nil
@@ -191,8 +208,9 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 					t.Fatal("repair invoked on an externally changed head")
 					return conflictAction{}, nil
 				},
-				report: func(_ context.Context, _ string, reason escalationReason) {
+				report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
 					reports = append(reports, reason)
+					return true
 				},
 			}
 			wantReports, wantReads, wantWaits := 1, 1, 0
@@ -204,24 +222,31 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 				t.Fatalf("first pass = %+v, reports = %v, reads = %d, waits = %d", res, reports, reads, waits)
 			}
 
+			wantRefReads := 0
 			if mergeable == "UNKNOWN" {
 				external := current
 				current = idleSnapshot(pr, "CONFLICTING")
 				if res := c.onIdle(context.Background()); res.changed || res.failed || len(reports) != 0 {
 					t.Fatalf("stale factory head = %+v, reports = %v", res, reports)
 				}
-				current = external
+				wantRefReads++
+				if tc.rollback {
+					branchHead = pr.HeadSHA
+					wantRefReads++
+				} else {
+					current = external
+				}
 			}
 
-			// Both GitHub reads now agree on the new head.
+			// The listing and live snapshot now agree with the branch ref.
 			pr.HeadSHA = current.HeadSHA
 			current.Mergeable = "CONFLICTING"
 			if res := c.onIdle(context.Background()); res.changed || res.failed != (wantReports == 0) {
 				t.Fatalf("second pass = %+v, reports = %v", res, reports)
 			}
 			if res := c.onIdle(context.Background()); res.changed || res.failed ||
-				len(reports) != 1 || reports[0] != conflictUnsafe {
-				t.Fatalf("third pass = %+v, reports = %v", res, reports)
+				len(reports) != 1 || reports[0] != conflictUnsafe || refReads != wantRefReads {
+				t.Fatalf("third pass = %+v, reports = %v, ref reads = %d, want %d", res, reports, refReads, wantRefReads)
 			}
 		})
 	}
@@ -241,8 +266,9 @@ func TestConflictReconcilerRemembersExternalHeadWhenLabelsChange(t *testing.T) {
 			t.Fatal("repair invoked on an externally changed head")
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ string, reason escalationReason) {
+		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
+			return true
 		},
 	}
 
@@ -278,8 +304,9 @@ func TestConflictReconcilerRetainsFirstEligibleHeadBeforeConflict(t *testing.T) 
 					t.Fatal("repair invoked on an externally changed head")
 					return conflictAction{}, nil
 				},
-				report: func(_ context.Context, _ string, reason escalationReason) {
+				report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
 					reports = append(reports, reason)
+					return true
 				},
 			}
 
@@ -333,8 +360,9 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 					t.Fatal("idle reconciliation invoked repair")
 					return conflictAction{}, nil
 				},
-				report: func(context.Context, string, escalationReason) {
+				report: func(context.Context, runner.PRSnapshot, escalationReason, bool) bool {
 					t.Fatal("idle reconciliation escalated before mergeability was known")
+					return true
 				},
 			}
 			if res := c.onIdle(context.Background()); res.changed || res.failed {
@@ -515,8 +543,9 @@ func TestConflictReconcilerConfirmsPushedHeadDespiteChangedLabels(t *testing.T) 
 			t.Fatal("repair invoked on an ineligible head")
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ string, reason escalationReason) {
+		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
+			return true
 		},
 	}
 	if res := c.onIdle(context.Background()); res.changed || res.failed || len(reports) != 0 {
@@ -563,8 +592,9 @@ func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
 			repairs++
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ string, reason escalationReason) {
+		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
+			return true
 		},
 	}
 

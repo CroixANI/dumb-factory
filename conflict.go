@@ -694,6 +694,43 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 	return r
 }
 
+// reportConflictWithAdmission refreshes the PR separately before each write.
+// It returns whether reporting was attempted, even if a write failed or only
+// the comment was attempted. Retrying an uncertain write can duplicate it.
+func reportConflictWithAdmission(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
+	admit func(runner.PRSnapshot) bool,
+) bool {
+	check := func(ctx context.Context) error {
+		snap, err := runner.FetchPRSnapshot(ctx, repo, prURL)
+		if err != nil {
+			return err
+		}
+		if !snap.Conflicting() || !admit(snap) {
+			return errors.New("PR is no longer eligible for conflict escalation")
+		}
+		return ctx.Err()
+	}
+	if err := check(ctx); err != nil {
+		if ctx.Err() == nil {
+			logger.Warn("conflict escalation skipped", "pr_url", prURL, "err", err)
+		}
+		return false
+	}
+	attempted := false
+	comment := func(ctx context.Context, repo, prURL, body string) error {
+		attempted = true
+		return runner.CommentPR(ctx, repo, prURL, body)
+	}
+	addLabel := func(ctx context.Context, repo, prURL, label string) error {
+		if err := check(ctx); err != nil {
+			return err
+		}
+		return runner.AddPRLabel(ctx, repo, prURL, label)
+	}
+	escalateConflict(ctx, logger, repo, prURL, reason, comment, addLabel)
+	return attempted
+}
+
 // escalateConflict reports on prURL that automated conflict handling stopped
 // and labels it automation-stopped. It reports whether both writes succeeded.
 func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
