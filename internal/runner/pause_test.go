@@ -76,6 +76,19 @@ func (f *fakeClock) pending() int {
 	return n
 }
 
+// armedAt returns the number of armed timers due at t.
+func (f *fakeClock) armedAt(t time.Time) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, tm := range f.timers {
+		if !tm.done && tm.at.Equal(t) {
+			n++
+		}
+	}
+	return n
+}
+
 // eventually polls cond until it holds or the test times out.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
@@ -243,8 +256,17 @@ func TestPauseDeadlineExtension(t *testing.T) {
 	d := mustAcquire(t, c, ProviderClaude, "fix")
 
 	a.Done(quotaErr(early))
+
+	// A waiter blocked on the early deadline wakes on the extension and
+	// re-arms on the later deadline.
+	results := startWaiters(context.Background(), c, 1)
+	eventually(t, "waiter armed on early deadline", func() bool { return clk.armedAt(early) == 1 })
+
 	b.Done(quotaErr(late))
 	d.Done(quotaErr(early)) // earlier deadline never shortens the pause
+	eventually(t, "waiter re-armed on late deadline", func() bool {
+		return clk.armedAt(early) == 0 && clk.armedAt(late) == 1
+	})
 
 	st := c.Status(ProviderClaude)
 	if !st.NextAttempt.Equal(late) || !st.ResetAt.Equal(late) {
@@ -259,15 +281,106 @@ func TestPauseDeadlineExtension(t *testing.T) {
 		t.Fatalf("extension event = %+v", ev)
 	}
 
-	// Waiters respect the later deadline.
-	results := startWaiters(context.Background(), c, 1)
-	eventually(t, "waiter armed", func() bool { return clk.pending() == 1 })
+	// The waiter respects the later deadline.
 	clk.Advance(time.Hour)
 	noResult(t, results)
-	eventually(t, "waiter re-armed", func() bool { return clk.pending() == 1 })
 	clk.Advance(2 * time.Hour)
 	if r := <-results; r.err != nil || !r.p.Probe() {
 		t.Fatalf("admission = %+v", r)
+	}
+}
+
+func TestPauseConcurrentUnknownResetKeepsDeadline(t *testing.T) {
+	c, clk, rec := newTestCoordinator(t)
+	a := mustAcquire(t, c, ProviderClaude, "coder")
+	b := mustAcquire(t, c, ProviderClaude, "reviewer")
+	a.Done(quotaErr(time.Time{}))
+	clk.Advance(time.Second)
+	b.Done(quotaErr(time.Time{}))
+
+	if got := rec.kinds(); !equalStrings(got, []string{PauseEventPaused}) {
+		t.Fatalf("events = %v, want one pause", got)
+	}
+	if got := c.Status(ProviderClaude).NextAttempt; !got.Equal(pauseStart.Add(PauseInitialBackoff)) {
+		t.Fatalf("next attempt = %v, want unchanged", got)
+	}
+}
+
+func TestPauseUnknownResetKeepsShorterKnownReset(t *testing.T) {
+	c, clk, rec := newTestCoordinator(t)
+	reset := pauseStart.Add(time.Minute)
+	a := mustAcquire(t, c, ProviderClaude, "coder")
+	b := mustAcquire(t, c, ProviderClaude, "reviewer")
+	a.Done(quotaErr(reset))
+	clk.Advance(time.Second)
+	b.Done(quotaErr(time.Time{}))
+
+	st := c.Status(ProviderClaude)
+	if !st.NextAttempt.Equal(reset) || !st.ResetAt.Equal(reset) {
+		t.Fatalf("status = %+v, want known reset %v", st, reset)
+	}
+	if got := rec.kinds(); !equalStrings(got, []string{PauseEventPaused}) {
+		t.Fatalf("events = %v, want one pause", got)
+	}
+
+	// The first probe failing without a reset starts the initial backoff.
+	clk.Advance(time.Minute)
+	mustAcquire(t, c, ProviderClaude, "coder").Done(quotaErr(time.Time{}))
+	if got := c.Status(ProviderClaude).NextAttempt.Sub(clk.Now()); got != PauseInitialBackoff {
+		t.Fatalf("backoff after known reset = %v", got)
+	}
+}
+
+func TestPauseStaleUnknownResetDuringProbe(t *testing.T) {
+	c, clk, rec := newTestCoordinator(t)
+	old := mustAcquire(t, c, ProviderClaude, "fix")
+	pause(t, c, time.Time{})
+	clk.Advance(PauseInitialBackoff)
+	probe := mustAcquire(t, c, ProviderClaude, "reviewer")
+	if !probe.Probe() {
+		t.Fatal("expected probe")
+	}
+	clk.Advance(time.Second)
+	old.Done(quotaErr(time.Time{}))
+	if st := c.Status(ProviderClaude); !st.Probing || !st.NextAttempt.Equal(pauseStart.Add(PauseInitialBackoff)) {
+		t.Fatalf("status after stale failure = %+v", st)
+	}
+
+	probe.Done(nil)
+	if c.Status(ProviderClaude).Paused {
+		t.Fatal("live probe success rejected after stale failure")
+	}
+	want := []string{PauseEventPaused, PauseEventProbe, PauseEventRecovered}
+	if got := rec.kinds(); !equalStrings(got, want) {
+		t.Fatalf("events = %v, want %v", got, want)
+	}
+}
+
+func TestPauseKnownResetProbeFailsUnknown(t *testing.T) {
+	c, clk, rec := newTestCoordinator(t)
+	reset := pauseStart.Add(time.Hour)
+	pause(t, c, reset)
+	clk.Advance(time.Hour)
+	p := mustAcquire(t, c, ProviderClaude, "coder")
+	if !p.Probe() {
+		t.Fatal("expected probe")
+	}
+	if ev := rec.last(); !ev.ResetAt.Equal(reset) {
+		t.Fatalf("probe event = %+v", ev)
+	}
+	p.Done(quotaErr(time.Time{}))
+
+	st := c.Status(ProviderClaude)
+	if !st.ResetAt.IsZero() || !st.NextAttempt.Equal(clk.Now().Add(PauseInitialBackoff)) {
+		t.Fatalf("status = %+v, want unknown reset", st)
+	}
+	if ev := rec.last(); ev.Kind != PauseEventExtended || !ev.ResetAt.IsZero() {
+		t.Fatalf("extension event = %+v", ev)
+	}
+	clk.Advance(PauseInitialBackoff)
+	mustAcquire(t, c, ProviderClaude, "coder").Release()
+	if ev := rec.last(); ev.Kind != PauseEventProbe || !ev.ResetAt.IsZero() {
+		t.Fatalf("next probe event = %+v", ev)
 	}
 }
 

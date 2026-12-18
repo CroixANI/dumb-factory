@@ -376,54 +376,50 @@ func (c *PauseCoordinator) quota(p *Permit, qe *QuotaError) {
 	}
 	ended := c.endProbe(p)
 	currentProbe := ended && st.paused && st.gen == p.gen
-
-	var next time.Time
-	resetAt := time.Time{}
-	if qe.ResetKnown() && qe.ResetAt.After(now) {
-		resetAt = qe.ResetAt
-		next = resetAt
-	} else {
-		// Double the delay only when a due probe failed again; concurrent
-		// failures in the same window reuse the current delay.
-		switch {
-		case st.backoff == 0:
-			st.backoff = c.initial
-		case currentProbe:
-			st.backoff = min(2*st.backoff, c.max)
-		}
-		next = now.Add(st.backoff)
-	}
+	knownReset := qe.ResetKnown() && qe.ResetAt.After(now)
 
 	kind := ""
 	switch {
-	case !st.paused:
-		st.paused = true
-		st.deadline = next
+	case st.paused && !currentProbe && !knownReset:
+		// A concurrent or stale failure without a credible reset time adds no
+		// information to an active pause: the current deadline, backoff and
+		// generation stay, so a live probe's outcome is still honored.
+	case knownReset:
+		switch {
+		case !st.paused:
+			kind = PauseEventPaused
+		case currentProbe || qe.ResetAt.After(st.deadline):
+			kind = PauseEventExtended
+		}
+		if kind != "" {
+			st.deadline = qe.ResetAt
+			st.resetAt = qe.ResetAt
+		}
+	default:
+		// Unknown reset that starts a pause or fails the current probe. Double
+		// the delay only when a due probe failed again.
 		kind = PauseEventPaused
-	case next.After(st.deadline):
-		st.deadline = next
-		kind = PauseEventExtended
-	case currentProbe:
-		// The probe failed but the reported deadline is not later than the
-		// expired one; wait at least the current backoff before probing again.
-		if st.backoff == 0 {
+		if st.paused {
+			kind = PauseEventExtended
+		}
+		if st.backoff == 0 || !currentProbe {
 			st.backoff = c.initial
+		} else {
+			st.backoff = min(2*st.backoff, c.max)
 		}
 		st.deadline = now.Add(st.backoff)
-		kind = PauseEventExtended
-	}
-	if !resetAt.IsZero() && resetAt.After(st.resetAt) {
-		st.resetAt = resetAt
+		st.resetAt = time.Time{}
 	}
 	if kind == "" {
-		// An earlier or equal deadline from a concurrent failure changes
-		// nothing; the later valid deadline already applies.
+		// An earlier, equal or unknown deadline from a concurrent failure
+		// changes nothing; the later valid deadline already applies.
 		if ended {
 			c.broadcast()
 		}
 		c.mu.Unlock()
 		return
 	}
+	st.paused = true
 	st.reason = reason
 	st.gen++
 	ev := PauseEvent{Kind: kind, Time: now.UTC(), Provider: p.provider, Role: role, Reason: reason, NextAttempt: st.deadline.UTC(), ResetAt: utcOrZero(st.resetAt)}
