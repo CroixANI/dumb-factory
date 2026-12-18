@@ -514,7 +514,7 @@ func TestPoolCancellationDuringDiscovery(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			done := make(chan bool, 1)
-			go func() { done <- p.run(ctx).exitLogged }()
+			go func() { done <- (p.run(ctx).report != nil) }()
 			<-entered
 			cancel()
 			select {

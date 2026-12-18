@@ -43,7 +43,7 @@ Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` 
 | `1` | Startup failed (config, setup, repository format, repository already owned by another local factory or lock error, runtime directory), or a `--once` batch had an operational failure: discovery failed, a worker failed (coder, publication, PR closed without merge), a technical failure was escalated to a human, or idle reconciliation failed. The code is `1` even if other workers succeeded. |
 | `2` | Invalid command-line arguments (unknown flag, malformed value, `--slots` below `1`), before any configuration load or dispatch. |
 
-`--once` never retries: it logs `completed single-batch run (--once); exiting` with `dispatched`, `succeeded`, `failed`, `discovery_failed`, `idle_failed` and `exit_code` as its last line. Continuous mode keeps retrying failed issues after `poll_interval`.
+`--once` never retries: it logs `completed single-batch run (--once); exiting` with `dispatched`, `succeeded`, `failed`, `discovery_failed`, `idle_failed`, `quota_exhausted` and `exit_code` as its last line after telemetry, runtime and lock cleanup. Continuous mode keeps retrying failed issues after `poll_interval`.
 
 ### Repository ownership
 

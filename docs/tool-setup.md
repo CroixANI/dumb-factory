@@ -194,7 +194,7 @@ Run `dumb-factory` from inside a local clone of the target repository (repo root
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
 | `--slots <n>` | `slots` from config (`1`) | *(upcoming, release 0.0.2)* Override the number of parallel worker slots for this run; must be `>= 1`. |
 | `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](../README.md#dashboard). |
-| `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. Exits `0` when the batch was empty, merged or handed off to a human after `max_rounds`, and `1` on any failure (see [Exit codes](../README.md#exit-codes)). |
+| `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. The final batch line follows cleanup and includes counts, discovery and idle failures, exhausted providers and the process exit code. Exits `0` when the batch was empty, merged or handed off to a human after `max_rounds`, and `1` on any failure (see [Exit codes](../README.md#exit-codes)). |
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 

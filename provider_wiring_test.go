@@ -192,7 +192,14 @@ func TestOnceExitLoggedAfterIdle(t *testing.T) {
 			}
 			var logged bool
 			done := make(chan struct{})
-			go func() { logged = p.run(context.Background()).exitLogged; close(done) }()
+			go func() {
+				res := p.run(context.Background())
+				logged = res.report != nil
+				if logged {
+					res.report.logExit(logger)
+				}
+				close(done)
+			}()
 			waitDone(t, done)
 
 			if !logged {

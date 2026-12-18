@@ -155,7 +155,10 @@ sequenceDiagram
         end
     end
 
-    Note over DF: SIGINT/SIGTERM or --once batch done: stop dispatching, wait for workers (under --once, run one idle lifecycle pass), remove runtime dir
+    Note over DF: SIGINT/SIGTERM or --once batch done: stop dispatching, wait for workers (under --once, run one idle lifecycle pass), drain telemetry, remove runtime dir, release lock
+    opt Normal --once completion
+        DF->>DF: Print final counts, failure flags, quota and exit code
+    end
 ```
 
 ---
@@ -410,7 +413,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 - **One poll per tick:** the coordinator fetches claims and issues once per tick and dispatches up to the number of free slots, regardless of slot count.
 - **No duplicate work:** an issue is skipped if it is already active in this process, on failure cooldown (`poll_interval`), or claimed by an open PR. A PR claims issue `#N` when GitHub lists it in `closingIssuesReferences`, its body contains `Closes/Fixes/Resolves #N`, or its head branch contains `issue-<N>`. Claims come from GitHub, so they survive restarts and also cover other `dumb-factory` processes; no labels are added or removed.
 - **Milestone propagation:** the issue's Milestone title is added to the prompt as `**Milestone:** <title>` and passed to `gh pr create --milestone` when the host opens the PR, together with `Closes #N` for the Development link.
-- **`--once`:** dispatches a single batch of up to `slots` issues, waits for all of them to finish (PR merged/closed or failure), runs enabled idle reconciliation once (skipped after failed discovery), logs the aggregate result and exits without retrying. The exit code is `1` if discovery, any worker (including a technical failure escalated to a human or a PR closed without merge) or idle reconciliation failed, otherwise `0`; a review that reaches `max_rounds` and hands the Draft to a human counts as success. See [Exit codes](../README.md#exit-codes).
+- **`--once`:** dispatches a single batch of up to `slots` issues, waits for all of them to finish (PR merged/closed or failure), runs enabled idle reconciliation once (skipped after failed discovery), drains telemetry, removes the runtime directory, releases ownership, logs the aggregate result and exits without retrying. The exit code is `1` if discovery, any worker (including a technical failure escalated to a human or a PR closed without merge) or idle reconciliation failed, otherwise `0`; a review that reaches `max_rounds` and hands the Draft to a human counts as success. See [Exit codes](../README.md#exit-codes).
 - **Shutdown:** on `SIGINT`/`SIGTERM` the coordinator stops dispatching, cancels running workers, waits for them (`wg.Wait()`) so each worktree is cleaned up, then removes the runtime directory.
 
 ---

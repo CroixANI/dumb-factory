@@ -102,10 +102,15 @@ func run() int {
 		return exitFailure
 	}
 
-	// Exclusive repository ownership comes before any git, GitHub, worktree
-	// or telemetry work in both continuous and --once modes. Deferred first,
-	// the release runs last: after workers drain and the runtime directory
-	// is removed.
+	// Register before resource cleanup so the batch summary is the last line.
+	var res runResult
+	defer func() {
+		if res.report != nil {
+			res.report.logExit(logger)
+		}
+	}()
+
+	// Release ownership after telemetry and worktree cleanup.
 	ownership, code := acquireOwnership(logger, os.Stderr, time.Now, store.StateRoot, owner, repo)
 	if ownership == nil {
 		return code
@@ -244,8 +249,8 @@ func run() int {
 		idle = append(idle, lm.onIdle)
 	}
 	p.onIdle = combineIdle(idle...)
-	res := p.run(ctx)
-	if !res.exitLogged {
+	res = p.run(ctx)
+	if res.report == nil {
 		logger.Info("shutting down")
 	}
 	return res.exitCode()
@@ -373,8 +378,8 @@ type idleResult struct {
 
 // runResult is the outcome of pool.run.
 type runResult struct {
-	// exitLogged reports that the final --once exit message was logged.
-	exitLogged bool
+	// report is present only for a normally completed single batch.
+	report *onceReport
 	// failed reports that a --once batch had an operational failure: failed
 	// discovery, a failed or escalated worker, or failed idle reconciliation.
 	failed bool
@@ -437,7 +442,7 @@ const onceExitMessage = "completed single-batch run (--once); exiting"
 // run executes the coordinator loop until ctx is canceled (or, under once,
 // until the single batch finishes). It always waits for every dispatched
 // worker to return before returning itself. Under once it aggregates the
-// batch and logs the final exit message only after idle reconciliation, so
+// batch and returns the final report only after idle reconciliation, so
 // the exit log is always the last pool message. Cancellation itself is not a
 // failure, but failures observed before it still fail a --once run.
 func (p *pool) run(ctx context.Context) runResult {
@@ -485,19 +490,23 @@ func (p *pool) run(ctx context.Context) runResult {
 		logger.Info("slot released", "slot", d.slot, "issue", d.issue,
 			"result", d.result.String(), "failed", d.result.failed(), "active", len(active))
 	}
-	result := func(exitLogged bool) runResult {
-		return runResult{exitLogged: exitLogged, failed: p.once && report.anyFailed()}
+	result := func() runResult {
+		if !p.once || ctx.Err() != nil {
+			return runResult{failed: p.once && report.anyFailed()}
+		}
+		report.quotaExhausted = p.gate.exhaustedProviders()
+		return runResult{report: &report, failed: report.anyFailed()}
 	}
 
 	for {
 		stopping := ctx.Err() != nil
 		if stopping && len(active) == 0 {
-			return result(false)
+			return result()
 		}
 		if p.once && batchDone && len(active) == 0 {
 			// The dispatched batch drained: reconcile once before exiting.
 			report.idleFailed = p.idle(ctx).failed
-			return result(p.logOnceExit(ctx, logger, &report))
+			return result()
 		}
 
 		// While the coder provider is paused, neither discovery nor idle work
@@ -540,7 +549,7 @@ func (p *pool) run(ctx context.Context) runResult {
 						logger.Info("no workable open issues (--once)")
 						report.idleFailed = p.idle(ctx).failed
 					}
-					return result(p.logOnceExit(ctx, logger, &report))
+					return result()
 				}
 				continue
 			}
@@ -586,19 +595,12 @@ func (p *pool) run(ctx context.Context) runResult {
 	}
 }
 
-// logOnceExit logs the aggregate --once outcome with the final exit message
-// unless ctx was canceled (the caller then logs a shutdown instead) and
-// reports whether it logged.
-func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger, r *onceReport) bool {
-	if ctx.Err() != nil {
-		return false
-	}
-	r.quotaExhausted = p.gate.exhaustedProviders()
+func (r *onceReport) logExit(logger *slog.Logger) {
 	level, code := slog.LevelInfo, exitOK
 	if r.anyFailed() {
 		level, code = slog.LevelError, exitFailure
 	}
-	logger.Log(ctx, level, onceExitMessage,
+	logger.Log(context.Background(), level, onceExitMessage,
 		"dispatched", r.dispatched,
 		"succeeded", r.succeeded,
 		"failed", r.failed,
@@ -607,7 +609,6 @@ func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger, r *onceRepo
 		"quota_exhausted", strings.Join(r.quotaExhausted, ","),
 		"exit_code", code,
 	)
-	return true
 }
 
 // combineIdle runs every idle step in order while ctx is live and merges
