@@ -10,7 +10,7 @@ A bounded pool of worker **slots** (`slots` in config, `--slots` on the command 
 
 Use one factory per repository and scale parallel work with slots. The Go standard library covers production and test code. Release builds use `CGO_ENABLED=0`. The factory ships as one executable and delegates Git, GitHub and agent operations to host CLIs.
 
-In **0.0.5**, separate runtime directories isolate processes. **0.0.6** will enforce one active factory per repository within a shared local user state directory. Separate repositories can run concurrently, each with its own slots, writer and dashboard. Both clones of the same GitHub repository share the same lock. A second invocation for that repository must exit before picking issues or writing shared state. This local lock cannot coordinate separate machines.
+Since **0.0.6**, the factory enforces one active factory per repository within a shared local user state directory. Separate repositories can run concurrently, each with its own slots, writer and dashboard. Both clones of the same GitHub repository share the same lock. A second invocation for that repository must exit before picking issues or writing shared state. This local lock cannot coordinate separate machines.
 
 On a duplicate launch, the CLI reads the last local `state.json` snapshot once, prints the repository and sanitized slot activity to stderr, and exits with code `1` in both modes without contacting GitHub or writing files. The writer refreshes its heartbeat every 10 seconds, even while idle. A heartbeat at most 30 seconds old is recent; an older one is reported with a stale warning. Missing, malformed, future-dated, stopped or other-repository snapshots are reported as unavailable. Only acquiring the OS lock authorizes a factory to start.
 

@@ -2,7 +2,9 @@
 
 **December 18, 2026 · Discussion draft**
 
-This document records a design review and a proposed refactoring plan. No implementation is included.
+This document records a design review and a proposed refactoring plan. No implementation is included. It describes the reviewed snapshots, not the current release.
+
+**Post-0.0.6 handoff:** Release `0.0.6` shipped at `14b8043`. R07’s final single-batch report is implemented in CLI shutdown; R20’s quota continuation and R21’s telemetry and dashboard wiring are also integrated. These shipped capabilities do not by themselves establish that every broader refactoring acceptance criterion or follow-up risk in those proposals is resolved. Recheck current code and specifications before planning further work.
 
 ## Scope and method
 
