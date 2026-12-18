@@ -439,18 +439,13 @@ func TestPublicationConflictRepairFailure(t *testing.T) {
 			t.Run(cell.name(), func(t *testing.T) {
 				e := newMatrixEnv(t, cell, "fail", false)
 				var failed bool
-				var detail string
+				var detail, watched string
 				if archive {
 					_, w, err := e.publishArchive()
-					failed = err != nil
-					detail = fmt.Sprint(err)
-					if w != "" && !supplied {
-						t.Fatalf("created archive PR tracked: %q", w)
-					}
+					failed, detail, watched = err != nil, fmt.Sprint(err), w
 				} else {
 					pub, res, stop := e.publishIssue()
-					failed = stop
-					detail = fmt.Sprint(res)
+					failed, detail, watched = stop, fmt.Sprint(res), pub.watched
 					wantResult := workFailed
 					if supplied {
 						wantResult = workEscalated
@@ -458,10 +453,18 @@ func TestPublicationConflictRepairFailure(t *testing.T) {
 					if res != wantResult {
 						t.Fatalf("result = %v, want %v", res, wantResult)
 					}
-					_ = pub
 				}
 				if !failed {
 					t.Fatalf("publication succeeded although the conflict could not be repaired (%s)", detail)
+				}
+				// A supplied PR stays tracked for its owner to release; a PR that
+				// was never created leaves nothing in the registry.
+				wantWatched := ""
+				if supplied {
+					wantWatched = testPRURL
+				}
+				if watched != wantWatched || e.registry.watched(testPRURL) != supplied {
+					t.Fatalf("watched = %q (registry %v), want %q", watched, e.registry.watched(testPRURL), wantWatched)
 				}
 				// The coder fails once: the repair is abandoned, not retried.
 				if got := strings.Count(e.read(e.events), "## Merge conflict repair"); got != 1 {

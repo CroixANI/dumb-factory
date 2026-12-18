@@ -41,8 +41,8 @@ type publishRequest struct {
 	create runner.PublishOptions
 }
 
-// publication is the outcome of publish. It succeeded when err is nil and gate
-// is gateClean or gateRepaired.
+// publication is the outcome of publish. It succeeded when err is nil and the
+// gate did not stop it.
 type publication struct {
 	// url is the supplied or created PR, empty before one exists.
 	url string
@@ -54,13 +54,17 @@ type publication struct {
 	// when publication stopped after the acquisition.
 	watched string
 	// gate is the conflict gate result; anything but clean or repaired stopped
-	// publication before a PR was created.
+	// publication before a PR was created. It is only meaningful when err is nil.
 	gate gateResult
 	// err is errPRWatched or the failure of the host's PR creation.
 	err error
 }
 
-func (p publication) gateStopped() bool { return p.gate != gateClean && p.gate != gateRepaired }
+// gateStopped reports that the conflict gate ran and did not leave a clean
+// head. It is false after an early error, when the gate never ran.
+func (p publication) gateStopped() bool {
+	return p.err == nil && p.gate != gateClean && p.gate != gateRepaired
+}
 
 // publish takes a verified branch to a tracked PR. A supplied PR is tracked
 // before its first gate, a created one right after creation; either inherits
@@ -77,7 +81,8 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 		}
 		pub.watched = pub.url
 	}
-	if pub.gate = r.ensureClean(ctx, nil); pub.gateStopped() {
+	pub.gate = r.ensureClean(ctx, nil)
+	if pub.gateStopped() {
 		return pub
 	}
 	pub.head = r.head
