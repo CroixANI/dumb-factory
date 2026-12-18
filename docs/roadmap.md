@@ -58,3 +58,13 @@ All releases follow the [design principles](../README.md#design-principles). Kee
   - Build-time `Version` injection (`--version`), SemVer Major-version breaking-change guard, and `SHA256SUMS.txt` cryptographic verification.
   - Channels: `manual` (default), `latest`, and `stable` (`soak_days: 30` with hotfix-cycle detection) for unattended headless servers.
   - `dumb-factory update [--check]` subcommand and idle-only periodic checks.
+
+---
+
+## Ideas for Future Releases
+
+### Release progress on the statistics dashboard
+
+- Show the release name, a progress bar and a summary such as **0.0.6 — 15 of 19 tasks complete (79%)**.
+- Count each task in the milestone once, excluding parent features and pull requests. Break the total down by status — completed, awaiting merge, in review, in progress, blocked or ready to start.
+- When enough data is available, show average task duration, token usage per task and an estimated release completion date.
