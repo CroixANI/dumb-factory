@@ -919,25 +919,99 @@ func TestLifecycleOnIdleReportsFailures(t *testing.T) {
 			if tc.cancel {
 				cancel()
 			}
-			if got := m.onIdle(ctx).failed; got != tc.wantFail {
-				t.Errorf("failed = %v, want %v", got, tc.wantFail)
+			want := idleResult{changed: !tc.cancel, failed: tc.wantFail}
+			if got := m.onIdle(ctx); got != want {
+				t.Errorf("onIdle = %+v, want %+v", got, want)
 			}
 		})
 	}
 }
 
-// TestLifecycleOnIdleFailureIsPerPass checks that a clean pass clears an
-// earlier pass's failure.
+func TestLifecycleOnIdleContinuesAfterIndependentFailures(t *testing.T) {
+	first := completeMilestone()
+	second := first
+	second.Number++
+	f := &fakeLifecycle{
+		issues: []github.Issue{
+			feature(9, "OPEN", "- [x] #11"),
+			feature(10, "OPEN", "- [x] #11"),
+			task(11, "CLOSED", ""),
+		},
+		subIssueErr: map[int]error{9: errors.New("sub-issue lookup failed")},
+		milestones:  []github.MilestoneInfo{first, second},
+	}
+	m := f.manager(t, true, true, false)
+	closeMilestone := m.deps.closeMilestone
+	m.deps.closeMilestone = func(ctx context.Context, n int) error {
+		if n == first.Number {
+			return errors.New("milestone closure failed")
+		}
+		return closeMilestone(ctx, n)
+	}
+
+	want := idleResult{changed: true, failed: true}
+	if got := m.onIdle(context.Background()); got != want {
+		t.Errorf("onIdle = %+v, want %+v", got, want)
+	}
+	if len(f.closedIssues) != 1 || f.closedIssues[10] == "" {
+		t.Errorf("closed features = %v, want only feature 10", f.closedIssues)
+	}
+	if !reflect.DeepEqual(f.closedMilestones, []int{second.Number}) {
+		t.Errorf("closed milestones = %v, want [%d]", f.closedMilestones, second.Number)
+	}
+}
+
+func TestLifecycleOnIdleCancellationPreservesEarlierChanges(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	first := completeMilestone()
+	second := first
+	second.Number++
+	f := &fakeLifecycle{
+		issues: []github.Issue{
+			feature(9, "OPEN", "- [x] #11"),
+			feature(10, "OPEN", "- [x] #11"),
+			task(11, "CLOSED", ""),
+		},
+		subIssueErr:   map[int]error{9: errors.New("sub-issue lookup failed")},
+		milestones:    []github.MilestoneInfo{first, second},
+		existing:      map[string]bool{"lifecycle-auto": true},
+		openArchivePR: "https://github.com/o/r/pull/50",
+	}
+	m := f.manager(t, true, true, true)
+	waits := 0
+	m.deps.waitForMerge = func(context.Context, string) runner.PROutcome {
+		waits++
+		cancel()
+		return runner.PRCanceled
+	}
+
+	want := idleResult{changed: true}
+	if got := m.onIdle(ctx); got != want {
+		t.Errorf("onIdle = %+v, want %+v", got, want)
+	}
+	if waits != 1 || f.issuesCalls != 1 || len(f.closedMilestones) != 0 || len(m.cooldowns) != 0 {
+		t.Errorf("after cancellation: waits=%d issue listings=%d closed=%v cooldowns=%v",
+			waits, f.issuesCalls, f.closedMilestones, m.cooldowns)
+	}
+}
+
 func TestLifecycleOnIdleFailureIsPerPass(t *testing.T) {
 	f := &fakeLifecycle{milestones: []github.MilestoneInfo{completeMilestone()}, refreshErr: errors.New("boom")}
 	m := f.manager(t, false, true, false)
-	if !m.onIdle(context.Background()).failed {
-		t.Fatal("refresh failure not reported")
+	now := m.clock()
+	m.now = func() time.Time { return now }
+	ctx := context.Background()
+	if got := m.onIdle(ctx); got != (idleResult{failed: true}) {
+		t.Fatalf("first pass = %+v, want failure without change", got)
 	}
 	f.refreshErr = nil
-	m.cooldowns = nil // let the milestone be retried now
-	if res := m.onIdle(context.Background()); res.failed || !res.changed {
-		t.Errorf("clean pass = %+v, want changed without failure", res)
+	if got := m.onIdle(ctx); got != (idleResult{}) {
+		t.Errorf("pass during cooldown = %+v, want no failure or change", got)
+	}
+	now = now.Add(m.poll)
+	if got := m.onIdle(ctx); got != (idleResult{changed: true}) {
+		t.Errorf("pass after cooldown = %+v, want change without failure", got)
 	}
 }
 
