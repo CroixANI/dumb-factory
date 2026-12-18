@@ -517,6 +517,88 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 	})
 }
 
+func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
+	pr := testArchivePR(testPRURL, 2)
+	open := snap("CONFLICTING", "OPEN", pr.HeadSHA)
+	open.HeadRefName = pr.Branch
+	open.MilestoneNumber = pr.MilestoneNumber
+	open.URLVerified = true
+	for _, tc := range []struct {
+		name             string
+		change           func(*runner.PRSnapshot)
+		confirmationOpen bool
+		readError        bool
+		cancelOnRetry    bool
+		want             monitorOutcome
+	}{
+		{name: "verified merge", want: monitorMerged},
+		{name: "different SHA merged", want: monitorEscalated,
+			change: func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
+		{name: "milestone changed before merge", want: monitorEscalated,
+			change: func(s *runner.PRSnapshot) { s.MilestoneNumber++ }},
+		{name: "merge unconfirmed", confirmationOpen: true, want: monitorEscalated},
+		{name: "retry transient confirmation error", readError: true, want: monitorMerged},
+		{name: "cancel during confirmation backoff", readError: true, cancelOnRetry: true, want: monitorCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			merged := open
+			merged.State = "MERGED"
+			if tc.change != nil {
+				tc.change(&merged)
+			}
+			e := newRepairEnv(pr.HeadSHA, pr.HeadSHA)
+			e.coderErrs = []error{quotaErr(time.Time{})}
+			p := newPausedRepair(e, pr.URL)
+			p.branch = pr.Branch
+			p.snapFn = func(read int) (runner.PRSnapshot, error) {
+				if read == 1 {
+					return open, nil
+				}
+				return merged, nil
+			}
+			confirmation := merged
+			if tc.confirmationOpen {
+				confirmation = open
+			}
+			s := &scriptedMonitor{snaps: []runner.PRSnapshot{open, confirmation}}
+			wantReads, wantSleeps := 2, 0
+			if tc.readError {
+				s.errs = []error{nil, errors.New("gh: 502")}
+				s.snaps = []runner.PRSnapshot{open, {}, confirmation}
+				wantReads, wantSleeps = 3, 1
+			}
+			m := s.monitor(pr.HeadSHA)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelOnRetry {
+				sleep := m.sleep
+				m.sleep = func(ctx context.Context, d time.Duration) error {
+					cancel()
+					return sleep(ctx, d)
+				}
+				wantReads = 2
+			}
+			m.branch = pr.Branch
+			m.validateSnapshot = func(snap runner.PRSnapshot) error {
+				return verifyArchiveSnapshot(pr, snap, m.state.expectedHead)
+			}
+			s.action = func(_ int, _ runner.PRSnapshot) conflictAction {
+				p.prRepairState = m.state
+				return resolvePublishedConflict(ctx, discardLogger(), p.conflictRepairer, false, nil, nil)
+			}
+
+			if got := m.run(ctx); got != tc.want {
+				t.Errorf("outcome = %v, want %v", got, tc.want)
+			}
+			if s.reads != wantReads || len(s.sleeps) != wantSleeps || s.conflicts != 1 || p.reads != 2 || len(p.waits) != 1 ||
+				len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(s.reports) != 0 {
+				t.Errorf("monitor reads=%d, sleeps=%v, conflicts=%d, reports=%v, repair actions=%s",
+					s.reads, s.sleeps, s.conflicts, s.reports, p.actions())
+			}
+		})
+	}
+}
+
 // TestReviewLoopConflictRepairAcrossPause checks the repair inside the review
 // loop: a quota pause during the conflict repair keeps the round, posts no
 // extra comment, leaves the repair budget alone and then reviews the pushed
@@ -637,7 +719,7 @@ func TestArchiveRepairRevalidator(t *testing.T) {
 		t.Fatalf("eligible archive: %v", err)
 	}
 	for name, run := range map[string]func(context.Context) error{
-		"open PR":    plan(archiveResumePlan{openPR: "https://github.com/o/r/pull/3", changes: []string{"c"}}, nil),
+		"open PR":    plan(archiveResumePlan{openPR: testArchivePR("https://github.com/o/r/pull/3", 2), changes: []string{"c"}}, nil),
 		"nothing":    plan(archiveResumePlan{}, nil),
 		"ineligible": plan(archiveResumePlan{}, errMilestoneIneligible),
 	} {

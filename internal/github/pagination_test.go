@@ -315,8 +315,8 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 	t.Run("reuse on later page", func(t *testing.T) {
 		calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
 		got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
-		if err != nil || got != "https://github.com/O/R/pull/101" {
-			t.Fatalf("got %q, %v; want late-page https://github.com/O/R/pull/101", got, err)
+		if err != nil || got.URL != "https://github.com/O/R/pull/101" {
+			t.Fatalf("got %+v, %v; want late-page https://github.com/O/R/pull/101", got, err)
 		}
 		if len(*calls) != 2 {
 			t.Fatalf("got %d calls, want 2", len(*calls))
@@ -336,8 +336,8 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 		items[1] = incomplete
 		t.Cleanup(func() { items[1] = original })
 		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, ErrArchivePRIdentity) {
-			t.Errorf("got %q, %v; want identity conflict", got, err)
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, ErrArchivePRIdentity) {
+			t.Errorf("got %+v, %v; want identity conflict", got, err)
 		}
 	})
 	t.Run("later page failure", func(t *testing.T) {
@@ -348,8 +348,8 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 			}
 			return restPage(t, args[1], items), nil
 		})
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, failed) {
-			t.Errorf("got %q, %v; want wrapped page failure", got, err)
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, failed) {
+			t.Errorf("got %+v, %v; want wrapped page failure", got, err)
 		}
 	})
 	t.Run("unverifiable match after verified match", func(t *testing.T) {
@@ -357,14 +357,14 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 		delete(unverified, "milestone")
 		items[restPerPage] = unverified
 		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || !errors.Is(err, ErrIncomplete) {
-			t.Errorf("got %q, %v; want incomplete result", got, err)
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, ErrIncomplete) {
+			t.Errorf("got %+v, %v; want incomplete result", got, err)
 		}
 	})
 	t.Run("empty listing", func(t *testing.T) {
 		stubGH(t, "[]", nil)
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != "" || err != nil {
-			t.Errorf("got %q, %v; want empty result", got, err)
+		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || err != nil {
+			t.Errorf("got %+v, %v; want empty result", got, err)
 		}
 	})
 }

@@ -115,6 +115,9 @@ type mergeMonitor struct {
 	checkoutHead func(ctx context.Context) (string, error)
 	// snapshot reads the PR (runner.FetchPRSnapshot).
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// validateSnapshot checks workflow-specific identity before accepting
+	// a state transition or acting on a snapshot.
+	validateSnapshot func(snap runner.PRSnapshot) error
 	// onConflict handles a GitHub-reported conflict. Nil only logs.
 	onConflict func(ctx context.Context, snap runner.PRSnapshot) conflictAction
 	// report posts an escalation (escalateConflict). Nil skips reporting.
@@ -155,6 +158,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		return d
 	}
 	pausedLogged := false
+	confirmTerminal := false
 
 	for {
 		if ctx.Err() != nil {
@@ -167,6 +171,12 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		}, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return m.snapshot(ctx, m.repo, m.prURL)
 		})
+		if err == nil && m.validateSnapshot != nil {
+			if err := m.validateSnapshot(snap); err != nil {
+				logger.Warn("PR identity changed or could not be verified; stopping monitoring", "err", err)
+				return monitorEscalated
+			}
+		}
 		switch {
 		case err == nil && snap.IsMerged():
 			logger.Info("PR merged")
@@ -176,9 +186,11 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			return monitorClosed
 		case ctx.Err() != nil:
 			continue
+		case confirmTerminal && err == nil:
+			logger.Warn("could not confirm terminal PR state after conflict repair", "state", snap.State)
+			return monitorEscalated
 		}
 		if err == nil && m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
-			// A reused archive PR may have no known head in this process.
 			m.state.expectedHead = snap.HeadSHA
 		}
 		switch {
@@ -207,6 +219,12 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			}
 		default:
 			if action, done := m.conflict(ctx, logger, snap); done {
+				if m.validateSnapshot != nil && (action.outcome == monitorMerged || action.outcome == monitorClosed) {
+					// The repair may have stopped on a terminal state during
+					// a quota pause. Confirm it through the monitor's validator.
+					confirmTerminal = true
+					continue
+				}
 				if action.escalate != "" && m.report != nil && ctx.Err() == nil {
 					m.report(ctx, action.escalate)
 				}

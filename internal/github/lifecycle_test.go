@@ -279,6 +279,8 @@ func TestFindOpenArchivePRIdentity(t *testing.T) {
 		{name: "deleted head repo", override: map[string]any{"head": withRepo(branch, nil)}, wantErr: ErrArchivePRIdentity},
 		{name: "missing head repo", override: map[string]any{"head": map[string]any{"ref": branch}}, wantErr: ErrIncomplete},
 		{name: "missing head repo name", override: map[string]any{"head": withRepo(branch, map[string]any{"id": 6271})}, wantErr: ErrIncomplete},
+		{name: "missing head SHA", override: map[string]any{"head": withRepo(branch, sameRepo)}, wantErr: ErrIncomplete},
+		{name: "invalid head SHA", override: map[string]any{"head": map[string]any{"ref": branch, "repo": sameRepo, "sha": "abc123"}}, wantErr: ErrIncomplete},
 		{name: "wrong base", override: map[string]any{"base": withRepo("release", sameRepo)}, wantErr: ErrArchivePRIdentity},
 		{name: "missing base", override: map[string]any{"base": nil}, wantErr: ErrIncomplete},
 		{name: "missing base repo", override: map[string]any{"base": map[string]any{"ref": "main"}}, wantErr: ErrIncomplete},
@@ -307,8 +309,15 @@ func TestFindOpenArchivePRIdentity(t *testing.T) {
 			}
 			stubGH(t, string(raw), nil)
 			got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
-			if got != tt.wantURL || !errors.Is(err, tt.wantErr) {
-				t.Errorf("FindOpenArchivePR() = %q, %v, want %q, %v", got, err, tt.wantURL, tt.wantErr)
+			var want ArchivePR
+			if tt.wantURL != "" {
+				want = ArchivePR{
+					URL: tt.wantURL, Number: 42, Branch: branch, MilestoneNumber: 3,
+					HeadSHA: "36937dff7621c60412573fafa268f39a5cb2c7da",
+				}
+			}
+			if got != want || !errors.Is(err, tt.wantErr) {
+				t.Errorf("FindOpenArchivePR() = %+v, %v, want %+v, %v", got, err, want, tt.wantErr)
 			}
 			if err != nil && (strings.Contains(err.Error(), "fake-password") || strings.Contains(err.Error(), "fake-query")) {
 				t.Error("error contains data from the invalid URL")
