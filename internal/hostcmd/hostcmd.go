@@ -10,7 +10,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -65,7 +67,8 @@ func Run(ctx context.Context, opts Options, name string, args ...string) (string
 		waitDelay = DefaultWaitDelay
 	}
 
-	cmdCtx, cancel := context.WithTimeout(ctx, timeout)
+	timeoutCause := errors.New("host command deadline")
+	cmdCtx, cancel := context.WithTimeoutCause(ctx, timeout, timeoutCause)
 	defer cancel()
 
 	cmd := exec.CommandContext(cmdCtx, name, args...)
@@ -78,18 +81,44 @@ func Run(ctx context.Context, opts Options, name string, args ...string) (string
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
+	var stopErr error
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		err := kill()
+		if err == nil {
+			stopErr = cmdCtx.Err()
+			if errors.Is(context.Cause(cmdCtx), timeoutCause) {
+				stopErr = ErrTimeout
+			}
+		}
+		return err
+	}
 	err := cmd.Run()
 	if err == nil {
 		return strings.TrimSpace(stdout.String()), nil
 	}
-	detail := strings.TrimSpace(stderr.String())
-	switch {
-	case ctx.Err() != nil:
-		return "", fmt.Errorf("%w: %w: %s", ctx.Err(), err, detail)
-	case errors.Is(cmdCtx.Err(), context.DeadlineExceeded):
-		return "", fmt.Errorf("%w after %s: %w: %w: %s", ErrTimeout, timeout, context.DeadlineExceeded, err, detail)
+	return "", commandError(err, processStopCause(stopErr, cmd.ProcessState), timeout, strings.TrimSpace(stderr.String()))
+}
+
+// A successful kill can race with a normally exited POSIX process. Windows
+// reports Exited for killed processes too, so its status cannot decide this.
+func processStopCause(stopErr error, state *os.ProcessState) error {
+	if runtime.GOOS != "windows" && state != nil && state.Exited() {
+		return nil
 	}
-	return "", fmt.Errorf("%w: %s", err, detail)
+	return stopErr
+}
+
+// commandError uses the cause recorded when cancellation stopped the process,
+// not a context that may have changed while output pipes were draining.
+func commandError(err, stopErr error, timeout time.Duration, detail string) error {
+	switch {
+	case errors.Is(stopErr, ErrTimeout):
+		return fmt.Errorf("%w after %s: %w: %w: %s", ErrTimeout, timeout, context.DeadlineExceeded, err, detail)
+	case stopErr != nil:
+		return fmt.Errorf("%w: %w: %s", stopErr, err, detail)
+	}
+	return fmt.Errorf("%w: %s", err, detail)
 }
 
 // GH runs `gh <args>` with DefaultTimeout.
