@@ -13,7 +13,7 @@ For `release/0.0.6`, D denotes this change and Q denotes [harness-rate-limit-pau
 ## 2. Streaming and transcripts
 
 - [x] 2.1 Reserve unique private transcripts and stream stdout and stderr to disk with bounded diagnostics. Test two repositories with the same label and timestamp, large outputs, partial writes, cancellation, log failures and cleanup.
-- [ ] 2.2 After D2.1, add optional progress callbacks and presence-aware metrics to coder and reviewer adapters. Test Claude and agy separately, including large agy stdin, Codex JSONL with final output file, missing metrics, oversized lines, malformed terminal results and preserved transcripts.
+- [x] 2.2 After D2.1, add optional progress callbacks and presence-aware metrics to coder and reviewer adapters. Test Claude and agy separately, including large agy stdin, Codex JSONL with final output file, missing metrics, oversized lines, malformed terminal results and preserved transcripts.
 
 ## 3. Dashboard
 

@@ -203,9 +203,9 @@ Here `agy` is normalized to `antigravity`. `dumb-factory` runs `agy` for the imp
 
 | Provider | Default binary | Headless write-capable invocation |
 |---|---|---|
-| `claude` | `claude` | `claude -p --output-format json --json-schema <schema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200 [--model] [--effort]` (prompt on stdin) |
-| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format json --json-schema <schema> --mode accept-edits --sandbox [--model] [--effort]` (whole prompt in one argument) |
-| `codex` | `codex` | `codex exec -s workspace-write --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (prompt on stdin; result read from `output.json`, falling back to stdout; temp files removed after the run) |
+| `claude` | `claude` | `claude -p --output-format stream-json --verbose --json-schema <schema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200 [--model] [--effort]` (prompt on stdin) |
+| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format stream-json --json-schema <schema> --mode accept-edits --sandbox [--model] [--effort]` (whole prompt in one argument), or stdin stream mode for large prompts as described for the reviewer |
+| `codex` | `codex` | `codex exec --json -s workspace-write --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (prompt on stdin; result read only from `output.json`; temp files removed after the run) |
 
 The same provider runs the issue implementation, the review fixes and the archive run. Publication, pushes and labels always stay on the host.
 
@@ -234,14 +234,24 @@ Label conventions:
 
 For headless Antigravity review the host rebuilds the evidence in the worker checkout each round. It supplies worktree status, commit history, tracked `AGENTS.md`, `openspec/config.yaml`, explicit OpenSpec document paths from the issue and the full `origin/main...HEAD` text diff. The reviewer is instructed to use this evidence without calling tools. Missing required files, Git errors, binary or empty patches, invalid text and prompts over 1 MiB trigger the normal Draft escalation. No partial patch is submitted.
 
-Antigravity review prompts up to 120 KiB (12 KiB on Windows) use a single argument visible to local process inspection. Larger reviews require an agy version with `--input-format stream-json --output-format stream-json -p=`. The host sends one newline-delimited JSON user message on stdin with the entire prompt in `message.content`. The host validates only the final successful result event. Missing, malformed, denied or duplicate results trigger escalation. Both modes keep `--mode plan --sandbox` and the review schema. The 1 MiB host limit bounds evidence collection independently of the model's context capacity.
+Antigravity review prompts up to 120 KiB (12 KiB on Windows) use a single argument visible to local process inspection. All agy runs use `--output-format stream-json`. Larger prompts (reviews and coder runs) additionally use `--input-format stream-json -p=`. The host sends one newline-delimited JSON user message on stdin with the entire prompt in `message.content`. The host validates only the final successful result event. Missing, malformed, denied or duplicate results trigger escalation. Both modes keep `--mode plan --sandbox` and the review schema. The 1 MiB host limit bounds evidence collection independently of the model's context capacity.
 
 
 | Provider | Default binary | Headless read-only invocation |
 |---|---|---|
-| `claude` | `claude` | `claude -p --output-format json --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` |
-| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` (inline), or stream mode as described above |
-| `codex` | `codex` | `codex exec -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (temp files removed after the run) |
+| `claude` | `claude` | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` |
+| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format stream-json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` (inline), or stdin stream mode as described above |
+| `codex` | `codex` | `codex exec --json -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model] -` (temp files removed after the run) |
+
+### Streaming progress and usage metrics
+
+Both `SubprocessCoder` and `SubprocessReviewer` accept an optional `OnProgress` callback. A per-provider decoder (`internal/runner/stream.go`, `agy_stream.go`) reads stdout line by line and forwards short, sanitized activity labels (for example `tool Bash`), the current turn when known and a timestamp. Prompts, tool arguments and model text never reach the callback. Progress never substitutes for the final result:
+
+- **Claude** — only the terminal `type=result` envelope is validated (`structured_output`, `usage`, `total_cost_usd`, `num_turns`). A missing, duplicate, malformed or error result fails closed.
+- **Antigravity** — exactly one `event=result` record is required; its nested `result` must report success without denied actions. Inline runs whose output contains no stream events are parsed as a single legacy JSON envelope.
+- **Codex** — `--json` events supply progress and `turn.completed` token usage; the final payload comes only from the `-o` file. A missing or empty file or a `turn.failed` event fails closed.
+
+Each stdout record is bounded by `harnessLineLimit` (16 MiB). Longer records are drained and skipped, so an oversized progress record cannot hide a later result, while an oversized terminal record fails validation. Raw output, including skipped records, stays in the transcript. `CoderResult.Metrics` and `ReviewResult.Metrics` hold optional turns, input tokens (Claude cache reads and writes included), output tokens and USD cost; a value the provider did not report stays `nil`, distinct from a measured zero.
 
 ### Draft PR Review/Fix Loop
 
@@ -416,7 +426,7 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 | `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup` and `PrepareNamed`/`CleanupNamed`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
 | `internal/github` | Listing open issues (with Milestone) via `gh`, filtering (`type:feature` always skipped, optional `RequiredLabel`, `Exclude` set), multi-issue selection (`NextWorkableIssues`), blocker detection combining GraphQL native `blockedBy` with body-text `Blocked by #NNN` (logical OR), and open-PR claim detection (`OpenPRClaimedIssues`). |
 | `internal/github/lifecycle.go` | `release/*` Milestone listing and closing, Milestone issue listing, Feature child-task extraction (checklist, `Part of #F`, sub-issues) and closing with a comment, OpenSpec change extraction, and open archive PR lookup (`spec/archive-milestone-<M>`). |
-| `internal/runner/coder.go` | `Coder` interface, `SubprocessCoder` with write-capable headless adapters for `claude`, `antigravity` (`agy`), and `codex`, timeout, heartbeats, optional `--model`/`--effort`, optional stderr suppression, validated JSON envelope unwrapping (`structured_output`, `result`, cost/turn metadata), and per-run transcript logs. |
+| `internal/runner/coder.go` | `Coder` interface, `SubprocessCoder` with write-capable headless adapters for `claude`, `antigravity` (`agy`), and `codex`, timeout, heartbeats, optional `--model`/`--effort`, optional stderr suppression, validated JSON envelope unwrapping (`structured_output`, `result`, presence-aware turn, token and cost metrics), optional `OnProgress` streaming progress, and per-run transcript logs. |
 | `internal/runner/reviewer.go` | `Reviewer` interface, `ReviewResult`/`ReviewComment`, `ParseReviewOutput`, and `SubprocessReviewer` with read-only headless adapters for `claude`, `antigravity` (`agy`), and `codex`. |
 | `internal/runner/identity.go` | Host-side publication verification (`VerifyPublication`, `VerifyCheckout`, `VerifyPR`): the actual checked-out branch and HEAD (not detached, dirty, protected or a refspec), `origin` fetch/push URLs matching the configured repository, and any coder-supplied PR (open, same repository and branch, same head SHA, base `main`, Draft for automated review) before any GitHub write. |
 | `internal/runner/publish.go` | Host-side `git push` and `gh pr create` (optionally `--draft`) after a sandboxed coder commits locally, ensuring `Closes #N` and `--milestone`; `agent:<provider>` attribution (`CoderProvider`, `AgentLabel`, `AddAgentLabel`); review helpers `PushBranch`, `CommentPR`, `ReadyPR`, `AddPRLabel`, and `FormatReviewComment`. |

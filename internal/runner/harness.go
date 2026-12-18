@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -80,9 +81,12 @@ func writeTempSchema(schema string) (dir, schemaPath, outPath string, err error)
 }
 
 // codexExecArgs builds `codex exec` arguments for the given sandbox mode.
+// --json streams progress and usage as JSONL on stdout; the final payload is
+// always read from the -o file.
 func codexExecArgs(sandbox, schemaPath, outPath, workDir, model string) []string {
 	args := []string{
 		"exec",
+		"--json",
 		"-s", sandbox,
 		"--ephemeral",
 		"--output-schema", schemaPath,
@@ -124,9 +128,11 @@ type harnessRun struct {
 	// or could not be read; parsing must then fail closed.
 	outputErr  error
 	outputFile []byte // codex output file content for the transcript
-	runErr     error
-	startedAt  time.Time
-	elapsed    time.Duration
+	// streamMetrics holds usage reported by progress records (codex).
+	streamMetrics Metrics
+	runErr        error
+	startedAt     time.Time
+	elapsed       time.Duration
 
 	transcript *transcript
 	role       string
@@ -140,6 +146,7 @@ type harnessOptions struct {
 	logDir         string // transcript directory; empty disables transcripts
 	suppressStderr bool   // when false, stderr is also streamed to os.Stderr
 	logger         *slog.Logger
+	progress       ProgressFunc // optional live progress callback
 }
 
 // parseHarnessOutput runs fn on the captured payload unless the payload was oversized or
@@ -225,7 +232,9 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 
 	stdoutBuf := &cappedBuffer{limit: harnessOutputLimit}
 	stderrBuf := &tailBuffer{limit: harnessDiagnosticLimit}
-	cmd.Stdout = &streamSink{section: transcriptStdout, tr: tr, capture: stdoutBuf}
+	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider})
+	splitter := &lineSplitter{limit: harnessLineLimit, dec: dec}
+	cmd.Stdout = &streamSink{section: transcriptStdout, tr: tr, capture: io.MultiWriter(stdoutBuf, splitter)}
 	stderrSink := &streamSink{section: transcriptStderr, tr: tr, capture: stderrBuf}
 	if !opts.suppressStderr {
 		stderrSink.terminal = os.Stderr // stream live as well as to the transcript
@@ -266,24 +275,52 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		role:       role,
 		logger:     logger,
 	}
-	res.output = res.stdout
-	if stdoutBuf.truncated {
-		res.outputErr = fmt.Errorf("%w: %s stdout is larger than %d bytes", errOutputTooLarge, role, harnessOutputLimit)
-	}
+	splitter.flush()
+	res.streamMetrics = dec.metrics()
 	if inv.outPath != "" {
-		fileOut, readErr := readBoundedFile(inv.outPath, harnessOutputLimit)
-		switch {
-		case errors.Is(readErr, errOutputTooLarge):
-			res.outputFile = fileOut
-			res.output = nil
-			res.outputErr = fmt.Errorf("%s: %w", role, readErr)
-		case readErr == nil && len(bytes.TrimSpace(fileOut)) > 0:
-			res.outputFile = fileOut
-			res.output = fileOut
-			res.outputErr = nil
-		}
+		res.selectOutputFile(inv.outPath, dec)
+	} else {
+		res.selectStreamOutput(dec, stdoutBuf.truncated)
 	}
 	return res
+}
+
+// selectStreamOutput picks the payload of a Claude or agy stream: the
+// terminal record, or the whole bounded stdout for legacy single-envelope
+// output without stream records.
+func (r *harnessRun) selectStreamOutput(dec streamDecoder, stdoutTruncated bool) {
+	payload, legacy, err := dec.result()
+	switch {
+	case err != nil:
+		r.outputErr = fmt.Errorf("%s: %w", r.role, err)
+	case legacy:
+		r.output = r.stdout
+		if stdoutTruncated {
+			r.outputErr = fmt.Errorf("%w: %s stdout is larger than %d bytes", errOutputTooLarge, r.role, harnessOutputLimit)
+		}
+	default:
+		r.output = payload
+	}
+}
+
+// selectOutputFile reads the codex final payload from path. Progress records
+// on stdout never stand in for a missing, empty or oversized output file.
+func (r *harnessRun) selectOutputFile(path string, dec streamDecoder) {
+	fileOut, readErr := readBoundedFile(path, harnessOutputLimit)
+	r.outputFile = fileOut
+	_, _, streamErr := dec.result()
+	switch {
+	case errors.Is(readErr, errOutputTooLarge):
+		r.outputErr = fmt.Errorf("%s: %w", r.role, readErr)
+	case readErr != nil:
+		r.outputErr = fmt.Errorf("%s: missing final output file: %w", r.role, readErr)
+	case len(bytes.TrimSpace(fileOut)) == 0:
+		r.outputErr = fmt.Errorf("%s: empty final output file", r.role)
+	case streamErr != nil:
+		r.outputErr = fmt.Errorf("%s: %w", r.role, streamErr)
+	default:
+		r.output = fileOut
+	}
 }
 
 // agentEnvelope mirrors the JSON envelope produced by `claude -p
@@ -295,11 +332,12 @@ type agentEnvelope struct {
 	IsError          bool            `json:"is_error"`
 	DurationMS       int64           `json:"duration_ms"`
 	NumTurns         int             `json:"num_turns"`
-	TotalCostUSD     float64         `json:"total_cost_usd"`
 	SessionID        string          `json:"session_id"`
 	Result           string          `json:"result"`
 	Status           string          `json:"status"`
 	StructuredOutput json.RawMessage `json:"structured_output"`
+	// metrics holds presence-aware usage from the envelope.
+	metrics Metrics
 }
 
 // decodedOutput is the result of splitting raw agent output into an optional
@@ -448,10 +486,10 @@ func decodeEnvelope(top map[string]json.RawMessage, env *agentEnvelope) error {
 	_ = json.Unmarshal(top["subtype"], &env.Subtype)
 	_ = json.Unmarshal(top["duration_ms"], &env.DurationMS)
 	_ = json.Unmarshal(top["num_turns"], &env.NumTurns)
-	_ = json.Unmarshal(top["total_cost_usd"], &env.TotalCostUSD)
 	_ = json.Unmarshal(top["session_id"], &env.SessionID)
 	_ = json.Unmarshal(top["result"], &env.Result)
 	env.StructuredOutput = top["structured_output"]
+	env.metrics = envelopeMetrics(top)
 	return nil
 }
 

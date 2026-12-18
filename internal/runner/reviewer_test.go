@@ -46,7 +46,7 @@ func TestReviewerBuildInvocationClaude(t *testing.T) {
 		t.Errorf("first arg = %q, want -p", inv.args[0])
 	}
 	for _, pair := range [][2]string{
-		{"--output-format", "json"},
+		{"--output-format", "stream-json"},
 		{"--json-schema", reviewJSONSchema},
 		{"--allowedTools", ReadOnlyReviewerTools},
 		{"--max-turns", "50"},
@@ -92,7 +92,7 @@ func TestReviewerBuildInvocationAntigravity(t *testing.T) {
 				t.Errorf("unexpected bare -p or missing --sandbox: %v", inv.args)
 			}
 			for _, pair := range [][2]string{
-				{"--output-format", "json"},
+				{"--output-format", "stream-json"},
 				{"--json-schema", reviewJSONSchema},
 				{"--mode", "plan"},
 				{"--model", "gemini-pro"},
@@ -122,7 +122,7 @@ func TestReviewerBuildInvocationCodex(t *testing.T) {
 	}
 	schemaPath := filepath.Join(inv.tempDir, "schema.json")
 	want := []string{
-		"exec", "-s", "read-only", "--ephemeral",
+		"exec", "--json", "-s", "read-only", "--ephemeral",
 		"--output-schema", schemaPath,
 		"-o", inv.outPath,
 		"-C", "/work",
@@ -360,7 +360,7 @@ printf '%s' '{"verdict":"request_changes","summary":"fix bug","comments":[{"file
 	}
 }
 
-func TestSubprocessReviewerCodexStdoutFallback(t *testing.T) {
+func TestSubprocessReviewerCodexRequiresOutputFile(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test requires POSIX /bin/sh")
 	}
@@ -371,11 +371,8 @@ echo '{"verdict":"approve","summary":"stdout only","comments":[]}'
 `)
 	r := &SubprocessReviewer{Provider: "codex", Binary: script, SuppressStderr: true}
 	res, err := r.Review(context.Background(), "review", dir)
-	if err != nil {
-		t.Fatalf("Review: %v", err)
-	}
-	if res.Verdict != VerdictApprove || res.Summary != "stdout only" || res.LogFile != "" {
-		t.Errorf("unexpected result: %+v", res)
+	if err == nil || !strings.Contains(err.Error(), "missing final output file") {
+		t.Fatalf("stdout must not stand in for the output file: res=%+v err=%v", res, err)
 	}
 }
 

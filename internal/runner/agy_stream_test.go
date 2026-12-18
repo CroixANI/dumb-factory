@@ -73,7 +73,7 @@ func TestAgyStreamRequiresTerminalSuccess(t *testing.T) {
 		"invalid verdict": strings.Replace(good, "approve", "unknown", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, err := parseAgyStream([]byte(raw)); err == nil {
+			if _, err := parseStream(&agyDecoder{}, raw, ParseReviewOutput); err == nil {
 				t.Fatal("accepted invalid stream")
 			}
 		})
