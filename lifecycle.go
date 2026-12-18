@@ -658,7 +658,7 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 				return github.FindOpenArchivePR(ctx, owner, repo, n)
 			},
 			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
-				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate}
+				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate, registry: registry}
 				return a.run(ctx, ms, changes, resume)
 			},
 			waitForMerge: func(ctx context.Context, prURL string) runner.PROutcome {
@@ -676,19 +676,20 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 func waitForArchiveMerge(ctx context.Context, repo, prURL string, poll time.Duration, logger *slog.Logger,
 	registry *prRegistry, repair *publishedRepair,
 ) runner.PROutcome {
-	if !registry.acquire(prURL) {
+	state := registry.acquire(prURL)
+	if state == nil {
 		return runner.WaitForMerge(ctx, prURL, poll, logger)
 	}
 	defer registry.release(prURL)
 	branch := ""
 	mon := &mergeMonitor{
-		repo:     repo,
-		prURL:    prURL,
-		poll:     poll,
-		logger:   logger,
-		snapshot: runner.FetchPRSnapshot,
+		repo:   repo,
+		prURL:  prURL,
+		poll:   poll,
+		logger: logger,
+		state:  state,
 		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
-			action, err := repair.repair(ctx, snap)
+			action, err := repair.repair(ctx, snap, state)
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", prURL, "err", err)
 			}
@@ -735,6 +736,7 @@ type archiveRunner struct {
 	logDir   string
 	wm       *git.WorktreeManager
 	logger   *slog.Logger
+	registry *prRegistry
 	// gate applies harness quota pauses; nil disables them.
 	gate *providerGate
 }
@@ -767,6 +769,12 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	}
 
 	dir, err := a.wm.PrepareNamed(ctx, name)
+	var watchedPR string
+	defer func() {
+		if watchedPR != "" {
+			a.registry.release(watchedPR)
+		}
+	}()
 	defer func() {
 		if cerr := a.wm.CleanupNamed(name); cerr != nil {
 			logger.Warn("failed to clean up archive worktree", "err", cerr)
@@ -830,7 +838,10 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))
 	if suppliedPR != nil {
-		repairer.prURL = suppliedPR.URL
+		if !repairer.trackPR(a.registry, suppliedPR.URL, checkout.HeadSHA) {
+			return "", fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", suppliedPR.URL)
+		}
+		watchedPR = suppliedPR.URL
 	}
 	switch gate := repairer.ensureClean(ctx, nil); gate {
 	case gateClean, gateRepaired:
@@ -874,6 +885,10 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	if err != nil {
 		return "", fmt.Errorf("publish archive PR: %w", err)
 	}
+	if !repairer.trackPR(a.registry, prURL, repairer.head) {
+		return "", fmt.Errorf("cannot acquire published archive PR %s for monitoring", prURL)
+	}
+	watchedPR = prURL
 	return prURL, nil
 }
 

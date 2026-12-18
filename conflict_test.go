@@ -56,6 +56,7 @@ func (e *repairEnv) log(a string) {
 
 func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 	return &conflictRepairer{
+		prRepairState:  &prRepairState{},
 		repo:           "o/r",
 		workDir:        "/w",
 		branch:         "feat/issue-7-x",

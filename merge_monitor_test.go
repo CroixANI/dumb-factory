@@ -40,6 +40,7 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 	m := &mergeMonitor{
 		repo: "o/r", prURL: testPRURL, branch: "feat/issue-7-x", poll: time.Minute,
 		minRetry: time.Second, logger: discardLogger(),
+		state: &prRepairState{expectedHead: expected},
 		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
 			i := s.reads
 			s.reads++
@@ -64,9 +65,6 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 			s.sleeps = append(s.sleeps, d)
 			return ctx.Err()
 		},
-	}
-	if expected != "" {
-		m.expectedHead = func(context.Context) (string, error) { return expected, nil }
 	}
 	return m
 }
@@ -151,8 +149,8 @@ func TestMonitorRepairsConflictAtFactoryHead(t *testing.T) {
 	if got := m.run(context.Background()); got != monitorMerged {
 		t.Fatalf("outcome = %v", got)
 	}
-	if s.conflicts != 1 || m.head != publishedSHA(1) {
-		t.Fatalf("conflicts=%d head=%s", s.conflicts, m.head)
+	if s.conflicts != 1 || m.state.expectedHead != publishedSHA(1) {
+		t.Fatalf("conflicts=%d head=%s", s.conflicts, m.state.expectedHead)
 	}
 }
 
@@ -246,15 +244,89 @@ func TestMonitorOutcomeMapping(t *testing.T) {
 
 func TestPRRegistryDeduplicates(t *testing.T) {
 	r := newPRRegistry()
-	if !r.acquire(testPRURL) || r.acquire("https://github.com/O/R/pull/9") {
+	if r.acquire(testPRURL) == nil || r.acquire("https://github.com/O/R/pull/9") != nil {
 		t.Fatal("same PR acquired twice")
 	}
+	other := "https://github.com/o/other/pull/9"
+	if state := r.acquire(other); state == nil || state.repairs != 0 {
+		t.Fatal("the same number in another repository must have its own budget")
+	}
+	r.release(other)
 	if !r.watched(testPRURL) {
 		t.Fatal("not watched")
 	}
 	r.release(testPRURL)
-	if r.watched(testPRURL) || !r.acquire(testPRURL) {
+	if r.watched(testPRURL) || r.acquire(testPRURL) == nil {
 		t.Fatal("release did not clear")
+	}
+}
+
+func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
+	ctx := context.Background()
+	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+	r := e.repairer("")
+	if got := r.ensureClean(ctx, nil); got != gateRepaired {
+		t.Fatalf("publication gate = %v, want repaired", got)
+	}
+	registry := newPRRegistry()
+	if !r.trackPR(registry, testPRURL, r.head) {
+		t.Fatal("could not track the published issue PR")
+	}
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
+	gh := &fakeGH{headFn: func(int) (string, error) { return e.head, nil }}
+	fix := successCoder()
+	fix.onCall = func() { e.head = publishedSHA(2) }
+	loop := newTestLoop(t, 2, rev, fix, gh)
+	loop.conflicts = r
+	if got := loop.run(ctx); got != reviewEscalated || !loop.handedOff() {
+		t.Fatalf("review = %v, escalation = %s, want normal handoff", got, loop.escalation)
+	}
+	registry.release(testPRURL)
+	if len(gh.pushes) != 1 || len(gh.comments) != 3 || !strings.Contains(gh.comments[1], publishedSHA(2)) {
+		t.Fatalf("review did not bind the second round to the pushed fix: pushes=%v comments=%q", gh.pushes, gh.comments)
+	}
+
+	// A human removes the hold and promotes the Draft. Idle reconciliation
+	// uses a fresh repairer at the verified fix SHA.
+	published, _ := fakePublished(e, false, nil, "")
+	published.prepare = func(context.Context, int, string) (string, string, func(), error) {
+		return "/repair", e.head, func() {}, nil
+	}
+	e.nextHead = func(n int) string { return publishedSHA(n + 1) }
+	pr := trackedPR(9, e.head)
+	pr.URL = "https://github.com/O/R/pull/9/"
+	var reports []escalationReason
+	c := conflictReconciler{
+		repo: "o/r", logger: discardLogger(), registry: registry,
+		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
+		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+			return snap("CONFLICTING", "OPEN", e.head), nil
+		},
+		repair: published.repair,
+		report: func(_ context.Context, _ string, reason escalationReason) { reports = append(reports, reason) },
+	}
+	for attempt := 2; attempt <= maxConflictRepairs; attempt++ {
+		e.conflicts[e.head] = true
+		if got := c.onIdle(ctx); !got.changed || got.failed {
+			t.Fatalf("attempt %d: result=%+v reports=%v", attempt, got, reports)
+		}
+		if want := "attempt " + strconv.Itoa(attempt) + "/"; !strings.Contains(e.coderPrompts[attempt-1], want) {
+			t.Fatalf("attempt %d prompt lacks %q", attempt, want)
+		}
+	}
+	e.conflicts[e.head] = true
+	if got := c.onIdle(ctx); got.changed || !got.failed || len(reports) != 1 || reports[0] != conflictRepairsExhausted {
+		t.Fatalf("exhausted: result=%+v reports=%v", got, reports)
+	}
+
+	// An unrelated human push must not replace the known head, even if the
+	// next checkout would match the new snapshot.
+	e.head = publishedSHA(5)
+	if got := c.onIdle(ctx); got.changed || !got.failed || len(reports) != 2 || reports[1] != conflictUnsafe {
+		t.Fatalf("external head: result=%+v reports=%v", got, reports)
+	}
+	if len(e.coderPrompts) != maxConflictRepairs || len(e.pushes) != maxConflictRepairs-1 {
+		t.Fatalf("conflict repairs = %d, published pushes = %v", len(e.coderPrompts), e.pushes)
 	}
 }
 
@@ -415,7 +487,7 @@ func TestPublishedRepairArchivePR(t *testing.T) {
 	p, calls := fakePublished(e, true, nil, publishedSHA(0))
 	s := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	s.HeadRefName = github.ArchiveBranchName(5)
-	action, err := p.repair(context.Background(), s)
+	action, err := p.repair(context.Background(), s, &prRepairState{})
 	if err != nil || action.stop || action.head != publishedSHA(1) {
 		t.Fatalf("action=%+v err=%v", action, err)
 	}
@@ -431,7 +503,7 @@ func TestPublishedRepairArchivePR(t *testing.T) {
 func TestPublishedRepairIssuePRRepeatsReview(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	p, calls := fakePublished(e, true, nil, publishedSHA(0))
-	action, err := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)))
+	action, err := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)), &prRepairState{})
 	if err != nil || action.head != publishedSHA(1) {
 		t.Fatalf("action=%+v err=%v", action, err)
 	}
@@ -444,24 +516,24 @@ func TestPublishedRepairIssuePRRepeatsReview(t *testing.T) {
 func TestPublishedRepairUnsafeOrBusy(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	p, _ := fakePublished(e, false, nil, publishedSHA(4))
-	action, err := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)))
+	action, err := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)), &prRepairState{})
 	if err != nil || !action.stop || action.escalate != conflictUnsafe || len(e.coderPrompts) != 0 {
 		t.Fatalf("stale fetch: action=%+v err=%v", action, err)
 	}
 
 	p, _ = fakePublished(e, false, git.ErrBranchBusy, "")
-	if _, err := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0))); !errors.Is(err, errRepairSkipped) {
+	if _, err := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)), &prRepairState{}); !errors.Is(err, errRepairSkipped) {
 		t.Fatalf("busy branch: err = %v", err)
 	}
 
 	p, _ = fakePublished(e, false, git.ErrBranchDiverged, "")
-	if action, _ := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0))); action.escalate != conflictUnsafe {
+	if action, _ := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)), &prRepairState{}); action.escalate != conflictUnsafe {
 		t.Fatalf("diverged branch: action = %+v", action)
 	}
 
 	unknown := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	unknown.HeadRefName = "feat/no-number"
-	if action, _ := p.repair(context.Background(), unknown); action.escalate != conflictUnsafe {
+	if action, _ := p.repair(context.Background(), unknown, &prRepairState{}); action.escalate != conflictUnsafe {
 		t.Fatalf("unknown issue: action = %+v", action)
 	}
 	if len(e.coderPrompts) != 0 {
@@ -501,7 +573,7 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 			}
 			return s, nil
 		},
-		repair: func(_ context.Context, s runner.PRSnapshot) (conflictAction, error) {
+		repair: func(_ context.Context, s runner.PRSnapshot, _ *prRepairState) (conflictAction, error) {
 			repaired = append(repaired, s.URL)
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
@@ -534,7 +606,7 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
 			return snap("CONFLICTING", "OPEN", publishedSHA(0)), nil
 		},
-		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
+		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictRepairsExhausted}, nil
 		},
 		report: func(_ context.Context, _ string, r escalationReason) { reported = append(reported, r) },
@@ -624,7 +696,7 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 }
 
 // TestMonitorAdoptsFirstHeadWithoutExpected covers archive monitoring (no
-// expectedHead): the head seen on the first MERGEABLE poll is bound, so a
+// known head): the head seen on the first MERGEABLE poll is bound, so a
 // later external push followed by a conflict is escalated, not repaired.
 func TestMonitorAdoptsFirstHeadWithoutExpected(t *testing.T) {
 	s := &scriptedMonitor{snaps: []runner.PRSnapshot{
@@ -639,8 +711,8 @@ func TestMonitorAdoptsFirstHeadWithoutExpected(t *testing.T) {
 	if s.conflicts != 0 || len(s.reports) != 1 || s.reports[0] != conflictUnsafe {
 		t.Fatalf("conflicts=%d reports=%v", s.conflicts, s.reports)
 	}
-	if m.head != publishedSHA(0) {
-		t.Fatalf("head = %s, want first observed", m.head)
+	if m.state.expectedHead != publishedSHA(0) {
+		t.Fatalf("head = %s, want first observed", m.state.expectedHead)
 	}
 }
 
@@ -658,8 +730,9 @@ func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 		s.HeadRefName = github.ArchiveBranchName(5)
 		return s
 	}
+	state := &prRepairState{}
 	for cycle := 1; cycle <= maxConflictRepairs; cycle++ {
-		action, err := p.repair(context.Background(), archive())
+		action, err := p.repair(context.Background(), archive(), state)
 		if err != nil || action.stop || action.head != publishedSHA(cycle) {
 			t.Fatalf("cycle %d: action=%+v err=%v", cycle, action, err)
 		}
@@ -668,16 +741,12 @@ func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 		}
 		e.conflicts[e.head] = true // main advanced again
 	}
-	action, err := p.repair(context.Background(), archive())
+	action, err := p.repair(context.Background(), archive(), state)
 	if err != nil || !action.stop || action.escalate != conflictRepairsExhausted {
 		t.Fatalf("exhausted cycle: action=%+v err=%v", action, err)
 	}
 	if len(e.coderPrompts) != maxConflictRepairs {
 		t.Fatalf("coder runs = %d, want %d", len(e.coderPrompts), maxConflictRepairs)
-	}
-	// Another PR keeps its own budget.
-	if got := p.repairsUsed("https://github.com/o/r/pull/10"); got != 0 {
-		t.Fatalf("other PR budget = %d", got)
 	}
 }
 
@@ -709,7 +778,7 @@ func TestConflictReconcilerRetriesStaleConflictOnSameHead(t *testing.T) {
 		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
 			return snap("CONFLICTING", "OPEN", publishedSHA(0)), nil
 		},
-		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
+		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			calls++
 			if calls == 1 {
 				return conflictAction{}, nil // stale: local check clean
@@ -748,7 +817,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 			reads++
 			return snap(m, "OPEN", publishedSHA(0)), nil
 		},
-		repair: func(context.Context, runner.PRSnapshot) (conflictAction, error) {
+		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			repaired++
 			return conflictAction{head: publishedSHA(1)}, nil
 		},

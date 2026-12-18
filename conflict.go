@@ -12,8 +12,8 @@ import (
 )
 
 const (
-	// maxConflictRepairs bounds the coder runs that integrate main into one
-	// branch. It is separate from the review round limit.
+	// maxConflictRepairs bounds logical conflict repairs before publication
+	// and across owners of the resulting PR in this process.
 	maxConflictRepairs = 3
 	// mergeCheckAttempts bounds consecutive failed merge checks (fetch or
 	// merge-tree errors) before the gate gives up.
@@ -88,10 +88,11 @@ func (g gateResult) String() string {
 // cleanly with refreshed origin/main and routes confirmed conflicts back to
 // the coder, which integrates main locally on the same branch. The host
 // verifies the resolution and pushes it normally (never forced) when the
-// branch is already published. One repairer is shared by every gate of a
-// branch, so its repair budget spans publication, review and merge waiting.
-// It is not safe for concurrent use.
+// branch is already published. The current PR owner lends its repair state
+// to each repairer. A repairer is used by only one goroutine.
 type conflictRepairer struct {
+	*prRepairState
+
 	// repo is the configured GitHub repository ("owner/repo").
 	repo string
 	// workDir is the worktree with branch checked out.
@@ -112,8 +113,6 @@ type conflictRepairer struct {
 	// logger receives structured logs. Uses slog.Default() when nil.
 	logger *slog.Logger
 
-	// repairs counts coder runs so far.
-	repairs int
 	// head is the last verified local head (after a check or repair).
 	head string
 	// failure is the public reason of the last gateFailed result.
@@ -189,6 +188,21 @@ func (r *conflictRepairer) budget() int {
 	return maxConflictRepairs
 }
 
+// trackPR binds the publication gate to its PR, carrying over the repairs
+// spent before the PR existed. A supplied PR is tracked before its first gate.
+func (r *conflictRepairer) trackPR(registry *prRegistry, prURL, head string) bool {
+	state := registry.acquire(prURL)
+	if state == nil {
+		return false
+	}
+	state.repairs += r.repairs
+	if state.expectedHead == "" {
+		state.expectedHead = head
+	}
+	r.prURL, r.prRepairState = prURL, state
+	return true
+}
+
 func (r *conflictRepairer) fail(reason escalationReason) gateResult {
 	r.failure = reason
 	return gateFailed
@@ -207,6 +221,10 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 		mc, res := r.checkWithRetry(ctx)
 		if res != gateClean {
 			return res
+		}
+		if r.expectedHead != "" && !strings.EqualFold(r.remoteHead(mc), r.expectedHead) {
+			logger.Error("checkout no longer matches the factory head", "expected", r.expectedHead, "local_head", mc.HeadSHA)
+			return r.fail(conflictUnsafe)
 		}
 		if !mc.Conflict {
 			if r.pendingPush {
@@ -386,6 +404,7 @@ func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logg
 		logger.Error("failed to push conflict resolution", "err", err)
 		return r.fail(conflictPushFailed)
 	}
+	r.expectedHead = head
 	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", head)
 	return gateRepaired
 }
@@ -601,6 +620,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 // newHostRepairer wires a conflictRepairer to host git, gh and coder runs.
 func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logger *slog.Logger, newCoder func(attempt int) runner.Coder) *conflictRepairer {
 	return &conflictRepairer{
+		prRepairState:  &prRepairState{},
 		repo:           repo,
 		workDir:        workDir,
 		branch:         branch,

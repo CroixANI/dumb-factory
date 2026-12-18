@@ -7,9 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -182,6 +185,101 @@ func TestAdjacentTaskConflictArchiveBeforePublication(t *testing.T) {
 	}
 	if len(pushes) != 0 {
 		t.Fatalf("unpublished archive branch pushed: %v", pushes)
+	}
+}
+
+func TestArchivePublicationHandsOffRepairBudget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses shell stubs")
+	}
+	dir, _, _ := newAdjacentTaskRepo(t, "fixture/archive")
+	gitFixture(t, dir, "checkout", "-q", "main")
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	t.Setenv("REAL_GIT", realGit)
+	writeStub := func(name, script string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nset -eu\n"+script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Use the fixture's origin URL and preloaded origin/main ref. Only
+	// the network commands are simulated.
+	writeStub("git", `
+case "${3:-}" in fetch|push) exit 0 ;; esac
+exec "$REAL_GIT" "$@"
+`)
+	writeStub("gh", `
+case "$1 $2" in
+  "pr create") echo https://github.com/o/r/pull/9 ;;
+  "pr view") echo '{"number":9,"state":"OPEN","isCrossRepository":false,"baseRefName":"main","headRefName":"spec/archive-milestone-5","headRefOid":"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}' ;;
+  "pr edit"|"pr comment"|"label create") exit 0 ;;
+  *) exit 1 ;;
+esac
+`)
+	branch := github.ArchiveBranchName(5)
+	writeStub("claude", `
+cat >/dev/null
+if git symbolic-ref -q HEAD >/dev/null; then
+  if git merge --no-ff --no-edit origin/main; then exit 1; fi >&2
+  cat >`+fixtureTasks+` <<'EOF'
+`+fixtureTaskList("3.5", "3.6")+`EOF
+  git add `+fixtureTasks+`
+  git commit -q --no-edit
+else
+  git checkout -q -b `+branch+` fixture/archive
+fi
+echo '{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":"`+branch+`","summary":"ok"}}'
+`)
+	wm, err := git.NewWorktreeManager(dir, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := &config.Config{Repo: "o/r", ArchiveSkill: "archive.md"}
+	writeFixture(t, dir, cfg.ArchiveSkill, "Archive skill")
+	registry := newPRRegistry()
+	a := &archiveRunner{
+		cfg: cfg, repoRoot: dir, logDir: t.TempDir(),
+		wm: wm, logger: discardLogger(), registry: registry,
+	}
+	ctx := context.Background()
+	url, err := a.run(ctx, github.MilestoneInfo{Number: 5, Title: "release/1.0.0"}, []string{"demo"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wm.NamedWorktreePath(archiveWorktreeName(5))); !os.IsNotExist(err) {
+		t.Fatalf("archive worktree still exists: %v", err)
+	}
+	head := gitFixture(t, dir, "rev-parse", branch)
+	alias := "https://github.com/O/R/pull/9/"
+	state := registry.acquire(alias)
+	if state == nil || state.repairs != 1 || state.expectedHead != head {
+		t.Fatalf("published archive state = %+v, want one repair at %s", state, head)
+	}
+	e := newRepairEnv(head, head)
+	e.nextHead = func(int) string { return publishedSHA(1) }
+	p, _ := fakePublished(e, false, nil, head)
+	s := snap("CONFLICTING", "OPEN", head)
+	s.HeadRefName = branch
+	action, err := p.repair(ctx, s, state)
+	if err != nil || action.head != e.head || state.repairs != 2 || !strings.Contains(e.coderPrompts[0], "attempt 2/3") {
+		t.Fatalf("archive repair action=%+v state=%+v prompts=%q err=%v", action, state, e.coderPrompts, err)
+	}
+	registry.release(alias)
+
+	// The first GitHub read in the next wait already shows an external push.
+	// It must keep the known head and stop before checking out the branch.
+	p.prepare = func(context.Context, int, string) (string, string, func(), error) {
+		t.Fatal("reused archive monitor adopted an external head")
+		return "", "", nil, nil
+	}
+	if got := waitForArchiveMerge(ctx, cfg.Repo, url, 0, discardLogger(), registry, p); got != runner.PRClosed {
+		t.Fatalf("archive wait = %v, want escalation", got)
 	}
 }
 

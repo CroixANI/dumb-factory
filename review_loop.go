@@ -174,6 +174,10 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			rlog.Error("failed to verify published head before review", "err", err)
 			return l.escalate(ctx, rlog, round, maxRounds, headUnverified)
 		}
+		if l.conflicts != nil && l.conflicts.expectedHead != "" && !strings.EqualFold(headSHA, l.conflicts.expectedHead) {
+			rlog.Error("published head differs from the factory head", "expected", l.conflicts.expectedHead, "current_sha", headSHA)
+			return l.escalate(ctx, rlog, round, maxRounds, headChanged)
+		}
 		previousSHA = headSHA
 		rlog = rlog.With("head_sha", headSHA)
 
@@ -380,12 +384,29 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
+	var fixHead string
+	if l.conflicts != nil {
+		// Record the verified fix even if the next review stops before it
+		// can read the published head. A failed push keeps the old head.
+		co, err := l.conflicts.verifyCheckout(ctx, l.workDir, l.repo, l.branch)
+		if ctx.Err() != nil {
+			return reviewCanceled, false
+		}
+		if err != nil {
+			logger.Error("failed to verify review fixes before push", "err", err)
+			return l.escalate(ctx, logger, round, maxRounds, pushFailed), false
+		}
+		fixHead = co.HeadSHA
+	}
 	if err := l.push(ctx, l.repo, l.workDir, l.branch, logger); err != nil {
 		if ctx.Err() != nil {
 			return reviewCanceled, false
 		}
 		logger.Error("failed to push review fixes", "err", err)
 		return l.escalate(ctx, logger, round, maxRounds, pushFailed), false
+	}
+	if l.conflicts != nil {
+		l.conflicts.expectedHead = fixHead
 	}
 	logger.Info("pushed review fixes", "branch", l.branch)
 	return 0, true

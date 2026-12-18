@@ -784,8 +784,7 @@ type issueWorker struct {
 	slots    int
 	wm       *git.WorktreeManager
 	logger   *slog.Logger
-	// registry records PRs watched by workers so idle reconciliation never
-	// starts a duplicate watcher.
+	// registry tracks PR ownership and retains repair state after cleanup.
 	registry *prRegistry
 	// gate applies harness quota pauses; nil disables them.
 	gate *providerGate
@@ -842,6 +841,12 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		}
 		return res
 	}
+	var watchedPR string
+	defer func() {
+		if watchedPR != "" {
+			w.registry.release(watchedPR)
+		}
+	}()
 	defer func() {
 		if err := w.wm.Cleanup(issue.Number); err != nil {
 			logger.Warn("failed to clean up worktree", "worktree", dir, "err", err)
@@ -902,7 +907,11 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	// main. A confirmed conflict goes back to the coder first.
 	repairer := w.newRepairer(&issue, prompt, dir, branch, logger)
 	if suppliedPR != nil {
-		repairer.prURL = suppliedPR.URL
+		if !repairer.trackPR(w.registry, suppliedPR.URL, checkout.HeadSHA) {
+			logger.Error("cannot acquire verified PR for conflict checks", "pr_url", suppliedPR.URL)
+			return workFailed
+		}
+		watchedPR = suppliedPR.URL
 	}
 	switch gate := repairer.ensureClean(ctx, nil); gate {
 	case gateClean, gateRepaired:
@@ -957,16 +966,15 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			return workError(logger, "failed to publish PR from host", pubErr, "branch", branch)
 		}
 		prURL = publishedURL
+		if !repairer.trackPR(w.registry, prURL, repairer.head) {
+			logger.Error("cannot acquire published PR for monitoring", "pr_url", prURL)
+			return workFailed
+		}
+		watchedPR = prURL
 		logger.Info("PR published by host", "pr_url", prURL, "branch", branch)
 	}
 
 	tr.published(prURL, branch)
-	repairer.prURL = prURL
-	if !w.registry.acquire(prURL) {
-		logger.Error("PR is already watched by another worker; not starting a duplicate", "pr_url", prURL)
-		return workFailed
-	}
-	defer w.registry.release(prURL)
 
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer
@@ -1060,7 +1068,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 }
 
 // newMonitor returns the merge monitor for the published issue PR. The
-// expected factory head is the clean local head of the worktree; a confirmed
+// expected factory head follows the PR from publication and review; a confirmed
 // conflict is repaired in place and, when review is configured, the PR is
 // returned to Draft and reviewed again before Ready.
 func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
@@ -1071,7 +1079,8 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		branch: branch,
 		poll:   w.poll,
 		logger: logger,
-		expectedHead: func(ctx context.Context) (string, error) {
+		state:  repairer.prRepairState,
+		checkoutHead: func(ctx context.Context) (string, error) {
 			co, err := runner.VerifyCheckout(ctx, dir, repo, branch)
 			return co.HeadSHA, err
 		},

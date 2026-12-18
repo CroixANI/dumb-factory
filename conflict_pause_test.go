@@ -475,6 +475,7 @@ func TestReviewLoopConflictRepairAcrossPause(t *testing.T) {
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{})}
+	e.nextHead = func(int) string { return publishedSHA(1) }
 	p := newPausedRepair(e, l.prURL)
 	p.push = func(ctx context.Context, repo, workDir, branch string, logger *slog.Logger) error {
 		e.log("push")
@@ -556,15 +557,16 @@ func TestPublishedRepairResumesInRetainedWorktree(t *testing.T) {
 		}
 		return pr.conflictRepairer
 	}
-	action, err := p.repair(context.Background(), s)
+	state := &prRepairState{}
+	action, err := p.repair(context.Background(), s, state)
 	if err != nil || action.stop || action.head != publishedSHA(2) {
 		t.Fatalf("action=%+v err=%v", action, err)
 	}
 	if got, want := strings.Join(*calls, ","), "prepare:"+s.HeadRefName+",wait,release"; got != want {
 		t.Fatalf("calls = %s, want %s (worktree kept during the pause)", got, want)
 	}
-	if len(e.pushes) != 1 || p.repairsUsed(s.URL) != 1 {
-		t.Fatalf("pushes=%v repairs recorded=%d, want 1 push and 1 repair", e.pushes, p.repairsUsed(s.URL))
+	if len(e.pushes) != 1 || state.repairs != 1 {
+		t.Fatalf("pushes=%v repairs recorded=%d, want 1 push and 1 repair", e.pushes, state.repairs)
 	}
 }
 
