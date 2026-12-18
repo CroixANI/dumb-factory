@@ -916,21 +916,23 @@ type issuePublication struct {
 	prURL    string
 	branch   string
 	repairer *conflictRepairer
-	// watched is the PR acquired in the registry; the caller releases it.
+	// watched is the PR acquired in the registry; the caller releases it, also
+	// when publication stopped after the acquisition.
 	watched string
 }
 
 // publishIssue verifies the coder's result, gates the branch against main and
-// hands the issue to a supplied or host-created PR. stop reports that the
-// worker is finished with the returned result.
+// hands the issue to a supplied or host-created PR through publish.
+// Issue-specific policy stays here: the Draft stage follows the configured
+// review, an unresolved conflict on a supplied PR is escalated to a human, and
+// every outcome maps to a workResult. stop reports that the worker is finished
+// with the returned result.
 func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string,
 	coder *runner.SubprocessCoder, resp *runner.CoderResult,
 ) (pub issuePublication, result workResult, stop bool) {
 	tr := traceFrom(ctx)
 	prURL := deref(resp.PRUrl)
 	branch := deref(resp.Branch)
-	var watchedPR string
-	defer func() { pub.watched = watchedPR }()
 
 	// Verify the actual checkout, origin and any coder-supplied PR before
 	// any GitHub write. The verified branch replaces the reported one, so an
@@ -940,12 +942,13 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		return pub, workCanceled, true
 	}
 	tr.stage(store.StagePublishingPR)
-	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
+	draft := reviewEnabled(w.cfg)
+	checkout, supplied, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
 		Repo:         w.cfg.Repo,
 		WorkDir:      dir,
 		Branch:       branch,
 		PRURL:        prURL,
-		RequireDraft: reviewEnabled(w.cfg),
+		RequireDraft: draft,
 	})
 	if err != nil {
 		return pub, workError(logger, "refusing publication: verification failed", err, "branch", branch, "pr_url", prURL), true
@@ -956,81 +959,65 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	// Publish or hand off only a head that merges cleanly with refreshed
 	// main. A confirmed conflict goes back to the coder first.
 	repairer := w.newRepairer(issue, prompt, dir, branch, logger)
-	if suppliedPR != nil {
-		repairer.draft = suppliedPR.IsDraft
-		if !repairer.trackPR(w.registry, suppliedPR.URL, checkout.HeadSHA) {
-			logger.Error("cannot acquire verified PR for conflict checks", "pr_url", suppliedPR.URL)
-			return pub, workFailed, true
-		}
-		watchedPR = suppliedPR.URL
+	published := publish(ctx, publishRequest{
+		repo: w.cfg.Repo, workDir: dir, registry: w.registry,
+		checkout: checkout, supplied: supplied, draft: draft,
+		create: issuePROptions(issue, resp, coder),
+	}, repairer)
+	pub.watched = published.watched
+	switch {
+	case published.gateStopped():
+		return pub, w.issueGateResult(ctx, logger, published, repairer, prURL), true
+	case errors.Is(published.err, errPRWatched) && published.supplied:
+		logger.Error("cannot acquire verified PR for conflict checks", "pr_url", published.url)
+		return pub, workFailed, true
+	case errors.Is(published.err, errPRWatched):
+		logger.Error("cannot acquire published PR for monitoring", "pr_url", published.url)
+		return pub, workFailed, true
+	case published.err != nil:
+		return pub, workError(logger, "failed to publish PR from host", published.err, "branch", branch), true
+	case published.supplied:
+		logger.Info("verified PR reported by coder", "pr_url", published.url, "branch", branch, "head", checkout.HeadSHA)
+	default:
+		logger.Info("PR published by host", "pr_url", published.url, "branch", branch)
 	}
-	switch gate := repairer.ensureClean(ctx, nil); gate {
-	case gateClean, gateRepaired:
+	pub.prURL, pub.branch, pub.repairer = published.url, branch, repairer
+	return pub, 0, false
+}
+
+// issueGateResult maps a conflict gate that stopped Issue publication to the
+// worker result. A supplied PR is already visible to humans and claims the
+// issue, so it is escalated instead of retried; without a PR nothing is
+// written to GitHub and the failure cooldown applies.
+func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, published publication, repairer *conflictRepairer, reportedPR string) workResult {
+	switch published.gate {
 	case gateCanceled:
 		logger.Info("shutdown requested; skipping publication")
-		return pub, workCanceled, true
+		return workCanceled
 	case gatePaused:
 		// A provider quota stopped the repair without waiting (--once). Nothing
 		// was reported; a supplied PR keeps claiming the issue.
-		logger.Warn("conflict repair stopped by provider quota; withholding publication", "pr_url", prURL)
-		if suppliedPR != nil {
-			return pub, workEscalated, true
+		logger.Warn("conflict repair stopped by provider quota; withholding publication", "pr_url", reportedPR)
+		if published.supplied {
+			return workEscalated
 		}
-		return pub, workFailed, true
+		return workFailed
 	case gateHeadUnconfirmed, gateBlocked:
-		return pub, workEscalated, true
+		return workEscalated
 	case gateEnded:
-		logger.Info("supplied PR reached a terminal state; stopping", "pr_url", suppliedPR.URL, "outcome", repairer.ended)
+		logger.Info("supplied PR reached a terminal state; stopping", "pr_url", published.url, "outcome", repairer.ended)
 		if repairer.ended == monitorMerged {
-			return pub, workMerged, true
+			return workMerged
 		}
-		return pub, workFailed, true
-	default:
-		if suppliedPR != nil {
-			report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
-			report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
-			return pub, workEscalated, true
-		}
-		logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
-		return pub, workFailed, true
+		return workFailed
 	}
-
-	if suppliedPR != nil {
-		prURL = suppliedPR.URL
-		logger.Info("verified PR reported by coder", "pr_url", prURL, "branch", branch, "head", checkout.HeadSHA)
-	} else {
-		publishedURL, pubErr := runner.PublishPR(ctx, runner.PublishOptions{
-			Repo:          w.cfg.Repo,
-			WorkDir:       dir,
-			Branch:        branch,
-			ExpectedHead:  repairer.head,
-			IssueNumber:   issue.Number,
-			IssueTitle:    issue.Title,
-			Milestone:     issue.MilestoneTitle(),
-			Title:         deref(resp.PRTitle),
-			Body:          deref(resp.PRBody),
-			Summary:       resp.Summary,
-			Draft:         reviewEnabled(w.cfg),
-			CoderProvider: coder.EffectiveProvider(),
-			CoderModel:    coder.Model,
-			CoderEffort:   coder.Effort,
-			Logger:        logger,
-		})
-		if pubErr != nil {
-			return pub, workError(logger, "failed to publish PR from host", pubErr, "branch", branch), true
-		}
-		prURL = publishedURL
-		repairer.draft = reviewEnabled(w.cfg)
-		if !repairer.trackPR(w.registry, prURL, repairer.head) {
-			logger.Error("cannot acquire published PR for monitoring", "pr_url", prURL)
-			return pub, workFailed, true
-		}
-		watchedPR = prURL
-		logger.Info("PR published by host", "pr_url", prURL, "branch", branch)
+	if published.supplied {
+		report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
+		report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
+		return workEscalated
 	}
-
-	pub.prURL, pub.branch, pub.repairer = prURL, branch, repairer
-	return pub, 0, false
+	logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
+	return workFailed
 }
 
 // workError classifies the operation's own error so cleanup and later
