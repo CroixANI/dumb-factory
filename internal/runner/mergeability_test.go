@@ -9,9 +9,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 const tasksPath = "openspec/changes/demo/tasks.md"
+const unchangedTasksPath = "openspec/changes/stable/tasks.md"
 
 // isolateGit keeps host git commands under test away from the user's global
 // and system configuration.
@@ -70,35 +73,42 @@ func tasks(done ...string) string {
 		}
 		sb.WriteString("- [" + box + "] " + id + " Task " + id + "\n")
 	}
+	sb.WriteString("- [ ] 3.7 Still open\n")
 	return sb.String()
 }
 
 // taskFixture reproduces PRs #68 and #70: a feature branch completes task
 // 3.5 while main (after another PR merged) completes the adjacent task 3.6.
 type taskFixture struct {
-	dir, base, head, main string
+	dir, base, head, main, checklist string
 }
 
 func newTaskFixture(t *testing.T) taskFixture {
 	t.Helper()
+	return newTaskFixtureAt(t, tasksPath)
+}
+
+func newTaskFixtureAt(t *testing.T, checklist string) taskFixture {
+	t.Helper()
 	isolateGit(t)
 	dir := t.TempDir()
 	gitT(t, dir, false, "init", "-q", "-b", "main")
-	writeFile(t, dir, tasksPath, tasks())
+	writeFile(t, dir, checklist, tasks())
+	writeFile(t, dir, unchangedTasksPath, tasks("3.5"))
 	writeFile(t, dir, "README.md", "hello\n")
 	base := commitAll(t, dir, "base")
 
 	gitT(t, dir, false, "checkout", "-q", "-b", "feat/issue-70-x")
-	writeFile(t, dir, tasksPath, tasks("3.5"))
+	writeFile(t, dir, checklist, tasks("3.5"))
 	writeFile(t, dir, "feature.go", "package demo\n")
 	head := commitAll(t, dir, "complete 3.5")
 
 	gitT(t, dir, false, "checkout", "-q", "main")
-	writeFile(t, dir, tasksPath, tasks("3.6"))
+	writeFile(t, dir, checklist, tasks("3.6"))
 	main := commitAll(t, dir, "complete 3.6 (#68)")
 	gitT(t, dir, false, "update-ref", originMainRef, main)
 	gitT(t, dir, false, "checkout", "-q", "feat/issue-70-x")
-	return taskFixture{dir: dir, base: base, head: head, main: main}
+	return taskFixture{dir: dir, base: base, head: head, main: main, checklist: checklist}
 }
 
 // resolve merges origin/main into the branch the way a coder would and
@@ -106,7 +116,7 @@ func newTaskFixture(t *testing.T) taskFixture {
 func (f taskFixture) resolve(t *testing.T, resolved string) string {
 	t.Helper()
 	gitT(t, f.dir, true, "merge", "--no-ff", "--no-edit", f.main)
-	writeFile(t, f.dir, tasksPath, resolved)
+	writeFile(t, f.dir, f.checklist, resolved)
 	gitT(t, f.dir, false, "add", "-A")
 	gitT(t, f.dir, false, "commit", "-q", "--no-edit")
 	return gitT(t, f.dir, false, "rev-parse", "HEAD")
@@ -183,8 +193,10 @@ func TestVerifyConflictResolutionPreservesBothCompletions(t *testing.T) {
 
 func TestVerifyConflictResolutionRejectsLostCompletion(t *testing.T) {
 	for name, content := range map[string]string{
-		"ours only":   tasks("3.5"),
-		"theirs only": tasks("3.6"),
+		"reopen theirs": tasks("3.5"),
+		"reopen ours":   tasks("3.6"),
+		"remove theirs": strings.ReplaceAll(tasks("3.5", "3.6"), "- [x] 3.6 Task 3.6\n", ""),
+		"remove ours":   strings.ReplaceAll(tasks("3.5", "3.6"), "- [x] 3.5 Task 3.5\n", ""),
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTaskFixture(t)
@@ -192,6 +204,105 @@ func TestVerifyConflictResolutionRejectsLostCompletion(t *testing.T) {
 			err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead)
 			if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "task completions lost") {
 				t.Fatalf("err = %v, want lost task completion", err)
+			}
+		})
+	}
+}
+
+func TestVerifyConflictResolutionRejectsDeletingUnchangedChecklist(t *testing.T) {
+	f := newTaskFixture(t)
+	gitT(t, f.dir, true, "merge", "--no-ff", "--no-edit", f.main)
+	gitT(t, f.dir, false, "rm", "--", unchangedTasksPath)
+	writeFile(t, f.dir, tasksPath, tasks("3.5", "3.6"))
+	newHead := commitAll(t, f.dir, "resolve and delete checklist")
+
+	err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead)
+	if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), unchangedTasksPath) {
+		t.Fatalf("err = %v, want lost task completion in %s", err, unchangedTasksPath)
+	}
+}
+
+func TestVerifyConflictResolutionArchivesChecklist(t *testing.T) {
+	const destination = "openspec/changes/archive/2026-12-18-demo/tasks.md"
+	for _, tc := range []struct {
+		name, source, target, content string
+		archivedOnMain, preexisting   bool
+		wantLost                      bool
+	}{
+		{name: "move with an unchecked task", source: tasksPath, target: destination, content: tasks("3.5", "3.6")},
+		{name: "date already in name", source: "openspec/changes/2026-12-18-demo/tasks.md", target: destination, content: tasks("3.5", "3.6")},
+		{name: "main archived first", source: tasksPath, target: destination, content: tasks("3.5", "3.6"), archivedOnMain: true},
+		{name: "drop theirs", source: tasksPath, target: destination, content: tasks("3.5"), wantLost: true},
+		{name: "drop ours", source: tasksPath, target: destination, content: tasks("3.6"), wantLost: true},
+		{name: "different change", source: tasksPath, target: "openspec/changes/archive/2026-12-18-other/tasks.md", content: tasks("3.5", "3.6"), wantLost: true},
+		{name: "existing archive", source: tasksPath, target: destination, content: "# Archived\n" + tasks("3.5", "3.6"), preexisting: true, wantLost: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newTaskFixtureAt(t, tc.source)
+			if tc.archivedOnMain {
+				gitT(t, f.dir, false, "checkout", "-q", "main")
+				gitT(t, f.dir, false, "rm", "--", tc.source)
+				writeFile(t, f.dir, tc.target, tasks("3.6"))
+				f.main = commitAll(t, f.dir, "archive on main")
+				gitT(t, f.dir, false, "checkout", "-q", "feat/issue-70-x")
+			}
+			if tc.preexisting {
+				writeFile(t, f.dir, tc.target, tasks("3.5", "3.6"))
+				f.head = commitAll(t, f.dir, "add older archive")
+			}
+			gitT(t, f.dir, true, "merge", "--no-ff", "--no-edit", f.main)
+			gitT(t, f.dir, false, "rm", "-f", "--ignore-unmatch", "--", tc.source)
+			writeFile(t, f.dir, tc.target, tc.content)
+			newHead := commitAll(t, f.dir, "resolve into archive")
+
+			err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead)
+			if tc.wantLost {
+				if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "task completions lost") {
+					t.Fatalf("err = %v, want lost task completion", err)
+				}
+			} else if err != nil {
+				t.Fatalf("valid archive rejected: %v", err)
+			}
+		})
+	}
+}
+
+func TestVerifyConflictResolutionTaskReadFailure(t *testing.T) {
+	f := newTaskFixture(t)
+	newHead := f.resolve(t, tasks("3.5", "3.6"))
+	readErr := errors.New("unreadable Git object")
+	for _, tc := range []struct {
+		name, rev, command string
+		err                error
+	}{
+		{"previous head blob", f.head, "show", readErr},
+		{"base blob", f.main, "show", readErr},
+		{"resolved blob", newHead, "show", readErr},
+		{"tree lookup", newHead, "ls-tree", readErr},
+		{"command timeout", newHead, "show", errors.Join(hostcmd.ErrTimeout, context.DeadlineExceeded)},
+		{"parent cancellation", newHead, "show", context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			run := gitRunner
+			t.Cleanup(func() { gitRunner = run })
+			gitRunner = func(ctx context.Context, dir string, args ...string) (string, error) {
+				show := tc.command == "show" && args[0] == "show" && args[1] == tc.rev+":"+tasksPath
+				lookup := tc.command == "ls-tree" && args[0] == "--literal-pathspecs" && args[1] == "ls-tree" &&
+					args[len(args)-3] == tc.rev && args[len(args)-1] == tasksPath
+				if show || lookup {
+					if errors.Is(tc.err, context.Canceled) {
+						cancel()
+						return "", nil
+					}
+					return "", tc.err
+				}
+				return run(ctx, dir, args...)
+			}
+			err := VerifyConflictResolution(ctx, f.dir, f.head, f.main, newHead)
+			if !errors.Is(err, tc.err) {
+				t.Fatalf("err = %v, want %v", err, tc.err)
 			}
 		})
 	}
