@@ -12,7 +12,7 @@ A minimal, Go standard-library-only terminal orchestrator that picks unblocked G
 6. **Zero frontend dependencies.** Embed HTML, CSS and vanilla JavaScript in the executable.
 7. **One self-contained binary.** Ship the factory and its UI together. The host supplies Git, GitHub CLI and the configured agent CLIs.
 
-Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per repository](#repository-ownership), file-based [run history](#run-history-and-recovery) and the [progress and cost dashboard](#dashboard) (`dashboard.html`, plus an optional live view with `--ui`).
+Version `0.0.6` supports parallel slots and adds [one factory per repository](#repository-ownership), file-based [run history](#run-history-and-recovery) and the [progress and cost dashboard](#dashboard) (`dashboard.html`, plus an optional live view with `--ui`).
 
 ## How it works
 
@@ -103,6 +103,7 @@ The telemetry writer also renders one self-contained dashboard from the same sna
 - [Architecture](docs/architecture.md) — system diagrams, execution lifecycle, automated Draft PR review, Feature/Milestone lifecycle automation, runtime directory and parallel slots, environment/GitHub requirements, headless constraints, and v2 extension points.
 - [Tool Setup & Configuration](docs/tool-setup.md) — prerequisites, PAT permissions, `config.json` reference (nested `coder`/`reviewer`), CLI flags, logs, and troubleshooting.
 - [Repository Setup](docs/repo-setup.md) — preparing a target repo (`.agents/skills/`, OpenSpec, Issue/PR templates, labels, and `Blocked by` conventions).
+- [Historical architecture review](docs/architecture-review.md) — a snapshot and proposed refactoring plan; check current code before scheduling its findings.
 - [Roadmap](docs/roadmap.md) — planned release order and linked OpenSpec changes.
 - [Release development](.agents/skills/release-development/SKILL.md) — maintainers can invoke `$release-development` in Codex or `/release-development` in Claude Code to audit this repository, review the code and propose the next release. The first run stops for scope approval.
 - [AGENTS.md](AGENTS.md) — repository rules and mandatory pre-PR checks.

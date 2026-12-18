@@ -1,6 +1,6 @@
 # dumb-factory Roadmap
 
-This document tracks the planned release order after **`release/0.0.5`**, linking each upcoming milestone to its OpenSpec change specification.
+This document tracks the release history and planned release order after **`release/0.0.6`**, linking milestones to their OpenSpec change specifications.
 
 > **Important:** Milestones and GitHub Issues are created **one release at a time** (not in bulk) so `dumb-factory` stays focused on a single active release.
 
@@ -14,13 +14,10 @@ This document tracks the planned release order after **`release/0.0.5`**, linkin
 - **`0.0.4`** — Nested structured `coder`/`reviewer` JSON config, multi-harness read-only PR reviewer adapters (`claude`, `antigravity`/`agy`, `codex`), and bounded Draft PR review/fix loop with `needs-human-review` escalation (`multi-harness-pr-review`, archived).
 - **`0.0.5`** — Multi-harness coders, provider attribution, verified review heads, conflict recovery and clearer batch outcomes ([archived change](../openspec/changes/archive/2026-12-18-symmetric-coder-and-attribution/proposal.md)).
 
----
+### `0.0.6` — Progress Streaming, Telemetry Store, Cost Dashboard & Provider Quota Pauses
 
-## Planned Release Order
+Released at tag `release/0.0.6` (commit `14b8043`).
 
-All releases follow the [design principles](../README.md#design-principles). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
-
-### 1. `release/0.0.6` — Progress Streaming, Telemetry Store, Cost Dashboard & Provider Quota Pauses
 - **OpenSpec:** [Progress and cost dashboard](../openspec/changes/archive/2026-12-18-progress-and-cost-dashboard/proposal.md) and [provider quota pauses](../openspec/changes/archive/2026-12-18-harness-rate-limit-pause/proposal.md)
 - **Scope:**
   - Enforce one local factory per repository. Parallel slots feed a single telemetry writer. A duplicate launch reports the last recorded slot status and warns if the heartbeat is stale.
@@ -31,7 +28,13 @@ All releases follow the [design principles](../README.md#design-principles). Kee
   - Show provider pauses, local reset times when known, next attempts and recovery. The live dashboard counts down to the next attempt. Offline snapshots show the observation time.
   - Keep transcripts unique across repositories, bound stream processing memory and distinguish absent metrics from measured zeros. Verify the final `--once` summary after cleanup and build all five release targets in PR CI.
 
-### 2. `release/0.0.7` — Persistent Slot Worktrees for Large Repos *(Idea 9)*
+---
+
+## Planned Release Order
+
+All releases follow the [design principles](../README.md#design-principles). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
+
+### 1. `release/0.0.7` — Persistent Slot Worktrees for Large Repos *(Idea 9)*
 - **OpenSpec:** [openspec/changes/persistent-slot-worktrees/](../openspec/changes/persistent-slot-worktrees/proposal.md)
 - **Scope:**
   - `worktree_mode: "persistent" | "ephemeral"` (default `"persistent"`) under `<UserCacheDir>/dumb-factory/<owner>/<repo>/slots/slot-<S>/`.
@@ -40,7 +43,7 @@ All releases follow the [design principles](../README.md#design-principles). Kee
 
 #### Worker settings for this repository’s 0.0.7 release run
 
-Before starting the factory or marking the first tasks `agent:ready`, verify the following settings for the full release. Keep the 0.0.6 run unchanged.
+Before starting the factory or marking the first tasks `agent:ready`, verify the following settings for the full release.
 
 - [ ] Use Antigravity (`agy`) as coder with model `gemini-4-neon-high` and effort `high`.
 - [ ] Use Claude (`claude`) as reviewer with model `sonnet`, effort `medium` and `max_rounds: 3`.
@@ -48,21 +51,21 @@ Before starting the factory or marking the first tasks `agent:ready`, verify the
 
 After the release, compare tokens by provider per completed task, task duration, review rounds and manual interventions against available 0.0.6 data. Record missing measurements as unavailable.
 
-### 3. `release/0.0.8` — Embedded Skills & Workers
+### 2. `release/0.0.8` — Embedded Skills & Workers
 
 - [OpenSpec change](../openspec/changes/repo-init-and-embedded-skills/proposal.md)
 - Start with built-in Markdown procedures. No `init` command, automatic templates, label provisioning or mandatory OpenSpec files.
 - Prefer explicit paths, then `.dumb-factory/skills/`, legacy agent skills and finally embedded defaults.
 - Bind worker roles to configured harnesses. Preserve optional review and archive behavior.
 
-### 4. `release/0.1.0` — Declarative JSON Blueprints
+### 3. `release/0.1.0` — Declarative JSON Blueprints
 
 - [OpenSpec change](../openspec/changes/declarative-blueprints/proposal.md) and [example workflow](open-factory-spec.md#example)
 - Keep the existing workflow by default. Allow an operator to select a bounded graph of agent stages, host actions and human gates.
 - Resolve worker settings per stage. Validate typed results and route in Go. Preserve conflict checks, review budgets and human merge authority.
 - Further references for reusable steps include [Archon](https://github.com/coleam00/archon) and [dw](https://github.com/CroixANI/dw). Consider CI gates, nested graphs, scorers and benchmarks separately.
 
-### 5. `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
+### 4. `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
 - **OpenSpec:** [openspec/changes/self-update-soaking/](../openspec/changes/self-update-soaking/proposal.md)
 - **Scope:**
   - Build-time `Version` injection (`--version`), SemVer Major-version breaking-change guard, and `SHA256SUMS.txt` cryptographic verification.

@@ -152,15 +152,33 @@ func TestRestListLatePageFailureFailsListing(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "502") || got != nil {
 		t.Fatalf("got %d issues, err %v; want failure without partial data", len(got), err)
 	}
+}
 
-	routeGH(t, func(args []string) (string, error) {
-		if restQuery(t, args[1]).Get("page") == "2" {
-			return "{", nil
+func TestRestListRejectsIncompletePages(t *testing.T) {
+	items := make([]any, restPerPage)
+	for i := range items {
+		items[i] = restIssueItem(i+1, "open", "")
+	}
+	for name, out := range map[string]string{
+		"blank": "", "whitespace": " \n\t", "null": " null\n", "malformed": "[", "object": "{}",
+	} {
+		for _, badPage := range []int{1, 2} {
+			t.Run(fmt.Sprintf("%s/page_%d", name, badPage), func(t *testing.T) {
+				calls := routeGH(t, func(args []string) (string, error) {
+					if restQuery(t, args[1]).Get("page") == strconv.Itoa(badPage) {
+						return out, nil
+					}
+					return restPage(t, args[1], items), nil
+				})
+				got, err := ListAllIssues(context.Background(), "o", "r")
+				if got != nil || !errors.Is(err, ErrIncomplete) {
+					t.Errorf("got %d issues, %v; want ErrIncomplete without issues", len(got), err)
+				}
+				if len(*calls) != badPage {
+					t.Errorf("got %d calls, want %d", len(*calls), badPage)
+				}
+			})
 		}
-		return restPage(t, args[1], items), nil
-	})
-	if got, err := ListAllIssues(context.Background(), "o", "r"); err == nil || got != nil {
-		t.Errorf("malformed late page = %d, %v; want error", len(got), err)
 	}
 }
 
@@ -262,7 +280,7 @@ func TestListOpenReleaseMilestonesPaginates(t *testing.T) {
 	if _, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}
-	routeGH(t, func([]string) (string, error) { return "", nil })
+	routeGH(t, func([]string) (string, error) { return "[]", nil })
 	if got, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err != nil || got != nil {
 		t.Errorf("empty = %v, %v", got, err)
 	}
@@ -325,20 +343,29 @@ func TestSubIssuesFollowsCursors(t *testing.T) {
 }
 
 func TestSubIssuesErrors(t *testing.T) {
+	const schemaError = "Field 'subIssues' doesn't exist on type 'Issue'"
 	tests := []struct {
-		name        string
-		out         string
-		err         error
-		unsupported bool
+		name string
+		out  string
+		err  error
+		want error
 	}{
-		{name: "unsupported exit", err: errors.New("gh: Field 'subIssues' doesn't exist on type 'Issue'"), unsupported: true},
-		{name: "unsupported body", out: `{"errors":[{"type":"undefinedField","message":"Field 'subIssues' doesn't exist on type 'Issue'"}]}`, unsupported: true},
+		{name: "unsupported exit", err: errors.New("gh: " + schemaError), want: ErrUnsupported},
+		{name: "unsupported exit with process status", err: errors.New("exit status 1: gh: " + schemaError + "\n"), want: ErrUnsupported},
+		{name: "mixed errors on exit", err: errors.New("exit status 1: gh: " + schemaError + "\ngh: API rate limit exceeded"), want: ErrIncomplete},
+		{name: "trailing error on same line", err: errors.New("exit status 1: gh: " + schemaError + "; gh: API rate limit exceeded"), want: ErrIncomplete},
+		{name: "canceled with schema error", err: fmt.Errorf("%w: exit status 1: gh: %s", context.Canceled, schemaError), want: context.Canceled},
+		{name: "deadline with schema error", err: fmt.Errorf("%w: exit status 1: gh: %s", context.DeadlineExceeded, schemaError), want: context.DeadlineExceeded},
+		{name: "unsupported body", out: `{"errors":[{"type":"undefinedField","message":"Field 'subIssues' doesn't exist on type 'Issue'"}]}`, want: ErrUnsupported},
+		{name: "unrelated undefined field", out: `{"errors":[{"type":"undefinedField","message":"Field 'state' doesn't exist on type 'Issue'"}]}`, want: ErrIncomplete},
+		{name: "mixed errors", out: `{"errors":[{"message":"Field 'subIssues' doesn't exist on type 'Issue'"},{"message":"API rate limit exceeded"}]}`, want: ErrIncomplete},
+		{name: "trailing error in JSON message", out: `{"errors":[{"message":"Field 'subIssues' doesn't exist on type 'Issue'; API rate limit exceeded"}]}`, want: ErrIncomplete},
 		{name: "transient", err: errors.New("HTTP 502")},
-		{name: "rate limit", out: `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`},
-		{name: "missing cursor", out: `{"data":{"repository":{"issue":{"subIssues":{"pageInfo":{"hasNextPage":true},"nodes":[]}}}}}`},
-		{name: "no data", out: `{"data":null}`},
-		{name: "missing issue", out: `{"data":{"repository":{"issue":null}}}`},
-		{name: "malformed", out: `{`},
+		{name: "rate limit", out: `{"errors":[{"type":"RATE_LIMITED","message":"API rate limit exceeded"}]}`, want: ErrIncomplete},
+		{name: "missing cursor", out: `{"data":{"repository":{"issue":{"subIssues":{"pageInfo":{"hasNextPage":true},"nodes":[]}}}}}`, want: ErrIncomplete},
+		{name: "no data", out: `{"data":null}`, want: ErrIncomplete},
+		{name: "missing issue", out: `{"data":{"repository":{"issue":null}}}`, want: ErrIncomplete},
+		{name: "malformed", out: `{`, want: ErrIncomplete},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -347,8 +374,14 @@ func TestSubIssuesErrors(t *testing.T) {
 			if err == nil || got != nil {
 				t.Fatalf("got %v, %v; want error", got, err)
 			}
-			if errors.Is(err, ErrUnsupported) != tc.unsupported {
-				t.Errorf("errors.Is(ErrUnsupported) = %v for %v", !tc.unsupported, err)
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Errorf("err = %v, want %v", err, tc.want)
+			}
+			if !errors.Is(tc.want, ErrUnsupported) && errors.Is(err, ErrUnsupported) {
+				t.Errorf("err = %v, unexpectedly wraps ErrUnsupported", err)
+			}
+			if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Errorf("err = %v, want original error %v preserved", err, tc.err)
 			}
 		})
 	}
@@ -436,6 +469,9 @@ func TestNextWorkableIssuesDefersOnIncompleteBlockers(t *testing.T) {
 		{name: "missing cursor", resp: func() (string, error) {
 			return blockedByPage(`{"pageInfo":{"hasNextPage":true},"nodes":[]}`), nil
 		}, want: []int{2}},
+		{name: "missing nodes", resp: func() (string, error) {
+			return blockedByPage(`{"pageInfo":{"hasNextPage":false}}`), nil
+		}, want: []int{2}},
 		{name: "graphql error", resp: func() (string, error) {
 			return `{"errors":[{"message":"Something went wrong"}]}`, nil
 		}, want: []int{2}},
@@ -497,8 +533,11 @@ func claimsRoute(t *testing.T, pages map[string]string, refs map[string]string) 
 }
 
 func prNode(n int, body, branch, refs string) string {
-	return fmt.Sprintf(`{"number":%d,"url":"https://github.com/o/r/pull/%d","body":%q,"headRefName":%q,"closingIssuesReferences":%s}`,
-		n, n, body, branch, refs)
+	pr := fmt.Sprintf(`{"number":%d,"url":"https://github.com/o/r/pull/%d","body":%q,"headRefName":%q`, n, n, body, branch)
+	if refs != "" {
+		pr += `,"closingIssuesReferences":` + refs
+	}
+	return pr + "}"
 }
 
 func prPage(conn string) string {
@@ -511,7 +550,10 @@ func prPage(conn string) string {
 func TestOpenPRClaimedIssuesLatePages(t *testing.T) {
 	pages := map[string]string{
 		"": prPage(connPage("pr2",
-			prNode(30, "", "misc", connPage("r2", node("o/r", 1, "OPEN"), node("other/repo", 2, "OPEN"))),
+			prNode(30, "", "misc", connPage("r2",
+				`{"number":1,"repository":{"nameWithOwner":"o/r"}}`,
+				`{"number":2,"repository":{"nameWithOwner":"other/repo"}}`,
+			)),
 		)),
 		"pr2": prPage(connPage("",
 			prNode(31, "", "feat/issue-77-late", connPage("")),
@@ -520,7 +562,7 @@ func TestOpenPRClaimedIssuesLatePages(t *testing.T) {
 	}
 	refs := map[string]string{
 		"30@r2": `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":` +
-			connPage("", node("o/r", 40, "OPEN")) + `}}}}`,
+			connPage("", `{"number":40,"repository":{"nameWithOwner":"o/r"}}`) + `}}}}`,
 	}
 	claimsRoute(t, pages, refs)
 	got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
@@ -564,6 +606,129 @@ func TestOpenPRClaimedIssuesIncomplete(t *testing.T) {
 			got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
 			if err == nil || got != nil {
 				t.Errorf("got %v, %v; want error without claims", got, err)
+			}
+		})
+	}
+}
+
+// fieldObject puts a connection in an object. An empty value omits the field.
+func fieldObject(field, value string) string {
+	if value == "" {
+		return "{}"
+	}
+	return fmt.Sprintf(`{%q:%s}`, field, value)
+}
+
+func incompleteConnectionPages() map[string]string {
+	return map[string]string{
+		"missing connection":    "",
+		"null connection":       "null",
+		"malformed connection":  "[]",
+		"missing pageInfo":      `{"nodes":[]}`,
+		"null pageInfo":         `{"pageInfo":null,"nodes":[]}`,
+		"missing hasNextPage":   `{"pageInfo":{},"nodes":[]}`,
+		"null hasNextPage":      `{"pageInfo":{"hasNextPage":null},"nodes":[]}`,
+		"malformed hasNextPage": `{"pageInfo":{"hasNextPage":"false"},"nodes":[]}`,
+		"missing nodes":         `{"pageInfo":{"hasNextPage":false}}`,
+		"null nodes":            `{"pageInfo":{"hasNextPage":false},"nodes":null}`,
+		"malformed nodes":       `{"pageInfo":{"hasNextPage":false},"nodes":{}}`,
+		"null node":             connPage("", "null"),
+	}
+}
+
+func TestOpenPRClaimedIssuesRejectsIncompleteConnections(t *testing.T) {
+	tests := incompleteConnectionPages()
+	tests["missing PR claim text"] = connPage("", `{"number":2,"url":"u","headRefName":"issue-9","closingIssuesReferences":`+connPage("")+`}`)
+	tests["missing PR headRefName"] = connPage("", `{"number":2,"url":"u","body":"Fixes #9","closingIssuesReferences":`+connPage("")+`}`)
+	tests["missing PR url"] = connPage("", `{"number":2,"body":"Fixes #9","headRefName":"issue-9","closingIssuesReferences":`+connPage("")+`}`)
+	tests["blank PR url"] = connPage("", `{"number":2,"url":" ","body":"Fixes #9","headRefName":"issue-9","closingIssuesReferences":`+connPage("")+`}`)
+	for name, page := range tests {
+		for _, cursor := range []string{"", "p2"} {
+			t.Run(fmt.Sprintf("%s/cursor_%q", name, cursor), func(t *testing.T) {
+				pages := map[string]string{"": prPage(connPage("p2", prNode(1, "Fixes #8", "x", connPage(""))))}
+				pages[cursor] = `{"data":{"repository":` + fieldObject("pullRequests", page) + `}}`
+				claimsRoute(t, pages, nil)
+				got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+				if got != nil || !errors.Is(err, ErrIncomplete) {
+					t.Errorf("got %v, %v; want ErrIncomplete without claims", got, err)
+				}
+			})
+		}
+	}
+}
+
+func TestOpenPRClaimedIssuesRejectsIncompleteClosingReferences(t *testing.T) {
+	tests := incompleteConnectionPages()
+	tests["missing issue number"] = connPage("", `{"repository":{"nameWithOwner":"o/r"}}`)
+	tests["missing issue repository"] = connPage("", `{"number":10}`)
+	for name, page := range tests {
+		t.Run(name+"/first", func(t *testing.T) {
+			calls := claimsRoute(t, map[string]string{
+				"": prPage(connPage("", prNode(30, "Fixes #8", "issue-9", page))),
+			}, nil)
+			got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+			if got != nil || !errors.Is(err, ErrIncomplete) || len(*calls) != 1 {
+				t.Errorf("got %v, %v after %d calls; want ErrIncomplete without claims after one call", got, err, len(*calls))
+			}
+		})
+		t.Run(name+"/later", func(t *testing.T) {
+			calls := claimsRoute(t, map[string]string{
+				"": prPage(connPage("", prNode(30, "Fixes #8", "issue-9",
+					connPage("r2", `{"number":7,"repository":{"nameWithOwner":"o/r"}}`)))),
+			}, map[string]string{
+				"30@r2": `{"data":{"repository":{"pullRequest":` + fieldObject("closingIssuesReferences", page) + `}}}`,
+			})
+			got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+			if got != nil || !errors.Is(err, ErrIncomplete) || len(*calls) != 2 {
+				t.Errorf("got %v, %v after %d calls; want ErrIncomplete without claims after two calls", got, err, len(*calls))
+			}
+		})
+	}
+}
+
+func TestNativeIssueRelationshipsRejectIncompletePages(t *testing.T) {
+	tests := incompleteConnectionPages()
+	tests["missing issue state"] = connPage("", `{"number":12,"repository":{"nameWithOwner":"o/r"}}`)
+	tests["invalid issue state"] = connPage("", node("o/r", 12, "UNKNOWN"))
+	tests["missing issue repository"] = connPage("", `{"number":12,"state":"OPEN"}`)
+	for _, field := range []string{"blockedBy", "subIssues"} {
+		for name, page := range tests {
+			t.Run(field+"/"+name, func(t *testing.T) {
+				routeGH(t, func(args []string) (string, error) {
+					if argValue(args, "endCursor") == "" {
+						return `{"data":{"repository":{"issue":` + fieldObject(field, connPage("p2", node("o/r", 11, "CLOSED"))) + `}}}`, nil
+					}
+					return `{"data":{"repository":{"issue":` + fieldObject(field, page) + `}}}`, nil
+				})
+				got, err := issueConnection(context.Background(), "o", "r", 9, field)
+				if got != nil || !errors.Is(err, ErrIncomplete) {
+					t.Errorf("got %v, %v; want ErrIncomplete without issues", got, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSubIssuesRejectsUnsupportedErrorAfterFirstPage(t *testing.T) {
+	tests := []struct {
+		name string
+		out  string
+		err  error
+	}{
+		{name: "exit error", err: errors.New("gh: Field 'subIssues' doesn't exist on type 'Issue'")},
+		{name: "JSON error", out: `{"errors":[{"message":"Field 'subIssues' doesn't exist on type 'Issue'"}]}`},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			routeGH(t, func(args []string) (string, error) {
+				if argValue(args, "endCursor") == "" {
+					return `{"data":{"repository":{"issue":{"subIssues":` + connPage("p2", node("o/r", 11, "CLOSED")) + `}}}}`, nil
+				}
+				return tc.out, tc.err
+			})
+			got, err := SubIssues(context.Background(), "o", "r", 9)
+			if got != nil || !errors.Is(err, ErrIncomplete) || errors.Is(err, ErrUnsupported) {
+				t.Errorf("got %v, %v; want ErrIncomplete without issues", got, err)
 			}
 		})
 	}
