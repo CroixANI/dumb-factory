@@ -228,6 +228,25 @@ Every coder and reviewer invocation reserves its own private file (`0600`, direc
 
 Only a bounded stdout prefix (16 MiB, used for structured parsing) and stderr tail (64 KiB) are kept in memory. A larger final payload fails validation. When the transcript cannot be created or written, `dumb-factory` logs a warning, keeps draining the harness output and continues the run.
 
+### Provider quota pauses
+
+When the configured harness reports a verified usage limit, `dumb-factory` pauses that provider for the whole process instead of retrying. The pause is shared by every slot and role (implementation, review, fix, conflict repair and archive) and never switches to another provider or credential. Only confirmed failures count: model text or a throttled GitHub call that merely mentions a rate limit is ignored. Claude is the only harness with a verified detector today; `agy` and `codex` failures follow the ordinary error path.
+
+**Continuous mode.**
+- Each pause event is one log line, `harness quota pause`, with `event`, `provider`, `role`, `reason`, `observed_at` (UTC), and `next_attempt` and `reset_at` when known. `event` is `paused`, `deadline_extended` (a later reset moved the deadline), `probe` (one waiting call was admitted to test recovery) or `recovered` (the probe succeeded). Two slots on the same quota window produce one `paused` line.
+- The deadline is the provider's reported reset. Without a credible reset the factory retries after 5 minutes, doubling to a cap of 1 hour.
+- At the deadline exactly one call probes. Other callers keep waiting. A failed probe extends the pause, and a successful one releases all waiters on the same provider.
+- Implementation workers keep their slot, issue claim, branch and worktree with any uncommitted edits. After the pause they recheck that the issue is still open and unclaimed, then continue with an instruction to inspect the existing work first. Review and fix rounds and conflict repairs resume without spending a round or repair. Archive work rechecks the milestone before resuming.
+- New dispatch and idle reconciliation stop while the coder provider is paused (`dispatch paused: coder provider quota`, then `dispatch resumed after quota pause`). PR merge monitoring continues.
+- `Ctrl+C` or `SIGTERM` ends every wait promptly and runs the normal cleanup without another harness call.
+- The pause lives in memory. Restarting `dumb-factory` loses the timer, so the next call simply tests the provider again.
+
+**`--once`.** The batch never waits for the reset. The first verified quota failure marks the provider exhausted, later calls to it (including idle reconciliation) are skipped, other work drains, and the run exits `1`. The last line lists `quota_exhausted=<provider>@<reset>`.
+
+**Privacy.** Events and operator logs contain only the fields above. Raw harness output, prompts and transcript paths stay in the local per-run logs.
+
+**Offline regression.** `go test -race -run TestTwoSlot .` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network, and covers one shared deadline, one probe at a time, a deadline extension, recovery on the same provider and event sanitization.
+
 ### Common issues
 
 - **`403 Resource not accessible by personal access token` on `gh issue list`**: add `Issues: Read and write` to your GitHub PAT.
