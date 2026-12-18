@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	"dumb-factory/internal/runner"
@@ -11,17 +12,18 @@ import (
 
 var errPRWriteBlocked = errors.New("published PR is not eligible for automated writes")
 
-// publishedPR is the identity and stage owned by the current worker. Only
-// recovered Ready PRs depend on the presence of factory attribution.
+// publishedPR is the identity and stage owned by the current worker.
+// Recovered PRs also pin the complete label set that proved attribution.
 type publishedPR struct {
 	repo, url, branch string
-	draft, attributed bool
+	draft             bool
+	recoveredLabels   map[string]struct{}
 }
 
 func (p publishedPR) admit(s runner.PRSnapshot, head string) error {
 	repo, number, err := runner.ParsePRURL(p.url)
 	if err != nil || !strings.EqualFold(repo, p.repo) ||
-		!s.URLVerified || s.Number != number || !matchesPRURL(p.repo, number, s.URL) {
+		!s.URLVerified || s.Number != number || !matchesIdlePR(p.repo, number, s.URL) {
 		return fmt.Errorf("%w: PR identity unverified", errPRWriteBlocked)
 	}
 	if s.IsMerged() {
@@ -46,12 +48,13 @@ func (p publishedPR) admit(s runner.PRSnapshot, head string) error {
 			return fmt.Errorf("%w: unnamed label", errPRWriteBlocked)
 		}
 	}
-	if !archiveBranchMatchesMilestone(s.HeadRefName, s.MilestoneNumber) {
+	if !idleArchiveMatchesMilestone(s.HeadRefName, s.MilestoneNumber) {
 		return fmt.Errorf("%w: archive branch and milestone do not match", errPRWriteBlocked)
 	}
-	if p.attributed {
-		if _, ok := idleRepairLabels(s.Labels); !ok {
-			return fmt.Errorf("%w: factory attribution missing", errPRWriteBlocked)
+	if p.recoveredLabels != nil {
+		labels, attributed := idleRepairLabels(s.Labels)
+		if !attributed || !maps.Equal(labels, p.recoveredLabels) {
+			return fmt.Errorf("%w: recovered PR labels changed", errPRWriteBlocked)
 		}
 	}
 	if !strings.EqualFold(s.HeadSHA, head) {
@@ -60,6 +63,24 @@ func (p publishedPR) admit(s runner.PRSnapshot, head string) error {
 		return &runner.HeadMismatchError{URL: p.url, Published: s.HeadSHA, Local: head}
 	}
 	return nil
+}
+
+// escalationHead verifies a fresh snapshot and returns the head it admitted.
+// A report can describe an external change after the other checks pass.
+func (p publishedPR) escalationHead(ctx context.Context, read func(context.Context, string, string) (runner.PRSnapshot, error), head string, allowExternal bool) (string, error) {
+	snap, err := readPRSnapshot(ctx, p, read)
+	if err != nil {
+		return "", err
+	}
+	if head == "" {
+		head = snap.HeadSHA
+	}
+	err = p.admit(snap, head)
+	var mismatch *runner.HeadMismatchError
+	if allowExternal && errors.As(err, &mismatch) {
+		err = nil
+	}
+	return snap.HeadSHA, err
 }
 
 // readPRSnapshot honors cancellation even if the snapshot reader succeeds.

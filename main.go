@@ -219,6 +219,7 @@ func run() int {
 	repair.tele = tele
 	recoveredRepair := *repair
 	recoveredRepair.attributed = true
+	recoveredRepair.report = newConflictReporter(logger, runner.FetchPRSnapshot, runner.CommentPR, runner.AddPRLabel)
 
 	merged := make(map[int]int)
 	p := &pool{
@@ -250,9 +251,7 @@ func run() int {
 		},
 		snapshot: runner.FetchPRSnapshot,
 		repair:   recoveredRepair.repair,
-		report: func(ctx context.Context, prURL string, reason escalationReason) {
-			escalateConflict(ctx, logger, cfg.Repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
-		},
+		report:   recoveredRepair.report,
 	}
 	idle := []func(context.Context) idleResult{reconciler.onIdle}
 	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair, gate); lm.enabled() {
@@ -934,7 +933,8 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return workFailed
 	default:
 		if suppliedPR != nil {
-			escalateConflict(ctx, logger, w.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
+			report := newConflictReporter(logger, repairer.snapshot, runner.CommentPR, runner.AddPRLabel)
+			report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
 			return workEscalated
 		}
 		logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
@@ -1074,6 +1074,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 // returned to Draft and reviewed again before Ready.
 func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
 	repo := w.cfg.Repo
+	report := newConflictReporter(logger, repairer.snapshot, runner.CommentPR, runner.AddPRLabel)
 	return &mergeMonitor{
 		repo:   repo,
 		prURL:  prURL,
@@ -1098,7 +1099,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			return action
 		},
 		report: func(ctx context.Context, reason escalationReason) {
-			escalateConflict(ctx, logger, repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
+			report(ctx, repairer.publication(), repairer.expectedHead, reason)
 		},
 	}
 }

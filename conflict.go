@@ -112,8 +112,8 @@ type conflictRepairer struct {
 	prURL string
 	// draft is the expected stage of the published PR.
 	draft bool
-	// attributed requires an agent label when recovering a Ready PR.
-	attributed bool
+	// recoveredLabels pins attribution for a recovered PR.
+	recoveredLabels map[string]struct{}
 	// subject describes the work in the coder prompt.
 	subject string
 	// workflowPrompt is the original workflow prompt prepended for context.
@@ -370,7 +370,7 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 }
 
 func (r *conflictRepairer) publication() publishedPR {
-	return publishedPR{repo: r.repo, url: r.prURL, branch: r.branch, draft: r.draft, attributed: r.attributed}
+	return publishedPR{repo: r.repo, url: r.prURL, branch: r.branch, draft: r.draft, recoveredLabels: r.recoveredLabels}
 }
 
 func (r *conflictRepairer) publishedCheckResult(ctx context.Context, head string, err error) gateResult {
@@ -714,6 +714,34 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 	r.waitProvider = g.waitAvailable
 	r.revalidate = revalidate
 	return r
+}
+
+// conflictReporter reports whether an escalation passed admission and was
+// attempted. A skipped report can be reconsidered on a later idle pass.
+type conflictReporter func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool
+
+func newConflictReporter(logger *slog.Logger,
+	read func(context.Context, string, string) (runner.PRSnapshot, error),
+	comment func(context.Context, string, string, string) error,
+	addLabel func(context.Context, string, string, string) error,
+) conflictReporter {
+	return func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool {
+		if !runner.IsFullCommitSHA(head) || reason == prWriteBlocked {
+			return false
+		}
+		reportedHead, err := pr.escalationHead(ctx, read, head, reason == conflictUnsafe)
+		if err != nil {
+			logger.Warn("conflict escalation blocked", "pr_url", pr.url, "err", err)
+			return false
+		}
+		escalateConflict(ctx, logger, pr.repo, pr.url, reason, comment, func(ctx context.Context, repo, url, label string) error {
+			if _, err := pr.escalationHead(ctx, read, reportedHead, false); err != nil {
+				return err
+			}
+			return addLabel(ctx, repo, url, label)
+		})
+		return true
+	}
 }
 
 // escalateConflict reports on prURL that automated conflict handling stopped

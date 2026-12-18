@@ -346,7 +346,10 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		},
 		sleep:  func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 		repair: published.repair,
-		report: func(_ context.Context, _ string, reason escalationReason) { reports = append(reports, reason) },
+		report: func(_ context.Context, _ publishedPR, _ string, reason escalationReason) bool {
+			reports = append(reports, reason)
+			return true
+		},
 	}
 	for attempt := 2; attempt <= maxConflictRepairs; attempt++ {
 		e.conflicts[e.head] = true
@@ -419,7 +422,10 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 			return idleSnapshot(pr, "CONFLICTING"), nil
 		},
 		repair: p.repair,
-		report: func(_ context.Context, _ string, reason escalationReason) { reports = append(reports, reason) },
+		report: func(_ context.Context, _ publishedPR, _ string, reason escalationReason) bool {
+			reports = append(reports, reason)
+			return true
+		},
 	}
 	res := c.onIdle(ctx)
 	state := registry.acquire(s.URL)
@@ -682,7 +688,10 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 			repaired = append(repaired, s.URL)
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
-		report: func(_ context.Context, url string, _ escalationReason) { reported = append(reported, url) },
+		report: func(_ context.Context, pr publishedPR, _ string, _ escalationReason) bool {
+			reported = append(reported, pr.url)
+			return true
+		},
 	}
 	res := c.onIdle(context.Background())
 	if !res.changed || res.failed {
@@ -714,7 +723,10 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictRepairsExhausted}, nil
 		},
-		report: func(_ context.Context, _ string, r escalationReason) { reported = append(reported, r) },
+		report: func(_ context.Context, _ publishedPR, _ string, r escalationReason) bool {
+			reported = append(reported, r)
+			return true
+		},
 	}
 	if res := c.onIdle(context.Background()); !res.failed || len(reported) != 1 {
 		t.Fatalf("res=%+v reported=%v", res, reported)
@@ -778,8 +790,9 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 					return idleSnapshot(pr, "CONFLICTING"), nil
 				},
 				repair: published.repair,
-				report: func(context.Context, string, escalationReason) {
+				report: func(context.Context, publishedPR, string, escalationReason) bool {
 					t.Error("attempted to report repair after shutdown")
+					return true
 				},
 			}
 			p := newTestPool(&fakeGitHub{}, 1, true, nil)

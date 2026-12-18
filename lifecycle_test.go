@@ -688,11 +688,14 @@ set -eu
 printf '%s %s\n' "$1" "$2" >> "$ARCHIVE_CALLS"
 case "$1 $2" in
   "pr view")
-    if [ -f "$ARCHIVE_COMMENTED" ] && [ -n "$ARCHIVE_AFTER_COMMENT" ]; then
+    if [ -n "$ARCHIVE_TERMINAL" ] && [ -f "$ARCHIVE_VIEWED" ]; then
+      printf '%s\n' "$ARCHIVE_TERMINAL"
+    elif [ -f "$ARCHIVE_COMMENTED" ] && [ -n "$ARCHIVE_AFTER_COMMENT" ]; then
       printf '%s\n' "$ARCHIVE_AFTER_COMMENT"
     else
       printf '%s\n' "$ARCHIVE_SNAPSHOT"
-    fi ;;
+    fi
+    : > "$ARCHIVE_VIEWED" ;;
   "pr comment") : > "$ARCHIVE_COMMENTED" ;;
   "label list") printf '[]\n' ;;
   "label create"|"pr edit") ;;
@@ -713,13 +716,17 @@ esac
 		name         string
 		duringRepair string
 		afterComment string
+		draft        bool
 		wantCalls    string
 	}{
 		{name: "eligible for both writes", wantCalls: "pr view\npr view\npr comment\npr view\nlabel list\nlabel create\npr edit\n"},
 		{name: "manual hold added during repair", duringRepair: snapshotJSON(2, held), wantCalls: "pr view\npr view\n"},
 		{name: "milestone changed during repair", duringRepair: snapshotJSON(3, attributed), wantCalls: "pr view\npr view\n"},
 		{name: "attribution removed during repair", duringRepair: snapshotJSON(2, "[]"), wantCalls: "pr view\npr view\n"},
+		{name: "attribution replaced during repair", duringRepair: snapshotJSON(2, `[{"name":"agent:codex"}]`), wantCalls: "pr view\npr view\n"},
 		{name: "hold added after comment", afterComment: snapshotJSON(2, held), wantCalls: "pr view\npr view\npr comment\npr view\n"},
+		{name: "attribution replaced after comment", afterComment: snapshotJSON(2, `[{"name":"agent:codex"}]`), wantCalls: "pr view\npr view\npr comment\npr view\n"},
+		{name: "recovered Draft is observed until merge", draft: true, wantCalls: "pr view\npr view\n"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -730,8 +737,17 @@ esac
 			t.Setenv("PATH", dir)
 			t.Setenv("ARCHIVE_CALLS", calls)
 			t.Setenv("ARCHIVE_COMMENTED", filepath.Join(dir, "commented"))
-			t.Setenv("ARCHIVE_SNAPSHOT", verified)
+			t.Setenv("ARCHIVE_VIEWED", filepath.Join(dir, "viewed"))
 			t.Setenv("ARCHIVE_AFTER_COMMENT", tt.afterComment)
+			initial, terminal := verified, ""
+			wantOutcome, wantAttempts := runner.PRClosed, 1
+			if tt.draft {
+				initial = strings.Replace(verified, `"isDraft":false`, `"isDraft":true`, 1)
+				terminal = strings.Replace(verified, `"state":"OPEN"`, `"state":"MERGED"`, 1)
+				wantOutcome, wantAttempts = runner.PRMerged, 0
+			}
+			t.Setenv("ARCHIVE_SNAPSHOT", initial)
+			t.Setenv("ARCHIVE_TERMINAL", terminal)
 			e := newRepairEnv(pr.HeadSHA, pr.HeadSHA)
 			e.coderBranch, e.publishedBranch = pr.Branch, pr.Branch
 			e.coderErr = errors.New("repair failed")
@@ -749,16 +765,21 @@ esac
 				newRepairer: func(_, _, prURL, _, _ string, _ *slog.Logger) *conflictRepairer {
 					r := e.repairer(prURL)
 					r.branch = pr.Branch
+					r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+						s, err := e.snapshot(ctx, repo, url)
+						s.Labels = []string{"agent:claude"}
+						return s, err
+					}
 					return r
 				},
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			ctx, cancel := context.WithTimeout(context.Background(), minMonitorRetry+5*time.Second)
 			defer cancel()
-			if got := waitForArchiveMerge(ctx, "o/r", pr, time.Minute, discardLogger(), newPRRegistry(), repair); got != runner.PRClosed {
-				t.Errorf("archive wait = %v, want escalation", got)
+			if got := waitForArchiveMerge(ctx, "o/r", pr, time.Millisecond, discardLogger(), newPRRegistry(), repair); got != wantOutcome {
+				t.Errorf("archive wait = %v, want %v", got, wantOutcome)
 			}
-			if len(e.coderPrompts) != 1 || len(e.pushes) != 0 {
-				t.Errorf("coder attempts = %d, pushes = %v, want one failed repair and no push", len(e.coderPrompts), e.pushes)
+			if len(e.coderPrompts) != wantAttempts || len(e.pushes) != 0 {
+				t.Errorf("coder attempts = %d, pushes = %v, want %d attempts and no push", len(e.coderPrompts), e.pushes, wantAttempts)
 			}
 			raw, err := os.ReadFile(calls)
 			if err != nil {

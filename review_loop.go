@@ -315,10 +315,11 @@ func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, 
 }
 
 func (l *reviewLoop) publication() publishedPR {
-	return publishedPR{
-		repo: l.repo, url: l.prURL, branch: l.branch, draft: true,
-		attributed: l.conflicts != nil && l.conflicts.attributed,
+	pr := publishedPR{repo: l.repo, url: l.prURL, branch: l.branch, draft: true}
+	if l.conflicts != nil {
+		pr.recoveredLabels = l.conflicts.recoveredLabels
 	}
+	return pr
 }
 
 func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head string) error {
@@ -558,24 +559,14 @@ func reviewFixResume(publishedSHA string) string {
 func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
 	l.escalation = reason
 	pr := l.publication()
-	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
-	if ctx.Err() != nil {
-		if l.handedOff() {
-			return reviewCanceled
-		}
-		return reviewEscalated
+	head := ""
+	if l.conflicts != nil {
+		head = l.conflicts.expectedHead
 	}
-	if err == nil {
-		// An eligible PR can receive a report about its changed head.
-		err = pr.admit(snap, snap.HeadSHA)
-	}
-	if outcome, ok := reviewEnded(err); ok {
-		return outcome
-	}
-	if err != nil {
-		logger.Warn("PR cannot be verified for review escalation", "err", err)
-		l.writeFailed = true
-		return reviewEscalated
+	allowExternal := reason == headUnverified || reason == headChanged || reason == pauseHeadMoved || reason == conflictUnsafe
+	reportedHead, err := pr.escalationHead(ctx, l.snapshot, head, allowExternal)
+	if ctx.Err() != nil || err != nil {
+		return l.escalationBlocked(ctx, logger, err)
 	}
 	note := fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
@@ -590,18 +581,29 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 			l.writeFailed = true
 		}
 	}
-	if ctx.Err() == nil {
-		if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel); err != nil {
-			if l.handedOff() && errors.Is(err, context.Canceled) {
-				return reviewCanceled
-			}
-			logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
-			l.writeFailed = true
+	if _, err := pr.escalationHead(ctx, l.snapshot, reportedHead, false); ctx.Err() != nil || err != nil {
+		return l.escalationBlocked(ctx, logger, err)
+	}
+	if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel); err != nil {
+		if l.handedOff() && errors.Is(err, context.Canceled) {
+			return reviewCanceled
 		}
-	} else if l.handedOff() {
-		return reviewCanceled
+		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
+		l.writeFailed = true
 	}
 	logger.Warn("automated review stopped; leaving Draft PR open", "reason", reason)
+	return reviewEscalated
+}
+
+func (l *reviewLoop) escalationBlocked(ctx context.Context, logger *slog.Logger, err error) reviewOutcome {
+	if ctx.Err() != nil && l.handedOff() {
+		return reviewCanceled
+	}
+	l.writeFailed = true
+	if outcome, ok := reviewEnded(err); ok {
+		return outcome
+	}
+	logger.Warn("PR cannot be verified for review escalation", "err", err)
 	return reviewEscalated
 }
 

@@ -40,8 +40,9 @@ func assertIdleRepairDeferred(t *testing.T, pr github.PullRequest, sleeps int, s
 			t.Fatal("repair invoked for an ineligible PR")
 			return conflictAction{}, nil
 		},
-		report: func(context.Context, string, escalationReason) {
+		report: func(context.Context, publishedPR, string, escalationReason) bool {
 			t.Fatal("ineligible PR was escalated")
+			return true
 		},
 	}
 	if res := c.onIdle(context.Background()); res.changed || res.failed {
@@ -191,8 +192,9 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 					t.Fatal("repair invoked on an externally changed head")
 					return conflictAction{}, nil
 				},
-				report: func(_ context.Context, _ string, reason escalationReason) {
+				report: func(_ context.Context, _ publishedPR, _ string, reason escalationReason) bool {
 					reports = append(reports, reason)
+					return true
 				},
 			}
 			wantReports, wantReads, wantWaits := 1, 1, 0
@@ -232,8 +234,9 @@ func TestConflictReconcilerRemembersExternalHeadWhenLabelsChange(t *testing.T) {
 			t.Fatal("repair invoked on an externally changed head")
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ string, reason escalationReason) {
+		report: func(_ context.Context, _ publishedPR, _ string, reason escalationReason) bool {
 			reports = append(reports, reason)
+			return true
 		},
 	}
 
@@ -277,8 +280,9 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 					t.Fatal("idle reconciliation invoked repair")
 					return conflictAction{}, nil
 				},
-				report: func(context.Context, string, escalationReason) {
+				report: func(context.Context, publishedPR, string, escalationReason) bool {
 					t.Fatal("idle reconciliation escalated before mergeability was known")
+					return true
 				},
 			}
 			if res := c.onIdle(context.Background()); res.changed || res.failed {
@@ -339,8 +343,9 @@ func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
 			repairs++
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ string, reason escalationReason) {
+		report: func(_ context.Context, _ publishedPR, _ string, reason escalationReason) bool {
 			reports = append(reports, reason)
+			return true
 		},
 	}
 

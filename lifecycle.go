@@ -839,12 +839,18 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 		},
 	}
 	if ownsPR {
+		archiveRepair := *repair
+		archiveRepair.attributed = !pr.PublishedByHost
+		var recoveredLabels map[string]struct{}
 		mon.onConflict = func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
 			if !archiveRepairEligible(pr, snap) {
 				logger.Debug("lifecycle: archive PR is not eligible for conflict repair", "pr_url", pr.URL)
 				return conflictAction{}
 			}
-			action, err := repair.repair(ctx, snap, state)
+			if archiveRepair.attributed {
+				recoveredLabels, _ = idleRepairLabels(snap.Labels)
+			}
+			action, err := archiveRepair.repair(ctx, snap, state)
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", pr.URL, "err", err)
 			}
@@ -859,7 +865,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 			return action
 		}
 		mon.report = func(ctx context.Context, reason escalationReason) {
-			reportArchiveConflict(ctx, logger, repo, pr, state.expectedHead, reason)
+			reportArchiveConflict(ctx, logger, repo, pr, state.expectedHead, recoveredLabels, reason)
 		}
 	}
 	return mon.run(ctx).toPROutcome()
@@ -877,16 +883,23 @@ func archiveRepairEligible(pr github.ArchivePR, snap runner.PRSnapshot) bool {
 }
 
 // reportArchiveConflict rechecks admission separately for each escalation write.
-func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, reason escalationReason) {
+func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, recoveredLabels map[string]struct{}, reason escalationReason) {
+	if !pr.PublishedByHost && recoveredLabels == nil {
+		return
+	}
+	publication := publishedPR{repo: repo, url: pr.URL, branch: pr.Branch, recoveredLabels: recoveredLabels}
 	check := func(ctx context.Context) error {
-		snap, err := runner.FetchPRSnapshot(ctx, repo, pr.URL)
+		snap, err := readPRSnapshot(ctx, publication, runner.FetchPRSnapshot)
 		if err != nil {
 			return err
 		}
 		if err := verifyArchiveSnapshot(pr, snap, head); err != nil {
 			return err
 		}
-		if !archiveRepairEligible(pr, snap) || !snap.Conflicting() {
+		if err := publication.admit(snap, head); err != nil {
+			return err
+		}
+		if !snap.Conflicting() {
 			return errors.New("archive PR is no longer eligible for conflict escalation")
 		}
 		return ctx.Err()
@@ -1057,6 +1070,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		if !archiveRepairEligible(supplied, snap) {
 			return supplied, nil
 		}
+		repairer.recoveredLabels, _ = idleRepairLabels(snap.Labels)
 		if !repairer.trackPR(a.registry, suppliedPR.URL, checkout.HeadSHA) {
 			return github.ArchivePR{}, fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", suppliedPR.URL)
 		}
@@ -1079,7 +1093,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 			return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
 		}
 		if suppliedPR != nil {
-			reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.failure)
+			reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.recoveredLabels, repairer.failure)
 		}
 		return github.ArchivePR{}, fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
 	}

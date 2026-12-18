@@ -131,6 +131,7 @@ type publishedRepair struct {
 	logger        *slog.Logger
 	attributed    bool
 	snapshot      func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	report        conflictReporter
 
 	// prepare checks branch out for PR number and returns the worktree, its
 	// head and a release function.
@@ -174,7 +175,14 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot, st
 	if ctx.Err() != nil {
 		return conflictAction{stop: true, outcome: monitorCanceled}, nil
 	}
-	pr := publishedPR{repo: p.repo, url: snap.URL, branch: snap.HeadRefName, attributed: p.attributed}
+	pr := publishedPR{repo: p.repo, url: snap.URL, branch: snap.HeadRefName}
+	if p.attributed {
+		labels, attributed := idleRepairLabels(snap.Labels)
+		if !attributed {
+			return conflictAction{}, errRepairSkipped
+		}
+		pr.recoveredLabels = labels
+	}
 	if err := pr.admit(snap, snap.HeadSHA); err != nil {
 		logger.Warn("PR is not eligible for conflict repair", "err", err)
 		if outcome, ok := endedPR(err); ok {
@@ -184,6 +192,19 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot, st
 			return conflictAction{}, errRepairSkipped
 		}
 		return conflictAction{stop: true, outcome: monitorEscalated}, nil
+	}
+	if p.report != nil {
+		defer func() {
+			if action.escalate == "" || err != nil || ctx.Err() != nil {
+				return
+			}
+			head := state.expectedHead
+			if head == "" {
+				head = snap.HeadSHA
+			}
+			p.report(ctx, pr, head, action.escalate)
+			action.escalate = ""
+		}()
 	}
 	if state.expectedHead != "" && !strings.EqualFold(state.expectedHead, snap.HeadSHA) {
 		logger.Error("conflicting PR head changed outside dumb-factory", "expected", state.expectedHead, "head", snap.HeadSHA)
@@ -244,13 +265,14 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot, st
 	r := p.newRepairer(dir, snap.HeadRefName, snap.URL, subject, wp, logger)
 	r.prURL = snap.URL
 	r.prRepairState = state
-	r.attributed = p.attributed
+	r.recoveredLabels = pr.recoveredLabels
 	newLoop := func() *reviewLoop {
 		return p.newReviewLoop(issue, wp, dir, snap.HeadRefName, snap.URL, logger)
 	}
 	action = resolvePublishedConflict(ctx, logger, r, review, p.draft, newLoop)
+	pr.draft = r.draft
 	if p.attributed && r.failure == prWriteBlocked {
-		return action, errRepairSkipped
+		return conflictAction{}, errRepairSkipped
 	}
 	return action, nil
 }
@@ -258,12 +280,9 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot, st
 // reportWorkspaceChange permits a handoff only if the PR is still eligible
 // after preparing its worktree. A different head is itself a handoff reason.
 func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slog.Logger, pr publishedPR) (conflictAction, error) {
-	snap, err := readPRSnapshot(ctx, pr, p.snapshot)
+	_, err := pr.escalationHead(ctx, p.snapshot, "", true)
 	if ctx.Err() != nil {
 		return conflictAction{stop: true, outcome: monitorCanceled}, nil
-	}
-	if err == nil {
-		err = pr.admit(snap, snap.HeadSHA)
 	}
 	if outcome, ok := endedPR(err); ok {
 		return conflictAction{stop: true, outcome: outcome}, nil
@@ -293,7 +312,7 @@ type conflictReconciler struct {
 	listOpen func(ctx context.Context) ([]github.PullRequest, error)
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
 	repair   func(ctx context.Context, snap runner.PRSnapshot, state *prRepairState) (conflictAction, error)
-	report   func(ctx context.Context, prURL string, reason escalationReason)
+	report   conflictReporter
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
 	// unknownRetry is the first delay between re-reads of a candidate whose
@@ -438,16 +457,15 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	if !eligibleForIdleRepair(pr, snap) {
 		return conflictAction{}, nil
 	}
+	labels, _ := idleRepairLabels(pr.Labels)
+	publication := publishedPR{repo: c.repo, url: pr.URL, branch: pr.HeadRef, recoveredLabels: labels}
 	if state.externalHead != "" {
 		// Record head changes even while mergeability settles. Report on
 		// GitHub only once a conflict is confirmed on an eligible PR.
 		if !snap.Conflicting() || state.externalHeadReported {
 			return conflictAction{}, nil
 		}
-		state.externalHeadReported = true
-		if c.report != nil && ctx.Err() == nil {
-			c.report(ctx, pr.URL, conflictUnsafe)
-		}
+		state.externalHeadReported = c.report == nil || c.report(ctx, publication, snap.HeadSHA, conflictUnsafe)
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
 	}
 	if !snap.MergeableKnown() {
@@ -472,7 +490,7 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		c.attempted[key] = snap.HeadSHA
 	}
 	if action.stop && action.escalate != "" && c.report != nil && ctx.Err() == nil {
-		c.report(ctx, pr.URL, action.escalate)
+		c.report(ctx, publication, snap.HeadSHA, action.escalate)
 	}
 	return action, nil
 }
