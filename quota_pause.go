@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -82,7 +83,7 @@ func newProviderGate(pauses *runner.PauseCoordinator, clock runner.Clock, once b
 
 // canonicalProvider maps a configured provider to the coordinator key.
 func canonicalProvider(p string) string {
-	return (&runner.SubprocessCoder{Provider: p}).EffectiveProvider()
+	return config.AgentConfig{Provider: p}.ResolvedCoder().Provider
 }
 
 // exhaustedErr returns the sticky --once quota error of provider, if any.
@@ -303,7 +304,7 @@ func (g *providerGate) gateReviewer(r *runner.SubprocessReviewer) runner.Reviewe
 	if g == nil {
 		return r
 	}
-	return gatedReviewer{gate: g, inner: r, provider: runner.NormalizeReviewerProvider(r.Provider, r.Binary)}
+	return gatedReviewer{gate: g, inner: r, provider: r.EffectiveProvider()}
 }
 
 // implementationResume is appended to the workflow prompt when an

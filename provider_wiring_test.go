@@ -18,70 +18,115 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// TestSwappedHarnessesWiredThroughWorkflows checks that issue, review-fix and
-// archive coders run on the configured coder provider independently of the
-// reviewer provider.
-func TestSwappedHarnessesWiredThroughWorkflows(t *testing.T) {
+func TestAgentSubprocessWiring(t *testing.T) {
 	cases := []struct {
-		name         string
-		coder        config.AgentConfig
-		reviewer     config.AgentConfig
-		wantCoder    string
-		wantBinary   string
-		wantReviewer string
+		name                             string
+		coder, reviewer                  config.AgentConfig
+		coderProvider, coderBinary       string
+		reviewerProvider, reviewerBinary string
 	}{
-		{"agy coder, claude reviewer", config.AgentConfig{Provider: "agy"}, config.AgentConfig{Provider: "claude"}, "antigravity", "agy", "claude"},
-		{"codex coder, agy reviewer", config.AgentConfig{Provider: "codex", Model: "gpt"}, config.AgentConfig{Provider: "antigravity"}, "codex", "codex", "antigravity"},
-		{"claude coder, codex reviewer", config.AgentConfig{Provider: "claude"}, config.AgentConfig{Provider: "codex"}, "claude", "claude", "codex"},
-		{"legacy string claude", config.AgentConfig{Provider: "claude", Binary: "claude"}, config.AgentConfig{Provider: "claude"}, "claude", "claude", "claude"},
-		{"custom executable path", config.AgentConfig{Binary: "/opt/bin/my-wrapper"}, config.AgentConfig{Provider: "claude"}, "claude", "/opt/bin/my-wrapper", "claude"},
-		{"agy binary path infers provider", config.AgentConfig{Binary: "/usr/local/bin/agy"}, config.AgentConfig{Provider: "claude"}, "antigravity", "/usr/local/bin/agy", "claude"},
+		{
+			"agy coder with claude reviewer",
+			config.AgentConfig{Provider: " AGY "}, config.AgentConfig{Provider: "claude"},
+			"antigravity", "agy", "claude", "claude",
+		},
+		{
+			"codex coder with agy reviewer",
+			config.AgentConfig{Provider: "codex"}, config.AgentConfig{Provider: "antigravity"},
+			"codex", "codex", "antigravity", "agy",
+		},
+		{
+			"claude coder with codex reviewer",
+			config.AgentConfig{Provider: "claude"}, config.AgentConfig{Provider: "codex"},
+			"claude", "claude", "codex", "codex",
+		},
+		{
+			"legacy custom coder and explicit reviewer binary",
+			config.AgentConfig{Binary: "/opt/bin/my-wrapper"}, config.AgentConfig{Provider: "codex", Binary: "/opt/bin/review"},
+			"claude", "/opt/bin/my-wrapper", "codex", "/opt/bin/review",
+		},
+		{
+			"Windows executable names",
+			config.AgentConfig{Binary: `C:\tools\CODEX.EXE`}, config.AgentConfig{Binary: `C:\tools\Agy.Exe`},
+			"codex", `C:\tools\CODEX.EXE`, "antigravity", `C:\tools\Agy.Exe`,
+		},
+		{
+			"explicit providers take precedence over executable names",
+			config.AgentConfig{Provider: "agy", Binary: "/opt/bin/codex"}, config.AgentConfig{Provider: "claude", Binary: "agy"},
+			"antigravity", "/opt/bin/codex", "claude", "agy",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			c.coder.Model, c.coder.Effort = "coder-model", "medium"
+			c.reviewer.Model, c.reviewer.Effort = "reviewer-model", "high"
 			cfg := &config.Config{
 				Repo:     "o/r",
 				Coder:    c.coder,
 				Reviewer: &config.ReviewerConfig{AgentConfig: c.reviewer, MaxRounds: 2},
 			}
-			w := &issueWorker{cfg: cfg, logDir: "logs", logger: discardLogger()}
-
-			issueCoder := w.newCoder("issue-1", discardLogger())
-			assertCoder(t, "issue", issueCoder, c.wantCoder, c.wantBinary, c.coder.Model)
-
-			l := w.newReviewLoop(&github.Issue{Number: 1}, "p", "dir", "b", "url", discardLogger())
-			if l == nil {
-				t.Fatal("expected a review loop")
-			}
-			fix, ok := l.newCoder(1).(*runner.SubprocessCoder)
-			if !ok {
-				t.Fatalf("fix coder type = %T", l.newCoder(1))
-			}
-			assertCoder(t, "fix", fix, c.wantCoder, c.wantBinary, c.coder.Model)
-			rev, ok := l.newReviewer(1).(*runner.SubprocessReviewer)
-			if !ok {
-				t.Fatalf("reviewer type = %T", l.newReviewer(1))
-			}
-			if rev.Provider != c.wantReviewer {
-				t.Errorf("reviewer provider = %q, want %q", rev.Provider, c.wantReviewer)
+			logger := discardLogger()
+			gate := newProviderGate(nil, nil, false, cfg.Coder.ResolvedCoder().Provider, logger)
+			w := &issueWorker{cfg: cfg, logDir: "logs", slots: 2, logger: logger, gate: gate}
+			issue := &github.Issue{Number: 1}
+			loop := w.newReviewLoop(issue, "prompt", "dir", "branch", "url", logger)
+			if loop == nil || loop.coderProvider != c.coderProvider {
+				t.Fatalf("review loop fix provider: got %+v, want %q", loop, c.coderProvider)
 			}
 
-			a := &archiveRunner{cfg: cfg, logDir: "logs", logger: discardLogger()}
-			assertCoder(t, "archive", a.newCoder("archive-milestone-1", discardLogger()), c.wantCoder, c.wantBinary, c.coder.Model)
+			reviewer, ok := loop.newReviewer(1).(gatedReviewer)
+			if !ok || reviewer.provider != c.reviewerProvider {
+				t.Fatalf("reviewer quota provider = %q, want %q", reviewer.provider, c.reviewerProvider)
+			}
+			r := reviewer.inner.(*runner.SubprocessReviewer)
+			if r.EffectiveProvider() != c.reviewerProvider || r.Binary != c.reviewerBinary ||
+				r.Model != c.reviewer.Model || r.Effort != c.reviewer.Effort {
+				t.Errorf("reviewer settings = %+v", r)
+			}
+			if r.RunLabel != "review-issue-1-round-1" || r.LogDir != "logs" || r.Logger != logger || !r.SuppressStderr {
+				t.Errorf("reviewer logging = %+v", r)
+			}
+
+			repair := w.newRepairer(issue, "prompt", "dir", "branch", logger)
+			published := newPublishedRepair(cfg, "o", "r", "repo", "logs", nil, logger, gate)
+			publishedRepair := published.newRepairer("dir", "spec/archive-milestone-5", "url", "archive", "prompt", logger)
+			for _, repairer := range []*conflictRepairer{repair, publishedRepair} {
+				if repairer.provider != c.coderProvider {
+					t.Errorf("conflict resume provider = %q, want %q", repairer.provider, c.coderProvider)
+				}
+			}
+
+			a := &archiveRunner{cfg: cfg, logDir: "logs", logger: logger}
+			for _, run := range []struct {
+				coder          runner.Coder
+				label          string
+				gateRole       string
+				suppressStderr bool
+			}{
+				{w.newCoder("issue-1", logger), "issue-1", "", true},
+				{loop.newCoder(1), "issue-1-review-fix-1", roleFix, true},
+				{repair.newCoder(1), "issue-1-conflict-1", roleConflict, true},
+				{a.newCoder("archive-milestone-5", logger), "archive-milestone-5", "", false},
+				{publishedRepair.newCoder(1), "conflict-spec-archive-milestone-5-1", roleConflict, false},
+			} {
+				coder := run.coder
+				if run.gateRole != "" {
+					gated, ok := coder.(gatedCoder)
+					if !ok || gated.provider != c.coderProvider || gated.role != run.gateRole {
+						t.Fatalf("%s gate = %+v, want provider %q and role %q", run.label, coder, c.coderProvider, run.gateRole)
+					}
+					coder = gated.inner
+				}
+				s := coder.(*runner.SubprocessCoder)
+				if s.EffectiveProvider() != c.coderProvider || s.Binary != c.coderBinary ||
+					s.Model != c.coder.Model || s.Effort != c.coder.Effort {
+					t.Errorf("%s coder settings = %+v", run.label, s)
+				}
+				if s.RunLabel != run.label || s.LogDir != "logs" || s.Logger != logger || s.SuppressStderr != run.suppressStderr {
+					t.Errorf("%s coder logging = %+v", run.label, s)
+				}
+			}
 		})
-	}
-}
-
-func assertCoder(t *testing.T, role string, sc *runner.SubprocessCoder, provider, binary, model string) {
-	t.Helper()
-	if got := sc.EffectiveProvider(); got != provider {
-		t.Errorf("%s coder provider = %q, want %q", role, got, provider)
-	}
-	if sc.Binary != binary {
-		t.Errorf("%s coder binary = %q, want %q", role, sc.Binary, binary)
-	}
-	if sc.Model != model {
-		t.Errorf("%s coder model = %q, want %q", role, sc.Model, model)
 	}
 }
 

@@ -29,7 +29,7 @@ func TestCoderProviderResolution(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			got := (&SubprocessCoder{Provider: c.provider, Binary: c.binary}).provider()
+			got := (&SubprocessCoder{Provider: c.provider, Binary: c.binary}).EffectiveProvider()
 			if got != c.want {
 				t.Errorf("provider() = %q, want %q", got, c.want)
 			}

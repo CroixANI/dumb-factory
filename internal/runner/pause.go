@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"sync"
 	"time"
+
+	"dumb-factory/internal/config"
 )
 
 // Backoff bounds for quota pauses whose reset time is unknown.
@@ -177,7 +179,9 @@ func NewPauseCoordinator(opts PauseOptions) *PauseCoordinator {
 }
 
 // canonicalPauseProvider maps aliases ("agy") to the canonical provider.
-func canonicalPauseProvider(p string) string { return normalizeProvider(p, "") }
+func canonicalPauseProvider(p string) string {
+	return config.AgentConfig{Provider: p}.ResolvedCoder().Provider
+}
 
 // state returns the provider state, creating it. c.mu must be held.
 func (c *PauseCoordinator) state(provider string) *providerPause {
