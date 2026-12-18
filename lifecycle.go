@@ -795,10 +795,8 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 }
 
 // waitForArchiveMerge monitors an archive PR until it is merged or closed.
-// A confirmed conflict is repaired in a fresh worktree of the archive branch
-// and pushed without force; unsafe or exhausted repairs are reported on the
-// PR and end the wait without merge. A PR already watched elsewhere is only
-// waited on, never repaired twice.
+// Eligible conflicts can be repaired in a fresh worktree. A PR already
+// watched elsewhere is observed without attempting a second repair.
 func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll time.Duration, logger *slog.Logger,
 	registry *prRegistry, repair *publishedRepair,
 ) runner.PROutcome {
@@ -842,6 +840,10 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 	}
 	if ownsPR {
 		mon.onConflict = func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
+			if !archiveRepairEligible(pr, snap) {
+				logger.Debug("lifecycle: archive PR is not eligible for conflict repair", "pr_url", pr.URL)
+				return conflictAction{}
+			}
 			action, err := repair.repair(ctx, snap, state)
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", pr.URL, "err", err)
@@ -857,10 +859,51 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 			return action
 		}
 		mon.report = func(ctx context.Context, reason escalationReason) {
-			escalateConflict(ctx, logger, repo, pr.URL, reason, runner.CommentPR, runner.AddPRLabel)
+			reportArchiveConflict(ctx, logger, repo, pr, state.expectedHead, reason)
 		}
 	}
 	return mon.run(ctx).toPROutcome()
+}
+
+// archiveRepairEligible checks write admission after the PR identity is verified.
+func archiveRepairEligible(pr github.ArchivePR, snap runner.PRSnapshot) bool {
+	if snap.State != "OPEN" || snap.IsMerged() || !snap.DraftKnown || snap.IsDraft ||
+		!snap.LabelsComplete || automationHeld(snap) {
+		return false
+	}
+	labels, attributed := idleRepairLabels(snap.Labels)
+	// Host publication proves ownership even if applying the attribution label failed.
+	return labels != nil && (pr.PublishedByHost || attributed)
+}
+
+// reportArchiveConflict rechecks admission separately for each escalation write.
+func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, reason escalationReason) {
+	check := func(ctx context.Context) error {
+		snap, err := runner.FetchPRSnapshot(ctx, repo, pr.URL)
+		if err != nil {
+			return err
+		}
+		if err := verifyArchiveSnapshot(pr, snap, head); err != nil {
+			return err
+		}
+		if !archiveRepairEligible(pr, snap) || !snap.Conflicting() {
+			return errors.New("archive PR is no longer eligible for conflict escalation")
+		}
+		return ctx.Err()
+	}
+	if err := check(ctx); err != nil {
+		if ctx.Err() == nil {
+			logger.Warn("lifecycle: archive conflict escalation skipped", "pr_url", pr.URL, "err", err)
+		}
+		return
+	}
+	addLabel := func(ctx context.Context, repo, prURL, label string) error {
+		if err := check(ctx); err != nil {
+			return err
+		}
+		return runner.AddPRLabel(ctx, repo, prURL, label)
+	}
+	escalateConflict(ctx, logger, repo, pr.URL, reason, runner.CommentPR, addLabel)
 }
 
 func verifyArchiveSnapshot(pr github.ArchivePR, snap runner.PRSnapshot, head string) error {
@@ -999,19 +1042,20 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))
+	var supplied github.ArchivePR
 	if suppliedPR != nil {
-		pr := github.ArchivePR{
+		supplied = github.ArchivePR{
 			URL: suppliedPR.URL, Number: suppliedPR.Number, Branch: branch, HeadSHA: checkout.HeadSHA, MilestoneNumber: ms.Number,
 		}
-		snap, err := runner.FetchPRSnapshot(ctx, a.cfg.Repo, pr.URL)
+		snap, err := runner.FetchPRSnapshot(ctx, a.cfg.Repo, supplied.URL)
 		if err != nil {
 			return github.ArchivePR{}, err
 		}
-		if err := verifyArchiveSnapshot(pr, snap, checkout.HeadSHA); err != nil {
+		if err := verifyArchiveSnapshot(supplied, snap, checkout.HeadSHA); err != nil {
 			return github.ArchivePR{}, err
 		}
-		if snap.State != "OPEN" || snap.IsMerged() || automationHeld(snap) {
-			return github.ArchivePR{}, fmt.Errorf("archive PR %s is no longer open for automation", pr.URL)
+		if !archiveRepairEligible(supplied, snap) {
+			return supplied, nil
 		}
 		if !repairer.trackPR(a.registry, suppliedPR.URL, checkout.HeadSHA) {
 			return github.ArchivePR{}, fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", suppliedPR.URL)
@@ -1035,15 +1079,14 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 			return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
 		}
 		if suppliedPR != nil {
-			escalateConflict(ctx, logger, a.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
+			reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.failure)
 		}
 		return github.ArchivePR{}, fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
 	}
 	if suppliedPR != nil {
 		logger.Info("verified archive PR reported by coder", "pr_url", suppliedPR.URL, "head", checkout.HeadSHA)
-		return github.ArchivePR{
-			URL: suppliedPR.URL, Number: suppliedPR.Number, Branch: branch, HeadSHA: repairer.head, MilestoneNumber: ms.Number,
-		}, nil
+		supplied.HeadSHA = repairer.head
+		return supplied, nil
 	}
 
 	prURL, err := runner.PublishPR(ctx, runner.PublishOptions{
@@ -1073,7 +1116,9 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		return github.ArchivePR{}, fmt.Errorf("cannot acquire published archive PR %s for monitoring", prURL)
 	}
 	watchedPR = prURL
-	return github.ArchivePR{URL: prURL, Number: number, Branch: branch, HeadSHA: repairer.head, MilestoneNumber: ms.Number}, nil
+	return github.ArchivePR{
+		URL: prURL, Number: number, Branch: branch, HeadSHA: repairer.head, MilestoneNumber: ms.Number, PublishedByHost: true,
+	}, nil
 }
 
 // newCoder returns the archive coder subprocess using the configured coder

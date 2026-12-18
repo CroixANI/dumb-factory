@@ -519,6 +519,7 @@ esac
 		name        string
 		openCount   int
 		change      func(*runner.PRSnapshot)
+		labels      string
 		newIssue    bool
 		external    bool
 		reopen      bool
@@ -528,6 +529,7 @@ esac
 	}{
 		{name: "PR excluded from count", wantWait: true, wantChanged: true},
 		{name: "PR included in count", openCount: 1, wantWait: true, wantChanged: true},
+		{name: "merge remains observable without labels", labels: "null", wantWait: true, wantChanged: true},
 		{name: "observe a verified PR with an external head hold", external: true, wantWait: true, wantChanged: true},
 		{name: "actual open issue despite matching PR", openCount: 1, newIssue: true},
 		{name: "head moved before repair", openCount: 1, wantWait: true, wantFailed: true,
@@ -567,11 +569,15 @@ esac
 			if s.MilestoneNumber > 0 {
 				milestone = fmt.Sprintf(`{"number":%d,"title":"release/0.0.3"}`, s.MilestoneNumber)
 			}
+			labels := tt.labels
+			if labels == "" {
+				labels = `[{"name":"agent:claude"}]`
+			}
 			t.Setenv("ARCHIVE_SNAPSHOT", fmt.Sprintf(`{"number":42,"url":%q,"state":%q,"isDraft":false,
 				"isCrossRepository":false,"baseRefName":"main","headRefName":%q,"headRefOid":%q,
 				"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},
-				"mergeable":"CONFLICTING","labels":[{"name":"agent:claude"}],"milestone":%s}`,
-				s.URL, s.State, s.HeadRefName, s.HeadSHA, milestone))
+				"mergeable":"CONFLICTING","labels":%s,"milestone":%s}`,
+				s.URL, s.State, s.HeadRefName, s.HeadSHA, labels, milestone))
 
 			cfg := &config.Config{Repo: "o/r", AutoCloseMilestone: true, AutoArchiveOpenSpec: true}
 			repair := &publishedRepair{
@@ -632,6 +638,133 @@ esac
 			if views > 1 || (views == 1) != tt.wantWait || patches > 1 || (patches == 1) != tt.wantChanged ||
 				strings.Contains(calls, "pr comment ") || strings.Contains(calls, "pr edit ") || strings.Contains(calls, "pr create ") {
 				t.Errorf("unexpected GitHub calls:\n%s", calls)
+			}
+		})
+	}
+}
+
+func TestArchiveRepairEligibility(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		change      func(*runner.PRSnapshot)
+		published   bool
+		wantAllowed bool
+	}{
+		{name: "attributed Ready PR", wantAllowed: true},
+		{name: "missing attribution", change: func(s *runner.PRSnapshot) { s.Labels = nil }},
+		{name: "empty agent name", change: func(s *runner.PRSnapshot) { s.Labels = []string{"agent: "} }},
+		{name: "incomplete labels", change: func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
+		{name: "draft", change: func(s *runner.PRSnapshot) { s.IsDraft = true }},
+		{name: "unknown draft status", change: func(s *runner.PRSnapshot) { s.DraftKnown = false }},
+		{name: "manual hold", change: func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
+		{name: "operational stop", change: func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
+		{name: "closed", change: func(s *runner.PRSnapshot) { s.State = "CLOSED" }},
+		{name: "host publication without attribution", published: true, wantAllowed: true,
+			change: func(s *runner.PRSnapshot) { s.Labels = nil }},
+		{name: "host publication with unavailable labels", published: true,
+			change: func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
+		{name: "host publication on hold", published: true,
+			change: func(s *runner.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := runner.PRSnapshot{State: "OPEN", DraftKnown: true, LabelsComplete: true, Labels: []string{"agent:claude"}}
+			if tt.change != nil {
+				tt.change(&s)
+			}
+			pr := github.ArchivePR{PublishedByHost: tt.published}
+			if got := archiveRepairEligible(pr, s); got != tt.wantAllowed {
+				t.Errorf("eligible = %v, want %v", got, tt.wantAllowed)
+			}
+		})
+	}
+}
+
+func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake gh requires /bin/sh")
+	}
+	const script = `#!/bin/sh
+set -eu
+printf '%s %s\n' "$1" "$2" >> "$ARCHIVE_CALLS"
+case "$1 $2" in
+  "pr view")
+    if [ -f "$ARCHIVE_COMMENTED" ] && [ -n "$ARCHIVE_AFTER_COMMENT" ]; then
+      printf '%s\n' "$ARCHIVE_AFTER_COMMENT"
+    else
+      printf '%s\n' "$ARCHIVE_SNAPSHOT"
+    fi ;;
+  "pr comment") : > "$ARCHIVE_COMMENTED" ;;
+  "label list") printf '[]\n' ;;
+  "label create"|"pr edit") ;;
+  *) exit 1 ;;
+esac
+`
+	pr := testArchivePR(testPRURL, 2)
+	const attributed = `[{"name":"agent:claude"}]`
+	const held = `[{"name":"agent:claude"},{"name":"needs-human-review"}]`
+	snapshotJSON := func(milestone int, labels string) string {
+		return fmt.Sprintf(`{"number":%d,"url":%q,"state":"OPEN","isDraft":false,"isCrossRepository":false,
+			"baseRefName":"main","headRefName":%q,"headRefOid":%q,"headRepository":{"name":"r"},
+			"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING","milestone":{"number":%d},"labels":%s}`,
+			pr.Number, pr.URL, pr.Branch, pr.HeadSHA, milestone, labels)
+	}
+	verified := snapshotJSON(2, attributed)
+	for _, tt := range []struct {
+		name         string
+		duringRepair string
+		afterComment string
+		wantCalls    string
+	}{
+		{name: "eligible for both writes", wantCalls: "pr view\npr view\npr comment\npr view\nlabel list\nlabel create\npr edit\n"},
+		{name: "manual hold added during repair", duringRepair: snapshotJSON(2, held), wantCalls: "pr view\npr view\n"},
+		{name: "milestone changed during repair", duringRepair: snapshotJSON(3, attributed), wantCalls: "pr view\npr view\n"},
+		{name: "attribution removed during repair", duringRepair: snapshotJSON(2, "[]"), wantCalls: "pr view\npr view\n"},
+		{name: "hold added after comment", afterComment: snapshotJSON(2, held), wantCalls: "pr view\npr view\npr comment\npr view\n"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			calls := filepath.Join(dir, "calls")
+			t.Setenv("PATH", dir)
+			t.Setenv("ARCHIVE_CALLS", calls)
+			t.Setenv("ARCHIVE_COMMENTED", filepath.Join(dir, "commented"))
+			t.Setenv("ARCHIVE_SNAPSHOT", verified)
+			t.Setenv("ARCHIVE_AFTER_COMMENT", tt.afterComment)
+			e := newRepairEnv(pr.HeadSHA, pr.HeadSHA)
+			e.coderBranch = pr.Branch
+			e.coderErr = errors.New("repair failed")
+			e.onCoder = func(context.Context) {
+				if tt.duringRepair != "" {
+					t.Setenv("ARCHIVE_SNAPSHOT", tt.duringRepair)
+				}
+			}
+			repair := &publishedRepair{
+				logger: discardLogger(),
+				prepare: func(context.Context, int, string) (string, string, func(), error) {
+					return dir, pr.HeadSHA, func() {}, nil
+				},
+				newRepairer: func(_, _, prURL, _, _ string, _ *slog.Logger) *conflictRepairer {
+					r := e.repairer(prURL)
+					r.branch = pr.Branch
+					return r
+				},
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if got := waitForArchiveMerge(ctx, "o/r", pr, time.Minute, discardLogger(), newPRRegistry(), repair); got != runner.PRClosed {
+				t.Errorf("archive wait = %v, want escalation", got)
+			}
+			if len(e.coderPrompts) != 1 || len(e.pushes) != 0 {
+				t.Errorf("coder attempts = %d, pushes = %v, want one failed repair and no push", len(e.coderPrompts), e.pushes)
+			}
+			raw, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := string(raw); got != tt.wantCalls {
+				t.Errorf("GitHub calls = %q, want %q", got, tt.wantCalls)
 			}
 		})
 	}

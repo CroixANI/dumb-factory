@@ -305,7 +305,7 @@ case "$1 $2" in
   "pr create") echo https://github.com/o/r/pull/9 ;;
   "pr view")
     head=$(git --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
-    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING","milestone":{"number":5}}\n' "$FIXTURE_BRANCH" "$head" ;;
+    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":false,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING","milestone":{"number":5},"labels":[]}\n' "$FIXTURE_BRANCH" "$head" ;;
   "pr comment") printf '%s\n' "$7" >> "$FIXTURE_EVENTS" ;;
   "pr edit"|"label create") exit 0 ;;
   *) exit 1 ;;

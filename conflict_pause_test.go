@@ -515,6 +515,8 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 		name             string
 		change           func(*runner.PRSnapshot)
 		confirmationOpen bool
+		readError        bool
+		cancelOnRetry    bool
 		want             monitorOutcome
 	}{
 		{name: "verified merge", want: monitorMerged},
@@ -523,6 +525,8 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 		{name: "milestone changed before merge", want: monitorEscalated,
 			change: func(s *runner.PRSnapshot) { s.MilestoneNumber++ }},
 		{name: "merge unconfirmed", confirmationOpen: true, want: monitorEscalated},
+		{name: "retry transient confirmation error", readError: true, want: monitorMerged},
+		{name: "cancel during confirmation backoff", readError: true, cancelOnRetry: true, want: monitorCanceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			merged := open
@@ -540,23 +544,39 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 				confirmation = open
 			}
 			s := &scriptedMonitor{snaps: []runner.PRSnapshot{open, confirmation}}
+			wantReads, wantSleeps := 2, 0
+			if tc.readError {
+				s.errs = []error{nil, errors.New("gh: 502")}
+				s.snaps = []runner.PRSnapshot{open, {}, confirmation}
+				wantReads, wantSleeps = 3, 1
+			}
 			m := s.monitor(pr.HeadSHA)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelOnRetry {
+				sleep := m.sleep
+				m.sleep = func(ctx context.Context, d time.Duration) error {
+					cancel()
+					return sleep(ctx, d)
+				}
+				wantReads = 2
+			}
 			m.branch = pr.Branch
 			m.validateSnapshot = func(snap runner.PRSnapshot) error {
 				return verifyArchiveSnapshot(pr, snap, m.state.expectedHead)
 			}
 			s.action = func(_ int, snap runner.PRSnapshot) conflictAction {
 				p.prRepairState = m.state
-				return resolvePublishedConflict(context.Background(), discardLogger(), p.conflictRepairer, snap, false, nil, nil)
+				return resolvePublishedConflict(ctx, discardLogger(), p.conflictRepairer, snap, false, nil, nil)
 			}
 
-			if got := m.run(context.Background()); got != tc.want {
+			if got := m.run(ctx); got != tc.want {
 				t.Errorf("outcome = %v, want %v", got, tc.want)
 			}
-			if s.reads != 2 || s.conflicts != 1 || p.reads != 1 || len(p.waits) != 1 ||
+			if s.reads != wantReads || len(s.sleeps) != wantSleeps || s.conflicts != 1 || p.reads != 1 || len(p.waits) != 1 ||
 				len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(s.reports) != 0 {
-				t.Errorf("monitor reads=%d, conflicts=%d, reports=%v, repair actions=%s; want one paused repair, a confirmation read, and no writes",
-					s.reads, s.conflicts, s.reports, p.actions())
+				t.Errorf("monitor reads=%d, sleeps=%v, conflicts=%d, reports=%v, repair actions=%s",
+					s.reads, s.sleeps, s.conflicts, s.reports, p.actions())
 			}
 		})
 	}

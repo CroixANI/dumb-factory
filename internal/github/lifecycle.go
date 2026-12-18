@@ -259,6 +259,8 @@ type ArchivePR struct {
 	Branch          string
 	HeadSHA         string
 	MilestoneNumber int
+	// PublishedByHost records a successful publication by the current archive run.
+	PublishedByHost bool
 }
 
 // ErrArchivePRIdentity reports a confirmed identity mismatch or multiple

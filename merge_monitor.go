@@ -186,8 +186,8 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			return monitorClosed
 		case ctx.Err() != nil:
 			continue
-		case confirmTerminal:
-			logger.Warn("could not confirm terminal PR state after conflict repair", "state", snap.State, "err", err)
+		case confirmTerminal && err == nil:
+			logger.Warn("could not confirm terminal PR state after conflict repair", "state", snap.State)
 			return monitorEscalated
 		}
 		if err == nil && m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
