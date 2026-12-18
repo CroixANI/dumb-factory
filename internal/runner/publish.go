@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
@@ -10,6 +11,7 @@ import (
 	"strings"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 )
 
@@ -155,23 +157,121 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 	}
 
 	if strings.TrimSpace(opts.CoderProvider) != "" {
-		if err := AddAgentLabel(ctx, opts.Repo, prURL, opts.CoderProvider, logger); err != nil {
-			logger.Warn("failed to apply agent label to published PR",
-				"pr", prURL, "provider", opts.CoderProvider, "err", err)
+		guard := &publishedLabelGuard{
+			repo: opts.Repo, prURL: prURL, branch: branch, head: head, draft: opts.Draft,
 		}
-		provider := config.AgentConfig{Provider: opts.CoderProvider}.EffectiveProvider()
-		if provider == ProviderClaude || provider == ProviderAntigravity || provider == ProviderCodex {
-			addCoderSettingLabel(ctx, opts.Repo, prURL, "model", opts.CoderModel, "bfdadc", logger)
-			addCoderSettingLabel(ctx, opts.Repo, prURL, "effort", opts.CoderEffort, "d4c5f9", logger)
-		}
+		labelPublishedPR(ctx, opts, prURL, guard, logger)
 	}
 	return prURL, nil
+}
+
+// labelPublishedPR attaches the attribution labels to a PR this host just
+// created. Labeling is best-effort: a failed write never fails publication.
+// Every write is preceded by a fresh read through guard, and the first
+// denied or unreadable check stops all remaining label writes.
+func labelPublishedPR(ctx context.Context, opts PublishOptions, prURL string, guard *publishedLabelGuard, logger *slog.Logger) {
+	if err := addAgentLabel(ctx, opts.Repo, prURL, opts.CoderProvider, logger, guard.check); err != nil {
+		logger.Warn("failed to apply agent label to published PR",
+			"pr", prURL, "provider", opts.CoderProvider, "err", err)
+	}
+	provider := config.AgentConfig{Provider: opts.CoderProvider}.EffectiveProvider()
+	if provider != ProviderClaude && provider != ProviderAntigravity && provider != ProviderCodex {
+		return
+	}
+	for _, s := range []struct{ key, value, color string }{
+		{"model", opts.CoderModel, "bfdadc"},
+		{"effort", opts.CoderEffort, "d4c5f9"},
+	} {
+		if guard.err != nil {
+			logger.Warn("skipping coder setting label: published PR state is not verified",
+				"pr", prURL, "setting", s.key, "err", guard.err)
+			continue
+		}
+		addCoderSettingLabel(ctx, opts.Repo, prURL, s.key, s.value, s.color, logger, guard.check)
+	}
+}
+
+// Operator holds that forbid automated writes to a PR. They mirror the labels
+// the review loop treats as a hold.
+const (
+	needsHumanReviewLabel  = "needs-human-review"
+	automationStoppedLabel = "automation-stopped"
+)
+
+// publishedLabelGuard authorizes each attribution label write on a PR that
+// PublishPR has just created. Before every write it reads a fresh snapshot
+// and requires the PR to still be the one that was published: same
+// repository, branch and pushed head, targeting main, in the expected Draft
+// stage, with a complete label set and no hold. The first failure, including
+// an unreadable PR or a canceled context, is kept in err and denies every
+// later check without another read.
+type publishedLabelGuard struct {
+	repo, prURL, branch, head string
+	draft                     bool
+	err                       error
+}
+
+// check is the final pre-edit guard passed to addPRLabel.
+func (g *publishedLabelGuard) check(ctx context.Context) error {
+	if g.err == nil {
+		g.err = g.verify(ctx)
+	}
+	return g.err
+}
+
+func (g *publishedLabelGuard) verify(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s, err := FetchPRSnapshot(ctx, g.repo, g.prURL)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err != nil {
+		return fmt.Errorf("read published PR: %w", err)
+	}
+	repo, number, err := ParsePRURL(g.prURL)
+	if err != nil || !strings.EqualFold(repo, g.repo) || !s.URLVerified || s.Number != number {
+		return errors.New("published PR identity unverified")
+	}
+	if s.IsMerged() || s.IsClosed() || !strings.EqualFold(s.State, "OPEN") {
+		return fmt.Errorf("published PR is %s, not open", s.State)
+	}
+	if !s.SameRepo || s.BaseRefName != "main" || s.HeadRefName != g.branch ||
+		!IsFullCommitSHA(s.HeadSHA) || !IsFullCommitSHA(g.head) {
+		return errors.New("published PR source, base or head unverified")
+	}
+	if !strings.EqualFold(s.HeadSHA, g.head) {
+		return fmt.Errorf("published PR head moved from %s to %s", g.head, s.HeadSHA)
+	}
+	if !s.DraftKnown || s.IsDraft != g.draft {
+		return fmt.Errorf("published PR is not in the expected Draft stage (draft=%t)", g.draft)
+	}
+	if !s.LabelsComplete {
+		return errors.New("published PR labels are incomplete")
+	}
+	for _, name := range s.Labels {
+		if strings.TrimSpace(name) == "" {
+			return errors.New("published PR has an unnamed label")
+		}
+	}
+	if s.HasLabel(needsHumanReviewLabel) || s.HasLabel(automationStoppedLabel) {
+		return errors.New("published PR is held for a human")
+	}
+	if number := github.ParseArchiveBranch(g.branch); number > 0 {
+		if s.MilestoneNumber != number {
+			return fmt.Errorf("archive PR milestone %d does not match branch milestone %d", s.MilestoneNumber, number)
+		}
+	} else if strings.HasPrefix(g.branch, strings.TrimSuffix(github.ArchiveBranchName(0), "0")) {
+		return errors.New("published PR uses a malformed archive branch name")
+	}
+	return nil
 }
 
 // Keep each public label a single CLI argument and within GitHub's 50-character limit.
 var coderSettingRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/+-]*$`)
 
-func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color string, logger *slog.Logger) {
+func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color string, logger *slog.Logger, guard func(context.Context) error) {
 	if value == "" {
 		return
 	}
@@ -180,7 +280,7 @@ func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color st
 		logger.Warn("skipping invalid coder setting label", "pr", prURL, "setting", key)
 		return
 	}
-	if err := addPRLabel(ctx, repo, prURL, label, color, "Coder "+key+" used for this pull request", logger, nil); err != nil {
+	if err := addPRLabel(ctx, repo, prURL, label, color, "Coder "+key+" used for this pull request", logger, guard); err != nil {
 		logger.Warn("failed to apply coder setting label", "pr", prURL, "setting", key, "err", err)
 	}
 }
@@ -386,6 +486,10 @@ func AddPRLabelIf(ctx context.Context, repo, prURL, label string, guard func(con
 // nothing when provider is empty and returns an error for providers that
 // cannot form a valid label or when attaching the label fails.
 func AddAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger) error {
+	return addAgentLabel(ctx, repo, prURL, provider, logger, nil)
+}
+
+func addAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger, guard func(context.Context) error) error {
 	if strings.TrimSpace(provider) == "" {
 		return nil
 	}
@@ -397,7 +501,7 @@ func AddAgentLabel(ctx context.Context, repo, prURL, provider string, logger *sl
 		return fmt.Errorf("invalid coder provider %q for agent label", provider)
 	}
 	return addPRLabel(ctx, repo, prURL, label, agentLabelColor(label),
-		"Pull request authored by the "+strings.TrimPrefix(label, agentLabelPrefix)+" coding agent", logger, nil)
+		"Pull request authored by the "+strings.TrimPrefix(label, agentLabelPrefix)+" coding agent", logger, guard)
 }
 
 func addPRLabel(ctx context.Context, repo, prURL, label, color, description string, logger *slog.Logger, guard func(context.Context) error) error {
