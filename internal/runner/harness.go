@@ -268,7 +268,22 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		}
 	}()
 
+	// CommandContext normally returns an exit error for a killed process.
+	// Keep the cause when cancellation actually stops the command.
+	var stopErr error
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		err := kill()
+		if err == nil {
+			stopErr = ctx.Err()
+		}
+		return err
+	}
 	runErr := cmd.Run()
+	// Run waits for the cancellation callback before returning.
+	if runErr != nil && stopErr != nil {
+		runErr = fmt.Errorf("%w: %w", stopErr, runErr)
+	}
 	close(done)
 
 	res := &harnessRun{

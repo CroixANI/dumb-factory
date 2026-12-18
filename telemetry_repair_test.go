@@ -112,7 +112,7 @@ func TestMergeWaitExcludesConflictRepairTime(t *testing.T) {
 	}
 	now.Add(int64(2 * time.Minute))
 	end("merged")
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	run := runForIssue(t, env.runs(), 21)
 	if len(run.Steps) != 2 {
@@ -167,7 +167,7 @@ func TestImplementBehindActivePauseRecordsWait(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("implementation did not resume after the pause")
 	}
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	run := runForIssue(t, env.runs(), 31)
 	if len(run.Steps) != 1 {
@@ -215,7 +215,7 @@ func TestSlotWaitingBehindPauseIsListed(t *testing.T) {
 	if _, err := tracedCoderRun(ctx, coder, roleImplementation, "claude", "p", "d"); err != nil {
 		t.Fatal(err)
 	}
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	run := runForIssue(t, env.runs(), 41)
 	if len(run.Steps) != 1 || run.Steps[0].WaitMS != time.Hour.Milliseconds() {

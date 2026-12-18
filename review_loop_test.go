@@ -227,6 +227,33 @@ func TestReviewLoopCanceledDuringPush(t *testing.T) {
 	}
 }
 
+func TestReviewLoopShutdownDuringHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want workResult
+	}{
+		{"interrupted handoff", context.Canceled, workCanceled},
+		{"completed handoff", nil, workHandoff},
+		{"failed handoff", errors.New("label failed"), workEscalated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
+			l := newTestLoop(t, 1, rev, successCoder(), &fakeGH{})
+			l.addLabel = func(context.Context, string, string, string) error {
+				cancel()
+				return tc.err
+			}
+			got, done := reviewWorkResult(l, l.run(ctx), testPRURL, discardLogger())
+			if !done || got != tc.want {
+				t.Fatalf("result = %v, done = %v, want %v and done", got, done, tc.want)
+			}
+		})
+	}
+}
+
 func TestReviewLoopRequestChangesThenApprove(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	coder := successCoder()
@@ -1064,7 +1091,7 @@ func TestReviewWorkResult(t *testing.T) {
 		{"paused without waiting", reviewPaused, "", workEscalated, true},
 		{"rounds exhausted", reviewEscalated, roundsExhausted, workHandoff, true},
 		{"technical escalation", reviewEscalated, pauseHeadMoved, workEscalated, true},
-		{"canceled", reviewCanceled, "", workFailed, true},
+		{"canceled", reviewCanceled, "", workCanceled, true},
 		{"unknown", reviewOutcome(99), "", workFailed, true},
 	}
 	for _, tc := range cases {

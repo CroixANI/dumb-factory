@@ -200,7 +200,7 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	}
 
 	if run.runErr != nil {
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
+		if errors.Is(run.runErr, context.DeadlineExceeded) {
 			return nil, fmt.Errorf("reviewer %s timed out after %s (log=%s): %w", inv.binary, ReviewerTimeout, logPath, run.runErr)
 		}
 		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)

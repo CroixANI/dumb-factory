@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -128,7 +129,7 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		tr := env.tele.beginIssue(1, &issue)
 		w := &issueWorker{gate: gate, poll: 5 * time.Millisecond, tele: env.tele}
 		_, err := w.implement(withTrace(ctx, tr), discardLogger(), &issue, "ROLE=implementation", workDir, newCoder("issue-1"), "claude")
-		tr.finishIssue(workMerged, false)
+		tr.finishIssue(workMerged)
 		errs <- err
 	}()
 	go func() {
@@ -146,7 +147,7 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 				return fix.Run(ctx2, "ROLE=fix", workDir)
 			})
 		}
-		tr.finishIssue(workMerged, false)
+		tr.finishIssue(workMerged)
 		errs <- err
 	}()
 
@@ -345,7 +346,7 @@ func TestTelemetryRecoversInterruptedHistoryAndContinues(t *testing.T) {
 	// The retry of issue 7 is a new run beside the interrupted one.
 	issue := github.Issue{Number: 7}
 	tr := env.tele.beginIssue(1, &issue)
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 	runs := env.runs()
 	var interrupted, succeeded int
 	for _, r := range runs {
@@ -390,7 +391,7 @@ func TestTelemetryStorageFailuresAreNonFatal(t *testing.T) {
 	if err != nil || resp.Status != "success" {
 		t.Fatalf("worker was affected by a storage failure: %v, %+v", err, resp)
 	}
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 	env.tele.close(5 * time.Second)
 
 	snap := env.tele.w.Snapshot()
@@ -433,7 +434,7 @@ func TestStartTelemetryFailureDisablesRecording(t *testing.T) {
 			tr.waitMerge()("merged")
 			tr.noteWait(time.Second)
 			tr.progress("x", 1)
-			tr.finishIssue(workFailed, false)
+			tr.finishIssue(workFailed)
 			tele.observePause(runner.PauseEvent{Kind: runner.PauseEventPaused, Provider: "claude"})
 			tele.close(time.Second)
 			coder := staticCoder{res: &runner.CoderResult{Status: "success"}}
@@ -486,7 +487,7 @@ func TestTelemetryPartialMetricsStayUnknown(t *testing.T) {
 	}
 	end := tr.waitMerge()
 	end("merged")
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 
 	run := runForIssue(t, env.runs(), 9)
 	if len(run.Steps) != 4 {
@@ -544,7 +545,7 @@ func TestTelemetryOnceQuotaIsRecordedAsProviderTransition(t *testing.T) {
 	}); !errors.Is(err, errProviderPaused) {
 		t.Fatalf("second call err = %v, want errProviderPaused", err)
 	}
-	tr.finishIssue(workEscalated, false)
+	tr.finishIssue(workEscalated)
 
 	run := runForIssue(t, env.runs(), 4)
 	var quotaSteps int
@@ -600,8 +601,8 @@ func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 		return err == nil && s.BusySlots == 1 && s.SlotActivity[1].Busy && s.SlotActivity[1].IssueNumber == 11
 	})
 
-	// Shutdown: the worker saw the canceled context and returned failed.
-	tr.finishIssue(workFailed, true)
+	// Shutdown interrupts the worker at its current stage.
+	tr.finishIssue(workCanceled)
 	env.tele.close(5 * time.Second)
 	final, err := st.ReadState()
 	if err != nil || final.Status != store.ProcessStopped || final.BusySlots != 0 {
@@ -613,7 +614,7 @@ func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 	}
 	// Close is idempotent and later calls are harmless.
 	env.tele.close(time.Second)
-	tr.finishIssue(workMerged, false)
+	tr.finishIssue(workMerged)
 }
 
 // TestTelemetryResultMapping checks the terminal status of each worker
@@ -621,21 +622,20 @@ func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 func TestTelemetryResultMapping(t *testing.T) {
 	env := startTeleEnv(t, 1, nil)
 	cases := []struct {
-		issue    int
-		res      workResult
-		canceled bool
-		status   store.Status
-		stage    store.Stage
+		issue  int
+		res    workResult
+		status store.Status
+		stage  store.Stage
 	}{
-		{1, workMerged, false, store.StatusSucceeded, store.StageCompleted},
-		{2, workHandoff, false, store.StatusEscalated, store.StageEscalated},
-		{3, workEscalated, false, store.StatusEscalated, store.StageEscalated},
-		{4, workFailed, false, store.StatusFailed, store.StageFailed},
-		{5, workFailed, true, store.StatusInterrupted, store.StagePreparingWorktree},
+		{1, workMerged, store.StatusSucceeded, store.StageCompleted},
+		{2, workHandoff, store.StatusEscalated, store.StageEscalated},
+		{3, workEscalated, store.StatusEscalated, store.StageEscalated},
+		{4, workFailed, store.StatusFailed, store.StageFailed},
+		{5, workCanceled, store.StatusInterrupted, store.StagePreparingWorktree},
 	}
 	for _, c := range cases {
 		issue := github.Issue{Number: c.issue}
-		env.tele.beginIssue(1, &issue).finishIssue(c.res, c.canceled)
+		env.tele.beginIssue(1, &issue).finishIssue(c.res)
 	}
 	env.tele.beginArchive(github.MilestoneInfo{Title: "release/1"}, []string{"a", "b"}).finishArchive(runner.PRMerged, nil, false)
 	runs := env.runs()
@@ -654,4 +654,33 @@ func TestTelemetryResultMapping(t *testing.T) {
 		}
 	}
 	t.Error("archive run missing")
+}
+
+func TestWorkerFailureDuringShutdownKeepsTelemetryOutcome(t *testing.T) {
+	env := startTeleEnv(t, 1, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	w := &issueWorker{
+		cfg:      &config.Config{WorkflowSkill: "missing.md"},
+		repoRoot: t.TempDir(),
+		tele:     env.tele,
+		logger: slog.New(logCallback{Handler: discardLogger().Handler(), onLog: func(record slog.Record) {
+			if record.Message == "failed to build prompt" {
+				cancel()
+			}
+		}}),
+	}
+	if got := w.run(ctx, 1, github.Issue{Number: 1}); got != workFailed || ctx.Err() == nil {
+		t.Fatalf("worker result = %v, context error = %v, want failed and canceled context", got, ctx.Err())
+	}
+	if got := w.run(ctx, 1, github.Issue{Number: 2}); got != workCanceled {
+		t.Fatalf("worker result with canceled context = %v, want canceled", got)
+	}
+	runs := env.runs()
+	if got := runForIssue(t, runs, 1); got.Status != store.StatusFailed || got.Stage != store.StageFailed {
+		t.Errorf("failed run recorded as %s/%s", got.Status, got.Stage)
+	}
+	if got := runForIssue(t, runs, 2); got.Status != store.StatusInterrupted || got.Stage != store.StagePreparingWorktree {
+		t.Errorf("canceled run recorded as %s/%s", got.Status, got.Stage)
+	}
 }

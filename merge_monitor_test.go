@@ -123,6 +123,26 @@ func TestMonitorRepairsConflictAtFactoryHead(t *testing.T) {
 	}
 }
 
+func TestMonitorKeepsTerminalConflictActionOnShutdown(t *testing.T) {
+	for _, outcome := range []monitorOutcome{monitorEscalated, monitorHandoff, monitorCanceled} {
+		t.Run(outcome.String(), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			s := &scriptedMonitor{
+				snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0))},
+				action: func(int, runner.PRSnapshot) conflictAction {
+					action := conflictAction{stop: true, outcome: outcome}
+					cancel()
+					return action
+				},
+			}
+			if got := s.monitor("").run(ctx); got != outcome {
+				t.Fatalf("outcome = %v, want %v", got, outcome)
+			}
+		})
+	}
+}
+
 func TestMonitorExternalHeadChangeStopsWrites(t *testing.T) {
 	s := &scriptedMonitor{snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(5))}}
 	if got := s.monitor(publishedSHA(0)).run(context.Background()); got != monitorEscalated {

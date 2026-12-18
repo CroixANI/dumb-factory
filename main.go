@@ -333,9 +333,11 @@ const (
 	// open Draft PR claims the issue, so no failure cooldown applies, but a
 	// --once batch still reports it as a failure.
 	workEscalated
-	// workFailed means the worker failed (including a PR closed without
-	// merge or a canceled run). Continuous mode retries it after a cooldown.
+	// workFailed means the worker failed, including a PR closed without
+	// merge. Continuous mode retries it after a cooldown.
 	workFailed
+	// workCanceled means shutdown interrupted the attempt.
+	workCanceled
 )
 
 // String returns a human-readable name for the result.
@@ -349,6 +351,8 @@ func (r workResult) String() string {
 		return "escalated"
 	case workFailed:
 		return "failed"
+	case workCanceled:
+		return "canceled"
 	}
 	return fmt.Sprintf("workResult(%d)", int(r))
 }
@@ -449,8 +453,8 @@ const onceExitMessage = "completed single-batch run (--once); exiting"
 // until the single batch finishes). It always waits for every dispatched
 // worker to return before returning itself. Under once it aggregates the
 // batch and returns the final report only after idle reconciliation, so
-// the exit log is always the last pool message. Cancellation itself is not a
-// failure, but failures observed before it still fail a --once run.
+// the exit log is always the last pool message. The batch retains completed
+// failures even when shutdown happens before the pool receives them.
 func (p *pool) run(ctx context.Context) runResult {
 	logger := p.logger
 	if logger == nil {
@@ -481,30 +485,33 @@ func (p *pool) run(ctx context.Context) runResult {
 		}
 		delete(active, d.issue)
 		busy[d.slot] = false
-		canceled := ctx.Err() != nil
 		// Escalated issues keep an open Draft PR that claims them, so only
 		// plain failures cool down. Under once nothing is ever retried.
-		if d.result == workFailed && !canceled && !p.once {
+		if d.result == workFailed && !p.once {
 			until := now().Add(p.poll)
 			cooldowns[d.issue] = until
 			logger.Warn("issue placed on cooldown after failure",
 				"slot", d.slot, "issue", d.issue, "until", until.Format(time.RFC3339))
 		}
-		switch {
-		case !d.result.failed():
+		switch d.result {
+		case workMerged, workHandoff:
 			report.succeeded++
-		case !canceled:
+		case workFailed, workEscalated:
 			report.failed++
 		}
 		logger.Info("slot released", "slot", d.slot, "issue", d.issue,
 			"result", d.result.String(), "failed", d.result.failed(), "active", len(active))
 	}
 	result := func() runResult {
-		if !p.once || ctx.Err() != nil {
-			return runResult{failed: p.once && report.anyFailed()}
+		if !p.once {
+			return runResult{}
 		}
 		report.quotaExhausted = p.gate.exhaustedProviders()
-		return runResult{report: &report, failed: report.anyFailed()}
+		res := runResult{failed: report.anyFailed()}
+		if ctx.Err() == nil {
+			res.report = &report
+		}
+		return res
 	}
 
 	for {
@@ -784,8 +791,8 @@ type issueWorker struct {
 // run returns. It reports workMerged when the PR was merged, workHandoff when
 // review reached its round limit with a complete human handoff, workEscalated
 // when a technical failure was escalated to a human (the open Draft PR
-// prevents duplicate pickup, so no failure cooldown is needed) and workFailed
-// otherwise, including a PR closed without merge.
+// prevents duplicate pickup, so no failure cooldown is needed), workCanceled
+// when shutdown interrupts processing, and workFailed for other failures.
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) workResult {
 	base := w.logger
 	if base == nil {
@@ -796,7 +803,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 	// One run per attempt, correlated through ctx with every step below.
 	tr := w.tele.beginIssue(slot, &issue)
 	res := w.process(withTrace(ctx, tr), logger, issue)
-	tr.finishIssue(res, ctx.Err() != nil)
+	tr.finishIssue(res)
 	return res
 }
 
@@ -804,6 +811,9 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 // terminal result.
 func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue github.Issue) workResult {
 	tr := traceFrom(ctx)
+	if ctx.Err() != nil {
+		return workCanceled
+	}
 
 	prompt, err := buildPrompt(w.cfg, w.repoRoot, &issue)
 	if err != nil {
@@ -813,13 +823,13 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	dir, err := w.wm.Prepare(ctx, issue.Number)
 	if err != nil {
-		logger.Error("failed to prepare worktree", "err", err)
+		res := workError(logger, "failed to prepare worktree", err)
 		// Prepare may have partially created the worktree. Cleanup uses its
 		// own bounded context, so it also runs after shutdown.
 		if cerr := w.wm.Cleanup(issue.Number); cerr != nil {
 			logger.Warn("failed to clean up worktree", "err", cerr)
 		}
-		return workFailed
+		return res
 	}
 	defer func() {
 		if err := w.wm.Cleanup(issue.Number); err != nil {
@@ -833,8 +843,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	coder := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger)
 	resp, err := w.implement(ctx, logger, &issue, prompt, dir, coder, coder.EffectiveProvider())
 	if err != nil {
-		logger.Error("coder run failed", "err", err)
-		return workFailed
+		return workError(logger, "coder run failed", err)
 	}
 
 	prURL := deref(resp.PRUrl)
@@ -862,7 +871,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	// omitted branch is carried consistently into publication and fixes.
 	if ctx.Err() != nil {
 		logger.Info("shutdown requested; skipping publication")
-		return workFailed
+		return workCanceled
 	}
 	tr.stage(store.StagePublishingPR)
 	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
@@ -873,8 +882,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		RequireDraft: reviewEnabled(w.cfg),
 	})
 	if err != nil {
-		logger.Error("refusing publication: verification failed", "branch", branch, "pr_url", prURL, "err", err)
-		return workFailed
+		return workError(logger, "refusing publication: verification failed", err, "branch", branch, "pr_url", prURL)
 	}
 	branch = checkout.Branch
 	tr.published("", branch)
@@ -889,7 +897,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	case gateClean, gateRepaired:
 	case gateCanceled:
 		logger.Info("shutdown requested; skipping publication")
-		return workFailed
+		return workCanceled
 	case gatePaused:
 		// A provider quota stopped the repair without waiting (--once). Nothing
 		// was reported; a supplied PR keeps claiming the issue.
@@ -935,8 +943,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			Logger:        logger,
 		})
 		if pubErr != nil {
-			logger.Error("failed to publish PR from host", "branch", branch, "err", pubErr)
-			return workFailed
+			return workError(logger, "failed to publish PR from host", pubErr, "branch", branch)
 		}
 		prURL = publishedURL
 		logger.Info("PR published by host", "pr_url", prURL, "branch", branch)
@@ -968,7 +975,20 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return workHandoff
 	case monitorEscalated:
 		return workEscalated
+	case monitorCanceled:
+		return workCanceled
 	}
+	return workFailed
+}
+
+// workError classifies the operation's own error so cleanup and later
+// cancellation cannot change an attempt's outcome.
+func workError(logger *slog.Logger, message string, err error, attrs ...any) workResult {
+	if errors.Is(err, context.Canceled) {
+		logger.Info("worker stopped by shutdown", append(attrs, "operation", message, "err", err)...)
+		return workCanceled
+	}
+	logger.Error(message, append(attrs, "err", err)...)
 	return workFailed
 }
 
@@ -1006,7 +1026,7 @@ func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, log
 		return workEscalated, true
 	case reviewCanceled:
 		logger.Info("shutdown requested; review loop stopped", "pr_url", prURL)
-		return workFailed, true
+		return workCanceled, true
 	}
 	logger.Error("unknown review outcome", "pr_url", prURL, "outcome", outcome)
 	return workFailed, true

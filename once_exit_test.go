@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
@@ -42,6 +43,11 @@ func TestOnceAggregateExitCode(t *testing.T) {
 			name: "review handoff", gh: &fakeGitHub{issues: []int{1}},
 			result:   func(github.Issue) workResult { return workHandoff },
 			wantRuns: 1, wantIdle: 1, wantCode: exitOK, wantLog: []string{"succeeded=1", "failed=0"},
+		},
+		{
+			name: "canceled worker", gh: &fakeGitHub{issues: []int{1}},
+			result:   func(github.Issue) workResult { return workCanceled },
+			wantRuns: 1, wantIdle: 1, wantCode: exitOK, wantLog: []string{"succeeded=0", "failed=0"},
 		},
 		{
 			name: "mixed", gh: &fakeGitHub{issues: []int{1, 2}},
@@ -155,7 +161,7 @@ func TestOnceCancellationIsNotAFailure(t *testing.T) {
 	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, _ github.Issue) workResult {
 		started <- struct{}{}
 		<-ctx.Done()
-		return workFailed
+		return workCanceled
 	})
 	p.onIdle = func(context.Context) idleResult {
 		t.Error("idle ran after cancellation")
@@ -171,6 +177,85 @@ func TestOnceCancellationIsNotAFailure(t *testing.T) {
 	waitDone(t, done)
 	if res.report != nil || res.exitCode() != exitOK {
 		t.Errorf("result = %+v (exit %d), want no exit log and exit 0", res, res.exitCode())
+	}
+}
+
+// logCallback runs a test hook on the goroutine emitting the log record.
+type logCallback struct {
+	slog.Handler
+	onLog func(slog.Record)
+}
+
+func (h logCallback) Handle(ctx context.Context, record slog.Record) error {
+	h.onLog(record)
+	return h.Handler.Handle(ctx, record)
+}
+
+func (h logCallback) WithAttrs(attrs []slog.Attr) slog.Handler {
+	h.Handler = h.Handler.WithAttrs(attrs)
+	return h
+}
+
+func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		result workResult
+		quota  bool
+	}{
+		{"failure", workFailed, false},
+		{"technical escalation", workEscalated, false},
+		{"recorded quota", workCanceled, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			// Pause the coordinator while it releases a successful slot so
+			// it cannot receive the next result until after cancellation.
+			paused := make(chan struct{})
+			completed := make(chan struct{})
+			gate := newProviderGate(nil, nil, true, "claude", discardLogger())
+			p := newTestPool(&fakeGitHub{issues: []int{1, 2, 3}}, 3, true,
+				func(ctx context.Context, _ int, issue github.Issue) workResult {
+					switch issue.Number {
+					case 1:
+						return workHandoff
+					case 2:
+						<-paused
+						if tc.quota {
+							gate.markExhausted("claude", roleImplementation, quotaErr(time.Time{}))
+						}
+						close(completed)
+						return tc.result
+					default:
+						<-ctx.Done()
+						return workCanceled
+					}
+				})
+			p.gate = gate
+			buf, logger := capturePool(p)
+			p.logger = slog.New(logCallback{Handler: logger.Handler(), onLog: func(record slog.Record) {
+				if record.Message == "slot released" && ctx.Err() == nil {
+					close(paused)
+					<-ctx.Done()
+				}
+			}})
+			p.onIdle = func(context.Context) idleResult {
+				t.Error("idle ran after cancellation")
+				return idleResult{}
+			}
+			var res runResult
+			done := make(chan struct{})
+			go func() { res = p.run(ctx); close(done) }()
+			waitDone(t, completed)
+			cancel()
+			waitDone(t, done)
+			if res.report != nil || res.exitCode() != exitFailure {
+				t.Errorf("result = %+v (exit %d), want no summary and exit 1", res, res.exitCode())
+			}
+			if logs := logText(buf); strings.Count(logs, "slot released") != 3 {
+				t.Errorf("expected three released slots:\n%s", logs)
+			}
+		})
 	}
 }
 

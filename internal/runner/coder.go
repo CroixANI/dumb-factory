@@ -189,21 +189,23 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	resp, parseErr := parseHarnessOutput(run, ParseCoderOutput)
 	logPath := run.finish(parseErr)
 
+	switch {
+	case errors.Is(run.runErr, context.Canceled):
+		return nil, fmt.Errorf("%s canceled (log=%s): %w", inv.binary, logPath, run.runErr)
+	case errors.Is(run.runErr, context.DeadlineExceeded):
+		return nil, fmt.Errorf("%s timed out after %s (log=%s): %w", inv.binary, CoderTimeout, logPath, run.runErr)
+	}
+
 	// Verified quota failures take precedence over generic exit and parse
 	// errors so callers can pause the provider instead of retrying.
-	if runCtx.Err() == nil {
-		if qe := detectQuota(inv.provider, "coder", run, time.Now()); qe != nil {
-			qe.LogFile = logPath
-			logger.Warn("coder quota reached", "provider", qe.Provider, "reason", qe.Reason,
-				"reset_known", qe.ResetKnown(), "reset_at", qe.ResetAt, "log_file", logPath)
-			return nil, qe
-		}
+	if qe := detectQuota(inv.provider, "coder", run, time.Now()); qe != nil {
+		qe.LogFile = logPath
+		logger.Warn("coder quota reached", "provider", qe.Provider, "reason", qe.Reason,
+			"reset_known", qe.ResetKnown(), "reset_at", qe.ResetAt, "log_file", logPath)
+		return nil, qe
 	}
 
 	if run.runErr != nil {
-		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
-			return nil, fmt.Errorf("%s timed out after %s (log=%s): %w", inv.binary, CoderTimeout, logPath, run.runErr)
-		}
 		// If the process exited non-zero but still emitted output, surface
 		// the snippet to aid diagnosis.
 		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)

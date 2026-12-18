@@ -232,7 +232,7 @@ func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap r
 		return conflictAction{}, false
 	}
 	action := m.onConflict(ctx, snap)
-	if ctx.Err() != nil {
+	if !action.stop && ctx.Err() != nil {
 		return conflictAction{stop: true, outcome: monitorCanceled}, true
 	}
 	if action.head != "" {

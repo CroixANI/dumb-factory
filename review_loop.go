@@ -497,10 +497,16 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 		round, maxRounds, reason, automationStoppedLabel)
 	l.escalation = reason
 	if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
+		if reason == roundsExhausted && !l.writeFailed && errors.Is(err, context.Canceled) {
+			return reviewCanceled
+		}
 		logger.Warn("failed to post escalation comment", "err", err)
 		l.writeFailed = true
 	}
 	if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel); err != nil {
+		if reason == roundsExhausted && !l.writeFailed && errors.Is(err, context.Canceled) {
+			return reviewCanceled
+		}
 		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
 		l.writeFailed = true
 	}
