@@ -5,7 +5,7 @@ For `release/0.0.6`, Q denotes this change and D denotes [progress-and-cost-dash
 ## 1. Detection and timing
 
 - [x] 1.1 After D2.2, add typed quota outcomes to internal/runner for validated failures. Test redacted Claude envelopes, supported provider fixtures, reset parsing across midnight, DST and invalid timestamps, and false positives.
-- [ ] 1.2 After Q1.1, implement the shared provider coordinator and safe event logging with an optional telemetry observer. Test concurrent waiters, deadline extensions, stale results, cancellation, single recovery probes and capped backoff with a fake clock.
+- [x] 1.2 After Q1.1, implement the shared provider coordinator and safe event logging with an optional telemetry observer. Test concurrent waiters, deadline extensions, stale results, cancellation, single recovery probes and capped backoff with a fake clock.
 
 ## 2. Workflow integration
 
