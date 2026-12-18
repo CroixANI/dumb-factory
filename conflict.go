@@ -113,8 +113,11 @@ type conflictRepairer struct {
 	// logger receives structured logs. Uses slog.Default() when nil.
 	logger *slog.Logger
 
-	// head is the last verified local head (after a check or repair).
+	// head is the local head accepted by the most recent merge check.
 	head string
+	// verifiedRepairHead is the local resolution that must survive the next
+	// merge check. A deferred push still expects the original head on the PR.
+	verifiedRepairHead string
 	// failure is the public reason of the last gateFailed result.
 	failure escalationReason
 	// ended is monitorMerged or monitorClosed after a gateEnded result.
@@ -216,25 +219,30 @@ func (r *conflictRepairer) fail(reason escalationReason) gateResult {
 // its error stops the gate with the returned reason.
 func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ctx context.Context) escalationReason) gateResult {
 	logger := r.log()
-	repaired := false
 	for {
 		mc, res := r.checkWithRetry(ctx)
 		if res != gateClean {
 			return res
 		}
+		if r.verifiedRepairHead != "" && !strings.EqualFold(mc.HeadSHA, r.verifiedRepairHead) {
+			logger.Error("checkout changed after verifying the conflict resolution", "verified", r.verifiedRepairHead, "local_head", mc.HeadSHA)
+			return r.fail(conflictUnsafe)
+		}
 		if r.expectedHead != "" && !strings.EqualFold(r.remoteHead(mc), r.expectedHead) {
 			logger.Error("checkout no longer matches the factory head", "expected", r.expectedHead, "local_head", mc.HeadSHA)
 			return r.fail(conflictUnsafe)
 		}
+		r.head = mc.HeadSHA
 		if !mc.Conflict {
 			if r.pendingPush {
 				// A resumed repair is published only after this check against
 				// refreshed main found its head clean.
-				if res := r.publish(ctx, mc.HeadSHA); res != gateRepaired {
+				if res := r.publish(ctx, r.verifiedRepairHead); res != gateRepaired {
 					return res
 				}
 			}
-			if repaired {
+			if r.verifiedRepairHead != "" {
+				r.verifiedRepairHead = ""
 				logger.Info("conflict resolution merges cleanly with origin/main", "head", mc.HeadSHA, "base", mc.BaseSHA)
 				return gateRepaired
 			}
@@ -252,7 +260,7 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 		if res := r.verifyPublishedHead(ctx, r.remoteHead(mc)); res != gateClean {
 			return res
 		}
-		if beforeRepair != nil && !repaired {
+		if beforeRepair != nil && r.verifiedRepairHead == "" {
 			reason := beforeRepair(ctx)
 			if ctx.Err() != nil {
 				return gateCanceled
@@ -265,7 +273,6 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 		if res := r.repair(ctx, mc); res != gateRepaired {
 			return res
 		}
-		repaired = true
 	}
 }
 
@@ -288,7 +295,6 @@ func (r *conflictRepairer) checkWithRetry(ctx context.Context) (runner.MergeChec
 			return runner.MergeCheck{}, gateCanceled
 		}
 		if err == nil {
-			r.head = mc.HeadSHA
 			return mc, gateClean
 		}
 		if attempt >= mergeCheckAttempts {
@@ -378,7 +384,7 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 		}
 		return r.fail(conflictCheckFailed)
 	}
-	r.head = co.HeadSHA
+	r.verifiedRepairHead = co.HeadSHA
 	if r.prURL == "" {
 		logger.Info("conflict resolved locally before publication", "new_head", co.HeadSHA)
 		return gateRepaired

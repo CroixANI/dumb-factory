@@ -151,7 +151,7 @@ func TestPushBranch(t *testing.T) {
 			t.Fatalf("PushBranch = %q, %v", head, err)
 		}
 		last := git.calls[len(git.calls)-1]
-		want := []string{"-C", "/w", "push", "origin", testSHA + ":refs/heads/feat/x"}
+		want := []string{"-C", "/w", "push", "origin", testSHA + "^{commit}:refs/heads/feat/x"}
 		if !reflect.DeepEqual(last, want) {
 			t.Errorf("push args = %v, want %v", last, want)
 		}

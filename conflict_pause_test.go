@@ -242,6 +242,39 @@ func TestRepairerHeadChangesBeforePublishing(t *testing.T) {
 	}
 }
 
+func TestRepairerRejectsLocalHeadChangeAfterResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name, prURL, expectedHead string
+	}{
+		{name: "before publication"},
+		{name: "after quota pause", prURL: testPRURL, expectedHead: publishedSHA(0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+			r := e.repairer(tc.prURL)
+			if tc.prURL != "" {
+				e.coderErrs = []error{quotaErr(time.Time{})}
+				r = newPausedRepair(e, tc.prURL).conflictRepairer
+			}
+			r.expectedHead = tc.expectedHead
+			var verifiedHead string
+			r.verifyResolution = func(_ context.Context, _, _, _, head string) error {
+				verifiedHead = head
+				e.head = publishedSHA(4)
+				return nil
+			}
+			if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe {
+				t.Fatalf("gate = %v (%s), want unsafe", got, r.failure)
+			}
+			if verifiedHead == "" || verifiedHead == e.head || r.head == e.head ||
+				len(e.pushes) != 0 || r.expectedHead != tc.expectedHead || r.repairs != 1 {
+				t.Fatalf("verified=%s checked=%s local=%s expected=%s pushes=%v repairs=%d",
+					verifiedHead, r.head, e.head, r.expectedHead, e.pushes, r.repairs)
+			}
+		})
+	}
+}
+
 // TestRepairerRetriesFailedRevalidation checks that a failed PR read after
 // the pause is retried instead of abandoning the retained repair.
 func TestRepairerRetriesFailedRevalidation(t *testing.T) {

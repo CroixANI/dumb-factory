@@ -100,8 +100,10 @@ func TestPublishAndPushPinVerifiedCommit(t *testing.T) {
 		if args[0] == "push" {
 			pushes++
 			// Move the branch after checkout verification and the ahead
-			// check but before the real Git push resolves its source.
+			// check, then collide with the verified SHA as a ref name.
+			verified := git(dir, "rev-parse", "HEAD")
 			commit("local change before push")
+			git(dir, "update-ref", "refs/heads/"+verified, "HEAD")
 		}
 		return hostcmd.Git(ctx, workDir, args...)
 	}
@@ -133,10 +135,10 @@ func TestPublishAndPushPinVerifiedCommit(t *testing.T) {
 		t.Fatalf("fix push returned %s, want %s: err=%v pushes=%d creates=%d", pushed, fix, err, pushes, creates)
 	}
 
-	git(dir, "checkout", "-qb", "external", fix)
+	git(dir, "checkout", "-qb", "external", fix+"^{commit}")
 	commit("external update")
 	external := git(dir, "rev-parse", "HEAD")
-	git(dir, "push", "origin", external+":refs/heads/feat/x")
+	git(dir, "push", "origin", "refs/heads/external:refs/heads/feat/x")
 	git(dir, "checkout", "-q", "feat/x")
 	if pushed, err := PushBranch(ctx, "o/r", dir, "feat/x", "", nil); err == nil || pushed != "" || pushes != 3 {
 		t.Fatalf("diverged push returned %q, err=%v, pushes=%d", pushed, err, pushes)

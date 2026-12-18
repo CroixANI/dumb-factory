@@ -155,8 +155,9 @@ func ValidateBranchName(branch string) error {
 // branchRef returns the fully qualified local ref for a validated branch.
 func branchRef(branch string) string { return "refs/heads/" + branch }
 
-// pushRefspec pins the verified commit as the source of a non-force push.
-func pushRefspec(headSHA, branch string) string { return headSHA + ":" + branchRef(branch) }
+// pushRefspec uses a commit expression so Git cannot resolve the source as a
+// ref named after the SHA. The destination is updated without force.
+func pushRefspec(headSHA, branch string) string { return headSHA + "^{commit}:" + branchRef(branch) }
 
 // VerifyRepository resolves the Git worktree root from dir (the current
 // directory when empty) and verifies its origin without making network calls
