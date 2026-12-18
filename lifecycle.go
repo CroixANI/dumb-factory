@@ -145,8 +145,7 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 		if !isOpen(feature) || !feature.HasLabel(featureLabel) {
 			continue
 		}
-		var subs []int
-		var foreignOpen []string
+		var native []github.RelatedIssue
 		if m.deps.subIssues != nil {
 			s, serr := m.deps.subIssues(ctx, feature.Number)
 			if ctx.Err() != nil {
@@ -162,37 +161,24 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 				result.failed = true
 				continue
 			default:
-				for _, sub := range s {
-					if sub.InRepo(m.owner, m.repo) {
-						subs = append(subs, sub.Number)
-					} else if !strings.EqualFold(sub.State, "CLOSED") {
-						foreignOpen = append(foreignOpen, sub.Ref(m.owner, m.repo))
-					}
-				}
+				native = s
 			}
 		}
-		children := github.ExtractFeatureChildTasks(feature, issues, subs)
-		if len(children) == 0 {
-			logger.Info("lifecycle: feature has no child tasks; skipping", "feature", feature.Number)
-			continue
-		}
-		var open []int
-		for _, n := range children {
-			child, ok := byNumber[n]
-			if !ok || !strings.EqualFold(child.State, "CLOSED") {
-				open = append(open, n)
+		closure := evaluateFeatureClosure(feature, issues, byNumber, native, m.owner, m.repo)
+		if len(closure.children) == 0 {
+			switch {
+			case len(closure.foreignOpen) > 0:
+				logger.Info("lifecycle: feature still has open sub-issues in other repositories",
+					"feature", feature.Number, "open_children", closure.foreignOpen)
+			case len(closure.localOpen) > 0:
+				logger.Info("lifecycle: feature still has open child tasks",
+					"feature", feature.Number, "open_children", closure.localOpen)
+			default:
+				logger.Info("lifecycle: feature has no child tasks; skipping", "feature", feature.Number)
 			}
-		}
-		if len(foreignOpen) > 0 {
-			logger.Info("lifecycle: feature still has open sub-issues in other repositories",
-				"feature", feature.Number, "open_children", foreignOpen)
 			continue
 		}
-		if len(open) > 0 {
-			logger.Info("lifecycle: feature still has open child tasks",
-				"feature", feature.Number, "open_children", open)
-			continue
-		}
+		children := closure.children
 		comment := featureCloseComment(children)
 		if ctx.Err() != nil {
 			return result
@@ -209,6 +195,42 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 		result.changed = true
 	}
 	return result
+}
+
+type featureClosure struct {
+	children    []int // local children to report when closure is allowed
+	localOpen   []int
+	foreignOpen []string
+}
+
+func evaluateFeatureClosure(feature github.Issue, issues []github.Issue, byNumber map[int]github.Issue, native []github.RelatedIssue, owner, repo string) featureClosure {
+	var local []int
+	var foreignOpen []string
+	for _, sub := range native {
+		if sub.InRepo(owner, repo) {
+			local = append(local, sub.Number)
+		} else if !strings.EqualFold(sub.State, "CLOSED") {
+			foreignOpen = append(foreignOpen, sub.Ref(owner, repo))
+		}
+	}
+	children := github.ExtractFeatureChildTasks(feature, issues, local)
+	// Preserve the local-child requirement even when all foreign children are closed.
+	switch {
+	case len(children) == 0:
+		return featureClosure{}
+	case len(foreignOpen) > 0:
+		return featureClosure{foreignOpen: foreignOpen}
+	}
+	var localOpen []int
+	for _, n := range children {
+		if !strings.EqualFold(byNumber[n].State, "CLOSED") {
+			localOpen = append(localOpen, n)
+		}
+	}
+	if len(localOpen) > 0 {
+		return featureClosure{localOpen: localOpen}
+	}
+	return featureClosure{children: children}
 }
 
 // featureCloseComment builds the summary comment posted on a closed Feature.
@@ -248,12 +270,12 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleRes
 		if ctx.Err() != nil {
 			return result
 		}
-		if !strings.HasPrefix(strings.TrimSpace(ms.Title), github.ReleaseMilestonePrefix) {
-			continue
-		}
-		if ms.OpenIssues > 0 || ms.ClosedIssues == 0 {
-			logger.Debug("lifecycle: milestone not complete; skipping",
-				"milestone", ms.Title, "open_issues", ms.OpenIssues, "closed_issues", ms.ClosedIssues)
+		// The listing already requests open Milestones.
+		if err := milestoneEligibility(ms, ms.Title); err != nil {
+			if isReleaseMilestone(ms) {
+				logger.Debug("lifecycle: milestone not complete; skipping",
+					"milestone", ms.Title, "open_issues", ms.OpenIssues, "closed_issues", ms.ClosedIssues)
+			}
 			continue
 		}
 		if until, ok := m.cooldowns[ms.Number]; ok {
@@ -331,11 +353,10 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 		return m.recheckFailure(ctx, logger, ms, err)
 	}
 	if m.autoArchiveOpenSpec {
-		current := github.ExtractOpenSpecChanges(changeTexts(fresh, issues)...)
-		names := unionStrings(referenced, current)
+		current := milestoneChangeReferences(fresh, issues)
 		// Verify on a refreshed origin/main after an archive merge or when
 		// new changes became referenced since the first resolution.
-		if archived || len(names) > len(referenced) {
+		if names, verify := changesToVerify(referenced, current, archived); verify {
 			remaining, err := m.existingChanges(ctx, names)
 			if err != nil {
 				if ctx.Err() != nil {
@@ -358,8 +379,8 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			}
 			// A new reference needs its own archive check. Defer to the
 			// next pass so concurrent edits cannot cause an unbounded loop.
-			latest := github.ExtractOpenSpecChanges(changeTexts(final, finalIssues)...)
-			if len(unionStrings(names, latest)) > len(names) {
+			latest := milestoneChangeReferences(final, finalIssues)
+			if _, verify := changesToVerify(names, latest, false); verify {
 				logger.Info("lifecycle: OpenSpec references changed during verification; leaving milestone open")
 				return idleResult{}
 			}
@@ -403,37 +424,52 @@ func (m *lifecycleManager) refreshMilestone(ctx context.Context, ms github.Miles
 	if err != nil {
 		return github.MilestoneInfo{}, nil, fmt.Errorf("refresh milestone: %w", err)
 	}
-	switch {
-	case !strings.EqualFold(strings.TrimSpace(fresh.State), "open"):
+	if !strings.EqualFold(strings.TrimSpace(fresh.State), "open") {
 		return fresh, nil, fmt.Errorf("%w: state %q", errMilestoneIneligible, fresh.State)
-	case !strings.HasPrefix(strings.TrimSpace(fresh.Title), github.ReleaseMilestonePrefix):
-		return fresh, nil, fmt.Errorf("%w: title %q is not a release title", errMilestoneIneligible, fresh.Title)
-	case fresh.Title != ms.Title:
-		return fresh, nil, fmt.Errorf("%w: renamed to %q", errMilestoneIneligible, fresh.Title)
-	case fresh.OpenIssues > 0 || fresh.ClosedIssues == 0:
-		return fresh, nil, fmt.Errorf("%w: %d open and %d closed issues",
-			errMilestoneIneligible, fresh.OpenIssues, fresh.ClosedIssues)
+	}
+	if err := milestoneEligibility(fresh, ms.Title); err != nil {
+		return fresh, nil, err
 	}
 	issues, err := m.deps.listMilestoneIssues(ctx, fresh)
 	if err != nil {
 		return github.MilestoneInfo{}, nil, fmt.Errorf("refresh milestone issues: %w", err)
 	}
+	if err := milestoneIssueEligibility(issues); err != nil {
+		return fresh, nil, err
+	}
+	return fresh, issues, nil
+}
+
+func isReleaseMilestone(ms github.MilestoneInfo) bool {
+	return strings.HasPrefix(strings.TrimSpace(ms.Title), github.ReleaseMilestonePrefix)
+}
+
+func milestoneEligibility(ms github.MilestoneInfo, originalTitle string) error {
+	switch {
+	case !isReleaseMilestone(ms):
+		return fmt.Errorf("%w: title %q is not a release title", errMilestoneIneligible, ms.Title)
+	case ms.Title != originalTitle:
+		return fmt.Errorf("%w: renamed to %q", errMilestoneIneligible, ms.Title)
+	case ms.OpenIssues > 0 || ms.ClosedIssues == 0:
+		return fmt.Errorf("%w: %d open and %d closed issues", errMilestoneIneligible, ms.OpenIssues, ms.ClosedIssues)
+	}
+	return nil
+}
+
+func milestoneIssueEligibility(issues []github.Issue) error {
 	var open []int
-	closed := 0
 	for _, iss := range issues {
-		if strings.EqualFold(iss.State, "CLOSED") {
-			closed++
-		} else {
+		if !strings.EqualFold(iss.State, "CLOSED") {
 			open = append(open, iss.Number)
 		}
 	}
 	if len(open) > 0 {
-		return fresh, nil, fmt.Errorf("%w: open issues %v", errMilestoneIneligible, open)
+		return fmt.Errorf("%w: open issues %v", errMilestoneIneligible, open)
 	}
-	if closed == 0 {
-		return fresh, nil, fmt.Errorf("%w: no closed issues", errMilestoneIneligible)
+	if len(issues) == 0 {
+		return fmt.Errorf("%w: no closed issues", errMilestoneIneligible)
 	}
-	return fresh, issues, nil
+	return nil
 }
 
 // activeChanges returns the OpenSpec changes referenced by ms (description and
@@ -444,7 +480,7 @@ func (m *lifecycleManager) activeChanges(ctx context.Context, ms github.Mileston
 	if err != nil {
 		return nil, nil, fmt.Errorf("list milestone issues: %w", err)
 	}
-	referenced = github.ExtractOpenSpecChanges(changeTexts(ms, issues)...)
+	referenced = milestoneChangeReferences(ms, issues)
 	if len(referenced) == 0 {
 		return nil, nil, nil
 	}
@@ -474,16 +510,23 @@ func (m *lifecycleManager) existingChanges(ctx context.Context, names []string) 
 	return active, nil
 }
 
-// changeTexts returns the texts that may reference OpenSpec changes for ms:
-// its description and the bodies of its Feature issues.
-func changeTexts(ms github.MilestoneInfo, issues []github.Issue) []string {
+// milestoneChangeReferences discovers references in the Milestone description
+// and the bodies of its Feature issues.
+func milestoneChangeReferences(ms github.MilestoneInfo, issues []github.Issue) []string {
 	texts := []string{ms.Description}
 	for _, iss := range issues {
 		if iss.HasLabel(featureLabel) {
 			texts = append(texts, iss.Body)
 		}
 	}
-	return texts
+	return github.ExtractOpenSpecChanges(texts...)
+}
+
+// changesToVerify retains earlier references even if they were removed from
+// the Milestone. New references and completed archives require verification.
+func changesToVerify(referenced, current []string, archived bool) (names []string, verify bool) {
+	names = unionStrings(referenced, current)
+	return names, archived || len(names) > len(referenced)
 }
 
 // unionStrings returns the sorted unique union of a and b.
@@ -595,7 +638,7 @@ func (m *lifecycleManager) resumePlan(ctx context.Context, ms github.MilestoneIn
 	if err != nil {
 		return archiveResumePlan{}, err
 	}
-	*referenced = unionStrings(*referenced, github.ExtractOpenSpecChanges(changeTexts(fresh, issues)...))
+	*referenced = unionStrings(*referenced, milestoneChangeReferences(fresh, issues))
 	prURL, err := m.deps.findArchivePR(ctx, ms.Number)
 	if err != nil {
 		return archiveResumePlan{}, fmt.Errorf("find open archive PR: %w", err)

@@ -295,6 +295,23 @@ func TestLifecycleFeatureUnknownChildKeepsOpen(t *testing.T) {
 	}
 }
 
+func TestLifecycleFeatureWithOnlyForeignChildrenStaysOpen(t *testing.T) {
+	for _, state := range []string{"CLOSED", "OPEN", ""} {
+		t.Run(fmt.Sprintf("state=%q", state), func(t *testing.T) {
+			f := &fakeLifecycle{
+				issues: []github.Issue{feature(9, "OPEN", ""), task(10, "CLOSED", "")},
+				related: map[int][]github.RelatedIssue{9: {
+					{Repo: "other/repo", Number: 10, State: state},
+				}},
+			}
+			m := f.manager(t, true, false, false)
+			if got := m.onIdle(context.Background()); got != (idleResult{}) || len(f.closedIssues) != 0 {
+				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
+			}
+		})
+	}
+}
+
 func TestLifecycleEmptyDraftFeatureSkipped(t *testing.T) {
 	f := &fakeLifecycle{
 		issues: []github.Issue{
@@ -544,7 +561,7 @@ func TestLifecycleRecheckSkipsChangedMilestone(t *testing.T) {
 		"lost release title":   {refreshed: &untitled},
 		"open issue count":     {refreshed: &reopened},
 		"no closed issues":     {refreshed: &empty},
-		"reopened issue":       {issues: []github.Issue{task(10, "CLOSED", ""), task(11, "OPEN", "")}},
+		"new open issue":       {issues: []github.Issue{task(10, "CLOSED", ""), task(11, "OPEN", "")}},
 		"no closed issue seen": {issues: []github.Issue{}},
 	}
 	for name, tc := range cases {
@@ -552,11 +569,13 @@ func TestLifecycleRecheckSkipsChangedMilestone(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/archive=%v", name, archive), func(t *testing.T) {
 				f := &fakeLifecycle{
 					milestones: []github.MilestoneInfo{completeMilestone()},
+					milestoneIssues: map[string][]github.Issue{
+						testMilestoneTitle: {task(10, "CLOSED", "")},
+					},
 					existing:   map[string]bool{"lifecycle-auto": true},
 					archiveURL: "https://github.com/o/r/pull/50",
 					outcome:    runner.PRMerged,
 				}
-				f.afterMerge = func() {}
 				apply := func() {
 					if tc.refreshed != nil {
 						f.refreshed = map[int]github.MilestoneInfo{2: *tc.refreshed}
@@ -640,6 +659,10 @@ func TestLifecycleRemainingChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 		keepAfterMerge: map[string]bool{"other-change": true},
 		archiveURL:     "https://github.com/o/r/pull/50",
 		outcome:        runner.PRMerged,
+	}
+	f.afterMerge = func() {
+		// Removing a reference after the merge still requires verifying it.
+		delete(f.milestoneIssues, testMilestoneTitle)
 	}
 	m := f.manager(t, false, true, true)
 	if m.onIdle(context.Background()).changed {
