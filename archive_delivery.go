@@ -18,6 +18,26 @@ import (
 	"dumb-factory/internal/store"
 )
 
+// archiveResumePlan tells the archive runner how to continue after a
+// provider quota pause.
+type archiveResumePlan struct {
+	// openPR is an archive PR for the Milestone opened meanwhile; the runner
+	// returns it instead of running the coder again.
+	openPR github.ArchivePR
+	// changes are the referenced changes still active on refreshed
+	// origin/main; empty means nothing is left to archive.
+	changes []string
+}
+
+// archiveResumeFunc rechecks the Milestone after a provider quota pause.
+// Ineligibility stops the archive, and a confirmed PR identity conflict fails
+// the attempt so the Milestone enters the normal failure cooldown.
+type archiveResumeFunc func(ctx context.Context) (archiveResumePlan, error)
+
+// errArchiveNotNeeded reports that no referenced OpenSpec change remained
+// active on origin/main when an archive resumed after a quota pause.
+var errArchiveNotNeeded = errors.New("no active OpenSpec changes remain to archive")
+
 // waitForArchiveMerge monitors an archive PR until it is merged or closed.
 // Eligible conflicts can be repaired in a fresh worktree. A PR already
 // watched elsewhere is observed without attempting a second repair.
