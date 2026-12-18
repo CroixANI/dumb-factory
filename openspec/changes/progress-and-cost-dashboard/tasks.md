@@ -5,7 +5,7 @@ For `release/0.0.6`, D denotes this change and Q denotes [harness-rate-limit-pau
 ## 1. Repository ownership and file telemetry
 
 - [ ] 1.1 Enforce exclusive ownership before startup work in both CLI modes. Test concurrent launches, duplicate clones, different repositories with overlapping slots, crash recovery and clean release. Document lock scope and expand PR CI to compile all five CGO-disabled release targets.
-- [ ] 1.2 Implement private versioned run summaries, JSONL events and atomic replacement in internal/store. Test unique runs, slot reuse, repeated stage attempts, blueprint and worker IDs, older summaries, malformed files, torn events and interrupted runs.
+- [x] 1.2 Implement private versioned run summaries, JSONL events and atomic replacement in internal/store. Test unique runs, slot reuse, repeated stage attempts, blueprint and worker IDs, older summaries, malformed files, torn events and interrupted runs.
 - [ ] 1.3 After D1.2, add the bounded single writer, immutable snapshots and aggregates by day, provider, model and role. Test concurrency, overload, drain, storage failures, unknown metrics and restart without double counting.
 - [ ] 1.4 After D1.3, publish initial, periodic and stopped snapshots. Use a fake clock to test idle and busy slots, independent polling, write failures and shutdown order.
 - [ ] 1.5 After D1.1 and D1.4, report status on contention. Test both modes, exit 1, the 30-second boundary, unusable snapshots, safe terminal output, unrelated lock errors and successful restart. Verify no side effects and document duplicate launches.
