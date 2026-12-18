@@ -93,8 +93,14 @@ esac
 			}
 			if tc.name == "canceled" {
 				events, readErr := os.ReadFile(filepath.Join(dir, "events"))
-				if readErr != nil || !strings.Contains(string(events), "cleanup ") || strings.Contains(string(events), "pulls") ||
-					!strings.Contains(string(out), "removed worktree") || !strings.Contains(string(out), "removed runtime directory") || strings.Contains(string(out), onceExitMessage) {
+				eventLines := strings.Split(strings.TrimSpace(string(events)), "\n")
+				lines := strings.Split(string(out), "\n")
+				worktreeIdx := indexOf(lines, "removed worktree")
+				shutdownIdx := indexOf(lines, "shutting down")
+				runtimeIdx := indexOf(lines, "removed runtime directory")
+				if readErr != nil || len(eventLines) != 2 || eventLines[0] != "discovery" ||
+					!strings.HasPrefix(eventLines[1], "cleanup ") || !strings.HasSuffix(eventLines[1], "/issue-1") ||
+					worktreeIdx < 0 || shutdownIdx <= worktreeIdx || runtimeIdx <= shutdownIdx || strings.Contains(string(out), onceExitMessage) {
 					t.Fatalf("canceled shutdown: events=%q err=%v\n%s", events, readErr, out)
 				}
 				return
@@ -134,7 +140,11 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	t.Helper()
 	ready := filepath.Join(dir, "ready")
 	block := filepath.Join(dir, "block")
-	if out, err := exec.CommandContext(ctx, "/usr/bin/mkfifo", ready, block).CombinedOutput(); err != nil {
+	mkfifo, err := exec.LookPath("mkfifo")
+	if err != nil {
+		t.Skip("mkfifo unavailable")
+	}
+	if out, err := exec.CommandContext(ctx, mkfifo, ready, block).CombinedOutput(); err != nil {
 		t.Fatalf("mkfifo: %v: %s", err, out)
 	}
 	fifo, err := os.OpenFile(ready, os.O_RDWR, 0)
@@ -153,21 +163,33 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 		_, readErr := fifo.Read(b[:])
 		readyCh <- readErr
 	}()
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+	unblockRead := func() {
+		_, _ = fifo.Write([]byte{0})
+		<-readyCh //nolint:errcheck // only wait for the reader to stop
+	}
 	select {
 	case err := <-readyCh:
 		if err != nil {
 			_ = cmd.Process.Kill()
-			_ = cmd.Wait()
+			<-waitCh //nolint:errcheck // process was killed or canceled
 			t.Fatal(err)
 		}
 		if err := cmd.Process.Signal(os.Interrupt); err != nil {
-			_ = cmd.Wait()
+			_ = cmd.Process.Kill()
+			<-waitCh //nolint:errcheck // process was killed or canceled
 			t.Fatal(err)
 		}
+	case waitErr := <-waitCh:
+		unblockRead()
+		t.Fatalf("CLI exited before coder was ready: %v\n%s", waitErr, output.String())
 	case <-ctx.Done():
-		_ = cmd.Wait()
+		_ = cmd.Process.Kill()
+		<-waitCh //nolint:errcheck // process was killed or canceled
+		unblockRead()
 		t.Fatalf("coder did not become ready: %v\n%s", ctx.Err(), output.String())
 	}
-	err = cmd.Wait()
+	err = <-waitCh
 	return output.Bytes(), err
 }
