@@ -1,9 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -961,7 +963,7 @@ func TestLifecycleOnIdleContinuesAfterIndependentFailures(t *testing.T) {
 	}
 }
 
-func TestLifecycleOnIdleCancellationPreservesEarlierChanges(t *testing.T) {
+func TestLifecycleOnIdleCancellationPreservesEarlierResults(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	first := completeMilestone()
@@ -986,13 +988,76 @@ func TestLifecycleOnIdleCancellationPreservesEarlierChanges(t *testing.T) {
 		return runner.PRCanceled
 	}
 
-	want := idleResult{changed: true}
+	want := idleResult{changed: true, failed: true}
 	if got := m.onIdle(ctx); got != want {
 		t.Errorf("onIdle = %+v, want %+v", got, want)
 	}
 	if waits != 1 || f.issuesCalls != 1 || len(f.closedMilestones) != 0 || len(m.cooldowns) != 0 {
 		t.Errorf("after cancellation: waits=%d issue listings=%d closed=%v cooldowns=%v",
 			waits, f.issuesCalls, f.closedMilestones, m.cooldowns)
+	}
+}
+
+func TestLifecycleOnIdleInterruptedOperations(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		features   bool
+		milestones bool
+		archive    bool
+		interrupt  func(*lifecycleManager, context.CancelFunc)
+	}{
+		{
+			name: "close feature", features: true,
+			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
+				m.deps.closeIssue = func(ctx context.Context, _ int, _ string) error {
+					cancel()
+					return fmt.Errorf("close issue: %w", ctx.Err())
+				}
+			},
+		},
+		{
+			name: "close milestone", milestones: true,
+			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
+				m.deps.closeMilestone = func(ctx context.Context, _ int) error {
+					cancel()
+					return fmt.Errorf("close milestone: %w", ctx.Err())
+				}
+			},
+		},
+		{
+			name: "archive wait", milestones: true, archive: true,
+			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
+				m.deps.waitForMerge = func(context.Context, string) runner.PROutcome {
+					cancel()
+					return runner.PRClosed
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			f := &fakeLifecycle{
+				issues:        []github.Issue{feature(9, "OPEN", "- [x] #10"), task(10, "CLOSED", "")},
+				milestones:    []github.MilestoneInfo{completeMilestone()},
+				existing:      map[string]bool{"lifecycle-auto": true},
+				openArchivePR: "https://github.com/o/r/pull/50",
+			}
+			m := f.manager(t, tc.features, tc.milestones, tc.archive)
+			var logs bytes.Buffer
+			m.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
+			tc.interrupt(m, cancel)
+
+			if got := m.onIdle(ctx); got != (idleResult{}) {
+				t.Errorf("onIdle = %+v, want no failure or change", got)
+			}
+			if ctx.Err() != context.Canceled {
+				t.Fatal("operation did not reach cancellation")
+			}
+			if len(m.cooldowns) != 0 || logs.Len() != 0 {
+				t.Errorf("interrupted operation recorded cooldowns=%v or warning/error logs=%q", m.cooldowns, logs.String())
+			}
+		})
 	}
 }
 

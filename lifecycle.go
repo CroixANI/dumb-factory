@@ -101,7 +101,7 @@ func (m *lifecycleManager) clock() time.Time {
 // onIdle runs one reconciliation pass. It reports whether any GitHub state
 // was changed (a Feature or Milestone was closed), in which case the caller
 // should re-evaluate work immediately, and whether an operational failure (a
-// failed query, archive or write) occurred. Cancellation is not a failure.
+// failed query, archive or write) occurred before the pass stopped.
 func (m *lifecycleManager) onIdle(ctx context.Context) idleResult {
 	var result idleResult
 	if m.autoCloseFeatures && ctx.Err() == nil {
@@ -110,7 +110,6 @@ func (m *lifecycleManager) onIdle(ctx context.Context) idleResult {
 	if m.autoCloseMilestone && ctx.Err() == nil {
 		result = result.combine(m.closeCompletedMilestones(ctx))
 	}
-	result.failed = result.failed && ctx.Err() == nil
 	return result
 }
 
@@ -199,6 +198,9 @@ func (m *lifecycleManager) closeCompletedFeatures(ctx context.Context) idleResul
 			return result
 		}
 		if err := m.deps.closeIssue(ctx, feature.Number, comment); err != nil {
+			if ctx.Err() != nil {
+				return result
+			}
 			logger.Error("lifecycle: failed to close feature", "feature", feature.Number, "err", err)
 			result.failed = true
 			continue
@@ -313,6 +315,9 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 				logger.Info("lifecycle: archive PR wait canceled; leaving milestone open")
 				return idleResult{}
 			default:
+				if ctx.Err() != nil {
+					return idleResult{}
+				}
 				return m.failMilestone(logger, "lifecycle: archive PR not merged; leaving milestone open",
 					fmt.Errorf("archive PR outcome %q", outcome), ms.Number)
 			}
@@ -368,6 +373,9 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 		return idleResult{}
 	}
 	if err := m.deps.closeMilestone(ctx, ms.Number); err != nil {
+		if ctx.Err() != nil {
+			return idleResult{}
+		}
 		return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms.Number)
 	}
 	logger.Info("lifecycle: closed completed milestone")
