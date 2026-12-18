@@ -40,7 +40,7 @@ Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` 
 | Code | Meaning |
 |---|---|
 | `0` | A `--once` batch was empty, every PR merged, or review reached `max_rounds` and the Draft was handed off to a human (`automation-stopped`) with no operational failure. Also used when a run stops on `SIGINT`/`SIGTERM` before any `--once` failure. |
-| `1` | Startup failed (config, setup, repository format, repository already owned by another local factory or lock error, runtime directory), or a `--once` batch had an operational failure: discovery failed, a worker failed (coder, publication, PR closed without merge), a technical failure was escalated to a human, or idle reconciliation failed. The code is `1` even if other workers succeeded. |
+| `1` | Startup failed (config, setup, repository format, repository already owned by another local factory or lock error, missing checkout, missing or mismatched `origin` URLs, runtime directory), or a `--once` batch had an operational failure: discovery failed, a worker failed (coder, publication, PR closed without merge), a technical failure was escalated to a human, or idle reconciliation failed. The code is `1` even if other workers succeeded. |
 | `2` | Invalid command-line arguments (unknown flag, malformed value, `--slots` below `1`), before any configuration load or dispatch. |
 
 `--once` never retries: it logs `completed single-batch run (--once); exiting` with `dispatched`, `succeeded`, `failed`, `discovery_failed`, `idle_failed`, `quota_exhausted` and `exit_code` as its last line after telemetry, runtime and lock cleanup. Continuous mode keeps retrying failed issues after `poll_interval`.
