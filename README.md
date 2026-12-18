@@ -56,6 +56,10 @@ Only one factory runs per GitHub repository on a machine. Before it touches git,
 
 - `<owner>` and `<repo>` are the lowercased `repo` from config. The checkout path, PID and slot do not matter, so a second clone of the same repository is refused, while `a-b/c` and `a/b-c` run side by side with their own slots.
 - A duplicate logs `another dumb-factory process already owns this repository` and exits with code `1` before discovery or any change. Other lock errors (for example an unwritable state directory) also exit `1`, but do not claim that another factory is running.
+- On contention only, the duplicate reads the owner's `state.json` (next to `factory.lock`) once and prints the last observation to stderr: snapshot age, PID, uptime, busy/total slots, each slot's issue or archive with provider, stage and elapsed time, and the dashboard address if enabled. It contacts no GitHub, starts no workers, binds no port and writes no files. Text fields are stripped of control characters and bounded; raw JSON, prompts and logs are never shown.
+  - A heartbeat at most 30 seconds old is reported as recent. An older one adds a warning that the status may be stale; the owner keeps running and the duplicate still exits `1`.
+  - A missing, unreadable, malformed, future-dated, stopped or other-repository snapshot is reported as `Status unavailable` without any of its details.
+  - The snapshot never decides ownership. A heartbeat or PID cannot override a held lock, and a new invocation that acquires the lock starts normally even if a crashed process left a recent heartbeat.
 - The lock is held until workers stop and the runtime directory is removed. The OS drops it when the process exits or crashes, so no manual cleanup is needed. The file stays in place and holds the last owner's PID for diagnostics only. Child processes (git, `gh`, coders) do not inherit the lock.
 - Scope: processes of the same user state directory on one machine. There is no coordination between machines or between users with different state directories.
 

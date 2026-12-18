@@ -3,7 +3,6 @@ package store
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"time"
 )
@@ -78,18 +77,7 @@ func (s *Store) WriteState(st FactoryState) error {
 // ReadState reads and decodes state.json. A state without a schema version
 // or written by a newer, unsupported schema version is rejected.
 func (s *Store) ReadState() (FactoryState, error) {
-	data, err := os.ReadFile(s.StatePath())
-	if err != nil {
-		return FactoryState{}, fmt.Errorf("read factory state: %w", err)
-	}
-	var st FactoryState
-	if err := json.Unmarshal(data, &st); err != nil {
-		return FactoryState{}, fmt.Errorf("decode factory state: %w", err)
-	}
-	if st.SchemaVersion < 1 || st.SchemaVersion > StateSchemaVersion {
-		return FactoryState{}, fmt.Errorf("factory state: unsupported schema version %d", st.SchemaVersion)
-	}
-	return st, nil
+	return readStateFile(s.StatePath())
 }
 
 // buildState derives the factory state from the active runs of a snapshot.
