@@ -83,7 +83,7 @@ func writeTempSchema(schema string) (dir, schemaPath, outPath string, err error)
 // codexExecArgs builds `codex exec` arguments for the given sandbox mode.
 // --json streams progress and usage as JSONL on stdout; the final payload is
 // always read from the -o file.
-func codexExecArgs(sandbox, schemaPath, outPath, workDir, model string) []string {
+func codexExecArgs(sandbox, schemaPath, outPath, workDir, model, effort string) []string {
 	args := []string{
 		"exec",
 		"--json",
@@ -95,6 +95,10 @@ func codexExecArgs(sandbox, schemaPath, outPath, workDir, model string) []string
 	}
 	if model != "" {
 		args = append(args, "--model", model)
+	}
+	if effort != "" {
+		// Codex parses -c values as TOML. Keep the override local to this invocation.
+		args = append(args, "-c", fmt.Sprintf("model_reasoning_effort=%q", effort))
 	}
 	return append(args, "-")
 }

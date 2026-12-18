@@ -256,7 +256,7 @@ func TestPublishPRCoderSettings(t *testing.T) {
 	}{
 		{"issue", "claude", "sonnet", "high", 5, []string{"agent:claude", "model:sonnet", "effort:high"}},
 		{"archive", "agy", "gemini-4-neon-high", "high", 0, []string{"agent:antigravity", "model:gemini-4-neon-high", "effort:high"}},
-		{"codex ignores effort", "codex", "gpt-5.2", "high", 5, []string{"agent:codex", "model:gpt-5.2"}},
+		{"codex", "codex", "gpt-5.4", "medium", 5, []string{"agent:codex", "model:gpt-5.4", "effort:medium"}},
 		{"default model", "claude", "", "medium", 5, []string{"agent:claude", "effort:medium"}},
 		{"invalid list", "claude", "sonnet,agent:ready", "high", 5, []string{"agent:claude", "effort:high"}},
 		{"long model", "claude", strings.Repeat("x", 45), "", 5, []string{"agent:claude"}},

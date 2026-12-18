@@ -151,9 +151,6 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 		provider := config.AgentConfig{Provider: opts.CoderProvider}.EffectiveProvider()
 		if provider == ProviderClaude || provider == ProviderAntigravity || provider == ProviderCodex {
 			addCoderSettingLabel(ctx, opts.Repo, prURL, "model", opts.CoderModel, "bfdadc", logger)
-		}
-		// Codex receives only --model in codexExecArgs.
-		if provider == ProviderClaude || provider == ProviderAntigravity {
 			addCoderSettingLabel(ctx, opts.Repo, prURL, "effort", opts.CoderEffort, "d4c5f9", logger)
 		}
 	}

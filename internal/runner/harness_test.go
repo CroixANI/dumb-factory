@@ -89,7 +89,7 @@ func TestCoderBuildInvocationAntigravity(t *testing.T) {
 }
 
 func TestCoderBuildInvocationCodex(t *testing.T) {
-	inv, err := (&SubprocessCoder{Provider: "codex", Model: "gpt-5-codex", Effort: "high"}).buildInvocation("/work")
+	inv, err := (&SubprocessCoder{Provider: "codex", Model: "gpt-5.4", Effort: "medium"}).buildInvocation("/work")
 	if err != nil {
 		t.Fatalf("buildInvocation: %v", err)
 	}
@@ -103,7 +103,8 @@ func TestCoderBuildInvocationCodex(t *testing.T) {
 		"--output-schema", schemaPath,
 		"-o", inv.outPath,
 		"-C", "/work",
-		"--model", "gpt-5-codex",
+		"--model", "gpt-5.4",
+		"-c", `model_reasoning_effort="medium"`,
 		"-",
 	}
 	if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
@@ -540,4 +541,21 @@ func TestParseReviewOutputValidation(t *testing.T) {
 			t.Errorf("unexpected result: %+v", res)
 		}
 	})
+}
+
+func TestCodexOptionalSettings(t *testing.T) {
+	for _, tc := range []struct {
+		model, effort string
+		want          []string
+	}{
+		{"", "", []string{"-"}},
+		{"gpt-5.4", "", []string{"--model", "gpt-5.4", "-"}},
+		{"", "medium", []string{"-c", `model_reasoning_effort="medium"`, "-"}},
+	} {
+		args := codexExecArgs("read-only", "schema", "output", "/work", tc.model, tc.effort)
+		got := args[len(args)-len(tc.want):]
+		if strings.Join(got, "\x00") != strings.Join(tc.want, "\x00") || hasFlag(args, "-c") != (tc.effort != "") || hasFlag(args, "--model") != (tc.model != "") {
+			t.Errorf("model=%q effort=%q: got %v, want suffix %v", tc.model, tc.effort, args, tc.want)
+		}
+	}
 }

@@ -127,6 +127,7 @@ func TestReviewerBuildInvocationCodex(t *testing.T) {
 		"-o", inv.outPath,
 		"-C", "/work",
 		"--model", "gpt-5-codex",
+		"-c", `model_reasoning_effort="high"`,
 		"-",
 	}
 	if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
