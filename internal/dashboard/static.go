@@ -41,11 +41,7 @@ func NewStatic(path string, opts StaticOptions) *Static {
 // SetProviders replaces the provider availability notices rendered by later
 // Publish calls.
 func (s *Static) SetProviders(p []ProviderPause) {
-	cp := make([]ProviderPause, len(p))
-	for i := range p {
-		cp[i] = p[i]
-		cp[i].Slots = append([]int(nil), p[i].Slots...)
-	}
+	cp := copyProviders(p)
 	s.mu.Lock()
 	s.providers = cp
 	s.mu.Unlock()

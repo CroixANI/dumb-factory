@@ -321,6 +321,11 @@ type page struct {
 	Paused      []pauseView
 	Recovered   []pauseView
 	Health      store.TelemetryHealth
+	// Live marks a page served by a running factory; it refreshes itself
+	// and counts down to provider deadlines.
+	Live      bool
+	Version   uint64
+	RefreshMS int64
 }
 
 func buildPage(in Input) page {
@@ -370,9 +375,7 @@ func buildPage(in Input) page {
 	for _, k := range snap.Aggregates.ByRole {
 		p.ByRole.Rows = append(p.ByRole.Rows, newUsage(k.Key, k.Usage))
 	}
-	pauses := append([]ProviderPause(nil), in.Providers...)
-	sort.SliceStable(pauses, func(i, j int) bool { return pauses[i].Provider < pauses[j].Provider })
-	for _, pp := range pauses {
+	for _, pp := range sortedProviders(in.Providers) {
 		if pp.Paused {
 			p.Paused = append(p.Paused, newPause(pp))
 		} else {
@@ -380,6 +383,24 @@ func buildPage(in Input) page {
 		}
 	}
 	return p
+}
+
+// sortedProviders returns the notices ordered by provider name without
+// modifying the input.
+func sortedProviders(in []ProviderPause) []ProviderPause {
+	out := append([]ProviderPause(nil), in...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
+	return out
+}
+
+// copyProviders deep-copies notices so callers may reuse their slices.
+func copyProviders(p []ProviderPause) []ProviderPause {
+	cp := make([]ProviderPause, len(p))
+	for i := range p {
+		cp[i] = p[i]
+		cp[i].Slots = append([]int(nil), p[i].Slots...)
+	}
+	return cp
 }
 
 // formatDuration renders milliseconds as a compact duration.
