@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -30,7 +31,24 @@ type backend interface {
 	CreateRunDir(id string) error
 	WriteSummary(r RunSummary) error
 	AppendEvent(runID string, e Event) error
+	WriteState(st FactoryState) error
 }
+
+// Ticker delivers heartbeat ticks. It mirrors *time.Ticker so tests can
+// drive the heartbeat with a fake clock.
+type Ticker interface {
+	// C returns the channel on which ticks are delivered.
+	C() <-chan time.Time
+	// Stop turns off the ticker. No ticks are delivered afterwards.
+	Stop()
+}
+
+type realTicker struct{ t *time.Ticker }
+
+func (r realTicker) C() <-chan time.Time { return r.t.C }
+func (r realTicker) Stop()               { r.t.Stop() }
+
+func newRealTicker(d time.Duration) Ticker { return realTicker{time.NewTicker(d)} }
 
 // WriterOptions configures a Writer. Zero values select defaults.
 type WriterOptions struct {
@@ -44,6 +62,27 @@ type WriterOptions struct {
 	// from the writer goroutine, never from callers of Begin, Update or
 	// Progress. Nil discards warnings.
 	Warn func(error)
+
+	// Repository is the normalized owner/repo published in state.json.
+	Repository string
+	// PID is the process ID published in state.json (os.Getpid by default).
+	PID int
+	// Slots is the configured slot capacity published in state.json.
+	Slots int
+	// DashboardAddr is the optional live dashboard address published in
+	// state.json.
+	DashboardAddr string
+	// HeartbeatInterval is the period of state.json refreshes while the
+	// factory runs (DefaultHeartbeatInterval by default). The heartbeat is
+	// independent of worker activity and GitHub polling.
+	HeartbeatInterval time.Duration
+	// NewTicker creates the heartbeat ticker (a time.Ticker by default).
+	NewTicker func(time.Duration) Ticker
+	// OnSnapshot, if set, receives every snapshot published because of
+	// startup, run updates, progress or shutdown, for example to render
+	// HTML. Heartbeat-only ticks never call it. It is called only from the
+	// writer goroutine and must not block for long.
+	OnSnapshot func(*Snapshot)
 }
 
 // TelemetryHealth reports telemetry losses since the writer started.
@@ -115,6 +154,8 @@ type Writer struct {
 	dropped   atomic.Int64
 	coalesced atomic.Int64
 	snap      atomic.Pointer[Snapshot]
+	state     atomic.Pointer[FactoryState]
+	startedAt time.Time
 
 	// State below is owned by the writer goroutine.
 	runs          map[string]*runState
@@ -124,6 +165,8 @@ type Writer struct {
 	failing       int64
 	lastErr       string
 	reportedDrops int64
+	stateDirty    bool
+	stateFailing  int64
 }
 
 // NewWriter starts the telemetry writer for st, seeded with the runs found
@@ -147,6 +190,15 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 	if opts.Now == nil {
 		opts.Now = time.Now
 	}
+	if opts.PID <= 0 {
+		opts.PID = os.Getpid()
+	}
+	if opts.HeartbeatInterval <= 0 {
+		opts.HeartbeatInterval = DefaultHeartbeatInterval
+	}
+	if opts.NewTicker == nil {
+		opts.NewTicker = newRealTicker
+	}
 	w := &Writer{
 		st:       st,
 		be:       be,
@@ -159,6 +211,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		runs:     make(map[string]*runState, len(runs)),
 		aggDirty: true,
 	}
+	w.startedAt = opts.Now().UTC()
 	for _, id := range ids {
 		w.reserved[id] = struct{}{}
 	}
@@ -306,9 +359,21 @@ func (w *Writer) signal() {
 // Snapshot returns the latest published snapshot. It is never nil.
 func (w *Writer) Snapshot() *Snapshot { return w.snap.Load() }
 
-// Close stops accepting updates, waits for the writer to persist everything
-// already queued and publish a final snapshot, and returns ctx.Err() if ctx
-// ends first. Close is idempotent.
+// State returns the factory state most recently built for state.json, or
+// false before the writer goroutine published the initial state. The state
+// is returned even if writing it to disk failed.
+func (w *Writer) State() (FactoryState, bool) {
+	st := w.state.Load()
+	if st == nil {
+		return FactoryState{}, false
+	}
+	return cloneState(*st), true
+}
+
+// Close stops accepting updates and heartbeats, waits for the writer to
+// persist everything already queued, publish a final snapshot and attempt
+// a stopped state.json, and returns ctx.Err() if ctx ends first. Callers
+// release the repository lock only after Close returns. Close is idempotent.
 func (w *Writer) Close(ctx context.Context) error {
 	w.mu.Lock()
 	if !w.closed {
@@ -326,6 +391,18 @@ func (w *Writer) Close(ctx context.Context) error {
 
 func (w *Writer) loop() {
 	defer close(w.done)
+	ticker := w.opts.NewTicker(w.opts.HeartbeatInterval)
+	ticking := true
+	stopTicker := func() {
+		if ticking {
+			ticker.Stop()
+			ticking = false
+		}
+	}
+	defer stopTicker()
+	// Startup publishes immediately, before any worker event.
+	w.notify()
+	w.writeState(ProcessRunning)
 	for {
 		open := true
 		select {
@@ -335,6 +412,16 @@ func (w *Writer) loop() {
 				w.apply(u)
 			}
 		case <-w.wake:
+		case <-ticker.C():
+			// A heartbeat alone refreshes only state.json: no snapshot
+			// callback and no run history. Close stops heartbeats.
+			if !w.isClosed() {
+				w.writeState(ProcessRunning)
+			}
+			continue
+		}
+		if !open {
+			stopTicker()
 		}
 		// Capture progress first so its preceding Begin is included in
 		// this batch. Only this goroutine consumes ch. Limit the drain to
@@ -349,9 +436,58 @@ func (w *Writer) loop() {
 		w.applyProgress(pending)
 		w.reportDrops()
 		w.publish()
+		w.notify()
 		if !open {
+			w.writeState(ProcessStopped)
 			return
 		}
+		if w.stateDirty {
+			w.writeState(ProcessRunning)
+		}
+	}
+}
+
+func (w *Writer) notify() {
+	if w.opts.OnSnapshot != nil {
+		w.opts.OnSnapshot(w.snap.Load())
+	}
+}
+
+// writeState builds state.json from the latest snapshot and writes it.
+// Failures are counted like other storage errors; the next heartbeat retries.
+func (w *Writer) writeState(status ProcessStatus) {
+	snap := w.snap.Load()
+	since := make(map[string]time.Time, len(snap.Active))
+	for _, r := range snap.Active {
+		if rs := w.runs[r.RunID]; rs != nil {
+			since[r.RunID] = rs.stageSince
+		}
+	}
+	st := buildState(FactoryState{
+		Repository:    w.opts.Repository,
+		PID:           w.opts.PID,
+		StartedAt:     w.startedAt,
+		HeartbeatAt:   w.opts.Now().UTC(),
+		Status:        status,
+		Slots:         w.opts.Slots,
+		DashboardAddr: w.opts.DashboardAddr,
+	}, snap.Active, since)
+	w.stateDirty = false
+	w.state.Store(&st)
+	// state.json keeps its own failure streak so its warnings do not
+	// interleave with those of run history.
+	if err := w.be.WriteState(cloneState(st)); err != nil {
+		w.storageErrors++
+		w.lastErr = err.Error()
+		w.stateFailing++
+		if w.stateFailing == 1 {
+			w.warn(fmt.Errorf("telemetry state.json write failed, continuing without it: %w", err))
+		}
+		return
+	}
+	if w.stateFailing > 0 {
+		w.warn(fmt.Errorf("telemetry state.json recovered after %d failed writes", w.stateFailing))
+		w.stateFailing = 0
 	}
 }
 
@@ -378,6 +514,7 @@ func (w *Writer) apply(u update) {
 	}
 	rs.sum = u.sum
 	w.aggDirty = true
+	w.stateDirty = true
 	w.persist(rs, u.ev)
 }
 
@@ -532,6 +669,19 @@ func cloneSummary(r RunSummary) RunSummary {
 		r.Steps = steps
 	}
 	return r
+}
+
+func cloneState(st FactoryState) FactoryState {
+	if st.SlotActivity != nil {
+		slots := make([]SlotState, len(st.SlotActivity))
+		for i, s := range st.SlotActivity {
+			s.StartedAt = clonePtr(s.StartedAt)
+			s.StageSince = clonePtr(s.StageSince)
+			slots[i] = s
+		}
+		st.SlotActivity = slots
+	}
+	return st
 }
 
 func cloneStep(s Step) Step {
