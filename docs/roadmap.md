@@ -68,3 +68,32 @@ All releases follow the [design principles](../README.md#design-principles). Kee
 - Show the release name, a progress bar and a summary such as **0.0.6 — 15 of 19 tasks complete (79%)**.
 - Count each task in the milestone once, excluding parent features and pull requests. Break the total down by status — completed, awaiting merge, in review, in progress, blocked or ready to start.
 - When enough data is available, show average task duration, token usage per task and an estimated release completion date.
+
+### Final stage (unassigned) — Adversarial code review with two LLM harnesses and a judge
+
+Explore this last, after the planned releases and the dashboard work above. Keep the existing single-reviewer workflow as the default. Start with high-risk changes to limit token use.
+
+Proposed fragment for the operator's local `config.json` (design sketch only, currently unsupported). Set `enabled` to `true` to opt in. Each role selects its own provider, model and effort. The judge runs in a fresh session and may reuse a provider.
+
+```json
+{
+  "adversarial_review": {
+    "enabled": false,
+    "scope": "high_risk",
+    "reviewers": [
+      { "provider": "claude", "model": "sonnet", "effort": "high" },
+      { "provider": "antigravity", "model": "gemini-4-neon-high", "effort": "high" }
+    ],
+    "judge": { "provider": "claude", "model": "opus", "effort": "medium" },
+    "max_cross_checks": 1
+  }
+}
+```
+
+1. For eligible PRs, run two distinct read-only harnesses independently against the same head SHA and acceptance criteria. Each finding needs a code location, a failure scenario and supporting evidence.
+2. Let each reviewer challenge the other's findings within the configured limit. Skip this step if both reports are empty. Give the judge anonymized arguments and access to the same revision. Ask for a reasoned decision per finding, including defects reported by only one reviewer.
+3. Publish one deduplicated report. Route confirmed blockers to the existing fix loop and unresolved material disagreements to human review. Keep the PR in Draft on incomplete or invalid results. Respect quota pauses and existing round limits. Discard stale verdicts after a push and review the new SHA. CI and manual merge remain mandatory.
+
+Before expanding beyond high-risk PRs, compare this mode with single review on the same historical diffs with known defects and clean controls. Measure confirmed defects found, false positives, human escalations, latency and tokens per role. Swap report order in the evaluation to test judge consistency.
+
+References include [Parallel Adversarial Review](https://github.com/prime-radiant-inc/parallel-adversarial-review) for cross-critique and [Judging the Judges](https://arxiv.org/abs/2406.07791) for position bias.
