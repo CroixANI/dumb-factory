@@ -7,6 +7,24 @@ import (
 	"testing"
 )
 
+func TestSubIssuesLaterPageFailureDiscardsPartialResults(t *testing.T) {
+	lost := errors.New("later page unavailable")
+	calls := routeGH(t, func(args []string) (string, error) {
+		if argValue(args, "endCursor") == "" {
+			return `{"data":{"repository":{"issue":{"subIssues":` +
+				connPage("next", node("o/r", 12, "CLOSED")) + `}}}}`, nil
+		}
+		return "", lost
+	})
+	got, err := SubIssues(context.Background(), "o", "r", 9)
+	if got != nil || !errors.Is(err, lost) {
+		t.Fatalf("SubIssues = %v, %v; want error without partial results", got, err)
+	}
+	if len(*calls) != 2 || argValue((*calls)[1], "endCursor") != "next" {
+		t.Fatalf("expected second page request: %v", *calls)
+	}
+}
+
 func TestNextWorkableIssuesDefersOnLaterBlockerPageFailure(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", "")}
 	calls := blockerRoute(t, items, func(number, cursor string) (string, error) {

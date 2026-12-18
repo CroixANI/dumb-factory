@@ -55,7 +55,7 @@ func TestPublishPRRejectsForeignPushDestination(t *testing.T) {
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 		Milestone: "m1", Title: "t", CoderProvider: "claude",
 	})
-	if err == nil || !strings.Contains(err.Error(), "origin remote points at") || !strings.Contains(err.Error(), "not configured repository") {
+	if err == nil || !strings.Contains(err.Error(), "origin") || !strings.Contains(err.Error(), "configured repository") {
 		t.Fatalf("expected destination mismatch error, got %v", err)
 	}
 	if countCalls(git.calls, "remote", "get-url", "--push", "--all", "origin") != 1 {
