@@ -30,7 +30,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
 .status-interrupted{color:var(--warn)}
 </style>
 </head>
-<body>
+<body{{if .Live}} data-live="1" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
 {{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
 {{define "metric"}}<span class="{{.State}}">{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
 {{define "run"}}<tr>
@@ -53,9 +53,12 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
 
 <header>
 <h1>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</h1>
-<div class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</div>
+{{if .Live}}<div class="muted" id="conn" aria-live="polite"></div>{{end}}
 </header>
-
+<main id="view">
+{{if .Live}}<div class="muted" id="snapshot">Live view of snapshot observed at {{template "time" .GeneratedAt}}. The page refreshes while the factory runs.</div>
+{{else}}<div class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</div>
+{{end}}
 <div class="cards">
 <div class="card"><div class="label">Active slots</div><div class="value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</div></div>
 <div class="card"><div class="label">Runs</div><div class="value">{{.Runs.Total}}</div><div class="cov">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</div></div>
@@ -68,6 +71,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
 <section id="providers">
 <h2>Provider availability</h2>
 {{range .Paused}}<div class="notice"><strong>{{.Provider}}</strong> {{.Status}}{{if .Reason}} ({{.Reason}}){{end}}{{if .Slots}} · affected slots: {{.Slots}}{{end}}
+{{if $.Live}}{{if .NextAttempt.ISO}}<div>Next attempt <span class="eta" data-deadline="{{.NextAttempt.ISO}}">at {{.NextAttempt.Text}}</span></div>{{end}}{{end}}
 <div class="cov">Next attempt at {{template "time" .NextAttempt}} · provider reset {{template "time" .ResetAt}} · observed at {{template "time" .Observed}}. Recovery is pending until reported by a running factory.</div></div>
 {{else}}<p class="muted">No provider pause observed in this snapshot.</p>{{end}}
 {{range .Recovered}}<div class="cov"><strong>{{.Provider}}</strong> recovered, observed at {{template "time" .Observed}}{{if .Slots}} · slots {{.Slots}}{{end}}</div>
@@ -102,13 +106,72 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
 <footer>
 <p class="cov">Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
 </footer>
+</main>
 <script>
 (function(){
-  var ts=document.querySelectorAll("time[datetime]");
-  for(var i=0;i<ts.length;i++){
-    var t=ts[i],d=new Date(t.getAttribute("datetime"));
-    if(!isNaN(d.getTime())){t.title=t.textContent;t.textContent=d.toLocaleString();}
+  function localize(root){
+    var ts=root.querySelectorAll("time[datetime]");
+    for(var i=0;i<ts.length;i++){
+      var t=ts[i],d=new Date(t.getAttribute("datetime"));
+      if(!isNaN(d.getTime())){t.title=t.textContent;t.textContent=d.toLocaleString();}
+    }
   }
+  localize(document);
+{{- if .Live}}
+  var body=document.body;
+  if(!window.fetch||!window.DOMParser){return;}
+  function pad(n){return n<10?"0"+n:""+n;}
+  // An expired countdown only says the attempt is due. Recovery is shown
+  // solely when the factory reports it in a refreshed snapshot.
+  function tick(){
+    var cs=document.querySelectorAll("[data-deadline]"),now=Date.now();
+    for(var i=0;i<cs.length;i++){
+      var d=Date.parse(cs[i].getAttribute("data-deadline"));
+      if(isNaN(d)){continue;}
+      var s=Math.ceil((d-now)/1000);
+      if(s>0){
+        var h=Math.floor(s/3600),m=Math.floor(s%3600/60);
+        cs[i].textContent="in "+(h>0?h+"h"+pad(m)+"m":m+"m")+pad(s%60)+"s";
+      }else{
+        cs[i].textContent="due now; waiting for the factory to report recovery";
+      }
+    }
+  }
+  var conn=document.getElementById("conn");
+  function status(text){if(conn){conn.textContent=text;}}
+  function swap(html){
+    var doc=new DOMParser().parseFromString(html,"text/html");
+    var next=doc.getElementById("view"),cur=document.getElementById("view");
+    if(!next||!cur){return;}
+    cur.innerHTML=next.innerHTML;
+    body.setAttribute("data-version",doc.body.getAttribute("data-version")||"");
+    localize(cur);
+    tick();
+  }
+  var busy=false;
+  function poll(){
+    if(busy){return;}
+    busy=true;
+    fetch("api/status",{cache:"no-store"}).then(function(r){
+      if(!r.ok){throw new Error("HTTP "+r.status);}
+      return r.json();
+    }).then(function(st){
+      status("Connected; last checked "+new Date().toLocaleTimeString()+".");
+      if(String(st.version)===body.getAttribute("data-version")){return null;}
+      return fetch("./",{cache:"no-store"}).then(function(r){
+        if(!r.ok){throw new Error("HTTP "+r.status);}
+        return r.text();
+      }).then(swap);
+    }).catch(function(){
+      status("Factory unreachable; showing the last received snapshot.");
+    }).then(function(){busy=false;});
+  }
+  var every=parseInt(body.getAttribute("data-refresh"),10);
+  if(!(every>0)){every=5000;}
+  tick();
+  setInterval(tick,1000);
+  setInterval(poll,every);
+{{- end}}
 })();
 </script>
 </body>
