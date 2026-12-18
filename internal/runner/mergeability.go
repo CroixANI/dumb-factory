@@ -349,6 +349,8 @@ const (
 type PRSnapshot struct {
 	// URL is the PR URL.
 	URL string
+	// URLVerified reports whether GitHub returned a URL for the requested PR.
+	URLVerified bool
 	// Number is the PR number.
 	Number int
 	// State is OPEN, CLOSED or MERGED.
@@ -371,6 +373,8 @@ type PRSnapshot struct {
 	MergeStateStatus string
 	// Labels are the PR label names.
 	Labels []string
+	// MilestoneNumber is the attached milestone number, or zero when absent.
+	MilestoneNumber int
 }
 
 // IsMerged reports whether the PR was merged.
@@ -405,7 +409,7 @@ func (s PRSnapshot) HasLabel(label string) bool {
 
 // prSnapshotFields are the gh pr view JSON fields read by FetchPRSnapshot.
 const prSnapshotFields = "number,url,state,mergedAt,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid," +
-	"headRepository,headRepositoryOwner,mergeable,mergeStateStatus,labels"
+	"headRepository,headRepositoryOwner,mergeable,mergeStateStatus,labels,milestone"
 
 // FetchPRSnapshot reads the state, head, base, mergeability and labels of the
 // pull request prURL in repo with a single gh call. It only reads.
@@ -446,6 +450,9 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 		Labels           []struct {
 			Name string `json:"name"`
 		} `json:"labels"`
+		Milestone *struct {
+			Number int `json:"number"`
+		} `json:"milestone"`
 	}
 	if err := json.Unmarshal([]byte(raw), &v); err != nil {
 		return PRSnapshot{}, fmt.Errorf("decode gh pr view %s: %w", prURL, err)
@@ -456,8 +463,10 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 	if strings.TrimSpace(v.State) == "" {
 		return PRSnapshot{}, fmt.Errorf("PR %s: state missing", prURL)
 	}
+	returnedRepo, returnedNumber, urlErr := ParsePRURL(v.URL)
 	s := PRSnapshot{
 		URL:              prURL,
+		URLVerified:      urlErr == nil && returnedNumber == number && strings.EqualFold(returnedRepo, repo),
 		Number:           v.Number,
 		State:            strings.ToUpper(strings.TrimSpace(v.State)),
 		Merged:           strings.TrimSpace(v.MergedAt) != "",
@@ -473,6 +482,9 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 		strings.EqualFold(v.HeadRepositoryOwner.Login+"/"+v.HeadRepository.Name, repo)
 	for _, l := range v.Labels {
 		s.Labels = append(s.Labels, l.Name)
+	}
+	if v.Milestone != nil {
+		s.MilestoneNumber = v.Milestone.Number
 	}
 	return s, nil
 }

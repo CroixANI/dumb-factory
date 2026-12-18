@@ -215,7 +215,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 				}
 			} else {
 				a := &archiveRunner{cfg: cfg, repoRoot: dir, logDir: logDir, wm: wm, logger: logger, registry: registry}
-				url, err := a.run(ctx, github.MilestoneInfo{Number: 5, Title: "release/1.0.0"}, []string{"demo"}, nil)
+				pr, err := a.run(ctx, github.MilestoneInfo{Number: 5, Title: "release/1.0.0"}, []string{"demo"}, nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -223,7 +223,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 					t.Fatalf("archive worktree still exists: %v", err)
 				}
 				repair := newPublishedRepair(cfg, "o", "r", dir, logDir, wm, logger, nil)
-				if got := waitForArchiveMerge(ctx, cfg.Repo, url, 0, logger, registry, repair); got != runner.PRClosed {
+				if got := waitForArchiveMerge(ctx, cfg.Repo, pr, 0, logger, registry, repair); got != runner.PRClosed {
 					t.Fatalf("archive wait = %v, want escalation", got)
 				}
 			}
@@ -305,7 +305,7 @@ case "$1 $2" in
   "pr create") echo https://github.com/o/r/pull/9 ;;
   "pr view")
     head=$(git --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
-    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$FIXTURE_BRANCH" "$head" ;;
+    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING","milestone":{"number":5}}\n' "$FIXTURE_BRANCH" "$head" ;;
   "pr comment") printf '%s\n' "$7" >> "$FIXTURE_EVENTS" ;;
   "pr edit"|"label create") exit 0 ;;
   *) exit 1 ;;

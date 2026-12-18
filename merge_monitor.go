@@ -115,6 +115,9 @@ type mergeMonitor struct {
 	checkoutHead func(ctx context.Context) (string, error)
 	// snapshot reads the PR (runner.FetchPRSnapshot).
 	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// validateSnapshot checks workflow-specific identity before accepting
+	// a state transition or acting on a snapshot.
+	validateSnapshot func(snap runner.PRSnapshot) error
 	// onConflict handles a GitHub-reported conflict. Nil only logs.
 	onConflict func(ctx context.Context, snap runner.PRSnapshot) conflictAction
 	// report posts an escalation (escalateConflict). Nil skips reporting.
@@ -167,6 +170,12 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		}, func(ctx context.Context) (runner.PRSnapshot, error) {
 			return m.snapshot(ctx, m.repo, m.prURL)
 		})
+		if err == nil && m.validateSnapshot != nil {
+			if err := m.validateSnapshot(snap); err != nil {
+				logger.Warn("PR identity changed or could not be verified; stopping monitoring", "err", err)
+				return monitorEscalated
+			}
+		}
 		switch {
 		case err == nil && snap.IsMerged():
 			logger.Info("PR merged")
@@ -178,7 +187,6 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			continue
 		}
 		if err == nil && m.state.expectedHead == "" && m.matchesBranch(snap) {
-			// A reused archive PR may have no known head in this process.
 			m.state.expectedHead = snap.HeadSHA
 		}
 		switch {

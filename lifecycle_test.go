@@ -54,7 +54,7 @@ type fakeLifecycle struct {
 	syncErr      error
 	// onArchive, when set, replaces the canned archive result and receives
 	// the post-pause recheck.
-	onArchive func(ctx context.Context, resume archiveResumeFunc) (string, error)
+	onArchive func(ctx context.Context, resume archiveResumeFunc) (github.ArchivePR, error)
 
 	closedIssues     map[int]string
 	closedMilestones []int
@@ -141,17 +141,20 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 			changeExists: func(_ context.Context, name string) (bool, error) {
 				return f.existing[name], nil
 			},
-			findArchivePR: func(context.Context, int) (string, error) { return f.openArchivePR, nil },
-			runArchive: func(ctx context.Context, _ github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
+			listOpenPRs: func(context.Context) ([]github.PullRequest, error) { return nil, nil },
+			findArchivePR: func(_ context.Context, n int) (github.ArchivePR, error) {
+				return testArchivePR(f.openArchivePR, n), nil
+			},
+			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error) {
 				f.archiveRuns++
 				f.archiveChanges = changes
 				if f.onArchive != nil {
 					return f.onArchive(ctx, resume)
 				}
-				return f.archiveURL, f.archiveErr
+				return testArchivePR(f.archiveURL, ms.Number), f.archiveErr
 			},
-			waitForMerge: func(_ context.Context, url string) runner.PROutcome {
-				f.waited = append(f.waited, url)
+			waitForMerge: func(_ context.Context, pr github.ArchivePR) runner.PROutcome {
+				f.waited = append(f.waited, pr.URL)
 				if f.outcome == runner.PRMerged {
 					for name := range f.existing {
 						if !f.keepAfterMerge[name] {
@@ -165,6 +168,20 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 				return f.outcome
 			},
 		},
+	}
+}
+
+func testArchivePR(prURL string, milestone int) github.ArchivePR {
+	if prURL == "" {
+		return github.ArchivePR{}
+	}
+	_, number, err := runner.ParsePRURL(prURL)
+	if err != nil {
+		panic(err)
+	}
+	return github.ArchivePR{
+		URL: prURL, Number: number, Branch: github.ArchiveBranchName(milestone),
+		HeadSHA: publishedSHA(0), MilestoneNumber: milestone,
 	}
 }
 
@@ -428,6 +445,167 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 	}
 }
 
+func TestLifecycleArchiveRestart(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake gh requires /bin/sh")
+	}
+	const script = `#!/bin/sh
+set -eu
+printf '%s\n' "$*" >> "$ARCHIVE_CALLS"
+case "$1 $2" in
+  "api repos/o/r/milestones?state=open&"*) printf '[%s]\n' "$ARCHIVE_MILESTONE" ;;
+  "api repos/o/r/milestones/2")
+    if [ "$#" -eq 2 ]; then printf '%s\n' "$ARCHIVE_MILESTONE"
+    else [ "$*" = "api repos/o/r/milestones/2 -X PATCH -f state=closed" ]; fi ;;
+  "api repos/o/r/pulls?state=open&"*) printf '%s\n' "$ARCHIVE_PULLS" ;;
+  "api repos/o/r/issues?state=all&milestone=2&"*) printf '%s\n' "$ARCHIVE_ISSUES" ;;
+  "pr view") printf '%s\n' "$ARCHIVE_SNAPSHOT" ;;
+  *) exit 1 ;;
+esac
+`
+	const issue = `{"number":10,"state":"closed","title":"Complete release work","labels":[]}`
+	const openIssue = `,{"number":11,"state":"open","title":"Finish release work","labels":[]}`
+	const prIssue = `,{"number":42,"state":%q,"title":"Archive OpenSpec","pull_request":{"url":"https://api.github.com/repos/o/r/pulls/42"}}`
+	msJSON := func(open, closed int) string {
+		return fmt.Sprintf(`{"number":2,"title":"release/0.0.3","state":"open",
+			"description":"openspec/changes/lifecycle-auto/","open_issues":%d,"closed_issues":%d}`, open, closed)
+	}
+	pr := testArchivePR("https://github.com/o/r/pull/42", 2)
+	pulls := fmt.Sprintf(`[{"number":42,"html_url":%q,"state":"open","draft":false,
+		"head":{"ref":%q,"sha":%q,"repo":{"full_name":"o/r"}},
+		"base":{"ref":"main","repo":{"full_name":"o/r"}},
+		"milestone":{"number":2,"title":"release/0.0.3","state":"open"}}]`, pr.URL, pr.Branch, pr.HeadSHA)
+	for _, tt := range []struct {
+		name        string
+		openCount   int
+		change      func(*runner.PRSnapshot)
+		newIssue    bool
+		reopen      bool
+		wantWait    bool
+		wantChanged bool
+		wantFailed  bool
+	}{
+		{name: "PR excluded from count", wantWait: true, wantChanged: true},
+		{name: "PR included in count", openCount: 1, wantWait: true, wantChanged: true},
+		{name: "actual open issue despite matching PR", openCount: 1, newIssue: true},
+		{name: "head moved before repair", openCount: 1, wantWait: true, wantFailed: true,
+			change: func(s *runner.PRSnapshot) { s.State, s.HeadSHA = "OPEN", publishedSHA(1) }},
+		{name: "branch moved before repair", wantWait: true, wantFailed: true,
+			change: func(s *runner.PRSnapshot) { s.State, s.HeadRefName = "OPEN", github.ArchiveBranchName(3) }},
+		{name: "milestone moved before repair", openCount: 1, wantWait: true, wantFailed: true,
+			change: func(s *runner.PRSnapshot) { s.State, s.MilestoneNumber = "OPEN", 3 }},
+		{name: "milestone missing before repair", wantWait: true, wantFailed: true,
+			change: func(s *runner.PRSnapshot) { s.State, s.MilestoneNumber = "OPEN", 0 }},
+		{name: "URL missing before repair", wantWait: true, wantFailed: true,
+			change: func(s *runner.PRSnapshot) { s.State, s.URL = "OPEN", "" }},
+		{name: "different head merged", wantWait: true, wantFailed: true,
+			change: func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
+		{name: "issue reopens during final verification", openCount: 1, reopen: true, wantWait: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir)
+			callsFile := filepath.Join(dir, "calls")
+			t.Setenv("ARCHIVE_CALLS", callsFile)
+			t.Setenv("ARCHIVE_MILESTONE", msJSON(tt.openCount, 1))
+			t.Setenv("ARCHIVE_PULLS", pulls)
+			issues := issue + fmt.Sprintf(prIssue, "open")
+			if tt.newIssue {
+				issues += openIssue
+			}
+			t.Setenv("ARCHIVE_ISSUES", "["+issues+"]")
+			s := runner.PRSnapshot{URL: pr.URL, State: "MERGED", HeadRefName: pr.Branch, HeadSHA: pr.HeadSHA, MilestoneNumber: 2}
+			if tt.change != nil {
+				tt.change(&s)
+			}
+			milestone := "null"
+			if s.MilestoneNumber > 0 {
+				milestone = fmt.Sprintf(`{"number":%d,"title":"release/0.0.3"}`, s.MilestoneNumber)
+			}
+			t.Setenv("ARCHIVE_SNAPSHOT", fmt.Sprintf(`{"number":42,"url":%q,"state":%q,"isDraft":false,
+				"isCrossRepository":false,"baseRefName":"main","headRefName":%q,"headRefOid":%q,
+				"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},
+				"mergeable":"CONFLICTING","labels":[{"name":"agent:claude"}],"milestone":%s}`,
+				s.URL, s.State, s.HeadRefName, s.HeadSHA, milestone))
+
+			cfg := &config.Config{Repo: "o/r", AutoCloseMilestone: true, AutoArchiveOpenSpec: true}
+			repair := &publishedRepair{
+				prepare: func(context.Context, int, string) (string, string, func(), error) {
+					t.Fatal("repair prepared for an archive whose identity changed")
+					return "", "", nil, nil
+				},
+			}
+			m := newLifecycleManager(cfg, "o", "r", dir, dir, time.Minute, nil, discardLogger(), newPRRegistry(), repair, nil)
+			m.deps.runArchive = func(context.Context, github.MilestoneInfo, []string, archiveResumeFunc) (github.ArchivePR, error) {
+				t.Fatal("coder launched for an existing archive PR")
+				return github.ArchivePR{}, nil
+			}
+			wait := m.deps.waitForMerge
+			m.deps.waitForMerge = func(ctx context.Context, got github.ArchivePR) runner.PROutcome {
+				if got != pr {
+					t.Fatalf("waiting on %+v, want the verified REST identity %+v", got, pr)
+				}
+				outcome := wait(ctx, got)
+				if outcome == runner.PRMerged {
+					t.Setenv("ARCHIVE_MILESTONE", msJSON(0, 1+tt.openCount))
+					t.Setenv("ARCHIVE_ISSUES", "["+issue+fmt.Sprintf(prIssue, "closed")+"]")
+				}
+				return outcome
+			}
+			m.deps.syncOriginMain = func(context.Context) error {
+				if tt.reopen {
+					t.Setenv("ARCHIVE_MILESTONE", msJSON(1, 1))
+					t.Setenv("ARCHIVE_ISSUES", "["+issue+openIssue+"]")
+				}
+				return nil
+			}
+			m.deps.changeExists = func(context.Context, string) (bool, error) { return false, nil }
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			if got, want := m.onIdle(ctx), (idleResult{changed: tt.wantChanged, failed: tt.wantFailed}); got != want {
+				t.Errorf("onIdle = %+v, want %+v", got, want)
+			}
+			raw, err := os.ReadFile(callsFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			calls := string(raw)
+			views, patches := strings.Count(calls, "pr view "), strings.Count(calls, " -X PATCH ")
+			if views > 1 || (views == 1) != tt.wantWait || patches > 1 || (patches == 1) != tt.wantChanged ||
+				strings.Contains(calls, "pr comment ") || strings.Contains(calls, "pr edit ") || strings.Contains(calls, "pr create ") {
+				t.Errorf("unexpected GitHub calls:\n%s", calls)
+			}
+		})
+	}
+}
+
+func TestLifecycleIncompleteMilestonesShareOnePRListing(t *testing.T) {
+	first := completeMilestone()
+	first.OpenIssues = 1
+	second := first
+	second.Number++
+	third := second
+	third.Number++
+	third.OpenIssues = 2
+	f := &fakeLifecycle{milestones: []github.MilestoneInfo{first, second, third}}
+	m := f.manager(t, false, true, true)
+	var listings int
+	m.deps.listOpenPRs = func(context.Context) ([]github.PullRequest, error) {
+		listings++
+		return []github.PullRequest{{HeadRef: github.ArchiveBranchName(third.Number)}}, nil
+	}
+	m.deps.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
+		t.Fatal("unexpected per-milestone request for an ordinary incomplete milestone")
+		return github.MilestoneInfo{}, nil
+	}
+	if got := m.onIdle(context.Background()); got != (idleResult{}) || listings != 1 {
+		t.Fatalf("onIdle = %+v, open PR listings = %d, want one listing without changes", got, listings)
+	}
+}
+
 func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 	cases := map[string]*fakeLifecycle{
 		"pr closed":    {archiveURL: "https://github.com/o/r/pull/50", outcome: runner.PRClosed},
@@ -614,9 +792,9 @@ func TestLifecycleSkipsArchiveWhenInitialMilestoneIssuesAreIneligible(t *testing
 				existing:        map[string]bool{"lifecycle-auto": true},
 			}
 			m := f.manager(t, false, true, true)
-			m.deps.findArchivePR = func(context.Context, int) (string, error) {
+			m.deps.findArchivePR = func(context.Context, int) (github.ArchivePR, error) {
 				t.Fatal("unexpected archive PR lookup for an ineligible issue list")
-				return "", nil
+				return github.ArchivePR{}, nil
 			}
 			if got := m.onIdle(context.Background()); got != (idleResult{}) || len(m.cooldowns) != 0 {
 				t.Errorf("onIdle = %+v, cooldowns = %v, want a skip", got, m.cooldowns)
@@ -656,7 +834,7 @@ func TestLifecycleRefreshesNextMilestoneBeforeArchive(t *testing.T) {
 			}
 			m := f.manager(t, false, true, true)
 			runArchive := m.deps.runArchive
-			m.deps.runArchive = func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
+			m.deps.runArchive = func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error) {
 				if ms.Number == second.Number && (ms != fresh || !reflect.DeepEqual(changes, []string{"fresh-change"})) {
 					t.Errorf("second archive received Milestone %+v and changes %v, want fresh details and references", ms, changes)
 				}
@@ -1152,7 +1330,7 @@ func TestLifecycleOnIdleCancellationPreservesEarlierResults(t *testing.T) {
 	}
 	m := f.manager(t, true, true, true)
 	waits := 0
-	m.deps.waitForMerge = func(context.Context, string) runner.PROutcome {
+	m.deps.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
 		waits++
 		cancel()
 		return runner.PRCanceled
@@ -1198,7 +1376,7 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 		{
 			name: "archive wait", milestones: true, archive: true,
 			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
-				m.deps.waitForMerge = func(context.Context, string) runner.PROutcome {
+				m.deps.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
 					cancel()
 					return runner.PRCanceled
 				}
@@ -1207,7 +1385,7 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 		{
 			name: "archive closed before shutdown", milestones: true, archive: true, wantFailed: true,
 			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
-				m.deps.waitForMerge = func(context.Context, string) runner.PROutcome {
+				m.deps.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
 					cancel()
 					return runner.PRClosed
 				}
@@ -1264,16 +1442,16 @@ func TestLifecycleOnIdleFailureIsPerPass(t *testing.T) {
 // pauseThenResume simulates an archive coder interrupted by a provider quota:
 // mutate changes GitHub or origin/main during the pause, then the runner
 // calls the post-pause recheck and next decides the result.
-func pauseThenResume(t *testing.T, mutate func(), next func(archiveResumePlan) (string, error)) func(context.Context, archiveResumeFunc) (string, error) {
+func pauseThenResume(t *testing.T, mutate func(), next func(archiveResumePlan) (github.ArchivePR, error)) func(context.Context, archiveResumeFunc) (github.ArchivePR, error) {
 	t.Helper()
-	return func(ctx context.Context, resume archiveResumeFunc) (string, error) {
+	return func(ctx context.Context, resume archiveResumeFunc) (github.ArchivePR, error) {
 		if resume == nil {
 			t.Fatal("runArchive received no post-pause recheck")
 		}
 		mutate()
 		plan, err := resume(ctx)
 		if err != nil {
-			return "", fmt.Errorf("recheck milestone after quota pause: %w", err)
+			return github.ArchivePR{}, fmt.Errorf("recheck milestone after quota pause: %w", err)
 		}
 		return next(plan)
 	}
@@ -1292,9 +1470,9 @@ func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 		reopened := completeMilestone()
 		reopened.OpenIssues = 1
 		f.refreshed = map[int]github.MilestoneInfo{2: reopened}
-	}, func(archiveResumePlan) (string, error) {
+	}, func(archiveResumePlan) (github.ArchivePR, error) {
 		t.Fatal("archive resumed for an ineligible milestone")
-		return "", nil
+		return github.ArchivePR{}, nil
 	})
 	m := f.manager(t, false, true, true)
 	if got := m.onIdle(context.Background()); got.changed || got.failed {
@@ -1347,14 +1525,17 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 				milestones: []github.MilestoneInfo{ms, other},
 				existing:   map[string]bool{"lifecycle-auto": true},
 			}
-			f.onArchive = pauseThenResume(t, func() {}, func(archiveResumePlan) (string, error) {
+			f.onArchive = pauseThenResume(t, func() {}, func(archiveResumePlan) (github.ArchivePR, error) {
 				t.Fatal("resumed archive after finding a conflicting PR identity")
-				return "", nil
+				return github.ArchivePR{}, nil
 			})
 			m := f.manager(t, false, true, true)
 			m.poll = time.Millisecond
 			var lookups int
-			m.deps.findArchivePR = func(ctx context.Context, number int) (string, error) {
+			m.deps.findArchivePR = func(ctx context.Context, number int) (github.ArchivePR, error) {
+				if number == other.Number {
+					return github.ArchivePR{}, nil
+				}
 				if lookups >= len(tt.responses) {
 					t.Fatal("retried the lookup after a confirmed identity conflict")
 				}
@@ -1392,13 +1573,26 @@ func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
 		existing:   map[string]bool{"lifecycle-auto": true},
 		outcome:    runner.PRMerged,
 	}
-	f.onArchive = pauseThenResume(t, func() { f.openArchivePR = existingPR }, func(plan archiveResumePlan) (string, error) {
-		if plan.openPR != existingPR {
+	f.onArchive = pauseThenResume(t, func() {
+		f.openArchivePR = existingPR
+		counted := completeMilestone()
+		counted.OpenIssues = 1
+		f.refreshed = map[int]github.MilestoneInfo{counted.Number: counted}
+	}, func(plan archiveResumePlan) (github.ArchivePR, error) {
+		if plan.openPR != testArchivePR(existingPR, 2) {
 			t.Fatalf("plan = %+v, want open PR %s", plan, existingPR)
 		}
 		return plan.openPR, nil
 	})
+	f.afterMerge = func() { f.refreshed = nil }
 	m := f.manager(t, false, true, true)
+	wait := m.deps.waitForMerge
+	m.deps.waitForMerge = func(ctx context.Context, pr github.ArchivePR) runner.PROutcome {
+		if pr != testArchivePR(existingPR, 2) {
+			t.Fatalf("waiting on %+v, want the PR verified after the pause", pr)
+		}
+		return wait(ctx, pr)
+	}
 	if !m.onIdle(context.Background()).changed {
 		t.Fatal("milestone should close after the reused archive PR merges")
 	}
@@ -1430,9 +1624,9 @@ func TestLifecycleArchivePauseRefreshesReferences(t *testing.T) {
 				f.milestoneIssues = map[string][]github.Issue{
 					testMilestoneTitle: {feature(12, "CLOSED", "openspec/changes/late-change/")},
 				}
-			}, func(plan archiveResumePlan) (string, error) {
+			}, func(plan archiveResumePlan) (github.ArchivePR, error) {
 				resumed = plan.changes
-				return "https://github.com/o/r/pull/61", nil
+				return testArchivePR("https://github.com/o/r/pull/61", 2), nil
 			})
 			m := f.manager(t, false, true, true)
 			closed := m.onIdle(context.Background()).changed
@@ -1454,11 +1648,11 @@ func TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure(t *testing.T) {
 		milestones: []github.MilestoneInfo{completeMilestone()},
 		existing:   map[string]bool{"lifecycle-auto": true},
 	}
-	f.onArchive = pauseThenResume(t, func() { delete(f.existing, "lifecycle-auto") }, func(plan archiveResumePlan) (string, error) {
-		if plan.openPR != "" || len(plan.changes) != 0 {
+	f.onArchive = pauseThenResume(t, func() { delete(f.existing, "lifecycle-auto") }, func(plan archiveResumePlan) (github.ArchivePR, error) {
+		if plan.openPR.Number != 0 || len(plan.changes) != 0 {
 			t.Fatalf("plan = %+v, want nothing left", plan)
 		}
-		return "", errArchiveNotNeeded
+		return github.ArchivePR{}, errArchiveNotNeeded
 	})
 	m := f.manager(t, false, true, true)
 	if !m.onIdle(context.Background()).changed {
@@ -1481,8 +1675,8 @@ func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 		existing:   map[string]bool{"lifecycle-auto": true},
 		outcome:    runner.PRMerged,
 	}
-	f.onArchive = pauseThenResume(t, func() { f.refreshErr = errors.New("gh: 502") }, func(archiveResumePlan) (string, error) {
-		return "https://github.com/o/r/pull/62", nil
+	f.onArchive = pauseThenResume(t, func() { f.refreshErr = errors.New("gh: 502") }, func(archiveResumePlan) (github.ArchivePR, error) {
+		return testArchivePR("https://github.com/o/r/pull/62", 2), nil
 	})
 	m := f.manager(t, false, true, true)
 	m.poll = time.Millisecond
@@ -1541,13 +1735,13 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 			f := &fakeLifecycle{
 				milestones: []github.MilestoneInfo{completeMilestone()},
 				existing:   map[string]bool{"lifecycle-auto": true},
-				onArchive: func(ctx context.Context, _ archiveResumeFunc) (string, error) {
+				onArchive: func(ctx context.Context, _ archiveResumeFunc) (github.ArchivePR, error) {
 					recheck := func(context.Context) (archiveResumePlan, error) {
 						t.Error("milestone rechecked after shutdown")
 						return archiveResumePlan{}, ctx.Err()
 					}
 					_, err := archiveLoop(gate, coder, dir, recheck).run(ctx, []string{"lifecycle-auto"})
-					return "", err
+					return github.ArchivePR{}, err
 				},
 			}
 			m := f.manager(t, false, true, true)
@@ -1598,7 +1792,7 @@ func TestArchiveCoderLoopResumesInRetainedWorktree(t *testing.T) {
 		return archiveResumePlan{changes: []string{"a", "late"}}, nil
 	})
 	res, err := loop.run(context.Background(), []string{"a"})
-	if err != nil || res.resp == nil || res.resp.Status != "success" || res.openPR != "" {
+	if err != nil || res.resp == nil || res.resp.Status != "success" || res.openPR.Number != 0 {
 		t.Fatalf("run = %+v, %v", res, err)
 	}
 	if coder.calls() != 2 || rechecks.Load() != 1 {
@@ -1626,9 +1820,9 @@ func TestArchiveCoderLoopStopsAfterRecheck(t *testing.T) {
 		plan    archiveResumePlan
 		err     error
 		wantErr error
-		wantPR  string
+		wantPR  github.ArchivePR
 	}{
-		"open archive PR": {plan: archiveResumePlan{openPR: "https://github.com/o/r/pull/60"}, wantPR: "https://github.com/o/r/pull/60"},
+		"open archive PR": {plan: archiveResumePlan{openPR: testArchivePR("https://github.com/o/r/pull/60", 2)}, wantPR: testArchivePR("https://github.com/o/r/pull/60", 2)},
 		"ineligible":      {err: fmt.Errorf("%w: reopened", errMilestoneIneligible), wantErr: errMilestoneIneligible},
 		"nothing left":    {wantErr: errArchiveNotNeeded},
 	}
@@ -1642,7 +1836,7 @@ func TestArchiveCoderLoopStopsAfterRecheck(t *testing.T) {
 			loop := archiveLoop(gate, coder, t.TempDir(), func(context.Context) (archiveResumePlan, error) { return tc.plan, tc.err })
 			res, err := loop.run(context.Background(), []string{"a"})
 			if tc.wantErr == nil && err != nil || tc.wantErr != nil && !errors.Is(err, tc.wantErr) || res.openPR != tc.wantPR {
-				t.Fatalf("run = %+v, %v; want PR %q, err %v", res, err, tc.wantPR, tc.wantErr)
+				t.Fatalf("run = %+v, %v; want PR %+v, err %v", res, err, tc.wantPR, tc.wantErr)
 			}
 			if coder.calls() != 1 {
 				t.Errorf("coder calls = %d, want 1", coder.calls())

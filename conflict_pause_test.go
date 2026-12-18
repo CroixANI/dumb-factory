@@ -623,7 +623,7 @@ func TestArchiveRepairRevalidator(t *testing.T) {
 		t.Fatalf("eligible archive: %v", err)
 	}
 	for name, run := range map[string]func(context.Context) error{
-		"open PR":    plan(archiveResumePlan{openPR: "https://github.com/o/r/pull/3", changes: []string{"c"}}, nil),
+		"open PR":    plan(archiveResumePlan{openPR: testArchivePR("https://github.com/o/r/pull/3", 2), changes: []string{"c"}}, nil),
 		"nothing":    plan(archiveResumePlan{}, nil),
 		"ineligible": plan(archiveResumePlan{}, errMilestoneIneligible),
 	} {
