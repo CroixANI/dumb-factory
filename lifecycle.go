@@ -1012,11 +1012,28 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	if got := strings.TrimSpace(deref(resp.Branch)); got != "" && got != branch {
 		return github.ArchivePR{}, fmt.Errorf("archive coder used branch %q, want %q", got, branch)
 	}
+	pr, watched, err := a.publishArchive(ctx, logger, ms, dir, prompt, resp, coder, resume)
+	watchedPR = watched
+	return pr, err
+}
+
+// publishArchive verifies the archive coder's result, gates the branch against
+// main and returns the supplied or host-created archive PR through publish. Archive-specific policy stays here: PR identity and attribution
+// of a supplied PR are admitted before anything is tracked, the PR is never a
+// Draft and is never reviewed, the host-created PR has no closing keyword, and
+// every outcome maps to an error. watched is the PR acquired in the registry;
+// the caller releases it, also when publication stopped after the acquisition.
+func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, dir, prompt string,
+	resp *runner.CoderResult, coder *runner.SubprocessCoder, resume archiveResumeFunc,
+) (_ github.ArchivePR, watched string, _ error) {
+	branch := github.ArchiveBranchName(ms.Number)
+	name := archiveWorktreeName(ms.Number)
+
 	// Verify the actual checkout is the archive branch, origin is the
 	// configured repository and any coder-supplied PR matches before any
 	// GitHub write or wait.
 	if ctx.Err() != nil {
-		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", ctx.Err())
+		return github.ArchivePR{}, "", fmt.Errorf("archive publication: %w", ctx.Err())
 	}
 	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
 		Repo:    a.cfg.Repo,
@@ -1025,7 +1042,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		PRURL:   deref(resp.PRUrl),
 	})
 	if err != nil {
-		return github.ArchivePR{}, fmt.Errorf("refusing archive publication: %w", err)
+		return github.ArchivePR{}, "", fmt.Errorf("refusing archive publication: %w", err)
 	}
 	// Publish only a head that merges cleanly with refreshed main; a
 	// confirmed conflict goes back to the archive coder first.
@@ -1040,80 +1057,71 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		}
 		snap, err := runner.FetchPRSnapshot(ctx, a.cfg.Repo, supplied.URL)
 		if err != nil {
-			return github.ArchivePR{}, err
+			return github.ArchivePR{}, "", err
 		}
 		if err := verifyArchiveSnapshot(supplied, snap, checkout.HeadSHA); err != nil {
-			return github.ArchivePR{}, err
+			return github.ArchivePR{}, "", err
 		}
 		if !archiveRepairEligible(supplied, snap) {
-			return supplied, nil
+			return supplied, "", nil
 		}
 		repairer.recoveredLabels, _ = idleRepairLabels(snap.Labels)
-		if !repairer.trackPR(a.registry, suppliedPR.URL, checkout.HeadSHA) {
-			return github.ArchivePR{}, fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", suppliedPR.URL)
-		}
-		watchedPR = suppliedPR.URL
-	}
-	switch gate := repairer.ensureClean(ctx, nil); gate {
-	case gateClean, gateRepaired:
-	case gateCanceled:
-		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", context.Canceled)
-	case gatePaused:
-		return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
-	case gateHeadUnconfirmed:
-		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", errPreviousPRHead)
-	case gateBlocked:
-		// The PR is not eligible for writes: read and write nothing more.
-		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", errPRWriteBlocked)
-	case gateEnded:
-		return github.ArchivePR{}, fmt.Errorf("archive PR %s reached a terminal state: %s", suppliedPR.URL, repairer.ended)
-	default:
-		if repairer.failure == conflictIneligible && repairer.staleErr != nil {
-			// The milestone changed while the repair was paused: nothing is
-			// reported and the cause keeps its closure semantics.
-			return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
-		}
-		if suppliedPR != nil {
-			reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.recoveredLabels, repairer.failure)
-		}
-		return github.ArchivePR{}, fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
-	}
-	if suppliedPR != nil {
-		logger.Info("verified archive PR reported by coder", "pr_url", suppliedPR.URL, "head", checkout.HeadSHA)
-		supplied.HeadSHA = repairer.head
-		return supplied, nil
+		// The fresh snapshot decides the stage: the PR may have left Draft
+		// since it was verified, and the gate must expect the stage it admitted.
+		suppliedPR.IsDraft = snap.IsDraft
 	}
 
-	prURL, err := runner.PublishPR(ctx, runner.PublishOptions{
-		Repo:          a.cfg.Repo,
-		WorkDir:       dir,
-		Branch:        checkout.Branch,
-		ExpectedHead:  repairer.head,
-		IssueNumber:   0,
-		IssueTitle:    "spec: archive OpenSpec changes for " + ms.Title,
-		Milestone:     ms.Title,
-		Title:         deref(resp.PRTitle),
-		Body:          deref(resp.PRBody),
-		Summary:       resp.Summary,
-		CoderProvider: coder.EffectiveProvider(),
-		CoderModel:    coder.Model,
-		CoderEffort:   coder.Effort,
-		Logger:        logger,
-	})
-	if err != nil {
-		return github.ArchivePR{}, fmt.Errorf("publish archive PR: %w", err)
+	published := publish(ctx, publishRequest{
+		repo: a.cfg.Repo, workDir: dir, registry: a.registry,
+		checkout: checkout, supplied: suppliedPR,
+		create: archivePROptions(ms, resp, coder),
+	}, repairer)
+	watched = published.watched
+	switch {
+	case published.gateStopped():
+		return github.ArchivePR{}, watched, a.archiveGateError(ctx, logger, published, repairer, supplied)
+	case errors.Is(published.err, errPRWatched) && published.supplied:
+		return github.ArchivePR{}, watched, fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", published.url)
+	case errors.Is(published.err, errPRWatched):
+		return github.ArchivePR{}, watched, fmt.Errorf("cannot acquire published archive PR %s for monitoring", published.url)
+	case published.err != nil:
+		return github.ArchivePR{}, watched, fmt.Errorf("publish archive PR: %w", published.err)
+	case published.supplied:
+		logger.Info("verified archive PR reported by coder", "pr_url", published.url, "head", checkout.HeadSHA)
+		supplied.HeadSHA = published.head
+		return supplied, watched, nil
 	}
-	_, number, err := runner.ParsePRURL(prURL)
-	if err != nil {
-		return github.ArchivePR{}, fmt.Errorf("parse published archive PR: %w", err)
-	}
-	if !repairer.trackPR(a.registry, prURL, repairer.head) {
-		return github.ArchivePR{}, fmt.Errorf("cannot acquire published archive PR %s for monitoring", prURL)
-	}
-	watchedPR = prURL
 	return github.ArchivePR{
-		URL: prURL, Number: number, Branch: branch, HeadSHA: repairer.head, MilestoneNumber: ms.Number, PublishedByHost: true,
-	}, nil
+		URL: published.url, Number: published.number, Branch: branch, HeadSHA: published.head, MilestoneNumber: ms.Number, PublishedByHost: true,
+	}, watched, nil
+}
+
+// archiveGateError maps a conflict gate that stopped archive publication to
+// the error that fails the attempt, so the Milestone stays open. A supplied PR
+// with an unresolved conflict is also reported to humans.
+func (a *archiveRunner) archiveGateError(ctx context.Context, logger *slog.Logger, published publication, repairer *conflictRepairer, supplied github.ArchivePR) error {
+	switch published.gate {
+	case gateCanceled:
+		return fmt.Errorf("archive publication: %w", context.Canceled)
+	case gatePaused:
+		return fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
+	case gateHeadUnconfirmed:
+		return fmt.Errorf("archive publication: %w", errPreviousPRHead)
+	case gateBlocked:
+		// The PR is not eligible for writes: read and write nothing more.
+		return fmt.Errorf("archive publication: %w", errPRWriteBlocked)
+	case gateEnded:
+		return fmt.Errorf("archive PR %s reached a terminal state: %s", published.url, repairer.ended)
+	}
+	if repairer.failure == conflictIneligible && repairer.staleErr != nil {
+		// The milestone changed while the repair was paused: nothing is
+		// reported and the cause keeps its closure semantics.
+		return fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
+	}
+	if published.supplied {
+		reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.recoveredLabels, repairer.failure)
+	}
+	return fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
 }
 
 // newCoder returns the archive coder subprocess using the configured coder
