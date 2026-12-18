@@ -926,9 +926,10 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			return workEscalated
 		}
 		return workFailed
+	case gateHeadUnconfirmed:
+		return workEscalated
 	case gateEnded:
-		// The coder-supplied PR was merged or closed during a quota pause.
-		logger.Info("supplied PR ended during provider quota pause; stopping", "pr_url", suppliedPR.URL, "outcome", repairer.ended)
+		logger.Info("supplied PR reached a terminal state; stopping", "pr_url", suppliedPR.URL, "outcome", repairer.ended)
 		if repairer.ended == monitorMerged {
 			return workMerged
 		}

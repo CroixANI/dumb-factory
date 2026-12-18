@@ -59,9 +59,11 @@ const (
 	// not wait for recovery (--once or no pause gate). Nothing was reported
 	// and the branch is left as it is.
 	gatePaused
-	// gateEnded means the published PR was merged or closed while the repair
-	// waited for a provider quota pause; ended holds which. Nothing was
-	// written.
+	// gateHeadUnconfirmed means GitHub kept reporting the previous head
+	// after a push and the gate stopped without reporting an escalation.
+	gateHeadUnconfirmed
+	// gateEnded means the published PR was merged or closed; ended holds
+	// which. Nothing was written after observing the terminal state.
 	gateEnded
 )
 
@@ -78,6 +80,8 @@ func (g gateResult) String() string {
 		return "failed"
 	case gatePaused:
 		return "paused"
+	case gateHeadUnconfirmed:
+		return "head unconfirmed"
 	case gateEnded:
 		return "ended"
 	}
@@ -269,7 +273,6 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 				return r.fail(reason)
 			}
 		}
-		r.repairs++
 		if res := r.repair(ctx, mc); res != gateRepaired {
 			return res
 		}
@@ -333,13 +336,29 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 	if r.prURL == "" || r.verifyRemote == nil {
 		return gateClean
 	}
-	if err := r.verifyRemote(ctx, r.repo, r.prURL, r.branch, head); err != nil {
+	sleep := r.sleep
+	if sleep == nil {
+		sleep = sleepCtx
+	}
+	_, err := verifyHeadWithRetry(ctx, r.log(), r.previousHead, head, previousHeadRetryDelays[:], sleep, func(ctx context.Context) (string, error) {
+		return head, r.verifyRemote(ctx, r.repo, r.prURL, r.branch, head)
+	})
+	if err != nil {
 		if ctx.Err() != nil {
 			return gateCanceled
+		}
+		if outcome, ok := endedPR(err); ok {
+			r.ended = outcome
+			return gateEnded
+		}
+		if errors.Is(err, errPreviousPRHead) {
+			r.log().Warn("could not confirm the pushed PR head", "expected", head)
+			return gateHeadUnconfirmed
 		}
 		r.log().Error("PR no longer matches the local head; not repairing", "head", head, "err", err)
 		return r.fail(conflictUnsafe)
 	}
+	r.confirmHead(head)
 	return gateClean
 }
 
@@ -347,10 +366,11 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 // resolution and pushes it when the branch is published. The caller verifies
 // the published head first (verifyPublishedHead).
 func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gateResult {
-	logger := r.log().With("repair_attempt", r.repairs, "max_repairs", r.budget())
-	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, r.repairs, r.budget())
+	attempt := r.repairs + 1
+	logger := r.log().With("repair_attempt", attempt, "max_repairs", r.budget())
+	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, attempt, r.budget())
 	logger.Info("running coder to integrate origin/main", "branch", r.branch, "base", mc.BaseSHA)
-	resp, res := r.runCoder(ctx, logger, mc, prompt)
+	resp, res := r.runCoder(ctx, logger, mc, prompt, attempt)
 	if res != gateRepaired {
 		return res
 	}
@@ -398,11 +418,11 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 			"new_head", co.HeadSHA, "published_head", r.published)
 		return gateRepaired
 	}
-	return r.pushResolution(ctx, logger, co.HeadSHA)
+	return r.pushResolution(ctx, logger, mc.HeadSHA, co.HeadSHA)
 }
 
 // pushResolution pushes the verified local head without force.
-func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logger, head string) gateResult {
+func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logger, previous, head string) gateResult {
 	pushed, err := r.push(ctx, r.repo, r.workDir, r.branch, head, logger)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -411,7 +431,7 @@ func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logg
 		logger.Error("failed to push conflict resolution", "err", err)
 		return r.fail(conflictPushFailed)
 	}
-	r.expectedHead = pushed
+	r.recordPush(previous, pushed)
 	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", pushed)
 	return gateRepaired
 }
@@ -433,7 +453,7 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 	if res := r.verifyPublishedHead(ctx, r.published); res != gateClean {
 		return res
 	}
-	if res := r.pushResolution(ctx, r.log(), head); res != gateRepaired {
+	if res := r.pushResolution(ctx, r.log(), r.published, head); res != gateRepaired {
 		return res
 	}
 	r.pendingPush, r.deferPush, r.published = false, false, ""
@@ -446,11 +466,20 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 // call with a continuation instruction, so the budget is not spent twice.
 // Without waitProvider (--once) it stops with gatePaused and writes nothing.
 // It returns gateRepaired with the response when the coder finished.
-func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc runner.MergeCheck, prompt string) (*runner.CoderResult, gateResult) {
+func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc runner.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, gateResult) {
 	attemptPrompt := prompt
 	resumed := false
 	for attempt := 1; ; attempt++ {
-		resp, err := r.newCoder(r.repairs).Run(ctx, attemptPrompt, r.workDir)
+		if ctx.Err() != nil {
+			return nil, gateCanceled
+		}
+		resp, err := r.newCoder(repairAttempt).Run(ctx, attemptPrompt, r.workDir)
+		skipped := errors.Is(err, errProviderPaused)
+		if !skipped {
+			// A quota error from an admitted call spends this logical
+			// attempt. A later retry keeps the same attempt number.
+			r.repairs = repairAttempt
+		}
 		if err == nil {
 			return resp, gateRepaired
 		}
@@ -461,7 +490,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			logger.Error("conflict repair coder run failed", "err", err)
 			return nil, r.fail(conflictRepairFailed)
 		}
-		_, interrupted := runner.AsQuotaError(err)
+		interrupted := !skipped
 		if r.waitProvider == nil {
 			logger.Warn("conflict repair stopped by provider quota; leaving the branch without escalation", "interrupted", interrupted)
 			return nil, gatePaused

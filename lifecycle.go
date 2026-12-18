@@ -849,8 +849,10 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		return "", fmt.Errorf("archive publication: %w", context.Canceled)
 	case gatePaused:
 		return "", fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
+	case gateHeadUnconfirmed:
+		return "", fmt.Errorf("archive publication: %w", errPreviousPRHead)
 	case gateEnded:
-		return "", fmt.Errorf("archive PR %s ended during provider quota pause: %s", suppliedPR.URL, repairer.ended)
+		return "", fmt.Errorf("archive PR %s reached a terminal state: %s", suppliedPR.URL, repairer.ended)
 	default:
 		if repairer.failure == conflictIneligible && repairer.staleErr != nil {
 			// The milestone changed while the repair was paused: nothing is

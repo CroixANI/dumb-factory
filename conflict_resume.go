@@ -48,9 +48,9 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 		// A provider quota stopped the repair without waiting (--once):
 		// nothing was reported, so the PR is left as it is.
 		return conflictAction{stop: true, outcome: monitorEscalated}
+	case gateHeadUnconfirmed:
+		return conflictAction{stop: true, outcome: monitorEscalated}
 	case gateEnded:
-		// The PR reached a terminal state during a quota pause: nothing is
-		// written to it.
 		return conflictAction{stop: true, outcome: r.ended}
 	case gateFailed:
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
@@ -290,7 +290,7 @@ func (c *conflictReconciler) candidate(snap runner.PRSnapshot) bool {
 // settledSnapshot reads prURL and, while it is a candidate with UNKNOWN
 // mergeability, re-reads it a bounded number of times with backoff (GitHub
 // computes mergeability lazily after main advances).
-func (c *conflictReconciler) settledSnapshot(ctx context.Context, prURL string) (runner.PRSnapshot, error) {
+func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.Logger, pr github.PullRequest, state *prRepairState) (runner.PRSnapshot, error) {
 	sleep := c.sleep
 	if sleep == nil {
 		sleep = sleepCtx
@@ -300,7 +300,11 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, prURL string) 
 		delay = reconcileUnknownRetry
 	}
 	for read := 1; ; read++ {
-		snap, err := c.snapshot(ctx, c.repo, prURL)
+		snap, err := state.readSnapshot(ctx, logger, sleep, func(snap runner.PRSnapshot) bool {
+			return c.candidate(snap) && snap.HeadRefName == pr.HeadRef
+		}, func(ctx context.Context) (runner.PRSnapshot, error) {
+			return c.snapshot(ctx, c.repo, pr.URL)
+		})
 		if err != nil || ctx.Err() != nil {
 			return snap, err
 		}
@@ -355,47 +359,15 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 			continue
 		}
 		plog := logger.With("pr_url", pr.URL)
-		snap, err := c.settledSnapshot(ctx, pr.URL)
-		if errors.Is(err, context.Canceled) {
-			return res
-		}
-		if err != nil {
-			plog.Warn("conflict monitor: PR state unavailable; deferring", "err", err)
-			res.failed = true
-			continue
-		}
-		if ctx.Err() != nil {
-			return res
-		}
-		if !c.candidate(snap) {
-			continue
-		}
-		if !snap.MergeableKnown() {
-			plog.Info("conflict monitor: PR mergeability still unknown; deferring", "mergeable", snap.Mergeable)
-			continue
-		}
-		if !snap.Conflicting() {
-			continue
-		}
-		key := registryKey(pr.URL)
-		if c.attempted[key] == snap.HeadSHA {
-			plog.Debug("conflict monitor: head already handled", "head", snap.HeadSHA)
-			continue
-		}
-		state := c.registry.acquire(pr.URL)
-		if state == nil {
-			continue
-		}
-		plog.Info("conflict monitor: Ready factory PR conflicts with main; repairing", "head", snap.HeadSHA)
-		action, err := c.repair(ctx, snap, state)
-		if err == nil && action.stop && action.escalate != "" && c.report != nil && ctx.Err() == nil {
-			c.report(ctx, pr.URL, action.escalate)
-		}
-		c.registry.release(pr.URL)
+		action, err := c.reconcilePR(ctx, plog, pr)
 		if errors.Is(err, context.Canceled) || (action.stop && action.outcome == monitorCanceled) {
 			return res
 		}
 		if errors.Is(err, errRepairSkipped) {
+			continue
+		}
+		if errors.Is(err, errPreviousPRHead) {
+			plog.Info("conflict monitor: pushed PR head is still unconfirmed; deferring")
 			continue
 		}
 		if err != nil {
@@ -403,11 +375,6 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 			plog.Warn("conflict monitor: repair deferred", "err", err)
 			res.failed = true
 			continue
-		}
-		if action.head != "" || action.stop {
-			// A stale GitHub conflict (clean local check) is not recorded, so
-			// a later real conflict on the same head is still repaired.
-			c.attempted[key] = snap.HeadSHA
 		}
 		if action.stop && action.outcome == monitorEscalated {
 			res.failed = true
@@ -417,6 +384,51 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 		}
 	}
 	return res
+}
+
+// reconcilePR holds the PR while reading its head and making any repair
+// decision, so only its current owner can clear a pending head confirmation.
+func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logger, pr github.PullRequest) (conflictAction, error) {
+	state := c.registry.acquire(pr.URL)
+	if state == nil {
+		return conflictAction{}, nil
+	}
+	defer c.registry.release(pr.URL)
+	snap, err := c.settledSnapshot(ctx, logger, pr, state)
+	if err != nil {
+		return conflictAction{}, err
+	}
+	if ctx.Err() != nil {
+		return conflictAction{}, ctx.Err()
+	}
+	if !c.candidate(snap) {
+		return conflictAction{}, nil
+	}
+	if !snap.MergeableKnown() {
+		logger.Info("conflict monitor: PR mergeability still unknown; deferring", "mergeable", snap.Mergeable)
+		return conflictAction{}, nil
+	}
+	if !snap.Conflicting() {
+		return conflictAction{}, nil
+	}
+	key := registryKey(pr.URL)
+	if c.attempted[key] == snap.HeadSHA {
+		logger.Debug("conflict monitor: head already handled", "head", snap.HeadSHA)
+		return conflictAction{}, nil
+	}
+	logger.Info("conflict monitor: Ready factory PR conflicts with main; repairing", "head", snap.HeadSHA)
+	action, err := c.repair(ctx, snap, state)
+	if err != nil || (action.stop && action.outcome == monitorCanceled) {
+		return action, err
+	}
+	if action.head != "" || action.stop {
+		// A clean local check can occur before a subsequent real conflict.
+		c.attempted[key] = snap.HeadSHA
+	}
+	if action.stop && action.escalate != "" && c.report != nil && ctx.Err() == nil {
+		c.report(ctx, pr.URL, action.escalate)
+	}
+	return action, nil
 }
 
 // newPublishedRepair wires publishedRepair to the worktree manager, gh and

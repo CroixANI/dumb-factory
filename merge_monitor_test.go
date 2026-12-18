@@ -154,6 +154,36 @@ func TestMonitorRepairsConflictAtFactoryHead(t *testing.T) {
 	}
 }
 
+func TestMonitorRereadsPreviousHeadAfterPush(t *testing.T) {
+	a, b := publishedSHA(0), publishedSHA(1)
+	old := snap("CONFLICTING", "OPEN", a)
+	for _, tc := range []struct {
+		name string
+		tail []runner.PRSnapshot
+		want monitorOutcome
+	}{
+		{"catch up", []runner.PRSnapshot{snap("MERGEABLE", "OPEN", b), snap("", "MERGED", b)}, monitorMerged},
+		{"still stale", nil, monitorEscalated},
+		{"closed while stale", []runner.PRSnapshot{snap("CONFLICTING", "CLOSED", a)}, monitorClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &scriptedMonitor{
+				snaps: append([]runner.PRSnapshot{old, old}, tc.tail...),
+				action: func(int, runner.PRSnapshot) conflictAction {
+					return conflictAction{head: b}
+				},
+			}
+			m := s.monitor(a)
+			if got := m.run(context.Background()); got != tc.want || s.conflicts != 1 || len(s.reports) != 0 {
+				t.Fatalf("outcome=%v reads=%d repairs=%d reports=%v", got, s.reads, s.conflicts, s.reports)
+			}
+			if tc.tail == nil && s.reads != 2+len(previousHeadRetryDelays) {
+				t.Fatalf("read count = %d, want the initial read and bounded stale reads", s.reads)
+			}
+		})
+	}
+}
+
 func TestMonitorKeepsTerminalConflictActionOnShutdown(t *testing.T) {
 	for _, outcome := range []monitorOutcome{monitorEscalated, monitorHandoff, monitorCanceled} {
 		t.Run(outcome.String(), func(t *testing.T) {
@@ -296,23 +326,33 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 	pr := trackedPR(9, e.head)
 	pr.URL = "https://github.com/O/R/pull/9/"
 	var reports []escalationReason
+	var lastHead string
 	c := conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: registry,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
 		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
-			return snap("CONFLICTING", "OPEN", e.head), nil
+			head := e.head
+			if lastHead != "" {
+				head, lastHead = lastHead, ""
+			}
+			s := snap("CONFLICTING", "OPEN", head)
+			s.HeadRefName = pr.HeadRef
+			return s, nil
 		},
+		sleep:  func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 		repair: published.repair,
 		report: func(_ context.Context, _ string, reason escalationReason) { reports = append(reports, reason) },
 	}
 	for attempt := 2; attempt <= maxConflictRepairs; attempt++ {
 		e.conflicts[e.head] = true
+		old := e.head
 		if got := c.onIdle(ctx); !got.changed || got.failed {
 			t.Fatalf("attempt %d: result=%+v reports=%v", attempt, got, reports)
 		}
 		if want := "attempt " + strconv.Itoa(attempt) + "/"; !strings.Contains(e.coderPrompts[attempt-1], want) {
 			t.Fatalf("attempt %d prompt lacks %q", attempt, want)
 		}
+		lastHead = old
 	}
 	e.conflicts[e.head] = true
 	if got := c.onIdle(ctx); got.changed || !got.failed || len(reports) != 1 || reports[0] != conflictRepairsExhausted {
@@ -328,6 +368,58 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 	if len(e.coderPrompts) != maxConflictRepairs || len(e.pushes) != maxConflictRepairs-1 {
 		t.Fatalf("conflict repairs = %d, published pushes = %v", len(e.coderPrompts), e.pushes)
 	}
+}
+
+func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
+	ctx := context.Background()
+	head := publishedSHA(0)
+	s := snap("CONFLICTING", "OPEN", head)
+	e := newRepairEnv(head, head)
+	registry := newPRRegistry()
+	r := e.repairer("")
+	r.repairs = maxConflictRepairs - 1
+	if !r.trackPR(registry, s.URL, head) {
+		t.Fatal("could not track the published issue PR")
+	}
+	gate := newProviderGate(nil, nil, true, "claude", discardLogger())
+	gate.markExhausted("claude", roleImplementation, quotaErr(time.Time{}))
+	newCoder := func(int) runner.Coder {
+		return gatedCoder{gate: gate, inner: repairCoder{e}, provider: "claude", role: roleConflict}
+	}
+	r.newCoder = newCoder
+	m := (&scriptedMonitor{snaps: []runner.PRSnapshot{s}}).monitor(head)
+	m.state = r.prRepairState
+	m.onConflict = func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
+		return resolvePublishedConflict(ctx, discardLogger(), r, snap, false, nil, nil)
+	}
+	if got := m.run(ctx); got != monitorEscalated {
+		t.Fatalf("monitor = %v, want the quota stop", got)
+	}
+	registry.release(s.URL)
+
+	p, _ := fakePublished(e, false, nil, head)
+	newRepairer := p.newRepairer
+	p.newRepairer = func(dir, branch, url, subject, prompt string, logger *slog.Logger) *conflictRepairer {
+		r := newRepairer(dir, branch, url, subject, prompt, logger)
+		r.newCoder = newCoder
+		return r
+	}
+	pr := trackedPR(s.Number, head)
+	pr.HeadRef = s.HeadRefName
+	var reports []escalationReason
+	c := conflictReconciler{
+		repo: "o/r", logger: discardLogger(), registry: registry,
+		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
+		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) { return s, nil },
+		repair:   p.repair,
+		report:   func(_ context.Context, _ string, reason escalationReason) { reports = append(reports, reason) },
+	}
+	res := c.onIdle(ctx)
+	state := registry.acquire(s.URL)
+	if !res.failed || res.changed || len(reports) != 0 || state == nil || state.repairs != maxConflictRepairs-1 || len(e.coderPrompts) != 0 {
+		t.Fatalf("idle result=%+v reports=%v state=%+v coder calls=%d", res, reports, state, len(e.coderPrompts))
+	}
+	registry.release(s.URL)
 }
 
 // TestResolvePublishedConflictAfterApproval covers a Ready, approved PR that

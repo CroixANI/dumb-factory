@@ -99,7 +99,7 @@ func TestRepairerResumesAfterQuotaWithoutSpendingBudget(t *testing.T) {
 // retry uses the plain prompt.
 func TestRepairerSkippedCallResumesWithoutContinuationNote(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
-	e.coderErrs = []error{skipped("claude", nil)}
+	e.coderErrs = []error{skipped("claude", quotaErr(time.Time{}))}
 	p := newPausedRepair(e, testPRURL)
 	if got := p.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v (%s)", got, p.failure)
@@ -339,15 +339,22 @@ func TestRepairerUnpublishedRevalidatesEligibility(t *testing.T) {
 // TestRepairerWithoutWaitingNeverEscalates checks --once semantics: a quota
 // failure stops the repair without waiting, escalating or pushing.
 func TestRepairerWithoutWaitingNeverEscalates(t *testing.T) {
-	for _, err := range []error{quotaErr(time.Time{}), skipped("claude", nil)} {
+	for _, tc := range []struct {
+		err     error
+		repairs int
+	}{
+		{quotaErr(time.Time{}), 1},
+		{skipped("claude", nil), 0},
+		{skipped("claude", quotaErr(time.Time{})), 0},
+	} {
 		e := newRepairEnv(publishedSHA(0), publishedSHA(0))
-		e.coderErrs = []error{err}
+		e.coderErrs = []error{tc.err}
 		r := e.repairer(testPRURL)
 		if got := r.ensureClean(context.Background(), nil); got != gatePaused || r.failure != "" {
 			t.Fatalf("gate = %v (%q), want paused without a failure reason", got, r.failure)
 		}
-		if len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(e.sleeps) != 0 {
-			t.Fatalf("coder=%d pushes=%v sleeps=%v", len(e.coderPrompts), e.pushes, e.sleeps)
+		if r.repairs != tc.repairs || len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(e.sleeps) != 0 {
+			t.Fatalf("err=%v repairs=%d want=%d coder=%d pushes=%v sleeps=%v", tc.err, r.repairs, tc.repairs, len(e.coderPrompts), e.pushes, e.sleeps)
 		}
 	}
 }

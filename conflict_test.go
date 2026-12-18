@@ -331,6 +331,67 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 	}
 }
 
+func TestFirstReviewRereadsPreviousHeadAfterConflictRepair(t *testing.T) {
+	a, b := publishedSHA(0), publishedSHA(1)
+	for _, tc := range []struct {
+		name string
+		end  error
+		want reviewOutcome
+	}{
+		{"catch up", nil, reviewApproved},
+		{"merged while stale", &runner.PRNotOpenError{URL: testPRURL, State: "MERGED"}, reviewMerged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newRepairEnv(a, a)
+			r := e.repairer(testPRURL)
+			r.expectedHead = a
+			gh := &fakeGH{headFn: func(call int) (string, error) {
+				if len(e.pushes) != 1 {
+					t.Fatalf("head verification ran before the repair was pushed: %v", e.pushes)
+				}
+				if call == 0 {
+					return "", &runner.HeadMismatchError{Published: a, Local: b}
+				}
+				return b, tc.end
+			}}
+			rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+			l := newTestLoop(t, 3, rev, successCoder(), gh)
+			l.conflicts = r
+			if got := l.run(context.Background()); got != tc.want || len(gh.labels) != 0 {
+				t.Fatalf("review=%v want=%v labels=%v", got, tc.want, gh.labels)
+			}
+			if tc.end == nil {
+				if gh.verifies != 4 || rev.calls != 1 || gh.readies != 1 || len(gh.comments) != 1 || !strings.Contains(gh.comments[0], b) {
+					t.Fatalf("reviews=%d verifies=%d readies=%d comments=%q", rev.calls, gh.verifies, gh.readies, gh.comments)
+				}
+			} else if gh.verifies != 2 || rev.calls != 0 || len(gh.comments) != 0 || gh.readies != 0 {
+				t.Fatalf("terminal PR: reviews=%d verifies=%d comments=%q readies=%d", rev.calls, gh.verifies, gh.comments, gh.readies)
+			}
+		})
+	}
+}
+
+func TestRepairerConfirmsPushedHeadBeforeAnotherRepair(t *testing.T) {
+	a, b := publishedSHA(0), publishedSHA(1)
+	e := newRepairEnv(a, a, b)
+	r := e.repairer(testPRURL)
+	r.expectedHead = a
+	reads := 0
+	r.verifyRemote = func(_ context.Context, _, _, _, head string) error {
+		if head == b {
+			reads++
+			if reads == 1 {
+				return &runner.HeadMismatchError{Published: a, Local: b}
+			}
+		}
+		return nil
+	}
+	if got := r.ensureClean(context.Background(), nil); got != gateRepaired ||
+		reads != 2 || len(e.pushes) != 2 || r.previousHead != b || r.expectedHead != publishedSHA(2) {
+		t.Fatalf("gate=%v reads=%d pushes=%v previous=%s expected=%s", got, reads, e.pushes, r.previousHead, r.expectedHead)
+	}
+}
+
 func TestReviewLoopConflictGateFailureEscalates(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	gh := &fakeGH{}
