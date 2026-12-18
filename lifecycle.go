@@ -840,12 +840,21 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 		},
 	}
 	if ownsPR {
+		var archiveRepair publishedRepair
+		if repair != nil {
+			archiveRepair = *repair
+		}
+		archiveRepair.attributed = !pr.PublishedByHost
+		var recoveredLabels map[string]struct{}
 		mon.onConflict = func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
 			if !archiveRepairEligible(pr, snap) {
 				logger.Debug("lifecycle: archive PR is not eligible for conflict repair", "pr_url", pr.URL)
 				return conflictAction{}
 			}
-			action, err := repair.repair(ctx, snap, state)
+			if archiveRepair.attributed {
+				recoveredLabels, _ = idleRepairLabels(snap.Labels)
+			}
+			action, err := archiveRepair.repair(ctx, snap, state)
 			if err != nil && ctx.Err() == nil {
 				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", pr.URL, "err", err)
 			}
@@ -860,7 +869,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 			return action
 		}
 		mon.report = func(ctx context.Context, head string, reason escalationReason) bool {
-			return reportArchiveConflict(ctx, logger, repo, pr, head, reason)
+			return reportArchiveConflict(ctx, logger, repo, pr, head, recoveredLabels, reason)
 		}
 	}
 	return mon.run(ctx).toPROutcome()
@@ -878,9 +887,13 @@ func archiveRepairEligible(pr github.ArchivePR, snap runner.PRSnapshot) bool {
 }
 
 // reportArchiveConflict rechecks admission separately for each escalation write.
-func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, reason escalationReason) bool {
+func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, recoveredLabels map[string]struct{}, reason escalationReason) bool {
+	// A recovered PR needs agent attribution on every fresh read; one repaired
+	// earlier also keeps the labels that proved it.
+	publication := publishedPR{repo: repo, url: pr.URL, branch: pr.Branch, recoveredLabels: recoveredLabels}
 	return reportConflictWithAdmission(ctx, logger, repo, pr.URL, reason, func(snap runner.PRSnapshot) bool {
-		return verifyArchiveSnapshot(pr, snap, head) == nil && archiveRepairEligible(pr, snap)
+		return verifyArchiveSnapshot(pr, snap, head) == nil && publication.admit(snap, head) == nil &&
+			archiveRepairEligible(pr, snap)
 	})
 }
 
@@ -1035,6 +1048,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		if !archiveRepairEligible(supplied, snap) {
 			return supplied, nil
 		}
+		repairer.recoveredLabels, _ = idleRepairLabels(snap.Labels)
 		if !repairer.trackPR(a.registry, suppliedPR.URL, checkout.HeadSHA) {
 			return github.ArchivePR{}, fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", suppliedPR.URL)
 		}
@@ -1048,6 +1062,9 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
 	case gateHeadUnconfirmed:
 		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", errPreviousPRHead)
+	case gateBlocked:
+		// The PR is not eligible for writes: read and write nothing more.
+		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", errPRWriteBlocked)
 	case gateEnded:
 		return github.ArchivePR{}, fmt.Errorf("archive PR %s reached a terminal state: %s", suppliedPR.URL, repairer.ended)
 	default:
@@ -1057,7 +1074,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 			return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
 		}
 		if suppliedPR != nil {
-			reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.failure)
+			reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.recoveredLabels, repairer.failure)
 		}
 		return github.ArchivePR{}, fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
 	}

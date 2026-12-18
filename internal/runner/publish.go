@@ -180,7 +180,7 @@ func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color st
 		logger.Warn("skipping invalid coder setting label", "pr", prURL, "setting", key)
 		return
 	}
-	if err := addPRLabel(ctx, repo, prURL, label, color, "Coder "+key+" used for this pull request", logger); err != nil {
+	if err := addPRLabel(ctx, repo, prURL, label, color, "Coder "+key+" used for this pull request", logger, nil); err != nil {
 		logger.Warn("failed to apply coder setting label", "pr", prURL, "setting", key, "err", err)
 	}
 }
@@ -370,7 +370,15 @@ func agentLabelColor(label string) string {
 // existing or concurrently created labels keep their name, color and
 // description. Only the attachment failure is returned.
 func AddPRLabel(ctx context.Context, repo, prURL, label string) error {
-	return addPRLabel(ctx, repo, prURL, label, escalationLabelColor, "", slog.Default())
+	return AddPRLabelIf(ctx, repo, prURL, label, nil)
+}
+
+// AddPRLabelIf is AddPRLabel with a final check. guard runs once the label
+// exists, immediately before it is attached, so that a PR state change during
+// label preparation stops the write. A guard error is returned unchanged and
+// nothing is attached.
+func AddPRLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
+	return addPRLabel(ctx, repo, prURL, label, escalationLabelColor, "", slog.Default(), guard)
 }
 
 // AddAgentLabel applies the canonical agent:<provider> attribution label to
@@ -389,13 +397,18 @@ func AddAgentLabel(ctx context.Context, repo, prURL, provider string, logger *sl
 		return fmt.Errorf("invalid coder provider %q for agent label", provider)
 	}
 	return addPRLabel(ctx, repo, prURL, label, agentLabelColor(label),
-		"Pull request authored by the "+strings.TrimPrefix(label, agentLabelPrefix)+" coding agent", logger)
+		"Pull request authored by the "+strings.TrimPrefix(label, agentLabelPrefix)+" coding agent", logger, nil)
 }
 
-func addPRLabel(ctx context.Context, repo, prURL, label, color, description string, logger *slog.Logger) error {
+func addPRLabel(ctx context.Context, repo, prURL, label, color, description string, logger *slog.Logger, guard func(context.Context) error) error {
 	if err := ensureLabel(ctx, repo, label, color, description); err != nil {
 		logger.Debug("could not ensure label exists; attempting to attach anyway",
 			"label", label, "err", err)
+	}
+	if guard != nil {
+		if err := guard(ctx); err != nil {
+			return err
+		}
 	}
 	if _, err := ghRunner(ctx, "pr", "edit", prURL, "--repo", repo, "--add-label", label); err != nil {
 		return fmt.Errorf("gh pr edit %s --add-label %s: %w", prURL, label, err)

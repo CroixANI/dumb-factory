@@ -12,10 +12,15 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-func reportExternalConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, number int, branch, head string) bool {
+// reportExternalConflict reports an external change at the observed head. A
+// non-nil labels pins the attribution of a recovered PR.
+func reportExternalConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, number int, branch, head string,
+	labels map[string]struct{},
+) bool {
 	return reportConflictWithAdmission(ctx, logger, repo, prURL, conflictUnsafe, func(snap runner.PRSnapshot) bool {
-		_, eligible := readyRepairLabels(snap)
+		current, eligible := readyRepairLabels(snap)
 		return eligible && !automationHeld(snap) && strings.EqualFold(snap.HeadSHA, head) &&
+			(labels == nil || maps.Equal(current, labels)) &&
 			matchesLivePRSource(repo, number, branch, snap)
 	})
 }

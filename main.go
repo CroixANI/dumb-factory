@@ -217,6 +217,9 @@ func run() int {
 	}
 	repair := newPublishedRepair(cfg, owner, repo, repoRoot, logDir, wm, logger, gate)
 	repair.tele = tele
+	recoveredRepair := *repair
+	recoveredRepair.attributed = true
+	recoveredRepair.report = newConflictReporter(logger, hostPRWrites)
 
 	merged := make(map[int]int)
 	p := &pool{
@@ -248,14 +251,8 @@ func run() int {
 		},
 		snapshot:   runner.FetchPRSnapshot,
 		branchHead: fetchBranchHead,
-		repair:     repair.repair,
-		report: func(ctx context.Context, snap runner.PRSnapshot, reason escalationReason, external bool) bool {
-			if external {
-				return reportExternalConflict(ctx, logger, cfg.Repo, snap.URL, snap.Number, snap.HeadRefName, snap.HeadSHA)
-			}
-			escalateConflict(ctx, logger, cfg.Repo, snap.URL, reason, runner.CommentPR, runner.AddPRLabel)
-			return true
-		},
+		repair:     recoveredRepair.repair,
+		report:     reconcilerReport(logger, cfg.Repo, recoveredRepair.report),
 	}
 	idle := []func(context.Context) idleResult{reconciler.onIdle}
 	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair, gate); lm.enabled() {
@@ -907,6 +904,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	// main. A confirmed conflict goes back to the coder first.
 	repairer := w.newRepairer(&issue, prompt, dir, branch, logger)
 	if suppliedPR != nil {
+		repairer.draft = suppliedPR.IsDraft
 		if !repairer.trackPR(w.registry, suppliedPR.URL, checkout.HeadSHA) {
 			logger.Error("cannot acquire verified PR for conflict checks", "pr_url", suppliedPR.URL)
 			return workFailed
@@ -926,7 +924,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			return workEscalated
 		}
 		return workFailed
-	case gateHeadUnconfirmed:
+	case gateHeadUnconfirmed, gateBlocked:
 		return workEscalated
 	case gateEnded:
 		logger.Info("supplied PR reached a terminal state; stopping", "pr_url", suppliedPR.URL, "outcome", repairer.ended)
@@ -936,7 +934,8 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return workFailed
 	default:
 		if suppliedPR != nil {
-			escalateConflict(ctx, logger, w.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
+			report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
+			report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
 			return workEscalated
 		}
 		logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
@@ -968,6 +967,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			return workError(logger, "failed to publish PR from host", pubErr, "branch", branch)
 		}
 		prURL = publishedURL
+		repairer.draft = reviewEnabled(w.cfg)
 		if !repairer.trackPR(w.registry, prURL, repairer.head) {
 			logger.Error("cannot acquire published PR for monitoring", "pr_url", prURL)
 			return workFailed
@@ -1021,12 +1021,12 @@ func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, log
 	case reviewApproved:
 		return 0, false
 	case reviewMerged:
-		logger.Info("PR merged while review was paused", "pr_url", prURL)
+		logger.Info("PR merged during automated review", "pr_url", prURL)
 		return workMerged, true
 	case reviewClosed:
 		// Like a PR closed while waiting for merge: the issue is free
 		// again and is retried after the failure cooldown.
-		logger.Warn("PR closed without merge while review was paused", "pr_url", prURL)
+		logger.Warn("PR closed without merge during automated review", "pr_url", prURL)
 		return workFailed, true
 	case reviewPaused:
 		// A provider quota stopped the review without waiting (--once).
@@ -1075,6 +1075,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 // returned to Draft and reviewed again before Ready.
 func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
 	repo := w.cfg.Repo
+	report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
 	return &mergeMonitor{
 		repo:   repo,
 		prURL:  prURL,
@@ -1088,8 +1089,8 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		},
 		snapshot:   runner.FetchPRSnapshot,
 		branchHead: fetchBranchHead,
-		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
-			action := resolvePublishedConflict(ctx, logger, repairer, snap, reviewEnabled(w.cfg), runner.DraftPR,
+		onConflict: func(ctx context.Context, _ runner.PRSnapshot) conflictAction {
+			action := resolvePublishedConflict(ctx, logger, repairer, reviewEnabled(w.cfg), runner.DraftPR,
 				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
 			// After a repair the run goes back to waiting for the merge. A
 			// stop or shutdown keeps the last active stage for the run's
@@ -1102,10 +1103,9 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		report: func(ctx context.Context, head string, reason escalationReason) bool {
 			if repairer.externalHead != "" {
 				_, number, _ := runner.ParsePRURL(prURL)
-				return reportExternalConflict(ctx, logger, repo, prURL, number, branch, head)
+				return reportExternalConflict(ctx, logger, repo, prURL, number, branch, head, nil)
 			}
-			escalateConflict(ctx, logger, repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
-			return true
+			return report(ctx, repairer.publication(), head, reason)
 		},
 	}
 }
@@ -1156,11 +1156,14 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		newCoder: func(round int) runner.Coder {
 			return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger), roleFix)
 		},
-		comment:       runner.CommentPR,
-		ready:         runner.ReadyPR,
-		addLabel:      runner.AddPRLabel,
-		push:          runner.PushBranch,
-		verifyHead:    runner.VerifyReviewHead,
+		comment:  runner.CommentPR,
+		ready:    runner.ReadyPR,
+		addLabel: runner.AddPRLabelIf,
+		push:     runner.PushBranch,
+		checkoutHead: func(ctx context.Context, repo, workDir, branch string) (string, error) {
+			co, err := runner.VerifyCheckout(ctx, workDir, repo, branch)
+			return co.HeadSHA, err
+		},
 		coderProvider: w.cfg.Coder.ResolvedCoder().Provider,
 		snapshot:      runner.FetchPRSnapshot,
 		retryDelay:    w.poll,

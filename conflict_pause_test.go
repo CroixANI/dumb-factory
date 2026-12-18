@@ -28,7 +28,7 @@ type pausedRepair struct {
 
 func newPausedRepair(e *repairEnv, prURL string) *pausedRepair {
 	p := &pausedRepair{conflictRepairer: e.repairer(prURL), env: e}
-	p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("MERGEABLE", "OPEN", publishedSHA(0)), nil }
+	p.snapFn = func(int) (runner.PRSnapshot, error) { return e.snapshot(context.Background(), p.repo, p.prURL) }
 	p.provider = "claude"
 	p.waitProvider = func(ctx context.Context, provider string) error {
 		p.waits = append(p.waits, provider)
@@ -68,11 +68,11 @@ func TestRepairerResumesAfterQuotaWithoutSpendingBudget(t *testing.T) {
 	if p.repairs != 1 {
 		t.Fatalf("repairs = %d, want 1: a quota pause must not spend an attempt", p.repairs)
 	}
-	want := "sync,check,verify-remote," +
+	want := "sync,check,snapshot," +
 		"coder,wait,snapshot,verify-repair," +
 		"coder,wait,snapshot,verify-repair," +
 		"coder,wait,snapshot,verify-repair," +
-		"coder,verify-resolution,sync,check,verify-remote,push"
+		"coder,verify-resolution,sync,check,snapshot,push"
 	if got := p.actions(); got != want {
 		t.Fatalf("actions =\n%s\nwant\n%s", got, want)
 	}
@@ -120,31 +120,21 @@ func TestRepairerRecheckBeforePublishingFollowsRefreshedMain(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0), publishedSHA(2))
 	e.coderErrs = []error{quotaErr(time.Time{})}
 	p := newPausedRepair(e, testPRURL)
-	var remote []string
-	p.verifyRemote = func(_ context.Context, _, _, _, head string) error {
-		e.log("verify-remote")
-		remote = append(remote, head)
-		return nil
-	}
 
 	if got := p.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v (%s), want repaired", got, p.failure)
 	}
-	want := "sync,check,verify-remote," +
+	want := "sync,check,snapshot," +
 		"coder,wait,snapshot,verify-repair," +
-		"coder,verify-resolution,sync,check,verify-remote," +
-		"coder,verify-resolution,sync,check,verify-remote,push"
+		"coder,verify-resolution,sync,check,snapshot," +
+		"coder,verify-resolution,sync,check,snapshot,push"
 	if got := p.actions(); got != want {
 		t.Fatalf("actions =\n%s\nwant\n%s", got, want)
 	}
 	if p.repairs != 2 || len(e.pushes) != 1 || p.head != publishedSHA(3) {
 		t.Fatalf("repairs=%d pushes=%v head=%s", p.repairs, e.pushes, p.head)
 	}
-	for _, h := range remote {
-		if h != publishedSHA(0) {
-			t.Fatalf("PR verified at %s, want the published head %s every time: %v", h, publishedSHA(0), remote)
-		}
-	}
+
 }
 
 // TestRepairerResumedRepairHonorsBudget checks that the repair budget still
@@ -188,7 +178,7 @@ func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("UNKNOWN", "CLOSED", publishedSHA(0)), nil }
 		}, gateEnded, "", monitorClosed},
 		{"unexpected head", func(p *pausedRepair) {
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("CONFLICTING", "OPEN", publishedSHA(7)), nil }
+			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("CONFLICTING", "OPEN", publishedSHA(5)), nil }
 		}, gateFailed, conflictUnsafe, 0},
 		{"different branch", func(p *pausedRepair) {
 			p.snapFn = func(int) (runner.PRSnapshot, error) {
@@ -196,14 +186,21 @@ func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 				s.HeadRefName = "feat/other"
 				return s, nil
 			}
-		}, gateFailed, conflictUnsafe, 0},
+		}, gateBlocked, prWriteBlocked, 0},
 		{"fork head", func(p *pausedRepair) {
 			p.snapFn = func(int) (runner.PRSnapshot, error) {
 				s := snap("CONFLICTING", "OPEN", publishedSHA(0))
 				s.SameRepo = false
 				return s, nil
 			}
-		}, gateFailed, conflictUnsafe, 0},
+		}, gateBlocked, prWriteBlocked, 0},
+		{"hold added", func(p *pausedRepair) {
+			p.snapFn = func(int) (runner.PRSnapshot, error) {
+				s := snap("CONFLICTING", "OPEN", publishedSHA(0))
+				s.Labels = []string{needsHumanReviewLabel}
+				return s, nil
+			}
+		}, gateBlocked, prWriteBlocked, 0},
 		{"local state diverged", func(p *pausedRepair) { p.local = errors.New("branch moved") }, gateFailed, conflictUnsafe, 0},
 	}
 	for _, c := range cases {
@@ -212,6 +209,13 @@ func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 			e.coderErrs = []error{quotaErr(time.Time{})}
 			p := newPausedRepair(e, testPRURL)
 			c.setup(p)
+			afterPause := p.snapFn
+			p.snapFn = func(read int) (runner.PRSnapshot, error) {
+				if read == 1 {
+					return e.snapshot(context.Background(), p.repo, p.prURL)
+				}
+				return afterPause(read)
+			}
 			if got := p.ensureClean(context.Background(), nil); got != c.result || p.failure != c.reason || p.ended != c.ended {
 				t.Fatalf("gate=%v failure=%q ended=%v, want %v %q %v", got, p.failure, p.ended, c.result, c.reason, c.ended)
 			}
@@ -231,7 +235,7 @@ func TestRepairerHeadChangesBeforePublishing(t *testing.T) {
 	p := newPausedRepair(e, testPRURL)
 	e.onCoder = func(context.Context) {
 		if len(e.coderPrompts) == 2 {
-			e.remoteErr = errors.New("head moved")
+			e.remoteHead = publishedSHA(5)
 		}
 	}
 	if got := p.ensureClean(context.Background(), nil); got != gateFailed || p.failure != conflictUnsafe {
@@ -282,7 +286,7 @@ func TestRepairerRetriesFailedRevalidation(t *testing.T) {
 	e.coderErrs = []error{quotaErr(time.Time{})}
 	p := newPausedRepair(e, testPRURL)
 	p.snapFn = func(read int) (runner.PRSnapshot, error) {
-		if read < 3 {
+		if read == 2 || read == 3 {
 			return runner.PRSnapshot{}, errors.New("gh unavailable")
 		}
 		return snap("CONFLICTING", "OPEN", publishedSHA(0)), nil
@@ -290,7 +294,7 @@ func TestRepairerRetriesFailedRevalidation(t *testing.T) {
 	if got := p.ensureClean(context.Background(), nil); got != gateRepaired {
 		t.Fatalf("gate = %v (%s)", got, p.failure)
 	}
-	if p.reads != 3 || len(e.sleeps) != 2 || len(e.pushes) != 1 || p.repairs != 1 {
+	if p.reads != 5 || len(e.sleeps) != 2 || len(e.pushes) != 1 || p.repairs != 1 {
 		t.Fatalf("reads=%d sleeps=%v pushes=%v repairs=%d", p.reads, e.sleeps, e.pushes, p.repairs)
 	}
 }
@@ -317,7 +321,7 @@ func TestRepairerUnpublishedRevalidatesEligibility(t *testing.T) {
 		if calls != 2 || p.reads != 0 || len(e.pushes) != 0 || p.repairs != 1 || len(e.coderPrompts) != 2 {
 			t.Fatalf("revalidations=%d PR reads=%d pushes=%v repairs=%d coder=%d", calls, p.reads, e.pushes, p.repairs, len(e.coderPrompts))
 		}
-		if strings.Contains(p.actions(), "verify-remote") {
+		if strings.Contains(p.actions(), "snapshot") {
 			t.Fatalf("unpublished repair touched a PR: %s", p.actions())
 		}
 	})
@@ -374,7 +378,7 @@ func TestRepairerCanceledDuringQuotaPause(t *testing.T) {
 	if got := p.ensureClean(ctx, nil); got != gateCanceled {
 		t.Fatalf("gate = %v, want canceled", got)
 	}
-	if len(e.coderPrompts) != 1 || len(e.pushes) != 0 || p.reads != 0 {
+	if len(e.coderPrompts) != 1 || len(e.pushes) != 0 || p.reads != 1 {
 		t.Fatalf("coder=%d pushes=%v reads=%d", len(e.coderPrompts), e.pushes, p.reads)
 	}
 }
@@ -457,9 +461,9 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 		e.coderErrs = []error{quotaErr(time.Time{}), quotaErr(time.Time{})}
 		p := newPausedRepair(e, testPRURL)
 		drafts := 0
-		draft := func(context.Context, string, string) error { drafts++; e.log("draft"); return nil }
+		draft := func(context.Context, string, string) error { drafts++; e.draft = true; e.log("draft"); return nil }
 		action := resolvePublishedConflict(context.Background(), discardLogger(), p.conflictRepairer,
-			snap("CONFLICTING", "OPEN", publishedSHA(0)), true, draft, func() *reviewLoop { return nil })
+			true, draft, func() *reviewLoop { return nil })
 		if action.stop || action.head != publishedSHA(3) {
 			t.Fatalf("action = %+v", action)
 		}
@@ -475,9 +479,14 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 			e.coderErrs = []error{quotaErr(time.Time{})}
 			p := newPausedRepair(e, testPRURL)
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("UNKNOWN", c.state, publishedSHA(0)), nil }
+			p.snapFn = func(read int) (runner.PRSnapshot, error) {
+				if read == 1 {
+					return e.snapshot(context.Background(), p.repo, p.prURL)
+				}
+				return snap("UNKNOWN", c.state, publishedSHA(0)), nil
+			}
 			action := resolvePublishedConflict(context.Background(), discardLogger(), p.conflictRepairer,
-				snap("CONFLICTING", "OPEN", publishedSHA(0)), false, nil, nil)
+				false, nil, nil)
 			if !action.stop || action.outcome != c.outcome || action.escalate != "" || len(e.pushes) != 0 {
 				t.Fatalf("action=%+v pushes=%v", action, e.pushes)
 			}
@@ -487,9 +496,12 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 		e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 		e.coderErrs = []error{quotaErr(time.Time{})}
 		p := newPausedRepair(e, testPRURL)
-		p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("CONFLICTING", "OPEN", publishedSHA(9)), nil }
+		p.waitProvider = func(context.Context, string) error {
+			e.remoteHead = publishedSHA(5)
+			return nil
+		}
 		action := resolvePublishedConflict(context.Background(), discardLogger(), p.conflictRepairer,
-			snap("CONFLICTING", "OPEN", publishedSHA(0)), false, nil, nil)
+			false, nil, nil)
 		if !action.stop || action.outcome != monitorEscalated || action.escalate != conflictUnsafe || len(e.pushes) != 0 {
 			t.Fatalf("action = %+v", action)
 		}
@@ -498,7 +510,7 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 		e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 		e.coderErrs = []error{quotaErr(time.Time{})}
 		action := resolvePublishedConflict(context.Background(), discardLogger(), e.repairer(testPRURL),
-			snap("CONFLICTING", "OPEN", publishedSHA(0)), false, nil, nil)
+			false, nil, nil)
 		if !action.stop || action.outcome != monitorEscalated || action.escalate != "" {
 			t.Fatalf("action = %+v, want a stop without escalation", action)
 		}
@@ -538,7 +550,12 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 			e.coderErrs = []error{quotaErr(time.Time{})}
 			p := newPausedRepair(e, pr.URL)
 			p.branch = pr.Branch
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return merged, nil }
+			p.snapFn = func(read int) (runner.PRSnapshot, error) {
+				if read == 1 {
+					return open, nil
+				}
+				return merged, nil
+			}
 			confirmation := merged
 			if tc.confirmationOpen {
 				confirmation = open
@@ -565,15 +582,15 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 			m.validateSnapshot = func(snap runner.PRSnapshot) error {
 				return verifyArchiveSnapshot(pr, snap, m.state.expectedHead)
 			}
-			s.action = func(_ int, snap runner.PRSnapshot) conflictAction {
+			s.action = func(_ int, _ runner.PRSnapshot) conflictAction {
 				p.prRepairState = m.state
-				return resolvePublishedConflict(ctx, discardLogger(), p.conflictRepairer, snap, false, nil, nil)
+				return resolvePublishedConflict(ctx, discardLogger(), p.conflictRepairer, false, nil, nil)
 			}
 
 			if got := m.run(ctx); got != tc.want {
 				t.Errorf("outcome = %v, want %v", got, tc.want)
 			}
-			if s.reads != wantReads || len(s.sleeps) != wantSleeps || s.conflicts != 1 || p.reads != 1 || len(p.waits) != 1 ||
+			if s.reads != wantReads || len(s.sleeps) != wantSleeps || s.conflicts != 1 || p.reads != 2 || len(p.waits) != 1 ||
 				len(e.coderPrompts) != 1 || len(e.pushes) != 0 || len(s.reports) != 0 {
 				t.Errorf("monitor reads=%d, sleeps=%v, conflicts=%d, reports=%v, repair actions=%s",
 					s.reads, s.sleeps, s.conflicts, s.reports, p.actions())
@@ -598,6 +615,7 @@ func TestReviewLoopConflictRepairAcrossPause(t *testing.T) {
 		e.log("push")
 		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
+	e.draft, p.draft = true, true
 	l.conflicts = p.conflictRepairer
 
 	if got := l.run(context.Background()); got != reviewApproved {
@@ -662,6 +680,7 @@ func TestPublishedRepairResumesInRetainedWorktree(t *testing.T) {
 	newRepairer := p.newRepairer
 	s := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	s.HeadRefName = github.ArchiveBranchName(5)
+	s.MilestoneNumber = 5
 	archiveSnap := s
 	p.newRepairer = func(dir, branch, prURL, subject, wp string, logger *slog.Logger) *conflictRepairer {
 		r := newRepairer(dir, branch, prURL, subject, wp, logger)

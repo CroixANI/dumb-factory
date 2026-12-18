@@ -21,6 +21,7 @@ func snap(mergeable, state, head string) runner.PRSnapshot {
 	return runner.PRSnapshot{
 		URL: testPRURL, URLVerified: true, Number: 9, State: state, SameRepo: true, BaseRefName: "main",
 		HeadRefName: "feat/issue-7-x", HeadSHA: head, Mergeable: mergeable,
+		DraftKnown: true, LabelsComplete: true,
 	}
 }
 
@@ -306,15 +307,17 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		t.Fatal("could not track the published issue PR")
 	}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
-	gh := &fakeGH{headFn: func(int) (string, error) { return e.head, nil }, pushHead: publishedSHA(2)}
+	gh := &fakeGH{headFn: func(int) (string, error) { return e.head, nil }, pushHead: publishedSHA(2), initialHead: publishedSHA(1)}
 	fix := successCoder()
 	fix.onCall = func() { e.head = publishedSHA(2) }
 	loop := newTestLoop(t, 2, rev, fix, gh)
 	loop.conflicts = r
+	e.remoteHead = publishedSHA(1)
 	if got := loop.run(ctx); got != reviewEscalated || !loop.handedOff() {
 		t.Fatalf("review = %v, escalation = %s, want normal handoff", got, loop.escalation)
 	}
 	registry.release(testPRURL)
+	e.remoteHead = publishedSHA(2)
 	if len(gh.pushes) != 1 || len(gh.comments) != 3 || !strings.Contains(gh.comments[1], publishedSHA(2)) {
 		t.Fatalf("review did not bind the second round to the pushed fix: pushes=%v comments=%q", gh.pushes, gh.comments)
 	}
@@ -397,8 +400,8 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 	r.newCoder = newCoder
 	m := (&scriptedMonitor{snaps: []runner.PRSnapshot{s}}).monitor(head)
 	m.state = r.prRepairState
-	m.onConflict = func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
-		return resolvePublishedConflict(ctx, discardLogger(), r, snap, false, nil, nil)
+	m.onConflict = func(ctx context.Context, _ runner.PRSnapshot) conflictAction {
+		return resolvePublishedConflict(ctx, discardLogger(), r, false, nil, nil)
 	}
 	if got := m.run(ctx); got != monitorEscalated {
 		t.Fatalf("monitor = %v, want the quota stop", got)
@@ -448,12 +451,12 @@ func TestResolvePublishedConflictAfterApproval(t *testing.T) {
 	var order []string
 	draft := func(context.Context, string, string) error {
 		order = append(order, "draft")
+		e.draft = true
 		return nil
 	}
 	e.onCoder = func(context.Context) { order = append(order, "coder") }
-	ready := snap("CONFLICTING", "OPEN", publishedSHA(0))
 
-	action := resolvePublishedConflict(context.Background(), discardLogger(), r, ready, true, draft, func() *reviewLoop { return l })
+	action := resolvePublishedConflict(context.Background(), discardLogger(), r, true, draft, func() *reviewLoop { return l })
 	if action.stop || action.head != publishedSHA(1) {
 		t.Fatalf("action = %+v", action)
 	}
@@ -487,14 +490,21 @@ func TestResolvePublishedConflictReviewStoppedByPause(t *testing.T) {
 			l := newTestLoop(t, 3, rev, successCoder(), gh)
 			if tc.wait {
 				snap := tc.snap
-				enablePause(l, &pausedPR{snap: func(int) (runner.PRSnapshot, error) { return snap, nil }})
+				enablePause(l, &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+					if read == 1 {
+						return draftSnapshot(publishedSHA(1)), nil
+					}
+					snapshot := draftSnapshot(publishedSHA(1))
+					snapshot.State = snap.State
+					return snapshot, nil
+				}})
 			}
 			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 			r := e.repairer(testPRURL)
 			r.push = gh.push
-			draft := func(context.Context, string, string) error { return nil }
+			draft := func(context.Context, string, string) error { e.draft = true; return nil }
 
-			action := resolvePublishedConflict(context.Background(), discardLogger(), r, snap("CONFLICTING", "OPEN", publishedSHA(0)), true, draft,
+			action := resolvePublishedConflict(context.Background(), discardLogger(), r, true, draft,
 				func() *reviewLoop { return l })
 			if !action.stop || action.outcome != tc.want || action.escalate != "" {
 				t.Fatalf("action = %+v, want stop with %v and no report", action, tc.want)
@@ -513,7 +523,7 @@ func TestResolvePublishedConflictWithoutReview(t *testing.T) {
 		t.Fatal("PR returned to Draft without configured review")
 		return nil
 	}
-	action := resolvePublishedConflict(context.Background(), discardLogger(), r, snap("CONFLICTING", "OPEN", publishedSHA(0)), false, draft,
+	action := resolvePublishedConflict(context.Background(), discardLogger(), r, false, draft,
 		func() *reviewLoop { t.Fatal("review loop without review"); return nil })
 	if action.stop || action.head != publishedSHA(1) || len(e.pushes) != 1 {
 		t.Fatalf("action=%+v pushes=%v", action, e.pushes)
@@ -524,7 +534,7 @@ func TestResolvePublishedConflictDraftFailure(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	r := e.repairer(testPRURL)
 	draft := func(context.Context, string, string) error { return errors.New("forbidden") }
-	action := resolvePublishedConflict(context.Background(), discardLogger(), r, snap("CONFLICTING", "OPEN", publishedSHA(0)), true, draft, nil)
+	action := resolvePublishedConflict(context.Background(), discardLogger(), r, true, draft, nil)
 	if !action.stop || action.escalate != conflictDraftFailed || len(e.coderPrompts) != 0 {
 		t.Fatalf("action=%+v coder=%d", action, len(e.coderPrompts))
 	}
@@ -532,8 +542,7 @@ func TestResolvePublishedConflictDraftFailure(t *testing.T) {
 
 func TestResolvePublishedConflictStaleGitHubConflict(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0)) // local check is clean
-	action := resolvePublishedConflict(context.Background(), discardLogger(), e.repairer(testPRURL),
-		snap("CONFLICTING", "OPEN", publishedSHA(0)), true, nil, nil)
+	action := resolvePublishedConflict(context.Background(), discardLogger(), e.repairer(testPRURL), true, nil, nil)
 	if action.stop || action.head != "" || len(e.coderPrompts) != 0 {
 		t.Fatalf("action=%+v coder=%d", action, len(e.coderPrompts))
 	}
@@ -556,7 +565,7 @@ func TestIssueAndArchiveBranches(t *testing.T) {
 func fakePublished(e *repairEnv, review bool, prepErr error, fetched string) (*publishedRepair, *[]string) {
 	var calls []string
 	p := &publishedRepair{
-		repo: "o/r", reviewEnabled: review, logger: discardLogger(),
+		repo: "o/r", reviewEnabled: review, logger: discardLogger(), snapshot: e.snapshot,
 		prepare: func(_ context.Context, _ int, branch string) (string, string, func(), error) {
 			calls = append(calls, "prepare:"+branch)
 			if prepErr != nil {
@@ -572,11 +581,12 @@ func fakePublished(e *repairEnv, review bool, prepErr error, fetched string) (*p
 		newRepairer: func(_, branch, prURL, _, _ string, _ *slog.Logger) *conflictRepairer {
 			r := e.repairer(prURL)
 			r.branch = branch
-			e.coderBranch = branch
+			e.coderBranch, e.publishedBranch = branch, branch
 			return r
 		},
 		draft: func(context.Context, string, string) error {
 			calls = append(calls, "draft")
+			e.draft = true
 			return nil
 		},
 		newReviewLoop: func(*github.Issue, string, string, string, string, *slog.Logger) *reviewLoop {
@@ -592,6 +602,7 @@ func TestPublishedRepairArchivePR(t *testing.T) {
 	p, calls := fakePublished(e, true, nil, publishedSHA(0))
 	s := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	s.HeadRefName = github.ArchiveBranchName(5)
+	s.MilestoneNumber = 5
 	action, err := p.repair(context.Background(), s, &prRepairState{})
 	if err != nil || action.stop || action.head != publishedSHA(1) {
 		t.Fatalf("action=%+v err=%v", action, err)
@@ -836,6 +847,7 @@ func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 	archive := func() runner.PRSnapshot {
 		s := snap("CONFLICTING", "OPEN", e.head)
 		s.HeadRefName = github.ArchiveBranchName(5)
+		s.MilestoneNumber = 5
 		return s
 	}
 	state := &prRepairState{}
@@ -862,13 +874,13 @@ func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 // detected while main was fetched: the PR is not returned to Draft.
 func TestResolvePublishedConflictVerifiesHeadBeforeDraft(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
-	e.remoteErr = errors.New("head moved")
+	e.remoteHead = publishedSHA(5)
 	r := e.repairer(testPRURL)
 	draft := func(context.Context, string, string) error {
 		t.Fatal("externally edited PR returned to Draft")
 		return nil
 	}
-	action := resolvePublishedConflict(context.Background(), discardLogger(), r, snap("CONFLICTING", "OPEN", publishedSHA(0)), true, draft, nil)
+	action := resolvePublishedConflict(context.Background(), discardLogger(), r, true, draft, nil)
 	if !action.stop || action.escalate != conflictUnsafe || len(e.coderPrompts) != 0 {
 		t.Fatalf("action=%+v coder=%d", action, len(e.coderPrompts))
 	}
