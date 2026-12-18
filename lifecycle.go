@@ -1088,12 +1088,8 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 		supplied.HeadSHA = published.head
 		return supplied, watched, nil
 	}
-	_, number, err := runner.ParsePRURL(published.url)
-	if err != nil {
-		return github.ArchivePR{}, watched, fmt.Errorf("parse published archive PR: %w", err)
-	}
 	return github.ArchivePR{
-		URL: published.url, Number: number, Branch: branch, HeadSHA: published.head, MilestoneNumber: ms.Number, PublishedByHost: true,
+		URL: published.url, Number: published.number, Branch: branch, HeadSHA: published.head, MilestoneNumber: ms.Number, PublishedByHost: true,
 	}, watched, nil
 }
 

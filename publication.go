@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
+	"strings"
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -46,6 +48,8 @@ type publishRequest struct {
 type publication struct {
 	// url is the supplied or created PR, empty before one exists.
 	url string
+	// number is the PR number of a created PR, read from its verified URL.
+	number int
 	// head is the gated local head, the one that was or is being published.
 	head string
 	// supplied reports that the coder, not the host, created the PR.
@@ -56,7 +60,8 @@ type publication struct {
 	// gate is the conflict gate result; anything but clean or repaired stopped
 	// publication before a PR was created. It is only meaningful when err is nil.
 	gate gateResult
-	// err is errPRWatched or the failure of the host's PR creation.
+	// err is errPRWatched, the failure of the host's PR creation, or a created
+	// URL that is not a pull request of the configured repository.
 	err error
 }
 
@@ -99,6 +104,15 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 		return pub
 	}
 	pub.url = url
+	repo, number, err := runner.ParsePRURL(url)
+	if err == nil && !strings.EqualFold(repo, req.repo) {
+		err = fmt.Errorf("PR %s belongs to %s, not configured repository %s", url, repo, req.repo)
+	}
+	if err != nil {
+		pub.err = fmt.Errorf("verify created PR URL: %w", err)
+		return pub
+	}
+	pub.number = number
 	r.draft = req.draft
 	if !r.trackPR(req.registry, url, r.head) {
 		pub.err = errPRWatched

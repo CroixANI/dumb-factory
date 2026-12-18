@@ -144,6 +144,7 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 		milestone = fmt.Sprintf(`{"number":%d}`, matrixMilestone)
 	}
 	t.Setenv("FIXTURE_MILESTONE", milestone)
+	t.Setenv("FIXTURE_CREATE_URL", testPRURL)
 	t.Setenv("FIXTURE_LABELS", `[{"name":"agent:claude"}]`)
 	writeStub := func(name, script string) {
 		t.Helper()
@@ -163,7 +164,7 @@ esac
 	writeStub("gh", `
 printf '%s\n' "$*" | tr '\n' ' ' >> "$FIXTURE_GH"; echo >> "$FIXTURE_GH"
 case "$1 $2" in
-  "pr create") echo https://github.com/o/r/pull/9 ;;
+  "pr create") echo "$FIXTURE_CREATE_URL" ;;
   "pr view")
     head=$("$REAL_GIT" --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
     printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":%s,"labels":%s,"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$FIXTURE_DRAFT" "$FIXTURE_LABELS" "$FIXTURE_MILESTONE" "$FIXTURE_BRANCH" "$head" ;;
@@ -514,6 +515,57 @@ func TestPublicationAttributionIsBestEffort(t *testing.T) {
 				}
 				if strings.Contains(e.read(e.gh), "--add-label") {
 					t.Fatalf("labels written to a PR that failed revalidation: %s", e.read(e.gh))
+				}
+			})
+		}
+	}
+}
+
+// TestPublicationRejectsUnusableCreatedPR checks the URL gh printed for a
+// host-created PR before it is tracked: a malformed or foreign URL is an
+// error that is never mistaken for a PR another owner watches, while a PR
+// that is genuinely watched elsewhere is reported as such.
+func TestPublicationRejectsUnusableCreatedPR(t *testing.T) {
+	for _, archive := range []bool{false, true} {
+		for _, tc := range []struct {
+			name, url string
+			watched   bool
+			want      string
+		}{
+			{"malformed", "https://example.com/not-a-pull-request", false, "verify created PR URL"},
+			{"wrong repository", "https://github.com/other/repo/pull/9", false, "not configured repository"},
+			{"contention", testPRURL, true, ""},
+		} {
+			cell := matrixCell{archive: archive}
+			t.Run(cell.name()+"/"+tc.name, func(t *testing.T) {
+				e := newMatrixEnv(t, cell, "resolve", false)
+				t.Setenv("FIXTURE_CREATE_URL", tc.url)
+				if tc.watched {
+					e.registry.acquire(testPRURL)
+				}
+				// Issue maps every failure to workFailed; archive keeps the cause.
+				var watched string
+				if archive {
+					_, w, err := e.publishArchive()
+					watched = w
+					if err == nil {
+						t.Fatal("archive publication succeeded with an unusable PR")
+					}
+					if strings.Contains(err.Error(), "cannot acquire") != tc.watched || !strings.Contains(err.Error(), tc.want) {
+						t.Fatalf("err = %v, want watched-elsewhere=%v and %q", err, tc.watched, tc.want)
+					}
+				} else {
+					pub, res, stop := e.publishIssue()
+					watched = pub.watched
+					if !stop || res != workFailed {
+						t.Fatalf("result = %v stop %v, want failure", res, stop)
+					}
+				}
+				if watched != "" {
+					t.Fatalf("watched = %q, want no tracked PR", watched)
+				}
+				if !tc.watched && e.registry.watched(tc.url) {
+					t.Fatalf("unusable URL %q was registered", tc.url)
 				}
 			})
 		}
