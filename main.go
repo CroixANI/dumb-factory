@@ -32,6 +32,10 @@ func main() {
 	os.Exit(run())
 }
 
+func verificationCanceled(err, parentErr error) bool {
+	return errors.Is(err, context.Canceled) && errors.Is(parentErr, context.Canceled)
+}
+
 // run wires configuration, the worktree manager and the worker pool, and
 // returns the process exit code. Keeping it separate from main lets deferred
 // cleanup (worktree manager Close, signal stop) run before os.Exit.
@@ -122,6 +126,10 @@ func run() int {
 
 	repoRoot, err := runner.VerifyRepository(ctx, "", cfg.Repo)
 	if err != nil {
+		if verificationCanceled(err, ctx.Err()) {
+			logger.Info("shutdown requested during repository verification")
+			return 0
+		}
 		logger.Error("failed to verify local checkout", "repo", cfg.Repo, "err", err)
 		return exitFailure
 	}
