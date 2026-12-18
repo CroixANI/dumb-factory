@@ -19,7 +19,7 @@ const testPRURL = "https://github.com/o/r/pull/9"
 
 func snap(mergeable, state, head string) runner.PRSnapshot {
 	return runner.PRSnapshot{
-		URL: testPRURL, Number: 9, State: state, SameRepo: true, BaseRefName: "main",
+		URL: testPRURL, URLVerified: true, Number: 9, State: state, SameRepo: true, BaseRefName: "main",
 		HeadRefName: "feat/issue-7-x", HeadSHA: head, Mergeable: mergeable,
 	}
 }

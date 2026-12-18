@@ -412,8 +412,8 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	}
 	if state.externalHead != "" {
 		// Record head changes even while mergeability settles. Report on
-		// GitHub only once a conflict is confirmed on an eligible PR.
-		if !snap.Conflicting() || state.externalHeadReported {
+		// GitHub only once a conflict is confirmed on an eligible external head.
+		if !snap.Conflicting() || state.isExpectedHead(snap.HeadSHA) || state.externalHeadReported {
 			return conflictAction{}, nil
 		}
 		if ctx.Err() != nil {

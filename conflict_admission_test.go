@@ -204,6 +204,15 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 				t.Fatalf("first pass = %+v, reports = %v, reads = %d, waits = %d", res, reports, reads, waits)
 			}
 
+			if mergeable == "UNKNOWN" {
+				external := current
+				current = idleSnapshot(pr, "CONFLICTING")
+				if res := c.onIdle(context.Background()); res.changed || res.failed || len(reports) != 0 {
+					t.Fatalf("stale factory head = %+v, reports = %v", res, reports)
+				}
+				current = external
+			}
+
 			// Both GitHub reads now agree on the new head.
 			pr.HeadSHA = current.HeadSHA
 			current.Mergeable = "CONFLICTING"
@@ -386,6 +395,55 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 				if got := monitor.run(ctx); got != monitorClosed || script.conflicts != 0 || len(script.reports) != 1 {
 					t.Fatalf("monitor with human hold = %v, repairs = %d, reports = %v", got, script.conflicts, script.reports)
 				}
+			}
+		})
+	}
+}
+
+func TestArchiveMonitorDistinguishesStaleHeadsFromRollback(t *testing.T) {
+	previous, expected, external := publishedSHA(0), publishedSHA(1), publishedSHA(2)
+	pr := trackedPR(9, external)
+	pr.HeadRef, pr.MilestoneNumber = github.ArchiveBranchName(5), 5
+	unknown := idleSnapshot(pr, "UNKNOWN")
+	clean := idleSnapshot(pr, "MERGEABLE")
+	closed := clean
+	closed.State = "CLOSED"
+	stale := idleSnapshot(pr, "CONFLICTING")
+	stale.HeadSHA = expected
+	confirmed := clean
+	confirmed.HeadSHA = expected
+	held := confirmed
+	held.Labels = append(held.Labels, needsHumanReviewLabel)
+	unverified := confirmed
+	unverified.URLVerified = false
+	rollback := stale
+	rollback.HeadSHA = previous
+	for _, tc := range []struct {
+		name        string
+		snaps       []runner.PRSnapshot
+		wantReports int
+		want        monitorOutcome
+	}{
+		{"stale expected head", []runner.PRSnapshot{stale, clean, closed}, 0, monitorClosed},
+		{"rollback after confirmation", []runner.PRSnapshot{confirmed, rollback}, 1, monitorEscalated},
+		{"rollback after confirmation under hold", []runner.PRSnapshot{held, rollback}, 1, monitorEscalated},
+		{"unverified confirmation", []runner.PRSnapshot{unverified, rollback, closed}, 0, monitorClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			script := &scriptedMonitor{snaps: append([]runner.PRSnapshot{unknown}, tc.snaps...)}
+			monitor := script.monitor("")
+			monitor.branch = pr.HeadRef
+			monitor.state.recordPush(previous, expected)
+			monitor.state.externalHead, monitor.state.externalHeadBranch = external, pr.HeadRef
+			monitor.sleep = func(context.Context, time.Duration) error {
+				if script.reads >= len(script.snaps) {
+					t.Fatal("monitor kept waiting after the last snapshot")
+				}
+				return nil
+			}
+			if got := monitor.run(context.Background()); got != tc.want || script.reads != len(script.snaps) ||
+				script.conflicts != 0 || len(script.reports) != tc.wantReports {
+				t.Fatalf("outcome = %v, reads = %d, repairs = %d, reports = %v", got, script.reads, script.conflicts, script.reports)
 			}
 		})
 	}

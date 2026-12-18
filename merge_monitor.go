@@ -179,7 +179,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		case ctx.Err() != nil:
 			continue
 		}
-		if err == nil && retryPrevious(snap) {
+		if err == nil && m.state.previousHead != "" && m.matchesLiveSource(snap) {
 			m.state.confirmHead(snap.HeadSHA)
 		}
 		if err == nil && m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
@@ -241,11 +241,17 @@ func (m *mergeMonitor) matchesBranch(snap runner.PRSnapshot) bool {
 	return snap.SameRepo && snap.HeadRefName == m.branch && snap.BaseRefName == "main"
 }
 
-func (m *mergeMonitor) canEscalateExternalHead(snap runner.PRSnapshot) bool {
+func (m *mergeMonitor) matchesLiveSource(snap runner.PRSnapshot) bool {
+	branch := m.branch
+	if m.state.externalHeadBranch != "" {
+		branch = m.state.externalHeadBranch
+	}
 	repo, number, err := runner.ParsePRURL(m.prURL)
-	if err != nil || !strings.EqualFold(repo, m.repo) ||
-		!matchesLivePRSource(m.repo, number, m.state.externalHeadBranch, snap) ||
-		m.state.isPreviousHead(snap.HeadSHA) {
+	return err == nil && strings.EqualFold(repo, m.repo) && matchesLivePRSource(m.repo, number, branch, snap)
+}
+
+func (m *mergeMonitor) canEscalateExternalHead(snap runner.PRSnapshot) bool {
+	if m.state.isExpectedHead(snap.HeadSHA) || m.state.isPreviousHead(snap.HeadSHA) || !m.matchesLiveSource(snap) {
 		return false
 	}
 	// An earlier report may have added the operational stop itself.
@@ -325,9 +331,13 @@ func (s *prRepairState) recordPush(previous, head string) {
 }
 
 func (s *prRepairState) confirmHead(head string) {
-	if strings.EqualFold(head, s.expectedHead) {
+	if s.isExpectedHead(head) {
 		s.previousHead = ""
 	}
+}
+
+func (s *prRepairState) isExpectedHead(head string) bool {
+	return s.expectedHead != "" && strings.EqualFold(head, s.expectedHead)
 }
 
 func (s *prRepairState) isPreviousHead(head string) bool {
