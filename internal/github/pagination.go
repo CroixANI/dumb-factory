@@ -79,10 +79,11 @@ func restList[T any](ctx context.Context, path string) ([]T, error) {
 			return nil, fmt.Errorf("gh api %s: %w", url, err)
 		}
 		var items []T
-		if strings.TrimSpace(out) != "" {
-			if err := json.Unmarshal([]byte(out), &items); err != nil {
-				return nil, fmt.Errorf("parse %s: %w", url, err)
-			}
+		if err := json.Unmarshal([]byte(out), &items); err != nil {
+			return nil, fmt.Errorf("parse %s: %w: %w", url, ErrIncomplete, err)
+		}
+		if items == nil {
+			return nil, fmt.Errorf("parse %s: missing list: %w", url, ErrIncomplete)
 		}
 		all = append(all, items...)
 		if len(items) < restPerPage {
@@ -94,19 +95,20 @@ func restList[T any](ctx context.Context, path string) ([]T, error) {
 
 // pageInfo is the GraphQL connection cursor block.
 type pageInfo struct {
-	HasNextPage bool   `json:"hasNextPage"`
+	HasNextPage *bool  `json:"hasNextPage"`
 	EndCursor   string `json:"endCursor"`
 }
 
-// graphQLError is one entry of a GraphQL "errors" array.
-type graphQLError struct {
-	Type    string `json:"type"`
-	Message string `json:"message"`
+// connection holds one page of a GraphQL relationship.
+type connection[T any] struct {
+	PageInfo pageInfo `json:"pageInfo"`
+	Nodes    []T      `json:"nodes"`
 }
 
 // graphQLPage runs query with vars and an optional endCursor variable, then
 // decodes the response "data" into data. GraphQL errors become Go errors;
-// errors stating that field does not exist become ErrUnsupported.
+// a schema error for a native Issue relationship on its first page becomes
+// ErrUnsupported.
 func graphQLPage(ctx context.Context, query string, vars map[string]string, cursor, field string, data any) error {
 	args := []string{"api", "graphql", "-f", "query=" + query}
 	for _, k := range sortedKeys(vars) {
@@ -118,53 +120,67 @@ func graphQLPage(ctx context.Context, query string, vars map[string]string, curs
 	out, err := ghRunner(ctx, args...)
 	if err != nil {
 		if unsupportedField(err.Error(), field) {
-			return fmt.Errorf("graphql %s: %w: %w", field, ErrUnsupported, err)
+			if cursor == "" {
+				return fmt.Errorf("graphql %s: %w: %w", field, ErrUnsupported, err)
+			}
+			return fmt.Errorf("graphql %s: %w: %w", field, ErrIncomplete, err)
 		}
 		return fmt.Errorf("graphql %s: %w", field, err)
 	}
 	var resp struct {
 		Data   json.RawMessage `json:"data"`
-		Errors []graphQLError  `json:"errors"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
 	}
 	if err := json.Unmarshal([]byte(out), &resp); err != nil {
-		return fmt.Errorf("parse graphql %s: %w", field, err)
+		return fmt.Errorf("parse graphql %s: %w: %w", field, ErrIncomplete, err)
 	}
 	if len(resp.Errors) > 0 {
-		for _, e := range resp.Errors {
-			if strings.EqualFold(e.Type, "undefinedField") || unsupportedField(e.Message, field) {
-				return fmt.Errorf("graphql %s: %w: %s", field, ErrUnsupported, e.Message)
-			}
+		msg := resp.Errors[0].Message
+		if cursor == "" && len(resp.Errors) == 1 && unsupportedField(msg, field) {
+			return fmt.Errorf("graphql %s: %w: %s", field, ErrUnsupported, msg)
 		}
-		return fmt.Errorf("graphql %s error: %s", field, resp.Errors[0].Message)
+		return fmt.Errorf("graphql %s: %w: %s", field, ErrIncomplete, msg)
 	}
 	if len(resp.Data) == 0 || string(resp.Data) == "null" {
 		return fmt.Errorf("graphql %s: no data: %w", field, ErrIncomplete)
 	}
 	if err := json.Unmarshal(resp.Data, data); err != nil {
-		return fmt.Errorf("parse graphql %s: %w", field, err)
+		return fmt.Errorf("parse graphql %s: %w: %w", field, ErrIncomplete, err)
 	}
 	return nil
 }
 
-// unsupportedField reports whether msg is GitHub's schema error for a
-// missing field.
+// unsupportedField matches GitHub's schema error for the requested native
+// Issue relationship.
 func unsupportedField(msg, field string) bool {
-	return strings.Contains(msg, "'"+field+"'") && strings.Contains(msg, "doesn't exist on type")
+	return (field == "blockedBy" || field == "subIssues") &&
+		strings.Contains(msg, "Field '"+field+"' doesn't exist on type 'Issue'")
 }
 
-// nextCursor validates info and returns the cursor of the next page, or ""
+// nextCursor validates the connection and returns the cursor of the next page, or ""
 // when the connection is exhausted.
-func nextCursor(info pageInfo, field string, page int) (string, error) {
-	if !info.HasNextPage {
+func (c *connection[T]) nextCursor(field string, page int) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("graphql %s: connection missing: %w", field, ErrIncomplete)
+	}
+	if c.PageInfo.HasNextPage == nil {
+		return "", fmt.Errorf("graphql %s: pageInfo.hasNextPage missing: %w", field, ErrIncomplete)
+	}
+	if c.Nodes == nil {
+		return "", fmt.Errorf("graphql %s: nodes missing: %w", field, ErrIncomplete)
+	}
+	if !*c.PageInfo.HasNextPage {
 		return "", nil
 	}
-	if info.EndCursor == "" {
+	if c.PageInfo.EndCursor == "" {
 		return "", fmt.Errorf("graphql %s: next page without cursor: %w", field, ErrIncomplete)
 	}
 	if page >= maxPages {
 		return "", fmt.Errorf("graphql %s: more than %d pages: %w", field, maxPages, ErrIncomplete)
 	}
-	return info.EndCursor, nil
+	return c.PageInfo.EndCursor, nil
 }
 
 // relatedNode is a GraphQL issue node carrying its repository.
@@ -182,6 +198,10 @@ func (n relatedNode) related() RelatedIssue {
 		r.Repo = n.Repository.NameWithOwner
 	}
 	return r
+}
+
+func (r RelatedIssue) hasIdentity() bool {
+	return r.Number > 0 && strings.TrimSpace(r.Repo) != ""
 }
 
 // issueConnection fetches every page of the Issue connection field (for
@@ -214,23 +234,22 @@ func issueConnection(ctx context.Context, owner, repo string, number int, field 
 		if raw.Repository == nil || raw.Repository.Issue == nil {
 			return nil, fmt.Errorf("graphql %s of #%d: issue missing: %w", field, number, ErrIncomplete)
 		}
-		connRaw, ok := raw.Repository.Issue[field]
-		if !ok || string(connRaw) == "null" {
-			return nil, fmt.Errorf("graphql %s of #%d: connection missing: %w", field, number, ErrIncomplete)
+		var conn *connection[relatedNode]
+		if connRaw, ok := raw.Repository.Issue[field]; ok {
+			if err := json.Unmarshal(connRaw, &conn); err != nil {
+				return nil, fmt.Errorf("parse graphql %s: %w: %w", field, ErrIncomplete, err)
+			}
 		}
-		var conn struct {
-			PageInfo pageInfo      `json:"pageInfo"`
-			Nodes    []relatedNode `json:"nodes"`
-		}
-		if err := json.Unmarshal(connRaw, &conn); err != nil {
-			return nil, fmt.Errorf("parse graphql %s: %w", field, err)
-		}
-		for _, n := range conn.Nodes {
-			out = append(out, n.related())
-		}
-		next, err := nextCursor(conn.PageInfo, field, page)
+		next, err := conn.nextCursor(field, page)
 		if err != nil {
 			return nil, err
+		}
+		for _, n := range conn.Nodes {
+			r := n.related()
+			if !r.hasIdentity() || (r.State != "OPEN" && r.State != "CLOSED") {
+				return nil, fmt.Errorf("graphql %s: invalid issue node: %w", field, ErrIncomplete)
+			}
+			out = append(out, r)
 		}
 		if next == "" {
 			return out, nil
