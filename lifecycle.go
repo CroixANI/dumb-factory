@@ -48,8 +48,10 @@ type lifecycleDeps struct {
 	// findArchivePR returns the URL of an open archive PR for a Milestone, or "".
 	findArchivePR func(ctx context.Context, milestoneNumber int) (string, error)
 	// runArchive runs the archive coder for a Milestone and publishes its PR
-	// from the host, returning the PR URL.
-	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string) (string, error)
+	// from the host, returning the PR URL. After a provider quota pause it
+	// calls resume before continuing in the retained worktree; the URL may
+	// then be an already open archive PR.
+	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error)
 	// waitForMerge blocks until the PR is merged, closed, or ctx is canceled.
 	waitForMerge func(ctx context.Context, prURL string) runner.PROutcome
 }
@@ -296,11 +298,21 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 			return false
 		}
 		if len(active) > 0 {
-			outcome, err := m.archive(ctx, logger, ms, active)
-			if err != nil {
-				if ctx.Err() != nil {
-					return false
-				}
+			outcome, err := m.archive(ctx, logger, ms, active, m.archiveResume(logger, ms, &referenced))
+			switch {
+			case err == nil:
+			case ctx.Err() != nil:
+				return false
+			case errors.Is(err, errMilestoneIneligible):
+				logger.Info("lifecycle: milestone changed during archive quota pause; leaving it open", "reason", err)
+				return false
+			case errors.Is(err, errArchiveNotNeeded):
+				// Every referenced change left origin/main during the
+				// pause. Verify that on a refreshed origin/main below
+				// exactly as after an archive merge.
+				logger.Info("lifecycle: no active OpenSpec changes remain after quota pause; verifying before closure")
+				outcome = runner.PRMerged
+			default:
 				m.fail(logger, "lifecycle: OpenSpec archive failed", err, ms.Number)
 				return false
 			}
@@ -504,7 +516,7 @@ func unionStrings(a, b []string) []string {
 
 // archive reuses an open archive PR for ms or creates one via the archive
 // coder, then waits for it to merge or close.
-func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, changes []string) (runner.PROutcome, error) {
+func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
 	prURL, err := m.deps.findArchivePR(ctx, ms.Number)
 	if err != nil {
 		return "", fmt.Errorf("find open archive PR: %w", err)
@@ -513,15 +525,84 @@ func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms 
 		logger.Info("lifecycle: reusing open archive PR", "pr_url", prURL)
 	} else {
 		logger.Info("lifecycle: archiving active OpenSpec changes", "changes", changes)
-		prURL, err = m.deps.runArchive(ctx, ms, changes)
+		prURL, err = m.deps.runArchive(ctx, ms, changes, resume)
 		if err != nil {
 			return "", err
 		}
-		logger.Info("lifecycle: archive PR published", "pr_url", prURL)
+		logger.Info("lifecycle: archive PR ready", "pr_url", prURL)
 	}
 	outcome := m.deps.waitForMerge(ctx, prURL)
 	logger.Info("lifecycle: archive PR wait completed", "pr_url", prURL, "outcome", outcome)
 	return outcome, nil
+}
+
+// archiveResumePlan tells the archive runner how to continue after a
+// provider quota pause.
+type archiveResumePlan struct {
+	// openPR is an archive PR for the Milestone opened meanwhile; the runner
+	// returns it instead of running the coder again.
+	openPR string
+	// changes are the referenced changes still active on refreshed
+	// origin/main; empty means nothing is left to archive.
+	changes []string
+}
+
+// archiveResumeFunc rechecks the Milestone after a provider quota pause. An
+// error wrapping errMilestoneIneligible stops the archive without closure.
+type archiveResumeFunc func(ctx context.Context) (archiveResumePlan, error)
+
+// errArchiveNotNeeded reports that no referenced OpenSpec change remained
+// active on origin/main when an archive resumed after a quota pause.
+var errArchiveNotNeeded = errors.New("no active OpenSpec changes remain to archive")
+
+// archiveResume returns the post-pause recheck for ms. It refreshes the
+// Milestone eligibility, looks for an open archive PR and re-resolves the
+// referenced changes on a refreshed origin/main, adding new references to
+// *referenced so the final closure checks cover them. Transient failures are
+// retried after the poll interval so the retained worktree is not discarded.
+func (m *lifecycleManager) archiveResume(logger *slog.Logger, ms github.MilestoneInfo, referenced *[]string) archiveResumeFunc {
+	return func(ctx context.Context) (archiveResumePlan, error) {
+		for {
+			plan, err := m.resumePlan(ctx, ms, referenced)
+			switch {
+			case err == nil:
+				return plan, nil
+			case ctx.Err() != nil:
+				return archiveResumePlan{}, ctx.Err()
+			case errors.Is(err, errMilestoneIneligible):
+				return archiveResumePlan{}, err
+			}
+			wait := m.poll
+			if wait <= 0 {
+				wait = time.Second
+			}
+			logger.Warn("lifecycle: could not recheck milestone after quota pause; retrying", "err", err, "wait", wait.String())
+			if err := sleepCtx(ctx, wait); err != nil {
+				return archiveResumePlan{}, err
+			}
+		}
+	}
+}
+
+// resumePlan performs one post-pause recheck of ms for archiveResume.
+func (m *lifecycleManager) resumePlan(ctx context.Context, ms github.MilestoneInfo, referenced *[]string) (archiveResumePlan, error) {
+	fresh, issues, err := m.refreshMilestone(ctx, ms)
+	if err != nil {
+		return archiveResumePlan{}, err
+	}
+	*referenced = unionStrings(*referenced, github.ExtractOpenSpecChanges(changeTexts(fresh, issues)...))
+	prURL, err := m.deps.findArchivePR(ctx, ms.Number)
+	if err != nil {
+		return archiveResumePlan{}, fmt.Errorf("find open archive PR: %w", err)
+	}
+	if prURL != "" {
+		return archiveResumePlan{openPR: prURL}, nil
+	}
+	active, err := m.existingChanges(ctx, *referenced)
+	if err != nil {
+		return archiveResumePlan{}, err
+	}
+	return archiveResumePlan{changes: active}, nil
 }
 
 // fail logs err, marks the pass as failed and places Milestone number on
@@ -572,9 +653,9 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 			findArchivePR: func(ctx context.Context, n int) (string, error) {
 				return github.FindOpenArchivePR(ctx, owner, repo, n)
 			},
-			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string) (string, error) {
+			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
 				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate}
-				return a.run(ctx, ms, changes)
+				return a.run(ctx, ms, changes, resume)
 			},
 			waitForMerge: func(ctx context.Context, prURL string) runner.PROutcome {
 				return waitForArchiveMerge(ctx, cfg.Repo, prURL, poll, logger, registry, repair)
@@ -656,8 +737,11 @@ func archiveWorktreeName(milestoneNumber int) string {
 
 // run prepares worktree archive-milestone-<M>, runs the archive coder,
 // publishes its branch spec/archive-milestone-<M> as a PR attached to the
-// Milestone, and returns the PR URL. The worktree is always removed.
-func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, changes []string) (string, error) {
+// Milestone, and returns the PR URL. A quota pause keeps the worktree until
+// the archive resumes (see archiveCoderLoop); an archive PR found open after
+// the pause is returned without running the coder again. The worktree is
+// always removed when run returns.
+func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
 	logger := a.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -666,8 +750,10 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	name := archiveWorktreeName(ms.Number)
 	logger = logger.With("milestone", ms.Title, "worktree_name", name)
 
-	prompt, err := buildArchivePrompt(a.cfg, a.repoRoot, ms, changes)
-	if err != nil {
+	build := func(changes []string) (string, error) {
+		return buildArchivePrompt(a.cfg, a.repoRoot, ms, changes)
+	}
+	if _, err := build(changes); err != nil {
 		return "", err
 	}
 
@@ -683,10 +769,24 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	logger.Info("prepared archive worktree", "worktree", dir)
 
 	coder := a.newCoder(name, logger)
-	resp, err := a.gate.gateCoder(coder, roleArchive).Run(ctx, prompt, dir)
-	if err != nil {
-		return "", fmt.Errorf("archive coder run: %w", err)
+	loop := archiveCoderLoop{
+		gate:     a.gate,
+		coder:    a.gate.gateCoder(coder, roleArchive),
+		provider: coder.EffectiveProvider(),
+		dir:      dir,
+		logger:   logger,
+		build:    build,
+		resume:   resume,
 	}
+	res, err := loop.run(ctx, changes)
+	if err != nil {
+		return "", err
+	}
+	if res.openPR != "" {
+		logger.Info("reusing archive PR opened during quota pause; not resuming the archive coder", "pr_url", res.openPR)
+		return res.openPR, nil
+	}
+	resp, prompt := res.resp, res.prompt
 	logger.Info("archive coder finished",
 		"status", resp.Status,
 		"branch", deref(resp.Branch),
@@ -768,6 +868,103 @@ func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.S
 		LogDir:   a.logDir,
 		RunLabel: runLabel,
 		Logger:   logger,
+	}
+}
+
+// archiveResumeNote is appended to the archive prompt when an archive
+// interrupted by a provider quota resumes in the retained worktree.
+const archiveResumeNote = `
+
+---
+
+## Resuming after a provider quota pause
+
+A previous run of this archive was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any archive branch, commits and uncommitted edits. The list of changes above was refreshed from origin/main after the pause.
+
+Before editing anything:
+- Inspect ` + "`git status`" + `, ` + "`git branch --show-current`" + ` and ` + "`git log --oneline origin/main..HEAD`" + `.
+- If the archive branch already exists, stay on it; do not recreate it from origin/main.
+- Continue from the existing changes. Never reset, stash, clean or discard them.
+- Archive only the changes listed above, rerun every required check and commit, then return the structured JSON response.
+`
+
+// archiveCoderLoop runs the archive coder in a retained worktree. In
+// continuous mode a quota pause (a verified quota failure, or a call skipped
+// while the provider is paused) keeps the worktree and its partial edits,
+// waits for the shared pause to end and calls resume before running again:
+// an ineligible Milestone or a recheck error stops the archive, an open
+// archive PR is reused instead of resuming, and the prompt is rebuilt for the
+// refreshed active changes. Under --once, without a gate or without resume
+// the first outcome is returned.
+type archiveCoderLoop struct {
+	gate     *providerGate
+	coder    runner.Coder
+	provider string
+	dir      string
+	logger   *slog.Logger
+	// build returns the archive prompt for changes.
+	build  func(changes []string) (string, error)
+	resume archiveResumeFunc
+}
+
+// archiveCoderResult is the outcome of archiveCoderLoop.run: either the
+// final coder response with the prompt it ran on, or an open archive PR to
+// reuse.
+type archiveCoderResult struct {
+	resp   *runner.CoderResult
+	prompt string
+	openPR string
+}
+
+func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCoderResult, error) {
+	logger := l.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	prompt, err := l.build(changes)
+	if err != nil {
+		return archiveCoderResult{}, err
+	}
+	attemptPrompt := prompt
+	resumed := false
+	for attempt := 1; ; attempt++ {
+		resp, err := l.coder.Run(ctx, attemptPrompt, l.dir)
+		if err == nil {
+			return archiveCoderResult{resp: resp, prompt: prompt}, nil
+		}
+		if !isQuotaPause(err) || ctx.Err() != nil || l.gate == nil || l.gate.once || l.resume == nil {
+			return archiveCoderResult{}, fmt.Errorf("archive coder run: %w", err)
+		}
+		_, interrupted := runner.AsQuotaError(err)
+		logger.Warn("archive paused by provider quota; keeping worktree and leaving milestone open",
+			"provider", l.provider, "attempt", attempt, "interrupted", interrupted, "worktree", l.dir)
+		if err := l.gate.waitAvailable(ctx, l.provider); err != nil {
+			return archiveCoderResult{}, fmt.Errorf("archive quota pause: %w", err)
+		}
+		if _, err := os.Stat(l.dir); err != nil {
+			return archiveCoderResult{}, fmt.Errorf("archive worktree lost during quota pause: %w", err)
+		}
+		plan, err := l.resume(ctx)
+		if err != nil {
+			return archiveCoderResult{}, fmt.Errorf("recheck milestone after quota pause: %w", err)
+		}
+		if plan.openPR != "" {
+			return archiveCoderResult{openPR: plan.openPR}, nil
+		}
+		if len(plan.changes) == 0 {
+			return archiveCoderResult{}, errArchiveNotNeeded
+		}
+		if prompt, err = l.build(plan.changes); err != nil {
+			return archiveCoderResult{}, err
+		}
+		// A call skipped before it started changed nothing, but once any
+		// attempt was interrupted every later one continues its work.
+		resumed = resumed || interrupted
+		attemptPrompt = prompt
+		if resumed {
+			attemptPrompt += archiveResumeNote
+		}
+		logger.Info("resuming archive after quota pause", "provider", l.provider, "attempt", attempt+1, "changes", plan.changes)
 	}
 }
 

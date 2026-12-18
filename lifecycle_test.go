@@ -48,6 +48,9 @@ type fakeLifecycle struct {
 	// syncErr fails syncOriginMain after the given number of calls.
 	syncErrAfter int
 	syncErr      error
+	// onArchive, when set, replaces the canned archive result and receives
+	// the post-pause recheck.
+	onArchive func(ctx context.Context, resume archiveResumeFunc) (string, error)
 
 	closedIssues     map[int]string
 	closedMilestones []int
@@ -135,9 +138,12 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 				return f.existing[name], nil
 			},
 			findArchivePR: func(context.Context, int) (string, error) { return f.openArchivePR, nil },
-			runArchive: func(_ context.Context, _ github.MilestoneInfo, changes []string) (string, error) {
+			runArchive: func(ctx context.Context, _ github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
 				f.archiveRuns++
 				f.archiveChanges = changes
+				if f.onArchive != nil {
+					return f.onArchive(ctx, resume)
+				}
 				return f.archiveURL, f.archiveErr
 			},
 			waitForMerge: func(_ context.Context, url string) runner.PROutcome {
@@ -933,4 +939,315 @@ func TestLifecycleOnIdleFailureIsPerPass(t *testing.T) {
 	if res := m.onIdle(context.Background()); res.failed || !res.changed {
 		t.Errorf("clean pass = %+v, want changed without failure", res)
 	}
+}
+
+// pauseThenResume simulates an archive coder interrupted by a provider quota:
+// mutate changes GitHub or origin/main during the pause, then the runner
+// calls the post-pause recheck and next decides the result.
+func pauseThenResume(t *testing.T, mutate func(), next func(archiveResumePlan) (string, error)) func(context.Context, archiveResumeFunc) (string, error) {
+	t.Helper()
+	return func(ctx context.Context, resume archiveResumeFunc) (string, error) {
+		if resume == nil {
+			t.Fatal("runArchive received no post-pause recheck")
+		}
+		mutate()
+		plan, err := resume(ctx)
+		if err != nil {
+			return "", fmt.Errorf("recheck milestone after quota pause: %w", err)
+		}
+		return next(plan)
+	}
+}
+
+// TestLifecycleArchivePauseIneligibleMilestoneStaysOpen checks that a
+// Milestone that gained an open issue during an archive pause is neither
+// archived further nor closed, and is not treated as a failure.
+func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		existing:   map[string]bool{"lifecycle-auto": true},
+		outcome:    runner.PRMerged,
+	}
+	f.onArchive = pauseThenResume(t, func() {
+		reopened := completeMilestone()
+		reopened.OpenIssues = 1
+		f.refreshed = map[int]github.MilestoneInfo{2: reopened}
+	}, func(archiveResumePlan) (string, error) {
+		t.Fatal("archive resumed for an ineligible milestone")
+		return "", nil
+	})
+	m := f.manager(t, false, true, true)
+	if got := m.onIdle(context.Background()); got.changed || got.failed {
+		t.Errorf("onIdle = %+v, want no change and no failure", got)
+	}
+	if len(f.closedMilestones) != 0 || len(f.waited) != 0 {
+		t.Errorf("acted on ineligible milestone: closed=%v waited=%v", f.closedMilestones, f.waited)
+	}
+	if _, ok := m.cooldowns[2]; ok {
+		t.Error("ineligible milestone placed on failure cooldown")
+	}
+}
+
+// TestLifecycleArchivePauseReusesOpenArchivePR checks that an archive PR
+// opened during the pause is reused: no second archive PR is created and the
+// milestone closes only after that PR merges and the final checks pass.
+func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
+	const existingPR = "https://github.com/o/r/pull/60"
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		existing:   map[string]bool{"lifecycle-auto": true},
+		outcome:    runner.PRMerged,
+	}
+	f.onArchive = pauseThenResume(t, func() { f.openArchivePR = existingPR }, func(plan archiveResumePlan) (string, error) {
+		if plan.openPR != existingPR {
+			t.Fatalf("plan = %+v, want open PR %s", plan, existingPR)
+		}
+		return plan.openPR, nil
+	})
+	m := f.manager(t, false, true, true)
+	if !m.onIdle(context.Background()).changed {
+		t.Fatal("milestone should close after the reused archive PR merges")
+	}
+	if f.archiveRuns != 1 || !reflect.DeepEqual(f.waited, []string{existingPR}) {
+		t.Errorf("archive runs = %d, waited = %v; want one run waiting on %s", f.archiveRuns, f.waited, existingPR)
+	}
+	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
+		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
+	}
+}
+
+// TestLifecycleArchivePauseRefreshesReferences checks that a change
+// referenced during the pause is added to the resumed archive and to the
+// final closure checks.
+func TestLifecycleArchivePauseRefreshesReferences(t *testing.T) {
+	for _, archivedLate := range []bool{true, false} {
+		t.Run(fmt.Sprintf("late change archived=%v", archivedLate), func(t *testing.T) {
+			f := &fakeLifecycle{
+				milestones: []github.MilestoneInfo{completeMilestone()},
+				existing:   map[string]bool{"lifecycle-auto": true},
+				outcome:    runner.PRMerged,
+			}
+			if !archivedLate {
+				f.keepAfterMerge = map[string]bool{"late-change": true}
+			}
+			var resumed []string
+			f.onArchive = pauseThenResume(t, func() {
+				f.existing["late-change"] = true
+				f.milestoneIssues = map[string][]github.Issue{
+					testMilestoneTitle: {feature(12, "CLOSED", "openspec/changes/late-change/")},
+				}
+			}, func(plan archiveResumePlan) (string, error) {
+				resumed = plan.changes
+				return "https://github.com/o/r/pull/61", nil
+			})
+			m := f.manager(t, false, true, true)
+			closed := m.onIdle(context.Background()).changed
+			if want := []string{"late-change", "lifecycle-auto"}; !reflect.DeepEqual(resumed, want) {
+				t.Errorf("resumed changes = %v, want %v", resumed, want)
+			}
+			if closed != archivedLate || (len(f.closedMilestones) == 1) != archivedLate {
+				t.Errorf("closed = %v (%v), want %v", closed, f.closedMilestones, archivedLate)
+			}
+		})
+	}
+}
+
+// TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure checks that
+// changes archived externally during the pause end the archive without a new
+// PR, and that closure still follows a refreshed verification and recheck.
+func TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		existing:   map[string]bool{"lifecycle-auto": true},
+	}
+	f.onArchive = pauseThenResume(t, func() { delete(f.existing, "lifecycle-auto") }, func(plan archiveResumePlan) (string, error) {
+		if plan.openPR != "" || len(plan.changes) != 0 {
+			t.Fatalf("plan = %+v, want nothing left", plan)
+		}
+		return "", errArchiveNotNeeded
+	})
+	m := f.manager(t, false, true, true)
+	if !m.onIdle(context.Background()).changed {
+		t.Fatal("milestone should close once nothing is left to archive")
+	}
+	if len(f.waited) != 0 {
+		t.Errorf("waited on %v without an archive PR", f.waited)
+	}
+	if f.syncs != 3 {
+		t.Errorf("origin/main refreshed %d times, want 3 (resolve, resume, verify)", f.syncs)
+	}
+}
+
+// TestLifecycleArchivePauseRetriesTransientRecheckErrors checks that a
+// failed GitHub query after the pause is retried instead of abandoning the
+// retained archive.
+func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
+	f := &fakeLifecycle{
+		milestones: []github.MilestoneInfo{completeMilestone()},
+		existing:   map[string]bool{"lifecycle-auto": true},
+		outcome:    runner.PRMerged,
+	}
+	f.onArchive = pauseThenResume(t, func() { f.refreshErr = errors.New("gh: 502") }, func(archiveResumePlan) (string, error) {
+		return "https://github.com/o/r/pull/62", nil
+	})
+	m := f.manager(t, false, true, true)
+	m.poll = time.Millisecond
+	getMilestone := m.deps.getMilestone
+	var refreshes int
+	m.deps.getMilestone = func(ctx context.Context, n int) (github.MilestoneInfo, error) {
+		refreshes++
+		if refreshes == 2 {
+			f.refreshErr = nil
+		}
+		return getMilestone(ctx, n)
+	}
+	if !m.onIdle(context.Background()).changed {
+		t.Fatal("milestone should close after the recheck recovers")
+	}
+	if refreshes < 2 {
+		t.Errorf("recheck not retried: %d refreshes", refreshes)
+	}
+}
+
+func archiveLoop(gate *providerGate, coder runner.Coder, dir string, resume archiveResumeFunc) archiveCoderLoop {
+	return archiveCoderLoop{
+		gate:     gate,
+		coder:    gatedCoder{gate: gate, inner: coder, provider: "claude", role: roleArchive},
+		provider: "claude",
+		dir:      dir,
+		logger:   discardLogger(),
+		build:    func(changes []string) (string, error) { return "archive " + strings.Join(changes, ","), nil },
+		resume:   resume,
+	}
+}
+
+// TestArchiveCoderLoopResumesInRetainedWorktree checks that a quota failure
+// keeps the worktree and partial edits, waits for the shared pause, rechecks
+// the milestone and resumes with the refreshed changes and a continuation
+// instruction.
+func TestArchiveCoderLoopResumesInRetainedWorktree(t *testing.T) {
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
+	gate := newProviderGate(pc, nil, false, "claude", discardLogger())
+	dir := t.TempDir()
+	partial := filepath.Join(dir, "partial.md")
+	coder := &scriptedCoder{step: func(n int, _, _ string) (*runner.CoderResult, error) {
+		if n == 1 {
+			if err := os.WriteFile(partial, []byte("moved\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return nil, quotaErr(time.Now().Add(30 * time.Millisecond))
+		}
+		if _, err := os.Stat(partial); err != nil {
+			t.Errorf("partial archive edit lost before resume: %v", err)
+		}
+		return success()
+	}}
+	var rechecks atomic.Int32
+	loop := archiveLoop(gate, coder, dir, func(context.Context) (archiveResumePlan, error) {
+		rechecks.Add(1)
+		return archiveResumePlan{changes: []string{"a", "late"}}, nil
+	})
+	res, err := loop.run(context.Background(), []string{"a"})
+	if err != nil || res.resp == nil || res.resp.Status != "success" || res.openPR != "" {
+		t.Fatalf("run = %+v, %v", res, err)
+	}
+	if coder.calls() != 2 || rechecks.Load() != 1 {
+		t.Fatalf("coder calls = %d, rechecks = %d; want 2 and 1", coder.calls(), rechecks.Load())
+	}
+	if strings.Contains(coder.prompts[0], "Resuming after a provider quota pause") {
+		t.Error("first attempt used the continuation prompt")
+	}
+	if p := coder.prompts[1]; !strings.HasPrefix(p, "archive a,late") || !strings.Contains(p, "Resuming after a provider quota pause") {
+		t.Errorf("resume prompt = %q", p)
+	}
+	if res.prompt != "archive a,late" {
+		t.Errorf("result prompt = %q, want the refreshed prompt without the note", res.prompt)
+	}
+	if pc.Status("claude").Paused {
+		t.Error("successful resume did not lift the pause")
+	}
+}
+
+// TestArchiveCoderLoopStopsAfterRecheck checks that an open archive PR is
+// reused and that an ineligible milestone or nothing left to archive stops
+// the loop without running the coder again.
+func TestArchiveCoderLoopStopsAfterRecheck(t *testing.T) {
+	cases := map[string]struct {
+		plan    archiveResumePlan
+		err     error
+		wantErr error
+		wantPR  string
+	}{
+		"open archive PR": {plan: archiveResumePlan{openPR: "https://github.com/o/r/pull/60"}, wantPR: "https://github.com/o/r/pull/60"},
+		"ineligible":      {err: fmt.Errorf("%w: reopened", errMilestoneIneligible), wantErr: errMilestoneIneligible},
+		"nothing left":    {wantErr: errArchiveNotNeeded},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
+			gate := newProviderGate(pc, nil, false, "claude", discardLogger())
+			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
+				return nil, quotaErr(time.Now().Add(10 * time.Millisecond))
+			}}
+			loop := archiveLoop(gate, coder, t.TempDir(), func(context.Context) (archiveResumePlan, error) { return tc.plan, tc.err })
+			res, err := loop.run(context.Background(), []string{"a"})
+			if tc.wantErr == nil && err != nil || tc.wantErr != nil && !errors.Is(err, tc.wantErr) || res.openPR != tc.wantPR {
+				t.Fatalf("run = %+v, %v; want PR %q, err %v", res, err, tc.wantPR, tc.wantErr)
+			}
+			if coder.calls() != 1 {
+				t.Errorf("coder calls = %d, want 1", coder.calls())
+			}
+		})
+	}
+}
+
+// TestArchiveCoderLoopOnceAndShutdown checks that --once never waits or
+// rechecks, and that shutdown during the pause ends the wait without a new
+// harness call.
+func TestArchiveCoderLoopOnceAndShutdown(t *testing.T) {
+	recheck := func(context.Context) (archiveResumePlan, error) {
+		t.Error("milestone rechecked without a resume")
+		return archiveResumePlan{}, nil
+	}
+	quota := func(int, string, string) (*runner.CoderResult, error) {
+		return nil, quotaErr(time.Now().Add(time.Hour))
+	}
+
+	t.Run("once", func(t *testing.T) {
+		gate := newProviderGate(nil, nil, true, "claude", discardLogger())
+		coder := &scriptedCoder{step: quota}
+		_, err := archiveLoop(gate, coder, t.TempDir(), recheck).run(context.Background(), []string{"a"})
+		if _, ok := runner.AsQuotaError(err); !ok {
+			t.Fatalf("err = %v, want the quota error", err)
+		}
+		if coder.calls() != 1 || len(gate.exhaustedProviders()) != 1 {
+			t.Errorf("coder calls = %d, exhausted = %v", coder.calls(), gate.exhaustedProviders())
+		}
+	})
+
+	t.Run("shutdown", func(t *testing.T) {
+		pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
+		gate := newProviderGate(pc, nil, false, "claude", discardLogger())
+		coder := &scriptedCoder{step: quota}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		go func() {
+			_, err := archiveLoop(gate, coder, t.TempDir(), recheck).run(ctx, []string{"a"})
+			done <- err
+		}()
+		waitFor(t, "pause", func() bool { return pc.Status("claude").Paused })
+		cancel()
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("err = %v, want context.Canceled", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("archive wait did not end on shutdown")
+		}
+		if coder.calls() != 1 {
+			t.Errorf("coder calls = %d, want 1", coder.calls())
+		}
+	})
 }
