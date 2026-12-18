@@ -18,7 +18,7 @@ This document tracks the planned release order after **`release/0.0.5`**, linkin
 
 ## Planned Release Order
 
-All releases follow the [design principles](../README.md#design-principles). Keep Go and frontend dependencies at zero.
+All releases follow the [design principles](../README.md#design-principles). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
 
 ### Provider quota pauses (proposed, release unassigned)
 - [OpenSpec proposal](../openspec/changes/harness-rate-limit-pause/proposal.md) for shared, cancellable waits and automatic recovery on the configured provider.
@@ -28,6 +28,7 @@ All releases follow the [design principles](../README.md#design-principles). Kee
 - **Scope:**
   - Enforce one local factory per repository. Parallel slots feed a single telemetry writer. A duplicate launch reports the last recorded slot status and warns if the heartbeat is stale.
   - Store per-run JSON summaries and JSONL events outside worktrees. Track live stages, streaming progress, tokens, USD costs and step durations across restarts.
+  - Record blueprint, stage, worker and attempt identifiers for the built-in workflow before introducing configurable graphs.
   - Self-contained embedded HTML dashboard (`go:embed`) updated atomically as static `dashboard.html` on every transition and optionally served live via `--ui <addr>`.
   - Future dashboard enhancement after provider quota events are available — show a pause notification, affected provider, local reset time, countdown and recovery. Keep static snapshots timestamped.
 
@@ -38,20 +39,19 @@ All releases follow the [design principles](../README.md#design-principles). Kee
   - Deterministic hard reset/clean between tasks with opt-in `worktree_keep_paths` to preserve heavy build/dependency caches (`node_modules`, `.venv`, etc.).
 - Requires repository locking from `0.0.6`.
 
-### 3. `release/0.0.8` — `dumb-factory init` & Embedded Skills *(Idea 4)*
-- **OpenSpec:** [openspec/changes/repo-init-and-embedded-skills/](../openspec/changes/repo-init-and-embedded-skills/proposal.md)
-- **Scope:**
-  - `dumb-factory init [--force] [--skip-labels]` scaffolding templates, labels, and default skills in one command.
-  - Embedded default skills (`go:embed`) with clean precedence (`config path` -> `repo default` -> `embedded default`).
+### 3. `release/0.0.8` — Embedded Skills & Workers
 
-### 4. `release/0.1.0` — Declarative Workflows & Per-Step Model/Effort *(Idea 8 — Research Needed)*
-- **Status:** Intentionally left as a research brief (no OpenSpec change authored yet) until we inspect reference designs:
-  - [`coleam00/archon`](https://github.com/coleam00/archon) — reusable declarative workflow blocks & step primitives.
-  - [`CroixANI/dw`](https://github.com/CroixANI/dw) — decomposing workflows (e.g. `bug-fix.md`) into composable mini-skills orchestrated by workflow definitions.
-- **Key decisions to grill before authoring OpenSpec:**
-  - Evaluate JSON workflow definitions using Go’s standard `encoding/json` package.
-  - Per-step `provider`, `model`, `effort`, prompt/mini-skill, and conditional transitions (e.g. cheap/fast model for lint fixes, high-effort model for architecture/review).
-  - Optional CI/checks gate (`gh pr checks`) as a first-class workflow block before human review.
+- [OpenSpec change](../openspec/changes/repo-init-and-embedded-skills/proposal.md)
+- Start with built-in Markdown procedures. No `init` command, automatic templates, label provisioning or mandatory OpenSpec files.
+- Prefer explicit paths, then `.dumb-factory/skills/`, legacy agent skills and finally embedded defaults.
+- Bind worker roles to configured harnesses. Preserve optional review and archive behavior.
+
+### 4. `release/0.1.0` — Declarative JSON Blueprints
+
+- [OpenSpec change](../openspec/changes/declarative-blueprints/proposal.md) and [example workflow](open-factory-spec.md#example)
+- Keep the existing workflow by default. Allow an operator to select a bounded graph of agent stages, host actions and human gates.
+- Resolve worker settings per stage. Validate typed results and route in Go. Preserve conflict checks, review budgets and human merge authority.
+- Further references for reusable steps include [Archon](https://github.com/coleam00/archon) and [dw](https://github.com/CroixANI/dw). Consider CI gates, nested graphs, scorers and benchmarks separately.
 
 ### 5. `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
 - **OpenSpec:** [openspec/changes/self-update-soaking/](../openspec/changes/self-update-soaking/proposal.md)

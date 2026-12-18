@@ -9,6 +9,7 @@ Parallel slots and multi-round reviews make it hard to see which agent is workin
 - Allow simultaneous factories for different repositories and guard each repository against duplicate local launches.
 - On lock contention, show the latest local slot activity and heartbeat age even without `--ui`. A stale snapshot triggers a warning. The original factory retains ownership.
 - Feed parallel slot events to one writer. Keep versioned JSON run summaries and JSONL progress events outside worktrees, with rebuildable aggregates.
+- Identify the built-in workflow, stages, worker roles and repeated attempts using the [Open Factory mapping](../../../docs/open-factory-spec.md). Graph execution remains separate.
 - Enhance headless runner adapters (`claude` / `agy` `--output-format stream-json`, `codex --json`) to parse live progress events (current turn / tool / step) into the store while preserving final structured JSON output and per-run transcript logs.
 - Add a new `internal/dashboard` package using Go `embed.FS` to render a self-contained HTML dashboard displaying:
   - Live active slots, current stage, and elapsed time.

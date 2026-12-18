@@ -2,32 +2,35 @@
 
 ## Context
 
-Onboarding a new repo to `dumb-factory` currently involves following `docs/repo-setup.md` manually. Bundling default skills and templates via `go:embed` lets `dumb-factory init` provision any repo in one step and simplifies `config.json`. Note that per-step model/effort orchestration belongs to the later declarative workflows change (`0.1.0`); `init` keeps its bundled skills modular so they remain reusable building blocks. See `proposal.md` and `specs/repo-onboarding-init/spec.md`.
+The host already reads Markdown into prompts and supplies an output schema to the harness. Ship instructions in the binary so each repository can start without installing agent-discovery files.
 
 ## Goals / Non-Goals
 
-**Goals:**
-- Single-command `dumb-factory init [--force] [--skip-labels]` onboarding.
-- Clear 3-tier skill resolution: explicit config path (must exist) -> repo default path -> embedded default.
-- Zero runtime external files required when running the binary anywhere.
-
-**Non-Goals:**
-- Initializing OpenSpec (users run `openspec init` directly; `dumb-factory init` prints an optional tip if `openspec/` is absent).
-- Per-step model/effort workflow graphs (deferred to `0.1.0`).
+Provide generic skills and reusable worker bindings, retain explicit paths and leave the checkout unchanged during setup. Existing Git, GitHub CLI, harness and user configuration prerequisites still apply. No automatic provisioning, interactive skill registration, workflow graph execution or OpenSpec CLI installation.
 
 ## Decisions
 
-### 1. Embedded asset package (`internal/assets`)
-- Store generic, repo-agnostic default templates and skills under `internal/assets/embed/` (`//go:embed all:embed`).
-- Provide `ResolveSkill(repoRoot, configuredPath, defaultRelPath, embeddedKey string) (content []byte, source string, err error)`:
-  - If `configuredPath != ""` -> read `filepath.Join(repoRoot, configuredPath)` (error if missing!).
-  - Else if `filepath.Join(repoRoot, defaultRelPath)` exists -> read from disk (`source = "repo"`).
-  - Else -> read from `embed.FS` (`source = "embedded"`).
+### Skills
 
-### 2. Clean subcommand dispatch in `main.go`
-- Check `len(os.Args) > 1 && os.Args[1] == "init"` before running the default flag set; parse `init`-specific `flag.NewFlagSet("init", ...)` (`--force`, `--skip-labels`, `--repo`).
-- Preserves 100% compatibility with existing flags (`dumb-factory --slots 2 --debug`).
+Embed plain Markdown using `go:embed`. A skill describes the procedure. The host supplies task context, permissions and the expected response contract independently. Read project checks from repository guidance. Keep OpenSpec conventions confined to workflows that use them.
+
+Resolve a logical skill from the trusted repository root in order:
+
+1. An explicit path from configuration (a future selected stage may provide its own explicit path).
+2. `.dumb-factory/skills/<name>.md`.
+3. Existing `.agents/skills/<name>/SKILL.md`.
+4. The bundled instruction.
+
+Keep omitted paths distinct from defaults during setup. Only absent implicit candidates allow fallback. Reject unreadable or empty overrides and paths escaping the root. Log the selected source without dumping prompt contents. Read from the trusted checkout before execution so a proposed change cannot replace its own reviewer instructions.
+
+### Workers
+
+Map current coder and reviewer settings to named worker roles with provider, binary, model and effort. Keep reviewer opt-in. Use coder settings for implementation, review fixes, conflict repair and archive work. Bind each to its own skill and existing coder response contract. Preserve project checks and original task context during repair. Review stays read-only and uses its reviewer contract.
+
+### Repository footprint
+
+A configured run needs no factory-owned repository files. Existing logs, locks and state stay outside the checkout. Normal issue work, PR publication and labels applied during processing remain possible. Archive only when enabled and applicable. A project without OpenSpec can use the default issue and review flow.
 
 ## Risks / Trade-offs
 
-- **Repo-specific Go checks inside generic embedded skills** → Embedded default `implement-issue` skill instructs the coder to read `AGENTS.md` for language-specific verification commands instead of hardcoding Go-only commands, while `dumb-factory`'s own `.agents/skills/implement-issue/SKILL.md` keeps its Go-specific override on disk!
+Embedded defaults change with the binary. Explicit overrides let repositories pin instructions. A missing explicitly configured path fails with an actionable diagnostic. A disabled reviewer or archive step does not require resolving its skill.
