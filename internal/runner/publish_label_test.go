@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -14,16 +15,78 @@ const (
 
 // labelGH scripts gh responses for label tests. existing is the JSON returned
 // by "gh label list"; listErr, createErr and editErr fail the matching calls.
+// view scripts the n-th (1-based) "gh pr view" read; nil serves a healthy
+// snapshot of the PR created by PublishPR.
 type labelGH struct {
 	existing  string
 	listErr   error
 	createErr error
 	editErr   error
+	view      func(n int) (string, error)
+}
+
+// prView is the "gh pr view" payload of a healthy published PR; tests mutate
+// the fields they want to break.
+type prView struct {
+	Number            int            `json:"number"`
+	URL               string         `json:"url"`
+	State             string         `json:"state"`
+	IsDraft           *bool          `json:"isDraft"`
+	IsCrossRepository bool           `json:"isCrossRepository"`
+	BaseRefName       string         `json:"baseRefName"`
+	HeadRefName       string         `json:"headRefName"`
+	HeadRefOid        string         `json:"headRefOid"`
+	HeadRepository    viewRepo       `json:"headRepository"`
+	HeadOwner         viewOwner      `json:"headRepositoryOwner"`
+	Labels            []viewLabel    `json:"labels"`
+	Milestone         *viewMilestone `json:"milestone"`
+}
+
+type (
+	viewRepo struct {
+		Name string `json:"name"`
+	}
+	viewOwner struct {
+		Login string `json:"login"`
+	}
+	viewLabel struct {
+		Name string `json:"name"`
+	}
+	viewMilestone struct {
+		Number int `json:"number"`
+	}
+)
+
+func healthyView(draft bool) prView {
+	return prView{
+		Number: 7, URL: labelTestURL, State: "OPEN", IsDraft: &draft,
+		BaseRefName: "main", HeadRefName: "feat/x", HeadRefOid: testSHA,
+		HeadRepository: viewRepo{"r"}, HeadOwner: viewOwner{"o"}, Labels: []viewLabel{},
+	}
+}
+
+func (v prView) json() (string, error) {
+	b, err := json.Marshal(v)
+	return string(b), err
+}
+
+// viewSeq serves each prView in order and the last one for later reads.
+func viewSeq(views ...prView) func(int) (string, error) {
+	return func(n int) (string, error) {
+		return views[min(n, len(views))-1].json()
+	}
 }
 
 func (s labelGH) fake() *fakeRunner {
+	views := 0
 	return &fakeRunner{respond: func(args []string) (string, error) {
 		switch {
+		case hasArgs(args, "pr", "view"):
+			views++
+			if s.view != nil {
+				return s.view(views)
+			}
+			return healthyView(false).json()
 		case hasArgs(args, "pr", "create"):
 			return labelTestURL, nil
 		case hasArgs(args, "label", "list"):
