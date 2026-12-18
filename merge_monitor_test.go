@@ -109,6 +109,38 @@ func TestMonitorTerminalStatesFirst(t *testing.T) {
 	}
 }
 
+func TestMonitorKeepsTerminalSnapshotOnShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		err         error
+		want        monitorOutcome
+	}{
+		{"merged", "MERGED", nil, monitorMerged},
+		{"closed", "CLOSED", nil, monitorClosed},
+		{"failed read", "CLOSED", context.Canceled, monitorCanceled},
+		{"open", "OPEN", nil, monitorCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			m := &mergeMonitor{
+				logger: discardLogger(),
+				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+					cancel()
+					return snap("CONFLICTING", tc.state, publishedSHA(0)), tc.err
+				},
+				onConflict: func(context.Context, runner.PRSnapshot) conflictAction {
+					t.Fatal("started conflict repair after shutdown")
+					return conflictAction{}
+				},
+			}
+			if got := m.run(ctx); got != tc.want {
+				t.Fatalf("outcome = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestMonitorRepairsConflictAtFactoryHead(t *testing.T) {
 	s := &scriptedMonitor{
 		snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0)), snap("UNKNOWN", "OPEN", publishedSHA(1)),

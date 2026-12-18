@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -119,5 +121,65 @@ kill -STOP "$$"
 				}
 			})
 		}
+	}
+}
+
+type cancelOnOutput struct{ cancel context.CancelFunc }
+
+func (w cancelOnOutput) Write(p []byte) (int, error) {
+	w.cancel()
+	return len(p), nil
+}
+
+func TestHarnessCommandKeepsNormalExitAfterSuccessfulCancel(t *testing.T) {
+	skipWithoutShell(t)
+	binary := writeFakeBinary(t, t.TempDir(), "exit.sh", `#!/bin/sh
+echo started
+read -r ignored
+exit "$1"
+`)
+	for _, tc := range []struct {
+		name string
+		code int
+	}{
+		{"success", 0},
+		{"failure", 7},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			input, release, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if err := errors.Join(input.Close(), release.Close()); err != nil {
+					t.Errorf("close command input pipe: %v", err)
+				}
+			}()
+			cmd := exec.CommandContext(ctx, binary, strconv.Itoa(tc.code))
+			cmd.Stdin = input
+			cmd.Stdout = cancelOnOutput{cancel}
+			// Simulate a kill that reports success as the process exits
+			// normally. The pipe makes this ordering deterministic.
+			cmd.Cancel = func() error {
+				_, err := io.WriteString(release, "\n")
+				return err
+			}
+			err = runHarnessCommand(ctx, cmd)
+			if !errors.Is(ctx.Err(), context.Canceled) {
+				t.Fatalf("context = %v, want cancellation on output", ctx.Err())
+			}
+			if tc.code == 0 {
+				if err != nil {
+					t.Fatalf("command error = %v, want successful exit", err)
+				}
+				return
+			}
+			var exitErr *exec.ExitError
+			if errors.Is(err, context.Canceled) || !errors.As(err, &exitErr) || exitErr.ExitCode() != tc.code {
+				t.Fatalf("command error = %v, want exit code %d", err, tc.code)
+			}
+		})
 	}
 }

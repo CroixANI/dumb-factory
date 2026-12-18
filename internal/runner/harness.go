@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -268,22 +269,7 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		}
 	}()
 
-	// CommandContext normally returns an exit error for a killed process.
-	// Keep the cause when cancellation actually stops the command.
-	var stopErr error
-	kill := cmd.Cancel
-	cmd.Cancel = func() error {
-		err := kill()
-		if err == nil {
-			stopErr = ctx.Err()
-		}
-		return err
-	}
-	runErr := cmd.Run()
-	// Run waits for the cancellation callback before returning.
-	if runErr != nil && stopErr != nil {
-		runErr = fmt.Errorf("%w: %w", stopErr, runErr)
-	}
+	runErr := runHarnessCommand(ctx, cmd)
 	close(done)
 
 	res := &harnessRun{
@@ -307,6 +293,32 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		res.selectStreamOutput(dec, stdoutBuf.truncated)
 	}
 	return res
+}
+
+// runHarnessCommand keeps the context error when it interrupted the process.
+func runHarnessCommand(ctx context.Context, cmd *exec.Cmd) error {
+	var stopErr error
+	kill := cmd.Cancel
+	cmd.Cancel = func() error {
+		err := kill()
+		if err == nil {
+			stopErr = ctx.Err()
+		}
+		return err
+	}
+	err := cmd.Run()
+	// Run waits for the cancellation callback. On POSIX a successful kill
+	// can race with a normal exit. Windows reports Exited even after a kill.
+	if err == nil || stopErr == nil {
+		return err
+	}
+	if runtime.GOOS != "windows" && cmd.ProcessState != nil && cmd.ProcessState.Exited() {
+		if cmd.ProcessState.Success() && errors.Is(err, stopErr) {
+			return nil
+		}
+		return err
+	}
+	return fmt.Errorf("%w: %w", stopErr, err)
 }
 
 // selectStreamOutput picks the payload of a Claude or agy stream: the
