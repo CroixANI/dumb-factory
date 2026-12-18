@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -156,5 +157,50 @@ func TestCleanupContextIsIndependent(t *testing.T) {
 	}
 	if ctx.Err() != nil {
 		t.Fatalf("cleanup context already done: %v", ctx.Err())
+	}
+}
+
+func TestCommandErrorPreservesStopCause(t *testing.T) {
+	failure := errors.New("process failed")
+	for _, tc := range []struct {
+		name               string
+		stopErr            error
+		wantCancel         bool
+		wantLimit          bool
+		wantParentDeadline bool
+	}{
+		{name: "failure before late cancellation"},
+		{name: "command timeout before late cancellation", stopErr: ErrTimeout, wantLimit: true, wantParentDeadline: true},
+		{name: "parent cancellation stops process", stopErr: context.Canceled, wantCancel: true},
+		{name: "parent deadline stops process", stopErr: context.DeadlineExceeded, wantParentDeadline: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := commandError(failure, tc.stopErr, time.Second, "detail")
+			if !errors.Is(err, failure) || errors.Is(err, context.Canceled) != tc.wantCancel ||
+				errors.Is(err, ErrTimeout) != tc.wantLimit || errors.Is(err, context.DeadlineExceeded) != tc.wantParentDeadline {
+				t.Fatalf("unexpected classification: %v", err)
+			}
+		})
+	}
+}
+
+func TestProcessStopCauseKeepsNormalExit(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not distinguish killed processes with Exited")
+	}
+	cmd := exec.Command(os.Args[0]) //nolint:gosec // re-executes the test binary
+	cmd.Env = append(os.Environ(), helperEnv+"=fail")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("expected a failed process")
+	}
+	if got := processStopCause(context.Canceled, cmd.ProcessState); got != nil {
+		t.Fatalf("normal exit classified as cancellation: %v", got)
+	}
+}
+
+func TestRunCommandTimeoutBeforeStart(t *testing.T) {
+	_, err := Run(context.Background(), helperOpts("echo", time.Nanosecond), os.Args[0])
+	if !errors.Is(err, ErrTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want command timeout and deadline", err)
 	}
 }
