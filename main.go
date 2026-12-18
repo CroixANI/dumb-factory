@@ -831,6 +831,21 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 	case gateCanceled:
 		logger.Info("shutdown requested; skipping publication")
 		return workFailed
+	case gatePaused:
+		// A provider quota stopped the repair without waiting (--once). Nothing
+		// was reported; a supplied PR keeps claiming the issue.
+		logger.Warn("conflict repair stopped by provider quota; withholding publication", "pr_url", prURL)
+		if suppliedPR != nil {
+			return workEscalated
+		}
+		return workFailed
+	case gateEnded:
+		// The coder-supplied PR was merged or closed during a quota pause.
+		logger.Info("supplied PR ended during provider quota pause; stopping", "pr_url", suppliedPR.URL, "outcome", repairer.ended)
+		if repairer.ended == monitorMerged {
+			return workMerged
+		}
+		return workFailed
 	default:
 		if suppliedPR != nil {
 			escalateConflict(ctx, logger, w.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
@@ -937,9 +952,16 @@ func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, log
 // repair budget is shared by publication, review and merge waiting.
 func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, branch string, logger *slog.Logger) *conflictRepairer {
 	subject := fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title)
-	return newHostRepairer(w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
+	r := newHostRepairer(w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
 		return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger), roleConflict)
 	})
+	// Before publication a resumed repair rechecks that the issue is still
+	// open and unclaimed; afterwards its PR snapshot takes over.
+	var revalidate func(ctx context.Context) error
+	if w.revalidate != nil {
+		revalidate = func(ctx context.Context) error { return w.revalidate(ctx, issue.Number) }
+	}
+	return r.resumeAfterPause(w.gate, revalidate)
 }
 
 // newMonitor returns the merge monitor for the published issue PR. The

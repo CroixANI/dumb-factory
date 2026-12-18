@@ -31,10 +31,13 @@ type repairEnv struct {
 	coderStatus   string
 	coderBranch   string
 	coderErr      error
-	coderPrompts  []string
-	nextHead      func(n int) string
-	onCoder       func(ctx context.Context)
-	actions       []string
+	// coderErrs are returned by the first coder runs, one per run, before
+	// coderErr applies.
+	coderErrs    []error
+	coderPrompts []string
+	nextHead     func(n int) string
+	onCoder      func(ctx context.Context)
+	actions      []string
 }
 
 func newRepairEnv(head string, conflicting ...string) *repairEnv {
@@ -110,6 +113,11 @@ func (c repairCoder) Run(ctx context.Context, prompt, _ string) (*runner.CoderRe
 	e.coderPrompts = append(e.coderPrompts, prompt)
 	if e.onCoder != nil {
 		e.onCoder(ctx)
+	}
+	if len(e.coderErrs) > 0 {
+		err := e.coderErrs[0]
+		e.coderErrs = e.coderErrs[1:]
+		return nil, err
 	}
 	if e.coderErr != nil {
 		return nil, e.coderErr

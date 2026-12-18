@@ -45,6 +45,14 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 		return conflictAction{}
 	case gateCanceled:
 		return conflictAction{stop: true, outcome: monitorCanceled}
+	case gatePaused:
+		// A provider quota stopped the repair without waiting (--once):
+		// nothing was reported, so the PR is left as it is.
+		return conflictAction{stop: true, outcome: monitorEscalated}
+	case gateEnded:
+		// The PR reached a terminal state during a quota pause: nothing is
+		// written to it.
+		return conflictAction{stop: true, outcome: r.ended}
 	case gateFailed:
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
 	}
@@ -442,7 +450,8 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 				return gate.gateCoder(w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger), roleConflict)
 			})
 			r.prURL = prURL
-			return r
+			// A repair of a published PR revalidates through its snapshot.
+			return r.resumeAfterPause(gate, nil)
 		},
 		draft: runner.DraftPR,
 		newReviewLoop: func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {

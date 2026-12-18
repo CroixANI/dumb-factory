@@ -264,6 +264,15 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 		return true, 0, true
 	case gateCanceled:
 		return false, reviewCanceled, false
+	case gatePaused:
+		// A provider quota stopped the repair without waiting (--once):
+		// nothing is reported and the open Draft is left as it is.
+		return false, reviewPaused, false
+	case gateEnded:
+		if l.conflicts.ended == monitorMerged {
+			return false, reviewMerged, false
+		}
+		return false, reviewClosed, false
 	}
 	return false, l.escalate(ctx, logger, round, maxRounds, l.conflicts.failure), false
 }
