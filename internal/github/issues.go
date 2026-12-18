@@ -71,20 +71,6 @@ func (i Issue) LabelNames() []string {
 	return names
 }
 
-// FilterOptions controls which open issues are eligible for work.
-type FilterOptions struct {
-	// RequiredLabel, when non-empty, requires issues to carry this label.
-	RequiredLabel string
-	// Logger receives selection and skip logs. Uses slog.Default() when nil.
-	Logger *slog.Logger
-	// Exclude lists issue numbers that must not be selected (for example,
-	// issues already claimed by a running slot or linked to an open PR).
-	Exclude map[int]bool
-	// A non-nil Merged enables fresh dispatch checks. Each entry records the
-	// reopen count when the worker that observed a merge was dispatched.
-	Merged map[int]int
-}
-
 // blockedByPattern matches lines like "Blocked by #42" or "blocked by #42".
 var blockedByPattern = regexp.MustCompile(`(?i)blocked\s+by\s+#(\d+)`)
 
@@ -100,126 +86,12 @@ var issueBranchPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])issue-(\d+)(?:[^
 // a fake.
 var ghRunner = hostcmd.GH
 
-// NextWorkableIssue returns the lowest-numbered open issue that is eligible
-// under opts and not blocked by any other open issue, or nil if none exist.
-func NextWorkableIssue(ctx context.Context, owner, repo string, opts FilterOptions) (*Issue, error) {
-	issues, err := NextWorkableIssues(ctx, owner, repo, opts, 1)
-	if err != nil {
-		return nil, err
-	}
-	if len(issues) == 0 {
-		return nil, nil
-	}
-	return &issues[0], nil
-}
-
-// NextWorkableIssues returns up to limit lowest-numbered open issues that are
-// eligible under opts, not listed in opts.Exclude, and not blocked by any
-// other open issue. It returns nil when none exist or limit < 1.
-// Blocker checks stop as soon as ctx is canceled and the cancellation is
-// returned instead of a partial selection.
-func NextWorkableIssues(ctx context.Context, owner, repo string, opts FilterOptions, limit int) ([]Issue, error) {
-	if limit < 1 {
-		return nil, nil
-	}
-	logger := opts.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-
-	// List every page of open issues: a partial listing could hide a lower
-	// eligible issue or an open textual blocker.
-	issues, err := listRepoIssues(ctx, owner, repo, "state=open")
-	if err != nil {
-		return nil, err
-	}
-	scheduling.Rank(issues, func(issue Issue) int { return issue.Number })
-
-	logger.Debug("fetched open issues", "repo", owner+"/"+repo, "open_count", len(issues))
-
-	// Build set of open issue numbers for O(1) lookup in blocked checks.
-	openNums := make(map[int]bool, len(issues))
-	for _, iss := range issues {
-		openNums[iss.Number] = true
-	}
-
-	var selected []Issue
-	requiredLabel := strings.TrimSpace(opts.RequiredLabel)
-	for _, iss := range issues {
-		if len(selected) >= limit {
-			break
-		}
-		decision := scheduling.BeforeBlockers(
-			opts.Exclude[iss.Number],
-			iss.HasLabel(FeatureLabel),
-			requiredLabel == "" || iss.HasLabel(requiredLabel),
-		)
-		switch decision {
-		case scheduling.Excluded:
-			logger.Debug("skipping excluded issue",
-				"issue", iss.Number,
-				"title", iss.Title,
-			)
-			continue
-		case scheduling.ParentFeature, scheduling.MissingRequiredLabel:
-			reason := "parent feature (" + FeatureLabel + ")"
-			if decision == scheduling.MissingRequiredLabel {
-				reason = "missing required label " + requiredLabel
-			}
-			logger.Debug("skipping issue",
-				"issue", iss.Number,
-				"title", iss.Title,
-				"labels", iss.LabelNames(),
-				"reason", reason,
-			)
-			continue
-		}
-
-		blockers, source, err := BlockingIssues(ctx, owner, repo, iss, openNums, logger)
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, fmt.Errorf("check blockers of issue #%d: %w", iss.Number, ctxErr)
-		}
-		switch scheduling.AfterBlockers(err == nil, len(blockers) > 0) {
-		case scheduling.IncompleteBlockers:
-			logger.Warn("blocker data incomplete; deferring issue",
-				"issue", iss.Number,
-				"err", err,
-			)
-			continue
-		case scheduling.Blocked:
-			logger.Info("skipping blocked issue",
-				"issue", iss.Number,
-				"title", iss.Title,
-				"blocked_by", blockers,
-				"source", source,
-			)
-			continue
-		}
-
-		if opts.Merged != nil {
-			count, open, err := dispatchState(ctx, owner, repo, iss.Number)
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			previous, merged := opts.Merged[iss.Number]
-			switch scheduling.AfterVerification(err == nil, open, count, previous, merged) {
-			case scheduling.Unverified:
-				logger.Warn("cannot verify issue before dispatch", "issue", iss.Number)
-				continue
-			case scheduling.ClosedOrMerged:
-				logger.Debug("skipping closed or already merged issue", "issue", iss.Number)
-				continue
-			}
-			iss.ReopenCount = count
-		}
-		logger.Debug("selected workable issue",
-			"issue", iss.Number,
-			"title", iss.Title,
-			"labels", iss.LabelNames(),
-		)
-		selected = append(selected, iss)
-	}
-	return selected, nil
+// OpenIssues returns every page of open issues of owner/repo in API order,
+// excluding pull requests. A partial listing could hide a lower eligible
+// issue or an open textual blocker, so a failure on any page fails the whole
+// listing. Selection orchestration lives in internal/factory.
+func OpenIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
+	return listRepoIssues(ctx, owner, repo, "state=open")
 }
 
 // openPRsQuery lists open pull requests with their closing issue references,
@@ -577,9 +449,11 @@ func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, e
 	return issues, nil
 }
 
-// A fresh state alone can still be OPEN between merge and issue closure.
-// Count reopen events so a close and reopen between polls also works.
-func dispatchState(ctx context.Context, owner, repo string, number int) (int, bool, error) {
+// DispatchState reads the fresh state of issue number and returns its reopen
+// event count and whether it is open. A fresh state alone can still be OPEN
+// between merge and issue closure, so the count lets a close and reopen
+// between polls also be detected. Incomplete data fails with ErrIncomplete.
+func DispatchState(ctx context.Context, owner, repo string, number int) (int, bool, error) {
 	const query = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {

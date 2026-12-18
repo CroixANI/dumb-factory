@@ -169,91 +169,25 @@ func issueNumbers(issues []Issue) []int {
 	return nums
 }
 
-func TestNextWorkableIssues(t *testing.T) {
-	tests := []struct {
-		name    string
-		limit   int
-		exclude map[int]bool
-		want    []int
-	}{
-		{name: "limit 1", limit: 1, want: []int{2}},
-		{name: "limit larger than eligible", limit: 10, want: []int{2, 4, 5}},
-		{name: "limit 2", limit: 2, want: []int{2, 4}},
-		{name: "exclude lowest", limit: 2, exclude: map[int]bool{2: true}, want: []int{4, 5}},
-		{name: "exclude all", limit: 5, exclude: map[int]bool{2: true, 4: true, 5: true}, want: []int{}},
-		{name: "zero limit", limit: 0, want: []int{}},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			calls := fakeGH(t, testIssueList)
-			got, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger(), Exclude: tc.exclude}, tc.limit)
-			if err != nil {
-				t.Fatalf("NextWorkableIssues() error = %v", err)
-			}
-			if nums := issueNumbers(got); !reflect.DeepEqual(nums, tc.want) {
-				t.Errorf("NextWorkableIssues() = %v, want %v", nums, tc.want)
-			}
-			if tc.limit > 0 {
-				first := strings.Join((*calls)[0], " ")
-				if !strings.Contains(first, "repos/o/r/issues?state=open&") || !strings.Contains(first, "page=1") {
-					t.Errorf("unexpected first gh call: %s", first)
-				}
-			} else if len(*calls) != 0 {
-				t.Errorf("zero limit should not call gh, got %v", *calls)
-			}
-		})
-	}
-}
-
-func TestNextWorkableIssueCompatibility(t *testing.T) {
-	fakeGH(t, testIssueList)
-	got, err := NextWorkableIssue(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()})
+// TestOpenIssues checks that the open issue listing starts at the first page
+// of the open state and decodes Milestones.
+func TestOpenIssues(t *testing.T) {
+	calls := fakeGH(t, testIssueList)
+	got, err := OpenIssues(context.Background(), "o", "r")
 	if err != nil {
-		t.Fatalf("NextWorkableIssue() error = %v", err)
+		t.Fatalf("OpenIssues() error = %v", err)
 	}
-	if got == nil || got.Number != 2 {
-		t.Fatalf("NextWorkableIssue() = %+v, want #2", got)
+	if nums := issueNumbers(got); !reflect.DeepEqual(nums, []int{5, 1, 3, 2, 4}) {
+		t.Errorf("OpenIssues() = %v, want API order [5 1 3 2 4]", nums)
 	}
-	if got.MilestoneTitle() != "release/0.0.2" {
-		t.Errorf("MilestoneTitle() = %q, want release/0.0.2", got.MilestoneTitle())
-	}
-
-	got, err = NextWorkableIssue(context.Background(), "o", "r", FilterOptions{
-		Logger:  quietLogger(),
-		Exclude: map[int]bool{2: true, 4: true, 5: true},
-	})
-	if err != nil || got != nil {
-		t.Errorf("NextWorkableIssue() with all excluded = %+v, %v; want nil, nil", got, err)
-	}
-}
-
-// TestNextWorkableIssuesStopsOnCancellation checks that shutdown during a
-// blocker query returns the cancellation instead of a partial selection that
-// could be dispatched.
-func TestNextWorkableIssuesStopsOnCancellation(t *testing.T) {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var graphQLCalls int
-	orig := ghRunner
-	ghRunner = func(ctx context.Context, args ...string) (string, error) {
-		if isIssueList(args) {
-			return testIssueList, nil
+	for _, iss := range got {
+		if iss.Number == 2 && iss.MilestoneTitle() != "release/0.0.2" {
+			t.Errorf("MilestoneTitle() = %q, want release/0.0.2", iss.MilestoneTitle())
 		}
-		graphQLCalls++
-		cancel() // shutdown arrives while the first blocker query runs
-		return "", ctx.Err()
 	}
-	t.Cleanup(func() { ghRunner = orig })
-
-	got, err := NextWorkableIssues(ctx, "o", "r", FilterOptions{Logger: quietLogger()}, 3)
-	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("err = %v, want context.Canceled", err)
-	}
-	if got != nil {
-		t.Errorf("returned %v after cancellation, want nil", issueNumbers(got))
-	}
-	if graphQLCalls != 1 {
-		t.Errorf("ran %d blocker queries, want to stop after the first", graphQLCalls)
+	first := strings.Join((*calls)[0], " ")
+	if !strings.Contains(first, "repos/o/r/issues?state=open&") || !strings.Contains(first, "page=1") {
+		t.Errorf("unexpected first gh call: %s", first)
 	}
 }
 
@@ -274,8 +208,11 @@ func TestDiscoveryPassesContextToGH(t *testing.T) {
 	}
 	t.Cleanup(func() { ghRunner = orig })
 
-	if _, err := NextWorkableIssues(ctx, "o", "r", FilterOptions{Logger: quietLogger()}, 3); err != nil {
-		t.Fatalf("NextWorkableIssues: %v", err)
+	if _, err := OpenIssues(ctx, "o", "r"); err != nil {
+		t.Fatalf("OpenIssues: %v", err)
+	}
+	if _, _, err := BlockingIssues(ctx, "o", "r", Issue{Number: 1}, nil, quietLogger()); err != nil {
+		t.Fatalf("BlockingIssues: %v", err)
 	}
 	if _, err := OpenPRClaimedIssues(ctx, "o", "r"); err != nil {
 		t.Fatalf("OpenPRClaimedIssues: %v", err)
@@ -287,11 +224,11 @@ func TestGHErrorsPropagate(t *testing.T) {
 	ghRunner = func(context.Context, ...string) (string, error) { return "", errors.New("boom") }
 	t.Cleanup(func() { ghRunner = orig })
 
-	if _, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}, 2); err == nil {
-		t.Error("NextWorkableIssues: expected error")
+	if _, err := OpenIssues(context.Background(), "o", "r"); err == nil {
+		t.Error("OpenIssues: expected error")
 	}
-	if _, err := NextWorkableIssue(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}); err == nil {
-		t.Error("NextWorkableIssue: expected error")
+	if _, _, err := DispatchState(context.Background(), "o", "r", 1); err == nil {
+		t.Error("DispatchState: expected error")
 	}
 	if _, err := OpenPRClaimedIssues(context.Background(), "o", "r"); err == nil {
 		t.Error("OpenPRClaimedIssues: expected error")

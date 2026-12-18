@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 )
 
@@ -649,7 +650,7 @@ esac
 			})
 			p.merged = make(map[int]int)
 			p.fetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
-				return github.NextWorkableIssues(ctx, "o", "r", github.FilterOptions{Merged: p.merged, Exclude: exclude, Logger: p.logger}, limit)
+				return factory.SelectIssues(ctx, factory.GitHubIssues{Owner: "o", Repo: "r"}, factory.SelectOptions{Repo: "o/r", Merged: p.merged, Exclude: exclude, Logger: p.logger}, limit)
 			}
 			p.run(ctx)
 			if ctx.Err() != context.Canceled {

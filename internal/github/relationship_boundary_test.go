@@ -3,7 +3,6 @@ package github
 import (
 	"context"
 	"errors"
-	"reflect"
 	"testing"
 )
 
@@ -25,7 +24,10 @@ func TestSubIssuesLaterPageFailureDiscardsPartialResults(t *testing.T) {
 	}
 }
 
-func TestNextWorkableIssuesDefersOnLaterBlockerPageFailure(t *testing.T) {
+// TestBlockingIssuesLaterPageFailureIsIncomplete checks that a failed later
+// blockedBy page is returned as an error, not as a partial blocker list, so
+// selection defers the issue.
+func TestBlockingIssuesLaterPageFailureIsIncomplete(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", "")}
 	calls := blockerRoute(t, items, func(number, cursor string) (string, error) {
 		if number == "1" {
@@ -36,9 +38,16 @@ func TestNextWorkableIssuesDefersOnLaterBlockerPageFailure(t *testing.T) {
 		}
 		return blockedByPage(connPage("")), nil
 	})
-	got, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}, 2)
-	if err != nil || !reflect.DeepEqual(issueNumbers(got), []int{2}) {
-		t.Fatalf("selected %v, error %v; want only issue 2", issueNumbers(got), err)
+	issues, err := OpenIssues(context.Background(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	openNums := map[int]bool{1: true, 2: true}
+	if _, _, err := BlockingIssues(context.Background(), "o", "r", issues[0], openNums, quietLogger()); err == nil {
+		t.Fatal("issue 1: expected incomplete blocker data error")
+	}
+	if got, _, err := BlockingIssues(context.Background(), "o", "r", issues[1], openNums, quietLogger()); err != nil || got != nil {
+		t.Fatalf("issue 2 blockers = %v, %v; want none", got, err)
 	}
 	for _, call := range *calls {
 		if argValue(call, "number") == "1" && argValue(call, "endCursor") == "next" {

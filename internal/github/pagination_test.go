@@ -454,9 +454,30 @@ func blockedByPage(conn string) string {
 	return `{"data":{"repository":{"issue":{"blockedBy":` + conn + `}}}}`
 }
 
-// TestNextWorkableIssuesLatePageTextBlocker checks that a textual blocker
+// blockersOf lists the open issues and returns the blockers of each, or the
+// error that makes selection defer the issue, keyed by issue number.
+func blockersOf(t *testing.T) (map[int][]string, map[int]error) {
+	t.Helper()
+	ctx := context.Background()
+	issues, err := OpenIssues(ctx, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	openNums := make(map[int]bool, len(issues))
+	for _, iss := range issues {
+		openNums[iss.Number] = true
+	}
+	blockers := make(map[int][]string, len(issues))
+	errs := make(map[int]error)
+	for _, iss := range issues {
+		blockers[iss.Number], _, errs[iss.Number] = BlockingIssues(ctx, "o", "r", iss, openNums, quietLogger())
+	}
+	return blockers, errs
+}
+
+// TestBlockingIssuesLatePageTextBlocker checks that a textual blocker
 // listed only on a later issue page still blocks a lower-numbered issue.
-func TestNextWorkableIssuesLatePageTextBlocker(t *testing.T) {
+func TestBlockingIssuesLatePageTextBlocker(t *testing.T) {
 	items := []any{
 		restIssueItem(1, "open", "Blocked by #150"),
 		restIssueItem(2, "open", ""),
@@ -465,18 +486,18 @@ func TestNextWorkableIssuesLatePageTextBlocker(t *testing.T) {
 		items = append(items, restIssueItem(n, "open", ""))
 	}
 	blockerRoute(t, items, func(string, string) (string, error) { return blockedByPage(connPage("")), nil })
-	got, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}, 1)
-	if err != nil {
-		t.Fatal(err)
+	blockers, errs := blockersOf(t)
+	if errs[1] != nil || errs[2] != nil {
+		t.Fatal(errs)
 	}
-	if !reflect.DeepEqual(issueNumbers(got), []int{2}) {
-		t.Errorf("selected %v, want [2] (#1 blocked by late-page #150)", issueNumbers(got))
+	if !reflect.DeepEqual(blockers[1], []string{"#150"}) || blockers[2] != nil {
+		t.Errorf("blockers = %v, want #1 blocked by late-page #150 and #2 free", blockers)
 	}
 }
 
-// TestNextWorkableIssuesLatePageNativeBlocker checks that blockedBy cursors
+// TestBlockingIssuesLatePageNativeBlocker checks that blockedBy cursors
 // are followed and that blockers in other repositories use their own state.
-func TestNextWorkableIssuesLatePageNativeBlocker(t *testing.T) {
+func TestBlockingIssuesLatePageNativeBlocker(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", ""), restIssueItem(3, "open", "")}
 	calls := blockerRoute(t, items, func(number, cursor string) (string, error) {
 		switch {
@@ -489,12 +510,12 @@ func TestNextWorkableIssuesLatePageNativeBlocker(t *testing.T) {
 		}
 		return blockedByPage(connPage("")), nil
 	})
-	got, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}, 2)
-	if err != nil {
-		t.Fatal(err)
+	blockers, errs := blockersOf(t)
+	if errs[1] != nil || errs[2] != nil || errs[3] != nil {
+		t.Fatal(errs)
 	}
-	if !reflect.DeepEqual(issueNumbers(got), []int{2, 3}) {
-		t.Errorf("selected %v, want [2 3]", issueNumbers(got))
+	if !reflect.DeepEqual(blockers[1], []string{"other/repo#7"}) || blockers[2] != nil || blockers[3] != nil {
+		t.Errorf("blockers = %v, want only #1 blocked by other/repo#7", blockers)
 	}
 	var sawCursor bool
 	for _, c := range *calls {
@@ -507,27 +528,27 @@ func TestNextWorkableIssuesLatePageNativeBlocker(t *testing.T) {
 	}
 }
 
-// TestNextWorkableIssuesDefersOnIncompleteBlockers checks that a transient
-// or incomplete blockedBy result defers the issue, while an explicitly
-// unsupported field falls back to body text.
-func TestNextWorkableIssuesDefersOnIncompleteBlockers(t *testing.T) {
+// TestBlockingIssuesIncompleteData checks that a transient or incomplete
+// blockedBy result is an error (selection defers the issue), while an
+// explicitly unsupported field falls back to body text.
+func TestBlockingIssuesIncompleteData(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", ""), restIssueItem(3, "open", "Blocked by #2")}
 	tests := []struct {
-		name string
-		resp func() (string, error)
-		want []int
+		name       string
+		resp       func() (string, error)
+		incomplete bool
 	}{
-		{name: "transient", resp: func() (string, error) { return "", errors.New("HTTP 502") }, want: []int{2}},
+		{name: "transient", resp: func() (string, error) { return "", errors.New("HTTP 502") }, incomplete: true},
 		{name: "missing cursor", resp: func() (string, error) {
 			return blockedByPage(`{"pageInfo":{"hasNextPage":true},"nodes":[]}`), nil
-		}, want: []int{2}},
+		}, incomplete: true},
 		{name: "missing nodes", resp: func() (string, error) {
 			return blockedByPage(`{"pageInfo":{"hasNextPage":false}}`), nil
-		}, want: []int{2}},
+		}, incomplete: true},
 		{name: "graphql error", resp: func() (string, error) {
 			return `{"errors":[{"message":"Something went wrong"}]}`, nil
-		}, want: []int{2}},
-		{name: "unsupported", resp: func() (string, error) { return "", errUnsupportedBlockedBy }, want: []int{1, 2}},
+		}, incomplete: true},
+		{name: "unsupported", resp: func() (string, error) { return "", errUnsupportedBlockedBy }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -537,12 +558,15 @@ func TestNextWorkableIssuesDefersOnIncompleteBlockers(t *testing.T) {
 				}
 				return blockedByPage(connPage("")), nil
 			})
-			got, err := NextWorkableIssues(context.Background(), "o", "r", FilterOptions{Logger: quietLogger()}, 3)
-			if err != nil {
-				t.Fatal(err)
+			blockers, errs := blockersOf(t)
+			if (errs[1] != nil) != tc.incomplete {
+				t.Errorf("#1 error = %v, want incomplete=%v", errs[1], tc.incomplete)
 			}
-			if !reflect.DeepEqual(issueNumbers(got), tc.want) {
-				t.Errorf("selected %v, want %v", issueNumbers(got), tc.want)
+			if errs[2] != nil || errs[3] != nil {
+				t.Fatal(errs)
+			}
+			if blockers[2] != nil || !reflect.DeepEqual(blockers[3], []string{"#2"}) {
+				t.Errorf("blockers = %v, want #2 free and #3 blocked by #2", blockers)
 			}
 		})
 	}

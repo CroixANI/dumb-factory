@@ -22,6 +22,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/dashboard"
+	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -232,7 +233,8 @@ func run() int {
 			return github.OpenPRClaimedIssues(ctx, owner, repo)
 		},
 		fetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
-			return github.NextWorkableIssues(ctx, owner, repo, github.FilterOptions{
+			return factory.SelectIssues(ctx, factory.GitHubIssues{Owner: owner, Repo: repo}, factory.SelectOptions{
+				Repo:          owner + "/" + repo,
 				RequiredLabel: cfg.IssueLabel,
 				Merged:        merged,
 				Logger:        logger,
