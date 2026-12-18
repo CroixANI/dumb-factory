@@ -155,10 +155,10 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		}
 		return d
 	}
-	pausedLogged := false
 	retryPrevious := func(snap runner.PRSnapshot) bool {
 		return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
 	}
+	pausedLogged := false
 
 	for {
 		if ctx.Err() != nil {
@@ -244,7 +244,12 @@ func (m *mergeMonitor) matchesBranch(snap runner.PRSnapshot) bool {
 func (m *mergeMonitor) canEscalateExternalHead(snap runner.PRSnapshot) bool {
 	repo, number, err := runner.ParsePRURL(m.prURL)
 	if err != nil || !strings.EqualFold(repo, m.repo) ||
-		!matchesLivePRSource(m.repo, number, m.state.externalHeadBranch, snap) {
+		!matchesLivePRSource(m.repo, number, m.state.externalHeadBranch, snap) ||
+		m.state.isPreviousHead(snap.HeadSHA) {
+		return false
+	}
+	// An earlier report may have added the operational stop itself.
+	if snap.HasLabel(needsHumanReviewLabel) || (snap.HasLabel(automationStoppedLabel) && !m.state.externalHeadReported) {
 		return false
 	}
 	_, eligible := readyRepairLabels(snap)

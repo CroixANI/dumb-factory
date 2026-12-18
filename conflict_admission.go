@@ -33,14 +33,13 @@ func matchesLivePRSource(repo string, number int, branch string, snap runner.PRS
 func eligibleForIdleRepair(pr github.PullRequest, snap runner.PRSnapshot) bool {
 	currentLabels, eligible := readyRepairLabels(snap)
 	listedLabels, _ := idleRepairLabels(pr.Labels)
-	return eligible && maps.Equal(listedLabels, currentLabels)
+	return eligible && !automationHeld(snap) && maps.Equal(listedLabels, currentLabels)
 }
 
-// readyRepairLabels verifies current Ready status and label evidence,
-// including attribution and automation holds.
+// readyRepairLabels verifies Ready status, target and attribution.
 func readyRepairLabels(snap runner.PRSnapshot) (map[string]struct{}, bool) {
 	if !snap.DraftKnown || snap.IsDraft || snap.BaseRefName != "main" ||
-		!snap.LabelsComplete || automationHeld(snap) ||
+		!snap.LabelsComplete ||
 		!idleArchiveMatchesMilestone(snap.HeadRefName, snap.MilestoneNumber) {
 		return nil, false
 	}

@@ -306,9 +306,12 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 			pr := trackedPR(9, publishedSHA(0))
 			pr.HeadRef = github.ArchiveBranchName(5)
 			pr.MilestoneNumber = 5
+			pushedHead := publishedSHA(1)
 			external := idleSnapshot(pr, "UNKNOWN")
-			external.HeadSHA = publishedSHA(1)
+			external.HeadSHA = publishedSHA(2)
 			registry := newPRRegistry()
+			registry.acquire(pr.URL).recordPush(pr.HeadSHA, pushedHead)
+			registry.release(pr.URL)
 			c := &conflictReconciler{
 				repo: "o/r", logger: discardLogger(), registry: registry,
 				listOpen: func(context.Context) ([]github.PullRequest, error) {
@@ -341,6 +344,10 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 				conflicting.State = tc.state
 			}
 			script := &scriptedMonitor{snaps: []runner.PRSnapshot{conflicting}}
+			if tc.want == monitorEscalated {
+				stale := idleSnapshot(pr, "CONFLICTING")
+				script.snaps = []runner.PRSnapshot{stale, conflicting}
+			}
 			monitor := script.monitor("")
 			monitor.state, monitor.branch = state, pr.HeadRef
 			ctx, cancel := context.WithCancel(context.Background())
@@ -352,18 +359,32 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 				}
 			}
 			monitor.sleep = func(context.Context, time.Duration) error {
-				t.Fatal("monitor kept waiting after a terminal decision")
-				return context.Canceled
+				if script.reads >= len(script.snaps) {
+					t.Fatal("monitor kept waiting after a terminal decision")
+				}
+				return nil
 			}
 			if got := monitor.run(ctx); got != tc.want || script.conflicts != 0 ||
-				len(script.reports) != tc.wantReports || state.expectedHead != "" || state.externalHead != external.HeadSHA {
-				t.Fatalf("outcome = %v, repairs = %d, reports = %v, state = %+v",
-					got, script.conflicts, script.reports, state)
+				len(script.reports) != tc.wantReports || state.expectedHead != pushedHead || state.externalHead != external.HeadSHA ||
+				(tc.want == monitorEscalated && script.reads != 2) {
+				t.Fatalf("outcome = %v, reads = %d, repairs = %d, reports = %v, state = %+v",
+					got, script.reads, script.conflicts, script.reports, state)
 			}
 			if tc.want == monitorEscalated {
+				stopped := conflicting
+				stopped.Labels = append(stopped.Labels, automationStoppedLabel)
+				script.snaps = append(script.snaps, stopped)
 				if got := monitor.run(ctx); got != monitorEscalated ||
-					len(script.reports) != 1 || script.reports[0] != conflictUnsafe {
-					t.Fatalf("second monitor = %v, reports = %v", got, script.reports)
+					script.conflicts != 0 || len(script.reports) != 1 || script.reports[0] != conflictUnsafe {
+					t.Fatalf("second monitor = %v, repairs = %d, reports = %v", got, script.conflicts, script.reports)
+				}
+				held := stopped
+				held.Labels = append(held.Labels, needsHumanReviewLabel)
+				closed := held
+				closed.State = "CLOSED"
+				script.snaps = append(script.snaps, held, closed)
+				if got := monitor.run(ctx); got != monitorClosed || script.conflicts != 0 || len(script.reports) != 1 {
+					t.Fatalf("monitor with human hold = %v, repairs = %d, reports = %v", got, script.conflicts, script.reports)
 				}
 			}
 		})
@@ -392,6 +413,7 @@ func TestArchiveMonitorWaitsWhenExternalHeadReportIsIneligible(t *testing.T) {
 		{"labels incomplete", func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
 		{"attribution missing", func(s *runner.PRSnapshot) { s.Labels = []string{"bug"} }},
 		{"hold added", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
+		{"stop before report", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
 		{"mergeability unknown", func(s *runner.PRSnapshot) { s.Mergeable = "UNKNOWN" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
