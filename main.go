@@ -878,6 +878,9 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 		switch outcome := loop.run(ctx); outcome {
 		case reviewApproved:
 			// Proceed to WaitForMerge below.
+		case reviewMerged:
+			logger.Info("PR merged while review was paused", "pr_url", prURL)
+			return workMerged
 		case reviewEscalated:
 			// The open Draft PR claims the issue, so it is not picked up
 			// again; release the slot without a failure cooldown.
@@ -973,7 +976,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		return nil
 	}
 	rc := w.cfg.Reviewer
-	return &reviewLoop{
+	loop := &reviewLoop{
 		repo:           w.cfg.Repo,
 		repoRoot:       w.repoRoot,
 		reviewerCfg:    rc,
@@ -998,12 +1001,21 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		newCoder: func(round int) runner.Coder {
 			return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger), roleFix)
 		},
-		comment:    runner.CommentPR,
-		ready:      runner.ReadyPR,
-		addLabel:   runner.AddPRLabel,
-		push:       runner.PushBranch,
-		verifyHead: runner.VerifyReviewHead,
+		comment:       runner.CommentPR,
+		ready:         runner.ReadyPR,
+		addLabel:      runner.AddPRLabel,
+		push:          runner.PushBranch,
+		verifyHead:    runner.VerifyReviewHead,
+		coderProvider: canonicalProvider(w.cfg.Coder.EffectiveProvider()),
+		snapshot:      runner.FetchPRSnapshot,
+		retryDelay:    w.poll,
 	}
+	// Continuous mode resumes an interrupted review or fix after the shared
+	// quota pause; --once stops without waiting.
+	if w.gate != nil && !w.gate.once {
+		loop.waitProvider = w.gate.waitAvailable
+	}
+	return loop
 }
 
 // deref returns *s, or "" when s is nil.

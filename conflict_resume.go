@@ -69,6 +69,14 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 		return conflictAction{head: co.HeadSHA}
 	case reviewCanceled:
 		return conflictAction{stop: true, outcome: monitorCanceled}
+	case reviewMerged:
+		return conflictAction{stop: true, outcome: monitorMerged}
+	case reviewClosed:
+		return conflictAction{stop: true, outcome: monitorClosed}
+	case reviewPaused:
+		// A provider quota stopped the review without waiting (--once):
+		// nothing was reported, so the open Draft is left as it is.
+		return conflictAction{stop: true, outcome: monitorEscalated}
 	default:
 		// The review loop already reported and labeled the PR.
 		if loop.handedOff() {

@@ -233,6 +233,47 @@ func TestResolvePublishedConflictAfterApproval(t *testing.T) {
 	}
 }
 
+// TestResolvePublishedConflictReviewStoppedByPause checks how a repeated
+// review that stopped on a provider quota ends monitoring: a PR merged or
+// closed during the pause keeps its terminal state, and a quota stop
+// without waiting is not reported again.
+func TestResolvePublishedConflictReviewStoppedByPause(t *testing.T) {
+	cases := []struct {
+		name string
+		snap runner.PRSnapshot
+		wait bool
+		want monitorOutcome
+	}{
+		{"merged", runner.PRSnapshot{State: "MERGED", Merged: true, HeadSHA: publishedSHA(1)}, true, monitorMerged},
+		{"closed", runner.PRSnapshot{State: "CLOSED", HeadSHA: publishedSHA(1)}, true, monitorClosed},
+		{"no wait", runner.PRSnapshot{}, false, monitorEscalated},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			rev := &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
+			gh := &fakeGH{}
+			l := newTestLoop(t, 3, rev, successCoder(), gh)
+			if tc.wait {
+				snap := tc.snap
+				enablePause(l, &pausedPR{snap: func(int) (runner.PRSnapshot, error) { return snap, nil }})
+			}
+			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+			r := e.repairer(testPRURL)
+			r.push = gh.push
+			draft := func(context.Context, string, string) error { return nil }
+
+			action := resolvePublishedConflict(context.Background(), discardLogger(), r, snap("CONFLICTING", "OPEN", publishedSHA(0)), true, draft,
+				func() *reviewLoop { return l })
+			if !action.stop || action.outcome != tc.want || action.escalate != "" {
+				t.Fatalf("action = %+v, want stop with %v and no report", action, tc.want)
+			}
+			if len(gh.comments) != 0 || len(gh.labels) != 0 {
+				t.Fatalf("comments=%q labels=%v", gh.comments, gh.labels)
+			}
+		})
+	}
+}
+
 func TestResolvePublishedConflictWithoutReview(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	r := e.repairer(testPRURL)
