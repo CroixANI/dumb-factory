@@ -4,8 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -114,15 +114,58 @@ func (inv *harnessInvocation) cleanup() {
 	}
 }
 
-// harnessRun captures the raw outcome of one harness subprocess.
+// harnessRun captures the bounded outcome of one harness subprocess. Raw
+// output of any size lives only in the transcript on disk.
 type harnessRun struct {
-	stdout    []byte
-	stderr    []byte
-	output    []byte // payload to parse: codex output file when present, else stdout
-	logStdout []byte // stdout plus output file content for the transcript
-	runErr    error
-	startedAt time.Time
-	elapsed   time.Duration
+	stdout []byte // first harnessOutputLimit bytes of stdout
+	stderr []byte // last harnessDiagnosticLimit bytes of stderr
+	output []byte // payload to parse: codex output file when present, else stdout
+	// outputErr is set when the payload to parse exceeded harnessOutputLimit
+	// or could not be read; parsing must then fail closed.
+	outputErr  error
+	outputFile []byte // codex output file content for the transcript
+	runErr     error
+	startedAt  time.Time
+	elapsed    time.Duration
+
+	transcript *transcript
+	role       string
+	logger     *slog.Logger
+}
+
+// harnessOptions configures logging and transcripts for runHarness.
+type harnessOptions struct {
+	role           string // "coder" or "reviewer"
+	label          string // run label for logs and transcript names
+	logDir         string // transcript directory; empty disables transcripts
+	suppressStderr bool   // when false, stderr is also streamed to os.Stderr
+	logger         *slog.Logger
+}
+
+// parseHarnessOutput runs fn on the captured payload unless the payload was oversized or
+// unreadable, in which case that error is returned instead.
+func parseHarnessOutput[T any](run *harnessRun, fn func([]byte) (T, error)) (T, error) {
+	if run.outputErr != nil {
+		var zero T
+		return zero, run.outputErr
+	}
+	return fn(run.output)
+}
+
+// finish writes the transcript footer, closes the transcript and returns its
+// path. Storage failures are logged as warnings and never fail the run; the
+// path of a partially written transcript is still returned.
+func (r *harnessRun) finish(parseErr error) string {
+	if r.transcript == nil {
+		return ""
+	}
+	path := r.transcript.Path()
+	if err := r.transcript.finish(r.elapsed, r.outputFile, r.runErr, parseErr); err != nil {
+		warnTranscript(r.logger, r.role, path, err)
+	} else {
+		r.logger.Info("saved "+r.role+" run log", "log_file", path, "duration", r.elapsed.Round(time.Millisecond).String())
+	}
+	return path
 }
 
 // harnessCommand builds the subprocess for inv. Claude and Codex read the
@@ -144,20 +187,51 @@ func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	return cmd
 }
 
-// runHarness executes inv with the prompt in workDir, emitting heartbeat
-// logs labelled with role, and returns the captured output.
-func runHarness(ctx context.Context, inv *harnessInvocation, prompt, workDir, role, label string, suppressStderr bool, logger *slog.Logger) *harnessRun {
+// runHarness reserves a private transcript under opts.logDir (when set) and
+// executes inv with the prompt in workDir. A transcript that cannot be
+// reserved is reported as a warning and the run continues without one.
+func runHarness(ctx context.Context, inv *harnessInvocation, prompt, workDir string, opts harnessOptions) *harnessRun {
+	if opts.logger == nil {
+		opts.logger = slog.Default()
+	}
+	var tr *transcript
+	if opts.logDir != "" {
+		var err error
+		tr, err = reserveTranscript(opts.logDir, opts.label, time.Now())
+		if err != nil {
+			warnTranscript(opts.logger, opts.role, opts.logDir, err)
+			tr = nil
+		}
+	}
+	return runHarnessWith(ctx, inv, prompt, workDir, opts, tr)
+}
+
+// runHarnessWith executes inv, streaming stdout and stderr to tr as they
+// arrive and emitting heartbeat logs labelled with opts.role. Memory use is
+// bounded by harnessOutputLimit and harnessDiagnosticLimit regardless of the
+// output size, and both pipes are drained even after transcript failures.
+// The caller must call finish on the result to close tr.
+func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir string, opts harnessOptions, tr *transcript) *harnessRun {
+	logger := opts.logger
+	role := opts.role
+	label := opts.label
+	if logger == nil {
+		logger = slog.Default()
+	}
 	cmd := harnessCommand(ctx, inv, prompt, workDir)
 
-	var stdoutBuf, stderrBuf bytes.Buffer
-	cmd.Stdout = &stdoutBuf
-	if suppressStderr {
-		cmd.Stderr = &stderrBuf // capture only for run log
-	} else {
-		cmd.Stderr = io.MultiWriter(os.Stderr, &stderrBuf) // stream live and capture for run log
-	}
-
 	startedAt := time.Now()
+	tr.writeHeader(startedAt, inv.binary, workDir, inv.args)
+
+	stdoutBuf := &cappedBuffer{limit: harnessOutputLimit}
+	stderrBuf := &tailBuffer{limit: harnessDiagnosticLimit}
+	cmd.Stdout = &streamSink{section: transcriptStdout, tr: tr, capture: stdoutBuf}
+	stderrSink := &streamSink{section: transcriptStderr, tr: tr, capture: stderrBuf}
+	if !opts.suppressStderr {
+		stderrSink.terminal = os.Stderr // stream live as well as to the transcript
+	}
+	cmd.Stderr = stderrSink
+
 	done := make(chan struct{})
 	go func() {
 		ticker := time.NewTicker(HeartbeatInterval)
@@ -183,19 +257,30 @@ func runHarness(ctx context.Context, inv *harnessInvocation, prompt, workDir, ro
 	close(done)
 
 	res := &harnessRun{
-		stdout:    stdoutBuf.Bytes(),
-		stderr:    stderrBuf.Bytes(),
-		runErr:    runErr,
-		startedAt: startedAt,
-		elapsed:   time.Since(startedAt),
+		stdout:     stdoutBuf.Bytes(),
+		stderr:     stderrBuf.Bytes(),
+		runErr:     runErr,
+		startedAt:  startedAt,
+		elapsed:    time.Since(startedAt),
+		transcript: tr,
+		role:       role,
+		logger:     logger,
 	}
 	res.output = res.stdout
-	res.logStdout = res.stdout
+	if stdoutBuf.truncated {
+		res.outputErr = fmt.Errorf("%w: %s stdout is larger than %d bytes", errOutputTooLarge, role, harnessOutputLimit)
+	}
 	if inv.outPath != "" {
-		fileOut, readErr := os.ReadFile(inv.outPath)
-		if readErr == nil && len(bytes.TrimSpace(fileOut)) > 0 {
+		fileOut, readErr := readBoundedFile(inv.outPath, harnessOutputLimit)
+		switch {
+		case errors.Is(readErr, errOutputTooLarge):
+			res.outputFile = fileOut
+			res.output = nil
+			res.outputErr = fmt.Errorf("%s: %w", role, readErr)
+		case readErr == nil && len(bytes.TrimSpace(fileOut)) > 0:
+			res.outputFile = fileOut
 			res.output = fileOut
-			res.logStdout = append(append(append([]byte{}, res.stdout...), "\n--- OUTPUT FILE ---\n"...), fileOut...)
+			res.outputErr = nil
 		}
 	}
 	return res

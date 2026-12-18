@@ -171,26 +171,20 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	)
 	logger.Debug("reviewer subprocess arguments", "args", inv.args)
 
-	run := runHarness(runCtx, inv, prompt, workDir, "reviewer", r.RunLabel, r.SuppressStderr, logger)
+	run := runHarness(runCtx, inv, prompt, workDir, harnessOptions{
+		role:           "reviewer",
+		label:          r.RunLabel,
+		logDir:         r.LogDir,
+		suppressStderr: r.SuppressStderr,
+		logger:         logger,
+	})
 
-	var res *ReviewResult
-	var parseErr error
+	parse := ParseReviewOutput
 	if inv.agyStream {
-		res, parseErr = parseAgyStream(run.output)
-	} else {
-		res, parseErr = ParseReviewOutput(run.output)
+		parse = parseAgyStream
 	}
-
-	logPath := ""
-	if r.LogDir != "" {
-		var saveErr error
-		logPath, saveErr = writeRunLog(r.LogDir, r.RunLabel, run.startedAt, run.elapsed, inv.binary, workDir, inv.args, run.logStdout, run.stderr, run.runErr, parseErr)
-		if saveErr != nil {
-			logger.Warn("failed to save reviewer run log", "dir", r.LogDir, "err", saveErr)
-		} else {
-			logger.Info("saved reviewer run log", "log_file", logPath, "duration", run.elapsed.Round(time.Millisecond).String())
-		}
-	}
+	res, parseErr := parseHarnessOutput(run, parse)
+	logPath := run.finish(parseErr)
 
 	if run.runErr != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
