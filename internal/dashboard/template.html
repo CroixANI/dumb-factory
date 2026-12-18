@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="generator" content="dumb-factory">
+<title>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</title>
+<style>
+:root{color-scheme:light dark;--fg:#1d1f23;--muted:#62666d;--bg:#f7f7f8;--card:#fff;--line:#dcdde0;--warn:#a15c00;--bad:#b3261e;--ok:#1b7f3b}
+@media (prefers-color-scheme:dark){:root{--fg:#e6e7ea;--muted:#9a9ea6;--bg:#16181b;--card:#1f2226;--line:#33373d;--warn:#e0a346;--bad:#f2867d;--ok:#6cc78a}}
+*{box-sizing:border-box}
+body{margin:0;padding:1.25rem;font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--fg);background:var(--bg)}
+h1{font-size:1.35rem;margin:0 0 .25rem}
+h2{font-size:1.05rem;margin:1.5rem 0 .5rem}
+.muted{color:var(--muted)}
+.cards{display:flex;flex-wrap:wrap;gap:.75rem;margin:.75rem 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:.6rem .85rem;min-width:10rem}
+.card .label{font-size:.8rem;color:var(--muted)}
+.card .value{font-size:1.2rem;font-weight:600}
+table{border-collapse:collapse;width:100%;background:var(--card);border:1px solid var(--line)}
+th,td{text-align:left;padding:.35rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.8rem;color:var(--muted);font-weight:600}
+code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:break-all}
+.notice{background:var(--card);border:1px solid var(--warn);border-left-width:4px;border-radius:6px;padding:.5rem .75rem;margin:.5rem 0}
+.cov{font-size:.75rem;color:var(--muted)}
+.unknown{color:var(--muted);font-style:italic}
+.partial{color:var(--warn)}
+.status-failed,.status-escalated{color:var(--bad)}
+.status-succeeded{color:var(--ok)}
+.status-interrupted{color:var(--warn)}
+</style>
+</head>
+<body>
+{{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
+{{define "metric"}}<span class="{{.State}}">{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
+{{define "run"}}<tr>
+<td><code>{{.RunID}}</code></td>
+<td>{{.Target}}</td>
+<td>{{.Slot}}</td>
+<td>{{.Stage}}</td>
+<td class="status-{{.Status}}">{{.Status}}</td>
+<td>{{.Provider}}</td>
+<td>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}{{if .Branch}}<div class="cov"><code>{{.Branch}}</code></div>{{end}}</td>
+<td>{{template "time" .Started}}{{if .Duration}}<div class="cov">{{.Duration}}</div>{{end}}</td>
+<td>{{template "metric" .Cost}}<div class="cov">{{.Tokens}}</div></td>
+<td>{{if .Progress}}<div>{{.Progress}}{{if .Turn}} <span class="cov">(turn {{.Turn}})</span>{{end}}</div>{{end}}{{if .Summary}}<div class="cov">{{.Summary}}</div>{{end}}</td>
+<td>{{range .Logs}}<div><code>{{.}}</code></div>{{end}}</td>
+</tr>{{end}}
+{{define "runhead"}}<tr><th>Run</th><th>Target</th><th>Slot</th><th>Stage</th><th>Status</th><th>Provider</th><th>PR / branch</th><th>Started</th><th>Cost</th><th>Activity</th><th>Log files</th></tr>{{end}}
+{{define "usage"}}<table><tr><th>{{.Title}}</th><th>Steps</th><th>Avg step</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th></tr>
+{{range .Rows}}<tr><td>{{.Key}}</td><td>{{.Steps}}</td><td>{{.AvgTime}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td></tr>
+{{else}}<tr><td colspan="6" class="muted">No steps recorded.</td></tr>{{end}}</table>{{end}}
+
+<header>
+<h1>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</h1>
+<div class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</div>
+</header>
+
+<div class="cards">
+<div class="card"><div class="label">Active slots</div><div class="value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</div></div>
+<div class="card"><div class="label">Runs</div><div class="value">{{.Runs.Total}}</div><div class="cov">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</div></div>
+<div class="card"><div class="label">Cost (USD)</div><div class="value">{{template "metric" .Total.Cost}}</div></div>
+<div class="card"><div class="label">Input tokens</div><div class="value">{{template "metric" .Total.Input}}</div></div>
+<div class="card"><div class="label">Output tokens</div><div class="value">{{template "metric" .Total.Output}}</div></div>
+<div class="card"><div class="label">Avg step duration</div><div class="value">{{.Total.AvgTime}}</div><div class="cov">{{.Total.Steps}} steps</div></div>
+</div>
+
+<section id="providers">
+<h2>Provider availability</h2>
+{{range .Paused}}<div class="notice"><strong>{{.Provider}}</strong> {{.Status}}{{if .Reason}} ({{.Reason}}){{end}}{{if .Slots}} · affected slots: {{.Slots}}{{end}}
+<div class="cov">Next attempt at {{template "time" .NextAttempt}} · provider reset {{template "time" .ResetAt}} · observed at {{template "time" .Observed}}. Recovery is pending until reported by a running factory.</div></div>
+{{else}}<p class="muted">No provider pause observed in this snapshot.</p>{{end}}
+{{range .Recovered}}<div class="cov"><strong>{{.Provider}}</strong> recovered, observed at {{template "time" .Observed}}{{if .Slots}} · slots {{.Slots}}{{end}}</div>
+{{end}}
+</section>
+
+<section id="active">
+<h2>Active slots</h2>
+<table>{{template "runhead"}}
+{{range .Active}}{{template "run" .}}
+{{else}}<tr><td colspan="11" class="muted">No active runs.</td></tr>{{end}}</table>
+</section>
+
+<section id="history">
+<h2>Recent history</h2>
+<p class="muted">Showing {{len .Recent}} of {{.Finished}} finished runs. Full history stays on disk.</p>
+<table>{{template "runhead"}}
+{{range .Recent}}{{template "run" .}}
+{{else}}<tr><td colspan="11" class="muted">No finished runs.</td></tr>{{end}}</table>
+</section>
+
+<section id="usage">
+<h2>Usage by provider</h2>
+{{template "usage" .ByProvider}}
+<h2>Usage by provider and model</h2>
+{{template "usage" .ByModel}}
+<h2>Usage by role</h2>
+{{template "usage" .ByRole}}
+<p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples.</p>
+</section>
+
+<footer>
+<p class="cov">Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
+</footer>
+<script>
+(function(){
+  var ts=document.querySelectorAll("time[datetime]");
+  for(var i=0;i<ts.length;i++){
+    var t=ts[i],d=new Date(t.getAttribute("datetime"));
+    if(!isNaN(d.getTime())){t.title=t.textContent;t.textContent=d.toLocaleString();}
+  }
+})();
+</script>
+</body>
+</html>

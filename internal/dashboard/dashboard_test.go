@@ -1,0 +1,393 @@
+package dashboard
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/store"
+)
+
+var t0 = time.Date(2026, 12, 18, 10, 30, 0, 0, time.UTC)
+
+func ptr[T any](v T) *T { return &v }
+
+func render(t *testing.T, in Input) string {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := Render(&buf, in); err != nil {
+		t.Fatalf("Render: %v", err)
+	}
+	return buf.String()
+}
+
+func finishedRun(i int) store.RunSummary {
+	at := t0.Add(-time.Duration(i) * time.Minute)
+	return store.RunSummary{
+		RunID:       fmt.Sprintf("run-%03d", i),
+		Kind:        store.KindIssue,
+		IssueNumber: 1000 + i,
+		Status:      store.StatusSucceeded,
+		Stage:       store.StageCompleted,
+		StartedAt:   at.Add(-time.Minute),
+		UpdatedAt:   at,
+		FinishedAt:  &at,
+	}
+}
+
+func TestRenderEscapesUntrustedText(t *testing.T) {
+	evil := `<script>alert("x")</script>`
+	snap := &store.Snapshot{
+		GeneratedAt: t0,
+		Active: []store.RunSummary{{
+			RunID: "run-1", Kind: store.KindIssue, IssueNumber: 7, Slot: 1,
+			Status: store.StatusRunning, Stage: store.StageCoding,
+			Branch:       "feat/" + evil,
+			ProgressNote: "tool " + evil,
+			Steps:        []store.Step{{Provider: "claude" + evil, Model: evil, Role: evil, LogFile: "/logs/" + evil + ".log"}},
+		}},
+		Recent: []store.RunSummary{{
+			RunID: "run-2", ArchiveChange: evil, Status: store.StatusFailed,
+			Summary: "summary " + evil, PRURL: `javascript:alert(1)`,
+		}},
+		Health: store.TelemetryHealth{LastError: evil},
+	}
+	snap.Aggregates = store.Aggregate(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...))
+	out := render(t, Input{
+		Repository: "o/r" + evil,
+		Snapshot:   snap,
+		Providers:  []ProviderPause{{Provider: evil, Paused: true, Reason: evil, Slots: []int{1}}},
+	})
+	if strings.Contains(out, evil) || strings.Contains(out, `alert("x")`) {
+		t.Fatalf("untrusted text rendered unescaped:\n%s", out)
+	}
+	if !strings.Contains(out, "&lt;script&gt;") {
+		t.Fatalf("expected escaped text in output")
+	}
+	if strings.Contains(out, `href="javascript:`) {
+		t.Fatalf("unsafe PR URL rendered as a link")
+	}
+	// The page's own inline script is the only script element.
+	if n := strings.Count(out, "<script"); n != 1 {
+		t.Fatalf("script elements = %d, want 1", n)
+	}
+}
+
+func TestRenderIsOfflineAndSelfContained(t *testing.T) {
+	snap := &store.Snapshot{
+		GeneratedAt: t0,
+		Recent: []store.RunSummary{{
+			RunID: "run-1", IssueNumber: 5, Status: store.StatusSucceeded,
+			PRURL: "https://github.com/o/r/pull/9",
+		}},
+	}
+	out := render(t, Input{Repository: "o/r", Snapshot: snap})
+	for _, bad := range []*regexp.Regexp{
+		regexp.MustCompile(`(?i)<script[^>]*\ssrc=`),
+		regexp.MustCompile(`(?i)<link\b`),
+		regexp.MustCompile(`(?i)@import`),
+		regexp.MustCompile(`(?i)<img\b`),
+		regexp.MustCompile(`(?i)url\(`),
+	} {
+		if bad.MatchString(out) {
+			t.Fatalf("page references external assets (%s)", bad)
+		}
+	}
+	// The only remote URL is the PR link itself.
+	for _, m := range regexp.MustCompile(`https?://[^"<\s]+`).FindAllString(out, -1) {
+		if m != "https://github.com/o/r/pull/9" {
+			t.Fatalf("unexpected remote URL %q", m)
+		}
+	}
+	if !strings.Contains(out, `<a href="https://github.com/o/r/pull/9">`) {
+		t.Fatalf("PR link missing")
+	}
+	if !strings.Contains(out, "<style>") || !strings.Contains(out, "<script>") {
+		t.Fatalf("inline CSS or JavaScript missing")
+	}
+}
+
+func TestRenderShowsTimesAsObserved(t *testing.T) {
+	observed := t0.Add(-2 * time.Minute)
+	next := time.Date(2026, 12, 18, 11, 0, 0, 0, time.FixedZone("X", 3*3600))
+	snap := &store.Snapshot{GeneratedAt: t0.In(time.FixedZone("Y", -5*3600))}
+	out := render(t, Input{Snapshot: snap, Providers: []ProviderPause{{
+		Provider: "claude", Paused: true, Reason: "usage_limit",
+		ObservedAt: observed, NextAttempt: next, Slots: []int{2, 1, 2},
+	}}})
+	for _, want := range []string{
+		`Static snapshot observed at <time datetime="2026-12-18T10:30:00Z">2026-12-18 10:30:00 UTC</time>`,
+		`Next attempt at <time datetime="2026-12-18T08:00:00Z">`,
+		`observed at <time datetime="2026-12-18T10:28:00Z">`,
+		`provider reset <span class="unknown">unknown</span>`,
+		"Recovery is pending until reported",
+		"affected slots: 1, 2",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+	// One shared notice per provider, and no live countdown offline.
+	if n := strings.Count(out, `class="notice"`); n != 1 {
+		t.Errorf("notices = %d, want 1", n)
+	}
+	if strings.Contains(strings.ToLower(out), "countdown") || strings.Contains(out, "setInterval") || strings.Contains(out, "Date.now") {
+		t.Errorf("offline page must not count down or imply live recovery")
+	}
+}
+
+func TestRenderRecoveredProviderIsNotPaused(t *testing.T) {
+	out := render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0}, Providers: []ProviderPause{{Provider: "codex", ObservedAt: t0}}})
+	if strings.Contains(out, `class="notice"`) || !strings.Contains(out, "codex</strong> recovered") {
+		t.Fatalf("recovered provider rendered wrongly")
+	}
+}
+
+func TestRenderBoundsHistory(t *testing.T) {
+	var recent []store.RunSummary
+	for i := 0; i < 10; i++ {
+		recent = append(recent, finishedRun(i))
+	}
+	snap := &store.Snapshot{GeneratedAt: t0, Recent: recent}
+	snap.Aggregates.Runs = store.RunCounts{Total: 120, Succeeded: 118, Running: 2}
+	out := render(t, Input{Snapshot: snap, HistoryLimit: 3})
+	for i := 0; i < 10; i++ {
+		has := strings.Contains(out, fmt.Sprintf("run-%03d", i))
+		if has != (i < 3) {
+			t.Errorf("run-%03d shown = %v", i, has)
+		}
+	}
+	if !strings.Contains(out, "Showing 3 of 118 finished runs") {
+		t.Errorf("history count missing")
+	}
+
+	var many []store.RunSummary
+	for i := 0; i < DefaultHistoryLimit+5; i++ {
+		many = append(many, finishedRun(i))
+	}
+	p := buildPage(Input{Snapshot: &store.Snapshot{Recent: many}})
+	if len(p.Recent) != DefaultHistoryLimit {
+		t.Errorf("default history = %d, want %d", len(p.Recent), DefaultHistoryLimit)
+	}
+}
+
+func TestRenderExcludesTranscripts(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "issue-7-coder.log")
+	const secret = "TRANSCRIPT-CONTENT-7f3a"
+	if err := os.WriteFile(logPath, []byte(secret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	run := store.RunSummary{
+		RunID: "run-1", IssueNumber: 7, Slot: 1, Status: store.StatusRunning, Stage: store.StageReviewing,
+		Steps: []store.Step{
+			{Role: "coder", Provider: "claude", LogFile: logPath},
+			{Role: "reviewer", Provider: "codex", LogFile: logPath},
+		},
+	}
+	out := render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0, Active: []store.RunSummary{run}}})
+	if strings.Contains(out, secret) {
+		t.Fatalf("transcript content leaked into the page")
+	}
+	if strings.Count(out, logPath) != 1 {
+		t.Fatalf("log path should be listed once, got %d", strings.Count(out, logPath))
+	}
+}
+
+func TestRenderMetricCoverage(t *testing.T) {
+	run := store.RunSummary{
+		RunID: "run-1", IssueNumber: 1, Status: store.StatusSucceeded,
+		Steps: []store.Step{
+			{Provider: "claude", Role: "coder", CostUSD: ptr(0.0), InputTokens: ptr[int64](10), OutputTokens: ptr[int64](4)},
+			{Provider: "codex", Role: "reviewer", InputTokens: ptr[int64](5), OutputTokens: ptr[int64](1)},
+		},
+	}
+	snap := &store.Snapshot{GeneratedAt: t0, Recent: []store.RunSummary{run}, Aggregates: store.Aggregate([]store.RunSummary{run})}
+	p := buildPage(Input{Snapshot: snap})
+	if c := p.Total.Cost; c.Text != "$0.0000" || c.State != "partial" || c.Coverage != "1/2 measured" {
+		t.Errorf("total cost = %+v", c)
+	}
+	if c := p.Total.Input; c.Text != "15" || c.State != "complete" {
+		t.Errorf("input tokens = %+v", c)
+	}
+	var codex usageView
+	for _, r := range p.ByProvider.Rows {
+		if r.Key == "codex" {
+			codex = r
+		}
+	}
+	if codex.Cost.Text != "unknown" || codex.Cost.State != "unknown" || codex.Cost.Coverage != "0/1 measured" {
+		t.Errorf("codex cost = %+v", codex.Cost)
+	}
+	out := render(t, Input{Snapshot: snap})
+	if !strings.Contains(out, "partial, 1/2 measured") {
+		t.Errorf("partial coverage not shown")
+	}
+
+	empty := buildPage(Input{})
+	if empty.Total.Cost.State != "unknown" || empty.Total.Cost.Text != "unknown" {
+		t.Errorf("empty cost = %+v", empty.Total.Cost)
+	}
+}
+
+func TestRenderShowsActiveSlotsHistoryAndPRs(t *testing.T) {
+	active := store.RunSummary{
+		RunID: "run-a", IssueNumber: 42, Slot: 2, Status: store.StatusRunning, Stage: store.StageFixing,
+		Branch: "feat/issue-42", PRURL: "https://github.com/o/r/pull/43", ProgressNote: "editing files", CurrentTurn: 3,
+		Steps: []store.Step{{Provider: "agy", LogFile: "/logs/a.log"}},
+	}
+	done := finishedRun(1)
+	done.PRURL = "https://github.com/o/r/pull/50"
+	done.DurationMS = 90_500
+	out := render(t, Input{Repository: "o/r", Slots: 3, Snapshot: &store.Snapshot{
+		GeneratedAt: t0, Active: []store.RunSummary{active}, Recent: []store.RunSummary{done},
+	}})
+	for _, want := range []string{
+		"o/r", "1 / 3", "#42", "fixing", "agy", "editing files", "(turn 3)", "/logs/a.log",
+		"https://github.com/o/r/pull/43", "https://github.com/o/r/pull/50", "#1001", "1m31s",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+}
+
+func TestWriteFileReplacesAtomically(t *testing.T) {
+	dir := t.TempDir()
+	path := Path(dir)
+	if err := os.WriteFile(path, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFile(path, Input{Repository: "o/r", Snapshot: &store.Snapshot{GeneratedAt: t0}}); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(data, []byte("<!DOCTYPE html>")) || !bytes.HasSuffix(bytes.TrimSpace(data), []byte("</html>")) {
+		t.Fatalf("incomplete page written")
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 {
+		t.Fatalf("leftover temporary files: %v", entries)
+	}
+	if runtime.GOOS != "windows" {
+		fi, _ := os.Stat(path)
+		if fi.Mode().Perm() != store.FilePerm {
+			t.Fatalf("mode = %v, want %v", fi.Mode().Perm(), store.FilePerm)
+		}
+	}
+}
+
+func TestStaticWarnsOnceAndRecovers(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "missing")
+	var mu sync.Mutex
+	var warns []error
+	s := NewStatic(Path(missing), StaticOptions{Repository: "o/r", Warn: func(err error) {
+		mu.Lock()
+		warns = append(warns, err)
+		mu.Unlock()
+	}})
+	snap := &store.Snapshot{GeneratedAt: t0}
+	s.Publish(snap)
+	if err := s.Write(snap); err == nil {
+		t.Fatal("expected write error")
+	}
+	if len(warns) != 1 {
+		t.Fatalf("warnings = %d, want 1", len(warns))
+	}
+	if err := os.Mkdir(missing, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.Publish(snap)
+	if len(warns) != 2 || !strings.Contains(warns[1].Error(), "recovered after 2") {
+		t.Fatalf("recovery warning missing: %v", warns)
+	}
+}
+
+func TestStaticRendersProvidersAndCopiesInput(t *testing.T) {
+	path := Path(t.TempDir())
+	s := NewStatic(path, StaticOptions{Repository: "o/r", Slots: 2})
+	slots := []int{1, 2}
+	s.SetProviders([]ProviderPause{{Provider: "claude", Paused: true, Slots: slots, ObservedAt: t0}})
+	slots[0] = 9
+	if err := s.Write(&store.Snapshot{GeneratedAt: t0}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "affected slots: 1, 2") {
+		t.Fatalf("provider notice missing or aliased:\n%s", data)
+	}
+}
+
+// TestStaticWithWriter regenerates the page through the telemetry writer's
+// snapshot callback on transitions only.
+func TestStaticWithWriter(t *testing.T) {
+	st, err := store.Open(t.TempDir(), "owner", "repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.Recover(t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := Path(st.Dir())
+	pub := NewStatic(path, StaticOptions{Repository: "owner/repo", Slots: 1, Warn: func(err error) { t.Errorf("warn: %v", err) }})
+	w, err := store.NewWriter(st, rec, store.WriterOptions{Repository: "owner/repo", Slots: 1, OnSnapshot: pub.Publish})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := w.Begin(store.RunSummary{Kind: store.KindIssue, IssueNumber: 77, Slot: 1, Stage: store.StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	r.Status, r.Stage, r.FinishedAt = store.StatusSucceeded, store.StageCompleted, &now
+	r.PRURL = "https://github.com/owner/repo/pull/78"
+	w.Update(r, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := w.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(data)
+	if !strings.Contains(out, "#77") || !strings.Contains(out, "https://github.com/owner/repo/pull/78") || !strings.Contains(out, "No active runs.") {
+		t.Fatalf("final dashboard does not show the finished run:\n%s", out)
+	}
+}
+
+func TestFormatDuration(t *testing.T) {
+	for ms, want := range map[int64]string{0: "0s", -5: "0s", 250: "250ms", 1499: "1s", 61_000: "1m1s"} {
+		if got := formatDuration(ms); got != want {
+			t.Errorf("formatDuration(%d) = %q, want %q", ms, got, want)
+		}
+	}
+}
+
+func TestRenderWriterError(t *testing.T) {
+	if err := Render(failWriter{}, Input{}); err == nil {
+		t.Fatal("expected error")
+	}
+}
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("boom") }

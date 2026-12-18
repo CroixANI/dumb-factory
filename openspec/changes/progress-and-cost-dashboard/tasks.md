@@ -17,7 +17,7 @@ For `release/0.0.6`, D denotes this change and Q denotes [harness-rate-limit-pau
 
 ## 3. Dashboard
 
-- [ ] 3.1 After D1.3 and Q1.2, embed the offline dashboard and render snapshots atomically. Show active slots, history, PRs, log paths, metric coverage and provider pauses. Test escaping, offline timestamps, bounded history and transcript exclusion.
+- [x] 3.1 After D1.3 and Q1.2, embed the offline dashboard and render snapshots atomically. Show active slots, history, PRs, log paths, metric coverage and provider pauses. Test escaping, offline timestamps, bounded history and transcript exclusion.
 - [ ] 3.2 After D3.1, serve the same UI and read-only /api/status on an explicit address. Test refresh, countdown, recovery, concurrent readers, transcript exclusion, bind failure and graceful shutdown.
 
 ## 4. Integration
