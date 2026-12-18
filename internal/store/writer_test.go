@@ -19,6 +19,9 @@ type fakeBackend struct {
 	failCreate error
 	failWrite  error
 	failAppend error
+	failState  error
+	states     []FactoryState
+	ops        []string // ordered log of successful operations
 	created    map[string]int
 	summaries  map[string]RunSummary
 	events     map[string][]Event
@@ -62,6 +65,7 @@ func (f *fakeBackend) WriteSummary(r RunSummary) error {
 		return fmt.Errorf("run %s: %w", r.RunID, fs.ErrNotExist)
 	}
 	f.summaries[r.RunID] = cloneSummary(r)
+	f.ops = append(f.ops, "summary:"+string(r.Status))
 	return nil
 }
 
@@ -73,6 +77,19 @@ func (f *fakeBackend) AppendEvent(id string, e Event) error {
 		return f.failAppend
 	}
 	f.events[id] = append(f.events[id], e)
+	f.ops = append(f.ops, "event:"+e.Type)
+	return nil
+}
+
+// WriteState ignores the gate so blocked run writes stay the only stall.
+func (f *fakeBackend) WriteState(st FactoryState) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failState != nil {
+		return f.failState
+	}
+	f.states = append(f.states, st)
+	f.ops = append(f.ops, "state:"+string(st.Status))
 	return nil
 }
 
