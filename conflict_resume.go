@@ -399,8 +399,8 @@ func (c *conflictReconciler) onIdle(ctx context.Context) idleResult {
 
 // newPublishedRepair wires publishedRepair to the worktree manager, gh and
 // the configured coder and reviewer.
-func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, wm *git.WorktreeManager, logger *slog.Logger) *publishedRepair {
-	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger}
+func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, wm *git.WorktreeManager, logger *slog.Logger, gate *providerGate) *publishedRepair {
+	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate}
 	return &publishedRepair{
 		repo:          cfg.Repo,
 		reviewEnabled: reviewEnabled(cfg),
@@ -431,7 +431,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 		},
 		newRepairer: func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer {
 			r := newHostRepairer(cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
-				return w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger)
+				return gate.gateCoder(w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger), roleConflict)
 			})
 			r.prURL = prURL
 			return r

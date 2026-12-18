@@ -535,7 +535,7 @@ func (m *lifecycleManager) fail(logger *slog.Logger, msg string, err error, numb
 
 // newLifecycleManager wires a lifecycleManager to GitHub, git, and the coder.
 func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir string, poll time.Duration, wm *git.WorktreeManager,
-	logger *slog.Logger, registry *prRegistry, repair *publishedRepair,
+	logger *slog.Logger, registry *prRegistry, repair *publishedRepair, gate *providerGate,
 ) *lifecycleManager {
 	return &lifecycleManager{
 		autoCloseFeatures:   cfg.AutoCloseFeatures,
@@ -573,7 +573,7 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 				return github.FindOpenArchivePR(ctx, owner, repo, n)
 			},
 			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string) (string, error) {
-				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger}
+				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate}
 				return a.run(ctx, ms, changes)
 			},
 			waitForMerge: func(ctx context.Context, prURL string) runner.PROutcome {
@@ -645,6 +645,8 @@ type archiveRunner struct {
 	logDir   string
 	wm       *git.WorktreeManager
 	logger   *slog.Logger
+	// gate applies harness quota pauses; nil disables them.
+	gate *providerGate
 }
 
 // archiveWorktreeName returns the named worktree used to archive Milestone n.
@@ -681,7 +683,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	logger.Info("prepared archive worktree", "worktree", dir)
 
 	coder := a.newCoder(name, logger)
-	resp, err := coder.Run(ctx, prompt, dir)
+	resp, err := a.gate.gateCoder(coder, roleArchive).Run(ctx, prompt, dir)
 	if err != nil {
 		return "", fmt.Errorf("archive coder run: %w", err)
 	}
@@ -716,7 +718,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	// confirmed conflict goes back to the archive coder first.
 	repairer := newHostRepairer(a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
 		func(attempt int) runner.Coder {
-			return a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger)
+			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		})
 	if suppliedPR != nil {
 		repairer.prURL = suppliedPR.URL

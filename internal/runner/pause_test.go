@@ -575,6 +575,42 @@ func TestPauseChangesAndAvailability(t *testing.T) {
 	}
 }
 
+// TestPauseTryAcquireNeverBlocks checks that TryAcquire admits ordinary calls
+// and the single due probe, and refuses without blocking or arming timers
+// during a pause or while a probe is in flight.
+func TestPauseTryAcquireNeverBlocks(t *testing.T) {
+	c, clk, rec := newTestCoordinator(t)
+	p, ok := c.TryAcquire("agy", "review")
+	if !ok || p.Probe() || p.Provider() != ProviderAntigravity {
+		t.Fatalf("unpaused TryAcquire = %+v, %v", p, ok)
+	}
+	p.Release()
+
+	pause(t, c, time.Time{})
+	if p, ok := c.TryAcquire(ProviderClaude, "fix"); ok || p != nil {
+		t.Fatalf("TryAcquire admitted a paused provider: %+v", p)
+	}
+	if n := clk.pending(); n != 0 {
+		t.Fatalf("TryAcquire armed %d timers", n)
+	}
+
+	clk.Advance(PauseInitialBackoff)
+	probe, ok := c.TryAcquire(ProviderClaude, "fix")
+	if !ok || !probe.Probe() {
+		t.Fatalf("due TryAcquire = %+v, %v; want the probe", probe, ok)
+	}
+	if got := rec.last(); got.Kind != PauseEventProbe || got.Role != "fix" {
+		t.Fatalf("event = %+v", got)
+	}
+	if _, ok := c.TryAcquire(ProviderClaude, "review"); ok {
+		t.Fatal("second caller admitted while the probe is in flight")
+	}
+	probe.Done(nil)
+	if _, ok := c.TryAcquire(ProviderClaude, "review"); !ok {
+		t.Fatal("not admitted after recovery")
+	}
+}
+
 func TestPauseBackoffOptionsClamp(t *testing.T) {
 	c := NewPauseCoordinator(PauseOptions{InitialBackoff: 2 * time.Hour, MaxBackoff: time.Minute, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if c.initial != 2*time.Hour || c.max != 2*time.Hour {

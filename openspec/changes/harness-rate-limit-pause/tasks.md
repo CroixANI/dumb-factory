@@ -9,7 +9,7 @@ For `release/0.0.6`, Q denotes this change and D denotes [progress-and-cost-dash
 
 ## 2. Workflow integration
 
-- [ ] 2.1 After Q1.2 and D1.5, integrate dispatch and implementation retries in main.go. Test no polling while fully paused, preservation of partial edits, continued merge observation, shutdown and sticky --once failure across idle work.
+- [x] 2.1 After Q1.2 and D1.5, integrate dispatch and implementation retries in main.go. Test no polling while fully paused, preservation of partial edits, continued merge observation, shutdown and sticky --once failure across idle work.
 - [ ] 2.2 After Q2.1, integrate review and fix retries. Test unchanged round counts, no duplicate comments, cancellation, external head changes and terminal PR states.
 - [ ] 2.3 After Q2.2, integrate archive retries. Test refreshed milestone eligibility, retained worktrees and deduplication of archive PRs.
 - [ ] 2.4 After Q2.3, resume conflict repairs before and after publication, including idle and archive paths. Test retained partial merges, repair budgets, refreshed main, changed heads, closed PRs and no repeated pushes or Draft transitions.

@@ -158,17 +158,22 @@ func run() int {
 	}
 
 	registry := newPRRegistry()
+	// One gate shares quota pauses of every role in this process. Under --once
+	// it never waits: an exhausted provider stays skipped for the batch.
+	gate := newProviderGate(nil, nil, *onceFlag, cfg.Coder.EffectiveProvider(), logger)
 	w := &issueWorker{
-		cfg:      cfg,
-		repoRoot: repoRoot,
-		logDir:   logDir,
-		poll:     poll,
-		slots:    slots,
-		wm:       wm,
-		logger:   logger,
-		registry: registry,
+		cfg:        cfg,
+		repoRoot:   repoRoot,
+		logDir:     logDir,
+		poll:       poll,
+		slots:      slots,
+		wm:         wm,
+		logger:     logger,
+		registry:   registry,
+		gate:       gate,
+		revalidate: githubIssueRevalidator(owner, repo),
 	}
-	repair := newPublishedRepair(cfg, owner, repo, repoRoot, logDir, wm, logger)
+	repair := newPublishedRepair(cfg, owner, repo, repoRoot, logDir, wm, logger, gate)
 
 	p := &pool{
 		slots:  slots,
@@ -186,6 +191,7 @@ func run() int {
 			}, limit)
 		},
 		work: w.run,
+		gate: gate,
 	}
 	reconciler := &conflictReconciler{
 		repo:     cfg.Repo,
@@ -201,7 +207,7 @@ func run() int {
 		},
 	}
 	idle := []func(context.Context) idleResult{reconciler.onIdle}
-	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair); lm.enabled() {
+	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, logDir, poll, wm, logger, registry, repair, gate); lm.enabled() {
 		idle = append(idle, lm.onIdle)
 	}
 	p.onIdle = combineIdle(idle...)
@@ -356,11 +362,14 @@ type onceReport struct {
 	succeeded       int
 	failed          int
 	idleFailed      bool
+	// quotaExhausted lists providers that reached their quota in the batch
+	// as provider@reset. A quota failure always fails the batch.
+	quotaExhausted []string
 }
 
 // anyFailed reports whether the batch had an operational failure.
 func (r *onceReport) anyFailed() bool {
-	return r.discoveryFailed || r.failed > 0 || r.idleFailed
+	return r.discoveryFailed || r.failed > 0 || r.idleFailed || len(r.quotaExhausted) > 0
 }
 
 // pool is a coordinator-driven bounded worker pool. All scheduling state
@@ -383,6 +392,9 @@ type pool struct {
 	onIdle func(ctx context.Context) idleResult
 	// now returns the current time; defaults to time.Now.
 	now func() time.Time
+	// gate, when non-nil, suspends dispatch while the coder provider is
+	// paused (continuous mode) and reports quota exhaustion under once.
+	gate *providerGate
 }
 
 // onceExitMessage is logged exactly once when a --once run finishes, after
@@ -417,6 +429,7 @@ func (p *pool) run(ctx context.Context) runResult {
 	batchDone := false // under once: the single batch was already attempted
 	ctxDone := ctx.Done()
 	var report onceReport
+	dispatchPaused := false // the last loop found the coder provider paused
 
 	finish := func(d workerDone) {
 		delete(active, d.issue)
@@ -454,9 +467,33 @@ func (p *pool) run(ctx context.Context) runResult {
 			return result(p.logOnceExit(ctx, logger, &report))
 		}
 
+		// While the coder provider is paused, neither discovery nor idle work
+		// runs: the coordinator sleeps until a worker finishes, the pause
+		// changes, the next attempt is due or shutdown. Active workers keep
+		// their slots and keep monitoring their PRs.
+		var pauseChanged <-chan struct{}
+		var pauseUntil time.Time
+		paused := false
+		if !stopping && !batchDone && len(active) < slots {
+			var ready bool
+			ready, pauseChanged, pauseUntil = p.gate.dispatchReady()
+			paused = !ready
+			switch {
+			case paused && !dispatchPaused:
+				attrs := []any{"active", len(active)}
+				if !pauseUntil.IsZero() {
+					attrs = append(attrs, "next_attempt", pauseUntil.UTC().Format(time.RFC3339))
+				}
+				logger.Info("dispatch paused: coder provider quota", attrs...)
+			case !paused && dispatchPaused:
+				logger.Info("dispatch resumed after quota pause", "active", len(active))
+			}
+			dispatchPaused = paused
+		}
+
 		// waitPoll reports whether to wake up after poll to try dispatching.
 		waitPoll := false
-		if !stopping && !batchDone && len(active) < slots {
+		if !stopping && !batchDone && !paused && len(active) < slots {
 			dispatched, ok := p.dispatch(ctx, logger, now(), active, busy, cooldowns, doneCh)
 			if p.once {
 				batchDone = true
@@ -491,13 +528,18 @@ func (p *pool) run(ctx context.Context) runResult {
 
 		var tick <-chan time.Time
 		var timer *time.Timer
-		if waitPoll {
+		switch {
+		case waitPoll:
 			timer = time.NewTimer(p.poll)
+			tick = timer.C
+		case paused && !pauseUntil.IsZero():
+			timer = time.NewTimer(max(pauseUntil.Sub(now()), time.Millisecond))
 			tick = timer.C
 		}
 		select {
 		case d := <-doneCh:
 			finish(d)
+		case <-pauseChanged:
 		case <-tick:
 		case <-ctxDone:
 			logger.Info("shutdown requested; waiting for active workers", "active", len(active))
@@ -518,6 +560,7 @@ func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger, r *onceRepo
 	if ctx.Err() != nil {
 		return false
 	}
+	r.quotaExhausted = p.gate.exhaustedProviders()
 	level, code := slog.LevelInfo, exitOK
 	if r.anyFailed() {
 		level, code = slog.LevelError, exitFailure
@@ -528,6 +571,7 @@ func (p *pool) logOnceExit(ctx context.Context, logger *slog.Logger, r *onceRepo
 		"failed", r.failed,
 		"discovery_failed", r.discoveryFailed,
 		"idle_failed", r.idleFailed,
+		"quota_exhausted", strings.Join(r.quotaExhausted, ","),
 		"exit_code", code,
 	)
 	return true
@@ -682,6 +726,11 @@ type issueWorker struct {
 	// registry records PRs watched by workers so idle reconciliation never
 	// starts a duplicate watcher.
 	registry *prRegistry
+	// gate applies harness quota pauses; nil disables them.
+	gate *providerGate
+	// revalidate checks that the issue is still open and unclaimed before
+	// an implementation resumes after a quota pause; nil skips the check.
+	revalidate func(ctx context.Context, issue int) error
 }
 
 // run prepares the issue's worktree, runs the coder in it, publishes the PR
@@ -725,7 +774,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 	logger.Info("prepared worktree", "worktree", dir)
 
 	coder := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger)
-	resp, err := coder.Run(ctx, prompt, dir)
+	resp, err := w.implement(ctx, logger, &issue, prompt, dir, coder, coder.EffectiveProvider())
 	if err != nil {
 		logger.Error("coder run failed", "err", err)
 		return workFailed
@@ -863,7 +912,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) wor
 func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, branch string, logger *slog.Logger) *conflictRepairer {
 	subject := fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title)
 	return newHostRepairer(w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
-		return w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger)
+		return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger), roleConflict)
 	})
 }
 
@@ -935,7 +984,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		workflowPrompt: workflowPrompt,
 		logger:         logger,
 		newReviewer: func(round int) runner.Reviewer {
-			return &runner.SubprocessReviewer{
+			return w.gate.gateReviewer(&runner.SubprocessReviewer{
 				Provider:       rc.EffectiveProvider(),
 				Binary:         rc.EffectiveBinary(),
 				Model:          rc.Model,
@@ -944,10 +993,10 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 				RunLabel:       fmt.Sprintf("review-issue-%d-round-%d", issue.Number, round),
 				Logger:         logger,
 				SuppressStderr: w.slots > 1,
-			}
+			})
 		},
 		newCoder: func(round int) runner.Coder {
-			return w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
+			return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger), roleFix)
 		},
 		comment:    runner.CommentPR,
 		ready:      runner.ReadyPR,
