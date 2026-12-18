@@ -59,6 +59,18 @@ type providerGate struct {
 	exhausted map[string]*runner.QuotaError // --once only
 }
 
+// newConfiguredProviderGate binds dispatch to the configured coder and
+// shares pause observations across roles.
+func newConfiguredProviderGate(coder config.AgentConfig, once bool, logger *slog.Logger, observe runner.PauseObserver) *providerGate {
+	var pauses *runner.PauseCoordinator
+	if !once {
+		pauses = runner.NewPauseCoordinator(runner.PauseOptions{Logger: logger, Observer: observe})
+	}
+	g := newProviderGate(pauses, nil, once, coder.ResolvedCoder().Provider, logger)
+	g.observe = observe
+	return g
+}
+
 // newProviderGate returns a gate for the coder provider. pauses may be nil
 // under once; it is required in continuous mode.
 func newProviderGate(pauses *runner.PauseCoordinator, clock runner.Clock, once bool, coderProvider string, logger *slog.Logger) *providerGate {

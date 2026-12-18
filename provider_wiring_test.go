@@ -68,7 +68,7 @@ func TestAgentSubprocessWiring(t *testing.T) {
 				Reviewer: &config.ReviewerConfig{AgentConfig: c.reviewer, MaxRounds: 2},
 			}
 			logger := discardLogger()
-			gate := newProviderGate(nil, nil, false, cfg.Coder.ResolvedCoder().Provider, logger)
+			gate := newConfiguredProviderGate(cfg.Coder, false, logger, nil)
 			w := &issueWorker{cfg: cfg, logDir: "logs", slots: 2, logger: logger, gate: gate}
 			issue := &github.Issue{Number: 1}
 			loop := w.newReviewLoop(issue, "prompt", "dir", "branch", "url", logger)

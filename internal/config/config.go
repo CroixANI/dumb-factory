@@ -71,7 +71,10 @@ func agentConfigFromString(s string) AgentConfig {
 }
 
 func normalizeProvider(name string) string {
-	name = strings.ToLower(strings.TrimSpace(name))
+	return canonicalProvider(strings.ToLower(strings.TrimSpace(name)))
+}
+
+func canonicalProvider(name string) string {
 	if name == "agy" {
 		return ProviderAntigravity
 	}
@@ -136,7 +139,7 @@ func providerFromBinary(binary string) string {
 		return ""
 	}
 	name := strings.ToLower(filepath.Base(binary))
-	return normalizeProvider(strings.TrimSuffix(name, ".exe"))
+	return canonicalProvider(strings.TrimSuffix(name, ".exe"))
 }
 
 // EffectiveBinary returns the explicit Binary override when set, otherwise the

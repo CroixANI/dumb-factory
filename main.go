@@ -201,14 +201,7 @@ func run() int {
 	}
 
 	registry := newPRRegistry()
-	// One gate shares quota pauses of every role in this process. Under --once
-	// it never waits: an exhausted provider stays skipped for the batch.
-	var pauses *runner.PauseCoordinator
-	if !*onceFlag {
-		pauses = runner.NewPauseCoordinator(runner.PauseOptions{Clock: runner.SystemClock{}, Logger: logger, Observer: tele.observePause})
-	}
-	gate := newProviderGate(pauses, nil, *onceFlag, coder.Provider, logger)
-	gate.observe = tele.observePause
+	gate := newConfiguredProviderGate(cfg.Coder, *onceFlag, logger, tele.observePause)
 	w := &issueWorker{
 		tele:       tele,
 		cfg:        cfg,

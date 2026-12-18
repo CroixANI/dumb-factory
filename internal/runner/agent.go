@@ -31,12 +31,14 @@ func NewSubprocessCoder(agent config.AgentConfig, opts SubprocessOptions) *Subpr
 
 // NewSubprocessReviewer builds a read-only subprocess with the configured settings.
 func NewSubprocessReviewer(agent config.AgentConfig, opts SubprocessOptions) *SubprocessReviewer {
-	agent = agent.ResolvedReviewer()
+	settings := agent.ResolvedReviewer()
 	return &SubprocessReviewer{
-		Provider:       agent.Provider,
-		Binary:         agent.Binary,
-		Model:          agent.Model,
-		Effort:         agent.Effort,
+		// Keep unknown inferred names implicit so the adapter can reject
+		// them without applying explicit-provider normalization.
+		Provider:       agent.EffectiveProvider(),
+		Binary:         settings.Binary,
+		Model:          settings.Model,
+		Effort:         settings.Effort,
 		LogDir:         opts.LogDir,
 		RunLabel:       opts.RunLabel,
 		Logger:         opts.Logger,
