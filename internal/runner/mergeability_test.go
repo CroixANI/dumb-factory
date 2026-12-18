@@ -224,18 +224,27 @@ func TestVerifyConflictResolutionRejectsDeletingUnchangedChecklist(t *testing.T)
 
 func TestVerifyConflictResolutionArchivesChecklist(t *testing.T) {
 	const destination = "openspec/changes/archive/2026-12-18-demo/tasks.md"
+	const lost = "task completions lost"
 	for _, tc := range []struct {
-		name, source, target, content string
-		archivedOnMain, preexisting   bool
-		wantLost                      bool
+		name, source, target, content                  string
+		archivedOnMain, preexisting, activeDirSurvives bool
+		secondTarget, wantError                        string
 	}{
 		{name: "move with an unchecked task", source: tasksPath, target: destination, content: tasks("3.5", "3.6")},
 		{name: "date already in name", source: "openspec/changes/2026-12-18-demo/tasks.md", target: destination, content: tasks("3.5", "3.6")},
 		{name: "main archived first", source: tasksPath, target: destination, content: tasks("3.5", "3.6"), archivedOnMain: true},
-		{name: "drop theirs", source: tasksPath, target: destination, content: tasks("3.5"), wantLost: true},
-		{name: "drop ours", source: tasksPath, target: destination, content: tasks("3.6"), wantLost: true},
-		{name: "different change", source: tasksPath, target: "openspec/changes/archive/2026-12-18-other/tasks.md", content: tasks("3.5", "3.6"), wantLost: true},
-		{name: "existing archive", source: tasksPath, target: destination, content: "# Archived\n" + tasks("3.5", "3.6"), preexisting: true, wantLost: true},
+		{name: "drop theirs", source: tasksPath, target: destination, content: tasks("3.5"), wantError: lost},
+		{name: "drop ours", source: tasksPath, target: destination, content: tasks("3.6"), wantError: lost},
+		{name: "different change", source: tasksPath, target: "openspec/changes/archive/2026-12-18-other/tasks.md", content: tasks("3.5", "3.6"), wantError: lost},
+		{name: "existing archive", source: tasksPath, target: destination, content: "# Archived\n" + tasks("3.5", "3.6"), preexisting: true, wantError: lost},
+		{
+			name: "active directory survives", source: tasksPath, target: destination, content: tasks("3.5", "3.6"),
+			activeDirSurvives: true, wantError: lost,
+		},
+		{
+			name: "ambiguous archive", source: tasksPath, target: destination, content: tasks("3.5", "3.6"),
+			secondTarget: "openspec/changes/archive/2026-12-17-demo/tasks.md", wantError: "multiple archive destinations",
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newTaskFixtureAt(t, tc.source)
@@ -250,20 +259,43 @@ func TestVerifyConflictResolutionArchivesChecklist(t *testing.T) {
 				writeFile(t, f.dir, tc.target, tasks("3.5", "3.6"))
 				f.head = commitAll(t, f.dir, "add older archive")
 			}
+			if tc.activeDirSurvives {
+				writeFile(t, f.dir, "openspec/changes/demo/proposal.md", "# Proposal\n")
+				f.head = commitAll(t, f.dir, "add active proposal")
+			}
 			gitT(t, f.dir, true, "merge", "--no-ff", "--no-edit", f.main)
 			gitT(t, f.dir, false, "rm", "-f", "--ignore-unmatch", "--", tc.source)
 			writeFile(t, f.dir, tc.target, tc.content)
+			if tc.secondTarget != "" {
+				writeFile(t, f.dir, tc.secondTarget, tc.content)
+			}
 			newHead := commitAll(t, f.dir, "resolve into archive")
 
 			err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead)
-			if tc.wantLost {
-				if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "task completions lost") {
-					t.Fatalf("err = %v, want lost task completion", err)
+			if tc.wantError != "" {
+				if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), tc.wantError) {
+					t.Fatalf("err = %v, want unsafe resolution mentioning %q", err, tc.wantError)
 				}
 			} else if err != nil {
 				t.Fatalf("valid archive rejected: %v", err)
 			}
 		})
+	}
+}
+
+func TestVerifyConflictResolutionRejectsSymlinkChecklist(t *testing.T) {
+	f := newTaskFixture(t)
+	gitT(t, f.dir, true, "merge", "--no-ff", "--no-edit", f.main)
+	writeFile(t, f.dir, tasksPath, "proposal.md")
+	target := gitT(t, f.dir, false, "hash-object", "-w", "--", tasksPath)
+	// Stage the link directly so the fixture works without filesystem symlinks.
+	gitT(t, f.dir, false, "update-index", "--cacheinfo", "120000,"+target+","+tasksPath)
+	gitT(t, f.dir, false, "commit", "-q", "--no-edit")
+	newHead := gitT(t, f.dir, false, "rev-parse", "HEAD")
+
+	err := VerifyConflictResolution(context.Background(), f.dir, f.head, f.main, newHead)
+	if !errors.Is(err, ErrUnsafeResolution) || !strings.Contains(err.Error(), "expected a regular checklist file") {
+		t.Fatalf("err = %v, want unsafe resolution for a non-regular checklist", err)
 	}
 }
 
@@ -303,6 +335,9 @@ func TestVerifyConflictResolutionTaskReadFailure(t *testing.T) {
 			err := VerifyConflictResolution(ctx, f.dir, f.head, f.main, newHead)
 			if !errors.Is(err, tc.err) {
 				t.Fatalf("err = %v, want %v", err, tc.err)
+			}
+			if errors.Is(err, ErrUnsafeResolution) {
+				t.Fatalf("read failure wrapped ErrUnsafeResolution: %v", err)
 			}
 		})
 	}
