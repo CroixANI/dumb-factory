@@ -98,3 +98,8 @@ The host SHALL monitor open factory PRs during merge waiting and resume monitori
 #### Scenario: Unsafe or repeated repair
 - **WHEN** the head changes externally, ownership is uncertain, resolution requires human judgment or the repair budget is exhausted
 - **THEN** the host stops automated writes to the branch and reports the need for human intervention without overwriting work
+
+#### Scenario: Operational stop or manual hold
+- **WHEN** a conflict repair stops because it is unsafe or exhausted
+- **THEN** the host reports the cause and attempts to add `automation-stopped` without assigning a risk label
+- **AND** both active monitors and idle reconciliation respect either `automation-stopped` or `needs-human-review` without removing either label

@@ -639,24 +639,24 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 }
 
 // escalateConflict reports on prURL that automated conflict handling stopped
-// and labels it needs-human-review. It reports whether both writes succeeded.
+// and labels it automation-stopped. It reports whether both writes succeeded.
 func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
 	comment func(ctx context.Context, repo, prURL, body string) error,
 	addLabel func(ctx context.Context, repo, prURL, label string) error,
 ) bool {
-	note := fmt.Sprintf("## Merge conflict — escalated to human review\n\n"+
+	note := fmt.Sprintf("## Merge conflict — automation stopped\n\n"+
 		"dumb-factory stopped automated conflict handling: %s.\n\n"+
-		"The branch was not modified further and is labeled `%s`. Please resolve it manually.\n",
-		reason, needsHumanReviewLabel)
+		"No further automated writes will be attempted on this branch (`%s`).\n",
+		reason, automationStoppedLabel)
 	ok := true
 	if err := comment(ctx, repo, prURL, note); err != nil {
 		logger.Warn("failed to post conflict escalation comment", "err", err)
 		ok = false
 	}
-	if err := addLabel(ctx, repo, prURL, needsHumanReviewLabel); err != nil {
-		logger.Warn("failed to add label", "label", needsHumanReviewLabel, "err", err)
+	if err := addLabel(ctx, repo, prURL, automationStoppedLabel); err != nil {
+		logger.Warn("failed to add label", "label", automationStoppedLabel, "err", err)
 		ok = false
 	}
-	logger.Warn("conflict handling escalated to human", "pr_url", prURL, "reason", reason)
+	logger.Warn("automated conflict handling stopped", "pr_url", prURL, "reason", reason)
 	return ok
 }

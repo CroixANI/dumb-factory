@@ -173,10 +173,10 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			}
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", poll.String())
-		case snap.HasLabel(needsHumanReviewLabel):
+		case automationHeld(snap):
 			retry = minRetry
 			if !pausedLogged {
-				logger.Info("PR conflicts with main but is handed off to a human; not repairing")
+				logger.Info("PR conflicts with main but automation is on hold; not repairing")
 				pausedLogged = true
 			}
 		default:

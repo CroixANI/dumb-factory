@@ -13,9 +13,14 @@ When a reviewer is configured, the system SHALL open the PR as a Draft, post a s
 - **WHEN** round `1` returns `verdict: "request_changes"` with comments and `round < max_rounds`
 - **THEN** the host posts the round `1/N` review comment, invokes the coder in the same worktree with the review comments so it fixes them and commits on the same branch, pushes the new commit(s) to origin, and runs round `2` of review
 
-#### Scenario: Exhausted review rounds escalate to human review
+#### Scenario: Operational stops are independent of Change Risk
+- **WHEN** a terminal fix failure or exhausted review budget stops automation
+- **THEN** the host reports the operational reason, preserves manual holds and uses `automation-stopped`
+- **AND** the factory never assigns `needs-human-review` without an evaluated Change Risk strictly above the configured threshold. Risk scoring is outside this change.
+
+#### Scenario: Exhausted review rounds stop automation
 - **WHEN** the final round (`round == max_rounds`) still returns `verdict: "request_changes"` (or the reviewer fails with a non-quota error)
-- **THEN** the host posts the final review/escalation comment, leaves the PR in Draft state, applies the `needs-human-review` label (creating it if absent, best-effort), and releases the slot without closing the PR or retrying the issue
+- **THEN** the host posts the final review/escalation comment, leaves the PR in Draft state, applies the `automation-stopped` label (creating it if absent, best-effort), and releases the slot without closing the PR or retrying the issue
 
 #### Scenario: Quota reached during review or fix
 - **WHEN** the reviewer or fix coder hits a quota limit in continuous mode

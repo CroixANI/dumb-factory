@@ -309,7 +309,7 @@ func ReadyPR(ctx context.Context, repo, prURL string) error {
 }
 
 // escalationLabelColor is the color used when creating labels through
-// AddPRLabel (such as needs-human-review). Red is reserved for escalation;
+// AddPRLabel (such as automation-stopped). Red is reserved for escalation;
 // agent attribution labels use the distinct colors from agentLabelColor.
 const escalationLabelColor = "d93f0b"
 

@@ -21,7 +21,7 @@ Version `0.0.5` supports parallel slots. The `0.0.6` line adds [one factory per 
 3. For each picked issue, creates a detached `git worktree` at `origin/main` in a per-process runtime directory under the user cache dir (e.g. `~/.cache/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>/worktrees/issue-<N>`).
 4. Reads the configured `workflow_skill` file (e.g. `.agents/skills/implement-issue/SKILL.md`), appends the issue details and Milestone, and pipes the prompt to the headless coder running in that worktree.
 5. Parses the structured JSON output (`{ status, prUrl, branch, summary }`), saves the full stdout/stderr transcript to `log_dir`, pushes the branch and opens the PR from the host (`Closes #N`, `--milestone`), polls it until it merges or closes, then removes the worktree.
-6. Optionally, with a `reviewer` configured (`claude`, `antigravity`/`agy`, or `codex`, read-only): opens the PR as a Draft, posts a review comment per round, has the coder fix `request_changes` findings on the same branch (up to `max_rounds`, default 3), and runs `gh pr ready` on approval; otherwise leaves the Draft labeled `needs-human-review`.
+6. Optionally, with a `reviewer` configured (`claude`, `antigravity`/`agy`, or `codex`, read-only): opens the PR as a Draft, posts a review comment per round, has the coder fix `request_changes` findings on the same branch (up to `max_rounds`, default 3), and runs `gh pr ready` on approval; otherwise leaves the Draft labeled `automation-stopped`.
 7. Optionally, when all slots are idle (`auto_close_features`, `auto_close_milestone`, `auto_archive_openspec`; all `false` by default): closes `type:feature` issues whose child tasks are all closed, archives the Milestone's active OpenSpec changes through a reviewed `spec/archive-milestone-<M>` PR (`archive_skill`), and closes the completed `release/*` Milestone after that PR merges, which triggers the release workflow.
 
 ## Quick Start
@@ -39,7 +39,7 @@ Flags: `--config <path>`, `--debug`, `--once`, `--slots <n>` (overrides `slots` 
 
 | Code | Meaning |
 |---|---|
-| `0` | A `--once` batch was empty, every PR merged, or review reached `max_rounds` and the Draft was handed off to a human (`needs-human-review`) with no operational failure. Also used when a run stops on `SIGINT`/`SIGTERM` before any `--once` failure. |
+| `0` | A `--once` batch was empty, every PR merged, or review reached `max_rounds` and the Draft was handed off to a human (`automation-stopped`) with no operational failure. Also used when a run stops on `SIGINT`/`SIGTERM` before any `--once` failure. |
 | `1` | Startup failed (config, setup, repository format, repository already owned by another local factory or lock error, runtime directory), or a `--once` batch had an operational failure: discovery failed, a worker failed (coder, publication, PR closed without merge), a technical failure was escalated to a human, or idle reconciliation failed. The code is `1` even if other workers succeeded. |
 | `2` | Invalid command-line arguments (unknown flag, malformed value, `--slots` below `1`), before any configuration load or dispatch. |
 
@@ -112,7 +112,7 @@ The telemetry writer also renders one self-contained dashboard from the same sna
 ```text
 dumb-factory/
   main.go                      # CLI flags, logging, signal handling, worker pool
-  review_loop.go               # Opt-in Draft PR review/fix loop and needs-human-review escalation
+  review_loop.go               # Opt-in Draft PR review/fix loop and automation-stopped escalation
   lifecycle.go                 # Opt-in idle Feature/Milestone lifecycle reconciliation
   internal/
     config/                    # Config load/save, nested coder/reviewer config, lifecycle flags, setup

@@ -261,7 +261,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap runner.PRSnapshot) (a
 // for tracked factory PRs (agent:* label, same-repository head, main base)
 // that are Ready while no worker watches them, for example after a human
 // promoted a handed-off Draft or after a restart. Draft PRs and explicit
-// human handoffs (needs-human-review) stay paused. UNKNOWN mergeability is
+// operational stops and manual holds stay paused. UNKNOWN mergeability is
 // re-read a bounded number of times. A head is not attempted again after a
 // pushed repair or a terminal decision; stale GitHub conflicts are rechecked.
 type conflictReconciler struct {
@@ -297,7 +297,7 @@ const (
 // not handed off, i.e. one whose conflicts the reconciler may repair.
 func (c *conflictReconciler) candidate(snap runner.PRSnapshot) bool {
 	return !snap.IsDraft && !snap.IsMerged() && !snap.IsClosed() &&
-		snap.SameRepo && snap.BaseRefName == "main" && !snap.HasLabel(needsHumanReviewLabel)
+		snap.SameRepo && snap.BaseRefName == "main" && !automationHeld(snap)
 }
 
 // settledSnapshot reads prURL and, while it is a candidate with UNKNOWN
@@ -334,7 +334,7 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 		strings.EqualFold(pr.HeadRepo, c.repo) &&
 		pr.BaseRef == "main" &&
 		pr.HasLabelPrefix(agentLabelPrefix) &&
-		!pr.HasLabel(needsHumanReviewLabel) &&
+		!automationHeld(pr) &&
 		runner.ValidateBranchName(pr.HeadRef) == nil
 }
 

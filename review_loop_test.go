@@ -272,11 +272,11 @@ func TestReviewLoopMaxRoundsExhausted(t *testing.T) {
 	if gh.readies != 0 {
 		t.Fatal("PR must stay Draft")
 	}
-	if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+	if len(gh.labels) != 1 || gh.labels[0] != automationStoppedLabel {
 		t.Fatalf("labels = %v", gh.labels)
 	}
 	last := gh.comments[len(gh.comments)-1]
-	if !strings.Contains(last, "escalated to human review") || !strings.Contains(last, "2/2") {
+	if !strings.Contains(last, "automation stopped") || !strings.Contains(last, "2/2") {
 		t.Fatalf("missing escalation note: %q", last)
 	}
 }
@@ -284,7 +284,7 @@ func TestReviewLoopMaxRoundsExhausted(t *testing.T) {
 func assertPrivateDiagnostic(t *testing.T, comments []string, local, marker string) {
 	t.Helper()
 	public := strings.Join(comments, "\n")
-	if !strings.Contains(public, "escalated to human review") || strings.Contains(public, marker) {
+	if !strings.Contains(public, "automation stopped") || strings.Contains(public, marker) {
 		t.Errorf("unexpected public comments: %q", comments)
 	}
 	if !strings.Contains(local, marker) {
@@ -307,7 +307,7 @@ func TestReviewLoopReviewerError(t *testing.T) {
 	if coder.calls != 0 || gh.readies != 0 || len(gh.pushes) != 0 {
 		t.Fatalf("coder=%d readies=%d pushes=%d", coder.calls, gh.readies, len(gh.pushes))
 	}
-	if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+	if len(gh.labels) != 1 || gh.labels[0] != automationStoppedLabel {
 		t.Fatalf("labels = %v", gh.labels)
 	}
 	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "reviewer failed") {
@@ -358,7 +358,7 @@ func TestReviewLoopCoderFixFailure(t *testing.T) {
 			if tt.gh.readies != 0 {
 				t.Fatal("PR must stay Draft")
 			}
-			if len(tt.gh.labels) != 1 || tt.gh.labels[0] != needsHumanReviewLabel {
+			if len(tt.gh.labels) != 1 || tt.gh.labels[0] != automationStoppedLabel {
 				t.Fatalf("labels = %v", tt.gh.labels)
 			}
 		})
@@ -625,7 +625,7 @@ func TestReviewLoopWithholdsPromotionOnHeadChange(t *testing.T) {
 			if posted != tt.verdictPosted {
 				t.Errorf("verdict posted = %v, want %v: %q", posted, tt.verdictPosted, gh.comments)
 			}
-			if len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+			if len(gh.labels) != 1 || gh.labels[0] != automationStoppedLabel {
 				t.Fatalf("labels = %v", gh.labels)
 			}
 		})
@@ -921,7 +921,7 @@ func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 					}
 					return
 				}
-				if l.escalation != pauseHeadMoved || len(gh.labels) != 1 || gh.labels[0] != needsHumanReviewLabel {
+				if l.escalation != pauseHeadMoved || len(gh.labels) != 1 || gh.labels[0] != automationStoppedLabel {
 					t.Fatalf("escalation=%q labels=%v", l.escalation, gh.labels)
 				}
 				if len(gh.comments) != before+1 || !strings.Contains(gh.comments[before], "paused for a provider usage limit") {

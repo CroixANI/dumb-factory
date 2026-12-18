@@ -992,7 +992,7 @@ func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, log
 			logger.Info("review round limit reached; handed off to human; releasing slot", "pr_url", prURL)
 			return workHandoff, true
 		}
-		logger.Warn("review escalated to human after a technical failure; releasing slot",
+		logger.Warn("review stopped after a technical failure; releasing slot",
 			"pr_url", prURL, "reason", loop.escalation)
 		return workEscalated, true
 	case reviewCanceled:
