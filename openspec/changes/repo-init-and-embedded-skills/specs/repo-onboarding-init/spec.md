@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Allow a configured factory to use embedded skills with optional local overrides and no repository scaffolding.
+Allow a configured factory to use embedded skills with optional local overrides and no repository scaffolding. Allow maintainers to select approved coder settings per issue.
 
 ## ADDED Requirements
 
@@ -38,3 +38,25 @@ The factory SHALL preserve configured harness settings and separate skill instru
 #### Scenario: Optional procedures
 - **WHEN** review and archival are disabled
 - **THEN** the host can implement an issue without resolving review or archive instructions
+
+### Requirement: Optional issue labels for coder model and effort
+The host SHALL support independent `model:<name>` and `effort:<level>` GitHub issue labels when a local allowlist is configured. It SHALL restrict overrides to approved pairs for the configured coder provider and preserve all other worker settings.
+
+#### Scenario: Existing configuration or unlabeled issue
+- **WHEN** label overrides are disabled or neither label is present
+- **THEN** the coder uses its configured defaults, including any omitted CLI options, and unrelated labels have no effect on model or effort
+
+#### Scenario: Only one field changes
+- **WHEN** the default is `sonnet` with `high` effort and an issue requests only `effort:medium` or only `model:opus`
+- **THEN** the respective approved result is `sonnet` with `medium` effort or `opus` with `high` effort
+
+#### Scenario: Two slots and subsequent attempts
+- **WHEN** one issue requests an approved `model:haiku` and `effort:low` while a second issue has no overrides
+- **THEN** the first assignment retains that pair across implementation, retries, quota recovery, review fixes and conflict repairs even if labels change mid-run
+- **AND** the second issue, reviewer and archive worker retain their own settings
+- **AND** telemetry and the dashboard show each attempt's effective model and effort, identifying CLI defaults when unspecified
+
+#### Scenario: Invalid request
+- **WHEN** overrides are enabled and a field has multiple distinct values, an empty or unknown value, or the resolved pair is disallowed
+- **THEN** the host skips that issue before coder invocation, identifies the issue and invalid setting, and continues processing other eligible work
+- **AND** corrected labels can take effect on a subsequent selection
