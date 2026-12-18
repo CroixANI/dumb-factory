@@ -46,15 +46,15 @@ type lifecycleDeps struct {
 	syncOriginMain func(ctx context.Context) error
 	// changeExists reports whether openspec/changes/<name> exists on origin/main.
 	changeExists func(ctx context.Context, name string) (bool, error)
-	// findArchivePR returns the URL of an open archive PR for a Milestone, or "".
-	findArchivePR func(ctx context.Context, milestoneNumber int) (string, error)
+	// listOpenPRs identifies Milestones worth checking for an attached archive.
+	listOpenPRs func(ctx context.Context) ([]github.PullRequest, error)
+	// findArchivePR verifies the existing archive PR for a Milestone, if any.
+	findArchivePR func(ctx context.Context, milestoneNumber int) (github.ArchivePR, error)
 	// runArchive runs the archive coder for a Milestone and publishes its PR
-	// from the host, returning the PR URL. After a provider quota pause it
-	// calls resume before continuing in the retained worktree; the URL may
-	// then be an already open archive PR.
-	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error)
+	// from the host, or returns an existing PR verified after a quota pause.
+	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error)
 	// waitForMerge blocks until the PR is merged, closed, or ctx is canceled.
-	waitForMerge func(ctx context.Context, prURL string) runner.PROutcome
+	waitForMerge func(ctx context.Context, pr github.ArchivePR) runner.PROutcome
 }
 
 // lifecycleManager performs opt-in idle-time reconciliation: closing
@@ -276,12 +276,15 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleRes
 	}
 
 	var result idleResult
+	var openPRBranches map[string]bool
 	for _, ms := range milestones {
 		if ctx.Err() != nil {
 			return result
 		}
-		if err := milestoneEligibility(ms, ms.Title); err != nil {
-			logger.Debug("lifecycle: milestone not eligible; skipping", "milestone", ms.Title, "reason", err)
+		eligibility := milestoneEligibility(ms, ms.Title)
+		reuseOnly := eligibility != nil
+		if reuseOnly && (!m.autoArchiveOpenSpec || !milestoneMayCountArchive(ms, ms.Title)) {
+			logger.Debug("lifecycle: milestone not eligible; skipping", "milestone", ms.Title, "reason", eligibility)
 			continue
 		}
 		if until, ok := m.cooldowns[ms.Number]; ok {
@@ -291,7 +294,29 @@ func (m *lifecycleManager) closeCompletedMilestones(ctx context.Context) idleRes
 			}
 			delete(m.cooldowns, ms.Number)
 		}
-		result = result.combine(m.reconcileMilestone(ctx, ms))
+		if reuseOnly {
+			// Share one listing across incomplete Milestones. Only a branch
+			// match warrants a fresh Milestone read and targeted PR lookup.
+			if openPRBranches == nil {
+				openPRBranches = make(map[string]bool)
+				prs, err := m.deps.listOpenPRs(ctx)
+				if ctx.Err() != nil {
+					return result
+				}
+				if err != nil {
+					logger.Warn("lifecycle: could not look for archives on incomplete milestones", "err", err)
+					result.failed = true
+				} else {
+					for _, pr := range prs {
+						openPRBranches[pr.HeadRef] = true
+					}
+				}
+			}
+			if !openPRBranches[github.ArchiveBranchName(ms.Number)] {
+				continue
+			}
+		}
+		result = result.combine(m.reconcileMilestone(ctx, ms, reuseOnly))
 	}
 	return result
 }
@@ -302,13 +327,13 @@ var errMilestoneIneligible = errors.New("milestone no longer eligible for closur
 // reconcileMilestone refreshes the Milestone and its issues before resolving
 // archive work. Before closure it rechecks eligibility and, when archiving is
 // enabled, verifies that every previously and newly referenced change is archived.
-func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.MilestoneInfo) idleResult {
+func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.MilestoneInfo, reuseOnly bool) idleResult {
 	logger := m.log().With("milestone", ms.Title, "milestone_number", ms.Number)
 
 	var referenced []string
 	archived := false
 	if m.autoArchiveOpenSpec {
-		fresh, issues, err := m.refreshMilestone(ctx, ms)
+		fresh, issues, pr, err := m.refreshArchiveMilestone(ctx, ms, reuseOnly)
 		switch {
 		case ctx.Err() != nil || errors.Is(err, context.Canceled):
 			return idleResult{}
@@ -321,7 +346,7 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 
 		referenced = milestoneChangeReferences(fresh, issues)
 		var active []string
-		if len(referenced) > 0 {
+		if pr.Number == 0 && len(referenced) > 0 {
 			active, err = m.existingChanges(ctx, referenced)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
@@ -330,8 +355,17 @@ func (m *lifecycleManager) reconcileMilestone(ctx context.Context, ms github.Mil
 				return m.failMilestone(logger, "lifecycle: failed to resolve active OpenSpec changes", err, ms.Number)
 			}
 		}
-		if len(active) > 0 {
-			outcome, err := m.archive(ctx, logger, fresh, active, m.archiveResume(logger, fresh, &referenced))
+		if pr.Number == 0 {
+			pr, err = m.deps.findArchivePR(ctx, ms.Number)
+			if ctx.Err() != nil {
+				return idleResult{}
+			}
+			if err != nil {
+				return m.failMilestone(logger, "lifecycle: failed to find open archive PR", err, ms.Number)
+			}
+		}
+		if pr.Number != 0 || len(active) > 0 {
+			outcome, err := m.archive(ctx, logger, fresh, pr, active, m.archiveResume(logger, fresh, &referenced))
 			switch {
 			case err == nil:
 			case errors.Is(err, context.Canceled):
@@ -435,27 +469,79 @@ func (m *lifecycleManager) recheckFailure(ctx context.Context, logger *slog.Logg
 // an error wrapping errMilestoneIneligible when ms was closed, renamed, lost
 // its release title, gained open issues or has no closed issue.
 func (m *lifecycleManager) refreshMilestone(ctx context.Context, ms github.MilestoneInfo) (github.MilestoneInfo, []github.Issue, error) {
-	if m.deps.getMilestone == nil {
-		return github.MilestoneInfo{}, nil, errors.New("milestone refresh unavailable")
-	}
-	fresh, err := m.deps.getMilestone(ctx, ms.Number)
+	fresh, err := m.readMilestone(ctx, ms.Number)
 	if err != nil {
-		return github.MilestoneInfo{}, nil, fmt.Errorf("refresh milestone: %w", err)
+		return fresh, nil, err
 	}
 	if err := milestoneEligibility(fresh, ms.Title); err != nil {
 		return fresh, nil, err
 	}
-	issues, err := m.deps.listMilestoneIssues(ctx, fresh)
+	issues, err := m.readMilestoneIssues(ctx, fresh)
+	return fresh, issues, err
+}
+
+func (m *lifecycleManager) readMilestone(ctx context.Context, number int) (github.MilestoneInfo, error) {
+	if m.deps.getMilestone == nil {
+		return github.MilestoneInfo{}, errors.New("milestone refresh unavailable")
+	}
+	fresh, err := m.deps.getMilestone(ctx, number)
 	if err != nil {
-		return github.MilestoneInfo{}, nil, fmt.Errorf("refresh milestone issues: %w", err)
+		return github.MilestoneInfo{}, fmt.Errorf("refresh milestone: %w", err)
+	}
+	return fresh, nil
+}
+
+// refreshArchiveMilestone admits a new archive only with zero open issues.
+// A single open item can be the attached archive PR. In that case require a
+// verified PR and separately check that all actual issues are closed. For an
+// eligible Milestone the caller looks for an existing PR before starting work.
+func (m *lifecycleManager) refreshArchiveMilestone(ctx context.Context, ms github.MilestoneInfo, reuseOnly bool) (github.MilestoneInfo, []github.Issue, github.ArchivePR, error) {
+	var pr github.ArchivePR
+	fresh, err := m.readMilestone(ctx, ms.Number)
+	if err != nil {
+		return fresh, nil, pr, err
+	}
+	eligibility := milestoneEligibility(fresh, ms.Title)
+	if eligibility != nil && !milestoneMayCountArchive(fresh, ms.Title) {
+		return fresh, nil, pr, eligibility
+	}
+	reuseOnly = reuseOnly || eligibility != nil
+	if reuseOnly {
+		pr, err = m.deps.findArchivePR(ctx, ms.Number)
+		if err != nil {
+			return fresh, nil, pr, fmt.Errorf("find open archive PR: %w", err)
+		}
+		if pr.Number == 0 {
+			return fresh, nil, pr, fmt.Errorf("%w: no verified open archive PR", errMilestoneIneligible)
+		}
+	}
+	issues, err := m.readMilestoneIssues(ctx, fresh)
+	if err != nil {
+		return fresh, nil, pr, err
+	}
+	return fresh, issues, pr, nil
+}
+
+func (m *lifecycleManager) readMilestoneIssues(ctx context.Context, ms github.MilestoneInfo) ([]github.Issue, error) {
+	issues, err := m.deps.listMilestoneIssues(ctx, ms)
+	if err != nil {
+		return nil, fmt.Errorf("refresh milestone issues: %w", err)
 	}
 	if err := milestoneIssueEligibility(issues); err != nil {
-		return fresh, nil, err
+		return nil, err
 	}
-	return fresh, issues, nil
+	return issues, nil
 }
 
 func milestoneEligibility(ms github.MilestoneInfo, originalTitle string) error {
+	return checkMilestone(ms, originalTitle, 0)
+}
+
+func milestoneMayCountArchive(ms github.MilestoneInfo, originalTitle string) bool {
+	return ms.OpenIssues == 1 && checkMilestone(ms, originalTitle, 1) == nil
+}
+
+func checkMilestone(ms github.MilestoneInfo, originalTitle string, maxOpen int) error {
 	switch {
 	case !strings.EqualFold(strings.TrimSpace(ms.State), "open"):
 		return fmt.Errorf("%w: state %q", errMilestoneIneligible, ms.State)
@@ -463,7 +549,7 @@ func milestoneEligibility(ms github.MilestoneInfo, originalTitle string) error {
 		return fmt.Errorf("%w: title %q is not a release title", errMilestoneIneligible, ms.Title)
 	case ms.Title != originalTitle:
 		return fmt.Errorf("%w: renamed to %q", errMilestoneIneligible, ms.Title)
-	case ms.OpenIssues > 0 || ms.ClosedIssues == 0:
+	case ms.OpenIssues < 0 || ms.OpenIssues > maxOpen || ms.ClosedIssues <= 0:
 		return fmt.Errorf("%w: %d open and %d closed issues", errMilestoneIneligible, ms.OpenIssues, ms.ClosedIssues)
 	}
 	return nil
@@ -541,40 +627,37 @@ func unionStrings(a, b []string) []string {
 
 // archive reuses an open archive PR for ms or creates one via the archive
 // coder, then waits for it to merge or close.
-func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
+func (m *lifecycleManager) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
 	// One run covers the archive coder, its conflict repairs and the merge
 	// wait, correlated through ctx.
 	tr := m.tele.beginArchive(ms, changes)
-	outcome, err := m.archiveRun(withTrace(ctx, tr), logger, ms, changes, resume)
+	outcome, err := m.archiveRun(withTrace(ctx, tr), logger, ms, pr, changes, resume)
 	tr.finishArchive(outcome, err)
 	return outcome, err
 }
 
 // archiveRun archives changes and waits for the archive PR to merge.
-func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
+func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume archiveResumeFunc) (runner.PROutcome, error) {
 	tr := traceFrom(ctx)
-	prURL, err := m.deps.findArchivePR(ctx, ms.Number)
-	if err != nil {
-		return "", fmt.Errorf("find open archive PR: %w", err)
-	}
-	if prURL != "" {
-		logger.Info("lifecycle: reusing open archive PR", "pr_url", prURL)
+	if pr.Number != 0 {
+		logger.Info("lifecycle: reusing open archive PR", "pr_url", pr.URL)
 	} else {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
 		logger.Info("lifecycle: archiving active OpenSpec changes", "changes", changes)
-		prURL, err = m.deps.runArchive(ctx, ms, changes, resume)
+		published, err := m.deps.runArchive(ctx, ms, changes, resume)
 		if err != nil {
 			return "", err
 		}
-		logger.Info("lifecycle: archive PR ready", "pr_url", prURL)
+		pr = published
+		logger.Info("lifecycle: archive PR ready", "pr_url", pr.URL)
 	}
-	tr.published(prURL, "")
+	tr.published(pr.URL, pr.Branch)
 	endWait := tr.waitMerge()
-	outcome := m.deps.waitForMerge(ctx, prURL)
+	outcome := m.deps.waitForMerge(ctx, pr)
 	endWait(string(outcome))
-	logger.Info("lifecycle: archive PR wait completed", "pr_url", prURL, "outcome", outcome)
+	logger.Info("lifecycle: archive PR wait completed", "pr_url", pr.URL, "outcome", outcome)
 	return outcome, nil
 }
 
@@ -583,7 +666,7 @@ func (m *lifecycleManager) archiveRun(ctx context.Context, logger *slog.Logger, 
 type archiveResumePlan struct {
 	// openPR is an archive PR for the Milestone opened meanwhile; the runner
 	// returns it instead of running the coder again.
-	openPR string
+	openPR github.ArchivePR
 	// changes are the referenced changes still active on refreshed
 	// origin/main; empty means nothing is left to archive.
 	changes []string
@@ -629,17 +712,19 @@ func (m *lifecycleManager) archiveResume(logger *slog.Logger, ms github.Mileston
 
 // resumePlan performs one post-pause recheck of ms for archiveResume.
 func (m *lifecycleManager) resumePlan(ctx context.Context, ms github.MilestoneInfo, referenced *[]string) (archiveResumePlan, error) {
-	fresh, issues, err := m.refreshMilestone(ctx, ms)
+	fresh, issues, pr, err := m.refreshArchiveMilestone(ctx, ms, false)
 	if err != nil {
 		return archiveResumePlan{}, err
 	}
 	*referenced = unionStrings(*referenced, milestoneChangeReferences(fresh, issues))
-	prURL, err := m.deps.findArchivePR(ctx, ms.Number)
-	if err != nil {
-		return archiveResumePlan{}, fmt.Errorf("find open archive PR: %w", err)
+	if pr.Number == 0 {
+		pr, err = m.deps.findArchivePR(ctx, ms.Number)
+		if err != nil {
+			return archiveResumePlan{}, fmt.Errorf("find open archive PR: %w", err)
+		}
 	}
-	if prURL != "" {
-		return archiveResumePlan{openPR: prURL}, nil
+	if pr.Number != 0 {
+		return archiveResumePlan{openPR: pr}, nil
 	}
 	active, err := m.existingChanges(ctx, *referenced)
 	if err != nil {
@@ -692,44 +777,79 @@ func newLifecycleManager(cfg *config.Config, owner, repo, repoRoot, logDir strin
 			changeExists: func(ctx context.Context, name string) (bool, error) {
 				return changeExistsOnOriginMain(ctx, repoRoot, name)
 			},
-			findArchivePR: func(ctx context.Context, n int) (string, error) {
+			listOpenPRs: func(ctx context.Context) ([]github.PullRequest, error) {
+				return github.ListOpenPRs(ctx, owner, repo)
+			},
+			findArchivePR: func(ctx context.Context, n int) (github.ArchivePR, error) {
 				return github.FindOpenArchivePR(ctx, owner, repo, n)
 			},
-			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
+			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error) {
 				a := &archiveRunner{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate, registry: registry}
 				return a.run(ctx, ms, changes, resume)
 			},
-			waitForMerge: func(ctx context.Context, prURL string) runner.PROutcome {
-				return waitForArchiveMerge(ctx, cfg.Repo, prURL, poll, logger, registry, repair)
+			waitForMerge: func(ctx context.Context, pr github.ArchivePR) runner.PROutcome {
+				return waitForArchiveMerge(ctx, cfg.Repo, pr, poll, logger, registry, repair)
 			},
 		},
 	}
 }
 
 // waitForArchiveMerge monitors an archive PR until it is merged or closed.
-// A confirmed conflict is repaired in a fresh worktree of the archive branch
-// and pushed without force; unsafe or exhausted repairs are reported on the
-// PR and end the wait without merge. A PR already watched elsewhere is only
-// waited on, never repaired twice.
-func waitForArchiveMerge(ctx context.Context, repo, prURL string, poll time.Duration, logger *slog.Logger,
+// Eligible conflicts can be repaired in a fresh worktree. A PR already
+// watched elsewhere is observed without attempting a second repair.
+func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll time.Duration, logger *slog.Logger,
 	registry *prRegistry, repair *publishedRepair,
 ) runner.PROutcome {
-	state := registry.acquire(prURL)
-	if state == nil {
-		return runner.WaitForMerge(ctx, prURL, poll, logger)
+	prRepo, number, err := runner.ParsePRURL(pr.URL)
+	if err != nil || !strings.EqualFold(prRepo, repo) || number != pr.Number ||
+		pr.MilestoneNumber <= 0 || pr.Branch != github.ArchiveBranchName(pr.MilestoneNumber) || pr.HeadSHA == "" {
+		logger.Warn("lifecycle: cannot monitor unverified archive PR", "pr_number", pr.Number)
+		return runner.PRClosed
 	}
-	defer registry.release(prURL)
-	branch := ""
+	state := registry.acquire(pr.URL)
+	ownsPR := state != nil
+	if ownsPR {
+		defer registry.release(pr.URL)
+	} else {
+		state = &prRepairState{}
+	}
+	if state.expectedHead != "" && !strings.EqualFold(state.expectedHead, pr.HeadSHA) {
+		logger.Warn("lifecycle: discovered archive head differs from the tracked head", "pr_url", pr.URL,
+			"expected", state.expectedHead, "discovered", pr.HeadSHA)
+		return runner.PRClosed
+	}
+	if state.externalHead == "" {
+		state.expectedHead = pr.HeadSHA
+	}
 	mon := &mergeMonitor{
-		repo:   repo,
-		prURL:  prURL,
-		poll:   poll,
-		logger: logger,
-		state:  state,
-		onConflict: func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
+		repo:     repo,
+		prURL:    pr.URL,
+		branch:   pr.Branch,
+		poll:     poll,
+		logger:   logger,
+		state:    state,
+		snapshot: runner.FetchPRSnapshot,
+		validateSnapshot: func(snap runner.PRSnapshot) error {
+			head := state.expectedHead
+			if head == "" {
+				// An external head hold permits observation at the discovered SHA.
+				head = pr.HeadSHA
+			}
+			return verifyArchiveSnapshot(pr, snap, head)
+		},
+	}
+	if ownsPR {
+		mon.onConflict = func(ctx context.Context, snap runner.PRSnapshot) conflictAction {
+			if !archiveRepairEligible(pr, snap) {
+				logger.Debug("lifecycle: archive PR is not eligible for conflict repair", "pr_url", pr.URL)
+				return conflictAction{}
+			}
 			action, err := repair.repair(ctx, snap, state)
 			if err != nil && ctx.Err() == nil {
-				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", prURL, "err", err)
+				logger.Warn("lifecycle: archive conflict repair deferred", "pr_url", pr.URL, "err", err)
+			}
+			if action.escalate == conflictUnsafe {
+				action.escalate = ""
 			}
 			// A repair moves the run to archiving; once merge monitoring
 			// resumes it is waiting for the merge again.
@@ -737,22 +857,69 @@ func waitForArchiveMerge(ctx context.Context, repo, prURL string, poll time.Dura
 				traceFrom(ctx).stage(store.StageWaitingMerge)
 			}
 			return action
-		},
-		report: func(ctx context.Context, reason escalationReason) {
-			escalateConflict(ctx, logger, repo, prURL, reason, runner.CommentPR, runner.AddPRLabel)
-		},
-	}
-	// The archive branch name is deterministic but the PR may have been
-	// reused; bind the monitor to the head branch GitHub reports first.
-	mon.snapshot = func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error) {
-		snap, err := runner.FetchPRSnapshot(ctx, repo, prURL)
-		if err == nil && branch == "" && isArchiveBranch(snap.HeadRefName) {
-			branch = snap.HeadRefName
-			mon.branch = branch
 		}
-		return snap, err
+		mon.report = func(ctx context.Context, reason escalationReason) {
+			reportArchiveConflict(ctx, logger, repo, pr, state.expectedHead, reason)
+		}
 	}
 	return mon.run(ctx).toPROutcome()
+}
+
+// archiveRepairEligible checks write admission after the PR identity is verified.
+func archiveRepairEligible(pr github.ArchivePR, snap runner.PRSnapshot) bool {
+	if snap.State != "OPEN" || snap.IsMerged() || !snap.DraftKnown || snap.IsDraft ||
+		!snap.LabelsComplete || automationHeld(snap) {
+		return false
+	}
+	labels, attributed := idleRepairLabels(snap.Labels)
+	// Host publication proves ownership even if applying the attribution label failed.
+	return labels != nil && (pr.PublishedByHost || attributed)
+}
+
+// reportArchiveConflict rechecks admission separately for each escalation write.
+func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, reason escalationReason) {
+	check := func(ctx context.Context) error {
+		snap, err := runner.FetchPRSnapshot(ctx, repo, pr.URL)
+		if err != nil {
+			return err
+		}
+		if err := verifyArchiveSnapshot(pr, snap, head); err != nil {
+			return err
+		}
+		if !archiveRepairEligible(pr, snap) || !snap.Conflicting() {
+			return errors.New("archive PR is no longer eligible for conflict escalation")
+		}
+		return ctx.Err()
+	}
+	if err := check(ctx); err != nil {
+		if ctx.Err() == nil {
+			logger.Warn("lifecycle: archive conflict escalation skipped", "pr_url", pr.URL, "err", err)
+		}
+		return
+	}
+	addLabel := func(ctx context.Context, repo, prURL, label string) error {
+		if err := check(ctx); err != nil {
+			return err
+		}
+		return runner.AddPRLabel(ctx, repo, prURL, label)
+	}
+	escalateConflict(ctx, logger, repo, pr.URL, reason, runner.CommentPR, addLabel)
+}
+
+func verifyArchiveSnapshot(pr github.ArchivePR, snap runner.PRSnapshot, head string) error {
+	switch {
+	case !snap.URLVerified || snap.Number != pr.Number:
+		return fmt.Errorf("%w: expected PR #%d", github.ErrArchivePRIdentity, pr.Number)
+	case !snap.SameRepo || snap.BaseRefName != "main" || snap.HeadRefName != pr.Branch:
+		return fmt.Errorf("%w: expected branch %s in the configured repository targeting main", github.ErrArchivePRIdentity, pr.Branch)
+	case snap.MilestoneNumber != pr.MilestoneNumber:
+		return fmt.Errorf("%w: expected milestone #%d, got #%d", github.ErrArchivePRIdentity, pr.MilestoneNumber, snap.MilestoneNumber)
+	case !strings.EqualFold(snap.HeadSHA, head):
+		return fmt.Errorf("%w: expected head %s, got %q", github.ErrArchivePRIdentity, head, snap.HeadSHA)
+	case !snap.IsMerged() && !snap.IsClosed() && snap.State != "OPEN":
+		return fmt.Errorf("%w: unknown PR state %q", github.ErrArchivePRIdentity, snap.State)
+	}
+	return nil
 }
 
 // changeExistsOnOriginMain reports whether directory openspec/changes/<name>
@@ -786,11 +953,11 @@ func archiveWorktreeName(milestoneNumber int) string {
 
 // run prepares worktree archive-milestone-<M>, runs the archive coder,
 // publishes its branch spec/archive-milestone-<M> as a PR attached to the
-// Milestone, and returns the PR URL. A quota pause keeps the worktree until
+// Milestone, and returns the PR identity. A quota pause keeps the worktree until
 // the archive resumes (see archiveCoderLoop); an archive PR found open after
 // the pause is returned without running the coder again. The worktree is
 // always removed when run returns.
-func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (string, error) {
+func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error) {
 	logger := a.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -803,7 +970,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		return buildArchivePrompt(a.cfg, a.repoRoot, ms, changes)
 	}
 	if _, err := build(changes); err != nil {
-		return "", err
+		return github.ArchivePR{}, err
 	}
 
 	dir, err := a.wm.PrepareNamed(ctx, name)
@@ -819,7 +986,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		}
 	}()
 	if err != nil {
-		return "", fmt.Errorf("prepare worktree %s: %w", name, err)
+		return github.ArchivePR{}, fmt.Errorf("prepare worktree %s: %w", name, err)
 	}
 	logger.Info("prepared archive worktree", "worktree", dir)
 
@@ -835,10 +1002,10 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	}
 	res, err := loop.run(ctx, changes)
 	if err != nil {
-		return "", err
+		return github.ArchivePR{}, err
 	}
-	if res.openPR != "" {
-		logger.Info("reusing archive PR opened during quota pause; not resuming the archive coder", "pr_url", res.openPR)
+	if res.openPR.Number != 0 {
+		logger.Info("reusing archive PR opened during quota pause; not resuming the archive coder", "pr_url", res.openPR.URL)
 		return res.openPR, nil
 	}
 	resp, prompt := res.resp, res.prompt
@@ -849,16 +1016,16 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		"summary", resp.Summary,
 	)
 	if resp.Status != "success" {
-		return "", fmt.Errorf("archive coder status %q: %s", resp.Status, resp.Summary)
+		return github.ArchivePR{}, fmt.Errorf("archive coder status %q: %s", resp.Status, resp.Summary)
 	}
 	if got := strings.TrimSpace(deref(resp.Branch)); got != "" && got != branch {
-		return "", fmt.Errorf("archive coder used branch %q, want %q", got, branch)
+		return github.ArchivePR{}, fmt.Errorf("archive coder used branch %q, want %q", got, branch)
 	}
 	// Verify the actual checkout is the archive branch, origin is the
 	// configured repository and any coder-supplied PR matches before any
 	// GitHub write or wait.
 	if ctx.Err() != nil {
-		return "", fmt.Errorf("archive publication: %w", ctx.Err())
+		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", ctx.Err())
 	}
 	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
 		Repo:    a.cfg.Repo,
@@ -867,7 +1034,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		PRURL:   deref(resp.PRUrl),
 	})
 	if err != nil {
-		return "", fmt.Errorf("refusing archive publication: %w", err)
+		return github.ArchivePR{}, fmt.Errorf("refusing archive publication: %w", err)
 	}
 	// Publish only a head that merges cleanly with refreshed main; a
 	// confirmed conflict goes back to the archive coder first.
@@ -875,36 +1042,51 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))
+	var supplied github.ArchivePR
 	if suppliedPR != nil {
+		supplied = github.ArchivePR{
+			URL: suppliedPR.URL, Number: suppliedPR.Number, Branch: branch, HeadSHA: checkout.HeadSHA, MilestoneNumber: ms.Number,
+		}
+		snap, err := runner.FetchPRSnapshot(ctx, a.cfg.Repo, supplied.URL)
+		if err != nil {
+			return github.ArchivePR{}, err
+		}
+		if err := verifyArchiveSnapshot(supplied, snap, checkout.HeadSHA); err != nil {
+			return github.ArchivePR{}, err
+		}
+		if !archiveRepairEligible(supplied, snap) {
+			return supplied, nil
+		}
 		if !repairer.trackPR(a.registry, suppliedPR.URL, checkout.HeadSHA) {
-			return "", fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", suppliedPR.URL)
+			return github.ArchivePR{}, fmt.Errorf("cannot acquire verified archive PR %s for conflict checks", suppliedPR.URL)
 		}
 		watchedPR = suppliedPR.URL
 	}
 	switch gate := repairer.ensureClean(ctx, nil); gate {
 	case gateClean, gateRepaired:
 	case gateCanceled:
-		return "", fmt.Errorf("archive publication: %w", context.Canceled)
+		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", context.Canceled)
 	case gatePaused:
-		return "", fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
+		return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped by provider quota; milestone stays open: %w", errProviderPaused)
 	case gateHeadUnconfirmed:
-		return "", fmt.Errorf("archive publication: %w", errPreviousPRHead)
+		return github.ArchivePR{}, fmt.Errorf("archive publication: %w", errPreviousPRHead)
 	case gateEnded:
-		return "", fmt.Errorf("archive PR %s reached a terminal state: %s", suppliedPR.URL, repairer.ended)
+		return github.ArchivePR{}, fmt.Errorf("archive PR %s reached a terminal state: %s", suppliedPR.URL, repairer.ended)
 	default:
 		if repairer.failure == conflictIneligible && repairer.staleErr != nil {
 			// The milestone changed while the repair was paused: nothing is
 			// reported and the cause keeps its closure semantics.
-			return "", fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
+			return github.ArchivePR{}, fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
 		}
 		if suppliedPR != nil {
-			escalateConflict(ctx, logger, a.cfg.Repo, suppliedPR.URL, repairer.failure, runner.CommentPR, runner.AddPRLabel)
+			reportArchiveConflict(ctx, logger, a.cfg.Repo, supplied, repairer.expectedHead, repairer.failure)
 		}
-		return "", fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
+		return github.ArchivePR{}, fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
 	}
 	if suppliedPR != nil {
 		logger.Info("verified archive PR reported by coder", "pr_url", suppliedPR.URL, "head", checkout.HeadSHA)
-		return suppliedPR.URL, nil
+		supplied.HeadSHA = repairer.head
+		return supplied, nil
 	}
 
 	prURL, err := runner.PublishPR(ctx, runner.PublishOptions{
@@ -924,13 +1106,19 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		Logger:        logger,
 	})
 	if err != nil {
-		return "", fmt.Errorf("publish archive PR: %w", err)
+		return github.ArchivePR{}, fmt.Errorf("publish archive PR: %w", err)
+	}
+	_, number, err := runner.ParsePRURL(prURL)
+	if err != nil {
+		return github.ArchivePR{}, fmt.Errorf("parse published archive PR: %w", err)
 	}
 	if !repairer.trackPR(a.registry, prURL, repairer.head) {
-		return "", fmt.Errorf("cannot acquire published archive PR %s for monitoring", prURL)
+		return github.ArchivePR{}, fmt.Errorf("cannot acquire published archive PR %s for monitoring", prURL)
 	}
 	watchedPR = prURL
-	return prURL, nil
+	return github.ArchivePR{
+		URL: prURL, Number: number, Branch: branch, HeadSHA: repairer.head, MilestoneNumber: ms.Number, PublishedByHost: true,
+	}, nil
 }
 
 // newCoder returns the archive coder subprocess using the configured coder
@@ -985,7 +1173,7 @@ type archiveCoderLoop struct {
 type archiveCoderResult struct {
 	resp   *runner.CoderResult
 	prompt string
-	openPR string
+	openPR github.ArchivePR
 }
 
 func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCoderResult, error) {
@@ -1023,7 +1211,7 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		if err != nil {
 			return archiveCoderResult{}, fmt.Errorf("recheck milestone after quota pause: %w", err)
 		}
-		if plan.openPR != "" {
+		if plan.openPR.Number != 0 {
 			return archiveCoderResult{openPR: plan.openPR}, nil
 		}
 		if len(plan.changes) == 0 {
@@ -1059,8 +1247,8 @@ func archiveRepairRevalidator(resume archiveResumeFunc) func(ctx context.Context
 			return ctx.Err()
 		case err != nil:
 			return fmt.Errorf("%w: recheck milestone: %w", errImplementationStale, err)
-		case plan.openPR != "":
-			return fmt.Errorf("%w: archive PR %s is already open", errImplementationStale, plan.openPR)
+		case plan.openPR.Number != 0:
+			return fmt.Errorf("%w: archive PR %s is already open", errImplementationStale, plan.openPR.URL)
 		case len(plan.changes) == 0:
 			return fmt.Errorf("%w: %w", errImplementationStale, errArchiveNotNeeded)
 		}

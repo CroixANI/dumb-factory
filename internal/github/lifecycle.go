@@ -250,17 +250,29 @@ func ParseArchiveBranch(branch string) int {
 }
 
 var archiveRepoFullName = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+var archiveHeadSHA = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+// ArchivePR identifies an archive pull request and the head selected for monitoring.
+type ArchivePR struct {
+	URL             string
+	Number          int
+	Branch          string
+	HeadSHA         string
+	MilestoneNumber int
+	// PublishedByHost records a successful publication by the current archive run.
+	PublishedByHost bool
+}
 
 // ErrArchivePRIdentity reports a confirmed identity mismatch or multiple
 // matching archive PRs. The current archive attempt must stop.
 var ErrArchivePRIdentity = errors.New("archive pull request identity conflict")
 
-// FindOpenArchivePR returns the URL of the verified open archive PR for the
-// milestone, or "" when no candidate exists. Every page is fetched. Missing
+// FindOpenArchivePR returns the verified open archive PR for the
+// milestone, or a zero ArchivePR when no candidate exists. Every page is fetched. Missing
 // facts return ErrIncomplete and confirmed conflicts return ErrArchivePRIdentity.
-func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (string, error) {
+func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (ArchivePR, error) {
 	if milestoneNumber <= 0 {
-		return "", fmt.Errorf("invalid archive milestone number %d", milestoneNumber)
+		return ArchivePR{}, fmt.Errorf("invalid archive milestone number %d", milestoneNumber)
 	}
 	branch := ArchiveBranchName(milestoneNumber)
 	repository := owner + "/" + repo
@@ -269,6 +281,7 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 	// Keep an explicit null repository distinct from an omitted field.
 	type ref struct {
 		Ref  string          `json:"ref"`
+		SHA  string          `json:"sha"`
 		Repo json.RawMessage `json:"repo"`
 	}
 	type repoIdentity struct {
@@ -283,9 +296,9 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 		Milestone json.RawMessage `json:"milestone"`
 	}](ctx, path)
 	if err != nil {
-		return "", fmt.Errorf("list archive PRs: %w", err)
+		return ArchivePR{}, fmt.Errorf("list archive PRs: %w", err)
 	}
-	var found string
+	var found ArchivePR
 	var incomplete error
 	for _, pr := range prs {
 		if pr.Head.Ref == "" {
@@ -296,7 +309,7 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 			continue
 		}
 		if string(pr.Head.Repo) == "null" {
-			return "", fmt.Errorf("archive PR #%d for %s: head repository was deleted: %w", pr.Number, branch, ErrArchivePRIdentity)
+			return ArchivePR{}, fmt.Errorf("archive PR #%d for %s: head repository was deleted: %w", pr.Number, branch, ErrArchivePRIdentity)
 		}
 		var headRepo repoIdentity
 		if err := json.Unmarshal(pr.Head.Repo, &headRepo); err != nil || !archiveRepoFullName.MatchString(headRepo.FullName) {
@@ -317,6 +330,7 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 		urlRepo, hasPullPath := strings.CutSuffix(pr.HTMLURL, "/pull/"+strconv.Itoa(pr.Number))
 		urlMatches := hasPullPath && strings.EqualFold(urlRepo, "https://github.com/"+repository)
 		var problem string
+		head := strings.ToLower(pr.Head.SHA)
 		switch {
 		case pr.State != "" && pr.State != "open":
 			problem = "expected open state"
@@ -333,19 +347,19 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 		case pr.Number > 0 && pr.HTMLURL != "" && !urlMatches:
 			problem = "pull request URL does not match the repository and number"
 		case pr.State == "" || pr.Base.Ref == "" || !baseRepoKnown ||
-			milestoneErr != nil || milestone.Number <= 0 || pr.Number == 0 || pr.HTMLURL == "":
+			milestoneErr != nil || milestone.Number <= 0 || pr.Number == 0 || pr.HTMLURL == "" || !archiveHeadSHA.MatchString(head):
 			incomplete = fmt.Errorf("archive PR #%d for %s: missing or invalid identity fields: %w", pr.Number, branch, ErrIncomplete)
 			continue
-		case found != "":
+		case found.Number != 0:
 			problem = "multiple matching pull requests"
 		}
 		if problem != "" {
-			return "", fmt.Errorf("archive PR #%d for %s: %s: %w", pr.Number, branch, problem, ErrArchivePRIdentity)
+			return ArchivePR{}, fmt.Errorf("archive PR #%d for %s: %s: %w", pr.Number, branch, problem, ErrArchivePRIdentity)
 		}
-		found = pr.HTMLURL
+		found = ArchivePR{URL: pr.HTMLURL, Number: pr.Number, Branch: branch, HeadSHA: head, MilestoneNumber: milestoneNumber}
 	}
 	if incomplete != nil {
-		return "", incomplete
+		return ArchivePR{}, incomplete
 	}
 	return found, nil
 }
