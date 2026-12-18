@@ -188,6 +188,17 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	res, parseErr := parseHarnessOutput(run, ParseReviewOutput)
 	logPath := run.finish(parseErr)
 
+	// Verified quota failures take precedence over generic exit and parse
+	// errors so callers can pause the provider instead of retrying.
+	if runCtx.Err() == nil {
+		if qe := detectQuota(inv.provider, "reviewer", run, time.Now()); qe != nil {
+			qe.LogFile = logPath
+			logger.Warn("reviewer quota reached", "provider", qe.Provider, "reason", qe.Reason,
+				"reset_known", qe.ResetKnown(), "reset_at", qe.ResetAt, "log_file", logPath)
+			return nil, qe
+		}
+	}
+
 	if run.runErr != nil {
 		if errors.Is(runCtx.Err(), context.DeadlineExceeded) {
 			return nil, fmt.Errorf("reviewer %s timed out after %s (log=%s): %w", inv.binary, ReviewerTimeout, logPath, run.runErr)

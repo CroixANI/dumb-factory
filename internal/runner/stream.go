@@ -292,6 +292,7 @@ type claudeDecoder struct {
 	oversize  bool
 	turn      int
 	lastMsgID string
+	rateLimit quotaSignal
 }
 
 func (d *claudeDecoder) line(b []byte) {
@@ -308,6 +309,10 @@ func (d *claudeDecoder) line(b []byte) {
 	case "result":
 		d.results++
 		d.payload = append(d.payload[:0], b...)
+	case "rate_limit_event":
+		if sig, ok := decodeClaudeRateLimit(b); ok {
+			d.rateLimit = sig
+		}
 	case "system":
 		if ev.Subtype == "init" {
 			d.progress.emit("started", d.turn)
@@ -356,6 +361,8 @@ func (d *claudeDecoder) result() ([]byte, bool, error) {
 }
 
 func (d *claudeDecoder) metrics() Metrics { return Metrics{} }
+
+func (d *claudeDecoder) quotaSignal() quotaSignal { return d.rateLimit }
 
 // codexDecoder reads `codex exec --json` progress and usage. The final
 // payload always comes from the -o output file.
