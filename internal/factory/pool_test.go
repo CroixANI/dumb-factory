@@ -595,7 +595,7 @@ esac
 			})
 			p.Merged = make(map[int]int)
 			p.FetchIssues = func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
-				return github.NextWorkableIssues(ctx, "o", "r", github.FilterOptions{Merged: p.Merged, Exclude: exclude, Logger: p.Logger}, limit)
+				return SelectIssues(ctx, GitHubIssues{Owner: "o", Repo: "r"}, SelectOptions{Repo: "o/r", Merged: p.Merged, Exclude: exclude, Logger: p.Logger}, limit)
 			}
 			p.Run(ctx)
 			if ctx.Err() != context.Canceled {
