@@ -24,6 +24,8 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 	if err != nil {
 		t.Skip("git not available")
 	}
+	// Simulate Git's environment in a hook with a disposable path.
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "inherited.git"))
 
 	const httpsOrigin = "https://github.com/o/r.git"
 	const sshOrigin = "git@github.com:O/R.git"
@@ -34,6 +36,7 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 		noCheckout  bool
 		fetchURLs   []string
 		pushURLs    []string
+		pushRewrite string
 		wantFailure string
 	}{
 		{name: "missing checkout", noCheckout: true, wantFailure: "resolve Git worktree root"},
@@ -41,8 +44,9 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 		{name: "wrong checkout", fetchURLs: []string{wrongOrigin}, pushURLs: []string{sshOrigin}, wantFailure: "origin fetch URL does not match"},
 		{name: "additional fetch URL", fetchURLs: []string{httpsOrigin, wrongOrigin}, pushURLs: []string{sshOrigin}, wantFailure: "origin fetch URL does not match"},
 		{name: "additional push URL", fetchURLs: []string{httpsOrigin}, pushURLs: []string{sshOrigin, wrongOrigin}, wantFailure: "origin push URL does not match"},
+		{name: "rewritten push URL", fetchURLs: []string{httpsOrigin}, pushRewrite: wrongOrigin, wantFailure: "origin push URL does not match"},
 		{name: "malformed URL", fetchURLs: []string{malformedOrigin}, wantFailure: "origin fetch URL must identify a repository on github.com"},
-		{name: "matching URLs from a subdirectory", fetchURLs: []string{httpsOrigin}, pushURLs: []string{sshOrigin}},
+		{name: "matching origin from a dirty detached checkout subdirectory", fetchURLs: []string{httpsOrigin}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -51,16 +55,30 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 			if err := os.MkdirAll(cwd, 0o700); err != nil {
 				t.Fatal(err)
 			}
-			t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
-			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-			t.Setenv("GIT_CEILING_DIRECTORIES", dir)
+			env := startupGitEnv(dir)
+			fixtureGit := func(args ...string) {
+				t.Helper()
+				cmd := exec.Command(gitPath, args...) //nolint:gosec // local fixture git
+				cmd.Dir, cmd.Env = checkout, env
+				if out, err := cmd.CombinedOutput(); err != nil {
+					t.Fatalf("fixture git %s: %v\n%s", args[0], err, out)
+				}
+			}
 			if !tc.noCheckout {
-				gitFixture(t, checkout, "init", "-q", "-b", "main")
+				fixtureGit("init", "-q", "-b", "main", "--template=")
 				for _, url := range tc.fetchURLs {
-					gitFixture(t, checkout, "config", "--add", "remote.origin.url", url)
+					fixtureGit("config", "--add", "remote.origin.url", url)
 				}
 				for _, url := range tc.pushURLs {
-					gitFixture(t, checkout, "config", "--add", "remote.origin.pushurl", url)
+					fixtureGit("config", "--add", "remote.origin.pushurl", url)
+				}
+				if tc.pushRewrite != "" {
+					fixtureGit("config", "url."+tc.pushRewrite+".pushInsteadOf", httpsOrigin)
+				}
+				if tc.wantFailure == "" {
+					fixtureGit("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "Fixture", "--allow-empty")
+					fixtureGit("switch", "-q", "--detach")
+					writeFixture(t, checkout, "uncommitted.txt", "fixture\n")
 				}
 			}
 
@@ -69,10 +87,15 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 if [ "$1" = -C ]; then dir=$2; shift 2; else dir=$PWD; fi
 printf '%s\n' "git $*" >> "$STARTUP_CALLS"
 case "$*" in
-  "rev-parse --show-toplevel"|"remote get-url --all origin"|"remote get-url --push --all origin"|"worktree prune")
-    exec "$STARTUP_GIT" -C "$dir" "$@" ;;
+  "rev-parse --show-toplevel") ;;
+  "remote get-url --all origin"|"remote get-url --push --all origin"|"worktree prune")
+    if [ ! "$dir" -ef "$STARTUP_ROOT" ]; then
+      echo "unexpected git directory: $dir" >> "$STARTUP_CALLS"
+      exit 1
+    fi ;;
+  *) exit 1 ;;
 esac
-exit 1
+exec "$STARTUP_GIT" -C "$dir" "$@"
 `)
 			writeStartupStub(t, dir, "gh", `
 printf '%s\n' "gh $1 $2" >> "$STARTUP_CALLS"
@@ -89,10 +112,11 @@ esac
 			defer cancel()
 			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$") //nolint:gosec // re-executes the test binary
 			cmd.Dir = cwd
-			cmd.Env = append(os.Environ(),
+			cmd.Env = append(env,
 				"STARTUP_CONFIG="+filepath.Join(dir, "config.json"),
 				"STARTUP_CALLS="+callsPath,
 				"STARTUP_GIT="+gitPath,
+				"STARTUP_ROOT="+checkout,
 				"PATH="+dir,
 				"XDG_STATE_HOME="+state,
 				"XDG_CACHE_HOME="+cache,
@@ -143,6 +167,22 @@ esac
 			}
 		})
 	}
+}
+
+// Isolate fixture and child Git commands from caller repositories and config.
+func startupGitEnv(ceiling string) []string {
+	var env []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "GIT_") {
+			env = append(env, entry)
+		}
+	}
+	return append(env,
+		"GIT_CONFIG_GLOBAL="+os.DevNull,
+		"GIT_CONFIG_NOSYSTEM=1",
+		"GIT_CEILING_DIRECTORIES="+ceiling,
+		"GIT_ALLOW_PROTOCOL=",
+	)
 }
 
 func writeStartupStub(t *testing.T, dir, name, script string) {

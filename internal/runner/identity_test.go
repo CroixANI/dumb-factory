@@ -2,14 +2,16 @@ package runner
 
 import (
 	"context"
-	"dumb-factory/internal/hostcmd"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 func TestValidateBranchName(t *testing.T) {
@@ -60,6 +62,43 @@ func TestParseGitHubRemote(t *testing.T) {
 		if got, err := ParseGitHubRemote(in); err == nil {
 			t.Errorf("ParseGitHubRemote(%q) = %q, want error", in, got)
 		}
+	}
+}
+
+func TestVerifyRepositoryDiagnostics(t *testing.T) {
+	const secret = "fixture-secret"
+	gitErr := errors.New("git stderr: " + secret)
+	timeoutErr := fmt.Errorf("%w: %w: %s", hostcmd.ErrTimeout, context.DeadlineExceeded, secret)
+	root := t.TempDir()
+	for _, tc := range []struct {
+		name, command, output, want string
+		gitErr, cause               error
+	}{
+		{name: "relative worktree root", command: "rev-parse --show-toplevel", output: secret, want: "missing absolute worktree root"},
+		{name: "root error", command: "rev-parse --show-toplevel", gitErr: gitErr, want: "resolve Git worktree root"},
+		{name: "fetch URL timeout", command: "remote get-url --all origin", gitErr: timeoutErr, want: "read origin fetch URLs", cause: context.DeadlineExceeded},
+		{name: "push URL error", command: "remote get-url --push --all origin", gitErr: gitErr, want: "read origin push URLs"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			installFakes(t, nil, &fakeRunner{respond: func(args []string) (string, error) {
+				command := strings.Join(args[2:], " ")
+				switch command {
+				case tc.command:
+					return tc.output, tc.gitErr
+				case "rev-parse --show-toplevel":
+					return root, nil
+				default:
+					return "https://github.com/o/r.git", nil
+				}
+			}})
+			got, err := VerifyRepository(context.Background(), root, "o/r")
+			if got != "" || err == nil || !strings.Contains(err.Error(), tc.want) || strings.Contains(err.Error(), secret) {
+				t.Fatalf("VerifyRepository = %q, %v; want a redacted %q error", got, err, tc.want)
+			}
+			if tc.cause != nil && !errors.Is(err, tc.cause) {
+				t.Errorf("error = %v; want cause %v", err, tc.cause)
+			}
+		})
 	}
 }
 
