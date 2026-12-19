@@ -7,9 +7,9 @@ import (
 	"net/url"
 	"strings"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
-	"dumb-factory/internal/runner"
 )
 
 // reportExternalConflict reports an external change at the observed head. A
@@ -43,8 +43,8 @@ const agentLabelPrefix = "agent:"
 // tracked reports whether the listing identifies a Ready factory PR to check.
 func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 	if !pr.DraftKnown || pr.Draft || !strings.EqualFold(pr.HeadRepo, c.repo) ||
-		pr.BaseRef != "main" || !runner.IsFullCommitSHA(pr.HeadSHA) ||
-		runner.ValidateBranchName(pr.HeadRef) != nil || automationHeld(pr) ||
+		pr.BaseRef != "main" || !git.IsFullCommitSHA(pr.HeadSHA) ||
+		git.ValidateBranchName(pr.HeadRef) != nil || automationHeld(pr) ||
 		!idleArchiveMatchesMilestone(pr.HeadRef, pr.MilestoneNumber) {
 		return false
 	}
@@ -56,7 +56,7 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 func matchesLivePRSource(repo string, number int, branch string, snap github.PRSnapshot) bool {
 	return snap.URLVerified && snap.Number == number && matchesIdlePR(repo, number, snap.URL) &&
 		strings.EqualFold(snap.State, "OPEN") && !snap.IsMerged() &&
-		snap.SameRepo && branch != "" && snap.HeadRefName == branch && runner.IsFullCommitSHA(snap.HeadSHA)
+		snap.SameRepo && branch != "" && snap.HeadRefName == branch && git.IsFullCommitSHA(snap.HeadSHA)
 }
 
 // eligibleForIdleRepair checks repair eligibility for a PR with a confirmed source.

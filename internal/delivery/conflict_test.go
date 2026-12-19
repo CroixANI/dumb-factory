@@ -93,8 +93,8 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 			}
 			return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: headRef, Conflict: e.conflicts[headRef]}, nil
 		},
-		verifyCheckout: func(context.Context, string, string, string) (runner.VerifiedCheckout, error) {
-			return runner.VerifiedCheckout{Branch: e.coderBranch, HeadSHA: e.head}, nil
+		verifyCheckout: func(context.Context, string, string, string) (git.VerifiedCheckout, error) {
+			return git.VerifiedCheckout{Branch: e.coderBranch, HeadSHA: e.head}, nil
 		},
 		snapshot: func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 			e.log("snapshot")

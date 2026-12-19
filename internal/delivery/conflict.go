@@ -153,8 +153,8 @@ type conflictRepairer struct {
 	syncMain func(ctx context.Context, workDir string) error
 	// check runs the merge check of headRef (git.CheckMerge).
 	check func(ctx context.Context, workDir, headRef string) (git.MergeCheck, error)
-	// verifyCheckout verifies the clean branch checkout (runner.VerifyCheckout).
-	verifyCheckout func(ctx context.Context, workDir, repo, branch string) (runner.VerifiedCheckout, error)
+	// verifyCheckout verifies the clean branch checkout (git.VerifyCheckout).
+	verifyCheckout func(ctx context.Context, workDir, repo, branch string) (git.VerifiedCheckout, error)
 	// verifyResolution checks the coder's resolution
 	// (git.VerifyConflictResolution).
 	verifyResolution func(ctx context.Context, workDir, oldHead, base, newHead string) error
@@ -173,7 +173,7 @@ type conflictRepairer struct {
 	waitProvider func(ctx context.Context, provider string) error
 	// verifyRepair verifies that the retained worktree still holds the repair:
 	// the branch, origin and a tip that contains the head the repair started
-	// from, with any merge in progress tolerated (runner.VerifyRepairCheckout).
+	// from, with any merge in progress tolerated (git.VerifyRepairCheckout).
 	// Nil skips the check.
 	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
 	// snapshot reads the published PR just before writes and after pauses
@@ -715,11 +715,11 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 			return git.SyncOriginMain(ctx, dir, logger)
 		},
 		check:            git.CheckMerge,
-		verifyCheckout:   runner.VerifyCheckout,
+		verifyCheckout:   git.VerifyCheckout,
 		verifyResolution: git.VerifyConflictResolution,
 		push:             runner.PushBranch,
 		newCoder:         newCoder,
-		verifyRepair:     runner.VerifyRepairCheckout,
+		verifyRepair:     git.VerifyRepairCheckout,
 		snapshot:         github.FetchPRSnapshot,
 	}
 }
@@ -806,7 +806,7 @@ type conflictReporter func(ctx context.Context, pr publishedPR, head string, rea
 
 func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
 	return func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool {
-		if !runner.IsFullCommitSHA(head) || reason == prWriteBlocked {
+		if !git.IsFullCommitSHA(head) || reason == prWriteBlocked {
 			return false
 		}
 		check := pr.escalationCheck(w.snapshot, head, reason == conflictUnsafe)

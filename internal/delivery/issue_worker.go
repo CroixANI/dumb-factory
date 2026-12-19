@@ -348,7 +348,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		logger: logger,
 		state:  repairer.prRepairState,
 		checkoutHead: func(ctx context.Context) (string, error) {
-			co, err := runner.VerifyCheckout(ctx, dir, repo, branch)
+			co, err := git.VerifyCheckout(ctx, dir, repo, branch)
 			return co.HeadSHA, err
 		},
 		snapshot:   github.FetchPRSnapshot,
@@ -425,7 +425,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		addLabel: runner.AddPRLabelIf,
 		push:     runner.PushBranch,
 		checkoutHead: func(ctx context.Context, repo, workDir, branch string) (string, error) {
-			co, err := runner.VerifyCheckout(ctx, workDir, repo, branch)
+			co, err := git.VerifyCheckout(ctx, workDir, repo, branch)
 			return co.HeadSHA, err
 		},
 		coderProvider: w.cfg.Coder.ResolvedCoder().Provider,

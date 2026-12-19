@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"dumb-factory/internal/runner"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
 )
 
@@ -221,7 +221,7 @@ func TestStartupHelperProcess(t *testing.T) {
 func TestStartupRepositoryCheckCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := runner.VerifyRepository(ctx, t.TempDir(), "o/r"); !errors.Is(err, context.Canceled) {
+	if _, err := git.VerifyRepository(ctx, t.TempDir(), "o/r"); !errors.Is(err, context.Canceled) {
 		t.Errorf("verify repository with canceled context: %v", err)
 	}
 }

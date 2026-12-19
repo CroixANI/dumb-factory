@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -16,7 +17,7 @@ import (
 // and is covered by TestPublicationMatrix.
 func TestPublishSuppliedPR(t *testing.T) {
 	supplied := &runner.PRInfo{URL: testPRURL, Number: 9, IsDraft: true}
-	checkout := runner.VerifiedCheckout{Branch: "feat/issue-7-x", HeadSHA: publishedSHA(0)}
+	checkout := git.VerifiedCheckout{Branch: "feat/issue-7-x", HeadSHA: publishedSHA(0)}
 
 	for _, conflict := range []bool{false, true} {
 		e := newRepairEnv(publishedSHA(0))

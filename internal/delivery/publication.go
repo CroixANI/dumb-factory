@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -33,7 +34,7 @@ type publishRequest struct {
 	registry *prRegistry
 	// checkout and supplied come from runner.VerifyPublication. supplied is nil
 	// when the host has to create the PR.
-	checkout runner.VerifiedCheckout
+	checkout git.VerifiedCheckout
 	supplied *runner.PRInfo
 	// draft is the stage of a host-created PR, which is also required of a
 	// supplied one by verification. A supplied PR is gated at the stage in
