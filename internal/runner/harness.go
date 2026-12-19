@@ -104,8 +104,11 @@ type harnessRun struct {
 	// drainIncomplete reports that an output pipe was closed by force before EOF
 	// (a child held it past the wait delay), whatever the exit status says.
 	drainIncomplete bool
-	startedAt       time.Time
-	elapsed         time.Duration
+	// notStarted reports that the process was never started (the executable is
+	// missing or not runnable), so nothing of the call ever ran.
+	notStarted bool
+	startedAt  time.Time
+	elapsed    time.Duration
 
 	transcript *transcript
 	role       string
@@ -151,6 +154,10 @@ func (r *harnessRun) finish(parseErr error) string {
 // harnessWaitDelay bounds the wait for output pipes after the harness exits or
 // is killed. It is a variable so tests can lower it.
 var harnessWaitDelay = hostcmd.DefaultWaitDelay
+
+// newHarnessCommand builds the subprocess of a run. Tests replace it to inject
+// a cancellation that reports success.
+var newHarnessCommand = harnessCommand
 
 // harnessCommand builds the subprocess for inv. Claude and Codex read the
 // prompt from stdin. Inline agy requires a value for -p, so it receives the whole
@@ -202,7 +209,7 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	if logger == nil {
 		logger = slog.Default()
 	}
-	cmd := harnessCommand(ctx, inv, prompt, workDir)
+	cmd := newHarnessCommand(ctx, inv, prompt, workDir)
 
 	startedAt := time.Now()
 	tr.writeHeader(startedAt, inv.binary, workDir, inv.args)
@@ -242,13 +249,22 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 
 	runErr := runHarnessCommand(ctx, cmd)
 	close(done)
+	drainIncomplete := stdoutSink.incomplete.Load() || stderrSink.incomplete.Load()
+	// exec itself reports a forced pipe close only for a command that
+	// otherwise succeeded, and a cancellation that raced with a successful exit
+	// hides even that: a child may still hold the pipes and write in the working
+	// directory, so such a run is never a success.
+	if runErr == nil && drainIncomplete {
+		runErr = fmt.Errorf("%s output pipes were closed by force before EOF, a child may still run: %w", role, exec.ErrWaitDelay)
+	}
 
 	res := &harnessRun{
 		stdout:          stdoutBuf.Bytes(),
 		stderr:          stderrBuf.Bytes(),
 		runErr:          runErr,
 		startedAt:       startedAt,
-		drainIncomplete: stdoutSink.incomplete.Load() || stderrSink.incomplete.Load(),
+		drainIncomplete: drainIncomplete,
+		notStarted:      runErr != nil && cmd.Process == nil,
 		elapsed:         time.Since(startedAt),
 		transcript:      tr,
 		role:            role,

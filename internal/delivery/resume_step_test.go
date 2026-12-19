@@ -46,6 +46,9 @@ type fakeResumeCheckpoint struct {
 	started           []ResumeDecision
 	done              []ResumeStepResult
 	startErr, doneErr error
+	// onStart runs after the intent was saved, like a change that lands
+	// while the step prepares its checkout.
+	onStart func()
 }
 
 func (c *fakeResumeCheckpoint) StepStarted(_ context.Context, d ResumeDecision) error {
@@ -55,6 +58,9 @@ func (c *fakeResumeCheckpoint) StepStarted(_ context.Context, d ResumeDecision) 
 		return c.startErr
 	}
 	c.started = append(c.started, d)
+	if c.onStart != nil {
+		c.onStart()
+	}
 	return nil
 }
 
@@ -261,7 +267,7 @@ func TestResumeStepFixLegacyRound1(t *testing.T) {
 	if len(dirs) != 1 || dirs[0] != f.wtPath() {
 		t.Errorf("coder ran in %v, want the resume worktree", dirs)
 	}
-	if res.Retained != nil || len(f.cp.started) != 1 || len(f.cp.done) != 1 || f.cp.done[0].FixSHA != res.FixSHA || f.auths != 2 {
+	if res.Retained != nil || len(f.cp.started) != 1 || len(f.cp.done) != 1 || f.cp.done[0].FixSHA != res.FixSHA || f.auths != 3 {
 		t.Errorf("retained=%v started=%d done=%d authorizations=%d", res.Retained, len(f.cp.started), len(f.cp.done), f.auths)
 	}
 }
@@ -498,7 +504,7 @@ func TestResumeStepFixQuotaPauseKeepsRoundWorktreeAndEdits(t *testing.T) {
 			})
 			res := f.run(context.Background())
 			wantOutcome(t, res, ResumeStepDone, "")
-			if res.Calls != 2 || res.Waits != 1 || f.waits != 1 || f.auths != 3 {
+			if res.Calls != 2 || res.Waits != 1 || f.waits != 1 || f.auths != 4 {
 				t.Fatalf("calls=%d waits=%d provider waits=%d authorizations=%d", res.Calls, res.Waits, f.waits, f.auths)
 			}
 			if dirs[0] != dirs[1] || res.Round != 1 || len(f.cp.started) != 1 {
@@ -530,7 +536,7 @@ func TestResumeStepStandalonePauseRetainsPartialFix(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(f.wtPath(), "partial.txt")); err != nil {
 		t.Errorf("partial edits lost: %v", err)
 	}
-	if f.auths != 1 || len(f.cp.done) != 0 || len(f.cp.started) != 1 {
+	if f.auths != 2 || len(f.cp.done) != 0 || len(f.cp.started) != 1 {
 		t.Errorf("authorizations=%d started=%d done=%d; a pause keeps the intent and saves no result", f.auths, len(f.cp.started), len(f.cp.done))
 	}
 	f.assertNothingPublished()
@@ -559,7 +565,7 @@ func TestResumeStepPauseThenDriftStopsWithoutRepeatingTheCall(t *testing.T) {
 		return nil, quotaErr(time.Time{})
 	})
 	f.authorize = func(n int) (ResumeDecision, error) {
-		if n == 1 {
+		if n <= 2 { // the start and the first dispatch
 			return f.in.Decision, nil
 		}
 		d := f.in.Decision
@@ -586,13 +592,13 @@ func TestResumeStepPauseRevalidationRetriesUnreadableState(t *testing.T) {
 		return fixSuccess()
 	})
 	f.authorize = func(n int) (ResumeDecision, error) {
-		if n == 2 || n == 3 {
+		if n == 3 || n == 4 {
 			return ResumeDecision{}, errors.New("gh is down")
 		}
 		return f.in.Decision, nil
 	}
 	wantOutcome(t, f.run(context.Background()), ResumeStepDone, "")
-	if f.auths != 5 || f.coder.calls() != 2 {
+	if f.auths != 6 || f.coder.calls() != 2 {
 		t.Errorf("authorizations=%d coder calls=%d", f.auths, f.coder.calls())
 	}
 }
@@ -730,7 +736,7 @@ func TestResumeStepAuthorizationLostAfterTheFix(t *testing.T) {
 		return fixSuccess()
 	})
 	f.authorize = func(n int) (ResumeDecision, error) {
-		if n == 1 {
+		if n <= 2 { // the start and the first dispatch
 			return f.in.Decision, nil
 		}
 		return ResumeDecision{}, &ResumeRefusal{Code: ResumeRefusedHumanHold, Detail: "needs-human-review label is present"}
@@ -928,7 +934,7 @@ func TestResumeStepRetainsWhenAWriterMayStillRun(t *testing.T) {
 			if res.Retained == nil || res.Retained.Path != f.wtPath() || res.Retained.Unproven {
 				t.Fatalf("retained = %v", res.Retained)
 			}
-			if f.coder.calls() != 1 || f.waits != 0 || f.auths != 1 || len(f.cp.done) != 0 {
+			if f.coder.calls() != 1 || f.waits != 0 || f.auths != 2 || len(f.cp.done) != 0 {
 				t.Errorf("calls=%d waits=%d authorizations=%d done=%d; want no retry, wait or revalidation", f.coder.calls(), f.waits, f.auths, len(f.cp.done))
 			}
 			if res.FixSHA != "" {

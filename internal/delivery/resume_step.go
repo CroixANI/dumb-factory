@@ -347,21 +347,22 @@ func (s *ResumeStep) strict(ctx context.Context, in ResumeStepInput, wt *git.Bra
 	return nil
 }
 
-// verifyClean is VerifyCheckout plus a cleanliness check that does not depend on
-// the user's or the repository's git configuration: VerifyCheckout reads plain
-// `git status`, which status.showUntrackedFiles=no turns blind to untracked
-// source. Untracked and ignored files all count, as they do for Release.
+// verifyClean is VerifyCheckout plus the cleanliness check Release applies,
+// which does not depend on the user's or the repository's git configuration:
+// VerifyCheckout reads plain `git status`, which status.showUntrackedFiles=no
+// turns blind to untracked source and which never shows a tracked file edited
+// under assume-unchanged or skip-worktree. Untracked, ignored and hidden files
+// all count.
 func (s *ResumeStep) verifyClean(ctx context.Context, in ResumeStepInput, wt *git.BranchWorktree) (git.VerifiedCheckout, error) {
 	co, err := s.checker().VerifyCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch)
 	if err != nil {
 		return co, err
 	}
-	out, err := s.gitRun(ctx, wt.Path(), "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")
-	switch {
+	switch reason, err := s.checker().UncommittedWork(ctx, wt.Path()); {
 	case err != nil:
 		return co, fmt.Errorf("read the checkout status: %w", err)
-	case strings.TrimSpace(out) != "":
-		return co, errors.New("the checkout holds staged, modified, untracked or ignored files")
+	case reason != "":
+		return co, fmt.Errorf("the checkout holds work no commit has: %s", reason)
 	}
 	return co, nil
 }
@@ -408,16 +409,25 @@ func (s *ResumeStep) verifyRef(ctx context.Context, ref, sha string) error {
 	return nil
 }
 
-// harness repeats call after a provider quota pause without losing the round,
-// the worktree or partial edits: only the interrupted call is repeated, and the
+// harness revalidates the authorization right before the first call, then
+// repeats call after a provider quota pause without losing the round, the
+// worktree or partial edits: only the interrupted call is repeated, and the
 // continuation applies once an attempt was interrupted (a call skipped before it
 // started changed nothing). interrupted tells the call so. Without WaitProvider
 // a quota stops the step. After each wait the authorization and the checkout are
-// revalidated before the harness starts again.
+// revalidated before the harness starts again. A call that provably never
+// started ends the step as failed and is neither repeated nor waited for.
 func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in ResumeStepInput,
 	res *ResumeStepResult, provider, role string, call func(ctx context.Context, interrupted bool) error,
 	verify func(ctx context.Context) error,
 ) bool {
+	// The first authorization precedes the intent, the fetch and the worktree;
+	// a hold or a decision may have changed since, so it is read again right
+	// before the first dispatch. Nothing is dispatched or finished otherwise.
+	if err := s.authorize(ctx, logger, in, 1); err != nil {
+		res.stopFor(ctx, err)
+		return false
+	}
 	interrupted := false
 	for {
 		res.Calls++
@@ -425,6 +435,18 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		switch {
 		case err == nil:
 			return true
+		case runner.IsNotStarted(err):
+			// The runner proves that no process ever existed, so nothing writes in
+			// the checkout and it can be released: it is clean unless an earlier,
+			// interrupted attempt left partial edits, which Release keeps. This is
+			// no quota and nothing is repeated.
+			if ctx.Err() != nil {
+				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+			} else {
+				logger.Error("resumed harness could not be started", "role", role, "err", err)
+				res.stop(ResumeStepFailed, ResumeStepHarness, err)
+			}
+			return false
 		case !writersStopped(err):
 			// Nothing is retried, read or removed while a writer may run.
 			res.writersMayRun = true

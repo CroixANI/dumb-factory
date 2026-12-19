@@ -637,14 +637,29 @@ func (b *BranchWorktree) verifyLocked(ctx context.Context, want string) error {
 // all count, and so does any tracked file that status is told to skip
 // (assume-unchanged, skip-worktree), since an edit there is invisible.
 func (m *WorktreeManager) uncleanReason(ctx context.Context, path string) (string, error) {
-	out, err := m.gitIn(ctx, path, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")
+	return uncleanReason(ctx, m.gitIn, path)
+}
+
+// UncommittedWork returns why the checkout at path holds or may hold work that
+// no commit has, or "" when it provably holds none. It is the check Release
+// and the creation of a verified checkout apply, on the Checker's runner:
+// staged, modified, untracked and ignored files count whatever the git
+// configuration says about untracked files, and so does any tracked file that
+// status is told to skip (assume-unchanged, skip-worktree) or that is
+// unmerged. A failed read is an error, never a clean answer.
+func (c Checker) UncommittedWork(ctx context.Context, path string) (string, error) {
+	return uncleanReason(ctx, c.run, path)
+}
+
+func uncleanReason(ctx context.Context, run Runner, path string) (string, error) {
+	out, err := run(ctx, path, "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")
 	if err != nil {
 		return "", err
 	}
-	if out != "" {
+	if strings.TrimSpace(out) != "" {
 		return "uncommitted work (staged, modified, untracked or ignored files)", nil
 	}
-	tracked, err := m.gitIn(ctx, path, "ls-files", "-v", "-z")
+	tracked, err := run(ctx, path, "ls-files", "-v", "-z")
 	if err != nil {
 		return "", err
 	}
