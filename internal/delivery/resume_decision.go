@@ -3,6 +3,7 @@ package delivery
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"dumb-factory/internal/git"
@@ -120,15 +121,24 @@ func resumeRefuse(code ResumeRefusalCode, format string, args ...any) *ResumeRef
 // claimed it saved every intent. A record that escalated needs its label proven
 // too; a label that is missing then is a refusal, not a permission.
 //
-// A record is compared with fresh reads, never trusted. Absence of an effect
-// in the record is no proof it did not happen, so the review comment must be
-// recorded: a pending one is posted again only when its exact marker is absent
-// from the history, and found exactly once it is settled. The record, its
-// confirmed pushes and the remote head must form one chain. A head ahead of the
-// chain, behind it or a confirmed push the remote lacks is a foreign change. A
-// head ahead only by recorded conflict repairs makes the verdict stale for the
-// new head, so the same round is reviewed again. Conflict repair itself is never
-// a step.
+// A record is compared with fresh reads, never trusted. The review comment is
+// settled by its exact marker: found once, it is posted whatever the record
+// says, unless another comment also shows a review of the head. An effect the
+// record holds as pending is an unknown outcome, never absence: the original
+// post may still be in flight, so a pending comment or Ready write refuses and
+// only an effect proven absent, with a clean fresh history, may be done again.
+// The record, its confirmed pushes and the remote head must form one chain. A
+// head ahead of the chain, behind it or a confirmed push the remote lacks is a
+// foreign change. A head ahead only by recorded conflict repairs makes the
+// verdict stale for the new head, so the same round is reviewed again. Conflict
+// repair itself is never a step.
+//
+// A hold label proven at the escalation head stays valid after the factory's
+// own recorded fix pushes moved the head: the proof is repeated at the head of
+// the escalation, on the same fresh history and label event, only when the
+// remote head is reached by a fully validated chain of recorded pushes. The
+// proof itself stays fail closed for any other head. Keeping the proof across
+// later rounds is the executor's task, not this function's.
 //
 // The budget is the lower of the recorded and the configured one. A fix and its
 // push need a round after them, a review needs its own round, and a reduced
@@ -159,7 +169,14 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 	var proof *HandoffProof
 	switch {
 	case label != "":
-		p, err := ProveTechnicalHandoff(HandoffInput{Candidate: c, History: in.History, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds, Record: rec})
+		pc, ph, pr := c, in.History, rec
+		if rec != nil && !strings.EqualFold(rec.HeadSHA, c.Head) {
+			var err error
+			if pc, ph, pr, err = escalationHead(in, *rec); err != nil {
+				return ResumeDecision{}, err
+			}
+		}
+		p, err := ProveTechnicalHandoff(HandoffInput{Candidate: pc, History: ph, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds, Record: pr})
 		if err != nil {
 			return ResumeDecision{}, &ResumeRefusal{Code: ResumeRefusedHandoff, Detail: "the hold label is not proven to be the automatic technical handoff", Err: err}
 		}
@@ -181,6 +198,32 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 	}
 	d.Handoff = proof
 	return d, nil
+}
+
+// escalationHead returns the evidence of a handoff at the head of its
+// escalation, for a record whose head the remote has left. The remote head must
+// be reached from the record's head by a chain of recorded pushes that
+// recordHops fully validates (confirmed, the last one possibly landed
+// unconfirmed); any foreign or ambiguous move is its refusal. The history, the
+// label event and the claim are the fresh ones with only the head replaced, and
+// the pushes the remote head proves are left out of the record so that a landed
+// push is not read as unsettled. ProveTechnicalHandoff then judges the original
+// escalation as ever: its comments, label event and ordering stay unchanged, and
+// a later comment, edit or label change refuses it.
+func escalationHead(in ResumeInput, rec store.ReviewRecord) (ResumeCandidate, github.PRHistory, *store.ReviewRecord, error) {
+	moved, _, err := recordHops(rec, strings.ToLower(in.Candidate.Evidence.HeadSHA))
+	if err != nil {
+		return ResumeCandidate{}, github.PRHistory{}, nil, err
+	}
+	if len(moved) == 0 {
+		return ResumeCandidate{}, github.PRHistory{}, nil, resumeRefuse(ResumeRefusedForeign, "the remote head is not the head of the record and no recorded push leads to it")
+	}
+	c, h, orig := in.Candidate, in.History, rec.HeadSHA
+	c.Head, c.Evidence.HeadSHA, c.Claim.HeadSHA, h.HeadSHA = orig, orig, orig, orig
+	rec.Effects = slices.DeleteFunc(slices.Clone(rec.Effects), func(e store.ReviewEffect) bool {
+		return slices.ContainsFunc(moved, func(m resumeHop) bool { return m.key == e.Key })
+	})
+	return c, h, &rec, nil
 }
 
 // heldLabel returns the hold label to prove: needs-human-review when present,
@@ -284,7 +327,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord) (ResumeDecision, err
 	// would post the round twice.
 	unreviewed := func(heads ...string) error {
 		for _, h := range heads {
-			if reviewShown(in.History, rec.Repository, rec.PR, h) {
+			if reviewShown(in.History, rec.Repository, rec.PR, h, "") {
 				return resumeRefuse(ResumeRefusedUnsettled, "the history already shows a review of the head to be reviewed, so the record is stale")
 			}
 		}
@@ -412,9 +455,9 @@ func reviewResult(v *store.ReviewVerdict) *runner.ReviewResult {
 
 // resumeHop is one recorded push: a Developer fix (fix) or a conflict repair.
 type resumeHop struct {
-	from, to string
-	fix      bool
-	state    store.ReviewEffectState
+	key, from, to string
+	fix           bool
+	state         store.ReviewEffectState
 }
 
 // recordHops lines the recorded pushes up as one chain of heads, locates the
@@ -430,7 +473,7 @@ func recordHops(rec store.ReviewRecord, head string) (moved, later []resumeHop, 
 		if e.Kind != store.ReviewEffectPush {
 			continue
 		}
-		h := resumeHop{from: e.HeadSHA, to: e.Target, fix: e.Key == pushKey(e.HeadSHA, e.Target), state: e.State}
+		h := resumeHop{key: e.Key, from: e.HeadSHA, to: e.Target, fix: e.Key == pushKey(e.HeadSHA, e.Target), state: e.State}
 		if !h.fix && e.Key != repairKey(e.HeadSHA, e.Target) || !git.IsCommitID(h.to) || h.to == h.from ||
 			len(hops) > 0 && h.from != hops[len(hops)-1].to {
 			return nil, nil, resumeRefuse(ResumeRefusedRecord, "the recorded pushes do not form one chain of commits")
@@ -491,14 +534,15 @@ func hasEffect(rec store.ReviewRecord, key string) bool {
 }
 
 // pendingProblem refuses an unsettled effect that no step accounts for. A
-// pending push is judged with the chain, the pending Ready of the approved
-// phase by the fresh Draft read, and the review comment of the round by its
-// marker (reviewPublished, or the review phase, which has none).
+// pending push is judged with the chain and the review comment of the round by
+// its marker (reviewPublished, or the review phase, which has none). A pending
+// Ready is an unknown outcome even beside a Draft: the write may have landed
+// and a person may have made the pull request a Draft again, or it may still
+// be in flight.
 func pendingProblem(rec store.ReviewRecord, reviewKey string) error {
 	for _, e := range rec.Effects {
 		switch {
 		case e.State != store.ReviewEffectPending, e.Kind == store.ReviewEffectPush:
-		case e.Kind == store.ReviewEffectReady && rec.Phase == store.ReviewPhaseApproved:
 		case e.Key == reviewKey:
 		default:
 			return resumeRefuse(ResumeRefusedUnsettled, "a %s write of the record is not settled", e.Kind)
@@ -507,10 +551,11 @@ func pendingProblem(rec store.ReviewRecord, reviewKey string) error {
 	return nil
 }
 
-// reviewShown reports whether any comment of anyone shows an automated review
-// of head: a marker of the head in any round, or the host's review heading with
-// the full commit. It sees plain and marker-stripped copies of a review too.
-func reviewShown(h github.PRHistory, repo string, pr int, head string) bool {
+// reviewShown reports whether any comment of anyone but the one with ID except
+// shows an automated review of head: a marker of the head in any round, or the
+// host's review heading with the full commit. It sees plain and marker-stripped
+// copies, later verdicts and quotes of a review too.
+func reviewShown(h github.PRHistory, repo string, pr int, head, except string) bool {
 	head = strings.ToLower(head)
 	var keys []string
 	for round := 1; round <= store.MaxReviewRounds; round++ {
@@ -520,6 +565,9 @@ func reviewShown(h github.PRHistory, repo string, pr int, head string) bool {
 	}
 	title := strings.ToLower(legacyAutomatedPrefix)
 	for _, c := range h.Comments {
+		if c.ID == except && except != "" {
+			continue
+		}
 		lower := strings.ToLower(c.Body)
 		if strings.Contains(lower, title) && strings.Contains(lower, head) {
 			return true
@@ -539,15 +587,19 @@ func reviewShown(h github.PRHistory, repo string, pr int, head string) bool {
 //
 // The comment is found by its exact marker, once, unedited and of the trusted
 // account. Found, it is posted whether the record confirmed it, still has it
-// pending or never named it (a crash between the verdict and its intent); a
-// confirmed ID must match, and a comment the record proves absent contradicts
-// the history. Not found, it is unposted only when nothing contradicts that:
-// the record holds the pending (or proven absent) intent and the history holds
-// no copy without its marker (the review heading with the full commit, which a
-// plain post or a stripped marker leaves) and no edited comment of the trusted
-// account, which could be the post with its marker removed. Anything else
-// refuses, because absence alone cannot exclude a post. strict is for the
-// phases after the comment, where the writer went on only after confirming it.
+// pending (the exact readback settles it) or never named it (a crash between
+// the verdict and its intent); a confirmed ID must match and a comment the
+// record proves absent contradicts the history. Even then no other comment may
+// show a review of the head (a later verdict, another marker, a plain or
+// stripped copy): the found approval would be superseded or competed with.
+//
+// Not found, it is unposted only on positive evidence: the record holds the
+// intent proven absent, and the fresh history holds no copy without its marker
+// and no edited comment of the account, which could be the post with its marker
+// removed. A pending intent is an unknown outcome: the original post may still
+// be in flight after a cancellation, so absence alone never permits another.
+// An effect the record never named refuses too. strict is for the phases after
+// the comment, where the writer went on only after confirming it.
 func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict bool) (bool, error) {
 	var eff *store.ReviewEffect
 	for i := range rec.Effects {
@@ -578,6 +630,8 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		return unsettled("the record confirmed another review comment than the marked one found")
 	case err == nil && eff != nil && eff.State == store.ReviewEffectAbsent:
 		return unsettled("the record proves the review comment absent but it is posted")
+	case err == nil && reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, id):
+		return unsettled("another comment shows a review of this head, so the found one may be superseded")
 	case err == nil:
 		return true, nil
 	case !errors.Is(err, ErrReviewMarkerAbsent):
@@ -586,7 +640,9 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		return unsettled("the review comment write is not recorded and its marker is absent, so no post is excluded")
 	case eff.State == store.ReviewEffectConfirmed:
 		return unsettled("the confirmed review comment is no longer in the history")
-	case reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA):
+	case eff.State != store.ReviewEffectAbsent:
+		return unsettled("the review comment is pending and its marker is absent, so an original post may be in flight")
+	case reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, ""):
 		return unsettled("the history shows a review of this head without its marker, so a post is not excluded")
 	}
 	for _, c := range in.History.Comments {

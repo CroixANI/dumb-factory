@@ -255,21 +255,23 @@ func TestDecideResumeDesignRows(t *testing.T) {
 	pendingComment := func(in *ResumeInput) {
 		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
 	}
+	absentComment := func(in *ResumeInput) {
+		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
+		in.History.Comments = nil
+	}
 	confirmPush := func(in *ResumeInput) { in.Record.Effects[1].State = store.ReviewEffectConfirmed }
 	runDecisionCases(t, []decisionCase{
 		{name: "review started, no verdict: same SHA and round", base: atReview, want: step(ResumeActionReview, 1, 3, decA, "")},
-		{name: "verdict stored, comment pending and not found: publish once", base: atVerdict, mutate: func(in *ResumeInput) {
+		{name: "verdict stored, comment proven absent and not found: publish once", base: atVerdict, mutate: absentComment, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
+		{name: "approval stored, comment proven absent and not found: publish once", base: atApproval, mutate: absentComment, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
+		{name: "verdict stored, comment pending and not found: an in-flight post is not excluded", base: atVerdict, mutate: func(in *ResumeInput) {
 			pendingComment(in)
 			in.History.Comments = nil
-		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
-		{name: "approval stored, comment pending and not found: publish once", base: atApproval, mutate: func(in *ResumeInput) {
+		}, code: ResumeRefusedUnsettled, detail: "in flight"},
+		{name: "approval stored, comment pending and not found", base: atApproval, mutate: func(in *ResumeInput) {
 			pendingComment(in)
 			in.History.Comments = nil
-		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
-		{name: "comment proven absent and not found: publish", base: atVerdict, mutate: func(in *ResumeInput) {
-			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
-			in.History.Comments = nil
-		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
+		}, code: ResumeRefusedUnsettled, detail: "in flight"},
 		{name: "comment pending but found by its marker: it was posted", base: atVerdict, mutate: pendingComment, want: step(ResumeActionFix, 1, 3, decA, "")},
 		{name: "changes requested, comment confirmed: Developer in a verified worktree", base: atVerdict, want: step(ResumeActionFix, 1, 3, decA, "")},
 		{name: "fix started", base: atFix, want: step(ResumeActionFix, 1, 3, decA, "")},
@@ -281,8 +283,8 @@ func TestDecideResumeDesignRows(t *testing.T) {
 			moveHead(in, decF)
 		}, want: step(ResumeActionReview, 2, 3, decF, "")},
 		{name: "approval and comment confirmed: promotion only", base: atApproval, want: step(ResumeActionPromote, 1, 3, decA, "")},
-		{name: "approved, Ready pending and the pull request still a Draft", base: atReady, want: step(ResumeActionPromote, 1, 3, decA, "")},
-		{name: "approved, Ready never recorded", base: atReady, mutate: func(in *ResumeInput) { in.Record.Effects = in.Record.Effects[:1] }, want: step(ResumeActionPromote, 1, 3, decA, "")},
+		{name: "approved, Ready pending: an unknown outcome even beside a Draft", base: atReady, code: ResumeRefusedUnsettled, detail: "ready write"},
+		{name: "approved, Ready never attempted", base: atReady, mutate: func(in *ResumeInput) { in.Record.Effects = in.Record.Effects[:1] }, want: step(ResumeActionPromote, 1, 3, decA, "")},
 		{name: "approved, Ready proven absent", base: atReady, mutate: func(in *ResumeInput) { in.Record.Effects[1].State = store.ReviewEffectAbsent }, want: step(ResumeActionPromote, 1, 3, decA, "")},
 	})
 
@@ -299,7 +301,7 @@ func TestDecideResumeDesignRows(t *testing.T) {
 func TestDecideResumeBudgets(t *testing.T) {
 	cfg := func(n int) func(*ResumeInput) { return func(in *ResumeInput) { in.ConfiguredMaxRounds = n } }
 	noComment := func(in *ResumeInput) {
-		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
 		in.History.Comments = nil
 	}
 	last := func(phase store.ReviewPhase, verdict string) func(*testing.T) ResumeInput {
@@ -318,7 +320,10 @@ func TestDecideResumeBudgets(t *testing.T) {
 		{name: "landed fix of the last round", base: last(store.ReviewPhasePush, store.ReviewVerdictRequestChanges), mutate: func(in *ResumeInput) { moveHead(in, decF) }, code: ResumeRefusedRounds},
 		{name: "review of the landed fix in round 3", base: atRound(store.ReviewPhasePush, store.ReviewVerdictRequestChanges, 2), mutate: func(in *ResumeInput) { moveHead(in, decF) }, want: step(ResumeActionReview, 3, 3, decF, "")},
 		{name: "approval of the last round is published", base: last(store.ReviewPhaseVerdict, store.ReviewVerdictApprove), mutate: noComment, want: step(ResumeActionPublishReview, 3, 3, decA, "")},
-		{name: "promotion needs no round", base: last(store.ReviewPhaseApproved, store.ReviewVerdictApprove), mutate: cfg(2), want: step(ResumeActionPromote, 3, 2, decA, "")},
+		{name: "promotion needs no round", base: last(store.ReviewPhaseApproved, store.ReviewVerdictApprove), mutate: func(in *ResumeInput) {
+			in.Record.Effects[1].State = store.ReviewEffectAbsent
+			in.ConfiguredMaxRounds = 2
+		}, want: step(ResumeActionPromote, 3, 2, decA, "")},
 		{name: "no configured maximum", base: atReview, mutate: cfg(0), code: ResumeRefusedRounds, detail: "not positive"},
 	})
 }
@@ -436,6 +441,9 @@ func TestDecideResumeCommentWrites(t *testing.T) {
 	pending := func(in *ResumeInput) {
 		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
 	}
+	absent := func(in *ResumeInput) {
+		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
+	}
 	runDecisionCases(t, []decisionCase{
 		// The history is always consulted. A comment the record never named is
 		// accepted only when its exact marker is found; its absence proves nothing.
@@ -452,32 +460,32 @@ func TestDecideResumeCommentWrites(t *testing.T) {
 		{name: "after the fix started an unrecorded comment is refused", base: atFix, mutate: func(in *ResumeInput) { in.Record.Effects = nil }, code: ResumeRefusedUnsettled, detail: "not recorded although"},
 		// A pending intent with the marker absent is published only when nothing
 		// else could be the post: not a plain copy, not a copy without its marker.
-		{name: "pending, plain post without a marker", base: atVerdict, mutate: func(in *ResumeInput) {
-			pending(in)
+		{name: "intent proven absent, plain post without a marker", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
 			in.History.Comments[0].Body = formatReviewComment(1, 3, "codex", "m1", decA, store.ReviewVerdictRequestChanges, "missing tests", reviewResult(in.Record.Verdict).Comments)
 		}, code: ResumeRefusedUnsettled, detail: "without its marker"},
-		{name: "pending, marker stripped by an edit of the post", base: atVerdict, mutate: func(in *ResumeInput) {
-			pending(in)
+		{name: "intent proven absent, marker stripped by an edit of the post", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
 			c := &in.History.Comments[0]
 			c.Body, c.Edited, c.LastEditedAt = strings.Split(c.Body, "\n\n<!--")[0], true, c.CreatedAt.Add(time.Minute)
 		}, code: ResumeRefusedUnsettled, detail: "without its marker"},
-		{name: "pending, an edited comment of the account may be the post", base: atVerdict, mutate: func(in *ResumeInput) {
-			pending(in)
+		{name: "intent proven absent, an edited comment of the account may be the post", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
 			in.History.Comments[0] = legacyComment(1, handoffBy, "short")
 			in.History.Comments[0].Edited, in.History.Comments[0].LastEditedAt = true, handoffAt
 		}, code: ResumeRefusedUnsettled, detail: "edited"},
-		{name: "pending, a person quotes the review without its marker", base: atVerdict, mutate: func(in *ResumeInput) {
-			pending(in)
+		{name: "intent proven absent, a person quotes the review without its marker", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
 			in.History.Comments = []github.PRComment{legacyComment(1, handoffMe, "> ## Automated review — round 1/3 of "+decA)}
 		}, code: ResumeRefusedUnsettled, detail: "without its marker"},
-		{name: "pending, edit of an unrelated comment of a person is harmless", base: atVerdict, mutate: func(in *ResumeInput) {
-			pending(in)
+		{name: "intent proven absent, edit of an unrelated comment of a person is harmless", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
 			old := legacyComment(0, handoffMe, "looks fine so far")
 			old.Edited, old.LastEditedAt = true, handoffAt
 			in.History.Comments = []github.PRComment{old}
 		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
-		{name: "pending and a review of another head", base: atVerdict, mutate: func(in *ResumeInput) {
-			pending(in)
+		{name: "intent proven absent and a review of another head", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
 			in.History.Comments = []github.PRComment{legacyComment(1, handoffBy, formatReviewComment(1, 3, "codex", "m1", decB, store.ReviewVerdictRequestChanges, "x", nil))}
 		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
 		{name: "confirmed, but the comment was deleted", base: atVerdict, mutate: func(in *ResumeInput) { in.History.Comments = nil }, code: ResumeRefusedUnsettled, detail: "no longer"},
@@ -502,7 +510,10 @@ func TestDecideResumeCommentWrites(t *testing.T) {
 		{name: "effect of another kind", base: atVerdict, mutate: func(in *ResumeInput) { in.Record.Effects[0].Kind = store.ReviewEffectLabel }, code: ResumeRefusedRecord, detail: "another effect, round or head"},
 		{name: "after the fix started the comment must be confirmed", base: atFix, mutate: func(in *ResumeInput) { pending(in) }, code: ResumeRefusedUnsettled, detail: "not confirmed"},
 		{name: "after the push the comment must be confirmed", base: atPush, mutate: func(in *ResumeInput) { pending(in) }, code: ResumeRefusedUnsettled, detail: "not confirmed"},
-		{name: "after the approval the comment must be confirmed", base: atReady, mutate: func(in *ResumeInput) { pending(in) }, code: ResumeRefusedUnsettled, detail: "not confirmed"},
+		{name: "after the approval the comment must be confirmed", base: atReady, mutate: func(in *ResumeInput) {
+			pending(in)
+			in.Record.Effects[1].State = store.ReviewEffectAbsent
+		}, code: ResumeRefusedUnsettled, detail: "not confirmed"},
 		{name: "the fix phase never publishes", base: atFix, mutate: func(in *ResumeInput) { in.History.Comments = nil }, code: ResumeRefusedUnsettled, detail: "no longer"},
 
 		{name: "the comment cannot be rendered", base: atVerdict, mutate: func(in *ResumeInput) { in.Record.Verdict.Summary = "a quoted df:v1: marker" }, code: ResumeRefusedRecord, detail: "rendered"},
@@ -575,7 +586,7 @@ func TestDecideResumeNeverReviewsAHeadTheHistoryShowsReviewed(t *testing.T) {
 func TestDecideResumeKeepsTheBudgetOfTheComment(t *testing.T) {
 	in := atApproval(t)
 	posted := in.History.Comments[0].Body
-	in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+	in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
 	in.History.Comments = nil
 	in.ConfiguredMaxRounds = 2
 	d, err := DecideResume(in)
@@ -732,6 +743,15 @@ func loopResume(t *testing.T, rl *recordedLoop, w *commentWorld, label string) R
 	return ResumeInput{Candidate: c, History: h, Record: rec, RecordErr: loadErr, ConfiguredMaxRounds: 3}
 }
 
+func wantRefusal(t *testing.T, in ResumeInput, code ResumeRefusalCode, detail string) {
+	t.Helper()
+	got, err := DecideResume(in)
+	var refusal *ResumeRefusal
+	if !errors.As(err, &refusal) || refusal.Code != code || !strings.Contains(refusal.Detail, detail) {
+		t.Fatalf("error = %v; want %q containing %q (decision %+v)", err, code, detail, got)
+	}
+}
+
 func wantDecision(t *testing.T, in ResumeInput, want ResumeDecision) ResumeDecision {
 	t.Helper()
 	got, err := DecideResume(in)
@@ -767,16 +787,23 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 		}
 		wantDecision(t, loopResume(t, rl, w, ""), step(ResumeActionReview, 1, 3, a, ""))
 	})
-	t.Run("canceled while posting the review", func(t *testing.T) {
+	t.Run("canceled while posting a verdict", func(t *testing.T) {
 		for _, tc := range []struct {
-			name   string
-			landed bool
-			want   ResumeAction
-		}{{"post lost", false, ResumeActionPublishReview}, {"post landed, response lost", true, ResumeActionFix}} {
+			name    string
+			result  *runner.ReviewResult
+			landed  bool
+			want    ResumeAction
+			refused bool
+		}{
+			{"changes requested, post landed, response lost", requestChanges(), true, ResumeActionFix, false},
+			{"approval, post landed, response lost", approve(), true, ResumeActionPromote, false},
+			{"changes requested, outcome unknown", requestChanges(), false, "", true},
+			{"approval, outcome unknown", approve(), false, "", true},
+		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
-				rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder())
+				rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{tc.result}}, successCoder())
 				rl.comment = func(_ context.Context, _, _, body string) error {
 					if tc.landed {
 						w.add(w.viewer, body)
@@ -787,7 +814,13 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 				if got := rl.run(ctx); got != reviewCanceled {
 					t.Fatalf("outcome = %v", got)
 				}
-				wantDecision(t, loopResume(t, rl, w, ""), step(tc.want, 1, 3, a, ""))
+				in := loopResume(t, rl, w, "")
+				if tc.refused {
+					// The post may still be in flight, so absence alone is no reason to post again.
+					wantRefusal(t, in, ResumeRefusedUnsettled, "in flight")
+					return
+				}
+				wantDecision(t, in, step(tc.want, 1, 3, a, ""))
 			})
 		}
 	})
@@ -832,14 +865,34 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 		}
 	})
 	t.Run("canceled while marking Ready", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		p := newPromotionLoop(t, true, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}})
-		p.race(true, context.Canceled).onWrite = cancel
-		if got := p.run(ctx); got != reviewCanceled {
-			t.Fatalf("outcome = %v", got)
+		for _, tc := range []struct {
+			name    string
+			applied bool
+			draft   func(actual bool) bool
+			code    ResumeRefusalCode
+		}{
+			{"the write landed: GitHub shows Ready", true, func(actual bool) bool { return actual }, ResumeRefusedNotDraft},
+			{"the write landed and a person made it a Draft again", true, func(bool) bool { return true }, ResumeRefusedUnsettled},
+			{"the write outcome is unknown beside a Draft", false, func(actual bool) bool { return actual }, ResumeRefusedUnsettled},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				p := newPromotionLoop(t, true, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}})
+				race := p.race(tc.applied, context.Canceled)
+				race.onWrite = cancel
+				if got := p.run(ctx); got != reviewCanceled {
+					t.Fatalf("outcome = %v", got)
+				}
+				snap, err := race.snapshot(context.Background(), "o/r", testPRURL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in := loopResume(t, p.recordedLoop, p.world, "")
+				in.Candidate.Evidence.Draft = tc.draft(snap.IsDraft)
+				wantRefusal(t, in, tc.code, "")
+			})
 		}
-		wantDecision(t, loopResume(t, p.recordedLoop, p.world, ""), step(ResumeActionPromote, 1, 3, a, ""))
 	})
 	t.Run("push failure lapses the record, so comments never rescue it", func(t *testing.T) {
 		gh := &fakeGH{pushErr: errors.New("rejected")}
@@ -867,7 +920,7 @@ func TestDecideResumeCarriesTheReviewOfEveryStepThatNeedsIt(t *testing.T) {
 		"record promote": atApproval(t),
 		"record publish": func() ResumeInput {
 			in := atApproval(t)
-			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
 			in.History.Comments = nil
 			return in
 		}(),
@@ -886,5 +939,97 @@ func TestDecideResumeCarriesTheReviewOfEveryStepThatNeedsIt(t *testing.T) {
 				t.Errorf("%s carries provider %q, model %q, review %+v", d.Action, d.Provider, d.Model, d.Review)
 			}
 		})
+	}
+}
+
+// TestDecideResumeRefusesSupersededOrCompetedApprovals: an exact approval found
+// by its marker is not enough when another comment of the history also shows a
+// review of the same head, whatever its marker.
+func TestDecideResumeRefusesSupersededOrCompetedApprovals(t *testing.T) {
+	later := func(c func(*testing.T) github.PRComment) func(*ResumeInput) {
+		return func(in *ResumeInput) {
+			in.History.Comments = append(in.History.Comments, c(t))
+		}
+	}
+	competing := func(round int, marked bool) func(*testing.T) github.PRComment {
+		return func(t *testing.T) github.PRComment { return reviewComment(t, round, decA, marked) }
+	}
+	absentReady := func(in *ResumeInput) { in.Record.Effects[1].State = store.ReviewEffectAbsent }
+	runDecisionCases(t, []decisionCase{
+		{name: "approval alone", base: atApproval, want: step(ResumeActionPromote, 1, 3, decA, "")},
+		{name: "later request_changes of the same head under another marker", base: atApproval, mutate: later(competing(2, true)), code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "later request_changes of the same head without a marker", base: atApproval, mutate: later(competing(1, false)), code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "later request_changes of the same head under the same round marker", base: atApproval, mutate: later(competing(1, true)), code: ResumeRefusedUnsettled, detail: "ambiguous"},
+		{name: "a person's stripped copy of a review of the head", base: atApproval, mutate: func(in *ResumeInput) {
+			in.History.Comments = append(in.History.Comments, legacyComment(5, handoffMe, "## Automated review — round 2/3\n\n**Reviewed commit:** `"+decA+"`"))
+		}, code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "changes requested, then a later approval of the same head", base: atVerdict, mutate: later(func(t *testing.T) github.PRComment {
+			c := reviewComment(t, 2, decA, true)
+			c.Body = strings.Replace(c.Body, "request_changes", "approve", 1)
+			return c
+		}), code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "approved phase with a later request_changes", base: atReady, mutate: func(in *ResumeInput) {
+			absentReady(in)
+			later(competing(2, true))(in)
+		}, code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "a review of another head does not compete", base: atApproval, mutate: later(func(t *testing.T) github.PRComment { return reviewComment(t, 2, decB, true) }), want: step(ResumeActionPromote, 1, 3, decA, "")},
+	})
+}
+
+// TestDecideResumeAfterRecordedPushesOfAHeldHandoff: the proven technical
+// handoff of the escalation head stays valid when the remote head moved only by
+// the factory's own recorded pushes and nothing else happened since.
+func TestDecideResumeAfterRecordedPushesOfAHeldHandoff(t *testing.T) {
+	held := func(reason escalationReason, effects ...store.ReviewEffect) func(*testing.T) ResumeInput {
+		return func(t *testing.T) ResumeInput {
+			in := atPush(t)
+			in.Record.Effects = in.Record.Effects[:1]
+			in.Record.Effects = append(in.Record.Effects, effects...)
+			holdFor(t, reason)(&in)
+			return in
+		}
+	}
+	push := func(state store.ReviewEffectState) store.ReviewEffect { return pushEffect(1, decA, decF, state) }
+	toFix := func(in *ResumeInput) { moveHead(in, decF) }
+	runDecisionCases(t, []decisionCase{
+		{name: "restart after the fix push landed, confirmed", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: toFix, want: step(ResumeActionReview, 2, 3, decF, "")},
+		{name: "restart after the fix push landed, unconfirmed", base: held(pushFailed, push(store.ReviewEffectPending)), mutate: toFix, want: step(ResumeActionReview, 2, 3, decF, "")},
+		{name: "fix and a conflict repair after it", base: held(pushFailed, push(store.ReviewEffectConfirmed), repairEffect(1, decF, decG, store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) { moveHead(in, decG) }, want: step(ResumeActionReview, 2, 3, decG, "")},
+		{name: "push not landed stays refused", base: held(pushFailed, push(store.ReviewEffectPending)), code: ResumeRefusedHandoff, detail: "not proven"},
+		{name: "foreign commit beyond the fix", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) { moveHead(in, decB) }, code: ResumeRefusedForeign},
+		{name: "remote at a commit that is no recorded push", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) { moveHead(in, decG) }, code: ResumeRefusedForeign},
+		{name: "a push proven absent cannot have landed", base: held(pushFailed, push(store.ReviewEffectAbsent)), mutate: toFix, code: ResumeRefusedUnsettled},
+		{name: "no recorded push at all", base: held(pushFailed), mutate: toFix, code: ResumeRefusedForeign},
+		{name: "label added by a person", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) {
+			toFix(in)
+			in.History.LabelEvents[0].Actor = handoffMe
+		}, code: ResumeRefusedHandoff},
+		{name: "label removed and added again", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) {
+			toFix(in)
+			in.History.LabelEvents = append(in.History.LabelEvents,
+				github.PRLabelEvent{ID: "LE_2", Label: handoffAuto, Removed: true, Actor: handoffMe, CreatedAt: handoffAt.Add(time.Minute)},
+				labelEvent("LE_3", handoffAuto, handoffBy, handoffAt.Add(2*time.Minute)))
+		}, code: ResumeRefusedHandoff},
+		{name: "a person's comment after the escalation", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) {
+			toFix(in)
+			in.History.Comments = append(in.History.Comments, legacyComment(30, handoffMe, "wait"))
+		}, code: ResumeRefusedHandoff},
+		{name: "an earlier comment edited after the escalation", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) {
+			toFix(in)
+			in.History.Comments[0].Edited, in.History.Comments[0].LastEditedAt = true, handoffAt.Add(time.Minute)
+		}, code: ResumeRefusedHandoff},
+	})
+
+	in := held(pushFailed, push(store.ReviewEffectPending))(t)
+	moveHead(&in, decF)
+	d, err := DecideResume(in)
+	if err != nil || d.Handoff == nil || d.Handoff.Source != HandoffFromRecord || d.Handoff.HeadSHA != decA || d.Handoff.LabelEventID != "LE_1" || d.HeadSHA != decF {
+		t.Fatalf("decision = %+v, %v", d, err)
+	}
+	// The proof itself stays fail closed for the moved head, and the unlanded
+	// pushes the decision left out are still unsettled for it.
+	_, err = ProveTechnicalHandoff(HandoffInput{Candidate: in.Candidate, History: in.History, Label: handoffAuto, ConfiguredMaxRounds: 3, Record: &in.Record})
+	if !hasHandoffCode(err, HandoffRefusedRecord) {
+		t.Errorf("ProveTechnicalHandoff at the moved head: %v", err)
 	}
 }
