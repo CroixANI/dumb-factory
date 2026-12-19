@@ -203,7 +203,7 @@ Run `dumb-factory` from inside a local checkout of the target repository (`cd /p
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
 | `--slots <n>` | `slots` from config (`1`) | Override the number of parallel worker slots for this run. Must be `>= 1`. |
 | `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](./operations.md#dashboard). |
-| `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. The final batch line follows cleanup and includes counts, discovery and idle failures, exhausted providers and the process exit code. Exits `0` when the batch completed with no operational failure: it was empty, its PRs merged, or a Draft was left for a human after `max_rounds`. Exits `1` on any failure. A failure takes precedence over other work that succeeded: failed discovery, a failed worker, failed idle reconciliation (also with zero issues) or an exhausted provider quota. Only a normally completed batch prints the final line, not a startup failure or a cancellation (see [Exit codes](../README.md#exit-codes)). |
+| `--once` | `false` | Process up to `slots` issues in one batch. Run idle reconciliation after successful discovery. Only normal completion prints the final summary. See [Exit codes](../README.md#exit-codes). |
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 

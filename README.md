@@ -52,8 +52,8 @@ All flags are listed in [CLI flags](docs/tool-setup.md#cli-flags).
 
 | Code | Meaning |
 |---|---|
-| `0` | A `--once` batch completed with no operational failure. It may have been empty, merged its PRs, or left a Draft for a human after review reached `max_rounds`. Also used when `SIGINT` or `SIGTERM` stops a run before any `--once` failure. |
-| `1` | Startup failed (including a lock held by another local factory), or a `--once` batch had an operational failure. A failure takes precedence over other work that succeeded. It can be failed discovery, a failed worker, failed idle reconciliation (also with zero issues) or an exhausted provider quota. |
+| `0` | No operational failure. This includes an empty batch, PRs merged by a human, a Draft handed off at `max_rounds`, or shutdown by signal without a prior failure. |
+| `1` | Startup, discovery, a worker or idle reconciliation failed, or a provider ran out of quota. Any failure takes precedence, even in an empty batch. |
 | `2` | Invalid command-line arguments. The factory exits before it loads the configuration. |
 
 A `--once` batch that completes normally logs a last line, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. A startup failure or a cancellation does not log it. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Exit codes in `--once` runs](docs/architecture.md#parallel-slots--claim-tracking).
