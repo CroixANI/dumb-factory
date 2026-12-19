@@ -61,19 +61,6 @@ type PublishOptions struct {
 	Logger *slog.Logger
 }
 
-// SyncOriginMain fetches the latest origin/main on the host before invoking an
-// offline/sandboxed coder so local branching from origin/main is up to date.
-func SyncOriginMain(ctx context.Context, workDir string, logger *slog.Logger) error {
-	if logger == nil {
-		logger = slog.Default()
-	}
-	logger.Debug("fetching origin/main", "work_dir", workDir)
-	if _, err := gitRunner(ctx, workDir, "fetch", "origin", "main"); err != nil {
-		return fmt.Errorf("git fetch origin main: %w", err)
-	}
-	return nil
-}
-
 // PublishPR validates the local branch committed by the coder, pushes it to
 // origin, and creates a pull request via gh (attaching Milestone and ensuring
 // a "Closes #<N>" Development link).

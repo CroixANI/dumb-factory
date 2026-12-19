@@ -14,6 +14,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/delivery"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
@@ -146,7 +147,7 @@ func New(opts Options) *Reconciler {
 				return github.ListIssuesByMilestone(ctx, owner, repo, ms.Number)
 			},
 			closeMilestone: func(ctx context.Context, n int) error { return github.CloseMilestone(ctx, owner, repo, n) },
-			syncOriginMain: func(ctx context.Context) error { return runner.SyncOriginMain(ctx, repoRoot, logger) },
+			syncOriginMain: func(ctx context.Context) error { return git.SyncOriginMain(ctx, repoRoot, logger) },
 			changeExists: func(ctx context.Context, name string) (bool, error) {
 				return changeExistsOnOriginMain(ctx, repoRoot, name)
 			},

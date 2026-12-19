@@ -149,7 +149,7 @@ type conflictRepairer struct {
 	// recheck before pushing. It is set once a repair resumed after a pause.
 	deferPush bool
 
-	// syncMain refreshes origin/main (runner.SyncOriginMain).
+	// syncMain refreshes origin/main (git.SyncOriginMain).
 	syncMain func(ctx context.Context, workDir string) error
 	// check runs the merge check of headRef (git.CheckMerge).
 	check func(ctx context.Context, workDir, headRef string) (git.MergeCheck, error)
@@ -712,7 +712,7 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 		workflowPrompt: workflowPrompt,
 		logger:         logger,
 		syncMain: func(ctx context.Context, dir string) error {
-			return runner.SyncOriginMain(ctx, dir, logger)
+			return git.SyncOriginMain(ctx, dir, logger)
 		},
 		check:            git.CheckMerge,
 		verifyCheckout:   runner.VerifyCheckout,

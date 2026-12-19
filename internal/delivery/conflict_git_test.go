@@ -14,6 +14,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -379,5 +380,29 @@ func TestCleanBehindBranchNeedsNoRepair(t *testing.T) {
 	}
 	if len(coder.prompts) != 0 || len(pushes) != 0 {
 		t.Fatal("clean branch behind main was repaired")
+	}
+}
+
+// TestHostRepairerRefreshesOriginMain runs the production syncMain wiring of
+// a repairer against a real remote: it must fetch the new origin/main in the
+// repairer's own directory and fail strictly when the remote is gone.
+func TestHostRepairerRefreshesOriginMain(t *testing.T) {
+	clone, remote := gittest.NewOriginClone(t)
+	advanced := gittest.AdvanceOrigin(t, remote)
+	r := newHostRepairer("o/r", clone, "feat/issue-1-x", "test", "", discardLogger(), nil)
+
+	if err := r.syncMain(context.Background(), clone); err != nil {
+		t.Fatal(err)
+	}
+	if got := gitFixture(t, clone, "rev-parse", gittest.OriginMainRef); got != advanced {
+		t.Fatalf("origin/main = %s, want %s", got, advanced)
+	}
+
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatal(err)
+	}
+	err := r.syncMain(context.Background(), clone)
+	if err == nil || !strings.HasPrefix(err.Error(), "git fetch origin main: ") {
+		t.Fatalf("err = %v, want a strict git fetch origin main failure", err)
 	}
 }
