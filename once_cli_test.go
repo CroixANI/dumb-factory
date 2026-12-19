@@ -152,8 +152,15 @@ func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exe
 	return cmd
 }
 
+// onceCLIStopGrace bounds how long runUntilCoderReady waits for the CLI to
+// shut down after SIGINT before it kills it.
+const onceCLIStopGrace = 10 * time.Second
+
 // runUntilCoderReady interrupts the CLI only after its coder has started in a
 // worktree. onReady, when set, runs first, while the coder is still blocked.
+// However the helper or onReady ends, including a t.Fatal in onReady, the CLI
+// is stopped and reaped exactly once before it returns, so no process outlives
+// the test's temporary directory.
 func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string, onReady func()) ([]byte, error) {
 	t.Helper()
 	ready := filepath.Join(dir, "ready")
@@ -177,6 +184,11 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	defer func() { _ = os.Remove(block); _ = blockFifo.Close() }()
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
+	// The coder's cat holds the output pipes until the block FIFO closes, so a
+	// killed CLI must not make Wait hang on them.
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = 2 * time.Second
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -188,34 +200,58 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	}()
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
-	unblockRead := func() {
-		_, _ = fifo.Write([]byte{0})
-		<-readyCh //nolint:errcheck // only wait for the reader to stop
+
+	// stop ends the CLI once and records its result. A graceful stop sends
+	// SIGINT and falls back to a kill after the grace period.
+	var (
+		waitErr   error
+		reaped    bool
+		readyDone bool
+	)
+	stop := func(graceful bool) {
+		if reaped {
+			return
+		}
+		if graceful {
+			_ = cmd.Process.Signal(os.Interrupt)
+			select {
+			case waitErr = <-waitCh:
+				reaped = true
+				return
+			case <-time.After(onceCLIStopGrace):
+			}
+		}
+		_ = cmd.Process.Kill()
+		waitErr = <-waitCh
+		reaped = true
 	}
+	// This also runs when onReady or the checks below end the test with
+	// t.Fatal (runtime.Goexit).
+	defer func() {
+		stop(true)
+		if !readyDone {
+			_, _ = fifo.Write([]byte{0})
+			<-readyCh //nolint:errcheck // only wait for the reader to stop
+		}
+	}()
+
 	select {
 	case err := <-readyCh:
+		readyDone = true
 		if err != nil {
-			_ = cmd.Process.Kill()
-			<-waitCh //nolint:errcheck // process was killed or canceled
+			stop(false)
 			t.Fatal(err)
 		}
 		if onReady != nil {
 			onReady()
 		}
-		if err := cmd.Process.Signal(os.Interrupt); err != nil {
-			_ = cmd.Process.Kill()
-			<-waitCh //nolint:errcheck // process was killed or canceled
-			t.Fatal(err)
-		}
-	case waitErr := <-waitCh:
-		unblockRead()
-		t.Fatalf("CLI exited before coder was ready: %v\n%s", waitErr, output.String())
+		stop(true)
+	case werr := <-waitCh:
+		reaped, waitErr = true, werr
+		t.Fatalf("CLI exited before coder was ready: %v\n%s", werr, output.String())
 	case <-ctx.Done():
-		_ = cmd.Process.Kill()
-		<-waitCh //nolint:errcheck // process was killed or canceled
-		unblockRead()
+		stop(false)
 		t.Fatalf("coder did not become ready: %v\n%s", ctx.Err(), output.String())
 	}
-	err = <-waitCh
-	return output.Bytes(), err
+	return output.Bytes(), waitErr
 }
