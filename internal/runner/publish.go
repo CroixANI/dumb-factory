@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 )
@@ -593,7 +594,7 @@ func FormatReviewComment(round, maxRounds int, provider, model, headSHA, verdict
 		reviewer += " (" + m + ")"
 	}
 	fmt.Fprintf(&b, "**Reviewer:** %s\n", reviewer)
-	if sha := strings.TrimSpace(headSHA); shaRe.MatchString(sha) {
+	if sha := strings.TrimSpace(headSHA); git.IsCommitID(sha) {
 		fmt.Fprintf(&b, "**Reviewed commit:** `%s`\n", sha)
 	}
 

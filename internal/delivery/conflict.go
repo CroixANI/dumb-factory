@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/runner"
 )
 
@@ -149,12 +150,12 @@ type conflictRepairer struct {
 
 	// syncMain refreshes origin/main (runner.SyncOriginMain).
 	syncMain func(ctx context.Context, workDir string) error
-	// check runs the merge check of headRef (runner.CheckMerge).
-	check func(ctx context.Context, workDir, headRef string) (runner.MergeCheck, error)
+	// check runs the merge check of headRef (git.CheckMerge).
+	check func(ctx context.Context, workDir, headRef string) (git.MergeCheck, error)
 	// verifyCheckout verifies the clean branch checkout (runner.VerifyCheckout).
 	verifyCheckout func(ctx context.Context, workDir, repo, branch string) (runner.VerifiedCheckout, error)
 	// verifyResolution checks the coder's resolution
-	// (runner.VerifyConflictResolution).
+	// (git.VerifyConflictResolution).
 	verifyResolution func(ctx context.Context, workDir, oldHead, base, newHead string) error
 	// push publishes the resolution without force (runner.PushBranch).
 	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
@@ -297,7 +298,7 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 // checkWithRetry verifies the local checkout, refreshes origin/main and runs
 // the merge check for the exact local head, retrying failures with a
 // bounded, growing delay. It returns gateClean with the check on success.
-func (r *conflictRepairer) checkWithRetry(ctx context.Context) (runner.MergeCheck, gateResult) {
+func (r *conflictRepairer) checkWithRetry(ctx context.Context) (git.MergeCheck, gateResult) {
 	logger := r.log()
 	delay := r.retryDelay
 	if delay <= 0 {
@@ -310,37 +311,37 @@ func (r *conflictRepairer) checkWithRetry(ctx context.Context) (runner.MergeChec
 	for attempt := 1; ; attempt++ {
 		mc, err := r.checkOnce(ctx)
 		if ctx.Err() != nil {
-			return runner.MergeCheck{}, gateCanceled
+			return git.MergeCheck{}, gateCanceled
 		}
 		if err == nil {
 			return mc, gateClean
 		}
 		if attempt >= mergeCheckAttempts {
 			logger.Error("merge check failed; giving up", "attempts", attempt, "err", err)
-			return runner.MergeCheck{}, r.fail(conflictCheckFailed)
+			return git.MergeCheck{}, r.fail(conflictCheckFailed)
 		}
 		logger.Warn("merge check failed; retrying", "attempt", attempt, "err", err, "wait", (delay * time.Duration(attempt)).String())
 		if sleep(ctx, delay*time.Duration(attempt)) != nil {
-			return runner.MergeCheck{}, gateCanceled
+			return git.MergeCheck{}, gateCanceled
 		}
 	}
 }
 
 // checkOnce performs one verified merge check of the local branch head.
-func (r *conflictRepairer) checkOnce(ctx context.Context) (runner.MergeCheck, error) {
+func (r *conflictRepairer) checkOnce(ctx context.Context) (git.MergeCheck, error) {
 	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
 	if err != nil {
-		return runner.MergeCheck{}, fmt.Errorf("verify checkout: %w", err)
+		return git.MergeCheck{}, fmt.Errorf("verify checkout: %w", err)
 	}
 	if err := r.syncMain(ctx, r.workDir); err != nil {
-		return runner.MergeCheck{}, err
+		return git.MergeCheck{}, err
 	}
 	mc, err := r.check(ctx, r.workDir, co.HeadSHA)
 	if err != nil {
-		return runner.MergeCheck{}, err
+		return git.MergeCheck{}, err
 	}
 	if mc.HeadSHA != co.HeadSHA {
-		return runner.MergeCheck{}, fmt.Errorf("checked head %s is not the local head %s", mc.HeadSHA, co.HeadSHA)
+		return git.MergeCheck{}, fmt.Errorf("checked head %s is not the local head %s", mc.HeadSHA, co.HeadSHA)
 	}
 	return mc, nil
 }
@@ -420,7 +421,7 @@ func (r *conflictRepairer) publishedCheckResult(ctx context.Context, head string
 // repair runs the coder to integrate mc.BaseSHA into the branch, verifies the
 // resolution and pushes it when the branch is published. The caller verifies
 // the published head first (verifyPublishedHead).
-func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gateResult {
+func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateResult {
 	attempt := r.repairs + 1
 	logger := r.log().With("repair_attempt", attempt, "max_repairs", r.budget())
 	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, attempt, r.budget())
@@ -454,7 +455,7 @@ func (r *conflictRepairer) repair(ctx context.Context, mc runner.MergeCheck) gat
 			return gateCanceled
 		}
 		logger.Error("refusing conflict resolution", "new_head", co.HeadSHA, "err", err)
-		if errors.Is(err, runner.ErrUnsafeResolution) {
+		if errors.Is(err, git.ErrUnsafeResolution) {
 			return r.fail(conflictAmbiguous)
 		}
 		return r.fail(conflictCheckFailed)
@@ -497,7 +498,7 @@ func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logg
 // remoteHead returns the head the published PR is expected to have while the
 // repair of mc runs: the last pushed head, or the published head that a
 // resumed repair has not fast-forwarded yet.
-func (r *conflictRepairer) remoteHead(mc runner.MergeCheck) string {
+func (r *conflictRepairer) remoteHead(mc git.MergeCheck) string {
 	if r.pendingPush {
 		return r.published
 	}
@@ -521,7 +522,7 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 // call with a continuation instruction, so the budget is not spent twice.
 // Without waitProvider (--once) it stops with gatePaused and writes nothing.
 // It returns gateRepaired with the response when the coder finished.
-func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc runner.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, gateResult) {
+func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, gateResult) {
 	attemptPrompt := prompt
 	resumed := false
 	for attempt := 1; ; attempt++ {
@@ -577,7 +578,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 // milestone to be eligible. Both need the retained branch and origin. A failed
 // read is retried after the retry delay so a transient error never discards
 // the partial merge. It returns gateClean when the repair may continue.
-func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slog.Logger, mc runner.MergeCheck) gateResult {
+func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slog.Logger, mc git.MergeCheck) gateResult {
 	delay := r.retryDelay
 	if delay <= 0 {
 		delay = mergeCheckRetryDelay
@@ -646,7 +647,7 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 
 // conflictResumeNote returns the continuation appended to the conflict prompt
 // when a repair interrupted by a provider quota resumes in the same worktree.
-func conflictResumeNote(mc runner.MergeCheck) string {
+func conflictResumeNote(mc git.MergeCheck) string {
 	return "\n\n---\n\n## Resuming after a provider quota pause\n\n" +
 		"A previous run of this conflict repair was interrupted because the coding harness reached its usage limit. " +
 		"The worktree was kept as it was, including a merge in progress, partial conflict resolutions and uncommitted edits.\n\n" +
@@ -659,7 +660,7 @@ func conflictResumeNote(mc runner.MergeCheck) string {
 
 // buildConflictPrompt asks the coder to merge the checked base commit into the
 // current branch, preserving both sides' independent edits.
-func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc runner.MergeCheck, attempt, maxAttempts int) string {
+func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.MergeCheck, attempt, maxAttempts int) string {
 	var sb strings.Builder
 	if strings.TrimSpace(workflowPrompt) != "" {
 		sb.WriteString(workflowPrompt)
@@ -712,9 +713,9 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 		syncMain: func(ctx context.Context, dir string) error {
 			return runner.SyncOriginMain(ctx, dir, logger)
 		},
-		check:            runner.CheckMerge,
+		check:            git.CheckMerge,
 		verifyCheckout:   runner.VerifyCheckout,
-		verifyResolution: runner.VerifyConflictResolution,
+		verifyResolution: git.VerifyConflictResolution,
 		push:             runner.PushBranch,
 		newCoder:         newCoder,
 		verifyRepair:     runner.VerifyRepairCheckout,
