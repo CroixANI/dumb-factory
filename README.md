@@ -4,11 +4,11 @@
 
 ## Project principles
 
-- **A human always merges.** `dumb-factory` never merges a PR and never enables auto-merge.
-- **One factory per repository.** Only one factory runs for each repository among the processes that share one user state directory on one machine. Different repositories can run at the same time. Inside a repository, parallel slots work in isolated git worktrees.
-- **One binary, standard library only.** The tool uses only the Go standard library. It ships as one binary that includes the dashboard UI.
-- **Use the CLIs you already have.** Git, the GitHub CLI and your coder CLI are installed and authenticated on the host. The factory calls them instead of reimplementing them.
-- **One writer keeps the history.** A single telemetry writer records run history outside the temporary worktrees, so cleaning up a worktree never loses it.
+- **Human merges.** Only people merge PRs. The factory never enables auto-merge.
+- **One factory per repository.** The lock applies to processes that share a user state directory on one machine.
+- **Isolated work.** Each parallel slot uses its own Git worktree.
+- **One binary.** The Go standard library powers the factory and its embedded dashboard. The factory calls installed Git, GitHub and agent CLIs.
+- **Persistent history.** One writer saves run history outside temporary worktrees.
 
 Current version: `0.0.6`.
 
