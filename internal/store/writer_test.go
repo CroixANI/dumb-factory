@@ -807,3 +807,29 @@ func TestWriterPendingProgressBoundedAndStageScoped(t *testing.T) {
 		t.Fatalf("stale progress crossed stage boundary: %+v", got)
 	}
 }
+
+func TestWriterProgressKeepsRecentHistoryIndependent(t *testing.T) {
+	w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{RecentLimit: 1})
+	first, _ := w.Begin(RunSummary{Slot: 1})
+	first.Status = StatusSucceeded
+	w.Update(first, nil)
+	second, _ := w.Begin(RunSummary{Slot: 2})
+	before := waitFor(t, w, "one finished and one active", func(s *Snapshot) bool {
+		return len(s.Recent) == 1 && len(s.Active) == 1
+	})
+	before.Recent[0].RunID = "mutated"
+	w.Progress(second.RunID, "working", 2)
+	next := waitFor(t, w, "progress", func(s *Snapshot) bool {
+		return len(s.Active) == 1 && s.Active[0].CurrentTurn == 2
+	})
+	if len(next.Recent) != 1 || next.Recent[0].RunID != first.RunID || before.Active[0].CurrentTurn != 0 {
+		t.Fatal("progress shared mutable run data across snapshots")
+	}
+	second.Status = StatusSucceeded
+	w.Update(second, nil)
+	closeWriter(t, w)
+	final := w.Snapshot()
+	if len(final.Active) != 0 || len(final.Recent) != 1 || final.Recent[0].RunID != second.RunID || final.Aggregates.Runs.Succeeded != 2 {
+		t.Fatal("completion did not refresh run history and totals")
+	}
+}
