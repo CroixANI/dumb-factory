@@ -17,7 +17,7 @@ import (
 // so ten minutes covers a slow but ordinary handoff. A label that comes later
 // is more likely a person's. Without a record the window, the order, the single
 // event and the actor are all that link the label to the comment; with a
-// covered record the recorded label intent is the link and the window only
+// covered record the confirmed label attach is the link and the window only
 // adds to it. Refusing a slow legitimate handoff costs a manual step; accepting
 // a person's label as the factory's would let automation override a human hold.
 const handoffLabelWindow = 10 * time.Minute
@@ -147,16 +147,22 @@ type HandoffProof struct {
 //     escalation comment is found by its exact marker, unedited and unique, and
 //     the record confirmed that very comment ID (a deleted comment that was
 //     reposted identically has another ID and proves nothing). The record also
-//     holds the intent of the automation-stopped label for the same round and
-//     head, saved before the attach: a label whose intent is missing, absent or
-//     contradicted was not attached by a covered run, so a person's later label
-//     from the same account never passes. A record that fails never falls back
-//     to the comments.
+//     holds the label effect of automation-stopped for the same round and head,
+//     saved as an intent before the attach and CONFIRMED after it succeeded.
+//     Anything else (missing, pending, absent, unknown state, another label,
+//     round or head) is refused: a missing intent means a person's later label
+//     from the same account was not attached by a covered run, and a pending
+//     one cannot be told from a crash before the attach followed by such a
+//     label. A record that fails never falls back to the comments.
+//   - Every comment of the history has a unique ID and a creation time.
 //   - The history holds exactly one label event of either hold label: the
 //     addition of that label by the authenticated account. It comes strictly
 //     after the escalation comment and within handoffLabelWindow. The lists of
 //     comments and events are separate, so equal seconds are refused.
-//   - No other comment, by anyone, is at or after the escalation comment.
+//   - No other comment, by anyone, is created at or after the escalation
+//     comment, and no earlier comment was edited at, after or at an unknown time
+//     relative to it (an edit can turn old text into a later intervention).
+//   - The label event has a creation time.
 //
 // Evidence limits. The authenticated account is usually the operator's own, so
 // a label that person attaches in the same position (for example right after
@@ -165,10 +171,10 @@ type HandoffProof struct {
 // not in the history; the head equality and the eligibility check cover them.
 // Timestamps have one-second resolution, a record is only a claim of its
 // writer, and refusing every extra comment or hold event costs coverage on
-// purpose. A pending label intent (an attach whose outcome is unknown) still
-// counts as the intent; it cannot tell a lost response from a crash before the
-// attach followed by a person's label within the window. The comment source
-// has no intent at all and rests on the order, the window and the actor alone.
+// purpose. That includes a lost attach response: its pending effect is
+// refused because it cannot be told from a crash before the attach followed by
+// a person's label from the same account. The comment source has no record at
+// all and rests on the order, the window and the actor alone.
 func ProveTechnicalHandoff(in HandoffInput) (HandoffProof, error) {
 	if err := handoffContext(in); err != nil {
 		return HandoffProof{}, err
@@ -229,6 +235,20 @@ func handoffContext(in HandoffInput) error {
 	case !strings.EqualFold(h.HeadSHA, c.Head) || !strings.EqualFold(ev.HeadSHA, c.Head):
 		return handoffRefuse(HandoffRefusedInput, "history and evidence do not both name the expected head")
 	}
+	// Every comment needs an identity and a creation time, whichever source
+	// proves the escalation: the order below rests on them.
+	ids := map[string]bool{}
+	for _, cm := range h.Comments {
+		switch {
+		case cm.ID == "":
+			return handoffRefuse(HandoffRefusedInput, "a comment has no ID")
+		case ids[cm.ID]:
+			return handoffRefuse(HandoffRefusedInput, "two comments share an ID")
+		case cm.CreatedAt.IsZero():
+			return handoffRefuse(HandoffRefusedInput, "a comment has no creation time")
+		}
+		ids[cm.ID] = true
+	}
 	return nil
 }
 
@@ -246,7 +266,7 @@ func proveFromComments(in HandoffInput) (HandoffProof, time.Time, error) {
 
 // proveFromRecord is the source of a covered record. Beyond the record's own
 // claim it needs the escalation comment, found by its exact marker, to be the
-// comment the record confirmed, and the record to hold the intent of the label.
+// comment the record confirmed, and the record to confirm the label attach.
 func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 	rec, c, h := in.Record, in.Candidate, in.History
 	refuse := func(detail string) (HandoffProof, time.Time, error) {
@@ -300,10 +320,12 @@ func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 // recordedEffectsProblem checks that the record names exactly the writes of
 // this handoff: the escalation comment confirmed with the opaque ID that the
 // marker lookup found (a comment deleted and reposted gets another ID, so an
-// identical repost proves nothing), and the intent of the automation-stopped
-// label for the same round and head. A covered run saves that intent before
-// the attach, so a label whose intent the record lacks was not attached by a
-// covered run, even if it comes right after the comment. It returns fixed
+// identical repost proves nothing), and the confirmed automation-stopped label
+// effect for the same round and head. A covered run saves its intent before
+// the attach and confirms it after, so a label the record lacks was not
+// attached by a covered run, even right after the comment; a pending effect is
+// refused too, since a crash before the attach followed by a person's label
+// from the same account looks the same as a lost success. It returns fixed
 // wording, or "" when the effects fit.
 func recordedEffectsProblem(rec *store.ReviewRecord, commentKey, commentID string) string {
 	wantLabel := labelKey(rec.HeadSHA, automationStoppedLabel)
@@ -331,18 +353,20 @@ func recordedEffectsProblem(rec *store.ReviewRecord, commentKey, commentID strin
 	case comment.CommentID != commentID:
 		return "record confirmed another comment than the marked one found"
 	case label == nil:
-		return "record holds no intent of the label"
+		return "record holds no effect of the label"
 	case label.Kind != store.ReviewEffectLabel || label.Target != automationStoppedLabel || !atRound(label):
-		return "record names the label intent for another label, round or head"
-	case label.State == store.ReviewEffectAbsent:
-		return "record proved the label was not attached"
+		return "record names the label effect for another label, round or head"
+	case label.State != store.ReviewEffectConfirmed:
+		return "record did not confirm the label attach"
 	}
 	return ""
 }
 
 // handoffLabelEvent returns the ID of the one event that added label, after
-// checking its actor, its place in time and that no comment follows the
-// escalation comment id posted at at.
+// checking its actor, its place in time and that nothing follows the escalation
+// comment id posted at at: no other comment is created at or after it, and no
+// earlier comment was edited at, after or at an unknown time relative to it, as
+// an edit can turn old text into a later intervention.
 func handoffLabelEvent(h github.PRHistory, trusted github.PRActor, label, id string, at time.Time) (string, error) {
 	var holds []github.PRLabelEvent
 	for _, e := range h.LabelEvents {
@@ -364,6 +388,8 @@ func handoffLabelEvent(h github.PRHistory, trusted github.PRActor, label, id str
 		return "", handoffRefuse(HandoffRefusedEvent, "the label event has no ID")
 	case e.Actor != trusted:
 		return "", handoffRefuse(HandoffRefusedEvent, "the label was not added by the authenticated account")
+	case e.CreatedAt.IsZero():
+		return "", handoffRefuse(HandoffRefusedChronology, "the label event has no creation time")
 	}
 	switch gap := e.CreatedAt.Sub(at); {
 	case gap == 0:
@@ -380,6 +406,12 @@ func handoffLabelEvent(h github.PRHistory, trusted github.PRActor, label, id str
 			return "", handoffRefuse(HandoffRefusedChronology, "another comment shares the second of the escalation comment")
 		case c.CreatedAt.After(at):
 			return "", handoffRefuse(HandoffRefusedSuperseded, "a comment follows the escalation comment")
+		case c.Edited && c.LastEditedAt.IsZero():
+			return "", handoffRefuse(HandoffRefusedChronology, "an earlier comment was edited at an unknown time")
+		case c.Edited && c.LastEditedAt.Equal(at):
+			return "", handoffRefuse(HandoffRefusedChronology, "an earlier comment was edited in the second of the escalation comment")
+		case c.Edited && c.LastEditedAt.After(at):
+			return "", handoffRefuse(HandoffRefusedSuperseded, "an earlier comment was edited after the escalation comment")
 		}
 	}
 	return e.ID, nil

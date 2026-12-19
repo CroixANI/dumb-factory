@@ -168,12 +168,14 @@ func TestProveTechnicalHandoffAccepts(t *testing.T) {
 		"label exactly at the window": func(in *HandoffInput) {
 			in.History.LabelEvents[0].CreatedAt = handoffAt.Add(handoffLabelWindow)
 		},
-		"pending label intent of an attach with an unknown outcome": func(in *HandoffInput) {
-			in.Record.Effects[1].State = store.ReviewEffectPending
-		},
 		"issue is not compared without a verified claim": func(in *HandoffInput) {
 			in.Record.Issue = 99
 			in.Candidate.Claim = github.PRIssueClaim{}
+		},
+		"earlier comment edited before the escalation": func(in *HandoffInput) {
+			old := legacyComment(0, handoffMe, "looks fine so far")
+			old.Edited, old.LastEditedAt = true, handoffAt.Add(-time.Second)
+			in.History.Comments = append([]github.PRComment{old}, in.History.Comments...)
 		},
 		"unrelated comments before and unrelated labels after": func(in *HandoffInput) {
 			in.History.Comments = append([]github.PRComment{legacyComment(0, handoffMe, "looks fine so far")}, in.History.Comments...)
@@ -183,7 +185,7 @@ func TestProveTechnicalHandoffAccepts(t *testing.T) {
 	for name, mutate := range variants {
 		t.Run(name, func(t *testing.T) {
 			in := handoffStopped()
-			if strings.Contains(name, "label intent") || strings.Contains(name, "issue") {
+			if strings.Contains(name, "issue") {
 				in = recordHandoff(t, fixFailed)
 			}
 			mutate(&in)
@@ -191,6 +193,16 @@ func TestProveTechnicalHandoffAccepts(t *testing.T) {
 				t.Fatalf("refused: %v", err)
 			}
 		})
+	}
+}
+
+// editedOlder adds an edited person's comment from before the escalation.
+func editedOlder(edit func(*github.PRComment)) func(*HandoffInput) {
+	return func(in *HandoffInput) {
+		old := legacyComment(0, handoffMe, "looks fine so far")
+		old.Edited = true
+		edit(&old)
+		in.History.Comments = append([]github.PRComment{old}, in.History.Comments...)
 	}
 }
 
@@ -286,14 +298,19 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		{"comment effect of another round", record, func(in *HandoffInput) { in.Record.Effects[0].Round = 2 }, HandoffRefusedRecord, "another effect, round or head", nil},
 		{"comment effect of another head", record, func(in *HandoffInput) { in.Record.Effects[0].HeadSHA = legacySHA(1) }, HandoffRefusedRecord, "another effect, round or head", nil},
 		{"comment effect of another kind", record, func(in *HandoffInput) { in.Record.Effects[0].Kind = store.ReviewEffectPush }, HandoffRefusedRecord, "another effect, round or head", nil},
-		{"crash before the label intent, later label of the same account", record, func(in *HandoffInput) { in.Record.Effects = in.Record.Effects[:1] }, HandoffRefusedRecord, "no intent of the label", nil},
+		{"crash before the label intent, later label of the same account", record, func(in *HandoffInput) { in.Record.Effects = in.Record.Effects[:1] }, HandoffRefusedRecord, "no effect of the label", nil},
 		{"label intent of another head", record, func(in *HandoffInput) {
 			in.Record.Effects[1].Key = labelKey(legacySHA(1), handoffAuto)
 			in.Record.Effects[1].HeadSHA = legacySHA(1)
 		}, HandoffRefusedRecord, "another label of this round", nil},
 		{"label intent of another round", record, func(in *HandoffInput) { in.Record.Effects[1].Round = 2 }, HandoffRefusedRecord, "another label, round or head", nil},
 		{"label intent for another label", record, func(in *HandoffInput) { in.Record.Effects[1].Target = handoffHold }, HandoffRefusedRecord, "another label, round or head", nil},
-		{"label intent proven absent", record, func(in *HandoffInput) { in.Record.Effects[1].State = store.ReviewEffectAbsent }, HandoffRefusedRecord, "not attached", nil},
+		// A pending attach cannot be told from a crash before the attach followed
+		// by a person's label from the same account, so only a confirmed one passes.
+		{"label effect still pending (crash before the attach, then a manual label)", record, func(in *HandoffInput) { in.Record.Effects[1].State = store.ReviewEffectPending }, HandoffRefusedRecord, "did not confirm the label", nil},
+		{"label effect proven absent", record, func(in *HandoffInput) { in.Record.Effects[1].State = store.ReviewEffectAbsent }, HandoffRefusedRecord, "did not confirm the label", nil},
+		{"label effect in an unknown state", record, func(in *HandoffInput) { in.Record.Effects[1].State = "unknown" }, HandoffRefusedRecord, "did not confirm the label", nil},
+		{"label effect without a state", record, func(in *HandoffInput) { in.Record.Effects[1].State = "" }, HandoffRefusedRecord, "did not confirm the label", nil},
 		{"contradicting intent of the other hold label", record, func(in *HandoffInput) {
 			in.Record.Effects = append(in.Record.Effects, store.ReviewEffect{Key: labelKey(handoffHead, handoffHold), Kind: store.ReviewEffectLabel, State: store.ReviewEffectPending, Round: 1, HeadSHA: handoffHead, Target: handoffHold})
 		}, HandoffRefusedRecord, "another label of this round", nil},
@@ -344,6 +361,25 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		{"person's comment in the second of the escalation", nil, func(in *HandoffInput) {
 			in.History.Comments = append(in.History.Comments, withID(legacyComment(2, handoffMe, "wait"), "IC_wait"))
 		}, HandoffRefusedChronology, "shares the second", nil},
+
+		// Comments and events need identities and times; the order rests on them.
+		{"comment without an ID", nil, func(in *HandoffInput) { in.History.Comments[0].ID = "" }, HandoffRefusedInput, "no ID", nil},
+		{"comment without an ID, record", record, func(in *HandoffInput) { in.History.Comments[0].ID = "" }, HandoffRefusedInput, "no ID", nil},
+		{"two comments with one ID", nil, func(in *HandoffInput) { in.History.Comments[0].ID = in.History.Comments[1].ID }, HandoffRefusedInput, "share an ID", nil},
+		{"two comments with one ID, record", record, func(in *HandoffInput) { in.History.Comments[0].ID = in.History.Comments[1].ID }, HandoffRefusedInput, "share an ID", nil},
+		{"older comment without a creation time", nil, func(in *HandoffInput) { in.History.Comments[0].CreatedAt = time.Time{} }, HandoffRefusedInput, "creation time", nil},
+		{"escalation without a creation time", nil, func(in *HandoffInput) { in.History.Comments[1].CreatedAt = time.Time{} }, HandoffRefusedInput, "creation time", nil},
+		{"escalation without a creation time, record", record, func(in *HandoffInput) { in.History.Comments[1].CreatedAt = time.Time{} }, HandoffRefusedInput, "creation time", nil},
+		{"label event without a creation time", nil, func(in *HandoffInput) { in.History.LabelEvents[0].CreatedAt = time.Time{} }, HandoffRefusedChronology, "no creation time", nil},
+		{"label event without a creation time, record", record, func(in *HandoffInput) { in.History.LabelEvents[0].CreatedAt = time.Time{} }, HandoffRefusedChronology, "no creation time", nil},
+
+		// An older comment edited at or after the escalation, or at an unknown
+		// time, may be a later intervention in old text.
+		{"older comment edited in the second of the escalation", nil, editedOlder(func(c *github.PRComment) { c.LastEditedAt = handoffAt }), HandoffRefusedChronology, "edited in the second", nil},
+		{"older comment edited after the escalation", nil, editedOlder(func(c *github.PRComment) { c.LastEditedAt = handoffAt.Add(time.Second) }), HandoffRefusedSuperseded, "edited after", nil},
+		{"older comment edited at an unknown time", nil, editedOlder(func(c *github.PRComment) { c.LastEditedAt = time.Time{} }), HandoffRefusedChronology, "unknown time", nil},
+		{"older comment edited after the escalation, record", record, editedOlder(func(c *github.PRComment) { c.LastEditedAt = handoffAt.Add(time.Hour) }), HandoffRefusedSuperseded, "edited after", nil},
+		{"older comment edited at an unknown time, record", record, editedOlder(func(c *github.PRComment) { c.LastEditedAt = time.Time{} }), HandoffRefusedChronology, "unknown time", nil},
 
 		// Nothing may follow the handoff.
 		{"person's comment after the escalation", nil, func(in *HandoffInput) {
