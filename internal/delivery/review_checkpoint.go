@@ -443,7 +443,7 @@ func (c *reviewCheckpoint) labelIntent(round int, label string) *pendingWrite {
 		c.stop(unsettledWrite, reasonUnsettled)
 		return nil
 	case c.hasEffect(key):
-		c.stop(unconfirmedLabel, reasonRepeated)
+		c.stop(unconfirmedLabel, reasonLabelRepeated)
 		return nil
 	}
 	rec := c.rec
@@ -584,6 +584,7 @@ const (
 	reasonApprovalContext = "the record does not describe this approval"
 	reasonReadyUnproven   = "marking the pull request ready failed or could not be proven"
 	reasonLabelFailed     = "the label write failed or its outcome is unknown"
+	reasonLabelRepeated   = "the record already names this label"
 	reasonUnsettled       = "an earlier write of the record is not confirmed"
 
 	unrecordedApproval = "review checkpointing disabled for this run; the approval is not recorded"

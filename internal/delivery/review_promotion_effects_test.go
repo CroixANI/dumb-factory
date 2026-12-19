@@ -733,6 +733,9 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 		if p.checkpoint.labelIntent(1, automationStoppedLabel) != nil || p.warnings() != 1 {
 			t.Errorf("the same label was recorded twice: warnings = %d", p.warnings())
 		}
+		if text := p.warningText(); !strings.Contains(text, "the record already names this label") || strings.Contains(text, "comment") {
+			t.Errorf("the warning must name the label, not a comment:\n%s", text)
+		}
 		wantEffects(t, "after the repeat", p.load(t), labelEffect(1, head, store.ReviewEffectConfirmed))
 	})
 	t.Run("superseded head", func(t *testing.T) {
