@@ -187,16 +187,16 @@ func (a *ArchiveTrace) Published(pr github.ArchivePR) {
 
 // WaitMerge records waiting for the archive PR to merge as a host step. It
 // returns the function that ends the wait with the observed outcome.
-func (a *ArchiveTrace) WaitMerge() func(outcome runner.PROutcome) {
+func (a *ArchiveTrace) WaitMerge() func(outcome PROutcome) {
 	if a == nil {
-		return func(runner.PROutcome) {}
+		return func(PROutcome) {}
 	}
 	end := a.tr.waitMerge()
-	return func(outcome runner.PROutcome) { end(string(outcome)) }
+	return func(outcome PROutcome) { end(string(outcome)) }
 }
 
 // Finish ends the run with the terminal state of the archive attempt.
-func (a *ArchiveTrace) Finish(outcome runner.PROutcome, err error) {
+func (a *ArchiveTrace) Finish(outcome PROutcome, err error) {
 	if a == nil {
 		return
 	}
@@ -626,11 +626,11 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 }
 
 // finishArchive records the terminal state of an archive run.
-func (tr *runTrace) finishArchive(outcome runner.PROutcome, err error) {
+func (tr *runTrace) finishArchive(outcome PROutcome, err error) {
 	switch {
-	case err == nil && outcome == runner.PRMerged:
+	case err == nil && outcome == PRMerged:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, "archive PR merged")
-	case errors.Is(err, context.Canceled), outcome == runner.PRCanceled:
+	case errors.Is(err, context.Canceled), outcome == PRCanceled:
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "archive failed")

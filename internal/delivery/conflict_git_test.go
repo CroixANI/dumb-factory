@@ -233,7 +233,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 					t.Fatalf("archive worktree still exists: %v", err)
 				}
 				repair := newPublishedRepair(cfg, "o", "r", dir, logDir, wm, logger, nil)
-				if got := waitForArchiveMerge(ctx, cfg.Repo, pr, 0, logger, registry, repair); got != runner.PRClosed {
+				if got := waitForArchiveMerge(ctx, cfg.Repo, pr, 0, logger, registry, repair); got != PRClosed {
 					t.Fatalf("archive wait = %v, want escalation", got)
 				}
 			}

@@ -391,8 +391,8 @@ func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.Sub
 }
 
 // newReviewLoop returns the Draft PR review/fix loop for the published PR,
-// or nil when no reviewer is configured (the PR then goes straight to
-// WaitForMerge).
+// or nil when no reviewer is configured (the PR then goes straight to the
+// merge monitor).
 func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {
 	if !reviewEnabled(w.cfg) {
 		return nil

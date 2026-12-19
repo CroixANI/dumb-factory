@@ -11,7 +11,6 @@ import (
 
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
 // closeCompletedMilestones closes eligible release/* Milestones, archiving
@@ -133,14 +132,14 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				// pause. Verify that on a refreshed origin/main below
 				// exactly as after an archive merge.
 				logger.Info("lifecycle: no active OpenSpec changes remain after quota pause; verifying before closure")
-				outcome = runner.PRMerged
+				outcome = delivery.PRMerged
 			default:
 				return m.failMilestone(logger, "lifecycle: OpenSpec archive failed", err, ms.Number)
 			}
 			switch outcome {
-			case runner.PRMerged:
+			case delivery.PRMerged:
 				archived = true
-			case runner.PRCanceled:
+			case delivery.PRCanceled:
 				logger.Info("lifecycle: archive PR wait canceled; leaving milestone open")
 				return IdleResult{}
 			default:

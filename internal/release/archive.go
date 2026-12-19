@@ -9,12 +9,11 @@ import (
 
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
 // archive reuses an open archive PR for ms or creates one via the archive
 // coder, then waits for it to merge or close.
-func (m *Reconciler) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (runner.PROutcome, error) {
+func (m *Reconciler) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (delivery.PROutcome, error) {
 	// One run covers the archive coder, its conflict repairs and the merge
 	// wait, correlated through ctx.
 	tr := m.tele.BeginArchive(ms, changes)
@@ -24,7 +23,7 @@ func (m *Reconciler) archive(ctx context.Context, logger *slog.Logger, ms github
 }
 
 // archiveRun archives changes and waits for the archive PR to merge.
-func (m *Reconciler) archiveRun(ctx context.Context, tr *delivery.ArchiveTrace, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (runner.PROutcome, error) {
+func (m *Reconciler) archiveRun(ctx context.Context, tr *delivery.ArchiveTrace, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (delivery.PROutcome, error) {
 	if pr.Number != 0 {
 		logger.Info("lifecycle: reusing open archive PR", "pr_url", pr.URL)
 	} else {

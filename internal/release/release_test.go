@@ -36,7 +36,7 @@ type fakeLifecycle struct {
 	openArchivePR      string
 	archiveErr         error
 	archiveURL         string
-	outcome            runner.PROutcome
+	outcome            delivery.PROutcome
 	// refreshed overrides getMilestone results by number; otherwise the
 	// listed milestone is returned.
 	refreshed  map[int]github.MilestoneInfo
@@ -147,9 +147,9 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 				}
 				return testArchivePR(f.archiveURL, ms.Number), f.archiveErr
 			},
-			waitForMerge: func(_ context.Context, pr github.ArchivePR) runner.PROutcome {
+			waitForMerge: func(_ context.Context, pr github.ArchivePR) delivery.PROutcome {
 				f.waited = append(f.waited, pr.URL)
-				if f.outcome == runner.PRMerged {
+				if f.outcome == delivery.PRMerged {
 					for name := range f.existing {
 						if !f.keepAfterMerge[name] {
 							delete(f.existing, name)
@@ -490,7 +490,7 @@ func TestLifecycleMilestoneArchiveMergedCloses(t *testing.T) {
 		},
 		existing:   map[string]bool{"lifecycle-auto": true, "other-change": true, "task-only": true},
 		archiveURL: "https://github.com/o/r/pull/50",
-		outcome:    runner.PRMerged,
+		outcome:    delivery.PRMerged,
 	}
 	m := f.manager(t, false, true, true)
 	if !m.Reconcile(context.Background()).Changed {
@@ -518,7 +518,7 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 		milestones:    []github.MilestoneInfo{completeMilestone()},
 		existing:      map[string]bool{"lifecycle-auto": true},
 		openArchivePR: "https://github.com/o/r/pull/42",
-		outcome:       runner.PRMerged,
+		outcome:       delivery.PRMerged,
 	}
 	m := f.manager(t, false, true, true)
 	tele, storedRuns := startTelemetry(t)
@@ -644,12 +644,12 @@ esac
 				return github.ArchivePR{}, nil
 			}
 			wait := m.ops.waitForMerge
-			m.ops.waitForMerge = func(ctx context.Context, got github.ArchivePR) runner.PROutcome {
+			m.ops.waitForMerge = func(ctx context.Context, got github.ArchivePR) delivery.PROutcome {
 				if got != pr {
 					t.Fatalf("waiting on %+v, want the verified REST identity %+v", got, pr)
 				}
 				outcome := wait(ctx, got)
-				if outcome == runner.PRMerged {
+				if outcome == delivery.PRMerged {
 					t.Setenv("ARCHIVE_MILESTONE", msJSON(0, 1+tt.openCount))
 					t.Setenv("ARCHIVE_ISSUES", "["+issue+fmt.Sprintf(prIssue, "closed")+"]")
 				}
@@ -708,7 +708,7 @@ func TestLifecycleIncompleteMilestonesShareOnePRListing(t *testing.T) {
 
 func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 	cases := map[string]*fakeLifecycle{
-		"pr closed":    {archiveURL: "https://github.com/o/r/pull/50", outcome: runner.PRClosed},
+		"pr closed":    {archiveURL: "https://github.com/o/r/pull/50", outcome: delivery.PRClosed},
 		"coder failed": {archiveErr: errors.New("coder failed")},
 	}
 	for name, f := range cases {
@@ -740,7 +740,7 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 			current = current.Add(m.poll)
 			f.archiveErr = nil
 			f.archiveURL = "https://github.com/o/r/pull/51"
-			f.outcome = runner.PRMerged
+			f.outcome = delivery.PRMerged
 			if !m.Reconcile(context.Background()).Changed {
 				t.Error("retry after cooldown should close milestone")
 			}
@@ -763,7 +763,7 @@ func TestLifecycleExistingArchivePRClosedBlocksMilestoneClose(t *testing.T) {
 		milestones:    []github.MilestoneInfo{completeMilestone()},
 		existing:      map[string]bool{"lifecycle-auto": true},
 		openArchivePR: prURL,
-		outcome:       runner.PRClosed,
+		outcome:       delivery.PRClosed,
 	}
 	m := f.manager(t, false, true, true)
 	current := time.Unix(1000, 0)
@@ -820,7 +820,7 @@ func TestLifecycleArchiveReferenceOnLatePage(t *testing.T) {
 		milestoneIssues: map[string][]github.Issue{ms.Title: issues},
 		existing:        map[string]bool{"late-change": true},
 		archiveURL:      "https://github.com/o/r/pull/50",
-		outcome:         runner.PRMerged,
+		outcome:         delivery.PRMerged,
 	}
 	m := f.manager(t, false, true, true)
 	if !m.Reconcile(context.Background()).Changed {
@@ -891,7 +891,7 @@ func TestLifecycleSkipsMilestoneWithClosedOrMissingListedState(t *testing.T) {
 				milestones: []github.MilestoneInfo{ms},
 				existing:   map[string]bool{"lifecycle-auto": true},
 				archiveURL: "https://github.com/o/r/pull/50",
-				outcome:    runner.PRMerged,
+				outcome:    delivery.PRMerged,
 			}
 			m := f.manager(t, false, true, true)
 			m.ops.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
@@ -955,7 +955,7 @@ func TestLifecycleRefreshesNextMilestoneBeforeArchive(t *testing.T) {
 				existing:       map[string]bool{"lifecycle-auto": true, "stale-change": true, "fresh-change": true},
 				keepAfterMerge: map[string]bool{"stale-change": true, "fresh-change": true},
 				archiveURL:     "https://github.com/o/r/pull/50",
-				outcome:        runner.PRMerged,
+				outcome:        delivery.PRMerged,
 			}
 			f.afterMerge = func() {
 				if f.archiveRuns == 1 {
@@ -1023,7 +1023,7 @@ func TestLifecycleRecheckSkipsChangedMilestone(t *testing.T) {
 					},
 					existing:   map[string]bool{"lifecycle-auto": true},
 					archiveURL: "https://github.com/o/r/pull/50",
-					outcome:    runner.PRMerged,
+					outcome:    delivery.PRMerged,
 				}
 				apply := func() {
 					if tc.refreshed != nil {
@@ -1069,7 +1069,7 @@ func TestLifecycleRefreshFailureKeepsMilestoneOpen(t *testing.T) {
 				milestones: []github.MilestoneInfo{completeMilestone()},
 				existing:   map[string]bool{"lifecycle-auto": true},
 				archiveURL: "https://github.com/o/r/pull/50",
-				outcome:    runner.PRMerged,
+				outcome:    delivery.PRMerged,
 			}
 			setup(f)
 			m := f.manager(t, false, true, true)
@@ -1107,7 +1107,7 @@ func TestLifecycleRemainingChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 		existing:       map[string]bool{"lifecycle-auto": true, "other-change": true},
 		keepAfterMerge: map[string]bool{"other-change": true},
 		archiveURL:     "https://github.com/o/r/pull/50",
-		outcome:        runner.PRMerged,
+		outcome:        delivery.PRMerged,
 	}
 	f.afterMerge = func() {
 		// Removing a reference after the merge still requires verifying it.
@@ -1133,7 +1133,7 @@ func TestLifecycleNewChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 		milestones: []github.MilestoneInfo{completeMilestone()},
 		existing:   map[string]bool{"lifecycle-auto": true},
 		archiveURL: "https://github.com/o/r/pull/50",
-		outcome:    runner.PRMerged,
+		outcome:    delivery.PRMerged,
 	}
 	f.afterMerge = func() {
 		// A new Feature referencing another active change is added while
@@ -1159,7 +1159,7 @@ func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
 				milestones: []github.MilestoneInfo{completeMilestone()},
 				existing:   map[string]bool{"lifecycle-auto": true},
 				archiveURL: "https://github.com/o/r/pull/50",
-				outcome:    runner.PRMerged,
+				outcome:    delivery.PRMerged,
 			}
 			m := f.manager(t, false, true, true)
 			syncMain := m.ops.syncOriginMain
@@ -1270,7 +1270,7 @@ func TestLifecycleOnIdleReportsFailures(t *testing.T) {
 		{"archive PR closed", func(f *fakeLifecycle, _ *Reconciler) {
 			f.existing = map[string]bool{"lifecycle-auto": true}
 			f.archiveURL = "https://github.com/o/r/pull/50"
-			f.outcome = runner.PRClosed
+			f.outcome = delivery.PRClosed
 		}, false, true},
 		{"milestone refresh", func(f *fakeLifecycle, _ *Reconciler) {
 			f.refreshErr = boom
@@ -1360,10 +1360,10 @@ func TestLifecycleOnIdleCancellationPreservesEarlierResults(t *testing.T) {
 	}
 	m := f.manager(t, true, true, true)
 	waits := 0
-	m.ops.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
+	m.ops.waitForMerge = func(context.Context, github.ArchivePR) delivery.PROutcome {
 		waits++
 		cancel()
-		return runner.PRCanceled
+		return delivery.PRCanceled
 	}
 
 	want := IdleResult{Changed: true, Failed: true}
@@ -1406,18 +1406,18 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 		{
 			name: "archive wait", milestones: true, archive: true,
 			interrupt: func(m *Reconciler, cancel context.CancelFunc) {
-				m.ops.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
+				m.ops.waitForMerge = func(context.Context, github.ArchivePR) delivery.PROutcome {
 					cancel()
-					return runner.PRCanceled
+					return delivery.PRCanceled
 				}
 			},
 		},
 		{
 			name: "archive closed before shutdown", milestones: true, archive: true, wantFailed: true,
 			interrupt: func(m *Reconciler, cancel context.CancelFunc) {
-				m.ops.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
+				m.ops.waitForMerge = func(context.Context, github.ArchivePR) delivery.PROutcome {
 					cancel()
-					return runner.PRClosed
+					return delivery.PRClosed
 				}
 			},
 		},
@@ -1494,7 +1494,7 @@ func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},
 		existing:   map[string]bool{"lifecycle-auto": true},
-		outcome:    runner.PRMerged,
+		outcome:    delivery.PRMerged,
 	}
 	f.onArchive = pauseThenResume(t, func() {
 		reopened := completeMilestone()
@@ -1601,7 +1601,7 @@ func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},
 		existing:   map[string]bool{"lifecycle-auto": true},
-		outcome:    runner.PRMerged,
+		outcome:    delivery.PRMerged,
 	}
 	f.onArchive = pauseThenResume(t, func() {
 		f.openArchivePR = existingPR
@@ -1617,7 +1617,7 @@ func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
 	f.afterMerge = func() { f.refreshed = nil }
 	m := f.manager(t, false, true, true)
 	wait := m.ops.waitForMerge
-	m.ops.waitForMerge = func(ctx context.Context, pr github.ArchivePR) runner.PROutcome {
+	m.ops.waitForMerge = func(ctx context.Context, pr github.ArchivePR) delivery.PROutcome {
 		if pr != testArchivePR(existingPR, 2) {
 			t.Fatalf("waiting on %+v, want the PR verified after the pause", pr)
 		}
@@ -1643,7 +1643,7 @@ func TestLifecycleArchivePauseRefreshesReferences(t *testing.T) {
 			f := &fakeLifecycle{
 				milestones: []github.MilestoneInfo{completeMilestone()},
 				existing:   map[string]bool{"lifecycle-auto": true},
-				outcome:    runner.PRMerged,
+				outcome:    delivery.PRMerged,
 			}
 			if !archivedLate {
 				f.keepAfterMerge = map[string]bool{"late-change": true}
@@ -1703,7 +1703,7 @@ func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},
 		existing:   map[string]bool{"lifecycle-auto": true},
-		outcome:    runner.PRMerged,
+		outcome:    delivery.PRMerged,
 	}
 	f.onArchive = pauseThenResume(t, func() { f.refreshErr = errors.New("gh: 502") }, func(delivery.ArchiveResumePlan) (github.ArchivePR, error) {
 		return testArchivePR("https://github.com/o/r/pull/62", 2), nil
