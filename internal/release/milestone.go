@@ -200,10 +200,39 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 		if ctx.Err() != nil {
 			return IdleResult{}
 		}
-		return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms.Number)
+		// The PATCH may have been applied before its response was lost.
+		// One fresh read decides; the write itself is never repeated.
+		confirmed := m.milestoneClosed(ctx, logger, ms)
+		if ctx.Err() != nil {
+			return IdleResult{}
+		}
+		if !confirmed {
+			return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms.Number)
+		}
+		logger.Info("lifecycle: closed completed milestone; the close response was lost but GitHub applied it", "err", err)
+		return IdleResult{Changed: true}
 	}
 	logger.Info("lifecycle: closed completed milestone")
 	return IdleResult{Changed: true}
+}
+
+// milestoneClosed reads ms once and reports whether GitHub shows exactly this
+// Milestone as closed. A failed read, another number or title (the Milestone
+// was replaced or renamed) and any state other than closed are not
+// confirmation, so the caller keeps its failure.
+func (m *Reconciler) milestoneClosed(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo) bool {
+	fresh, err := m.readMilestone(ctx, ms.Number)
+	switch {
+	case err != nil:
+		logger.Debug("lifecycle: could not confirm milestone closure", "err", err)
+	case fresh.Number != ms.Number || fresh.Title != ms.Title:
+		logger.Debug("lifecycle: milestone identity changed; closure not confirmed", "number", fresh.Number, "title", fresh.Title)
+	case !strings.EqualFold(strings.TrimSpace(fresh.State), "closed"):
+		logger.Debug("lifecycle: milestone not closed; closure not confirmed", "state", fresh.State)
+	default:
+		return true
+	}
+	return false
 }
 
 // recheckFailure reports operational refresh errors and skips Milestones
