@@ -539,11 +539,12 @@ func TestReviewCommentRepeatedRoundKeepsEffectsAndAddsNewHead(t *testing.T) {
 	if len(starts) != 2 {
 		t.Fatalf("reviewer ran %d times, want 2", len(starts))
 	}
-	wantEffects(t, "second start", starts[1], commentEffect(t, m1, store.ReviewEffectConfirmed, "IC_1"))
+	repair := repairEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed)
+	wantEffects(t, "second start", starts[1], commentEffect(t, m1, store.ReviewEffectConfirmed, "IC_1"), repair)
 	if starts[1].Phase != store.ReviewPhaseReview || starts[1].Verdict != nil || starts[1].HeadSHA != publishedSHA(1) {
 		t.Errorf("repeated start = %+v", starts[1])
 	}
-	wantEffects(t, "at Ready", atReady, commentEffect(t, m1, store.ReviewEffectConfirmed, "IC_1"), commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"))
+	wantEffects(t, "at Ready", atReady, commentEffect(t, m1, store.ReviewEffectConfirmed, "IC_1"), repair, commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"))
 	if len(w.posts) != 2 || w.evidenceReads != 2 || w.historyReads != 2 || rl.warnings() != 0 {
 		t.Errorf("posts = %d, reads = %d/%d, warnings = %d", len(w.posts), w.evidenceReads, w.historyReads, rl.warnings())
 	}
@@ -738,7 +739,8 @@ func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testi
 		t.Errorf("the escalation must be posted plain: %q", w.posts[1])
 	}
 	rec := rl.load(t)
-	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
+	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
+		repairEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
 	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 || w.gh.readies != 0 {
 		t.Errorf("head = %s, reads = %d/%d, warnings = %d, readies = %d; want the old record, one pair of reads and no promotion",
 			rec.HeadSHA, w.evidenceReads, w.historyReads, rl.warnings(), w.gh.readies)
@@ -783,7 +785,8 @@ func TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain(t *testing.T)
 		t.Errorf("the escalation must be posted plain: %q", w.posts[1])
 	}
 	rec := rl.load(t)
-	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
+	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
+		repairEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
 	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 || w.gh.readies != 0 {
 		t.Errorf("head = %s, reads = %d/%d, warnings = %d, readies = %d", rec.HeadSHA, w.evidenceReads, w.historyReads, rl.warnings(), w.gh.readies)
 	}

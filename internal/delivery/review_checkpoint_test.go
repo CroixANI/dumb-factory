@@ -346,10 +346,12 @@ func TestReviewCheckpointRepeatsSameRoundAfterConflictRepair(t *testing.T) {
 		t.Fatalf("reviewer ran %d times, want 2", len(starts))
 	}
 	wantInterim(t, starts[0], store.ReviewPhaseReview, 1, 3, publishedSHA(0))
-	wantInterim(t, starts[1], store.ReviewPhaseReview, 1, 3, publishedSHA(1))
-	if starts[1].Verdict != nil || starts[1].Revision != 3 {
-		t.Errorf("repeated round start: verdict %v revision %d, want none at revision 3", starts[1].Verdict, starts[1].Revision)
+	wantPhase(t, "repeated round start", starts[1], store.ReviewPhaseReview, 1, publishedSHA(1), "")
+	// Verdict save, repair intent, its confirmation and the new start follow the first start.
+	if starts[1].Verdict != nil || starts[1].Revision != 5 {
+		t.Errorf("repeated round start: verdict %v revision %d, want none at revision 5", starts[1].Verdict, starts[1].Revision)
 	}
+	wantEffects(t, "repeated round start", starts[1], repairEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
 	rl.assertRetired(t)
 }
 
