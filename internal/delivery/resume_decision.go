@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -728,8 +729,8 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 // proven: the review comment of the record's own round for an earlier head,
 // which a confirmed conflict repair of the same round then replaced. The record
 // holds it as a confirmed effect (key, head, round and comment ID of c, found as
-// an unedited, exactly marked and exactly formatted host review of that head and
-// round), followed by confirmed repair pushes that form one chain from that
+// an unedited comment that ends in the exact marker of that effect and starts
+// with the fixed host header of that round and head), followed by confirmed repair pushes that form one chain from that
 // head to the head of the record. No other comment is proven: a lower round
 // number or a marker alone says nothing about when it was written.
 func reviewBeforeRepair(rec store.ReviewRecord, c github.PRComment) bool {
@@ -741,8 +742,12 @@ func reviewBeforeRepair(rec store.ReviewRecord, c github.PRComment) bool {
 		if err != nil || e.Key != key || e.Round != rec.Round || strings.EqualFold(e.HeadSHA, rec.HeadSHA) || c.Edited || checkMarkedBody(c.Body, key) != nil {
 			return false
 		}
-		parsed, problem := parseLegacyReview(strings.TrimSuffix(c.Body, reviewMarkerSuffix(key)))
-		if problem != "" || !strings.EqualFold(parsed.sha, e.HeadSHA) || parsed.round != e.Round {
+		// The host header is fixed text: the title with the effect's round, the
+		// reviewer line and the effect's full head. The summary and findings
+		// after it are reviewer text of any content, so they are not parsed.
+		head := strings.SplitN(c.Body, "\n", 5)
+		if len(head) < 5 || !strings.HasPrefix(head[0], legacyReviewTitle+strconv.Itoa(e.Round)+"/") || head[1] != "" ||
+			!strings.HasPrefix(head[2], "**Reviewer:** ") || head[3] != "**Reviewed commit:** `"+e.HeadSHA+"`" {
 			return false
 		}
 		tip := strings.ToLower(e.HeadSHA)

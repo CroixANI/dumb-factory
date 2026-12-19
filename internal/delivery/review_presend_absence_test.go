@@ -287,8 +287,12 @@ func TestAbsentCommentRefusesReviewsOfEarlierRounds(t *testing.T) {
 // publishes. Anything the record does not prove still refuses.
 func TestAbsentCommentAfterAConflictRepairOfTheSameRound(t *testing.T) {
 	repaired := publishedSHA(1)
-	run := func(t *testing.T) (*recordedLoop, *commentWorld) {
-		rev := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
+	runRepaired := func(t *testing.T, summary string) (*recordedLoop, *commentWorld) {
+		first := approve()
+		if summary != "" {
+			first.Summary = summary
+		}
+		rev := &fakeReviewer{results: []*runner.ReviewResult{first, approve()}}
 		h := newRepairHarness(t, 3, rev)
 		h.use(h.r, func(call int, _ string) bool { return call == 2 })
 		secondIntent := func() bool {
@@ -306,8 +310,18 @@ func TestAbsentCommentAfterAConflictRepairOfTheSameRound(t *testing.T) {
 		}
 		return h.rl, h.w
 	}
+	run := func(t *testing.T) (*recordedLoop, *commentWorld) { return runRepaired(t, "") }
 	t.Run("the record proves the old review older", func(t *testing.T) {
 		rl, w := run(t)
+		wantDecision(t, loopResume(t, rl, w, ""), step(ResumeActionPublishReview, 1, 3, repaired, ""))
+	})
+	t.Run("the old review's summary quotes the host title", func(t *testing.T) {
+		// Reviewer text of any content is data: it must neither break the proof
+		// of a genuine confirmed review nor be parsed as host structure.
+		rl, w := runRepaired(t, "As in the ## Automated review — round 1/3 of an earlier pull request, the loop is unbounded.")
+		if !strings.Contains(w.comments[0].Body, "## Automated review — round 1/3 of an earlier") {
+			t.Fatalf("the old review does not hold the quoted title: %q", w.comments[0].Body)
+		}
 		wantDecision(t, loopResume(t, rl, w, ""), step(ResumeActionPublishReview, 1, 3, repaired, ""))
 	})
 	t.Run("a second review of the account for the old head", func(t *testing.T) {
