@@ -407,12 +407,6 @@ func (m *WorktreeManager) removeLocked(ctx context.Context, path string) error {
 
 // pruneLocked runs `git worktree prune`. The caller must hold m.mu.
 func (m *WorktreeManager) pruneLocked(ctx context.Context) error {
-	// Pruning drops what Git registers for a vanished worktree, possibly the
-	// only reference to a detached commit: save those commits first, and do not
-	// prune when that fails.
-	if err := m.preserveVanishedLocked(ctx); err != nil {
-		return fmt.Errorf("git worktree prune skipped: %w", err)
-	}
 	if _, err := m.git(ctx, "worktree", "prune"); err != nil {
 		return fmt.Errorf("git worktree prune: %w", err)
 	}
