@@ -41,6 +41,9 @@ type WorktreeManager struct {
 	worktreesDir string
 
 	mu sync.Mutex
+	// leases holds every verified branch worktree that is active or retained
+	// for manual recovery, keyed by its cleaned path. Guarded by mu.
+	leases map[string]*BranchWorktree
 }
 
 // NewWorktreeManager allocates the per-process runtime root at
@@ -200,14 +203,10 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 		return "", "", fmt.Errorf("check branch name %q: %w", branch, err)
 	}
 	local := "refs/heads/" + branch
-	remote := "refs/remotes/origin/" + branch
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	if _, err := m.git(ctx, "fetch", "origin", "main", "+"+local+":"+remote); err != nil {
-		return "", "", err
-	}
-	remoteSHA, err := m.git(ctx, "rev-parse", "--verify", "--end-of-options", remote+"^{commit}")
+	remoteSHA, err := m.fetchBranchLocked(ctx, branch)
 	if err != nil {
 		return "", "", err
 	}
@@ -216,26 +215,10 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 		return "", "", err
 	}
 	path := m.NamedWorktreePath(name)
-	for _, line := range strings.Split(list, "\n") {
-		if strings.TrimSpace(line) == "branch "+local {
-			return "", "", fmt.Errorf("%w: %s", ErrBranchBusy, branch)
-		}
+	if _, busy := branchHolder(parseWorktreeList(list), local); busy {
+		return "", "", fmt.Errorf("%w: %s", ErrBranchBusy, branch)
 	}
-	if localSHA, lerr := m.git(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", local+"^{commit}"); lerr == nil {
-		if localSHA != remoteSHA {
-			if _, aerr := m.git(ctx, "merge-base", "--is-ancestor", localSHA, remoteSHA); aerr != nil {
-				var exitErr *exec.ExitError
-				if errors.Is(aerr, context.Canceled) || errors.Is(aerr, context.DeadlineExceeded) ||
-					!errors.As(aerr, &exitErr) || exitErr.ExitCode() != 1 {
-					return "", "", aerr
-				}
-				return "", "", fmt.Errorf("%w: %s: %w", ErrBranchDiverged, branch, aerr)
-			}
-			if _, err := m.git(ctx, "update-ref", local, remoteSHA, localSHA); err != nil {
-				return "", "", err
-			}
-		}
-	} else if _, err := m.git(ctx, "branch", "--no-track", branch, remoteSHA); err != nil {
+	if err := m.advanceBranchLocked(ctx, branch, remoteSHA); err != nil {
 		return "", "", err
 	}
 
@@ -248,6 +231,51 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 		return "", "", fmt.Errorf("git worktree add %s: %w", filepath.Base(path), err)
 	}
 	return path, remoteSHA, nil
+}
+
+// fetchBranchLocked fetches origin main and force-updates the remote-tracking
+// ref of branch, then returns the fetched commit. The caller must hold m.mu.
+func (m *WorktreeManager) fetchBranchLocked(ctx context.Context, branch string) (string, error) {
+	local := "refs/heads/" + branch
+	remote := "refs/remotes/origin/" + branch
+	if _, err := m.git(ctx, "fetch", "origin", "main", "+"+local+":"+remote); err != nil {
+		return "", err
+	}
+	return m.git(ctx, "rev-parse", "--verify", "--end-of-options", remote+"^{commit}")
+}
+
+// advanceBranchLocked makes the local branch point at remoteSHA when that only
+// creates it or moves it forward. A missing branch is created without
+// upstream, an equal one is left alone, and an ancestor of remoteSHA moves
+// with a compare-and-swap that fails if the branch moved meanwhile. A branch
+// that is not an ancestor (ahead or diverged) fails with ErrBranchDiverged and
+// stays untouched. The caller must hold m.mu and have excluded a checkout of
+// the branch elsewhere.
+func (m *WorktreeManager) advanceBranchLocked(ctx context.Context, branch, remoteSHA string) error {
+	local := "refs/heads/" + branch
+	localSHA, lerr := m.git(ctx, "rev-parse", "--verify", "--quiet", "--end-of-options", local+"^{commit}")
+	if lerr != nil {
+		// Only a plainly missing branch is created; a canceled or failed
+		// read must not be mistaken for it.
+		if ctx.Err() != nil || !exitStatusOne(lerr) {
+			return lerr
+		}
+		_, err := m.git(ctx, "branch", "--no-track", branch, remoteSHA)
+		return err
+	}
+	if localSHA == remoteSHA {
+		return nil
+	}
+	if _, aerr := m.git(ctx, "merge-base", "--is-ancestor", localSHA, remoteSHA); aerr != nil {
+		var exitErr *exec.ExitError
+		if errors.Is(aerr, context.Canceled) || errors.Is(aerr, context.DeadlineExceeded) ||
+			!errors.As(aerr, &exitErr) || exitErr.ExitCode() != 1 {
+			return aerr
+		}
+		return fmt.Errorf("%w: %s: %w", ErrBranchDiverged, branch, aerr)
+	}
+	_, err := m.git(ctx, "update-ref", local, remoteSHA, localSHA)
+	return err
 }
 
 // Cleanup removes the issue's worktree via `git worktree remove --force`,
@@ -277,14 +305,44 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 // Close removes this process's run directory (and any worktrees still inside
 // it) without touching sibling run directories, then prunes worktree metadata.
 // The prune is bounded by hostcmd.CleanupTimeout.
+//
+// Verified branch worktrees (PrepareVerifiedBranch) are treated differently:
+// Close first releases each active one with the safe, non-forcing release, and
+// the returned error reports what it did not simply remove:
+//   - a checkout that cannot be proven clean, or holds work, is kept together
+//     with the directories leading to it, and the error wraps
+//     ErrWorktreeRetained and names its path;
+//   - a clean checkout whose commits origin lacks is removed after those
+//     commits were saved under a local ref, and the error wraps
+//     ErrCommitsPreserved and names the ref.
+//
+// A nil result therefore means nothing was kept and nothing needs attention.
+// Every other worktree is removed as before.
 func (m *WorktreeManager) Close() error {
-	ctx, cancel := hostcmd.CleanupContext()
-	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// The budget starts once the lock is held: another slot's fetch may have
+	// held it for longer than the budget.
+	ctx, cancel := newCleanupContext()
+	defer cancel()
 
 	var errs []error
-	if err := os.RemoveAll(m.runtimeRoot); err != nil {
+	var keep []string
+	for _, b := range m.sortedLeasesLocked() {
+		ref, err := b.releaseLocked(ctx)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+			keep = append(keep, b.path)
+		case ref != "":
+			errs = append(errs, &PreservedError{Path: b.path, Branch: b.branch, Ref: ref})
+		}
+	}
+	if len(keep) == 0 {
+		if err := os.RemoveAll(m.runtimeRoot); err != nil {
+			errs = append(errs, fmt.Errorf("remove runtime directory %s: %w", m.runtimeRoot, err))
+		}
+	} else if err := removeTreeExcept(m.runtimeRoot, keep); err != nil {
 		errs = append(errs, fmt.Errorf("remove runtime directory %s: %w", m.runtimeRoot, err))
 	}
 	if err := m.pruneLocked(ctx); err != nil {
@@ -325,6 +383,11 @@ func (m *WorktreeManager) run(ctx context.Context, _ string, args ...string) (st
 // removeLocked removes the worktree at path and prunes metadata. The caller
 // must hold m.mu.
 func (m *WorktreeManager) removeLocked(ctx context.Context, path string) error {
+	// Never force-remove a checkout that a verified branch lease owns or that
+	// was retained for manual recovery.
+	if err := m.protectedLocked(path); err != nil {
+		return err
+	}
 	var errs []error
 	if _, err := os.Stat(path); err == nil {
 		if _, err := m.git(ctx, "worktree", "remove", "--force", path); err != nil {
