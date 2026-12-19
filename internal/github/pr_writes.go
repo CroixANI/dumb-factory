@@ -35,7 +35,7 @@ func (c *Client) CommentPR(ctx context.Context, repo, prURL, body string) error 
 		return nil
 	}
 	if ctx.Err() == nil {
-		if ok, _ := c.confirmCommentPosted(ctx, repo, prURL, body, started, time.Now()); ok {
+		if ok, _ := c.confirmCommentPosted(ctx, repo, prURL, body, started, time.Now()); ok && ctx.Err() == nil {
 			return nil
 		}
 	}

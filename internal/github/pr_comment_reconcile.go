@@ -15,6 +15,10 @@ import (
 // the widened window is never ours.
 const commentTimeTolerance = 5 * time.Second
 
+// commentScanLimit is the number of newest comments one read asks for; it
+// must match last: in commentReconcileQuery.
+const commentScanLimit = 50
+
 // commentReconcileQuery reads the authenticated viewer and the newest
 // comments of one pull request. last:50 with totalCount is
 // enough to tell a fully covered window from a truncated one.
@@ -95,7 +99,9 @@ func (c *Client) confirmCommentPosted(ctx context.Context, repo, prURL, body str
 		pr.Repository == nil || !strings.EqualFold(pr.Repository.NameWithOwner, repo) {
 		return false, errors.New("pull request identity unverified")
 	}
-	if pr.Comments == nil || pr.Comments.TotalCount == nil || *pr.Comments.TotalCount < len(pr.Comments.Nodes) {
+	// A page shorter than min(totalCount, limit) is partial: it proves nothing
+	// about the window even when it holds an older comment.
+	if pr.Comments == nil || pr.Comments.TotalCount == nil || len(pr.Comments.Nodes) != min(*pr.Comments.TotalCount, commentScanLimit) {
 		return false, errors.New("comment list incomplete")
 	}
 	from, to := started.Add(-commentTimeTolerance), finished.Add(commentTimeTolerance)
@@ -106,7 +112,7 @@ func (c *Client) confirmCommentPosted(ctx context.Context, repo, prURL, body str
 	matches := 0
 	for _, n := range pr.Comments.Nodes {
 		created, err := time.Parse(time.RFC3339, n.CreatedAt)
-		if err != nil || n.Body == nil || n.Author == nil || len(n.LastEditedAt) == 0 {
+		if err != nil || n.Body == nil || n.Author == nil || n.Author.Login == "" || len(n.LastEditedAt) == 0 {
 			return false, errors.New("comment evidence incomplete")
 		}
 		if created.Before(from) {

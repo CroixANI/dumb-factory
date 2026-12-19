@@ -46,7 +46,7 @@ func TestCommentPRConfirmsAppliedWriteWithOneRead(t *testing.T) {
 		t.Fatalf("calls = %q, want one post then one read", *calls)
 	}
 	read := strings.Join((*calls)[1], " ")
-	for _, want := range []string{"viewer{login}", "last:50", "totalCount", "lastEditedAt", "owner=o", "name=r", "number=7"} {
+	for _, want := range []string{"viewer{login}", fmt.Sprintf("last:%d", commentScanLimit), "totalCount", "lastEditedAt", "owner=o", "name=r", "number=7"} {
 		if !strings.Contains(read, want) {
 			t.Errorf("read lacks %q", want)
 		}
@@ -85,6 +85,12 @@ func TestCommentPRKeepsOriginalErrorForUnsafeEvidence(t *testing.T) {
 		"ambiguous":        func(n time.Time) (string, error) { return commentResponse(2, ok(n), ok(n)), nil },
 		"no comments":      func(time.Time) (string, error) { return commentResponse(0), nil },
 		"truncated window": func(n time.Time) (string, error) { return commentResponse(80, ok(n)), nil },
+		"short page with older comment": func(n time.Time) (string, error) {
+			return commentResponse(80, commentNode("old", "me", n.Add(-time.Hour), "null"), ok(n)), nil
+		},
+		"blank author": func(n time.Time) (string, error) {
+			return commentResponse(1, commentNode(body, "", n, "null")), nil
+		},
 		"count below list": func(n time.Time) (string, error) { return commentResponse(0, ok(n)), nil },
 		"missing edit key": func(n time.Time) (string, error) {
 			return commentResponse(1, strings.Replace(ok(n), `"lastEditedAt":null,`, "", 1)), nil
@@ -134,9 +140,13 @@ func TestCommentPRKeepsOriginalErrorForUnsafeEvidence(t *testing.T) {
 }
 
 func TestCommentPRConfirmsOnlyInsideWindowEdges(t *testing.T) {
-	// A truncated read is enough when its oldest comment predates the window.
+	// A full page of the newest comments is enough when one predates the window.
 	gh, _ := postThenFail(t, func(now time.Time) (string, error) {
-		return commentResponse(80, commentNode("old", "me", now.Add(-time.Hour), "null"), commentNode("hi", "me", now, "null")), nil
+		nodes := []string{commentNode("hi", "me", now, "null")}
+		for len(nodes) < commentScanLimit {
+			nodes = append(nodes, commentNode("old", "me", now.Add(-time.Hour), "null"))
+		}
+		return commentResponse(80, nodes...), nil
 	})
 	if err := gh.CommentPR(context.Background(), "o/r", commentURL, "hi"); err != nil {
 		t.Fatalf("covered truncated read: %v", err)
