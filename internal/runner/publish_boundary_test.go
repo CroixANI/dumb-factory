@@ -27,8 +27,8 @@ func TestPublishPRLostCreateResponse(t *testing.T) {
 				}
 				return tc.out, tc.err
 			}}
-			installFakes(t, gh, git)
-			url, err := PublishPR(context.Background(), PublishOptions{
+			pub := newTestPublisher(t, gh, git)
+			url, err := pub.publishPR(context.Background(), PublishOptions{
 				Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 				Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
 			})
@@ -52,8 +52,8 @@ func TestPublishPRRejectsForeignPushDestination(t *testing.T) {
 	st := cleanState("1")
 	st.pushOrigin = "https://github.com/other/repo.git"
 	git, gh := fakeGit(st), &fakeRunner{}
-	installFakes(t, gh, git)
-	_, err := PublishPR(context.Background(), PublishOptions{
+	pub := newTestPublisher(t, gh, git)
+	_, err := pub.publishPR(context.Background(), PublishOptions{
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 		Milestone: "m1", Title: "t", CoderProvider: "claude",
 	})
@@ -90,10 +90,8 @@ func TestPublishPRPinsVerifiedCommit(t *testing.T) {
 	commit("verified publication")
 	head := git(dir, "rev-parse", "HEAD")
 
-	originalGit, originalGH := gitRunner, ghRunner
-	t.Cleanup(func() { gitRunner, ghRunner = originalGit, originalGH })
 	pushes, creates := 0, 0
-	gitRunner = func(ctx context.Context, workDir string, args ...string) (string, error) {
+	gitRun := func(ctx context.Context, workDir string, args ...string) (string, error) {
 		if hasArgs(args, "remote", "get-url") {
 			return "https://github.com/o/r.git", nil
 		}
@@ -107,16 +105,17 @@ func TestPublishPRPinsVerifiedCommit(t *testing.T) {
 		}
 		return hostcmd.Git(ctx, workDir, args...)
 	}
-	ghRunner = func(context.Context, ...string) (string, error) {
+	ghRun := func(context.Context, ...string) (string, error) {
 		creates++
 		return "https://github.com/o/r/pull/9", nil
 	}
+	pub := newPublisher(gitRun, ghRun)
 	opts := PublishOptions{Repo: "o/r", WorkDir: dir, Branch: "feat/x", ExpectedHead: base}
-	if _, err := PublishPR(ctx, opts); err == nil || pushes != 0 || creates != 0 {
+	if _, err := pub.publishPR(ctx, opts); err == nil || pushes != 0 || creates != 0 {
 		t.Fatalf("moved publication head: err=%v pushes=%d creates=%d", err, pushes, creates)
 	}
 	opts.ExpectedHead = head
-	if _, err := PublishPR(ctx, opts); err != nil {
+	if _, err := pub.publishPR(ctx, opts); err != nil {
 		t.Fatal(err)
 	}
 	if got := git(remote, "rev-parse", "refs/heads/feat/x"); got != head {

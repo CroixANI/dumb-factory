@@ -28,17 +28,26 @@ func (f *fakeRunner) runDir(ctx context.Context, dir string, args ...string) (st
 	return f.run(ctx, append([]string{"-C", dir}, args...)...)
 }
 
-// installFakes swaps ghRunner/gitRunner for fakes for the duration of t.
-func installFakes(t *testing.T, gh, git *fakeRunner) {
+// newTestPublisher returns a publisher wired to the given fakes. A nil fake
+// stands for a command the test does not expect: running it fails the test
+// instead of reaching the real gh or git.
+func newTestPublisher(t *testing.T, gh, git *fakeRunner) *publisher {
 	t.Helper()
-	origGH, origGit := ghRunner, gitRunner
-	t.Cleanup(func() { ghRunner, gitRunner = origGH, origGit })
+	ghRun := func(_ context.Context, args ...string) (string, error) {
+		t.Errorf("unexpected gh call: %v", args)
+		return "", errors.New("unexpected gh call")
+	}
+	gitRun := func(_ context.Context, dir string, args ...string) (string, error) {
+		t.Errorf("unexpected git call in %s: %v", dir, args)
+		return "", errors.New("unexpected git call")
+	}
 	if gh != nil {
-		ghRunner = gh.run
+		ghRun = gh.run
 	}
 	if git != nil {
-		gitRunner = git.runDir
+		gitRun = git.runDir
 	}
+	return newPublisher(gitRun, ghRun)
 }
 
 func hasArgs(args []string, want ...string) bool {
@@ -124,9 +133,9 @@ func TestPublishPRDraftFlag(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) {
 			return "https://github.com/o/r/pull/7", nil
 		}}
-		installFakes(t, gh, cleanGit("1"))
+		pub := newTestPublisher(t, gh, cleanGit("1"))
 
-		url, err := PublishPR(context.Background(), PublishOptions{
+		url, err := pub.publishPR(context.Background(), PublishOptions{
 			Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "feat: x", Body: "b", Draft: draft,
 		})
@@ -220,14 +229,14 @@ func TestPublishPRCreateCommands(t *testing.T) {
 				return prURL + "\n", nil
 			}}
 			git := cleanGit("1")
-			installFakes(t, gh, git)
+			pub := newTestPublisher(t, gh, git)
 			var logs bytes.Buffer
 			opts := base
 			opts.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			if tc.mutate != nil {
 				tc.mutate(&opts)
 			}
-			got, err := PublishPR(context.Background(), opts)
+			got, err := pub.publishPR(context.Background(), opts)
 			if err != nil || got != prURL {
 				t.Fatalf("PublishPR = %q, %v; want %q", got, err, prURL)
 			}
@@ -253,8 +262,8 @@ func TestPublishPRCreateCommands(t *testing.T) {
 func TestPublishPRTruncatesUnexpectedOutput(t *testing.T) {
 	out := strings.Repeat("x", 250)
 	gh := &fakeRunner{respond: func([]string) (string, error) { return out, nil }}
-	installFakes(t, gh, cleanGit("1"))
-	_, err := PublishPR(context.Background(), PublishOptions{
+	pub := newTestPublisher(t, gh, cleanGit("1"))
+	_, err := pub.publishPR(context.Background(), PublishOptions{
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 		Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
 	})
@@ -281,8 +290,8 @@ func TestPublishPRPushPolicy(t *testing.T) {
 	t.Run("command order", func(t *testing.T) {
 		git := cleanGit("2")
 		gh := &fakeRunner{respond: func([]string) (string, error) { return prURL, nil }}
-		installFakes(t, gh, git)
-		if got, err := PublishPR(context.Background(), opts); err != nil || got != prURL {
+		pub := newTestPublisher(t, gh, git)
+		if got, err := pub.publishPR(context.Background(), opts); err != nil || got != prURL {
 			t.Fatalf("PublishPR = %q, %v", got, err)
 		}
 		var cmds []string
@@ -322,12 +331,12 @@ func TestPublishPRPushPolicy(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				git, gh := fakeGit(tc.state), &fakeRunner{}
-				installFakes(t, gh, git)
+				pub := newTestPublisher(t, gh, git)
 				o := opts
 				if tc.mutate != nil {
 					tc.mutate(&o)
 				}
-				if _, err := PublishPR(context.Background(), o); err == nil || !strings.Contains(err.Error(), tc.want) {
+				if _, err := pub.publishPR(context.Background(), o); err == nil || !strings.Contains(err.Error(), tc.want) {
 					t.Fatalf("err = %v, want containing %q", err, tc.want)
 				}
 				if len(pushCalls(git)) != 0 || len(gh.calls) != 0 {
@@ -348,8 +357,8 @@ func TestPublishPRPushPolicy(t *testing.T) {
 			return inner(args)
 		}
 		gh := &fakeRunner{}
-		installFakes(t, gh, git)
-		if _, err := PublishPR(context.Background(), opts); !errors.Is(err, pushErr) || len(gh.calls) != 0 {
+		pub := newTestPublisher(t, gh, git)
+		if _, err := pub.publishPR(context.Background(), opts); !errors.Is(err, pushErr) || len(gh.calls) != 0 {
 			t.Fatalf("err = %v, gh calls = %v", err, gh.calls)
 		}
 	})
@@ -364,11 +373,11 @@ func TestPublishPRPushPolicy(t *testing.T) {
 			return inner(args)
 		}
 		gh := &fakeRunner{respond: func([]string) (string, error) { return prURL, nil }}
-		installFakes(t, gh, git)
+		pub := newTestPublisher(t, gh, git)
 		var logs bytes.Buffer
 		o := opts
 		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
-		if got, err := PublishPR(context.Background(), o); err != nil || got != prURL {
+		if got, err := pub.publishPR(context.Background(), o); err != nil || got != prURL {
 			t.Fatalf("PublishPR = %q, %v", got, err)
 		}
 		if !strings.Contains(logs.String(), "could not set upstream for published branch") {
