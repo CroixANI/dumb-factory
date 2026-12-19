@@ -1,4 +1,4 @@
-package runner
+package delivery
 
 import (
 	"context"
@@ -26,8 +26,8 @@ func (c *publisherCase) prURL() string {
 	return fmt.Sprintf("https://github.com/%s/pull/%d", c.repo, c.number)
 }
 
-func (c *publisherCase) opts() PublishOptions {
-	return PublishOptions{
+func (c *publisherCase) opts() publishOptions {
+	return publishOptions{
 		Repo: c.repo, WorkDir: c.workDir, Branch: c.branch, IssueNumber: c.number, Milestone: "m1",
 		Title: "t", Body: "b", CoderProvider: "claude", CoderModel: "sonnet", CoderEffort: "high",
 	}

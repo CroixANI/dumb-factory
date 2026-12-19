@@ -189,7 +189,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	}
 	tr.stage(store.StagePublishingPR)
 	draft := reviewEnabled(w.cfg)
-	checkout, supplied, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
+	checkout, supplied, err := productionPublisher().verifyPublication(ctx, publicationRequest{
 		Repo:         w.cfg.Repo,
 		WorkDir:      dir,
 		Branch:       branch,

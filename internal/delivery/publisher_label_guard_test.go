@@ -1,4 +1,4 @@
-package runner
+package delivery
 
 import (
 	"context"
@@ -12,12 +12,12 @@ const archiveTestBranch = "spec/archive-milestone-4"
 
 // publishLabeled publishes a PR with all three labels requested and returns
 // the gh calls. Publication must always succeed, whatever the labels do.
-func publishLabeled(ctx context.Context, t *testing.T, gh *fakeRunner, mutate func(*PublishOptions), branch string) []string {
+func publishLabeled(ctx context.Context, t *testing.T, gh *fakeRunner, mutate func(*publishOptions), branch string) []string {
 	t.Helper()
 	st := cleanState("1")
 	st.ref = "refs/heads/" + branch
 	pub := newTestPublisher(t, gh, fakeGit(st))
-	opts := PublishOptions{
+	opts := publishOptions{
 		Repo: labelTestRepo, WorkDir: "/w", Branch: branch, IssueNumber: 5, Milestone: "m1",
 		Title: "t", Body: "b", CoderProvider: "claude", CoderModel: "sonnet", CoderEffort: "high",
 	}
@@ -52,7 +52,7 @@ func wantLabels(t *testing.T, got []string, want ...string) {
 func TestPublishPRLabelsReadFreshStateBeforeEveryWrite(t *testing.T) {
 	for _, draft := range []bool{false, true} {
 		gh := labelGH{view: viewSeq(healthyView(draft))}.fake()
-		got := publishLabeled(context.Background(), t, gh, func(o *PublishOptions) { o.Draft = draft }, "feat/x")
+		got := publishLabeled(context.Background(), t, gh, func(o *publishOptions) { o.Draft = draft }, "feat/x")
 		wantLabels(t, got, "agent:claude", "model:sonnet", "effort:high")
 		if n := countCalls(gh.calls, "pr", "view"); n != 3 {
 			t.Errorf("draft=%v: PR reads = %d, want one per write; calls %v", draft, n, gh.calls)
@@ -163,7 +163,7 @@ func TestPublishPRLabelsAreKeptOnlyWhileStateIsVerified(t *testing.T) {
 			}
 			m(&v)
 			gh := labelGH{view: viewSeq(v)}.fake()
-			got := publishLabeled(context.Background(), t, gh, func(o *PublishOptions) { o.Draft = true }, "feat/x")
+			got := publishLabeled(context.Background(), t, gh, func(o *publishOptions) { o.Draft = true }, "feat/x")
 			if len(got) != 0 {
 				t.Errorf("%s: attached %v", name, got)
 			}
@@ -223,7 +223,7 @@ func TestPublishPRLabelsFollowIssueAndArchiveScenarios(t *testing.T) {
 		}
 		return v
 	}
-	archiveOpts := func(o *PublishOptions) { o.IssueNumber = 0; o.Milestone = "M4" }
+	archiveOpts := func(o *publishOptions) { o.IssueNumber = 0; o.Milestone = "M4" }
 
 	t.Run("issue PR with and without a milestone", func(t *testing.T) {
 		for _, ms := range []int{0, 3} {

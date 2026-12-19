@@ -210,7 +210,7 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			return outcome
 		}
 
-		body := runner.FormatReviewComment(round, maxRounds, provider, model, headSHA, res.Verdict, res.Summary, toFindings(res.Comments))
+		body := formatReviewComment(round, maxRounds, provider, model, headSHA, res.Verdict, res.Summary, res.Comments)
 		if err := l.comment(ctx, l.repo, l.prURL, body); err != nil {
 			if ctx.Err() != nil {
 				return reviewCanceled
@@ -638,15 +638,6 @@ func (l *reviewLoop) escalationBlocked(ctx context.Context, logger *slog.Logger,
 // label were written: a normal human handoff without an operational failure.
 func (l *reviewLoop) handedOff() bool {
 	return l.escalation == roundsExhausted && !l.writeFailed
-}
-
-// toFindings converts reviewer comments to the formatter's finding type.
-func toFindings(comments []runner.ReviewComment) []runner.ReviewFinding {
-	out := make([]runner.ReviewFinding, 0, len(comments))
-	for _, c := range comments {
-		out = append(out, runner.ReviewFinding(c))
-	}
-	return out
 }
 
 // buildReviewPrompt reads the review skill from repoRoot and appends issue

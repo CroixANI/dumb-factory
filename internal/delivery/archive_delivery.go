@@ -268,7 +268,7 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 	if ctx.Err() != nil {
 		return github.ArchivePR{}, "", fmt.Errorf("archive publication: %w", ctx.Err())
 	}
-	checkout, suppliedPR, err := runner.VerifyPublication(ctx, runner.PublicationRequest{
+	checkout, suppliedPR, err := productionPublisher().verifyPublication(ctx, publicationRequest{
 		Repo:    a.cfg.Repo,
 		WorkDir: dir,
 		Branch:  branch,

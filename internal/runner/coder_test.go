@@ -209,3 +209,36 @@ func hasFlag(args []string, flag string) bool {
 	}
 	return false
 }
+
+func TestParseCoderOutputWithPRTitleAndBody(t *testing.T) {
+	raw := `{
+		"type": "result",
+		"subtype": "success",
+		"is_error": false,
+		"num_turns": 5,
+		"structured_output": {
+			"status": "success",
+			"prUrl": null,
+			"branch": "feat/issue-11-worktree",
+			"prTitle": "feat: add internal/git worktree manager",
+			"prBody": "## Summary\nImplemented worktrees.\n\nCloses #11",
+			"summary": "Committed cleanly on feat/issue-11-worktree"
+		}
+	}`
+	res, err := ParseCoderOutput([]byte(raw))
+	if err != nil {
+		t.Fatalf("ParseCoderOutput() error: %v", err)
+	}
+	if res.Status != "success" || res.PRUrl != nil {
+		t.Fatalf("unexpected status/prUrl: %+v", res)
+	}
+	if res.Branch == nil || *res.Branch != "feat/issue-11-worktree" {
+		t.Errorf("Branch = %v", res.Branch)
+	}
+	if res.PRTitle == nil || *res.PRTitle != "feat: add internal/git worktree manager" {
+		t.Errorf("PRTitle = %v", res.PRTitle)
+	}
+	if res.PRBody == nil || !strings.Contains(*res.PRBody, "Closes #11") {
+		t.Errorf("PRBody = %v", res.PRBody)
+	}
+}

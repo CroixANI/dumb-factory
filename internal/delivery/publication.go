@@ -32,7 +32,7 @@ type publishRequest struct {
 	repo, workDir string
 	// registry receives the PR's repair state; nil keeps it private.
 	registry *prRegistry
-	// checkout and supplied come from runner.VerifyPublication. supplied is nil
+	// checkout and supplied come from verifyPublication. supplied is nil
 	// when the host has to create the PR.
 	checkout git.VerifiedCheckout
 	supplied *github.PRInfo
@@ -42,7 +42,7 @@ type publishRequest struct {
 	draft bool
 	// create holds the scenario's explicit parameters of a created PR (issue
 	// number, milestone, title, attribution). The rest comes from the request.
-	create runner.PublishOptions
+	create publishOptions
 }
 
 // publication is the outcome of publish. It succeeded when err is nil and the
@@ -100,7 +100,7 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 	opts := req.create
 	opts.Repo, opts.WorkDir, opts.Branch = req.repo, req.workDir, req.checkout.Branch
 	opts.ExpectedHead, opts.Draft, opts.Logger = r.head, req.draft, r.log()
-	url, err := runner.PublishPR(ctx, opts)
+	url, err := productionPublisher().publishPR(ctx, opts)
 	if err != nil {
 		pub.err = err
 		return pub
@@ -127,8 +127,8 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 // issuePROptions are the parameters of a host-created Issue PR. The issue
 // number adds the closing keyword, so merging closes the issue, and the issue's
 // milestone is attached.
-func issuePROptions(issue *github.Issue, resp *runner.CoderResult, coder *runner.SubprocessCoder) runner.PublishOptions {
-	return runner.PublishOptions{
+func issuePROptions(issue *github.Issue, resp *runner.CoderResult, coder *runner.SubprocessCoder) publishOptions {
+	return publishOptions{
 		IssueNumber:   issue.Number,
 		IssueTitle:    issue.Title,
 		Milestone:     issue.MilestoneTitle(),
@@ -144,8 +144,8 @@ func issuePROptions(issue *github.Issue, resp *runner.CoderResult, coder *runner
 // archivePROptions are the parameters of a host-created archive PR. It has no
 // issue number: no closing keyword, so merging never closes an issue, and no
 // milestone lookup. The milestone is attached explicitly.
-func archivePROptions(ms github.MilestoneInfo, resp *runner.CoderResult, coder *runner.SubprocessCoder) runner.PublishOptions {
-	return runner.PublishOptions{
+func archivePROptions(ms github.MilestoneInfo, resp *runner.CoderResult, coder *runner.SubprocessCoder) publishOptions {
+	return publishOptions{
 		IssueNumber:   0,
 		IssueTitle:    "spec: archive OpenSpec changes for " + ms.Title,
 		Milestone:     ms.Title,
