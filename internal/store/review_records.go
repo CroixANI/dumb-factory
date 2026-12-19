@@ -64,8 +64,41 @@ import (
 // of the automation-stopped label. A confirmed label effect only says the
 // attach call succeeded: adding a label that is already present succeeds too,
 // so it never proves the factory owns the label or authorizes removing it.
-// Nothing proves a technical handoff label, so ReplayEligible is false and a
-// later owner must not act on an interim record without a person.
+// Nothing proves a technical handoff label, so a later owner must not act on an
+// interim record without fresh remote evidence and a person's request.
+//
+// # Coverage
+//
+// Coverage tells a later owner how far the writer's own claim reaches. It is
+// opt-in and fails closed. A record names ReviewCoverageIntentsV1 only while
+// its writer saved the intent of every external write it made (comment, push,
+// Ready, label) before the write; that makes the record a candidate for
+// reconciliation (ReconciliationCandidate), which only means it is worth
+// comparing with fresh GitHub reads. It is a claim by the writer, never proof
+// and never a permission to replay a step. A writer that stops recording while
+// the review goes on (a failed save, an unproven write, a write it cannot name)
+// lapses the record (ReviewCoverageLapsed) when the store still lets it, and
+// coverage can never be regained. A record without the field, written by an
+// older build or by a writer that tracks no comments, has unknown coverage and
+// is no candidate; so is every value this build does not know, which is
+// corrupt.
+//
+// Absence is never evidence by itself, not even for a candidate. A candidate
+// can be stale: when the store fails, the save of an intent and then the save
+// of the lapse can both fail, and the run goes on and writes to GitHub while
+// the last record still claims coverage. The record alone therefore cannot
+// show that a write was not attempted. A reader reconciles every candidate
+// with fresh remote reads, treats an effect the record does not name as
+// unknown, and treats any remote fact the record does not explain (a head, a
+// comment, a label, a Draft state) as foreign. A pending effect stays pending
+// until a read settles it, whatever the coverage.
+//
+// # Escalation
+//
+// An escalation records why the factory stopped, apart from every label: a
+// technical reason a later explicit retry may address, or a handoff to a
+// person (see ReviewEscalationKind). A label alone never says which one it was
+// or who attached it.
 const (
 	// ReviewRecordsDirName is the private directory of review records inside
 	// the repository state directory.
@@ -93,6 +126,8 @@ const (
 	MaxReviewFileBytes = 512
 	// MaxReviewKeyBytes bounds an effect key.
 	MaxReviewKeyBytes = 200
+	// MaxReviewReasonBytes bounds the reason of an escalation.
+	MaxReviewReasonBytes = 256
 
 	maxReviewBranchBytes   = 255
 	maxReviewSeverityBytes = 32
@@ -204,6 +239,44 @@ const (
 	ReviewOutcomeClosed ReviewOutcome = "closed"
 )
 
+// ReviewCoverage is the writer's claim about its own records; see Coverage in
+// the package documentation.
+type ReviewCoverage string
+
+// Coverage values. The zero value is unknown and never a candidate.
+const (
+	// ReviewCoverageNone is no claim: an older build, or a writer that tracks
+	// less than every external write.
+	ReviewCoverageNone ReviewCoverage = ""
+	// ReviewCoverageIntentsV1 claims that every external write of the run, up to
+	// this revision, had its intent saved first.
+	ReviewCoverageIntentsV1 ReviewCoverage = "intents-v1"
+	// ReviewCoverageLapsed means the writer stopped recording while the review
+	// went on: writes after this revision may be missing.
+	ReviewCoverageLapsed ReviewCoverage = "lapsed"
+)
+
+// ReviewEscalationKind tells why the factory stopped a review.
+type ReviewEscalationKind string
+
+// Escalation kinds.
+const (
+	// ReviewEscalationTechnical is a failure of the factory or its tools that an
+	// explicit later retry may address.
+	ReviewEscalationTechnical ReviewEscalationKind = "technical"
+	// ReviewEscalationHandoff is a stop that needs a person's judgment: the round
+	// budget is spent, or the branch or pull request changed outside the factory.
+	// It is never retried automatically.
+	ReviewEscalationHandoff ReviewEscalationKind = "handoff"
+)
+
+// ReviewEscalation is the recorded reason of an escalation. Reason is one of the
+// fixed messages of the public escalation comment, never raw output.
+type ReviewEscalation struct {
+	Kind   ReviewEscalationKind `json:"kind"`
+	Reason string               `json:"reason"`
+}
+
 // ReviewFinding is one structured finding of a validated verdict.
 type ReviewFinding struct {
 	File     string `json:"file,omitempty"`
@@ -273,20 +346,29 @@ type ReviewRecord struct {
 	// dropped, and a confirmed one never changes; a pending one may be proven
 	// absent (see ReviewEffectAbsent) and then retried.
 	Effects []ReviewEffect `json:"effects,omitempty"`
+	// Escalation says why the factory stopped the round, once it did. It is
+	// fixed within the round: a later save keeps it, and the next round starts
+	// without one.
+	Escalation *ReviewEscalation `json:"escalation,omitempty"`
+	// Coverage is the writer's claim about its records; see ReviewCoverage. It
+	// only ever lapses.
+	Coverage ReviewCoverage `json:"coverage,omitempty"`
 	// Interim marks a record written by a build that does not prove every
 	// external effect yet. It may name comment, push, Ready and label effects,
 	// but a confirmed label effect never proves label ownership, so it never
-	// authorizes an automatic replay (see ReplayEligible). An interim Ready
-	// effect belongs to the approved phase and an interim label effect names
-	// its label. A complete record never becomes interim.
+	// authorizes an automatic replay. An interim Ready effect belongs to the
+	// approved phase and an interim label effect names its label. A complete
+	// record never becomes interim.
 	Interim   bool      `json:"interim,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
-// ReplayEligible reports whether a later owner may replay the next step of
-// the record without asking a person. An interim record never is: it cannot
-// tell a missing external write from one that happened.
-func (r ReviewRecord) ReplayEligible() bool { return !r.Interim }
+// ReconciliationCandidate reports whether a later owner should reconcile this
+// record against fresh GitHub reads: its writer claims it saved the intent of
+// every external write it made. The answer is never a permission. It does not
+// say the record is true, that a step is missing or that it may be repeated;
+// every write still needs current remote evidence and an explicit request.
+func (r ReviewRecord) ReconciliationCandidate() bool { return r.Coverage == ReviewCoverageIntentsV1 }
 
 // ReviewRecords reads and writes the review records of one owned repository.
 // Obtain it with RepoLock.ReviewRecords. It is safe for concurrent use.
@@ -759,6 +841,16 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	if err := validateReviewPhase(rec); err != nil {
 		return err
 	}
+	switch rec.Coverage {
+	case ReviewCoverageNone, ReviewCoverageIntentsV1, ReviewCoverageLapsed:
+	default:
+		return errors.New("coverage is unknown")
+	}
+	if rec.Escalation != nil {
+		if err := validateReviewEscalation(*rec.Escalation); err != nil {
+			return err
+		}
+	}
 	if rec.Interim {
 		for _, e := range rec.Effects {
 			switch {
@@ -775,6 +867,18 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 		}
 	}
 	return validateReviewEffects(rec.Effects, rec.Round)
+}
+
+func validateReviewEscalation(e ReviewEscalation) error {
+	switch e.Kind {
+	case ReviewEscalationTechnical, ReviewEscalationHandoff:
+	default:
+		return errors.New("escalation kind is unknown")
+	}
+	if e.Reason == "" || len(e.Reason) > MaxReviewReasonBytes || !validReviewText(e.Reason) {
+		return errors.New("escalation reason is empty, too long or has control characters")
+	}
+	return nil
 }
 
 func validateReviewPhase(rec ReviewRecord) error {
@@ -901,9 +1005,14 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 		return errors.New("max_rounds cannot grow")
 	case next.Interim && !prev.Interim:
 		return errors.New("a complete record cannot become interim")
+	case next.Coverage != prev.Coverage && (prev.Coverage != ReviewCoverageIntentsV1 || next.Coverage != ReviewCoverageLapsed):
+		return errors.New("coverage can only lapse")
 	}
 	if next.Round != prev.Round {
 		return nil
+	}
+	if prev.Escalation != nil && (next.Escalation == nil || *next.Escalation != *prev.Escalation) {
+		return errors.New("the escalation of the round cannot change")
 	}
 	now := make(map[string]ReviewEffect, len(next.Effects))
 	for _, e := range next.Effects {
@@ -932,6 +1041,10 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 		rec.Verdict = &v
 	}
 	rec.Effects = append([]ReviewEffect(nil), rec.Effects...)
+	if rec.Escalation != nil {
+		e := *rec.Escalation
+		rec.Escalation = &e
+	}
 	return rec
 }
 

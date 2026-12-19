@@ -39,7 +39,7 @@ Have the owner atomically persist versioned recovery records separately from bes
 | Remote equals the recorded fix SHA | Review the new head at the next round |
 | Approval and comment confirmed for current SHA | Complete handoff cleanup and promotion only |
 
-Write intent before each external effect and confirmation afterwards. Match comments by trusted author and stable repository/PR/head/round/effect marker. Reconcile label, head and Draft state by fresh reads after interruption. For indeterminate writes stop if success or safe retry cannot be established. A checkpoint failure during recovery stops new effects. For ordinary runs warn and disable unsafe recovery if persistence fails.
+Write intent before each external effect and confirmation afterwards. A record is a candidate for reconciliation only when its writer positively claims that coverage; the claim lapses when the writer goes on without recording, and an unknown or missing claim is never a candidate. Even a candidate can be stale, so absence of an effect is never evidence and every candidate is compared with fresh remote reads. A record keeps the fixed reason and kind (technical or handoff) of an escalation, so a label never has to say why the factory stopped. Match comments by trusted author and stable repository/PR/head/round/effect marker. Reconcile label, head and Draft state by fresh reads after interruption. For indeterminate writes stop if success or safe retry cannot be established. A checkpoint failure during recovery stops new effects. For ordinary runs warn and disable unsafe recovery if persistence fails.
 
 ### Execute and release
 

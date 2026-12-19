@@ -197,8 +197,8 @@ func commentEffect(t *testing.T, m ReviewMarker, state store.ReviewEffectState, 
 
 func wantEffects(t *testing.T, when string, rec store.ReviewRecord, want ...store.ReviewEffect) {
 	t.Helper()
-	if !rec.Interim || rec.ReplayEligible() {
-		t.Errorf("%s: record must stay interim and never replayable: %+v", when, rec)
+	if !rec.Interim {
+		t.Errorf("%s: record must stay interim: %+v", when, rec)
 	}
 	if len(rec.Effects) != len(want) || (len(want) > 0 && !reflect.DeepEqual(rec.Effects, want)) {
 		t.Errorf("%s: effects = %+v, want %+v", when, rec.Effects, want)
@@ -625,9 +625,11 @@ func TestReviewEscalationWithoutVerifiedHeadIsPostedPlain(t *testing.T) {
 		rec := rl.load(t)
 		wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
 			pushEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
-		if rec.Round != 1 || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 {
+		// The escalation is written without a record, so the run says so.
+		if rec.Round != 1 || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 1 {
 			t.Errorf("round = %d, reads = %d/%d, warnings = %d", rec.Round, w.evidenceReads, w.historyReads, rl.warnings())
 		}
+		wantCoverage(t, "after the plain escalation", rec, store.ReviewCoverageLapsed)
 	})
 }
 
@@ -750,10 +752,11 @@ func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testi
 	rec := rl.load(t)
 	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
 		repairEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
-	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 || w.gh.readies != 0 {
+	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 1 || w.gh.readies != 0 {
 		t.Errorf("head = %s, reads = %d/%d, warnings = %d, readies = %d; want the old record, one pair of reads and no promotion",
 			rec.HeadSHA, w.evidenceReads, w.historyReads, rl.warnings(), w.gh.readies)
 	}
+	wantCoverage(t, "after the plain escalation", rec, store.ReviewCoverageLapsed)
 }
 
 // TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain covers the path
@@ -796,7 +799,8 @@ func TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain(t *testing.T)
 	rec := rl.load(t)
 	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
 		repairEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
-	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 || w.gh.readies != 0 {
+	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 1 || w.gh.readies != 0 {
 		t.Errorf("head = %s, reads = %d/%d, warnings = %d, readies = %d", rec.HeadSHA, w.evidenceReads, w.historyReads, rl.warnings(), w.gh.readies)
 	}
+	wantCoverage(t, "after the plain escalation", rec, store.ReviewCoverageLapsed)
 }
