@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -137,6 +138,7 @@ func (c *Client) claimPRPages(ctx context.Context, owner, name string) (string, 
 		total    int
 		cursor   string
 		seen     = map[int]bool{}
+		cursors  = map[string]bool{}
 	)
 	for page := 1; ; page++ {
 		var data struct {
@@ -152,13 +154,13 @@ func (c *Client) claimPRPages(ctx context.Context, owner, name string) (string, 
 			return "", nil, fmt.Errorf("list open PRs: repository missing: %w", ErrIncomplete)
 		}
 		conn := data.Repository.PullRequests
+		pageTotal, err := conn.total("list open PRs") // nil-safe, so it precedes nextCursor
+		if err != nil {
+			return "", nil, err
+		}
 		next, err := conn.nextCursor("pullRequests", page)
 		if err != nil {
 			return "", nil, fmt.Errorf("list open PRs: %w", err)
-		}
-		pageTotal, err := conn.total("list open PRs")
-		if err != nil {
-			return "", nil, err
 		}
 		if page == 1 {
 			fullName, total = data.Repository.NameWithOwner, pageTotal
@@ -191,9 +193,10 @@ func (c *Client) claimPRPages(ctx context.Context, owner, name string) (string, 
 			}
 			return fullName, prs, nil
 		}
-		if len(conn.Nodes) == 0 {
+		if len(conn.Nodes) == 0 || len(prs) >= total || cursors[next] {
 			return "", nil, fmt.Errorf("list open PRs: pagination does not progress: %w", ErrInconsistent)
 		}
+		cursors[next] = true
 		cursor = next
 	}
 }
@@ -231,17 +234,19 @@ func (c *Client) claimClosingRefs(ctx context.Context, owner, name, fullName str
 	vars := map[string]string{"owner": owner, "repo": name, "number": strconv.Itoa(n.Number)}
 	conn := n.ClosingIssuesReferences
 	var (
-		nodes []relatedNode
-		total int
+		nodes      []relatedNode
+		total      int
+		identities = map[string]bool{}
+		cursors    = map[string]bool{}
 	)
 	for page := 1; ; page++ {
+		pageTotal, err := conn.total(where) // nil-safe, so it precedes nextCursor
+		if err != nil {
+			return nil, err
+		}
 		next, err := conn.nextCursor("closingIssuesReferences", page)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", where, err)
-		}
-		pageTotal, err := conn.total(where)
-		if err != nil {
-			return nil, err
 		}
 		if page == 1 {
 			total = pageTotal
@@ -249,9 +254,16 @@ func (c *Client) claimClosingRefs(ctx context.Context, owner, name, fullName str
 			return nil, fmt.Errorf("%s: totalCount changed from %d to %d: %w", where, total, pageTotal, ErrInconsistent)
 		}
 		for _, ref := range conn.Nodes {
-			if !ref.related().hasIdentity() {
+			r := ref.related()
+			if !r.hasIdentity() {
 				return nil, fmt.Errorf("%s: invalid issue node: %w", where, ErrIncomplete)
 			}
+			// A repeated reference could pad the count and hide another one.
+			key := strings.ToLower(r.Repo) + "#" + strconv.Itoa(r.Number)
+			if identities[key] {
+				return nil, fmt.Errorf("%s: %s appears twice: %w", where, key, ErrInconsistent)
+			}
+			identities[key] = true
 		}
 		nodes = append(nodes, conn.Nodes...)
 		if len(nodes) > total {
@@ -263,9 +275,10 @@ func (c *Client) claimClosingRefs(ctx context.Context, owner, name, fullName str
 			}
 			return nodes, nil
 		}
-		if len(conn.Nodes) == 0 {
+		if len(conn.Nodes) == 0 || len(nodes) >= total || cursors[next] {
 			return nil, fmt.Errorf("%s: pagination does not progress: %w", where, ErrInconsistent)
 		}
+		cursors[next] = true
 		var data struct {
 			Repository *struct {
 				NameWithOwner string `json:"nameWithOwner"`
@@ -305,6 +318,31 @@ func (c *Client) limitedReads(limit int) *Client {
 		}
 		return c.run(ctx, args...)
 	}}
+}
+
+// issueBranchRe finds every "issue-<N>" without consuming its boundaries.
+var issueBranchRe = regexp.MustCompile(`(?i)issue-(\d+)`)
+
+// claimHints are the hints of pr with an overlap-safe branch scan. Discovery
+// consumes the separator after a number, so "issue-7-issue-8" names only #7
+// there; recovery must see both, or a competitor for #8 would be hidden.
+func claimHints(pr openPR, owner, repo string) prHints {
+	h := pr.hints(owner, repo)
+	branch := *pr.HeadRefName
+	h.branch = nil
+	for _, m := range issueBranchRe.FindAllStringSubmatchIndex(branch, -1) {
+		if m[0] > 0 && isASCIIAlnum(branch[m[0]-1]) {
+			continue
+		}
+		if n, err := strconv.Atoi(branch[m[2]:m[3]]); err == nil && n > 0 {
+			h.branch = append(h.branch, n)
+		}
+	}
+	return h
+}
+
+func isASCIIAlnum(b byte) bool {
+	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
 // single returns the one issue h links, or an error wrapping
@@ -395,13 +433,13 @@ func (c *Client) verifyClaim(ctx context.Context, repo string, number int, wantH
 		return PRIssueClaim{}, &HeadMismatchError{URL: target.URL, Published: target.head, Local: wantHead}
 	}
 
-	issue, err := target.hints(owner, name).single()
+	issue, err := claimHints(target.openPR, owner, name).single()
 	if err != nil {
 		return PRIssueClaim{}, err
 	}
 	var contenders []int
 	for _, pr := range prs {
-		if pr.Number != number && pr.hints(owner, name).claims(issue) {
+		if pr.Number != number && claimHints(pr.openPR, owner, name).claims(issue) {
 			contenders = append(contenders, pr.Number)
 		}
 	}

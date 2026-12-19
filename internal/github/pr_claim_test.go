@@ -164,7 +164,7 @@ func TestVerifyPRIssueClaimAcceptsEachHint(t *testing.T) {
 		"closing reference": {n: claimTarget, branch: "x", refs: claimRefs("o/r", 7)},
 		"body keyword":      {n: claimTarget, body: "Fixes #7", branch: "x"},
 		"branch name":       {n: claimTarget, branch: "feat/Issue-7-x"},
-		"all agreeing":      {n: claimTarget, body: "Closes #7. Resolves: #7", branch: "issue-7", refs: claimRefs("O/R", 7, 7), head: strings.ToUpper(claimHead)},
+		"all agreeing":      {n: claimTarget, body: "Closes #7. Resolves: #7", branch: "issue-7", refs: claimRefs("O/R", 7), head: strings.ToUpper(claimHead)},
 	}
 	for name, spec := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -234,6 +234,20 @@ func TestVerifyPRIssueClaimKeepsEveryContender(t *testing.T) {
 	}
 }
 
+// TestVerifyPRIssueClaimSeesAdjacentBranchHints checks that a competitor
+// whose branch names several issues back to back is found for each of them.
+func TestVerifyPRIssueClaimSeesAdjacentBranchHints(t *testing.T) {
+	gh, _ := singlePage(
+		claimSpec{n: claimTarget, branch: "issue-7"},
+		claimSpec{n: 3, branch: "feat/issue-3-issue-7-issue-9"},
+		claimSpec{n: 4, branch: "tissue-7-issue7"},
+	).client(t)
+	var contended *ClaimContendedError
+	if got, err := verify(gh); !errors.As(err, &contended) || !reflect.DeepEqual(contended.Numbers, []int{3}) || got != (PRIssueClaim{}) {
+		t.Fatalf("claim = %+v, %v; want contender #3 only", got, err)
+	}
+}
+
 func TestVerifyPRIssueClaimRejectsLinkage(t *testing.T) {
 	foreignAndLocal := claimRefsPage("other/repo", 2, "", 9)
 	foreignAndLocal = strings.Replace(foreignAndLocal, `]}`, `,{"number":7,"repository":{"nameWithOwner":"o/r"}}]}`, 1)
@@ -247,6 +261,7 @@ func TestVerifyPRIssueClaimRejectsLinkage(t *testing.T) {
 		"body vs branch":      {claimSpec{n: claimTarget, body: "Closes #7", branch: "issue-8"}, "conflicting hints"},
 		"several in body":     {claimSpec{n: claimTarget, body: "Closes #7, fixes #8", branch: "x"}, "ambiguous"},
 		"several in branch":   {claimSpec{n: claimTarget, branch: "issue-7-x-issue-8"}, "ambiguous"},
+		"adjacent in branch":  {claimSpec{n: claimTarget, branch: "issue-7-issue-8"}, "ambiguous"},
 		"several closing":     {claimSpec{n: claimTarget, branch: "x", refs: claimRefs("o/r", 7, 8)}, "ambiguous"},
 		"external only":       {claimSpec{n: claimTarget, branch: "x", refs: claimRefs("other/repo", 7)}, "other repositories"},
 		"external with local": {claimSpec{n: claimTarget, body: "Closes #7", branch: "x", refs: foreignAndLocal}, "other repositories"},
@@ -366,6 +381,10 @@ func TestVerifyPRIssueClaimRejectsBrokenListings(t *testing.T) {
 		"dropped on a later page":    {twoPages(claimListing("o/r", 2, "")), ErrIncomplete},
 		"more than totalCount":       {page(claimListing("o/r", 1, "", target, other)), ErrInconsistent},
 		"empty page with a cursor":   {twoPages(claimListing("o/r", 2, "p3")), ErrInconsistent},
+		"next page at the total":     {page(claimListing("o/r", 1, "p2", target)), ErrInconsistent},
+		"pullRequests null":          {page(`{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":null}}}`), ErrIncomplete},
+		"pullRequests missing":       {page(`{"data":{"repository":{"nameWithOwner":"o/r"}}}`), ErrIncomplete},
+		"pullRequests missing late":  {twoPages(`{"data":{"repository":{"nameWithOwner":"o/r"}}}`), ErrIncomplete},
 		"blank branch":               {page(claimListing("o/r", 1, "", claimSpec{n: claimTarget, branch: " \t"})), ErrIncomplete},
 		"blank branch of other PR":   {page(claimListing("o/r", 2, "", target, claimSpec{n: 6})), ErrIncomplete},
 		"missing pageInfo":           {page(`{"data":{"repository":{"nameWithOwner":"o/r","pullRequests":{"totalCount":0,"nodes":[]}}}}`), ErrIncomplete},
@@ -400,16 +419,25 @@ func TestVerifyPRIssueClaimRejectsBrokenClosingPages(t *testing.T) {
 		g    claimGH
 		want error
 	}{
-		"later page fails":      {claimGH{pages: first("").pages, issue: openIssueReply}, nil},
-		"PR missing":            {first(`{"data":{"repository":{"pullRequest":null}}}`), ErrIncomplete},
-		"another PR number":     {first(laterRefs("o/r", 6, claimPRURL(6), claimHead, later)), ErrInconsistent},
-		"another PR URL":        {first(laterRefs("o/r", 5, claimPRURL(6), claimHead, later)), ErrInconsistent},
-		"another head":          {first(laterRefs("o/r", 5, claimPRURL(5), other, later)), ErrInconsistent},
-		"another repository":    {first(laterRefs("x/y", 5, claimPRURL(5), claimHead, later)), ErrInconsistent},
-		"totalCount changes":    {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 3, "", 7))), ErrInconsistent},
-		"fewer than totalCount": {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 2, ""))), ErrIncomplete},
-		"more than totalCount":  {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 2, "", 7, 8))), ErrInconsistent},
-		"totalCount missing":    {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, connPage(""))), ErrIncomplete},
+		"later page fails":       {claimGH{pages: first("").pages, issue: openIssueReply}, nil},
+		"PR missing":             {first(`{"data":{"repository":{"pullRequest":null}}}`), ErrIncomplete},
+		"another PR number":      {first(laterRefs("o/r", 6, claimPRURL(6), claimHead, later)), ErrInconsistent},
+		"another PR URL":         {first(laterRefs("o/r", 5, claimPRURL(6), claimHead, later)), ErrInconsistent},
+		"another head":           {first(laterRefs("o/r", 5, claimPRURL(5), other, later)), ErrInconsistent},
+		"another repository":     {first(laterRefs("x/y", 5, claimPRURL(5), claimHead, later)), ErrInconsistent},
+		"totalCount changes":     {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 3, "", 7))), ErrInconsistent},
+		"fewer than totalCount":  {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 2, ""))), ErrIncomplete},
+		"more than totalCount":   {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 2, "", 7, 8))), ErrInconsistent},
+		"totalCount missing":     {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, connPage(""))), ErrIncomplete},
+		"repeated across pages":  {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("O/R", 2, "", 7))), ErrInconsistent},
+		"null connection":        {first(`{"data":{"repository":{"nameWithOwner":"o/r","pullRequest":{"number":5,"url":"` + claimPRURL(5) + `","headRefOid":"` + claimHead + `","closingIssuesReferences":null}}}}`), ErrIncomplete},
+		"missing connection":     {first(`{"data":{"repository":{"nameWithOwner":"o/r","pullRequest":{"number":5,"url":"` + claimPRURL(5) + `","headRefOid":"` + claimHead + `"}}}}`), ErrIncomplete},
+		"repeated cursor":        {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 4, "r2", 8))), ErrInconsistent},
+		"next page at the total": {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 2, "r3", 8))), ErrInconsistent},
+		"empty page with cursor": {first(laterRefs("o/r", 5, claimPRURL(5), claimHead, claimRefsPage("o/r", 2, "r3"))), ErrInconsistent},
+		"duplicate within a page": {claimGH{
+			pages: map[string]string{"": claimListing("o/r", 1, "", claimSpec{n: claimTarget, branch: "x", refs: claimRefsPage("o/r", 2, "", 7, 7)})}, issue: openIssueReply,
+		}, ErrInconsistent},
 		"short last page": {claimGH{
 			pages: map[string]string{"": claimListing("o/r", 1, "", claimSpec{n: claimTarget, branch: "x", refs: claimRefsPage("o/r", 3, "", 7)})}, issue: openIssueReply,
 		}, ErrIncomplete},
@@ -427,8 +455,10 @@ func TestVerifyPRIssueClaimRejectsBrokenClosingPages(t *testing.T) {
 		})
 	}
 
-	// A complete later page is accepted and its reference counts.
-	gh, _ := first(laterRefs("o/R", 5, claimPRURL(5), strings.ToUpper(claimHead), claimRefsPage("o/r", 2, "", 7))).client(t)
+	// A complete later page that repeats the identity in another case is accepted.
+	g := pagedClaimGH(4)
+	g.refs["1@r2"] = laterRefs("O/R", 1, claimPRURL(1), strings.ToUpper(claimHead), claimRefsPage("o/r", 2, "", 4))
+	gh, _ := g.client(t)
 	if got, err := verify(gh); err != nil || got.IssueNumber != claimIssue {
 		t.Fatalf("claim = %+v, %v", got, err)
 	}
@@ -460,6 +490,19 @@ func TestVerifyPRIssueClaimBoundsReads(t *testing.T) {
 				t.Errorf("gh calls = %d, want exactly the %d allowed", len(*calls), claimMaxReads)
 			}
 		})
+	}
+}
+
+// TestVerifyPRIssueClaimRejectsRepeatedListingCursor checks that a cursor
+// that comes back is refused at once, although every page has new PRs.
+func TestVerifyPRIssueClaimRejectsRepeatedListingCursor(t *testing.T) {
+	n := 0
+	gh, calls := routeGH(t, func([]string) (string, error) {
+		n++
+		return claimListing("o/r", 100, "same", claimSpec{n: n, branch: "x"}), nil
+	})
+	if got, err := verify(gh); !errors.Is(err, ErrInconsistent) || got != (PRIssueClaim{}) || len(*calls) != 2 {
+		t.Fatalf("claim = %+v, %v after %d calls; want ErrInconsistent after 2", got, err, len(*calls))
 	}
 }
 
