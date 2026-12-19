@@ -70,10 +70,10 @@ func TestDispatchState(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			calls := routeGH(t, func([]string) (string, error) {
+			gh, calls := routeGH(t, func([]string) (string, error) {
 				return `{"data":{"repository":{"issue":` + tc.resp + `}}}`, nil
 			})
-			count, open, err := DispatchState(context.Background(), "o", "r", 6)
+			count, open, err := gh.DispatchState(context.Background(), "o", "r", 6)
 			if (err != nil) != tc.wantErr || count != tc.wantCount || open != tc.wantOpen {
 				t.Errorf("DispatchState = %d, %v, %v; want %d, %v, error=%v",
 					count, open, err, tc.wantCount, tc.wantOpen, tc.wantErr)

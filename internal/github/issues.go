@@ -13,8 +13,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"dumb-factory/internal/hostcmd"
 )
 
 // Label represents a GitHub issue label returned by the gh CLI.
@@ -77,16 +75,12 @@ var closingKeywordPattern = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])
 // non-alphanumeric on the left and a non-digit on the right.
 var issueBranchPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])issue-(\d+)(?:[^0-9]|$)`)
 
-// ghRunner executes bounded, cancellable gh commands; tests replace it with
-// a fake.
-var ghRunner = hostcmd.GH
-
 // OpenIssues returns every page of open issues of owner/repo in API order,
 // excluding pull requests. A partial listing could hide a lower eligible
 // issue or an open textual blocker, so a failure on any page fails the whole
 // listing. Selection orchestration lives in internal/factory.
-func OpenIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
-	return listRepoIssues(ctx, owner, repo, "state=open")
+func (c *Client) OpenIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
+	return c.listRepoIssues(ctx, owner, repo, "state=open")
 }
 
 // openPRsQuery lists open pull requests with their closing issue references,
@@ -132,7 +126,7 @@ type openPR struct {
 // of open PRs and of their closing references and fails instead of returning
 // a partial claim set, so callers never dispatch work an open PR already
 // covers.
-func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
+func (c *Client) OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
 	vars := map[string]string{"owner": owner, "repo": repo}
 	var prs []openPR
 	cursor := ""
@@ -142,7 +136,7 @@ func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]strin
 				PullRequests *connection[openPR] `json:"pullRequests"`
 			} `json:"repository"`
 		}
-		if err := graphQLPage(ctx, openPRsQuery, vars, cursor, "pullRequests", &data); err != nil {
+		if err := c.graphQLPage(ctx, openPRsQuery, vars, cursor, "pullRequests", &data); err != nil {
 			return nil, fmt.Errorf("list open PRs: %w", err)
 		}
 		if data.Repository == nil {
@@ -157,7 +151,7 @@ func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]strin
 			if pr.Number <= 0 || strings.TrimSpace(pr.URL) == "" || pr.Body == nil || pr.HeadRefName == nil {
 				return nil, fmt.Errorf("list open PRs: invalid pull request node: %w", ErrIncomplete)
 			}
-			if err := completeClosingRefs(ctx, owner, repo, &pr); err != nil {
+			if err := c.completeClosingRefs(ctx, owner, repo, &pr); err != nil {
 				return nil, err
 			}
 			prs = append(prs, pr)
@@ -172,7 +166,7 @@ func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]strin
 
 // completeClosingRefs validates the first closing reference page of pr and
 // fetches and validates the remaining pages.
-func completeClosingRefs(ctx context.Context, owner, repo string, pr *openPR) error {
+func (c *Client) completeClosingRefs(ctx context.Context, owner, repo string, pr *openPR) error {
 	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(pr.Number)}
 	refs := pr.ClosingIssuesReferences
 	var nodes []relatedNode
@@ -198,7 +192,7 @@ func completeClosingRefs(ctx context.Context, owner, repo string, pr *openPR) er
 				} `json:"pullRequest"`
 			} `json:"repository"`
 		}
-		if err := graphQLPage(ctx, prClosingRefsQuery, vars, cursor, "closingIssuesReferences", &data); err != nil {
+		if err := c.graphQLPage(ctx, prClosingRefsQuery, vars, cursor, "closingIssuesReferences", &data); err != nil {
 			return fmt.Errorf("closing references of PR #%d: %w", pr.Number, err)
 		}
 		if data.Repository == nil || data.Repository.PullRequest == nil {
@@ -296,7 +290,7 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 // Only when GitHub reports the native relationship as unsupported are body
 // blockers used alone. Any other failure is returned so the caller defers the
 // issue instead of selecting it on incomplete data.
-func BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]string, string, error) {
+func (c *Client) BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]string, string, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -306,7 +300,7 @@ func BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums
 		body = append(body, RelatedIssue{Number: n, State: "OPEN"})
 	}
 
-	native, err := issueConnection(ctx, owner, repo, iss.Number, "blockedBy")
+	native, err := c.issueConnection(ctx, owner, repo, iss.Number, "blockedBy")
 	switch {
 	case errors.Is(err, ErrUnsupported):
 		logger.Debug("native blockedBy unsupported; relying on body text",
@@ -426,9 +420,9 @@ type restIssue struct {
 // listRepoIssues returns every page of issues of owner/repo matching the
 // REST query filter in API order, excluding pull requests and normalizing
 // states to upper case. A failure on any page fails the whole listing.
-func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
+func (c *Client) listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
 	path := fmt.Sprintf("repos/%s/%s/issues?%s&sort=created&direction=asc", owner, repo, filter)
-	items, err := restList[restIssue](ctx, path)
+	items, err := restList[restIssue](ctx, c, path)
 	if err != nil {
 		return nil, fmt.Errorf("list issues: %w", err)
 	}
@@ -448,7 +442,7 @@ func listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, e
 // event count and whether it is open. A fresh state alone can still be OPEN
 // between merge and issue closure, so the count lets a close and reopen
 // between polls also be detected. Incomplete data fails with ErrIncomplete.
-func DispatchState(ctx context.Context, owner, repo string, number int) (int, bool, error) {
+func (c *Client) DispatchState(ctx context.Context, owner, repo string, number int) (int, bool, error) {
 	const query = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
@@ -467,7 +461,7 @@ func DispatchState(ctx context.Context, owner, repo string, number int) (int, bo
 		}
 	}
 	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(number)}
-	if err := graphQLPage(ctx, query, vars, "", "timelineItems", &data); err != nil {
+	if err := c.graphQLPage(ctx, query, vars, "", "timelineItems", &data); err != nil {
 		return 0, false, err
 	}
 	issue := data.Repository.Issue

@@ -11,24 +11,21 @@ import (
 	"testing"
 )
 
-// stubGH replaces ghRunner with a fake that records the args of every call
-// and returns out/err.
-func stubGH(t *testing.T, out string, err error) *[][]string {
+// stubGH returns a Client whose gh runner records the args of every call and
+// returns out/err.
+func stubGH(t *testing.T, out string, err error) (*Client, *[][]string) {
 	t.Helper()
 	var calls [][]string
-	orig := ghRunner
-	ghRunner = func(_ context.Context, args ...string) (string, error) {
+	return NewClient(func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, append([]string(nil), args...))
 		return out, err
-	}
-	t.Cleanup(func() { ghRunner = orig })
-	return &calls
+	}), &calls
 }
 
 func TestGetMilestone(t *testing.T) {
 	raw := `{"number": 3, "title": "release/0.0.3", "description": "d", "state": "closed", "open_issues": 1, "closed_issues": 4}`
-	calls := stubGH(t, raw, nil)
-	got, err := GetMilestone(context.Background(), "o", "r", 3)
+	gh, calls := stubGH(t, raw, nil)
+	got, err := gh.GetMilestone(context.Background(), "o", "r", 3)
 	if err != nil {
 		t.Fatalf("GetMilestone() error = %v", err)
 	}
@@ -56,8 +53,8 @@ func TestGetMilestoneErrors(t *testing.T) {
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
-			stubGH(t, tc.out, tc.err)
-			if _, err := GetMilestone(context.Background(), "o", "r", 3); err == nil {
+			gh, _ := stubGH(t, tc.out, tc.err)
+			if _, err := gh.GetMilestone(context.Background(), "o", "r", 3); err == nil {
 				t.Error("expected error")
 			}
 		})
@@ -65,8 +62,8 @@ func TestGetMilestoneErrors(t *testing.T) {
 }
 
 func TestCloseMilestone(t *testing.T) {
-	calls := stubGH(t, "{}", nil)
-	if err := CloseMilestone(context.Background(), "o", "r", 3); err != nil {
+	gh, calls := stubGH(t, "{}", nil)
+	if err := gh.CloseMilestone(context.Background(), "o", "r", 3); err != nil {
 		t.Fatalf("CloseMilestone() error = %v", err)
 	}
 	want := []string{"api", "repos/o/r/milestones/3", "-X", "PATCH", "-f", "state=closed"}
@@ -74,8 +71,8 @@ func TestCloseMilestone(t *testing.T) {
 		t.Errorf("gh args = %v, want %v", *calls, want)
 	}
 
-	stubGH(t, "", errors.New("boom"))
-	if err := CloseMilestone(context.Background(), "o", "r", 3); err == nil || !strings.Contains(err.Error(), "boom") {
+	gh, _ = stubGH(t, "", errors.New("boom"))
+	if err := gh.CloseMilestone(context.Background(), "o", "r", 3); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}
 }
@@ -141,8 +138,8 @@ func TestExtractFeatureChildTasks(t *testing.T) {
 }
 
 func TestCloseIssueWithComment(t *testing.T) {
-	calls := stubGH(t, "", nil)
-	if err := CloseIssueWithComment(context.Background(), "o", "r", 9, "All tasks done: #10, #11"); err != nil {
+	gh, calls := stubGH(t, "", nil)
+	if err := gh.CloseIssueWithComment(context.Background(), "o", "r", 9, "All tasks done: #10, #11"); err != nil {
 		t.Fatalf("CloseIssueWithComment() error = %v", err)
 	}
 	want := []string{"issue", "close", "9", "--repo", "o/r", "--comment", "All tasks done: #10, #11"}
@@ -150,8 +147,8 @@ func TestCloseIssueWithComment(t *testing.T) {
 		t.Errorf("gh args = %v, want %v", *calls, want)
 	}
 
-	calls = stubGH(t, "", nil)
-	if err := CloseIssueWithComment(context.Background(), "o", "r", 9, "  "); err != nil {
+	gh, calls = stubGH(t, "", nil)
+	if err := gh.CloseIssueWithComment(context.Background(), "o", "r", 9, "  "); err != nil {
 		t.Fatalf("CloseIssueWithComment() error = %v", err)
 	}
 	want = []string{"issue", "close", "9", "--repo", "o/r"}
@@ -159,8 +156,8 @@ func TestCloseIssueWithComment(t *testing.T) {
 		t.Errorf("gh args = %v, want %v", (*calls)[0], want)
 	}
 
-	stubGH(t, "", errors.New("boom"))
-	if err := CloseIssueWithComment(context.Background(), "o", "r", 9, "x"); err == nil || !strings.Contains(err.Error(), "#9") {
+	gh, _ = stubGH(t, "", errors.New("boom"))
+	if err := gh.CloseIssueWithComment(context.Background(), "o", "r", 9, "x"); err == nil || !strings.Contains(err.Error(), "#9") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}
 }
@@ -307,8 +304,8 @@ func TestFindOpenArchivePRIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			stubGH(t, string(raw), nil)
-			got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
+			gh, _ := stubGH(t, string(raw), nil)
+			got, err := gh.FindOpenArchivePR(context.Background(), "o", "r", 3)
 			var want ArchivePR
 			if tt.wantURL != "" {
 				want = ArchivePR{
