@@ -219,25 +219,50 @@ func claimsFromPRs(prs []openPR, owner, repo string) map[int]string {
 	}
 
 	for _, pr := range prs {
-		for _, ref := range pr.ClosingIssuesReferences.Nodes {
-			r := ref.related()
-			if owner != "" && !r.InRepo(owner, repo) {
-				continue
-			}
-			claim(r.Number, pr.URL)
-		}
-		for _, m := range closingKeywordPattern.FindAllStringSubmatch(*pr.Body, -1) {
-			if n, err := strconv.Atoi(m[1]); err == nil {
-				claim(n, pr.URL)
-			}
-		}
-		for _, m := range issueBranchPattern.FindAllStringSubmatch(*pr.HeadRefName, -1) {
-			if n, err := strconv.Atoi(m[1]); err == nil {
+		h := pr.hints(owner, repo)
+		for _, list := range [][]int{h.closing, h.body, h.branch} {
+			for _, n := range list {
 				claim(n, pr.URL)
 			}
 		}
 	}
 	return claims
+}
+
+// prHints are the positive issue numbers one open PR names, by source, and
+// the closing references to other repositories, which discovery ignores.
+type prHints struct {
+	closing, body, branch []int
+	external              []string
+}
+
+// hints extracts the claim hints of pr. An empty owner and repo accept every
+// closing reference. It is the single definition of what claims an issue.
+func (pr openPR) hints(owner, repo string) prHints {
+	var h prHints
+	for _, ref := range pr.ClosingIssuesReferences.Nodes {
+		r := ref.related()
+		switch {
+		case owner != "" && !r.InRepo(owner, repo):
+			h.external = append(h.external, r.Ref(owner, repo))
+		case r.Number > 0:
+			h.closing = append(h.closing, r.Number)
+		}
+	}
+	h.body = patternNumbers(closingKeywordPattern, *pr.Body)
+	h.branch = patternNumbers(issueBranchPattern, *pr.HeadRefName)
+	return h
+}
+
+// patternNumbers returns the positive numbers captured by re in s.
+func patternNumbers(re *regexp.Regexp, s string) []int {
+	var nums []int
+	for _, m := range re.FindAllStringSubmatch(s, -1) {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > 0 {
+			nums = append(nums, n)
+		}
+	}
+	return nums
 }
 
 // ParseOpenPRClaims parses the JSON output of
