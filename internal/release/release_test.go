@@ -17,6 +17,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/delivery"
+	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -1761,5 +1762,30 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 					f.archiveRuns, f.closedMilestones, f.waited, m.cooldowns)
 			}
 		})
+	}
+}
+
+// TestReconcilerRefreshesOriginMainOnRepoRoot runs the production
+// syncOriginMain wiring against a real remote: it fetches in the configured
+// repository root and fails strictly when the remote is gone.
+func TestReconcilerRefreshesOriginMainOnRepoRoot(t *testing.T) {
+	clone, remote := gittest.NewOriginClone(t)
+	advanced := gittest.AdvanceOrigin(t, remote)
+	cfg := &config.Config{Repo: "o/r"}
+	m := New(Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: clone, Poll: time.Minute, Logger: discardLogger()})
+
+	if err := m.ops.syncOriginMain(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := gittest.Git(t, clone, false, "rev-parse", gittest.OriginMainRef); got != advanced {
+		t.Fatalf("origin/main = %s, want %s", got, advanced)
+	}
+
+	if err := os.RemoveAll(remote); err != nil {
+		t.Fatal(err)
+	}
+	err := m.ops.syncOriginMain(context.Background())
+	if err == nil || !strings.HasPrefix(err.Error(), "git fetch origin main: ") {
+		t.Fatalf("err = %v, want a strict git fetch origin main failure", err)
 	}
 }

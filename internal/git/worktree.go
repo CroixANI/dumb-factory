@@ -293,12 +293,13 @@ func (m *WorktreeManager) Close() error {
 	return errors.Join(errs...)
 }
 
-// resolveBaseRefLocked fetches origin main and returns the ref to base new
-// worktrees on. If the fetch fails and origin/main does not exist locally, it
-// falls back to HEAD; if origin/main exists but cannot be refreshed, the fetch
-// error is returned rather than silently using a stale base.
+// resolveBaseRefLocked fetches origin main (fetchOriginMain) and returns the
+// ref to base new worktrees on. The caller must hold m.mu. If the fetch fails
+// and origin/main does not exist locally, it falls back to HEAD; if
+// origin/main exists but cannot be refreshed, the fetch error is returned
+// rather than silently using a stale base.
 func (m *WorktreeManager) resolveBaseRefLocked(ctx context.Context) (string, error) {
-	_, fetchErr := m.git(ctx, "fetch", "origin", "main")
+	fetchErr := fetchOriginMain(ctx, m.run, m.repoDir)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("git fetch origin main: %w", ctxErr)
 	}
@@ -312,6 +313,13 @@ func (m *WorktreeManager) resolveBaseRefLocked(ctx context.Context) (string, err
 		return "", fmt.Errorf("origin/main does not exist and HEAD is not a valid commit: %w", err)
 	}
 	return "HEAD", nil
+}
+
+// run adapts git to Runner so shared git operations keep this manager's
+// command prefix and error wrapping. It ignores workDir: git always runs in
+// repoDir.
+func (m *WorktreeManager) run(ctx context.Context, _ string, args ...string) (string, error) {
+	return m.git(ctx, args...)
 }
 
 // removeLocked removes the worktree at path and prunes metadata. The caller

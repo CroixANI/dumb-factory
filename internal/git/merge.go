@@ -75,7 +75,7 @@ var ErrMergeCheck = errors.New("merge check failed")
 // CheckMerge resolves origin/main and headRef in workDir to commits and runs
 // git merge-tree --write-tree on that exact pair without touching the index,
 // the working tree or any ref. Callers refresh origin/main first (see
-// runner.SyncOriginMain). Failures wrap ErrMergeCheck and are distinct from
+// SyncOriginMain). Failures wrap ErrMergeCheck and are distinct from
 // conflicts.
 func (c Checker) CheckMerge(ctx context.Context, workDir, headRef string) (MergeCheck, error) {
 	base, err := c.ResolveCommit(ctx, workDir, originMainRef)

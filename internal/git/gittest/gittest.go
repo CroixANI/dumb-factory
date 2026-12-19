@@ -136,3 +136,36 @@ func (f TaskFixture) Resolve(t *testing.T, resolved string) string {
 	Git(t, f.Dir, false, "commit", "-q", "--no-edit")
 	return Git(t, f.Dir, false, "rev-parse", "HEAD")
 }
+
+// NewOriginClone builds a bare "origin" with one commit on main and a clone of
+// it, and returns both paths. The clone's origin/main is up to date.
+func NewOriginClone(t *testing.T) (clone, remote string) {
+	t.Helper()
+	Isolate(t)
+	root := t.TempDir()
+	seed := filepath.Join(root, "seed")
+	remote = filepath.Join(root, "remote.git")
+	clone = filepath.Join(root, "clone")
+	if err := os.Mkdir(seed, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	Git(t, seed, false, "init", "-q", "-b", "main")
+	WriteFile(t, seed, "README.md", "hello\n")
+	CommitAll(t, seed, "initial")
+	Git(t, root, false, "clone", "-q", "--bare", seed, remote)
+	Git(t, root, false, "clone", "-q", remote, clone)
+	return clone, remote
+}
+
+// AdvanceOrigin pushes one new commit to main of the bare remote through a
+// separate clone, so clones of remote see it only after a fetch. It returns
+// the new main commit.
+func AdvanceOrigin(t *testing.T, remote string) string {
+	t.Helper()
+	other := filepath.Join(t.TempDir(), "other")
+	Git(t, filepath.Dir(other), false, "clone", "-q", remote, other)
+	WriteFile(t, other, "new.txt", "new\n")
+	head := CommitAll(t, other, "advance")
+	Git(t, other, false, "push", "-q", "origin", "main")
+	return head
+}
