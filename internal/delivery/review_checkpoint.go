@@ -530,11 +530,13 @@ func (c *reviewCheckpoint) escalationIntent(round int, reason escalationReason) 
 // escalationKind classifies a reason. Only a failure of the factory or its
 // tools is technical; everything that needs a person's judgment, and every
 // reason this list does not know, is a handoff, so a new reason is never taken
-// for something an explicit retry may address.
+// for something an explicit retry may address. A blocked PR write
+// (prWriteBlocked) and work that is no longer eligible (conflictIneligible) can
+// stand for a human hold or a changed PR, so they are handoffs too.
 func escalationKind(reason escalationReason) store.ReviewEscalationKind {
 	switch reason {
 	case promptFailed, reviewerFailed, readyFailed, fixFailed, fixIncomplete, wrongFixBranch, pushFailed, headUnverified,
-		conflictCheckFailed, conflictRepairFailed, conflictDraftFailed, conflictPushFailed, prWriteBlocked, conflictIneligible:
+		conflictCheckFailed, conflictRepairFailed, conflictDraftFailed, conflictPushFailed:
 		return store.ReviewEscalationTechnical
 	}
 	return store.ReviewEscalationHandoff

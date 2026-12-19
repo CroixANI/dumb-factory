@@ -219,7 +219,9 @@ func TestReviewEscalationClassesFailClosed(t *testing.T) {
 		pushFailed: store.ReviewEscalationTechnical, headUnverified: store.ReviewEscalationTechnical,
 		conflictCheckFailed: store.ReviewEscalationTechnical, conflictRepairFailed: store.ReviewEscalationTechnical,
 		conflictDraftFailed: store.ReviewEscalationTechnical, conflictPushFailed: store.ReviewEscalationTechnical,
-		prWriteBlocked: store.ReviewEscalationTechnical, conflictIneligible: store.ReviewEscalationTechnical,
+
+		// A blocked write or lost eligibility can mean a human hold.
+		prWriteBlocked: store.ReviewEscalationHandoff, conflictIneligible: store.ReviewEscalationHandoff,
 
 		roundsExhausted: store.ReviewEscalationHandoff, headChanged: store.ReviewEscalationHandoff,
 		pauseHeadMoved: store.ReviewEscalationHandoff, conflictRepairsExhausted: store.ReviewEscalationHandoff,
