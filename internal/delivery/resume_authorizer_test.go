@@ -306,8 +306,9 @@ func TestEvidenceAuthorizerLegacy116(t *testing.T) {
 	if err != nil || !sameResumeStep(d, again) {
 		t.Fatalf("revalidation = %+v, %v; want the authorized step", again, err)
 	}
-	// Every decision reads everything fresh and brackets the long reads.
-	if e.gh.count("eligibility") != 4 || e.gh.count("claim") != 2 || e.gh.count("history") != 2 || e.gh.count("issue") != 1 {
+	// Every decision reads everything fresh: the eligibility evidence and the
+	// history twice, the claim once.
+	if e.gh.count("eligibility") != 4 || e.gh.count("claim") != 2 || e.gh.count("history") != 4 || e.gh.count("issue") != 1 {
 		t.Errorf("reads: %v", e.gh.calls)
 	}
 }
@@ -521,7 +522,9 @@ func TestEvidenceAuthorizerBracketsLongReads(t *testing.T) {
 		}
 		_, err := e.auth.Authorize(context.Background())
 		wantAuthRefusal(t, err, ResumeRefusedHandoff)
-		if e.gh.count("history") != 2 {
+		// The label shows in the closing eligibility read, so the whole read is
+		// repeated at once: the first attempt read the history only once.
+		if e.gh.count("history") != 3 {
 			t.Errorf("history reads = %d, want the whole read repeated once", e.gh.count("history"))
 		}
 	})
@@ -549,8 +552,8 @@ func TestEvidenceAuthorizerBracketsLongReads(t *testing.T) {
 		if _, err := e.auth.Authorize(context.Background()); err != nil {
 			t.Fatal(err)
 		}
-		if e.gh.count("history") != 1 {
-			t.Errorf("history reads = %d", e.gh.count("history"))
+		if e.gh.count("history") != 2 {
+			t.Errorf("history reads = %d, want the opening and the closing read of one attempt", e.gh.count("history"))
 		}
 	})
 	t.Run("head moved between the reads", func(t *testing.T) {
@@ -574,6 +577,7 @@ func TestEvidenceAuthorizerCancellation(t *testing.T) {
 	}{
 		"first eligibility": {"eligibility", 1}, "claim": {"claim", 1}, "history": {"history", 1},
 		"history closing read": {"history-final", 1}, "final eligibility": {"eligibility", 2}, "issue": {"issue", 1},
+		"second history": {"history", 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
@@ -777,5 +781,132 @@ func TestNewResumeEvidenceAuthorizerValidates(t *testing.T) {
 	}
 	if _, err := a.Authorize(context.Background()); err != nil {
 		t.Fatalf("upper-case target: %v", err)
+	}
+}
+
+// TestEvidenceAuthorizerRechecksTheHoldTimeline pins that the closing reads see a
+// hold that a person removed and added again while the last eligibility read
+// ran: the label set is the same, the timeline is not, so a stale technical
+// event never authorizes anything.
+func TestEvidenceAuthorizerRechecksTheHoldTimeline(t *testing.T) {
+	readded := func(g *authGH) {
+		at := g.events[0].CreatedAt.Add(time.Hour)
+		removed := labelEvent("LE_2", handoffAuto, handoffMe, at)
+		removed.Removed = true
+		g.events = append(g.events, removed, labelEvent("LE_3", handoffAuto, handoffMe, at.Add(time.Second)))
+	}
+	t.Run("during the closing eligibility read", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.hook = func(kind string, n int) {
+			if kind == "eligibility" && n == 2 {
+				e.gh.set(readded)
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedHandoff)
+		// The first attempt was rejected by its closing history, the second one
+		// saw the new events from the start.
+		if e.gh.count("history") != 4 {
+			t.Errorf("history reads = %d, want two attempts", e.gh.count("history"))
+		}
+	})
+	t.Run("after the first authorization", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		if _, err := e.auth.Authorize(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		e.gh.hook = func(kind string, n int) {
+			if kind == "eligibility" && n == 4 { // the closing read of the revalidation
+				e.gh.set(readded)
+			}
+		}
+		_, err := e.auth.Revalidate(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedHandoff)
+	})
+	t.Run("a comment that lands during the reads", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.hook = func(kind string, n int) {
+			if kind == "eligibility" && n == 2 {
+				e.gh.set(func(g *authGH) {
+					c := legacyComment(9, handoffMe, "wait")
+					c.CreatedAt = g.comments[len(g.comments)-1].CreatedAt.Add(time.Hour)
+					g.comments = append(g.comments, c)
+				})
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedHandoff)
+	})
+	t.Run("a history that never settles ends unreadable", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.hook = func(kind string, n int) {
+			if kind == "eligibility" && n%2 == 0 {
+				e.gh.set(func(g *authGH) {
+					c := legacyComment(100+n, handoffMe, "again")
+					c.CreatedAt = handoffAt.Add(time.Duration(n) * time.Hour)
+					g.comments = append(g.comments, c)
+				})
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthUnreadable(t, err)
+		if !errors.Is(err, errResumeUnstable) || e.gh.count("eligibility") != 2*resumeSnapshotAttempts {
+			t.Errorf("err = %v after %d eligibility reads", err, e.gh.count("eligibility"))
+		}
+	})
+}
+
+// TestEvidenceAuthorizerSeesAClaimThatLandsDuringTheHistory pins that a
+// competing pull request that claims the issue while the long history is read
+// contends with the target.
+func TestEvidenceAuthorizerSeesAClaimThatLandsDuringTheHistory(t *testing.T) {
+	e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+	e.gh.hook = func(kind string, n int) {
+		if kind == "history" && n == 1 {
+			e.gh.set(func(g *authGH) { g.contenders = []int{117} })
+		}
+	}
+	_, err := e.auth.Authorize(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedClaim)
+	if e.gh.count("issue") != 0 {
+		t.Error("the issue was read for a contended claim")
+	}
+}
+
+// TestEvidenceAuthorizerCountsAnAuthorizationOnce pins that a good snapshot
+// followed by a failing issue read does not end the run of failures, so
+// issue-only failures reach the limit, and that only a complete authorization
+// ends the run.
+func TestEvidenceAuthorizerCountsAnAuthorizationOnce(t *testing.T) {
+	e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+	e.auth.maxUnreadable = 3
+	issueDown := true
+	e.gh.fail = func(kind string, _ int) error {
+		if issueDown && kind == "issue" {
+			return errors.New("gh: HTTP 502")
+		}
+		return nil
+	}
+	for i := 1; i < 3; i++ {
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthUnreadable(t, err)
+	}
+	_, err := e.auth.Authorize(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedEvidence)
+	if !strings.Contains(err.Error(), "unreadable for 3 consecutive reads") {
+		t.Errorf("err = %v", err)
+	}
+	// A complete authorization starts the count again.
+	issueDown = false
+	if _, err := e.auth.Authorize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	issueDown = true
+	for i := 0; i < 2; i++ {
+		if _, err := e.auth.Authorize(context.Background()); err == nil {
+			t.Fatal("authorized with the issue unreadable")
+		} else {
+			wantAuthUnreadable(t, err)
+		}
 	}
 }

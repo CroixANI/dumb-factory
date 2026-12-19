@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -87,15 +88,20 @@ type resumeBinding struct {
 // the ResumeAuthorizer of that step. It writes nothing, starts no harness and
 // does not change the decision policy. It is safe for concurrent use.
 //
-// One decision reads, in this order: the eligibility evidence, the issue claim
-// at the observed head, the complete history, the review record and the
-// eligibility evidence again. The two eligibility reads bracket the long ones:
-// a head, a branch, a label, a Draft or open state, a fork flag or an account
-// that differs between them means the reads are no snapshot, and the whole
-// read is repeated (a bounded number of times, then an unreadable state). The
-// decision uses the last, freshest evidence, so holds, review requests and
-// mergeability are as recent as the read gets. The record is read after the
-// history, so every effect the history shows has its intent in the record.
+// One decision reads, in this order: the eligibility evidence, the complete
+// history, the review record, the issue claim at the observed head, the
+// eligibility evidence again and the complete history again. The first and last
+// eligibility reads and the two history reads bracket the claim and the record:
+// a head, branch, label set, Draft or open state, fork flag or account that
+// differs between the eligibility reads, or any comment or label event that
+// differs between the history reads (a human removing and adding the hold label
+// again leaves the same label set but another event), means the reads are no
+// snapshot, and the whole read is repeated (a bounded number of times, then an
+// unreadable state). The claim is read after the first history, so a competing
+// claim that lands during the long history read is seen, and the decision uses
+// the last, freshest evidence. The record is read after the history, so every
+// effect the history shows has its intent in the record. The reads are still not
+// atomic: a change after the last read is only seen by the next revalidation.
 //
 // A head other than the observed one refuses (head-changed) wherever it shows;
 // the authorizer never decides for another head. Once an authorization
@@ -223,8 +229,8 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 	maxRounds := a.cfg.Reviewer.EffectiveMaxRounds()
 
 	snap, err := a.snapshot(ctx)
-	if err = a.account(ctx, err); err != nil {
-		return ResumeAuthorization{}, err
+	if err != nil {
+		return ResumeAuthorization{}, a.account(ctx, err)
 	}
 	if err := a.checkBinding(snap); err != nil {
 		return ResumeAuthorization{}, err
@@ -254,9 +260,9 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 	if err := a.bind(snap); err != nil {
 		return ResumeAuthorization{}, a.final(ctx, err)
 	}
-	a.mu.Lock()
-	a.unreadable = 0
-	a.mu.Unlock()
+	// Only a complete authorization ends a run of unreadable results: a good
+	// snapshot followed by a failing issue read is still one failure.
+	a.settle()
 	return az, nil
 }
 
@@ -265,10 +271,15 @@ func (a *ResumeEvidenceAuthorizer) final(ctx context.Context, err error) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	a.settle()
+	return err
+}
+
+// settle ends the run of unreadable results.
+func (a *ResumeEvidenceAuthorizer) settle() {
 	a.mu.Lock()
 	a.unreadable = 0
 	a.mu.Unlock()
-	return err
 }
 
 // snapshot reads the bracketed evidence, repeating the whole read a bounded
@@ -292,17 +303,19 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, er
 	if err := a.sameHead(ctx, first.HeadSHA); err != nil {
 		return resumeSnapshot{}, err
 	}
-	claim, err := a.gh.VerifyPRIssueClaim(ctx, t.Repo, t.PR, t.Head)
-	if err != nil {
-		return resumeSnapshot{}, a.classify(ctx, "the issue claim", err)
-	}
-	history, err := a.gh.FetchPRHistory(ctx, t.Repo, t.PR, t.Head)
+	opening, err := a.gh.FetchPRHistory(ctx, t.Repo, t.PR, t.Head)
 	if err != nil {
 		return resumeSnapshot{}, a.classify(ctx, "the history", err)
 	}
 	rec, recErr := a.records.Load(t.PR)
 	if err := ctx.Err(); err != nil {
 		return resumeSnapshot{}, err
+	}
+	// The claim follows the long history read, so a competitor that claimed the
+	// issue meanwhile contends with this pull request.
+	claim, err := a.gh.VerifyPRIssueClaim(ctx, t.Repo, t.PR, t.Head)
+	if err != nil {
+		return resumeSnapshot{}, a.classify(ctx, "the issue claim", err)
 	}
 	last, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
 	if err != nil {
@@ -314,7 +327,16 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, er
 	if !sameResumeAnchor(first, last) {
 		return resumeSnapshot{}, errResumeUnstable
 	}
-	return resumeSnapshot{ev: last, claim: claim, history: history, record: rec, recErr: recErr}, nil
+	// The label set alone cannot tell a hold that stood all along from one a
+	// person removed and added again during the reads: only the events can.
+	closing, err := a.gh.FetchPRHistory(ctx, t.Repo, t.PR, t.Head)
+	if err != nil {
+		return resumeSnapshot{}, a.classify(ctx, "the history", err)
+	}
+	if !reflect.DeepEqual(opening, closing) {
+		return resumeSnapshot{}, errResumeUnstable
+	}
+	return resumeSnapshot{ev: last, claim: claim, history: closing, record: rec, recErr: recErr}, nil
 }
 
 // sameHead refuses a head other than the observed one.
@@ -372,15 +394,16 @@ func (a *ResumeEvidenceAuthorizer) classify(ctx context.Context, what string, er
 	return fmt.Errorf("read %s of the pull request: %w", what, err)
 }
 
-// account counts consecutive unreadable results and makes the last one of a
-// long run final. A cancellation, a refusal and a success are not counted, and
-// the last two end the run.
+// account counts consecutive unreadable results (one per call that ended in
+// one, however much it read) and makes the last one of a long run final. A
+// cancellation is not counted, and a refusal ends the run. Only a complete
+// authorization ends it otherwise (settle).
 func (a *ResumeEvidenceAuthorizer) account(ctx context.Context, err error) error {
 	var refusal *ResumeRefusal
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	switch {
-	case err == nil || errors.As(err, &refusal):
+	case errors.As(err, &refusal):
 		a.unreadable = 0
 		return err
 	case ctx.Err() != nil:
