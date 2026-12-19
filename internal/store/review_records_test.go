@@ -1582,3 +1582,90 @@ func TestReviewRecordLimitCountsAPRWrittenButStillReserved(t *testing.T) {
 		t.Fatalf("List = %d records, %v; want %d", len(ids), err, MaxReviewRecords)
 	}
 }
+
+// TestReviewRecordAbsentEffectAllowsRetry follows a rejected push: the intent
+// is proven not applied, the round retries the same key and confirms it.
+func TestReviewRecordAbsentEffectAllowsRetry(t *testing.T) {
+	root := t.TempDir()
+	l, recs := openRecords(t, root, "o", "r")
+	rec := baseRecord(7)
+	rec.Phase = ReviewPhasePush
+	rec.Verdict = requestChanges()
+	rec.FixSHA = testSHA2
+	push := ReviewEffect{Key: "push", Kind: ReviewEffectPush, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1, Target: testSHA2}
+	rec.Effects = []ReviewEffect{push}
+	cur := mustSave(t, recs, rec)
+
+	// Definitive evidence: the push was rejected.
+	cur.Effects[0].State = ReviewEffectAbsent
+	cur = mustSave(t, recs, cur)
+
+	// It stays absent across a restart and keeps its identity.
+	if err := l.Release(); err != nil {
+		t.Fatal(err)
+	}
+	_, recs = openRecords(t, root, "o", "r")
+	cur, err := recs.Load(7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := cur.Effects[0]; e.State != ReviewEffectAbsent || e.Key != "push" || e.Target != testSHA2 || e.CommentID != "" {
+		t.Fatalf("effect after restart = %+v", e)
+	}
+
+	// An absent effect is not pending, so another intent may start beside it.
+	other := cloneReviewRecord(cur)
+	other.Effects = append(other.Effects, ReviewEffect{Key: "label", Kind: ReviewEffectLabel, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1, Target: "automation-stopped"})
+	other = mustSave(t, recs, other)
+	// Still one pending at most.
+	two := cloneReviewRecord(other)
+	two.Effects[0].State = ReviewEffectPending
+	if _, err := recs.Save(two); !errors.Is(err, ErrReviewRecordInvalid) {
+		t.Fatalf("second pending effect = %v, want ErrReviewRecordInvalid", err)
+	}
+	other.Effects[1].State = ReviewEffectConfirmed
+	cur = mustSave(t, recs, other)
+
+	// The same key may retry as pending, and then confirm.
+	retry := cloneReviewRecord(cur)
+	retry.Effects[0].State = ReviewEffectPending
+	retry = mustSave(t, recs, retry)
+	retry.Effects[0].State = ReviewEffectConfirmed
+	mustSave(t, recs, retry)
+}
+
+func TestReviewRecordAbsentEffectRules(t *testing.T) {
+	_, recs := openRecords(t, t.TempDir(), "o", "r")
+	rec := baseRecord(7)
+	rec.Verdict = nil
+	rec.Effects = []ReviewEffect{
+		{Key: "c", Kind: ReviewEffectComment, State: ReviewEffectConfirmed, Round: 1, HeadSHA: testSHA1, CommentID: "IC_1"},
+		{Key: "p", Kind: ReviewEffectPush, State: ReviewEffectAbsent, Round: 1, HeadSHA: testSHA1, Target: testSHA2},
+	}
+	saved := mustSave(t, recs, rec)
+
+	for name, mut := range map[string]func(*ReviewRecord){
+		"absent confirmed directly": func(r *ReviewRecord) { r.Effects[1].State = ReviewEffectConfirmed },
+		"absent dropped":            func(r *ReviewRecord) { r.Effects = r.Effects[:1] },
+		"absent changes target":     func(r *ReviewRecord) { r.Effects[1].Target = testSHA1 },
+		"absent changes kind":       func(r *ReviewRecord) { r.Effects[1].Kind = ReviewEffectLabel },
+		"confirmed becomes absent":  func(r *ReviewRecord) { r.Effects[0].State = ReviewEffectAbsent; r.Effects[0].CommentID = "" },
+		"absent with comment id":    func(r *ReviewRecord) { r.Effects[1].CommentID = "IC_2" },
+	} {
+		next := cloneReviewRecord(saved)
+		mut(&next)
+		if _, err := recs.Save(next); !errors.Is(err, ErrReviewRecordInvalid) {
+			t.Errorf("%s: Save = %v, want ErrReviewRecordInvalid", name, err)
+		}
+	}
+
+	// Absent comments are valid without a comment ID; a pending effect may
+	// be proven absent; absent never counts toward the pending limit.
+	next := cloneReviewRecord(saved)
+	next.Effects = append(next.Effects,
+		ReviewEffect{Key: "a", Kind: ReviewEffectComment, State: ReviewEffectAbsent, Round: 1, HeadSHA: testSHA1},
+		ReviewEffect{Key: "b", Kind: ReviewEffectReady, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1})
+	next = mustSave(t, recs, next)
+	next.Effects[3].State = ReviewEffectAbsent
+	mustSave(t, recs, next)
+}

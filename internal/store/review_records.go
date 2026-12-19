@@ -160,15 +160,25 @@ const (
 	ReviewEffectReady   ReviewEffectKind = "ready"
 )
 
-// ReviewEffectState tells whether an effect is only intended or confirmed.
+// ReviewEffectState tells whether an effect is intended, confirmed or proven
+// not applied.
 type ReviewEffectState string
 
 // Effect states. The intent is saved before the write and the confirmation
 // after a fresh read proved it, so a crash in between leaves a pending effect
 // that must be reconciled against GitHub before any retry.
+//
+// ReviewEffectAbsent records definitive evidence that a pending write did not
+// take effect, for example a rejected push or a fresh read that shows no
+// comment after a refused request. Only then may the round try again: the same
+// key goes back to pending, or a different effect is started. The caller must
+// never use it to resolve an ambiguous write (lost response, unknown outcome):
+// that stays pending until a read settles it. Absent does not count as
+// pending, keeps the effect's identity, and never becomes confirmed directly.
 const (
 	ReviewEffectPending   ReviewEffectState = "pending"
 	ReviewEffectConfirmed ReviewEffectState = "confirmed"
+	ReviewEffectAbsent    ReviewEffectState = "absent"
 )
 
 // ReviewOutcome is a confirmed terminal outcome of a PR. Only such an outcome
@@ -248,7 +258,8 @@ type ReviewRecord struct {
 	FixSHA string `json:"fix_sha,omitempty"`
 	// Effects are the external writes of the current round; each names that
 	// round. At most one is pending. Within a round an effect is never
-	// dropped or reverted.
+	// dropped, and a confirmed one never changes; a pending one may be proven
+	// absent (see ReviewEffectAbsent) and then retried.
 	Effects   []ReviewEffect `json:"effects,omitempty"`
 	UpdatedAt time.Time      `json:"updated_at"`
 }
@@ -413,8 +424,8 @@ func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
 // with ErrReviewRecordStale. Save never replaces a record it cannot read, so
 // damaged evidence is not overwritten. A record's issue and branch never
 // change, its round never decreases, its round budget never grows, and
-// within a round an effect is never dropped or moved from confirmed back to
-// pending.
+// within a round an effect is never dropped, a confirmed effect never changes
+// and an absent one is pending again before it can be confirmed.
 func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	end, err := r.begin(rec.PR)
 	if err != nil {
@@ -782,7 +793,7 @@ func validateReviewEffects(effects []ReviewEffect, round int) error {
 		switch e.State {
 		case ReviewEffectPending:
 			pending++
-		case ReviewEffectConfirmed:
+		case ReviewEffectConfirmed, ReviewEffectAbsent:
 		default:
 			return errors.New("effect state is unknown")
 		}
@@ -835,6 +846,8 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 			return errors.New("an effect of the round changed identity")
 		case old.State == ReviewEffectConfirmed && (e.State != ReviewEffectConfirmed || e.CommentID != old.CommentID):
 			return errors.New("a confirmed effect changed")
+		case old.State == ReviewEffectAbsent && e.State == ReviewEffectConfirmed:
+			return errors.New("an absent effect must be pending again before it is confirmed")
 		}
 	}
 	return nil
