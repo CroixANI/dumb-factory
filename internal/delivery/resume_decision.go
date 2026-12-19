@@ -650,7 +650,9 @@ func supersededReview(h github.PRHistory, trusted github.PRActor, id string) boo
 // Not found, it is unposted only on positive evidence: the record holds the
 // intent proven absent, and the fresh history holds no copy without its marker
 // and no edited comment of the account, which could be the post with its marker
-// removed. A pending intent is an unknown outcome: the original post may still
+// removed. The
+// absent comment has no time, so a review of the account for another head also
+// refuses unless it provably precedes the round (markedBeforeRound). A pending intent is an unknown outcome: the original post may still
 // be in flight after a cancellation, so absence alone never permits another.
 // An effect the record never named refuses too. strict is for the phases after
 // the comment, where the writer went on only after confirming it.
@@ -706,5 +708,34 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 			return unsettled("a comment of the account was edited, so its marker may have been removed")
 		}
 	}
+	// The absent comment has no time to order it against other reviews, and no
+	// clock is trusted for that: a review of the account for any other head
+	// (the pull request may have gone to it and come back) must provably
+	// precede this round, or its verdict may supersede the stored one.
+	for _, c := range in.History.Comments {
+		if c.Author == in.Candidate.Evidence.Viewer && strings.HasPrefix(c.Body, legacyReviewTitle) && !markedBeforeRound(c.Body, rec) {
+			return unsettled("a review comment of the account for another head is not provably older than the stored round, so it may supersede it")
+		}
+	}
 	return false, nil
+}
+
+// markedBeforeRound reports whether body is the exact marked review comment of
+// a round before the record's: it parses as a host review, ends in the marker
+// of that very repository, pull request, head and round, and the round is lower
+// than the record's. A round never decreases within a record, so such a review
+// was written before the record reached its round, whatever the clocks say.
+// Everything else (a plain, edited-looking or foreign body) is not provably
+// older. Edited comments are refused by the caller before.
+func markedBeforeRound(body string, rec store.ReviewRecord) bool {
+	visible, _, found := strings.Cut(body, "\n\n<!-- "+reviewMarkerNamespace+" ")
+	if !found {
+		return false
+	}
+	parsed, problem := parseLegacyReview(visible)
+	if problem != "" || parsed.round >= rec.Round {
+		return false
+	}
+	key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: parsed.sha, Round: parsed.round, Kind: ReviewMarkerReview}.Key()
+	return err == nil && checkMarkedBody(body, key) == nil
 }

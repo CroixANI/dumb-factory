@@ -480,9 +480,13 @@ func TestDecideResumeCommentWrites(t *testing.T) {
 			old.Edited, old.LastEditedAt = true, handoffAt
 			in.History.Comments = []github.PRComment{old}
 		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
-		{name: "intent proven absent and a review of another head", base: atVerdict, mutate: func(in *ResumeInput) {
+		{name: "intent proven absent and a review of another head: it has no time to be ordered by", base: atVerdict, mutate: func(in *ResumeInput) {
 			absent(in)
 			in.History.Comments = []github.PRComment{legacyComment(1, handoffBy, formatReviewComment(1, 3, "codex", "m1", decB, store.ReviewVerdictRequestChanges, "x", nil))}
+		}, code: ResumeRefusedUnsettled, detail: "another head"},
+		{name: "intent proven absent and a review of another head by a person", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
+			in.History.Comments = []github.PRComment{legacyComment(1, handoffMe, formatReviewComment(1, 3, "codex", "m1", decB, store.ReviewVerdictRequestChanges, "x", nil))}
 		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
 		{name: "confirmed, but the comment was deleted", base: atVerdict, mutate: func(in *ResumeInput) { in.History.Comments = nil }, code: ResumeRefusedUnsettled, detail: "no longer"},
 		{name: "confirmed, but reposted under another ID", base: atVerdict, mutate: func(in *ResumeInput) { in.History.Comments[0].ID = "IC_9" }, code: ResumeRefusedUnsettled, detail: "another review comment"},

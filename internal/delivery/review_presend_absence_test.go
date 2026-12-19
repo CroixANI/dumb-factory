@@ -41,10 +41,13 @@ func (c *triggerCtx) Err() error {
 
 // commentIntentSaved reports whether the stored record holds the intent of the
 // review comment of round 1 as a pending effect.
-func commentIntentSaved(rl *recordedLoop) func() bool {
+func commentIntentSaved(rl *recordedLoop) func() bool { return commentIntentSavedAt(rl, 1) }
+
+// commentIntentSavedAt is commentIntentSaved for the review comment of round.
+func commentIntentSavedAt(rl *recordedLoop, round int) func() bool {
 	return func() bool {
 		rec, err := rl.recs.Load(9)
-		if err != nil {
+		if err != nil || rec.Round != round {
 			return false
 		}
 		for _, e := range rec.Effects {
@@ -86,6 +89,32 @@ func TestDecideResumeAfterAShutdownBeforeTheCommentCall(t *testing.T) {
 				t.Fatalf("record = %+v, want the stored verdict", rec)
 			}
 			wantDecision(t, loopResume(t, rl, w, ""), step(tc.want, 1, 3, a, ""))
+		})
+	}
+}
+
+// TestAbsentCommentOfTheLastRound: publishing needs no round after it, but
+// findings that no fix can follow are not published, so the exhausted request
+// for changes refuses with the rounds code and an approval still publishes.
+func TestAbsentCommentOfTheLastRound(t *testing.T) {
+	for _, tc := range []struct {
+		res  *runner.ReviewResult
+		want ResumeAction
+	}{{requestChanges(), ""}, {approve(), ResumeActionPublishReview}} {
+		t.Run(tc.res.Verdict, func(t *testing.T) {
+			rl, w := newMarkedLoop(t, 1, &fakeReviewer{results: []*runner.ReviewResult{tc.res}}, successCoder())
+			ctx, cancel := newTriggerCtx(commentIntentSaved(rl), nil)
+			defer cancel()
+			if got := rl.run(ctx); got != reviewCanceled {
+				t.Fatalf("outcome = %v", got)
+			}
+			in := loopResume(t, rl, w, "")
+			in.ConfiguredMaxRounds = 1
+			if tc.want == "" {
+				wantRefusal(t, in, ResumeRefusedRounds, "no review round remains")
+				return
+			}
+			wantDecision(t, in, step(tc.want, 1, 1, publishedSHA(0), ""))
 		})
 	}
 }
@@ -145,6 +174,106 @@ func TestShutdownBeforeTheCommentCallProvesNothingElse(t *testing.T) {
 		if pending != 1 || len(w.posts) != 2 {
 			t.Errorf("escalation effects = %d, posts = %d; want one pending effect and the call made", pending, len(w.posts))
 		}
+	})
+}
+
+// TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount: the intent
+// is proven absent for head A, but the pull request went to head B, was
+// reviewed by the account there and came back to A. The history holds no
+// creation time of the absent comment to order the two, and clocks are no
+// order either, so any trusted review of another head that the marked rounds
+// of the record do not provably precede refuses, whatever its time.
+func TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount(t *testing.T) {
+	a := publishedSHA(0)
+	atA := func(t *testing.T, res *runner.ReviewResult) (*recordedLoop, *commentWorld) {
+		rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{res}}, successCoder())
+		ctx, cancel := newTriggerCtx(commentIntentSaved(rl), nil)
+		defer cancel()
+		if got := rl.run(ctx); got != reviewCanceled {
+			t.Fatalf("outcome = %v", got)
+		}
+		return rl, w
+	}
+	review := func(round int) string { return visibleReview(round, 3, 1, approve()) }
+	for _, res := range []*runner.ReviewResult{requestChanges(), approve()} {
+		for _, tc := range []struct {
+			name string
+			body func(t *testing.T) string
+			edit bool
+		}{
+			{"marked review of B of the same round", func(t *testing.T) string {
+				return markedVisible(t, review(1), roundMarker(ReviewMarkerReview, 1, 1))
+			}, false},
+			{"marked review of B of a later round", func(t *testing.T) string {
+				return markedVisible(t, review(2), roundMarker(ReviewMarkerReview, 2, 1))
+			}, false},
+			{"plain review of B without a marker", func(*testing.T) string { return review(1) }, false},
+			{"edited marked review of B of an earlier round", func(t *testing.T) string {
+				return markedVisible(t, review(1), roundMarker(ReviewMarkerReview, 1, 1))
+			}, true},
+		} {
+			for _, early := range []bool{false, true} {
+				name := res.Verdict + "/" + tc.name + "/newer"
+				if early {
+					name = res.Verdict + "/" + tc.name + "/older"
+				}
+				t.Run(name, func(t *testing.T) {
+					rl, w := atA(t, res)
+					w.add(w.viewer, tc.body(t))
+					c := &w.comments[len(w.comments)-1]
+					c.Edited = tc.edit
+					if early {
+						c.CreatedAt = c.CreatedAt.AddDate(-1, 0, 0)
+					}
+					detail := "another head"
+					if tc.edit {
+						detail = "edited"
+					}
+					wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, detail)
+				})
+			}
+		}
+	}
+	t.Run("a review of another account is not a review of the account", func(t *testing.T) {
+		rl, w := atA(t, approve())
+		w.add(mallory, markedVisible(t, review(1), roundMarker(ReviewMarkerReview, 1, 1)))
+		wantDecision(t, loopResume(t, rl, w, ""), step(ResumeActionPublishReview, 1, 3, a, ""))
+	})
+}
+
+// TestAbsentCommentIsPublishedAfterMarkedReviewsOfEarlierRounds: the record is
+// at round 2 and the reviews of round 1, marked and unedited, provably precede
+// it because a round never decreases. They are history, not a competitor.
+func TestAbsentCommentIsPublishedAfterMarkedReviewsOfEarlierRounds(t *testing.T) {
+	run := func(t *testing.T) (*recordedLoop, *commentWorld) {
+		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
+		rl, w := newMarkedLoop(t, 3, rev, successCoder())
+		ctx, cancel := newTriggerCtx(commentIntentSavedAt(rl, 2), nil)
+		defer cancel()
+		if got := rl.run(ctx); got != reviewCanceled {
+			t.Fatalf("outcome = %v", got)
+		}
+		if rec := rl.load(t); rec.Round != 2 || len(w.posts) != 1 {
+			t.Fatalf("round = %d, posts = %d; want the shutdown at round 2 after one post", rec.Round, len(w.posts))
+		}
+		return rl, w
+	}
+	t.Run("marked and unedited", func(t *testing.T) {
+		rl, w := run(t)
+		in := loopResume(t, rl, w, "")
+		if d := wantDecision(t, in, step(ResumeActionPublishReview, 2, 3, in.Candidate.Head, "")); d.Review == nil {
+			t.Errorf("decision = %+v", d)
+		}
+	})
+	t.Run("edited", func(t *testing.T) {
+		rl, w := run(t)
+		w.comments[0].Edited = true
+		wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "edited")
+	})
+	t.Run("without its marker", func(t *testing.T) {
+		rl, w := run(t)
+		w.comments[0].Body = strings.Join(strings.Split(w.comments[0].Body, "\n\n<!--")[:1], "")
+		wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "another head")
 	})
 }
 
