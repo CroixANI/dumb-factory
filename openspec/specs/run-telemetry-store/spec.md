@@ -37,6 +37,11 @@ The system SHALL use one writer per factory for shared telemetry under `<stateDi
 - **THEN** it attempts every accepted update before it publishes the `stopped` state, and a canceled close leaves the drain to finish later
 - **AND** acceptance means queued, not stored: storage failures are counted and do not stop the drain
 
+#### Scenario: Shutdown while the writer is stuck
+- **WHEN** the writer has not finished within the shutdown timeout
+- **THEN** shutdown stays bounded and logs a warning, and the repository lock is not released until the writer has finished and the worktree cleanup is done
+- **AND** a process that stays alive releases the lock from a single background waiter, and a restart afterwards recovers unfinished runs as interrupted
+
 #### Scenario: Cross-platform zero-CGO compilation preserved
 - **WHEN** building release binaries with `CGO_ENABLED=0` for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`
 - **THEN** all builds succeed without a C compiler
