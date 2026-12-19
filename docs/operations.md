@@ -1,6 +1,6 @@
 # Operations Reference
 
-This document describes what `dumb-factory` stores and enforces while it runs: the repository lock, the run history and the dashboard.
+This document describes what `dumb-factory` stores and enforces while it runs: the repository lock, the runtime directory, the run history and the dashboard.
 For installation and configuration, see [tool-setup.md](./tool-setup.md). For internals, see [architecture.md](./architecture.md).
 
 ## Repository ownership
@@ -26,6 +26,28 @@ On contention only, the duplicate launch reads the owner's `state.json` (next to
 - A missing, unreadable, malformed, future-dated, stopped or other-repository snapshot is reported as `Status unavailable`, without details.
 - The snapshot never decides ownership. A heartbeat or PID cannot override a held lock. A new invocation that acquires the lock starts normally, even if a crashed process left a recent heartbeat.
 
+## Runtime directory and worktrees
+
+Each process creates its own runtime directory under the OS user cache directory. If Go cannot resolve that directory, the process uses the OS temporary directory instead. The factory writes nothing into the target repository's working tree.
+
+```text
+<os.UserCacheDir()>/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>/worktrees/
+```
+
+| OS | `os.UserCacheDir()` |
+|---|---|
+| Linux | `$XDG_CACHE_HOME` or `~/.cache` |
+| macOS | `~/Library/Caches` |
+| Windows | `%LocalAppData%` |
+
+- The factory creates the runtime directory and the `worktrees/` directory with mode `0700`. Each issue gets `worktrees/issue-<N>`. An archive run gets `worktrees/archive-milestone-<M>`.
+- A worker removes its worktree when its work ends. This also happens when the PR was closed, the run failed or timed out, or you stopped the factory. Transcripts in `log_dir` stay.
+- On exit, the process removes its own runtime directory. It never removes the directory of another process.
+- At startup, the factory runs `git worktree prune`. This clears stale worktree metadata in the repository's `.git` directory. It does not delete runtime directories.
+- A hard kill (`SIGKILL` or power loss) can leave a runtime directory behind. A later start does not delete it. You can delete it by hand from the cache directory when no `dumb-factory` process uses it.
+
+For worktree details, see [Runtime Directory & Worktrees](./architecture.md#runtime-directory--worktrees).
+
 ## Run history and recovery
 
 After it takes the lock and before the first dispatch, the factory starts one telemetry writer for the repository. Every worker slot, review round, fix, conflict repair, merge wait and archive sends updates to this writer. The writer stores them next to `factory.lock`, under `<owner>/<repo>/` of the state directory. Directories use mode `0700` and files use mode `0600`.
@@ -38,11 +60,11 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `state.json` | Heartbeat snapshot of the process and its slots. Refreshed every 10 seconds, also while idle. |
 | `dashboard.html` | Offline dashboard. See [Dashboard](#dashboard). |
 
-- **One run per attempt.** Each attempt on an issue has its own run ID. This includes a retry of the same issue and a reused slot. A run moves through `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving`. It ends as `completed`, `escalated` or `failed`. A run stopped by shutdown is `interrupted` and keeps its last stage.
+- **One run per attempt.** Each attempt on an issue has its own run ID. This includes a retry of the same issue and a reused slot. A run moves through `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving`. The last stage is `completed`, `escalated` or `failed`. The run `status` is separate from its stage: `running`, `succeeded`, `failed`, `escalated` or `interrupted`. A run in stage `completed` has status `succeeded`. A run stopped by shutdown, or found unfinished after a crash, has status `interrupted`. It keeps the last stage it reached, so `interrupted` is a status and never a stage.
 - **Steps carry identifiers.** Every harness invocation is a step with `blueprint_id` (`builtin-issue` or `builtin-archive`), `stage_id` (`implementation`, `review`, `fix`, `conflict-repair`, `archive` or `merge-wait`), `worker_id` (`coder`, `reviewer` or `host`), a one-based `attempt` within the run and stage, and the review `round`. Its events carry the same identifiers. Waiting for the merge is a `host` step. It excludes the repairs and reviews done in the meantime.
 - **Quota pauses.** A shared pause is one provider transition. It never ends a run. Each affected slot keeps its run, stage and review round. The first invocation after the pause is a new attempt of the same stage and round. The wait time is stored as `wait_ms` on that step, separate from `duration_ms`. Under `--once`, the exhausted provider is recorded as one `paused` transition with its reset time. See [Provider quota pauses](./tool-setup.md#provider-quota-pauses).
 - **Unknown is not zero.** Tokens, cost and turns that a provider does not report stay unknown. Aggregates show how many invocations were measured out of those eligible. A measured `0` USD differs from a missing value. Host steps do not count as invocations for metric coverage.
-- **Recovery after a crash.** At startup the factory reads the stored summaries once. Runs left unfinished become `interrupted` and are not shown as active slots. An incomplete final event line is ignored. An unreadable summary is skipped with a warning. Statistics are rebuilt from valid summaries only, so no step is counted twice. Earlier provider pauses stay visible as history, but the factory does not restore a pause. A restarted factory probes the provider itself.
+- **Recovery after a crash.** At startup the factory reads the stored summaries once. Runs left unfinished get status `interrupted`, keep their last stage and are not shown as active slots. An incomplete final event line is ignored. An unreadable summary is skipped with a warning. Statistics are rebuilt from valid summaries only, so no step is counted twice. Earlier provider pauses stay visible as history, but the factory does not restore a pause. A restarted factory probes the provider itself.
 - **Telemetry never blocks work.** The writer uses a bounded queue and merges progress events. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start, the factory logs `telemetry disabled` and runs without history.
 - **Shutdown.** The workers stop first. Then the writer drains its queue and publishes a final `stopped` snapshot. Only after that, the factory removes the runtime directory and releases the lock.
 

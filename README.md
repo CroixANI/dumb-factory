@@ -19,42 +19,44 @@ For token permissions and the optional reviewer CLI, see [tool-setup.md](docs/to
 
 ## Quick Start
 
+Build and install the binary from a clone of this repository. Then run it from a clone of the target repository.
+
 ```sh
-go build -o dumb-factory .
-./dumb-factory --once --debug
+# 1. In the dumb-factory clone: build and install.
+cd /path/to/dumb-factory
+CGO_ENABLED=0 go install .     # installs to $(go env GOBIN), or $(go env GOPATH)/bin
+dumb-factory --help            # if not found, add that directory to PATH
+
+# 2. In the target repository clone: run one batch.
+cd /path/to/target-repo
+dumb-factory --once --debug
 ```
 
-On the first run, `dumb-factory` asks for the repository, coder, workflow skill and other settings. It saves them to `~/.config/dumb-factory/config.json`. The `--once` flag processes one batch and exits, so it is the safest first run. `--debug` shows why each issue was picked or skipped.
+`--once` is a real batch, not a dry run. It can create branches and open PRs on GitHub. With a `reviewer` configured, it also posts review comments. With lifecycle options enabled, it can also close Features and Milestones. It never merges a PR.
 
-After a successful first run:
+If no configuration file exists, the first run asks for the repository, coder, workflow skill and other settings. It saves them to `~/.config/dumb-factory/config.json`. `--debug` shows why each issue was picked or skipped.
+
+After the first batch works, run from the target clone:
 
 ```sh
-./dumb-factory                        # continuous loop; stop with Ctrl+C
-./dumb-factory --slots 3              # up to 3 issues in parallel
-./dumb-factory --ui 127.0.0.1:8080    # also serve the live dashboard
+dumb-factory                        # continuous loop; stop with Ctrl+C
+dumb-factory --slots 3              # up to 3 issues in parallel
+dumb-factory --ui 127.0.0.1:8080    # also serve the live dashboard
 ```
 
 The live dashboard has no authentication. Use a loopback address. See [Dashboard](docs/operations.md#dashboard).
 
-## Command-line flags
-
-| Flag | Meaning |
-|---|---|
-| `--config <path>` | Configuration file. Default: `~/.config/dumb-factory/config.json`. |
-| `--debug` | Verbose logs. |
-| `--once` | Process one batch of up to `slots` issues and exit. Do not retry. |
-| `--slots <n>` | Parallel worker slots. Overrides `slots` in the configuration (default `1`). Must be `1` or more. |
-| `--ui <host:port>` | Serve the live dashboard and `/api/status`. Default: no port is opened. |
+All flags are listed in [CLI flags](docs/tool-setup.md#cli-flags).
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | A `--once` batch was empty, every PR merged, or review reached `max_rounds` and a human took over the Draft (`automation-stopped`), with no operational failure. Also used when `SIGINT` or `SIGTERM` stops a run before any `--once` failure. |
-| `1` | Startup failed (configuration, setup, repository format, another local factory owns the repository, lock error, missing checkout, missing or mismatched `origin` URL, runtime directory). Also used when a `--once` batch had an operational failure: discovery failed, a worker failed (coder, publication, PR closed without merge), a technical failure was escalated to a human, or idle reconciliation failed. Other workers may have succeeded. |
-| `2` | Invalid command-line arguments (unknown flag, malformed value, `--slots` below `1`). The factory exits before it loads the configuration. |
+| `0` | A `--once` batch was empty, every PR merged, or review reached `max_rounds` and a human took over the Draft. Also used when `SIGINT` or `SIGTERM` stops a run before any `--once` failure. |
+| `1` | Startup failed (including a lock held by another local factory), or a `--once` batch had an operational failure. |
+| `2` | Invalid command-line arguments. The factory exits before it loads the configuration. |
 
-`--once` logs a last line, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. Continuous mode retries failed issues after `poll_interval`.
+`--once` logs a last line, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Exit codes in `--once` runs](docs/architecture.md#parallel-slots--claim-tracking).
 
 ## How it works
 

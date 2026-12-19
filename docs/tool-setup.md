@@ -36,16 +36,22 @@ gh pr list --repo owner/repo --limit 5
 
 ## 2. Install or Build
 
+Build or download the binary once, and put it on your `PATH`. Run it later from a clone of the target repository, not from the `dumb-factory` source clone.
+
 ### Build from source
 
+Run these commands in the `dumb-factory` source clone:
+
 ```sh
-cd dumb-factory
-go build -o dumb-factory .
+cd /path/to/dumb-factory
+CGO_ENABLED=0 go install .
 ```
+
+`go install` writes the binary to `$(go env GOBIN)`, or to `$(go env GOPATH)/bin` if `GOBIN` is not set. Add that directory to `PATH` if `dumb-factory --help` is not found.
 
 ### Download a release binary
 
-Download the archive/binary for your OS and architecture from GitHub Releases (`dumb-factory-<version>-<os>-<arch>`), verify against `SHA256SUMS.txt`, and `chmod +x` it.
+Download the binary for your OS and architecture from GitHub Releases (`dumb-factory-<version>-<os>-<arch>`). Verify it against `SHA256SUMS.txt`, run `chmod +x` on it, and move it to a directory on `PATH` as `dumb-factory`.
 
 ---
 
@@ -55,7 +61,7 @@ Default config path: `~/.config/dumb-factory/config.json` (permissions `0600`).
 
 ### Option A: Interactive first-run setup
 
-Run `./dumb-factory` without an existing config file. The tool prompts for:
+Run `dumb-factory` from the target repository clone without an existing config file. The tool prompts for:
 1. GitHub repo (`owner/repo`)
 2. Coder binary (e.g. `claude`)
 3. Workflow skill path inside the repo (e.g. `.agents/skills/implement-issue/SKILL.md`)
@@ -90,7 +96,7 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory where full per-run coder transcripts (`stdout`, `stderr`, args, duration, errors) are written with `0600` permissions. |
-| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. The `--slots` flag overrides it for one run. With more than one slot, coder `stderr` goes only to the per-run transcript in `log_dir`, not to the terminal, so output does not interleave. |
+| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. The `--slots` flag overrides it for one run. With one slot, coder and reviewer `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
@@ -184,7 +190,7 @@ For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medi
 
 ## 4. Running `dumb-factory`
 
-Run `dumb-factory` from inside a local checkout of the target repository. After acquiring the repository lock, the factory resolves the Git worktree root and checks that every effective fetch and push URL for `origin` identifies the configured GitHub `owner/repo`. A missing checkout, missing remote URL, or mismatch exits with code `1` and releases the lock before runtime setup, worktree pruning, or GitHub discovery. Publication still checks the remote before each push.
+Run `dumb-factory` from inside a local checkout of the target repository (`cd /path/to/target-repo`), not from the `dumb-factory` source clone. After acquiring the repository lock, the factory resolves the Git worktree root and checks that every effective fetch and push URL for `origin` identifies the configured GitHub `owner/repo`. A missing checkout, missing remote URL, or mismatch exits with code `1` and releases the lock before runtime setup, worktree pruning, or GitHub discovery. Publication still checks the remote before each push.
 
 ### CLI flags
 
@@ -200,19 +206,22 @@ Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` 
 
 ### Recommended workflow
 
-1. **Smoke test (recommended first run):**
+All commands run in the target repository clone.
+
+1. **First run (one batch):**
    ```sh
-   ./dumb-factory --once --debug
+   cd /path/to/target-repo
+   dumb-factory --once --debug
    ```
-   Checks configuration loading, GitHub permissions, issue selection and coder execution on one batch of issues.
+   This is a real batch, not a dry run. It processes up to `slots` workable issues. It pushes branches and opens PRs, and it runs enabled review and lifecycle steps. It never merges a PR. To check configuration, GitHub permissions and issue selection without opening a PR, run it while no issue is workable. For example, label no issue with `issue_label`.
 2. **Continuous loop:**
    ```sh
-   ./dumb-factory
+   dumb-factory
    ```
    Stops cleanly on `Ctrl+C` (`SIGINT` / `SIGTERM`).
 3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./operations.md#dashboard)), or start the factory with a live view:
    ```sh
-   ./dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
+   dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
    ```
    The file changes on each recorded transition, not on the 10-second heartbeat. It can look idle while a long harness call runs. If the address is in use, the factory logs `live dashboard not started` and continues with the file only.
 
@@ -222,7 +231,7 @@ Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` 
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout` and streams the coder's `stderr`:
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams the coder's and reviewer's `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain:
 - Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `issue_label`, `log_dir`, `once`, `debug`).
 - Issue filtering & blocking reasons (`skipping blocked issue`, `blocked_by=[5]`, `source=body` / `graphql`).
 - Periodic `coder still running` heartbeats every 30 seconds while the coder executes.
