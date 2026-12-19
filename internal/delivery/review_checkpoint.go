@@ -15,11 +15,12 @@ import (
 )
 
 // reviewCheckpoint writes the interim review records of one ordinary issue
-// review. Four points are recorded: a verified round start, before the reviewer
-// runs, the validated verdict, after the head checks and before the comment,
-// the fix start, before the Developer runs, and the push of the fix commit (see
-// fixStarted and pushIntent). A confirmed Ready, merge or closure retires the
-// record.
+// review. A verified round start (before the reviewer runs), the validated
+// verdict (after the head checks and before the comment), the fix start (before
+// the Developer runs) and the push of the fix commit (see fixStarted and
+// pushIntent) are recorded. So are the approval and the Ready promotion (see
+// approvalIntent) and the automation-stopped label of an escalation (see
+// labelIntent). A confirmed Ready, merge or closure retires the record.
 //
 // A conflict repair push of the review's own gate (gateConflicts) is tracked
 // the same way, apart from Developer fix pushes (see repairHook): its intent is
@@ -30,9 +31,21 @@ import (
 // them. Before the first round the intent creates the record at the head the
 // pull request held.
 //
-// Every record is marked Interim. Labels and promotion are not tracked yet, so
-// a record cannot tell a missing write from a completed one and never
-// authorizes an automatic replay.
+// Promotion: after the final head check and right before the one Ready write,
+// the approved phase and the pending effect readyKey(head) are saved for the
+// head the reviewer approved. Only the success of that write, or the one
+// existing lost-response reconciliation read that finds the reviewed head
+// ready, confirms it, and it does so before the record is retired. A failed
+// write that the read cannot prove, a canceled run and a failed save leave the
+// intent pending; Ready is never repeated and nothing is read for the record.
+//
+// Labels: the escalation guard saves the pending effect labelKey right after
+// its check admitted the label and right before the one attach; the success of
+// that call confirms it. That only says the call succeeded: attaching a label
+// that is already there succeeds as well, so a confirmed label effect never
+// proves the factory owns the label and never authorizes removing it.
+//
+// Every record is marked Interim and never authorizes an automatic replay.
 //
 // With comment reads (see commentReads) the review and escalation comments are
 // tracked as well: the intent is saved as a pending effect before the comment
@@ -42,10 +55,10 @@ import (
 // deadline of a child context, so slow pages of the two reads cannot add up
 // and delay the review; reaching it only stops tracking and never cancels the
 // review.
-// Anything that cannot prove the comment (a failed or unknown post, a failed
-// read, an absent, duplicated, edited or foreign marker, a failed save) leaves
-// the intent pending, logs the first such failure and stops all further writes
-// of the run, so no later record can claim more than the evidence shows.
+// Anything that cannot prove a write (a failed or unknown write, a failed read,
+// an absent, duplicated, edited or foreign marker, a failed save) leaves the
+// intent pending, logs the first such failure and stops all further writes of
+// the run, so no later record can claim more than the evidence shows.
 //
 // Checkpointing never changes how a review ends. The first failure to persist
 // logs one warning, which names the reason and never record content, and
@@ -70,7 +83,9 @@ type reviewCheckpoint struct {
 
 	// rec is the last record this run saved. A zero Revision means this run
 	// has created no record, so it owns none.
-	rec      store.ReviewRecord
+	rec store.ReviewRecord
+	// ready is the saved intent of the Ready write until it is confirmed.
+	ready    *pendingWrite
 	disabled bool
 	// superseded is set when the head the factory now holds differs from the
 	// head of rec (a conflict repair pushed a new one) and cleared by the next
@@ -249,15 +264,20 @@ func (c *reviewCheckpoint) pushed(ctx context.Context, p *pendingPush, head stri
 	case !strings.EqualFold(head, p.fix):
 		c.stop(unconfirmedPush, reasonPushResult)
 	default:
-		rec := c.rec
-		rec.Effects = append([]store.ReviewEffect(nil), c.rec.Effects...)
-		for i := range rec.Effects {
-			if rec.Effects[i].Key == p.key {
-				rec.Effects[i].State = store.ReviewEffectConfirmed
-			}
-		}
-		c.save(rec)
+		c.confirm(p.key)
 	}
+}
+
+// confirm saves the pending effect key as confirmed.
+func (c *reviewCheckpoint) confirm(key string) {
+	rec := c.rec
+	rec.Effects = append([]store.ReviewEffect(nil), c.rec.Effects...)
+	for i := range rec.Effects {
+		if rec.Effects[i].Key == key {
+			rec.Effects[i].State = store.ReviewEffectConfirmed
+		}
+	}
+	c.save(rec)
 }
 
 // repairKey names the push of a conflict repair. It differs from pushKey, so a
@@ -322,6 +342,145 @@ func (c *reviewCheckpoint) repairIntent(ctx context.Context, round, maxRounds in
 		return nil
 	}
 	return &pendingPush{key: repairKey(previous, head), fix: head}
+}
+
+// pendingWrite is a Ready or label write whose intent was saved before it.
+type pendingWrite struct{ key string }
+
+func readyKey(head string) string { return "ready:" + head }
+
+func labelKey(head, label string) string { return "label:" + head + ":" + label }
+
+// unsettled reports whether an effect of the record is still pending. A new
+// intent never joins it: the record holds at most one pending effect, and an
+// unconfirmed write must be settled before anything else is claimed.
+func (c *reviewCheckpoint) unsettled() bool {
+	for _, e := range c.rec.Effects {
+		if e.State == store.ReviewEffectPending {
+			return true
+		}
+	}
+	return false
+}
+
+// approvalIntent saves the approval of head and the pending Ready effect for
+// it, right before the one Ready write. The caller has just verified head
+// against the local checkout and the published pull request, after the
+// conflict gate; the record must hold exactly this approve verdict for round
+// (it was not saved, or belongs to another head, otherwise) and no pending
+// effect. A head superseded by a conflict repair records nothing. Any other
+// mismatch and a failed save stop recording, and Ready is written once either
+// way. Ready is confirmed by readyConfirmed after its success and left pending
+// by readyUnproven.
+func (c *reviewCheckpoint) approvalIntent(round int, head string) {
+	if c == nil || c.disabled || c.superseded {
+		return
+	}
+	v := c.rec.Verdict
+	switch {
+	case c.rec.Revision == 0 || c.rec.Round != round || c.rec.Phase != store.ReviewPhaseVerdict || !strings.EqualFold(c.rec.HeadSHA, head) ||
+		v == nil || v.Verdict != store.ReviewVerdictApprove:
+		c.stop(unrecordedApproval, reasonApprovalContext)
+		return
+	case c.unsettled():
+		c.stop(unsettledWrite, reasonUnsettled)
+		return
+	}
+	key := readyKey(c.rec.HeadSHA)
+	rec := c.rec
+	rec.Phase = store.ReviewPhaseApproved
+	rec.Effects = append(c.carried(round), store.ReviewEffect{
+		Key: key, Kind: store.ReviewEffectReady, State: store.ReviewEffectPending, Round: round, HeadSHA: c.rec.HeadSHA,
+	})
+	if c.save(rec); !c.disabled {
+		c.ready = &pendingWrite{key: key}
+	}
+}
+
+// readyConfirmed saves the Ready effect as confirmed after the write succeeded
+// or the one reconciliation read proved the approved head ready. The record
+// is retired only afterwards (finish).
+func (c *reviewCheckpoint) readyConfirmed() {
+	if c == nil || c.ready == nil {
+		return
+	}
+	p := c.ready
+	c.ready = nil
+	if !c.disabled {
+		c.confirm(p.key)
+	}
+}
+
+// readyUnproven leaves the Ready effect pending: the write failed and the
+// reconciliation read could not prove it, or the run was canceled. A canceled
+// run stops quietly; anything else logs one fixed-text warning. Either way no
+// further record of the run is written, so a later escalation is recorded
+// nowhere and Ready is never repeated.
+func (c *reviewCheckpoint) readyUnproven(ctx context.Context) {
+	if c == nil || c.ready == nil || c.disabled {
+		return
+	}
+	if ctx.Err() != nil {
+		c.disabled = true
+		return
+	}
+	c.stop(unconfirmedReady, reasonReadyUnproven)
+}
+
+// labelIntent saves the pending effect to attach label to the pull request. The
+// escalation guard calls it after its check admitted the label, right before
+// the one attach. It needs a verified checkpoint: a record this run saved for
+// round, at the head the factory still holds, with nothing pending. Otherwise
+// nothing is recorded and the label is attached as before. A failed save stops
+// recording; the attach is made once either way.
+func (c *reviewCheckpoint) labelIntent(round int, label string) *pendingWrite {
+	if c == nil || c.disabled || c.superseded || c.rec.Revision == 0 || c.rec.Round != round {
+		return nil
+	}
+	key := labelKey(c.rec.HeadSHA, label)
+	switch {
+	case c.unsettled():
+		c.stop(unsettledWrite, reasonUnsettled)
+		return nil
+	case c.hasEffect(key):
+		c.stop(unconfirmedLabel, reasonRepeated)
+		return nil
+	}
+	rec := c.rec
+	rec.Effects = append(c.carried(round), store.ReviewEffect{
+		Key: key, Kind: store.ReviewEffectLabel, State: store.ReviewEffectPending, Round: round, HeadSHA: c.rec.HeadSHA, Target: label,
+	})
+	if c.save(rec); c.disabled {
+		return nil
+	}
+	return &pendingWrite{key: key}
+}
+
+// labelAttached confirms p after the attach returned err. Only a success
+// confirms it, and a success only says the call worked: it never proves that
+// the factory added the label. An error (even if the label landed) stays
+// pending, is never repeated and stops recording; a canceled run stops quietly.
+func (c *reviewCheckpoint) labelAttached(ctx context.Context, p *pendingWrite, err error) {
+	if c == nil || p == nil || c.disabled {
+		return
+	}
+	switch {
+	case err != nil && ctx.Err() != nil:
+		c.disabled = true
+	case err != nil:
+		c.stop(unconfirmedLabel, reasonLabelFailed)
+	default:
+		c.confirm(p.key)
+	}
+}
+
+func (c *reviewCheckpoint) hasEffect(key string) bool {
+	for _, e := range c.rec.Effects {
+		if e.Key == key {
+			return true
+		}
+	}
+	return false
 }
 
 // tip is the head the pull request holds according to the record: the record's
@@ -422,6 +581,16 @@ const (
 	reasonRepairHeads = "the repair does not name a new verified commit over a verified head"
 	reasonRepairChain = "the repair does not continue the head the record knows"
 
+	reasonApprovalContext = "the record does not describe this approval"
+	reasonReadyUnproven   = "marking the pull request ready failed or could not be proven"
+	reasonLabelFailed     = "the label write failed or its outcome is unknown"
+	reasonUnsettled       = "an earlier write of the record is not confirmed"
+
+	unrecordedApproval = "review checkpointing disabled for this run; the approval is not recorded"
+	unconfirmedReady   = "review checkpointing disabled for this run; the Ready promotion stays unconfirmed in the record"
+	unconfirmedLabel   = "review checkpointing disabled for this run; the label stays unconfirmed in the record"
+	unsettledWrite     = "review checkpointing disabled for this run; an earlier write stays unconfirmed in the record"
+
 	unrecordedFix    = "review checkpointing disabled for this run; the review fix is not recorded"
 	unrecordedRepair = "review checkpointing disabled for this run; the conflict repair is not recorded"
 	unconfirmedPush  = "review checkpointing disabled for this run; a push stays unconfirmed in the record"
@@ -461,11 +630,13 @@ func (c *reviewCheckpoint) commentIntent(kind ReviewMarkerKind, round int, visib
 		c.stop(unconfirmedComment, reasonUnmarkable)
 		return visible, nil
 	}
-	for _, e := range c.rec.Effects {
-		if e.Key == key {
-			c.stop(unconfirmedComment, reasonRepeated)
-			return visible, nil
-		}
+	switch {
+	case c.hasEffect(key):
+		c.stop(unconfirmedComment, reasonRepeated)
+		return visible, nil
+	case c.unsettled():
+		c.stop(unsettledWrite, reasonUnsettled)
+		return visible, nil
 	}
 	rec := c.rec
 	rec.Effects = append(c.carried(round), store.ReviewEffect{

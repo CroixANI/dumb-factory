@@ -72,15 +72,15 @@ func TestReviewCommentsKeepTheirVisibleFormatWithoutCommentReads(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointWithoutCommentReadsRecordsNoEffects pins the records of
-// a checkpoint that has no comment reads: they stay as before comments were
-// tracked, with a confirmed or pending effect never added.
-func TestReviewCheckpointWithoutCommentReadsRecordsNoEffects(t *testing.T) {
+// TestReviewCheckpointWithoutCommentReadsRecordsNoCommentEffects pins the
+// records of a checkpoint that has no comment reads: no comment effect is ever
+// added, pending or confirmed. Only the label of the escalation is recorded.
+func TestReviewCheckpointWithoutCommentReadsRecordsNoCommentEffects(t *testing.T) {
 	rl := newRecordedLoop(t, 2, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}, successCoder(), &fakeGH{})
 	if got := rl.run(context.Background()); got != reviewEscalated {
 		t.Fatalf("outcome = %v, want escalated", got)
 	}
-	wantInterim(t, rl.load(t), store.ReviewPhaseVerdict, 2, 2, publishedSHA(1))
+	wantInterim(t, rl.load(t), store.ReviewPhaseVerdict, 2, 2, publishedSHA(1), labelEffect(2, publishedSHA(1), store.ReviewEffectConfirmed))
 }
 
 // commentWorld simulates the comments of pull request 9 and the two reads that
@@ -160,7 +160,12 @@ func (w *commentWorld) history(ctx context.Context, repo string, number int, hea
 // against a commentWorld.
 func newMarkedLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCoder) (*recordedLoop, *commentWorld) {
 	t.Helper()
-	gh := &fakeGH{}
+	return newMarkedLoopOn(t, maxRounds, rev, coder, &fakeGH{})
+}
+
+// newMarkedLoopOn is newMarkedLoop on a caller-owned fake GitHub.
+func newMarkedLoopOn(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCoder, gh *fakeGH) (*recordedLoop, *commentWorld) {
+	t.Helper()
 	rl := newRecordedLoop(t, maxRounds, rev, coder, gh)
 	w := &commentWorld{gh: gh, viewer: github.PRActor{Login: "factory-bot", Type: "User"}}
 	rl.comment = w.post
@@ -249,7 +254,8 @@ func TestReviewCommentsAreRecordedPendingThenConfirmed(t *testing.T) {
 	wantEffects(t, "before the escalation", atPost[2], commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"), commentEffect(t, m3, store.ReviewEffectPending, ""))
 	wantEffects(t, "start of round 2", roundTwo)
 	final := rl.load(t)
-	wantEffects(t, "final", final, commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"), commentEffect(t, m3, store.ReviewEffectConfirmed, "IC_3"))
+	wantEffects(t, "final", final, commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"), commentEffect(t, m3, store.ReviewEffectConfirmed, "IC_3"),
+		labelEffect(2, publishedSHA(1), store.ReviewEffectConfirmed))
 	if final.Round != 2 || final.Phase != store.ReviewPhaseVerdict || final.HeadSHA != publishedSHA(1) {
 		t.Errorf("final record = round %d phase %s head %s", final.Round, final.Phase, final.HeadSHA)
 	}
@@ -273,7 +279,8 @@ func TestReviewCommentIsConfirmedBeforeReadyAndRecordRetired(t *testing.T) {
 	if got := rl.run(context.Background()); got != reviewApproved {
 		t.Fatalf("outcome = %v, want approved", got)
 	}
-	wantEffects(t, "at Ready", atReady, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
+	wantEffects(t, "at Ready", atReady, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
+		readyEffect(1, publishedSHA(0), store.ReviewEffectPending))
 	rl.assertRetired(t)
 	if len(w.posts) != 1 || w.gh.readies != 1 {
 		t.Errorf("posts = %d, readies = %d, want one each", len(w.posts), w.gh.readies)
@@ -544,7 +551,8 @@ func TestReviewCommentRepeatedRoundKeepsEffectsAndAddsNewHead(t *testing.T) {
 	if starts[1].Phase != store.ReviewPhaseReview || starts[1].Verdict != nil || starts[1].HeadSHA != publishedSHA(1) {
 		t.Errorf("repeated start = %+v", starts[1])
 	}
-	wantEffects(t, "at Ready", atReady, commentEffect(t, m1, store.ReviewEffectConfirmed, "IC_1"), repair, commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"))
+	wantEffects(t, "at Ready", atReady, commentEffect(t, m1, store.ReviewEffectConfirmed, "IC_1"), repair, commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"),
+		readyEffect(1, publishedSHA(1), store.ReviewEffectPending))
 	if len(w.posts) != 2 || w.evidenceReads != 2 || w.historyReads != 2 || rl.warnings() != 0 {
 		t.Errorf("posts = %d, reads = %d/%d, warnings = %d", len(w.posts), w.evidenceReads, w.historyReads, rl.warnings())
 	}
@@ -569,7 +577,8 @@ func TestReviewCommentQuotaPauseKeepsOneIntent(t *testing.T) {
 	if got := rl.run(context.Background()); got != reviewApproved {
 		t.Fatalf("outcome = %v, want approved", got)
 	}
-	wantEffects(t, "at Ready", atReady, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
+	wantEffects(t, "at Ready", atReady, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
+		readyEffect(1, publishedSHA(0), store.ReviewEffectPending))
 	if len(w.posts) != 1 || w.evidenceReads != 1 || w.historyReads != 1 {
 		t.Errorf("posts = %d, reads = %d/%d, want one comment and one pair of reads", len(w.posts), w.evidenceReads, w.historyReads)
 	}

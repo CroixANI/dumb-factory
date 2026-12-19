@@ -258,8 +258,12 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			if ctx.Err() != nil {
 				return reviewCanceled
 			}
+			// The approval of this verified head and the intent of the one
+			// Ready write are stored first; only a proven success confirms it.
+			l.checkpoint.approvalIntent(round, headSHA)
 			if err := l.ready(ctx, l.repo, l.prURL); err != nil {
 				if ctx.Err() != nil {
+					l.checkpoint.readyUnproven(ctx)
 					return reviewCanceled
 				}
 				// The response may have been lost after GitHub applied the
@@ -268,6 +272,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 					return outcome
 				}
 			}
+			l.checkpoint.readyConfirmed()
 			if l.conflicts != nil {
 				l.conflicts.draft = false
 			}
@@ -370,6 +375,8 @@ func (l *reviewLoop) reconcileReady(ctx context.Context, logger *slog.Logger, ro
 		return outcome, false
 	}
 	logger.Error("failed to mark PR ready for review", "err", readyErr, "reconcile_err", err)
+	// Unproven: the escalation below must not record a second pending write.
+	l.checkpoint.readyUnproven(ctx)
 	return l.escalate(ctx, logger, round, maxRounds, readyFailed), false
 }
 
@@ -699,12 +706,19 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 		return l.escalationBlocked(ctx, logger, ctx.Err())
 	}
 	// The check runs again after the label is prepared, right before it is attached.
+	// A label the guard admitted is recorded as intended before the attach.
 	var blocked error
+	var pending *pendingWrite
 	guard := func(ctx context.Context) error {
 		blocked = check(ctx)
+		if blocked == nil {
+			pending = l.checkpoint.labelIntent(round, automationStoppedLabel)
+		}
 		return blocked
 	}
-	if err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel, guard); err != nil {
+	err := l.addLabel(ctx, l.repo, l.prURL, automationStoppedLabel, guard)
+	l.checkpoint.labelAttached(ctx, pending, err)
+	if err != nil {
 		if blocked != nil {
 			return l.escalationBlocked(ctx, logger, blocked)
 		}

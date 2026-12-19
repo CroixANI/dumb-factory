@@ -174,7 +174,10 @@ func TestReviewRepairAfterApprovalNeverAuthorizesTheNewHead(t *testing.T) {
 		t.Errorf("the repaired head inherited the approval: %+v", atSecondStart.Verdict)
 	}
 	wantEffects(t, "at Ready", atReady, comment1, repairEffect(1, old, repaired, store.ReviewEffectConfirmed),
-		commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"))
+		commentEffect(t, m2, store.ReviewEffectConfirmed, "IC_2"), readyEffect(1, repaired, store.ReviewEffectPending))
+	if atReady.Phase != store.ReviewPhaseApproved || atReady.HeadSHA != repaired {
+		t.Errorf("at Ready: phase %s head %s, want the approval of the repaired head", atReady.Phase, atReady.HeadSHA)
+	}
 	if reviewsAtReady != 2 || len(h.pinned) != 1 || h.pinned[0] != repaired || h.rl.warnings() != 0 {
 		t.Errorf("reviews at Ready = %d, pinned = %q, warnings = %d", reviewsAtReady, h.pinned, h.rl.warnings())
 	}

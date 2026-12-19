@@ -1793,20 +1793,31 @@ func TestReviewRecordInterimIsNeverReplayEligible(t *testing.T) {
 func TestReviewRecordInterimRules(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 
-	// An interim record names its comment and push effects only; a label or
-	// promotion is not tracked yet.
-	for _, kind := range []ReviewEffectKind{ReviewEffectLabel, ReviewEffectReady} {
-		rec := baseRecord(7)
-		rec.Interim = true
-		rec.Effects = []ReviewEffect{{Key: "k", Kind: kind, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
-		if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
-			t.Errorf("interim record with a %s effect = %v, want ErrReviewRecordInvalid", kind, err)
-		}
-	}
+	// An interim record may name its label and Ready effects, but a Ready
+	// effect only belongs to the approved phase and a label effect names its
+	// label. They never make the record replay eligible.
 	rec := baseRecord(7)
 	rec.Interim = true
-	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectComment, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
+	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectReady, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
+	if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+		t.Errorf("interim Ready effect outside the approved phase = %v, want ErrReviewRecordInvalid", err)
+	}
+	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectLabel, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
+	if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+		t.Errorf("interim label effect without a label = %v, want ErrReviewRecordInvalid", err)
+	}
+	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectLabel, State: ReviewEffectConfirmed, Round: 1, HeadSHA: testSHA1, Target: "automation-stopped"}}
 	saved := mustSave(t, recs, rec)
+	if saved.ReplayEligible() || len(saved.Effects) != 1 || saved.Effects[0].State != ReviewEffectConfirmed {
+		t.Errorf("interim record with a confirmed label effect = %+v, want one effect and no replay", saved)
+	}
+	if err := recs.Retire(7, ReviewOutcomeClosed); err != nil {
+		t.Fatal(err)
+	}
+	rec = baseRecord(7)
+	rec.Interim = true
+	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectComment, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
+	saved = mustSave(t, recs, rec)
 	if saved.ReplayEligible() || len(saved.Effects) != 1 {
 		t.Errorf("interim record with a comment effect = %+v, want one effect and no replay", saved)
 	}
@@ -1814,13 +1825,26 @@ func TestReviewRecordInterimRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The approved phase needs the handoff and promotion, which are not tracked.
+	// The approved phase and a pending Ready effect are valid interim records,
+	// and the approval still needs an approve verdict.
 	rec = baseRecord(7)
 	rec.Interim = true
 	rec.Phase = ReviewPhaseApproved
-	rec.Verdict = approval()
+	rec.Verdict = requestChanges()
 	if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
-		t.Errorf("interim record in phase approved = %v, want ErrReviewRecordInvalid", err)
+		t.Errorf("interim approved phase without an approval = %v, want ErrReviewRecordInvalid", err)
+	}
+	rec.Verdict = approval()
+	rec = mustSave(t, recs, rec)
+	rec.Effects = []ReviewEffect{{Key: "ready:a", Kind: ReviewEffectReady, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
+	rec = mustSave(t, recs, rec)
+	rec.Effects[0].State = ReviewEffectConfirmed
+	rec = mustSave(t, recs, rec)
+	if rec.ReplayEligible() || rec.Phase != ReviewPhaseApproved || len(rec.Effects) != 1 || rec.Effects[0].State != ReviewEffectConfirmed {
+		t.Errorf("interim approved record = %+v, want a confirmed Ready effect and no replay", rec)
+	}
+	if err := recs.Retire(7, ReviewOutcomeReady); err != nil {
+		t.Fatal(err)
 	}
 
 	// A fix start and a pending push of the fix commit are valid interim
@@ -1849,7 +1873,7 @@ func TestReviewRecordInterimRules(t *testing.T) {
 	rec.Verdict = requestChanges()
 	mustSave(t, recs, rec)
 
-	// A stored interim record that names a label effect is damaged.
+	// A stored interim record that names a label effect without a label is damaged.
 	data, err := os.ReadFile(recordFile(recs.lock, 7))
 	if err != nil {
 		t.Fatal(err)
