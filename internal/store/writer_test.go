@@ -111,6 +111,21 @@ func (f *fakeBackend) set(fn func(f *fakeBackend)) {
 	fn(f)
 }
 
+// release unblocks every gated operation. It is safe to call repeatedly and
+// after the gate was closed directly.
+func (f *fakeBackend) release() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.gate == nil {
+		return
+	}
+	select {
+	case <-f.gate:
+	default:
+		close(f.gate)
+	}
+}
+
 func (f *fakeBackend) summary(id string) (RunSummary, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -173,18 +188,28 @@ func newFakeWriter(t *testing.T, be *fakeBackend, opts WriterOptions) (*Writer, 
 	}
 	w := newWriter(s, be, nil, nil, opts)
 	t.Cleanup(func() {
-		be.set(func(f *fakeBackend) {
-			if f.gate != nil {
-				select {
-				case <-f.gate:
-				default:
-					close(f.gate)
-				}
-			}
-		})
-		_ = w.Close(context.Background())
+		// Always unblock storage so a failed test cannot hang Close.
+		be.release()
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.Close(ctx); err != nil {
+			t.Errorf("cleanup Close: %v", err)
+		}
 	})
 	return w, ws
+}
+
+// waitDequeued waits until the writer has taken every accepted update off the
+// queue, so a gated backend holds the only in-flight update and the queue shares
+// are empty. len(w.ch) alone is not enough: the share is released just after
+// the receive.
+func waitDequeued(t *testing.T, w *Writer) {
+	t.Helper()
+	waitFor(t, w, "queue shares released", func(*Snapshot) bool {
+		w.qmu.Lock()
+		defer w.qmu.Unlock()
+		return w.ordinary == 0 && w.terminal == 0
+	})
 }
 
 func waitFor(t *testing.T, w *Writer, what string, cond func(*Snapshot) bool) *Snapshot {
@@ -407,7 +432,7 @@ func TestWriterRecoversFromDroppedBegin(t *testing.T) {
 	if _, err := w.Begin(RunSummary{Slot: 1}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, w, "first dequeue", func(*Snapshot) bool { return len(w.ch) == 0 })
+	waitDequeued(t, w)
 	if _, err := w.Begin(RunSummary{Slot: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -789,7 +814,7 @@ func TestWriterPendingProgressBoundedAndStageScoped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, w, "blocked write", func(*Snapshot) bool { return len(w.ch) == 0 })
+	waitDequeued(t, w)
 	w.Progress(r.RunID, "coding", 1)
 	w.Progress(r.RunID, "still coding", 2)
 	w.Progress("another-run", "overflow", 1)
@@ -831,5 +856,336 @@ func TestWriterProgressKeepsRecentHistoryIndependent(t *testing.T) {
 	final := w.Snapshot()
 	if len(final.Active) != 0 || len(final.Recent) != 1 || final.Recent[0].RunID != second.RunID || final.Aggregates.Runs.Succeeded != 2 {
 		t.Fatal("completion did not refresh run history and totals")
+	}
+}
+
+// blockedFullQueue Begins a run, holds the writer inside its first write and
+// fills the ordinary queue with running updates of the same run. The returned
+// run is still running and every further ordinary update is rejected.
+func blockedFullQueue(t *testing.T, w *Writer, size int) RunSummary {
+	t.Helper()
+	r, err := w.Begin(RunSummary{Slot: 1, Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDequeued(t, w)
+	for i := 0; i < size; i++ {
+		r.Summary = fmt.Sprint("running ", i)
+		if !w.Update(r, &Event{Type: EventStage, Stage: StageCoding}) {
+			t.Fatalf("ordinary update %d rejected before the queue was full", i)
+		}
+	}
+	r.Summary = "overflow"
+	if w.Update(r, nil) {
+		t.Fatal("ordinary update accepted by a full queue")
+	}
+	return r
+}
+
+func releaseGate(be *fakeBackend) {
+	be.set(func(f *fakeBackend) {
+		if f.gate != nil {
+			close(f.gate)
+			f.gate = nil
+		}
+	})
+}
+
+// TestWriterTerminalSummarySurvivesFullQueue characterizes A19: a worker sends
+// its final summary exactly once, so a full queue must not lose it.
+func TestWriterTerminalSummarySurvivesFullQueue(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 2})
+	r := blockedFullQueue(t, w, 2)
+
+	r.Status = StatusSucceeded
+	r.Summary = "merged"
+	done := make(chan bool, 1)
+	go func() { done <- w.Update(r, &Event{Type: EventStage, Stage: StageCompleted, Status: StatusSucceeded}) }()
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Error("one-shot terminal update rejected by a full ordinary queue")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("terminal update blocked on storage")
+	}
+
+	releaseGate(be)
+	closeWriter(t, w)
+	got, ok := be.summary(r.RunID)
+	if !ok || got.Status != StatusSucceeded || got.Summary != "merged" {
+		t.Errorf("persisted summary = %+v, %v; want the succeeded run", got, ok)
+	}
+	if s := w.Snapshot(); len(s.Active) != 0 || s.Aggregates.Runs.Succeeded != 1 {
+		t.Errorf("snapshot keeps the finished run running: active %d, runs %+v", len(s.Active), s.Aggregates.Runs)
+	}
+}
+
+func finish(r RunSummary, status Status, summary string) RunSummary {
+	r.Status = status
+	r.Summary = summary
+	return r
+}
+
+func stageEvent(status Status) *Event {
+	return &Event{Type: EventStage, Stage: StageCompleted, Status: status}
+}
+
+func indexOf(ops []string, op string) int {
+	for i, o := range ops {
+		if o == op {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestWriterFullTerminalReserveIsObservable(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, ws := newFakeWriter(t, be, WriterOptions{QueueSize: 1})
+
+	r1, _ := w.Begin(RunSummary{Slot: 1})
+	waitDequeued(t, w)
+	r2, _ := w.Begin(RunSummary{Slot: 2}) // fills the ordinary queue
+	if _, err := w.Begin(RunSummary{Slot: 3}); err != nil {
+		t.Fatal(err) // dropped, not an error
+	}
+	if !w.Update(finish(r1, StatusFailed, "one"), stageEvent(StatusFailed)) {
+		t.Fatal("terminal update rejected while the reserve had room")
+	}
+	if w.Update(finish(r2, StatusSucceeded, "two"), stageEvent(StatusSucceeded)) {
+		t.Fatal("terminal update accepted by a full reserve")
+	}
+	if w.Update(finish(r2, StatusSucceeded, "two"), nil) {
+		t.Fatal("terminal update without event accepted by a full reserve")
+	}
+	if d, term := w.dropped.Load(), w.droppedTerminal.Load(); d != 1 || term != 2 {
+		t.Errorf("before drain dropped %d ordinary and %d terminal, want 1 and 2", d, term)
+	}
+
+	releaseGate(be)
+	closeWriter(t, w)
+	if h := w.Snapshot().Health; h.DroppedUpdates != 3 {
+		t.Errorf("health = %+v, want 3 dropped updates, terminal included", h)
+	}
+	if n := ws.matching("terminal reserve full: lost 2 final run summaries"); n != 1 {
+		t.Errorf("terminal loss warnings = %d: %v", n, ws.list)
+	}
+	if n := ws.matching("queue full: dropped 1 updates"); n != 1 {
+		t.Errorf("ordinary drop warnings = %d: %v", n, ws.list)
+	}
+	if got, _ := be.summary(r1.RunID); got.Status != StatusFailed {
+		t.Errorf("accepted terminal not persisted: %+v", got)
+	}
+	// The rejected completion leaves r2 as its Begin recorded it.
+	if got, _ := be.summary(r2.RunID); got.Status != StatusRunning {
+		t.Errorf("rejected terminal changed the run: %+v", got)
+	}
+	if runs := w.Snapshot().Aggregates.Runs; runs.Total != 2 || runs.Failed != 1 || runs.Running != 1 {
+		t.Errorf("runs = %+v", runs)
+	}
+}
+
+func TestWriterTerminalUpdateRecoversDroppedBegin(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 1})
+	for slot := 1; slot <= 2; slot++ {
+		if _, err := w.Begin(RunSummary{Slot: slot}); err != nil {
+			t.Fatal(err)
+		}
+		if slot == 1 {
+			waitDequeued(t, w)
+		}
+	}
+	r, err := w.Begin(RunSummary{Slot: 3, IssueNumber: 7})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := w.dropped.Load(); got != 1 {
+		t.Fatalf("dropped %d, want only the third Begin", got)
+	}
+	if !w.Update(finish(r, StatusSucceeded, "merged"), stageEvent(StatusSucceeded)) {
+		t.Fatal("terminal update rejected")
+	}
+	releaseGate(be)
+	closeWriter(t, w)
+	got, ok := be.summary(r.RunID)
+	if !ok || got.Status != StatusSucceeded || got.IssueNumber != 7 {
+		t.Errorf("run with dropped Begin = %+v, %v", got, ok)
+	}
+	if runs := w.Snapshot().Aggregates.Runs; runs.Succeeded != 1 {
+		t.Errorf("runs = %+v", runs)
+	}
+}
+
+func TestWriterStaleUpdatesCannotResurrectFinishedRun(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, ws := newFakeWriter(t, be, WriterOptions{QueueSize: 2})
+	r := blockedFullQueue(t, w, 2)
+	w.Progress(r.RunID, "before completion", 3)
+	if !w.Update(finish(r, StatusSucceeded, "merged"), stageEvent(StatusSucceeded)) {
+		t.Fatal("terminal update rejected")
+	}
+	releaseGate(be)
+	waitFor(t, w, "run finished", func(s *Snapshot) bool { return s.Aggregates.Runs.Succeeded == 1 })
+
+	// Late callers still hold the running summary. The queue has room again,
+	// so these are accepted but must not change the finished run.
+	stale := r
+	stale.Summary = "stale"
+	w.Update(stale, &Event{Type: EventStage, Stage: StageCoding, Status: StatusRunning})
+	w.Progress(r.RunID, "after completion", 9)
+	closeWriter(t, w)
+
+	got, _ := be.summary(r.RunID)
+	if got.Status != StatusSucceeded || got.Summary != "merged" || got.ProgressNote != "" || got.CurrentTurn != 0 {
+		t.Errorf("persisted run = %+v", got)
+	}
+	s := w.Snapshot()
+	if len(s.Active) != 0 || s.Aggregates.Runs.Total != 1 || s.Aggregates.Runs.Succeeded != 1 {
+		t.Errorf("snapshot active %d, runs %+v", len(s.Active), s.Aggregates.Runs)
+	}
+	if len(s.Recent) != 1 || s.Recent[0].Summary != "merged" {
+		t.Errorf("recent runs = %+v", s.Recent)
+	}
+	if ws.matching("ignore running update for finished run") != 1 {
+		t.Errorf("no stale update warning: %v", ws.list)
+	}
+	// Begin, the two queued running updates and the terminal update, in order.
+	if types := strings.Join(be.eventTypes(r.RunID), ","); types != "stage,stage,stage,stage" {
+		t.Errorf("events = %s", types)
+	}
+	if last := be.events[r.RunID][3]; last.Status != StatusSucceeded {
+		t.Errorf("terminal event is not last: %+v", last)
+	}
+}
+
+func TestWriterCloseDrainsTerminalReserveBeforeStopped(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 2})
+	r := blockedFullQueue(t, w, 2)
+	if !w.Update(finish(r, StatusFailed, "failed"), stageEvent(StatusFailed)) {
+		t.Fatal("terminal update rejected")
+	}
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.Close(canceled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled Close = %v", err)
+	}
+	if w.Update(finish(r, StatusSucceeded, "late"), nil) {
+		t.Error("closed writer accepted an update")
+	}
+	if got, ok := be.summary(r.RunID); ok && got.Status != StatusRunning {
+		t.Fatalf("terminal state persisted while storage was blocked: %+v", got)
+	}
+
+	releaseGate(be)
+	closeWriter(t, w)
+	got, _ := be.summary(r.RunID)
+	if got.Status != StatusFailed || got.Summary != "failed" {
+		t.Errorf("accepted terminal update lost by Close: %+v", got)
+	}
+	be.mu.Lock()
+	ops := append([]string(nil), be.ops...)
+	be.mu.Unlock()
+	if done, stopped := indexOf(ops, "summary:failed"), indexOf(ops, "state:stopped"); done < 0 || stopped < done || stopped != len(ops)-1 {
+		t.Errorf("stopped state not published after the terminal summary: %v", ops)
+	}
+	if s := w.Snapshot(); len(s.Active) != 0 || s.Aggregates.Runs.Failed != 1 {
+		t.Errorf("final snapshot active %d, runs %+v", len(s.Active), s.Aggregates.Runs)
+	}
+}
+
+func TestWriterOverlappingRunsFinishIndependently(t *testing.T) {
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 2})
+	r1, _ := w.Begin(RunSummary{Slot: 1})
+	waitDequeued(t, w)
+	r2, _ := w.Begin(RunSummary{Slot: 2})
+	r3, _ := w.Begin(RunSummary{Slot: 3})
+	if w.Update(r3, nil) {
+		t.Fatal("ordinary queue not full")
+	}
+	if !w.Update(finish(r1, StatusSucceeded, "one"), stageEvent(StatusSucceeded)) ||
+		!w.Update(finish(r2, StatusEscalated, "two"), stageEvent(StatusEscalated)) {
+		t.Fatal("terminal updates of two runs rejected by a full ordinary queue")
+	}
+	releaseGate(be)
+	r3.Summary = "still running"
+	waitFor(t, w, "queue drained", func(*Snapshot) bool { return w.Update(r3, nil) })
+	closeWriter(t, w)
+
+	for id, want := range map[string]Status{r1.RunID: StatusSucceeded, r2.RunID: StatusEscalated, r3.RunID: StatusRunning} {
+		if got, _ := be.summary(id); got.Status != want {
+			t.Errorf("run %s status = %q, want %q", id, got.Status, want)
+		}
+	}
+	s := w.Snapshot()
+	if len(s.Active) != 1 || s.Active[0].RunID != r3.RunID || s.Aggregates.Runs.Total != 3 {
+		t.Errorf("snapshot active %+v, runs %+v", s.Active, s.Aggregates.Runs)
+	}
+}
+
+func TestWriterConcurrentTerminalAccounting(t *testing.T) {
+	const workers = 64
+	be := newFakeBackend()
+	be.gate = make(chan struct{})
+	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 4})
+
+	type outcome struct {
+		run      RunSummary
+		accepted bool
+	}
+	out := make(chan outcome, workers)
+	var wg sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func(slot int) {
+			defer wg.Done()
+			r, err := w.Begin(RunSummary{Slot: slot, Stage: StageCoding})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			w.Update(r, nil)
+			w.Progress(r.RunID, "working", 1)
+			r = finish(r, StatusSucceeded, "merged")
+			out <- outcome{r, w.Update(r, stageEvent(StatusSucceeded))}
+		}(i)
+	}
+	wg.Wait()
+	close(out)
+	releaseGate(be)
+	closeWriter(t, w)
+
+	accepted, rejected := 0, 0
+	for o := range out {
+		got, ok := be.summary(o.run.RunID)
+		if o.accepted {
+			accepted++
+			if !ok || got.Status != StatusSucceeded {
+				t.Errorf("accepted terminal update of %s not persisted: %+v, %v", o.run.RunID, got, ok)
+			}
+			continue
+		}
+		rejected++
+		if ok && got.Status != StatusRunning {
+			t.Errorf("rejected terminal update of %s was persisted: %+v", o.run.RunID, got)
+		}
+	}
+	h := w.Snapshot().Health
+	if term := w.droppedTerminal.Load(); rejected == 0 || accepted < 4 || term != int64(rejected) || h.DroppedUpdates < term {
+		t.Errorf("accepted %d, rejected %d terminal, health %+v", accepted, rejected, h)
+	}
+	if got := w.Snapshot().Aggregates.Runs.Succeeded; got != accepted {
+		t.Errorf("succeeded runs = %d, want %d accepted", got, accepted)
 	}
 }
