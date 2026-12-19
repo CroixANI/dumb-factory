@@ -25,6 +25,10 @@ type pushScript struct {
 	// pushErr and upstreamErr make the push and the tracking setup fail.
 	pushErr     error
 	upstreamErr error
+	// lsRemote and lsRemoteErr answer the single read that confirms an
+	// uncertain push; the default is an empty listing.
+	lsRemote    string
+	lsRemoteErr error
 }
 
 func cleanPush(ahead string) pushScript {
@@ -39,6 +43,8 @@ func (p pushScript) git() *scriptedGit {
 			return p.ahead, p.aheadErr
 		case strings.HasPrefix(command, "push "):
 			return "", p.pushErr
+		case strings.HasPrefix(command, "ls-remote "):
+			return p.lsRemote, p.lsRemoteErr
 		case strings.HasPrefix(command, "branch --set-upstream-to="):
 			return "", p.upstreamErr
 		}
