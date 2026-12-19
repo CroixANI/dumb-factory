@@ -9,7 +9,6 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
 var errPRWriteBlocked = errors.New("published PR is not eligible for automated writes")
@@ -29,10 +28,10 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 		return fmt.Errorf("%w: PR identity unverified", errPRWriteBlocked)
 	}
 	if s.IsMerged() {
-		return &runner.PRNotOpenError{URL: p.url, State: "MERGED"}
+		return &github.PRNotOpenError{URL: p.url, State: "MERGED"}
 	}
 	if s.IsClosed() {
-		return &runner.PRNotOpenError{URL: p.url, State: "CLOSED"}
+		return &github.PRNotOpenError{URL: p.url, State: "CLOSED"}
 	}
 	if !strings.EqualFold(s.State, "OPEN") || !s.SameRepo || s.BaseRefName != "main" ||
 		git.ValidateBranchName(p.branch) != nil || s.HeadRefName != p.branch ||
@@ -62,7 +61,7 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 	if !strings.EqualFold(s.HeadSHA, head) {
 		// All other evidence must pass before a changed head can trigger
 		// a human handoff or a retry for the previous published head.
-		return &runner.HeadMismatchError{URL: p.url, Published: s.HeadSHA, Local: head}
+		return &github.HeadMismatchError{URL: p.url, Published: s.HeadSHA, Local: head}
 	}
 	return nil
 }
@@ -86,7 +85,7 @@ func (p publishedPR) escalationCheck(read func(context.Context, string, string) 
 			want = snap.HeadSHA
 		}
 		err = p.admit(snap, want)
-		var mismatch *runner.HeadMismatchError
+		var mismatch *github.HeadMismatchError
 		if tolerate && errors.As(err, &mismatch) {
 			err = nil
 		}

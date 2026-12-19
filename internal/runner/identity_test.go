@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/github"
 )
 
 // prJSON describes a gh pr view response.
@@ -164,17 +166,14 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		}
 	})
 
+	// The full PR identity matrix is tested on github.Client.VerifyPR; these
+	// cases check that the runner refuses on that result and never writes.
 	mutate := map[string]func(*prJSON){
 		"non-draft review target": func(p *prJSON) { p.IsDraft = false },
 		"closed":                  func(p *prJSON) { p.State = "CLOSED" },
-		"merged":                  func(p *prJSON) { p.State = "MERGED" },
-		"base not main":           func(p *prJSON) { p.BaseRefName = "release" },
 		"other head branch":       func(p *prJSON) { p.HeadRefName = "feat/other" },
 		"other head sha":          func(p *prJSON) { p.HeadRefOid = strings.Repeat("f", 40) },
 		"fork head":               func(p *prJSON) { p.IsCrossRepository = true; p.HeadRepositoryOwner.Login = "evil" },
-		"cross repo flag":         func(p *prJSON) { p.IsCrossRepository = true },
-		"other head repo":         func(p *prJSON) { p.HeadRepository.Name = "other" },
-		"other number":            func(p *prJSON) { p.Number = 8 },
 	}
 	for name, m := range mutate {
 		t.Run("refuses "+name, func(t *testing.T) {
@@ -381,7 +380,7 @@ func TestReviewHeadMismatchRequiresDraft(t *testing.T) {
 		p.HeadRefOid = strings.Repeat("f", 40)
 		installFakes(t, prGH(t, p), cleanGit("1"))
 		_, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", "https://github.com/o/r/pull/7")
-		var mismatch *HeadMismatchError
+		var mismatch *github.HeadMismatchError
 		if err == nil || errors.As(err, &mismatch) != draft {
 			t.Fatalf("draft=%v: %v", draft, err)
 		}

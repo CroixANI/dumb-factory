@@ -35,7 +35,7 @@ type publishRequest struct {
 	// checkout and supplied come from runner.VerifyPublication. supplied is nil
 	// when the host has to create the PR.
 	checkout git.VerifiedCheckout
-	supplied *runner.PRInfo
+	supplied *github.PRInfo
 	// draft is the stage of a host-created PR, which is also required of a
 	// supplied one by verification. A supplied PR is gated at the stage in
 	// supplied.IsDraft, which the scenario keeps current.

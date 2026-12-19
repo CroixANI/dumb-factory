@@ -16,7 +16,7 @@ import (
 // inherits the repair spent on it. The created-PR path runs the real runner
 // and is covered by TestPublicationMatrix.
 func TestPublishSuppliedPR(t *testing.T) {
-	supplied := &runner.PRInfo{URL: testPRURL, Number: 9, IsDraft: true}
+	supplied := &github.PRInfo{URL: testPRURL, Number: 9, IsDraft: true}
 	checkout := git.VerifiedCheckout{Branch: "feat/issue-7-x", HeadSHA: publishedSHA(0)}
 
 	for _, conflict := range []bool{false, true} {

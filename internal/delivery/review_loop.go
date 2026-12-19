@@ -761,7 +761,7 @@ func verifyHeadWithRetry(ctx context.Context, logger *slog.Logger, previous, exp
 			}
 			return sha, nil
 		}
-		var mismatch *runner.HeadMismatchError
+		var mismatch *github.HeadMismatchError
 		if previous == "" || !errors.As(err, &mismatch) || !strings.EqualFold(mismatch.Published, previous) {
 			return "", err
 		}
