@@ -144,7 +144,8 @@ func TestReviewCheckpointRecordsVerifiedRoundStartBeforeReviewer(t *testing.T) {
 func TestReviewCheckpointRecordsValidatedVerdictBeforeComment(t *testing.T) {
 	gh := &fakeGH{}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
-	rl := newRecordedLoop(t, 3, rev, successCoder(), gh)
+	coder := successCoder()
+	rl := newRecordedLoop(t, 3, rev, coder, gh)
 	var atComment, atFix store.ReviewRecord
 	rl.comment = func(ctx context.Context, repo, prURL, body string) error {
 		if atComment.Revision == 0 {
@@ -152,20 +153,24 @@ func TestReviewCheckpointRecordsValidatedVerdictBeforeComment(t *testing.T) {
 		}
 		return gh.comment(ctx, repo, prURL, body)
 	}
-	coder := rl.newCoder(1).(*fakeCoder)
 	coder.onCall = func() { atFix = rl.load(t) }
 
 	if got := rl.run(context.Background()); got != reviewApproved {
 		t.Fatalf("outcome = %v, want approved", got)
 	}
+	// The fix start is recorded before the coder runs, one revision later.
 	for name, rec := range map[string]store.ReviewRecord{"comment": atComment, "fix": atFix} {
-		wantInterim(t, rec, store.ReviewPhaseVerdict, 1, 3, publishedSHA(0))
+		phase, revision := store.ReviewPhaseVerdict, uint64(2)
+		if name == "fix" {
+			phase, revision = store.ReviewPhaseFix, 3
+		}
+		wantInterim(t, rec, phase, 1, 3, publishedSHA(0))
 		want := &store.ReviewVerdict{
 			Verdict: store.ReviewVerdictRequestChanges, Provider: "codex", Model: "m1", Summary: "missing tests",
 			Findings: []store.ReviewFinding{{File: "main.go", Line: 42, Severity: "blocker", Comment: "add a test for X"}},
 		}
-		if !reflect.DeepEqual(rec.Verdict, want) || rec.Revision != 2 {
-			t.Errorf("at %s: verdict %+v revision %d, want %+v at revision 2", name, rec.Verdict, rec.Revision, want)
+		if !reflect.DeepEqual(rec.Verdict, want) || rec.Revision != revision {
+			t.Errorf("at %s: verdict %+v revision %d, want %+v at revision %d", name, rec.Verdict, rec.Revision, want, revision)
 		}
 	}
 }
@@ -192,7 +197,8 @@ func TestReviewCheckpointKeepsBudgetAcrossRoundsAndRetiresOnReady(t *testing.T) 
 		t.Fatalf("outcome = %v, want approved", got)
 	}
 	wantInterim(t, second, store.ReviewPhaseReview, 2, 3, publishedSHA(1))
-	if second.Verdict != nil || second.Revision != 3 {
+	// Round 1 saves its start, verdict, fix start, push intent and confirmation.
+	if second.Verdict != nil || second.Revision != 6 {
 		t.Errorf("round 2 start: verdict %v revision %d", second.Verdict, second.Revision)
 	}
 	wantInterim(t, atReady, store.ReviewPhaseVerdict, 2, 3, publishedSHA(1))
@@ -231,7 +237,8 @@ func TestReviewCheckpointKeepsRecordWhenReviewEndsWithoutTerminalOutcome(t *test
 		if got := rl.run(context.Background()); got != reviewEscalated {
 			t.Fatalf("outcome = %v, want escalated", got)
 		}
-		wantInterim(t, rl.load(t), store.ReviewPhaseVerdict, 1, 3, publishedSHA(0))
+		// The fix started and never produced a commit: the start stays recorded.
+		wantInterim(t, rl.load(t), store.ReviewPhaseFix, 1, 3, publishedSHA(0))
 	})
 }
 
@@ -389,7 +396,7 @@ func TestReviewCheckpointQuotaPauseKeepsRoundAndRecord(t *testing.T) {
 			t.Fatalf("outcome = %v, want paused", got)
 		}
 		rec := rl.load(t)
-		wantInterim(t, rec, store.ReviewPhaseVerdict, 1, 3, publishedSHA(0))
+		wantInterim(t, rec, store.ReviewPhaseFix, 1, 3, publishedSHA(0))
 		if rec.Verdict == nil || len(rec.Verdict.Findings) != 1 {
 			t.Errorf("findings lost on a paused fix: %+v", rec.Verdict)
 		}
@@ -422,8 +429,8 @@ func TestReviewCheckpointQuotaPauseKeepsRoundAndRecord(t *testing.T) {
 			t.Fatalf("fix attempts = %d, want 2", len(duringFix))
 		}
 		for i, rec := range duringFix {
-			wantInterim(t, rec, store.ReviewPhaseVerdict, 1, 3, publishedSHA(0))
-			if rec.Revision != 2 || rec.Verdict == nil || len(rec.Verdict.Findings) != 1 {
+			wantInterim(t, rec, store.ReviewPhaseFix, 1, 3, publishedSHA(0))
+			if rec.Revision != 3 || rec.Verdict == nil || len(rec.Verdict.Findings) != 1 {
 				t.Errorf("fix attempt %d saw revision %d findings %+v", i+1, rec.Revision, rec.Verdict)
 			}
 		}

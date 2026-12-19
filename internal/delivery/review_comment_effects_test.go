@@ -66,7 +66,8 @@ func TestReviewCommentsKeepTheirVisibleFormatWithoutCommentReads(t *testing.T) {
 			}
 		}
 	}
-	if strings.Join(plain.actionLog, ",") != strings.Join(recorded.actionLog, ",") {
+	// A checkpoint reads the local fix commit once before each push.
+	if got := strings.Replace(strings.Join(recorded.actionLog, ","), "verify,push", "push", 1); got != strings.Join(plain.actionLog, ",") {
 		t.Errorf("writes differ:\nno checkpoint: %v\ncheckpoint:    %v", plain.actionLog, recorded.actionLog)
 	}
 }
@@ -593,10 +594,14 @@ func TestReviewEscalationWithoutVerifiedHeadIsPostedPlain(t *testing.T) {
 	})
 	t.Run("for a round the record has not reached", func(t *testing.T) {
 		rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}, successCoder())
-		// Round 1 verifies the head twice; the head of round 2 cannot be read.
+		// Round 1 verifies the head twice and reads the fix commit once; the
+		// head of round 2 cannot be read.
 		w.gh.headFn = func(call int) (string, error) {
-			if call >= 2 {
+			switch {
+			case call >= 3:
 				return "", errors.New("dirty checkout")
+			case call == 2:
+				return publishedSHA(1), nil
 			}
 			return publishedSHA(0), nil
 		}
@@ -608,7 +613,8 @@ func TestReviewEscalationWithoutVerifiedHeadIsPostedPlain(t *testing.T) {
 			t.Fatalf("posts = %q, want the review comment and a plain escalation", w.posts)
 		}
 		rec := rl.load(t)
-		wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
+		wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
+			pushEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
 		if rec.Round != 1 || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 {
 			t.Errorf("round = %d, reads = %d/%d, warnings = %d", rec.Round, w.evidenceReads, w.historyReads, rl.warnings())
 		}

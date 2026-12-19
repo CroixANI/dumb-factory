@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
@@ -14,13 +15,15 @@ import (
 )
 
 // reviewCheckpoint writes the interim review records of one ordinary issue
-// review. Two points are recorded: a verified round start, before the reviewer
-// runs, and the validated verdict, after the head checks and before the
-// comment. A confirmed Ready, merge or closure retires the record.
+// review. Four points are recorded: a verified round start, before the reviewer
+// runs, the validated verdict, after the head checks and before the comment,
+// the fix start, before the Developer runs, and the push of the fix commit (see
+// fixStarted and pushIntent). A confirmed Ready, merge or closure retires the
+// record.
 //
-// Every record is marked Interim. Pushes, labels and promotion are not
-// tracked yet, so a record cannot tell a missing write from a completed one
-// and never authorizes an automatic replay.
+// Every record is marked Interim. Labels and promotion are not tracked yet, so
+// a record cannot tell a missing write from a completed one and never
+// authorizes an automatic replay.
 //
 // With comment reads (see commentReads) the review and escalation comments are
 // tracked as well: the intent is saved as a pending effect before the comment
@@ -143,6 +146,111 @@ func (c *reviewCheckpoint) verdictReached(round, maxRounds int, head, provider, 
 	})
 }
 
+// fixStarted records that the Developer is about to run for round on head,
+// the reviewed head of the recorded request_changes verdict. It is stored once
+// per round, before the first Developer call: a call repeated after a quota
+// pause continues the same fix. A head superseded by a conflict repair records
+// nothing. A record that does not hold exactly this verdict (it was not saved,
+// or belongs to another round or head) stops recording.
+func (c *reviewCheckpoint) fixStarted(round int, head string) {
+	if c == nil || c.disabled || c.superseded {
+		return
+	}
+	v := c.rec.Verdict
+	if c.rec.Revision == 0 || c.rec.Round != round || c.rec.Phase != store.ReviewPhaseVerdict || !strings.EqualFold(c.rec.HeadSHA, head) ||
+		v == nil || v.Verdict != store.ReviewVerdictRequestChanges {
+		c.stop(unrecordedFix, reasonFixContext)
+		return
+	}
+	rec := c.rec
+	rec.Phase = store.ReviewPhaseFix
+	rec.Effects = c.carried(round)
+	c.save(rec)
+}
+
+// recordsFix reports whether a recorded fix start is waiting for its push, so
+// the caller knows to read the local fix commit. Without one no read is made.
+func (c *reviewCheckpoint) recordsFix() bool {
+	return c != nil && !c.disabled && !c.superseded && c.rec.Revision > 0 && c.rec.Phase == store.ReviewPhaseFix
+}
+
+// pendingPush is a push whose intent was saved before git push.
+type pendingPush struct {
+	key string
+	fix string
+}
+
+func pushKey(head, fix string) string { return "push:" + head + ":" + fix }
+
+// pushIntent prepares the push of the local commit local, which the caller has
+// just read from the verified checkout (readErr is the failure of that read).
+// It returns the head the push must be pinned to and, when the intent was
+// saved, the push to confirm afterwards. The pin is the verified commit itself,
+// so a checkout that moves before the push makes it refuse. Nothing is pinned
+// when the commit cannot be verified or is no new commit; the push then runs
+// as it always did and applies its own checks.
+//
+// The intent is the record's push phase with the commit as FixSHA and one
+// pending push effect for the recorded head. A failed save stops recording but
+// still pins the verified commit; the push is made at most once either way.
+func (c *reviewCheckpoint) pushIntent(ctx context.Context, local string, readErr error) (string, *pendingPush) {
+	if !c.recordsFix() {
+		return "", nil
+	}
+	if ctx.Err() != nil {
+		c.disabled = true
+		return "", nil
+	}
+	local = strings.ToLower(local)
+	switch {
+	case readErr != nil || !git.IsCommitID(local):
+		c.stop(unconfirmedPush, reasonLocalHead)
+		return "", nil
+	case local == c.rec.HeadSHA:
+		c.stop(unconfirmedPush, reasonNoFixCommit)
+		return "", nil
+	}
+	key := pushKey(c.rec.HeadSHA, local)
+	rec := c.rec
+	rec.Phase = store.ReviewPhasePush
+	rec.FixSHA = local
+	rec.Effects = append(c.carried(c.rec.Round), store.ReviewEffect{
+		Key: key, Kind: store.ReviewEffectPush, State: store.ReviewEffectPending, Round: c.rec.Round, HeadSHA: c.rec.HeadSHA, Target: local,
+	})
+	if c.save(rec); c.disabled {
+		return local, nil
+	}
+	return local, &pendingPush{key: key, fix: local}
+}
+
+// pushed confirms p after the push returned head and pushErr. Only a push that
+// reported success and the recorded commit confirms it. That includes a push
+// that PushBranch reconciled itself: its exact origin read made it return the
+// commit without an error. An error that remains (even if the push landed), any
+// other commit and a canceled run leave the intent pending and stop recording. The push is never repeated and nothing is read.
+func (c *reviewCheckpoint) pushed(ctx context.Context, p *pendingPush, head string, pushErr error) {
+	if c == nil || p == nil || c.disabled {
+		return
+	}
+	switch {
+	case pushErr != nil && ctx.Err() != nil:
+		c.disabled = true
+	case pushErr != nil:
+		c.stop(unconfirmedPush, reasonPushFailed)
+	case !strings.EqualFold(head, p.fix):
+		c.stop(unconfirmedPush, reasonPushResult)
+	default:
+		rec := c.rec
+		rec.Effects = append([]store.ReviewEffect(nil), c.rec.Effects...)
+		for i := range rec.Effects {
+			if rec.Effects[i].Key == p.key {
+				rec.Effects[i].State = store.ReviewEffectConfirmed
+			}
+		}
+		c.save(rec)
+	}
+}
+
 // carried returns the effects of the record this run saved for round. A round
 // repeated on a new head after a conflict repair keeps them: within a round an
 // effect is never dropped. A new round starts without effects.
@@ -219,6 +327,15 @@ const (
 	reasonContext    = "the history does not describe this pull request, account and comment"
 
 	unconfirmedComment = "review checkpointing disabled for this run; a comment stays unconfirmed in the record"
+
+	reasonFixContext  = "the record does not describe this review fix"
+	reasonLocalHead   = "the local fix commit could not be verified"
+	reasonNoFixCommit = "the checkout holds no commit beyond the reviewed head"
+	reasonPushFailed  = "the push failed or its outcome is unknown"
+	reasonPushResult  = "the push did not report the recorded commit"
+
+	unrecordedFix   = "review checkpointing disabled for this run; the review fix is not recorded"
+	unconfirmedPush = "review checkpointing disabled for this run; a push stays unconfirmed in the record"
 )
 
 // pendingComment is a comment whose intent was saved before it is posted.

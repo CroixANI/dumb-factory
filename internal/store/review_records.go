@@ -58,10 +58,11 @@ import (
 // # Interim records
 //
 // A writer that does not track every external effect yet marks its records
-// Interim. They say that a review started or produced a verdict and may name
-// the review and escalation comments, but never that a push, label or
-// promotion did or did not happen, so ReplayEligible is false and a later
-// owner must not act on them without a person.
+// Interim. They say that a review started, produced a verdict or began a fix,
+// and may name the review and escalation comments and the push of a fix
+// commit, but never that a label or promotion did or did not happen, so
+// ReplayEligible is false and a later owner must not act on them without a
+// person.
 const (
 	// ReviewRecordsDirName is the private directory of review records inside
 	// the repository state directory.
@@ -270,12 +271,12 @@ type ReviewRecord struct {
 	// absent (see ReviewEffectAbsent) and then retried.
 	Effects []ReviewEffect `json:"effects,omitempty"`
 	// Interim marks a record written by a build that does not track every
-	// external effect yet. It proves that a review started or reached a
-	// verdict, and may name its comment effects, but not which push, label or
-	// promotion followed, so it never authorizes an automatic replay (see
-	// ReplayEligible). An interim record holds only comment effects and only
-	// the review and verdict phases, and a complete record never becomes
-	// interim.
+	// external effect yet. It proves that a review started, reached a verdict
+	// or began a fix, and may name its comment and push effects, but not which
+	// label or promotion followed, so it never authorizes an automatic replay
+	// (see ReplayEligible). An interim record holds only comment and push
+	// effects and only the review, verdict, fix and push phases, and a
+	// complete record never becomes interim.
 	Interim   bool      `json:"interim,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -758,8 +759,8 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	}
 	if rec.Interim {
 		for _, e := range rec.Effects {
-			if e.Kind != ReviewEffectComment {
-				return errors.New("an interim record can only hold comment effects")
+			if e.Kind != ReviewEffectComment && e.Kind != ReviewEffectPush {
+				return errors.New("an interim record can only hold comment and push effects")
 			}
 		}
 	}
@@ -776,8 +777,8 @@ func validateReviewPhase(rec ReviewRecord) error {
 	if rec.FixSHA != "" && rec.Phase != ReviewPhasePush {
 		return errors.New("fix_sha is only valid in the push phase")
 	}
-	if rec.Interim && rec.Phase != ReviewPhaseReview && rec.Phase != ReviewPhaseVerdict {
-		return errors.New("an interim record is only valid in the review and verdict phases")
+	if rec.Interim && rec.Phase == ReviewPhaseApproved {
+		return errors.New("an interim record is not valid in the approved phase")
 	}
 	switch rec.Phase {
 	case ReviewPhaseReview:
