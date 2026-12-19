@@ -248,6 +248,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			}
 			if repaired {
 				rlog.Info("conflict with main repaired after approval; repeating review on the new head")
+				l.checkpoint.headSuperseded()
 				continue
 			}
 			// Query GitHub again immediately before Ready so only an

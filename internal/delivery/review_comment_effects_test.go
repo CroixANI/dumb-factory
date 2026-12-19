@@ -697,3 +697,44 @@ func TestReviewCheckpointNeverMarksTwiceWithTheSameKey(t *testing.T) {
 	}
 	wantEffects(t, "after the repeat", rl.load(t), commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
 }
+
+// TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain follows
+// the loop path where a conflict repair invalidates an approval and the same
+// round escalates before its new verified start. The recorded head is the old,
+// superseded one, so the escalation is posted plain, read and recorded nowhere,
+// while the confirmation of the approval comment stays untouched.
+func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+	rl, w := newMarkedLoop(t, 3, rev, successCoder())
+	e := newRepairEnv(publishedSHA(0))
+	r := e.repairer(rl.prURL)
+	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
+		sha, err := w.gh.push(ctx, repo, workDir, branch, head, logger)
+		// From here the new head can no longer be verified locally.
+		w.gh.headFn = func(int) (string, error) { return "", errors.New("dirty checkout") }
+		return sha, err
+	}
+	checks := 0
+	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+		checks++
+		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
+	}
+	e.draft, r.draft = true, true
+	rl.conflicts = r
+
+	if got := rl.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want escalated", got)
+	}
+	if rev.calls != 1 || len(w.posts) != 2 {
+		t.Fatalf("reviewer calls = %d, posts = %q; want the approval comment and one escalation", rev.calls, w.posts)
+	}
+	if strings.Contains(w.posts[1], "dumb-factory:review-effect") || !strings.Contains(w.posts[1], "automation stopped (round 1/3)") {
+		t.Errorf("the escalation must be posted plain: %q", w.posts[1])
+	}
+	rec := rl.load(t)
+	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
+	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 || w.gh.readies != 0 {
+		t.Errorf("head = %s, reads = %d/%d, warnings = %d, readies = %d; want the old record, one pair of reads and no promotion",
+			rec.HeadSHA, w.evidenceReads, w.historyReads, rl.warnings(), w.gh.readies)
+	}
+}

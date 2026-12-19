@@ -60,7 +60,11 @@ type reviewCheckpoint struct {
 	// has created no record, so it owns none.
 	rec      store.ReviewRecord
 	disabled bool
-	warned   bool
+	// superseded is set when the head of rec was replaced (a conflict repair
+	// after approval) and cleared by the next verified round start. No comment
+	// is marked for the superseded head; rec and its effects stay as evidence.
+	superseded bool
+	warned     bool
 	// changed is set when a save found the record replaced by another writer.
 	// The record is then not this run's to retire.
 	changed bool
@@ -97,6 +101,7 @@ func (c *reviewCheckpoint) roundStarted(round, maxRounds int, head string) {
 	if c == nil || c.disabled {
 		return
 	}
+	c.superseded = false
 	c.save(store.ReviewRecord{
 		HeadSHA:   strings.ToLower(head),
 		Round:     round,
@@ -104,6 +109,16 @@ func (c *reviewCheckpoint) roundStarted(round, maxRounds int, head string) {
 		Phase:     store.ReviewPhaseReview,
 		Effects:   c.carried(round),
 	})
+}
+
+// headSuperseded notes that the recorded head is no longer the one under
+// review: a conflict repair pushed a new head and the round repeats on it. The
+// record is not rewritten, so its confirmed effects stay evidence, but nothing
+// is marked until roundStarted verifies the new head.
+func (c *reviewCheckpoint) headSuperseded() {
+	if c != nil {
+		c.superseded = true
+	}
 }
 
 // verdictReached records the validated verdict of the round for head. provider
@@ -218,11 +233,12 @@ type pendingComment struct {
 // comment also needs the verdict phase) and a visible text that can carry a
 // marker. The marker names the full head the round was recorded for, so an
 // escalation before any verified round start, or one for a round the record
-// has not reached, is posted plain and recorded nowhere.
+// has not reached, or whose recorded head a conflict repair superseded, is
+// posted plain and recorded nowhere.
 //
 // The caller posts the returned body once, whatever the result.
 func (c *reviewCheckpoint) commentIntent(kind ReviewMarkerKind, round int, visible string) (string, *pendingComment) {
-	if c == nil || c.disabled || !c.reads.usable() || c.rec.Revision == 0 || c.rec.Round != round ||
+	if c == nil || c.disabled || c.superseded || !c.reads.usable() || c.rec.Revision == 0 || c.rec.Round != round ||
 		(kind == ReviewMarkerReview && c.rec.Phase != store.ReviewPhaseVerdict) {
 		return visible, nil
 	}
