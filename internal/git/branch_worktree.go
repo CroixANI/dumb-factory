@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -153,6 +152,12 @@ type BranchWorktree struct {
 	// set when it created the worktree.
 	token      string
 	lockReason string
+	// gitDir is the private git directory git keeps for this worktree, bound
+	// when the owner marker was written; it is what the checkout at path must
+	// resolve to. unlocked records that this attempt lifted its own lock and has
+	// not put it back, the only state in which the marker alone is a proof.
+	gitDir   string
+	unlocked bool
 
 	// The fields below are guarded by m.mu.
 	preservedRef string
@@ -202,11 +207,13 @@ func (b *BranchWorktree) HeadSHA() string { return b.head }
 // that was created is removed when it is provably clean and otherwise retained
 // and named in the returned error.
 //
-// An add or merge that was canceled or timed out is the exception: git was
-// killed, but a hook it started may still be running in the checkout. Such a
-// checkout is retained untouched, also by Close, and named in the error; it is
-// removed by hand once nothing runs in it, after saving what it holds (see
-// RetainedError). Nothing here waits for or stops such a hook.
+// An add or merge that fails for any reason (canceled, timed out, left a
+// process holding its output, or a plain non-zero exit, which hides all of
+// those) is the exception: git is gone, but a hook it started may still be
+// running in the checkout. A checkout that survives such a failure is retained
+// untouched, also by Close, and named in the error; it is removed by hand once
+// nothing runs in it, after saving what it holds (see RetainedError). Nothing
+// here waits for or stops such a hook.
 func (m *WorktreeManager) PrepareVerifiedBranch(ctx context.Context, name, branch, expectedHead string) (*BranchWorktree, error) {
 	if strings.TrimSpace(name) == "" || name != sanitizeSegment(name) {
 		return nil, fmt.Errorf("invalid worktree name %q", name)
@@ -275,7 +282,7 @@ func (m *WorktreeManager) PrepareVerifiedBranch(ctx context.Context, name, branc
 	}
 	if _, err := m.git(ctx, args...); err != nil {
 		addErr := fmt.Errorf("git worktree add %s: %w", filepath.Base(path), err)
-		return nil, errors.Join(addErr, b.settleFailedAddLocked(stoppedEarly(ctx, err)))
+		return nil, errors.Join(addErr, b.settleFailedAddLocked())
 	}
 	if err := b.writeMarkerLocked(ctx); err != nil {
 		return nil, errors.Join(err, b.settleLocked())
@@ -288,10 +295,8 @@ func (m *WorktreeManager) PrepareVerifiedBranch(ctx context.Context, name, branc
 		}
 		if _, err := m.gitIn(ctx, path, "merge", "--ff-only", "--quiet", remoteSHA); err != nil {
 			ffErr := fmt.Errorf("fast-forward %s to %s: %w", branch, remoteSHA, err)
-			if stoppedEarly(ctx, err) {
-				return nil, errors.Join(ffErr, b.retainStoppedLocked())
-			}
-			return nil, errors.Join(ffErr, b.settleLocked())
+			// Whatever made the merge fail, a hook it started may still run.
+			return nil, errors.Join(ffErr, b.retainStoppedLocked())
 		}
 	}
 	if err := b.verifyLocked(ctx, remoteSHA); err != nil {
@@ -394,7 +399,7 @@ func (b *BranchWorktree) settleIn(ctx context.Context) error {
 // path: it is recorded as retained, never touched, not even by Close. It
 // returns nil only when nothing exists at the path and git registers nothing
 // there. The caller must hold m.mu.
-func (b *BranchWorktree) settleFailedAddLocked(stopped bool) error {
+func (b *BranchWorktree) settleFailedAddLocked() error {
 	ctx, cancel := newCleanupContext()
 	defer cancel()
 
@@ -404,15 +409,12 @@ func (b *BranchWorktree) settleFailedAddLocked(stopped bool) error {
 	}
 	entry := findWorktreeEntry(parseWorktreeList(list), b.path)
 	if entry != nil && entry.locked && entry.lockReason == b.lockReason {
-		// The add did complete: the lock is this attempt's own.
+		// The add did complete: the lock is this attempt's own. The checkout
+		// is kept either way, since a hook may still run in it.
 		if err := b.writeMarkerLocked(ctx); err != nil {
-			_, rerr := b.retainLocked("", "the checkout was created by this attempt but its ownership could not be recorded", err)
-			return rerr
+			return b.protectUnprovenLocked("the checkout may be this attempt's but its ownership could not be recorded", err)
 		}
-		if stopped {
-			return b.retainStoppedLocked()
-		}
-		return b.settleIn(ctx)
+		return b.retainStoppedLocked()
 	}
 	if _, statErr := os.Lstat(b.path); entry == nil && errors.Is(statErr, os.ErrNotExist) {
 		return nil
@@ -422,18 +424,10 @@ func (b *BranchWorktree) settleFailedAddLocked(stopped bool) error {
 	return b.protectUnprovenLocked("a worktree add failed and what is at this path was not provably created by it", nil)
 }
 
-// stoppedEarly reports that a git command was canceled or timed out, or
-// exited but left its output pipes open (exec.ErrWaitDelay: something it
-// started, such as a hook, is still running), so work may still be running.
-func stoppedEarly(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, context.Canceled) ||
-		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay)
-}
-
-// retainStoppedLocked keeps a checkout whose creating command was stopped: a
-// hook it started may still be writing there, so it is not released.
+// retainStoppedLocked keeps a checkout whose creating command failed: a hook it
+// started may still be writing there, so it is not released.
 func (b *BranchWorktree) retainStoppedLocked() error {
-	_, err := b.retainLocked("", "the git command was canceled, timed out or left a process running; a hook it started may still be running in the checkout", nil)
+	_, err := b.retainLocked("", "the git command failed or was stopped; a hook it started may still be running in the checkout", nil)
 	return err
 }
 
@@ -450,51 +444,110 @@ func (b *BranchWorktree) retainUnprovenLocked(reason string, cause error) (strin
 	return ref, err
 }
 
-// writeMarkerLocked records the attempt's token in the private git directory
-// of the worktree it created. The caller must hold m.mu.
-func (b *BranchWorktree) writeMarkerLocked(ctx context.Context) error {
-	// Only a registration that still carries this attempt's unique lock may
-	// receive the marker: a replacement registered after the add must not.
-	list, err := b.m.git(ctx, "worktree", "list", "--porcelain")
-	if err != nil {
-		return fmt.Errorf("record the owner of the worktree: %w", err)
+// errNotOwner reports that the owner marker does not prove this attempt.
+var errNotOwner = errors.New("not this attempt's registration")
+
+// lockedFile returns the reason stored in the `locked` file of a private git
+// directory, "" when there is none.
+func lockedFile(dir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(dir, "locked"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
 	}
-	if entry := findWorktreeEntry(parseWorktreeList(list), b.path); entry == nil || !entry.locked || entry.lockReason != b.lockReason {
-		return errors.New("record the owner of the worktree: the registration at the path does not carry this attempt's lock")
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// sameFile reports whether a and b name the same file system entry.
+func sameFile(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
+}
+
+// writeMarkerLocked records the attempt's token in the private git directory
+// of the worktree it created. The lock is verified in that very directory
+// (its `locked` file) and in the directory the checkout at the path resolves
+// to, the marker is created exclusively, and the lock is verified again
+// afterwards; a marker that cannot be shown to sit next to this attempt's lock
+// is removed again. Only then is the directory remembered. The caller must hold
+// m.mu.
+func (b *BranchWorktree) writeMarkerLocked(ctx context.Context) error {
+	fail := func(format string, args ...any) error {
+		return fmt.Errorf("record the owner of the worktree: "+format, args...)
 	}
 	dir, err := b.m.privateGitDirLocked(ctx, b.path)
 	if err != nil {
+		return fail("%w", err)
+	}
+	actual, err := b.m.gitIn(ctx, b.path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return fail("%w", err)
+	}
+	if !sameFile(actual, dir) {
+		return fail("the checkout at the path is not the one registered in %q", dir)
+	}
+	if reason, err := lockedFile(dir); err != nil || reason != b.lockReason {
+		return fail("the registration does not carry this attempt's lock (%v)", err)
+	}
+	marker := filepath.Join(dir, ownerMarker)
+	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return fail("%w", err)
+	}
+	_, werr := f.WriteString(b.token + "\n")
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if reason, err := lockedFile(dir); werr != nil || err != nil || reason != b.lockReason {
+		_ = os.Remove(marker) // created just now by this attempt
+		return fail("the lock changed while the marker was written (%v, %v)", werr, err)
+	}
+	b.gitDir = dir
+	return nil
+}
+
+// sameCheckoutLocked verifies that the directory at b.path still resolves to
+// the private git directory this attempt registered: a directory that was
+// moved away and replaced, for example by a clone at the old path, does not.
+// The caller must hold m.mu.
+func (b *BranchWorktree) sameCheckoutLocked(ctx context.Context) error {
+	if b.gitDir == "" {
+		return errors.New("the private git directory of the checkout was never verified")
+	}
+	actual, err := b.m.gitIn(ctx, b.path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, ownerMarker), []byte(b.token+"\n"), 0o600); err != nil {
-		return fmt.Errorf("record the owner of the worktree: %w", err)
+	if !sameFile(actual, b.gitDir) {
+		return fmt.Errorf("the directory at the path resolves to %q, not to %q", actual, b.gitDir)
 	}
 	return nil
 }
 
 // ownsLocked reports whether entry, the registration at b.path, is this
-// attempt's: it carries the attempt's lock, or its private git directory holds
-// the attempt's marker. A replacement registered at the same path and branch
-// has neither. The caller must hold m.mu.
+// attempt's. Its own lock is the proof. The owner marker alone counts only
+// while this attempt knows it lifted that lock and has not put it back (a
+// release that is half done); it must sit in the very directory the marker was
+// written to, so a replacement registered at the same path and branch never
+// qualifies. The caller must hold m.mu.
 func (b *BranchWorktree) ownsLocked(ctx context.Context, entry *worktreeEntry) (bool, error) {
 	if entry.locked && entry.lockReason == b.lockReason {
 		return true, nil
 	}
-	dir, err := b.m.privateGitDirLocked(ctx, b.path)
-	if err != nil {
-		if errors.Is(err, errNoPrivateGitDir) {
-			return false, nil
-		}
-		return false, err
-	}
-	data, err := os.ReadFile(filepath.Join(dir, ownerMarker))
-	if errors.Is(err, os.ErrNotExist) {
+	if !b.unlocked {
 		return false, nil
 	}
-	if err != nil {
-		return false, fmt.Errorf("read the owner of the worktree: %w", err)
+	switch err := b.markerOKLocked(ctx); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, errNotOwner):
+		return false, nil
+	default:
+		return false, err
 	}
-	return strings.TrimSpace(string(data)) == b.token, nil
 }
 
 // retainLocked records that the checkout is kept and returns the error that
@@ -519,6 +572,9 @@ func (b *BranchWorktree) verifyLocked(ctx context.Context, want string) error {
 			return fmt.Errorf("verify new checkout: %w", ctx.Err())
 		}
 		return fmt.Errorf("%w: %s: %w", ErrCheckoutMismatch, what, err)
+	}
+	if err := b.sameCheckoutLocked(ctx); err != nil {
+		return read("the directory is not the registered checkout", err)
 	}
 	list, err := m.git(ctx, "worktree", "list", "--porcelain")
 	if err != nil {
@@ -591,18 +647,32 @@ func (b *BranchWorktree) doneLocked() (string, error) {
 }
 
 // markerOKLocked verifies that the owner marker of the registration at b.path
-// holds this attempt's token. The caller must hold m.mu.
+// holds this attempt's token and sits in the directory it was written to. It
+// returns an error wrapping errNotOwner when it does not. The caller must hold
+// m.mu.
 func (b *BranchWorktree) markerOKLocked(ctx context.Context) error {
+	if b.gitDir == "" {
+		return fmt.Errorf("%w: no owner marker was recorded", errNotOwner)
+	}
 	dir, err := b.m.privateGitDirLocked(ctx, b.path)
 	if err != nil {
+		if errors.Is(err, errNoPrivateGitDir) {
+			return fmt.Errorf("%w: %w", errNotOwner, err)
+		}
 		return err
 	}
+	if !sameFile(dir, b.gitDir) {
+		return fmt.Errorf("%w: the path is registered in another directory", errNotOwner)
+	}
 	data, err := os.ReadFile(filepath.Join(dir, ownerMarker))
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: the owner marker is gone", errNotOwner)
+	}
 	if err != nil {
 		return fmt.Errorf("read the owner of the worktree: %w", err)
 	}
 	if strings.TrimSpace(string(data)) != b.token {
-		return errors.New("the owner marker of the worktree is not this attempt's")
+		return fmt.Errorf("%w: the owner marker holds another token", errNotOwner)
 	}
 	return nil
 }
@@ -618,7 +688,7 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 
 	list, err := m.git(ctx, "worktree", "list", "--porcelain")
 	if err != nil {
-		return retain("", "the registered worktrees cannot be read", err)
+		return b.retainUnprovenLocked("the registered worktrees cannot be read", err)
 	}
 	entry := findWorktreeEntry(parseWorktreeList(list), b.path)
 	// Nothing below acts on a registration that is not provably this attempt's,
@@ -663,9 +733,10 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 			return false, "", nil
 		}
 		if err := b.markerOKLocked(ctx); err != nil {
-			ref, rerr := retain(head, "the lock is kept: the owner marker could not be verified", err)
+			ref, rerr := b.retainUnprovenLocked("the lock is kept: the owner marker could not be verified", err)
 			return true, ref, rerr
 		}
+		b.unlocked = true // from here on, the marker alone vouches for the registration
 		if _, err := m.git(ctx, "worktree", "unlock", b.path); err != nil {
 			ref, rerr := b.settleFailureLocked(head, "git did not report the unlock", err)
 			return true, ref, rerr
@@ -695,7 +766,7 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 		// A targeted removal of this one registration, never a global prune:
 		// that would also drop unrelated vanished worktrees and the commits
 		// only they register.
-		if err := b.stillOursLocked(ctx); err != nil {
+		if err := b.stillOursLocked(ctx, false); err != nil {
 			return b.settleFailureLocked("", "the registration changed after the unlock; not removing it", err)
 		}
 		if _, err := m.git(ctx, "worktree", "remove", b.path); err != nil {
@@ -708,6 +779,11 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 
 	if entry == nil {
 		return b.retainUnprovenLocked("the path is not a worktree registered with this repository", nil)
+	}
+	// Nothing is read or removed in a directory that is not the checkout this
+	// attempt created, for example a clone that took the place of a moved one.
+	if err := b.sameCheckoutLocked(ctx); err != nil {
+		return b.retainUnprovenLocked("the directory at this path is not the checkout this attempt created", err)
 	}
 	head, err := m.gitIn(ctx, b.path, "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
 	if err != nil {
@@ -754,7 +830,7 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 	// lock no longer vouches for it: only the marker does. (A replacement that
 	// appears during the removal command itself is outside what a caller that
 	// owns the checkout exclusively can see.)
-	if err := b.stillOursLocked(ctx); err != nil {
+	if err := b.stillOursLocked(ctx, true); err != nil {
 		return b.settleFailureLocked(head, "the registration changed after the unlock; not removing it", err)
 	}
 	if _, err := m.git(ctx, "worktree", "remove", b.path); err != nil {
@@ -764,8 +840,9 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 }
 
 // stillOursLocked reads the registration of b.path again and requires it to be
-// this attempt's. The caller must hold m.mu.
-func (b *BranchWorktree) stillOursLocked(ctx context.Context) error {
+// this attempt's and, when the directory exists, to resolve to the directory
+// registered. The caller must hold m.mu.
+func (b *BranchWorktree) stillOursLocked(ctx context.Context, dirExists bool) error {
 	list, err := b.m.git(ctx, "worktree", "list", "--porcelain")
 	if err != nil {
 		return err
@@ -780,6 +857,9 @@ func (b *BranchWorktree) stillOursLocked(ctx context.Context) error {
 	}
 	if !owned {
 		return errors.New("the registration at the path is not this attempt's any more")
+	}
+	if dirExists {
+		return b.sameCheckoutLocked(ctx)
 	}
 	return nil
 }
@@ -844,11 +924,13 @@ func (b *BranchWorktree) reconcileLocked() (reconcileState, error) {
 		return reconUnproven, errors.New("restore the lock: the registration at the path is not this attempt's any more; not touching it")
 	}
 	if entry.locked {
+		b.unlocked = entry.lockReason != b.lockReason && b.unlocked
 		return reconOwned, nil
 	}
 	if _, err := b.m.git(ctx, "worktree", "lock", "--reason", b.lockReason, b.path); err != nil {
 		return reconOwned, fmt.Errorf("restore the lock: %w", err)
 	}
+	b.unlocked = false
 	return reconOwned, nil
 }
 

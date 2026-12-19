@@ -156,12 +156,17 @@ func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	path := m.NamedWorktreePath(name)
+	// A kept or leased checkout protects its path whether its directory exists
+	// or not.
+	if err := m.protectedLocked(path); err != nil {
+		return "", err
+	}
 	baseRef, err := m.resolveBaseRefLocked(ctx)
 	if err != nil {
 		return "", err
 	}
 
-	path := m.NamedWorktreePath(name)
 	if _, statErr := os.Stat(path); statErr == nil {
 		// A leftover worktree with the same name in this run: start fresh.
 		if err := m.removeLocked(ctx, path); err != nil {
@@ -205,6 +210,12 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	path := m.NamedWorktreePath(name)
+	// Before anything is fetched or any ref moves: a kept or leased checkout
+	// protects its path whether its directory exists or not.
+	if err := m.protectedLocked(path); err != nil {
+		return "", "", err
+	}
 	remoteSHA, err := m.fetchBranchLocked(ctx, branch)
 	if err != nil {
 		return "", "", err
@@ -213,7 +224,6 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 	if err != nil {
 		return "", "", err
 	}
-	path := m.NamedWorktreePath(name)
 	// The branch must be free before any ref moves: also a worktree in the
 	// middle of a detached rebase or bisect started on it holds it.
 	holder, err := m.branchHolderLocked(ctx, parseWorktreeList(list), branch)
