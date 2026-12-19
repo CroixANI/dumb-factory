@@ -197,6 +197,9 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	}
 
 	if run.runErr != nil {
+		if run.notStarted {
+			return nil, &NotStartedError{Err: fmt.Errorf("%s could not be started (log=%s): %w", inv.binary, logPath, run.runErr)}
+		}
 		// If the process exited non-zero but still emitted output, surface
 		// the snippet to aid diagnosis.
 		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)

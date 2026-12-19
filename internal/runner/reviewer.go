@@ -207,6 +207,9 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	}
 
 	if run.runErr != nil {
+		if run.notStarted {
+			return nil, &NotStartedError{Err: fmt.Errorf("reviewer %s could not be started (log=%s): %w", inv.binary, logPath, run.runErr)}
+		}
 		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)
 		return nil, fmt.Errorf("reviewer %s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr)
 	}
