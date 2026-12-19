@@ -1,0 +1,781 @@
+package delivery
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
+)
+
+// These tests run the evidence authorizer on the real GitHub client against a
+// fake gh and on the real record store in a temporary directory. Only gh is
+// faked: its responses follow the GraphQL shapes the adapters decode.
+
+// authGH is a fake gh serving one pull request. Its state changes while the
+// authorizer reads through hook (called before the nth call of a kind) and
+// fail (an error for that call).
+type authGH struct {
+	t  *testing.T
+	mu sync.Mutex
+
+	pr           int
+	head, branch string
+	issue        int
+	refs         []int
+	contenders   []int
+	issueState   string
+	state        string
+	draft        bool
+	mergeable    string
+	labels       []string
+	viewer       github.PRActor
+	author       github.PRActor
+	comments     []github.PRComment
+	events       []github.PRLabelEvent
+
+	calls map[string]int
+	hook  func(kind string, n int)
+	fail  func(kind string, n int) error
+}
+
+// newAuthGH serves the evidence of in.
+func newAuthGH(t *testing.T, in ResumeInput) *authGH {
+	t.Helper()
+	ev, cl := in.Candidate.Evidence, in.Candidate.Claim
+	return &authGH{
+		t: t, pr: ev.Number, head: ev.HeadSHA, branch: ev.HeadRef, issue: cl.IssueNumber, refs: []int{cl.IssueNumber},
+		issueState: "OPEN", state: ev.State, draft: ev.Draft, mergeable: ev.Mergeable, labels: append([]string(nil), ev.Labels...),
+		viewer: ev.Viewer, author: ev.Author, comments: in.History.Comments, events: in.History.LabelEvents,
+		calls: map[string]int{},
+	}
+}
+
+func (g *authGH) set(f func(*authGH)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	f(g)
+}
+
+func (g *authGH) count(kind string) int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.calls[kind]
+}
+
+func (g *authGH) client() *github.Client { return github.NewClient(g.run) }
+
+func actorJSON(a github.PRActor) map[string]any {
+	return map[string]any{"__typename": a.Type, "login": a.Login}
+}
+
+func (g *authGH) run(_ context.Context, args ...string) (string, error) {
+	kind := ""
+	query, number := "", ""
+	for _, a := range args {
+		if q, ok := strings.CutPrefix(a, "query="); ok {
+			query = q
+		}
+		if n, ok := strings.CutPrefix(a, "number="); ok {
+			number = n
+		}
+	}
+	flat := strings.Join(strings.Fields(query), "")
+	switch {
+	case len(args) > 1 && args[0] == "issue" && args[1] == "view":
+		kind = "issue"
+	case strings.Contains(query, "latestOpinionatedReviews"):
+		kind = "eligibility"
+	case strings.Contains(query, "pullRequests(states: OPEN"):
+		kind = "claim"
+	case strings.Contains(query, "issue(number: $number)"):
+		kind = "claim-issue"
+	case strings.Contains(flat, "comments(first:100"):
+		kind = "history"
+	case strings.Contains(flat, "timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:100"):
+		kind = "history-labels"
+	case strings.Contains(flat, "comments(first:1)"):
+		kind = "history-final"
+	default:
+		g.t.Fatalf("unrecognized gh call: %v", args)
+	}
+	g.mu.Lock()
+	g.calls[kind]++
+	n, hook, fail := g.calls[kind], g.hook, g.fail
+	g.mu.Unlock()
+	if hook != nil {
+		hook(kind, n)
+	}
+	if fail != nil {
+		if err := fail(kind, n); err != nil {
+			return "", err
+		}
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	url := fmt.Sprintf("https://github.com/o/r/pull/%d", g.pr)
+	conn := func(nodes ...any) map[string]any {
+		if nodes == nil {
+			nodes = []any{}
+		}
+		return map[string]any{"totalCount": len(nodes), "pageInfo": map[string]any{"hasNextPage": false, "endCursor": nil}, "nodes": nodes}
+	}
+	var resp any
+	switch kind {
+	case "issue":
+		resp = map[string]any{"number": g.issue, "title": "Do X", "body": "issue body", "state": g.issueState, "labels": []any{}, "milestone": nil}
+	case "eligibility":
+		var labels []any
+		for _, l := range g.labels {
+			labels = append(labels, map[string]any{"name": l})
+		}
+		resp = map[string]any{"data": map[string]any{
+			"viewer": actorJSON(g.viewer),
+			"repository": map[string]any{"pullRequest": map[string]any{
+				"number": g.pr, "url": url, "state": g.state, "isDraft": g.draft, "baseRefName": "main",
+				"headRefName": g.branch, "headRefOid": g.head, "isCrossRepository": false,
+				"headRepository": map[string]any{"nameWithOwner": "o/r"}, "author": actorJSON(g.author),
+				"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(), "latestOpinionatedReviews": conn(),
+			}},
+		}}
+	case "claim":
+		refs := func(nums ...int) map[string]any {
+			var nodes []any
+			for _, r := range nums {
+				nodes = append(nodes, map[string]any{"number": r, "repository": map[string]any{"nameWithOwner": "o/r"}})
+			}
+			return conn(nodes...)
+		}
+		var nodes []any
+		if g.state == "OPEN" {
+			nodes = append(nodes, map[string]any{"number": g.pr, "url": url, "body": "", "headRefName": g.branch, "headRefOid": g.head, "closingIssuesReferences": refs(g.refs...)})
+		}
+		for _, c := range g.contenders {
+			nodes = append(nodes, map[string]any{
+				"number": c, "url": fmt.Sprintf("https://github.com/o/r/pull/%d", c), "body": "", "headRefName": "other",
+				"headRefOid": strings.Repeat("c", 40), "closingIssuesReferences": refs(g.issue),
+			})
+		}
+		resp = map[string]any{"data": map[string]any{"repository": map[string]any{"nameWithOwner": "o/r", "pullRequests": conn(nodes...)}}}
+	case "claim-issue":
+		num, _ := json.Number(number).Int64()
+		resp = map[string]any{"data": map[string]any{"repository": map[string]any{"issue": map[string]any{
+			"number": num, "state": g.issueState, "repository": map[string]any{"nameWithOwner": "o/r"},
+		}}}}
+	default:
+		pr := map[string]any{"number": g.pr, "url": url, "headRefOid": g.head, "repository": map[string]any{"nameWithOwner": "o/r"}}
+		var comments, events []any
+		for _, c := range g.comments {
+			edited := any(nil)
+			if c.Edited {
+				edited = c.LastEditedAt.Format(time.RFC3339)
+			}
+			comments = append(comments, map[string]any{
+				"id": c.ID, "body": c.Body, "createdAt": c.CreatedAt.Format(time.RFC3339), "lastEditedAt": edited, "author": actorJSON(c.Author),
+			})
+		}
+		for _, e := range g.events {
+			typ := "LabeledEvent"
+			if e.Removed {
+				typ = "UnlabeledEvent"
+			}
+			events = append(events, map[string]any{
+				"__typename": typ, "id": e.ID, "createdAt": e.CreatedAt.Format(time.RFC3339), "actor": actorJSON(e.Actor), "label": map[string]any{"name": e.Label},
+			})
+		}
+		switch kind {
+		case "history":
+			pr["comments"] = conn(comments...)
+		case "history-labels":
+			pr["timelineItems"] = conn(events...)
+		default:
+			pr["comments"] = map[string]any{"totalCount": len(comments)}
+			pr["timelineItems"] = map[string]any{"totalCount": len(events)}
+		}
+		resp = map[string]any{"data": map[string]any{"viewer": map[string]any{"login": g.viewer.Login}, "repository": map[string]any{"pullRequest": pr}}}
+	}
+	out, err := json.Marshal(resp)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	return string(out), nil
+}
+
+// authLegacy is the legacy #116 pull request at head: request changes of round
+// 1/3 and the automatic handoff after a failed fix, with no review record.
+func authLegacy(head, branch string, issue int) ResumeInput {
+	in := legacyResume(commentHandoff(handoffAuto, legacyReviewBody(1, 3, head, runner.VerdictRequestChanges), legacyEscalationStopped(1, 3, legacyFixFailedText)))
+	moveHead(&in, head)
+	in.Candidate.Evidence.HeadRef, in.Candidate.Claim.HeadRef, in.Candidate.Claim.IssueNumber = branch, branch, issue
+	return in
+}
+
+func authConfig(maxRounds int) *config.Config {
+	return &config.Config{
+		Repo: "o/r", Coder: config.AgentConfig{Provider: "claude"},
+		Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "codex", Model: "m1"}, MaxRounds: maxRounds},
+	}
+}
+
+// authEnv is an authorizer on the real adapters.
+type authEnv struct {
+	t    *testing.T
+	gh   *authGH
+	cfg  *config.Config
+	lock *store.RepoLock
+	recs *store.ReviewRecords
+	auth *ResumeEvidenceAuthorizer
+}
+
+func newAuthEnv(t *testing.T, in ResumeInput) *authEnv {
+	t.Helper()
+	lock, err := store.AcquireRepoLock(t.TempDir(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Release() })
+	recs, err := lock.ReviewRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.Record.Revision > 0 {
+		rec := in.Record
+		rec.Revision = 0
+		if _, err := recs.Save(rec); err != nil {
+			t.Fatalf("save the record: %v", err)
+		}
+	}
+	e := &authEnv{t: t, gh: newAuthGH(t, in), cfg: authConfig(3), lock: lock, recs: recs}
+	e.auth, err = NewResumeEvidenceAuthorizer(e.cfg, e.gh.client(), recs, ResumeTarget{Repo: "o/r", PR: in.Candidate.Number, Head: in.Candidate.Head})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e
+}
+
+func wantAuthRefusal(t *testing.T, err error, code ResumeRefusalCode) {
+	t.Helper()
+	var r *ResumeRefusal
+	if !errors.As(err, &r) || r.Code != code {
+		t.Fatalf("err = %v, want a %s refusal", err, code)
+	}
+}
+
+func wantAuthUnreadable(t *testing.T, err error) {
+	t.Helper()
+	var r *ResumeRefusal
+	if err == nil || errors.As(err, &r) {
+		t.Fatalf("err = %v, want an unreadable state that is no refusal", err)
+	}
+}
+
+func TestEvidenceAuthorizerLegacy116(t *testing.T) {
+	in := authLegacy(handoffHead, "feat/issue-3-x", 3)
+	e := newAuthEnv(t, in)
+	az, err := e.auth.Authorize(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := az.Decision
+	if d.Action != ResumeActionFix || d.Round != 1 || d.MaxRounds != 3 || d.HeadSHA != handoffHead || !d.Legacy || d.Handoff == nil ||
+		d.Review == nil || d.Review.Verdict != runner.VerdictRequestChanges {
+		t.Fatalf("decision = %+v", d)
+	}
+	if az.PRURL != "https://github.com/o/r/pull/116" || az.Branch != "feat/issue-3-x" || az.Issue.Number != 3 || az.Issue.Title != "Do X" || az.Viewer != legacyFactory {
+		t.Fatalf("authorization = %+v", az)
+	}
+	cp := &fakeResumeCheckpoint{}
+	step, err := e.auth.StepInput(az, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if step.Decision.Action != ResumeActionFix || step.PRURL != az.PRURL || step.Branch != az.Branch || step.Issue.Number != 3 || step.Checkpoint != cp {
+		t.Fatalf("step input = %+v", step)
+	}
+	again, err := step.Authorize(context.Background())
+	if err != nil || !sameResumeStep(d, again) {
+		t.Fatalf("revalidation = %+v, %v; want the authorized step", again, err)
+	}
+	// Every decision reads everything fresh and brackets the long reads.
+	if e.gh.count("eligibility") != 4 || e.gh.count("claim") != 2 || e.gh.count("history") != 2 || e.gh.count("issue") != 1 {
+		t.Errorf("reads: %v", e.gh.calls)
+	}
+}
+
+func TestEvidenceAuthorizerRecordBackedSteps(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in     func(*testing.T) ResumeInput
+		action ResumeAction
+		round  int
+	}{
+		"review interrupted":    {atReview, ResumeActionReview, 1},
+		"fix after the comment": {atVerdict, ResumeActionFix, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t, tc.in(t))
+			az, err := e.auth.Authorize(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if az.Decision.Action != tc.action || az.Decision.Round != tc.round || az.Decision.Legacy {
+				t.Fatalf("decision = %+v", az.Decision)
+			}
+		})
+	}
+}
+
+// TestEvidenceAuthorizerNeverFallsBackFromTheRecord pins that a record that
+// cannot be used refuses even when the comments alone would prove the legacy
+// pair, and that a record that appears or is damaged after the first
+// authorization takes the decision away from the comments.
+func TestEvidenceAuthorizerNeverFallsBackFromTheRecord(t *testing.T) {
+	recordFile := func(e *authEnv) string {
+		files, _ := filepath.Glob(filepath.Join(filepath.Dir(e.lock.Path()), store.ReviewRecordsDirName, "*"))
+		if len(files) != 1 {
+			e.t.Fatalf("record files = %v", files)
+		}
+		return files[0]
+	}
+	t.Run("corrupt from the start", func(t *testing.T) {
+		in := authLegacy(handoffHead, "feat/issue-3-x", 3)
+		e := newAuthEnv(t, atVerdict(t))
+		e.gh = newAuthGH(t, in)
+		e.auth, _ = NewResumeEvidenceAuthorizer(e.cfg, e.gh.client(), e.recs, ResumeTarget{Repo: "o/r", PR: 116, Head: handoffHead})
+		if err := os.WriteFile(recordFile(e), []byte("{not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedRecord)
+		if !strings.Contains(err.Error(), "corrupt") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("corrupted after the authorization", func(t *testing.T) {
+		in := atVerdict(t)
+		e := newAuthEnv(t, in)
+		if _, err := e.auth.Authorize(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(recordFile(e), []byte("{not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := e.auth.Revalidate(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedRecord)
+	})
+	t.Run("foreign repository", func(t *testing.T) {
+		e := newAuthEnv(t, atVerdict(t))
+		other, err := store.AcquireRepoLock(t.TempDir(), "o", "other")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = other.Release() })
+		recs, err := other.ReviewRecords()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewResumeEvidenceAuthorizer(e.cfg, e.gh.client(), recs, ResumeTarget{Repo: "o/r", PR: 116, Head: decA}); err == nil {
+			t.Fatal("a record store of another repository was accepted")
+		}
+	})
+	t.Run("missing record is not assumed", func(t *testing.T) {
+		// A pull request with a hold label and neither record nor legacy pair has
+		// no step: the missing record selects the comments, which prove nothing.
+		in := authLegacy(handoffHead, "feat/issue-3-x", 3)
+		in.History.Comments = in.History.Comments[:1]
+		e := newAuthEnv(t, in)
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedHandoff)
+	})
+}
+
+// TestEvidenceAuthorizerRefusesDrift changes the pull request after the first
+// authorization, at the same head, and expects the fresh decision to refuse.
+func TestEvidenceAuthorizerRefusesDrift(t *testing.T) {
+	later := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		change func(*authGH)
+		code   ResumeRefusalCode
+	}{
+		"remote head moved":    {func(g *authGH) { g.head = strings.Repeat("b", 40) }, ResumeRefusedHeadChanged},
+		"human hold beside it": {func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) }, ResumeRefusedAutomationStopped},
+		"closed":               {func(g *authGH) { g.state = "CLOSED" }, ResumeRefusedNotOpen},
+		"merged":               {func(g *authGH) { g.state = "MERGED" }, ResumeRefusedNotOpen},
+		"made Ready":           {func(g *authGH) { g.draft = false }, ResumeRefusedNotDraft},
+		"conflicts":            {func(g *authGH) { g.mergeable = github.MergeableConflicting }, ResumeRefusedConflict},
+		"mergeability unknown": {func(g *authGH) { g.mergeable = github.MergeableUnknown }, ResumeRefusedMergeabilityUnknown},
+		"another branch":       {func(g *authGH) { g.branch = "feat/issue-3-renamed" }, ResumeRefusedBranch},
+		"another account": {func(g *authGH) {
+			g.viewer = github.PRActor{Login: "someone", Type: "User"}
+			g.author = g.viewer
+		}, ResumeRefusedAuthor},
+		"another claimant": {func(g *authGH) { g.contenders = []int{117} }, ResumeRefusedClaim},
+		"closed issue":     {func(g *authGH) { g.issueState = "CLOSED" }, ResumeRefusedClaim},
+		"a later comment": {func(g *authGH) {
+			g.comments = append(g.comments, legacyComment(0, handoffMe, "please wait"))
+			g.comments[len(g.comments)-1].CreatedAt = later
+		}, ResumeRefusedHandoff},
+		"the label was removed and added again": {func(g *authGH) {
+			g.events = append(g.events,
+				labelEvent("LE_2", handoffAuto, handoffBy, later), labelEvent("LE_3", handoffAuto, handoffBy, later.Add(time.Second)))
+			g.events[len(g.events)-2].Removed = true
+		}, ResumeRefusedHandoff},
+		"the hold became a person's": {func(g *authGH) {
+			g.events[0].Actor = handoffMe
+		}, ResumeRefusedHandoff},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+			az, err := e.auth.Authorize(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			e.gh.set(tc.change)
+			d, err := e.auth.Revalidate(context.Background())
+			wantAuthRefusal(t, err, tc.code)
+			if d.Action != "" {
+				t.Errorf("a refused revalidation returned %+v", d)
+			}
+			_ = az
+		})
+	}
+}
+
+// TestEvidenceAuthorizerRefusesAHumanHold adds a person's hold to a pull request
+// the record shows as running, after its first authorization.
+func TestEvidenceAuthorizerRefusesAHumanHold(t *testing.T) {
+	e := newAuthEnv(t, atVerdict(t))
+	if _, err := e.auth.Authorize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.gh.set(func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) })
+	// The hold is lifted only for a proven automatic handoff; a person's label
+	// next to a record that escalated nothing is not one.
+	_, err := e.auth.Revalidate(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedHandoff)
+}
+
+// TestEvidenceAuthorizerRefusesAnotherIssueClaim moves the claim to another
+// issue while the branch, which names none, stays: the binding refuses.
+func TestEvidenceAuthorizerRefusesAnotherIssueClaim(t *testing.T) {
+	e := newAuthEnv(t, authLegacy(handoffHead, "feat/resume-x", 3))
+	if _, err := e.auth.Authorize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.gh.set(func(g *authGH) { g.refs = []int{4}; g.issue = 4 })
+	_, err := e.auth.Revalidate(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedClaim)
+	if !strings.Contains(err.Error(), "changed since the authorization") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestEvidenceAuthorizerBudgetAndReviewer(t *testing.T) {
+	t.Run("budget lowered after the authorization", func(t *testing.T) {
+		e := newAuthEnv(t, atVerdict(t))
+		if _, err := e.auth.Authorize(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		e.cfg.Reviewer.MaxRounds = 1
+		_, err := e.auth.Revalidate(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedRounds)
+	})
+	t.Run("lower budget is applied to the first decision", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.cfg.Reviewer.MaxRounds = 2
+		az, err := e.auth.Authorize(context.Background())
+		if err != nil || az.Decision.MaxRounds != 2 || az.Decision.RecordedMax != 3 {
+			t.Fatalf("decision = %+v, %v", az.Decision, err)
+		}
+	})
+	t.Run("no reviewer", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.cfg.Reviewer = nil
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedReviewer)
+		if e.gh.count("eligibility") != 0 {
+			t.Error("a read ran without a reviewer")
+		}
+	})
+}
+
+// TestEvidenceAuthorizerBracketsLongReads changes the pull request between the
+// two eligibility reads of one decision: the reads are no snapshot, so they are
+// repeated and the decision uses the settled state.
+func TestEvidenceAuthorizerBracketsLongReads(t *testing.T) {
+	t.Run("a hold that lands during the reads", func(t *testing.T) {
+		e := newAuthEnv(t, atVerdict(t))
+		e.gh.hook = func(kind string, n int) {
+			if kind == "history" && n == 1 {
+				e.gh.set(func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) })
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedHandoff)
+		if e.gh.count("history") != 2 {
+			t.Errorf("history reads = %d, want the whole read repeated once", e.gh.count("history"))
+		}
+	})
+	t.Run("a pull request that never settles", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.hook = func(kind string, _ int) {
+			if kind == "history" {
+				e.gh.set(func(g *authGH) { g.draft = !g.draft })
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthUnreadable(t, err)
+		if !errors.Is(err, errResumeUnstable) || e.gh.count("history") != resumeSnapshotAttempts {
+			t.Errorf("err = %v after %d history reads", err, e.gh.count("history"))
+		}
+	})
+	t.Run("mergeability settling is not drift", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.set(func(g *authGH) { g.mergeable = github.MergeableUnknown })
+		e.gh.hook = func(kind string, _ int) {
+			if kind == "history" {
+				e.gh.set(func(g *authGH) { g.mergeable = github.MergeableClean })
+			}
+		}
+		if _, err := e.auth.Authorize(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if e.gh.count("history") != 1 {
+			t.Errorf("history reads = %d", e.gh.count("history"))
+		}
+	})
+	t.Run("head moved between the reads", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.hook = func(kind string, _ int) {
+			if kind == "history" {
+				e.gh.set(func(g *authGH) { g.head = strings.Repeat("b", 40) })
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedHeadChanged)
+	})
+}
+
+func TestEvidenceAuthorizerCancellation(t *testing.T) {
+	// Each case cancels at the start of the nth call of a kind, so the answer
+	// that call still gives must not become a decision.
+	for name, at := range map[string]struct {
+		kind string
+		n    int
+	}{
+		"first eligibility": {"eligibility", 1}, "claim": {"claim", 1}, "history": {"history", 1},
+		"history closing read": {"history-final", 1}, "final eligibility": {"eligibility", 2}, "issue": {"issue", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			e.gh.hook = func(kind string, n int) {
+				if kind == at.kind && n == at.n {
+					cancel()
+				}
+			}
+			az, err := e.auth.Authorize(ctx)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("err = %v, want the cancellation", err)
+			}
+			var r *ResumeRefusal
+			if errors.As(err, &r) || az.Decision.Action != "" {
+				t.Fatalf("a canceled read produced %+v / %v", az, err)
+			}
+			if e.auth.binding() != nil {
+				t.Error("a canceled authorization bound the target")
+			}
+		})
+	}
+	t.Run("before any read", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		if _, err := e.auth.Authorize(ctx); !errors.Is(err, context.Canceled) || e.gh.count("eligibility") != 0 {
+			t.Fatalf("err = %v, reads = %v", err, e.gh.calls)
+		}
+	})
+	t.Run("a canceled read is never counted as unreadable", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.auth.maxUnreadable = 1
+		ctx, cancel := context.WithCancel(context.Background())
+		e.gh.fail = func(string, int) error { cancel(); return context.Canceled }
+		_, err := e.auth.Authorize(ctx)
+		wantAuthUnreadable(t, err)
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err = %v", err)
+		}
+	})
+}
+
+func TestEvidenceAuthorizerReadErrors(t *testing.T) {
+	t.Run("transient failures are retried by the caller and then final", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.auth.maxUnreadable = 3
+		e.gh.fail = func(kind string, _ int) error {
+			if kind == "history" {
+				return errors.New("gh: connection reset")
+			}
+			return nil
+		}
+		for i := 1; i < 3; i++ {
+			_, err := e.auth.Authorize(context.Background())
+			wantAuthUnreadable(t, err)
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedEvidence)
+		if !strings.Contains(err.Error(), "unreadable for 3 consecutive reads") {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("a good read ends the run of failures", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.auth.maxUnreadable = 3
+		down := true
+		e.gh.fail = func(kind string, _ int) error {
+			if down && kind == "claim" {
+				return errors.New("gh: timeout")
+			}
+			return nil
+		}
+		for i := 0; i < 2; i++ {
+			_, err := e.auth.Authorize(context.Background())
+			wantAuthUnreadable(t, err)
+		}
+		down = false
+		if _, err := e.auth.Authorize(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		down = true
+		for i := 0; i < 2; i++ {
+			_, err := e.auth.Revalidate(context.Background())
+			wantAuthUnreadable(t, err)
+		}
+	})
+	t.Run("a failed read of the issue", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.fail = func(kind string, _ int) error {
+			if kind == "issue" {
+				return errors.New("gh: not found")
+			}
+			return nil
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthUnreadable(t, err)
+		if _, err := e.auth.Revalidate(context.Background()); err == nil {
+			t.Error("a target whose first authorization failed was revalidated")
+		}
+	})
+}
+
+func TestEvidenceAuthorizerClassify(t *testing.T) {
+	e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+	for name, tc := range map[string]struct {
+		err  error
+		code ResumeRefusalCode // empty: unreadable
+	}{
+		"head mismatch": {fmt.Errorf("x: %w", &github.HeadMismatchError{URL: "u", Published: "a", Local: "b"}), ResumeRefusedHeadChanged},
+		"not open":      {&github.PRNotOpenError{URL: "u", State: "MERGED"}, ResumeRefusedNotOpen},
+		"contended":     {&github.ClaimContendedError{Issue: 3, Numbers: []int{9}}, ResumeRefusedClaim},
+		"unverified":    {fmt.Errorf("closed: %w", github.ErrUnverifiedClaim), ResumeRefusedClaim},
+		"unsupported":   {fmt.Errorf("x: %w", github.ErrUnsupported), ResumeRefusedEvidence},
+		"incomplete":    {fmt.Errorf("x: %w", github.ErrIncomplete), ""},
+		"inconsistent":  {fmt.Errorf("x: %w", github.ErrInconsistent), ""},
+		"gh failed":     {errors.New("exit status 1"), ""},
+		"timeout":       {context.DeadlineExceeded, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := e.auth.classify(context.Background(), "x", tc.err)
+			if tc.code == "" {
+				wantAuthUnreadable(t, err)
+				return
+			}
+			wantAuthRefusal(t, err, tc.code)
+			if strings.Contains(err.Error(), "exit status") || strings.Contains(err.Error(), "u ") {
+				t.Errorf("refusal repeats the cause: %v", err)
+			}
+		})
+	}
+}
+
+func TestEvidenceAuthorizerBindingAndStepInput(t *testing.T) {
+	e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+	if _, err := e.auth.Revalidate(context.Background()); err == nil {
+		t.Fatal("revalidation before the authorization decided")
+	} else {
+		wantAuthRefusal(t, err, ResumeRefusedEvidence)
+	}
+	az, err := e.auth.Authorize(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := &fakeResumeCheckpoint{}
+	for name, mutate := range map[string]func(*ResumeAuthorization){
+		"another branch":  func(a *ResumeAuthorization) { a.Branch = "feat/other" },
+		"another issue":   func(a *ResumeAuthorization) { a.Issue.Number = 4 },
+		"another pull":    func(a *ResumeAuthorization) { a.PRURL = "https://github.com/o/r/pull/117" },
+		"another account": func(a *ResumeAuthorization) { a.Viewer = handoffMe },
+		"another head":    func(a *ResumeAuthorization) { a.Decision.HeadSHA = strings.Repeat("b", 40) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := az
+			mutate(&bad)
+			if _, err := e.auth.StepInput(bad, cp); err == nil {
+				t.Error("an authorization that does not match the verified claim became a step input")
+			}
+		})
+	}
+	if _, err := e.auth.StepInput(az, nil); err == nil {
+		t.Error("a step input without a checkpoint")
+	}
+	// The first authorization stays authoritative for a later Authorize.
+	e.gh.set(func(g *authGH) { g.branch = "feat/issue-3-other" })
+	_, err = e.auth.Authorize(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedBranch)
+}
+
+func TestNewResumeEvidenceAuthorizerValidates(t *testing.T) {
+	e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+	target := ResumeTarget{Repo: "o/r", PR: 116, Head: handoffHead}
+	gh := e.gh.client()
+	for name, tc := range map[string]struct {
+		cfg    *config.Config
+		gh     *github.Client
+		recs   *store.ReviewRecords
+		target ResumeTarget
+	}{
+		"no config":      {nil, gh, e.recs, target},
+		"no client":      {e.cfg, nil, e.recs, target},
+		"no records":     {e.cfg, gh, nil, target},
+		"other repo":     {e.cfg, gh, e.recs, ResumeTarget{Repo: "o/x", PR: 116, Head: handoffHead}},
+		"no repo":        {e.cfg, gh, e.recs, ResumeTarget{PR: 116, Head: handoffHead}},
+		"bad number":     {e.cfg, gh, e.recs, ResumeTarget{Repo: "o/r", Head: handoffHead}},
+		"abbreviated":    {e.cfg, gh, e.recs, ResumeTarget{Repo: "o/r", PR: 116, Head: "aaaaaaa"}},
+		"branch as head": {e.cfg, gh, e.recs, ResumeTarget{Repo: "o/r", PR: 116, Head: "main"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if a, err := NewResumeEvidenceAuthorizer(tc.cfg, tc.gh, tc.recs, tc.target); err == nil || a != nil {
+				t.Errorf("accepted: %v", err)
+			}
+		})
+	}
+	// The observed head may come in upper case; every read uses it lower case.
+	upper := ResumeTarget{Repo: "O/R", PR: 116, Head: strings.ToUpper(handoffHead)}
+	a, err := NewResumeEvidenceAuthorizer(e.cfg, gh, e.recs, upper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Authorize(context.Background()); err != nil {
+		t.Fatalf("upper-case target: %v", err)
+	}
+}

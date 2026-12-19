@@ -1,0 +1,435 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/store"
+)
+
+// ResumeRefusedReviewer means no reviewer is configured, so no automated review
+// can be continued. The code is stable.
+const ResumeRefusedReviewer ResumeRefusalCode = "reviewer"
+
+// Bounds of the evidence authorizer.
+const (
+	// resumeSnapshotAttempts bounds the reads of one decision when the pull
+	// request changes while its evidence is read.
+	resumeSnapshotAttempts = 3
+	// resumeMaxUnreadable is how many consecutive unreadable results turn into a
+	// final refusal. A read failure carries no proof of being permanent (a
+	// history beyond the bounds of the adapter looks like a truncated page), so a
+	// caller that repeats an unreadable state, as ResumeStep does while a quota
+	// pause ends, stops after this many reads in a row.
+	resumeMaxUnreadable = 20
+)
+
+// errResumeUnstable reports that the pull request changed while its evidence was
+// read, so the reads do not form one snapshot. It is not a refusal.
+var errResumeUnstable = errors.New("the pull request changed while its evidence was read")
+
+// ResumeEvidence is the read-only GitHub side of the authorizer; *github.Client
+// satisfies it. Nothing in it writes.
+type ResumeEvidence interface {
+	FetchPREligibilityEvidence(ctx context.Context, repo string, number int) (github.PREligibilityEvidence, error)
+	VerifyPRIssueClaim(ctx context.Context, repo string, number int, wantHead string) (github.PRIssueClaim, error)
+	FetchPRHistory(ctx context.Context, repo string, number int, wantHead string) (github.PRHistory, error)
+	GetIssue(ctx context.Context, owner, repo string, number int) (github.Issue, error)
+}
+
+// ResumeRecordReader is the read-only record side of the authorizer;
+// *store.ReviewRecords satisfies it. It must be the store of Repository().
+type ResumeRecordReader interface {
+	Repository() string
+	Load(pr int) (store.ReviewRecord, error)
+}
+
+// ResumeTarget is the pull request the operator authorized: its repository, its
+// number and the full head commit the operator observed. Every read of the
+// authorizer is bound to all three.
+type ResumeTarget struct {
+	Repo string
+	PR   int
+	Head string
+}
+
+// ResumeAuthorization is the initial decision with the identity it is bound to:
+// the pull request URL, its head branch, the issue of its verified claim (with
+// the issue text, which is data for the prompt) and the authenticated account.
+type ResumeAuthorization struct {
+	Decision ResumeDecision
+	PRURL    string
+	Branch   string
+	Issue    github.Issue
+	Viewer   github.PRActor
+}
+
+// resumeBinding is what the first authorization fixed and every later read must
+// still show.
+type resumeBinding struct {
+	viewer github.PRActor
+	url    string
+	branch string
+	issue  int
+}
+
+// ResumeEvidenceAuthorizer is the read-only authorizer of one explicit resume:
+// it reads fresh evidence for one operator-authorized target, decides with
+// DecideResume and binds the result to what it read. Authorize makes the initial
+// decision and StepInput turns it into the input of ResumeStep; Revalidate is
+// the ResumeAuthorizer of that step. It writes nothing, starts no harness and
+// does not change the decision policy. It is safe for concurrent use.
+//
+// One decision reads, in this order: the eligibility evidence, the issue claim
+// at the observed head, the complete history, the review record and the
+// eligibility evidence again. The two eligibility reads bracket the long ones:
+// a head, a branch, a label, a Draft or open state, a fork flag or an account
+// that differs between them means the reads are no snapshot, and the whole
+// read is repeated (a bounded number of times, then an unreadable state). The
+// decision uses the last, freshest evidence, so holds, review requests and
+// mergeability are as recent as the read gets. The record is read after the
+// history, so every effect the history shows has its intent in the record.
+//
+// A head other than the observed one refuses (head-changed) wherever it shows;
+// the authorizer never decides for another head. Once an authorization
+// succeeded, the authenticated account, the pull request URL, its branch and
+// the issue of its claim are fixed: a later read that shows another one refuses
+// instead of authorizing a different pull request. The record is never assumed:
+// only a missing record selects the legacy comments (DecideResume), and a record
+// that cannot be read, a corrupt, foreign or unsupported one included, refuses
+// and never falls back to comments.
+//
+// Errors: a *ResumeRefusal is final (ResumeStep does not retry it). Anything
+// else means the state could not be read (a failed gh call, an incomplete,
+// inconsistent or unstable read, a canceled context), which fails closed and
+// which ResumeStep retries while a quota pause ends. Typed permanent GitHub
+// conditions (a moved head, a closed pull request, a contended or unverified
+// claim, an unsupported host) are refusals, and so is an unreadable state that
+// repeated resumeMaxUnreadable times in a row. A canceled context never
+// becomes a refusal and returns no decision.
+type ResumeEvidenceAuthorizer struct {
+	cfg     *config.Config
+	gh      ResumeEvidence
+	records ResumeRecordReader
+	target  ResumeTarget
+	// maxUnreadable is resumeMaxUnreadable; tests lower it.
+	maxUnreadable int
+
+	mu         sync.Mutex
+	bound      *resumeBinding
+	unreadable int
+}
+
+// NewResumeEvidenceAuthorizer returns the production authorizer on the real
+// GitHub client and the record store of the repository this process owns. The
+// store must belong to the target repository.
+func NewResumeEvidenceAuthorizer(cfg *config.Config, gh *github.Client, records *store.ReviewRecords, target ResumeTarget) (*ResumeEvidenceAuthorizer, error) {
+	if gh == nil || records == nil {
+		return nil, errors.New("resume authorizer: the GitHub client and the record store are required")
+	}
+	return newResumeEvidenceAuthorizer(cfg, gh, records, target)
+}
+
+func newResumeEvidenceAuthorizer(cfg *config.Config, gh ResumeEvidence, records ResumeRecordReader, target ResumeTarget) (*ResumeEvidenceAuthorizer, error) {
+	owner, name, ok := strings.Cut(target.Repo, "/")
+	switch {
+	case cfg == nil || gh == nil || records == nil:
+		return nil, errors.New("resume authorizer: the configuration, the GitHub reads and the records are required")
+	case !ok || owner == "" || name == "" || strings.Contains(name, "/") || !strings.EqualFold(target.Repo, cfg.Repo):
+		return nil, errors.New("resume authorizer: the target is not the configured repository")
+	case target.PR <= 0:
+		return nil, errors.New("resume authorizer: the pull request number is not positive")
+	case !git.IsCommitID(strings.ToLower(target.Head)):
+		return nil, errors.New("resume authorizer: the target head is not a full commit")
+	case !strings.EqualFold(records.Repository(), target.Repo):
+		return nil, errors.New("resume authorizer: the record store belongs to another repository")
+	}
+	target.Head = strings.ToLower(target.Head)
+	return &ResumeEvidenceAuthorizer{cfg: cfg, gh: gh, records: records, target: target, maxUnreadable: resumeMaxUnreadable}, nil
+}
+
+// Authorize reads fresh evidence and returns the initial decision with the
+// identity it is bound to. The first success fixes the binding; a later call
+// must show the same identity. It also reads the issue of the claim, which must
+// be that claim's open issue.
+func (a *ResumeEvidenceAuthorizer) Authorize(ctx context.Context) (ResumeAuthorization, error) {
+	return a.authorize(ctx, true)
+}
+
+// Revalidate is a ResumeAuthorizer: a fresh decision for the authorized target,
+// refused when the identity of the first authorization changed. It fails closed
+// (a refusal, not a decision) before Authorize succeeded.
+func (a *ResumeEvidenceAuthorizer) Revalidate(ctx context.Context) (ResumeDecision, error) {
+	if a.binding() == nil {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedEvidence, "the target was not authorized before it was revalidated")
+	}
+	az, err := a.authorize(ctx, false)
+	if err != nil {
+		return ResumeDecision{}, err
+	}
+	return az.Decision, nil
+}
+
+// StepInput returns the input of ResumeStep for az, which must be an
+// authorization of this authorizer: the pull request, branch, issue and account
+// must be the bound ones and the decision must be for the authorized head. Its
+// Authorize is Revalidate.
+func (a *ResumeEvidenceAuthorizer) StepInput(az ResumeAuthorization, checkpoint ResumeCheckpoint) (ResumeStepInput, error) {
+	b := a.binding()
+	switch {
+	case checkpoint == nil:
+		return ResumeStepInput{}, errors.New("resume authorizer: a checkpoint is required")
+	case b == nil || az.PRURL != b.url || az.Branch != b.branch || az.Issue.Number != b.issue || az.Viewer != b.viewer:
+		return ResumeStepInput{}, errors.New("resume authorizer: the authorization is not the one this authorizer bound")
+	case !strings.EqualFold(az.Decision.HeadSHA, a.target.Head):
+		return ResumeStepInput{}, errors.New("resume authorizer: the decision is not for the authorized head")
+	}
+	issue := az.Issue
+	return ResumeStepInput{
+		Decision: az.Decision, PRURL: az.PRURL, Branch: az.Branch, Issue: &issue,
+		Authorize: a.Revalidate, Checkpoint: checkpoint,
+	}, nil
+}
+
+func (a *ResumeEvidenceAuthorizer) binding() *resumeBinding {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.bound
+}
+
+// resumeSnapshot is one bracketed read.
+type resumeSnapshot struct {
+	ev      github.PREligibilityEvidence
+	claim   github.PRIssueClaim
+	history github.PRHistory
+	record  store.ReviewRecord
+	recErr  error
+}
+
+func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool) (ResumeAuthorization, error) {
+	if err := ctx.Err(); err != nil {
+		return ResumeAuthorization{}, err
+	}
+	if !reviewEnabled(a.cfg) {
+		return ResumeAuthorization{}, resumeRefuse(ResumeRefusedReviewer, "no reviewer is configured")
+	}
+	maxRounds := a.cfg.Reviewer.EffectiveMaxRounds()
+
+	snap, err := a.snapshot(ctx)
+	if err = a.account(ctx, err); err != nil {
+		return ResumeAuthorization{}, err
+	}
+	if err := a.checkBinding(snap); err != nil {
+		return ResumeAuthorization{}, err
+	}
+	d, err := DecideResume(ResumeInput{
+		Candidate: ResumeCandidate{Repo: a.target.Repo, Number: a.target.PR, Head: a.target.Head, Evidence: snap.ev, Claim: snap.claim},
+		History:   snap.history, Record: snap.record, RecordErr: snap.recErr, ConfiguredMaxRounds: maxRounds,
+	})
+	if err != nil {
+		return ResumeAuthorization{}, a.final(ctx, err)
+	}
+	az := ResumeAuthorization{Decision: d, PRURL: snap.ev.URL, Branch: snap.ev.HeadRef, Viewer: snap.ev.Viewer}
+	if withIssue {
+		owner, name, _ := strings.Cut(a.target.Repo, "/")
+		issue, err := a.gh.GetIssue(ctx, owner, name, snap.claim.IssueNumber)
+		if err != nil {
+			return ResumeAuthorization{}, a.account(ctx, a.classify(ctx, "the issue of the claim", err))
+		}
+		if issue.Number != snap.claim.IssueNumber || !strings.EqualFold(issue.State, "OPEN") {
+			return ResumeAuthorization{}, a.final(ctx, resumeRefuse(ResumeRefusedClaim, "the issue of the claim is not the open issue it names"))
+		}
+		az.Issue = issue
+	}
+	if err := ctx.Err(); err != nil {
+		return ResumeAuthorization{}, err
+	}
+	if err := a.bind(snap); err != nil {
+		return ResumeAuthorization{}, a.final(ctx, err)
+	}
+	a.mu.Lock()
+	a.unreadable = 0
+	a.mu.Unlock()
+	return az, nil
+}
+
+// final returns a decision-level refusal, or the cancellation that outranks it.
+func (a *ResumeEvidenceAuthorizer) final(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	a.mu.Lock()
+	a.unreadable = 0
+	a.mu.Unlock()
+	return err
+}
+
+// snapshot reads the bracketed evidence, repeating the whole read a bounded
+// number of times when the pull request changes meanwhile.
+func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context) (resumeSnapshot, error) {
+	for attempt := 1; ; attempt++ {
+		snap, err := a.read(ctx)
+		if errors.Is(err, errResumeUnstable) && attempt < resumeSnapshotAttempts && ctx.Err() == nil {
+			continue
+		}
+		return snap, err
+	}
+}
+
+func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, error) {
+	t := a.target
+	first, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
+	if err != nil {
+		return resumeSnapshot{}, a.classify(ctx, "the eligibility evidence", err)
+	}
+	if err := a.sameHead(ctx, first.HeadSHA); err != nil {
+		return resumeSnapshot{}, err
+	}
+	claim, err := a.gh.VerifyPRIssueClaim(ctx, t.Repo, t.PR, t.Head)
+	if err != nil {
+		return resumeSnapshot{}, a.classify(ctx, "the issue claim", err)
+	}
+	history, err := a.gh.FetchPRHistory(ctx, t.Repo, t.PR, t.Head)
+	if err != nil {
+		return resumeSnapshot{}, a.classify(ctx, "the history", err)
+	}
+	rec, recErr := a.records.Load(t.PR)
+	if err := ctx.Err(); err != nil {
+		return resumeSnapshot{}, err
+	}
+	last, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
+	if err != nil {
+		return resumeSnapshot{}, a.classify(ctx, "the eligibility evidence", err)
+	}
+	if err := a.sameHead(ctx, last.HeadSHA); err != nil {
+		return resumeSnapshot{}, err
+	}
+	if !sameResumeAnchor(first, last) {
+		return resumeSnapshot{}, errResumeUnstable
+	}
+	return resumeSnapshot{ev: last, claim: claim, history: history, record: rec, recErr: recErr}, nil
+}
+
+// sameHead refuses a head other than the observed one.
+func (a *ResumeEvidenceAuthorizer) sameHead(ctx context.Context, head string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !strings.EqualFold(head, a.target.Head) {
+		return resumeRefuse(ResumeRefusedHeadChanged, "head moved since it was observed")
+	}
+	return nil
+}
+
+// sameResumeAnchor reports whether two reads of the evidence describe the same
+// pull request state apart from what the final read may legitimately settle:
+// mergeability, review requests and reviews.
+func sameResumeAnchor(x, y github.PREligibilityEvidence) bool {
+	norm := func(e github.PREligibilityEvidence) github.PREligibilityEvidence {
+		labels := make([]string, len(e.Labels))
+		for i, l := range e.Labels {
+			labels[i] = strings.ToLower(l)
+		}
+		slices.Sort(labels)
+		e.Labels, e.Mergeable, e.ReviewRequests, e.Reviews = labels, "", nil, nil
+		return e
+	}
+	a, b := norm(x), norm(y)
+	return slices.Equal(a.Labels, b.Labels) && a.Repo == b.Repo && a.URL == b.URL && a.Number == b.Number &&
+		a.Viewer == b.Viewer && a.Author == b.Author && a.State == b.State && a.Draft == b.Draft &&
+		a.BaseRef == b.BaseRef && a.HeadRef == b.HeadRef && strings.EqualFold(a.HeadSHA, b.HeadSHA) &&
+		a.CrossRepository == b.CrossRepository && a.HeadRepo == b.HeadRepo
+}
+
+// classify turns a failed read into a final refusal, for the conditions the
+// adapters type, or into the unreadable state that a caller may retry. The
+// refusal wording is fixed: it never repeats a message of gh.
+func (a *ResumeEvidenceAuthorizer) classify(ctx context.Context, what string, err error) error {
+	var (
+		moved     *github.HeadMismatchError
+		notOpen   *github.PRNotOpenError
+		contended *github.ClaimContendedError
+	)
+	switch {
+	case ctx.Err() != nil:
+		return fmt.Errorf("read %s: %w", what, ctx.Err())
+	case errors.As(err, &moved):
+		return resumeRefuse(ResumeRefusedHeadChanged, "head moved since it was observed")
+	case errors.As(err, &notOpen):
+		return resumeRefuse(ResumeRefusedNotOpen, "pull request is not open")
+	case errors.As(err, &contended), errors.Is(err, github.ErrUnverifiedClaim):
+		return resumeRefuse(ResumeRefusedClaim, "issue claim is not verified")
+	case errors.Is(err, github.ErrUnsupported):
+		return resumeRefuse(ResumeRefusedEvidence, "the host cannot read the evidence this resume needs")
+	}
+	return fmt.Errorf("read %s of the pull request: %w", what, err)
+}
+
+// account counts consecutive unreadable results and makes the last one of a
+// long run final. A cancellation, a refusal and a success are not counted, and
+// the last two end the run.
+func (a *ResumeEvidenceAuthorizer) account(ctx context.Context, err error) error {
+	var refusal *ResumeRefusal
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case err == nil || errors.As(err, &refusal):
+		a.unreadable = 0
+		return err
+	case ctx.Err() != nil:
+		return err
+	}
+	a.unreadable++
+	if a.unreadable < a.maxUnreadable {
+		return err
+	}
+	r := resumeRefuse(ResumeRefusedEvidence, "the evidence stayed unreadable for %d consecutive reads", a.unreadable)
+	switch {
+	case errors.Is(err, github.ErrIncomplete):
+		r.Err = github.ErrIncomplete
+	case errors.Is(err, github.ErrInconsistent):
+		r.Err = github.ErrInconsistent
+	case errors.Is(err, errResumeUnstable):
+		r.Err = errResumeUnstable
+	}
+	return r
+}
+
+// checkBinding refuses a read of another account, pull request URL, branch or
+// issue than the ones the first authorization fixed.
+func (a *ResumeEvidenceAuthorizer) checkBinding(s resumeSnapshot) error {
+	b := a.binding()
+	if b == nil {
+		return nil
+	}
+	switch {
+	case s.ev.Viewer != b.viewer:
+		return resumeRefuse(ResumeRefusedAuthor, "the authenticated account changed since the authorization")
+	case s.ev.URL != b.url:
+		return resumeRefuse(ResumeRefusedIdentity, "the pull request URL changed since the authorization")
+	case s.ev.HeadRef != b.branch:
+		return resumeRefuse(ResumeRefusedBranch, "the head branch changed since the authorization")
+	case s.claim.IssueNumber != b.issue:
+		return resumeRefuse(ResumeRefusedClaim, "the issue claim changed since the authorization")
+	}
+	return nil
+}
+
+// bind fixes the binding on the first success; a concurrent success must agree.
+func (a *ResumeEvidenceAuthorizer) bind(s resumeSnapshot) error {
+	a.mu.Lock()
+	if a.bound == nil {
+		a.bound = &resumeBinding{viewer: s.ev.Viewer, url: s.ev.URL, branch: s.ev.HeadRef, issue: s.claim.IssueNumber}
+		a.mu.Unlock()
+		return nil
+	}
+	a.mu.Unlock()
+	return a.checkBinding(s)
+}
