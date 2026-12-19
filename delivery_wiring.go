@@ -1,9 +1,26 @@
 package main
 
 import (
+	"log/slog"
+
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/factory"
+	"dumb-factory/internal/store"
 )
+
+// openReviewRecords returns the interim review record store of the repository
+// the held lock owns, for delivery to checkpoint ordinary issue reviews. It
+// returns nil, after one warning, when the store cannot be opened: reviews
+// then run without durable records, exactly as they did before.
+func openReviewRecords(logger *slog.Logger, lock *store.RepoLock) *store.ReviewRecords {
+	records, err := lock.ReviewRecords()
+	if err != nil {
+		logger.Warn("review checkpointing unavailable; reviews run without durable records",
+			"repo", lock.Repository(), "err", err)
+		return nil
+	}
+	return records
+}
 
 // workResult maps the outcome of a delivered Issue to the scheduler's
 // equivalent. Delivery cannot import factory, so the mapping lives here and

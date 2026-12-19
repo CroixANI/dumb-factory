@@ -23,6 +23,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/store"
 )
 
 // Result is the terminal state of one Issue run.
@@ -93,6 +94,9 @@ type Options struct {
 	Logger *slog.Logger
 	// Telemetry records runs; nil disables recording.
 	Telemetry *Telemetry
+	// ReviewRecords stores the interim records of ordinary issue reviews. The
+	// caller owns it through the repository lock; nil disables them.
+	ReviewRecords *store.ReviewRecords
 }
 
 // Delivery runs the delivery scenarios over shared dependencies. Its methods
@@ -137,6 +141,7 @@ func New(opts Options) *Delivery {
 		registry:   registry,
 		gate:       gate,
 		revalidate: githubIssueRevalidator(owner, repo),
+		records:    opts.ReviewRecords,
 	}
 	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Worktrees, logger, gate)
 	repair.tele = opts.Telemetry
