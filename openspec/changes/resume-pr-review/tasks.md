@@ -7,7 +7,7 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 - [x] 1.1 Add bounded GitHub history and eligibility reads. Test pagination, missing pages, ownership, forks, duplicate claims, holds, conflicts and unknown mergeability with fake gh responses.
 - [x] 1.2 Parse legacy review and escalation pairs. Test a sanitized #116 fixture, edited comments, mismatched SHAs, spoofed authors and exhausted rounds. Blocked by 1.1.
 - [x] 1.3 Add versioned private per-PR records under repository ownership and document their lifetime. Test atomic replacement, corruption, isolation and retention with temporary directories. Blocked by the repository lock in progress-and-cost-dashboard.
-- [ ] 1.4 Record normal review phases, effect markers and confirmations. Inject failures around comments, pushes and promotion and verify ordinary review stays bounded. Blocked by 1.3. Partial (R23g): the ordinary issue review writes interim round-start and verdict records and retires them on Ready, merge or closure; effect markers, intent and confirmations around comments, pushes, labels and promotion are still open.
+- [ ] 1.4 Record normal review phases, effect markers and confirmations. Inject failures around comments, pushes and promotion and verify ordinary review stays bounded. Blocked by 1.3. Partial (R23g, R23h): the ordinary issue review writes interim round-start and verdict records and retires them on Ready, merge or closure, and saves the intent of each review and escalation comment before posting it and its comment ID after one bounded verified read finds the marker; intent and confirmations around pushes, labels and promotion are still open, and the records stay interim.
 
 ## 2. Targeted continuation
 

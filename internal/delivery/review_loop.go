@@ -231,7 +231,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		l.checkpoint.verdictReached(round, maxRounds, headSHA, provider, model, res)
 
 		body := formatReviewComment(round, maxRounds, provider, model, headSHA, res.Verdict, res.Summary, res.Comments)
-		if err := l.comment(ctx, l.repo, l.prURL, body); err != nil {
+		if err := l.postComment(ctx, ReviewMarkerReview, round, body); err != nil {
 			if ctx.Err() != nil {
 				return reviewCanceled
 			}
@@ -631,6 +631,22 @@ func reviewFixResume(publishedSHA string) string {
 		"- Finish addressing the reviewer findings above, rerun every required check and commit, then return the structured JSON response.\n"
 }
 
+// postComment posts the visible text of the review or escalation comment of
+// round once and returns the error of that one post. A checkpoint with comment
+// reads saves the intent first (unless the factory's head has moved past the
+// recorded one), marks the comment invisibly and confirms it by
+// one bounded read afterwards; without one the text is posted as it is. The
+// confirmation never changes the result and a post is never repeated.
+func (l *reviewLoop) postComment(ctx context.Context, kind ReviewMarkerKind, round int, visible string) error {
+	if l.conflicts != nil {
+		l.checkpoint.observeHead(l.conflicts.expectedHead)
+	}
+	body, pending := l.checkpoint.commentIntent(kind, round, visible)
+	err := l.comment(ctx, l.repo, l.prURL, body)
+	l.checkpoint.commentPosted(ctx, pending, err)
+	return err
+}
+
 // escalate posts an escalation note, applies the automation-stopped label on
 // a best-effort basis, and leaves the PR as a Draft.
 func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
@@ -650,7 +666,7 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
 		round, maxRounds, reason, automationStoppedLabel)
 	if ctx.Err() == nil {
-		if err := l.comment(ctx, l.repo, l.prURL, note); err != nil {
+		if err := l.postComment(ctx, ReviewMarkerEscalation, round, note); err != nil {
 			if l.handedOff() && errors.Is(err, context.Canceled) {
 				return reviewCanceled
 			}
