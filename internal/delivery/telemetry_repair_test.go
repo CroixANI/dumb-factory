@@ -39,7 +39,7 @@ func TestRepairRunTerminalStatus(t *testing.T) {
 	}
 	env := startTeleEnv(t, 2, nil)
 	for _, tc := range cases {
-		snap := runner.PRSnapshot{URL: "https://github.com/o/r/pull/9", HeadRefName: "feat/issue-" + strconv.Itoa(tc.issue) + "-x"}
+		snap := github.PRSnapshot{URL: "https://github.com/o/r/pull/9", HeadRefName: "feat/issue-" + strconv.Itoa(tc.issue) + "-x"}
 		tr := env.tele.beginRepair(snap)
 		if tr == nil {
 			t.Fatalf("%s: repair run not started", tc.name)
@@ -68,7 +68,7 @@ func TestProviderTransitionListsOnlyWorkerSlots(t *testing.T) {
 
 	issueTr := env.tele.beginIssue(2, &github.Issue{Number: 3})
 	archiveTr := env.tele.beginArchive(github.MilestoneInfo{Title: "release/1"}, []string{"c"})
-	repairTr := env.tele.beginRepair(runner.PRSnapshot{URL: "https://github.com/o/r/pull/4", HeadRefName: "feat/issue-4-x"})
+	repairTr := env.tele.beginRepair(github.PRSnapshot{URL: "https://github.com/o/r/pull/4", HeadRefName: "feat/issue-4-x"})
 	for _, tr := range []*runTrace{issueTr, archiveTr, repairTr} {
 		if _, err := tracedCoderRun(withTrace(ctx, tr), coder, roleImplementation, "claude", "p", "d"); err != nil {
 			t.Fatal(err)

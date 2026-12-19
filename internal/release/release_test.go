@@ -223,7 +223,7 @@ func testArchivePR(prURL string, milestone int) github.ArchivePR {
 	if prURL == "" {
 		return github.ArchivePR{}
 	}
-	_, number, err := runner.ParsePRURL(prURL)
+	_, number, err := github.ParsePRURL(prURL)
 	if err != nil {
 		panic(err)
 	}
@@ -574,7 +574,7 @@ esac
 	for _, tt := range []struct {
 		name        string
 		openCount   int
-		change      func(*runner.PRSnapshot)
+		change      func(*github.PRSnapshot)
 		labels      string
 		newIssue    bool
 		reopen      bool
@@ -587,17 +587,17 @@ esac
 		{name: "merge remains observable without labels", labels: "null", wantWait: true, wantChanged: true},
 		{name: "actual open issue despite matching PR", openCount: 1, newIssue: true},
 		{name: "head moved before repair", openCount: 1, wantWait: true, wantFailed: true,
-			change: func(s *runner.PRSnapshot) { s.State, s.HeadSHA = "OPEN", publishedSHA(1) }},
+			change: func(s *github.PRSnapshot) { s.State, s.HeadSHA = "OPEN", publishedSHA(1) }},
 		{name: "branch moved before repair", wantWait: true, wantFailed: true,
-			change: func(s *runner.PRSnapshot) { s.State, s.HeadRefName = "OPEN", github.ArchiveBranchName(3) }},
+			change: func(s *github.PRSnapshot) { s.State, s.HeadRefName = "OPEN", github.ArchiveBranchName(3) }},
 		{name: "milestone moved before repair", openCount: 1, wantWait: true, wantFailed: true,
-			change: func(s *runner.PRSnapshot) { s.State, s.MilestoneNumber = "OPEN", 3 }},
+			change: func(s *github.PRSnapshot) { s.State, s.MilestoneNumber = "OPEN", 3 }},
 		{name: "milestone missing before repair", wantWait: true, wantFailed: true,
-			change: func(s *runner.PRSnapshot) { s.State, s.MilestoneNumber = "OPEN", 0 }},
+			change: func(s *github.PRSnapshot) { s.State, s.MilestoneNumber = "OPEN", 0 }},
 		{name: "URL missing before repair", wantWait: true, wantFailed: true,
-			change: func(s *runner.PRSnapshot) { s.State, s.URL = "OPEN", "" }},
+			change: func(s *github.PRSnapshot) { s.State, s.URL = "OPEN", "" }},
 		{name: "different head merged", wantWait: true, wantFailed: true,
-			change: func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
+			change: func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
 		{name: "issue reopens during final verification", openCount: 1, reopen: true, wantWait: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -615,7 +615,7 @@ esac
 				issues += openIssue
 			}
 			t.Setenv("ARCHIVE_ISSUES", "["+issues+"]")
-			s := runner.PRSnapshot{URL: pr.URL, State: "MERGED", HeadRefName: pr.Branch, HeadSHA: pr.HeadSHA, MilestoneNumber: 2}
+			s := github.PRSnapshot{URL: pr.URL, State: "MERGED", HeadRefName: pr.Branch, HeadSHA: pr.HeadSHA, MilestoneNumber: 2}
 			if tt.change != nil {
 				tt.change(&s)
 			}

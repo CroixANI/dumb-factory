@@ -99,3 +99,13 @@ func ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error)
 func GetIssue(ctx context.Context, owner, repo string, number int) (Issue, error) {
 	return NewClient(nil).GetIssue(ctx, owner, repo, number)
 }
+
+// FetchPRSnapshot is Client.FetchPRSnapshot on the production gh runner.
+func FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error) {
+	return NewClient(nil).FetchPRSnapshot(ctx, repo, prURL)
+}
+
+// DraftPR is Client.DraftPR on the production gh runner.
+func DraftPR(ctx context.Context, repo, prURL string) error {
+	return NewClient(nil).DraftPR(ctx, repo, prURL)
+}

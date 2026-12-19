@@ -118,8 +118,8 @@ type reviewLoop struct {
 	// quota failure stops the loop with reviewPaused instead.
 	waitProvider func(ctx context.Context, provider string) error
 	// snapshot reads the published PR just before writes and after pauses
-	// (runner.FetchPRSnapshot).
-	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// (github.FetchPRSnapshot).
+	snapshot func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	// retryDelay spaces revalidation reads that failed; zero uses one second.
 	retryDelay time.Duration
 	// sleep waits d or until ctx is done before a retried PR read; defaults to sleepCtx.

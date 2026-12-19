@@ -351,10 +351,10 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			co, err := runner.VerifyCheckout(ctx, dir, repo, branch)
 			return co.HeadSHA, err
 		},
-		snapshot:   runner.FetchPRSnapshot,
+		snapshot:   github.FetchPRSnapshot,
 		branchHead: fetchBranchHead,
-		onConflict: func(ctx context.Context, _ runner.PRSnapshot) conflictAction {
-			action := resolvePublishedConflict(ctx, logger, repairer, reviewEnabled(w.cfg), runner.DraftPR,
+		onConflict: func(ctx context.Context, _ github.PRSnapshot) conflictAction {
+			action := resolvePublishedConflict(ctx, logger, repairer, reviewEnabled(w.cfg), github.DraftPR,
 				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
 			// After a repair the run goes back to waiting for the merge. A
 			// stop or shutdown keeps the last active stage for the run's
@@ -366,7 +366,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		},
 		report: func(ctx context.Context, head string, reason escalationReason) bool {
 			if repairer.externalHead != "" {
-				_, number, _ := runner.ParsePRURL(prURL)
+				_, number, _ := github.ParsePRURL(prURL)
 				return reportExternalConflict(ctx, logger, repo, prURL, number, branch, head, nil)
 			}
 			return report(ctx, repairer.publication(), head, reason)
@@ -429,7 +429,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 			return co.HeadSHA, err
 		},
 		coderProvider: w.cfg.Coder.ResolvedCoder().Provider,
-		snapshot:      runner.FetchPRSnapshot,
+		snapshot:      github.FetchPRSnapshot,
 		retryDelay:    w.poll,
 	}
 	// Continuous mode resumes an interrupted review or fix after the shared

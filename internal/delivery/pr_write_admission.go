@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
 
@@ -20,8 +21,8 @@ type publishedPR struct {
 	recoveredLabels   map[string]struct{}
 }
 
-func (p publishedPR) admit(s runner.PRSnapshot, head string) error {
-	repo, number, err := runner.ParsePRURL(p.url)
+func (p publishedPR) admit(s github.PRSnapshot, head string) error {
+	repo, number, err := github.ParsePRURL(p.url)
 	if err != nil || !strings.EqualFold(repo, p.repo) ||
 		!s.URLVerified || s.Number != number || !matchesIdlePR(p.repo, number, s.URL) {
 		return fmt.Errorf("%w: PR identity unverified", errPRWriteBlocked)
@@ -69,7 +70,7 @@ func (p publishedPR) admit(s runner.PRSnapshot, head string) error {
 // an escalation. A changed head is itself a reason to escalate when
 // allowExternal is set, but only on the first admission: later writes
 // require the head that admission saw. An empty head adopts the first read.
-func (p publishedPR) escalationCheck(read func(context.Context, string, string) (runner.PRSnapshot, error), head string, allowExternal bool) func(context.Context) error {
+func (p publishedPR) escalationCheck(read func(context.Context, string, string) (github.PRSnapshot, error), head string, allowExternal bool) func(context.Context) error {
 	pinned := ""
 	return func(ctx context.Context) error {
 		snap, err := readPRSnapshot(ctx, p, read)
@@ -96,13 +97,13 @@ func (p publishedPR) escalationCheck(read func(context.Context, string, string) 
 }
 
 // readPRSnapshot honors cancellation even if the snapshot reader succeeds.
-func readPRSnapshot(ctx context.Context, p publishedPR, read func(context.Context, string, string) (runner.PRSnapshot, error)) (runner.PRSnapshot, error) {
+func readPRSnapshot(ctx context.Context, p publishedPR, read func(context.Context, string, string) (github.PRSnapshot, error)) (github.PRSnapshot, error) {
 	if err := ctx.Err(); err != nil {
-		return runner.PRSnapshot{}, err
+		return github.PRSnapshot{}, err
 	}
 	s, err := read(ctx, p.repo, p.url)
 	if ctx.Err() != nil {
-		return runner.PRSnapshot{}, ctx.Err()
+		return github.PRSnapshot{}, ctx.Err()
 	}
 	return s, err
 }

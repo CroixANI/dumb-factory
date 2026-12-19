@@ -22,28 +22,28 @@ import (
 func TestArchiveRepairEligibility(t *testing.T) {
 	for _, tt := range []struct {
 		name        string
-		change      func(*runner.PRSnapshot)
+		change      func(*github.PRSnapshot)
 		published   bool
 		wantAllowed bool
 	}{
 		{name: "attributed Ready PR", wantAllowed: true},
-		{name: "missing attribution", change: func(s *runner.PRSnapshot) { s.Labels = nil }},
-		{name: "empty agent name", change: func(s *runner.PRSnapshot) { s.Labels = []string{"agent: "} }},
-		{name: "incomplete labels", change: func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
-		{name: "draft", change: func(s *runner.PRSnapshot) { s.IsDraft = true }},
-		{name: "unknown draft status", change: func(s *runner.PRSnapshot) { s.DraftKnown = false }},
-		{name: "manual hold", change: func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
-		{name: "operational stop", change: func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
-		{name: "closed", change: func(s *runner.PRSnapshot) { s.State = "CLOSED" }},
+		{name: "missing attribution", change: func(s *github.PRSnapshot) { s.Labels = nil }},
+		{name: "empty agent name", change: func(s *github.PRSnapshot) { s.Labels = []string{"agent: "} }},
+		{name: "incomplete labels", change: func(s *github.PRSnapshot) { s.LabelsComplete = false }},
+		{name: "draft", change: func(s *github.PRSnapshot) { s.IsDraft = true }},
+		{name: "unknown draft status", change: func(s *github.PRSnapshot) { s.DraftKnown = false }},
+		{name: "manual hold", change: func(s *github.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
+		{name: "operational stop", change: func(s *github.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
+		{name: "closed", change: func(s *github.PRSnapshot) { s.State = "CLOSED" }},
 		{name: "host publication without attribution", published: true, wantAllowed: true,
-			change: func(s *runner.PRSnapshot) { s.Labels = nil }},
+			change: func(s *github.PRSnapshot) { s.Labels = nil }},
 		{name: "host publication with unavailable labels", published: true,
-			change: func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
+			change: func(s *github.PRSnapshot) { s.LabelsComplete = false }},
 		{name: "host publication on hold", published: true,
-			change: func(s *runner.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }},
+			change: func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			s := runner.PRSnapshot{State: "OPEN", DraftKnown: true, LabelsComplete: true, Labels: []string{"agent:claude"}}
+			s := github.PRSnapshot{State: "OPEN", DraftKnown: true, LabelsComplete: true, Labels: []string{"agent:claude"}}
 			if tt.change != nil {
 				tt.change(&s)
 			}
@@ -141,7 +141,7 @@ esac
 				newRepairer: func(_, _, prURL, _, _ string, _ *slog.Logger) *conflictRepairer {
 					r := e.repairer(prURL)
 					r.branch = pr.Branch
-					r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+					r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 						s, err := e.snapshot(ctx, repo, url)
 						s.Labels = []string{"agent:claude"}
 						return s, err

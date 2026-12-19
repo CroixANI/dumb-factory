@@ -108,13 +108,13 @@ func (g *fakeGH) publishedHead() string {
 	return publishedSHA(0)
 }
 
-func draftSnapshot(sha string) runner.PRSnapshot {
+func draftSnapshot(sha string) github.PRSnapshot {
 	s := snap("MERGEABLE", "OPEN", sha)
 	s.IsDraft = true
 	return s
 }
 
-func (g *fakeGH) snapshot(_ context.Context, _, _ string) (runner.PRSnapshot, error) {
+func (g *fakeGH) snapshot(_ context.Context, _, _ string) (github.PRSnapshot, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.actionLog = append(g.actionLog, "snapshot")
@@ -792,10 +792,10 @@ func TestVerifyHeadRetryCancellation(t *testing.T) {
 type pausedPR struct {
 	mu    sync.Mutex
 	reads int
-	snap  func(read int) (runner.PRSnapshot, error)
+	snap  func(read int) (github.PRSnapshot, error)
 }
 
-func (p *pausedPR) read(_ context.Context, _, _ string) (runner.PRSnapshot, error) {
+func (p *pausedPR) read(_ context.Context, _, _ string) (github.PRSnapshot, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.reads++
@@ -804,7 +804,7 @@ func (p *pausedPR) read(_ context.Context, _, _ string) (runner.PRSnapshot, erro
 
 // openDraftAt returns a reader reporting the open Draft at sha.
 func openDraftAt(sha string) *pausedPR {
-	return &pausedPR{snap: func(int) (runner.PRSnapshot, error) {
+	return &pausedPR{snap: func(int) (github.PRSnapshot, error) {
 		return draftSnapshot(sha), nil
 	}}
 }
@@ -879,7 +879,7 @@ func TestReviewLoopResumesFixKeepingFindingsAndRound(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, nil, gh)
 	l.newCoder = func(int) runner.Coder { return coder }
-	pr := &pausedPR{snap: func(int) (runner.PRSnapshot, error) { return draftSnapshot(gh.publishedHead()), nil }}
+	pr := &pausedPR{snap: func(int) (github.PRSnapshot, error) { return draftSnapshot(gh.publishedHead()), nil }}
 	waits := enablePause(l, pr)
 
 	if got := l.run(context.Background()); got != reviewApproved {
@@ -980,7 +980,7 @@ func TestReviewLoopCanceledDuringQuotaPause(t *testing.T) {
 func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 	cases := []struct {
 		name     string
-		snap     runner.PRSnapshot
+		snap     github.PRSnapshot
 		want     reviewOutcome
 		escalate bool
 	}{
@@ -1001,7 +1001,7 @@ func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 				gh := &fakeGH{}
 				l := newTestLoop(t, 3, rev, coder, gh)
 				snap := tc.snap
-				enablePause(l, &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+				enablePause(l, &pausedPR{snap: func(read int) (github.PRSnapshot, error) {
 					if read <= before+1 {
 						return draftSnapshot(publishedSHA(0)), nil
 					}
@@ -1041,9 +1041,9 @@ func TestReviewLoopRetriesFailedRevalidation(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{nil, approve()}, errs: []error{reviewQuota()}}
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
-	pr := &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+	pr := &pausedPR{snap: func(read int) (github.PRSnapshot, error) {
 		if read == 2 {
-			return runner.PRSnapshot{}, errors.New("gh down")
+			return github.PRSnapshot{}, errors.New("gh down")
 		}
 		return draftSnapshot(publishedSHA(0)), nil
 	}}
@@ -1060,7 +1060,7 @@ func TestReviewLoopStopsWhenHeldDuringQuotaPause(t *testing.T) {
 	rev := &fakeReviewer{errs: []error{reviewQuota()}}
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
-	enablePause(l, &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+	enablePause(l, &pausedPR{snap: func(read int) (github.PRSnapshot, error) {
 		s := draftSnapshot(publishedSHA(0))
 		if read > 1 {
 			s.Labels = []string{needsHumanReviewLabel}

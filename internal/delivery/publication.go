@@ -105,7 +105,7 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 		return pub
 	}
 	pub.url = url
-	repo, number, err := runner.ParsePRURL(url)
+	repo, number, err := github.ParsePRURL(url)
 	if err == nil && !strings.EqualFold(repo, req.repo) {
 		err = fmt.Errorf("PR %s belongs to %s, not configured repository %s", url, repo, req.repo)
 	}

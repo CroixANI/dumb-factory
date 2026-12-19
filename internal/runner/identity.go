@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 )
 
@@ -382,32 +383,6 @@ func ParseGitHubRemote(remote string) (string, error) {
 	return path, nil
 }
 
-// ParsePRURL returns the repository ("owner/repo") and number of a github.com
-// pull request URL.
-func ParsePRURL(prURL string) (string, int, error) {
-	u, err := url.Parse(strings.TrimSpace(prURL))
-	if err != nil {
-		return "", 0, fmt.Errorf("parse PR URL: %w", err)
-	}
-	if u.Scheme != "https" || !strings.EqualFold(u.Host, "github.com") ||
-		u.RawQuery != "" || u.Fragment != "" || u.User != nil {
-		return "", 0, fmt.Errorf("PR URL %q is not a github.com pull request URL", prURL)
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) != 4 || parts[2] != "pull" {
-		return "", 0, fmt.Errorf("PR URL %q is not a github.com pull request URL", prURL)
-	}
-	repo := parts[0] + "/" + parts[1]
-	if _, err := splitRepo(repo); err != nil {
-		return "", 0, fmt.Errorf("PR URL %q: %w", prURL, err)
-	}
-	n, err := strconv.Atoi(parts[3])
-	if err != nil || n <= 0 || strconv.Itoa(n) != parts[3] {
-		return "", 0, fmt.Errorf("PR URL %q has invalid number", prURL)
-	}
-	return repo, n, nil
-}
-
 // prViewFields are the gh pr view JSON fields needed to verify PR identity.
 const prViewFields = "number,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,headRepository,headRepositoryOwner"
 
@@ -435,7 +410,7 @@ func (e *PRNotOpenError) Error() string {
 // base is main, and which is a Draft when want.RequireDraft is set. It only
 // reads from GitHub.
 func VerifyPR(ctx context.Context, prURL string, want PRExpectation) (*PRInfo, error) {
-	repo, number, err := ParsePRURL(prURL)
+	repo, number, err := github.ParsePRURL(prURL)
 	if err != nil {
 		return nil, err
 	}
@@ -493,7 +468,7 @@ func VerifyPR(ctx context.Context, prURL string, want PRExpectation) (*PRInfo, e
 	}
 
 	canonical := strings.TrimSpace(v.URL)
-	if r, n, err := ParsePRURL(canonical); err != nil || !strings.EqualFold(r, want.Repo) || n != number {
+	if r, n, err := github.ParsePRURL(canonical); err != nil || !strings.EqualFold(r, want.Repo) || n != number {
 		canonical = prURL
 	}
 	return &PRInfo{URL: canonical, Number: number, IsDraft: v.IsDraft}, nil

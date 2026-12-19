@@ -58,9 +58,9 @@ func (e *repairEnv) log(a string) {
 	e.actions = append(e.actions, a)
 }
 
-func (e *repairEnv) snapshot(_ context.Context, _, url string) (runner.PRSnapshot, error) {
+func (e *repairEnv) snapshot(_ context.Context, _, url string) (github.PRSnapshot, error) {
 	s := snap("CONFLICTING", "OPEN", e.remoteHead)
-	_, s.Number, _ = runner.ParsePRURL(url)
+	_, s.Number, _ = github.ParsePRURL(url)
 	s.URL = url
 	s.HeadRefName = e.publishedBranch
 	s.MilestoneNumber = github.ParseArchiveBranch(s.HeadRefName)
@@ -96,7 +96,7 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 		verifyCheckout: func(context.Context, string, string, string) (runner.VerifiedCheckout, error) {
 			return runner.VerifiedCheckout{Branch: e.coderBranch, HeadSHA: e.head}, nil
 		},
-		snapshot: func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+		snapshot: func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 			e.log("snapshot")
 			return e.snapshot(ctx, repo, url)
 		},
@@ -372,7 +372,7 @@ func TestFirstReviewRereadsPreviousHeadAfterConflictRepair(t *testing.T) {
 			l.conflicts = r
 			e.draft, r.draft = true, true
 			reads := 0
-			l.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+			l.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 				if len(e.pushes) != 1 {
 					t.Fatalf("head verification ran before the repair was pushed: %v", e.pushes)
 				}
@@ -407,7 +407,7 @@ func TestRepairerConfirmsPushedHeadBeforeAnotherRepair(t *testing.T) {
 	r := e.repairer(testPRURL)
 	r.expectedHead = a
 	reads := 0
-	r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+	r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 		s, err := e.snapshot(ctx, repo, url)
 		if s.HeadSHA == b {
 			reads++

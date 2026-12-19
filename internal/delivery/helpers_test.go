@@ -10,7 +10,6 @@ import (
 	"sync"
 
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
 func discardLogger() *slog.Logger {
@@ -62,7 +61,7 @@ func testArchivePR(prURL string, milestone int) github.ArchivePR {
 	if prURL == "" {
 		return github.ArchivePR{}
 	}
-	_, number, err := runner.ParsePRURL(prURL)
+	_, number, err := github.ParsePRURL(prURL)
 	if err != nil {
 		panic(err)
 	}

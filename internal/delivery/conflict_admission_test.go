@@ -6,11 +6,10 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
-func idleSnapshot(pr github.PullRequest, mergeable string) runner.PRSnapshot {
-	return runner.PRSnapshot{
+func idleSnapshot(pr github.PullRequest, mergeable string) github.PRSnapshot {
+	return github.PRSnapshot{
 		URL: pr.URL, URLVerified: true, Number: pr.Number, State: "OPEN", DraftKnown: true,
 		IsDraft: pr.Draft, SameRepo: true, BaseRefName: pr.BaseRef, HeadRefName: pr.HeadRef,
 		HeadSHA: pr.HeadSHA, Mergeable: mergeable, Labels: pr.Labels, LabelsComplete: true,
@@ -18,13 +17,13 @@ func idleSnapshot(pr github.PullRequest, mergeable string) runner.PRSnapshot {
 	}
 }
 
-func assertIdleRepairDeferred(t *testing.T, pr github.PullRequest, sleeps int, snapshots ...runner.PRSnapshot) {
+func assertIdleRepairDeferred(t *testing.T, pr github.PullRequest, sleeps int, snapshots ...github.PRSnapshot) {
 	t.Helper()
 	reads, waits := 0, 0
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(_ context.Context, repo, url string) (runner.PRSnapshot, error) {
+		snapshot: func(_ context.Context, repo, url string) (github.PRSnapshot, error) {
 			if reads >= len(snapshots) || repo != "o/r" || url != pr.URL {
 				t.Fatalf("unexpected snapshot read %d for %s %s", reads+1, repo, url)
 			}
@@ -36,11 +35,11 @@ func assertIdleRepairDeferred(t *testing.T, pr github.PullRequest, sleeps int, s
 			waits++
 			return nil
 		},
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			t.Fatal("repair invoked for an ineligible PR")
 			return conflictAction{}, nil
 		},
-		report: func(context.Context, runner.PRSnapshot, escalationReason, bool) bool {
+		report: func(context.Context, github.PRSnapshot, escalationReason, bool) bool {
 			t.Fatal("ineligible PR was escalated")
 			return true
 		},
@@ -84,31 +83,31 @@ func TestConflictReconcilerRevalidatesOwnershipAfterEachRead(t *testing.T) {
 	pr := trackedPR(9, publishedSHA(0), "bug")
 	for _, tc := range []struct {
 		name   string
-		change func(*runner.PRSnapshot)
+		change func(*github.PRSnapshot)
 	}{
-		{"head missing", func(s *runner.PRSnapshot) { s.HeadSHA = "" }},
-		{"head abbreviated", func(s *runner.PRSnapshot) { s.HeadSHA = "abcdef0" }},
-		{"branch changed", func(s *runner.PRSnapshot) { s.HeadRefName = "fix/issue-9-other" }},
-		{"number changed", func(s *runner.PRSnapshot) { s.Number++ }},
-		{"URL changed", func(s *runner.PRSnapshot) { s.URL = "https://github.com/o/r/pull/10" }},
-		{"URL unverified", func(s *runner.PRSnapshot) { s.URLVerified = false }},
-		{"fork or deleted repository", func(s *runner.PRSnapshot) { s.SameRepo = false }},
-		{"base changed", func(s *runner.PRSnapshot) { s.BaseRefName = "develop" }},
-		{"Draft", func(s *runner.PRSnapshot) { s.IsDraft = true }},
-		{"Draft status missing", func(s *runner.PRSnapshot) { s.DraftKnown = false }},
-		{"state missing", func(s *runner.PRSnapshot) { s.State = "" }},
-		{"closed", func(s *runner.PRSnapshot) { s.State = "CLOSED" }},
-		{"merged", func(s *runner.PRSnapshot) { s.Merged = true }},
-		{"attribution removed", func(s *runner.PRSnapshot) { s.Labels = []string{"bug"} }},
-		{"attribution replaced", func(s *runner.PRSnapshot) { s.Labels = []string{"agent:claude", "bug"} }},
-		{"label set changed", func(s *runner.PRSnapshot) { s.Labels = []string{"agent:codex", "other"} }},
-		{"human hold on changed head", func(s *runner.PRSnapshot) {
+		{"head missing", func(s *github.PRSnapshot) { s.HeadSHA = "" }},
+		{"head abbreviated", func(s *github.PRSnapshot) { s.HeadSHA = "abcdef0" }},
+		{"branch changed", func(s *github.PRSnapshot) { s.HeadRefName = "fix/issue-9-other" }},
+		{"number changed", func(s *github.PRSnapshot) { s.Number++ }},
+		{"URL changed", func(s *github.PRSnapshot) { s.URL = "https://github.com/o/r/pull/10" }},
+		{"URL unverified", func(s *github.PRSnapshot) { s.URLVerified = false }},
+		{"fork or deleted repository", func(s *github.PRSnapshot) { s.SameRepo = false }},
+		{"base changed", func(s *github.PRSnapshot) { s.BaseRefName = "develop" }},
+		{"Draft", func(s *github.PRSnapshot) { s.IsDraft = true }},
+		{"Draft status missing", func(s *github.PRSnapshot) { s.DraftKnown = false }},
+		{"state missing", func(s *github.PRSnapshot) { s.State = "" }},
+		{"closed", func(s *github.PRSnapshot) { s.State = "CLOSED" }},
+		{"merged", func(s *github.PRSnapshot) { s.Merged = true }},
+		{"attribution removed", func(s *github.PRSnapshot) { s.Labels = []string{"bug"} }},
+		{"attribution replaced", func(s *github.PRSnapshot) { s.Labels = []string{"agent:claude", "bug"} }},
+		{"label set changed", func(s *github.PRSnapshot) { s.Labels = []string{"agent:codex", "other"} }},
+		{"human hold on changed head", func(s *github.PRSnapshot) {
 			s.Labels = append(s.Labels, "Needs-Human-Review")
 			s.HeadSHA = publishedSHA(1)
 		}},
-		{"operational stop", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
-		{"labels absent", func(s *runner.PRSnapshot) { s.Labels = nil }},
-		{"labels incomplete on changed head", func(s *runner.PRSnapshot) {
+		{"operational stop", func(s *github.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
+		{"labels absent", func(s *github.PRSnapshot) { s.Labels = nil }},
+		{"labels incomplete on changed head", func(s *github.PRSnapshot) {
 			s.LabelsComplete = false
 			s.HeadSHA = publishedSHA(1)
 		}},
@@ -155,8 +154,8 @@ func TestConflictReconcilerValidatesArchiveMilestone(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) { return current, nil },
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil },
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			repairs++
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
@@ -186,7 +185,7 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 			c := &conflictReconciler{
 				repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 				listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 					reads++
 					if reads == 1 && mergeable == "UNKNOWN" {
 						return idleSnapshot(pr, "UNKNOWN"), nil
@@ -204,11 +203,11 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 					waits++
 					return nil
 				},
-				repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+				repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 					t.Fatal("repair invoked on an externally changed head")
 					return conflictAction{}, nil
 				},
-				report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+				report: func(_ context.Context, _ github.PRSnapshot, reason escalationReason, _ bool) bool {
 					reports = append(reports, reason)
 					return true
 				},
@@ -261,12 +260,12 @@ func TestConflictReconcilerRemembersExternalHeadWhenLabelsChange(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) { return current, nil },
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil },
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			t.Fatal("repair invoked on an externally changed head")
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+		report: func(_ context.Context, _ github.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
 			return true
 		},
@@ -296,15 +295,15 @@ func TestConflictReconcilerRetainsFirstEligibleHeadBeforeConflict(t *testing.T) 
 				listOpen: func(context.Context) ([]github.PullRequest, error) {
 					return []github.PullRequest{pr}, nil
 				},
-				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 					return idleSnapshot(pr, mergeable), nil
 				},
 				sleep: func(context.Context, time.Duration) error { return nil },
-				repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+				repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 					t.Fatal("repair invoked on an externally changed head")
 					return conflictAction{}, nil
 				},
-				report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+				report: func(_ context.Context, _ github.PRSnapshot, reason escalationReason, _ bool) bool {
 					reports = append(reports, reason)
 					return true
 				},
@@ -353,14 +352,14 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 				listOpen: func(context.Context) ([]github.PullRequest, error) {
 					return []github.PullRequest{pr}, nil
 				},
-				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 					return external, nil
 				},
-				repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+				repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 					t.Fatal("idle reconciliation invoked repair")
 					return conflictAction{}, nil
 				},
-				report: func(context.Context, runner.PRSnapshot, escalationReason, bool) bool {
+				report: func(context.Context, github.PRSnapshot, escalationReason, bool) bool {
 					t.Fatal("idle reconciliation escalated before mergeability was known")
 					return true
 				},
@@ -380,17 +379,17 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 			if tc.state != "" {
 				conflicting.State = tc.state
 			}
-			script := &scriptedMonitor{snaps: []runner.PRSnapshot{conflicting}}
+			script := &scriptedMonitor{snaps: []github.PRSnapshot{conflicting}}
 			if tc.want == monitorEscalated {
 				stale := idleSnapshot(pr, "CONFLICTING")
-				script.snaps = []runner.PRSnapshot{stale, conflicting}
+				script.snaps = []github.PRSnapshot{stale, conflicting}
 			}
 			monitor := script.monitor("")
 			monitor.state, monitor.branch = state, pr.HeadRef
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			if tc.canceled {
-				monitor.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+				monitor.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 					cancel()
 					return conflicting, nil
 				}
@@ -448,17 +447,17 @@ func TestArchiveMonitorDistinguishesStaleHeadsFromRollback(t *testing.T) {
 	rollback.HeadSHA = previous
 	for _, tc := range []struct {
 		name        string
-		snaps       []runner.PRSnapshot
+		snaps       []github.PRSnapshot
 		wantReports int
 		want        monitorOutcome
 	}{
-		{"stale expected head", []runner.PRSnapshot{stale, clean, closed}, 0, monitorClosed},
-		{"rollback after confirmation", []runner.PRSnapshot{confirmed, rollback}, 1, monitorEscalated},
-		{"rollback after confirmation under hold", []runner.PRSnapshot{held, rollback}, 1, monitorEscalated},
-		{"unverified confirmation", []runner.PRSnapshot{unverified, rollback, closed}, 0, monitorClosed},
+		{"stale expected head", []github.PRSnapshot{stale, clean, closed}, 0, monitorClosed},
+		{"rollback after confirmation", []github.PRSnapshot{confirmed, rollback}, 1, monitorEscalated},
+		{"rollback after confirmation under hold", []github.PRSnapshot{held, rollback}, 1, monitorEscalated},
+		{"unverified confirmation", []github.PRSnapshot{unverified, rollback, closed}, 0, monitorClosed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			script := &scriptedMonitor{snaps: append([]runner.PRSnapshot{unknown}, tc.snaps...)}
+			script := &scriptedMonitor{snaps: append([]github.PRSnapshot{unknown}, tc.snaps...)}
 			monitor := script.monitor("")
 			monitor.branch = pr.HeadRef
 			monitor.state.recordPush(previous, expected)
@@ -483,31 +482,31 @@ func TestArchiveMonitorWaitsWhenExternalHeadReportIsIneligible(t *testing.T) {
 	pr.MilestoneNumber = 5
 	for _, tc := range []struct {
 		name   string
-		change func(*runner.PRSnapshot)
+		change func(*github.PRSnapshot)
 	}{
-		{"URL unverified", func(s *runner.PRSnapshot) { s.URLVerified = false }},
-		{"wrong PR", func(s *runner.PRSnapshot) { s.Number++ }},
-		{"source repository changed", func(s *runner.PRSnapshot) { s.SameRepo = false }},
-		{"source branch changed", func(s *runner.PRSnapshot) {
+		{"URL unverified", func(s *github.PRSnapshot) { s.URLVerified = false }},
+		{"wrong PR", func(s *github.PRSnapshot) { s.Number++ }},
+		{"source repository changed", func(s *github.PRSnapshot) { s.SameRepo = false }},
+		{"source branch changed", func(s *github.PRSnapshot) {
 			s.HeadRefName, s.MilestoneNumber = github.ArchiveBranchName(6), 6
 		}},
-		{"base changed", func(s *runner.PRSnapshot) { s.BaseRefName = "release" }},
-		{"head missing", func(s *runner.PRSnapshot) { s.HeadSHA = "" }},
-		{"draft", func(s *runner.PRSnapshot) { s.IsDraft = true }},
-		{"draft status unknown", func(s *runner.PRSnapshot) { s.DraftKnown = false }},
-		{"milestone changed", func(s *runner.PRSnapshot) { s.MilestoneNumber++ }},
-		{"labels incomplete", func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
-		{"attribution missing", func(s *runner.PRSnapshot) { s.Labels = []string{"bug"} }},
-		{"hold added", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
-		{"stop before report", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
-		{"mergeability unknown", func(s *runner.PRSnapshot) { s.Mergeable = "UNKNOWN" }},
+		{"base changed", func(s *github.PRSnapshot) { s.BaseRefName = "release" }},
+		{"head missing", func(s *github.PRSnapshot) { s.HeadSHA = "" }},
+		{"draft", func(s *github.PRSnapshot) { s.IsDraft = true }},
+		{"draft status unknown", func(s *github.PRSnapshot) { s.DraftKnown = false }},
+		{"milestone changed", func(s *github.PRSnapshot) { s.MilestoneNumber++ }},
+		{"labels incomplete", func(s *github.PRSnapshot) { s.LabelsComplete = false }},
+		{"attribution missing", func(s *github.PRSnapshot) { s.Labels = []string{"bug"} }},
+		{"hold added", func(s *github.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
+		{"stop before report", func(s *github.PRSnapshot) { s.Labels = append(s.Labels, automationStoppedLabel) }},
+		{"mergeability unknown", func(s *github.PRSnapshot) { s.Mergeable = "UNKNOWN" }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			conflicting := idleSnapshot(pr, "CONFLICTING")
 			closed := conflicting
 			closed.State = "CLOSED"
 			tc.change(&conflicting)
-			script := &scriptedMonitor{snaps: []runner.PRSnapshot{conflicting, closed}}
+			script := &scriptedMonitor{snaps: []github.PRSnapshot{conflicting, closed}}
 			monitor := script.monitor("")
 			monitor.branch = pr.HeadRef
 			monitor.state.externalHead, monitor.state.externalHeadBranch = pr.HeadSHA, pr.HeadRef
@@ -534,16 +533,16 @@ func TestConflictReconcilerConfirmsPushedHeadDespiteChangedLabels(t *testing.T) 
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: registry,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) { return current, nil },
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil },
 		sleep: func(context.Context, time.Duration) error {
 			t.Fatal("confirmed push was treated as pending")
 			return context.Canceled
 		},
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			t.Fatal("repair invoked on an ineligible head")
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+		report: func(_ context.Context, _ github.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
 			return true
 		},
@@ -575,7 +574,7 @@ func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: registry,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			reads++
 			s := idleSnapshot(pr, "CONFLICTING")
 			s.HeadSHA = freshHead
@@ -588,11 +587,11 @@ func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
 			waits++
 			return nil
 		},
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			repairs++
 			return conflictAction{}, nil
 		},
-		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+		report: func(_ context.Context, _ github.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
 			return true
 		},
