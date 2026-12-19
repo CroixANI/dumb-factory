@@ -180,9 +180,9 @@ func TestShutdownBeforeTheCommentCallProvesNothingElse(t *testing.T) {
 // TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount: the intent
 // is proven absent for head A, but the pull request went to head B, was
 // reviewed by the account there and came back to A. The history holds no
-// creation time of the absent comment to order the two, and clocks are no
-// order either, so any trusted review of another head that the marked rounds
-// of the record do not provably precede refuses, whatever its time.
+// creation time of the absent comment to order the two, and clocks and round
+// numbers are no order either, so any review of the account for another head
+// that the record does not prove older refuses, whatever its time or round.
 func TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount(t *testing.T) {
 	a := publishedSHA(0)
 	atA := func(t *testing.T, res *runner.ReviewResult) (*recordedLoop, *commentWorld) {
@@ -241,10 +241,13 @@ func TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount(t *testing.T
 	})
 }
 
-// TestAbsentCommentIsPublishedAfterMarkedReviewsOfEarlierRounds: the record is
-// at round 2 and the reviews of round 1, marked and unedited, provably precede
-// it because a round never decreases. They are history, not a competitor.
-func TestAbsentCommentIsPublishedAfterMarkedReviewsOfEarlierRounds(t *testing.T) {
+// TestAbsentCommentRefusesReviewsOfEarlierRounds: the record is at round 2, so
+// the reviews of round 1 are in the history. A marker names a round but binds
+// nothing to this record, and the store drops the effects of earlier rounds, so
+// a lower round proves nothing: a new marked review of round 1 for another head
+// (A at round 2, then B reviewed anew, then back to A) looks the same as the
+// genuine one. Both refuse; the genuine one is a conservative refusal.
+func TestAbsentCommentRefusesReviewsOfEarlierRounds(t *testing.T) {
 	run := func(t *testing.T) (*recordedLoop, *commentWorld) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 		rl, w := newMarkedLoop(t, 3, rev, successCoder())
@@ -253,28 +256,99 @@ func TestAbsentCommentIsPublishedAfterMarkedReviewsOfEarlierRounds(t *testing.T)
 		if got := rl.run(ctx); got != reviewCanceled {
 			t.Fatalf("outcome = %v", got)
 		}
-		if rec := rl.load(t); rec.Round != 2 || len(w.posts) != 1 {
-			t.Fatalf("round = %d, posts = %d; want the shutdown at round 2 after one post", rec.Round, len(w.posts))
+		if rec := rl.load(t); rec.Round != 2 || len(w.posts) != 1 || len(rec.Effects) != 1 || rec.Effects[0].State != store.ReviewEffectAbsent {
+			t.Fatalf("round = %d, posts = %d, effects = %+v; want the shutdown at round 2 after one post", rec.Round, len(w.posts), rec.Effects)
 		}
 		return rl, w
 	}
-	t.Run("marked and unedited", func(t *testing.T) {
+	t.Run("the genuine marked review of round 1", func(t *testing.T) {
 		rl, w := run(t)
-		in := loopResume(t, rl, w, "")
-		if d := wantDecision(t, in, step(ResumeActionPublishReview, 2, 3, in.Candidate.Head, "")); d.Review == nil {
-			t.Errorf("decision = %+v", d)
-		}
-	})
-	t.Run("edited", func(t *testing.T) {
-		rl, w := run(t)
-		w.comments[0].Edited = true
-		wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "edited")
-	})
-	t.Run("without its marker", func(t *testing.T) {
-		rl, w := run(t)
-		w.comments[0].Body = strings.Join(strings.Split(w.comments[0].Body, "\n\n<!--")[:1], "")
 		wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "another head")
 	})
+	t.Run("a new marked review of round 1 for another head", func(t *testing.T) {
+		rl, w := run(t)
+		w.comments = w.comments[:0]
+		w.add(w.viewer, markedVisible(t, visibleReview(1, 3, 2, requestChanges()), roundMarker(ReviewMarkerReview, 1, 2)))
+		wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "another head")
+	})
+	t.Run("without any review of the account it publishes", func(t *testing.T) {
+		rl, w := run(t)
+		w.comments = w.comments[:0]
+		in := loopResume(t, rl, w, "")
+		wantDecision(t, in, step(ResumeActionPublishReview, 2, 3, in.Candidate.Head, ""))
+	})
+}
+
+// TestAbsentCommentAfterAConflictRepairOfTheSameRound is the one proven earlier
+// review: the approval of the old head was posted and confirmed, a conflict
+// repair pushed a new head, the round was repeated on it and a shutdown came
+// before its comment. The record holds the confirmed comment and the confirmed
+// repair chain to the current head, so the old review is older and the new one
+// publishes. Anything the record does not prove still refuses.
+func TestAbsentCommentAfterAConflictRepairOfTheSameRound(t *testing.T) {
+	repaired := publishedSHA(1)
+	run := func(t *testing.T) (*recordedLoop, *commentWorld) {
+		rev := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
+		h := newRepairHarness(t, 3, rev)
+		h.use(h.r, func(call int, _ string) bool { return call == 2 })
+		secondIntent := func() bool {
+			rec, err := h.rl.recs.Load(9)
+			return err == nil && rec.HeadSHA == repaired && rec.Phase == store.ReviewPhaseVerdict && commentIntentSavedAt(h.rl, 1)()
+		}
+		ctx, cancel := newTriggerCtx(secondIntent, nil)
+		t.Cleanup(cancel)
+		if got := h.rl.run(ctx); got != reviewCanceled {
+			t.Fatalf("outcome = %v", got)
+		}
+		rec := h.rl.load(t)
+		if len(h.w.posts) != 1 || len(rec.Effects) != 3 || rec.Effects[2].State != store.ReviewEffectAbsent || h.w.gh.readies != 0 {
+			t.Fatalf("posts = %d, effects = %+v; want the old review, the repair and an absent new review", len(h.w.posts), rec.Effects)
+		}
+		return h.rl, h.w
+	}
+	t.Run("the record proves the old review older", func(t *testing.T) {
+		rl, w := run(t)
+		wantDecision(t, loopResume(t, rl, w, ""), step(ResumeActionPublishReview, 1, 3, repaired, ""))
+	})
+	t.Run("a second review of the account for the old head", func(t *testing.T) {
+		rl, w := run(t)
+		w.add(w.viewer, markedVisible(t, visibleReview(1, 3, 0, approve()), roundMarker(ReviewMarkerReview, 1, 0)))
+		wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "another head")
+	})
+	t.Run("a review of the account for a third head", func(t *testing.T) {
+		rl, w := run(t)
+		w.add(w.viewer, markedVisible(t, visibleReview(1, 3, 2, approve()), roundMarker(ReviewMarkerReview, 1, 2)))
+		wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "another head")
+	})
+	for _, tc := range []struct {
+		name   string
+		mutate func(in *ResumeInput)
+		code   ResumeRefusalCode
+		detail string
+	}{
+		{"the old review was reposted under another ID", func(in *ResumeInput) { in.History.Comments[0].ID = "IC_77" }, ResumeRefusedUnsettled, "another head"},
+		{"the old review lost its marker", func(in *ResumeInput) {
+			in.History.Comments[0].Body = strings.Split(in.History.Comments[0].Body, "\n\n<!--")[0]
+		}, ResumeRefusedUnsettled, "another head"},
+		{"the old review was edited", func(in *ResumeInput) { in.History.Comments[0].Edited = true }, ResumeRefusedUnsettled, "edited"},
+		{"the repair push is not confirmed", func(in *ResumeInput) {
+			in.Record.Effects[1].State = store.ReviewEffectPending
+		}, ResumeRefusedUnsettled, ""},
+		{"the repair does not lead to the head of the record", func(in *ResumeInput) {
+			in.Record.Effects[1].Target = publishedSHA(2)
+			in.Record.Effects[1].Key = repairKey(in.Record.Effects[1].HeadSHA, in.Record.Effects[1].Target)
+		}, ResumeRefusedRecord, ""},
+		{"the record lost the old review", func(in *ResumeInput) {
+			in.Record.Effects = in.Record.Effects[1:]
+		}, ResumeRefusedUnsettled, "another head"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rl, w := run(t)
+			in := loopResume(t, rl, w, "")
+			tc.mutate(&in)
+			wantRefusal(t, in, tc.code, tc.detail)
+		})
+	}
 }
 
 // TestAmbiguousCommentWritesNeverProveAbsence: once the call was made, no outcome
