@@ -1,11 +1,14 @@
 package delivery
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -15,9 +18,22 @@ import (
 // runs, and the validated verdict, after the head checks and before the
 // comment. A confirmed Ready, merge or closure retires the record.
 //
-// Every record is marked Interim. Comments, pushes, labels and promotion are
-// not tracked yet, so a record cannot tell a missing write from a completed
-// one and never authorizes an automatic replay.
+// Every record is marked Interim. Pushes, labels and promotion are not
+// tracked yet, so a record cannot tell a missing write from a completed one
+// and never authorizes an automatic replay.
+//
+// With comment reads (see commentReads) the review and escalation comments are
+// tracked as well: the intent is saved as a pending effect before the comment
+// is posted, and the comment ID is saved as the confirmation after one bounded
+// read of the verified history found exactly this host comment by its marker.
+// The post itself is never repeated. The whole confirmation runs under one
+// deadline of a child context, so slow pages of the two reads cannot add up
+// and delay the review; reaching it only stops tracking and never cancels the
+// review.
+// Anything that cannot prove the comment (a failed or unknown post, a failed
+// read, an absent, duplicated, edited or foreign marker, a failed save) leaves
+// the intent pending, logs the first such failure and stops all further writes
+// of the run, so no later record can claim more than the evidence shows.
 //
 // Checkpointing never changes how a review ends. The first failure to persist
 // logs one warning, which names the reason and never record content, and
@@ -33,6 +49,12 @@ type reviewCheckpoint struct {
 	issue   int
 	pr      int
 	branch  string
+	// reads confirm posted comments. Without them the comments are posted
+	// plain and no effect is recorded.
+	reads commentReads
+	// confirmTimeout bounds the whole confirmation of one comment, both reads
+	// together; zero selects hostcmd.DefaultTimeout, the limit of one gh call.
+	confirmTimeout time.Duration
 
 	// rec is the last record this run saved. A zero Revision means this run
 	// has created no record, so it owns none.
@@ -80,6 +102,7 @@ func (c *reviewCheckpoint) roundStarted(round, maxRounds int, head string) {
 		Round:     round,
 		MaxRounds: maxRounds,
 		Phase:     store.ReviewPhaseReview,
+		Effects:   c.carried(round),
 	})
 }
 
@@ -99,7 +122,18 @@ func (c *reviewCheckpoint) verdictReached(round, maxRounds int, head, provider, 
 		MaxRounds: maxRounds,
 		Phase:     store.ReviewPhaseVerdict,
 		Verdict:   v,
+		Effects:   c.carried(round),
 	})
+}
+
+// carried returns the effects of the record this run saved for round. A round
+// repeated on a new head after a conflict repair keeps them: within a round an
+// effect is never dropped. A new round starts without effects.
+func (c *reviewCheckpoint) carried(round int) []store.ReviewEffect {
+	if c.rec.Revision == 0 || c.rec.Round != round {
+		return nil
+	}
+	return append([]store.ReviewEffect(nil), c.rec.Effects...)
 }
 
 // finish retires the record this run created after a directly observed
@@ -137,6 +171,170 @@ func (c *reviewCheckpoint) finish(outcome reviewOutcome) {
 	}
 }
 
+// commentReads are the two reads that confirm a posted comment. evidence reads
+// the authenticated account with its type and the current head of the pull
+// request, history reads the verified comment history at that head. Both are
+// used only by a checkpoint and only after a comment was posted, so a review
+// without records makes no extra read.
+type commentReads struct {
+	evidence func(ctx context.Context, repo string, number int) (github.PREligibilityEvidence, error)
+	history  func(ctx context.Context, repo string, number int, head string) (github.PRHistory, error)
+}
+
+func (r commentReads) usable() bool { return r.evidence != nil && r.history != nil }
+
+// productionCommentReads reads through the gh client.
+func productionCommentReads() commentReads {
+	c := github.NewClient(nil)
+	return commentReads{evidence: c.FetchPREligibilityEvidence, history: c.FetchPRHistory}
+}
+
+// Fixed reasons of an unconfirmed comment. They never repeat comment text,
+// authors or errors.
+const (
+	reasonUnmarkable = "the comment cannot carry a marker"
+	reasonRepeated   = "the record already names this comment"
+	reasonPostFailed = "the comment write failed or its outcome is unknown"
+	reasonReadFailed = "the comment could not be read back from GitHub"
+	reasonTimedOut   = "reading the comment back from GitHub took too long"
+	reasonAbsent     = "the comment is not visible in the verified history"
+	reasonAmbiguous  = "the comment marker is duplicated, edited or not from the trusted account"
+	reasonContext    = "the history does not describe this pull request, account and comment"
+
+	unconfirmedComment = "review checkpointing disabled for this run; a comment stays unconfirmed in the record"
+)
+
+// pendingComment is a comment whose intent was saved before it is posted.
+type pendingComment struct {
+	marker ReviewMarker
+	key    string
+	body   string
+}
+
+// commentIntent prepares the comment of kind for round. It returns the body to
+// post and, when the intent was saved, the comment to confirm afterwards. The
+// body is visible unchanged unless the checkpoint can track the comment: it
+// needs comment reads, a record this run saved for the same round (the review
+// comment also needs the verdict phase) and a visible text that can carry a
+// marker. The marker names the full head the round was recorded for, so an
+// escalation before any verified round start, or one for a round the record
+// has not reached, is posted plain and recorded nowhere.
+//
+// The caller posts the returned body once, whatever the result.
+func (c *reviewCheckpoint) commentIntent(kind ReviewMarkerKind, round int, visible string) (string, *pendingComment) {
+	if c == nil || c.disabled || !c.reads.usable() || c.rec.Revision == 0 || c.rec.Round != round ||
+		(kind == ReviewMarkerReview && c.rec.Phase != store.ReviewPhaseVerdict) {
+		return visible, nil
+	}
+	m := ReviewMarker{Repo: c.records.Repository(), PR: c.pr, HeadSHA: c.rec.HeadSHA, Round: round, Kind: kind}
+	key, err := m.Key()
+	if err != nil {
+		c.stop(unconfirmedComment, reasonUnmarkable)
+		return visible, nil
+	}
+	body, err := MarkReviewBody(visible, m)
+	if err != nil {
+		c.stop(unconfirmedComment, reasonUnmarkable)
+		return visible, nil
+	}
+	for _, e := range c.rec.Effects {
+		if e.Key == key {
+			c.stop(unconfirmedComment, reasonRepeated)
+			return visible, nil
+		}
+	}
+	rec := c.rec
+	rec.Effects = append(c.carried(round), store.ReviewEffect{
+		Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectPending, Round: round, HeadSHA: c.rec.HeadSHA,
+	})
+	if c.save(rec); c.disabled {
+		// The intent may or may not be stored; the one post still carries the
+		// marker, so it can be recognized later.
+		return body, nil
+	}
+	return body, &pendingComment{marker: m, key: key, body: body}
+}
+
+// commentPosted confirms p after the post returned postErr. It reads at most
+// once the account and once the history, both under one deadline derived from
+// ctx, and only when the post reported success and ctx is still active; a
+// canceled run stops quietly with the intent pending, and a deadline stops
+// tracking with a warning. Every outcome other than exactly one matching comment of the
+// trusted account leaves the intent pending and stops recording.
+func (c *reviewCheckpoint) commentPosted(ctx context.Context, p *pendingComment, postErr error) {
+	if c == nil || p == nil {
+		return
+	}
+	if ctx.Err() != nil {
+		c.disabled = true
+		return
+	}
+	if postErr != nil {
+		c.stop(unconfirmedComment, reasonPostFailed)
+		return
+	}
+	timeout := c.confirmTimeout
+	if timeout <= 0 {
+		timeout = hostcmd.DefaultTimeout
+	}
+	readCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	id, reason := c.findComment(readCtx, p)
+	if reason != "" {
+		switch {
+		case ctx.Err() != nil:
+			c.disabled = true
+		case readCtx.Err() != nil:
+			c.stop(unconfirmedComment, reasonTimedOut)
+		default:
+			c.stop(unconfirmedComment, reason)
+		}
+		return
+	}
+	rec := c.rec
+	rec.Effects = append([]store.ReviewEffect(nil), c.rec.Effects...)
+	for i := range rec.Effects {
+		if rec.Effects[i].Key == p.key {
+			rec.Effects[i].State = store.ReviewEffectConfirmed
+			rec.Effects[i].CommentID = id
+		}
+	}
+	c.save(rec)
+}
+
+// findComment returns the opaque ID of the one comment that carries p, or the
+// fixed reason it could not be proven.
+func (c *reviewCheckpoint) findComment(ctx context.Context, p *pendingComment) (string, string) {
+	repo := c.records.Repository()
+	ev, err := c.reads.evidence(ctx, repo, c.pr)
+	if err != nil {
+		return "", reasonReadFailed
+	}
+	if !strings.EqualFold(ev.Repo, repo) || ev.Number != c.pr {
+		return "", reasonContext
+	}
+	h, err := c.reads.history(ctx, repo, c.pr, ev.HeadSHA)
+	if err != nil {
+		return "", reasonReadFailed
+	}
+	id, err := FindReviewMarker(h, ev.Viewer, p.marker, p.body)
+	switch {
+	case err == nil:
+		return id, ""
+	case errors.Is(err, ErrReviewMarkerAbsent):
+		return "", reasonAbsent
+	case errors.Is(err, ErrReviewMarkerAmbiguous):
+		return "", reasonAmbiguous
+	}
+	return "", reasonContext
+}
+
+// stop disables the rest of the run's records and logs the first failure.
+func (c *reviewCheckpoint) stop(message, reason string) {
+	c.disabled = true
+	c.warnReason(message, reason)
+}
+
 func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
 	rec.Repository = c.records.Repository()
 	rec.Issue = c.issue
@@ -158,11 +356,15 @@ func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
 // can quote paths or parts of a file, so they are classified, never printed.
 // A nil err (a record that is not ours) has no classification.
 func (c *reviewCheckpoint) warn(message string, err error) {
+	c.warnReason(message, c.reason(err))
+}
+
+func (c *reviewCheckpoint) warnReason(message, reason string) {
 	if c.warned {
 		return
 	}
 	c.warned = true
-	c.logger.Warn(message, "pr", c.pr, "reason", c.reason(err))
+	c.logger.Warn(message, "pr", c.pr, "reason", reason)
 }
 
 func (c *reviewCheckpoint) reason(err error) string {

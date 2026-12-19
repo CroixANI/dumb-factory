@@ -1793,12 +1793,25 @@ func TestReviewRecordInterimIsNeverReplayEligible(t *testing.T) {
 func TestReviewRecordInterimRules(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 
-	effect := ReviewEffect{Key: "k", Kind: ReviewEffectComment, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}
+	// An interim record names its comment effects only; a push, label or
+	// promotion is not tracked yet.
+	for _, kind := range []ReviewEffectKind{ReviewEffectPush, ReviewEffectLabel, ReviewEffectReady} {
+		rec := baseRecord(7)
+		rec.Interim = true
+		rec.Effects = []ReviewEffect{{Key: "k", Kind: kind, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
+		if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+			t.Errorf("interim record with a %s effect = %v, want ErrReviewRecordInvalid", kind, err)
+		}
+	}
 	rec := baseRecord(7)
 	rec.Interim = true
-	rec.Effects = []ReviewEffect{effect}
-	if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
-		t.Errorf("interim record with an effect = %v, want ErrReviewRecordInvalid", err)
+	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectComment, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
+	saved := mustSave(t, recs, rec)
+	if saved.ReplayEligible() || len(saved.Effects) != 1 {
+		t.Errorf("interim record with a comment effect = %+v, want one effect and no replay", saved)
+	}
+	if err := recs.Retire(7, ReviewOutcomeClosed); err != nil {
+		t.Fatal(err)
 	}
 
 	for _, phase := range []ReviewPhase{ReviewPhaseFix, ReviewPhasePush, ReviewPhaseApproved} {
@@ -1825,13 +1838,13 @@ func TestReviewRecordInterimRules(t *testing.T) {
 	rec.Verdict = requestChanges()
 	mustSave(t, recs, rec)
 
-	// A stored interim record that names an effect is damaged.
+	// A stored interim record that names a push effect is damaged.
 	data, err := os.ReadFile(recordFile(recs.lock, 7))
 	if err != nil {
 		t.Fatal(err)
 	}
 	bad := bytes.Replace(data, []byte(`"interim": true,`), []byte(`"interim": true,
-  "effects": [{"key":"k","kind":"comment","state":"pending","round":1,"head_sha":"`+testSHA1+`"}],`), 1)
+  "effects": [{"key":"k","kind":"push","state":"pending","round":1,"head_sha":"`+testSHA1+`"}],`), 1)
 	if bytes.Equal(bad, data) {
 		t.Fatalf("test edit did not apply:\n%s", data)
 	}
@@ -1839,7 +1852,7 @@ func TestReviewRecordInterimRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := recs.Load(7); !errors.Is(err, ErrReviewRecordCorrupt) {
-		t.Errorf("Load of interim record with effects = %v, want ErrReviewRecordCorrupt", err)
+		t.Errorf("Load of interim record with a push effect = %v, want ErrReviewRecordCorrupt", err)
 	}
 }
 

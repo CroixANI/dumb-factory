@@ -138,7 +138,9 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer
-		loop.checkpoint = newReviewCheckpoint(w.records, issue.Number, prURL, branch, logger)
+		if loop.checkpoint = newReviewCheckpoint(w.records, issue.Number, prURL, branch, logger); loop.checkpoint != nil {
+			loop.checkpoint.reads = productionCommentReads()
+		}
 		if result, done := reviewWorkResult(loop, loop.run(ctx), prURL, logger); done {
 			return result
 		}
