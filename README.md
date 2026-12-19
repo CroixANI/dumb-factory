@@ -112,13 +112,13 @@ The telemetry writer also renders one self-contained dashboard from the same sna
 
 ```text
 dumb-factory/
-  main.go                      # CLI flags, logging, signal handling, wiring, exit codes
-  issue_worker.go              # Issue delivery: prompt, worktree, coder, publication, review and merge wait
-  review_loop.go               # Opt-in Draft PR review/fix loop and automation-stopped escalation
+  main.go                      # CLI flags, logging, signal handling, telemetry startup, wiring, exit codes
+  delivery_wiring.go           # Maps internal/delivery results to internal/factory results
+  dashboard_wiring.go          # Offline and live dashboard feed fed by the telemetry writer
   lifecycle.go                 # Opt-in idle Feature/Milestone lifecycle reconciliation and archive policy
-  archive_delivery.go          # Archive PR delivery: coder loop, publication and merge wait
   internal/
     config/                    # Config load/save, nested coder/reviewer config, lifecycle flags, setup
+    delivery/                  # Issue and archive delivery: worker, publication, review loop, merge monitor, conflict repair, quota gate, run trace
     factory/                   # Worker pool coordinator and issue selection: dispatch, cooldowns, --once report, idle coordination
     git/                       # Per-process runtime dir, issue and named git worktrees
     github/                    # Issues, blockedBy, open-PR claims, Feature/Milestone lifecycle

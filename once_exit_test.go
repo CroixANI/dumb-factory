@@ -8,13 +8,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
 // TestOnceAggregateExitCode checks that a --once run aggregates the whole
@@ -197,6 +197,30 @@ func (h logCallback) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return h
 }
 
+// exhaustedGate is a factory.Gate that never pauses dispatch and reports the
+// providers a --once batch exhausted. The delivery tests cover how the real
+// gate records the exhaustion.
+type exhaustedGate struct {
+	mu        sync.Mutex
+	exhausted []string
+}
+
+func (g *exhaustedGate) exhaust(provider string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.exhausted = append(g.exhausted, provider)
+}
+
+func (g *exhaustedGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
+	return true, nil, time.Time{}
+}
+
+func (g *exhaustedGate) ExhaustedProviders() []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return append([]string(nil), g.exhausted...)
+}
+
 func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -214,7 +238,7 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 			// it cannot receive the next result until after cancellation.
 			paused := make(chan struct{})
 			completed := make(chan struct{})
-			gate := newProviderGate(nil, nil, true, "claude", discardLogger())
+			gate := &exhaustedGate{}
 			p := newTestPool(&fakeGitHub{issues: []int{1, 2, 3}}, 3, true,
 				func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
 					switch issue.Number {
@@ -223,7 +247,7 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 					case 2:
 						<-paused
 						if tc.quota {
-							gate.markExhausted("claude", roleImplementation, quotaErr(time.Time{}))
+							gate.exhaust("claude@unknown")
 						}
 						close(completed)
 						return tc.result
@@ -311,28 +335,35 @@ func TestInvalidArgumentsExitCode(t *testing.T) {
 	}
 }
 
-// TestReviewLoopHandoffClassification checks that only a round-limit
-// escalation with every GitHub write succeeding is a normal handoff.
-func TestReviewLoopHandoffClassification(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		rev  *fakeReviewer
-		gh   *fakeGH
-		want bool
-	}{
-		{"round limit", &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}, &fakeGH{}, true},
-		{"round limit with label failure", &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}, &fakeGH{labelErr: errors.New("label failed")}, false},
-		{"reviewer failure", &fakeReviewer{errs: []error{errors.New("boom")}}, &fakeGH{}, false},
-		{"ready failure", &fakeReviewer{results: []*runner.ReviewResult{approve()}}, &fakeGH{readyErr: errors.New("ready failed")}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			l := newTestLoop(t, 2, tc.rev, successCoder(), tc.gh)
-			if got := l.run(context.Background()); got != reviewEscalated {
-				t.Fatalf("outcome = %v, want escalated", got)
-			}
-			if got := l.handedOff(); got != tc.want {
-				t.Errorf("handedOff = %v, want %v (reason %q)", got, tc.want, l.escalation)
-			}
-		})
+// TestOnceQuotaExhaustionFailsBatchInExitLine checks that a quota exhausted
+// in a --once batch fails it even when every worker merged, and that the
+// final line reports the provider and the failed exit code. How the real gate
+// becomes exhausted and then skips later harness calls, including idle ones,
+// is covered in internal/delivery.
+func TestOnceQuotaExhaustionFailsBatchInExitLine(t *testing.T) {
+	reset := time.Date(2026, 12, 17, 0, 20, 0, 0, time.UTC).Add(24 * 365 * time.Hour)
+	gate := &exhaustedGate{}
+	gate.exhaust("claude@" + reset.Format(time.RFC3339))
+	p := newTestPool(&fakeGitHub{issues: []int{1, 2}}, 2, true,
+		func(context.Context, int, github.Issue) factory.WorkResult { return factory.WorkMerged })
+	p.Poll = time.Hour // a retry or wait would hang the test
+	p.Gate = gate
+	buf, _ := capturePool(p)
+
+	var res factory.Result
+	done := make(chan struct{})
+	go func() { res = p.Run(context.Background()); close(done) }()
+	waitDone(t, done)
+
+	if exitCode(res) != exitFailure || res.Report == nil {
+		t.Fatalf("result = %+v, want logged exit 1", res)
+	}
+	logOnceReport(p.Logger, res.Report)
+	lines := buf.lines()
+	last := lines[len(lines)-1]
+	for _, want := range []string{onceExitMessage, "failed=0", "quota_exhausted=claude@" + reset.Format(time.RFC3339), "exit_code=1"} {
+		if !strings.Contains(last, want) {
+			t.Errorf("exit line missing %q: %s", want, last)
+		}
 	}
 }

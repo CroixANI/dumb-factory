@@ -261,7 +261,7 @@ Each stdout record is bounded by `harnessLineLimit` (16 MiB). Longer records are
 
 After a repair or review fix push, GitHub may briefly report the immediately previous published commit. The host retries verification after 1, 2 and 4 seconds while GitHub reports that SHA and the expected commit remains unchanged. If GitHub still reports the previous SHA, the host stops the current workflow without writing to the PR. These checks consume no review rounds and can be canceled. Verification after a verdict and immediately before Ready remains single-attempt.
 
-`review_loop.go` runs in the issue worker after the host publishes the PR as a **Draft** (`gh pr create --draft`), in the same worktree and on the same branch:
+`internal/delivery/review_loop.go` runs in the issue worker after the host publishes the PR as a **Draft** (`gh pr create --draft`), in the same worktree and on the same branch:
 
 1. Build the review prompt: `reviewer.skill` + round `R/max_rounds` + PR URL + branch + issue details (with Milestone).
 2. Run the reviewer and post a round comment (`FormatReviewComment`: provider, model, verdict, summary, findings) with `gh pr comment`.
@@ -275,7 +275,7 @@ After escalation the worker removes its worktree and releases the slot **without
 
 ### Conflict Recovery During Publication and Merge Waiting
 
-Parallel branches start from the same `origin/main`, so one merged PR can make another conflict (for example two tasks marking adjacent OpenSpec checkboxes complete, as in PRs #68 and #70). The host checks and repairs this itself (`conflict.go`, `merge_monitor.go`, `conflict_resume.go`, `internal/runner/mergeability.go`):
+Parallel branches start from the same `origin/main`, so one merged PR can make another conflict (for example two tasks marking adjacent OpenSpec checkboxes complete, as in PRs #68 and #70). The host checks and repairs this itself (`internal/delivery/conflict.go`, `merge_monitor.go`, `conflict_resume.go`, `internal/runner/mergeability.go`):
 
 1. **Gate.** Before publishing an issue or archive branch, before each review handoff and immediately before `gh pr ready`, the host verifies the clean local checkout, fetches `origin/main` and runs `git merge-tree --write-tree` on the exact pair of commits. This never touches the index, worktree or refs. Exit status `1` is a conflict. Any other failure is a check error: it is retried up to 3 times with a growing delay and never starts a repair. A branch that is only behind main is clean and needs no repair.
 2. **Repair.** On a confirmed conflict the coder runs on the same branch with instructions to `git merge --no-ff --no-edit <base>` locally, preserve both sides' independent edits (for example every `- [x]` task), re-run the `AGENTS.md` checks and commit. Before running it on a published branch the host verifies that the PR head is still the local head. Afterwards it requires a clean checkout of the same branch and a new head that descends from both the previous head and the base, merges cleanly, adds no conflict markers and keeps every OpenSpec task completion present on either side. The host stops if the local head changes after resolution verification and sends only the verified commit with the non-force refspec `<sha>^{commit}:refs/heads/<branch>`. The limit is three logical repairs in one factory process. Repairs spent before publication count toward the resulting PR's budget. Publication, review, active merge monitoring and idle reconciliation share the budget and the expected published head, including after worktree cleanup. A coder call skipped by the provider gate spends no repair attempt. An admitted repair spends one attempt, including any retries of that repair after a quota pause. Review rounds and technical merge-check retries are counted separately. A factory restart starts a new budget.
@@ -291,7 +291,7 @@ The host never force-pushes, merges a PR or rewrites history. Cancellation is ho
 
 #### Shared publication path
 
-Issue and archive publication share `publication.go` (R14); do not copy its steps into a third scenario. After the scenario verifies the checkout and any coder-supplied PR with `runner.VerifyPublication`, `publish` runs the rest in one fixed order:
+Issue and archive publication share `internal/delivery/publication.go` (R14); do not copy its steps into a third scenario. After the scenario verifies the checkout and any coder-supplied PR with `runner.VerifyPublication`, `publish` runs the rest in one fixed order:
 
 1. **Track a supplied PR first.** A PR the coder supplied is acquired in the shared PR registry before its first gate (`conflictRepairer.trackPR`), so no other owner can repair it meanwhile. If another owner already watches it, nothing is gated or written.
 2. **Gate.** `ensureClean` checks the head against refreshed `origin/main` and repairs a confirmed conflict. Only `gateClean` and `gateRepaired` continue; any other result is returned to the scenario unmapped, and a supplied PR stays tracked so its owner releases it.
@@ -324,7 +324,7 @@ After every Task in a Feature and Milestone is merged, `dumb-factory` can option
 | `auto_archive_openspec` | `bool` | `false` | Only with `auto_close_milestone`: archive still-active OpenSpec changes via a PR before closing the Milestone. |
 | `archive_skill` | `string` | `.agents/skills/archive-milestone/SKILL.md` | Skill file (relative to the repository root) used as the archive coder prompt. |
 
-The reconciler (`lifecycle.go`) is wired into the coordinator only when `auto_close_features` or `auto_close_milestone` is `true`.
+The reconciler (`lifecycle.go` in the root package) is wired into the coordinator only when `auto_close_features` or `auto_close_milestone` is `true`.
 
 ### Idle Lifecycle Reconciliation
 
@@ -449,12 +449,11 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 | Path | Responsibility |
 |---|---|
-| `main.go` | Composition root: CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, concrete wiring of `internal/factory` to GitHub, the issue worker and the idle steps, telemetry startup, the final `--once` log line and the exit-code mapping. |
-| `issue_worker.go` | Issue delivery (`issueWorker`): prompt assembly (`workflow_skill` + issue + Milestone), numbered worktree, coder run, Issue publication policy (`publishIssue`, `issueGateResult`), construction of the repairer, review loop and merge monitor, and the mapping of every outcome to `factory.WorkResult`. |
-| `review_loop.go` | Opt-in Draft PR review/fix loop: review prompt (`reviewer.skill` + issue + PR), per-round comments, fix prompts for the coder on the same branch, `gh pr ready` on approval, and `automation-stopped` escalation. |
-| `publication.go` | Shared Issue and archive publication: gate, supplied-vs-created PR, PR tracking handoff, and the explicit host-created PR parameters of each scenario (`issuePROptions`, `archivePROptions`). Scenario policy and result mapping stay in `issue_worker.go` and `archive_delivery.go`. |
-| `lifecycle.go` | Opt-in idle lifecycle reconciliation policy: Feature auto-close, Milestone eligibility, active OpenSpec change detection on `origin/main`, archive PR reuse, the resume decision after a provider quota pause, Milestone close, per-Milestone cooldowns, and the injected callbacks that start the archive run and the merge wait. |
-| `archive_delivery.go` | Archive PR delivery for one Milestone (`archiveRunner`): the named `archive-milestone-<M>` worktree, the archive coder loop with its quota-pause resume prompt, archive publication policy (`publishArchive`, `archiveGateError`), the archive prompt, and `waitForArchiveMerge` with its PR identity and write-admission checks. It owns the resume contract it consumes (`archiveResumePlan`, `archiveResumeFunc`, `errArchiveNotNeeded`), which `lifecycle.go` implements, and decides nothing about Milestone eligibility. |
+| `main.go` | Composition root: CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, telemetry startup (state store, single writer, dashboard feed and the `telemetry` handle that closes them), construction of one `delivery.Delivery`, concrete wiring of `internal/factory` to GitHub, delivery and the idle steps, the final `--once` log line and the exit-code mapping. |
+| `delivery_wiring.go` | The explicit mapping from `delivery.Result` and `delivery.IdleResult` to `factory.WorkResult` and `factory.IdleResult`. Delivery cannot import the scheduler, so every case is named here. |
+| `dashboard_wiring.go` | `--ui` validation and the dashboard feed that renders the offline `dashboard.html` and the optional live server from the writer's snapshots and the provider pause notices. |
+| `lifecycle.go` | Opt-in idle lifecycle reconciliation policy (release code until R17): Feature auto-close, Milestone eligibility, active OpenSpec change detection on `origin/main`, archive PR reuse, the resume decision after a provider quota pause (it implements `delivery.ArchiveResumeFunc`), Milestone close, per-Milestone cooldowns, and the archive trace around `Delivery.RunArchive` and `Delivery.WaitArchiveMerge`. |
+| `internal/delivery` | Issue and archive delivery without a CLI or scheduler. `delivery.New` builds the dependencies every scenario shares exactly once (one PR registry with its repair budgets, one provider gate, one telemetry recorder) and exposes a narrow API: `RunIssue` (a `delivery.Result`), `ReconcileIdle` (a `delivery.IdleResult`), `RunArchive`, `WaitArchiveMerge` (with the `ArchiveResumePlan`, `ArchiveResumeFunc` and `ErrArchiveNotNeeded` resume contract), `DispatchReady` and `ExhaustedProviders` (so `*Delivery` satisfies `factory.Gate` without importing it) and `Telemetry` with `ArchiveTrace`. Workflow internals stay private: `issue_worker.go` (prompt, numbered worktree, coder run, Issue publication policy, the review loop and merge monitor wiring), `archive_delivery.go` (named `archive-milestone-<M>` worktree, archive coder loop and prompt, archive publication policy, `waitForArchiveMerge`), `publication.go` (shared Issue and archive publication: gate, supplied-vs-created PR, PR tracking handoff, `issuePROptions` and `archivePROptions`), `review_loop.go` and `agy_review.go` (Draft PR review/fix loop and `automation-stopped` escalation), `merge_monitor.go` (merge wait, `prRegistry` and `prRepairState`), `conflict.go`, `conflict_resume.go` and `conflict_admission.go` (conflict gate, repair and idle reconciliation), `pr_write_admission.go` (PR identity and label admission), `quota_pause.go` (`providerGate`) and `telemetry.go` (run traces recorded through the writer that the root owns). It imports `internal/config`, `git`, `github`, `runner` and `store`, never `main`, `internal/factory` or release code; `TestDependencyDirection` enforces this for its production and internal test files. Tests that cross it with the scheduler live in the external `delivery_test` package. |
 | `internal/factory` | Scheduling and worker coordination without a CLI: the bounded `Pool` with its coordinator loop (claim and issue discovery through injected functions, slot assignment, failure cooldowns, dispatch, shutdown drain), `WorkResult`, the `--once` `Report` and `Result`, `IdleResult` and `CombineIdle`, and the narrow `Gate` interface that suspends dispatch. It owns the worker-done channel and starts the worker goroutines. `selection.go` owns issue-selection orchestration (`SelectIssues`): it lists open issues, applies the `internal/scheduling` policies, reads blockers and fresh dispatch state lazily and in the same API order, honors `Exclude`, the required label and the `Merged` reopen check, and stops on cancellation. It reads GitHub through the small `IssueSource` interface (`GitHubIssues` is the production adapter) so tests use offline fakes. It imports only `internal/github` and `internal/scheduling`, never `main`, delivery or release code, and has no knowledge of PRs, review or milestones. |
 | `internal/scheduling` | Pure issue-selection policies (eligibility decisions, ranking, post-verification checks). `internal/factory` calls them while it orchestrates selection and the lazy blocker reads; they never touch I/O. |
 | `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`, `Slots`, `EffectiveArchiveSkill()`), nested `AgentConfig` (`coder`, with legacy string support) and optional `ReviewerConfig` (`reviewer`, `max_rounds`), provider normalization, opt-in lifecycle flags, and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
@@ -469,15 +468,15 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 ### Dependency direction
 
-The root package still holds the Issue delivery, review, conflict repair, merge monitoring and release lifecycle code. Delivery code is already separated by file (`issue_worker.go`, `archive_delivery.go`, `publication.go`, `review_loop.go`, `merge_monitor.go`, `conflict*.go`) from release policy (`lifecycle.go`), but it is still `package main` and `issueWorker` still returns `factory.WorkResult`. The files move into their own packages in later steps (`internal/delivery`, then `internal/release`), so the rules below apply to those packages in advance:
+`internal/delivery` now holds the Issue and archive delivery code. The root package still holds the Feature and Milestone lifecycle policy (`lifecycle.go`), which moves into `internal/release` in a later step. The rules below apply to both packages:
 
 ```mermaid
 flowchart TD
     Main["main (composition root)"]
     Factory["internal/factory"]
-    Delivery["internal/delivery (planned)"]
+    Delivery["internal/delivery"]
     Release["internal/release (planned)"]
-    Infra["internal/github · git · runner · scheduling"]
+    Infra["internal/config · github · git · runner · store · scheduling"]
 
     Main --> Factory
     Main --> Delivery
@@ -488,7 +487,8 @@ flowchart TD
 ```
 
 - `internal/factory` knows nothing about delivery or release. The root injects the worker (`factory.WorkFunc`), the idle steps (`func(context.Context) factory.IdleResult`) and the quota gate (`factory.Gate`).
-- `internal/delivery` and `internal/release` import neither `internal/factory` nor each other. The root adapts their outcomes to `factory.WorkResult` and `factory.IdleResult`, and passes shared operations such as PR publication and conflict repair to both as functions or small interfaces.
+- `internal/delivery` and `internal/release` import neither `internal/factory` nor each other. The root adapts delivery outcomes to `factory.WorkResult` and `factory.IdleResult` in `delivery_wiring.go`, hands `*delivery.Delivery` to the scheduler as its `factory.Gate`, and gives the release policy `Delivery.RunArchive` and `Delivery.WaitArchiveMerge` as callbacks. Until R17 that policy is `lifecycle.go` in the root package.
+- The root creates the telemetry writer and the dashboard feed and passes delivery only a `delivery.Telemetry` recorder; delivery never opens the state store or serves a dashboard.
 - No package imports `main`. Slot ownership, cooldowns and the `--once` batch stay in `internal/factory`; the other packages never touch slots.
 - The root keeps the CLI, configuration, final user output, exit-code mapping and every concrete constructor.
 
@@ -519,7 +519,7 @@ flowchart TD
 
 ### Provider Quota Pause
 
-`internal/runner` classifies a verified harness usage limit as a `QuotaError` before generic exit and parse handling (`quota.go`; the Claude envelope has `is_error=true` with a success subtype). `runner.PauseCoordinator` (`pause.go`) keeps one in-memory pause per canonical provider, shared by all slots and roles. The `providerGate` in `quota_pause.go` applies it to the workflow:
+`internal/runner` classifies a verified harness usage limit as a `QuotaError` before generic exit and parse handling (`quota.go`; the Claude envelope has `is_error=true` with a success subtype). `runner.PauseCoordinator` (`pause.go`) keeps one in-memory pause per canonical provider, shared by all slots and roles. The `providerGate` in `internal/delivery/quota_pause.go` applies it to the workflow:
 
 - **One deadline, one probe.** The pause lasts until the later valid reset (or a 5 minute to 1 hour exponential backoff when it is unknown). At expiry exactly one caller is admitted as a recovery probe. A quota failure extends the pause, a success lifts it, and results of older generations cannot lift a newer pause. The lock is never held while waiting, running a subprocess or notifying observers.
 - **Roles.** Implementation waits outside the subprocess timeout, keeping the slot, claim and worktree, and revalidates the issue before resuming with a continuation prompt. Review, fix, conflict repair and archive calls are skipped during a pause and the caller waits (`waitAvailable`) and repeats only the interrupted call, without consuming review rounds or repair budget. Dispatch and idle reconciliation sleep until the next deadline or a pause change, while PR merge monitoring continues.

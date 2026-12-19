@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -54,7 +55,7 @@ type fakeLifecycle struct {
 	syncErr      error
 	// onArchive, when set, replaces the canned archive result and receives
 	// the post-pause recheck.
-	onArchive func(ctx context.Context, resume archiveResumeFunc) (github.ArchivePR, error)
+	onArchive func(ctx context.Context, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error)
 
 	closedIssues     map[int]string
 	closedMilestones []int
@@ -138,7 +139,7 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 			findArchivePR: func(_ context.Context, n int) (github.ArchivePR, error) {
 				return testArchivePR(f.openArchivePR, n), nil
 			},
-			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error) {
+			runArchive: func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 				f.archiveRuns++
 				f.archiveChanges = changes
 				if f.onArchive != nil {
@@ -466,7 +467,7 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 	}
 	m := f.manager(t, false, true, true)
 	env := startTeleEnv(t, 1, nil)
-	m.tele = env.tele
+	m.tele = env.tele.recorder()
 	m.onIdle(context.Background())
 	if f.archiveRuns != 0 {
 		t.Errorf("archive coder ran %d times despite an open archive PR", f.archiveRuns)
@@ -522,7 +523,6 @@ esac
 		change      func(*runner.PRSnapshot)
 		labels      string
 		newIssue    bool
-		external    bool
 		reopen      bool
 		wantWait    bool
 		wantChanged bool
@@ -531,7 +531,6 @@ esac
 		{name: "PR excluded from count", wantWait: true, wantChanged: true},
 		{name: "PR included in count", openCount: 1, wantWait: true, wantChanged: true},
 		{name: "merge remains observable without labels", labels: "null", wantWait: true, wantChanged: true},
-		{name: "external head alone cannot close a milestone", external: true, wantWait: true, wantFailed: true},
 		{name: "actual open issue despite matching PR", openCount: 1, newIssue: true},
 		{name: "head moved before repair", openCount: 1, wantWait: true, wantFailed: true,
 			change: func(s *runner.PRSnapshot) { s.State, s.HeadSHA = "OPEN", publishedSHA(1) }},
@@ -581,20 +580,11 @@ esac
 				s.URL, s.State, s.HeadRefName, s.HeadSHA, labels, milestone))
 
 			cfg := &config.Config{Repo: "o/r", AutoCloseMilestone: true, AutoArchiveOpenSpec: true}
-			repair := &publishedRepair{
-				prepare: func(context.Context, int, string) (string, string, func(), error) {
-					t.Fatal("repair prepared for an archive whose identity changed")
-					return "", "", nil, nil
-				},
-			}
-			registry := newPRRegistry()
-			if tt.external {
-				state := registry.acquire(pr.URL)
-				state.externalHead, state.externalHeadBranch = pr.HeadSHA, pr.Branch
-				registry.release(pr.URL)
-			}
-			m := newLifecycleManager(cfg, "o", "r", dir, dir, time.Minute, nil, discardLogger(), registry, repair, nil)
-			m.deps.runArchive = func(context.Context, github.MilestoneInfo, []string, archiveResumeFunc) (github.ArchivePR, error) {
+			// A repair attempt would reach the missing worktree manager and
+			// fail the test: the archive's identity changed, so none may start.
+			d := delivery.New(delivery.Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: dir, LogDir: dir, Poll: time.Minute, Logger: discardLogger()})
+			m := newLifecycleManager(cfg, "o", "r", dir, time.Minute, discardLogger(), d)
+			m.deps.runArchive = func(context.Context, github.MilestoneInfo, []string, delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 				t.Fatal("coder launched for an existing archive PR")
 				return github.ArchivePR{}, nil
 			}
@@ -622,13 +612,6 @@ esac
 			defer cancel()
 			if got, want := m.onIdle(ctx), (factory.IdleResult{Changed: tt.wantChanged, Failed: tt.wantFailed}); got != want {
 				t.Errorf("onIdle = %+v, want %+v", got, want)
-			}
-			if tt.external {
-				state := registry.acquire(pr.URL)
-				defer registry.release(pr.URL)
-				if state == nil || state.expectedHead != "" || state.externalHead != pr.HeadSHA {
-					t.Fatalf("registry state = %+v, want the external head held without a factory head", state)
-				}
 			}
 			raw, err := os.ReadFile(callsFile)
 			if err != nil {
@@ -710,6 +693,38 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 				t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
 			}
 		})
+	}
+}
+
+// TestLifecycleExistingArchivePRClosedBlocksMilestoneClose checks the idle
+// pass when waiting on an already open archive PR ends in PRClosed, which is
+// what delivery reports for a PR whose head changed outside the factory: the
+// Milestone is not closed, the pass fails and the Milestone cools down. No
+// archive coder runs for the existing PR. The delivery tests cover why the
+// wait ends this way.
+func TestLifecycleExistingArchivePRClosedBlocksMilestoneClose(t *testing.T) {
+	const prURL = "https://github.com/o/r/pull/42"
+	f := &fakeLifecycle{
+		milestones:    []github.MilestoneInfo{completeMilestone()},
+		existing:      map[string]bool{"lifecycle-auto": true},
+		openArchivePR: prURL,
+		outcome:       runner.PRClosed,
+	}
+	m := f.manager(t, false, true, true)
+	current := time.Unix(1000, 0)
+	m.now = func() time.Time { return current }
+
+	if got, want := m.onIdle(context.Background()), (factory.IdleResult{Failed: true}); got != want {
+		t.Errorf("onIdle = %+v, want %+v", got, want)
+	}
+	if f.archiveRuns != 0 || !reflect.DeepEqual(f.waited, []string{prURL}) {
+		t.Errorf("archive runs = %d, waited on %v; want the existing PR only", f.archiveRuns, f.waited)
+	}
+	if len(f.closedMilestones) != 0 {
+		t.Errorf("milestone closed although the archive PR was not merged: %v", f.closedMilestones)
+	}
+	if until := m.cooldowns[2]; !until.Equal(current.Add(m.poll)) {
+		t.Errorf("cooldown = %v, want %v", until, current.Add(m.poll))
 	}
 }
 
@@ -896,7 +911,7 @@ func TestLifecycleRefreshesNextMilestoneBeforeArchive(t *testing.T) {
 			}
 			m := f.manager(t, false, true, true)
 			runArchive := m.deps.runArchive
-			m.deps.runArchive = func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume archiveResumeFunc) (github.ArchivePR, error) {
+			m.deps.runArchive = func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 				if ms.Number == second.Number && (ms != fresh || !reflect.DeepEqual(changes, []string{"fresh-change"})) {
 					t.Errorf("second archive received Milestone %+v and changes %v, want fresh details and references", ms, changes)
 				}
@@ -1478,9 +1493,9 @@ func TestLifecycleOnIdleFailureIsPerPass(t *testing.T) {
 // pauseThenResume simulates an archive coder interrupted by a provider quota:
 // mutate changes GitHub or origin/main during the pause, then the runner
 // calls the post-pause recheck and next decides the result.
-func pauseThenResume(t *testing.T, mutate func(), next func(archiveResumePlan) (github.ArchivePR, error)) func(context.Context, archiveResumeFunc) (github.ArchivePR, error) {
+func pauseThenResume(t *testing.T, mutate func(), next func(delivery.ArchiveResumePlan) (github.ArchivePR, error)) func(context.Context, delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 	t.Helper()
-	return func(ctx context.Context, resume archiveResumeFunc) (github.ArchivePR, error) {
+	return func(ctx context.Context, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 		if resume == nil {
 			t.Fatal("runArchive received no post-pause recheck")
 		}
@@ -1506,7 +1521,7 @@ func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 		reopened := completeMilestone()
 		reopened.OpenIssues = 1
 		f.refreshed = map[int]github.MilestoneInfo{2: reopened}
-	}, func(archiveResumePlan) (github.ArchivePR, error) {
+	}, func(delivery.ArchiveResumePlan) (github.ArchivePR, error) {
 		t.Fatal("archive resumed for an ineligible milestone")
 		return github.ArchivePR{}, nil
 	})
@@ -1561,7 +1576,7 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 				milestones: []github.MilestoneInfo{ms, other},
 				existing:   map[string]bool{"lifecycle-auto": true},
 			}
-			f.onArchive = pauseThenResume(t, func() {}, func(archiveResumePlan) (github.ArchivePR, error) {
+			f.onArchive = pauseThenResume(t, func() {}, func(delivery.ArchiveResumePlan) (github.ArchivePR, error) {
 				t.Fatal("resumed archive after finding a conflicting PR identity")
 				return github.ArchivePR{}, nil
 			})
@@ -1614,11 +1629,11 @@ func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
 		counted := completeMilestone()
 		counted.OpenIssues = 1
 		f.refreshed = map[int]github.MilestoneInfo{counted.Number: counted}
-	}, func(plan archiveResumePlan) (github.ArchivePR, error) {
-		if plan.openPR != testArchivePR(existingPR, 2) {
+	}, func(plan delivery.ArchiveResumePlan) (github.ArchivePR, error) {
+		if plan.OpenPR != testArchivePR(existingPR, 2) {
 			t.Fatalf("plan = %+v, want open PR %s", plan, existingPR)
 		}
-		return plan.openPR, nil
+		return plan.OpenPR, nil
 	})
 	f.afterMerge = func() { f.refreshed = nil }
 	m := f.manager(t, false, true, true)
@@ -1660,8 +1675,8 @@ func TestLifecycleArchivePauseRefreshesReferences(t *testing.T) {
 				f.milestoneIssues = map[string][]github.Issue{
 					testMilestoneTitle: {feature(12, "CLOSED", "openspec/changes/late-change/")},
 				}
-			}, func(plan archiveResumePlan) (github.ArchivePR, error) {
-				resumed = plan.changes
+			}, func(plan delivery.ArchiveResumePlan) (github.ArchivePR, error) {
+				resumed = plan.Changes
 				return testArchivePR("https://github.com/o/r/pull/61", 2), nil
 			})
 			m := f.manager(t, false, true, true)
@@ -1684,11 +1699,11 @@ func TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure(t *testing.T) {
 		milestones: []github.MilestoneInfo{completeMilestone()},
 		existing:   map[string]bool{"lifecycle-auto": true},
 	}
-	f.onArchive = pauseThenResume(t, func() { delete(f.existing, "lifecycle-auto") }, func(plan archiveResumePlan) (github.ArchivePR, error) {
-		if plan.openPR.Number != 0 || len(plan.changes) != 0 {
+	f.onArchive = pauseThenResume(t, func() { delete(f.existing, "lifecycle-auto") }, func(plan delivery.ArchiveResumePlan) (github.ArchivePR, error) {
+		if plan.OpenPR.Number != 0 || len(plan.Changes) != 0 {
 			t.Fatalf("plan = %+v, want nothing left", plan)
 		}
-		return github.ArchivePR{}, errArchiveNotNeeded
+		return github.ArchivePR{}, delivery.ErrArchiveNotNeeded
 	})
 	m := f.manager(t, false, true, true)
 	if !m.onIdle(context.Background()).Changed {
@@ -1711,7 +1726,7 @@ func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 		existing:   map[string]bool{"lifecycle-auto": true},
 		outcome:    runner.PRMerged,
 	}
-	f.onArchive = pauseThenResume(t, func() { f.refreshErr = errors.New("gh: 502") }, func(archiveResumePlan) (github.ArchivePR, error) {
+	f.onArchive = pauseThenResume(t, func() { f.refreshErr = errors.New("gh: 502") }, func(delivery.ArchiveResumePlan) (github.ArchivePR, error) {
 		return testArchivePR("https://github.com/o/r/pull/62", 2), nil
 	})
 	m := f.manager(t, false, true, true)
@@ -1733,57 +1748,39 @@ func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 	}
 }
 
+// TestArchiveHarnessShutdownKeepsObservedOutcome checks how the idle pass
+// treats the error of an archive run that shutdown interrupted: a completed
+// failure still fails the Milestone, a plain cancellation does not. The run
+// record of the same scenarios is checked in internal/delivery.
 func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
+	quota := &runner.QuotaError{Provider: "claude", Role: "coder", Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
 	for _, tc := range []struct {
 		name       string
-		once       bool
 		err        error
 		wantFailed bool
-		status     store.Status
-		stepStatus string
 	}{
-		{"completed timeout", true, context.DeadlineExceeded, true, store.StatusFailed, stepStatusError},
-		{"quota in once mode", true, quotaErr(time.Time{}), true, store.StatusFailed, stepStatusQuota},
-		{"quota in continuous mode", false, quotaErr(time.Time{}), false, store.StatusInterrupted, stepStatusQuota},
+		{"completed timeout", context.DeadlineExceeded, true},
+		{"quota in once mode", quota, true},
+		{"quota in continuous mode", context.Canceled, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			env := startTeleEnv(t, 1, nil)
-			gate := newProviderGate(nil, nil, tc.once, "claude", discardLogger())
-			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
-				cancel()
-				return nil, tc.err
-			}}
-			dir := t.TempDir()
 			f := &fakeLifecycle{
 				milestones: []github.MilestoneInfo{completeMilestone()},
 				existing:   map[string]bool{"lifecycle-auto": true},
-				onArchive: func(ctx context.Context, _ archiveResumeFunc) (github.ArchivePR, error) {
-					recheck := func(context.Context) (archiveResumePlan, error) {
-						t.Error("milestone rechecked after shutdown")
-						return archiveResumePlan{}, ctx.Err()
-					}
-					_, err := archiveLoop(gate, coder, dir, recheck).run(ctx, []string{"lifecycle-auto"})
-					return github.ArchivePR{}, err
+				onArchive: func(context.Context, delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
+					cancel()
+					return github.ArchivePR{}, tc.err
 				},
 			}
 			m := f.manager(t, false, true, true)
-			m.tele = env.tele
 			if got, want := m.onIdle(ctx), (factory.IdleResult{Failed: tc.wantFailed}); got != want {
 				t.Errorf("idle result = %+v, want %+v", got, want)
 			}
-			if coder.calls() != 1 || len(f.closedMilestones) != 0 || len(f.waited) != 0 || (len(m.cooldowns) != 0) != tc.wantFailed {
-				t.Errorf("coder calls = %d, closed = %v, waits = %v, cooldowns = %v",
-					coder.calls(), f.closedMilestones, f.waited, m.cooldowns)
-			}
-			runs := env.runs()
-			if len(runs) != 1 {
-				t.Fatalf("recorded %d archive runs, want 1", len(runs))
-			}
-			run := runs[0]
-			if run.Status != tc.status || len(run.Steps) != 1 || run.Steps[0].Status != tc.stepStatus {
-				t.Errorf("status = %s, steps = %v, want %s and step %s", run.Status, run.Steps, tc.status, tc.stepStatus)
+			if f.archiveRuns != 1 || len(f.closedMilestones) != 0 || len(f.waited) != 0 || (len(m.cooldowns) != 0) != tc.wantFailed {
+				t.Errorf("archive runs = %d, closed = %v, waits = %v, cooldowns = %v",
+					f.archiveRuns, f.closedMilestones, f.waited, m.cooldowns)
 			}
 		})
 	}
