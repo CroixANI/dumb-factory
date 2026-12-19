@@ -471,6 +471,9 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 // the next round may start; otherwise it returns the terminal outcome.
 func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult, publishedSHA string) (reviewOutcome, bool) {
 	fixPrompt := buildReviewFixPrompt(l.workflowPrompt, l.branch, l.prURL, round, maxRounds, res)
+	// The fix start is stored once, before the first coder call; a call
+	// repeated after a quota pause continues the same fix.
+	l.checkpoint.fixStarted(round, publishedSHA)
 	logger.Info("running coder to address review findings", "branch", l.branch)
 	prompt := fixPrompt
 	var resp *runner.CoderResult
@@ -522,10 +525,12 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if err := l.verifyFixHead(ctx, logger, publishedSHA); err != nil {
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
+	pin, pending := l.pushIntent(ctx)
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
-	fixHead, err := l.push(ctx, l.repo, l.workDir, l.branch, "", logger)
+	fixHead, err := l.push(ctx, l.repo, l.workDir, l.branch, pin, logger)
+	l.checkpoint.pushed(ctx, pending, fixHead, err)
 	if err != nil {
 		if ctx.Err() != nil {
 			return reviewCanceled, false
@@ -538,6 +543,18 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	}
 	logger.Info("pushed review fixes", "branch", l.branch)
 	return 0, true
+}
+
+// pushIntent saves the intent of the fix push when the checkpoint records the
+// fix. It reads the clean local commit of the expected branch once, stores it as
+// the commit to push and returns it as the head the push is pinned to. Without
+// a recording checkpoint it reads nothing and pins nothing.
+func (l *reviewLoop) pushIntent(ctx context.Context) (string, *pendingPush) {
+	if !l.checkpoint.recordsFix() {
+		return "", nil
+	}
+	local, err := l.checkoutHead(ctx, l.repo, l.workDir, l.branch)
+	return l.checkpoint.pushIntent(ctx, local, err)
 }
 
 // Only fixed messages may reach the public escalation comment. Keep command

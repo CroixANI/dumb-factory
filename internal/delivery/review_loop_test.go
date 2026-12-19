@@ -78,6 +78,31 @@ type fakeGH struct {
 	verifies                int
 	headFn                  func(call int) (string, error)
 	initialHead, remoteHead string
+	// fixHead is the local commit the coder made and push has not published
+	// yet; the local checkout reports it as its head until a push succeeds.
+	fixHead string
+}
+
+// commitFix models the coder's local fix commit: the commit the next
+// successful push publishes.
+func (g *fakeGH) commitFix() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.fixHead = publishedSHA(len(g.pushes) + 1)
+}
+
+// fixCoder commits a fix locally after each successful run of the inner coder.
+type fixCoder struct {
+	inner runner.Coder
+	gh    *fakeGH
+}
+
+func (c fixCoder) Run(ctx context.Context, prompt, workDir string) (*runner.CoderResult, error) {
+	res, err := c.inner.Run(ctx, prompt, workDir)
+	if err == nil && res != nil && res.Status == "success" {
+		c.gh.commitFix()
+	}
+	return res, err
 }
 
 // publishedSHA returns a deterministic full commit id for the n-th published
@@ -94,6 +119,9 @@ func (g *fakeGH) checkoutHead(_ context.Context, _, _, _ string) (string, error)
 	g.actionLog = append(g.actionLog, "verify")
 	if g.headFn != nil {
 		return g.headFn(call)
+	}
+	if g.fixHead != "" {
+		return g.fixHead, nil
 	}
 	return g.publishedHead(), nil
 }
@@ -171,6 +199,7 @@ func (g *fakeGH) push(_ context.Context, repo, _, branch, head string, _ *slog.L
 		}
 	}
 	g.remoteHead = head
+	g.fixHead = ""
 	return head, nil
 }
 
@@ -215,7 +244,7 @@ func newTestLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCode
 		workflowPrompt: "WORKFLOW PROMPT",
 		logger:         discardLogger(),
 		newReviewer:    func(int) runner.Reviewer { return rev },
-		newCoder:       func(int) runner.Coder { return coder },
+		newCoder:       func(int) runner.Coder { return fixCoder{inner: coder, gh: gh} },
 		comment:        gh.comment,
 		ready:          gh.ready,
 		addLabel:       gh.addLabelIf,
