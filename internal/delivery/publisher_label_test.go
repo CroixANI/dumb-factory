@@ -1,4 +1,4 @@
-package runner
+package delivery
 
 import (
 	"context"
@@ -18,7 +18,7 @@ const (
 // labelGH scripts gh responses for label tests. existing is the JSON returned
 // by "gh label list"; listErr, createErr and editErr fail the matching calls.
 // view scripts the n-th (1-based) "gh pr view" read; nil serves a healthy
-// snapshot of the PR created by PublishPR.
+// snapshot of the PR created by publishPR.
 type labelGH struct {
 	existing  string
 	listErr   error
@@ -144,8 +144,8 @@ func TestAgentLabel(t *testing.T) {
 		"two words":   "",
 	}
 	for in, want := range tests {
-		if got := AgentLabel(in); got != want {
-			t.Errorf("AgentLabel(%q) = %q, want %q", in, got, want)
+		if got := agentLabel(in); got != want {
+			t.Errorf("agentLabel(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -153,7 +153,7 @@ func TestAgentLabel(t *testing.T) {
 func TestAgentLabelColorsDistinctAndNotEscalation(t *testing.T) {
 	seen := map[string]string{}
 	for _, p := range []string{"claude", "antigravity", "codex", "other"} {
-		c := agentLabelColor(AgentLabel(p))
+		c := agentLabelColor(agentLabel(p))
 		if c == github.EscalationLabelColor {
 			t.Errorf("provider %q uses escalation color %s", p, c)
 		}
@@ -168,12 +168,12 @@ func TestPublishPRAgentLabel(t *testing.T) {
 	publish := func(t *testing.T, gh *fakeRunner, provider string) string {
 		t.Helper()
 		pub := newTestPublisher(t, gh, cleanGit("1"))
-		url, err := pub.publishPR(context.Background(), PublishOptions{
+		url, err := pub.publishPR(context.Background(), publishOptions{
 			Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "feat: x", Body: "b", CoderProvider: provider,
 		})
 		if err != nil {
-			t.Fatalf("PublishPR error: %v", err)
+			t.Fatalf("publishPR error: %v", err)
 		}
 		if url != labelTestURL {
 			t.Fatalf("url = %q", url)
@@ -256,7 +256,7 @@ func TestPublishPRAgentLabel(t *testing.T) {
 		createErr := errors.New("create failed")
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", createErr }}
 		pub := newTestPublisher(t, gh, cleanGit("1"))
-		_, err := pub.publishPR(context.Background(), PublishOptions{
+		_, err := pub.publishPR(context.Background(), publishOptions{
 			Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
 		})
@@ -330,7 +330,7 @@ func TestPublishPRCoderSettings(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := labelGH{existing: `[{"name":"MODEL:sonnet"}]`}.fake()
 			pub := newTestPublisher(t, gh, cleanGit("1"))
-			url, err := pub.publishPR(context.Background(), PublishOptions{
+			url, err := pub.publishPR(context.Background(), publishOptions{
 				Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: tc.issue, Milestone: "m1", Title: "t", Body: "b",
 				CoderProvider: tc.provider, CoderModel: tc.model, CoderEffort: tc.effort,
 			})
@@ -356,7 +356,7 @@ func TestPublishPRCoderSettings(t *testing.T) {
 func TestPublishPRSettingLabelFailuresAreIndependent(t *testing.T) {
 	gh := labelGH{editErr: errors.New("label denied")}.fake()
 	pub := newTestPublisher(t, gh, cleanGit("1"))
-	url, err := pub.publishPR(context.Background(), PublishOptions{
+	url, err := pub.publishPR(context.Background(), publishOptions{
 		Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5, Title: "t", Body: "b",
 		CoderProvider: "claude", CoderModel: "sonnet", CoderEffort: "high",
 	})

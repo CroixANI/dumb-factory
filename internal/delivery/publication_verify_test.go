@@ -1,4 +1,4 @@
-package runner
+package delivery
 
 import (
 	"context"
@@ -77,9 +77,9 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 	t.Run("omitted branch resolves to checked-out branch", func(t *testing.T) {
 		git := cleanGit("1")
 		pub := newTestPublisher(t, &fakeRunner{}, git)
-		co, pr, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w"})
+		co, pr, err := pub.verifyPublication(context.Background(), publicationRequest{Repo: "o/r", WorkDir: "/w"})
 		if err != nil {
-			t.Fatalf("VerifyPublication: %v", err)
+			t.Fatalf("verifyPublication: %v", err)
 		}
 		if co.Branch != "feat/x" || co.HeadSHA != testSHA || pr != nil {
 			t.Errorf("checkout = %+v, pr = %+v", co, pr)
@@ -113,7 +113,7 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 			git := fakeGit(c.state)
 			gh := &fakeRunner{}
 			pub := newTestPublisher(t, gh, git)
-			if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{
+			if _, _, err := pub.verifyPublication(context.Background(), publicationRequest{
 				Repo: "o/r", WorkDir: "/w", Branch: c.branch, PRURL: "https://github.com/o/r/pull/7",
 			}); err == nil {
 				t.Fatal("expected error")
@@ -128,7 +128,7 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 	t.Run("invalid configured repo", func(t *testing.T) {
 		git := cleanGit("1")
 		pub := newTestPublisher(t, nil, git)
-		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o", WorkDir: "/w"}); err == nil {
+		if _, _, err := pub.verifyPublication(context.Background(), publicationRequest{Repo: "o", WorkDir: "/w"}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -139,11 +139,11 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		gh := prGH(t, goodPR())
 		git := cleanGit("1")
 		pub := newTestPublisher(t, gh, git)
-		_, pr, err := pub.verifyPublication(context.Background(), PublicationRequest{
+		_, pr, err := pub.verifyPublication(context.Background(), publicationRequest{
 			Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/O/R/pull/7", RequireDraft: true,
 		})
 		if err != nil {
-			t.Fatalf("VerifyPublication: %v", err)
+			t.Fatalf("verifyPublication: %v", err)
 		}
 		if pr == nil || pr.URL != "https://github.com/o/r/pull/7" || pr.Number != 7 {
 			t.Errorf("pr = %+v", pr)
@@ -159,10 +159,10 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		p.IsDraft = false
 		gh := prGH(t, p)
 		pub := newTestPublisher(t, gh, cleanGit("1"))
-		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{
+		if _, _, err := pub.verifyPublication(context.Background(), publicationRequest{
 			Repo: "o/r", WorkDir: "/w", PRURL: p.URL,
 		}); err != nil {
-			t.Fatalf("VerifyPublication: %v", err)
+			t.Fatalf("verifyPublication: %v", err)
 		}
 	})
 
@@ -182,7 +182,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 			gh := prGH(t, p)
 			git := cleanGit("1")
 			pub := newTestPublisher(t, gh, git)
-			if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{
+			if _, _, err := pub.verifyPublication(context.Background(), publicationRequest{
 				Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7", RequireDraft: true,
 			}); err == nil {
 				t.Fatal("expected error")
@@ -196,7 +196,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 			gh := prGH(t, goodPR())
 			git := cleanGit("1")
 			pub := newTestPublisher(t, gh, git)
-			if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: u}); err == nil {
+			if _, _, err := pub.verifyPublication(context.Background(), publicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: u}); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -210,7 +210,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", errors.New("boom") }}
 		git := cleanGit("1")
 		pub := newTestPublisher(t, gh, git)
-		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
+		if _, _, err := pub.verifyPublication(context.Background(), publicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
 			t.Fatal("expected error")
 		}
 		assertNoWrites(t, gh, git)
@@ -221,7 +221,7 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 			return `{"number":7,"state":"OPEN","isDraft":true,"baseRefName":"main","headRefName":"feat/x","headRefOid":"` + testSHA + `"}`, nil
 		}}
 		pub := newTestPublisher(t, gh, cleanGit("1"))
-		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
+		if _, _, err := pub.verifyPublication(context.Background(), publicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -232,8 +232,8 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "https://github.com/o/r/pull/7", nil }}
 		git := cleanGit("1")
 		pub := newTestPublisher(t, gh, git)
-		if _, err := pub.publishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", IssueNumber: 5, Milestone: "m"}); err != nil {
-			t.Fatalf("PublishPR: %v", err)
+		if _, err := pub.publishPR(context.Background(), publishOptions{Repo: "o/r", WorkDir: "/w", IssueNumber: 5, Milestone: "m"}); err != nil {
+			t.Fatalf("publishPR: %v", err)
 		}
 		p := pushCalls(git)
 		if len(p) != 1 || !hasArgs(p[0], "push", "origin", testSHA+"^{commit}:refs/heads/feat/x") {
@@ -258,7 +258,7 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 			gh := &fakeRunner{}
 			git := fakeGit(c.state)
 			pub := newTestPublisher(t, gh, git)
-			if _, err := pub.publishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", Branch: c.branch, IssueNumber: 5, Milestone: "m"}); err == nil {
+			if _, err := pub.publishPR(context.Background(), publishOptions{Repo: "o/r", WorkDir: "/w", Branch: c.branch, IssueNumber: 5, Milestone: "m"}); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -269,9 +269,9 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 	}
 }
 
-// gitFixture creates a real repository with one commit on feat/x and an
+// publicationGitFixture creates a real repository with one commit on feat/x and an
 // origin pointing at github.com/o/r (never contacted).
-func gitFixture(t *testing.T) string {
+func publicationGitFixture(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
@@ -310,7 +310,7 @@ func TestVerifyReviewHead(t *testing.T) {
 		pub := newTestPublisher(t, gh, git)
 		sha, err := pub.verifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL)
 		if err != nil {
-			t.Fatalf("VerifyReviewHead: %v", err)
+			t.Fatalf("verifyReviewHead: %v", err)
 		}
 		if sha != testSHA {
 			t.Errorf("sha = %q, want %q", sha, testSHA)

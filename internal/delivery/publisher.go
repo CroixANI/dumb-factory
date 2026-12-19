@@ -1,4 +1,4 @@
-package runner
+package delivery
 
 import (
 	"context"
@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/runner"
 )
 
 // publisher performs the host-side publication, verification and label-guard
@@ -20,7 +21,7 @@ import (
 // label guard), so publishers built with different runners never share
 // runners, fakes or results. Goroutines that use one publisher do share its
 // runners: concurrent use requires runners that are safe for concurrent use.
-// The exported package functions delegate to a production publisher.
+// Delivery builds a production publisher where it publishes.
 type publisher struct {
 	git git.Checker
 	gh  *github.Client
@@ -38,9 +39,9 @@ func productionPublisher() *publisher {
 	return newPublisher(hostcmd.Git, hostcmd.GH)
 }
 
-// PublishOptions configures host-side git push and pull request creation after
+// publishOptions configures host-side git push and pull request creation after
 // a sandboxed coder finishes committing locally.
-type PublishOptions struct {
+type publishOptions struct {
 	// Repo is the GitHub repository in "owner/repo" format.
 	Repo string
 	// WorkDir is the git working directory containing the committed branch.
@@ -54,7 +55,7 @@ type PublishOptions struct {
 	// IssueTitle is the fallback source for the PR title when Title is empty.
 	IssueTitle string
 	// Milestone is the optional GitHub milestone title to attach to the PR.
-	// When empty, PublishPR looks up the issue's milestone via gh.
+	// When empty, publishPR looks up the issue's milestone via gh.
 	Milestone string
 	// Title is the preferred pull request title from the coder.
 	Title string
@@ -65,7 +66,7 @@ type PublishOptions struct {
 	// Draft opens the pull request as a Draft (appends --draft to gh pr create).
 	Draft bool
 	// CoderProvider is the effective provider of the coding agent (e.g.
-	// "claude", "antigravity", "codex"). When non-empty, PublishPR applies the
+	// "claude", "antigravity", "codex"). When non-empty, publishPR applies the
 	// agent:<provider> label to the created PR on a best-effort basis.
 	CoderProvider string
 	// CoderModel and CoderEffort are the publishing coder's settings.
@@ -75,14 +76,10 @@ type PublishOptions struct {
 	Logger *slog.Logger
 }
 
-// PublishPR validates the local branch committed by the coder, pushes it to
+// publishPR validates the local branch committed by the coder, pushes it to
 // origin (git.Checker.PushNewBranch), and creates a pull request via gh (attaching Milestone and ensuring
 // a "Closes #<N>" Development link).
-func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
-	return productionPublisher().publishPR(ctx, opts)
-}
-
-func (p *publisher) publishPR(ctx context.Context, opts PublishOptions) (string, error) {
+func (p *publisher) publishPR(ctx context.Context, opts publishOptions) (string, error) {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
@@ -105,8 +102,8 @@ func (p *publisher) publishPR(ctx context.Context, opts PublishOptions) (string,
 		}
 	}
 
-	title := EnsurePRTitle(opts.Title, opts.IssueTitle, opts.IssueNumber)
-	body := EnsurePRBody(opts.Body, opts.Summary, opts.IssueNumber)
+	title := ensurePRTitle(opts.Title, opts.IssueTitle, opts.IssueNumber)
+	body := ensurePRBody(opts.Body, opts.Summary, opts.IssueNumber)
 
 	logger.Info("creating pull request from host",
 		"repo", opts.Repo,
@@ -141,13 +138,13 @@ func (p *publisher) publishPR(ctx context.Context, opts PublishOptions) (string,
 // created. Labeling is best-effort: a failed write never fails publication.
 // Every write is preceded by a fresh read through guard, and the first
 // denied or unreadable check stops all remaining label writes.
-func (p *publisher) labelPublishedPR(ctx context.Context, opts PublishOptions, prURL string, guard *publishedLabelGuard, logger *slog.Logger) {
+func (p *publisher) labelPublishedPR(ctx context.Context, opts publishOptions, prURL string, guard *publishedLabelGuard, logger *slog.Logger) {
 	if err := p.addAgentLabel(ctx, opts.Repo, prURL, opts.CoderProvider, logger, guard.check); err != nil {
 		logger.Warn("failed to apply agent label to published PR",
 			"pr", prURL, "provider", opts.CoderProvider, "err", err)
 	}
 	provider := config.AgentConfig{Provider: opts.CoderProvider}.EffectiveProvider()
-	if provider != ProviderClaude && provider != ProviderAntigravity && provider != ProviderCodex {
+	if provider != config.ProviderClaude && provider != config.ProviderAntigravity && provider != config.ProviderCodex {
 		return
 	}
 	for _, s := range []struct{ key, value, color string }{
@@ -163,15 +160,8 @@ func (p *publisher) labelPublishedPR(ctx context.Context, opts PublishOptions, p
 	}
 }
 
-// Operator holds that forbid automated writes to a PR. They mirror the labels
-// the review loop treats as a hold.
-const (
-	needsHumanReviewLabel  = "needs-human-review"
-	automationStoppedLabel = "automation-stopped"
-)
-
 // publishedLabelGuard authorizes each attribution label write on a PR that
-// PublishPR has just created. Before every write it reads a fresh snapshot
+// publishPR has just created. Before every write it reads a fresh snapshot
 // and requires the PR to still be the one that was published: same
 // repository, branch and pushed head, targeting main, in the expected Draft
 // stage, with a complete label set and no hold. The first failure, including
@@ -263,9 +253,9 @@ func (p *publisher) addCoderSettingLabel(ctx context.Context, repo, prURL, key, 
 	}
 }
 
-// EnsurePRTitle returns a clean PR title, preferring coderTitle, then stripping
+// ensurePRTitle returns a clean PR title, preferring coderTitle, then stripping
 // issue-template prefixes ("[Task]: ", "[Bug]: ") from issueTitle.
-func EnsurePRTitle(coderTitle, issueTitle string, issueNumber int) string {
+func ensurePRTitle(coderTitle, issueTitle string, issueNumber int) string {
 	if t := strings.TrimSpace(coderTitle); t != "" {
 		return t
 	}
@@ -282,10 +272,10 @@ func EnsurePRTitle(coderTitle, issueTitle string, issueNumber int) string {
 	return fmt.Sprintf("Implement issue #%d", issueNumber)
 }
 
-// EnsurePRBody returns the PR body guaranteed to contain a "Closes #<N>"
+// ensurePRBody returns the PR body guaranteed to contain a "Closes #<N>"
 // closing keyword for issueNumber so GitHub links Development and auto-closes
 // the issue on merge.
-func EnsurePRBody(coderBody, summary string, issueNumber int) string {
+func ensurePRBody(coderBody, summary string, issueNumber int) string {
 	body := strings.TrimSpace(coderBody)
 	if body == "" {
 		body = strings.TrimSpace(summary)
@@ -304,18 +294,14 @@ func EnsurePRBody(coderBody, summary string, issueNumber int) string {
 	return fmt.Sprintf("%s\n\nCloses #%d", body, issueNumber)
 }
 
-// agentLabelPrefix prefixes the attribution label applied to PRs published
-// from the host, e.g. "agent:claude".
-const agentLabelPrefix = "agent:"
-
 // agentProviderRe restricts provider names usable in an agent label. Commas
 // and whitespace are rejected because gh treats --add-label as a list.
 var agentProviderRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,42}$`)
 
-// AgentLabel returns the canonical attribution label for provider, such as
+// agentLabel returns the canonical attribution label for provider, such as
 // "agent:claude", "agent:antigravity" (also for "agy") or "agent:codex". It
 // returns "" when provider is empty or not usable as a label name.
-func AgentLabel(provider string) string {
+func agentLabel(provider string) string {
 	if strings.TrimSpace(provider) == "" {
 		return ""
 	}
@@ -340,14 +326,10 @@ func agentLabelColor(label string) string {
 	return "5319e7"
 }
 
-// AddAgentLabel applies the canonical agent:<provider> attribution label to
+// addAgentLabel applies the canonical agent:<provider> attribution label to
 // the pull request prURL, creating the label only when it is absent. It does
 // nothing when provider is empty and returns an error for providers that
 // cannot form a valid label or when attaching the label fails.
-func AddAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger) error {
-	return productionPublisher().addAgentLabel(ctx, repo, prURL, provider, logger, nil)
-}
-
 func (p *publisher) addAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger, guard func(context.Context) error) error {
 	if strings.TrimSpace(provider) == "" {
 		return nil
@@ -355,7 +337,7 @@ func (p *publisher) addAgentLabel(ctx context.Context, repo, prURL, provider str
 	if logger == nil {
 		logger = slog.Default()
 	}
-	label := AgentLabel(provider)
+	label := agentLabel(provider)
 	if label == "" {
 		return fmt.Errorf("invalid coder provider %q for agent label", provider)
 	}
@@ -366,24 +348,11 @@ func (p *publisher) addAgentLabel(ctx context.Context, repo, prURL, provider str
 	}, logger, guard)
 }
 
-// ReviewFinding is a single reviewer finding rendered by FormatReviewComment.
-// It is intentionally independent of the reviewer adapter types.
-type ReviewFinding struct {
-	// File is the repository-relative path the finding refers to.
-	File string
-	// Line is the 1-based line number; zero or negative means unknown.
-	Line int
-	// Severity is a short label such as "error", "warning", or "nit".
-	Severity string
-	// Comment is the finding text.
-	Comment string
-}
-
-// FormatReviewComment renders a markdown PR comment describing a single review
+// formatReviewComment renders a markdown PR comment describing a single review
 // round: a header with round/maxRounds, the reviewer identity, the reviewed
 // commit (when headSHA is a full object name), the verdict, the summary, and
 // one bullet per finding as "**severity** `file:line` — comment".
-func FormatReviewComment(round, maxRounds int, provider, model, headSHA, verdict, summary string, findings []ReviewFinding) string {
+func formatReviewComment(round, maxRounds int, provider, model, headSHA, verdict, summary string, findings []runner.ReviewComment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Automated review — round %d/%d\n\n", round, maxRounds)
 

@@ -1,4 +1,4 @@
-package runner
+package delivery
 
 import (
 	"context"
@@ -28,12 +28,12 @@ func TestPublishPRLostCreateResponse(t *testing.T) {
 				return tc.out, tc.err
 			}}
 			pub := newTestPublisher(t, gh, git)
-			url, err := pub.publishPR(context.Background(), PublishOptions{
+			url, err := pub.publishPR(context.Background(), publishOptions{
 				Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 				Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
 			})
 			if url != "" || err == nil {
-				t.Fatalf("PublishPR = %q, %v; want error without URL", url, err)
+				t.Fatalf("publishPR = %q, %v; want error without URL", url, err)
 			}
 			if tc.err != nil && !errors.Is(err, tc.err) {
 				t.Fatalf("error = %v, want %v", err, tc.err)
@@ -53,7 +53,7 @@ func TestPublishPRRejectsForeignPushDestination(t *testing.T) {
 	st.pushOrigin = "https://github.com/other/repo.git"
 	git, gh := fakeGit(st), &fakeRunner{}
 	pub := newTestPublisher(t, gh, git)
-	_, err := pub.publishPR(context.Background(), PublishOptions{
+	_, err := pub.publishPR(context.Background(), publishOptions{
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 		Milestone: "m1", Title: "t", CoderProvider: "claude",
 	})
@@ -69,7 +69,7 @@ func TestPublishPRRejectsForeignPushDestination(t *testing.T) {
 }
 
 func TestPublishPRPinsVerifiedCommit(t *testing.T) {
-	dir, remote := gitFixture(t), t.TempDir()
+	dir, remote := publicationGitFixture(t), t.TempDir()
 	ctx := context.Background()
 	git := func(workDir string, args ...string) string {
 		t.Helper()
@@ -110,7 +110,7 @@ func TestPublishPRPinsVerifiedCommit(t *testing.T) {
 		return "https://github.com/o/r/pull/9", nil
 	}
 	pub := newPublisher(gitRun, ghRun)
-	opts := PublishOptions{Repo: "o/r", WorkDir: dir, Branch: "feat/x", ExpectedHead: base}
+	opts := publishOptions{Repo: "o/r", WorkDir: dir, Branch: "feat/x", ExpectedHead: base}
 	if _, err := pub.publishPR(ctx, opts); err == nil || pushes != 0 || creates != 0 {
 		t.Fatalf("moved publication head: err=%v pushes=%d creates=%d", err, pushes, creates)
 	}

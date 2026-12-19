@@ -1,4 +1,4 @@
-package runner
+package delivery
 
 import (
 	"bytes"
@@ -8,6 +8,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/runner"
 )
 
 // fakeRunner records command invocations and returns scripted responses.
@@ -135,12 +137,12 @@ func TestPublishPRDraftFlag(t *testing.T) {
 		}}
 		pub := newTestPublisher(t, gh, cleanGit("1"))
 
-		url, err := pub.publishPR(context.Background(), PublishOptions{
+		url, err := pub.publishPR(context.Background(), publishOptions{
 			Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "feat: x", Body: "b", Draft: draft,
 		})
 		if err != nil {
-			t.Fatalf("draft=%v: PublishPR error: %v", draft, err)
+			t.Fatalf("draft=%v: publishPR error: %v", draft, err)
 		}
 		if url != "https://github.com/o/r/pull/7" {
 			t.Errorf("draft=%v: url = %q", draft, url)
@@ -154,7 +156,7 @@ func TestPublishPRDraftFlag(t *testing.T) {
 	}
 }
 
-// TestPublishPRCreateCommands checks the policy PublishPR keeps while the gh
+// TestPublishPRCreateCommands checks the policy publishPR keeps while the gh
 // commands are built in internal/github: when the issue's milestone is looked
 // up, the exact command order, and best-effort lookup failures.
 func TestPublishPRCreateCommands(t *testing.T) {
@@ -166,14 +168,14 @@ func TestPublishPRCreateCommands(t *testing.T) {
 		}, extra...)
 	}
 	viewArgs := []string{"issue", "view", "5", "--repo", "o/r", "--json", "milestone"}
-	base := PublishOptions{
+	base := publishOptions{
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 		IssueTitle: "[Task]: Fix it", Summary: "summary",
 	}
 
 	tests := []struct {
 		name   string
-		mutate func(*PublishOptions)
+		mutate func(*publishOptions)
 		view   func() (string, error)
 		want   [][]string
 		logged string
@@ -185,7 +187,7 @@ func TestPublishPRCreateCommands(t *testing.T) {
 		},
 		{
 			name:   "draft keeps the milestone before --draft",
-			mutate: func(o *PublishOptions) { o.Draft = true },
+			mutate: func(o *publishOptions) { o.Draft = true },
 			view:   func() (string, error) { return `{"milestone":{"title":"m"}}`, nil },
 			want:   [][]string{viewArgs, createArgs("--milestone", "m", "--draft")},
 		},
@@ -208,12 +210,12 @@ func TestPublishPRCreateCommands(t *testing.T) {
 		},
 		{
 			name:   "supplied milestone skips the lookup",
-			mutate: func(o *PublishOptions) { o.Milestone = "  given  " },
+			mutate: func(o *publishOptions) { o.Milestone = "  given  " },
 			want:   [][]string{createArgs("--milestone", "given")},
 		},
 		{
 			name:   "blank milestone and no issue number skip the lookup",
-			mutate: func(o *PublishOptions) { o.Milestone = "  "; o.IssueNumber = 0; o.Body = "own body" },
+			mutate: func(o *publishOptions) { o.Milestone = "  "; o.IssueNumber = 0; o.Body = "own body" },
 			want: [][]string{{
 				"pr", "create", "--repo", "o/r", "--head", "feat/x", "--base", "main",
 				"--title", "Fix it", "--body", "own body",
@@ -238,7 +240,7 @@ func TestPublishPRCreateCommands(t *testing.T) {
 			}
 			got, err := pub.publishPR(context.Background(), opts)
 			if err != nil || got != prURL {
-				t.Fatalf("PublishPR = %q, %v; want %q", got, err, prURL)
+				t.Fatalf("publishPR = %q, %v; want %q", got, err, prURL)
 			}
 			if !reflect.DeepEqual(gh.calls, tc.want) {
 				t.Errorf("gh calls = %q, want %q", gh.calls, tc.want)
@@ -263,7 +265,7 @@ func TestPublishPRTruncatesUnexpectedOutput(t *testing.T) {
 	out := strings.Repeat("x", 250)
 	gh := &fakeRunner{respond: func([]string) (string, error) { return out, nil }}
 	pub := newTestPublisher(t, gh, cleanGit("1"))
-	_, err := pub.publishPR(context.Background(), PublishOptions{
+	_, err := pub.publishPR(context.Background(), publishOptions{
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 		Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
 	})
@@ -276,12 +278,12 @@ func TestPublishPRTruncatesUnexpectedOutput(t *testing.T) {
 	}
 }
 
-// TestPublishPRPushPolicy checks that PublishPR delegates the local checks and
+// TestPublishPRPushPolicy checks that publishPR delegates the local checks and
 // the push to internal/git on its injected git runner and creates the PR only
 // after a successful push: the exact command order, and that every refusal or
 // push failure stops before gh is called.
 func TestPublishPRPushPolicy(t *testing.T) {
-	opts := PublishOptions{
+	opts := publishOptions{
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 		Milestone: "m1", Title: "t", Body: "b",
 	}
@@ -292,7 +294,7 @@ func TestPublishPRPushPolicy(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return prURL, nil }}
 		pub := newTestPublisher(t, gh, git)
 		if got, err := pub.publishPR(context.Background(), opts); err != nil || got != prURL {
-			t.Fatalf("PublishPR = %q, %v", got, err)
+			t.Fatalf("publishPR = %q, %v", got, err)
 		}
 		var cmds []string
 		for _, c := range git.calls {
@@ -319,15 +321,15 @@ func TestPublishPRPushPolicy(t *testing.T) {
 	t.Run("refusals stop before gh", func(t *testing.T) {
 		for name, tc := range map[string]struct {
 			state  gitState
-			mutate func(*PublishOptions)
+			mutate func(*publishOptions)
 			want   string
 		}{
 			"dirty tree":      {state: func() gitState { s := cleanState("1"); s.status = " M f"; return s }(), want: "refusing to publish:"},
 			"detached":        {state: func() gitState { s := cleanState("1"); s.ref = ""; return s }(), want: "refusing to publish:"},
 			"no commits":      {state: cleanState("0"), want: `branch "feat/x" has no commits ahead of origin/main`},
 			"unparsable":      {state: cleanState("x"), want: `branch "feat/x" has no commits ahead of origin/main`},
-			"expected head":   {state: cleanState("1"), mutate: func(o *PublishOptions) { o.ExpectedHead = strings.Repeat("a", 40) }, want: "expected head"},
-			"branch mismatch": {state: cleanState("1"), mutate: func(o *PublishOptions) { o.Branch = "feat/y" }, want: "reported branch"},
+			"expected head":   {state: cleanState("1"), mutate: func(o *publishOptions) { o.ExpectedHead = strings.Repeat("a", 40) }, want: "expected head"},
+			"branch mismatch": {state: cleanState("1"), mutate: func(o *publishOptions) { o.Branch = "feat/y" }, want: "reported branch"},
 		} {
 			t.Run(name, func(t *testing.T) {
 				git, gh := fakeGit(tc.state), &fakeRunner{}
@@ -378,7 +380,7 @@ func TestPublishPRPushPolicy(t *testing.T) {
 		o := opts
 		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
 		if got, err := pub.publishPR(context.Background(), o); err != nil || got != prURL {
-			t.Fatalf("PublishPR = %q, %v", got, err)
+			t.Fatalf("publishPR = %q, %v", got, err)
 		}
 		if !strings.Contains(logs.String(), "could not set upstream for published branch") {
 			t.Errorf("warning missing: %s", logs.String())
@@ -388,7 +390,7 @@ func TestPublishPRPushPolicy(t *testing.T) {
 
 func TestFormatReviewComment(t *testing.T) {
 	t.Run("approve with zero comments", func(t *testing.T) {
-		got := FormatReviewComment(1, 3, "claude", "opus", testSHA, "approve", "Looks good.", nil)
+		got := formatReviewComment(1, 3, "claude", "opus", testSHA, "approve", "Looks good.", nil)
 		for _, want := range []string{
 			"round 1/3",
 			"**Reviewer:** claude (opus)",
@@ -407,8 +409,8 @@ func TestFormatReviewComment(t *testing.T) {
 	})
 
 	t.Run("request_changes with file:line severity bullets", func(t *testing.T) {
-		got := FormatReviewComment(2, 3, "codex", "", "not-a-sha", "request_changes", "Fix bugs.", []ReviewFinding{
-			{File: "internal/runner/publish.go", Line: 42, Severity: "error", Comment: "nil\npointer"},
+		got := formatReviewComment(2, 3, "codex", "", "not-a-sha", "request_changes", "Fix bugs.", []runner.ReviewComment{
+			{File: "internal/delivery/publisher.go", Line: 42, Severity: "error", Comment: "nil\npointer"},
 			{File: "README.md", Severity: "nit", Comment: "typo"},
 			{Comment: "missing tests"},
 		})
@@ -417,7 +419,7 @@ func TestFormatReviewComment(t *testing.T) {
 			"**Reviewer:** codex\n",
 			"**Verdict:** ❌ request_changes",
 			"### Findings (3)",
-			"- **error** `internal/runner/publish.go:42` — nil pointer\n",
+			"- **error** `internal/delivery/publisher.go:42` — nil pointer\n",
 			"- **nit** `README.md` — typo\n",
 			"- **info** `general` — missing tests\n",
 		} {
@@ -467,8 +469,8 @@ func TestEnsurePRTitle(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := EnsurePRTitle(tc.coderTitle, tc.issueTitle, tc.issueNumber); got != tc.want {
-				t.Errorf("EnsurePRTitle() = %q, want %q", got, tc.want)
+			if got := ensurePRTitle(tc.coderTitle, tc.issueTitle, tc.issueNumber); got != tc.want {
+				t.Errorf("ensurePRTitle() = %q, want %q", got, tc.want)
 			}
 		})
 	}
@@ -476,7 +478,7 @@ func TestEnsurePRTitle(t *testing.T) {
 
 func TestEnsurePRBody(t *testing.T) {
 	t.Run("appends Closes when missing", func(t *testing.T) {
-		got := EnsurePRBody("## Summary\nAdded feature.", "", 11)
+		got := ensurePRBody("## Summary\nAdded feature.", "", 11)
 		if !strings.Contains(got, "Closes #11") {
 			t.Errorf("expected Closes #11 in body, got:\n%s", got)
 		}
@@ -484,7 +486,7 @@ func TestEnsurePRBody(t *testing.T) {
 
 	t.Run("does not duplicate existing Closes", func(t *testing.T) {
 		body := "## Summary\nDone.\n\nCloses #11"
-		got := EnsurePRBody(body, "", 11)
+		got := ensurePRBody(body, "", 11)
 		if got != body {
 			t.Errorf("expected body unchanged, got:\n%s", got)
 		}
@@ -492,50 +494,17 @@ func TestEnsurePRBody(t *testing.T) {
 
 	t.Run("respects Fixes keyword without duplicating", func(t *testing.T) {
 		body := "fixes #11"
-		got := EnsurePRBody(body, "", 11)
+		got := ensurePRBody(body, "", 11)
 		if got != body {
 			t.Errorf("expected body unchanged, got:\n%s", got)
 		}
 	})
 
 	t.Run("falls back to summary when body empty", func(t *testing.T) {
-		got := EnsurePRBody("", "Implemented worktrees", 11)
+		got := ensurePRBody("", "Implemented worktrees", 11)
 		want := "Implemented worktrees\n\nCloses #11"
 		if got != want {
-			t.Errorf("EnsurePRBody() = %q, want %q", got, want)
+			t.Errorf("ensurePRBody() = %q, want %q", got, want)
 		}
 	})
-}
-
-func TestParseCoderOutputWithPRTitleAndBody(t *testing.T) {
-	raw := `{
-		"type": "result",
-		"subtype": "success",
-		"is_error": false,
-		"num_turns": 5,
-		"structured_output": {
-			"status": "success",
-			"prUrl": null,
-			"branch": "feat/issue-11-worktree",
-			"prTitle": "feat: add internal/git worktree manager",
-			"prBody": "## Summary\nImplemented worktrees.\n\nCloses #11",
-			"summary": "Committed cleanly on feat/issue-11-worktree"
-		}
-	}`
-	res, err := ParseCoderOutput([]byte(raw))
-	if err != nil {
-		t.Fatalf("ParseCoderOutput() error: %v", err)
-	}
-	if res.Status != "success" || res.PRUrl != nil {
-		t.Fatalf("unexpected status/prUrl: %+v", res)
-	}
-	if res.Branch == nil || *res.Branch != "feat/issue-11-worktree" {
-		t.Errorf("Branch = %v", res.Branch)
-	}
-	if res.PRTitle == nil || *res.PRTitle != "feat: add internal/git worktree manager" {
-		t.Errorf("PRTitle = %v", res.PRTitle)
-	}
-	if res.PRBody == nil || !strings.Contains(*res.PRBody, "Closes #11") {
-		t.Errorf("PRBody = %v", res.PRBody)
-	}
 }

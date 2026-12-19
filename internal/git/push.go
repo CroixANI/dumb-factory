@@ -14,13 +14,14 @@ func PushBranch(ctx context.Context, repo, workDir, branch, expectedHead string,
 }
 
 // PushNewBranch publishes a branch the coder committed locally and that does
-// not exist on origin yet. It is the initial push of PublishPR. wantBranch may
-// be empty, in which case the checked-out branch is used; otherwise it must
-// match the checkout. The checkout is verified first (VerifyCheckout:
-// repo, clean tree, attached non-protected branch, origin identity). If
-// expectedHead is set (compared without regard to case) the verified head
-// must equal it. The branch must be strictly ahead of origin/main: a failing
-// or unparsable count, or fewer than one commit, refuses the push. The
+// not exist on origin yet. It is the initial push of the delivery publisher.
+// wantBranch may be empty, in which case the checked-out branch is used;
+// otherwise it must match the checkout. The checkout is verified first
+// (VerifyCheckout: repo, clean tree, attached non-protected branch, origin
+// identity). If expectedHead is set (compared without regard to case) the
+// verified head must equal it. The branch must be strictly ahead of
+// origin/main: a failing or unparsable count, or fewer than one commit,
+// refuses the push. The
 // verified commit is then pushed without force, pinned in an explicit
 // refspec, and tracking is set up on a best-effort basis. A nil logger
 // selects slog.Default().

@@ -80,7 +80,7 @@ func TestScenarioPublishOptions(t *testing.T) {
 		opts.CoderProvider != "claude" || opts.CoderModel != "m" || opts.CoderEffort != "high" || opts.Draft {
 		t.Fatalf("issue options = %+v", opts)
 	}
-	if body := runner.EnsurePRBody(opts.Body, opts.Summary, opts.IssueNumber); !strings.Contains(body, "Closes #7") {
+	if body := ensurePRBody(opts.Body, opts.Summary, opts.IssueNumber); !strings.Contains(body, "Closes #7") {
 		t.Fatalf("issue PR body %q lacks the closing keyword", body)
 	}
 
@@ -90,10 +90,10 @@ func TestScenarioPublishOptions(t *testing.T) {
 		opts.Title != "Coder title" || opts.CoderProvider != "claude" || opts.Draft {
 		t.Fatalf("archive options = %+v", opts)
 	}
-	if body := runner.EnsurePRBody(opts.Body, opts.Summary, opts.IssueNumber); strings.Contains(body, "Closes") {
+	if body := ensurePRBody(opts.Body, opts.Summary, opts.IssueNumber); strings.Contains(body, "Closes") {
 		t.Fatalf("archive PR body %q has a closing keyword", body)
 	}
-	if got := runner.EnsurePRTitle("", opts.IssueTitle, opts.IssueNumber); got != opts.IssueTitle {
+	if got := ensurePRTitle("", opts.IssueTitle, opts.IssueNumber); got != opts.IssueTitle {
 		t.Fatalf("archive fallback title = %q", got)
 	}
 }
