@@ -60,9 +60,10 @@ type reviewCheckpoint struct {
 	// has created no record, so it owns none.
 	rec      store.ReviewRecord
 	disabled bool
-	// superseded is set when the head of rec was replaced (a conflict repair
-	// after approval) and cleared by the next verified round start. No comment
-	// is marked for the superseded head; rec and its effects stay as evidence.
+	// superseded is set when the head the factory now holds differs from the
+	// head of rec (a conflict repair pushed a new one) and cleared by the next
+	// verified round start. No comment is marked for the superseded head; rec
+	// and its effects stay as evidence.
 	superseded bool
 	warned     bool
 	// changed is set when a save found the record replaced by another writer.
@@ -111,12 +112,13 @@ func (c *reviewCheckpoint) roundStarted(round, maxRounds int, head string) {
 	})
 }
 
-// headSuperseded notes that the recorded head is no longer the one under
-// review: a conflict repair pushed a new head and the round repeats on it. The
-// record is not rewritten, so its confirmed effects stay evidence, but nothing
-// is marked until roundStarted verifies the new head.
-func (c *reviewCheckpoint) headSuperseded() {
-	if c != nil {
+// observeHead compares the head the factory currently holds with the head of
+// the record. A different one (a conflict repair pushed it, possibly inside a
+// gate that then failed) supersedes the record: the record is not rewritten,
+// so its confirmed effects stay evidence, but nothing is marked until
+// roundStarted verifies the new head. An unknown head changes nothing.
+func (c *reviewCheckpoint) observeHead(head string) {
+	if c != nil && c.rec.Revision > 0 && head != "" && !strings.EqualFold(head, c.rec.HeadSHA) {
 		c.superseded = true
 	}
 }

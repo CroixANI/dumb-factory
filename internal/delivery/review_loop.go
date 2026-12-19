@@ -248,7 +248,6 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			}
 			if repaired {
 				rlog.Info("conflict with main repaired after approval; repeating review on the new head")
-				l.checkpoint.headSuperseded()
 				continue
 			}
 			// Query GitHub again immediately before Ready so only an
@@ -634,10 +633,14 @@ func reviewFixResume(publishedSHA string) string {
 
 // postComment posts the visible text of the review or escalation comment of
 // round once and returns the error of that one post. A checkpoint with comment
-// reads saves the intent first, marks the comment invisibly and confirms it by
+// reads saves the intent first (unless the factory's head has moved past the
+// recorded one), marks the comment invisibly and confirms it by
 // one bounded read afterwards; without one the text is posted as it is. The
 // confirmation never changes the result and a post is never repeated.
 func (l *reviewLoop) postComment(ctx context.Context, kind ReviewMarkerKind, round int, visible string) error {
+	if l.conflicts != nil {
+		l.checkpoint.observeHead(l.conflicts.expectedHead)
+	}
 	body, pending := l.checkpoint.commentIntent(kind, round, visible)
 	err := l.comment(ctx, l.repo, l.prURL, body)
 	l.checkpoint.commentPosted(ctx, pending, err)

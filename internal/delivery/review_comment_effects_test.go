@@ -738,3 +738,47 @@ func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testi
 			rec.HeadSHA, w.evidenceReads, w.historyReads, rl.warnings(), w.gh.readies)
 	}
 }
+
+// TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain covers the path
+// where one conflict gate pushes a repair (sha1) and then fails in the same
+// call, so the loop escalates before it ever repeats the round: the approval of
+// sha0 was confirmed, the factory head is now sha1 and the escalation must be
+// posted plain, without a read, leaving the original confirmation untouched.
+func TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain(t *testing.T) {
+	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+	rl, w := newMarkedLoop(t, 3, rev, successCoder())
+	e := newRepairEnv(publishedSHA(0))
+	r := e.repairer(rl.prURL)
+	r.maxRepairs = 1
+	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
+		sha, err := w.gh.push(ctx, repo, workDir, branch, head, logger)
+		e.remoteHead = sha
+		return sha, err
+	}
+	checks := 0
+	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+		checks++
+		// Clean before the review; conflicting after approval and again after the repair.
+		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks >= 2}, nil
+	}
+	e.draft, r.draft = true, true
+	rl.conflicts = r
+
+	if got := rl.run(context.Background()); got != reviewEscalated {
+		t.Fatalf("outcome = %v, want escalated", got)
+	}
+	if r.expectedHead != publishedSHA(1) || len(w.gh.pushes) != 1 {
+		t.Fatalf("factory head = %s, pushes = %v; the repair must have pushed sha1", r.expectedHead, w.gh.pushes)
+	}
+	if rev.calls != 1 || len(w.posts) != 2 {
+		t.Fatalf("reviewer calls = %d, posts = %q; want the approval comment and one escalation", rev.calls, w.posts)
+	}
+	if strings.Contains(w.posts[1], "dumb-factory:review-effect") || !strings.Contains(w.posts[1], "automation stopped (round 1/3)") {
+		t.Errorf("the escalation must be posted plain: %q", w.posts[1])
+	}
+	rec := rl.load(t)
+	wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
+	if rec.HeadSHA != publishedSHA(0) || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 0 || w.gh.readies != 0 {
+		t.Errorf("head = %s, reads = %d/%d, warnings = %d, readies = %d", rec.HeadSHA, w.evidenceReads, w.historyReads, rl.warnings(), w.gh.readies)
+	}
+}
