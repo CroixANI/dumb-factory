@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"sort"
@@ -450,6 +451,9 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 		}
 	}
 
+	if rec.Revision == math.MaxUint64 {
+		return ReviewRecord{}, fmt.Errorf("%w: revision counter is exhausted", ErrReviewRecordInvalid)
+	}
 	rec.Revision++
 	data, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
@@ -548,7 +552,19 @@ func (r *ReviewRecords) reserve(pr int) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(existing)+len(r.creating) >= MaxReviewRecords {
+	// A PR whose file was just renamed into place is in both sets until its
+	// reservation is released, so count the union.
+	total := len(existing)
+	onDisk := make(map[int]struct{}, len(existing))
+	for _, n := range existing {
+		onDisk[n] = struct{}{}
+	}
+	for n := range r.creating {
+		if _, ok := onDisk[n]; !ok {
+			total++
+		}
+	}
+	if total >= MaxReviewRecords {
 		return nil, fmt.Errorf("%w: limit %d", ErrReviewRecordLimit, MaxReviewRecords)
 	}
 	r.creating[pr] = struct{}{}
@@ -634,6 +650,11 @@ func decodeReviewRecord(data []byte, repo string, pr int) (ReviewRecord, error) 
 	}
 	if rec.Repository != repo || rec.PR != pr {
 		return ReviewRecord{}, ErrReviewRecordIdentity
+	}
+	// A stored record has been saved at least once. Revision zero would let
+	// a fresh Save, which starts from zero, replace it.
+	if rec.Revision < 1 {
+		return ReviewRecord{}, fmt.Errorf("%w: missing revision", ErrReviewRecordCorrupt)
 	}
 	if err := validateReviewRecord(rec, repo); err != nil {
 		return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordCorrupt, err)

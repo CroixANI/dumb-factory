@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -592,6 +593,9 @@ func TestReviewRecordCorruptionFailsClosed(t *testing.T) {
 		{"missing version", replace(`"schema_version": 1`, `"x": 1`), ErrReviewRecordCorrupt},
 		{"invalid phase", replace(`"review"`, `"unknown"`), ErrReviewRecordCorrupt},
 		{"invalid sha", replace(testSHA1, "zzzz"), ErrReviewRecordCorrupt},
+		{"zero revision", replace(`"revision": 1`, `"revision": 0`), ErrReviewRecordCorrupt},
+		{"missing revision", replace("\"revision\": 1,\n  ", ""), ErrReviewRecordCorrupt},
+		{"negative revision", replace(`"revision": 1`, `"revision": -1`), ErrReviewRecordCorrupt},
 		{"newer version", replace(`"schema_version": 1`, `"schema_version": 2`), ErrReviewRecordVersion},
 		{"newer version with new fields", []byte(`{"schema_version": 99, "future": {"a": 1}}`), ErrReviewRecordVersion},
 		{"other repository", replace(`"o/r"`, `"o/other"`), ErrReviewRecordIdentity},
@@ -1497,5 +1501,84 @@ func TestReviewRecordsDirectoryReplacedAfterInit(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReviewRecordRevisionCounterDoesNotWrap stores the largest revision: the
+// record stays readable, but a save would wrap the counter to zero, so it is
+// refused and the file is untouched.
+func TestReviewRecordRevisionCounterDoesNotWrap(t *testing.T) {
+	l, recs := openRecords(t, t.TempDir(), "o", "r")
+	mustSave(t, recs, baseRecord(7))
+	path := recordFile(l, 7)
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxed := bytes.Replace(data, []byte(`"revision": 1`), []byte(`"revision": 18446744073709551615`), 1)
+	if bytes.Equal(maxed, data) {
+		t.Fatalf("fixture not found in:\n%s", data)
+	}
+	if err := os.WriteFile(path, maxed, FilePerm); err != nil {
+		t.Fatal(err)
+	}
+	got, err := recs.Load(7)
+	if err != nil || got.Revision != math.MaxUint64 {
+		t.Fatalf("Load = %+v, %v", got, err)
+	}
+	if _, err := recs.Save(got); !errors.Is(err, ErrReviewRecordInvalid) {
+		t.Fatalf("Save at the last revision = %v, want ErrReviewRecordInvalid", err)
+	}
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(after, maxed) {
+		t.Errorf("record changed by a refused save: %v", err)
+	}
+}
+
+// TestReviewRecordLimitCountsAPRWrittenButStillReserved checks that a PR whose
+// file is already on disk but whose reservation is not yet released is
+// counted once, so it cannot make the last free place look taken.
+func TestReviewRecordLimitCountsAPRWrittenButStillReserved(t *testing.T) {
+	_, recs := openRecords(t, t.TempDir(), "o", "r")
+	for pr := 1; pr <= MaxReviewRecords-2; pr++ {
+		mustSave(t, recs, baseRecord(pr))
+	}
+	const slow = 1000
+	written := make(chan struct{})
+	proceed := make(chan struct{})
+	var once sync.Once
+	unblock := func() { once.Do(func() { close(proceed) }) }
+	// Runs before the lock's own cleanup, so a failing test cannot hang in Release.
+	t.Cleanup(unblock)
+	recs.write = func(path string, data []byte) error {
+		err := WriteFileAtomic(path, data)
+		if strings.HasSuffix(path, fmt.Sprintf("pr-%d.json", slow)) {
+			close(written)
+			<-proceed
+		}
+		return err
+	}
+	slowDone := make(chan error, 1)
+	go func() {
+		_, err := recs.Save(baseRecord(slow))
+		slowDone <- err
+	}()
+	<-written
+
+	// MaxReviewRecords-1 records exist, one of them still reserved: one place
+	// is free.
+	if _, err := recs.Save(baseRecord(slow + 1)); err != nil {
+		t.Fatalf("Save into the last free place: %v", err)
+	}
+	if _, err := recs.Save(baseRecord(slow + 2)); !errors.Is(err, ErrReviewRecordLimit) {
+		t.Fatalf("Save beyond the limit = %v, want ErrReviewRecordLimit", err)
+	}
+	unblock()
+	if err := <-slowDone; err != nil {
+		t.Fatal(err)
+	}
+	ids, err := recs.List()
+	if err != nil || len(ids) != MaxReviewRecords {
+		t.Fatalf("List = %d records, %v; want %d", len(ids), err, MaxReviewRecords)
 	}
 }
