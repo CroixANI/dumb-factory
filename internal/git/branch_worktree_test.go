@@ -725,7 +725,8 @@ func TestPrepareVerifiedBranchCanceledBeforeAnyChange(t *testing.T) {
 
 func TestPrepareVerifiedBranchCancellationDuringAdd(t *testing.T) {
 	f := newVerifiedFixture(t)
-	// The add completes, but shutdown arrives before git reports it.
+	// The add completes, but shutdown arrives before git reports it. A hook
+	// the add started could still be running, so the checkout is not released.
 	installGitWrapper(t, `    kill -INT "$PPID"
     kill -STOP "$$"`)
 	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -737,14 +738,62 @@ func TestPrepareVerifiedBranchCancellationDuringAdd(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
-	// The clean checkout nobody can use is removed by the bounded cleanup,
-	// which does not depend on the canceled context.
-	assertNoPath(t, f.m.NamedWorktreePath("fix-pr-9"))
-	if listsWorktree(t, f.clone, f.m.NamedWorktreePath("fix-pr-9")) {
-		t.Error("worktree metadata left behind")
+	re := retainedOf(t, err)
+	if re.Unproven || !strings.Contains(re.Reason, "hook") {
+		t.Errorf("retention = %+v, want an owned checkout kept because a hook may run", re)
 	}
-	if err := f.m.Close(); err != nil {
-		t.Errorf("Close: %v", err)
+	path := f.m.NamedWorktreePath("fix-pr-9")
+	kept := func(when string) {
+		t.Helper()
+		if _, statErr := os.Stat(path); statErr != nil {
+			t.Fatalf("%s: checkout removed: %v", when, statErr)
+		}
+		if e := worktreeEntryOf(t, f.clone, path); !e.locked || !strings.HasPrefix(e.lockReason, lockReasonPrefix) {
+			t.Errorf("%s: lock = %v %q", when, e.locked, e.lockReason)
+		}
+	}
+	kept("after the canceled add")
+	if err := f.m.Close(); !errors.Is(err, ErrWorktreeRetained) {
+		t.Fatalf("Close = %v, want retention", err)
+	}
+	kept("after Close")
+}
+
+func TestPrepareVerifiedBranchCancellationDuringTheFastForward(t *testing.T) {
+	f := newVerifiedFixture(t)
+	runGit(t, f.clone, "fetch", "-q", "origin")
+	runGit(t, f.clone, "branch", repairBranch, "main")
+	older := refSHA(t, f.clone, "refs/heads/"+repairBranch)
+	installRawGitWrapper(t, `if [ "$3" = "merge" ]; then
+    kill -INT "$PPID"
+    kill -STOP "$$"
+fi`)
+	signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	ctx, cancel := context.WithTimeout(signalCtx, 20*time.Second)
+	defer cancel()
+
+	_, err := f.m.PrepareVerifiedBranch(ctx, "fix-pr-9", repairBranch, f.head)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	_ = retainedOf(t, err)
+	path := f.m.NamedWorktreePath("fix-pr-9")
+	for _, when := range []string{"after the canceled merge", "after Close"} {
+		if when == "after Close" {
+			if err := f.m.Close(); !errors.Is(err, ErrWorktreeRetained) {
+				t.Fatalf("Close = %v, want retention", err)
+			}
+		}
+		if _, statErr := os.Stat(path); statErr != nil {
+			t.Fatalf("%s: checkout removed: %v", when, statErr)
+		}
+		if !listsWorktree(t, f.clone, path) {
+			t.Errorf("%s: registration removed", when)
+		}
+		if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != older {
+			t.Errorf("%s: branch moved to %s", when, got)
+		}
 	}
 }
 
@@ -1503,7 +1552,11 @@ func TestUnpublishedDetachedCommitsSurviveSwitchingBack(t *testing.T) {
 	})
 	t.Run("an unreadable reflog keeps the checkout", func(t *testing.T) {
 		f, b, _ := switchedBack(t)
-		installRawGitWrapper(t, `case " $* " in *" reflog "*) echo "fatal: injected" >&2; exit 2;; esac`)
+		// A reflog this code does not understand is a gap, not an empty log.
+		logs := filepath.Join(runGit(t, b.Path(), "rev-parse", "--absolute-git-dir"), "logs", "HEAD")
+		if err := os.WriteFile(logs, []byte("not a reflog line\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		_, err := b.Release()
 		_ = retainedOf(t, err)
 		if _, statErr := os.Stat(b.Path()); statErr != nil {
@@ -1760,8 +1813,8 @@ func TestReconcileNeverLocksAReplacementRegistration(t *testing.T) {
 fi`)
 	_, err := b.Release()
 	_ = retainedOf(t, err)
-	if !strings.Contains(err.Error(), "not locking it") {
-		t.Errorf("err = %v, want the refusal to lock a replacement reported", err)
+	if re := retainedOf(t, err); !re.Unproven || !strings.Contains(err.Error(), "not touching it") {
+		t.Errorf("err = %v, want an unproven retention", err)
 	}
 	if e := worktreeEntryOf(t, f.clone, b.Path()); e.locked {
 		t.Errorf("replacement locked with %q", e.lockReason)
@@ -1867,4 +1920,214 @@ func TestVerifiedWorktreeWithRelativeGitdirFiles(t *testing.T) {
 		t.Fatalf("Release: %v", err)
 	}
 	assertNoPath(t, b.Path())
+}
+
+func TestReconcileMarksWhatItCannotProveAsUnproven(t *testing.T) {
+	// The removal reports a failure after it did remove our checkout. What is
+	// left at the path afterwards is never touched, and the retention carries
+	// no advice to retry or to remove it.
+	flag := func(t *testing.T) string { return filepath.Join(t.TempDir(), "removed") }
+	cases := map[string]struct {
+		script       func(flag string) string
+		wantLock     string // lock of what is registered at the path afterwards
+		wantRegister bool
+	}{
+		"locked replacement": {
+			script: func(string) string {
+				return `"$DUMB_FACTORY_TEST_REAL_GIT" "$@"
+    "$DUMB_FACTORY_TEST_REAL_GIT" -C "$2" worktree add -q --lock --reason "someone else" "$5" ` + repairBranch
+			},
+			wantLock: "someone else", wantRegister: true,
+		},
+		"unlocked replacement": {
+			script: func(string) string {
+				return `"$DUMB_FACTORY_TEST_REAL_GIT" "$@"
+    "$DUMB_FACTORY_TEST_REAL_GIT" -C "$2" worktree add -q "$5" ` + repairBranch
+			},
+			wantRegister: true,
+		},
+		"registrations cannot be read": {
+			script: func(flag string) string {
+				return `"$DUMB_FACTORY_TEST_REAL_GIT" "$@"
+    touch "` + flag + `"`
+			},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newVerifiedFixture(t)
+			b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+			marker := flag(t)
+			installRawGitWrapper(t, `if [ "$3" = "worktree" ] && [ "$4" = "list" ] && [ -e "`+marker+`" ]; then
+    echo "fatal: injected" >&2
+    exit 2
+fi
+if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then
+    `+c.script(marker)+`
+    echo "fatal: injected" >&2
+    exit 1
+fi`)
+			_, err := b.Release()
+			re := retainedOf(t, err)
+			if !re.Unproven {
+				t.Errorf("retention is not marked unproven: %v", err)
+			}
+			advice := *re
+			advice.Cause = nil // the failed command may be named there
+			for _, unsafe := range []string{"call Release again", "git worktree unlock", "git worktree remove", "local ref"} {
+				if strings.Contains(advice.Error(), unsafe) {
+					t.Errorf("error advises %q: %v", unsafe, advice.Error())
+				}
+			}
+			if c.wantRegister {
+				e := worktreeEntryOf(t, f.clone, b.Path())
+				if e.locked != (c.wantLock != "") || e.lockReason != c.wantLock {
+					t.Errorf("registration at the path changed: locked=%v %q, want %q", e.locked, e.lockReason, c.wantLock)
+				}
+			}
+			// Close keeps it untouched.
+			if err := f.m.Close(); !errors.Is(err, ErrWorktreeRetained) {
+				t.Errorf("Close = %v, want retention", err)
+			}
+			if c.wantRegister {
+				if _, statErr := os.Stat(b.Path()); statErr != nil {
+					t.Errorf("Close removed what is at the path: %v", statErr)
+				}
+			}
+		})
+	}
+}
+
+func TestAFailedMarkerWriteKeepsTheOriginalLock(t *testing.T) {
+	f := newVerifiedFixture(t)
+	// A directory sits where the owner marker is to be written.
+	installGitWrapper(t, `    mkdir "$("$DUMB_FACTORY_TEST_REAL_GIT" -C "$wt_path" rev-parse --absolute-git-dir)/`+ownerMarker+`"`)
+
+	_, err := f.m.PrepareVerifiedBranch(context.Background(), "fix-pr-9", repairBranch, f.head)
+	re := retainedOf(t, err)
+	if !strings.Contains(err.Error(), "owner") {
+		t.Errorf("err = %v, want the marker failure", err)
+	}
+	// Without a verified marker the lock is the only proof left: it stays.
+	path := f.m.NamedWorktreePath("fix-pr-9")
+	if e := worktreeEntryOf(t, f.clone, path); !e.locked || !strings.HasPrefix(e.lockReason, lockReasonPrefix) {
+		t.Errorf("lock = %v %q, want the original lock kept", e.locked, e.lockReason)
+	}
+	if _, statErr := os.Stat(re.Path); statErr != nil {
+		t.Errorf("checkout removed: %v", statErr)
+	}
+	if err := f.m.Close(); !errors.Is(err, ErrWorktreeRetained) {
+		t.Errorf("Close = %v, want retention", err)
+	}
+	if e := worktreeEntryOf(t, f.clone, path); !e.locked {
+		t.Error("Close lifted the lock")
+	}
+}
+
+func TestAReplacementThatAppearsAfterTheUnlockIsNotRemoved(t *testing.T) {
+	f := newVerifiedFixture(t)
+	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+	// Right after our unlock, the registration is replaced by someone else's
+	// clean checkout, which git itself would remove without complaint.
+	installRawGitWrapper(t, `if [ "$3" = "worktree" ] && [ "$4" = "unlock" ]; then
+    "$DUMB_FACTORY_TEST_REAL_GIT" "$@" || exit $?
+    "$DUMB_FACTORY_TEST_REAL_GIT" -C "$2" worktree remove "$5"
+    "$DUMB_FACTORY_TEST_REAL_GIT" -C "$2" worktree add -q "$5" `+repairBranch+`
+    exit 0
+fi`)
+	_, err := b.Release()
+	if re := retainedOf(t, err); !re.Unproven {
+		t.Errorf("retention is not marked unproven: %v", err)
+	}
+	if _, statErr := os.Stat(b.Path()); statErr != nil {
+		t.Fatalf("replacement removed: %v", statErr)
+	}
+	if e := worktreeEntryOf(t, f.clone, b.Path()); e.locked {
+		t.Errorf("replacement was locked with %q", e.lockReason)
+	}
+}
+
+// gitMayFail runs git in dir and returns its error instead of failing the test.
+func gitMayFail(t *testing.T, dir string, args ...string) error {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = testGitEnv()
+	return cmd.Run()
+}
+
+func TestABranchReservedByRebaseUpdateRefsIsBusy(t *testing.T) {
+	f := newVerifiedFixture(t)
+	runGit(t, f.clone, "fetch", "-q", "origin")
+	runGit(t, f.clone, "branch", repairBranch, "refs/remotes/origin/"+repairBranch)
+	// A stacked topic: repairBranch is the first commit of the range that
+	// `rebase --update-refs` rebases, and it conflicts with a new main.
+	stack := f.m.NamedWorktreePath("stack")
+	runGit(t, f.clone, "worktree", "add", "-q", "-b", "topic", stack, repairBranch)
+	commitIn(t, stack, "t2.txt", "t2\n")
+	commitIn(t, f.clone, tasksFile, "conflicting\n")
+	if err := gitMayFail(t, stack, "rebase", "--update-refs", "main"); err == nil {
+		t.Fatal("the rebase did not stop on a conflict")
+	}
+	refs := filepath.Join(runGit(t, stack, "rev-parse", "--absolute-git-dir"), "rebase-merge", "update-refs")
+	if _, err := os.Stat(refs); err != nil {
+		t.Skipf("this git does not record rebase --update-refs: %v", err)
+	}
+	// Origin moves on, so a fast-forward of the reserved branch is possible.
+	head := pushBranchFile(t, f.remote, repairBranch, "more.txt", "more\n")
+	before := refSHA(t, f.clone, "refs/heads/"+repairBranch)
+
+	_, _, err := f.m.PrepareBranch(context.Background(), "second", repairBranch)
+	if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), stack) {
+		t.Fatalf("PrepareBranch = %v, want ErrBranchBusy naming %s", err, stack)
+	}
+	_, err = f.m.PrepareVerifiedBranch(context.Background(), "verified", repairBranch, head)
+	if !errors.Is(err, ErrBranchBusy) {
+		t.Fatalf("PrepareVerifiedBranch = %v, want ErrBranchBusy", err)
+	}
+	if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != before {
+		t.Errorf("reserved branch moved to %s", got)
+	}
+}
+
+func TestACommitOnlyAnOldReflogIdReachesIsPreserved(t *testing.T) {
+	f, b, lost := switchedBack(t)
+	// Deleting an entry without --rewrite leaves its commit only as the old id
+	// of the next entry.
+	runGit(t, b.Path(), "reflog", "delete", "HEAD@{1}")
+	if strings.Contains(runGit(t, b.Path(), "reflog", "show", "--format=%H", "HEAD"), lost) {
+		t.Skip("git kept the commit as a new id of an entry")
+	}
+	ref, err := b.Release()
+	if err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	if !strings.HasPrefix(ref, preservedRefPrefix) || refSHA(t, f.clone, ref) != lost {
+		t.Fatalf("ref %q does not hold %s", ref, lost)
+	}
+}
+
+func TestReflogCommitsReadsBothIdsOfEveryEntry(t *testing.T) {
+	zero := strings.Repeat("0", 40)
+	id := func(c string) string { return strings.Repeat(c, 40) }
+	dir := t.TempDir()
+	writeTestFile(t, dir, "logs/HEAD",
+		zero+" "+id("a")+" T <t@e> 1 +0000\tcheckout: x\n"+
+			id("a")+" "+id("b")+" T <t@e> 2 +0000\tcommit: y\n")
+	got, err := reflogCommits(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{id("b"), id("a"), id("a")}; strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("commits = %v, want %v", got, want)
+	}
+	for name, content := range map[string]string{"garbage": "nonsense\n", "only zeros": zero + " " + zero + " T\tx\n", "empty": ""} {
+		d := t.TempDir()
+		writeTestFile(t, d, "logs/HEAD", content)
+		if _, err := reflogCommits(d); err == nil {
+			t.Errorf("%s: no error", name)
+		}
+	}
+	if _, err := reflogCommits(t.TempDir()); err == nil {
+		t.Error("a missing reflog is not an error")
+	}
 }
