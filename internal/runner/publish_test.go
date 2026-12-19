@@ -267,84 +267,77 @@ func TestPublishPRTruncatesUnexpectedOutput(t *testing.T) {
 	}
 }
 
-func TestPushBranch(t *testing.T) {
-	t.Run("pushes clean branch with explicit refspec", func(t *testing.T) {
+// TestPublishPRPushPolicy checks that PublishPR delegates the local checks and
+// the push to internal/git on its injected git runner and creates the PR only
+// after a successful push: the exact command order, and that every refusal or
+// push failure stops before gh is called.
+func TestPublishPRPushPolicy(t *testing.T) {
+	opts := PublishOptions{
+		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
+		Milestone: "m1", Title: "t", Body: "b",
+	}
+	prURL := "https://github.com/o/r/pull/7"
+
+	t.Run("command order", func(t *testing.T) {
 		git := cleanGit("2")
-		installFakes(t, nil, git)
-		if head, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", testSHA, nil); err != nil || head != testSHA {
-			t.Fatalf("PushBranch = %q, %v", head, err)
+		gh := &fakeRunner{respond: func([]string) (string, error) { return prURL, nil }}
+		installFakes(t, gh, git)
+		if got, err := PublishPR(context.Background(), opts); err != nil || got != prURL {
+			t.Fatalf("PublishPR = %q, %v", got, err)
 		}
-		last := git.calls[len(git.calls)-1]
-		want := []string{"-C", "/w", "push", "origin", testSHA + "^{commit}:refs/heads/feat/x"}
-		if !reflect.DeepEqual(last, want) {
-			t.Errorf("push args = %v, want %v", last, want)
-		}
-		found := false
+		var cmds []string
 		for _, c := range git.calls {
-			if hasArgs(c, "rev-list", "--count", "refs/remotes/origin/feat/x.."+testSHA) {
-				found = true
-			}
+			cmds = append(cmds, strings.Join(c[2:], " "))
 		}
-		if !found {
-			t.Errorf("rev-list not called with qualified refs; calls = %v", git.calls)
+		want := []string{
+			"symbolic-ref --quiet HEAD",
+			"status --porcelain",
+			"rev-parse --verify --end-of-options refs/heads/feat/x^{commit}",
+			"remote get-url --all origin",
+			"remote get-url --push --all origin",
+			"rev-list --count refs/remotes/origin/main.." + testSHA,
+			"push origin " + testSHA + "^{commit}:refs/heads/feat/x",
+			"branch --set-upstream-to=refs/remotes/origin/feat/x feat/x",
 		}
-	})
-
-	for _, branch := range []string{"", "HEAD", "main", "master", "-f", "feat/x:main", "+feat/x", "refs/heads/main", "a..b"} {
-		t.Run("refuses invalid "+branch, func(t *testing.T) {
-			git := cleanGit("1")
-			installFakes(t, nil, git)
-			if _, err := PushBranch(context.Background(), "o/r", "/w", branch, "", nil); err == nil {
-				t.Fatal("expected error")
-			}
-			if len(git.calls) != 0 {
-				t.Errorf("unexpected git calls: %v", git.calls)
-			}
-		})
-	}
-
-	refusals := map[string]gitState{
-		"dirty tree":         func() gitState { s := cleanState("1"); s.status = " M file.go"; return s }(),
-		"wrong checkout":     func() gitState { s := cleanState("1"); s.ref = "refs/heads/feat/other"; return s }(),
-		"detached HEAD":      func() gitState { s := cleanState("1"); s.ref = ""; return s }(),
-		"protected checkout": func() gitState { s := cleanState("1"); s.ref = "refs/heads/main"; return s }(),
-		"foreign origin":     func() gitState { s := cleanState("1"); s.origin = "git@github.com:evil/r.git"; return s }(),
-		"foreign push url":   func() gitState { s := cleanState("1"); s.pushOrigin = "https://github.com/evil/r"; return s }(),
-		"no new commits":     cleanState("0"),
-	}
-	for name, st := range refusals {
-		t.Run("refuses "+name, func(t *testing.T) {
-			git := fakeGit(st)
-			installFakes(t, nil, git)
-			if _, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", "", nil); err == nil {
-				t.Fatal("expected error")
-			}
-			if p := pushCalls(git); len(p) != 0 {
-				t.Errorf("push must not run: %v", p)
-			}
-		})
-	}
-
-	t.Run("pushes when remote branch is unknown", func(t *testing.T) {
-		st := cleanState("")
-		git := fakeGit(st)
-		inner := git.respond
-		git.respond = func(args []string) (string, error) {
-			if hasArgs(args, "rev-list") {
-				return "", errors.New("unknown revision")
-			}
-			return inner(args)
+		if !reflect.DeepEqual(cmds, want) {
+			t.Errorf("git commands = %q, want %q", cmds, want)
 		}
-		installFakes(t, nil, git)
-		if _, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", "", nil); err != nil {
-			t.Fatalf("PushBranch: %v", err)
-		}
-		if len(pushCalls(git)) != 1 {
-			t.Errorf("expected one push, calls = %v", git.calls)
+		if len(gh.calls) != 1 || !hasArgs(gh.calls[0], "pr", "create") {
+			t.Errorf("gh calls = %v, want one create", gh.calls)
 		}
 	})
 
-	t.Run("wraps push error", func(t *testing.T) {
+	t.Run("refusals stop before gh", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			state  gitState
+			mutate func(*PublishOptions)
+			want   string
+		}{
+			"dirty tree":      {state: func() gitState { s := cleanState("1"); s.status = " M f"; return s }(), want: "refusing to publish:"},
+			"detached":        {state: func() gitState { s := cleanState("1"); s.ref = ""; return s }(), want: "refusing to publish:"},
+			"no commits":      {state: cleanState("0"), want: `branch "feat/x" has no commits ahead of origin/main`},
+			"unparsable":      {state: cleanState("x"), want: `branch "feat/x" has no commits ahead of origin/main`},
+			"expected head":   {state: cleanState("1"), mutate: func(o *PublishOptions) { o.ExpectedHead = strings.Repeat("a", 40) }, want: "expected head"},
+			"branch mismatch": {state: cleanState("1"), mutate: func(o *PublishOptions) { o.Branch = "feat/y" }, want: "reported branch"},
+		} {
+			t.Run(name, func(t *testing.T) {
+				git, gh := fakeGit(tc.state), &fakeRunner{}
+				installFakes(t, gh, git)
+				o := opts
+				if tc.mutate != nil {
+					tc.mutate(&o)
+				}
+				if _, err := PublishPR(context.Background(), o); err == nil || !strings.Contains(err.Error(), tc.want) {
+					t.Fatalf("err = %v, want containing %q", err, tc.want)
+				}
+				if len(pushCalls(git)) != 0 || len(gh.calls) != 0 {
+					t.Fatalf("unexpected writes: git=%v gh=%v", git.calls, gh.calls)
+				}
+			})
+		}
+	})
+
+	t.Run("push failure stops before gh", func(t *testing.T) {
 		pushErr := errors.New("rejected")
 		git := cleanGit("1")
 		inner := git.respond
@@ -354,9 +347,32 @@ func TestPushBranch(t *testing.T) {
 			}
 			return inner(args)
 		}
-		installFakes(t, nil, git)
-		if _, err := PushBranch(context.Background(), "o/r", "/w", "feat/x", "", nil); !errors.Is(err, pushErr) {
-			t.Fatalf("err = %v, want wrapping %v", err, pushErr)
+		gh := &fakeRunner{}
+		installFakes(t, gh, git)
+		if _, err := PublishPR(context.Background(), opts); !errors.Is(err, pushErr) || len(gh.calls) != 0 {
+			t.Fatalf("err = %v, gh calls = %v", err, gh.calls)
+		}
+	})
+
+	t.Run("upstream failure is best effort", func(t *testing.T) {
+		git := cleanGit("1")
+		inner := git.respond
+		git.respond = func(args []string) (string, error) {
+			if hasArgs(args, "branch", "--set-upstream-to=refs/remotes/origin/feat/x") {
+				return "", errors.New("no upstream")
+			}
+			return inner(args)
+		}
+		gh := &fakeRunner{respond: func([]string) (string, error) { return prURL, nil }}
+		installFakes(t, gh, git)
+		var logs bytes.Buffer
+		o := opts
+		o.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+		if got, err := PublishPR(context.Background(), o); err != nil || got != prURL {
+			t.Fatalf("PublishPR = %q, %v", got, err)
+		}
+		if !strings.Contains(logs.String(), "could not set upstream for published branch") {
+			t.Errorf("warning missing: %s", logs.String())
 		}
 	})
 }

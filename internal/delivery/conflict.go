@@ -158,7 +158,7 @@ type conflictRepairer struct {
 	// verifyResolution checks the coder's resolution
 	// (git.VerifyConflictResolution).
 	verifyResolution func(ctx context.Context, workDir, oldHead, base, newHead string) error
-	// push publishes the resolution without force (runner.PushBranch).
+	// push publishes the resolution without force (git.PushBranch).
 	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
 	// newCoder returns the coder for the given repair attempt.
 	newCoder func(attempt int) runner.Coder
@@ -717,7 +717,7 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 		check:            git.CheckMerge,
 		verifyCheckout:   git.VerifyCheckout,
 		verifyResolution: git.VerifyConflictResolution,
-		push:             runner.PushBranch,
+		push:             git.PushBranch,
 		newCoder:         newCoder,
 		verifyRepair:     git.VerifyRepairCheckout,
 		snapshot:         github.FetchPRSnapshot,

@@ -423,7 +423,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		comment:  github.CommentPR,
 		ready:    github.ReadyPR,
 		addLabel: github.AddPRLabelIf,
-		push:     runner.PushBranch,
+		push:     git.PushBranch,
 		checkoutHead: func(ctx context.Context, repo, workDir, branch string) (string, error) {
 			co, err := git.VerifyCheckout(ctx, workDir, repo, branch)
 			return co.HeadSHA, err
