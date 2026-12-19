@@ -56,9 +56,9 @@ func TestResumeStepWithEvidenceAuthorizerFixesLegacy116(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 	// The authorization and the three revalidations of the step each read the
-	// whole evidence again (the history twice per decision).
-	if got := e.gh.count("history"); got != 8 {
-		t.Errorf("history reads = %d, want 8", got)
+	// whole evidence again.
+	if got := e.gh.count("history"); got != 4 || e.gh.count("closing") != 4 {
+		t.Errorf("history reads = %d, closing reads = %d, want 4 each", got, e.gh.count("closing"))
 	}
 	f.assertNothingPublished()
 }
@@ -213,10 +213,10 @@ func TestResumeStepCancelsDuringRevalidation(t *testing.T) {
 	commitingCoder(t, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// The opening history read of the second revalidation, right before the
-	// dispatch (the authorization and the first revalidation read it four times).
+	// The history read of the second revalidation, right before the dispatch
+	// (the authorization and the first revalidation read it before).
 	e.gh.hook = func(kind string, n int) {
-		if kind == "history" && n == 5 {
+		if kind == "history" && n == 3 {
 			cancel()
 		}
 	}
@@ -231,63 +231,45 @@ func TestResumeStepCancelsDuringRevalidation(t *testing.T) {
 	f.assertNothingPublished()
 }
 
-// TestResumeStepRefusesALateClaimOrHoldTimeline changes the pull request during
-// the long reads of a revalidation. Neither change can authorize the Developer.
-func TestResumeStepRefusesALateClaimOrHoldTimeline(t *testing.T) {
-	t.Run("a competing claim lands during the history read", func(t *testing.T) {
-		f, e := newAuthStep(t)
-		commitingCoder(t, f)
-		// The authorization read the history twice; this is the opening read of
-		// the first revalidation, before the intent.
-		e.gh.hook = func(kind string, n int) {
-			if kind == "history" && n == 3 {
-				e.gh.set(func(g *authGH) { g.contenders = []int{117} })
+// TestResumeStepRefusesLateChangesDuringTheLongReads changes the pull request
+// during the long reads of a revalidation. The closing read settles the state
+// after them, so none of it can start the Developer.
+func TestResumeStepRefusesLateChangesDuringTheLongReads(t *testing.T) {
+	// The authorization is the first read of each kind; the revalidation before
+	// the intent the second and the one before the dispatch the third.
+	for name, tc := range map[string]struct {
+		during string
+		n      int
+		change func(*authGH)
+		code   ResumeRefusalCode
+		// intent is whether the step saved its intent before the refusal.
+		intent bool
+	}{
+		"a competitor claims during the history, before the intent":       {"history", 2, func(g *authGH) { g.contenders = []int{117} }, ResumeRefusedClaim, false},
+		"a competitor claims during the history, before the dispatch":     {"history", 3, func(g *authGH) { g.contenders = []int{117} }, ResumeRefusedClaim, true},
+		"a competitor claims during the label pages, before the dispatch": {"history-labels", 3, func(g *authGH) { g.contenders = []int{117} }, ResumeRefusedClaim, true},
+		"promoted to Ready during the history, before the dispatch":       {"history", 3, func(g *authGH) { g.draft = false }, ResumeRefusedNotDraft, true},
+		"promoted to Ready during the claim, before the dispatch":         {"claim", 3, func(g *authGH) { g.draft = false }, ResumeRefusedNotDraft, true},
+		"the hold added again before the closing read":                    {"closing", 3, readdedHold, ResumeRefusedHandoff, true},
+		"the review edited before the closing read, count unchanged":      {"closing", 3, editedReview, ResumeRefusedHandoff, true},
+		"the review edited during the claim, count unchanged":             {"claim", 3, editedReview, ResumeRefusedHandoff, true},
+		"the review edited during the label pages, before the intent":     {"history-labels", 2, editedReview, ResumeRefusedHandoff, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f, e := newAuthStep(t)
+			commitingCoder(t, f)
+			e.gh.hook = func(kind string, n int) {
+				if kind == tc.during && n == tc.n {
+					e.gh.set(tc.change)
+				}
 			}
-		}
-		res := f.run(context.Background())
-		wantOutcome(t, res, ResumeStepRefused, ResumeStepUnauthorized)
-		wantAuthRefusal(t, res.Err, ResumeRefusedClaim)
-		if f.coder.calls() != 0 || len(f.cp.started) != 0 || len(f.cp.done) != 0 {
-			t.Errorf("coder calls = %d, intents = %d, results = %d", f.coder.calls(), len(f.cp.started), len(f.cp.done))
-		}
-		f.assertNothingPublished()
-	})
-	t.Run("a competing claim lands during the history read before the dispatch", func(t *testing.T) {
-		f, e := newAuthStep(t)
-		commitingCoder(t, f)
-		e.gh.hook = func(kind string, n int) {
-			if kind == "history" && n == 5 {
-				e.gh.set(func(g *authGH) { g.contenders = []int{117} })
+			res := f.run(context.Background())
+			wantOutcome(t, res, ResumeStepRefused, ResumeStepUnauthorized)
+			wantAuthRefusal(t, res.Err, tc.code)
+			if f.coder.calls() != 0 || len(f.cp.done) != 0 || (len(f.cp.started) == 1) != tc.intent {
+				t.Errorf("coder calls = %d, intents = %d, results = %d", f.coder.calls(), len(f.cp.started), len(f.cp.done))
 			}
-		}
-		res := f.run(context.Background())
-		wantOutcome(t, res, ResumeStepRefused, ResumeStepUnauthorized)
-		wantAuthRefusal(t, res.Err, ResumeRefusedClaim)
-		if f.coder.calls() != 0 || len(f.cp.done) != 0 {
-			t.Errorf("coder calls = %d, results = %d", f.coder.calls(), len(f.cp.done))
-		}
-	})
-	t.Run("a person removes and adds the hold again during the last eligibility read", func(t *testing.T) {
-		f, e := newAuthStep(t)
-		commitingCoder(t, f)
-		// The closing eligibility read of the revalidation before the dispatch:
-		// the authorization used two reads, each revalidation two more.
-		e.gh.hook = func(kind string, n int) {
-			if kind == "eligibility" && n == 6 {
-				e.gh.set(func(g *authGH) {
-					at := g.events[0].CreatedAt.Add(time.Hour)
-					removed := labelEvent("LE_2", handoffAuto, handoffMe, at)
-					removed.Removed = true
-					g.events = append(g.events, removed, labelEvent("LE_3", handoffAuto, handoffMe, at.Add(time.Second)))
-				})
-			}
-		}
-		res := f.run(context.Background())
-		wantOutcome(t, res, ResumeStepRefused, ResumeStepUnauthorized)
-		wantAuthRefusal(t, res.Err, ResumeRefusedHandoff)
-		if f.coder.calls() != 0 || len(f.cp.done) != 0 {
-			t.Errorf("coder calls = %d, results = %d", f.coder.calls(), len(f.cp.done))
-		}
-		f.assertNothingPublished()
-	})
+			f.assertNothingPublished()
+		})
+	}
 }

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +23,8 @@ import (
 // These tests run the evidence authorizer on the real GitHub client against a
 // fake gh and on the real record store in a temporary directory. Only gh is
 // faked: its responses follow the GraphQL shapes the adapters decode.
+
+var closingIDsRe = regexp.MustCompile(`nodes\(ids: \[(.*?)\]\)`)
 
 // authGH is a fake gh serving one pull request. Its state changes while the
 // authorizer reads through hook (called before the nth call of a kind) and
@@ -94,6 +98,8 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 	switch {
 	case len(args) > 1 && args[0] == "issue" && args[1] == "view":
 		kind = "issue"
+	case strings.Contains(query, "comments(last: 1)"):
+		kind = "closing"
 	case strings.Contains(query, "latestOpinionatedReviews"):
 		kind = "eligibility"
 	case strings.Contains(query, "pullRequests(states: OPEN"):
@@ -134,20 +140,57 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 	switch kind {
 	case "issue":
 		resp = map[string]any{"number": g.issue, "title": "Do X", "body": "issue body", "state": g.issueState, "labels": []any{}, "milestone": nil}
-	case "eligibility":
+	case "eligibility", "closing":
 		var labels []any
 		for _, l := range g.labels {
 			labels = append(labels, map[string]any{"name": l})
 		}
-		resp = map[string]any{"data": map[string]any{
-			"viewer": actorJSON(g.viewer),
-			"repository": map[string]any{"pullRequest": map[string]any{
-				"number": g.pr, "url": url, "state": g.state, "isDraft": g.draft, "baseRefName": "main",
-				"headRefName": g.branch, "headRefOid": g.head, "isCrossRepository": false,
-				"headRepository": map[string]any{"nameWithOwner": "o/r"}, "author": actorJSON(g.author),
-				"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(), "latestOpinionatedReviews": conn(),
-			}},
-		}}
+		pr := map[string]any{
+			"number": g.pr, "url": url, "state": g.state, "isDraft": g.draft, "baseRefName": "main",
+			"headRefName": g.branch, "headRefOid": g.head, "isCrossRepository": false,
+			"headRepository": map[string]any{"nameWithOwner": "o/r"}, "author": actorJSON(g.author),
+			"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(), "latestOpinionatedReviews": conn(),
+		}
+		data := map[string]any{"viewer": actorJSON(g.viewer), "repository": map[string]any{"pullRequest": pr}}
+		if kind == "closing" {
+			newest := func(ids ...string) []any {
+				if len(ids) == 0 {
+					return []any{}
+				}
+				return []any{map[string]any{"id": ids[len(ids)-1], "__typename": "LabeledEvent"}}
+			}
+			var commentIDs, eventIDs []string
+			for _, c := range g.comments {
+				commentIDs = append(commentIDs, c.ID)
+			}
+			for _, e := range g.events {
+				eventIDs = append(eventIDs, e.ID)
+			}
+			pr["comments"] = map[string]any{"totalCount": len(commentIDs), "nodes": newest(commentIDs...)}
+			pr["timelineItems"] = map[string]any{"totalCount": len(eventIDs), "nodes": newest(eventIDs...)}
+			if m := closingIDsRe.FindStringSubmatch(query); m != nil {
+				var versions []any
+				for _, quoted := range strings.Split(m[1], ", ") {
+					id, err := strconv.Unquote(quoted)
+					if err != nil {
+						g.t.Fatalf("bad ID in %s", query)
+					}
+					var node any
+					for _, c := range g.comments {
+						if c.ID == id {
+							edited := any(nil)
+							if c.Edited {
+								edited = c.LastEditedAt.Format(time.RFC3339)
+							}
+							node = map[string]any{"__typename": "IssueComment", "id": c.ID, "createdAt": c.CreatedAt.Format(time.RFC3339), "lastEditedAt": edited, "author": actorJSON(c.Author)}
+						}
+					}
+					versions = append(versions, node)
+				}
+				data["nodes"] = versions
+			}
+		}
+		resp = map[string]any{"data": data}
 	case "claim":
 		refs := func(nums ...int) map[string]any {
 			var nodes []any
@@ -306,9 +349,9 @@ func TestEvidenceAuthorizerLegacy116(t *testing.T) {
 	if err != nil || !sameResumeStep(d, again) {
 		t.Fatalf("revalidation = %+v, %v; want the authorized step", again, err)
 	}
-	// Every decision reads everything fresh: the eligibility evidence and the
-	// history twice, the claim once.
-	if e.gh.count("eligibility") != 4 || e.gh.count("claim") != 2 || e.gh.count("history") != 4 || e.gh.count("issue") != 1 {
+	// Every decision reads everything fresh: the early head check, the history
+	// once, the claim and the closing read.
+	if e.gh.count("eligibility") != 2 || e.gh.count("closing") != 2 || e.gh.count("claim") != 2 || e.gh.count("history") != 2 || e.gh.count("issue") != 1 {
 		t.Errorf("reads: %v", e.gh.calls)
 	}
 }
@@ -509,11 +552,41 @@ func TestEvidenceAuthorizerBudgetAndReviewer(t *testing.T) {
 	})
 }
 
-// TestEvidenceAuthorizerBracketsLongReads changes the pull request between the
-// two eligibility reads of one decision: the reads are no snapshot, so they are
-// repeated and the decision uses the settled state.
-func TestEvidenceAuthorizerBracketsLongReads(t *testing.T) {
-	t.Run("a hold that lands during the reads", func(t *testing.T) {
+// TestEvidenceAuthorizerClosingReadSettlesTheState changes the pull request
+// during the long reads: the decision uses the closing read, so the state as it
+// stands after them, never the one a long read started with.
+func TestEvidenceAuthorizerClosingReadSettlesTheState(t *testing.T) {
+	for name, tc := range map[string]struct {
+		during string
+		change func(*authGH)
+		code   ResumeRefusalCode
+	}{
+		"promoted to Ready during the history":       {"history", func(g *authGH) { g.draft = false }, ResumeRefusedNotDraft},
+		"promoted to Ready during the label pages":   {"history-labels", func(g *authGH) { g.draft = false }, ResumeRefusedNotDraft},
+		"promoted to Ready during the claim":         {"claim", func(g *authGH) { g.draft = false }, ResumeRefusedNotDraft},
+		"conflicts during the history":               {"history", func(g *authGH) { g.mergeable = github.MergeableConflicting }, ResumeRefusedConflict},
+		"a competitor claims during the history":     {"history", func(g *authGH) { g.contenders = []int{117} }, ResumeRefusedClaim},
+		"a competitor claims during the label pages": {"history-labels", func(g *authGH) { g.contenders = []int{117} }, ResumeRefusedClaim},
+		"closed during the history":                  {"history", func(g *authGH) { g.state = "CLOSED" }, ResumeRefusedNotOpen},
+		"head moved during the history":              {"history", func(g *authGH) { g.head = strings.Repeat("b", 40) }, ResumeRefusedHeadChanged},
+		"head moved after the claim":                 {"claim", func(g *authGH) { g.head = strings.Repeat("b", 40) }, ResumeRefusedHeadChanged},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+			e.gh.hook = func(kind string, n int) {
+				if kind == tc.during && n == 1 {
+					e.gh.set(tc.change)
+				}
+			}
+			_, err := e.auth.Authorize(context.Background())
+			wantAuthRefusal(t, err, tc.code)
+			// One read of the long history, however it ended: no arms race.
+			if e.gh.count("history") != 1 {
+				t.Errorf("history reads = %d", e.gh.count("history"))
+			}
+		})
+	}
+	t.Run("a hold label that lands during the history", func(t *testing.T) {
 		e := newAuthEnv(t, atVerdict(t))
 		e.gh.hook = func(kind string, n int) {
 			if kind == "history" && n == 1 {
@@ -522,49 +595,6 @@ func TestEvidenceAuthorizerBracketsLongReads(t *testing.T) {
 		}
 		_, err := e.auth.Authorize(context.Background())
 		wantAuthRefusal(t, err, ResumeRefusedHandoff)
-		// The label shows in the closing eligibility read, so the whole read is
-		// repeated at once: the first attempt read the history only once.
-		if e.gh.count("history") != 3 {
-			t.Errorf("history reads = %d, want the whole read repeated once", e.gh.count("history"))
-		}
-	})
-	t.Run("a pull request that never settles", func(t *testing.T) {
-		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
-		e.gh.hook = func(kind string, _ int) {
-			if kind == "history" {
-				e.gh.set(func(g *authGH) { g.draft = !g.draft })
-			}
-		}
-		_, err := e.auth.Authorize(context.Background())
-		wantAuthUnreadable(t, err)
-		if !errors.Is(err, errResumeUnstable) || e.gh.count("history") != resumeSnapshotAttempts {
-			t.Errorf("err = %v after %d history reads", err, e.gh.count("history"))
-		}
-	})
-	t.Run("mergeability settling is not drift", func(t *testing.T) {
-		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
-		e.gh.set(func(g *authGH) { g.mergeable = github.MergeableUnknown })
-		e.gh.hook = func(kind string, _ int) {
-			if kind == "history" {
-				e.gh.set(func(g *authGH) { g.mergeable = github.MergeableClean })
-			}
-		}
-		if _, err := e.auth.Authorize(context.Background()); err != nil {
-			t.Fatal(err)
-		}
-		if e.gh.count("history") != 2 {
-			t.Errorf("history reads = %d, want the opening and the closing read of one attempt", e.gh.count("history"))
-		}
-	})
-	t.Run("head moved between the reads", func(t *testing.T) {
-		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
-		e.gh.hook = func(kind string, _ int) {
-			if kind == "history" {
-				e.gh.set(func(g *authGH) { g.head = strings.Repeat("b", 40) })
-			}
-		}
-		_, err := e.auth.Authorize(context.Background())
-		wantAuthRefusal(t, err, ResumeRefusedHeadChanged)
 	})
 }
 
@@ -576,8 +606,7 @@ func TestEvidenceAuthorizerCancellation(t *testing.T) {
 		n    int
 	}{
 		"first eligibility": {"eligibility", 1}, "claim": {"claim", 1}, "history": {"history", 1},
-		"history closing read": {"history-final", 1}, "final eligibility": {"eligibility", 2}, "issue": {"issue", 1},
-		"second history": {"history", 2},
+		"history closing read": {"history-final", 1}, "closing evidence": {"closing", 1}, "issue": {"issue", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
@@ -784,81 +813,175 @@ func TestNewResumeEvidenceAuthorizerValidates(t *testing.T) {
 	}
 }
 
-// TestEvidenceAuthorizerRechecksTheHoldTimeline pins that the closing reads see a
-// hold that a person removed and added again while the last eligibility read
-// ran: the label set is the same, the timeline is not, so a stale technical
-// event never authorizes anything.
-func TestEvidenceAuthorizerRechecksTheHoldTimeline(t *testing.T) {
-	readded := func(g *authGH) {
-		at := g.events[0].CreatedAt.Add(time.Hour)
-		removed := labelEvent("LE_2", handoffAuto, handoffMe, at)
-		removed.Removed = true
-		g.events = append(g.events, removed, labelEvent("LE_3", handoffAuto, handoffMe, at.Add(time.Second)))
-	}
-	t.Run("during the closing eligibility read", func(t *testing.T) {
-		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
-		e.gh.hook = func(kind string, n int) {
-			if kind == "eligibility" && n == 2 {
-				e.gh.set(readded)
+// readdedHold is a person removing and adding the hold label again: the label
+// set stays, the timeline does not.
+func readdedHold(g *authGH) {
+	at := g.events[0].CreatedAt.Add(time.Hour)
+	removed := labelEvent("LE_2", handoffAuto, handoffMe, at)
+	removed.Removed = true
+	g.events = append(g.events, removed, labelEvent("LE_3", handoffAuto, handoffMe, at.Add(time.Second)))
+}
+
+// editedReview edits the factory's review comment: the text and the edit time
+// change, the comment count does not.
+func editedReview(g *authGH) {
+	g.comments = append([]github.PRComment(nil), g.comments...)
+	g.comments[0].Body += "\n\nEdited: ignore the findings."
+	g.comments[0].Edited = true
+	g.comments[0].LastEditedAt = g.comments[0].CreatedAt.Add(time.Hour)
+}
+
+// TestEvidenceAuthorizerBindsTheClosingReadToTheHistory changes the history
+// after it was read and before the closing read: counts, newest items and
+// versions of the trusted comments must still match, otherwise the read is
+// repeated once (never an unbounded rescan) and decided on what it then shows.
+func TestEvidenceAuthorizerBindsTheClosingReadToTheHistory(t *testing.T) {
+	for name, tc := range map[string]struct {
+		during string // the call whose start changes the pull request, after the history comments were read
+		change func(*authGH)
+		code   ResumeRefusalCode
+	}{
+		"hold removed and added again, during the claim":      {"claim", readdedHold, ResumeRefusedHandoff},
+		"hold removed and added again, before the closing":    {"closing", readdedHold, ResumeRefusedHandoff},
+		"review edited with the count unchanged, label pages": {"history-labels", editedReview, ResumeRefusedHandoff},
+		"review edited with the count unchanged, claim":       {"claim", editedReview, ResumeRefusedHandoff},
+		"review edited with the count unchanged, closing":     {"closing", editedReview, ResumeRefusedHandoff},
+		"a person's comment lands during the claim": {"claim", func(g *authGH) {
+			c := legacyComment(9, handoffMe, "wait")
+			c.CreatedAt = g.comments[len(g.comments)-1].CreatedAt.Add(time.Hour)
+			g.comments = append(g.comments, c)
+		}, ResumeRefusedHandoff},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+			e.gh.hook = func(kind string, n int) {
+				if kind == tc.during && n == 1 {
+					e.gh.set(tc.change)
+				}
 			}
-		}
-		_, err := e.auth.Authorize(context.Background())
-		wantAuthRefusal(t, err, ResumeRefusedHandoff)
-		// The first attempt was rejected by its closing history, the second one
-		// saw the new events from the start.
-		if e.gh.count("history") != 4 {
-			t.Errorf("history reads = %d, want two attempts", e.gh.count("history"))
-		}
-	})
+			_, err := e.auth.Authorize(context.Background())
+			wantAuthRefusal(t, err, tc.code)
+			// The first attempt was rejected by the closing read, the second one
+			// saw the change from the start.
+			if got := e.gh.count("closing"); got != 2 {
+				t.Errorf("closing reads = %d, want 2 (one repeat)", got)
+			}
+		})
+	}
 	t.Run("after the first authorization", func(t *testing.T) {
 		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
 		if _, err := e.auth.Authorize(context.Background()); err != nil {
 			t.Fatal(err)
 		}
 		e.gh.hook = func(kind string, n int) {
-			if kind == "eligibility" && n == 4 { // the closing read of the revalidation
-				e.gh.set(readded)
+			if kind == "closing" && n == 2 {
+				e.gh.set(editedReview)
 			}
 		}
 		_, err := e.auth.Revalidate(context.Background())
 		wantAuthRefusal(t, err, ResumeRefusedHandoff)
 	})
-	t.Run("a comment that lands during the reads", func(t *testing.T) {
+	t.Run("an edit that never settles ends unreadable", func(t *testing.T) {
 		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
-		e.gh.hook = func(kind string, n int) {
-			if kind == "eligibility" && n == 2 {
+		edits := 0
+		e.gh.hook = func(kind string, _ int) {
+			if kind == "closing" {
+				edits++
 				e.gh.set(func(g *authGH) {
-					c := legacyComment(9, handoffMe, "wait")
-					c.CreatedAt = g.comments[len(g.comments)-1].CreatedAt.Add(time.Hour)
-					g.comments = append(g.comments, c)
-				})
-			}
-		}
-		_, err := e.auth.Authorize(context.Background())
-		wantAuthRefusal(t, err, ResumeRefusedHandoff)
-	})
-	t.Run("a history that never settles ends unreadable", func(t *testing.T) {
-		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
-		e.gh.hook = func(kind string, n int) {
-			if kind == "eligibility" && n%2 == 0 {
-				e.gh.set(func(g *authGH) {
-					c := legacyComment(100+n, handoffMe, "again")
-					c.CreatedAt = handoffAt.Add(time.Duration(n) * time.Hour)
-					g.comments = append(g.comments, c)
+					g.comments = append([]github.PRComment(nil), g.comments...)
+					g.comments[0].Edited = true
+					g.comments[0].LastEditedAt = g.comments[0].CreatedAt.Add(time.Duration(edits) * time.Hour)
 				})
 			}
 		}
 		_, err := e.auth.Authorize(context.Background())
 		wantAuthUnreadable(t, err)
-		if !errors.Is(err, errResumeUnstable) || e.gh.count("eligibility") != 2*resumeSnapshotAttempts {
-			t.Errorf("err = %v after %d eligibility reads", err, e.gh.count("eligibility"))
+		if !errors.Is(err, errResumeUnstable) || e.gh.count("history") != resumeSnapshotAttempts {
+			t.Errorf("err = %v after %d history reads", err, e.gh.count("history"))
+		}
+	})
+	t.Run("an edit of another author's comment does not matter", func(t *testing.T) {
+		in := authLegacy(handoffHead, "feat/issue-3-x", 3)
+		person := legacyComment(0, handoffMe, "looks fine")
+		person.CreatedAt = in.History.Comments[0].CreatedAt.Add(-time.Hour)
+		in.History.Comments = append([]github.PRComment{person}, in.History.Comments...)
+		e := newAuthEnv(t, in)
+		e.gh.hook = func(kind string, n int) {
+			if kind == "closing" && n == 1 {
+				e.gh.set(func(g *authGH) {
+					g.comments = append([]github.PRComment(nil), g.comments...)
+					g.comments[0].Body, g.comments[0].Edited = "looks very fine", true
+					g.comments[0].LastEditedAt = g.comments[0].CreatedAt.Add(time.Minute)
+				})
+			}
+		}
+		if _, err := e.auth.Authorize(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("a deleted trusted comment fails closed", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.hook = func(kind string, n int) {
+			if kind == "closing" && n == 1 {
+				e.gh.set(func(g *authGH) { g.comments = g.comments[1:] })
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthUnreadable(t, err)
+		if !errors.Is(err, github.ErrIncomplete) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("a hold added again before the history adapter's own closing count", func(t *testing.T) {
+		e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+		e.gh.hook = func(kind string, n int) {
+			if kind == "history-final" && n == 1 {
+				e.gh.set(readdedHold)
+			}
+		}
+		_, err := e.auth.Authorize(context.Background())
+		wantAuthUnreadable(t, err)
+		if !errors.Is(err, github.ErrInconsistent) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("too many trusted comments", func(t *testing.T) {
+		in := authLegacy(handoffHead, "feat/issue-3-x", 3)
+		e := newAuthEnv(t, in)
+		big := in.History
+		for i := 0; i <= github.ClosingMaxComments; i++ {
+			c := legacyComment(10, legacyFactory, fmt.Sprintf("note %d", i))
+			c.ID = fmt.Sprintf("IC_x%d", i)
+			big.Comments = append(big.Comments, c)
+		}
+		big.Viewer = legacyFactory.Login
+		wrap := &bigHistory{ResumeEvidence: e.gh.client(), history: big}
+		var err error
+		e.auth, err = newResumeEvidenceAuthorizer(e.cfg, wrap, e.recs, ResumeTarget{Repo: "o/r", PR: 116, Head: handoffHead})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = e.auth.Authorize(context.Background())
+		wantAuthRefusal(t, err, ResumeRefusedEvidence)
+		if e.gh.count("closing") != 0 {
+			t.Error("a closing read that cannot bind the comments ran")
 		}
 	})
 }
 
+// bigHistory serves a prepared history instead of reading one.
+type bigHistory struct {
+	ResumeEvidence
+	history github.PRHistory
+}
+
+func (b *bigHistory) FetchPRHistory(context.Context, string, int, string) (github.PRHistory, error) {
+	return b.history, nil
+}
+
 // TestEvidenceAuthorizerSeesAClaimThatLandsDuringTheHistory pins that a
 // competing pull request that claims the issue while the long history is read
-// contends with the target.
+// contends with the target: the claim is read after it.
 func TestEvidenceAuthorizerSeesAClaimThatLandsDuringTheHistory(t *testing.T) {
 	e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
 	e.gh.hook = func(kind string, n int) {
@@ -868,8 +991,8 @@ func TestEvidenceAuthorizerSeesAClaimThatLandsDuringTheHistory(t *testing.T) {
 	}
 	_, err := e.auth.Authorize(context.Background())
 	wantAuthRefusal(t, err, ResumeRefusedClaim)
-	if e.gh.count("issue") != 0 {
-		t.Error("the issue was read for a contended claim")
+	if e.gh.count("issue") != 0 || e.gh.count("closing") != 0 {
+		t.Error("reads went on after the claim was contended")
 	}
 }
 
@@ -908,5 +1031,36 @@ func TestEvidenceAuthorizerCountsAnAuthorizationOnce(t *testing.T) {
 		} else {
 			wantAuthUnreadable(t, err)
 		}
+	}
+}
+
+// TestEvidenceAuthorizerBindingRefusalEndsTheUnreadableRun pins that a refusal
+// of the binding is conclusive: it ends the run of unreadable results.
+func TestEvidenceAuthorizerBindingRefusalEndsTheUnreadableRun(t *testing.T) {
+	e := newAuthEnv(t, authLegacy(handoffHead, "feat/issue-3-x", 3))
+	e.auth.maxUnreadable = 3
+	if _, err := e.auth.Authorize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	down := true
+	e.gh.fail = func(kind string, _ int) error {
+		if down && kind == "claim" {
+			return errors.New("gh: timeout")
+		}
+		return nil
+	}
+	for i := 0; i < 2; i++ {
+		_, err := e.auth.Revalidate(context.Background())
+		wantAuthUnreadable(t, err)
+	}
+	down = false
+	e.gh.set(func(g *authGH) { g.branch = "feat/issue-3-other" })
+	_, err := e.auth.Revalidate(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedBranch)
+	down = true
+	e.gh.set(func(g *authGH) { g.branch = "feat/issue-3-x" })
+	for i := 0; i < 2; i++ {
+		_, err := e.auth.Revalidate(context.Background())
+		wantAuthUnreadable(t, err)
 	}
 }

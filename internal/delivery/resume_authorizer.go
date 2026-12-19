@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"reflect"
-	"slices"
 	"strings"
 	"sync"
 
@@ -42,6 +40,7 @@ type ResumeEvidence interface {
 	FetchPREligibilityEvidence(ctx context.Context, repo string, number int) (github.PREligibilityEvidence, error)
 	VerifyPRIssueClaim(ctx context.Context, repo string, number int, wantHead string) (github.PRIssueClaim, error)
 	FetchPRHistory(ctx context.Context, repo string, number int, wantHead string) (github.PRHistory, error)
+	FetchPRClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string) (github.PRClosingEvidence, error)
 	GetIssue(ctx context.Context, owner, repo string, number int) (github.Issue, error)
 }
 
@@ -88,20 +87,25 @@ type resumeBinding struct {
 // the ResumeAuthorizer of that step. It writes nothing, starts no harness and
 // does not change the decision policy. It is safe for concurrent use.
 //
-// One decision reads, in this order: the eligibility evidence, the complete
-// history, the review record, the issue claim at the observed head, the
-// eligibility evidence again and the complete history again. The first and last
-// eligibility reads and the two history reads bracket the claim and the record:
-// a head, branch, label set, Draft or open state, fork flag or account that
-// differs between the eligibility reads, or any comment or label event that
-// differs between the history reads (a human removing and adding the hold label
-// again leaves the same label set but another event), means the reads are no
-// snapshot, and the whole read is repeated (a bounded number of times, then an
-// unreadable state). The claim is read after the first history, so a competing
-// claim that lands during the long history read is seen, and the decision uses
-// the last, freshest evidence. The record is read after the history, so every
-// effect the history shows has its intent in the record. The reads are still not
-// atomic: a change after the last read is only seen by the next revalidation.
+// One decision reads, in this order: the eligibility evidence (only to refuse a
+// moved head before the long reads), the complete history once, the review
+// record, the issue claim at the observed head, and last a compact closing read.
+// The closing read is one request that returns the eligibility evidence the
+// decision uses (so a Draft promoted, a hold label or a closed pull request
+// during the long reads is seen as it stands then) together with the identities
+// that bind the history to that moment: the comment count and newest comment,
+// the label event count and newest label event (a person who removed and added
+// the hold label again leaves the same label set but another newest event), and
+// the version data of every comment of the trusted account, which an edit
+// changes while the counts stay the same. Anything that differs from the
+// history read means the reads are no snapshot, and the whole read is repeated
+// (a bounded number of times, then an unreadable state). The claim follows the
+// long history read, so a competing claim that lands during it is seen. The
+// record is read after the history, so every effect the history shows has its
+// intent in the record. The reads are not atomic and nothing rereads without
+// bound: a change after the closing read, or a comment of another author that
+// is edited (only its presence matters to the decision), is seen by the next
+// revalidation at the latest.
 //
 // A head other than the observed one refuses (head-changed) wherever it shows;
 // the authorizer never decides for another head. Once an authorization
@@ -233,7 +237,7 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 		return ResumeAuthorization{}, a.account(ctx, err)
 	}
 	if err := a.checkBinding(snap); err != nil {
-		return ResumeAuthorization{}, err
+		return ResumeAuthorization{}, a.final(ctx, err)
 	}
 	d, err := DecideResume(ResumeInput{
 		Candidate: ResumeCandidate{Repo: a.target.Repo, Number: a.target.PR, Head: a.target.Head, Evidence: snap.ev, Claim: snap.claim},
@@ -296,14 +300,15 @@ func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context) (resumeSnapshot
 
 func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, error) {
 	t := a.target
-	first, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
+	// A cheap read that refuses a moved head before the long reads start.
+	early, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
 	if err != nil {
 		return resumeSnapshot{}, a.classify(ctx, "the eligibility evidence", err)
 	}
-	if err := a.sameHead(ctx, first.HeadSHA); err != nil {
+	if err := a.sameHead(ctx, early.HeadSHA); err != nil {
 		return resumeSnapshot{}, err
 	}
-	opening, err := a.gh.FetchPRHistory(ctx, t.Repo, t.PR, t.Head)
+	history, err := a.gh.FetchPRHistory(ctx, t.Repo, t.PR, t.Head)
 	if err != nil {
 		return resumeSnapshot{}, a.classify(ctx, "the history", err)
 	}
@@ -317,26 +322,62 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, er
 	if err != nil {
 		return resumeSnapshot{}, a.classify(ctx, "the issue claim", err)
 	}
-	last, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
-	if err != nil {
-		return resumeSnapshot{}, a.classify(ctx, "the eligibility evidence", err)
+	ids := trustedCommentIDs(history)
+	if len(ids) > github.ClosingMaxComments {
+		return resumeSnapshot{}, resumeRefuse(ResumeRefusedEvidence, "the account has %d comments, more than the %d the closing read binds", len(ids), github.ClosingMaxComments)
 	}
-	if err := a.sameHead(ctx, last.HeadSHA); err != nil {
+	closing, err := a.gh.FetchPRClosingEvidence(ctx, t.Repo, t.PR, ids)
+	if err != nil {
+		return resumeSnapshot{}, a.classify(ctx, "the closing evidence", err)
+	}
+	if err := a.sameHead(ctx, closing.Evidence.HeadSHA); err != nil {
 		return resumeSnapshot{}, err
 	}
-	if !sameResumeAnchor(first, last) {
+	if !closingMatches(history, closing, ids) {
 		return resumeSnapshot{}, errResumeUnstable
 	}
-	// The label set alone cannot tell a hold that stood all along from one a
-	// person removed and added again during the reads: only the events can.
-	closing, err := a.gh.FetchPRHistory(ctx, t.Repo, t.PR, t.Head)
-	if err != nil {
-		return resumeSnapshot{}, a.classify(ctx, "the history", err)
+	return resumeSnapshot{ev: closing.Evidence, claim: claim, history: history, record: rec, recErr: recErr}, nil
+}
+
+// trustedCommentIDs are the comments of the account that read the history: the
+// ones the decision parses (reviews, escalations) and whose edits matter.
+func trustedCommentIDs(h github.PRHistory) []string {
+	var ids []string
+	for _, c := range h.Comments {
+		if c.Author.Login == h.Viewer {
+			ids = append(ids, c.ID)
+		}
 	}
-	if !reflect.DeepEqual(opening, closing) {
-		return resumeSnapshot{}, errResumeUnstable
+	return ids
+}
+
+// closingMatches reports whether the closing read describes the history that was
+// read: the same counts and newest items, and for each trusted comment the same
+// author, creation and last edit.
+func closingMatches(h github.PRHistory, c github.PRClosingEvidence, ids []string) bool {
+	lastComment, lastEvent := "", ""
+	if n := len(h.Comments); n > 0 {
+		lastComment = h.Comments[n-1].ID
 	}
-	return resumeSnapshot{ev: last, claim: claim, history: closing, record: rec, recErr: recErr}, nil
+	if n := len(h.LabelEvents); n > 0 {
+		lastEvent = h.LabelEvents[n-1].ID
+	}
+	if c.CommentCount != len(h.Comments) || c.LastCommentID != lastComment ||
+		c.LabelEventCount != len(h.LabelEvents) || c.LastLabelEventID != lastEvent || len(c.Comments) != len(ids) {
+		return false
+	}
+	byID := make(map[string]github.PRComment, len(h.Comments))
+	for _, cm := range h.Comments {
+		byID[cm.ID] = cm
+	}
+	for i, v := range c.Comments {
+		cm, ok := byID[ids[i]]
+		if !ok || v.ID != cm.ID || v.Author != cm.Author || !v.CreatedAt.Equal(cm.CreatedAt) ||
+			v.Edited != cm.Edited || !v.LastEditedAt.Equal(cm.LastEditedAt) {
+			return false
+		}
+	}
+	return true
 }
 
 // sameHead refuses a head other than the observed one.
@@ -348,26 +389,6 @@ func (a *ResumeEvidenceAuthorizer) sameHead(ctx context.Context, head string) er
 		return resumeRefuse(ResumeRefusedHeadChanged, "head moved since it was observed")
 	}
 	return nil
-}
-
-// sameResumeAnchor reports whether two reads of the evidence describe the same
-// pull request state apart from what the final read may legitimately settle:
-// mergeability, review requests and reviews.
-func sameResumeAnchor(x, y github.PREligibilityEvidence) bool {
-	norm := func(e github.PREligibilityEvidence) github.PREligibilityEvidence {
-		labels := make([]string, len(e.Labels))
-		for i, l := range e.Labels {
-			labels[i] = strings.ToLower(l)
-		}
-		slices.Sort(labels)
-		e.Labels, e.Mergeable, e.ReviewRequests, e.Reviews = labels, "", nil, nil
-		return e
-	}
-	a, b := norm(x), norm(y)
-	return slices.Equal(a.Labels, b.Labels) && a.Repo == b.Repo && a.URL == b.URL && a.Number == b.Number &&
-		a.Viewer == b.Viewer && a.Author == b.Author && a.State == b.State && a.Draft == b.Draft &&
-		a.BaseRef == b.BaseRef && a.HeadRef == b.HeadRef && strings.EqualFold(a.HeadSHA, b.HeadSHA) &&
-		a.CrossRepository == b.CrossRepository && a.HeadRepo == b.HeadRepo
 }
 
 // classify turns a failed read into a final refusal, for the conditions the
