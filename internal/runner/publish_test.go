@@ -1,8 +1,10 @@
 package runner
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"reflect"
 	"strings"
 	"testing"
@@ -140,6 +142,128 @@ func TestPublishPRDraftFlag(t *testing.T) {
 		if got := hasArgs(gh.calls[0], "--draft"); got != draft {
 			t.Errorf("draft=%v: --draft present = %v; args %v", draft, got, gh.calls[0])
 		}
+	}
+}
+
+// TestPublishPRCreateCommands checks the policy PublishPR keeps while the gh
+// commands are built in internal/github: when the issue's milestone is looked
+// up, the exact command order, and best-effort lookup failures.
+func TestPublishPRCreateCommands(t *testing.T) {
+	const prURL = "https://github.com/o/r/pull/7"
+	createArgs := func(extra ...string) []string {
+		return append([]string{
+			"pr", "create", "--repo", "o/r", "--head", "feat/x", "--base", "main",
+			"--title", "Fix it", "--body", "summary\n\nCloses #5",
+		}, extra...)
+	}
+	viewArgs := []string{"issue", "view", "5", "--repo", "o/r", "--json", "milestone"}
+	base := PublishOptions{
+		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
+		IssueTitle: "[Task]: Fix it", Summary: "summary",
+	}
+
+	tests := []struct {
+		name   string
+		mutate func(*PublishOptions)
+		view   func() (string, error)
+		want   [][]string
+		logged string
+	}{
+		{
+			name: "looks up the issue milestone first",
+			view: func() (string, error) { return `{"milestone":{"title":"release/1.0"}}`, nil },
+			want: [][]string{viewArgs, createArgs("--milestone", "release/1.0")},
+		},
+		{
+			name:   "draft keeps the milestone before --draft",
+			mutate: func(o *PublishOptions) { o.Draft = true },
+			view:   func() (string, error) { return `{"milestone":{"title":"m"}}`, nil },
+			want:   [][]string{viewArgs, createArgs("--milestone", "m", "--draft")},
+		},
+		{
+			name: "issue without a milestone",
+			view: func() (string, error) { return `{"milestone":null}`, nil },
+			want: [][]string{viewArgs, createArgs()},
+		},
+		{
+			name:   "lookup failure is best effort",
+			view:   func() (string, error) { return "", errors.New("lookup boom") },
+			want:   [][]string{viewArgs, createArgs()},
+			logged: "could not resolve issue milestone; creating PR without milestone",
+		},
+		{
+			name:   "undecodable lookup is best effort",
+			view:   func() (string, error) { return "not json", nil },
+			want:   [][]string{viewArgs, createArgs()},
+			logged: "could not resolve issue milestone; creating PR without milestone",
+		},
+		{
+			name:   "supplied milestone skips the lookup",
+			mutate: func(o *PublishOptions) { o.Milestone = "  given  " },
+			want:   [][]string{createArgs("--milestone", "given")},
+		},
+		{
+			name:   "blank milestone and no issue number skip the lookup",
+			mutate: func(o *PublishOptions) { o.Milestone = "  "; o.IssueNumber = 0; o.Body = "own body" },
+			want: [][]string{{
+				"pr", "create", "--repo", "o/r", "--head", "feat/x", "--base", "main",
+				"--title", "Fix it", "--body", "own body",
+			}},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := &fakeRunner{respond: func(args []string) (string, error) {
+				if hasArgs(args, "issue", "view") {
+					return tc.view()
+				}
+				return prURL + "\n", nil
+			}}
+			git := cleanGit("1")
+			installFakes(t, gh, git)
+			var logs bytes.Buffer
+			opts := base
+			opts.Logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+			if tc.mutate != nil {
+				tc.mutate(&opts)
+			}
+			got, err := PublishPR(context.Background(), opts)
+			if err != nil || got != prURL {
+				t.Fatalf("PublishPR = %q, %v; want %q", got, err, prURL)
+			}
+			if !reflect.DeepEqual(gh.calls, tc.want) {
+				t.Errorf("gh calls = %q, want %q", gh.calls, tc.want)
+			}
+			if len(pushCalls(git)) != 1 {
+				t.Errorf("git pushes = %v, want one", pushCalls(git))
+			}
+			if tc.logged != "" && !strings.Contains(logs.String(), tc.logged) {
+				t.Errorf("log missing %q: %s", tc.logged, logs.String())
+			}
+			if tc.logged == "" && strings.Contains(logs.String(), "could not resolve issue milestone") {
+				t.Errorf("unexpected lookup failure log: %s", logs.String())
+			}
+			if !strings.Contains(logs.String(), "creating pull request from host") {
+				t.Errorf("creation log missing: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestPublishPRTruncatesUnexpectedOutput(t *testing.T) {
+	out := strings.Repeat("x", 250)
+	gh := &fakeRunner{respond: func([]string) (string, error) { return out, nil }}
+	installFakes(t, gh, cleanGit("1"))
+	_, err := PublishPR(context.Background(), PublishOptions{
+		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
+		Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
+	})
+	want := `gh pr create returned unexpected output: "` + strings.Repeat("x", 200) + `…"`
+	if err == nil || err.Error() != want {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	if len(gh.calls) != 1 {
+		t.Fatalf("gh calls = %v, want a single create without labeling", gh.calls)
 	}
 }
 
@@ -356,13 +480,6 @@ func TestEnsurePRBody(t *testing.T) {
 			t.Errorf("EnsurePRBody() = %q, want %q", got, want)
 		}
 	})
-}
-
-func TestExtractPRURL(t *testing.T) {
-	out := "Working...\nCreating pull request...\nhttps://github.com/CroixANI/dumb-factory/pull/16\nhint: ..."
-	if got := extractPRURL(out); got != "https://github.com/CroixANI/dumb-factory/pull/16" {
-		t.Errorf("extractPRURL() = %q", got)
-	}
 }
 
 func TestParseCoderOutputWithPRTitleAndBody(t *testing.T) {
