@@ -209,7 +209,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 		if !confirmed {
 			return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms.Number)
 		}
-		logger.Info("lifecycle: closed completed milestone; the close response was lost but GitHub applied it", "err", err)
+		logger.Info("lifecycle: close request returned an error, but GitHub confirms the milestone is closed", "err", err)
 		return IdleResult{Changed: true}
 	}
 	logger.Info("lifecycle: closed completed milestone")
