@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -421,16 +422,18 @@ func (b *BranchWorktree) settleFailedAddLocked(stopped bool) error {
 	return b.protectUnprovenLocked("a worktree add failed and what is at this path was not provably created by it", nil)
 }
 
-// stoppedEarly reports that a git command was canceled or timed out, so it may
-// have left work behind that is still running.
+// stoppedEarly reports that a git command was canceled or timed out, or
+// exited but left its output pipes open (exec.ErrWaitDelay: something it
+// started, such as a hook, is still running), so work may still be running.
 func stoppedEarly(ctx context.Context, err error) bool {
-	return ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded)
+	return ctx.Err() != nil || errors.Is(err, context.Canceled) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrWaitDelay)
 }
 
 // retainStoppedLocked keeps a checkout whose creating command was stopped: a
 // hook it started may still be writing there, so it is not released.
 func (b *BranchWorktree) retainStoppedLocked() error {
-	_, err := b.retainLocked("", "the git command was canceled or timed out; a hook it started may still be running in the checkout", nil)
+	_, err := b.retainLocked("", "the git command was canceled, timed out or left a process running; a hook it started may still be running in the checkout", nil)
 	return err
 }
 
@@ -450,6 +453,15 @@ func (b *BranchWorktree) retainUnprovenLocked(reason string, cause error) (strin
 // writeMarkerLocked records the attempt's token in the private git directory
 // of the worktree it created. The caller must hold m.mu.
 func (b *BranchWorktree) writeMarkerLocked(ctx context.Context) error {
+	// Only a registration that still carries this attempt's unique lock may
+	// receive the marker: a replacement registered after the add must not.
+	list, err := b.m.git(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return fmt.Errorf("record the owner of the worktree: %w", err)
+	}
+	if entry := findWorktreeEntry(parseWorktreeList(list), b.path); entry == nil || !entry.locked || entry.lockReason != b.lockReason {
+		return errors.New("record the owner of the worktree: the registration at the path does not carry this attempt's lock")
+	}
 	dir, err := b.m.privateGitDirLocked(ctx, b.path)
 	if err != nil {
 		return err
@@ -631,6 +643,25 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 		if entry == nil || !entry.locked {
 			return false, "", nil
 		}
+		// The checks since the first read can be slow: read the registration
+		// again right before the unlock and refuse a changed owner or lock.
+		fresh, err := m.git(ctx, "worktree", "list", "--porcelain")
+		if err != nil {
+			ref, rerr := b.settleFailureLocked(head, "the registration cannot be read again before the unlock", err)
+			return true, ref, rerr
+		}
+		cur := findWorktreeEntry(parseWorktreeList(fresh), b.path)
+		if cur == nil {
+			ref, rerr := b.settleFailureLocked(head, "the checkout is not registered any more; not unlocking it", nil)
+			return true, ref, rerr
+		}
+		if owned, oerr := b.ownsLocked(ctx, cur); oerr != nil || !owned || (cur.locked && cur.lockReason != b.lockReason) {
+			ref, rerr := b.settleFailureLocked(head, "the registration or its lock changed since it was checked; not unlocking it", oerr)
+			return true, ref, rerr
+		}
+		if !cur.locked {
+			return false, "", nil
+		}
 		if err := b.markerOKLocked(ctx); err != nil {
 			ref, rerr := retain(head, "the lock is kept: the owner marker could not be verified", err)
 			return true, ref, rerr
@@ -661,8 +692,14 @@ func (b *BranchWorktree) releaseLocked(ctx context.Context) (string, error) {
 		if stop, ref, err := unlock(""); stop {
 			return ref, err
 		}
-		if err := m.pruneLocked(ctx); err != nil {
-			return b.settleFailureLocked("", "the directory is gone but git still lists it", err)
+		// A targeted removal of this one registration, never a global prune:
+		// that would also drop unrelated vanished worktrees and the commits
+		// only they register.
+		if err := b.stillOursLocked(ctx); err != nil {
+			return b.settleFailureLocked("", "the registration changed after the unlock; not removing it", err)
+		}
+		if _, err := m.git(ctx, "worktree", "remove", b.path); err != nil {
+			return b.settleFailureLocked("", "the directory is gone but git did not remove its registration", err)
 		}
 		return done()
 	} else if err != nil {

@@ -327,7 +327,8 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 // first: it reads each checkout once and then removes it.
 //
 // A nil result therefore means nothing was kept and nothing needs attention.
-// Every other worktree is removed as before.
+// Every other worktree is removed as before, and the stale metadata of those is
+// pruned only when no verified checkout was kept.
 func (m *WorktreeManager) Close() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -360,8 +361,13 @@ func (m *WorktreeManager) Close() error {
 	} else if err := removeTreeExcept(m.runtimeRoot, keep); err != nil {
 		errs = append(errs, fmt.Errorf("remove runtime directory %s: %w", m.runtimeRoot, err))
 	}
-	if err := m.pruneLocked(ctx); err != nil {
-		errs = append(errs, err)
+	// A global prune would also drop the registration of a checkout that was
+	// kept, a missing one included, and of unrelated vanished worktrees, with
+	// the commits only they register. Nothing is pruned while anything is kept.
+	if len(keep) == 0 {
+		if err := m.pruneLocked(ctx); err != nil {
+			errs = append(errs, err)
+		}
 	}
 	return errors.Join(errs...)
 }
