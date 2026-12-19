@@ -24,7 +24,7 @@ func TestFetchOriginMainRunsPlainFetchAndReturnsErrorUnchanged(t *testing.T) {
 		return "", cause
 	}
 
-	err := FetchOriginMain(context.Background(), run, "/repo")
+	err := fetchOriginMain(context.Background(), run, "/repo")
 	if !errors.Is(err, cause) {
 		t.Fatalf("err = %v, want the runner's error unchanged", err)
 	}
@@ -33,7 +33,7 @@ func TestFetchOriginMainRunsPlainFetchAndReturnsErrorUnchanged(t *testing.T) {
 	}
 
 	run = func(context.Context, string, ...string) (string, error) { return "", nil }
-	if err := FetchOriginMain(context.Background(), run, "/repo"); err != nil {
+	if err := fetchOriginMain(context.Background(), run, "/repo"); err != nil {
 		t.Fatalf("success: %v", err)
 	}
 }

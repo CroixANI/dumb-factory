@@ -293,13 +293,13 @@ func (m *WorktreeManager) Close() error {
 	return errors.Join(errs...)
 }
 
-// resolveBaseRefLocked fetches origin main (FetchOriginMain) and returns the
+// resolveBaseRefLocked fetches origin main (fetchOriginMain) and returns the
 // ref to base new worktrees on. The caller must hold m.mu. If the fetch fails
 // and origin/main does not exist locally, it falls back to HEAD; if
 // origin/main exists but cannot be refreshed, the fetch error is returned
 // rather than silently using a stale base.
 func (m *WorktreeManager) resolveBaseRefLocked(ctx context.Context) (string, error) {
-	fetchErr := FetchOriginMain(ctx, m.run, m.repoDir)
+	fetchErr := fetchOriginMain(ctx, m.run, m.repoDir)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("git fetch origin main: %w", ctxErr)
 	}
