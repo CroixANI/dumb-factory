@@ -177,7 +177,9 @@ type Writer struct {
 	// State below is owned by the writer goroutine.
 	runs          map[string]*runState
 	agg           Aggregates
-	aggDirty      bool
+	runDirty      bool
+	active        []*runState
+	recent        []*runState
 	storageErrors int64
 	failing       int64
 	lastErr       string
@@ -245,7 +247,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		reserved: make(map[string]struct{}, len(ids)+len(runs)),
 		progress: map[string]progressUpdate{},
 		runs:     make(map[string]*runState, len(runs)),
-		aggDirty: true,
+		runDirty: true,
 	}
 	w.startedAt = opts.Now().UTC()
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
@@ -578,7 +580,7 @@ func (w *Writer) apply(u update) {
 		rs.stageSince = u.sum.UpdatedAt
 	}
 	rs.sum = u.sum
-	w.aggDirty = true
+	w.runDirty = true
 	w.stateDirty = true
 	w.persist(rs, u.ev)
 }
@@ -682,18 +684,13 @@ func (w *Writer) warn(err error) {
 
 // publish builds and atomically publishes a new immutable snapshot.
 func (w *Writer) publish() {
-	all := make([]RunSummary, 0, len(w.runs))
-	for _, rs := range w.runs {
-		all = append(all, rs.sum)
-	}
-	if w.aggDirty {
-		w.agg = Aggregate(all)
-		w.aggDirty = false
+	if w.runDirty {
+		w.rebuildRuns()
 	}
 	snap := &Snapshot{
 		GeneratedAt: w.opts.Now().UTC(),
-		Active:      []RunSummary{},
-		Recent:      []RunSummary{},
+		Active:      make([]RunSummary, len(w.active)),
+		Recent:      make([]RunSummary, len(w.recent)),
 		Aggregates:  w.agg,
 		Health: TelemetryHealth{
 			DroppedUpdates:    w.dropped.Load(),
@@ -706,16 +703,33 @@ func (w *Writer) publish() {
 	for _, e := range w.providers {
 		snap.Providers = append(snap.Providers, cloneProviderEvent(e))
 	}
-	var recent []RunSummary
-	for i := range all {
-		if all[i].Status == StatusRunning {
-			snap.Active = append(snap.Active, cloneSummary(all[i]))
+	for i, rs := range w.active {
+		snap.Active[i] = cloneSummary(rs.sum)
+	}
+	for i, rs := range w.recent {
+		snap.Recent[i] = cloneSummary(rs.sum)
+	}
+	w.snap.Store(snap)
+}
+
+// Progress changes only active runs' notes, turns and update times. None
+// affect aggregates or display order, so keep the ordered writer-owned
+// references until the next full run update.
+func (w *Writer) rebuildRuns() {
+	all := make([]RunSummary, 0, len(w.runs))
+	w.active = w.active[:0]
+	var recent []*runState
+	for _, rs := range w.runs {
+		all = append(all, rs.sum)
+		if rs.sum.Status == StatusRunning {
+			w.active = append(w.active, rs)
 		} else {
-			recent = append(recent, all[i])
+			recent = append(recent, rs)
 		}
 	}
-	sort.Slice(snap.Active, func(i, j int) bool {
-		a, b := snap.Active[i], snap.Active[j]
+	w.agg = Aggregate(all)
+	sort.Slice(w.active, func(i, j int) bool {
+		a, b := &w.active[i].sum, &w.active[j].sum
 		if a.Slot != b.Slot {
 			return a.Slot < b.Slot
 		}
@@ -725,7 +739,7 @@ func (w *Writer) publish() {
 		return a.RunID < b.RunID
 	})
 	sort.Slice(recent, func(i, j int) bool {
-		a, b := recent[i], recent[j]
+		a, b := &recent[i].sum, &recent[j].sum
 		if !a.UpdatedAt.Equal(b.UpdatedAt) {
 			return a.UpdatedAt.After(b.UpdatedAt)
 		}
@@ -734,10 +748,8 @@ func (w *Writer) publish() {
 	if len(recent) > w.opts.RecentLimit {
 		recent = recent[:w.opts.RecentLimit]
 	}
-	for i := range recent {
-		snap.Recent = append(snap.Recent, cloneSummary(recent[i]))
-	}
-	w.snap.Store(snap)
+	w.recent = append(w.recent[:0], recent...)
+	w.runDirty = false
 }
 
 // cloneSummary deep-copies r so the writer and its readers never share
