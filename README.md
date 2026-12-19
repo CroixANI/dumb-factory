@@ -2,9 +2,15 @@
 
 `dumb-factory` is a terminal tool written in Go. It takes unblocked GitHub issues, runs a headless coding agent (for example `claude -p`) on each issue in its own git worktree, and opens a pull request. It monitors the PR until a human merges or closes it, and repeats. Several issues can run in parallel with `--slots`.
 
-**Safety contract.** `dumb-factory` never merges a PR and never enables auto-merge. A human always merges. Only one factory runs for each repository among the processes that share one user state directory on one machine.
+## Project principles
 
-Current version: `0.0.6`. The factory uses only the Go standard library. It ships as one binary that includes the dashboard UI.
+- **A human always merges.** `dumb-factory` never merges a PR and never enables auto-merge.
+- **One factory per repository.** Only one factory runs for each repository among the processes that share one user state directory on one machine. Different repositories can run at the same time. Inside a repository, parallel slots work in isolated git worktrees.
+- **One binary, standard library only.** The tool uses only the Go standard library. It ships as one binary that includes the dashboard UI.
+- **Use the CLIs you already have.** Git, the GitHub CLI and your coder CLI are installed and authenticated on the host. The factory calls them instead of reimplementing them.
+- **One writer keeps the history.** A single telemetry writer records run history outside the temporary worktrees, so cleaning up a worktree never loses it.
+
+Current version: `0.0.6`.
 
 ## Prerequisites
 
