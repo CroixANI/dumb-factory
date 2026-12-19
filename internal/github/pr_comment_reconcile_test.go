@@ -82,9 +82,12 @@ func TestCommentPRKeepsOriginalErrorForUnsafeEvidence(t *testing.T) {
 		"different body": func(n time.Time) (string, error) {
 			return commentResponse(1, commentNode(body+" ", "me", n, "null")), nil
 		},
-		"ambiguous":        func(n time.Time) (string, error) { return commentResponse(2, ok(n), ok(n)), nil },
-		"no comments":      func(time.Time) (string, error) { return commentResponse(0), nil },
-		"truncated window": func(n time.Time) (string, error) { return commentResponse(80, ok(n)), nil },
+		"ambiguous":   func(n time.Time) (string, error) { return commentResponse(2, ok(n), ok(n)), nil },
+		"no comments": func(time.Time) (string, error) { return commentResponse(0), nil },
+		"short page":  func(n time.Time) (string, error) { return commentResponse(80, ok(n)), nil },
+		"full page without older evidence": func(n time.Time) (string, error) {
+			return commentResponse(80, fullCommentPage(ok(n), n.Add(-time.Second))...), nil
+		},
 		"short page with older comment": func(n time.Time) (string, error) {
 			return commentResponse(80, commentNode("old", "me", n.Add(-time.Hour), "null"), ok(n)), nil
 		},
@@ -139,14 +142,20 @@ func TestCommentPRKeepsOriginalErrorForUnsafeEvidence(t *testing.T) {
 	}
 }
 
+// fullCommentPage returns commentScanLimit comments: match plus filler with
+// another body, created at filler.
+func fullCommentPage(match string, filler time.Time) []string {
+	nodes := []string{match}
+	for len(nodes) < commentScanLimit {
+		nodes = append(nodes, commentNode("other", "me", filler, "null"))
+	}
+	return nodes
+}
+
 func TestCommentPRConfirmsOnlyInsideWindowEdges(t *testing.T) {
 	// A full page of the newest comments is enough when one predates the window.
 	gh, _ := postThenFail(t, func(now time.Time) (string, error) {
-		nodes := []string{commentNode("hi", "me", now, "null")}
-		for len(nodes) < commentScanLimit {
-			nodes = append(nodes, commentNode("old", "me", now.Add(-time.Hour), "null"))
-		}
-		return commentResponse(80, nodes...), nil
+		return commentResponse(80, fullCommentPage(commentNode("hi", "me", now, "null"), now.Add(-time.Hour))...), nil
 	})
 	if err := gh.CommentPR(context.Background(), "o/r", commentURL, "hi"); err != nil {
 		t.Fatalf("covered truncated read: %v", err)
