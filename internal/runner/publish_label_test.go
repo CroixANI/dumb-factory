@@ -167,8 +167,8 @@ func TestAgentLabelColorsDistinctAndNotEscalation(t *testing.T) {
 func TestPublishPRAgentLabel(t *testing.T) {
 	publish := func(t *testing.T, gh *fakeRunner, provider string) string {
 		t.Helper()
-		installFakes(t, gh, cleanGit("1"))
-		url, err := PublishPR(context.Background(), PublishOptions{
+		pub := newTestPublisher(t, gh, cleanGit("1"))
+		url, err := pub.publishPR(context.Background(), PublishOptions{
 			Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "feat: x", Body: "b", CoderProvider: provider,
 		})
@@ -255,8 +255,8 @@ func TestPublishPRAgentLabel(t *testing.T) {
 	t.Run("failed pr create does not attempt labeling", func(t *testing.T) {
 		createErr := errors.New("create failed")
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", createErr }}
-		installFakes(t, gh, cleanGit("1"))
-		_, err := PublishPR(context.Background(), PublishOptions{
+		pub := newTestPublisher(t, gh, cleanGit("1"))
+		_, err := pub.publishPR(context.Background(), PublishOptions{
 			Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,
 			Milestone: "m1", Title: "t", Body: "b", CoderProvider: "claude",
 		})
@@ -273,16 +273,16 @@ func TestAddAgentLabel(t *testing.T) {
 	t.Run("returns attachment error", func(t *testing.T) {
 		editErr := errors.New("forbidden")
 		gh := labelGH{editErr: editErr}.fake()
-		installFakes(t, gh, nil)
-		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "claude", nil); !errors.Is(err, editErr) {
+		pub := newTestPublisher(t, gh, nil)
+		if err := pub.addAgentLabel(context.Background(), labelTestRepo, labelTestURL, "claude", nil, nil); !errors.Is(err, editErr) {
 			t.Errorf("err = %v, want wrapping %v", err, editErr)
 		}
 	})
 
 	t.Run("empty provider is a no-op", func(t *testing.T) {
 		gh := labelGH{}.fake()
-		installFakes(t, gh, nil)
-		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "", nil); err != nil {
+		pub := newTestPublisher(t, gh, nil)
+		if err := pub.addAgentLabel(context.Background(), labelTestRepo, labelTestURL, "", nil, nil); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if len(gh.calls) != 0 {
@@ -292,8 +292,8 @@ func TestAddAgentLabel(t *testing.T) {
 
 	t.Run("invalid provider returns error without gh calls", func(t *testing.T) {
 		gh := labelGH{}.fake()
-		installFakes(t, gh, nil)
-		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "a b", nil); err == nil {
+		pub := newTestPublisher(t, gh, nil)
+		if err := pub.addAgentLabel(context.Background(), labelTestRepo, labelTestURL, "a b", nil, nil); err == nil {
 			t.Fatal("expected error for invalid provider")
 		}
 		if len(gh.calls) != 0 {
@@ -303,8 +303,8 @@ func TestAddAgentLabel(t *testing.T) {
 
 	t.Run("created label carries provider color and description", func(t *testing.T) {
 		gh := labelGH{}.fake()
-		installFakes(t, gh, nil)
-		if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "codex", nil); err != nil {
+		pub := newTestPublisher(t, gh, nil)
+		if err := pub.addAgentLabel(context.Background(), labelTestRepo, labelTestURL, "codex", nil, nil); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if n := countCalls(gh.calls, "--color", agentLabelColor("agent:codex"), "--description"); n != 1 {
@@ -329,8 +329,8 @@ func TestPublishPRCoderSettings(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := labelGH{existing: `[{"name":"MODEL:sonnet"}]`}.fake()
-			installFakes(t, gh, cleanGit("1"))
-			url, err := PublishPR(context.Background(), PublishOptions{
+			pub := newTestPublisher(t, gh, cleanGit("1"))
+			url, err := pub.publishPR(context.Background(), PublishOptions{
 				Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: tc.issue, Milestone: "m1", Title: "t", Body: "b",
 				CoderProvider: tc.provider, CoderModel: tc.model, CoderEffort: tc.effort,
 			})
@@ -355,8 +355,8 @@ func TestPublishPRCoderSettings(t *testing.T) {
 
 func TestPublishPRSettingLabelFailuresAreIndependent(t *testing.T) {
 	gh := labelGH{editErr: errors.New("label denied")}.fake()
-	installFakes(t, gh, cleanGit("1"))
-	url, err := PublishPR(context.Background(), PublishOptions{
+	pub := newTestPublisher(t, gh, cleanGit("1"))
+	url, err := pub.publishPR(context.Background(), PublishOptions{
 		Repo: labelTestRepo, WorkDir: "/w", Branch: "feat/x", IssueNumber: 5, Title: "t", Body: "b",
 		CoderProvider: "claude", CoderModel: "sonnet", CoderEffort: "high",
 	})

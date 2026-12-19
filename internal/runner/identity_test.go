@@ -76,8 +76,8 @@ func assertNoWrites(t *testing.T, gh, git *fakeRunner) {
 func TestVerifyPublicationCheckout(t *testing.T) {
 	t.Run("omitted branch resolves to checked-out branch", func(t *testing.T) {
 		git := cleanGit("1")
-		installFakes(t, &fakeRunner{}, git)
-		co, pr, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w"})
+		pub := newTestPublisher(t, &fakeRunner{}, git)
+		co, pr, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w"})
 		if err != nil {
 			t.Fatalf("VerifyPublication: %v", err)
 		}
@@ -112,8 +112,8 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			git := fakeGit(c.state)
 			gh := &fakeRunner{}
-			installFakes(t, gh, git)
-			if _, _, err := VerifyPublication(context.Background(), PublicationRequest{
+			pub := newTestPublisher(t, gh, git)
+			if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{
 				Repo: "o/r", WorkDir: "/w", Branch: c.branch, PRURL: "https://github.com/o/r/pull/7",
 			}); err == nil {
 				t.Fatal("expected error")
@@ -127,8 +127,8 @@ func TestVerifyPublicationCheckout(t *testing.T) {
 
 	t.Run("invalid configured repo", func(t *testing.T) {
 		git := cleanGit("1")
-		installFakes(t, nil, git)
-		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o", WorkDir: "/w"}); err == nil {
+		pub := newTestPublisher(t, nil, git)
+		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o", WorkDir: "/w"}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -138,8 +138,8 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 	t.Run("matching draft PR is accepted", func(t *testing.T) {
 		gh := prGH(t, goodPR())
 		git := cleanGit("1")
-		installFakes(t, gh, git)
-		_, pr, err := VerifyPublication(context.Background(), PublicationRequest{
+		pub := newTestPublisher(t, gh, git)
+		_, pr, err := pub.verifyPublication(context.Background(), PublicationRequest{
 			Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/O/R/pull/7", RequireDraft: true,
 		})
 		if err != nil {
@@ -158,8 +158,8 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		p := goodPR()
 		p.IsDraft = false
 		gh := prGH(t, p)
-		installFakes(t, gh, cleanGit("1"))
-		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{
+		pub := newTestPublisher(t, gh, cleanGit("1"))
+		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{
 			Repo: "o/r", WorkDir: "/w", PRURL: p.URL,
 		}); err != nil {
 			t.Fatalf("VerifyPublication: %v", err)
@@ -181,8 +181,8 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 			m(&p)
 			gh := prGH(t, p)
 			git := cleanGit("1")
-			installFakes(t, gh, git)
-			if _, _, err := VerifyPublication(context.Background(), PublicationRequest{
+			pub := newTestPublisher(t, gh, git)
+			if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{
 				Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7", RequireDraft: true,
 			}); err == nil {
 				t.Fatal("expected error")
@@ -195,8 +195,8 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		t.Run("refuses foreign URL "+u, func(t *testing.T) {
 			gh := prGH(t, goodPR())
 			git := cleanGit("1")
-			installFakes(t, gh, git)
-			if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: u}); err == nil {
+			pub := newTestPublisher(t, gh, git)
+			if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: u}); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -209,8 +209,8 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 	t.Run("gh failure refuses", func(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", errors.New("boom") }}
 		git := cleanGit("1")
-		installFakes(t, gh, git)
-		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
+		pub := newTestPublisher(t, gh, git)
+		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
 			t.Fatal("expected error")
 		}
 		assertNoWrites(t, gh, git)
@@ -220,8 +220,8 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) {
 			return `{"number":7,"state":"OPEN","isDraft":true,"baseRefName":"main","headRefName":"feat/x","headRefOid":"` + testSHA + `"}`, nil
 		}}
-		installFakes(t, gh, cleanGit("1"))
-		if _, _, err := VerifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
+		pub := newTestPublisher(t, gh, cleanGit("1"))
+		if _, _, err := pub.verifyPublication(context.Background(), PublicationRequest{Repo: "o/r", WorkDir: "/w", PRURL: "https://github.com/o/r/pull/7"}); err == nil {
 			t.Fatal("expected error")
 		}
 	})
@@ -231,8 +231,8 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 	t.Run("omitted branch publishes verified branch with refspec", func(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "https://github.com/o/r/pull/7", nil }}
 		git := cleanGit("1")
-		installFakes(t, gh, git)
-		if _, err := PublishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", IssueNumber: 5, Milestone: "m"}); err != nil {
+		pub := newTestPublisher(t, gh, git)
+		if _, err := pub.publishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", IssueNumber: 5, Milestone: "m"}); err != nil {
 			t.Fatalf("PublishPR: %v", err)
 		}
 		p := pushCalls(git)
@@ -257,8 +257,8 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 		t.Run("refuses "+name, func(t *testing.T) {
 			gh := &fakeRunner{}
 			git := fakeGit(c.state)
-			installFakes(t, gh, git)
-			if _, err := PublishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", Branch: c.branch, IssueNumber: 5, Milestone: "m"}); err == nil {
+			pub := newTestPublisher(t, gh, git)
+			if _, err := pub.publishPR(context.Background(), PublishOptions{Repo: "o/r", WorkDir: "/w", Branch: c.branch, IssueNumber: 5, Milestone: "m"}); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -307,8 +307,8 @@ func TestVerifyReviewHead(t *testing.T) {
 	t.Run("matching clean checkout and Draft head", func(t *testing.T) {
 		gh := prGH(t, goodPR())
 		git := cleanGit("1")
-		installFakes(t, gh, git)
-		sha, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL)
+		pub := newTestPublisher(t, gh, git)
+		sha, err := pub.verifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL)
 		if err != nil {
 			t.Fatalf("VerifyReviewHead: %v", err)
 		}
@@ -330,8 +330,8 @@ func TestVerifyReviewHead(t *testing.T) {
 			m(&p)
 			gh := prGH(t, p)
 			git := cleanGit("1")
-			installFakes(t, gh, git)
-			if _, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL); err == nil {
+			pub := newTestPublisher(t, gh, git)
+			if _, err := pub.verifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL); err == nil {
 				t.Fatal("expected error")
 			}
 			assertNoWrites(t, gh, git)
@@ -351,8 +351,8 @@ func TestVerifyReviewHead(t *testing.T) {
 		t.Run("refuses "+name, func(t *testing.T) {
 			gh := prGH(t, goodPR())
 			git := fakeGit(c.state)
-			installFakes(t, gh, git)
-			if _, err := VerifyReviewHead(context.Background(), "o/r", "/w", c.branch, prURL); err == nil {
+			pub := newTestPublisher(t, gh, git)
+			if _, err := pub.verifyReviewHead(context.Background(), "o/r", "/w", c.branch, prURL); err == nil {
 				t.Fatal("expected error")
 			}
 			if len(gh.calls) != 0 {
@@ -365,8 +365,8 @@ func TestVerifyReviewHead(t *testing.T) {
 	t.Run("failed head lookup refuses", func(t *testing.T) {
 		gh := &fakeRunner{respond: func([]string) (string, error) { return "", errors.New("api down") }}
 		git := cleanGit("1")
-		installFakes(t, gh, git)
-		if _, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL); err == nil {
+		pub := newTestPublisher(t, gh, git)
+		if _, err := pub.verifyReviewHead(context.Background(), "o/r", "/w", "feat/x", prURL); err == nil {
 			t.Fatal("expected error")
 		}
 		assertNoWrites(t, gh, git)
@@ -378,8 +378,8 @@ func TestReviewHeadMismatchRequiresDraft(t *testing.T) {
 		p := goodPR()
 		p.IsDraft = draft
 		p.HeadRefOid = strings.Repeat("f", 40)
-		installFakes(t, prGH(t, p), cleanGit("1"))
-		_, err := VerifyReviewHead(context.Background(), "o/r", "/w", "feat/x", "https://github.com/o/r/pull/7")
+		pub := newTestPublisher(t, prGH(t, p), cleanGit("1"))
+		_, err := pub.verifyReviewHead(context.Background(), "o/r", "/w", "feat/x", "https://github.com/o/r/pull/7")
 		var mismatch *github.HeadMismatchError
 		if err == nil || errors.As(err, &mismatch) != draft {
 			t.Fatalf("draft=%v: %v", draft, err)

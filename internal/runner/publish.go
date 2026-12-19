@@ -14,13 +14,29 @@ import (
 	"dumb-factory/internal/hostcmd"
 )
 
-// ghRunner and gitRunner are the bounded, cancellable command runners used by
-// the host-side helpers. They are package variables so tests can substitute
-// fakes.
-var (
-	ghRunner  = hostcmd.GH
-	gitRunner = hostcmd.Git
-)
+// publisher performs the host-side publication, verification and label-guard
+// operations through the git and GitHub adapters it was built with. It keeps
+// no per-call state in the publisher itself (each publication builds its own
+// label guard), so publishers built with different runners never share
+// runners, fakes or results. Goroutines that use one publisher do share its
+// runners: concurrent use requires runners that are safe for concurrent use.
+// The exported package functions delegate to a production publisher.
+type publisher struct {
+	git git.Checker
+	gh  *github.Client
+}
+
+// newPublisher returns a publisher that runs git with gitRun and gh with
+// ghRun. A nil runner selects the bounded, cancellable production runner of
+// the matching adapter.
+func newPublisher(gitRun git.Runner, ghRun func(ctx context.Context, args ...string) (string, error)) *publisher {
+	return &publisher{git: git.NewChecker(gitRun), gh: github.NewClient(ghRun)}
+}
+
+// productionPublisher returns a publisher backed by hostcmd.Git and hostcmd.GH.
+func productionPublisher() *publisher {
+	return newPublisher(hostcmd.Git, hostcmd.GH)
+}
 
 // PublishOptions configures host-side git push and pull request creation after
 // a sandboxed coder finishes committing locally.
@@ -63,22 +79,25 @@ type PublishOptions struct {
 // origin (git.Checker.PushNewBranch), and creates a pull request via gh (attaching Milestone and ensuring
 // a "Closes #<N>" Development link).
 func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
+	return productionPublisher().publishPR(ctx, opts)
+}
+
+func (p *publisher) publishPR(ctx context.Context, opts PublishOptions) (string, error) {
 	logger := opts.Logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	checkout, err := git.NewChecker(gitRunner).PushNewBranch(ctx, opts.Repo, opts.WorkDir, opts.Branch, opts.ExpectedHead, logger)
+	checkout, err := p.git.PushNewBranch(ctx, opts.Repo, opts.WorkDir, opts.Branch, opts.ExpectedHead, logger)
 	if err != nil {
 		return "", err
 	}
 	branch := checkout.Branch
 	head := checkout.HeadSHA
 
-	gh := github.NewClient(ghRunner)
 	milestone := strings.TrimSpace(opts.Milestone)
 	if milestone == "" && opts.IssueNumber > 0 && opts.Repo != "" {
-		if ms, msErr := gh.IssueMilestone(ctx, opts.Repo, opts.IssueNumber); msErr != nil {
+		if ms, msErr := p.gh.IssueMilestone(ctx, opts.Repo, opts.IssueNumber); msErr != nil {
 			logger.Debug("could not resolve issue milestone; creating PR without milestone",
 				"issue", opts.IssueNumber, "err", msErr)
 		} else {
@@ -96,7 +115,7 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 		"title", title,
 		"draft", opts.Draft,
 	)
-	prURL, err := gh.CreatePR(ctx, github.CreatePRRequest{
+	prURL, err := p.gh.CreatePR(ctx, github.CreatePRRequest{
 		Repo:      opts.Repo,
 		Head:      branch,
 		Base:      "main",
@@ -111,9 +130,9 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 
 	if strings.TrimSpace(opts.CoderProvider) != "" {
 		guard := &publishedLabelGuard{
-			repo: opts.Repo, prURL: prURL, branch: branch, head: head, draft: opts.Draft,
+			gh: p.gh, repo: opts.Repo, prURL: prURL, branch: branch, head: head, draft: opts.Draft,
 		}
-		labelPublishedPR(ctx, opts, prURL, guard, logger)
+		p.labelPublishedPR(ctx, opts, prURL, guard, logger)
 	}
 	return prURL, nil
 }
@@ -122,8 +141,8 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 // created. Labeling is best-effort: a failed write never fails publication.
 // Every write is preceded by a fresh read through guard, and the first
 // denied or unreadable check stops all remaining label writes.
-func labelPublishedPR(ctx context.Context, opts PublishOptions, prURL string, guard *publishedLabelGuard, logger *slog.Logger) {
-	if err := addAgentLabel(ctx, opts.Repo, prURL, opts.CoderProvider, logger, guard.check); err != nil {
+func (p *publisher) labelPublishedPR(ctx context.Context, opts PublishOptions, prURL string, guard *publishedLabelGuard, logger *slog.Logger) {
+	if err := p.addAgentLabel(ctx, opts.Repo, prURL, opts.CoderProvider, logger, guard.check); err != nil {
 		logger.Warn("failed to apply agent label to published PR",
 			"pr", prURL, "provider", opts.CoderProvider, "err", err)
 	}
@@ -140,7 +159,7 @@ func labelPublishedPR(ctx context.Context, opts PublishOptions, prURL string, gu
 				"pr", prURL, "setting", s.key, "err", guard.err)
 			continue
 		}
-		addCoderSettingLabel(ctx, opts.Repo, prURL, s.key, s.value, s.color, logger, guard.check)
+		p.addCoderSettingLabel(ctx, opts.Repo, prURL, s.key, s.value, s.color, logger, guard.check)
 	}
 }
 
@@ -157,8 +176,10 @@ const (
 // repository, branch and pushed head, targeting main, in the expected Draft
 // stage, with a complete label set and no hold. The first failure, including
 // an unreadable PR or a canceled context, is kept in err and denies every
-// later check without another read.
+// later check without another read. Every read goes through gh, the client of
+// the publisher that created the PR.
 type publishedLabelGuard struct {
+	gh                        *github.Client
 	repo, prURL, branch, head string
 	draft                     bool
 	err                       error
@@ -176,7 +197,7 @@ func (g *publishedLabelGuard) verify(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	s, err := github.NewClient(ghRunner).FetchPRSnapshot(ctx, g.repo, g.prURL)
+	s, err := g.gh.FetchPRSnapshot(ctx, g.repo, g.prURL)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -224,7 +245,7 @@ func (g *publishedLabelGuard) verify(ctx context.Context) error {
 // Keep each public label a single CLI argument and within GitHub's 50-character limit.
 var coderSettingRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/+-]*$`)
 
-func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color string, logger *slog.Logger, guard func(context.Context) error) {
+func (p *publisher) addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color string, logger *slog.Logger, guard func(context.Context) error) {
 	if value == "" {
 		return
 	}
@@ -233,7 +254,7 @@ func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color st
 		logger.Warn("skipping invalid coder setting label", "pr", prURL, "setting", key)
 		return
 	}
-	if err := github.NewClient(ghRunner).AddPRLabel(ctx, repo, prURL, github.PRLabel{
+	if err := p.gh.AddPRLabel(ctx, repo, prURL, github.PRLabel{
 		Name:        label,
 		Color:       color,
 		Description: "Coder " + key + " used for this pull request",
@@ -324,10 +345,10 @@ func agentLabelColor(label string) string {
 // nothing when provider is empty and returns an error for providers that
 // cannot form a valid label or when attaching the label fails.
 func AddAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger) error {
-	return addAgentLabel(ctx, repo, prURL, provider, logger, nil)
+	return productionPublisher().addAgentLabel(ctx, repo, prURL, provider, logger, nil)
 }
 
-func addAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger, guard func(context.Context) error) error {
+func (p *publisher) addAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger, guard func(context.Context) error) error {
 	if strings.TrimSpace(provider) == "" {
 		return nil
 	}
@@ -338,7 +359,7 @@ func addAgentLabel(ctx context.Context, repo, prURL, provider string, logger *sl
 	if label == "" {
 		return fmt.Errorf("invalid coder provider %q for agent label", provider)
 	}
-	return github.NewClient(ghRunner).AddPRLabel(ctx, repo, prURL, github.PRLabel{
+	return p.gh.AddPRLabel(ctx, repo, prURL, github.PRLabel{
 		Name:        label,
 		Color:       agentLabelColor(label),
 		Description: "Pull request authored by the " + strings.TrimPrefix(label, agentLabelPrefix) + " coding agent",

@@ -16,7 +16,7 @@ func publishLabeled(ctx context.Context, t *testing.T, gh *fakeRunner, mutate fu
 	t.Helper()
 	st := cleanState("1")
 	st.ref = "refs/heads/" + branch
-	installFakes(t, gh, fakeGit(st))
+	pub := newTestPublisher(t, gh, fakeGit(st))
 	opts := PublishOptions{
 		Repo: labelTestRepo, WorkDir: "/w", Branch: branch, IssueNumber: 5, Milestone: "m1",
 		Title: "t", Body: "b", CoderProvider: "claude", CoderModel: "sonnet", CoderEffort: "high",
@@ -24,7 +24,7 @@ func publishLabeled(ctx context.Context, t *testing.T, gh *fakeRunner, mutate fu
 	if mutate != nil {
 		mutate(&opts)
 	}
-	url, err := PublishPR(ctx, opts)
+	url, err := pub.publishPR(ctx, opts)
 	if err != nil || url != labelTestURL {
 		t.Fatalf("publish = %q, %v; a label problem must not fail publication", url, err)
 	}
@@ -263,8 +263,8 @@ func TestPublishPRLabelsFollowIssueAndArchiveScenarios(t *testing.T) {
 
 func TestAddPRLabelWithoutGuardDoesNotReadPR(t *testing.T) {
 	gh := labelGH{}.fake()
-	installFakes(t, gh, nil)
-	if err := AddAgentLabel(context.Background(), labelTestRepo, labelTestURL, "claude", nil); err != nil {
+	pub := newTestPublisher(t, gh, nil)
+	if err := pub.addAgentLabel(context.Background(), labelTestRepo, labelTestURL, "claude", nil, nil); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if n := countCalls(gh.calls, "pr", "view"); n != 0 {
