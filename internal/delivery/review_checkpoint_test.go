@@ -863,7 +863,24 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 			t.Fatalf("want a warning that the record stays:\n%s", logText(rl.logs))
 		}
 	})
-	t.Run("record vanished or damaged", func(t *testing.T) {
+	t.Run("record already gone", func(t *testing.T) {
+		gh := &fakeGH{}
+		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
+		rl.ready = func(ctx context.Context, repo, prURL string) error {
+			if err := os.Remove(rl.recordPath()); err != nil {
+				t.Fatal(err)
+			}
+			return gh.ready(ctx, repo, prURL)
+		}
+		if got := rl.run(context.Background()); got != reviewApproved {
+			t.Fatalf("outcome = %v, want approved", got)
+		}
+		rl.assertRetired(t)
+		if logText(rl.logs) != "" {
+			t.Fatalf("a record that is already retired must not warn:\n%s", logText(rl.logs))
+		}
+	})
+	t.Run("record damaged", func(t *testing.T) {
 		gh := &fakeGH{}
 		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
 		rl.ready = func(ctx context.Context, repo, prURL string) error {
@@ -875,6 +892,31 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 		}
 		if data, err := os.ReadFile(rl.recordPath()); err != nil || string(data) != "{ damaged" {
 			t.Fatalf("damaged record was removed or replaced: %q, %v", data, err)
+		}
+		if out := logText(rl.logs); strings.Count(out, "stays in place") != 1 || strings.Contains(out, "stored") {
+			t.Fatalf("want one warning that the record stays, without a misleading reason:\n%s", out)
+		}
+	})
+	t.Run("record is not a file", func(t *testing.T) {
+		gh := &fakeGH{}
+		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
+		rl.ready = func(ctx context.Context, repo, prURL string) error {
+			if err := os.Remove(rl.recordPath()); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(rl.recordPath(), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			return gh.ready(ctx, repo, prURL)
+		}
+		if got := rl.run(context.Background()); got != reviewApproved {
+			t.Fatalf("outcome = %v, want approved", got)
+		}
+		if fi, err := os.Lstat(rl.recordPath()); err != nil || !fi.IsDir() {
+			t.Fatalf("unsafe path was touched: %v", err)
+		}
+		if out := logText(rl.logs); strings.Count(out, "stays in place") != 1 || strings.Contains(out, "stored") {
+			t.Fatalf("want one warning that the record stays:\n%s", out)
 		}
 	})
 }

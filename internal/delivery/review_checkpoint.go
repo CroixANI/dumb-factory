@@ -106,8 +106,9 @@ func (c *reviewCheckpoint) verdictReached(round, maxRounds int, head, provider, 
 // terminal outcome of the pull request: Ready, merged or closed. Every other
 // outcome keeps the record. It still runs after checkpointing was disabled,
 // because it only removes this run's own interim record: the stored record
-// must still be, byte for byte in identity, the last revision this run saved.
-// One that changed, vanished or cannot be read stays for a person to inspect.
+// must still be the last revision this run saved, for the same issue and
+// branch. A record that is already gone is retired, so there is nothing to do.
+// One that changed or cannot be read stays for a person to inspect.
 func (c *reviewCheckpoint) finish(outcome reviewOutcome) {
 	if c == nil || c.rec.Revision == 0 || c.changed {
 		return
@@ -124,8 +125,11 @@ func (c *reviewCheckpoint) finish(outcome reviewOutcome) {
 		return
 	}
 	cur, err := c.records.Load(c.pr)
+	if errors.Is(err, store.ErrReviewRecordMissing) {
+		return
+	}
 	if err != nil || cur.Revision != c.rec.Revision || !cur.Interim || cur.Issue != c.rec.Issue || cur.Branch != c.rec.Branch {
-		c.warn("the review record is no longer the one this run saved and stays in place", err)
+		c.warn("the review record is not the one this run saved, or cannot be read, and stays in place", err)
 		return
 	}
 	if err := c.records.Retire(c.pr, terminal); err != nil {
@@ -186,5 +190,5 @@ func (c *reviewCheckpoint) reason(err error) string {
 	case errors.Is(err, store.ErrReviewRecordInvalid):
 		return "the review does not fit the record rules or bounds"
 	}
-	return "the record could not be stored"
+	return "the record could not be read, written or removed"
 }
