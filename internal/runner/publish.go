@@ -24,6 +24,12 @@ var (
 	gitRunner = hostcmd.Git
 )
 
+// pushRefspec uses a commit expression so Git cannot resolve the source as a
+// ref named after the SHA. The destination is updated without force.
+func pushRefspec(headSHA, branch string) string {
+	return headSHA + "^{commit}:" + git.BranchRef(branch)
+}
+
 // PublishOptions configures host-side git push and pull request creation after
 // a sandboxed coder finishes committing locally.
 type PublishOptions struct {
@@ -70,7 +76,7 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 		logger = slog.Default()
 	}
 
-	checkout, err := VerifyCheckout(ctx, opts.WorkDir, opts.Repo, opts.Branch)
+	checkout, err := git.NewChecker(gitRunner).VerifyCheckout(ctx, opts.WorkDir, opts.Repo, opts.Branch)
 	if err != nil {
 		return "", fmt.Errorf("refusing to publish: %w", err)
 	}
@@ -226,7 +232,7 @@ func (g *publishedLabelGuard) verify(ctx context.Context) error {
 		return fmt.Errorf("published PR is %s, not open", s.State)
 	}
 	if !s.SameRepo || s.BaseRefName != "main" || s.HeadRefName != g.branch ||
-		!IsFullCommitSHA(s.HeadSHA) || !IsFullCommitSHA(g.head) {
+		!git.IsFullCommitSHA(s.HeadSHA) || !git.IsFullCommitSHA(g.head) {
 		return errors.New("published PR source, base or head unverified")
 	}
 	if !strings.EqualFold(s.HeadSHA, g.head) {
@@ -314,16 +320,6 @@ func EnsurePRBody(coderBody, summary string, issueNumber int) string {
 	return fmt.Sprintf("%s\n\nCloses #%d", body, issueNumber)
 }
 
-// isProtectedBranch reports whether branch must never be pushed by the host
-// (empty, detached HEAD, main, or master).
-func isProtectedBranch(branch string) bool {
-	switch branch {
-	case "", "HEAD", "main", "master":
-		return true
-	}
-	return false
-}
-
 func lookupIssueMilestone(ctx context.Context, repo string, issueNumber int) (string, error) {
 	out, err := ghRunner(ctx, "issue", "view", strconv.Itoa(issueNumber),
 		"--repo", repo,
@@ -368,10 +364,10 @@ func PushBranch(ctx context.Context, repo, workDir, branch, expectedHead string,
 		logger = slog.Default()
 	}
 	branch = strings.TrimSpace(branch)
-	if err := ValidateBranchName(branch); err != nil {
+	if err := git.ValidateBranchName(branch); err != nil {
 		return "", fmt.Errorf("refusing to push: %w", err)
 	}
-	checkout, err := VerifyCheckout(ctx, workDir, repo, branch)
+	checkout, err := git.NewChecker(gitRunner).VerifyCheckout(ctx, workDir, repo, branch)
 	if err != nil {
 		return "", fmt.Errorf("refusing to push: %w", err)
 	}

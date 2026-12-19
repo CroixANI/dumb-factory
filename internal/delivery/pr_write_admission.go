@@ -7,6 +7,7 @@ import (
 	"maps"
 	"strings"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -34,8 +35,8 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 		return &runner.PRNotOpenError{URL: p.url, State: "CLOSED"}
 	}
 	if !strings.EqualFold(s.State, "OPEN") || !s.SameRepo || s.BaseRefName != "main" ||
-		runner.ValidateBranchName(p.branch) != nil || s.HeadRefName != p.branch ||
-		!runner.IsFullCommitSHA(s.HeadSHA) || !runner.IsFullCommitSHA(head) {
+		git.ValidateBranchName(p.branch) != nil || s.HeadRefName != p.branch ||
+		!git.IsFullCommitSHA(s.HeadSHA) || !git.IsFullCommitSHA(head) {
 		return fmt.Errorf("%w: source, base or head unverified", errPRWriteBlocked)
 	}
 	if !s.DraftKnown || s.IsDraft != p.draft {

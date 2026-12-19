@@ -4,105 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"dumb-factory/internal/hostcmd"
 )
-
-func TestValidateBranchName(t *testing.T) {
-	valid := []string{"feat/issue-62-x", "fix/a.b_c", "spec/archive-milestone-3", "x"}
-	for _, b := range valid {
-		if err := ValidateBranchName(b); err != nil {
-			t.Errorf("ValidateBranchName(%q) = %v, want nil", b, err)
-		}
-	}
-	invalid := []string{
-		"", "HEAD", "main", "master", "-f", "--delete", "feat/x:main", "+feat/x",
-		"refs/heads/feat/x", "feat/../main", "feat/x.lock", "feat/.hidden", "feat//x",
-		"/feat", "feat/", "feat x", "feat@{1}", "feat~1", "feat^", "feat*", "feat\\x", "feat/x.",
-	}
-	for _, b := range invalid {
-		if err := ValidateBranchName(b); err == nil {
-			t.Errorf("ValidateBranchName(%q) = nil, want error", b)
-		}
-	}
-}
-
-func TestParseGitHubRemote(t *testing.T) {
-	ok := map[string]string{
-		"https://github.com/o/r.git":                "o/r",
-		"https://github.com/o/r":                    "o/r",
-		"https://x-access-token@github.com/O/R.git": "O/R",
-		"git@github.com:o/r.git":                    "o/r",
-		"github.com:o/r.git":                        "o/r",
-		"ssh://git@github.com/o/r.git":              "o/r",
-		"ssh://git@github.com:22/o/r":               "o/r",
-	}
-	for in, want := range ok {
-		got, err := ParseGitHubRemote(in)
-		if err != nil || got != want {
-			t.Errorf("ParseGitHubRemote(%q) = %q, %v; want %q", in, got, err, want)
-		}
-	}
-	for _, in := range []string{
-		"https://gitlab.com/o/r.git", "/srv/git/r.git", "file:///srv/o/r", "git@evil.com:o/r.git",
-		"https://github.com/o", "https://github.com/o/r/extra", "",
-		// Local paths and option-like or malformed scp-like prefixes.
-		"/tmp/x@github.com:o/r.git", "./x@github.com:o/r.git", "../x@github.com:o/r.git",
-		`C:\x@github.com:o/r.git`, `x\y@github.com:o/r.git`,
-		"-oProxyCommand=evil@github.com:o/r.git", "-github.com:o/r.git",
-		"a b@github.com:o/r.git", "a\tb@github.com:o/r.git",
-		"@github.com:o/r.git", "a@b@github.com:o/r.git", ":o/r.git",
-	} {
-		if got, err := ParseGitHubRemote(in); err == nil {
-			t.Errorf("ParseGitHubRemote(%q) = %q, want error", in, got)
-		}
-	}
-}
-
-func TestVerifyRepositoryDiagnostics(t *testing.T) {
-	const stderrMarker = "fixture git diagnostic"
-	const relativeRoot = "relative-fixture-checkout"
-	gitErr := errors.New(stderrMarker)
-	timeoutErr := fmt.Errorf("%w: %w: %s", hostcmd.ErrTimeout, context.DeadlineExceeded, stderrMarker)
-	root := t.TempDir()
-	for _, tc := range []struct {
-		name, command, output, want string
-		gitErr, cause               error
-	}{
-		{name: "relative worktree root", command: "rev-parse --show-toplevel", output: relativeRoot, want: "missing absolute worktree root"},
-		{name: "root error", command: "rev-parse --show-toplevel", gitErr: gitErr, want: "resolve Git worktree root"},
-		{name: "fetch URL timeout", command: "remote get-url --all origin", gitErr: timeoutErr, want: "read origin fetch URLs", cause: context.DeadlineExceeded},
-		{name: "push URL error", command: "remote get-url --push --all origin", gitErr: gitErr, want: "read origin push URLs"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			installFakes(t, nil, &fakeRunner{respond: func(args []string) (string, error) {
-				command := strings.Join(args[2:], " ")
-				switch command {
-				case tc.command:
-					return tc.output, tc.gitErr
-				case "rev-parse --show-toplevel":
-					return root, nil
-				default:
-					return "https://github.com/o/r.git", nil
-				}
-			}})
-			got, err := VerifyRepository(context.Background(), root, "o/r")
-			if got != "" || err == nil || !strings.Contains(err.Error(), tc.want) ||
-				strings.Contains(err.Error(), stderrMarker) || strings.Contains(err.Error(), relativeRoot) {
-				t.Fatalf("VerifyRepository = %q, %v; want a redacted %q error", got, err, tc.want)
-			}
-			if tc.cause != nil && !errors.Is(err, tc.cause) {
-				t.Errorf("error = %v; want cause %v", err, tc.cause)
-			}
-		})
-	}
-}
 
 // prJSON describes a gh pr view response.
 type prJSON struct {
@@ -393,64 +300,6 @@ func gitFixture(t *testing.T) string {
 	run("checkout", "-q", "-b", "feat/x")
 	run("remote", "add", "origin", "https://github.com/o/r.git")
 	return dir
-}
-
-func TestVerifyCheckoutRealGit(t *testing.T) {
-	dir := gitFixture(t)
-	head, err := hostcmd.Git(context.Background(), dir, "rev-parse", "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	co, err := VerifyCheckout(context.Background(), dir, "o/r", "")
-	if err != nil {
-		t.Fatalf("VerifyCheckout: %v", err)
-	}
-	if co.Branch != "feat/x" || co.HeadSHA != head {
-		t.Errorf("checkout = %+v, want feat/x at %s", co, head)
-	}
-	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/y"); err == nil {
-		t.Error("expected mismatch error")
-	}
-	if _, err := VerifyCheckout(context.Background(), dir, "evil/r", "feat/x"); err == nil {
-		t.Error("expected origin mismatch error")
-	}
-
-	if _, err := hostcmd.Git(context.Background(), dir, "remote", "set-url", "--push", "origin", "https://github.com/evil/r.git"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/x"); err == nil {
-		t.Error("expected push URL mismatch error")
-	}
-	if _, err := hostcmd.Git(context.Background(), dir, "remote", "set-url", "--push", "origin", "git@github.com:o/r.git"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/x"); err != nil {
-		t.Errorf("ssh push URL for same repo: %v", err)
-	}
-
-	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("dirty"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := VerifyCheckout(context.Background(), dir, "o/r", "feat/x"); err == nil {
-		t.Error("expected dirty error")
-	}
-	if _, err := hostcmd.Git(context.Background(), dir, "checkout", "-q", "--", "f.txt"); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := hostcmd.Git(context.Background(), dir, "checkout", "-q", "--detach"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := VerifyCheckout(context.Background(), dir, "o/r", ""); err == nil {
-		t.Error("expected detached error")
-	}
-	if _, err := hostcmd.Git(context.Background(), dir, "checkout", "-q", "main"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := VerifyCheckout(context.Background(), dir, "o/r", ""); err == nil {
-		t.Error("expected protected branch error")
-	}
 }
 
 func TestVerifyReviewHead(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/runner"
 )
 
@@ -63,7 +64,7 @@ func TestPartialMergeRetainedAcrossQuotaPause(t *testing.T) {
 	r.waitProvider = func(ctx context.Context, _ string) error {
 		// While paused the worktree holds a merge in progress: the strict
 		// clean-tree check refuses it, the retained-repair check accepts it.
-		if _, err := runner.VerifyCheckout(ctx, dir, "o/r", branch); err == nil {
+		if _, err := git.VerifyCheckout(ctx, dir, "o/r", branch); err == nil {
 			t.Error("a worktree with a merge in progress passed the clean checkout check")
 		}
 		paused = true

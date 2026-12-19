@@ -28,7 +28,6 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/release"
-	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
@@ -128,7 +127,7 @@ func run() int {
 		}
 	}()
 
-	repoRoot, err := runner.VerifyRepository(ctx, "", cfg.Repo)
+	repoRoot, err := git.VerifyRepository(ctx, "", cfg.Repo)
 	if err != nil {
 		if verificationCanceled(err, ctx.Err()) {
 			logger.Info("shutdown requested during repository verification")
