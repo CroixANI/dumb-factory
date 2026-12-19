@@ -210,7 +210,7 @@ func TestDecideResumeLegacy(t *testing.T) {
 	runDecisionCases(t, []decisionCase{
 		{name: "#116: fix the findings, review the fix as round 2", base: legacy(handoff116), want: step(ResumeActionFix, 1, 3, decA, "")},
 		{name: "current template fix failure", base: legacy(handoffStopped), want: step(ResumeActionFix, 1, 3, decA, "")},
-		{name: "Ready failure promotes without another review", base: legacy(handoffReady), want: step(ResumeActionPromote, 1, 3, decA, "")},
+		{name: "Ready failure: a manual Ready and Draft again cannot be excluded", base: legacy(handoffReady), code: ResumeRefusedNoStep, detail: "legacy Ready failure"},
 		{name: "reduced budget still has round 2", base: legacy(handoff116), mutate: func(in *ResumeInput) { in.ConfiguredMaxRounds = 2 }, want: step(ResumeActionFix, 1, 2, decA, "")},
 		{name: "reduced budget leaves no round for the fix", base: legacy(handoff116), mutate: func(in *ResumeInput) { in.ConfiguredMaxRounds = 1 }, code: ResumeRefusedHandoff, detail: "not proven"},
 		{name: "no configured budget", base: legacy(handoff116), mutate: func(in *ResumeInput) { in.ConfiguredMaxRounds = 0 }, code: ResumeRefusedRounds, detail: "not positive"},
@@ -242,10 +242,6 @@ func TestDecideResumeLegacy(t *testing.T) {
 	if err != nil || !got.Legacy || got.Provider != "antigravity" || got.Review == nil || got.Review.Verdict != runner.VerdictRequestChanges || len(got.Review.Comments) != 5 ||
 		got.Handoff == nil || got.Handoff.Source != HandoffFromComments || got.Handoff.Label != handoffHold || got.Handoff.LabelEventID != "LE_1" {
 		t.Fatalf("legacy #116 decision = %+v, %v", got, err)
-	}
-	if ready, err := DecideResume(legacyResume(handoffReady())); err != nil || ready.Action != ResumeActionPromote || ready.Handoff == nil || ready.Handoff.Label != handoffAuto ||
-		ready.Provider != "antigravity" || ready.Review == nil || ready.Review.Verdict != runner.VerdictApprove || ready.Review.Summary != "A summary." {
-		t.Fatalf("legacy Ready failure = %+v, %v", ready, err)
 	}
 }
 
@@ -575,7 +571,7 @@ func TestDecideResumeNeverReviewsAHeadTheHistoryShowsReviewed(t *testing.T) {
 			in.Record.Effects = append(in.Record.Effects, repairEffect(1, decA, decB, store.ReviewEffectConfirmed))
 			moveHead(in, decB)
 		}, shown(2, decB, true)), code: ResumeRefusedUnsettled, detail: "already shows"},
-		{name: "fix landed, fixed head already reviewed as round 2", base: atPush, mutate: both(func(in *ResumeInput) { moveHead(in, decF) }, shown(2, decF, true)), code: ResumeRefusedUnsettled, detail: "already shows"},
+		{name: "fix landed, fixed head already reviewed as round 2", base: atPush, mutate: both(func(in *ResumeInput) { moveHead(in, decF) }, shown(2, decF, true)), code: ResumeRefusedUnsettled, detail: "follows the found one"},
 		{name: "fix landed, only the fixed round's findings are history", base: atPush, mutate: func(in *ResumeInput) { moveHead(in, decF) }, want: step(ResumeActionReview, 2, 3, decF, "")},
 	})
 }
@@ -915,7 +911,6 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 func TestDecideResumeCarriesTheReviewOfEveryStepThatNeedsIt(t *testing.T) {
 	inputs := map[string]ResumeInput{
 		"legacy fix":     legacyResume(handoff116()),
-		"legacy promote": legacyResume(handoffReady()),
 		"record fix":     atVerdict(t),
 		"record promote": atApproval(t),
 		"record publish": func() ResumeInput {
@@ -972,7 +967,25 @@ func TestDecideResumeRefusesSupersededOrCompetedApprovals(t *testing.T) {
 			absentReady(in)
 			later(competing(2, true))(in)
 		}, code: ResumeRefusedUnsettled, detail: "superseded"},
-		{name: "a review of another head does not compete", base: atApproval, mutate: later(func(t *testing.T) github.PRComment { return reviewComment(t, 2, decB, true) }), want: step(ResumeActionPromote, 1, 3, decA, "")},
+		// A review of another head decides by chronology: before the approval it
+		// is history, after it (or in its second) the head may have come back.
+		{name: "review of another head before the approval is history", base: atApproval, mutate: func(in *ResumeInput) {
+			c := reviewComment(t, 1, decB, true)
+			c.ID, c.CreatedAt = "IC_0", in.History.Comments[0].CreatedAt.Add(-time.Minute)
+			in.History.Comments = append([]github.PRComment{c}, in.History.Comments...)
+		}, want: step(ResumeActionPromote, 1, 3, decA, "")},
+		{name: "request_changes of another head after the approval, head back at the approved one", base: atApproval, mutate: later(func(t *testing.T) github.PRComment { return reviewComment(t, 2, decB, true) }), code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "review of another head in the second of the approval", base: atApproval, mutate: func(in *ResumeInput) {
+			c := reviewComment(t, 2, decB, true)
+			c.ID, c.CreatedAt = "IC_0", in.History.Comments[0].CreatedAt
+			in.History.Comments = append([]github.PRComment{c}, in.History.Comments...)
+		}, code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "unmarked review of another head after the approval", base: atApproval, mutate: later(func(t *testing.T) github.PRComment { return reviewComment(t, 2, decB, false) }), code: ResumeRefusedUnsettled, detail: "superseded"},
+		{name: "later review of another head by a person is not the factory's", base: atApproval, mutate: func(in *ResumeInput) {
+			c := reviewComment(t, 2, decB, true)
+			c.Author = handoffMe
+			in.History.Comments = append(in.History.Comments, c)
+		}, want: step(ResumeActionPromote, 1, 3, decA, "")},
 	})
 }
 
@@ -1031,5 +1044,79 @@ func TestDecideResumeAfterRecordedPushesOfAHeldHandoff(t *testing.T) {
 	_, err = ProveTechnicalHandoff(HandoffInput{Candidate: in.Candidate, History: in.History, Label: handoffAuto, ConfiguredMaxRounds: 3, Record: &in.Record})
 	if !hasHandoffCode(err, HandoffRefusedRecord) {
 		t.Errorf("ProveTechnicalHandoff at the moved head: %v", err)
+	}
+}
+
+// TestDecideResumeOfUnsavedEscalations: when the saves of an escalation fail
+// and its label is not written either, the record is still covered and shows
+// the round before it, with no label and no escalation, while the history shows
+// the factory's escalation comment. Resuming from the stale record would use
+// an approval or a verdict that the factory already abandoned.
+func TestDecideResumeOfUnsavedEscalations(t *testing.T) {
+	t.Run("real loop: the fix fails and nothing after it is saved", func(t *testing.T) {
+		for _, plain := range []bool{false, true} {
+			name := "marked comment"
+			if plain {
+				name = "plain comment"
+			}
+			t.Run(name, func(t *testing.T) {
+				coder := successCoder()
+				coder.result, coder.err = nil, errors.New("developer failed")
+				gh := &fakeGH{labelErr: errors.New("gh pr edit: HTTP 502")}
+				root := t.TempDir()
+				rl, w := newMarkedLoopAt(t, root, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, coder, gh)
+				coder.onCall = func() {
+					if err := rl.lock.Release(); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := rl.run(context.Background()); got != reviewEscalated {
+					t.Fatalf("outcome = %v", got)
+				}
+				// The next owner of the state directory reads the record.
+				rl.recs = restart(t, rl, root)
+				last := &w.comments[len(w.comments)-1]
+				if !strings.Contains(last.Body, "<!-- ") {
+					t.Fatalf("the escalation comment carries no marker: %q", last.Body)
+				}
+				if plain {
+					last.Body, _, _ = strings.Cut(last.Body, "\n\n<!-- ")
+				}
+				in := loopResume(t, rl, w, "")
+				if in.Record.Phase != store.ReviewPhaseFix || in.Record.Escalation != nil || in.Record.Coverage != store.ReviewCoverageIntentsV1 {
+					t.Fatalf("record = %+v, want the covered fix phase without an escalation", in.Record)
+				}
+				wantRefusal(t, in, ResumeRefusedUnsettled, "escalation")
+			})
+		}
+	})
+	t.Run("an escalation of an earlier round is history", func(t *testing.T) {
+		in := atApproval(t)
+		in.History.Comments = append(in.History.Comments, github.PRComment{
+			ID: "IC_9", Author: in.Candidate.Evidence.Viewer, Body: "## Automated review\n\nround 7/9 reached", CreatedAt: in.History.Comments[0].CreatedAt.Add(time.Hour),
+		})
+		wantDecision(t, in, step(ResumeActionPromote, 1, 3, decA, ""))
+	})
+}
+
+// TestDecideResumeAfterACrashBeforeTheCommentIntent: the factory saved a
+// verdict and was gone before it saved the comment intent, so the record holds
+// no effect for the comment. Absence of the marker proves nothing then: the
+// post may have gone out unrecorded, or be in flight. The decision refuses; it
+// never infers that the comment is absent. The production writer never saves
+// an Absent comment effect, so the design row "valid verdict stored, comment
+// missing: publish once" cannot be reached from a real record yet (tasks 2.1).
+func TestDecideResumeAfterACrashBeforeTheCommentIntent(t *testing.T) {
+	for _, res := range []*runner.ReviewResult{requestChanges(), approve()} {
+		t.Run(res.Verdict, func(t *testing.T) {
+			rl, w := newMarkedLoop(t, 3, &fakeReviewer{}, successCoder())
+			rl.checkpoint.roundStarted(1, 3, publishedSHA(0))
+			rl.checkpoint.verdictReached(1, 3, publishedSHA(0), "claude", "opus", res)
+			in := loopResume(t, rl, w, "")
+			if in.Record.Phase != store.ReviewPhaseVerdict || len(in.Record.Effects) != 0 || len(in.History.Comments) != 0 {
+				t.Fatalf("record = %+v, comments = %d; want a verdict without any effect", in.Record, len(in.History.Comments))
+			}
+			wantRefusal(t, in, ResumeRefusedUnsettled, "not recorded and its marker is absent")
+		})
 	}
 }

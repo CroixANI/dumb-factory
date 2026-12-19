@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
@@ -133,6 +134,16 @@ func resumeRefuse(code ResumeRefusalCode, format string, args ...any) *ResumeRef
 // verdict stale for the new head, so the same round is reviewed again. Conflict
 // repair itself is never a step.
 //
+// A legacy Ready failure is refused: its history holds no ready-for-review or
+// Draft transition events, so a person's Ready followed by a Draft again, which
+// looks the same, cannot be excluded. Only the legacy fix is resumed.
+//
+// A review comment of the account that is not older than the one found (for any
+// head, so a head that came back after another was reviewed), and an
+// escalation of the record's round that the record does not hold (its saves
+// failed and the factory stopped anyway), contradict the record and refuse.
+// Reviews before the found one, of other heads, are history.
+//
 // A hold label proven at the escalation head stays valid after the factory's
 // own recorded fix pushes moved the head: the proof is repeated at the head of
 // the escalation, on the same fresh history and label event, only when the
@@ -189,10 +200,20 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 
 	var d ResumeDecision
 	if rec == nil {
+		if proof.Legacy.Failure != LegacyFixFailed {
+			// The history holds no ready-for-review or Draft transition events, so
+			// a person's Ready followed by a Draft again, which looks like this
+			// failure, cannot be excluded. A positive transition record is needed.
+			return ResumeDecision{}, resumeRefuse(ResumeRefusedNoStep, "a legacy Ready failure is not resumed: no transition evidence excludes a manual Ready and Draft again")
+		}
 		d = legacyDecision(*proof.Legacy)
 	} else {
+		escalation := ""
+		if proof != nil {
+			escalation = proof.EscalationCommentID
+		}
 		var err error
-		if d, err = recordDecision(in, *rec); err != nil {
+		if d, err = recordDecision(in, *rec, escalation); err != nil {
 			return ResumeDecision{}, err
 		}
 	}
@@ -278,24 +299,19 @@ func recordLoadProblem(err error) string {
 	return "the review record could not be read"
 }
 
-// legacyDecision is the step of a proven legacy pair: the coder fix of the
-// recorded findings (the parser left a round after it), or only the promotion
-// of an approval whose Ready write failed. Both carry the parsed review as a
-// record-backed step does.
+// legacyDecision is the fix of a proven legacy pair: the coder addresses the
+// recorded findings and the parser left a round after it. The parsed review
+// travels with it as a record-backed step carries its stored verdict.
 func legacyDecision(lr LegacyReview) ResumeDecision {
-	d := ResumeDecision{
-		Action: ResumeActionPromote, Round: lr.Round, MaxRounds: lr.Max, RecordedMax: lr.RecordedMax, HeadSHA: strings.ToLower(lr.HeadSHA), Legacy: true,
+	return ResumeDecision{
+		Action: ResumeActionFix, Round: lr.Round, MaxRounds: lr.Max, RecordedMax: lr.RecordedMax, HeadSHA: strings.ToLower(lr.HeadSHA), Legacy: true,
 		Provider: lr.Provider, Model: lr.Model,
 		Review: &runner.ReviewResult{Verdict: lr.Verdict, Summary: lr.Summary, Comments: lr.Findings},
 	}
-	if lr.Failure == LegacyFixFailed {
-		d.Action = ResumeActionFix
-	}
-	return d
 }
 
 // recordDecision derives the step from a record and the fresh reads of in.
-func recordDecision(in ResumeInput, rec store.ReviewRecord) (ResumeDecision, error) {
+func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (ResumeDecision, error) {
 	c := in.Candidate
 	if problem := recordIdentityProblem(&rec, c); problem != "" {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "%s", problem)
@@ -320,6 +336,9 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord) (ResumeDecision, err
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "the record does not describe a known phase of a review")
 	}
 
+	if competingEscalation(in.History, in.Candidate.Evidence.Viewer, rec.Round, escalation) {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds an escalation of this round that the record does not hold, so the record is stale")
+	}
 	head := strings.ToLower(c.Evidence.HeadSHA)
 	d := ResumeDecision{Round: rec.Round, MaxRounds: min(rec.MaxRounds, in.ConfiguredMaxRounds), RecordedMax: rec.MaxRounds, HeadSHA: head}
 	// unreviewed refuses a review of heads that the fresh history already shows
@@ -443,6 +462,22 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord) (ResumeDecision, err
 		}
 		return step(ResumeActionPromote, 0)
 	}
+}
+
+// competingEscalation reports whether the trusted account posted an escalation
+// of round, marked or plain, other than the proven one (ID allowed, if any). A
+// record whose saves of the escalation failed keeps describing the review as
+// running, yet the factory stopped it and may have failed to label it.
+func competingEscalation(h github.PRHistory, trusted github.PRActor, round int, allowed string) bool {
+	for _, t := range legacyEscalations {
+		prefix := fmt.Sprintf("%s%d/", t.title, round)
+		for _, c := range h.Comments {
+			if c.Author == trusted && c.ID != allowed && strings.HasPrefix(c.Body, prefix) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func reviewResult(v *store.ReviewVerdict) *runner.ReviewResult {
@@ -581,6 +616,25 @@ func reviewShown(h github.PRHistory, repo string, pr int, head, except string) b
 	return false
 }
 
+// supersededReview reports whether the trusted account posted a review comment,
+// for any head, that is not older than the comment with ID id. Reviews of other
+// heads before it are history; one after it, or in its second (the order of two
+// comments in one second is unknown), may follow a head that came back.
+func supersededReview(h github.PRHistory, trusted github.PRActor, id string) bool {
+	var at time.Time
+	for _, c := range h.Comments {
+		if c.ID == id {
+			at = c.CreatedAt
+		}
+	}
+	for _, c := range h.Comments {
+		if c.ID != id && c.Author == trusted && strings.HasPrefix(c.Body, legacyReviewTitle) && !c.CreatedAt.Before(at) {
+			return true
+		}
+	}
+	return false
+}
+
 // reviewPublished settles the review comment of the record's round and head
 // against the fresh history and reports whether it is posted. It always
 // consults the history; the record alone never proves absence.
@@ -632,6 +686,8 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		return unsettled("the record proves the review comment absent but it is posted")
 	case err == nil && reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, id):
 		return unsettled("another comment shows a review of this head, so the found one may be superseded")
+	case err == nil && supersededReview(in.History, in.Candidate.Evidence.Viewer, id):
+		return unsettled("a review comment of the account follows the found one or shares its second, so the found one may be superseded")
 	case err == nil:
 		return true, nil
 	case !errors.Is(err, ErrReviewMarkerAbsent):
