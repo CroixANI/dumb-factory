@@ -65,7 +65,7 @@ func pushEffect(round int, head, fix string, state store.ReviewEffectState) stor
 
 func wantPhase(t *testing.T, when string, rec store.ReviewRecord, phase store.ReviewPhase, round int, head, fix string) {
 	t.Helper()
-	if rec.Phase != phase || rec.Round != round || rec.HeadSHA != head || rec.FixSHA != fix || !rec.Interim || rec.ReplayEligible() {
+	if rec.Phase != phase || rec.Round != round || rec.HeadSHA != head || rec.FixSHA != fix || !rec.Interim {
 		t.Errorf("%s: phase=%s round=%d head=%s fix=%s interim=%v; want %s %d %s %s, interim and never replayable",
 			when, rec.Phase, rec.Round, rec.HeadSHA, rec.FixSHA, rec.Interim, phase, round, head, fix)
 	}

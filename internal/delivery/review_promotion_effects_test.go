@@ -468,8 +468,8 @@ func TestReviewHandoffLabelIsRecordedAroundTheAttach(t *testing.T) {
 			final := p.load(t)
 			wantPhase(t, "after the attach", final, store.ReviewPhaseVerdict, 1, head, "")
 			wantEffects(t, "after the attach", final, with(comments, labelEffect(1, head, store.ReviewEffectConfirmed))...)
-			if final.Revision != atAttach.Revision+1 || len(p.gh.labels) != 1 || final.ReplayEligible() {
-				t.Errorf("revision = %d (was %d), labels = %v, replay eligible = %v", final.Revision, atAttach.Revision, p.gh.labels, final.ReplayEligible())
+			if final.Revision != atAttach.Revision+1 || len(p.gh.labels) != 1 || !final.Interim {
+				t.Errorf("revision = %d (was %d), labels = %v, interim = %v", final.Revision, atAttach.Revision, p.gh.labels, final.Interim)
 			}
 			p.assertQuiet(t)
 		})
@@ -494,6 +494,11 @@ func TestReviewHandoffLabelRefusedByTheGuardIsNotRecorded(t *testing.T) {
 	if rec.HeadSHA != head || len(p.gh.labels) != 0 || !p.writeFailed {
 		t.Errorf("head = %s, labels = %v, writeFailed = %v", rec.HeadSHA, p.gh.labels, p.writeFailed)
 	}
+	// The factory decided to stop and said why before a person put a hold on
+	// the PR. The record names no label of the factory, so the hold that is on
+	// GitHub is never mistaken for the factory's own handoff.
+	wantEscalation(t, "after the refusal", rec, store.ReviewEscalationHandoff, roundsExhausted)
+	wantCoverage(t, "after the refusal", rec, store.ReviewCoverageIntentsV1)
 	p.assertQuiet(t)
 }
 
@@ -630,7 +635,10 @@ func TestReviewHandoffLabelWithoutAVerifiedCheckpointIsNotRecorded(t *testing.T)
 		if rec.Round != 1 || len(p.gh.labels) != 1 {
 			t.Errorf("round = %d, labels = %v", rec.Round, p.gh.labels)
 		}
-		p.assertQuiet(t)
+		// The plain escalation comment and the label went ahead without a
+		// record: one warning, and the record only lapsed.
+		p.assertOneFixedWarning(t, "a comment is posted without a record")
+		wantCoverage(t, "after the unrecorded handoff", rec, store.ReviewCoverageLapsed)
 	})
 }
 
@@ -670,8 +678,10 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 		if p.checkpoint.labelIntent(2, automationStoppedLabel) != nil {
 			t.Error("a label was recorded for a round the record has not reached")
 		}
-		if p.warnings() != 0 || len(p.load(t).Effects) != 0 {
-			t.Errorf("warnings = %d, effects = %+v, want nothing recorded", p.warnings(), p.load(t).Effects)
+		// The label of a round the record has not reached goes ahead without a
+		// record, which the run reports once.
+		if p.warnings() != 1 || !strings.Contains(p.warningText(), "the label is attached without a record") || len(p.load(t).Effects) != 0 {
+			t.Errorf("warnings = %d, effects = %+v, want one warning and nothing recorded", p.warnings(), p.load(t).Effects)
 		}
 	})
 	t.Run("approval for another head, verdict or round", func(t *testing.T) {
@@ -710,9 +720,10 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 		}
 		before := p.load(t)
 		if p.checkpoint.labelIntent(1, automationStoppedLabel) != nil || p.warnings() != 1 ||
-			!strings.Contains(p.warningText(), "an earlier write stays unconfirmed") || !reflectEqualRecord(before, p.load(t)) {
+			!strings.Contains(p.warningText(), "an earlier write stays unconfirmed") || !sameSteps(before, p.load(t)) {
 			t.Errorf("a label joined a pending comment: warnings = %d\n%s", p.warnings(), p.warningText())
 		}
+		wantCoverage(t, "after the refused label", p.load(t), store.ReviewCoverageLapsed)
 	})
 	t.Run("approval after a pending write", func(t *testing.T) {
 		p := newPromotionLoop(t, true, 3, &fakeReviewer{})
@@ -721,9 +732,10 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 		p.checkpoint.commentIntent(ReviewMarkerReview, 1, "visible")
 		before := p.load(t)
 		p.checkpoint.approvalIntent(1, head)
-		if p.warnings() != 1 || !reflectEqualRecord(before, p.load(t)) {
+		if p.warnings() != 1 || !sameSteps(before, p.load(t)) {
 			t.Errorf("Ready joined a pending comment: warnings = %d\n%s", p.warnings(), p.warningText())
 		}
+		wantCoverage(t, "after the refused approval", p.load(t), store.ReviewCoverageLapsed)
 	})
 	t.Run("label twice", func(t *testing.T) {
 		p := newPromotionLoop(t, false, 3, &fakeReviewer{})
@@ -744,13 +756,20 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 		p.checkpoint.verdictReached(1, 3, head, "codex", "m1", approve())
 		p.checkpoint.observeHead(publishedSHA(1))
 		before := p.load(t)
+		// Ready would go ahead without an approval record: one warning, no record.
 		p.checkpoint.approvalIntent(1, head)
-		if p.checkpoint.labelIntent(1, automationStoppedLabel) != nil || p.warnings() != 0 || !reflectEqualRecord(before, p.load(t)) {
+		if p.checkpoint.labelIntent(1, automationStoppedLabel) != nil || p.warnings() != 1 || !reflectEqualRecord(before, p.load(t)) {
 			t.Errorf("a superseded head recorded something: warnings = %d", p.warnings())
 		}
 	})
 }
 
 func reflectEqualRecord(a, b store.ReviewRecord) bool {
-	return a.Revision == b.Revision && a.Phase == b.Phase && len(a.Effects) == len(b.Effects)
+	return a.Revision == b.Revision && sameSteps(a, b)
+}
+
+// sameSteps compares what the record says happened, not how often it was saved:
+// a lapse rewrites the record without adding a step.
+func sameSteps(a, b store.ReviewRecord) bool {
+	return a.Phase == b.Phase && len(a.Effects) == len(b.Effects)
 }

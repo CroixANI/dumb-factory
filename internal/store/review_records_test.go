@@ -1760,25 +1760,25 @@ func TestReviewRecordIdentityDamageIsNotForeign(t *testing.T) {
 	}
 }
 
-func TestReviewRecordInterimIsNeverReplayEligible(t *testing.T) {
+func TestReviewRecordInterimRecordsAreNeverComplete(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	if got := recs.Repository(); got != "o/r" {
 		t.Errorf("Repository = %q, want o/r", got)
 	}
 	rec := baseRecord(7)
-	if !rec.ReplayEligible() {
-		t.Error("a complete record must stay eligible")
+	if rec.ReconciliationCandidate() {
+		t.Error("a record that names no coverage is a candidate")
 	}
 	rec.Interim = true
 	saved := mustSave(t, recs, rec)
-	if saved.ReplayEligible() {
-		t.Error("interim record reports itself replay eligible")
+	if saved.ReconciliationCandidate() {
+		t.Error("interim record without coverage reports itself a candidate")
 	}
 	loaded, err := recs.Load(7)
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if !loaded.Interim || loaded.ReplayEligible() {
+	if !loaded.Interim || loaded.ReconciliationCandidate() {
 		t.Errorf("loaded record lost its interim mark: %+v", loaded)
 	}
 	data, err := os.ReadFile(recordFile(recs.lock, 7))
@@ -1795,7 +1795,7 @@ func TestReviewRecordInterimRules(t *testing.T) {
 
 	// An interim record may name its label and Ready effects, but a Ready
 	// effect only belongs to the approved phase and a label effect names its
-	// label. They never make the record replay eligible.
+	// label. They never make the record a candidate: that needs coverage.
 	rec := baseRecord(7)
 	rec.Interim = true
 	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectReady, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
@@ -1808,8 +1808,8 @@ func TestReviewRecordInterimRules(t *testing.T) {
 	}
 	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectLabel, State: ReviewEffectConfirmed, Round: 1, HeadSHA: testSHA1, Target: "automation-stopped"}}
 	saved := mustSave(t, recs, rec)
-	if saved.ReplayEligible() || len(saved.Effects) != 1 || saved.Effects[0].State != ReviewEffectConfirmed {
-		t.Errorf("interim record with a confirmed label effect = %+v, want one effect and no replay", saved)
+	if saved.ReconciliationCandidate() || len(saved.Effects) != 1 || saved.Effects[0].State != ReviewEffectConfirmed {
+		t.Errorf("interim record with a confirmed label effect = %+v, want one effect and no candidate", saved)
 	}
 	if err := recs.Retire(7, ReviewOutcomeClosed); err != nil {
 		t.Fatal(err)
@@ -1818,8 +1818,8 @@ func TestReviewRecordInterimRules(t *testing.T) {
 	rec.Interim = true
 	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectComment, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
 	saved = mustSave(t, recs, rec)
-	if saved.ReplayEligible() || len(saved.Effects) != 1 {
-		t.Errorf("interim record with a comment effect = %+v, want one effect and no replay", saved)
+	if saved.ReconciliationCandidate() || len(saved.Effects) != 1 {
+		t.Errorf("interim record with a comment effect = %+v, want one effect and no candidate", saved)
 	}
 	if err := recs.Retire(7, ReviewOutcomeClosed); err != nil {
 		t.Fatal(err)
@@ -1840,15 +1840,15 @@ func TestReviewRecordInterimRules(t *testing.T) {
 	rec = mustSave(t, recs, rec)
 	rec.Effects[0].State = ReviewEffectConfirmed
 	rec = mustSave(t, recs, rec)
-	if rec.ReplayEligible() || rec.Phase != ReviewPhaseApproved || len(rec.Effects) != 1 || rec.Effects[0].State != ReviewEffectConfirmed {
-		t.Errorf("interim approved record = %+v, want a confirmed Ready effect and no replay", rec)
+	if rec.ReconciliationCandidate() || rec.Phase != ReviewPhaseApproved || len(rec.Effects) != 1 || rec.Effects[0].State != ReviewEffectConfirmed {
+		t.Errorf("interim approved record = %+v, want a confirmed Ready effect and no candidate", rec)
 	}
 	if err := recs.Retire(7, ReviewOutcomeReady); err != nil {
 		t.Fatal(err)
 	}
 
 	// A fix start and a pending push of the fix commit are valid interim
-	// records, and still never replay eligible.
+	// records, and still never a candidate.
 	rec = baseRecord(7)
 	rec.Interim = true
 	rec.Phase = ReviewPhaseFix
@@ -1858,8 +1858,8 @@ func TestReviewRecordInterimRules(t *testing.T) {
 	rec.FixSHA = testSHA2
 	rec.Effects = []ReviewEffect{{Key: "push:a:b", Kind: ReviewEffectPush, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1, Target: testSHA2}}
 	rec = mustSave(t, recs, rec)
-	if rec.ReplayEligible() || rec.Phase != ReviewPhasePush || len(rec.Effects) != 1 {
-		t.Errorf("interim push record = %+v, want one effect and no replay", rec)
+	if rec.ReconciliationCandidate() || rec.Phase != ReviewPhasePush || len(rec.Effects) != 1 {
+		t.Errorf("interim push record = %+v, want one effect and no candidate", rec)
 	}
 	if err := recs.Retire(7, ReviewOutcomeClosed); err != nil {
 		t.Fatal(err)

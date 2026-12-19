@@ -115,8 +115,8 @@ func wantInterim(t *testing.T, rec store.ReviewRecord, phase store.ReviewPhase, 
 	if rec.Phase != phase || rec.Round != round || rec.MaxRounds != maxRounds || rec.HeadSHA != head {
 		t.Errorf("phase=%s round=%d/%d head=%s; want %s %d/%d %s", rec.Phase, rec.Round, rec.MaxRounds, rec.HeadSHA, phase, round, maxRounds, head)
 	}
-	if !rec.Interim || rec.ReplayEligible() || rec.FixSHA != "" {
-		t.Errorf("record must be interim, never replayable and without a fix commit: %+v", rec)
+	if !rec.Interim || rec.FixSHA != "" {
+		t.Errorf("record must be interim and without a fix commit: %+v", rec)
 	}
 	if len(rec.Effects) != len(effects) || (len(effects) > 0 && !reflect.DeepEqual(rec.Effects, effects)) {
 		t.Errorf("effects = %+v, want %+v", rec.Effects, effects)

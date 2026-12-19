@@ -47,6 +47,24 @@ import (
 //
 // Every record is marked Interim and never authorizes an automatic replay.
 //
+// Coverage: with comment reads, which is how production wires it, a record
+// names store.ReviewCoverageIntentsV1: the run saved the intent of every
+// external write it made (comment, push, Ready, label) before making it, so the
+// record is a candidate for later reconciliation against GitHub, never proof
+// and never a permission. A checkpoint without comment reads cannot track its
+// comments and claims nothing. The claim lapses (see lapse) as soon as the run
+// stops recording while the review goes on: an unproven write, a failed save,
+// or a write the record cannot name (a comment or label for a round or head it
+// does not hold). Writes after that point may be missing from the record, so a
+// reader must not read their absence as evidence. When the store itself still
+// fails, the lapse cannot be saved and the last record keeps claiming
+// coverage; a reader therefore reconciles every candidate with fresh remote
+// reads and treats any remote fact the record does not explain as foreign.
+//
+// Escalation: before the escalation comment and label, the reason of the stop
+// is saved with its kind (see escalationIntent), so a label never has to say
+// why the factory stopped or who attached it.
+//
 // With comment reads (see commentReads) the review and escalation comments are
 // tracked as well: the intent is saved as a pending effect before the comment
 // is posted, and the comment ID is saved as the confirmation after one bounded
@@ -85,8 +103,11 @@ type reviewCheckpoint struct {
 	// has created no record, so it owns none.
 	rec store.ReviewRecord
 	// ready is the saved intent of the Ready write until it is confirmed.
-	ready    *pendingWrite
-	disabled bool
+	ready *pendingWrite
+	// escalating is the reason of an escalation that the intent of its comment
+	// saves; see escalationIntent.
+	escalating *store.ReviewEscalation
+	disabled   bool
 	// superseded is set when the head the factory now holds differs from the
 	// head of rec (a conflict repair pushed a new one) and cleared by the next
 	// verified round start. No comment is marked for the superseded head; rec
@@ -173,15 +194,16 @@ func (c *reviewCheckpoint) verdictReached(round, maxRounds int, head, provider, 
 // fixStarted records that the Developer is about to run for round on head,
 // the reviewed head of the recorded request_changes verdict. It is stored once
 // per round, before the first Developer call: a call repeated after a quota
-// pause continues the same fix. A head superseded by a conflict repair records
-// nothing. A record that does not hold exactly this verdict (it was not saved,
-// or belongs to another round or head) stops recording.
+// pause continues the same fix. A record that does not hold exactly this
+// verdict (it was not saved, or belongs to another round or head, or its head
+// was superseded by a conflict repair) stops recording, since the fix and its
+// push would go ahead without it.
 func (c *reviewCheckpoint) fixStarted(round int, head string) {
-	if c == nil || c.disabled || c.superseded {
+	if c == nil || c.disabled {
 		return
 	}
 	v := c.rec.Verdict
-	if c.rec.Revision == 0 || c.rec.Round != round || c.rec.Phase != store.ReviewPhaseVerdict || !strings.EqualFold(c.rec.HeadSHA, head) ||
+	if c.superseded || c.rec.Revision == 0 || c.rec.Round != round || c.rec.Phase != store.ReviewPhaseVerdict || !strings.EqualFold(c.rec.HeadSHA, head) ||
 		v == nil || v.Verdict != store.ReviewVerdictRequestChanges {
 		c.stop(unrecordedFix, reasonFixContext)
 		return
@@ -368,17 +390,16 @@ func (c *reviewCheckpoint) unsettled() bool {
 // against the local checkout and the published pull request, after the
 // conflict gate; the record must hold exactly this approve verdict for round
 // (it was not saved, or belongs to another head, otherwise) and no pending
-// effect. A head superseded by a conflict repair records nothing. Any other
-// mismatch and a failed save stop recording, and Ready is written once either
-// way. Ready is confirmed by readyConfirmed after its success and left pending
+// effect. A mismatch (including a head superseded by a conflict repair) and a
+// failed save stop recording, and Ready is written once either way. Ready is confirmed by readyConfirmed after its success and left pending
 // by readyUnproven.
 func (c *reviewCheckpoint) approvalIntent(round int, head string) {
-	if c == nil || c.disabled || c.superseded {
+	if c == nil || c.disabled {
 		return
 	}
 	v := c.rec.Verdict
 	switch {
-	case c.rec.Revision == 0 || c.rec.Round != round || c.rec.Phase != store.ReviewPhaseVerdict || !strings.EqualFold(c.rec.HeadSHA, head) ||
+	case c.superseded || c.rec.Revision == 0 || c.rec.Round != round || c.rec.Phase != store.ReviewPhaseVerdict || !strings.EqualFold(c.rec.HeadSHA, head) ||
 		v == nil || v.Verdict != store.ReviewVerdictApprove:
 		c.stop(unrecordedApproval, reasonApprovalContext)
 		return
@@ -431,10 +452,15 @@ func (c *reviewCheckpoint) readyUnproven(ctx context.Context) {
 // escalation guard calls it after its check admitted the label, right before
 // the one attach. It needs a verified checkpoint: a record this run saved for
 // round, at the head the factory still holds, with nothing pending. Otherwise
-// nothing is recorded and the label is attached as before. A failed save stops
-// recording; the attach is made once either way.
+// nothing is recorded and the label is attached as before; when this run holds
+// a record, that lapses its coverage, since the attach goes ahead without an
+// intent. A failed save stops recording; the attach is made once either way.
 func (c *reviewCheckpoint) labelIntent(round int, label string) *pendingWrite {
-	if c == nil || c.disabled || c.superseded || c.rec.Revision == 0 || c.rec.Round != round {
+	if c == nil || c.disabled || c.rec.Revision == 0 {
+		return nil
+	}
+	if c.superseded || c.rec.Round != round {
+		c.stop(unrecordedLabel, reasonLabelContext)
 		return nil
 	}
 	key := labelKey(c.rec.HeadSHA, label)
@@ -472,6 +498,48 @@ func (c *reviewCheckpoint) labelAttached(ctx context.Context, p *pendingWrite, e
 	default:
 		c.confirm(p.key)
 	}
+}
+
+// escalationIntent records why the factory stops the review of round, right
+// after the escalation guard admitted it and before the escalation comment and
+// the label. It needs the same verified record as the comment and label that
+// follow: this run's record of the round at the head the factory holds, with
+// nothing pending. Anything else records nothing and changes nothing, and the
+// comment and label intents that follow report the gap. The reason of a round
+// is saved once.
+//
+// With comment reads the reason is saved by the same write as the intent of the
+// escalation comment (see commentIntent), so one save fewer is needed and a
+// failed save still leaves the comment marked. Without them nothing else would
+// save it, so it is saved here.
+func (c *reviewCheckpoint) escalationIntent(round int, reason escalationReason) {
+	if c == nil || c.disabled || c.superseded || c.rec.Revision == 0 || c.rec.Round != round || c.rec.Escalation != nil || c.unsettled() {
+		return
+	}
+	esc := &store.ReviewEscalation{Kind: escalationKind(reason), Reason: string(reason)}
+	if c.reads.usable() {
+		c.escalating = esc
+		return
+	}
+	rec := c.rec
+	rec.Escalation = esc
+	rec.Effects = c.carried(round)
+	c.save(rec)
+}
+
+// escalationKind classifies a reason. Only a failure of the factory or its
+// tools is technical; everything that needs a person's judgment, and every
+// reason this list does not know, is a handoff, so a new reason is never taken
+// for something an explicit retry may address. A blocked PR write
+// (prWriteBlocked) and work that is no longer eligible (conflictIneligible) can
+// stand for a human hold or a changed PR, so they are handoffs too.
+func escalationKind(reason escalationReason) store.ReviewEscalationKind {
+	switch reason {
+	case promptFailed, reviewerFailed, readyFailed, fixFailed, fixIncomplete, wrongFixBranch, pushFailed, headUnverified,
+		conflictCheckFailed, conflictRepairFailed, conflictDraftFailed, conflictPushFailed:
+		return store.ReviewEscalationTechnical
+	}
+	return store.ReviewEscalationHandoff
 }
 
 func (c *reviewCheckpoint) hasEffect(key string) bool {
@@ -586,11 +654,15 @@ const (
 	reasonLabelFailed     = "the label write failed or its outcome is unknown"
 	reasonLabelRepeated   = "the record already names this label"
 	reasonUnsettled       = "an earlier write of the record is not confirmed"
+	reasonCommentContext  = "the record does not hold this round and head for the comment"
+	reasonLabelContext    = "the record does not hold this round and head for the label"
 
 	unrecordedApproval = "review checkpointing disabled for this run; the approval is not recorded"
 	unconfirmedReady   = "review checkpointing disabled for this run; the Ready promotion stays unconfirmed in the record"
 	unconfirmedLabel   = "review checkpointing disabled for this run; the label stays unconfirmed in the record"
 	unsettledWrite     = "review checkpointing disabled for this run; an earlier write stays unconfirmed in the record"
+	unrecordedComment  = "review checkpointing disabled for this run; a comment is posted without a record"
+	unrecordedLabel    = "review checkpointing disabled for this run; the label is attached without a record"
 
 	unrecordedFix    = "review checkpointing disabled for this run; the review fix is not recorded"
 	unrecordedRepair = "review checkpointing disabled for this run; the conflict repair is not recorded"
@@ -610,14 +682,18 @@ type pendingComment struct {
 // needs comment reads, a record this run saved for the same round (the review
 // comment also needs the verdict phase) and a visible text that can carry a
 // marker. The marker names the full head the round was recorded for, so an
-// escalation before any verified round start, or one for a round the record
-// has not reached, or whose recorded head a conflict repair superseded, is
-// posted plain and recorded nowhere.
+// escalation for a round the record has not reached, or whose recorded head a
+// conflict repair superseded, is posted plain and recorded nowhere; that lapses
+// the coverage of this run's record. Without any record of this run (an
+// escalation before the first verified round start) there is nothing to lapse.
 //
 // The caller posts the returned body once, whatever the result.
 func (c *reviewCheckpoint) commentIntent(kind ReviewMarkerKind, round int, visible string) (string, *pendingComment) {
-	if c == nil || c.disabled || c.superseded || !c.reads.usable() || c.rec.Revision == 0 || c.rec.Round != round ||
-		(kind == ReviewMarkerReview && c.rec.Phase != store.ReviewPhaseVerdict) {
+	if c == nil || c.disabled || !c.reads.usable() || c.rec.Revision == 0 {
+		return visible, nil
+	}
+	if c.superseded || c.rec.Round != round || (kind == ReviewMarkerReview && c.rec.Phase != store.ReviewPhaseVerdict) {
+		c.stop(unrecordedComment, reasonCommentContext)
 		return visible, nil
 	}
 	m := ReviewMarker{Repo: c.records.Repository(), PR: c.pr, HeadSHA: c.rec.HeadSHA, Round: round, Kind: kind}
@@ -640,6 +716,10 @@ func (c *reviewCheckpoint) commentIntent(kind ReviewMarkerKind, round int, visib
 		return visible, nil
 	}
 	rec := c.rec
+	if kind == ReviewMarkerEscalation && c.escalating != nil {
+		rec.Escalation = c.escalating
+	}
+	c.escalating = nil
 	rec.Effects = append(c.carried(round), store.ReviewEffect{
 		Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectPending, Round: round, HeadSHA: c.rec.HeadSHA,
 	})
@@ -725,10 +805,31 @@ func (c *reviewCheckpoint) findComment(ctx context.Context, p *pendingComment) (
 	return "", reasonContext
 }
 
-// stop disables the rest of the run's records and logs the first failure.
+// stop disables the rest of the run's records, logs the first failure and
+// lapses the coverage of the record this run saved: the review goes on, so
+// later writes may be missing from it.
 func (c *reviewCheckpoint) stop(message, reason string) {
 	c.disabled = true
 	c.warnReason(message, reason)
+	c.lapse()
+}
+
+// lapse marks the record this run last saved as lapsed, once, when the store
+// still lets it. A run that never saved a record, one whose record another
+// writer replaced and one that claimed no coverage have nothing to lapse. A
+// failed save is ignored: the failure that led here has been reported, the
+// record stays as it was, and a reader reconciles every candidate with GitHub
+// anyway. A shutdown does not lapse: it ends the run without further writes, so
+// its intents stay pending for reconciliation.
+func (c *reviewCheckpoint) lapse() {
+	if c.rec.Revision == 0 || c.changed || c.rec.Coverage != store.ReviewCoverageIntentsV1 {
+		return
+	}
+	rec := c.rec
+	rec.Coverage = store.ReviewCoverageLapsed
+	if saved, err := c.records.Save(rec); err == nil {
+		c.rec = saved
+	}
 }
 
 func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
@@ -737,12 +838,17 @@ func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
 	rec.PR = c.pr
 	rec.Branch = c.branch
 	rec.Interim = true
+	rec.Coverage = store.ReviewCoverageNone
+	if c.reads.usable() {
+		rec.Coverage = store.ReviewCoverageIntentsV1
+	}
 	rec.Revision = c.rec.Revision
 	saved, err := c.records.Save(rec)
 	if err != nil {
 		c.disabled = true
 		c.changed = c.changed || (c.rec.Revision > 0 && errors.Is(err, store.ErrReviewRecordStale))
 		c.warn("review checkpointing disabled for this run; the review continues without durable records", err)
+		c.lapse()
 		return
 	}
 	c.rec = saved

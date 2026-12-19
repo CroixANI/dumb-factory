@@ -689,6 +689,9 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 	if err := check(ctx); ctx.Err() != nil || err != nil {
 		return l.escalationBlocked(ctx, logger, err)
 	}
+	// The reason is saved before the comment and the label, so neither has to
+	// say why the factory stopped.
+	l.checkpoint.escalationIntent(round, reason)
 	note := fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
 		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
