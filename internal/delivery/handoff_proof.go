@@ -272,15 +272,10 @@ func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 	refuse := func(detail string) (HandoffProof, time.Time, error) {
 		return HandoffProof{}, time.Time{}, handoffRefuse(HandoffRefusedRecord, "%s", detail)
 	}
+	if problem := recordIdentityProblem(rec, c); problem != "" {
+		return refuse(problem)
+	}
 	switch {
-	case !strings.EqualFold(rec.Repository, c.Repo) || rec.PR != c.Number:
-		return refuse("record is for another pull request")
-	case rec.Branch != c.Evidence.HeadRef:
-		return refuse("record names another branch")
-	case c.Claim != (github.PRIssueClaim{}) && rec.Issue != c.Claim.IssueNumber:
-		return refuse("record names another issue than the verified claim")
-	case !rec.ReconciliationCandidate():
-		return refuse("record does not claim coverage of every write")
 	case rec.Escalation == nil:
 		return refuse("record holds no escalation")
 	case rec.Escalation.Kind != store.ReviewEscalationTechnical || escalationKind(escalationReason(rec.Escalation.Reason)) != store.ReviewEscalationTechnical:
@@ -315,6 +310,24 @@ func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 		}
 	}
 	return refuse("escalation comment is not in the history")
+}
+
+// recordIdentityProblem returns fixed wording when rec is no covered record of
+// the candidate's repository, pull request, branch and, when the verified
+// claim is present, issue, or "" when it is one. Coverage is only a claim of
+// the writer: it makes the record worth reconciling and proves nothing.
+func recordIdentityProblem(rec *store.ReviewRecord, c ResumeCandidate) string {
+	switch {
+	case !strings.EqualFold(rec.Repository, c.Repo) || rec.PR != c.Number:
+		return "record is for another pull request"
+	case rec.Branch != c.Evidence.HeadRef:
+		return "record names another branch"
+	case c.Claim != (github.PRIssueClaim{}) && rec.Issue != c.Claim.IssueNumber:
+		return "record names another issue than the verified claim"
+	case !rec.ReconciliationCandidate():
+		return "record does not claim coverage of every write"
+	}
+	return ""
 }
 
 // recordedEffectsProblem checks that the record names exactly the writes of
