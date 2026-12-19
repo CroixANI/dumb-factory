@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -650,7 +651,9 @@ func supersededReview(h github.PRHistory, trusted github.PRActor, id string) boo
 // Not found, it is unposted only on positive evidence: the record holds the
 // intent proven absent, and the fresh history holds no copy without its marker
 // and no edited comment of the account, which could be the post with its marker
-// removed. A pending intent is an unknown outcome: the original post may still
+// removed. The
+// absent comment has no time, so a review of the account for another head also
+// refuses unless the record proves it older (reviewBeforeRepair). A pending intent is an unknown outcome: the original post may still
 // be in flight after a cancellation, so absence alone never permits another.
 // An effect the record never named refuses too. strict is for the phases after
 // the comment, where the writer went on only after confirming it.
@@ -706,5 +709,58 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 			return unsettled("a comment of the account was edited, so its marker may have been removed")
 		}
 	}
+	// The absent comment has no time, and no clock or round number orders it
+	// against other reviews: the record keeps only the effects of its round,
+	// and a marker names a round but does not bind a comment to this record, so
+	// a review of the account for another head (the pull request may have gone
+	// to it and come back) could supersede the stored verdict. Such a review
+	// refuses, earlier rounds' reviews included, unless the record itself proves
+	// it older (reviewBeforeRepair).
+	for _, c := range in.History.Comments {
+		if c.Author == in.Candidate.Evidence.Viewer && strings.HasPrefix(c.Body, legacyReviewTitle) && !reviewBeforeRepair(rec, c) {
+			return unsettled("a review comment of the account for another head is not proven older than the stored round by the record, so it may supersede it")
+		}
+	}
 	return false, nil
+}
+
+// reviewBeforeRepair reports whether the record itself proves that c, a review
+// comment of the account, is older than the stored verdict. Only this case is
+// proven: the review comment of the record's own round for an earlier head,
+// which a confirmed conflict repair of the same round then replaced. The record
+// holds it as a confirmed effect (key, head, round and comment ID of c, found as
+// an unedited comment that ends in the exact marker of that effect and starts
+// with the fixed host header of that round and head), followed by confirmed repair pushes that form one chain from that
+// head to the head of the record. No other comment is proven: a lower round
+// number or a marker alone says nothing about when it was written.
+func reviewBeforeRepair(rec store.ReviewRecord, c github.PRComment) bool {
+	for i, e := range rec.Effects {
+		if e.Kind != store.ReviewEffectComment || e.State != store.ReviewEffectConfirmed || c.ID == "" || e.CommentID != c.ID {
+			continue
+		}
+		key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: e.HeadSHA, Round: e.Round, Kind: ReviewMarkerReview}.Key()
+		if err != nil || e.Key != key || e.Round != rec.Round || strings.EqualFold(e.HeadSHA, rec.HeadSHA) || c.Edited || checkMarkedBody(c.Body, key) != nil {
+			return false
+		}
+		// The host header is fixed text: the title with the effect's round, the
+		// reviewer line and the effect's full head. The summary and findings
+		// after it are reviewer text of any content, so they are not parsed.
+		head := strings.SplitN(c.Body, "\n", 5)
+		if len(head) < 5 || !strings.HasPrefix(head[0], legacyReviewTitle+strconv.Itoa(e.Round)+"/") || head[1] != "" ||
+			!strings.HasPrefix(head[2], "**Reviewer:** ") || head[3] != "**Reviewed commit:** `"+e.HeadSHA+"`" {
+			return false
+		}
+		tip := strings.ToLower(e.HeadSHA)
+		for _, p := range rec.Effects[i+1:] {
+			if p.Kind != store.ReviewEffectPush {
+				continue
+			}
+			if p.State != store.ReviewEffectConfirmed || p.Key != repairKey(p.HeadSHA, p.Target) || !strings.EqualFold(p.HeadSHA, tip) {
+				return false
+			}
+			tip = strings.ToLower(p.Target)
+		}
+		return tip == strings.ToLower(rec.HeadSHA)
+	}
+	return false
 }

@@ -670,6 +670,14 @@ func (l *reviewLoop) postComment(ctx context.Context, kind ReviewMarkerKind, rou
 		l.checkpoint.observeHead(l.conflicts.expectedHead)
 	}
 	body, pending := l.checkpoint.commentIntent(kind, round, visible)
+	if kind == ReviewMarkerReview && pending != nil && ctx.Err() != nil {
+		// The run was told to stop after the intent was saved and before the
+		// call, so nothing was dispatched and the review ends here: the record
+		// may prove the comment absent. Once the call is made this is never
+		// possible, whatever it returns.
+		l.checkpoint.commentNotSent(pending)
+		return ctx.Err()
+	}
 	err := l.comment(ctx, l.repo, l.prURL, body)
 	l.checkpoint.commentPosted(ctx, pending, err)
 	return err

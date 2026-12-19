@@ -480,9 +480,13 @@ func TestDecideResumeCommentWrites(t *testing.T) {
 			old.Edited, old.LastEditedAt = true, handoffAt
 			in.History.Comments = []github.PRComment{old}
 		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
-		{name: "intent proven absent and a review of another head", base: atVerdict, mutate: func(in *ResumeInput) {
+		{name: "intent proven absent and a review of another head: it has no time to be ordered by", base: atVerdict, mutate: func(in *ResumeInput) {
 			absent(in)
 			in.History.Comments = []github.PRComment{legacyComment(1, handoffBy, formatReviewComment(1, 3, "codex", "m1", decB, store.ReviewVerdictRequestChanges, "x", nil))}
+		}, code: ResumeRefusedUnsettled, detail: "another head"},
+		{name: "intent proven absent and a review of another head by a person", base: atVerdict, mutate: func(in *ResumeInput) {
+			absent(in)
+			in.History.Comments = []github.PRComment{legacyComment(1, handoffMe, formatReviewComment(1, 3, "codex", "m1", decB, store.ReviewVerdictRequestChanges, "x", nil))}
 		}, want: step(ResumeActionPublishReview, 1, 3, decA, "")},
 		{name: "confirmed, but the comment was deleted", base: atVerdict, mutate: func(in *ResumeInput) { in.History.Comments = nil }, code: ResumeRefusedUnsettled, detail: "no longer"},
 		{name: "confirmed, but reposted under another ID", base: atVerdict, mutate: func(in *ResumeInput) { in.History.Comments[0].ID = "IC_9" }, code: ResumeRefusedUnsettled, detail: "another review comment"},
@@ -1103,9 +1107,10 @@ func TestDecideResumeOfUnsavedEscalations(t *testing.T) {
 // verdict and was gone before it saved the comment intent, so the record holds
 // no effect for the comment. Absence of the marker proves nothing then: the
 // post may have gone out unrecorded, or be in flight. The decision refuses; it
-// never infers that the comment is absent. The production writer never saves
-// an Absent comment effect, so the design row "valid verdict stored, comment
-// missing: publish once" cannot be reached from a real record yet (tasks 2.1).
+// never infers that the comment is absent. The writer proves a review comment
+// absent only when the run stopped after saving the intent and before the
+// call (TestDecideResumeAfterAShutdownBeforeTheCommentCall); a crash before the
+// intent leaves no effect to prove anything with.
 func TestDecideResumeAfterACrashBeforeTheCommentIntent(t *testing.T) {
 	for _, res := range []*runner.ReviewResult{requestChanges(), approve()} {
 		t.Run(res.Verdict, func(t *testing.T) {
