@@ -114,7 +114,9 @@ type ResumeStepResult struct {
 	Review          *runner.ReviewResult
 	Provider, Model string
 	// FixSHA is the verified fix commit of a fix and PreservedRef the local ref
-	// that holds it. The commit is not published.
+	// the step created for exactly that commit (it is verified again after the
+	// release). The commit is not published. For any other end PreservedRef is
+	// only the ref Release reports, which can name an earlier commit.
 	FixSHA       string
 	PreservedRef string
 	// Retained is set when the checkout was kept for manual recovery (dirty or
@@ -122,6 +124,12 @@ type ResumeStepResult struct {
 	Retained *git.RetainedError
 	// Calls is the number of harness calls and Waits the number of pauses waited.
 	Calls, Waits int
+
+	// writersMayRun is set when a harness call ended in a way that does not
+	// prove its processes stopped (canceled, timed out, abandoned output pipes
+	// or any failure but a verified quota). The checkout is then retained
+	// untouched, never released, retried or removed.
+	writersMayRun bool
 }
 
 // ResumeStep runs one authorized local step of an interrupted review: the
@@ -157,11 +165,16 @@ const resumeFinalReads = 3
 // errResumeDrift reports that the fresh decision is not the authorized one.
 var errResumeDrift = errors.New("the fresh decision differs from the authorized step")
 
-// Run executes the step. Every exit releases the worktree with git.BranchWorktree
-// Release: the harness has returned (a canceled call is stopped) before it runs,
-// so nothing writes in the checkout. A clean fix is removed after its commit is
-// saved under a ref; dirty, unproven or partial work stays and is reported in
-// Retained.
+// Run executes the step. The worktree is released with git.BranchWorktree
+// Release only when every harness call ended in a way that proves its processes
+// stopped: a return without error, a call skipped before it started, or a
+// verified quota failure whose output pipes were reaped. A canceled or timed out
+// call, abandoned output pipes (exec.ErrWaitDelay) or any other failure may leave
+// a child writing in the checkout, so it is retained untouched with
+// BranchWorktree.Retain (Close keeps it too) and never retried, removed or read.
+// A clean fix is removed after its commit is saved under an exact ref; dirty,
+// unproven or partial work stays and is reported in Retained. A step whose
+// checkout was kept is never done.
 func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResult {
 	d := in.Decision
 	res := &ResumeStepResult{Action: d.Action, Round: d.Round, HeadSHA: d.HeadSHA}
@@ -206,7 +219,12 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 	} else {
 		s.review(ctx, logger, in, wt, res)
 	}
-	s.release(ctx, logger, wt, res)
+	if res.writersMayRun {
+		res.Retained = wt.Retain("a harness process may still write in the checkout")
+		logger.Warn("worktree retained untouched: a harness process may still be running", "worktree", wt.Path())
+	} else {
+		s.release(ctx, logger, wt, res)
+	}
 
 	if res.Outcome == ResumeStepDone {
 		if ctx.Err() != nil {
@@ -314,14 +332,75 @@ func (s *ResumeStep) gitRun(ctx context.Context, dir string, args ...string) (st
 	return hostcmd.Git(ctx, dir, args...)
 }
 
-// strict verifies the clean, attached checkout of the branch at head.
+// strict verifies the clean, attached checkout of the branch at exactly head.
 func (s *ResumeStep) strict(ctx context.Context, in ResumeStepInput, wt *git.BranchWorktree, head string) error {
-	co, err := s.checker().VerifyCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch)
+	co, err := s.verifyClean(ctx, in, wt)
 	switch {
 	case err != nil:
 		return err
 	case !strings.EqualFold(co.HeadSHA, head):
 		return fmt.Errorf("the checkout is at %s, not at %s", co.HeadSHA, head)
+	}
+	return nil
+}
+
+// verifyClean is VerifyCheckout plus a cleanliness check that does not depend on
+// the user's or the repository's git configuration: VerifyCheckout reads plain
+// `git status`, which status.showUntrackedFiles=no turns blind to untracked
+// source. Untracked and ignored files all count, as they do for Release.
+func (s *ResumeStep) verifyClean(ctx context.Context, in ResumeStepInput, wt *git.BranchWorktree) (git.VerifiedCheckout, error) {
+	co, err := s.checker().VerifyCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch)
+	if err != nil {
+		return co, err
+	}
+	out, err := s.gitRun(ctx, wt.Path(), "status", "--porcelain=v1", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none")
+	switch {
+	case err != nil:
+		return co, fmt.Errorf("read the checkout status: %w", err)
+	case strings.TrimSpace(out) != "":
+		return co, errors.New("the checkout holds staged, modified, untracked or ignored files")
+	}
+	return co, nil
+}
+
+// writersStopped reports whether a failed harness call proves that none of its
+// processes can still write in the worktree: it never started (skipped for a
+// paused provider), or it failed with a verified quota whose output pipes were
+// reaped. Everything else (cancellation, a timeout, abandoned pipes, a crash)
+// proves nothing, since the harness only kills its direct child.
+func writersStopped(err error) bool {
+	if errors.Is(err, errProviderPaused) {
+		return true
+	}
+	qe, ok := runner.AsQuotaError(err)
+	return ok && !qe.Unreaped
+}
+
+// preservedRefPrefix is the namespace of local refs the host never deletes.
+const preservedRefPrefix = "refs/dumb-factory/preserved/"
+
+// saveFixRef gives exactly the fix commit its own local ref and verifies it, in
+// a bounded context independent of ctx so a cancellation cannot leave the commit
+// without it. Release saves the commits of the checkout and reports one ref, but
+// after an amend or a rebase that is not necessarily the fix commit.
+func (s *ResumeStep) saveFixRef(fixSHA string) (string, error) {
+	ctx, cancel := hostcmd.CleanupContext()
+	defer cancel()
+	ref := preservedRefPrefix + "resume-fix-" + fixSHA
+	if _, err := s.gitRun(ctx, s.RepoRoot, "update-ref", ref, fixSHA); err != nil {
+		return "", fmt.Errorf("save the fix commit under a ref: %w", err)
+	}
+	return ref, s.verifyRef(ctx, ref, fixSHA)
+}
+
+// verifyRef checks that ref resolves to exactly sha.
+func (s *ResumeStep) verifyRef(ctx context.Context, ref, sha string) error {
+	got, err := s.checker().ResolveCommit(ctx, s.RepoRoot, ref)
+	switch {
+	case err != nil:
+		return fmt.Errorf("read the ref of the fix commit: %w", err)
+	case !strings.EqualFold(got, sha):
+		return fmt.Errorf("the ref of the fix commit points at %s, not at %s", got, sha)
 	}
 	return nil
 }
@@ -332,8 +411,9 @@ func (s *ResumeStep) strict(ctx context.Context, in ResumeStepInput, wt *git.Bra
 // started changed nothing). interrupted tells the call so. Without WaitProvider
 // a quota stops the step. After each wait the authorization and the checkout are
 // revalidated before the harness starts again.
-func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in ResumeStepInput, wt *git.BranchWorktree,
+func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in ResumeStepInput,
 	res *ResumeStepResult, provider, role string, call func(ctx context.Context, interrupted bool) error,
+	verify func(ctx context.Context) error,
 ) bool {
 	interrupted := false
 	for {
@@ -342,12 +422,18 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		switch {
 		case err == nil:
 			return true
+		case !writersStopped(err):
+			// Nothing is retried, read or removed while a writer may run.
+			res.writersMayRun = true
+			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+			} else {
+				logger.Error("resumed harness call failed", "role", role, "err", err)
+				res.stop(ResumeStepFailed, ResumeStepHarness, err)
+			}
+			return false
 		case ctx.Err() != nil || errors.Is(err, context.Canceled):
 			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
-			return false
-		case !isQuotaPause(err):
-			logger.Error("resumed harness call failed", "role", role, "err", err)
-			res.stop(ResumeStepFailed, ResumeStepHarness, err)
 			return false
 		case s.WaitProvider == nil:
 			logger.Warn("resumed step stopped by provider quota; nothing is reported or escalated", "provider", provider, "role", role)
@@ -365,9 +451,7 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			res.stopFor(ctx, err)
 			return false
 		}
-		// Partial edits are expected after an interrupted fix; the checkout must
-		// still be this branch at the reviewed head or a descendant of it.
-		if err := s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, in.Decision.HeadSHA); err != nil {
+		if err := verify(ctx); err != nil {
 			res.stop(ResumeStepRefused, ResumeStepCheckout, err)
 			return false
 		}
@@ -388,7 +472,7 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 	}
 	prompt := buildReviewFixPrompt(workflow, in.Branch, in.PRURL, d.Round, d.MaxRounds, d.Review)
 	var resp *runner.CoderResult
-	ok := s.harness(ctx, logger, in, wt, res, s.CoderProvider, roleFix, func(ctx context.Context, interrupted bool) error {
+	ok := s.harness(ctx, logger, in, res, s.CoderProvider, roleFix, func(ctx context.Context, interrupted bool) error {
 		p := prompt
 		if interrupted {
 			p += reviewFixResume(d.HeadSHA)
@@ -396,6 +480,10 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		var err error
 		resp, err = s.NewCoder(d.Round).Run(ctx, p, wt.Path())
 		return err
+	}, func(ctx context.Context) error {
+		// Partial edits are expected after an interrupted fix; the checkout must
+		// still be this branch at the reviewed head or a descendant of it.
+		return s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA)
 	})
 	if !ok {
 		return
@@ -413,14 +501,21 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 		res.stop(ResumeStepFailed, ResumeStepBadResult, err)
 		return
 	}
-	// The fix commit only counts for a pull request that is still the authorized
-	// one; it stays unpublished and is saved under a ref either way.
-	if err := s.authorize(ctx, logger, in, resumeFinalReads); err != nil {
-		res.stopFor(ctx, err)
-		res.FixSHA = fixSHA
+	// The commit gets its own exact ref before anything else can fail, so a
+	// refusal or a cancellation below still leaves it reachable and reported.
+	res.FixSHA = fixSHA
+	ref, err := s.saveFixRef(fixSHA)
+	if err != nil {
+		res.stop(ResumeStepFailed, ResumeStepNotRetained, err)
 		return
 	}
-	res.FixSHA = fixSHA
+	res.PreservedRef = ref
+	// The fix commit only counts for a pull request that is still the authorized
+	// one; it stays unpublished either way.
+	if err := s.authorize(ctx, logger, in, resumeFinalReads); err != nil {
+		res.stopFor(ctx, err)
+		return
+	}
 	res.Outcome = ResumeStepDone
 }
 
@@ -430,7 +525,7 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 // mark and leaves no conflict marker.
 func (s *ResumeStep) verifyFix(ctx context.Context, in ResumeStepInput, wt *git.BranchWorktree) (string, error) {
 	head := in.Decision.HeadSHA
-	co, err := s.checker().VerifyCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch)
+	co, err := s.verifyClean(ctx, in, wt)
 	if err != nil {
 		return "", err
 	}
@@ -473,10 +568,14 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 		return
 	}
 	var verdict *runner.ReviewResult
-	ok := s.harness(ctx, logger, in, wt, res, provider, roleReview, func(ctx context.Context, _ bool) error {
+	ok := s.harness(ctx, logger, in, res, provider, roleReview, func(ctx context.Context, _ bool) error {
 		var err error
 		verdict, err = s.NewReviewer(d.Round).Review(ctx, prompt, wt.Path())
 		return err
+	}, func(ctx context.Context) error {
+		// A read-only review has no partial work: every retry needs the exact,
+		// clean authorized head.
+		return s.strict(ctx, in, wt, d.HeadSHA)
 	})
 	if !ok {
 		return
@@ -501,29 +600,38 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	res.Outcome = ResumeStepDone
 }
 
-// release gives the worktree back with the non-forcing Release and records its
-// diagnostics. A done fix needs a ref that holds exactly the fix commit.
-func (s *ResumeStep) release(ctx context.Context, logger *slog.Logger, wt *git.BranchWorktree, res *ResumeStepResult) {
+// release gives the worktree back with the non-forcing Release, after every
+// writer stopped, and records its diagnostics. A step whose checkout was kept
+// is not done, and a done fix needs its exact ref.
+func (s *ResumeStep) release(_ context.Context, logger *slog.Logger, wt *git.BranchWorktree, res *ResumeStepResult) {
 	ref, err := wt.Release()
 	if err != nil {
 		res.attach(err)
 		logger.Warn("worktree kept after the resumed step", "err", err)
 	}
-	if ref != "" {
-		res.PreservedRef = ref
+	if res.FixSHA == "" {
+		if ref != "" {
+			res.PreservedRef = ref
+		}
+		if res.Retained != nil && res.Retained.PreservedRef != "" {
+			res.PreservedRef = res.Retained.PreservedRef
+		}
 	}
-	if res.Retained != nil && res.Retained.PreservedRef != "" {
-		res.PreservedRef = res.Retained.PreservedRef
-	}
-	if res.FixSHA == "" || res.Outcome != ResumeStepDone {
+	if res.Outcome != ResumeStepDone {
 		return
 	}
-	got := ""
-	if res.PreservedRef != "" {
-		got, err = s.checker().ResolveCommit(ctx, s.RepoRoot, res.PreservedRef)
+	if res.Retained != nil {
+		// Ignored or hidden files, an unproven registration: the checkout is
+		// ambiguous work for a person, so nothing is finished or checkpointed.
+		res.stop(ResumeStepFailed, ResumeStepNotRetained, errors.New("the checkout was kept for manual recovery"))
+		return
 	}
-	if res.PreservedRef == "" || err != nil || !strings.EqualFold(got, res.FixSHA) {
-		res.stop(ResumeStepFailed, ResumeStepNotRetained, errors.New("no local ref holds the fix commit"))
+	if res.FixSHA != "" {
+		cctx, cancel := hostcmd.CleanupContext()
+		defer cancel()
+		if err := s.verifyRef(cctx, res.PreservedRef, res.FixSHA); err != nil {
+			res.stop(ResumeStepFailed, ResumeStepNotRetained, err)
+		}
 	}
 }
 

@@ -3,7 +3,9 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -606,11 +608,14 @@ func TestResumeStepCancellation(t *testing.T) {
 		})
 		res := f.run(ctx)
 		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
-		// The committed work is saved even though the context is gone.
-		if res.PreservedRef == "" || gitFixture(t, f.clone, "cat-file", "-t", res.PreservedRef) != "commit" {
-			t.Errorf("preserved ref %q", res.PreservedRef)
+		// A killed harness may have left a child writing: the checkout is kept
+		// untouched with the committed work in it, not released or removed.
+		if res.Retained == nil || res.Retained.Path != f.wtPath() || f.coder.calls() != 1 {
+			t.Fatalf("retained=%v calls=%d", res.Retained, f.coder.calls())
 		}
-		f.assertGone(f.wtPath())
+		if got := gitFixture(t, f.wtPath(), "log", "-1", "--format=%s"); got != "fix fix.txt" {
+			t.Errorf("the committed work changed: %q", got)
+		}
 		f.assertNothingPublished()
 	})
 	t.Run("while waiting with partial edits", func(t *testing.T) {
@@ -892,5 +897,201 @@ func TestIssueWorkerResumeStepUsesTheRealGate(t *testing.T) {
 	cfg2 := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "claude"}}
 	if (&issueWorker{cfg: cfg2}).resumeStep(discardLogger()).NewReviewer != nil {
 		t.Error("a reviewer exists without a configured reviewer")
+	}
+}
+
+// TestResumeStepRetainsWhenAWriterMayStillRun checks that a harness end that
+// does not prove its processes stopped never retries, reads or removes the
+// checkout, and that Close keeps it too.
+func TestResumeStepRetainsWhenAWriterMayStillRun(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err     error
+		outcome ResumeStepOutcome
+		reason  ResumeStepReason
+	}{
+		"timeout":        {context.DeadlineExceeded, ResumeStepFailed, ResumeStepHarness},
+		"crash":          {errors.New("claude exited after 2s"), ResumeStepFailed, ResumeStepHarness},
+		"abandoned pipe": {fmt.Errorf("claude exited: %w", exec.ErrWaitDelay), ResumeStepFailed, ResumeStepHarness},
+		"quota with a child holding the pipes": {
+			&runner.QuotaError{Provider: "claude", Role: "coder", Reason: runner.QuotaReasonUsageLimit, Unreaped: true},
+			ResumeStepFailed, ResumeStepHarness,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeStepFixture(t)
+			f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+				commitFix(t, dir, "fix.txt")
+				return nil, tc.err
+			})
+			res := f.run(context.Background())
+			wantOutcome(t, res, tc.outcome, tc.reason)
+			if res.Retained == nil || res.Retained.Path != f.wtPath() || res.Retained.Unproven {
+				t.Fatalf("retained = %v", res.Retained)
+			}
+			if f.coder.calls() != 1 || f.waits != 0 || f.auths != 1 || len(f.cp.done) != 0 {
+				t.Errorf("calls=%d waits=%d authorizations=%d done=%d; want no retry, wait or revalidation", f.coder.calls(), f.waits, f.auths, len(f.cp.done))
+			}
+			if res.FixSHA != "" {
+				t.Errorf("a fix was reported: %q", res.FixSHA)
+			}
+			if err := f.wm.Close(); !errors.Is(err, git.ErrWorktreeRetained) {
+				t.Errorf("Close = %v, want retention", err)
+			}
+			if got := gitFixture(t, f.wtPath(), "log", "-1", "--format=%s"); got != "fix fix.txt" {
+				t.Errorf("the checkout was touched: %q", got)
+			}
+			// Nothing replaces it, so a new attempt is refused too.
+			wantOutcome(t, f.run(context.Background()), ResumeStepRefused, ResumeStepCheckout)
+		})
+	}
+	t.Run("a reviewer is treated the same", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		f.in.Decision = f.reviewDecision(f.head)
+		f.reviewer.errs = []error{context.DeadlineExceeded}
+		f.reviewer.results = []*runner.ReviewResult{nil}
+		res := f.run(context.Background())
+		wantOutcome(t, res, ResumeStepFailed, ResumeStepHarness)
+		if res.Retained == nil || f.reviewer.calls != 1 {
+			t.Errorf("retained=%v calls=%d", res.Retained, f.reviewer.calls)
+		}
+	})
+}
+
+// TestResumeStepFixSavesTheExactCommitAfterAnAmend checks that the ref reported
+// for the fix is the fix commit itself, not the last commit Release saw in the
+// reflog of the checkout (here the commit before the amend).
+func TestResumeStepFixSavesTheExactCommitAfterAnAmend(t *testing.T) {
+	f := newResumeStepFixture(t)
+	var first string
+	f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+		commitFix(t, dir, "fix.txt")
+		first = gitFixture(t, dir, "rev-parse", "HEAD")
+		writeFixture(t, dir, "more.txt", "more\n")
+		gitFixture(t, dir, "add", "-A")
+		gitFixture(t, dir, "commit", "-q", "--amend", "-m", "fix amended")
+		return fixSuccess()
+	})
+	res := f.run(context.Background())
+	wantOutcome(t, res, ResumeStepDone, "")
+	if res.FixSHA == first {
+		t.Fatal("the amend did not change the commit")
+	}
+	if got := gitFixture(t, f.clone, "rev-parse", res.PreservedRef+"^{commit}"); got != res.FixSHA {
+		t.Errorf("ref %s = %s, want the amended commit %s", res.PreservedRef, got, res.FixSHA)
+	}
+	f.assertGone(f.wtPath())
+}
+
+// TestResumeStepIgnoresStatusConfigurationAndKeepsAmbiguousWork checks that the
+// cleanliness check does not depend on git configuration, and that a checkout
+// that holds files the host cannot prove safe is never finished or saved.
+func TestResumeStepIgnoresStatusConfigurationAndKeepsAmbiguousWork(t *testing.T) {
+	for name, tc := range map[string]struct {
+		config bool
+		work   func(t *testing.T, dir string)
+	}{
+		"untracked source hidden by status.showUntrackedFiles=no": {true, func(t *testing.T, dir string) {
+			writeFixture(t, dir, "hidden.go", "package hidden\n")
+		}},
+		"normal ignored file": {false, func(t *testing.T, dir string) {
+			writeFixture(t, dir, ".gitignore", "*.out\n")
+			commitFix(t, dir, "fix.txt")
+			writeFixture(t, dir, "build.out", "binary\n")
+		}},
+	} {
+		for _, action := range []ResumeAction{ResumeActionFix, ResumeActionReview} {
+			t.Run(name+"/"+string(action), func(t *testing.T) {
+				f := newResumeStepFixture(t)
+				if tc.config {
+					gitFixture(t, f.clone, "config", "status.showUntrackedFiles", "no")
+				}
+				leave := func(dir string) {
+					tc.work(t, dir)
+				}
+				if action == ResumeActionFix {
+					f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+						if !strings.Contains(name, "ignored") {
+							commitFix(t, dir, "fix.txt")
+						}
+						leave(dir)
+						return fixSuccess()
+					})
+				} else {
+					f.in.Decision = f.reviewDecision(f.head)
+					f.reviewer.results = []*runner.ReviewResult{approve()}
+					f.reviewer.onCall = func() { leave(f.wtPath()) }
+				}
+				res := f.run(context.Background())
+				wantOutcome(t, res, ResumeStepFailed, ResumeStepBadResult)
+				if res.Retained == nil || res.Retained.Path != f.wtPath() || len(f.cp.done) != 0 || res.Review != nil {
+					t.Fatalf("retained=%v done=%d review=%v; the ambiguous checkout must be kept and unreported", res.Retained, len(f.cp.done), res.Review)
+				}
+				if _, err := os.Stat(filepath.Join(f.wtPath(), map[bool]string{true: "hidden.go", false: "build.out"}[tc.config])); err != nil {
+					t.Errorf("the file was lost: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// TestResumeStepReviewRetryNeedsTheExactCleanHead checks that only a fix may
+// continue from partial work: a review that is interrupted again by a quota
+// needs the exact authorized head and a clean tree before it is repeated.
+func TestResumeStepReviewRetryNeedsTheExactCleanHead(t *testing.T) {
+	for name, dirty := range map[string]func(t *testing.T, dir string){
+		"a descendant commit": func(t *testing.T, dir string) { commitFix(t, dir, "sneaky.txt") },
+		"an untracked file":   func(t *testing.T, dir string) { writeFixture(t, dir, "partial.txt", "half\n") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeStepFixture(t)
+			f.in.Decision = f.reviewDecision(f.head)
+			f.reviewer.errs = []error{quotaErr(time.Time{}), nil}
+			f.reviewer.results = []*runner.ReviewResult{nil, approve()}
+			f.reviewer.onCall = func() {
+				if f.reviewer.calls == 1 {
+					dirty(t, f.wtPath())
+				}
+			}
+			res := f.run(context.Background())
+			wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckout)
+			// Dirty work stays in the checkout; a clean descendant commit is
+			// saved under a ref when the checkout is released.
+			if f.reviewer.calls != 1 || res.Retained == nil && res.PreservedRef == "" || len(f.cp.done) != 0 {
+				t.Errorf("reviewer calls=%d retained=%v ref=%q done=%d", f.reviewer.calls, res.Retained, res.PreservedRef, len(f.cp.done))
+			}
+		})
+	}
+}
+
+// TestResumeStepCancellationWhileSavingTheFixRef checks that a cancellation
+// during a read of the fix ref still reports the commit and its ref and ends
+// canceled, not failed, and that the ref survives it.
+func TestResumeStepCancellationWhileSavingTheFixRef(t *testing.T) {
+	for _, nth := range []int{1, 2} {
+		t.Run(fmt.Sprintf("read %d", nth), func(t *testing.T) {
+			f := newResumeStepFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			reads := 0
+			f.step.Git = func(c context.Context, dir string, args ...string) (string, error) {
+				if len(args) > 0 && args[0] == "rev-parse" && strings.HasPrefix(args[len(args)-1], preservedRefPrefix) {
+					if reads++; reads == nth {
+						cancel()
+					}
+				}
+				return githubOrigin(c, dir, args...)
+			}
+			f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+				commitFix(t, dir, "fix.txt")
+				return fixSuccess()
+			})
+			res := f.run(ctx)
+			wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+			if res.FixSHA == "" || res.PreservedRef == "" || len(f.cp.done) != 0 {
+				t.Fatalf("fix=%q ref=%q done=%d", res.FixSHA, res.PreservedRef, len(f.cp.done))
+			}
+			if got := gitFixture(t, f.clone, "rev-parse", res.PreservedRef+"^{commit}"); got != res.FixSHA {
+				t.Errorf("ref = %s, want %s", got, res.FixSHA)
+			}
+		})
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -327,5 +328,20 @@ EOF
 	res, err := coder.Run(context.Background(), "prompt", dir)
 	if err != nil || res.Summary != "documented the limit message" {
 		t.Fatalf("expected ordinary success, got res=%+v err=%v", res, err)
+	}
+}
+
+// TestDetectQuotaReportsUnreapedChildren checks that a quota failure whose
+// harness left a child holding the output pipes says so: something may still
+// write in the working directory.
+func TestDetectQuotaReportsUnreapedChildren(t *testing.T) {
+	now := time.Date(2026, time.December, 16, 21, 37, 0, 0, time.UTC)
+	run := claudeRun(redactedClaudeLimitEnvelope, quotaSignal{})
+	if qe := detectQuota(ProviderClaude, "coder", run, now); qe == nil || qe.Unreaped {
+		t.Fatalf("clean exit: %+v", qe)
+	}
+	run.runErr = fmt.Errorf("wait: %w", exec.ErrWaitDelay)
+	if qe := detectQuota(ProviderClaude, "coder", run, now); qe == nil || !qe.Unreaped {
+		t.Fatalf("abandoned pipes: %+v", qe)
 	}
 }
