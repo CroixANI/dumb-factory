@@ -97,6 +97,14 @@ func TestCheckResumeEligibilityRefusals(t *testing.T) {
 		{"author is someone else", func(c *ResumeCandidate) { c.Evidence.Author = other }, ResumeRefusedAuthor, "author"},
 		{"author is a bot with the viewer login", func(c *ResumeCandidate) { c.Evidence.Author.Type = "Bot" }, ResumeRefusedAuthor, "author"},
 		{"author differs by case", func(c *ResumeCandidate) { c.Evidence.Author.Login = "Factory-Bot" }, ResumeRefusedAuthor, "author"},
+		{"viewer and author both without a type", func(c *ResumeCandidate) {
+			c.Evidence.Viewer.Type, c.Evidence.Author.Type = "", ""
+		}, ResumeRefusedAuthor, "not identified"},
+		{"viewer and author both without a login", func(c *ResumeCandidate) {
+			c.Evidence.Viewer.Login, c.Evidence.Author.Login = "", ""
+		}, ResumeRefusedAuthor, "not identified"},
+		{"viewer without a type only", func(c *ResumeCandidate) { c.Evidence.Viewer.Type = "" }, ResumeRefusedAuthor, "not identified"},
+		{"author without a login only", func(c *ResumeCandidate) { c.Evidence.Author.Login = "" }, ResumeRefusedAuthor, "author is not"},
 		{"no attribution label", func(c *ResumeCandidate) { c.Evidence.Labels = []string{"enhancement"} }, ResumeRefusedAttribution, "no agent"},
 		{"blank attribution provider", func(c *ResumeCandidate) { c.Evidence.Labels = []string{"agent:"} }, ResumeRefusedAttribution, "no agent"},
 		{"two providers", func(c *ResumeCandidate) { c.Evidence.Labels = []string{"agent:claude", "agent:codex"} }, ResumeRefusedAttribution, "several"},
@@ -106,6 +114,13 @@ func TestCheckResumeEligibilityRefusals(t *testing.T) {
 		{"claim for another branch", func(c *ResumeCandidate) { c.Claim.HeadRef = "feat/issue-4-y" }, ResumeRefusedClaim, "branch"},
 		{"claim read at another head", func(c *ResumeCandidate) { c.Claim.HeadSHA = strings.Repeat("b", 40) }, ResumeRefusedHeadChanged, "claim"},
 		{"claim without an issue", func(c *ResumeCandidate) { c.Claim.IssueNumber = 0 }, ResumeRefusedClaim, "issue"},
+		{"claim without a head", func(c *ResumeCandidate) { c.Claim.HeadSHA = "" }, ResumeRefusedHeadChanged, "missing"},
+		{"claim with a short head", func(c *ResumeCandidate) { c.Claim.HeadSHA = resumeHead[:7] }, ResumeRefusedHeadChanged, "not a full commit"},
+		{"claim with a non-hex head", func(c *ResumeCandidate) { c.Claim.HeadSHA = strings.Repeat("z", 40) }, ResumeRefusedHeadChanged, "not a full commit"},
+		{"claim without a URL", func(c *ResumeCandidate) { c.Claim.PRURL = "" }, ResumeRefusedClaim, "URL"},
+		{"claim URL for another pull request", func(c *ResumeCandidate) { c.Claim.PRURL = "https://github.com/o/r/pull/8" }, ResumeRefusedClaim, "URL"},
+		{"claim URL for another repository", func(c *ResumeCandidate) { c.Claim.PRURL = "https://github.com/x/y/pull/7" }, ResumeRefusedClaim, "URL"},
+		{"claim URL that is not a pull request", func(c *ResumeCandidate) { c.Claim.PRURL = "https://github.com/o/r/issues/7" }, ResumeRefusedClaim, "URL"},
 		{"human hold", func(c *ResumeCandidate) { c.Evidence.Labels = append(c.Evidence.Labels, "needs-human-review") }, ResumeRefusedHumanHold, "needs-human-review"},
 		{"human hold in other case", func(c *ResumeCandidate) { c.Evidence.Labels = append(c.Evidence.Labels, "Needs-Human-Review") }, ResumeRefusedHumanHold, "needs-human-review"},
 		{"automation stopped", func(c *ResumeCandidate) { c.Evidence.Labels = append(c.Evidence.Labels, "automation-stopped") }, ResumeRefusedAutomationStopped, "technical handoff"},
@@ -347,5 +362,42 @@ func TestResumeEligibilityDoesNotChangeOrdinaryHolds(t *testing.T) {
 	}
 	if automationHeld(github.PREligibilityEvidence{Labels: []string{"agent:claude"}}) {
 		t.Error("attribution label holds automation")
+	}
+}
+
+// TestResumeClaimMustBeCompleteAndMatchTheObservedHead pins that a partial
+// nonzero claim is never eligible, and that only a zero claim reads as
+// "not verified".
+func TestResumeClaimMustBeCompleteAndMatchTheObservedHead(t *testing.T) {
+	good := resumeCandidate().Claim
+	for name, claim := range map[string]github.PRIssueClaim{
+		"all but the head": {Repo: good.Repo, PRNumber: good.PRNumber, PRURL: good.PRURL, HeadRef: good.HeadRef, IssueNumber: good.IssueNumber},
+		"only the head":    {HeadSHA: good.HeadSHA},
+		"only the issue":   {IssueNumber: good.IssueNumber},
+	} {
+		c := resumeCandidate()
+		c.Claim = claim
+		got := CheckResumeEligibility(c)
+		if got.Eligible() {
+			t.Errorf("%s: partial claim is eligible", name)
+		}
+		for _, r := range got.Refusals {
+			if r.Code == ResumeRefusedClaim && strings.Contains(r.Detail, "not verified") {
+				t.Errorf("%s: a partial claim reads as the zero claim: %+v", name, r)
+			}
+		}
+	}
+	c := resumeCandidate()
+	c.Claim = github.PRIssueClaim{}
+	got := CheckResumeEligibility(c)
+	if codes := refusalCodes(got); !reflect.DeepEqual(codes, []ResumeRefusalCode{ResumeRefusedClaim}) ||
+		got.Refusals[0].Detail != "issue claim is not verified" {
+		t.Fatalf("zero claim refusals = %+v", got.Refusals)
+	}
+	// The claim head is compared with the observed head ignoring case.
+	c = resumeCandidate()
+	c.Claim.HeadSHA = strings.ToUpper(resumeHead)
+	if got := CheckResumeEligibility(c); !got.Eligible() {
+		t.Fatalf("upper-case claim head refused: %+v", got.Refusals)
 	}
 }

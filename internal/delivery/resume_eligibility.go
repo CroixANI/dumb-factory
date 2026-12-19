@@ -158,19 +158,29 @@ func CheckResumeEligibility(c ResumeCandidate) ResumeEligibility {
 		refuse(ResumeRefusedBranch, "head branch is not a plain publishable branch name")
 	}
 
-	switch want := strings.ToLower(c.Head); {
+	// A zero claim is refused below as unverified. Any other claim must carry
+	// a full head of its own, so a partial claim cannot pass unchecked.
+	cl := c.Claim
+	claimed := cl != (github.PRIssueClaim{})
+	want := strings.ToLower(c.Head)
+	switch {
 	case !git.IsCommitID(want):
 		refuse(ResumeRefusedHeadChanged, "expected head is not a full commit")
-	default:
-		if ev.HeadSHA != want {
-			refuse(ResumeRefusedHeadChanged, "head moved since it was observed")
-		}
-		if c.Claim.HeadSHA != "" && strings.ToLower(c.Claim.HeadSHA) != want {
-			refuse(ResumeRefusedHeadChanged, "issue claim was verified at another head")
-		}
+	case strings.ToLower(ev.HeadSHA) != want:
+		refuse(ResumeRefusedHeadChanged, "head moved since it was observed")
+	}
+	switch claimHead := strings.ToLower(cl.HeadSHA); {
+	case !claimed:
+	case !git.IsCommitID(claimHead):
+		refuse(ResumeRefusedHeadChanged, "issue claim head is missing or not a full commit")
+	case git.IsCommitID(want) && claimHead != want:
+		refuse(ResumeRefusedHeadChanged, "issue claim was verified at another head")
 	}
 
-	if ev.Viewer.Login == "" || ev.Author != ev.Viewer {
+	switch {
+	case ev.Viewer.Login == "" || ev.Viewer.Type == "":
+		refuse(ResumeRefusedAuthor, "authenticated account is not identified")
+	case ev.Author != ev.Viewer:
 		refuse(ResumeRefusedAuthor, "author is not the authenticated account")
 	}
 	switch providers := agentProviders(ev.Labels); {
@@ -180,12 +190,13 @@ func CheckResumeEligibility(c ResumeCandidate) ResumeEligibility {
 		refuse(ResumeRefusedAttribution, "several agent attribution labels")
 	}
 
-	cl := c.Claim
 	switch {
-	case cl == (github.PRIssueClaim{}):
+	case !claimed:
 		refuse(ResumeRefusedClaim, "issue claim is not verified")
 	case !strings.EqualFold(cl.Repo, c.Repo) || cl.PRNumber != c.Number:
 		refuse(ResumeRefusedClaim, "issue claim is for another repository or pull request")
+	case !matchesIdlePR(c.Repo, c.Number, cl.PRURL):
+		refuse(ResumeRefusedClaim, "issue claim URL does not name the pull request")
 	case cl.HeadRef != ev.HeadRef:
 		refuse(ResumeRefusedClaim, "issue claim names another branch")
 	case cl.IssueNumber <= 0:
