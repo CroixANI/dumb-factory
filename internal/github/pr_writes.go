@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"time"
 )
 
 // EscalationLabelColor is the color used when creating labels through
@@ -21,12 +22,24 @@ type PRLabel struct {
 	Description string
 }
 
-// CommentPR posts body as a comment on the pull request prURL.
+// CommentPR posts body as a comment on the pull request prURL. The post is
+// never retried. When gh reports an error while ctx is still active, one
+// bounded read (confirmCommentPosted) decides whether the comment landed
+// anyway; only unique, exact, unedited evidence by the authenticated viewer
+// inside the attempt window turns the error into success. Anything else,
+// including an unreadable result and cancellation, returns the original error.
 func (c *Client) CommentPR(ctx context.Context, repo, prURL, body string) error {
-	if _, err := c.run(ctx, "pr", "comment", prURL, "--repo", repo, "--body", body); err != nil {
-		return fmt.Errorf("gh pr comment %s: %w", prURL, err)
+	started := time.Now()
+	_, err := c.run(ctx, "pr", "comment", prURL, "--repo", repo, "--body", body)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if ctx.Err() == nil {
+		if ok, _ := c.confirmCommentPosted(ctx, repo, prURL, body, started, time.Now()); ok && ctx.Err() == nil {
+			return nil
+		}
+	}
+	return fmt.Errorf("gh pr comment %s: %w", prURL, err)
 }
 
 // ReadyPR promotes the Draft pull request prURL to Ready for Review.
