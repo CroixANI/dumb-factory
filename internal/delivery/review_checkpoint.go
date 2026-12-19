@@ -21,6 +21,15 @@ import (
 // fixStarted and pushIntent). A confirmed Ready, merge or closure retires the
 // record.
 //
+// A conflict repair push of the review's own gate (gateConflicts) is tracked
+// the same way, apart from Developer fix pushes (see repairHook): its intent is
+// the pending effect repairKey(previous, head), saved right before the push,
+// and the exact success of the push pinned to head confirms it. The repair
+// never moves the record's phase, verdict or head: an approval stays bound to
+// the head it was given for, and only the next verified round start replaces
+// them. Before the first round the intent creates the record at the head the
+// pull request held.
+//
 // Every record is marked Interim. Labels and promotion are not tracked yet, so
 // a record cannot tell a missing write from a completed one and never
 // authorizes an automatic replay.
@@ -251,6 +260,82 @@ func (c *reviewCheckpoint) pushed(ctx context.Context, p *pendingPush, head stri
 	}
 }
 
+// repairKey names the push of a conflict repair. It differs from pushKey, so a
+// repair is never mistaken for the push of a Developer fix.
+func repairKey(previous, head string) string { return "repair:" + previous + ":" + head }
+
+// repairHook returns the hook of one conflict gate of round, or nil without a
+// checkpoint. Each push of the gate saves its intent first and, after the exact
+// success of the push pinned to the intended head, its confirmation. The
+// record then no longer describes the head the factory holds, so nothing is
+// marked for it until the next verified round start.
+func (c *reviewCheckpoint) repairHook(round, maxRounds int) repairPushHook {
+	if c == nil {
+		return nil
+	}
+	return func(ctx context.Context, previous, head string) func(context.Context, string, error) {
+		p := c.repairIntent(ctx, round, maxRounds, previous, head)
+		if p == nil {
+			return nil
+		}
+		return func(ctx context.Context, pushed string, err error) {
+			c.pushed(ctx, p, pushed, err)
+			c.superseded = true
+		}
+	}
+}
+
+// repairIntent saves the intent to push the verified local head over previous,
+// the head the pull request holds. The intent is the pending push effect
+// repairKey(previous, head) of the current record and changes nothing else: the
+// phase, verdict and head stay, so an approval of the old head is never
+// carried over to the new one. Before the first round there is no record yet,
+// so it is created in the review phase at previous, with no reviewer started.
+// The effect belongs to the record's round, which is the round of the last fix
+// when the gate runs before the next one. previous must continue the chain the
+// record knows (tip); anything else, heads that are no new commits and a
+// failed save stop recording and leave the push to run unrecorded, once.
+func (c *reviewCheckpoint) repairIntent(ctx context.Context, round, maxRounds int, previous, head string) *pendingPush {
+	if c.disabled {
+		return nil
+	}
+	if ctx.Err() != nil {
+		c.disabled = true
+		return nil
+	}
+	previous, head = strings.ToLower(previous), strings.ToLower(head)
+	if !git.IsCommitID(previous) || !git.IsCommitID(head) || previous == head {
+		c.stop(unrecordedRepair, reasonRepairHeads)
+		return nil
+	}
+	rec := c.rec
+	if rec.Revision == 0 {
+		rec = store.ReviewRecord{HeadSHA: previous, Round: round, MaxRounds: maxRounds, Phase: store.ReviewPhaseReview}
+	} else if previous != c.tip() {
+		c.stop(unrecordedRepair, reasonRepairChain)
+		return nil
+	}
+	rec.Effects = append(c.carried(rec.Round), store.ReviewEffect{
+		Key: repairKey(previous, head), Kind: store.ReviewEffectPush, State: store.ReviewEffectPending, Round: rec.Round, HeadSHA: previous, Target: head,
+	})
+	if c.save(rec); c.disabled {
+		return nil
+	}
+	return &pendingPush{key: repairKey(previous, head), fix: head}
+}
+
+// tip is the head the pull request holds according to the record: the record's
+// head, moved by every confirmed push after it in order.
+func (c *reviewCheckpoint) tip() string {
+	tip := c.rec.HeadSHA
+	for _, e := range c.rec.Effects {
+		if e.Kind == store.ReviewEffectPush && e.State == store.ReviewEffectConfirmed {
+			tip = e.Target
+		}
+	}
+	return tip
+}
+
 // carried returns the effects of the record this run saved for round. A round
 // repeated on a new head after a conflict repair keeps them: within a round an
 // effect is never dropped. A new round starts without effects.
@@ -334,8 +419,12 @@ const (
 	reasonPushFailed  = "the push failed or its outcome is unknown"
 	reasonPushResult  = "the push did not report the recorded commit"
 
-	unrecordedFix   = "review checkpointing disabled for this run; the review fix is not recorded"
-	unconfirmedPush = "review checkpointing disabled for this run; a push stays unconfirmed in the record"
+	reasonRepairHeads = "the repair does not name a new verified commit over a verified head"
+	reasonRepairChain = "the repair does not continue the head the record knows"
+
+	unrecordedFix    = "review checkpointing disabled for this run; the review fix is not recorded"
+	unrecordedRepair = "review checkpointing disabled for this run; the conflict repair is not recorded"
+	unconfirmedPush  = "review checkpointing disabled for this run; a push stays unconfirmed in the record"
 )
 
 // pendingComment is a comment whose intent was saved before it is posted.

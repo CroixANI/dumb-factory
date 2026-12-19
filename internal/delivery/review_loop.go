@@ -295,6 +295,10 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 	if l.conflicts == nil {
 		return false, 0, true
 	}
+	// The repairer is shared with merge monitoring and conflict resume, which
+	// record nothing: the checkpoint sees its pushes only inside this gate.
+	l.conflicts.onPush = l.checkpoint.repairHook(round, maxRounds)
+	defer func() { l.conflicts.onPush = nil }()
 	switch l.conflicts.ensureClean(ctx, nil) {
 	case gateClean:
 		return false, 0, true

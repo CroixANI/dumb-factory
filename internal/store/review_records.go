@@ -60,7 +60,7 @@ import (
 // A writer that does not track every external effect yet marks its records
 // Interim. They say that a review started, produced a verdict or began a fix,
 // and may name the review and escalation comments and the push of a fix
-// commit, but never that a label or promotion did or did not happen, so
+// commit or of a conflict repair, but never that a label or promotion did or did not happen, so
 // ReplayEligible is false and a later owner must not act on them without a
 // person.
 const (

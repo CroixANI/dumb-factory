@@ -148,6 +148,9 @@ type conflictRepairer struct {
 	// deferPush makes the next repair of a published branch wait for that
 	// recheck before pushing. It is set once a repair resumed after a pause.
 	deferPush bool
+	// onPush, when non-nil, brackets each push of a verified resolution; see
+	// repairPushHook. Only a review gate sets it, for the length of that gate.
+	onPush repairPushHook
 
 	// syncMain refreshes origin/main (git.SyncOriginMain).
 	syncMain func(ctx context.Context, workDir string) error
@@ -478,12 +481,26 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	return r.pushResolution(ctx, logger, mc.HeadSHA, co.HeadSHA)
 }
 
+// repairPushHook observes the push of a conflict resolution. It is called after
+// the published head was admitted and right before the push, with the head the
+// PR holds and the verified local head the push is pinned to, and returns the
+// function that receives the result of that one push, or nil. It must not read
+// or write anything but its own records and never changes the push.
+type repairPushHook func(ctx context.Context, previous, head string) func(ctx context.Context, pushed string, err error)
+
 // pushResolution pushes the verified local head without force.
 func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logger, previous, head string) gateResult {
 	if res := r.verifyPublishedHead(ctx, previous); res != gateClean {
 		return res
 	}
+	var done func(context.Context, string, error)
+	if r.onPush != nil {
+		done = r.onPush(ctx, previous, head)
+	}
 	pushed, err := r.push(ctx, r.repo, r.workDir, r.branch, head, logger)
+	if done != nil {
+		done(ctx, pushed, err)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return gateCanceled
