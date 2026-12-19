@@ -188,8 +188,8 @@ var ErrBranchDiverged = errors.New("local branch diverged from origin")
 // creates) the local branch to the fetched remote head and checks it out in a
 // worktree at NamedWorktreePath(name). It never resets local commits: a local
 // branch that is not an ancestor of the remote head fails with
-// ErrBranchDiverged, and one checked out elsewhere fails with ErrBranchBusy.
-// It returns the worktree path and the checked-out commit. Callers validate
+// ErrBranchDiverged, and one checked out elsewhere, or being rebased or
+// bisected there, fails with ErrBranchBusy before any ref changes. It returns the worktree path and the checked-out commit. Callers validate
 // branch as a publishable branch name first.
 func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string) (string, string, error) {
 	if strings.TrimSpace(name) == "" {
@@ -202,7 +202,6 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 	if _, err := m.git(ctx, "check-ref-format", "--branch", branch); err != nil {
 		return "", "", fmt.Errorf("check branch name %q: %w", branch, err)
 	}
-	local := "refs/heads/" + branch
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -215,8 +214,14 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 		return "", "", err
 	}
 	path := m.NamedWorktreePath(name)
-	if _, busy := branchHolder(parseWorktreeList(list), local); busy {
-		return "", "", fmt.Errorf("%w: %s", ErrBranchBusy, branch)
+	// The branch must be free before any ref moves: also a worktree in the
+	// middle of a detached rebase or bisect started on it holds it.
+	holder, err := m.branchHolderLocked(ctx, parseWorktreeList(list), branch)
+	if err != nil {
+		return "", "", err
+	}
+	if holder != "" {
+		return "", "", fmt.Errorf("%w: %s is in use at %q", ErrBranchBusy, branch, holder)
 	}
 	if err := m.advanceBranchLocked(ctx, branch, remoteSHA); err != nil {
 		return "", "", err
@@ -311,7 +316,9 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 // the returned error reports what it did not simply remove:
 //   - a checkout that cannot be proven clean, or holds work, is kept together
 //     with the directories leading to it, and the error wraps
-//     ErrWorktreeRetained and names its path;
+//     ErrWorktreeRetained and names its path. One that was already retained
+//     (by Release, or by an add that failed) is kept without another attempt
+//     to remove it: only an explicit Release retries;
 //   - a clean checkout whose commits origin lacks is removed after those
 //     commits were saved under a local ref, and the error wraps
 //     ErrCommitsPreserved and names the ref.
@@ -329,6 +336,11 @@ func (m *WorktreeManager) Close() error {
 	var errs []error
 	var keep []string
 	for _, b := range m.sortedLeasesLocked() {
+		if b.retained != nil {
+			errs = append(errs, b.retained)
+			keep = append(keep, b.path)
+			continue
+		}
 		ref, err := b.releaseLocked(ctx)
 		switch {
 		case err != nil:
