@@ -55,11 +55,23 @@ const (
 )
 
 // ResumeRefusal is one specific reason. Detail is for operators and holds no
-// text taken from the pull request, only logins, counts and fixed wording.
+// text taken from the pull request, only logins, counts and fixed wording. Err
+// is the sanitized cause of a refusal of DecideResume that wraps another proof.
 type ResumeRefusal struct {
 	Code   ResumeRefusalCode
 	Detail string
+	Err    error
 }
+
+func (r ResumeRefusal) Error() string {
+	s := "resume refused (" + string(r.Code) + "): " + r.Detail
+	if r.Err != nil {
+		s += ": " + r.Err.Error()
+	}
+	return s
+}
+
+func (r ResumeRefusal) Unwrap() error { return r.Err }
 
 // ResumeEligibility is the verdict of CheckResumeEligibility. It lists every
 // refusal in a fixed order; it never authorizes an automation-stopped PR.
