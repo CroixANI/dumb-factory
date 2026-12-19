@@ -4,7 +4,7 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
 ## 1. Recovery evidence
 
-- [ ] 1.1 Add bounded GitHub history and eligibility reads. Test pagination, missing pages, ownership, forks, duplicate claims, holds, conflicts and unknown mergeability with fake gh responses.
+- [x] 1.1 Add bounded GitHub history and eligibility reads. Test pagination, missing pages, ownership, forks, duplicate claims, holds, conflicts and unknown mergeability with fake gh responses.
 - [ ] 1.2 Parse legacy review and escalation pairs. Test a sanitized #116 fixture, edited comments, mismatched SHAs, spoofed authors and exhausted rounds. Blocked by 1.1.
 - [ ] 1.3 Add versioned private per-PR records under repository ownership and document their lifetime. Test atomic replacement, corruption, isolation and retention with temporary directories. Blocked by the repository lock in progress-and-cost-dashboard.
 - [ ] 1.4 Record normal review phases, effect markers and confirmations. Inject failures around comments, pushes and promotion and verify ordinary review stays bounded. Blocked by 1.3.
