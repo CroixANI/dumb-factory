@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
-	"strconv"
 	"strings"
 
 	"dumb-factory/internal/config"
@@ -22,12 +21,6 @@ var (
 	ghRunner  = hostcmd.GH
 	gitRunner = hostcmd.Git
 )
-
-// pushRefspec uses a commit expression so Git cannot resolve the source as a
-// ref named after the SHA. The destination is updated without force.
-func pushRefspec(headSHA, branch string) string {
-	return headSHA + "^{commit}:" + git.BranchRef(branch)
-}
 
 // PublishOptions configures host-side git push and pull request creation after
 // a sandboxed coder finishes committing locally.
@@ -67,7 +60,7 @@ type PublishOptions struct {
 }
 
 // PublishPR validates the local branch committed by the coder, pushes it to
-// origin, and creates a pull request via gh (attaching Milestone and ensuring
+// origin (git.Checker.PushNewBranch), and creates a pull request via gh (attaching Milestone and ensuring
 // a "Closes #<N>" Development link).
 func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 	logger := opts.Logger
@@ -75,34 +68,12 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 		logger = slog.Default()
 	}
 
-	checkout, err := git.NewChecker(gitRunner).VerifyCheckout(ctx, opts.WorkDir, opts.Repo, opts.Branch)
+	checkout, err := git.NewChecker(gitRunner).PushNewBranch(ctx, opts.Repo, opts.WorkDir, opts.Branch, opts.ExpectedHead, logger)
 	if err != nil {
-		return "", fmt.Errorf("refusing to publish: %w", err)
+		return "", err
 	}
 	branch := checkout.Branch
 	head := checkout.HeadSHA
-	if opts.ExpectedHead != "" && !strings.EqualFold(head, opts.ExpectedHead) {
-		return "", fmt.Errorf("refusing to publish %q: expected head %s, found %s", branch, opts.ExpectedHead, head)
-	}
-
-	aheadRaw, err := gitRunner(ctx, opts.WorkDir, "rev-list", "--count", "refs/remotes/origin/main.."+head)
-	if err != nil {
-		return "", fmt.Errorf("check commits ahead of origin/main on %q: %w", branch, err)
-	}
-	ahead, err := strconv.Atoi(strings.TrimSpace(aheadRaw))
-	if err != nil || ahead < 1 {
-		return "", fmt.Errorf("branch %q has no commits ahead of origin/main", branch)
-	}
-
-	logger.Info("pushing branch from host", "branch", branch, "head", head, "commits_ahead", ahead)
-	if _, err := gitRunner(ctx, opts.WorkDir, "push", "origin", pushRefspec(head, branch)); err != nil {
-		return "", fmt.Errorf("git push origin %s: %w", branch, err)
-	}
-	// Git push -u only sets tracking for a local branch source. The pinned
-	// commit push updates the tracking ref, so associate the branch afterwards.
-	if _, err := gitRunner(ctx, opts.WorkDir, "branch", "--set-upstream-to=refs/remotes/origin/"+branch, branch); err != nil {
-		logger.Warn("could not set upstream for published branch", "branch", branch, "err", err)
-	}
 
 	gh := github.NewClient(ghRunner)
 	milestone := strings.TrimSpace(opts.Milestone)
@@ -310,46 +281,6 @@ func EnsurePRBody(coderBody, summary string, issueNumber int) string {
 		return fmt.Sprintf("Closes #%d", issueNumber)
 	}
 	return fmt.Sprintf("%s\n\nCloses #%d", body, issueNumber)
-}
-
-// PushBranch pushes new commits on an existing feature branch (for example,
-// review fixes committed by the coder) to origin. branch is required: it must
-// be the branch actually checked out in workDir, and origin must identify
-// repo. It refuses protected, detached, invalid or mismatched branches, a
-// dirty working tree and branches with no commits ahead of origin/<branch>.
-// If expectedHead is set, the checkout must match it. The returned SHA is
-// the verified commit sent in the explicit refspec.
-func PushBranch(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error) {
-	if logger == nil {
-		logger = slog.Default()
-	}
-	branch = strings.TrimSpace(branch)
-	if err := git.ValidateBranchName(branch); err != nil {
-		return "", fmt.Errorf("refusing to push: %w", err)
-	}
-	checkout, err := git.NewChecker(gitRunner).VerifyCheckout(ctx, workDir, repo, branch)
-	if err != nil {
-		return "", fmt.Errorf("refusing to push: %w", err)
-	}
-	head := checkout.HeadSHA
-	if expectedHead != "" && !strings.EqualFold(head, expectedHead) {
-		return "", fmt.Errorf("refusing to push %q: expected head %s, found %s", branch, expectedHead, head)
-	}
-
-	aheadRaw, err := gitRunner(ctx, workDir, "rev-list", "--count", "refs/remotes/origin/"+branch+".."+head)
-	if err != nil {
-		// origin/<branch> may be unknown locally; let git push decide.
-		logger.Debug("could not count commits ahead of remote branch; pushing anyway",
-			"branch", branch, "err", err)
-	} else if ahead, convErr := strconv.Atoi(strings.TrimSpace(aheadRaw)); convErr != nil || ahead < 1 {
-		return "", fmt.Errorf("branch %q has no new commits ahead of origin/%s", branch, branch)
-	}
-
-	logger.Info("pushing branch updates from host", "branch", branch, "head", head)
-	if _, err := gitRunner(ctx, workDir, "push", "origin", pushRefspec(head, branch)); err != nil {
-		return "", fmt.Errorf("git push origin %s: %w", branch, err)
-	}
-	return head, nil
 }
 
 // agentLabelPrefix prefixes the attribution label applied to PRs published

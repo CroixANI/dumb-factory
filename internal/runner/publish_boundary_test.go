@@ -68,7 +68,7 @@ func TestPublishPRRejectsForeignPushDestination(t *testing.T) {
 	}
 }
 
-func TestPublishAndPushPinVerifiedCommit(t *testing.T) {
+func TestPublishPRPinsVerifiedCommit(t *testing.T) {
 	dir, remote := gitFixture(t), t.TempDir()
 	ctx := context.Background()
 	git := func(workDir string, args ...string) string {
@@ -124,26 +124,5 @@ func TestPublishAndPushPinVerifiedCommit(t *testing.T) {
 	}
 	if got := git(dir, "rev-parse", "--symbolic-full-name", "@{upstream}"); got != "refs/remotes/origin/feat/x" {
 		t.Fatalf("upstream = %q", got)
-	}
-
-	if _, err := PushBranch(ctx, "o/r", dir, "feat/x", head, nil); err == nil || pushes != 1 {
-		t.Fatalf("moved repair head: err=%v pushes=%d", err, pushes)
-	}
-	fix := git(dir, "rev-parse", "HEAD")
-	pushed, err := PushBranch(ctx, "o/r", dir, "feat/x", "", nil)
-	if err != nil || pushed != fix || git(remote, "rev-parse", "refs/heads/feat/x") != fix || pushes != 2 || creates != 1 {
-		t.Fatalf("fix push returned %s, want %s: err=%v pushes=%d creates=%d", pushed, fix, err, pushes, creates)
-	}
-
-	git(dir, "checkout", "-qb", "external", fix+"^{commit}")
-	commit("external update")
-	external := git(dir, "rev-parse", "HEAD")
-	git(dir, "push", "origin", "refs/heads/external:refs/heads/feat/x")
-	git(dir, "checkout", "-q", "feat/x")
-	if pushed, err := PushBranch(ctx, "o/r", dir, "feat/x", "", nil); err == nil || pushed != "" || pushes != 3 {
-		t.Fatalf("diverged push returned %q, err=%v, pushes=%d", pushed, err, pushes)
-	}
-	if got := git(remote, "rev-parse", "refs/heads/feat/x"); got != external {
-		t.Fatalf("non-fast-forward update changed remote head from %s to %s", external, got)
 	}
 }

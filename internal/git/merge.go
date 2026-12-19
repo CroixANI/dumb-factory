@@ -15,7 +15,8 @@ import (
 // hostcmd.Git is the bounded, cancellable production runner.
 type Runner func(ctx context.Context, workDir string, args ...string) (string, error)
 
-// Checker runs local, read-only git checks through an injected Runner. It
+// Checker runs local git checks, and the two verified branch pushes in
+// push.go, through an injected Runner. It
 // holds no mutable state, so independent Checkers, and one Checker used by
 // several goroutines, never share fakes or results.
 type Checker struct {
