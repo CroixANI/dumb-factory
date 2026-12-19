@@ -143,10 +143,10 @@ func realRepairer(t *testing.T, dir, branch, prURL string, coder runner.Coder, p
 	if prURL != "" {
 		r.expectedHead = gitFixture(t, dir, "rev-parse", "HEAD")
 	}
-	r.snapshot = func(_ context.Context, _, url string) (runner.PRSnapshot, error) {
+	r.snapshot = func(_ context.Context, _, url string) (github.PRSnapshot, error) {
 		s := snap("CONFLICTING", "OPEN", r.expectedHead)
 		s.URL = url
-		_, s.Number, _ = runner.ParsePRURL(url)
+		_, s.Number, _ = github.ParsePRURL(url)
 		s.HeadRefName = branch
 		return s, nil
 	}

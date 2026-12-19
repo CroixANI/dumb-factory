@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
 
@@ -176,8 +177,8 @@ type conflictRepairer struct {
 	// Nil skips the check.
 	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
 	// snapshot reads the published PR just before writes and after pauses
-	// (runner.FetchPRSnapshot).
-	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// (github.FetchPRSnapshot).
+	snapshot func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	// revalidate rechecks after a pause that an unpublished repair may
 	// continue (issue or milestone ownership and eligibility). An error
 	// wrapping errImplementationStale stops the repair; other errors are
@@ -375,8 +376,8 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 // verified local commit. A successful read is never repeated, so an admission
 // denial is final.
 func readPRBeforeWrite(ctx context.Context, logger *slog.Logger, pr publishedPR,
-	read func(context.Context, string, string) (runner.PRSnapshot, error), sleep func(context.Context, time.Duration) error,
-) (runner.PRSnapshot, error) {
+	read func(context.Context, string, string) (github.PRSnapshot, error), sleep func(context.Context, time.Duration) error,
+) (github.PRSnapshot, error) {
 	for attempt := 0; ; attempt++ {
 		snap, err := readPRSnapshot(ctx, pr, read)
 		if err == nil || ctx.Err() != nil || attempt == len(previousHeadRetryDelays) {
@@ -719,7 +720,7 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 		push:             runner.PushBranch,
 		newCoder:         newCoder,
 		verifyRepair:     runner.VerifyRepairCheckout,
-		snapshot:         runner.FetchPRSnapshot,
+		snapshot:         github.FetchPRSnapshot,
 	}
 }
 
@@ -740,14 +741,14 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 // prWrites are the GitHub operations behind an escalation; tests substitute
 // fakes.
 type prWrites struct {
-	snapshot func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	snapshot func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	comment  func(ctx context.Context, repo, prURL, body string) error
 	// addLabel runs guard after the label exists and right before it is
 	// attached (runner.AddPRLabelIf).
 	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
 }
 
-var hostPRWrites = prWrites{snapshot: runner.FetchPRSnapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf}
+var hostPRWrites = prWrites{snapshot: github.FetchPRSnapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf}
 
 // escalate reports reason on prURL only while check admits the PR: before the
 // comment and, separately, right before the label is attached. It returns
@@ -775,7 +776,7 @@ func (w prWrites) escalate(ctx context.Context, logger *slog.Logger, repo, prURL
 }
 
 // admission rereads the PR on every call and requires admit to accept it.
-func (w prWrites) admission(repo, prURL string, admit func(runner.PRSnapshot) bool) func(context.Context) error {
+func (w prWrites) admission(repo, prURL string, admit func(github.PRSnapshot) bool) func(context.Context) error {
 	return func(ctx context.Context) error {
 		snap, err := w.snapshot(ctx, repo, prURL)
 		if err != nil {
@@ -791,9 +792,9 @@ func (w prWrites) admission(repo, prURL string, admit func(runner.PRSnapshot) bo
 // reportConflictWithAdmission escalates a confirmed conflict that admit still
 // accepts on a fresh snapshot before each write.
 func reportConflictWithAdmission(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
-	admit func(runner.PRSnapshot) bool,
+	admit func(github.PRSnapshot) bool,
 ) bool {
-	check := hostPRWrites.admission(repo, prURL, func(snap runner.PRSnapshot) bool {
+	check := hostPRWrites.admission(repo, prURL, func(snap github.PRSnapshot) bool {
 		return snap.Conflicting() && admit(snap)
 	})
 	return hostPRWrites.escalate(ctx, logger, repo, prURL, reason, check)

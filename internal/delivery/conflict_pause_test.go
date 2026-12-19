@@ -21,14 +21,14 @@ type pausedRepair struct {
 	env     *repairEnv
 	waits   []string
 	reads   int
-	snapFn  func(read int) (runner.PRSnapshot, error)
+	snapFn  func(read int) (github.PRSnapshot, error)
 	local   error
 	waitErr error
 }
 
 func newPausedRepair(e *repairEnv, prURL string) *pausedRepair {
 	p := &pausedRepair{conflictRepairer: e.repairer(prURL), env: e}
-	p.snapFn = func(int) (runner.PRSnapshot, error) { return e.snapshot(context.Background(), p.repo, p.prURL) }
+	p.snapFn = func(int) (github.PRSnapshot, error) { return e.snapshot(context.Background(), p.repo, p.prURL) }
 	p.provider = "claude"
 	p.waitProvider = func(ctx context.Context, provider string) error {
 		p.waits = append(p.waits, provider)
@@ -38,7 +38,7 @@ func newPausedRepair(e *repairEnv, prURL string) *pausedRepair {
 		}
 		return ctx.Err()
 	}
-	p.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+	p.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		p.reads++
 		e.log("snapshot")
 		return p.snapFn(p.reads)
@@ -172,30 +172,30 @@ func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 		ended  monitorOutcome
 	}{
 		{"PR merged", func(p *pausedRepair) {
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("UNKNOWN", "MERGED", publishedSHA(0)), nil }
+			p.snapFn = func(int) (github.PRSnapshot, error) { return snap("UNKNOWN", "MERGED", publishedSHA(0)), nil }
 		}, gateEnded, "", monitorMerged},
 		{"PR closed", func(p *pausedRepair) {
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("UNKNOWN", "CLOSED", publishedSHA(0)), nil }
+			p.snapFn = func(int) (github.PRSnapshot, error) { return snap("UNKNOWN", "CLOSED", publishedSHA(0)), nil }
 		}, gateEnded, "", monitorClosed},
 		{"unexpected head", func(p *pausedRepair) {
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("CONFLICTING", "OPEN", publishedSHA(5)), nil }
+			p.snapFn = func(int) (github.PRSnapshot, error) { return snap("CONFLICTING", "OPEN", publishedSHA(5)), nil }
 		}, gateFailed, conflictUnsafe, 0},
 		{"different branch", func(p *pausedRepair) {
-			p.snapFn = func(int) (runner.PRSnapshot, error) {
+			p.snapFn = func(int) (github.PRSnapshot, error) {
 				s := snap("CONFLICTING", "OPEN", publishedSHA(0))
 				s.HeadRefName = "feat/other"
 				return s, nil
 			}
 		}, gateBlocked, prWriteBlocked, 0},
 		{"fork head", func(p *pausedRepair) {
-			p.snapFn = func(int) (runner.PRSnapshot, error) {
+			p.snapFn = func(int) (github.PRSnapshot, error) {
 				s := snap("CONFLICTING", "OPEN", publishedSHA(0))
 				s.SameRepo = false
 				return s, nil
 			}
 		}, gateBlocked, prWriteBlocked, 0},
 		{"hold added", func(p *pausedRepair) {
-			p.snapFn = func(int) (runner.PRSnapshot, error) {
+			p.snapFn = func(int) (github.PRSnapshot, error) {
 				s := snap("CONFLICTING", "OPEN", publishedSHA(0))
 				s.Labels = []string{needsHumanReviewLabel}
 				return s, nil
@@ -210,7 +210,7 @@ func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 			p := newPausedRepair(e, testPRURL)
 			c.setup(p)
 			afterPause := p.snapFn
-			p.snapFn = func(read int) (runner.PRSnapshot, error) {
+			p.snapFn = func(read int) (github.PRSnapshot, error) {
 				if read == 1 {
 					return e.snapshot(context.Background(), p.repo, p.prURL)
 				}
@@ -285,9 +285,9 @@ func TestRepairerRetriesFailedRevalidation(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{})}
 	p := newPausedRepair(e, testPRURL)
-	p.snapFn = func(read int) (runner.PRSnapshot, error) {
+	p.snapFn = func(read int) (github.PRSnapshot, error) {
 		if read == 2 || read == 3 {
-			return runner.PRSnapshot{}, errors.New("gh unavailable")
+			return github.PRSnapshot{}, errors.New("gh unavailable")
 		}
 		return snap("CONFLICTING", "OPEN", publishedSHA(0)), nil
 	}
@@ -398,7 +398,7 @@ func TestRepairerResumesThroughSharedPause(t *testing.T) {
 	r.newCoder = func(int) runner.Coder {
 		return gatedCoder{gate: gate, inner: repairCoder{e}, provider: "claude", role: roleConflict}
 	}
-	r.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+	r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		return snap("CONFLICTING", "OPEN", publishedSHA(0)), nil
 	}
 	r.resumeAfterPause(gate, nil)
@@ -479,7 +479,7 @@ func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 			e.coderErrs = []error{quotaErr(time.Time{})}
 			p := newPausedRepair(e, testPRURL)
-			p.snapFn = func(read int) (runner.PRSnapshot, error) {
+			p.snapFn = func(read int) (github.PRSnapshot, error) {
 				if read == 1 {
 					return e.snapshot(context.Background(), p.repo, p.prURL)
 				}
@@ -525,7 +525,7 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 	open.URLVerified = true
 	for _, tc := range []struct {
 		name             string
-		change           func(*runner.PRSnapshot)
+		change           func(*github.PRSnapshot)
 		confirmationOpen bool
 		readError        bool
 		cancelOnRetry    bool
@@ -533,9 +533,9 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 	}{
 		{name: "verified merge", want: monitorMerged},
 		{name: "different SHA merged", want: monitorEscalated,
-			change: func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
+			change: func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
 		{name: "milestone changed before merge", want: monitorEscalated,
-			change: func(s *runner.PRSnapshot) { s.MilestoneNumber++ }},
+			change: func(s *github.PRSnapshot) { s.MilestoneNumber++ }},
 		{name: "merge unconfirmed", confirmationOpen: true, want: monitorEscalated},
 		{name: "retry transient confirmation error", readError: true, want: monitorMerged},
 		{name: "cancel during confirmation backoff", readError: true, cancelOnRetry: true, want: monitorCanceled},
@@ -550,7 +550,7 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 			e.coderErrs = []error{quotaErr(time.Time{})}
 			p := newPausedRepair(e, pr.URL)
 			p.branch = pr.Branch
-			p.snapFn = func(read int) (runner.PRSnapshot, error) {
+			p.snapFn = func(read int) (github.PRSnapshot, error) {
 				if read == 1 {
 					return open, nil
 				}
@@ -560,11 +560,11 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 			if tc.confirmationOpen {
 				confirmation = open
 			}
-			s := &scriptedMonitor{snaps: []runner.PRSnapshot{open, confirmation}}
+			s := &scriptedMonitor{snaps: []github.PRSnapshot{open, confirmation}}
 			wantReads, wantSleeps := 2, 0
 			if tc.readError {
 				s.errs = []error{nil, errors.New("gh: 502")}
-				s.snaps = []runner.PRSnapshot{open, {}, confirmation}
+				s.snaps = []github.PRSnapshot{open, {}, confirmation}
 				wantReads, wantSleeps = 3, 1
 			}
 			m := s.monitor(pr.HeadSHA)
@@ -579,10 +579,10 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 				wantReads = 2
 			}
 			m.branch = pr.Branch
-			m.validateSnapshot = func(snap runner.PRSnapshot) error {
+			m.validateSnapshot = func(snap github.PRSnapshot) error {
 				return verifyArchiveSnapshot(pr, snap, m.state.expectedHead)
 			}
-			s.action = func(_ int, _ runner.PRSnapshot) conflictAction {
+			s.action = func(_ int, _ github.PRSnapshot) conflictAction {
 				p.prRepairState = m.state
 				return resolvePublishedConflict(ctx, discardLogger(), p.conflictRepairer, false, nil, nil)
 			}
@@ -640,12 +640,12 @@ func TestReviewLoopConflictGateOutcomes(t *testing.T) {
 		{"--once", func(e *repairEnv) *conflictRepairer { return e.repairer(testPRURL) }, reviewPaused},
 		{"merged", func(e *repairEnv) *conflictRepairer {
 			p := newPausedRepair(e, testPRURL)
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("UNKNOWN", "MERGED", publishedSHA(0)), nil }
+			p.snapFn = func(int) (github.PRSnapshot, error) { return snap("UNKNOWN", "MERGED", publishedSHA(0)), nil }
 			return p.conflictRepairer
 		}, reviewMerged},
 		{"closed", func(e *repairEnv) *conflictRepairer {
 			p := newPausedRepair(e, testPRURL)
-			p.snapFn = func(int) (runner.PRSnapshot, error) { return snap("UNKNOWN", "CLOSED", publishedSHA(0)), nil }
+			p.snapFn = func(int) (github.PRSnapshot, error) { return snap("UNKNOWN", "CLOSED", publishedSHA(0)), nil }
 			return p.conflictRepairer
 		}, reviewClosed},
 	}
@@ -686,7 +686,7 @@ func TestPublishedRepairResumesInRetainedWorktree(t *testing.T) {
 		r := newRepairer(dir, branch, prURL, subject, wp, logger)
 		pr = newPausedRepair(e, prURL)
 		pr.branch = r.branch
-		pr.snapFn = func(int) (runner.PRSnapshot, error) { return archiveSnap, nil }
+		pr.snapFn = func(int) (github.PRSnapshot, error) { return archiveSnap, nil }
 		pr.waitProvider = func(context.Context, string) error {
 			*calls = append(*calls, "wait")
 			return nil

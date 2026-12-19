@@ -1,4 +1,4 @@
-package runner
+package github
 
 import (
 	"context"
@@ -92,7 +92,7 @@ const prSnapshotLabelLimit = 100
 
 // FetchPRSnapshot reads the state, head, base, mergeability and labels of the
 // pull request prURL in repo with a single gh call. It only reads.
-func FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error) {
+func (c *Client) FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error) {
 	prRepo, number, err := ParsePRURL(prURL)
 	if err != nil {
 		return PRSnapshot{}, err
@@ -100,7 +100,7 @@ func FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error
 	if !strings.EqualFold(prRepo, repo) {
 		return PRSnapshot{}, fmt.Errorf("PR %s belongs to %s, not configured repository %s", prURL, prRepo, repo)
 	}
-	out, err := ghRunner(ctx, "pr", "view", strconv.Itoa(number), "--repo", repo, "--json", prSnapshotFields)
+	out, err := c.run(ctx, "pr", "view", strconv.Itoa(number), "--repo", repo, "--json", prSnapshotFields)
 	if err != nil {
 		return PRSnapshot{}, fmt.Errorf("gh pr view %s: %w", prURL, err)
 	}
@@ -171,8 +171,8 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 }
 
 // DraftPR returns the Ready pull request prURL to Draft.
-func DraftPR(ctx context.Context, repo, prURL string) error {
-	if _, err := ghRunner(ctx, "pr", "ready", prURL, "--repo", repo, "--undo"); err != nil {
+func (c *Client) DraftPR(ctx context.Context, repo, prURL string) error {
+	if _, err := c.run(ctx, "pr", "ready", prURL, "--repo", repo, "--undo"); err != nil {
 		return fmt.Errorf("gh pr ready --undo %s: %w", prURL, err)
 	}
 	return nil

@@ -163,7 +163,7 @@ func New(opts Options) *Delivery {
 			listOpen: func(ctx context.Context) ([]github.PullRequest, error) {
 				return github.ListOpenPRs(ctx, owner, repo)
 			},
-			snapshot:   runner.FetchPRSnapshot,
+			snapshot:   github.FetchPRSnapshot,
 			branchHead: fetchBranchHead,
 			repair:     recovered.repair,
 			report:     reconcilerReport(logger, cfg.Repo, recovered.report),

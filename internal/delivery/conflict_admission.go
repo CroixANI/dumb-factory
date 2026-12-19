@@ -17,7 +17,7 @@ import (
 func reportExternalConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, number int, branch, head string,
 	labels map[string]struct{},
 ) bool {
-	return reportConflictWithAdmission(ctx, logger, repo, prURL, conflictUnsafe, func(snap runner.PRSnapshot) bool {
+	return reportConflictWithAdmission(ctx, logger, repo, prURL, conflictUnsafe, func(snap github.PRSnapshot) bool {
 		current, eligible := readyRepairLabels(snap)
 		return eligible && !automationHeld(snap) && strings.EqualFold(snap.HeadSHA, head) &&
 			(labels == nil || maps.Equal(current, labels)) &&
@@ -30,7 +30,7 @@ func fetchBranchHead(ctx context.Context, repo, branch string) (string, error) {
 	return hostcmd.GH(ctx, "api", "repos/"+repo+"/git/ref/heads/"+url.PathEscape(branch), "--jq", ".object.sha")
 }
 
-func confirmsBranchHead(ctx context.Context, read func(context.Context, string, string) (string, error), repo string, snap runner.PRSnapshot) bool {
+func confirmsBranchHead(ctx context.Context, read func(context.Context, string, string) (string, error), repo string, snap github.PRSnapshot) bool {
 	if read == nil {
 		return false
 	}
@@ -53,21 +53,21 @@ func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 }
 
 // matchesLivePRSource confirms the identity and source of a live PR.
-func matchesLivePRSource(repo string, number int, branch string, snap runner.PRSnapshot) bool {
+func matchesLivePRSource(repo string, number int, branch string, snap github.PRSnapshot) bool {
 	return snap.URLVerified && snap.Number == number && matchesIdlePR(repo, number, snap.URL) &&
 		strings.EqualFold(snap.State, "OPEN") && !snap.IsMerged() &&
 		snap.SameRepo && branch != "" && snap.HeadRefName == branch && runner.IsFullCommitSHA(snap.HeadSHA)
 }
 
 // eligibleForIdleRepair checks repair eligibility for a PR with a confirmed source.
-func eligibleForIdleRepair(pr github.PullRequest, snap runner.PRSnapshot) bool {
+func eligibleForIdleRepair(pr github.PullRequest, snap github.PRSnapshot) bool {
 	currentLabels, eligible := readyRepairLabels(snap)
 	listedLabels, _ := idleRepairLabels(pr.Labels)
 	return eligible && !automationHeld(snap) && maps.Equal(listedLabels, currentLabels)
 }
 
 // readyRepairLabels verifies Ready status, target and attribution.
-func readyRepairLabels(snap runner.PRSnapshot) (map[string]struct{}, bool) {
+func readyRepairLabels(snap github.PRSnapshot) (map[string]struct{}, bool) {
 	if !snap.DraftKnown || snap.IsDraft || snap.BaseRefName != "main" ||
 		!snap.LabelsComplete ||
 		!idleArchiveMatchesMilestone(snap.HeadRefName, snap.MilestoneNumber) {
@@ -100,7 +100,7 @@ func compareIdleHeads(listed, current, expected string) idleHeadStatus {
 }
 
 func matchesIdlePR(repo string, number int, prURL string) bool {
-	prRepo, prNumber, err := runner.ParsePRURL(prURL)
+	prRepo, prNumber, err := github.ParsePRURL(prURL)
 	return err == nil && prNumber == number && strings.EqualFold(prRepo, repo)
 }
 

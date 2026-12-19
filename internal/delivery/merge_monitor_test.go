@@ -17,8 +17,8 @@ import (
 
 const testPRURL = "https://github.com/o/r/pull/9"
 
-func snap(mergeable, state, head string) runner.PRSnapshot {
-	return runner.PRSnapshot{
+func snap(mergeable, state, head string) github.PRSnapshot {
+	return github.PRSnapshot{
 		URL: testPRURL, URLVerified: true, Number: 9, State: state, SameRepo: true, BaseRefName: "main",
 		HeadRefName: "feat/issue-7-x", HeadSHA: head, Mergeable: mergeable,
 		DraftKnown: true, LabelsComplete: true,
@@ -28,13 +28,13 @@ func snap(mergeable, state, head string) runner.PRSnapshot {
 // scriptedMonitor returns a monitor reading snapshots in order (the last one
 // repeats) and recording sleeps, reports and conflict calls.
 type scriptedMonitor struct {
-	snaps     []runner.PRSnapshot
+	snaps     []github.PRSnapshot
 	errs      []error
 	reads     int
 	sleeps    []time.Duration
 	reports   []escalationReason
 	conflicts int
-	action    func(n int, s runner.PRSnapshot) conflictAction
+	action    func(n int, s github.PRSnapshot) conflictAction
 }
 
 func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
@@ -42,7 +42,7 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 		repo: "o/r", prURL: testPRURL, branch: "feat/issue-7-x", poll: time.Minute,
 		minRetry: time.Second, logger: discardLogger(),
 		state: &prRepairState{expectedHead: expected},
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			i := s.reads
 			s.reads++
 			var err error
@@ -54,7 +54,7 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 			}
 			return s.snaps[i], err
 		},
-		onConflict: func(_ context.Context, sn runner.PRSnapshot) conflictAction {
+		onConflict: func(_ context.Context, sn github.PRSnapshot) conflictAction {
 			s.conflicts++
 			if s.action == nil {
 				return conflictAction{}
@@ -76,7 +76,7 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 func TestMonitorRetriesUnknownAndErrorsWithoutRepair(t *testing.T) {
 	head := publishedSHA(0)
 	s := &scriptedMonitor{
-		snaps: []runner.PRSnapshot{{}, snap("UNKNOWN", "OPEN", head), snap("UNKNOWN", "OPEN", head),
+		snaps: []github.PRSnapshot{{}, snap("UNKNOWN", "OPEN", head), snap("UNKNOWN", "OPEN", head),
 			snap("MERGEABLE", "OPEN", head), snap("", "MERGED", head)},
 		errs: []error{errors.New("gh: 502")},
 	}
@@ -99,13 +99,13 @@ func TestMonitorRetriesUnknownAndErrorsWithoutRepair(t *testing.T) {
 
 func TestMonitorTerminalStatesFirst(t *testing.T) {
 	// A closed PR that also reports a conflict is closed, not repaired.
-	s := &scriptedMonitor{snaps: []runner.PRSnapshot{snap("CONFLICTING", "CLOSED", publishedSHA(0))}}
+	s := &scriptedMonitor{snaps: []github.PRSnapshot{snap("CONFLICTING", "CLOSED", publishedSHA(0))}}
 	if got := s.monitor("").run(context.Background()); got != monitorClosed || s.conflicts != 0 {
 		t.Fatalf("outcome=%v conflicts=%d", got, s.conflicts)
 	}
 	merged := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	merged.Merged = true
-	s = &scriptedMonitor{snaps: []runner.PRSnapshot{merged}}
+	s = &scriptedMonitor{snaps: []github.PRSnapshot{merged}}
 	if got := s.monitor("").run(context.Background()); got != monitorMerged || s.conflicts != 0 {
 		t.Fatalf("outcome=%v conflicts=%d", got, s.conflicts)
 	}
@@ -127,11 +127,11 @@ func TestMonitorKeepsTerminalSnapshotOnShutdown(t *testing.T) {
 			defer cancel()
 			m := &mergeMonitor{
 				logger: discardLogger(),
-				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 					cancel()
 					return snap("CONFLICTING", tc.state, publishedSHA(0)), tc.err
 				},
-				onConflict: func(context.Context, runner.PRSnapshot) conflictAction {
+				onConflict: func(context.Context, github.PRSnapshot) conflictAction {
 					t.Fatal("started conflict repair after shutdown")
 					return conflictAction{}
 				},
@@ -145,9 +145,9 @@ func TestMonitorKeepsTerminalSnapshotOnShutdown(t *testing.T) {
 
 func TestMonitorRepairsConflictAtFactoryHead(t *testing.T) {
 	s := &scriptedMonitor{
-		snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0)), snap("UNKNOWN", "OPEN", publishedSHA(1)),
+		snaps: []github.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0)), snap("UNKNOWN", "OPEN", publishedSHA(1)),
 			snap("MERGEABLE", "OPEN", publishedSHA(1)), snap("", "MERGED", publishedSHA(1))},
-		action: func(int, runner.PRSnapshot) conflictAction { return conflictAction{head: publishedSHA(1)} },
+		action: func(int, github.PRSnapshot) conflictAction { return conflictAction{head: publishedSHA(1)} },
 	}
 	m := s.monitor("")
 	if got := m.run(context.Background()); got != monitorMerged {
@@ -163,17 +163,17 @@ func TestMonitorRereadsPreviousHeadAfterPush(t *testing.T) {
 	old := snap("CONFLICTING", "OPEN", a)
 	for _, tc := range []struct {
 		name string
-		tail []runner.PRSnapshot
+		tail []github.PRSnapshot
 		want monitorOutcome
 	}{
-		{"catch up", []runner.PRSnapshot{snap("MERGEABLE", "OPEN", b), snap("", "MERGED", b)}, monitorMerged},
+		{"catch up", []github.PRSnapshot{snap("MERGEABLE", "OPEN", b), snap("", "MERGED", b)}, monitorMerged},
 		{"still stale", nil, monitorEscalated},
-		{"closed while stale", []runner.PRSnapshot{snap("CONFLICTING", "CLOSED", a)}, monitorClosed},
+		{"closed while stale", []github.PRSnapshot{snap("CONFLICTING", "CLOSED", a)}, monitorClosed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := &scriptedMonitor{
-				snaps: append([]runner.PRSnapshot{old, old}, tc.tail...),
-				action: func(int, runner.PRSnapshot) conflictAction {
+				snaps: append([]github.PRSnapshot{old, old}, tc.tail...),
+				action: func(int, github.PRSnapshot) conflictAction {
 					return conflictAction{head: b}
 				},
 			}
@@ -194,8 +194,8 @@ func TestMonitorKeepsTerminalConflictActionOnShutdown(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			s := &scriptedMonitor{
-				snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0))},
-				action: func(int, runner.PRSnapshot) conflictAction {
+				snaps: []github.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0))},
+				action: func(int, github.PRSnapshot) conflictAction {
 					action := conflictAction{stop: true, outcome: outcome}
 					cancel()
 					return action
@@ -209,7 +209,7 @@ func TestMonitorKeepsTerminalConflictActionOnShutdown(t *testing.T) {
 }
 
 func TestMonitorExternalHeadChangeStopsWrites(t *testing.T) {
-	s := &scriptedMonitor{snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(5))}}
+	s := &scriptedMonitor{snaps: []github.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(5))}}
 	if got := s.monitor(publishedSHA(0)).run(context.Background()); got != monitorEscalated {
 		t.Fatalf("outcome = %v", got)
 	}
@@ -221,7 +221,7 @@ func TestMonitorExternalHeadChangeStopsWrites(t *testing.T) {
 func TestMonitorForeignBranchIsNotRepaired(t *testing.T) {
 	cross := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	cross.SameRepo = false
-	s := &scriptedMonitor{snaps: []runner.PRSnapshot{cross}}
+	s := &scriptedMonitor{snaps: []github.PRSnapshot{cross}}
 	if got := s.monitor("").run(context.Background()); got != monitorEscalated || s.conflicts != 0 {
 		t.Fatalf("outcome=%v conflicts=%d", got, s.conflicts)
 	}
@@ -231,7 +231,7 @@ func TestMonitorHumanHandoffStaysPaused(t *testing.T) {
 	paused := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	for _, label := range []string{needsHumanReviewLabel, automationStoppedLabel} {
 		paused.Labels = []string{label}
-		s := &scriptedMonitor{snaps: []runner.PRSnapshot{paused, paused, snap("", "MERGED", publishedSHA(3))}}
+		s := &scriptedMonitor{snaps: []github.PRSnapshot{paused, paused, snap("", "MERGED", publishedSHA(3))}}
 		if got := s.monitor(publishedSHA(0)).run(context.Background()); got != monitorMerged {
 			t.Fatalf("outcome = %v", got)
 		}
@@ -243,8 +243,8 @@ func TestMonitorHumanHandoffStaysPaused(t *testing.T) {
 
 func TestMonitorEscalationAndCancellation(t *testing.T) {
 	s := &scriptedMonitor{
-		snaps: []runner.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0))},
-		action: func(int, runner.PRSnapshot) conflictAction {
+		snaps: []github.PRSnapshot{snap("CONFLICTING", "OPEN", publishedSHA(0))},
+		action: func(int, github.PRSnapshot) conflictAction {
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictRepairsExhausted}
 		},
 	}
@@ -254,7 +254,7 @@ func TestMonitorEscalationAndCancellation(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	s = &scriptedMonitor{snaps: []runner.PRSnapshot{snap("MERGEABLE", "OPEN", publishedSHA(0))}}
+	s = &scriptedMonitor{snaps: []github.PRSnapshot{snap("MERGEABLE", "OPEN", publishedSHA(0))}}
 	m := s.monitor("")
 	m.sleep = func(ctx context.Context, _ time.Duration) error {
 		cancel()
@@ -339,7 +339,7 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 			pr.HeadSHA = e.head
 			return []github.PullRequest{pr}, nil
 		},
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			s := idleSnapshot(pr, "CONFLICTING")
 			s.URL = testPRURL
 			if lastHead != "" {
@@ -349,7 +349,7 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		},
 		sleep:  func(ctx context.Context, _ time.Duration) error { return ctx.Err() },
 		repair: published.repair,
-		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+		report: func(_ context.Context, _ github.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
 			return true
 		},
@@ -398,9 +398,9 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 		return gatedCoder{gate: gate, inner: repairCoder{e}, provider: "claude", role: roleConflict}
 	}
 	r.newCoder = newCoder
-	m := (&scriptedMonitor{snaps: []runner.PRSnapshot{s}}).monitor(head)
+	m := (&scriptedMonitor{snaps: []github.PRSnapshot{s}}).monitor(head)
 	m.state = r.prRepairState
-	m.onConflict = func(ctx context.Context, _ runner.PRSnapshot) conflictAction {
+	m.onConflict = func(ctx context.Context, _ github.PRSnapshot) conflictAction {
 		return resolvePublishedConflict(ctx, discardLogger(), r, false, nil, nil)
 	}
 	if got := m.run(ctx); got != monitorEscalated {
@@ -421,11 +421,11 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 	c := conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: registry,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			return idleSnapshot(pr, "CONFLICTING"), nil
 		},
 		repair: p.repair,
-		report: func(_ context.Context, _ runner.PRSnapshot, reason escalationReason, _ bool) bool {
+		report: func(_ context.Context, _ github.PRSnapshot, reason escalationReason, _ bool) bool {
 			reports = append(reports, reason)
 			return true
 		},
@@ -475,13 +475,13 @@ func TestResolvePublishedConflictAfterApproval(t *testing.T) {
 func TestResolvePublishedConflictReviewStoppedByPause(t *testing.T) {
 	cases := []struct {
 		name string
-		snap runner.PRSnapshot
+		snap github.PRSnapshot
 		wait bool
 		want monitorOutcome
 	}{
-		{"merged", runner.PRSnapshot{State: "MERGED", Merged: true, HeadSHA: publishedSHA(1)}, true, monitorMerged},
-		{"closed", runner.PRSnapshot{State: "CLOSED", HeadSHA: publishedSHA(1)}, true, monitorClosed},
-		{"no wait", runner.PRSnapshot{}, false, monitorEscalated},
+		{"merged", github.PRSnapshot{State: "MERGED", Merged: true, HeadSHA: publishedSHA(1)}, true, monitorMerged},
+		{"closed", github.PRSnapshot{State: "CLOSED", HeadSHA: publishedSHA(1)}, true, monitorClosed},
+		{"no wait", github.PRSnapshot{}, false, monitorEscalated},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -490,7 +490,7 @@ func TestResolvePublishedConflictReviewStoppedByPause(t *testing.T) {
 			l := newTestLoop(t, 3, rev, successCoder(), gh)
 			if tc.wait {
 				snap := tc.snap
-				enablePause(l, &pausedPR{snap: func(read int) (runner.PRSnapshot, error) {
+				enablePause(l, &pausedPR{snap: func(read int) (github.PRSnapshot, error) {
 					if read == 1 {
 						return draftSnapshot(publishedSHA(1)), nil
 					}
@@ -681,17 +681,17 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: registry,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
-		snapshot: func(_ context.Context, _, url string) (runner.PRSnapshot, error) {
+		snapshot: func(_ context.Context, _, url string) (github.PRSnapshot, error) {
 			if url == prs[6].URL {
 				return idleSnapshot(prs[6], "MERGEABLE"), nil
 			}
 			return idleSnapshot(prs[0], "CONFLICTING"), nil
 		},
-		repair: func(_ context.Context, s runner.PRSnapshot, _ *prRepairState) (conflictAction, error) {
+		repair: func(_ context.Context, s github.PRSnapshot, _ *prRepairState) (conflictAction, error) {
 			repaired = append(repaired, s.URL)
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
-		report: func(_ context.Context, snap runner.PRSnapshot, _ escalationReason, _ bool) bool {
+		report: func(_ context.Context, snap github.PRSnapshot, _ escalationReason, _ bool) bool {
 			reported = append(reported, snap.URL)
 			return true
 		},
@@ -720,13 +720,13 @@ func TestConflictReconcilerReportsEscalationAndFailures(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			return idleSnapshot(prs[0], "CONFLICTING"), nil
 		},
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictRepairsExhausted}, nil
 		},
-		report: func(_ context.Context, _ runner.PRSnapshot, r escalationReason, _ bool) bool {
+		report: func(_ context.Context, _ github.PRSnapshot, r escalationReason, _ bool) bool {
 			reported = append(reported, r)
 			return true
 		},
@@ -786,14 +786,14 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 			c := &conflictReconciler{
 				repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 				listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
-				snapshot: func(_ context.Context, _, url string) (runner.PRSnapshot, error) {
+				snapshot: func(_ context.Context, _, url string) (github.PRSnapshot, error) {
 					if url != pr.URL {
-						return runner.PRSnapshot{}, errors.New("snapshot failed")
+						return github.PRSnapshot{}, errors.New("snapshot failed")
 					}
 					return idleSnapshot(pr, "CONFLICTING"), nil
 				},
 				repair: published.repair,
-				report: func(context.Context, runner.PRSnapshot, escalationReason, bool) bool {
+				report: func(context.Context, github.PRSnapshot, escalationReason, bool) bool {
 					t.Error("attempted to report repair after shutdown")
 					return true
 				},
@@ -816,7 +816,7 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 // known head): the head seen on the first MERGEABLE poll is bound, so a
 // later external push followed by a conflict is escalated, not repaired.
 func TestMonitorAdoptsFirstHeadWithoutExpected(t *testing.T) {
-	s := &scriptedMonitor{snaps: []runner.PRSnapshot{
+	s := &scriptedMonitor{snaps: []github.PRSnapshot{
 		snap("MERGEABLE", "OPEN", publishedSHA(0)),
 		snap("MERGEABLE", "OPEN", publishedSHA(7)), // external push
 		snap("CONFLICTING", "OPEN", publishedSHA(7)),
@@ -842,7 +842,7 @@ func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 	p.prepare = func(context.Context, int, string) (string, string, func(), error) {
 		return "/w", e.head, func() {}, nil
 	}
-	archive := func() runner.PRSnapshot {
+	archive := func() github.PRSnapshot {
 		s := snap("CONFLICTING", "OPEN", e.head)
 		s.HeadRefName = github.ArchiveBranchName(5)
 		s.MilestoneNumber = 5
@@ -893,10 +893,10 @@ func TestConflictReconcilerRetriesStaleConflictOnSameHead(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			return idleSnapshot(prs[0], "CONFLICTING"), nil
 		},
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			calls++
 			if calls == 1 {
 				return conflictAction{}, nil // stale: local check clean
@@ -927,7 +927,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(), unknownRetry: time.Second,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return prs, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			m := results[len(results)-1]
 			if reads < len(results) {
 				m = results[reads]
@@ -935,7 +935,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 			reads++
 			return idleSnapshot(prs[0], m), nil
 		},
-		repair: func(context.Context, runner.PRSnapshot, *prRepairState) (conflictAction, error) {
+		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			repaired++
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
@@ -964,7 +964,7 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 	merged := idleSnapshot(prs[0], "UNKNOWN")
 	merged.State = "MERGED"
 	merged.Merged = true
-	c.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+	c.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		reads++
 		return merged, nil
 	}

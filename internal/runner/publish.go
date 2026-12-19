@@ -224,14 +224,14 @@ func (g *publishedLabelGuard) verify(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	s, err := FetchPRSnapshot(ctx, g.repo, g.prURL)
+	s, err := github.NewClient(ghRunner).FetchPRSnapshot(ctx, g.repo, g.prURL)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err != nil {
 		return fmt.Errorf("read published PR: %w", err)
 	}
-	repo, number, err := ParsePRURL(g.prURL)
+	repo, number, err := github.ParsePRURL(g.prURL)
 	if err != nil || !strings.EqualFold(repo, g.repo) || !s.URLVerified || s.Number != number {
 		return errors.New("published PR identity unverified")
 	}

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
 
@@ -114,14 +115,14 @@ type mergeMonitor struct {
 	// checkoutHead verifies the retained issue worktree before conflict work.
 	// Archive monitors have no retained worktree.
 	checkoutHead func(ctx context.Context) (string, error)
-	// snapshot reads the PR (runner.FetchPRSnapshot).
-	snapshot   func(ctx context.Context, repo, prURL string) (runner.PRSnapshot, error)
+	// snapshot reads the PR (github.FetchPRSnapshot).
+	snapshot   func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	branchHead func(ctx context.Context, repo, branch string) (string, error)
 	// validateSnapshot checks workflow-specific identity before accepting
 	// a state transition or acting on a snapshot.
-	validateSnapshot func(snap runner.PRSnapshot) error
+	validateSnapshot func(snap github.PRSnapshot) error
 	// onConflict handles a GitHub-reported conflict. Nil only logs.
-	onConflict func(ctx context.Context, snap runner.PRSnapshot) conflictAction
+	onConflict func(ctx context.Context, snap github.PRSnapshot) conflictAction
 	// report attempts escalation at head and reports whether a write was attempted.
 	report func(ctx context.Context, head string, reason escalationReason) bool
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
@@ -159,7 +160,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		}
 		return d
 	}
-	retryPrevious := func(snap runner.PRSnapshot) bool {
+	retryPrevious := func(snap github.PRSnapshot) bool {
 		return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
 	}
 	pausedLogged := false
@@ -171,7 +172,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			return monitorCanceled
 		}
 		wait := poll
-		snap, err := m.state.readSnapshot(ctx, logger, sleep, retryPrevious, func(ctx context.Context) (runner.PRSnapshot, error) {
+		snap, err := m.state.readSnapshot(ctx, logger, sleep, retryPrevious, func(ctx context.Context) (github.PRSnapshot, error) {
 			return m.snapshot(ctx, m.repo, m.prURL)
 		})
 		if err == nil && m.validateSnapshot != nil {
@@ -256,20 +257,20 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 	}
 }
 
-func (m *mergeMonitor) matchesBranch(snap runner.PRSnapshot) bool {
+func (m *mergeMonitor) matchesBranch(snap github.PRSnapshot) bool {
 	return snap.SameRepo && snap.HeadRefName == m.branch && snap.BaseRefName == "main"
 }
 
-func (m *mergeMonitor) matchesLiveSource(snap runner.PRSnapshot) bool {
+func (m *mergeMonitor) matchesLiveSource(snap github.PRSnapshot) bool {
 	branch := m.branch
 	if m.state.externalHeadBranch != "" {
 		branch = m.state.externalHeadBranch
 	}
-	repo, number, err := runner.ParsePRURL(m.prURL)
+	repo, number, err := github.ParsePRURL(m.prURL)
 	return err == nil && strings.EqualFold(repo, m.repo) && matchesLivePRSource(m.repo, number, branch, snap)
 }
 
-func (m *mergeMonitor) canEscalateExternalHead(ctx context.Context, snap runner.PRSnapshot) bool {
+func (m *mergeMonitor) canEscalateExternalHead(ctx context.Context, snap github.PRSnapshot) bool {
 	if m.state.isPreviousHead(snap.HeadSHA) || !m.matchesLiveSource(snap) {
 		return false
 	}
@@ -284,7 +285,7 @@ func (m *mergeMonitor) canEscalateExternalHead(ctx context.Context, snap runner.
 // conflict verifies ownership and the expected head, then delegates to
 // onConflict. It reports done=true with the final action when monitoring
 // must stop.
-func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap runner.PRSnapshot) (conflictAction, bool) {
+func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap github.PRSnapshot) (conflictAction, bool) {
 	logger = logger.With("head", snap.HeadSHA)
 	if !m.matchesBranch(snap) {
 		logger.Error("conflicting PR no longer matches the factory branch; not repairing",
@@ -357,8 +358,8 @@ func (s *prRepairState) isPreviousHead(head string) bool {
 // readSnapshot retries propagation lag on an eligible previous head. Callers
 // confirm the new head separately once they have verified its source.
 func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, sleep func(context.Context, time.Duration) error,
-	retryPrevious func(runner.PRSnapshot) bool, read func(context.Context) (runner.PRSnapshot, error),
-) (runner.PRSnapshot, error) {
+	retryPrevious func(github.PRSnapshot) bool, read func(context.Context) (github.PRSnapshot, error),
+) (github.PRSnapshot, error) {
 	for attempt := 0; ; attempt++ {
 		snap, err := read(ctx)
 		if err != nil || snap.IsMerged() || snap.IsClosed() || ctx.Err() != nil ||
@@ -371,7 +372,7 @@ func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, s
 		delay := previousHeadRetryDelays[attempt]
 		logger.Info("PR still reports previous head after push; retrying", "previous_sha", s.previousHead, "expected_sha", s.expectedHead, "delay", delay)
 		if err := sleep(ctx, delay); err != nil {
-			return runner.PRSnapshot{}, err
+			return github.PRSnapshot{}, err
 		}
 	}
 }
@@ -391,7 +392,7 @@ type prRegistryEntry struct {
 func newPRRegistry() *prRegistry { return &prRegistry{entries: map[string]*prRegistryEntry{}} }
 
 func registryKey(prURL string) string {
-	if repo, n, err := runner.ParsePRURL(prURL); err == nil {
+	if repo, n, err := github.ParsePRURL(prURL); err == nil {
 		return strings.ToLower(repo) + "#" + fmt.Sprint(n)
 	}
 	return ""

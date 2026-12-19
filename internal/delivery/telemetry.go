@@ -207,7 +207,7 @@ func (a *ArchiveTrace) Finish(outcome runner.PROutcome, err error) {
 // while no worker held it (idle reconciliation). Archive PRs belong to the
 // archive blueprint; issue PRs to the issue blueprint, with the issue number
 // taken from the branch name.
-func (t *Telemetry) beginRepair(snap runner.PRSnapshot) *runTrace {
+func (t *Telemetry) beginRepair(snap github.PRSnapshot) *runTrace {
 	if t == nil {
 		return nil
 	}

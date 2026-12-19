@@ -20,22 +20,22 @@ func TestPublishedPRAdmission(t *testing.T) {
 	pr := publishedPR{repo: "o/r", url: testPRURL, branch: "feat/issue-7-x"}
 	for _, tc := range []struct {
 		name   string
-		change func(*runner.PRSnapshot)
+		change func(*github.PRSnapshot)
 	}{
-		{"unverified URL", func(s *runner.PRSnapshot) { s.URLVerified = false }},
-		{"other PR", func(s *runner.PRSnapshot) { s.Number++ }},
-		{"other repository", func(s *runner.PRSnapshot) { s.URL = "https://github.com/o/other/pull/9" }},
-		{"unknown state", func(s *runner.PRSnapshot) { s.State = "" }},
-		{"fork or deleted repository", func(s *runner.PRSnapshot) { s.SameRepo = false }},
-		{"other base", func(s *runner.PRSnapshot) { s.BaseRefName = "release" }},
-		{"other branch", func(s *runner.PRSnapshot) { s.HeadRefName = "feat/other" }},
-		{"missing head", func(s *runner.PRSnapshot) { s.HeadSHA = "" }},
-		{"missing stage", func(s *runner.PRSnapshot) { s.DraftKnown = false }},
-		{"unexpected Draft", func(s *runner.PRSnapshot) { s.IsDraft = true }},
-		{"incomplete labels", func(s *runner.PRSnapshot) { s.LabelsComplete = false }},
-		{"unnamed label", func(s *runner.PRSnapshot) { s.Labels = []string{""} }},
-		{"manual hold", func(s *runner.PRSnapshot) { s.Labels = []string{"Needs-Human-Review"} }},
-		{"operational stop", func(s *runner.PRSnapshot) { s.Labels = []string{automationStoppedLabel} }},
+		{"unverified URL", func(s *github.PRSnapshot) { s.URLVerified = false }},
+		{"other PR", func(s *github.PRSnapshot) { s.Number++ }},
+		{"other repository", func(s *github.PRSnapshot) { s.URL = "https://github.com/o/other/pull/9" }},
+		{"unknown state", func(s *github.PRSnapshot) { s.State = "" }},
+		{"fork or deleted repository", func(s *github.PRSnapshot) { s.SameRepo = false }},
+		{"other base", func(s *github.PRSnapshot) { s.BaseRefName = "release" }},
+		{"other branch", func(s *github.PRSnapshot) { s.HeadRefName = "feat/other" }},
+		{"missing head", func(s *github.PRSnapshot) { s.HeadSHA = "" }},
+		{"missing stage", func(s *github.PRSnapshot) { s.DraftKnown = false }},
+		{"unexpected Draft", func(s *github.PRSnapshot) { s.IsDraft = true }},
+		{"incomplete labels", func(s *github.PRSnapshot) { s.LabelsComplete = false }},
+		{"unnamed label", func(s *github.PRSnapshot) { s.Labels = []string{""} }},
+		{"manual hold", func(s *github.PRSnapshot) { s.Labels = []string{"Needs-Human-Review"} }},
+		{"operational stop", func(s *github.PRSnapshot) { s.Labels = []string{automationStoppedLabel} }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := snap("CONFLICTING", "OPEN", head)
@@ -71,13 +71,13 @@ func TestRecoveredConflictRevalidatesAfterPreparingWorkspace(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		archive bool
-		change  func(*runner.PRSnapshot)
+		change  func(*github.PRSnapshot)
 	}{
-		{"manual hold", false, func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
-		{"attribution removed", false, func(s *runner.PRSnapshot) { s.Labels = nil }},
-		{"attribution replaced", false, func(s *runner.PRSnapshot) { s.Labels = []string{"agent:claude"} }},
-		{"archive attribution replaced", true, func(s *runner.PRSnapshot) { s.Labels = []string{"agent:claude"} }},
-		{"changed stage", false, func(s *runner.PRSnapshot) { s.IsDraft = true }},
+		{"manual hold", false, func(s *github.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }},
+		{"attribution removed", false, func(s *github.PRSnapshot) { s.Labels = nil }},
+		{"attribution replaced", false, func(s *github.PRSnapshot) { s.Labels = []string{"agent:claude"} }},
+		{"archive attribution replaced", true, func(s *github.PRSnapshot) { s.Labels = []string{"agent:claude"} }},
+		{"changed stage", false, func(s *github.PRSnapshot) { s.IsDraft = true }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			head := publishedSHA(0)
@@ -100,7 +100,7 @@ func TestRecoveredConflictRevalidatesAfterPreparingWorkspace(t *testing.T) {
 			newRepairer := p.newRepairer
 			p.newRepairer = func(dir, branch, url, subject, prompt string, logger *slog.Logger) *conflictRepairer {
 				r := newRepairer(dir, branch, url, subject, prompt, logger)
-				r.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) { return fresh, nil }
+				r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return fresh, nil }
 				return r
 			}
 			action, err := p.repair(context.Background(), s, &prRepairState{})
@@ -154,7 +154,7 @@ esac
 			if tc.holdOnCheckout {
 				current.HeadSHA = head
 			}
-			r.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+			r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 				s := current
 				if tc.holdOnLabel {
 					if _, err := os.Stat(writes); err == nil {
@@ -192,7 +192,7 @@ func TestIdleRepairReportsOnItsNewDraft(t *testing.T) {
 	e.coderErr = errors.New("repair failed")
 	p, _ := fakePublished(e, true, nil, head)
 	p.attributed = true
-	read := func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+	read := func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 		s, err := e.snapshot(ctx, repo, url)
 		s.Labels = []string{"agent:codex"}
 		return s, err
@@ -225,7 +225,7 @@ func TestIdleExternalConflictReportsWhenFreshAdmissionPasses(t *testing.T) {
 	registry.release(pr.URL)
 	held := true
 	gh := &fakeGH{}
-	useHostWrites(t, prWrites{snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+	useHostWrites(t, prWrites{snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 		s := idleSnapshot(pr, "CONFLICTING")
 		if held {
 			s.Labels = append(s.Labels, needsHumanReviewLabel)
@@ -236,7 +236,7 @@ func TestIdleExternalConflictReportsWhenFreshAdmissionPasses(t *testing.T) {
 	c := &conflictReconciler{
 		repo: "o/r", registry: registry, logger: discardLogger(), report: report,
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 			return idleSnapshot(pr, "CONFLICTING"), nil
 		},
 	}
@@ -256,16 +256,16 @@ func TestConflictPushRevalidatesAfterCoder(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		quota  bool
-		change func(*runner.PRSnapshot, context.CancelFunc)
+		change func(*github.PRSnapshot, context.CancelFunc)
 		want   gateResult
 	}{
-		{"hold during normal repair", false, func(s *runner.PRSnapshot, _ context.CancelFunc) {
+		{"hold during normal repair", false, func(s *github.PRSnapshot, _ context.CancelFunc) {
 			s.Labels = []string{needsHumanReviewLabel}
 		}, gateBlocked},
-		{"archive milestone changed after resume", true, func(s *runner.PRSnapshot, _ context.CancelFunc) {
+		{"archive milestone changed after resume", true, func(s *github.PRSnapshot, _ context.CancelFunc) {
 			s.MilestoneNumber++
 		}, gateBlocked},
-		{"canceled during snapshot", false, func(_ *runner.PRSnapshot, cancel context.CancelFunc) {
+		{"canceled during snapshot", false, func(_ *github.PRSnapshot, cancel context.CancelFunc) {
 			cancel()
 		}, gateCanceled},
 	} {
@@ -282,7 +282,7 @@ func TestConflictPushRevalidatesAfterCoder(t *testing.T) {
 				e.coderErrs = []error{quotaErr(time.Time{})}
 				r.waitProvider = func(context.Context, string) error { return nil }
 			}
-			r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+			r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 				s, err := e.snapshot(ctx, repo, url)
 				if e.head != head {
 					tc.change(&s, cancel)
@@ -303,16 +303,16 @@ func TestReviewWritesRevalidateAfterWork(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		fix    bool
-		change func(*runner.PRSnapshot, context.CancelFunc)
+		change func(*github.PRSnapshot, context.CancelFunc)
 		want   reviewOutcome
 	}{
-		{"hold before Ready", false, func(s *runner.PRSnapshot, _ context.CancelFunc) {
+		{"hold before Ready", false, func(s *github.PRSnapshot, _ context.CancelFunc) {
 			s.Labels = []string{automationStoppedLabel}
 		}, reviewEscalated},
-		{"incomplete labels after fix", true, func(s *runner.PRSnapshot, _ context.CancelFunc) {
+		{"incomplete labels after fix", true, func(s *github.PRSnapshot, _ context.CancelFunc) {
 			s.LabelsComplete = false
 		}, reviewEscalated},
-		{"canceled during fix snapshot", true, func(_ *runner.PRSnapshot, cancel context.CancelFunc) {
+		{"canceled during fix snapshot", true, func(_ *github.PRSnapshot, cancel context.CancelFunc) {
 			cancel()
 		}, reviewCanceled},
 	} {
@@ -326,7 +326,7 @@ func TestReviewWritesRevalidateAfterWork(t *testing.T) {
 			coder := successCoder()
 			gh := &fakeGH{}
 			l := newTestLoop(t, 3, rev, coder, gh)
-			l.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+			l.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 				s := draftSnapshot(publishedSHA(0))
 				if coder.calls > 0 || (!tc.fix && len(gh.comments) > 0) {
 					tc.change(&s, cancel)
@@ -346,14 +346,14 @@ func TestReviewWritesRevalidateAfterWork(t *testing.T) {
 func TestReviewEscalationRevalidatesBeforeLabel(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		change func(*runner.PRSnapshot)
+		change func(*github.PRSnapshot)
 		want   reviewOutcome
 	}{
-		{"manual hold", func(s *runner.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }, reviewEscalated},
-		{"promoted", func(s *runner.PRSnapshot) { s.IsDraft = false }, reviewEscalated},
-		{"closed", func(s *runner.PRSnapshot) { s.State = "CLOSED" }, reviewClosed},
-		{"merged", func(s *runner.PRSnapshot) { s.State = "MERGED" }, reviewMerged},
-		{"attribution replaced", func(s *runner.PRSnapshot) { s.Labels = []string{"agent:claude"} }, reviewEscalated},
+		{"manual hold", func(s *github.PRSnapshot) { s.Labels = append(s.Labels, needsHumanReviewLabel) }, reviewEscalated},
+		{"promoted", func(s *github.PRSnapshot) { s.IsDraft = false }, reviewEscalated},
+		{"closed", func(s *github.PRSnapshot) { s.State = "CLOSED" }, reviewClosed},
+		{"merged", func(s *github.PRSnapshot) { s.State = "MERGED" }, reviewMerged},
+		{"attribution replaced", func(s *github.PRSnapshot) { s.Labels = []string{"agent:claude"} }, reviewEscalated},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			head := publishedSHA(0)
@@ -361,7 +361,7 @@ func TestReviewEscalationRevalidatesBeforeLabel(t *testing.T) {
 			l := newTestLoop(t, 1, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder(), gh)
 			l.conflicts = newRepairEnv(head).repairer(testPRURL)
 			l.conflicts.recoveredLabels = map[string]struct{}{"agent:codex": {}}
-			l.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+			l.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 				s := draftSnapshot(head)
 				s.Labels = []string{"agent:codex"}
 				if len(gh.comments) == 2 {
@@ -387,7 +387,7 @@ func TestRecoveredReviewFixRevalidatesAttributionAfterQuota(t *testing.T) {
 	l.conflicts = newRepairEnv(head).repairer(testPRURL)
 	l.conflicts.recoveredLabels = map[string]struct{}{"agent:codex": {}}
 	agent := "agent:codex"
-	l.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+	l.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		s := draftSnapshot(head)
 		s.Labels = []string{agent}
 		return s, nil
@@ -432,11 +432,11 @@ func TestConflictPushRetriesTransientReadWithoutRerunningCoder(t *testing.T) {
 				slept = append(slept, d)
 				return nil
 			}
-			r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+			r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 				// Only the read right before the push fails.
 				if e.head != head && failures > 0 {
 					failures--
-					return runner.PRSnapshot{}, errors.New("temporary GitHub failure")
+					return github.PRSnapshot{}, errors.New("temporary GitHub failure")
 				}
 				return e.snapshot(ctx, repo, url)
 			}
@@ -464,9 +464,9 @@ func TestConflictPushReadRetryStopsOnCancellationAndDenial(t *testing.T) {
 			cancel()
 			return ctx.Err()
 		}
-		r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+		r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 			if e.head != head {
-				return runner.PRSnapshot{}, errors.New("temporary GitHub failure")
+				return github.PRSnapshot{}, errors.New("temporary GitHub failure")
 			}
 			return e.snapshot(ctx, repo, url)
 		}
@@ -482,7 +482,7 @@ func TestConflictPushReadRetryStopsOnCancellationAndDenial(t *testing.T) {
 			return nil
 		}
 		reads := 0
-		r.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+		r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 			s, err := e.snapshot(ctx, repo, url)
 			if e.head != head {
 				reads++
@@ -501,7 +501,7 @@ func TestReviewEscalationRevalidatesAfterLabelPreparation(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 1, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder(), gh)
 	held := false
-	l.snapshot = func(context.Context, string, string) (runner.PRSnapshot, error) {
+	l.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		s := draftSnapshot(head)
 		if held {
 			s.Labels = []string{needsHumanReviewLabel}
@@ -526,19 +526,19 @@ func TestConflictReportRevalidatesAfterLabelPreparation(t *testing.T) {
 	pr := publishedPR{repo: "o/r", url: listed.URL, branch: listed.HeadRef}
 	for _, tc := range []struct {
 		name       string
-		change     func(*runner.PRSnapshot)
+		change     func(*github.PRSnapshot)
 		wantLabels int
 	}{
-		{"unchanged", func(*runner.PRSnapshot) {}, 1},
-		{"manual hold", func(s *runner.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, 0},
-		{"head changed", func(s *runner.PRSnapshot) { s.HeadSHA = publishedSHA(1) }, 0},
-		{"closed", func(s *runner.PRSnapshot) { s.State = "CLOSED" }, 0},
+		{"unchanged", func(*github.PRSnapshot) {}, 1},
+		{"manual hold", func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, 0},
+		{"head changed", func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(1) }, 0},
+		{"closed", func(s *github.PRSnapshot) { s.State = "CLOSED" }, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := &fakeGH{}
 			prepared := false
 			report := newConflictReporter(discardLogger(), prWrites{
-				snapshot: func(context.Context, string, string) (runner.PRSnapshot, error) {
+				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
 					s := idleSnapshot(listed, "CONFLICTING")
 					if prepared {
 						tc.change(&s)
@@ -581,11 +581,11 @@ func TestReviewFixPushRetriesOnlyFailedReads(t *testing.T) {
 			gh := &fakeGH{}
 			l := newTestLoop(t, 3, rev, coder, gh)
 			failures, sleeps := tc.failures, 0
-			l.snapshot = func(ctx context.Context, repo, url string) (runner.PRSnapshot, error) {
+			l.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 				afterFix := coder.calls > 0 && len(gh.pushes) == 0
 				if afterFix && failures > 0 {
 					failures--
-					return runner.PRSnapshot{}, errors.New("temporary GitHub failure")
+					return github.PRSnapshot{}, errors.New("temporary GitHub failure")
 				}
 				s, err := gh.snapshot(ctx, repo, url)
 				if afterFix && tc.hold {

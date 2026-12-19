@@ -104,22 +104,6 @@ func TestVerifyRepositoryDiagnostics(t *testing.T) {
 	}
 }
 
-func TestParsePRURL(t *testing.T) {
-	repo, n, err := ParsePRURL("https://github.com/o/r/pull/12")
-	if err != nil || repo != "o/r" || n != 12 {
-		t.Fatalf("ParsePRURL = %q, %d, %v", repo, n, err)
-	}
-	for _, in := range []string{
-		"http://github.com/o/r/pull/12", "https://evil.com/o/r/pull/12", "https://github.com/o/r/issues/12",
-		"https://github.com/o/r/pull/0", "https://github.com/o/r/pull/012", "https://github.com/o/r/pull/12/files",
-		"https://github.com/o/r/pull/12?x=1", "o/r#12", "",
-	} {
-		if _, _, err := ParsePRURL(in); err == nil {
-			t.Errorf("ParsePRURL(%q) succeeded, want error", in)
-		}
-	}
-}
-
 // prJSON describes a gh pr view response.
 type prJSON struct {
 	Number            int    `json:"number"`

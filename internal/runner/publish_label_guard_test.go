@@ -150,7 +150,7 @@ func TestPublishPRLabelsAreKeptOnlyWhileStateIsVerified(t *testing.T) {
 			"unnamed label":   func(v *prView) { v.Labels = []viewLabel{{" "}} },
 			"labels unknown":  func(v *prView) { v.Labels = nil },
 			"labels capped": func(v *prView) {
-				v.Labels = make([]viewLabel, prSnapshotLabelLimit)
+				v.Labels = make([]viewLabel, 100) // gh pr view exports at most 100 labels
 				for i := range v.Labels {
 					v.Labels[i] = viewLabel{fmt.Sprintf("l%d", i)}
 				}
