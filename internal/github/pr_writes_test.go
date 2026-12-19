@@ -11,6 +11,15 @@ import (
 	"testing"
 )
 
+// okGH answers every command successfully: gh label list returns a valid
+// empty JSON list and all other commands return no output.
+func okGH(args []string) (string, error) {
+	if hasSeq(args, "label", "list") {
+		return "[]", nil
+	}
+	return "", nil
+}
+
 func hasSeq(args []string, want ...string) bool {
 	for i := 0; i+len(want) <= len(args); i++ {
 		if reflect.DeepEqual(args[i:i+len(want)], want) {
@@ -53,7 +62,7 @@ func TestPRWriteHelpers(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			gh, calls := installGH(t, func([]string) (string, error) { return "", nil })
+			gh, calls := installGH(t, okGH)
 			if err := tc.call(gh); err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -101,7 +110,7 @@ func TestAddPRLabelIfGuard(t *testing.T) {
 	const repo, url = "o/r", "https://github.com/o/r/pull/7"
 
 	t.Run("checks after label preparation and before the edit", func(t *testing.T) {
-		gh, calls := installGH(t, func([]string) (string, error) { return "", nil })
+		gh, calls := installGH(t, okGH)
 		var seen [][]string
 		err := gh.AddPRLabelIf(context.Background(), repo, url, "automation-stopped", func(context.Context) error {
 			seen = append([][]string(nil), *calls...)
@@ -117,7 +126,7 @@ func TestAddPRLabelIfGuard(t *testing.T) {
 	})
 
 	t.Run("does not attach after a guard error", func(t *testing.T) {
-		gh, calls := installGH(t, func([]string) (string, error) { return "", nil })
+		gh, calls := installGH(t, okGH)
 		denied := errors.New("PR changed")
 		err := gh.AddPRLabelIf(context.Background(), repo, url, "automation-stopped", func(context.Context) error { return denied })
 		if !errors.Is(err, denied) || err.Error() != denied.Error() {
@@ -133,7 +142,7 @@ func TestAddPRLabelIfGuard(t *testing.T) {
 	t.Run("guard receives the caller context and its cancellation denies the edit", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
-		gh, calls := installGH(t, func([]string) (string, error) { return "", nil })
+		gh, calls := installGH(t, okGH)
 		err := gh.AddPRLabelIf(ctx, repo, url, "automation-stopped", func(c context.Context) error {
 			if c != ctx {
 				t.Error("guard did not receive the caller context")
@@ -154,7 +163,7 @@ func TestAddPRLabelIfGuard(t *testing.T) {
 			if hasSeq(args, "label", "create") {
 				return "", errors.New("no permission")
 			}
-			return "", nil
+			return okGH(args)
 		})
 		if err := gh.AddPRLabelIf(context.Background(), repo, url, "automation-stopped", nil); err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -163,6 +172,46 @@ func TestAddPRLabelIfGuard(t *testing.T) {
 			t.Errorf("gh calls = %v", *calls)
 		}
 	})
+}
+
+func TestAddPRLabelNilLogger(t *testing.T) {
+	const repo, url = "o/r", "https://github.com/o/r/pull/7"
+	var logs strings.Builder
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	gh, calls := installGH(t, func(args []string) (string, error) {
+		if hasSeq(args, "label", "list") {
+			return "", errors.New("rate limited")
+		}
+		if hasSeq(args, "label", "create") {
+			return "", errors.New("forbidden")
+		}
+		return "", nil
+	})
+	guarded := 0
+	label := PRLabel{Name: "agent:codex", Color: "0e8a16"}
+	err := gh.AddPRLabel(context.Background(), repo, url, label, nil, func(context.Context) error {
+		guarded++
+		if countSeq(*calls, "pr", "edit") != 0 || countSeq(*calls, "label", "create") != 1 {
+			t.Errorf("guard ran out of order after failed preparation: %v", *calls)
+		}
+		return nil
+	})
+	if err != nil || guarded != 1 || countSeq(*calls, "--add-label", "agent:codex") != 1 {
+		t.Fatalf("err=%v guarded=%d calls=%v", err, guarded, *calls)
+	}
+	if !strings.Contains(logs.String(), "could not ensure label exists; attempting to attach anyway") {
+		t.Errorf("preparation failure not logged on slog.Default: %q", logs.String())
+	}
+
+	denied := errors.New("PR changed")
+	*calls = nil
+	err = gh.AddPRLabel(context.Background(), repo, url, label, nil, func(context.Context) error { return denied })
+	if !errors.Is(err, denied) || countSeq(*calls, "pr", "edit") != 0 {
+		t.Fatalf("err=%v calls=%v; want guard denial without attach", err, *calls)
+	}
 }
 
 func countSeq(calls [][]string, want ...string) int {
@@ -192,7 +241,7 @@ func TestAddPRLabelPreparation(t *testing.T) {
 			if hasSeq(args, "label", "list") {
 				return `[{"name":"Agent:CODEX"}]`, nil
 			}
-			return "", nil
+			return okGH(args)
 		})
 		if err != nil || countSeq(calls, "label", "create") != 0 || countSeq(calls, "--add-label", "agent:codex") != 1 || logs != "" {
 			t.Errorf("err=%v calls=%v logs=%q", err, calls, logs)
@@ -200,7 +249,7 @@ func TestAddPRLabelPreparation(t *testing.T) {
 	})
 
 	t.Run("create carries color and description and never force", func(t *testing.T) {
-		calls, _, err := run(t, func([]string) (string, error) { return "[]", nil })
+		calls, _, err := run(t, okGH)
 		want := []string{"label", "create", "agent:codex", "--repo", repo, "--color", "0e8a16", "--description", "authored by codex"}
 		if err != nil || len(calls) != 3 || !reflect.DeepEqual(calls[1], want) {
 			t.Errorf("err=%v calls=%v", err, calls)
@@ -212,6 +261,22 @@ func TestAddPRLabelPreparation(t *testing.T) {
 		}
 	})
 
+	t.Run("create failure after an empty lookup is logged and attach still runs", func(t *testing.T) {
+		calls, logs, err := run(t, func(args []string) (string, error) {
+			if hasSeq(args, "label", "create") {
+				return "", errors.New("forbidden")
+			}
+			return okGH(args)
+		})
+		if err != nil || countSeq(calls, "label", "list") != 1 || countSeq(calls, "label", "create") != 1 ||
+			countSeq(calls, "--add-label", "agent:codex") != 1 {
+			t.Errorf("err=%v calls=%v", err, calls)
+		}
+		if !strings.Contains(logs, "gh label create agent:codex: forbidden") || strings.Contains(logs, "look up label") {
+			t.Errorf("unexpected log: %s", logs)
+		}
+	})
+
 	t.Run("failed lookup still attempts create and logs both errors", func(t *testing.T) {
 		calls, logs, err := run(t, func(args []string) (string, error) {
 			switch {
@@ -220,7 +285,7 @@ func TestAddPRLabelPreparation(t *testing.T) {
 			case hasSeq(args, "label", "create"):
 				return "", errors.New("exists")
 			}
-			return "", nil
+			return okGH(args)
 		})
 		if err != nil || countSeq(calls, "label", "create") != 1 || countSeq(calls, "--add-label", "agent:codex") != 1 {
 			t.Errorf("err=%v calls=%v", err, calls)
@@ -237,7 +302,7 @@ func TestAddPRLabelPreparation(t *testing.T) {
 			if hasSeq(args, "label", "list") {
 				return "not json", nil
 			}
-			return "", nil
+			return okGH(args)
 		})
 		if err != nil || countSeq(calls, "label", "create") != 1 || logs != "" {
 			t.Errorf("err=%v calls=%v logs=%s", err, calls, logs)

@@ -40,19 +40,23 @@ func (c *Client) ReadyPR(ctx context.Context, repo, prURL string) error {
 // AddPRLabelIf applies label to the pull request prURL with the escalation
 // color. When the label does not exist in repo yet, it is created on a
 // best-effort basis without --force, so existing or concurrently created
-// labels keep their name, color and description. guard runs once the label
-// exists, immediately before it is attached, so that a PR state change during
-// label preparation stops the write; a guard error is returned unchanged and
-// nothing is attached. A nil guard attaches without a check. Only the guard
-// or attachment failure is returned.
+// labels keep their name, color and description. guard runs after label
+// preparation, immediately before the label is attached, so that a PR state
+// change during preparation stops the write. It runs even when preparation
+// failed, because the label may exist anyway. A guard error is returned
+// unchanged and nothing is attached. A nil guard attaches without a check.
+// Only the guard or attachment failure is returned.
 func (c *Client) AddPRLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
 	return c.AddPRLabel(ctx, repo, prURL, PRLabel{Name: label, Color: EscalationLabelColor}, slog.Default(), guard)
 }
 
 // AddPRLabel is AddPRLabelIf for an arbitrary label color and description.
-// logger receives the best-effort label preparation failure and must not be
-// nil.
+// logger receives the best-effort label preparation failure; nil selects
+// slog.Default().
 func (c *Client) AddPRLabel(ctx context.Context, repo, prURL string, label PRLabel, logger *slog.Logger, guard func(context.Context) error) error {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	if err := c.ensureLabel(ctx, repo, label); err != nil {
 		logger.Debug("could not ensure label exists; attempting to attach anyway",
 			"label", label.Name, "err", err)
