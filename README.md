@@ -1,8 +1,8 @@
 # dumb-factory
 
-`dumb-factory` is a terminal tool written in Go. It takes unblocked GitHub issues, runs a headless coding agent (for example `claude -p`) on each issue in its own git worktree, and opens a pull request. It then waits for the PR to merge and repeats. Several issues can run in parallel with `--slots`.
+`dumb-factory` is a terminal tool written in Go. It takes unblocked GitHub issues, runs a headless coding agent (for example `claude -p`) on each issue in its own git worktree, and opens a pull request. It monitors the PR until a human merges or closes it, and repeats. Several issues can run in parallel with `--slots`.
 
-**Safety contract.** `dumb-factory` never merges a PR and never enables auto-merge. A human always merges. Only one factory runs for each repository on a machine.
+**Safety contract.** `dumb-factory` never merges a PR and never enables auto-merge. A human always merges. Only one factory runs for each repository among the processes that share one user state directory on one machine.
 
 Current version: `0.0.6`. The factory uses only the Go standard library. It ships as one binary that includes the dashboard UI.
 
@@ -52,18 +52,18 @@ All flags are listed in [CLI flags](docs/tool-setup.md#cli-flags).
 
 | Code | Meaning |
 |---|---|
-| `0` | A `--once` batch was empty, every PR merged, or review reached `max_rounds` and a human took over the Draft. Also used when `SIGINT` or `SIGTERM` stops a run before any `--once` failure. |
-| `1` | Startup failed (including a lock held by another local factory), or a `--once` batch had an operational failure. |
+| `0` | A `--once` batch completed with no operational failure. It may have been empty, merged its PRs, or left a Draft for a human after review reached `max_rounds`. Also used when `SIGINT` or `SIGTERM` stops a run before any `--once` failure. |
+| `1` | Startup failed (including a lock held by another local factory), or a `--once` batch had an operational failure. A failure takes precedence over other work that succeeded. It can be failed discovery, a failed worker, failed idle reconciliation (also with zero issues) or an exhausted provider quota. |
 | `2` | Invalid command-line arguments. The factory exits before it loads the configuration. |
 
-`--once` logs a last line, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Exit codes in `--once` runs](docs/architecture.md#parallel-slots--claim-tracking).
+A `--once` batch that completes normally logs a last line, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. A startup failure or a cancellation does not log it. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Exit codes in `--once` runs](docs/architecture.md#parallel-slots--claim-tracking).
 
 ## How it works
 
 1. Fetch open issues with `gh`. Skip `type:feature` issues, blocked issues and issues that an open PR already claims.
 2. For each picked issue, create a detached worktree at `origin/main`, run the coder with your workflow skill and parse its JSON result.
 3. Push the branch and open the PR from the host. With a `reviewer` configured, open it as a Draft and run bounded review and fix rounds.
-4. Wait until a human merges or closes the PR. Remove the worktree.
+4. Wait until a human merges or closes the PR, then remove the worktree. If review hands the Draft to a human, or a worker escalates, the factory releases the slot and removes the worktree without waiting.
 5. Optionally, when all slots are idle, close completed Features, archive OpenSpec changes and close the release Milestone. All lifecycle options are off by default.
 
 See [architecture.md](docs/architecture.md) for diagrams and details.

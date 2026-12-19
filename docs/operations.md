@@ -5,7 +5,7 @@ For installation and configuration, see [tool-setup.md](./tool-setup.md). For in
 
 ## Repository ownership
 
-Only one factory runs for each GitHub repository on a machine. In both continuous and `--once` mode, the factory takes a nonblocking exclusive OS lock before it uses git, GitHub, worktrees or telemetry. It uses `flock` on Linux and macOS and `LockFileEx` on Windows.
+Only one factory runs for each GitHub repository among the processes that share one user state directory on one machine. The lock does not coordinate other machines or other users. In both continuous and `--once` mode, the factory takes a nonblocking exclusive OS lock before it uses git, GitHub, worktrees or telemetry. It uses `flock` on Linux and macOS and `LockFileEx` on Windows.
 
 | OS | Lock file |
 |---|---|
@@ -16,7 +16,6 @@ Only one factory runs for each GitHub repository on a machine. In both continuou
 - `<owner>` and `<repo>` are the lowercased `repo` value from the configuration. The checkout path, PID and slot do not matter. A second clone of the same repository is refused. The repositories `a-b/c` and `a/b-c` run side by side, each with its own slots.
 - A duplicate launch logs `another dumb-factory process already owns this repository` and exits with code `1` before discovery. Other lock errors (for example, an unwritable state directory) also exit with code `1`, but the log does not claim that another factory runs.
 - The lock stays held until the workers stop and the runtime directory is removed. The OS releases it when the process exits or crashes, so no manual cleanup is needed. The lock file stays in place and holds the last owner's PID for diagnostics only. Child processes (git, `gh`, coders) do not inherit the lock.
-- Scope: processes that share one user state directory on one machine. The lock does not coordinate machines or users with different state directories.
 
 ### Status report from a duplicate launch
 
@@ -28,7 +27,7 @@ On contention only, the duplicate launch reads the owner's `state.json` (next to
 
 ## Runtime directory and worktrees
 
-Each process creates its own runtime directory under the OS user cache directory. If Go cannot resolve that directory, the process uses the OS temporary directory instead. The factory writes nothing into the target repository's working tree.
+Each process creates its own runtime directory under the OS user cache directory. If Go cannot resolve that directory, the process uses the OS temporary directory instead. By default, the factory creates its worktrees here, outside the primary checkout. Git stores their metadata in the repository's `.git` directory. `log_dir` and `--config` can point to any local path, including a path inside a repository.
 
 ```text
 <os.UserCacheDir()>/dumb-factory/<owner>-<repo>/<YYYYMMDD-HHMMSS>-pid-<PID>/worktrees/
