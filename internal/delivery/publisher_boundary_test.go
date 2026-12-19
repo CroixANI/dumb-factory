@@ -41,8 +41,10 @@ func TestPublishPRLostCreateResponse(t *testing.T) {
 			if tc.err == nil && !strings.Contains(err.Error(), "gh pr create returned unexpected output") {
 				t.Fatalf("error = %v, want unexpected output", err)
 			}
-			if len(pushCalls(git)) != 1 || len(gh.calls) != 1 || !hasArgs(gh.calls[0], "pr", "create") {
-				t.Fatalf("expected one push and one create without labeling: git=%v gh=%v", git.calls, gh.calls)
+			// One create, then the single unconfirmed lookup of R22d; no labeling.
+			if len(pushCalls(git)) != 1 || len(gh.calls) != 2 || !hasArgs(gh.calls[0], "pr", "create") ||
+				!hasArgs(gh.calls[1], "api", "graphql") {
+				t.Fatalf("expected one push, one create and one lookup without labeling: git=%v gh=%v", git.calls, gh.calls)
 			}
 		})
 	}

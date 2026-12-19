@@ -263,8 +263,8 @@ func TestPublishPRAgentLabel(t *testing.T) {
 		if !errors.Is(err, createErr) {
 			t.Fatalf("err = %v, want %v", err, createErr)
 		}
-		if len(gh.calls) != 1 {
-			t.Errorf("gh calls = %v", gh.calls)
+		if len(gh.calls) != 2 || !hasArgs(gh.calls[1], "api", "graphql") {
+			t.Errorf("gh calls = %v, want the create and one lookup", gh.calls)
 		}
 	})
 }
