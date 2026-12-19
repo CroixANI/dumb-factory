@@ -273,8 +273,8 @@ func TestPublishPRTruncatesUnexpectedOutput(t *testing.T) {
 	if err == nil || err.Error() != want {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
-	if len(gh.calls) != 1 {
-		t.Fatalf("gh calls = %v, want a single create without labeling", gh.calls)
+	if len(gh.calls) != 2 || !hasArgs(gh.calls[1], "api", "graphql") {
+		t.Fatalf("gh calls = %v, want a create and one lookup without labeling", gh.calls)
 	}
 }
 

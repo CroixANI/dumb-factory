@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
@@ -25,13 +26,15 @@ import (
 type publisher struct {
 	git git.Checker
 	gh  *github.Client
+	// now is the clock that dates a pull request create call.
+	now func() time.Time
 }
 
 // newPublisher returns a publisher that runs git with gitRun and gh with
 // ghRun. A nil runner selects the bounded, cancellable production runner of
 // the matching adapter.
 func newPublisher(gitRun git.Runner, ghRun func(ctx context.Context, args ...string) (string, error)) *publisher {
-	return &publisher{git: git.NewChecker(gitRun), gh: github.NewClient(ghRun)}
+	return &publisher{git: git.NewChecker(gitRun), gh: github.NewClient(ghRun), now: time.Now}
 }
 
 // productionPublisher returns a publisher backed by hostcmd.Git and hostcmd.GH.
@@ -112,7 +115,7 @@ func (p *publisher) publishPR(ctx context.Context, opts publishOptions) (string,
 		"title", title,
 		"draft", opts.Draft,
 	)
-	prURL, err := p.gh.CreatePR(ctx, github.CreatePRRequest{
+	req := github.CreatePRRequest{
 		Repo:      opts.Repo,
 		Head:      branch,
 		Base:      "main",
@@ -120,9 +123,14 @@ func (p *publisher) publishPR(ctx context.Context, opts publishOptions) (string,
 		Body:      body,
 		Milestone: milestone,
 		Draft:     opts.Draft,
-	})
+	}
+	started := p.now()
+	prURL, err := p.gh.CreatePR(ctx, req)
 	if err != nil {
-		return "", err
+		var ok bool
+		if prURL, ok = p.confirmCreatedPR(ctx, req, head, started, p.now(), logger); !ok {
+			return "", err
+		}
 	}
 
 	if strings.TrimSpace(opts.CoderProvider) != "" {
@@ -132,6 +140,35 @@ func (p *publisher) publishPR(ctx context.Context, opts publishOptions) (string,
 		p.labelPublishedPR(ctx, opts, prURL, guard, logger)
 	}
 	return prURL, nil
+}
+
+// confirmCreatedPR decides whether a gh pr create that reported an error or
+// printed no URL still created the pull request. While ctx is live it makes
+// one candidate lookup (github.Client.ConfirmCreatedPR) and then reads the
+// candidate once through the label guard, so holds, labels, head, Draft stage
+// and an archive milestone are judged exactly as before every label write.
+// The create is never repeated and nothing is written. Any doubt, including a
+// canceled ctx at any boundary, returns false so the caller keeps the original
+// create error. Neither that error nor GitHub's output is logged.
+func (p *publisher) confirmCreatedPR(ctx context.Context, req github.CreatePRRequest, head string, started, finished time.Time, logger *slog.Logger) (string, bool) {
+	if ctx.Err() != nil {
+		return "", false
+	}
+	prURL, err := p.gh.ConfirmCreatedPR(ctx, req, head, started, finished)
+	if err != nil || ctx.Err() != nil {
+		logger.Debug("could not confirm the pull request after a failed create", "branch", req.Head)
+		return "", false
+	}
+	guard := &publishedLabelGuard{
+		gh: p.gh, repo: req.Repo, prURL: prURL, branch: req.Head, head: head, draft: req.Draft,
+	}
+	if err := guard.check(ctx); err != nil {
+		logger.Debug("created pull request failed verification; not adopting it", "branch", req.Head)
+		return "", false
+	}
+	logger.Warn("gh pr create reported an error, but GitHub shows the exact expected pull request; not creating again",
+		"pr", prURL, "branch", req.Head)
+	return prURL, true
 }
 
 // labelPublishedPR attaches the attribution labels to a PR this host just
