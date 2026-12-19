@@ -1,6 +1,8 @@
 package delivery
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -26,8 +28,13 @@ const (
 // proves that the comment was never written, ambiguity proves nothing, and a
 // refused context means the evidence was never examined.
 var (
-	// ErrReviewMarkerAbsent means no comment of the history carries the key
-	// anywhere. It is the only result that permits a first write.
+	// ErrReviewMarkerAbsent means no comment of the history snapshot that was
+	// read carries the key anywhere. It says that no marker is visible now. It
+	// never proves that an earlier write did not happen: a write may still be
+	// in flight or not yet visible to the read, or the comment may have been
+	// deleted. A caller must not retry a write on absence alone; it needs the
+	// pending or absent effect of its private record and a fresh postcondition
+	// read first.
 	ErrReviewMarkerAbsent = errors.New("review marker is absent")
 	// ErrReviewMarkerAmbiguous means the key appears in comments that do not
 	// form exactly one unedited, exact comment of the authenticated account:
@@ -45,6 +52,8 @@ const (
 	// untrusted reviewer text can never forge or embed a marker.
 	reviewMarkerNamespace = "dumb-factory:review-effect"
 	reviewKeyPrefix       = "df:v1:"
+	// reviewKeyDomain separates the hash input from any other use of SHA-256.
+	reviewKeyDomain = "dumb-factory review-effect key v1"
 )
 
 // ReviewMarker is the identity of one review or escalation comment: the
@@ -65,48 +74,61 @@ func markerRefuse(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrReviewMarkerContext, fmt.Sprintf(format, args...))
 }
 
-// validMarkerRepo reports whether repo is a lower-case owner/repo of the
-// characters GitHub allows in names, which are all inside the store alphabet.
+// validMarkerRepo reports whether repo is a lower-case owner/repo that both
+// the private store (store.RepoDir: owner of at most 39 characters without
+// leading or trailing "-", name of at most 100 characters without leading or
+// trailing ".") and GitHub pull request URLs (letters, digits, ".", "-" and
+// "_", never "." or "..") accept. The intersection is used because a record
+// of a repository the store cannot own cannot exist.
 func validMarkerRepo(repo string) bool {
 	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || name == "" {
+	if !ok || owner == "" || len(owner) > 39 || strings.HasPrefix(owner, "-") || strings.HasSuffix(owner, "-") ||
+		name == "" || len(name) > 100 || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
 		return false
 	}
-	for _, part := range []string{owner, name} {
-		for i := 0; i < len(part); i++ {
-			c := part[i]
-			if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
-				return false
-			}
+	for i := 0; i < len(owner); i++ {
+		if c := owner[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
+			return false
+		}
+	}
+	for i := 0; i < len(name); i++ {
+		if c := name[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
+			return false
 		}
 	}
 	return true
 }
 
-// Key returns the stable effect key, for example
-// "df:v1:review:owner/repo#116@<40 hex>:r2". It uses only the characters and
-// stays within the length that store.ReviewEffect keys allow, so the same
-// string is the effect key of the private record and the marker on GitHub.
-// A marker whose key would not fit is refused rather than shortened.
+// Key returns the stable effect key "df:v1:<kind>:<64 hex digits>". The digits
+// are the SHA-256 of a canonical, length-prefixed encoding of the whole
+// identity: kind, lower-case repository, pull request number, lower-case full
+// reviewed commit and round. The key therefore has a fixed shape and length of
+// at most 81 bytes whatever the repository name, no key is a prefix of another
+// (round 1 never matches round 10), and it uses only characters that
+// store.ReviewEffect keys allow, so the same string is the effect key of the
+// private record and the marker on GitHub. The identity itself is bounded by
+// the store and GitHub: a repository the store can own, a pull request number
+// in 1..store.MaxReviewPR and a round in 1..store.MaxReviewRounds.
 func (m ReviewMarker) Key() (string, error) {
 	repo, sha := strings.ToLower(m.Repo), strings.ToLower(m.HeadSHA)
 	switch {
 	case !validMarkerRepo(repo):
-		return "", markerRefuse("repository is not owner/repo")
-	case m.PR <= 0:
-		return "", markerRefuse("pull request number is not positive")
+		return "", markerRefuse("repository is not an owner/repo the store and GitHub accept")
+	case m.PR < 1 || int64(m.PR) > store.MaxReviewPR:
+		return "", markerRefuse("pull request number is outside 1..%d", int64(store.MaxReviewPR))
 	case !git.IsCommitID(sha):
 		return "", markerRefuse("reviewed commit is not a full commit")
-	case m.Round <= 0 || m.Round > store.MaxReviewRounds:
+	case m.Round < 1 || m.Round > store.MaxReviewRounds:
 		return "", markerRefuse("round is outside 1..%d", store.MaxReviewRounds)
 	case m.Kind != ReviewMarkerReview && m.Kind != ReviewMarkerEscalation:
 		return "", markerRefuse("kind is unknown")
 	}
-	key := reviewKeyPrefix + string(m.Kind) + ":" + repo + "#" + strconv.Itoa(m.PR) + "@" + sha + ":r" + strconv.Itoa(m.Round)
-	if len(key) > store.MaxReviewKeyBytes {
-		return "", markerRefuse("key exceeds %d bytes", store.MaxReviewKeyBytes)
+	h := sha256.New()
+	h.Write([]byte(reviewKeyDomain + "\n"))
+	for _, field := range []string{string(m.Kind), repo, strconv.Itoa(m.PR), sha, strconv.Itoa(m.Round)} {
+		h.Write([]byte(strconv.Itoa(len(field)) + ":" + field + "\n"))
 	}
-	return key, nil
+	return reviewKeyPrefix + string(m.Kind) + ":" + hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // reviewMarkerLine returns the marker comment for key: one HTML comment, invisible when
@@ -134,9 +156,10 @@ func checkMarkerVisible(visible, key string) error {
 // MarkReviewBody returns the body to post for a comment: the visible text
 // unchanged apart from its trailing line feeds (which become exactly one),
 // a blank line and the marker as the last line. Nothing else changes, so
-// formatReviewComment and the escalation templates keep their visible format. Visible text that is blank, too large, not
-// UTF-8, holding control characters other than line feed and tab, or holding
-// any marker or key text is refused with ErrReviewMarkerContext.
+// formatReviewComment and the escalation templates keep their visible format.
+// Visible text that is blank, too large, not UTF-8, holding control
+// characters other than line feed and tab, or holding any marker or key text
+// is refused with ErrReviewMarkerContext.
 func MarkReviewBody(visible string, m ReviewMarker) (string, error) {
 	key, err := m.Key()
 	if err != nil {
@@ -181,7 +204,8 @@ func checkMarkedBody(body, key string) error {
 //     authored by trusted (login and type), has exactly this body and was
 //     never edited, the same test the ordinary CommentPR reconciliation uses;
 //   - ErrReviewMarkerAbsent, when no comment of anyone holds the key (matched
-//     case-insensitively, anywhere in the text);
+//     case-insensitively, anywhere in the text). This is what the snapshot
+//     shows now, not proof that a write did not happen (see the error);
 //   - ErrReviewMarkerAmbiguous, when the key appears in anything else: a
 //     second copy, an edited or differing body, another author or type, a
 //     quoted or embedded marker. A caller must neither confirm nor rewrite
