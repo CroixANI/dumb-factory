@@ -45,6 +45,13 @@ import (
 // that is already there succeeds as well, so a confirmed label effect never
 // proves the factory owns the label and never authorizes removing it.
 //
+// One path proves a review comment absent: the run is told to stop after the
+// intent of the review comment was saved and before the comment call is made
+// (see postComment and commentNotSent). The call is not made, the intent is
+// saved as absent and the run ends without further records. Once the call is
+// made, no outcome (a failure, a lost response, a cancellation) proves absence,
+// and a crash or a failed save leaves the intent pending, or no effect at all.
+//
 // Every record is marked Interim and never authorizes an automatic replay.
 //
 // Coverage: with comment reads, which is how production wires it, a record
@@ -776,6 +783,35 @@ func (c *reviewCheckpoint) commentPosted(ctx context.Context, p *pendingComment,
 		}
 	}
 	c.save(rec)
+}
+
+// commentNotSent saves the pending review comment p as absent. The caller has
+// found its run stopped after the intent was saved and before the comment call,
+// and returns without making it: the one place where a comment is proven not to
+// have been written. It is the end of the run's records, so nothing is saved
+// afterwards and the intent can never be posted by this run. Only a pending
+// comment effect of the record this run saved changes; anything else stops
+// recording. A failed save leaves the intent pending (a store that refuses it
+// refuses the lapse too, and a pending intent is no proof), warns once and
+// changes nothing else: the review ends as canceled either way.
+func (c *reviewCheckpoint) commentNotSent(p *pendingComment) {
+	if c == nil || p == nil || c.disabled {
+		return
+	}
+	rec := c.rec
+	rec.Effects = append([]store.ReviewEffect(nil), c.rec.Effects...)
+	found := false
+	for i := range rec.Effects {
+		if e := &rec.Effects[i]; e.Key == p.key && e.Kind == store.ReviewEffectComment && e.State == store.ReviewEffectPending {
+			e.State, found = store.ReviewEffectAbsent, true
+		}
+	}
+	if !found {
+		c.stop(unconfirmedComment, reasonCommentContext)
+		return
+	}
+	c.save(rec)
+	c.disabled = true
 }
 
 // findComment returns the opaque ID of the one comment that carries p, or the

@@ -1103,9 +1103,10 @@ func TestDecideResumeOfUnsavedEscalations(t *testing.T) {
 // verdict and was gone before it saved the comment intent, so the record holds
 // no effect for the comment. Absence of the marker proves nothing then: the
 // post may have gone out unrecorded, or be in flight. The decision refuses; it
-// never infers that the comment is absent. The production writer never saves
-// an Absent comment effect, so the design row "valid verdict stored, comment
-// missing: publish once" cannot be reached from a real record yet (tasks 2.1).
+// never infers that the comment is absent. The writer proves a review comment
+// absent only when the run stopped after saving the intent and before the
+// call (TestDecideResumeAfterAShutdownBeforeTheCommentCall); a crash before the
+// intent leaves no effect to prove anything with.
 func TestDecideResumeAfterACrashBeforeTheCommentIntent(t *testing.T) {
 	for _, res := range []*runner.ReviewResult{requestChanges(), approve()} {
 		t.Run(res.Verdict, func(t *testing.T) {
