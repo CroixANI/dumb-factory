@@ -51,7 +51,10 @@ CGO_ENABLED=0 go install .
 
 ### Download a release binary
 
-Download the binary for your OS and architecture from GitHub Releases (`dumb-factory-<version>-<os>-<arch>`). Verify it against `SHA256SUMS.txt`, run `chmod +x` on it, and move it to a directory on `PATH` as `dumb-factory`.
+Download the binary for your OS and architecture from GitHub Releases (`dumb-factory-<version>-<os>-<arch>`). The Windows file name ends in `.exe`. Verify the file against `SHA256SUMS.txt`, and move it to a directory on `PATH`.
+
+- Linux and macOS: run `chmod +x` on the file and rename it to `dumb-factory`.
+- Windows: keep the `.exe` extension, for example `dumb-factory.exe`. Do not run `chmod`.
 
 ---
 
@@ -144,7 +147,7 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `binary` | `coder`, `reviewer` | from `provider` | Optional executable name or path override. When omitted, `claude` → `claude`, `antigravity`/`agy` → `agy`, `codex` → `codex`. An explicit `binary` (e.g. `/custom/bin/agy`) always wins, while `provider` still selects CLI flags. |
 | `model` | `coder`, `reviewer` | `""` | Optional model passed to the harness CLI. |
 | `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
-| `skill` | `coder`, `reviewer` | reviewer: `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the skill file. For `reviewer`, empty falls back to the default review skill. |
+| `skill` | `reviewer` | `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the review skill file. Empty falls back to the default. The coder uses the top-level `workflow_skill` (implementation and review fixes) and `archive_skill` (Milestone archive) instead. |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
 The `coder` provider is used for issue implementation, review fixes and Milestone archive runs. An unknown provider fails before any process starts. Headless invocations per provider are listed in [Coder Harness Adapters](./architecture.md#coder-harness-adapters).
@@ -213,7 +216,7 @@ All commands run in the target repository clone.
    cd /path/to/target-repo
    dumb-factory --once --debug
    ```
-   This is a real batch, not a dry run. It processes up to `slots` workable issues. It pushes branches and opens PRs, and it runs enabled review and lifecycle steps. It never merges a PR. To check configuration, GitHub permissions and issue selection without opening a PR, run it while no issue is workable. For example, label no issue with `issue_label`.
+   This is a real batch, not a dry run. It processes up to `slots` workable issues. It pushes branches and opens PRs, and it runs enabled review and lifecycle steps. It never merges a PR. A batch with no workable issue can still write to GitHub. Idle conflict repair can push a repaired branch to an open factory PR. Enabled lifecycle options can close Features and Milestones, push an archive branch and open an archive PR.
 2. **Continuous loop:**
    ```sh
    dumb-factory
@@ -263,7 +266,7 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 
 **Privacy.** Events and operator logs contain only the fields above. Raw harness output, prompts and transcript paths stay in the local per-run logs.
 
-**Offline regression.** `go test -race -run TestTwoSlot .` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network, and covers one shared deadline, one probe at a time, a deadline extension, recovery on the same provider and event sanitization.
+**Offline regression.** `go test -race -run TestTwoSlot ./internal/delivery` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network, and covers one shared deadline, one probe at a time, a deadline extension, recovery on the same provider and event sanitization.
 
 ### Common issues
 
