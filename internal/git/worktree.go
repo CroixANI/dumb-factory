@@ -307,23 +307,35 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 // The prune is bounded by hostcmd.CleanupTimeout.
 //
 // Verified branch worktrees (PrepareVerifiedBranch) are treated differently:
-// Close first releases each active one with the safe, non-forcing release. A
-// checkout that cannot be proven clean, or that holds unpublished work, is
-// kept together with the directories leading to it, and Close returns an
-// error that wraps ErrWorktreeRetained and names its path. Every other
-// worktree is removed as before.
+// Close first releases each active one with the safe, non-forcing release, and
+// the returned error reports what it did not simply remove:
+//   - a checkout that cannot be proven clean, or holds work, is kept together
+//     with the directories leading to it, and the error wraps
+//     ErrWorktreeRetained and names its path;
+//   - a clean checkout whose commits origin lacks is removed after those
+//     commits were saved under a local ref, and the error wraps
+//     ErrCommitsPreserved and names the ref.
+//
+// A nil result therefore means nothing was kept and nothing needs attention.
+// Every other worktree is removed as before.
 func (m *WorktreeManager) Close() error {
-	ctx, cancel := hostcmd.CleanupContext()
-	defer cancel()
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	// The budget starts once the lock is held: another slot's fetch may have
+	// held it for longer than the budget.
+	ctx, cancel := newCleanupContext()
+	defer cancel()
 
 	var errs []error
 	var keep []string
 	for _, b := range m.sortedLeasesLocked() {
-		if _, err := b.releaseLocked(ctx); err != nil {
+		ref, err := b.releaseLocked(ctx)
+		switch {
+		case err != nil:
 			errs = append(errs, err)
 			keep = append(keep, b.path)
+		case ref != "":
+			errs = append(errs, &PreservedError{Path: b.path, Branch: b.branch, Ref: ref})
 		}
 	}
 	if len(keep) == 0 {
@@ -395,6 +407,12 @@ func (m *WorktreeManager) removeLocked(ctx context.Context, path string) error {
 
 // pruneLocked runs `git worktree prune`. The caller must hold m.mu.
 func (m *WorktreeManager) pruneLocked(ctx context.Context) error {
+	// Pruning drops what Git registers for a vanished worktree, possibly the
+	// only reference to a detached commit: save those commits first, and do not
+	// prune when that fails.
+	if err := m.preserveVanishedLocked(ctx); err != nil {
+		return fmt.Errorf("git worktree prune skipped: %w", err)
+	}
 	if _, err := m.git(ctx, "worktree", "prune"); err != nil {
 		return fmt.Errorf("git worktree prune: %w", err)
 	}

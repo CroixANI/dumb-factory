@@ -165,6 +165,26 @@ exec "$DUMB_FACTORY_TEST_REAL_GIT" "$@"
 	t.Setenv("DUMB_FACTORY_TEST_REAL_GIT", gitBinary)
 }
 
+// installRawGitWrapper puts a git script first on PATH that runs before: shell
+// that may exit, then the real git.
+func installRawGitWrapper(t *testing.T, before string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("Git wrapper requires a POSIX shell and signals")
+	}
+	gitBinary, err := exec.LookPath("git")
+	if err != nil {
+		t.Skip("git binary not available")
+	}
+	script := "#!/bin/sh\n" + before + "\nexec \"$DUMB_FACTORY_TEST_REAL_GIT\" \"$@\"\n"
+	wrapper := t.TempDir()
+	if err := os.WriteFile(filepath.Join(wrapper, "git"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("DUMB_FACTORY_TEST_REAL_GIT", gitBinary)
+}
+
 // verifiedFixture is a clone whose origin has repairBranch at head (one
 // commit on top of main that ticks task 1.1 of an OpenSpec checklist).
 type verifiedFixture struct {
@@ -885,4 +905,296 @@ func TestParseWorktreeList(t *testing.T) {
 	if _, ok := branchHolder(got, "refs/heads/none"); ok {
 		t.Error("found a holder of an unused branch")
 	}
+}
+
+func TestReleaseRetainsIgnoredAndHiddenWork(t *testing.T) {
+	const secret = "local patch, not in git\n"
+	cases := []struct {
+		name  string
+		rel   string // file whose bytes must survive
+		want  string
+		work  func(t *testing.T, f verifiedFixture, dir string)
+		fixed func(t *testing.T, dir string)
+	}{
+		{"ignored file", "settings.local", secret,
+			func(t *testing.T, f verifiedFixture, dir string) {
+				writeTestFile(t, f.clone, ".git/info/exclude", "*.local\nbuild/\n")
+				writeTestFile(t, dir, "settings.local", secret)
+			},
+			func(_ *testing.T, dir string) { _ = os.Remove(filepath.Join(dir, "settings.local")) }},
+		{"ignored directory", "build/out/x.bin", secret,
+			func(t *testing.T, f verifiedFixture, dir string) {
+				writeTestFile(t, f.clone, ".git/info/exclude", "*.local\nbuild/\n")
+				writeTestFile(t, dir, "build/out/x.bin", secret)
+			},
+			func(_ *testing.T, dir string) { _ = os.RemoveAll(filepath.Join(dir, "build")) }},
+		{"edit hidden by assume-unchanged", tasksFile, tasksTicked,
+			func(t *testing.T, _ verifiedFixture, dir string) {
+				runGit(t, dir, "update-index", "--assume-unchanged", tasksFile)
+				writeTestFile(t, dir, tasksFile, tasksTicked)
+			},
+			func(t *testing.T, dir string) {
+				runGit(t, dir, "update-index", "--no-assume-unchanged", tasksFile)
+				runGit(t, dir, "checkout", "-q", "--", tasksFile)
+			}},
+		{"edit hidden by skip-worktree", tasksFile, tasksTicked,
+			func(t *testing.T, _ verifiedFixture, dir string) {
+				runGit(t, dir, "update-index", "--skip-worktree", tasksFile)
+				writeTestFile(t, dir, tasksFile, tasksTicked)
+			},
+			func(t *testing.T, dir string) {
+				runGit(t, dir, "update-index", "--no-skip-worktree", tasksFile)
+				runGit(t, dir, "checkout", "-q", "--", tasksFile)
+			}},
+		{"flag set without an edit", tasksFile, tasksOpen,
+			func(t *testing.T, _ verifiedFixture, dir string) {
+				runGit(t, dir, "update-index", "--assume-unchanged", tasksFile)
+			},
+			func(t *testing.T, dir string) { runGit(t, dir, "update-index", "--no-assume-unchanged", tasksFile) }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newVerifiedFixture(t)
+			b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+			c.work(t, f, b.Path())
+			if status := runGit(t, b.Path(), "status", "--porcelain"); c.name != "ignored directory" && c.name != "ignored file" && status != "" {
+				t.Fatalf("fixture error: plain status shows %q", status)
+			}
+
+			_, err := b.Release()
+			_ = retainedOf(t, err)
+			if got := readTestFile(t, b.Path(), c.rel); got != c.want {
+				t.Errorf("after Release %s = %q, want %q", c.rel, got, c.want)
+			}
+			if err := f.m.Close(); !errors.Is(err, ErrWorktreeRetained) {
+				t.Errorf("Close = %v, want retention", err)
+			}
+			if got := readTestFile(t, b.Path(), c.rel); got != c.want {
+				t.Errorf("after Close %s = %q, want %q", c.rel, got, c.want)
+			}
+
+			c.fixed(t, b.Path())
+			if _, err := b.Release(); err != nil {
+				t.Fatalf("Release after the work was dealt with: %v", err)
+			}
+			assertNoPath(t, b.Path())
+		})
+	}
+}
+
+func TestProtectedWorktreeIsFoundThroughAnAlias(t *testing.T) {
+	f := newVerifiedFixture(t)
+	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+	writeTestFile(t, b.Path(), "work.txt", "in progress\n")
+	// On a case-insensitive file system "FIX-PR-9" is this directory; a link
+	// gives every system a second name for it.
+	alias := f.m.NamedWorktreePath("FIX-PR-9")
+	if err := os.Symlink(b.Path(), alias); err != nil {
+		t.Skipf("cannot create a link: %v", err)
+	}
+
+	if err := f.m.CleanupNamed("FIX-PR-9"); !errors.Is(err, ErrWorktreeLeased) {
+		t.Errorf("CleanupNamed(alias) of an active lease = %v", err)
+	}
+	if _, err := f.m.PrepareNamed(context.Background(), "FIX-PR-9"); !errors.Is(err, ErrWorktreeLeased) {
+		t.Errorf("PrepareNamed(alias) of an active lease = %v", err)
+	}
+	if _, err := b.Release(); !errors.Is(err, ErrWorktreeRetained) {
+		t.Fatalf("Release = %v", err)
+	}
+	if err := f.m.CleanupNamed("FIX-PR-9"); !errors.Is(err, ErrWorktreeRetained) {
+		t.Errorf("CleanupNamed(alias) of a retained checkout = %v", err)
+	}
+	if err := f.m.Close(); !errors.Is(err, ErrWorktreeRetained) {
+		t.Errorf("Close = %v", err)
+	}
+	if got := readTestFile(t, b.Path(), "work.txt"); got != "in progress\n" {
+		t.Errorf("work = %q", got)
+	}
+}
+
+func TestRemoveTreeExceptRecognizesAliases(t *testing.T) {
+	root := t.TempDir()
+	writeTestFile(t, root, "real/keep/work.txt", "work\n")
+	writeTestFile(t, root, "real/drop.txt", "x\n")
+	writeTestFile(t, root, "other/x.txt", "x\n")
+	if err := os.Symlink(filepath.Join(root, "real"), filepath.Join(root, "link")); err != nil {
+		t.Skipf("cannot create a link: %v", err)
+	}
+	// The kept path is spelled through the link.
+	if err := removeTreeExcept(root, []string{filepath.Join(root, "link", "keep")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readTestFile(t, root, "real/keep/work.txt"); got != "work\n" {
+		t.Errorf("kept work = %q", got)
+	}
+	assertNoPath(t, filepath.Join(root, "real", "drop.txt"))
+	assertNoPath(t, filepath.Join(root, "other"))
+}
+
+func TestVanishedWorktreeKeepsItsRegisteredDetachedCommit(t *testing.T) {
+	// A detached commit is reachable only from the worktree's HEAD; deleting
+	// the directory must not let any prune drop it.
+	setup := func(t *testing.T) (verifiedFixture, *BranchWorktree, string) {
+		f := newVerifiedFixture(t)
+		b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+		runGit(t, b.Path(), "checkout", "-q", "--detach")
+		lost := commitIn(t, b.Path(), "lost.txt", "lost\n")
+		if err := os.RemoveAll(b.Path()); err != nil {
+			t.Fatal(err)
+		}
+		return f, b, lost
+	}
+	holds := func(t *testing.T, f verifiedFixture, lost string) {
+		t.Helper()
+		refs := preservedRefs(t, f.clone)
+		for _, r := range refs {
+			if refSHA(t, f.clone, r) == lost {
+				return
+			}
+		}
+		t.Errorf("no preserved ref holds %s: %v", lost, refs)
+	}
+
+	t.Run("Release", func(t *testing.T) {
+		f, b, lost := setup(t)
+		ref, err := b.Release()
+		if err != nil || ref == "" || refSHA(t, f.clone, ref) != lost {
+			t.Fatalf("Release = %q, %v", ref, err)
+		}
+		if listsWorktree(t, f.clone, b.Path()) {
+			t.Error("stale metadata left")
+		}
+	})
+	t.Run("Close", func(t *testing.T) {
+		f, _, lost := setup(t)
+		err := f.m.Close()
+		var pe *PreservedError
+		if !errors.Is(err, ErrCommitsPreserved) || !errors.As(err, &pe) || refSHA(t, f.clone, pe.Ref) != lost {
+			t.Fatalf("Close = %v, want the preserved ref of %s", err, lost)
+		}
+	})
+	t.Run("Prune", func(t *testing.T) {
+		f, _, lost := setup(t)
+		if err := f.m.Prune(); err != nil {
+			t.Fatalf("Prune: %v", err)
+		}
+		holds(t, f, lost)
+		if got := runGit(t, f.clone, "cat-file", "-t", lost); got != "commit" {
+			t.Errorf("commit gone: %q", got)
+		}
+	})
+	t.Run("another cleanup", func(t *testing.T) {
+		f, _, lost := setup(t)
+		if err := f.m.CleanupNamed("some-other-name"); err != nil {
+			t.Fatalf("CleanupNamed: %v", err)
+		}
+		holds(t, f, lost)
+	})
+	t.Run("unreadable branch fails closed", func(t *testing.T) {
+		f, b, _ := setup(t)
+		// A failed read of the branch is not the same as a missing branch.
+		installRawGitWrapper(t, `if [ "$3" = "show-ref" ]; then echo "fatal: injected" >&2; exit 2; fi`)
+		if _, err := b.Release(); !errors.Is(err, ErrWorktreeRetained) {
+			t.Fatalf("Release = %v, want retention", err)
+		}
+		if err := f.m.Prune(); err == nil {
+			t.Error("Prune ran although the vanished worktree's commits could not be saved")
+		}
+		if !listsWorktree(t, f.clone, b.Path()) {
+			t.Error("metadata pruned although the branch could not be read")
+		}
+	})
+}
+
+func TestPrepareVerifiedBranchFindsABranchInTheMiddleOfAnOperation(t *testing.T) {
+	cases := map[string]struct{ rel, content string }{
+		"rebase":       {"rebase-merge/head-name", "refs/heads/" + repairBranch + "\n"},
+		"patch rebase": {"rebase-apply/head-name", "refs/heads/" + repairBranch + "\n"},
+		"bisect":       {"BISECT_START", repairBranch + "\n"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newVerifiedFixture(t)
+			runGit(t, f.clone, "fetch", "-q", "origin")
+			runGit(t, f.clone, "branch", repairBranch, "main")
+			older := refSHA(t, f.clone, "refs/heads/"+repairBranch)
+			// Another worktree has detached HEAD while it works on the branch.
+			other := f.m.NamedWorktreePath("rebasing")
+			runGit(t, f.clone, "worktree", "add", "-q", "--detach", other, "main")
+			gitDir := runGit(t, other, "rev-parse", "--absolute-git-dir")
+			writeTestFile(t, gitDir, c.rel, c.content)
+
+			_, err := f.m.PrepareVerifiedBranch(context.Background(), "fix-pr-9", repairBranch, f.head)
+			if !errors.Is(err, ErrBranchBusy) || !strings.Contains(err.Error(), other) {
+				t.Fatalf("err = %v, want ErrBranchBusy naming %s", err, other)
+			}
+			if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != older {
+				t.Errorf("local branch moved to %s, want %s", got, older)
+			}
+			assertNoPath(t, f.m.NamedWorktreePath("fix-pr-9"))
+		})
+	}
+}
+
+func TestCleanupBudgetStartsAfterTheLockIsHeld(t *testing.T) {
+	f := newVerifiedFixture(t)
+	orig := newCleanupContext
+	t.Cleanup(func() { newCleanupContext = orig })
+
+	t.Run("budget is created under the lock", func(t *testing.T) {
+		newCleanupContext = func() (context.Context, context.CancelFunc) {
+			if f.m.mu.TryLock() {
+				f.m.mu.Unlock()
+				t.Error("cleanup budget started before the lock was held")
+			}
+			return orig()
+		}
+		b := mustPrepare(t, f.m, "one", repairBranch, f.head)
+		if _, err := b.Release(); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.m.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	t.Run("a long wait for the lock does not spend it", func(t *testing.T) {
+		newCleanupContext = func() (context.Context, context.CancelFunc) {
+			return context.WithTimeout(context.Background(), 2*time.Second)
+		}
+		b := mustPrepare(t, f.m, "two", repairBranch, f.head)
+		// Another slot holds the manager lock for longer than the budget.
+		f.m.mu.Lock()
+		done := make(chan error, 1)
+		go func() {
+			_, err := b.Release()
+			done <- err
+		}()
+		time.Sleep(2500 * time.Millisecond)
+		f.m.mu.Unlock()
+		if err := <-done; err != nil {
+			t.Fatalf("Release after a long wait: %v", err)
+		}
+		assertNoPath(t, b.Path())
+	})
+}
+
+func TestCloseReportsPreservedCommitsOfACleanCheckout(t *testing.T) {
+	f := newVerifiedFixture(t)
+	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+	fix := commitIn(t, b.Path(), "fix.txt", "fix\n")
+
+	err := f.m.Close()
+	var pe *PreservedError
+	if !errors.Is(err, ErrCommitsPreserved) || !errors.As(err, &pe) {
+		t.Fatalf("Close = %v, want a *PreservedError", err)
+	}
+	if pe.Path != b.Path() || pe.Branch != repairBranch || refSHA(t, f.clone, pe.Ref) != fix ||
+		!strings.Contains(err.Error(), pe.Ref) || errors.Is(err, ErrWorktreeRetained) {
+		t.Errorf("error = %v (%+v)", err, pe)
+	}
+	// The clean checkout itself is gone.
+	assertNoPath(t, b.Path())
+	assertNoPath(t, f.m.RuntimeRoot())
 }
