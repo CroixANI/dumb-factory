@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -19,6 +20,11 @@ const LockFileName = "factory.lock"
 // returned as distinct errors and never wrap ErrRepoLocked.
 var ErrRepoLocked = errors.New("repository is owned by another dumb-factory process")
 
+// ErrRepoNotOwned reports an operation on a lock that has been released, or
+// on state derived from one (see RepoLock.ReviewRecords). Ownership cannot be
+// regained through such a handle: acquire a new lock instead.
+var ErrRepoNotOwned = errors.New("repository ownership lock is not held")
+
 // RepoLock is the exclusive local ownership of one repository identity. It
 // covers every process that shares the same user state root, across clones,
 // continuous mode and --once. There is no distributed coordination.
@@ -28,9 +34,18 @@ var ErrRepoLocked = errors.New("repository is owned by another dumb-factory proc
 // keep a dead factory's ownership alive.
 type RepoLock struct {
 	path string
+	// repo is the normalized owner/repo the lock was acquired for.
+	repo string
 
-	mu sync.Mutex
+	// mu guards f. Operations that act under the ownership (hold) share it;
+	// Release takes it exclusively, so it waits for them and no operation
+	// starts or continues after Release returned.
+	mu sync.RWMutex
 	f  *os.File
+
+	// recMu guards records, the review record store bound to this lock.
+	recMu   sync.Mutex
+	records *ReviewRecords
 }
 
 // LockPath returns <stateRoot>/dumb-factory/<owner>/<repo>/factory.lock for
@@ -69,9 +84,40 @@ func AcquireRepoLock(stateRoot, owner, repo string) (*RepoLock, error) {
 		}
 		return nil, fmt.Errorf("lock %s: %w", path, err)
 	}
-	l := &RepoLock{path: path, f: f}
+	l := &RepoLock{path: path, repo: normalizedRepository(owner, repo), f: f}
 	l.recordPID()
 	return l, nil
+}
+
+// normalizedRepository returns the lowercase owner/repo of an identity that
+// RepoDir has already validated.
+func normalizedRepository(owner, repo string) string {
+	return strings.ToLower(strings.TrimSpace(owner)) + "/" + strings.ToLower(strings.TrimSpace(repo))
+}
+
+// Repository returns the normalized owner/repo this lock owns, or an empty
+// string for a nil lock.
+func (l *RepoLock) Repository() string {
+	if l == nil {
+		return ""
+	}
+	return l.repo
+}
+
+// hold marks the start of an operation that must not outlive the ownership.
+// The returned function ends it. It fails with ErrRepoNotOwned once Release
+// has run. Operations must not call hold again while holding: a pending
+// Release would block the nested call and deadlock.
+func (l *RepoLock) hold() (func(), error) {
+	if l == nil {
+		return nil, ErrRepoNotOwned
+	}
+	l.mu.RLock()
+	if l.f == nil {
+		l.mu.RUnlock()
+		return nil, ErrRepoNotOwned
+	}
+	return l.mu.RUnlock, nil
 }
 
 // recordPID writes the owner PID into the lock file for diagnostics only. A

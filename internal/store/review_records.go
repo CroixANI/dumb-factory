@@ -1,0 +1,965 @@
+package store
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+)
+
+// Review records are the durable, per-PR checkpoints of an automated review.
+// They let a later owner of the repository continue an interrupted review
+// without repeating a completed comment, fix or push. They are not telemetry:
+// telemetry is best-effort history written by one writer goroutine, while a
+// record is evidence that decides which external write may happen next.
+//
+// # Location and ownership
+//
+// Records live in <state>/dumb-factory/<owner>/<repo>/review-records/pr-<N>.json,
+// next to factory.lock and never in a worktree, runtime directory or run
+// directory. The only way to reach them is RepoLock.ReviewRecords, so the
+// repository identity comes from the lock and every operation fails with
+// ErrRepoNotOwned once the lock has been released. Release waits for
+// operations that are already running, so no write lands after it returned.
+// Operations on different PRs run in parallel; only operations on the same PR
+// are serialized.
+//
+// # Lifetime
+//
+// A record is created when the owner first checkpoints a review of a PR and
+// replaced atomically at every later checkpoint. It survives crashes and
+// restarts and is never removed on its own: not by startup, by corruption, by
+// age or by telemetry cleanup. Only Retire removes it, and only for a
+// confirmed terminal outcome of the PR (Ready, merged or closed). A record
+// that cannot be read stays in place and blocks automated recovery of that PR
+// until a person or a confirmed terminal outcome retires it.
+//
+// # Contents and bounds
+//
+// A record holds identity (repository, issue, PR, branch), the head the
+// review expects, the round and its maximum, the phase, the validated verdict
+// with structured findings, the intended fix commit and the identity and
+// confirmation of external effects. It never holds raw agent output,
+// transcripts, prompts, credentials or paths. The decoder rejects unknown
+// fields, so such data cannot be smuggled in. The bounds are the Max*
+// constants: at most MaxReviewRecordBytes per file and MaxReviewRecords
+// records per repository.
+const (
+	// ReviewRecordsDirName is the private directory of review records inside
+	// the repository state directory.
+	ReviewRecordsDirName = "review-records"
+	// ReviewRecordSchemaVersion is the record format written by this build.
+	ReviewRecordSchemaVersion = 1
+
+	// MaxReviewRecordBytes bounds one record file, on write and on read.
+	MaxReviewRecordBytes = 1 << 20
+	// MaxReviewRecords bounds the records of one repository.
+	MaxReviewRecords = 256
+	// MaxReviewPR is the largest PR number a record can describe.
+	MaxReviewPR = 1<<31 - 1
+	// MaxReviewRounds bounds the recorded round budget.
+	MaxReviewRounds = 20
+	// MaxReviewFindings bounds the findings of one verdict.
+	MaxReviewFindings = 100
+	// MaxReviewEffects bounds the effects kept in one record.
+	MaxReviewEffects = 32
+	// MaxReviewSummaryBytes bounds a verdict summary.
+	MaxReviewSummaryBytes = 8 << 10
+	// MaxReviewFindingBytes bounds the comment of one finding.
+	MaxReviewFindingBytes = 4 << 10
+	// MaxReviewFileBytes bounds the file name of one finding.
+	MaxReviewFileBytes = 512
+	// MaxReviewKeyBytes bounds an effect key.
+	MaxReviewKeyBytes = 200
+
+	maxReviewBranchBytes   = 255
+	maxReviewSeverityBytes = 32
+	maxReviewTokenBytes    = 128
+	reviewStripes          = 32
+	reviewRecordPrefix     = "pr-"
+	reviewRecordSuffix     = ".json"
+)
+
+// Errors reported by review records. A missing record is the only state that
+// permits starting a review from scratch; every other error means the
+// evidence is unusable and automated recovery must stop.
+var (
+	// ErrReviewRecordMissing means no record exists for the PR.
+	ErrReviewRecordMissing = errors.New("review record not found")
+	// ErrReviewRecordCorrupt means the file is not a valid record: it is
+	// truncated, malformed, has unknown fields or violates a field rule.
+	ErrReviewRecordCorrupt = errors.New("review record is corrupt")
+	// ErrReviewRecordVersion means the record has an unsupported schema
+	// version, for example one written by a newer build.
+	ErrReviewRecordVersion = errors.New("review record has an unsupported schema version")
+	// ErrReviewRecordIdentity means the record belongs to another repository
+	// or PR than the file name and the lock say.
+	ErrReviewRecordIdentity = errors.New("review record belongs to another repository or pull request")
+	// ErrReviewRecordUnsafe means a path is a symbolic link or not a regular
+	// file or directory. Nothing behind it is read or written.
+	ErrReviewRecordUnsafe = errors.New("review record path is not a plain private file")
+	// ErrReviewRecordTooLarge means the record exceeds MaxReviewRecordBytes.
+	ErrReviewRecordTooLarge = errors.New("review record exceeds the size limit")
+	// ErrReviewRecordInvalid means the argument violates the record rules and
+	// nothing was written.
+	ErrReviewRecordInvalid = errors.New("invalid review record")
+	// ErrReviewRecordStale means the record changed since it was read: Save
+	// must start from the revision that is stored.
+	ErrReviewRecordStale = errors.New("review record changed since it was read")
+	// ErrReviewRecordLimit means the repository already has
+	// MaxReviewRecords records.
+	ErrReviewRecordLimit = errors.New("too many review records")
+)
+
+// ReviewPhase is the last durable step of a review of one PR at its round.
+type ReviewPhase string
+
+// Review phases. They follow the recovery table of the resume design.
+const (
+	// ReviewPhaseReview means the reviewer started at the recorded head and
+	// round and has no stored verdict yet.
+	ReviewPhaseReview ReviewPhase = "review"
+	// ReviewPhaseVerdict means a validated verdict is stored. The effect list
+	// tells whether its comment was published.
+	ReviewPhaseVerdict ReviewPhase = "verdict"
+	// ReviewPhaseFix means changes were requested and the Developer fix is
+	// pending or running.
+	ReviewPhaseFix ReviewPhase = "fix"
+	// ReviewPhasePush means a fix commit (FixSHA) is recorded and its push is
+	// pending or unconfirmed.
+	ReviewPhasePush ReviewPhase = "push"
+	// ReviewPhaseApproved means the approval is stored and only handoff
+	// cleanup and promotion remain.
+	ReviewPhaseApproved ReviewPhase = "approved"
+)
+
+// Verdicts a reviewer can reach.
+const (
+	ReviewVerdictApprove        = "approve"
+	ReviewVerdictRequestChanges = "request_changes"
+)
+
+// ReviewEffectKind names an external write a review performs.
+type ReviewEffectKind string
+
+// Effect kinds.
+const (
+	ReviewEffectComment ReviewEffectKind = "comment"
+	ReviewEffectPush    ReviewEffectKind = "push"
+	ReviewEffectLabel   ReviewEffectKind = "label"
+	ReviewEffectReady   ReviewEffectKind = "ready"
+)
+
+// ReviewEffectState tells whether an effect is intended, confirmed or proven
+// not applied.
+type ReviewEffectState string
+
+// Effect states. The intent is saved before the write and the confirmation
+// after a fresh read proved it, so a crash in between leaves a pending effect
+// that must be reconciled against GitHub before any retry.
+//
+// ReviewEffectAbsent records definitive evidence that a pending write did not
+// take effect, for example a rejected push or a fresh read that shows no
+// comment after a refused request. Only then may the round try again: the same
+// key goes back to pending, or a different effect is started. The caller must
+// never use it to resolve an ambiguous write (lost response, unknown outcome):
+// that stays pending until a read settles it. Absent does not count as
+// pending, keeps the effect's identity, and never becomes confirmed directly.
+const (
+	ReviewEffectPending   ReviewEffectState = "pending"
+	ReviewEffectConfirmed ReviewEffectState = "confirmed"
+	ReviewEffectAbsent    ReviewEffectState = "absent"
+)
+
+// ReviewOutcome is a confirmed terminal outcome of a PR. Only such an outcome
+// retires a record.
+type ReviewOutcome string
+
+// Terminal outcomes.
+const (
+	ReviewOutcomeReady  ReviewOutcome = "ready"
+	ReviewOutcomeMerged ReviewOutcome = "merged"
+	ReviewOutcomeClosed ReviewOutcome = "closed"
+)
+
+// ReviewFinding is one structured finding of a validated verdict.
+type ReviewFinding struct {
+	File     string `json:"file,omitempty"`
+	Line     int    `json:"line"`
+	Severity string `json:"severity,omitempty"`
+	Comment  string `json:"comment"`
+}
+
+// ReviewVerdict is a validated reviewer verdict. It carries only the
+// structured fields; the raw reviewer output is never stored.
+type ReviewVerdict struct {
+	Verdict string `json:"verdict"`
+	// Provider and Model identify the reviewer that produced the verdict, as
+	// the comment names it. They are stored so a restart publishes the same
+	// comment even if the configuration changed. Either may be empty.
+	Provider string          `json:"provider,omitempty"`
+	Model    string          `json:"model,omitempty"`
+	Summary  string          `json:"summary,omitempty"`
+	Findings []ReviewFinding `json:"findings,omitempty"`
+}
+
+// ReviewEffect is the identity and confirmation of one external write.
+type ReviewEffect struct {
+	// Key is the stable marker that identifies the effect on GitHub, for
+	// example repository, PR, head, round and kind. It is unique in a record.
+	Key  string           `json:"key"`
+	Kind ReviewEffectKind `json:"kind"`
+	// State is pending from the moment before the write until confirmed.
+	State ReviewEffectState `json:"state"`
+	Round int               `json:"round"`
+	// HeadSHA is the head the effect was decided for.
+	HeadSHA string `json:"head_sha"`
+	// Target is the commit a push intends to publish or the label a label
+	// effect changes.
+	Target string `json:"target,omitempty"`
+	// CommentID is the GitHub ID of a confirmed comment.
+	CommentID string `json:"comment_id,omitempty"`
+}
+
+// ReviewRecord is the versioned checkpoint of the review of one PR.
+//
+// Save ignores SchemaVersion and UpdatedAt, and requires Revision to be the
+// revision the caller read (zero for a new record).
+type ReviewRecord struct {
+	SchemaVersion int `json:"schema_version"`
+	// Revision counts the saves of this record, starting at one.
+	Revision uint64 `json:"revision"`
+	// Repository is the normalized owner/repo of the lock that owns the
+	// record; see RepoLock.Repository.
+	Repository string `json:"repository"`
+	Issue      int    `json:"issue"`
+	PR         int    `json:"pr"`
+	Branch     string `json:"branch"`
+	// HeadSHA is the full commit the review expects the branch to be at.
+	HeadSHA string `json:"head_sha"`
+	// Round is the current review round and MaxRounds the budget recorded
+	// for it. The budget can only shrink.
+	Round     int         `json:"round"`
+	MaxRounds int         `json:"max_rounds"`
+	Phase     ReviewPhase `json:"phase"`
+	// Verdict is the validated verdict of the round, from ReviewPhaseVerdict on.
+	Verdict *ReviewVerdict `json:"verdict,omitempty"`
+	// FixSHA is the fix commit a push is pending for (ReviewPhasePush only).
+	FixSHA string `json:"fix_sha,omitempty"`
+	// Effects are the external writes of the current round; each names that
+	// round. At most one is pending. Within a round an effect is never
+	// dropped, and a confirmed one never changes; a pending one may be proven
+	// absent (see ReviewEffectAbsent) and then retried.
+	Effects   []ReviewEffect `json:"effects,omitempty"`
+	UpdatedAt time.Time      `json:"updated_at"`
+}
+
+// ReviewRecords reads and writes the review records of one owned repository.
+// Obtain it with RepoLock.ReviewRecords. It is safe for concurrent use.
+type ReviewRecords struct {
+	lock *RepoLock
+	dir  string
+	// dirInfo identifies the directory created or accepted at initialization.
+	dirInfo os.FileInfo
+
+	// write replaces a file atomically; tests replace it to inject failures.
+	write func(path string, data []byte) error
+	now   func() time.Time
+
+	// stripes serialize operations on the same PR without blocking others.
+	stripes [reviewStripes]sync.Mutex
+
+	// mu guards creating, the PRs whose first record is being written, so the
+	// record limit holds without serializing the writes themselves.
+	mu       sync.Mutex
+	creating map[int]struct{}
+}
+
+// ReviewRecords returns the record store of the repository this lock owns.
+// It creates the private directory on first use, refuses a directory that is
+// a symbolic link or not a directory, and removes temporary files that an
+// earlier owner left behind when it died mid-write. The same handle is
+// returned on every call. It fails with ErrRepoNotOwned after Release.
+func (l *RepoLock) ReviewRecords() (*ReviewRecords, error) {
+	done, err := l.hold()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	l.recMu.Lock()
+	defer l.recMu.Unlock()
+	if l.records != nil {
+		return l.records, nil
+	}
+	dir := filepath.Join(filepath.Dir(l.path), ReviewRecordsDirName)
+	info, err := preparePrivateDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	sweepReviewTemps(dir)
+	l.records = &ReviewRecords{
+		lock:     l,
+		dir:      dir,
+		dirInfo:  info,
+		write:    WriteFileAtomic,
+		now:      time.Now,
+		creating: map[int]struct{}{},
+	}
+	return l.records, nil
+}
+
+// preparePrivateDir creates dir with owner-only permissions, refusing an
+// existing entry that is not a real directory, and returns its identity.
+func preparePrivateDir(dir string) (os.FileInfo, error) {
+	fi, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		if err := os.Mkdir(dir, DirPerm); err != nil && !errors.Is(err, os.ErrExist) {
+			return nil, fmt.Errorf("create review records directory: %w", err)
+		}
+		fi, err = os.Lstat(dir)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect review records directory: %w", err)
+	}
+	if !fi.IsDir() {
+		return nil, fmt.Errorf("%w: %s is not a directory", ErrReviewRecordUnsafe, ReviewRecordsDirName)
+	}
+	if err := os.Chmod(dir, DirPerm); err != nil {
+		return nil, fmt.Errorf("set permissions on review records directory: %w", err)
+	}
+	return fi, nil
+}
+
+// checkDir proves the directory is still the one accepted at initialization.
+// A directory that was removed, replaced by a link, a file or another
+// directory is unsafe, never an empty set of records: a missing directory
+// must not read as "no record, start from scratch".
+func (r *ReviewRecords) checkDir() error {
+	fi, err := os.Lstat(r.dir)
+	if err != nil || !fi.IsDir() || !os.SameFile(r.dirInfo, fi) {
+		return fmt.Errorf("%w: %s was removed or replaced", ErrReviewRecordUnsafe, ReviewRecordsDirName)
+	}
+	return nil
+}
+
+// sweepReviewTemps removes the temporary files of interrupted atomic writes.
+// Only the lock holder calls it, so no live writer owns them.
+func sweepReviewTemps(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if e.Type().IsRegular() && strings.HasPrefix(name, "."+reviewRecordPrefix) && strings.Contains(name, reviewRecordSuffix+".tmp-") {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
+}
+
+func (r *ReviewRecords) path(pr int) string {
+	return filepath.Join(r.dir, reviewRecordPrefix+strconv.Itoa(pr)+reviewRecordSuffix)
+}
+
+// lockPR serializes operations on one PR and returns the unlock function.
+func (r *ReviewRecords) lockPR(pr int) func() {
+	m := &r.stripes[pr%reviewStripes]
+	m.Lock()
+	return m.Unlock
+}
+
+// begin checks ownership and the PR number and serializes on the PR. The
+// returned function ends the operation.
+func (r *ReviewRecords) begin(pr int) (func(), error) {
+	done, err := r.lock.hold()
+	if err != nil {
+		return nil, err
+	}
+	if err := checkReviewPR(pr); err != nil {
+		done()
+		return nil, err
+	}
+	if err := r.checkDir(); err != nil {
+		done()
+		return nil, err
+	}
+	unlock := r.lockPR(pr)
+	return func() { unlock(); done() }, nil
+}
+
+func checkReviewPR(pr int) error {
+	if pr < 1 || int64(pr) > MaxReviewPR {
+		return fmt.Errorf("%w: pull request number out of range", ErrReviewRecordInvalid)
+	}
+	return nil
+}
+
+// Load returns the record of pr. A missing record yields
+// ErrReviewRecordMissing; a record that is damaged, of an unsupported
+// version, of another identity, unsafe or too large yields the matching
+// error. Callers must treat every error except a missing record as a reason
+// to stop automated recovery of the PR.
+func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
+	end, err := r.begin(pr)
+	if err != nil {
+		return ReviewRecord{}, err
+	}
+	defer end()
+	return r.load(pr)
+}
+
+// Save atomically replaces the record of rec.PR and returns what it stored,
+// with the next Revision and a fresh UpdatedAt. rec.Revision must be the
+// revision the caller read, or zero for a new record, otherwise Save fails
+// with ErrReviewRecordStale. Save never replaces a record it cannot read, so
+// damaged evidence is not overwritten. A record's issue and branch never
+// change, its round never decreases, its round budget never grows, and
+// within a round an effect is never dropped, a confirmed effect never changes
+// and an absent one is pending again before it can be confirmed.
+func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
+	end, err := r.begin(rec.PR)
+	if err != nil {
+		return ReviewRecord{}, err
+	}
+	defer end()
+
+	rec = cloneReviewRecord(rec)
+	rec.SchemaVersion = ReviewRecordSchemaVersion
+	rec.UpdatedAt = r.now().UTC()
+	if err := validateReviewRecord(rec, r.lock.repo); err != nil {
+		return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
+	}
+
+	prev, err := r.load(rec.PR)
+	switch {
+	case errors.Is(err, ErrReviewRecordMissing):
+		if rec.Revision != 0 {
+			return ReviewRecord{}, fmt.Errorf("%w: no record exists for revision %d", ErrReviewRecordStale, rec.Revision)
+		}
+		release, rerr := r.reserve(rec.PR)
+		if rerr != nil {
+			return ReviewRecord{}, rerr
+		}
+		defer release()
+	case err != nil:
+		return ReviewRecord{}, err
+	default:
+		if prev.Revision != rec.Revision {
+			return ReviewRecord{}, fmt.Errorf("%w: stored revision %d, saved from %d", ErrReviewRecordStale, prev.Revision, rec.Revision)
+		}
+		if err := checkReviewTransition(prev, rec); err != nil {
+			return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
+		}
+	}
+
+	if rec.Revision == math.MaxUint64 {
+		return ReviewRecord{}, fmt.Errorf("%w: revision counter is exhausted", ErrReviewRecordInvalid)
+	}
+	rec.Revision++
+	data, err := json.MarshalIndent(rec, "", "  ")
+	if err != nil {
+		return ReviewRecord{}, fmt.Errorf("encode review record: %w", err)
+	}
+	data = append(data, '\n')
+	if len(data) > MaxReviewRecordBytes {
+		return ReviewRecord{}, fmt.Errorf("%w: %d bytes, limit %d", ErrReviewRecordTooLarge, len(data), MaxReviewRecordBytes)
+	}
+	if err := r.write(r.path(rec.PR), data); err != nil {
+		return ReviewRecord{}, fmt.Errorf("write review record: %w", err)
+	}
+	syncDir(r.dir)
+	return rec, nil
+}
+
+// Retire removes the record of pr after a confirmed terminal outcome of the
+// PR. Any other outcome is refused and the record stays. Retiring a missing
+// record succeeds, so a retry after a crash is harmless. A record that is
+// damaged, oversized or of an unsupported version is removed too, since the
+// outcome was confirmed independently; a record of another identity and an
+// unsafe path are refused.
+func (r *ReviewRecords) Retire(pr int, outcome ReviewOutcome) error {
+	end, err := r.begin(pr)
+	if err != nil {
+		return err
+	}
+	defer end()
+	switch outcome {
+	case ReviewOutcomeReady, ReviewOutcomeMerged, ReviewOutcomeClosed:
+	default:
+		return fmt.Errorf("%w: %q is not a confirmed terminal outcome", ErrReviewRecordInvalid, string(outcome))
+	}
+	_, err = r.load(pr)
+	switch {
+	case err == nil, errors.Is(err, ErrReviewRecordCorrupt), errors.Is(err, ErrReviewRecordVersion), errors.Is(err, ErrReviewRecordTooLarge):
+	case errors.Is(err, ErrReviewRecordMissing):
+		return nil
+	default:
+		return err
+	}
+	if err := os.Remove(r.path(pr)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove review record pr %d: %w", pr, err)
+	}
+	syncDir(r.dir)
+	return nil
+}
+
+// List returns the PR numbers that have a record file, sorted, whether or not
+// the record is readable, so a damaged record is never invisible. Temporary
+// files and foreign names are ignored.
+func (r *ReviewRecords) List() ([]int, error) {
+	done, err := r.lock.hold()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	if err := r.checkDir(); err != nil {
+		return nil, err
+	}
+	return r.list()
+}
+
+func (r *ReviewRecords) list() ([]int, error) {
+	entries, err := os.ReadDir(r.dir)
+	if err != nil {
+		return nil, fmt.Errorf("list review records: %w", err)
+	}
+	var prs []int
+	for _, e := range entries {
+		name, ok := strings.CutPrefix(e.Name(), reviewRecordPrefix)
+		if !ok {
+			continue
+		}
+		name, ok = strings.CutSuffix(name, reviewRecordSuffix)
+		if !ok {
+			continue
+		}
+		pr, err := strconv.Atoi(name)
+		if err != nil || pr < 1 || int64(pr) > MaxReviewPR || strconv.Itoa(pr) != name {
+			continue
+		}
+		prs = append(prs, pr)
+	}
+	sort.Ints(prs)
+	return prs, nil
+}
+
+// reserve claims a place for the first record of pr. Records being created
+// count against the limit, so concurrent creators cannot exceed it, yet the
+// writes themselves run in parallel.
+func (r *ReviewRecords) reserve(pr int) (func(), error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	existing, err := r.list()
+	if err != nil {
+		return nil, err
+	}
+	// A PR whose file was just renamed into place is in both sets until its
+	// reservation is released, so count the union.
+	total := len(existing)
+	onDisk := make(map[int]struct{}, len(existing))
+	for _, n := range existing {
+		onDisk[n] = struct{}{}
+	}
+	for n := range r.creating {
+		if _, ok := onDisk[n]; !ok {
+			total++
+		}
+	}
+	if total >= MaxReviewRecords {
+		return nil, fmt.Errorf("%w: limit %d", ErrReviewRecordLimit, MaxReviewRecords)
+	}
+	r.creating[pr] = struct{}{}
+	return func() {
+		r.mu.Lock()
+		delete(r.creating, pr)
+		r.mu.Unlock()
+	}, nil
+}
+
+// load reads and validates the record of pr. The caller holds the lock and
+// the PR.
+func (r *ReviewRecords) load(pr int) (ReviewRecord, error) {
+	data, err := readReviewFile(r.path(pr))
+	if err != nil {
+		return ReviewRecord{}, fmt.Errorf("review record pr %d: %w", pr, err)
+	}
+	rec, err := decodeReviewRecord(data, r.lock.repo, pr)
+	if err != nil {
+		return ReviewRecord{}, fmt.Errorf("review record pr %d: %w", pr, err)
+	}
+	return rec, nil
+}
+
+// readReviewFile reads a regular file of at most MaxReviewRecordBytes without
+// following a symbolic link.
+func readReviewFile(path string) ([]byte, error) {
+	fi, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, ErrReviewRecordMissing
+	}
+	if err != nil {
+		return nil, fmt.Errorf("inspect: %w", err)
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, ErrReviewRecordUnsafe
+	}
+	if fi.Size() > MaxReviewRecordBytes {
+		return nil, ErrReviewRecordTooLarge
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("open: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	// The file may have been swapped for a link between the two calls.
+	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) {
+		return nil, ErrReviewRecordUnsafe
+	}
+	data, err := io.ReadAll(io.LimitReader(f, MaxReviewRecordBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("read: %w", err)
+	}
+	if len(data) > MaxReviewRecordBytes {
+		return nil, ErrReviewRecordTooLarge
+	}
+	return data, nil
+}
+
+// decodeReviewRecord strictly decodes data and checks its version, identity
+// and fields.
+func decodeReviewRecord(data []byte, repo string, pr int) (ReviewRecord, error) {
+	var head struct {
+		SchemaVersion int `json:"schema_version"`
+	}
+	if err := json.Unmarshal(data, &head); err != nil {
+		return ReviewRecord{}, fmt.Errorf("%w: not a JSON object", ErrReviewRecordCorrupt)
+	}
+	switch {
+	case head.SchemaVersion > ReviewRecordSchemaVersion:
+		return ReviewRecord{}, fmt.Errorf("%w: version %d", ErrReviewRecordVersion, head.SchemaVersion)
+	case head.SchemaVersion < 1:
+		return ReviewRecord{}, fmt.Errorf("%w: missing schema version", ErrReviewRecordCorrupt)
+	}
+	var rec ReviewRecord
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&rec); err != nil {
+		return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordCorrupt, err)
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return ReviewRecord{}, fmt.Errorf("%w: data after the record", ErrReviewRecordCorrupt)
+	}
+	if err := checkReviewIdentity(rec, repo, pr); err != nil {
+		return ReviewRecord{}, err
+	}
+	// A stored record has been saved at least once. Revision zero would let
+	// a fresh Save, which starts from zero, replace it.
+	if rec.Revision < 1 {
+		return ReviewRecord{}, fmt.Errorf("%w: missing revision", ErrReviewRecordCorrupt)
+	}
+	if err := validateReviewRecord(rec, repo); err != nil {
+		return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordCorrupt, err)
+	}
+	return rec, nil
+}
+
+// checkReviewIdentity separates a record that positively belongs elsewhere
+// from one that merely lacks identity. A repository naming another valid
+// repository, or a valid PR number other than the file's, is foreign even if
+// the other field is absent or invalid, and such a record must never be
+// removed or trusted. A missing or malformed repository or PR, with nothing
+// that points elsewhere, is damage.
+func checkReviewIdentity(rec ReviewRecord, repo string, pr int) error {
+	recRepo, repoOK := parseReviewRepository(rec.Repository)
+	prOK := checkReviewPR(rec.PR) == nil
+	if (repoOK && recRepo != repo) || (prOK && rec.PR != pr) {
+		return ErrReviewRecordIdentity
+	}
+	if !repoOK || !prOK {
+		return fmt.Errorf("%w: repository or pr is missing or malformed", ErrReviewRecordCorrupt)
+	}
+	return nil
+}
+
+// parseReviewRepository normalizes a well-formed owner/repo.
+func parseReviewRepository(s string) (string, bool) {
+	owner, name, ok := strings.Cut(s, "/")
+	if !ok {
+		return "", false
+	}
+	o, oerr := normalizeOwner(owner)
+	r, rerr := normalizeRepo(name)
+	if oerr != nil || rerr != nil {
+		return "", false
+	}
+	return o + "/" + r, true
+}
+
+// validateReviewRecord checks the field rules shared by Save and Load. Its
+// messages name fields, never values.
+func validateReviewRecord(rec ReviewRecord, repo string) error {
+	switch {
+	case rec.SchemaVersion != ReviewRecordSchemaVersion:
+		return errors.New("schema_version is unsupported")
+	case rec.Repository != repo:
+		return errors.New("repository does not match the owned repository")
+	case rec.Issue < 1:
+		return errors.New("issue must be positive")
+	case checkReviewPR(rec.PR) != nil:
+		return errors.New("pr is out of range")
+	case rec.UpdatedAt.IsZero():
+		return errors.New("updated_at is missing")
+	case !validReviewBranch(rec.Branch):
+		return errors.New("branch is empty, too long or has control characters")
+	case !validReviewSHA(rec.HeadSHA):
+		return errors.New("head_sha is not a full lowercase commit hash")
+	case rec.MaxRounds < 1 || rec.MaxRounds > MaxReviewRounds:
+		return errors.New("max_rounds is out of range")
+	case rec.Round < 1 || rec.Round > rec.MaxRounds:
+		return errors.New("round is outside 1..max_rounds")
+	}
+	if err := validateReviewPhase(rec); err != nil {
+		return err
+	}
+	if rec.Verdict != nil {
+		if err := validateReviewVerdict(*rec.Verdict); err != nil {
+			return err
+		}
+	}
+	return validateReviewEffects(rec.Effects, rec.Round)
+}
+
+func validateReviewPhase(rec ReviewRecord) error {
+	v := rec.Verdict
+	if rec.FixSHA != "" && rec.Phase != ReviewPhasePush {
+		return errors.New("fix_sha is only valid in the push phase")
+	}
+	switch rec.Phase {
+	case ReviewPhaseReview:
+		if v != nil {
+			return errors.New("the review phase has no verdict yet")
+		}
+	case ReviewPhaseVerdict:
+		if v == nil {
+			return errors.New("the verdict phase needs a verdict")
+		}
+	case ReviewPhaseFix:
+		if v == nil || v.Verdict != ReviewVerdictRequestChanges {
+			return errors.New("the fix phase needs a request_changes verdict")
+		}
+	case ReviewPhasePush:
+		if v == nil || v.Verdict != ReviewVerdictRequestChanges {
+			return errors.New("the push phase needs a request_changes verdict")
+		}
+		if !validReviewSHA(rec.FixSHA) || rec.FixSHA == rec.HeadSHA {
+			return errors.New("the push phase needs a fix_sha different from head_sha")
+		}
+	case ReviewPhaseApproved:
+		if v == nil || v.Verdict != ReviewVerdictApprove {
+			return errors.New("the approved phase needs an approve verdict")
+		}
+	default:
+		return errors.New("phase is unknown")
+	}
+	return nil
+}
+
+func validateReviewVerdict(v ReviewVerdict) error {
+	if v.Verdict != ReviewVerdictApprove && v.Verdict != ReviewVerdictRequestChanges {
+		return errors.New("verdict is unknown")
+	}
+	if len(v.Provider) > maxReviewTokenBytes || !validReviewText(v.Provider) ||
+		len(v.Model) > maxReviewTokenBytes || !validReviewText(v.Model) {
+		return errors.New("reviewer provider or model is too long or has control characters")
+	}
+	if len(v.Summary) > MaxReviewSummaryBytes || !utf8.ValidString(v.Summary) {
+		return errors.New("summary is too long or not UTF-8")
+	}
+	if len(v.Findings) > MaxReviewFindings {
+		return errors.New("too many findings")
+	}
+	for _, f := range v.Findings {
+		switch {
+		case len(f.File) > MaxReviewFileBytes || !utf8.ValidString(f.File):
+			return errors.New("finding file is too long or not UTF-8")
+		case f.Line < 0:
+			return errors.New("finding line is negative")
+		case len(f.Severity) > maxReviewSeverityBytes || !utf8.ValidString(f.Severity):
+			return errors.New("finding severity is too long or not UTF-8")
+		case len(f.Comment) > MaxReviewFindingBytes || !utf8.ValidString(f.Comment):
+			return errors.New("finding comment is too long or not UTF-8")
+		}
+	}
+	return nil
+}
+
+func validateReviewEffects(effects []ReviewEffect, round int) error {
+	if len(effects) > MaxReviewEffects {
+		return errors.New("too many effects")
+	}
+	seen := make(map[string]struct{}, len(effects))
+	pending := 0
+	for _, e := range effects {
+		if !validReviewKey(e.Key) {
+			return errors.New("effect key is empty, too long or has unsupported characters")
+		}
+		if _, dup := seen[e.Key]; dup {
+			return errors.New("effect keys are not unique")
+		}
+		seen[e.Key] = struct{}{}
+		switch e.Kind {
+		case ReviewEffectComment, ReviewEffectPush, ReviewEffectLabel, ReviewEffectReady:
+		default:
+			return errors.New("effect kind is unknown")
+		}
+		switch e.State {
+		case ReviewEffectPending:
+			pending++
+		case ReviewEffectConfirmed, ReviewEffectAbsent:
+		default:
+			return errors.New("effect state is unknown")
+		}
+		switch {
+		case e.Round != round:
+			return errors.New("effect names a round other than the record's round")
+		case !validReviewSHA(e.HeadSHA):
+			return errors.New("effect head_sha is not a full lowercase commit hash")
+		case len(e.Target) > maxReviewTokenBytes || !validReviewText(e.Target):
+			return errors.New("effect target is too long or has control characters")
+		case len(e.CommentID) > maxReviewTokenBytes || !validReviewToken(e.CommentID):
+			return errors.New("effect comment_id is too long or has unsupported characters")
+		case e.CommentID != "" && (e.Kind != ReviewEffectComment || e.State != ReviewEffectConfirmed):
+			return errors.New("only a confirmed comment has a comment_id")
+		case e.Kind == ReviewEffectComment && e.State == ReviewEffectConfirmed && e.CommentID == "":
+			return errors.New("a confirmed comment needs its comment_id")
+		}
+	}
+	if pending > 1 {
+		return errors.New("more than one effect is pending")
+	}
+	return nil
+}
+
+// checkReviewTransition enforces what may change between two saves.
+func checkReviewTransition(prev, next ReviewRecord) error {
+	switch {
+	case next.Issue != prev.Issue:
+		return errors.New("issue cannot change")
+	case next.Branch != prev.Branch:
+		return errors.New("branch cannot change")
+	case next.Round < prev.Round:
+		return errors.New("round cannot decrease")
+	case next.MaxRounds > prev.MaxRounds:
+		return errors.New("max_rounds cannot grow")
+	}
+	if next.Round != prev.Round {
+		return nil
+	}
+	now := make(map[string]ReviewEffect, len(next.Effects))
+	for _, e := range next.Effects {
+		now[e.Key] = e
+	}
+	for _, old := range prev.Effects {
+		e, ok := now[old.Key]
+		switch {
+		case !ok:
+			return errors.New("an effect of the round was dropped")
+		case e.Kind != old.Kind || e.Round != old.Round || e.HeadSHA != old.HeadSHA || e.Target != old.Target:
+			return errors.New("an effect of the round changed identity")
+		case old.State == ReviewEffectConfirmed && (e.State != ReviewEffectConfirmed || e.CommentID != old.CommentID):
+			return errors.New("a confirmed effect changed")
+		case old.State == ReviewEffectAbsent && e.State == ReviewEffectConfirmed:
+			return errors.New("an absent effect must be pending again before it is confirmed")
+		}
+	}
+	return nil
+}
+
+func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
+	if rec.Verdict != nil {
+		v := *rec.Verdict
+		v.Findings = append([]ReviewFinding(nil), v.Findings...)
+		rec.Verdict = &v
+	}
+	rec.Effects = append([]ReviewEffect(nil), rec.Effects...)
+	return rec
+}
+
+func validReviewSHA(s string) bool {
+	if len(s) != 40 && len(s) != 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// validReviewText accepts valid UTF-8 without control characters.
+func validReviewText(s string) bool {
+	if !utf8.ValidString(s) {
+		return false
+	}
+	for _, c := range s {
+		if c < 0x20 || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+func validReviewBranch(s string) bool {
+	return s != "" && len(s) <= maxReviewBranchBytes && validReviewText(s)
+}
+
+// validReviewToken accepts printable ASCII without spaces, or nothing.
+func validReviewToken(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] <= 0x20 || s[i] >= 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// validReviewKey accepts a non-empty marker of letters, digits and
+// ._:/@#=+- only.
+func validReviewKey(s string) bool {
+	if s == "" || len(s) > MaxReviewKeyBytes {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case strings.IndexByte("._:/@#=+-", c) >= 0:
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// syncDir flushes a directory so a completed rename or removal survives power
+// loss. It is best effort: some platforms cannot sync directories.
+func syncDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = d.Sync()
+	_ = d.Close()
+}
