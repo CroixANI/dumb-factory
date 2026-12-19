@@ -1,23 +1,22 @@
-package main
+package release
 
 import (
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/delivery"
-	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -65,10 +64,10 @@ type fakeLifecycle struct {
 	waited           []string
 }
 
-func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool) *lifecycleManager {
+func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool) *Reconciler {
 	t.Helper()
 	f.closedIssues = map[int]string{}
-	return &lifecycleManager{
+	return &Reconciler{
 		autoCloseFeatures:   features,
 		autoCloseMilestone:  milestone,
 		autoArchiveOpenSpec: archive,
@@ -77,7 +76,7 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 		owner:               "o",
 		repo:                "r",
 		now:                 func() time.Time { return time.Unix(1000, 0) },
-		deps: lifecycleDeps{
+		ops: operations{
 			listAllIssues: func(context.Context) ([]github.Issue, error) { return f.issues, nil },
 			subIssues: func(_ context.Context, n int) ([]github.RelatedIssue, error) {
 				if err := f.subIssueErr[n]; err != nil {
@@ -165,6 +164,61 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 	}
 }
 
+func discardLogger() *slog.Logger {
+	return slog.New(slog.NewTextHandler(io.Discard, nil))
+}
+
+// publishedSHA returns a deterministic full commit id for the n-th published
+// head (0 = initial publication, 1 = first fix push, ...).
+func publishedSHA(n int) string {
+	return strings.Repeat(string(rune('a'+n)), 40)
+}
+
+// startTelemetry returns a run recorder over a private state root and a
+// function that closes it and returns every stored run, oldest first.
+func startTelemetry(t *testing.T) (*delivery.Telemetry, func() []store.RunSummary) {
+	t.Helper()
+	root := t.TempDir()
+	st, err := store.Open(root, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.Recover(time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := store.NewWriter(st, rec, store.WriterOptions{Repository: "o/r", Slots: 1, Now: time.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var closed bool
+	closeWriter := func() {
+		if closed {
+			return
+		}
+		closed = true
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if err := w.Close(ctx); err != nil {
+			t.Errorf("telemetry did not drain: %v", err)
+		}
+	}
+	t.Cleanup(closeWriter)
+	return delivery.NewTelemetry(w, discardLogger(), nil), func() []store.RunSummary {
+		t.Helper()
+		closeWriter()
+		st, err := store.Open(root, "o", "r")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec, err := st.Recover(time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.Runs
+	}
+}
+
 func testArchivePR(prURL string, milestone int) github.ArchivePR {
 	if prURL == "" {
 		return github.ArchivePR{}
@@ -198,8 +252,8 @@ func TestLifecycleFeatureAutoClose(t *testing.T) {
 		related: map[int][]github.RelatedIssue{9: {{Repo: "o/r", Number: 12, State: "CLOSED"}}},
 	}
 	m := f.manager(t, true, false, false)
-	if !m.onIdle(context.Background()).Changed {
-		t.Fatal("onIdle should report a state change")
+	if !m.Reconcile(context.Background()).Changed {
+		t.Fatal("Reconcile should report a state change")
 	}
 	comment, ok := f.closedIssues[9]
 	if !ok {
@@ -226,19 +280,19 @@ func TestLifecycleFeatureSubIssueFailureKeepsOpen(t *testing.T) {
 
 	f := &fakeLifecycle{issues: issues, subIssueErr: map[int]error{9: errors.New("HTTP 502")}}
 	m := f.manager(t, true, false, false)
-	if m.onIdle(context.Background()).Changed || len(f.closedIssues) != 0 {
+	if m.Reconcile(context.Background()).Changed || len(f.closedIssues) != 0 {
 		t.Errorf("feature closed despite failed sub-issue query: %v", f.closedIssues)
 	}
 
 	f = &fakeLifecycle{issues: issues, subIssueErr: map[int]error{9: fmt.Errorf("x: %w", github.ErrIncomplete)}}
 	m = f.manager(t, true, false, false)
-	if m.onIdle(context.Background()).Changed || len(f.closedIssues) != 0 {
+	if m.Reconcile(context.Background()).Changed || len(f.closedIssues) != 0 {
 		t.Errorf("feature closed despite incomplete sub-issues: %v", f.closedIssues)
 	}
 
 	f = &fakeLifecycle{issues: issues} // default: unsupported
 	m = f.manager(t, true, false, false)
-	if !m.onIdle(context.Background()).Changed || f.closedIssues[9] == "" {
+	if !m.Reconcile(context.Background()).Changed || f.closedIssues[9] == "" {
 		t.Errorf("feature with unsupported sub-issues and closed textual children not closed: %v", f.closedIssues)
 	}
 }
@@ -255,7 +309,7 @@ func TestLifecycleFeatureLatePageChildKeepsOpen(t *testing.T) {
 	issues = append(issues, task(260, "OPEN", "Part of #9"))
 	f := &fakeLifecycle{issues: issues, related: map[int][]github.RelatedIssue{9: {}}}
 	m := f.manager(t, true, false, false)
-	if m.onIdle(context.Background()).Changed || len(f.closedIssues) != 0 {
+	if m.Reconcile(context.Background()).Changed || len(f.closedIssues) != 0 {
 		t.Errorf("feature closed with open late-page child: %v", f.closedIssues)
 	}
 
@@ -267,13 +321,13 @@ func TestLifecycleFeatureLatePageChildKeepsOpen(t *testing.T) {
 		}},
 	}
 	m = f.manager(t, true, false, false)
-	if m.onIdle(context.Background()).Changed || len(f.closedIssues) != 0 {
+	if m.Reconcile(context.Background()).Changed || len(f.closedIssues) != 0 {
 		t.Errorf("feature closed with open cross-repository sub-issue: %v", f.closedIssues)
 	}
 
 	f.related[9][1].State = "CLOSED"
 	m = f.manager(t, true, false, false)
-	if !m.onIdle(context.Background()).Changed {
+	if !m.Reconcile(context.Background()).Changed {
 		t.Fatal("feature with all children closed should close")
 	}
 	if c := f.closedIssues[9]; !strings.Contains(c, "\n- other/repo#12\n") || strings.Contains(c, "\n- #12\n") {
@@ -290,8 +344,8 @@ func TestLifecycleFeatureOpenChildKeepsOpen(t *testing.T) {
 		},
 	}
 	m := f.manager(t, true, false, false)
-	if m.onIdle(context.Background()).Changed {
-		t.Error("onIdle should not report a change")
+	if m.Reconcile(context.Background()).Changed {
+		t.Error("Reconcile should not report a change")
 	}
 	if len(f.closedIssues) != 0 {
 		t.Errorf("feature closed with open child: %v", f.closedIssues)
@@ -301,7 +355,7 @@ func TestLifecycleFeatureOpenChildKeepsOpen(t *testing.T) {
 func TestLifecycleFeatureUnknownChildKeepsOpen(t *testing.T) {
 	f := &fakeLifecycle{issues: []github.Issue{feature(9, "OPEN", "- [x] #500\n")}}
 	m := f.manager(t, true, false, false)
-	m.onIdle(context.Background())
+	m.Reconcile(context.Background())
 	if len(f.closedIssues) != 0 {
 		t.Errorf("feature closed with unknown child: %v", f.closedIssues)
 	}
@@ -327,8 +381,8 @@ func TestLifecycleFeatureConflictingLocalChildStateKeepsOpen(t *testing.T) {
 				}},
 			}
 			m := f.manager(t, true, false, false)
-			if got := m.onIdle(context.Background()); got != (factory.IdleResult{}) || len(f.closedIssues) != 0 {
-				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
+			if got := m.Reconcile(context.Background()); got != (IdleResult{}) || len(f.closedIssues) != 0 {
+				t.Fatalf("Reconcile = %+v, closed issues = %v", got, f.closedIssues)
 			}
 		})
 	}
@@ -353,10 +407,10 @@ func TestLifecycleFeatureWithOnlyForeignChildren(t *testing.T) {
 				}},
 			}
 			m := f.manager(t, true, false, false)
-			got := m.onIdle(context.Background())
+			got := m.Reconcile(context.Background())
 			comment, closed := f.closedIssues[9]
-			if got != (factory.IdleResult{Changed: tc.close}) || closed != tc.close {
-				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
+			if got != (IdleResult{Changed: tc.close}) || closed != tc.close {
+				t.Fatalf("Reconcile = %+v, closed issues = %v", got, f.closedIssues)
 			}
 			if closed && !strings.Contains(comment, "\n- other/repo#10\n- other/tools#10\n\n") {
 				t.Errorf("comment should list both foreign children: %q", comment)
@@ -382,10 +436,10 @@ func TestLifecycleFeatureDeduplicatesChildrenByRepositoryAndNumber(t *testing.T)
 			}
 			m := f.manager(t, true, false, false)
 			wantClosed := duplicateState == "CLOSED"
-			got := m.onIdle(context.Background())
+			got := m.Reconcile(context.Background())
 			comment, closed := f.closedIssues[9]
-			if got != (factory.IdleResult{Changed: wantClosed}) || closed != wantClosed {
-				t.Fatalf("onIdle = %+v, closed issues = %v", got, f.closedIssues)
+			if got != (IdleResult{Changed: wantClosed}) || closed != wantClosed {
+				t.Fatalf("Reconcile = %+v, closed issues = %v", got, f.closedIssues)
 			}
 			if closed && !strings.Contains(comment, "\n\n- #10\n- other/repo#10\n- other/tools#10\n\n") {
 				t.Errorf("comment should list each child once in order: %q", comment)
@@ -403,8 +457,8 @@ func TestLifecycleEmptyDraftFeatureSkipped(t *testing.T) {
 		},
 	}
 	m := f.manager(t, true, false, false)
-	if m.onIdle(context.Background()).Changed {
-		t.Error("onIdle should not report a change")
+	if m.Reconcile(context.Background()).Changed {
+		t.Error("Reconcile should not report a change")
 	}
 	if len(f.closedIssues) != 0 {
 		t.Errorf("unexpected closures: %v", f.closedIssues)
@@ -438,8 +492,8 @@ func TestLifecycleMilestoneArchiveMergedCloses(t *testing.T) {
 		outcome:    runner.PRMerged,
 	}
 	m := f.manager(t, false, true, true)
-	if !m.onIdle(context.Background()).Changed {
-		t.Fatal("onIdle should report a state change")
+	if !m.Reconcile(context.Background()).Changed {
+		t.Fatal("Reconcile should report a state change")
 	}
 	if f.syncs != 2 {
 		t.Errorf("origin/main refreshed %d times, want 2 (resolve and verify)", f.syncs)
@@ -466,9 +520,9 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 		outcome:       runner.PRMerged,
 	}
 	m := f.manager(t, false, true, true)
-	env := startTeleEnv(t, 1, nil)
-	m.tele = env.tele.recorder()
-	m.onIdle(context.Background())
+	tele, storedRuns := startTelemetry(t)
+	m.tele = tele
+	m.Reconcile(context.Background())
 	if f.archiveRuns != 0 {
 		t.Errorf("archive coder ran %d times despite an open archive PR", f.archiveRuns)
 	}
@@ -478,7 +532,7 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
 		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
 	}
-	runs := env.runs()
+	runs := storedRuns()
 	if len(runs) != 1 || runs[0].Kind != store.KindArchive {
 		t.Fatalf("runs = %+v, want one archive run", runs)
 	}
@@ -583,13 +637,13 @@ esac
 			// A repair attempt would reach the missing worktree manager and
 			// fail the test: the archive's identity changed, so none may start.
 			d := delivery.New(delivery.Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: dir, LogDir: dir, Poll: time.Minute, Logger: discardLogger()})
-			m := newLifecycleManager(cfg, "o", "r", dir, time.Minute, discardLogger(), d)
-			m.deps.runArchive = func(context.Context, github.MilestoneInfo, []string, delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
+			m := New(Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: dir, Poll: time.Minute, Logger: discardLogger(), Delivery: d})
+			m.ops.runArchive = func(context.Context, github.MilestoneInfo, []string, delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 				t.Fatal("coder launched for an existing archive PR")
 				return github.ArchivePR{}, nil
 			}
-			wait := m.deps.waitForMerge
-			m.deps.waitForMerge = func(ctx context.Context, got github.ArchivePR) runner.PROutcome {
+			wait := m.ops.waitForMerge
+			m.ops.waitForMerge = func(ctx context.Context, got github.ArchivePR) runner.PROutcome {
 				if got != pr {
 					t.Fatalf("waiting on %+v, want the verified REST identity %+v", got, pr)
 				}
@@ -600,18 +654,18 @@ esac
 				}
 				return outcome
 			}
-			m.deps.syncOriginMain = func(context.Context) error {
+			m.ops.syncOriginMain = func(context.Context) error {
 				if tt.reopen {
 					t.Setenv("ARCHIVE_MILESTONE", msJSON(1, 1))
 					t.Setenv("ARCHIVE_ISSUES", "["+issue+openIssue+"]")
 				}
 				return nil
 			}
-			m.deps.changeExists = func(context.Context, string) (bool, error) { return false, nil }
+			m.ops.changeExists = func(context.Context, string) (bool, error) { return false, nil }
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if got, want := m.onIdle(ctx), (factory.IdleResult{Changed: tt.wantChanged, Failed: tt.wantFailed}); got != want {
-				t.Errorf("onIdle = %+v, want %+v", got, want)
+			if got, want := m.Reconcile(ctx), (IdleResult{Changed: tt.wantChanged, Failed: tt.wantFailed}); got != want {
+				t.Errorf("Reconcile = %+v, want %+v", got, want)
 			}
 			raw, err := os.ReadFile(callsFile)
 			if err != nil {
@@ -638,16 +692,16 @@ func TestLifecycleIncompleteMilestonesShareOnePRListing(t *testing.T) {
 	f := &fakeLifecycle{milestones: []github.MilestoneInfo{first, second, third}}
 	m := f.manager(t, false, true, true)
 	var listings int
-	m.deps.listOpenPRs = func(context.Context) ([]github.PullRequest, error) {
+	m.ops.listOpenPRs = func(context.Context) ([]github.PullRequest, error) {
 		listings++
 		return []github.PullRequest{{HeadRef: github.ArchiveBranchName(third.Number)}}, nil
 	}
-	m.deps.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
+	m.ops.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
 		t.Fatal("unexpected per-milestone request for an ordinary incomplete milestone")
 		return github.MilestoneInfo{}, nil
 	}
-	if got := m.onIdle(context.Background()); got != (factory.IdleResult{}) || listings != 1 {
-		t.Fatalf("onIdle = %+v, open PR listings = %d, want one listing without changes", got, listings)
+	if got := m.Reconcile(context.Background()); got != (IdleResult{}) || listings != 1 {
+		t.Fatalf("Reconcile = %+v, open PR listings = %d, want one listing without changes", got, listings)
 	}
 }
 
@@ -664,8 +718,8 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 			current := time.Unix(1000, 0)
 			m.now = func() time.Time { return current }
 
-			if m.onIdle(context.Background()).Changed {
-				t.Error("onIdle should not report a change")
+			if m.Reconcile(context.Background()).Changed {
+				t.Error("Reconcile should not report a change")
 			}
 			if len(f.closedMilestones) != 0 {
 				t.Fatalf("milestone closed after failed archive: %v", f.closedMilestones)
@@ -676,7 +730,7 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 
 			// Within cooldown: the milestone is skipped entirely.
 			runs, waits := f.archiveRuns, len(f.waited)
-			m.onIdle(context.Background())
+			m.Reconcile(context.Background())
 			if f.archiveRuns != runs || len(f.waited) != waits {
 				t.Errorf("milestone retried during cooldown (runs=%d waits=%d)", f.archiveRuns, len(f.waited))
 			}
@@ -686,7 +740,7 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 			f.archiveErr = nil
 			f.archiveURL = "https://github.com/o/r/pull/51"
 			f.outcome = runner.PRMerged
-			if !m.onIdle(context.Background()).Changed {
+			if !m.Reconcile(context.Background()).Changed {
 				t.Error("retry after cooldown should close milestone")
 			}
 			if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
@@ -714,8 +768,8 @@ func TestLifecycleExistingArchivePRClosedBlocksMilestoneClose(t *testing.T) {
 	current := time.Unix(1000, 0)
 	m.now = func() time.Time { return current }
 
-	if got, want := m.onIdle(context.Background()), (factory.IdleResult{Failed: true}); got != want {
-		t.Errorf("onIdle = %+v, want %+v", got, want)
+	if got, want := m.Reconcile(context.Background()), (IdleResult{Failed: true}); got != want {
+		t.Errorf("Reconcile = %+v, want %+v", got, want)
 	}
 	if f.archiveRuns != 0 || !reflect.DeepEqual(f.waited, []string{prURL}) {
 		t.Errorf("archive runs = %d, waited on %v; want the existing PR only", f.archiveRuns, f.waited)
@@ -738,8 +792,8 @@ func TestLifecycleArchiveReferencesIncompleteKeepsOpen(t *testing.T) {
 		milestoneIssuesErr: fmt.Errorf("page 3: %w", github.ErrIncomplete),
 	}
 	m := f.manager(t, false, true, true)
-	if m.onIdle(context.Background()).Changed {
-		t.Error("onIdle should not report a change")
+	if m.Reconcile(context.Background()).Changed {
+		t.Error("Reconcile should not report a change")
 	}
 	if len(f.closedMilestones) != 0 || f.archiveRuns != 0 || f.syncs != 0 {
 		t.Errorf("acted on incomplete milestone issues: closed=%v runs=%d syncs=%d",
@@ -768,8 +822,8 @@ func TestLifecycleArchiveReferenceOnLatePage(t *testing.T) {
 		outcome:         runner.PRMerged,
 	}
 	m := f.manager(t, false, true, true)
-	if !m.onIdle(context.Background()).Changed {
-		t.Fatal("onIdle should report a state change")
+	if !m.Reconcile(context.Background()).Changed {
+		t.Fatal("Reconcile should report a state change")
 	}
 	if !reflect.DeepEqual(f.archiveChanges, []string{"late-change"}) {
 		t.Errorf("archived %v, want [late-change]", f.archiveChanges)
@@ -782,8 +836,8 @@ func TestLifecycleAlreadyArchivedClosesDirectly(t *testing.T) {
 		existing:   map[string]bool{},
 	}
 	m := f.manager(t, false, true, true)
-	if !m.onIdle(context.Background()).Changed {
-		t.Fatal("onIdle should report a state change")
+	if !m.Reconcile(context.Background()).Changed {
+		t.Fatal("Reconcile should report a state change")
 	}
 	if f.archiveRuns != 0 || len(f.waited) != 0 {
 		t.Errorf("archive attempted for already-archived changes")
@@ -799,8 +853,8 @@ func TestLifecycleArchiveDisabledClosesDirectly(t *testing.T) {
 		existing:   map[string]bool{"lifecycle-auto": true},
 	}
 	m := f.manager(t, false, true, false)
-	if !m.onIdle(context.Background()).Changed {
-		t.Fatal("onIdle should report a state change")
+	if !m.Reconcile(context.Background()).Changed {
+		t.Fatal("Reconcile should report a state change")
 	}
 	if f.syncs != 0 || f.archiveRuns != 0 || len(f.waited) != 0 {
 		t.Errorf("archive flow ran with auto_archive_openspec=false")
@@ -819,8 +873,8 @@ func TestLifecycleIneligibleMilestonesSkipped(t *testing.T) {
 		},
 	}
 	m := f.manager(t, false, true, false)
-	if m.onIdle(context.Background()).Changed {
-		t.Error("onIdle should not report a change")
+	if m.Reconcile(context.Background()).Changed {
+		t.Error("Reconcile should not report a change")
 	}
 	if len(f.closedMilestones) != 0 {
 		t.Errorf("closed ineligible milestones: %v", f.closedMilestones)
@@ -839,12 +893,12 @@ func TestLifecycleSkipsMilestoneWithClosedOrMissingListedState(t *testing.T) {
 				outcome:    runner.PRMerged,
 			}
 			m := f.manager(t, false, true, true)
-			m.deps.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
+			m.ops.getMilestone = func(context.Context, int) (github.MilestoneInfo, error) {
 				t.Fatal("unexpected Milestone refresh for an ineligible listing")
 				return github.MilestoneInfo{}, nil
 			}
-			if got := m.onIdle(context.Background()); got != (factory.IdleResult{}) {
-				t.Errorf("onIdle = %+v, want zero result", got)
+			if got := m.Reconcile(context.Background()); got != (IdleResult{}) {
+				t.Errorf("Reconcile = %+v, want zero result", got)
 			}
 			if f.issuesCalls != 0 || f.syncs != 0 || f.archiveRuns != 0 || len(f.closedMilestones) != 0 {
 				t.Errorf("unexpected work: issue listings=%d, syncs=%d, archive runs=%d, closed Milestones=%v",
@@ -869,12 +923,12 @@ func TestLifecycleSkipsArchiveWhenInitialMilestoneIssuesAreIneligible(t *testing
 				existing:        map[string]bool{"lifecycle-auto": true},
 			}
 			m := f.manager(t, false, true, true)
-			m.deps.findArchivePR = func(context.Context, int) (github.ArchivePR, error) {
+			m.ops.findArchivePR = func(context.Context, int) (github.ArchivePR, error) {
 				t.Fatal("unexpected archive PR lookup for an ineligible issue list")
 				return github.ArchivePR{}, nil
 			}
-			if got := m.onIdle(context.Background()); got != (factory.IdleResult{}) || len(m.cooldowns) != 0 {
-				t.Errorf("onIdle = %+v, cooldowns = %v, want a skip", got, m.cooldowns)
+			if got := m.Reconcile(context.Background()); got != (IdleResult{}) || len(m.cooldowns) != 0 {
+				t.Errorf("Reconcile = %+v, cooldowns = %v, want a skip", got, m.cooldowns)
 			}
 			if f.issuesCalls != 1 || f.syncs != 0 || f.archiveRuns != 0 || len(f.closedMilestones) != 0 {
 				t.Errorf("issue listings=%d, syncs=%d, archive runs=%d, closed Milestones=%v",
@@ -910,8 +964,8 @@ func TestLifecycleRefreshesNextMilestoneBeforeArchive(t *testing.T) {
 				}
 			}
 			m := f.manager(t, false, true, true)
-			runArchive := m.deps.runArchive
-			m.deps.runArchive = func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
+			runArchive := m.ops.runArchive
+			m.ops.runArchive = func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 				if ms.Number == second.Number && (ms != fresh || !reflect.DeepEqual(changes, []string{"fresh-change"})) {
 					t.Errorf("second archive received Milestone %+v and changes %v, want fresh details and references", ms, changes)
 				}
@@ -923,8 +977,8 @@ func TestLifecycleRefreshesNextMilestoneBeforeArchive(t *testing.T) {
 				wantClosed = append(wantClosed, second.Number)
 				wantRuns++
 			}
-			if got := m.onIdle(context.Background()); got != (factory.IdleResult{Changed: true}) || len(m.cooldowns) != 0 {
-				t.Errorf("onIdle = %+v, cooldowns = %v", got, m.cooldowns)
+			if got := m.Reconcile(context.Background()); got != (IdleResult{Changed: true}) || len(m.cooldowns) != 0 {
+				t.Errorf("Reconcile = %+v, cooldowns = %v", got, m.cooldowns)
 			}
 			if !reflect.DeepEqual(f.closedMilestones, wantClosed) || f.archiveRuns != wantRuns || f.issuesCalls != 3*wantRuns {
 				t.Errorf("closed Milestones = %v, archive runs = %d, issue listings = %d, want %v, %d, %d",
@@ -985,8 +1039,8 @@ func TestLifecycleRecheckSkipsChangedMilestone(t *testing.T) {
 					apply()
 				}
 				m := f.manager(t, false, true, archive)
-				if m.onIdle(context.Background()).Changed {
-					t.Error("onIdle should not report a change")
+				if m.Reconcile(context.Background()).Changed {
+					t.Error("Reconcile should not report a change")
 				}
 				if len(f.closedMilestones) != 0 {
 					t.Errorf("closed changed milestone: %v", f.closedMilestones)
@@ -1018,8 +1072,8 @@ func TestLifecycleRefreshFailureKeepsMilestoneOpen(t *testing.T) {
 			}
 			setup(f)
 			m := f.manager(t, false, true, true)
-			if m.onIdle(context.Background()).Changed {
-				t.Error("onIdle should not report a change")
+			if m.Reconcile(context.Background()).Changed {
+				t.Error("Reconcile should not report a change")
 			}
 			if len(f.closedMilestones) != 0 {
 				t.Errorf("milestone closed on refresh failure: %v", f.closedMilestones)
@@ -1037,8 +1091,8 @@ func TestLifecycleRefreshFailureKeepsMilestoneOpen(t *testing.T) {
 func TestLifecycleRefreshUnavailableKeepsMilestoneOpen(t *testing.T) {
 	f := &fakeLifecycle{milestones: []github.MilestoneInfo{completeMilestone()}}
 	m := f.manager(t, false, true, false)
-	m.deps.getMilestone = nil
-	if m.onIdle(context.Background()).Changed || len(f.closedMilestones) != 0 {
+	m.ops.getMilestone = nil
+	if m.Reconcile(context.Background()).Changed || len(f.closedMilestones) != 0 {
 		t.Errorf("milestone closed without refresh: %v", f.closedMilestones)
 	}
 }
@@ -1059,8 +1113,8 @@ func TestLifecycleRemainingChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 		delete(f.milestoneIssues, testMilestoneTitle)
 	}
 	m := f.manager(t, false, true, true)
-	if m.onIdle(context.Background()).Changed {
-		t.Error("onIdle should not report a change")
+	if m.Reconcile(context.Background()).Changed {
+		t.Error("Reconcile should not report a change")
 	}
 	if len(f.closedMilestones) != 0 {
 		t.Errorf("milestone closed with remaining change: %v", f.closedMilestones)
@@ -1089,7 +1143,7 @@ func TestLifecycleNewChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 		}
 	}
 	m := f.manager(t, false, true, true)
-	if m.onIdle(context.Background()).Changed || len(f.closedMilestones) != 0 {
+	if m.Reconcile(context.Background()).Changed || len(f.closedMilestones) != 0 {
 		t.Errorf("milestone closed with new active change: %v", f.closedMilestones)
 	}
 	if _, ok := m.cooldowns[2]; !ok {
@@ -1107,8 +1161,8 @@ func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
 				outcome:    runner.PRMerged,
 			}
 			m := f.manager(t, false, true, true)
-			syncMain := m.deps.syncOriginMain
-			m.deps.syncOriginMain = func(ctx context.Context) error {
+			syncMain := m.ops.syncOriginMain
+			m.ops.syncOriginMain = func(ctx context.Context) error {
 				err := syncMain(ctx)
 				if f.syncs == 2 {
 					// The set being verified is already fixed. Replace the
@@ -1126,10 +1180,10 @@ func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
 				}
 				return err
 			}
-			if got := m.onIdle(context.Background()); got.Changed || got.Failed || len(f.closedMilestones) != 0 {
+			if got := m.Reconcile(context.Background()); got.Changed || got.Failed || len(f.closedMilestones) != 0 {
 				t.Fatalf("expected deferral, got %+v, closed %v", got, f.closedMilestones)
 			}
-			if !m.onIdle(context.Background()).Changed || !reflect.DeepEqual(f.archiveChanges, []string{"late-change"}) {
+			if !m.Reconcile(context.Background()).Changed || !reflect.DeepEqual(f.archiveChanges, []string{"late-change"}) {
 				t.Fatalf("expected archive of late change before closure, got %v", f.archiveChanges)
 			}
 		})
@@ -1145,15 +1199,15 @@ func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
 		existing:   map[string]bool{"late-change": true},
 	}
 	m := f.manager(t, false, true, true)
-	syncMain := m.deps.syncOriginMain
-	m.deps.syncOriginMain = func(ctx context.Context) error {
+	syncMain := m.ops.syncOriginMain
+	m.ops.syncOriginMain = func(ctx context.Context) error {
 		err := syncMain(ctx)
 		if f.syncs == 1 {
 			f.refreshed = map[int]github.MilestoneInfo{listed.Number: fresh}
 		}
 		return err
 	}
-	if m.onIdle(context.Background()).Changed || len(f.closedMilestones) != 0 {
+	if m.Reconcile(context.Background()).Changed || len(f.closedMilestones) != 0 {
 		t.Errorf("milestone closed with newly referenced active change: %v", f.closedMilestones)
 	}
 	if f.syncs != 2 {
@@ -1163,8 +1217,8 @@ func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
 	// Once the late change is archived the milestone closes.
 	delete(f.existing, "late-change")
 	m.now = func() time.Time { return time.Unix(1000, 0).Add(m.poll) }
-	if !m.onIdle(context.Background()).Changed {
-		t.Fatal("onIdle should close the milestone after the late change is archived")
+	if !m.Reconcile(context.Background()).Changed {
+		t.Fatal("Reconcile should close the milestone after the late change is archived")
 	}
 	if !reflect.DeepEqual(f.closedMilestones, []int{2}) {
 		t.Errorf("closed milestones = %v, want [2]", f.closedMilestones)
@@ -1177,135 +1231,59 @@ func TestLifecycleDisabledDoesNothing(t *testing.T) {
 		milestones: []github.MilestoneInfo{completeMilestone()},
 	}
 	m := f.manager(t, false, false, true)
-	if m.enabled() {
+	if m.Enabled() {
 		t.Error("manager should be disabled")
 	}
-	if m.onIdle(context.Background()).Changed || len(f.closedIssues) != 0 || len(f.closedMilestones) != 0 {
+	if m.Reconcile(context.Background()).Changed || len(f.closedIssues) != 0 || len(f.closedMilestones) != 0 {
 		t.Error("disabled manager changed state")
 	}
 }
 
-func TestPoolOnIdleRunsOnlyWhenIdle(t *testing.T) {
-	gh := &fakeGitHub{issues: []int{1}}
-	var idleCalls atomic.Int32
-	var working atomic.Bool
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, issue github.Issue) factory.WorkResult {
-		working.Store(true)
-		time.Sleep(30 * time.Millisecond)
-		gh.closeIssue(issue.Number)
-		working.Store(false)
-		return factory.WorkMerged
-	})
-	p.OnIdle = func(context.Context) factory.IdleResult {
-		if working.Load() {
-			t.Error("onIdle called while a worker is active")
-		}
-		if idleCalls.Add(1) >= 2 {
-			cancel()
-		}
-		return factory.IdleResult{}
-	}
-	waitDone(t, runPool(ctx, t, p))
-	if idleCalls.Load() < 2 {
-		t.Errorf("onIdle calls = %d, want >= 2", idleCalls.Load())
-	}
-}
-
-func TestPoolOnIdleChangeReevaluatesImmediately(t *testing.T) {
-	gh := &fakeGitHub{}
-	var calls atomic.Int32
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) factory.WorkResult { return factory.WorkMerged })
-	p.Poll = time.Hour // a sleep would hang the test
-	p.OnIdle = func(context.Context) factory.IdleResult {
-		if calls.Add(1) == 3 {
-			cancel()
-			return factory.IdleResult{}
-		}
-		return factory.IdleResult{Changed: true}
-	}
-	waitDone(t, runPool(ctx, t, p))
-	if calls.Load() != 3 {
-		t.Errorf("onIdle calls = %d, want 3", calls.Load())
-	}
-}
-
-func TestPoolOnceRunsOnIdleAfterBatch(t *testing.T) {
-	for name, issues := range map[string][]int{"no issues": nil, "after batch": {1, 2}} {
-		t.Run(name, func(t *testing.T) {
-			gh := &fakeGitHub{issues: issues}
-			var active, idleCalls atomic.Int32
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) factory.WorkResult {
-				active.Add(1)
-				time.Sleep(10 * time.Millisecond)
-				active.Add(-1)
-				return factory.WorkMerged
-			})
-			p.Poll = time.Hour
-			p.OnIdle = func(context.Context) factory.IdleResult {
-				if active.Load() != 0 {
-					t.Error("onIdle called with active workers")
-				}
-				idleCalls.Add(1)
-				return factory.IdleResult{Changed: true}
-			}
-			waitDone(t, runPool(context.Background(), t, p))
-			if idleCalls.Load() != 1 {
-				t.Errorf("onIdle calls under --once = %d, want 1", idleCalls.Load())
-			}
-		})
-	}
-}
-
-// TestLifecycleOnIdleReportsFailures checks that onIdle reports operational
+// TestLifecycleOnIdleReportsFailures checks that Reconcile reports operational
 // failures (for the --once exit code) but not normal skips or cancellation.
 func TestLifecycleOnIdleReportsFailures(t *testing.T) {
 	boom := errors.New("boom")
 	for _, tc := range []struct {
 		name     string
-		setup    func(f *fakeLifecycle, m *lifecycleManager)
+		setup    func(f *fakeLifecycle, m *Reconciler)
 		cancel   bool
 		wantFail bool
 	}{
-		{"success", func(*fakeLifecycle, *lifecycleManager) {}, false, false},
-		{"issue listing", func(_ *fakeLifecycle, m *lifecycleManager) {
-			m.deps.listAllIssues = func(context.Context) ([]github.Issue, error) { return nil, boom }
+		{"success", func(*fakeLifecycle, *Reconciler) {}, false, false},
+		{"issue listing", func(_ *fakeLifecycle, m *Reconciler) {
+			m.ops.listAllIssues = func(context.Context) ([]github.Issue, error) { return nil, boom }
 		}, false, true},
-		{"feature close", func(_ *fakeLifecycle, m *lifecycleManager) {
-			m.deps.closeIssue = func(context.Context, int, string) error { return boom }
+		{"feature close", func(_ *fakeLifecycle, m *Reconciler) {
+			m.ops.closeIssue = func(context.Context, int, string) error { return boom }
 		}, false, true},
-		{"sub-issue data", func(f *fakeLifecycle, _ *lifecycleManager) {
+		{"sub-issue data", func(f *fakeLifecycle, _ *Reconciler) {
 			f.subIssueErr = map[int]error{9: boom}
 		}, false, true},
-		{"milestone listing", func(_ *fakeLifecycle, m *lifecycleManager) {
-			m.deps.listMilestones = func(context.Context) ([]github.MilestoneInfo, error) { return nil, boom }
+		{"milestone listing", func(_ *fakeLifecycle, m *Reconciler) {
+			m.ops.listMilestones = func(context.Context) ([]github.MilestoneInfo, error) { return nil, boom }
 		}, false, true},
-		{"archive", func(f *fakeLifecycle, _ *lifecycleManager) {
+		{"archive", func(f *fakeLifecycle, _ *Reconciler) {
 			f.existing = map[string]bool{"lifecycle-auto": true}
 			f.archiveErr = boom
 		}, false, true},
-		{"archive PR closed", func(f *fakeLifecycle, _ *lifecycleManager) {
+		{"archive PR closed", func(f *fakeLifecycle, _ *Reconciler) {
 			f.existing = map[string]bool{"lifecycle-auto": true}
 			f.archiveURL = "https://github.com/o/r/pull/50"
 			f.outcome = runner.PRClosed
 		}, false, true},
-		{"milestone refresh", func(f *fakeLifecycle, _ *lifecycleManager) {
+		{"milestone refresh", func(f *fakeLifecycle, _ *Reconciler) {
 			f.refreshErr = boom
 		}, false, true},
-		{"milestone close", func(_ *fakeLifecycle, m *lifecycleManager) {
-			m.deps.closeMilestone = func(context.Context, int) error { return boom }
+		{"milestone close", func(_ *fakeLifecycle, m *Reconciler) {
+			m.ops.closeMilestone = func(context.Context, int) error { return boom }
 		}, false, true},
-		{"ineligible milestone", func(f *fakeLifecycle, _ *lifecycleManager) {
+		{"ineligible milestone", func(f *fakeLifecycle, _ *Reconciler) {
 			ms := completeMilestone()
 			ms.OpenIssues = 1
 			f.refreshed = map[int]github.MilestoneInfo{ms.Number: ms}
 		}, false, false},
-		{"canceled", func(_ *fakeLifecycle, m *lifecycleManager) {
-			m.deps.listAllIssues = func(ctx context.Context) ([]github.Issue, error) { return nil, ctx.Err() }
+		{"canceled", func(_ *fakeLifecycle, m *Reconciler) {
+			m.ops.listAllIssues = func(ctx context.Context) ([]github.Issue, error) { return nil, ctx.Err() }
 		}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1320,9 +1298,9 @@ func TestLifecycleOnIdleReportsFailures(t *testing.T) {
 			if tc.cancel {
 				cancel()
 			}
-			want := factory.IdleResult{Changed: !tc.cancel, Failed: tc.wantFail}
-			if got := m.onIdle(ctx); got != want {
-				t.Errorf("onIdle = %+v, want %+v", got, want)
+			want := IdleResult{Changed: !tc.cancel, Failed: tc.wantFail}
+			if got := m.Reconcile(ctx); got != want {
+				t.Errorf("Reconcile = %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -1342,17 +1320,17 @@ func TestLifecycleOnIdleContinuesAfterIndependentFailures(t *testing.T) {
 		milestones:  []github.MilestoneInfo{first, second},
 	}
 	m := f.manager(t, true, true, false)
-	closeMilestone := m.deps.closeMilestone
-	m.deps.closeMilestone = func(ctx context.Context, n int) error {
+	closeMilestone := m.ops.closeMilestone
+	m.ops.closeMilestone = func(ctx context.Context, n int) error {
 		if n == first.Number {
 			return errors.New("milestone closure failed")
 		}
 		return closeMilestone(ctx, n)
 	}
 
-	want := factory.IdleResult{Changed: true, Failed: true}
-	if got := m.onIdle(context.Background()); got != want {
-		t.Errorf("onIdle = %+v, want %+v", got, want)
+	want := IdleResult{Changed: true, Failed: true}
+	if got := m.Reconcile(context.Background()); got != want {
+		t.Errorf("Reconcile = %+v, want %+v", got, want)
 	}
 	if len(f.closedIssues) != 1 || f.closedIssues[10] == "" {
 		t.Errorf("closed features = %v, want only feature 10", f.closedIssues)
@@ -1381,15 +1359,15 @@ func TestLifecycleOnIdleCancellationPreservesEarlierResults(t *testing.T) {
 	}
 	m := f.manager(t, true, true, true)
 	waits := 0
-	m.deps.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
+	m.ops.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
 		waits++
 		cancel()
 		return runner.PRCanceled
 	}
 
-	want := factory.IdleResult{Changed: true, Failed: true}
-	if got := m.onIdle(ctx); got != want {
-		t.Errorf("onIdle = %+v, want %+v", got, want)
+	want := IdleResult{Changed: true, Failed: true}
+	if got := m.Reconcile(ctx); got != want {
+		t.Errorf("Reconcile = %+v, want %+v", got, want)
 	}
 	if waits != 1 || f.issuesCalls != 1 || len(f.closedMilestones) != 0 || len(m.cooldowns) != 0 {
 		t.Errorf("after cancellation: waits=%d issue listings=%d closed=%v cooldowns=%v",
@@ -1404,12 +1382,12 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 		milestones bool
 		archive    bool
 		wantFailed bool
-		interrupt  func(*lifecycleManager, context.CancelFunc)
+		interrupt  func(*Reconciler, context.CancelFunc)
 	}{
 		{
 			name: "close feature", features: true,
-			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
-				m.deps.closeIssue = func(ctx context.Context, _ int, _ string) error {
+			interrupt: func(m *Reconciler, cancel context.CancelFunc) {
+				m.ops.closeIssue = func(ctx context.Context, _ int, _ string) error {
 					cancel()
 					return fmt.Errorf("close issue: %w", ctx.Err())
 				}
@@ -1417,8 +1395,8 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 		},
 		{
 			name: "close milestone", milestones: true,
-			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
-				m.deps.closeMilestone = func(ctx context.Context, _ int) error {
+			interrupt: func(m *Reconciler, cancel context.CancelFunc) {
+				m.ops.closeMilestone = func(ctx context.Context, _ int) error {
 					cancel()
 					return fmt.Errorf("close milestone: %w", ctx.Err())
 				}
@@ -1426,8 +1404,8 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 		},
 		{
 			name: "archive wait", milestones: true, archive: true,
-			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
-				m.deps.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
+			interrupt: func(m *Reconciler, cancel context.CancelFunc) {
+				m.ops.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
 					cancel()
 					return runner.PRCanceled
 				}
@@ -1435,8 +1413,8 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 		},
 		{
 			name: "archive closed before shutdown", milestones: true, archive: true, wantFailed: true,
-			interrupt: func(m *lifecycleManager, cancel context.CancelFunc) {
-				m.deps.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
+			interrupt: func(m *Reconciler, cancel context.CancelFunc) {
+				m.ops.waitForMerge = func(context.Context, github.ArchivePR) runner.PROutcome {
 					cancel()
 					return runner.PRClosed
 				}
@@ -1457,9 +1435,9 @@ func TestLifecycleOnIdleOperationShutdown(t *testing.T) {
 			m.logger = slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
 			tc.interrupt(m, cancel)
 
-			want := factory.IdleResult{Failed: tc.wantFailed}
-			if got := m.onIdle(ctx); got != want {
-				t.Errorf("onIdle = %+v, want %+v", got, want)
+			want := IdleResult{Failed: tc.wantFailed}
+			if got := m.Reconcile(ctx); got != want {
+				t.Errorf("Reconcile = %+v, want %+v", got, want)
 			}
 			if ctx.Err() != context.Canceled {
 				t.Fatal("operation did not reach cancellation")
@@ -1477,15 +1455,15 @@ func TestLifecycleOnIdleFailureIsPerPass(t *testing.T) {
 	now := m.clock()
 	m.now = func() time.Time { return now }
 	ctx := context.Background()
-	if got := m.onIdle(ctx); got != (factory.IdleResult{Failed: true}) {
+	if got := m.Reconcile(ctx); got != (IdleResult{Failed: true}) {
 		t.Fatalf("first pass = %+v, want failure without change", got)
 	}
 	f.refreshErr = nil
-	if got := m.onIdle(ctx); got != (factory.IdleResult{}) {
+	if got := m.Reconcile(ctx); got != (IdleResult{}) {
 		t.Errorf("pass during cooldown = %+v, want no failure or change", got)
 	}
 	now = now.Add(m.poll)
-	if got := m.onIdle(ctx); got != (factory.IdleResult{Changed: true}) {
+	if got := m.Reconcile(ctx); got != (IdleResult{Changed: true}) {
 		t.Errorf("pass after cooldown = %+v, want change without failure", got)
 	}
 }
@@ -1526,8 +1504,8 @@ func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 		return github.ArchivePR{}, nil
 	})
 	m := f.manager(t, false, true, true)
-	if got := m.onIdle(context.Background()); got.Changed || got.Failed {
-		t.Errorf("onIdle = %+v, want no change and no failure", got)
+	if got := m.Reconcile(context.Background()); got.Changed || got.Failed {
+		t.Errorf("Reconcile = %+v, want no change and no failure", got)
 	}
 	if len(f.closedMilestones) != 0 || len(f.waited) != 0 {
 		t.Errorf("acted on ineligible milestone: closed=%v waited=%v", f.closedMilestones, f.waited)
@@ -1583,7 +1561,7 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 			m := f.manager(t, false, true, true)
 			m.poll = time.Millisecond
 			var lookups int
-			m.deps.findArchivePR = func(ctx context.Context, number int) (github.ArchivePR, error) {
+			m.ops.findArchivePR = func(ctx context.Context, number int) (github.ArchivePR, error) {
 				if number == other.Number {
 					return github.ArchivePR{}, nil
 				}
@@ -1596,8 +1574,8 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 			}
 
 			ctx := context.Background()
-			if got := m.onIdle(ctx); got != (factory.IdleResult{Changed: true, Failed: true}) {
-				t.Errorf("onIdle = %+v, want archive failure and closure of the next milestone", got)
+			if got := m.Reconcile(ctx); got != (IdleResult{Changed: true, Failed: true}) {
+				t.Errorf("Reconcile = %+v, want archive failure and closure of the next milestone", got)
 			}
 			if lookups != len(tt.responses) || f.archiveRuns != 1 || len(f.waited) != 0 ||
 				!reflect.DeepEqual(f.closedMilestones, []int{other.Number}) {
@@ -1607,7 +1585,7 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 				t.Errorf("cooldown = %v, want %v", until, want)
 			}
 			f.milestones = f.milestones[:1]
-			if got := m.onIdle(ctx); got != (factory.IdleResult{}) {
+			if got := m.Reconcile(ctx); got != (IdleResult{}) {
 				t.Errorf("pass during cooldown = %+v, want no failure or change", got)
 			}
 		})
@@ -1637,14 +1615,14 @@ func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
 	})
 	f.afterMerge = func() { f.refreshed = nil }
 	m := f.manager(t, false, true, true)
-	wait := m.deps.waitForMerge
-	m.deps.waitForMerge = func(ctx context.Context, pr github.ArchivePR) runner.PROutcome {
+	wait := m.ops.waitForMerge
+	m.ops.waitForMerge = func(ctx context.Context, pr github.ArchivePR) runner.PROutcome {
 		if pr != testArchivePR(existingPR, 2) {
 			t.Fatalf("waiting on %+v, want the PR verified after the pause", pr)
 		}
 		return wait(ctx, pr)
 	}
-	if !m.onIdle(context.Background()).Changed {
+	if !m.Reconcile(context.Background()).Changed {
 		t.Fatal("milestone should close after the reused archive PR merges")
 	}
 	if f.archiveRuns != 1 || !reflect.DeepEqual(f.waited, []string{existingPR}) {
@@ -1680,7 +1658,7 @@ func TestLifecycleArchivePauseRefreshesReferences(t *testing.T) {
 				return testArchivePR("https://github.com/o/r/pull/61", 2), nil
 			})
 			m := f.manager(t, false, true, true)
-			closed := m.onIdle(context.Background()).Changed
+			closed := m.Reconcile(context.Background()).Changed
 			if want := []string{"late-change", "lifecycle-auto"}; !reflect.DeepEqual(resumed, want) {
 				t.Errorf("resumed changes = %v, want %v", resumed, want)
 			}
@@ -1706,7 +1684,7 @@ func TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure(t *testing.T) {
 		return github.ArchivePR{}, delivery.ErrArchiveNotNeeded
 	})
 	m := f.manager(t, false, true, true)
-	if !m.onIdle(context.Background()).Changed {
+	if !m.Reconcile(context.Background()).Changed {
 		t.Fatal("milestone should close once nothing is left to archive")
 	}
 	if len(f.waited) != 0 {
@@ -1731,16 +1709,16 @@ func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 	})
 	m := f.manager(t, false, true, true)
 	m.poll = time.Millisecond
-	getMilestone := m.deps.getMilestone
+	getMilestone := m.ops.getMilestone
 	var refreshes int
-	m.deps.getMilestone = func(ctx context.Context, n int) (github.MilestoneInfo, error) {
+	m.ops.getMilestone = func(ctx context.Context, n int) (github.MilestoneInfo, error) {
 		refreshes++
 		if refreshes == 2 {
 			f.refreshErr = nil
 		}
 		return getMilestone(ctx, n)
 	}
-	if !m.onIdle(context.Background()).Changed {
+	if !m.Reconcile(context.Background()).Changed {
 		t.Fatal("milestone should close after the recheck recovers")
 	}
 	if refreshes < 2 {
@@ -1775,7 +1753,7 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 				},
 			}
 			m := f.manager(t, false, true, true)
-			if got, want := m.onIdle(ctx), (factory.IdleResult{Failed: tc.wantFailed}); got != want {
+			if got, want := m.Reconcile(ctx), (IdleResult{Failed: tc.wantFailed}); got != want {
 				t.Errorf("idle result = %+v, want %+v", got, want)
 			}
 			if f.archiveRuns != 1 || len(f.closedMilestones) != 0 || len(f.waited) != 0 || (len(m.cooldowns) != 0) != tc.wantFailed {

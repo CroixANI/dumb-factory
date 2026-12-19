@@ -111,18 +111,6 @@ func (f *fakeGitHub) fetchIssues(_ context.Context, exclude map[int]bool, limit 
 	return out, nil
 }
 
-// closeIssue removes n from the open issues (as a merged PR would).
-func (f *fakeGitHub) closeIssue(n int) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i, v := range f.issues {
-		if v == n {
-			f.issues = append(f.issues[:i], f.issues[i+1:]...)
-			return
-		}
-	}
-}
-
 func (f *fakeGitHub) snapshot() (fetches, claimCalls int, excludes []map[int]bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -141,16 +129,6 @@ func newTestPool(gh *fakeGitHub, slots int, once bool, work factory.WorkFunc) *f
 	}
 }
 
-func runPool(ctx context.Context, t *testing.T, p *factory.Pool) <-chan struct{} {
-	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		p.Run(ctx)
-		close(done)
-	}()
-	return done
-}
-
 func waitDone(t *testing.T, done <-chan struct{}) {
 	t.Helper()
 	select {
@@ -158,12 +136,6 @@ func waitDone(t *testing.T, done <-chan struct{}) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("pool did not return in time")
 	}
-}
-
-// publishedSHA returns a deterministic full commit id for the n-th published
-// head (0 = initial publication, 1 = first fix push, ...).
-func publishedSHA(n int) string {
-	return strings.Repeat(string(rune('a'+n)), 40)
 }
 
 func writeFixture(t *testing.T, dir, rel, content string) {

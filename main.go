@@ -2,8 +2,9 @@
 // runs a coder (e.g. claude) on each one, then waits for the PR to merge.
 //
 // Wiring, signal handling, telemetry startup, final output and exit codes
-// live here. The scheduler is internal/factory and issue delivery is
-// internal/delivery; other domain logic is in internal/: config, git, github,
+// live here. The scheduler is internal/factory, issue delivery is
+// internal/delivery and idle-time Feature and Milestone closure is
+// internal/release; other domain logic is in internal/: config, git, github,
 // runner.
 package main
 
@@ -26,6 +27,7 @@ import (
 	"dumb-factory/internal/factory"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/release"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -243,9 +245,18 @@ func run() int {
 	idle := []func(context.Context) factory.IdleResult{
 		func(ctx context.Context) factory.IdleResult { return idleResult(d.ReconcileIdle(ctx)) },
 	}
-	if lm := newLifecycleManager(cfg, owner, repo, repoRoot, poll, logger, d); lm.enabled() {
-		lm.tele = tele.recorder()
-		idle = append(idle, lm.onIdle)
+	rel := release.New(release.Options{
+		Config:    cfg,
+		Owner:     owner,
+		Repo:      repo,
+		RepoRoot:  repoRoot,
+		Poll:      poll,
+		Logger:    logger,
+		Delivery:  d,
+		Telemetry: tele.recorder(),
+	})
+	if rel.Enabled() {
+		idle = append(idle, func(ctx context.Context) factory.IdleResult { return releaseIdleResult(rel.Reconcile(ctx)) })
 	}
 	p.OnIdle = factory.CombineIdle(idle...)
 	res = p.Run(ctx)

@@ -35,13 +35,8 @@ func stateRootFunc(root string) func() (string, error) {
 	return func() (string, error) { return root, nil }
 }
 
-// startTeleEnv starts telemetry for o/r with slots capacity under a fresh
-// state root. The returned environment closes the writer on cleanup.
-func startTeleEnv(t *testing.T, slots int, now func() time.Time) *teleEnv {
-	t.Helper()
-	return startTeleEnvAt(t, t.TempDir(), slots, now)
-}
-
+// startTeleEnvAt starts telemetry for o/r with slots capacity under root. The
+// returned environment closes the writer on cleanup.
 func startTeleEnvAt(t *testing.T, root string, slots int, now func() time.Time) *teleEnv {
 	t.Helper()
 	if now == nil {
