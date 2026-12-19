@@ -70,7 +70,7 @@ func (o monitorOutcome) toPROutcome() runner.PROutcome {
 }
 
 func endedPR(err error) (monitorOutcome, bool) {
-	var state *runner.PRNotOpenError
+	var state *github.PRNotOpenError
 	if errors.As(err, &state) {
 		switch strings.ToUpper(state.State) {
 		case "MERGED":

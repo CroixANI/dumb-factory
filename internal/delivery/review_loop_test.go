@@ -744,7 +744,7 @@ func TestReviewLoopCanceledDuringHeadVerification(t *testing.T) {
 func TestVerifyHeadRetriesOnlyPreviousCommit(t *testing.T) {
 	a, b, c := publishedSHA(0), publishedSHA(1), publishedSHA(2)
 	mismatch := func(remote, local string) func() (string, error) {
-		return func() (string, error) { return "", &runner.HeadMismatchError{Published: remote, Local: local} }
+		return func() (string, error) { return "", &github.HeadMismatchError{Published: remote, Local: local} }
 	}
 	stale := mismatch(a, b)
 	for _, tc := range []struct {
@@ -778,7 +778,7 @@ func TestVerifyHeadRetryCancellation(t *testing.T) {
 	defer cancel()
 	gh := &fakeGH{headFn: func(int) (string, error) {
 		cancel()
-		return "", &runner.HeadMismatchError{Published: publishedSHA(0), Local: publishedSHA(1)}
+		return "", &github.HeadMismatchError{Published: publishedSHA(0), Local: publishedSHA(1)}
 	}}
 	_, err := verifyHeadWithRetry(ctx, slog.Default(), publishedSHA(0), "", []time.Duration{time.Hour}, sleepCtx, func(ctx context.Context) (string, error) {
 		return gh.checkoutHead(ctx, "", "", "")

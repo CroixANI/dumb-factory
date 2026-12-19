@@ -360,7 +360,7 @@ func TestFirstReviewRereadsPreviousHeadAfterConflictRepair(t *testing.T) {
 		want reviewOutcome
 	}{
 		{"catch up", nil, reviewApproved},
-		{"merged while stale", &runner.PRNotOpenError{URL: testPRURL, State: "MERGED"}, reviewMerged},
+		{"merged while stale", &github.PRNotOpenError{URL: testPRURL, State: "MERGED"}, reviewMerged},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newRepairEnv(a, a)

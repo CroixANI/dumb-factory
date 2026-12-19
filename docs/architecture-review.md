@@ -582,7 +582,7 @@ type PRHead struct {
 }
 ```
 
-PRExpectation, VerifiedCheckout and PRSnapshot already capture parts of this model. The factory owns the execution attempt.
+github.PRExpectation, VerifiedCheckout and PRSnapshot already capture parts of this model. The factory owns the execution attempt.
 
 ```go
 type Attempt struct {
