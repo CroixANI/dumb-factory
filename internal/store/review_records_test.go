@@ -1759,3 +1759,99 @@ func TestReviewRecordIdentityDamageIsNotForeign(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewRecordInterimIsNeverReplayEligible(t *testing.T) {
+	_, recs := openRecords(t, t.TempDir(), "o", "r")
+	if got := recs.Repository(); got != "o/r" {
+		t.Errorf("Repository = %q, want o/r", got)
+	}
+	rec := baseRecord(7)
+	if !rec.ReplayEligible() {
+		t.Error("a complete record must stay eligible")
+	}
+	rec.Interim = true
+	saved := mustSave(t, recs, rec)
+	if saved.ReplayEligible() {
+		t.Error("interim record reports itself replay eligible")
+	}
+	loaded, err := recs.Load(7)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !loaded.Interim || loaded.ReplayEligible() {
+		t.Errorf("loaded record lost its interim mark: %+v", loaded)
+	}
+	data, err := os.ReadFile(recordFile(recs.lock, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(data, []byte(`"interim": true`)) {
+		t.Errorf("stored record does not name the mark:\n%s", data)
+	}
+}
+
+func TestReviewRecordInterimRules(t *testing.T) {
+	_, recs := openRecords(t, t.TempDir(), "o", "r")
+
+	effect := ReviewEffect{Key: "k", Kind: ReviewEffectComment, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}
+	rec := baseRecord(7)
+	rec.Interim = true
+	rec.Effects = []ReviewEffect{effect}
+	if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+		t.Errorf("interim record with an effect = %v, want ErrReviewRecordInvalid", err)
+	}
+
+	for _, phase := range []ReviewPhase{ReviewPhaseFix, ReviewPhasePush, ReviewPhaseApproved} {
+		rec := baseRecord(7)
+		rec.Interim = true
+		rec.Phase = phase
+		rec.Verdict = requestChanges()
+		switch phase {
+		case ReviewPhasePush:
+			rec.FixSHA = testSHA2
+		case ReviewPhaseApproved:
+			rec.Verdict = approval()
+		}
+		if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+			t.Errorf("interim record in phase %s = %v, want ErrReviewRecordInvalid", phase, err)
+		}
+	}
+
+	// A review that started with the verdict phase is a valid interim record.
+	rec = baseRecord(7)
+	rec.Interim = true
+	rec = mustSave(t, recs, rec)
+	rec.Phase = ReviewPhaseVerdict
+	rec.Verdict = requestChanges()
+	mustSave(t, recs, rec)
+
+	// A stored interim record that names an effect is damaged.
+	data, err := os.ReadFile(recordFile(recs.lock, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := bytes.Replace(data, []byte(`"interim": true,`), []byte(`"interim": true,
+  "effects": [{"key":"k","kind":"comment","state":"pending","round":1,"head_sha":"`+testSHA1+`"}],`), 1)
+	if bytes.Equal(bad, data) {
+		t.Fatalf("test edit did not apply:\n%s", data)
+	}
+	if err := os.WriteFile(recordFile(recs.lock, 7), bad, FilePerm); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recs.Load(7); !errors.Is(err, ErrReviewRecordCorrupt) {
+		t.Errorf("Load of interim record with effects = %v, want ErrReviewRecordCorrupt", err)
+	}
+}
+
+func TestReviewRecordCompleteNeverBecomesInterim(t *testing.T) {
+	_, recs := openRecords(t, t.TempDir(), "o", "r")
+	rec := mustSave(t, recs, baseRecord(7))
+	rec.Interim = true
+	if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+		t.Fatalf("Save(complete -> interim) = %v, want ErrReviewRecordInvalid", err)
+	}
+	stored, err := recs.Load(7)
+	if err != nil || stored.Interim || stored.Revision != 1 {
+		t.Fatalf("stored record changed: %+v, %v", stored, err)
+	}
+}

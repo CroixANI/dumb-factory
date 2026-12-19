@@ -36,6 +36,9 @@ type issueWorker struct {
 	revalidate func(ctx context.Context, issue int) error
 	// tele records the run; nil disables telemetry.
 	tele *Telemetry
+	// records stores the interim review records of ordinary issue reviews;
+	// nil disables them.
+	records *store.ReviewRecords
 }
 
 // run prepares the issue's worktree, runs the coder in it, publishes the PR
@@ -135,6 +138,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer
+		loop.checkpoint = newReviewCheckpoint(w.records, issue.Number, prURL, branch, logger)
 		if result, done := reviewWorkResult(loop, loop.run(ctx), prURL, logger); done {
 			return result
 		}

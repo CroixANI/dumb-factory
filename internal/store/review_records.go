@@ -54,6 +54,13 @@ import (
 // fields, so such data cannot be smuggled in. The bounds are the Max*
 // constants: at most MaxReviewRecordBytes per file and MaxReviewRecords
 // records per repository.
+//
+// # Interim records
+//
+// A writer that does not track external effects yet marks its records Interim.
+// They say that a review started or produced a verdict, never that a comment,
+// push, label or promotion did or did not happen, so ReplayEligible is false
+// and a later owner must not act on them without a person.
 const (
 	// ReviewRecordsDirName is the private directory of review records inside
 	// the repository state directory.
@@ -260,9 +267,21 @@ type ReviewRecord struct {
 	// round. At most one is pending. Within a round an effect is never
 	// dropped, and a confirmed one never changes; a pending one may be proven
 	// absent (see ReviewEffectAbsent) and then retried.
-	Effects   []ReviewEffect `json:"effects,omitempty"`
-	UpdatedAt time.Time      `json:"updated_at"`
+	Effects []ReviewEffect `json:"effects,omitempty"`
+	// Interim marks a record written by a build that does not track external
+	// effects yet. It proves that a review started or reached a verdict, but
+	// not which comment, push, label or promotion followed, so it never
+	// authorizes an automatic replay (see ReplayEligible). An interim record
+	// holds no effects and only the review and verdict phases, and a complete
+	// record never becomes interim.
+	Interim   bool      `json:"interim,omitempty"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// ReplayEligible reports whether a later owner may replay the next step of
+// the record without asking a person. An interim record never is: it cannot
+// tell a missing external write from one that happened.
+func (r ReviewRecord) ReplayEligible() bool { return !r.Interim }
 
 // ReviewRecords reads and writes the review records of one owned repository.
 // Obtain it with RepoLock.ReviewRecords. It is safe for concurrent use.
@@ -284,6 +303,10 @@ type ReviewRecords struct {
 	mu       sync.Mutex
 	creating map[int]struct{}
 }
+
+// Repository returns the normalized owner/repo the records belong to. It is
+// the value every saved record must carry in its Repository field.
+func (r *ReviewRecords) Repository() string { return r.lock.repo }
 
 // ReviewRecords returns the record store of the repository this lock owns.
 // It creates the private directory on first use, refuses a directory that is
@@ -731,6 +754,9 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	if err := validateReviewPhase(rec); err != nil {
 		return err
 	}
+	if rec.Interim && len(rec.Effects) > 0 {
+		return errors.New("an interim record cannot hold effects")
+	}
 	if rec.Verdict != nil {
 		if err := validateReviewVerdict(*rec.Verdict); err != nil {
 			return err
@@ -743,6 +769,9 @@ func validateReviewPhase(rec ReviewRecord) error {
 	v := rec.Verdict
 	if rec.FixSHA != "" && rec.Phase != ReviewPhasePush {
 		return errors.New("fix_sha is only valid in the push phase")
+	}
+	if rec.Interim && rec.Phase != ReviewPhaseReview && rec.Phase != ReviewPhaseVerdict {
+		return errors.New("an interim record is only valid in the review and verdict phases")
 	}
 	switch rec.Phase {
 	case ReviewPhaseReview:
@@ -861,6 +890,8 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 		return errors.New("round cannot decrease")
 	case next.MaxRounds > prev.MaxRounds:
 		return errors.New("max_rounds cannot grow")
+	case next.Interim && !prev.Interim:
+		return errors.New("a complete record cannot become interim")
 	}
 	if next.Round != prev.Round {
 		return nil

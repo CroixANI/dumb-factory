@@ -202,18 +202,26 @@ func run() int {
 		)
 	}
 
+	// Interim review records live under the repository lock held here, so
+	// they are opened only while the review is enabled and never outlive it.
+	var reviewRecords *store.ReviewRecords
+	if cfg.Reviewer.Enabled() {
+		reviewRecords = openReviewRecords(logger, ownership)
+	}
+
 	d := delivery.New(delivery.Options{
-		Config:    cfg,
-		Owner:     owner,
-		Repo:      repo,
-		RepoRoot:  repoRoot,
-		LogDir:    logDir,
-		Poll:      poll,
-		Slots:     slots,
-		Once:      *onceFlag,
-		Worktrees: wm,
-		Logger:    logger,
-		Telemetry: tele.recorder(),
+		Config:        cfg,
+		Owner:         owner,
+		Repo:          repo,
+		RepoRoot:      repoRoot,
+		LogDir:        logDir,
+		Poll:          poll,
+		Slots:         slots,
+		Once:          *onceFlag,
+		Worktrees:     wm,
+		Logger:        logger,
+		Telemetry:     tele.recorder(),
+		ReviewRecords: reviewRecords,
 	})
 
 	merged := make(map[int]int)

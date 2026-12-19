@@ -125,6 +125,11 @@ type reviewLoop struct {
 	// sleep waits d or until ctx is done before a retried PR read; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
 
+	// checkpoint, when non-nil, records the review in interim records of the
+	// owned repository; see reviewCheckpoint. Only the ordinary issue review
+	// sets it.
+	checkpoint *reviewCheckpoint
+
 	// escalation is the reason of the last escalation, set by escalate.
 	escalation escalationReason
 	// writeFailed records a failed best-effort GitHub write (review comment,
@@ -136,8 +141,16 @@ type reviewLoop struct {
 // run executes up to EffectiveMaxRounds review rounds. It returns
 // reviewApproved once the reviewer approves and the PR is marked ready,
 // reviewEscalated when the PR is left as a Draft labeled automation-stopped,
-// or reviewCanceled when ctx is canceled.
+// or reviewCanceled when ctx is canceled. A confirmed Ready or an observed
+// merge or closure retires the interim review record.
 func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
+	outcome := l.rounds(ctx)
+	l.checkpoint.finish(outcome)
+	return outcome
+}
+
+// rounds is the body of run.
+func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 	logger := l.logger
 	if logger == nil {
 		logger = slog.Default()
@@ -191,6 +204,9 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 			return l.escalate(ctx, rlog, round, maxRounds, promptFailed)
 		}
 
+		// The round start is verified: the local and published heads agree.
+		// A call repeated after a quota pause continues this same round.
+		l.checkpoint.roundStarted(round, maxRounds, headSHA)
 		rlog.Info("starting PR review", "reviewer_provider", provider, "reviewer_model", model)
 		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, provider, reviewPrompt, headSHA)
 		if !ok {
@@ -209,6 +225,10 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 		if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA); !ok {
 			return outcome
 		}
+
+		// The verdict is stored only after the head checks, before it is
+		// published, so a stale verdict never reaches a record.
+		l.checkpoint.verdictReached(round, maxRounds, headSHA, provider, model, res)
 
 		body := formatReviewComment(round, maxRounds, provider, model, headSHA, res.Verdict, res.Summary, res.Comments)
 		if err := l.comment(ctx, l.repo, l.prURL, body); err != nil {
