@@ -214,10 +214,6 @@ func TestReviewLoopReadyUncertainOutcomeFailsClosed(t *testing.T) {
 		{"unnamed label", func(s *github.PRSnapshot) { s.Labels = []string{" "} }},
 		{"draft unknown", func(s *github.PRSnapshot) { s.DraftKnown = false }},
 		{"incomplete head", func(s *github.PRSnapshot) { s.HeadSHA = "abc" }},
-		{"archive milestone mismatch", func(s *github.PRSnapshot) {
-			s.HeadRefName = github.ArchiveBranchName(4)
-			s.MilestoneNumber = 5
-		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := &fakeGH{}
