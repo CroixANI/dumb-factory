@@ -107,7 +107,7 @@ func (r *recordedLoop) recordPath() string {
 	return filepath.Join(filepath.Dir(r.lock.Path()), store.ReviewRecordsDirName, "pr-9.json")
 }
 
-func wantInterim(t *testing.T, rec store.ReviewRecord, phase store.ReviewPhase, round, maxRounds int, head string) {
+func wantInterim(t *testing.T, rec store.ReviewRecord, phase store.ReviewPhase, round, maxRounds int, head string, effects ...store.ReviewEffect) {
 	t.Helper()
 	if rec.Repository != "o/r" || rec.Issue != 7 || rec.PR != 9 || rec.Branch != "feat/issue-7-x" {
 		t.Errorf("identity = %s issue %d pr %d branch %s", rec.Repository, rec.Issue, rec.PR, rec.Branch)
@@ -115,8 +115,11 @@ func wantInterim(t *testing.T, rec store.ReviewRecord, phase store.ReviewPhase, 
 	if rec.Phase != phase || rec.Round != round || rec.MaxRounds != maxRounds || rec.HeadSHA != head {
 		t.Errorf("phase=%s round=%d/%d head=%s; want %s %d/%d %s", rec.Phase, rec.Round, rec.MaxRounds, rec.HeadSHA, phase, round, maxRounds, head)
 	}
-	if !rec.Interim || rec.ReplayEligible() || len(rec.Effects) != 0 || rec.FixSHA != "" {
-		t.Errorf("record must be interim, never replayable and without effects: %+v", rec)
+	if !rec.Interim || rec.ReplayEligible() || rec.FixSHA != "" {
+		t.Errorf("record must be interim, never replayable and without a fix commit: %+v", rec)
+	}
+	if len(rec.Effects) != len(effects) || (len(effects) > 0 && !reflect.DeepEqual(rec.Effects, effects)) {
+		t.Errorf("effects = %+v, want %+v", rec.Effects, effects)
 	}
 }
 
@@ -201,7 +204,7 @@ func TestReviewCheckpointKeepsBudgetAcrossRoundsAndRetiresOnReady(t *testing.T) 
 	if second.Verdict != nil || second.Revision != 6 {
 		t.Errorf("round 2 start: verdict %v revision %d", second.Verdict, second.Revision)
 	}
-	wantInterim(t, atReady, store.ReviewPhaseVerdict, 2, 3, publishedSHA(1))
+	wantInterim(t, atReady, store.ReviewPhaseApproved, 2, 3, publishedSHA(1), readyEffect(2, publishedSHA(1), store.ReviewEffectPending))
 	if atReady.Verdict == nil || atReady.Verdict.Verdict != store.ReviewVerdictApprove {
 		t.Errorf("record at Ready = %+v", atReady.Verdict)
 	}
@@ -218,7 +221,7 @@ func TestReviewCheckpointKeepsRecordWhenReviewEndsWithoutTerminalOutcome(t *test
 			t.Fatalf("outcome = %v, want escalated", got)
 		}
 		rec := rl.load(t)
-		wantInterim(t, rec, store.ReviewPhaseVerdict, 1, 1, publishedSHA(0))
+		wantInterim(t, rec, store.ReviewPhaseVerdict, 1, 1, publishedSHA(0), labelEffect(1, publishedSHA(0), store.ReviewEffectConfirmed))
 		if len(rec.Verdict.Findings) != 1 {
 			t.Errorf("findings = %+v", rec.Verdict.Findings)
 		}
@@ -229,7 +232,7 @@ func TestReviewCheckpointKeepsRecordWhenReviewEndsWithoutTerminalOutcome(t *test
 		if got := rl.run(context.Background()); got != reviewEscalated {
 			t.Fatalf("outcome = %v, want escalated", got)
 		}
-		wantInterim(t, rl.load(t), store.ReviewPhaseReview, 1, 3, publishedSHA(0))
+		wantInterim(t, rl.load(t), store.ReviewPhaseReview, 1, 3, publishedSHA(0), labelEffect(1, publishedSHA(0), store.ReviewEffectConfirmed))
 	})
 	t.Run("coder failed", func(t *testing.T) {
 		coder := &fakeCoder{err: errors.New("boom")}
@@ -238,7 +241,7 @@ func TestReviewCheckpointKeepsRecordWhenReviewEndsWithoutTerminalOutcome(t *test
 			t.Fatalf("outcome = %v, want escalated", got)
 		}
 		// The fix started and never produced a commit: the start stays recorded.
-		wantInterim(t, rl.load(t), store.ReviewPhaseFix, 1, 3, publishedSHA(0))
+		wantInterim(t, rl.load(t), store.ReviewPhaseFix, 1, 3, publishedSHA(0), labelEffect(1, publishedSHA(0), store.ReviewEffectConfirmed))
 	})
 }
 
@@ -295,7 +298,7 @@ func TestReviewCheckpointStaleHeadStoresNoVerdict(t *testing.T) {
 			}
 		}
 		rec := rl.load(t)
-		wantInterim(t, rec, store.ReviewPhaseReview, 1, 3, publishedSHA(0))
+		wantInterim(t, rec, store.ReviewPhaseReview, 1, 3, publishedSHA(0), labelEffect(1, publishedSHA(0), store.ReviewEffectConfirmed))
 		if rec.Verdict != nil {
 			t.Errorf("stale verdict stored: %+v", rec.Verdict)
 		}
@@ -830,7 +833,7 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 		t.Helper()
 		cur := rl.load(t)
 		cur.Interim = false
-		cur.Effects = []store.ReviewEffect{{Key: "k", Kind: store.ReviewEffectComment, State: store.ReviewEffectPending, Round: cur.Round, HeadSHA: cur.HeadSHA}}
+		cur.Effects = append(cur.Effects, store.ReviewEffect{Key: "k", Kind: store.ReviewEffectComment, State: store.ReviewEffectConfirmed, Round: cur.Round, HeadSHA: cur.HeadSHA, CommentID: "IC_9"})
 		saved, err := rl.recs.Save(cur)
 		if err != nil {
 			t.Fatalf("other writer: %v", err)
@@ -853,7 +856,7 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 			t.Fatalf("other writer's record was changed or retired:\n got %+v\nwant %+v", got, other)
 		}
 	})
-	t.Run("changed after the last save", func(t *testing.T) {
+	t.Run("changed during the Ready confirmation", func(t *testing.T) {
 		gh := &fakeGH{}
 		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
 		var other store.ReviewRecord
@@ -866,6 +869,30 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 			t.Fatalf("outcome = %v, want approved", got)
 		}
 		if got := rl.load(t); !reflect.DeepEqual(got, other) {
+			t.Fatalf("other writer's record was changed or retired:\n got %+v\nwant %+v", got, other)
+		}
+		if n := rl.warnings(); n != 1 || gh.readies != 1 {
+			t.Fatalf("warnings = %d, readies = %d, want one each\n%s", n, gh.readies, logText(rl.logs))
+		}
+	})
+	// The cases below change the record after the last save of the run, the
+	// Ready confirmation, and before the record would be retired.
+	afterLastSave := func(t *testing.T, change func(t *testing.T, rl *recordedLoop, gh *fakeGH)) *recordedLoop {
+		t.Helper()
+		gh := &fakeGH{}
+		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
+		got := rl.rounds(context.Background())
+		if got != reviewApproved {
+			t.Fatalf("outcome = %v, want approved", got)
+		}
+		change(t, rl, gh)
+		rl.checkpoint.finish(got)
+		return rl
+	}
+	t.Run("changed after the last save", func(t *testing.T) {
+		var other store.ReviewRecord
+		rl := afterLastSave(t, func(t *testing.T, rl *recordedLoop, _ *fakeGH) { other = takeOver(t, rl) })
+		if got := rl.load(t); !reflect.DeepEqual(got, other) {
 			t.Fatalf("other writer's record was retired:\n got %+v\nwant %+v", got, other)
 		}
 		if rl.warnings() != 0 || !strings.Contains(logText(rl.logs), "stays in place") {
@@ -873,32 +900,18 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 		}
 	})
 	t.Run("record already gone", func(t *testing.T) {
-		gh := &fakeGH{}
-		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
-		rl.ready = func(ctx context.Context, repo, prURL string) error {
+		rl := afterLastSave(t, func(t *testing.T, rl *recordedLoop, _ *fakeGH) {
 			if err := os.Remove(rl.recordPath()); err != nil {
 				t.Fatal(err)
 			}
-			return gh.ready(ctx, repo, prURL)
-		}
-		if got := rl.run(context.Background()); got != reviewApproved {
-			t.Fatalf("outcome = %v, want approved", got)
-		}
+		})
 		rl.assertRetired(t)
 		if logText(rl.logs) != "" {
 			t.Fatalf("a record that is already retired must not warn:\n%s", logText(rl.logs))
 		}
 	})
 	t.Run("record damaged", func(t *testing.T) {
-		gh := &fakeGH{}
-		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
-		rl.ready = func(ctx context.Context, repo, prURL string) error {
-			writeRecordFile(t, rl, []byte("{ damaged"))
-			return gh.ready(ctx, repo, prURL)
-		}
-		if got := rl.run(context.Background()); got != reviewApproved {
-			t.Fatalf("outcome = %v, want approved", got)
-		}
+		rl := afterLastSave(t, func(t *testing.T, rl *recordedLoop, _ *fakeGH) { writeRecordFile(t, rl, []byte("{ damaged")) })
 		if data, err := os.ReadFile(rl.recordPath()); err != nil || string(data) != "{ damaged" {
 			t.Fatalf("damaged record was removed or replaced: %q, %v", data, err)
 		}
@@ -907,20 +920,14 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 		}
 	})
 	t.Run("record is not a file", func(t *testing.T) {
-		gh := &fakeGH{}
-		rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
-		rl.ready = func(ctx context.Context, repo, prURL string) error {
+		rl := afterLastSave(t, func(t *testing.T, rl *recordedLoop, _ *fakeGH) {
 			if err := os.Remove(rl.recordPath()); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Mkdir(rl.recordPath(), 0o700); err != nil {
 				t.Fatal(err)
 			}
-			return gh.ready(ctx, repo, prURL)
-		}
-		if got := rl.run(context.Background()); got != reviewApproved {
-			t.Fatalf("outcome = %v, want approved", got)
-		}
+		})
 		if fi, err := os.Lstat(rl.recordPath()); err != nil || !fi.IsDir() {
 			t.Fatalf("unsafe path was touched: %v", err)
 		}

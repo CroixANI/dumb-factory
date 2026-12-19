@@ -57,12 +57,15 @@ import (
 //
 // # Interim records
 //
-// A writer that does not track every external effect yet marks its records
-// Interim. They say that a review started, produced a verdict or began a fix,
-// and may name the review and escalation comments and the push of a fix
-// commit or of a conflict repair, but never that a label or promotion did or did not happen, so
-// ReplayEligible is false and a later owner must not act on them without a
-// person.
+// A writer that does not prove every external effect yet marks its records
+// Interim. They say that a review started, produced a verdict, began a fix or
+// was approved, and may name the review and escalation comments, the push of a
+// fix commit or of a conflict repair, the Ready promotion and the attachment
+// of the automation-stopped label. A confirmed label effect only says the
+// attach call succeeded: adding a label that is already present succeeds too,
+// so it never proves the factory owns the label or authorizes removing it.
+// Nothing proves a technical handoff label, so ReplayEligible is false and a
+// later owner must not act on an interim record without a person.
 const (
 	// ReviewRecordsDirName is the private directory of review records inside
 	// the repository state directory.
@@ -270,13 +273,12 @@ type ReviewRecord struct {
 	// dropped, and a confirmed one never changes; a pending one may be proven
 	// absent (see ReviewEffectAbsent) and then retried.
 	Effects []ReviewEffect `json:"effects,omitempty"`
-	// Interim marks a record written by a build that does not track every
-	// external effect yet. It proves that a review started, reached a verdict
-	// or began a fix, and may name its comment and push effects, but not which
-	// label or promotion followed, so it never authorizes an automatic replay
-	// (see ReplayEligible). An interim record holds only comment and push
-	// effects and only the review, verdict, fix and push phases, and a
-	// complete record never becomes interim.
+	// Interim marks a record written by a build that does not prove every
+	// external effect yet. It may name comment, push, Ready and label effects,
+	// but a confirmed label effect never proves label ownership, so it never
+	// authorizes an automatic replay (see ReplayEligible). An interim Ready
+	// effect belongs to the approved phase and an interim label effect names
+	// its label. A complete record never becomes interim.
 	Interim   bool      `json:"interim,omitempty"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
@@ -759,8 +761,11 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	}
 	if rec.Interim {
 		for _, e := range rec.Effects {
-			if e.Kind != ReviewEffectComment && e.Kind != ReviewEffectPush {
-				return errors.New("an interim record can only hold comment and push effects")
+			switch {
+			case e.Kind == ReviewEffectReady && rec.Phase != ReviewPhaseApproved:
+				return errors.New("an interim Ready effect needs the approved phase")
+			case e.Kind == ReviewEffectLabel && e.Target == "":
+				return errors.New("an interim label effect needs its label")
 			}
 		}
 	}
@@ -776,9 +781,6 @@ func validateReviewPhase(rec ReviewRecord) error {
 	v := rec.Verdict
 	if rec.FixSHA != "" && rec.Phase != ReviewPhasePush {
 		return errors.New("fix_sha is only valid in the push phase")
-	}
-	if rec.Interim && rec.Phase == ReviewPhaseApproved {
-		return errors.New("an interim record is not valid in the approved phase")
 	}
 	switch rec.Phase {
 	case ReviewPhaseReview:
