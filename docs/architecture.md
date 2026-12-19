@@ -12,11 +12,11 @@ Use one factory per repository and scale parallel work with slots. The Go standa
 
 Since **0.0.6**, the factory enforces one active factory per repository within a shared local user state directory. Separate repositories can run concurrently, each with its own slots, writer and dashboard. Both clones of the same GitHub repository share the same lock. A second invocation for that repository must exit before picking issues or writing shared state. This local lock cannot coordinate separate machines.
 
-On a duplicate launch, the CLI reads the last local `state.json` snapshot once, prints the repository and sanitized slot activity to stderr, and exits with code `1` in both modes without contacting GitHub or writing files. The writer refreshes its heartbeat every 10 seconds, even while idle. A heartbeat at most 30 seconds old is recent; an older one is reported with a stale warning. Missing, malformed, future-dated, stopped or other-repository snapshots are reported as unavailable. Only acquiring the OS lock authorizes a factory to start.
+A duplicate launch prints the last recorded slot status and exits with code `1`, without contacting GitHub or writing files. Only acquiring the OS lock authorizes a factory to start. See [Repository ownership](./operations.md#repository-ownership) for the lock files and the status report.
 
-Slots send events to one telemetry writer (see [Run history and recovery](../README.md#run-history-and-recovery)). It owns versioned JSON run summaries, append-only JSONL events and the dashboard snapshot. Each harness keeps its own transcript. Worktree cleanup and slot reuse leave history intact. Readers consume snapshots without competing for writes.
+Slots send events to one telemetry writer (see [Run history and recovery](./operations.md#run-history-and-recovery)). It owns versioned JSON run summaries, append-only JSONL events and the dashboard snapshot. Each harness keeps its own transcript. Worktree cleanup and slot reuse leave history intact. Readers consume snapshots without competing for writes.
 
-The dashboard uses embedded HTML, CSS and vanilla JavaScript with no external packages or CDN. The writer's snapshot callback regenerates the offline `dashboard.html` at startup and on every transition, never on a heartbeat alone. With `--ui <host:port>` the same snapshots also feed a live server, bound only after the repository lock is held. On shutdown the workers drain, the server stops, the writer drains and publishes its final snapshot, and only then is the lock released. Dashboard failures are warnings and never stop issue work (see the [README](../README.md#dashboard)). See the [telemetry design](../openspec/changes/archive/2026-12-18-progress-and-cost-dashboard/design.md).
+The dashboard uses embedded HTML, CSS and vanilla JavaScript with no external packages or CDN. The writer's snapshot callback regenerates the offline `dashboard.html` at startup and on every transition, never on a heartbeat alone. With `--ui <host:port>` the same snapshots also feed a live server, bound only after the repository lock is held. On shutdown the workers drain, the server stops, the writer drains and publishes its final snapshot, and only then is the lock released. Dashboard failures are warnings and never stop issue work (see [Dashboard](./operations.md#dashboard)). See the [telemetry design](../openspec/changes/archive/2026-12-18-progress-and-cost-dashboard/design.md).
 
 ---
 
@@ -179,16 +179,9 @@ Both roles use the same nested `AgentConfig` (`internal/config`). The legacy str
 }
 ```
 
-| Field | Applies to | Default | Effect |
-|---|---|---|---|
-| `provider` | `coder`, `reviewer` | inferred from `binary`, else `claude` | Harness adapter: `claude`, `antigravity` (alias `agy`), or `codex`. |
-| `binary` | `coder`, `reviewer` | `claude` / `agy` / `codex` per provider | Executable name or path override. |
-| `model` | `coder`, `reviewer` | harness default | Forwarded as `--model` when non-empty. |
-| `effort` | `coder`, `reviewer` | harness default | When set, use `--effort` for Claude and Antigravity or `-c model_reasoning_effort="<level>"` for Codex. |
-| `skill` | `reviewer` | `.agents/skills/review-pr/SKILL.md` | Review rubric and JSON output contract (relative to the repository root). |
-| `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalation. |
+For every field, see the [configuration reference](./tool-setup.md#nested-coder-and-reviewer-configuration). The factory forwards `model` as `--model`. It forwards `effort` as `--effort` for Claude and Antigravity, or as `-c model_reasoning_effort="<level>"` for Codex.
 
-The reviewer is enabled when `reviewer` is present with a non-empty `provider` or `binary`. See [Tool Setup](tool-setup.md) for the full field reference.
+The factory enables the reviewer when `reviewer` has a non-empty `provider` or `binary`.
 
 The two roles are independent: any supported coder can be paired with any supported reviewer. For example, Antigravity can write the code while Claude reviews it:
 

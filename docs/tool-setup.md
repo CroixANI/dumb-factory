@@ -1,7 +1,7 @@
 # `dumb-factory` Tool Setup & Configuration Guide
 
-This guide covers installing, configuring, running, and troubleshooting `dumb-factory` on your machine.
-To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see [repo-setup.md](./repo-setup.md).
+This guide covers how to install, configure, run and troubleshoot `dumb-factory`.
+To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see [repo-setup.md](./repo-setup.md). For the repository lock, run history and dashboard, see [operations.md](./operations.md).
 
 ---
 
@@ -36,16 +36,25 @@ gh pr list --repo owner/repo --limit 5
 
 ## 2. Install or Build
 
+Build or download the binary once, and put it on your `PATH`. Run it later from a clone of the target repository, not from the `dumb-factory` source clone.
+
 ### Build from source
 
+Run these commands in the `dumb-factory` source clone:
+
 ```sh
-cd dumb-factory
-go build -o dumb-factory .
+cd /path/to/dumb-factory
+CGO_ENABLED=0 go install .
 ```
+
+`go install` writes the binary to `$(go env GOBIN)`, or to `$(go env GOPATH)/bin` if `GOBIN` is not set. Add that directory to `PATH` if `dumb-factory --help` is not found.
 
 ### Download a release binary
 
-Download the archive/binary for your OS and architecture from GitHub Releases (`dumb-factory-<version>-<os>-<arch>`), verify against `SHA256SUMS.txt`, and `chmod +x` it.
+Download the binary for your OS and architecture from GitHub Releases (`dumb-factory-<version>-<os>-<arch>`). The Windows file name ends in `.exe`. Verify the file against `SHA256SUMS.txt`, and move it to a directory on `PATH`.
+
+- Linux and macOS: run `chmod +x` on the file and rename it to `dumb-factory`.
+- Windows: keep the `.exe` extension, for example `dumb-factory.exe`. Do not run `chmod`.
 
 ---
 
@@ -55,7 +64,7 @@ Default config path: `~/.config/dumb-factory/config.json` (permissions `0600`).
 
 ### Option A: Interactive first-run setup
 
-Run `./dumb-factory` without an existing config file. The tool prompts for:
+Run `dumb-factory` from the target repository clone without an existing config file. The tool prompts for:
 1. GitHub repo (`owner/repo`)
 2. Coder binary (e.g. `claude`)
 3. Workflow skill path inside the repo (e.g. `.agents/skills/implement-issue/SKILL.md`)
@@ -90,7 +99,7 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory where full per-run coder transcripts (`stdout`, `stderr`, args, duration, errors) are written with `0600` permissions. |
-| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. Can be overridden per run with the upcoming `--slots` flag. With more than one slot, coder `stderr` is written only to the per-run transcript in `log_dir` (not to the terminal) to avoid interleaved output. |
+| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. The `--slots` flag overrides it for one run. With one slot, coder and reviewer `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
@@ -138,7 +147,7 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `binary` | `coder`, `reviewer` | from `provider` | Optional executable name or path override. When omitted, `claude` → `claude`, `antigravity`/`agy` → `agy`, `codex` → `codex`. An explicit `binary` (e.g. `/custom/bin/agy`) always wins, while `provider` still selects CLI flags. |
 | `model` | `coder`, `reviewer` | `""` | Optional model passed to the harness CLI. |
 | `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
-| `skill` | `coder`, `reviewer` | reviewer: `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the skill file. For `reviewer`, empty falls back to the default review skill. |
+| `skill` | `reviewer` | `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the review skill file. Empty falls back to the default. The coder uses the top-level `workflow_skill` (implementation and review fixes) and `archive_skill` (Milestone archive) instead. |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
 The `coder` provider is used for issue implementation, review fixes and Milestone archive runs. An unknown provider fails before any process starts. Headless invocations per provider are listed in [Coder Harness Adapters](./architecture.md#coder-harness-adapters).
@@ -184,7 +193,7 @@ For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medi
 
 ## 4. Running `dumb-factory`
 
-Run `dumb-factory` from inside a local checkout of the target repository. After acquiring the repository lock, the factory resolves the Git worktree root and checks that every effective fetch and push URL for `origin` identifies the configured GitHub `owner/repo`. A missing checkout, missing remote URL, or mismatch exits with code `1` and releases the lock before runtime setup, worktree pruning, or GitHub discovery. Publication still checks the remote before each push.
+Run `dumb-factory` from inside a local checkout of the target repository (`cd /path/to/target-repo`), not from the `dumb-factory` source clone. After acquiring the repository lock, the factory resolves the Git worktree root and checks that every effective fetch and push URL for `origin` identifies the configured GitHub `owner/repo`. A missing checkout, missing remote URL, or mismatch exits with code `1` and releases the lock before runtime setup, worktree pruning, or GitHub discovery. Publication still checks the remote before each push.
 
 ### CLI flags
 
@@ -192,29 +201,32 @@ Run `dumb-factory` from inside a local checkout of the target repository. After 
 |---|---|---|
 | `--config <path>` | `~/.config/dumb-factory/config.json` | Override the configuration file path. |
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
-| `--slots <n>` | `slots` from config (`1`) | *(upcoming, release 0.0.2)* Override the number of parallel worker slots for this run; must be `>= 1`. |
-| `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](../README.md#dashboard). |
-| `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. The final batch line follows cleanup and includes counts, discovery and idle failures, exhausted providers and the process exit code. Exits `0` when the batch was empty, merged or handed off to a human after `max_rounds`, and `1` on any failure (see [Exit codes](../README.md#exit-codes)). |
+| `--slots <n>` | `slots` from config (`1`) | Override the number of parallel worker slots for this run. Must be `>= 1`. |
+| `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](./operations.md#dashboard). |
+| `--once` | `false` | Process up to `slots` issues in one batch. Run idle reconciliation after successful discovery. Only normal completion prints the final summary. See [Exit codes](../README.md#exit-codes). |
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 
 ### Recommended workflow
 
-1. **Dry-run / smoke test (recommended first run):**
+All commands run in the target repository clone.
+
+1. **First run (one batch):**
    ```sh
-   ./dumb-factory --once --debug
+   cd /path/to/target-repo
+   dumb-factory --once --debug
    ```
-   Confirms config loading, GitHub API permissions, issue selection, and coder execution on a single issue.
+   This is a real batch, not a dry run. It processes up to `slots` workable issues. It pushes branches and opens PRs, and it runs enabled review and lifecycle steps. It never merges a PR. A batch with no workable issue can still write to GitHub. Idle conflict repair can push a repaired branch to an open factory PR. Enabled lifecycle options can close Features and Milestones, push an archive branch and open an archive PR.
 2. **Continuous loop:**
    ```sh
-   ./dumb-factory
+   dumb-factory
    ```
    Stops cleanly on `Ctrl+C` (`SIGINT` / `SIGTERM`).
-3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (it exists whether or not the factory runs), or start the factory with a live view:
+3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./operations.md#dashboard)), or start the factory with a live view:
    ```sh
-   ./dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
+   dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
    ```
-   The file changes on each recorded transition, not on the 10-second heartbeat, so it can look idle while a long harness call runs. If the address is already in use, the factory logs `live dashboard not started` and continues with the file only.
+   The file changes on each recorded transition, not on the 10-second heartbeat. It can look idle while a long harness call runs. If the address is in use, the factory logs `live dashboard not started` and continues with the file only.
 
 ---
 
@@ -222,7 +234,7 @@ Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` 
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout` and streams the coder's live `stderr`:
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams the coder's and reviewer's `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain:
 - Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `issue_label`, `log_dir`, `once`, `debug`).
 - Issue filtering & blocking reasons (`skipping blocked issue`, `blocked_by=[5]`, `source=body` / `graphql`).
 - Periodic `coder still running` heartbeats every 30 seconds while the coder executes.
@@ -254,7 +266,7 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 
 **Privacy.** Events and operator logs contain only the fields above. Raw harness output, prompts and transcript paths stay in the local per-run logs.
 
-**Offline regression.** `go test -race -run TestTwoSlot .` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network, and covers one shared deadline, one probe at a time, a deadline extension, recovery on the same provider and event sanitization.
+**Offline regression.** `go test -race -run TestTwoSlot ./internal/delivery` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network, and covers one shared deadline, one probe at a time, a deadline extension, recovery on the same provider and event sanitization.
 
 ### Common issues
 

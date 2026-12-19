@@ -32,7 +32,7 @@ Released at tag `release/0.0.6` (commit `14b8043`).
 
 ## Planned Release Order
 
-All releases follow the [design principles](../README.md#design-principles). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
+All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
 
 ### 1. `release/0.0.7` — Persistent Slot Worktrees for Large Repos *(Idea 9)*
 - **OpenSpec:** [openspec/changes/persistent-slot-worktrees/](../openspec/changes/persistent-slot-worktrees/proposal.md)
