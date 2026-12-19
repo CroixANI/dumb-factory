@@ -116,16 +116,15 @@ func run() int {
 		}
 	}()
 
-	// Release ownership after telemetry and worktree cleanup.
+	// Release ownership after telemetry and worktree cleanup. A telemetry
+	// writer that did not stop within its close timeout keeps the lock until
+	// it has (see releaseOwnership).
+	var pending *store.Writer
 	ownership, code := acquireOwnership(logger, os.Stderr, time.Now, store.StateRoot, owner, repo)
 	if ownership == nil {
 		return code
 	}
-	defer func() {
-		if err := ownership.Release(); err != nil {
-			logger.Warn("failed to release repository lock", "lock", ownership.Path(), "err", err)
-		}
-	}()
+	defer func() { releaseOwnership(logger, ownership, pending) }()
 
 	repoRoot, err := git.VerifyRepository(ctx, "", cfg.Repo)
 	if err != nil {
@@ -163,7 +162,7 @@ func run() int {
 	// Storage and dashboard problems only produce warnings: the factory runs
 	// without them.
 	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, *uiFlag, time.Now, nil)
-	defer tele.close(telemetryCloseTimeout)
+	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	if tele == nil && *uiFlag != "" {
 		logger.Warn("--ui ignored: telemetry is unavailable, so there is nothing to serve", "ui", *uiFlag)
 	}
@@ -356,7 +355,8 @@ func logOnceReport(logger *slog.Logger, r *factory.Report) {
 }
 
 // telemetryCloseTimeout bounds how long shutdown waits for the telemetry
-// writer to drain and publish the stopped snapshot.
+// writer to drain and publish the stopped snapshot. Past it, shutdown goes on
+// and a background waiter keeps the repository lock until the writer ends.
 const telemetryCloseTimeout = 10 * time.Second
 
 // startTelemetry opens the repository's telemetry history, flags runs left
@@ -441,17 +441,49 @@ func (t *telemetry) recorder() *delivery.Telemetry {
 
 // close stops the live dashboard server, then drains pending updates and
 // publishes the stopped snapshot, which also becomes the final offline
-// dashboard. It waits at most timeout for the writer. A failure is only
-// logged: shutdown continues without it, so the caller can release the
-// repository lock right after close returns.
-func (t *telemetry) close(timeout time.Duration) {
+// dashboard. It waits at most timeout for the writer, so shutdown stays
+// bounded. When the writer has not finished by then, close logs a warning and
+// returns it still draining; the caller must pass it to releaseOwnership,
+// because releasing the repository lock now would let another factory write
+// the same history. It returns nil when the writer stopped or there is no
+// telemetry.
+func (t *telemetry) close(timeout time.Duration) *store.Writer {
 	if t == nil {
-		return
+		return nil
 	}
 	t.dash.shutdown(dashboardShutdownTimeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if err := t.w.Close(ctx); err != nil {
 		t.logger.Warn("telemetry did not drain before shutdown", "timeout", timeout.String(), "err", err)
+		return t.w
+	}
+	return nil
+}
+
+// releaseOwnership gives up the repository lock only once the telemetry writer
+// has stopped. Callers run it after the worktree cleanup. Normally pending is
+// nil and the lock is released synchronously. Otherwise telemetry.close timed
+// out and writes continue, so a single waiter repeats the idempotent Close
+// without a deadline and holds the lock until it returns. Shutdown stays
+// bounded, and a long-lived process cannot unlock early. When the process
+// exits instead, the OS releases the lock.
+func releaseOwnership(logger *slog.Logger, lock *store.RepoLock, pending *store.Writer) {
+	if pending == nil {
+		releaseLock(logger, lock)
+		return
+	}
+	logger.Warn("repository lock stays held until the telemetry writer finishes", "lock", lock.Path())
+	go func() {
+		// Close with a background context returns only after the writer ends.
+		_ = pending.Close(context.Background())
+		releaseLock(logger, lock)
+	}()
+}
+
+// releaseLock releases lock and logs a failure.
+func releaseLock(logger *slog.Logger, lock *store.RepoLock) {
+	if err := lock.Release(); err != nil {
+		logger.Warn("failed to release repository lock", "lock", lock.Path(), "err", err)
 	}
 }

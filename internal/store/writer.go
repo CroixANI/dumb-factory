@@ -500,9 +500,11 @@ func (w *Writer) State() (FactoryState, bool) {
 // attempt every update already accepted, terminal reserve included, publish a
 // final snapshot and attempt a stopped state.json. It waits for attempts, not
 // for storage to succeed; failures are counted in TelemetryHealth. It returns
-// ctx.Err() if ctx ends first, and the writer keeps draining in the background.
-// Callers release the repository lock only after Close returns. Close is
-// idempotent.
+// ctx.Err() if ctx ends first, and the writer keeps writing in the background:
+// a nil return is the only sign that it stopped. Callers release the
+// repository lock only after Close returns nil. After a ctx error they must
+// keep the lock and call Close again, for example with context.Background()
+// in a single waiter, until it returns nil. Close is idempotent.
 func (w *Writer) Close(ctx context.Context) error {
 	w.mu.Lock()
 	if !w.closed {
