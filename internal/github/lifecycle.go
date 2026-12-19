@@ -44,8 +44,8 @@ var openSpecChangePattern = regexp.MustCompile(`(?i)openspec/changes/([a-z0-9][a
 // ListOpenReleaseMilestones returns open Milestones of owner/repo whose title
 // starts with "release/", sorted by Number ascending. Every page is fetched;
 // a failure on any page fails the listing.
-func ListOpenReleaseMilestones(ctx context.Context, owner, repo string) ([]MilestoneInfo, error) {
-	all, err := restList[MilestoneInfo](ctx, fmt.Sprintf("repos/%s/%s/milestones?state=open", owner, repo))
+func (c *Client) ListOpenReleaseMilestones(ctx context.Context, owner, repo string) ([]MilestoneInfo, error) {
+	all, err := restList[MilestoneInfo](ctx, c, fmt.Sprintf("repos/%s/%s/milestones?state=open", owner, repo))
 	if err != nil {
 		return nil, fmt.Errorf("list milestones: %w", err)
 	}
@@ -80,8 +80,8 @@ func filterReleaseMilestones(all []MilestoneInfo) []MilestoneInfo {
 
 // GetMilestone returns the current state of Milestone number in owner/repo
 // (open or closed) via the REST API.
-func GetMilestone(ctx context.Context, owner, repo string, number int) (MilestoneInfo, error) {
-	out, err := ghRunner(ctx, "api",
+func (c *Client) GetMilestone(ctx context.Context, owner, repo string, number int) (MilestoneInfo, error) {
+	out, err := c.run(ctx, "api",
 		fmt.Sprintf("repos/%s/%s/milestones/%d", owner, repo, number),
 	)
 	if err != nil {
@@ -107,8 +107,8 @@ func ParseMilestone(raw []byte, number int) (MilestoneInfo, error) {
 }
 
 // CloseMilestone closes Milestone number in owner/repo.
-func CloseMilestone(ctx context.Context, owner, repo string, number int) error {
-	if _, err := ghRunner(ctx, "api",
+func (c *Client) CloseMilestone(ctx context.Context, owner, repo string, number int) error {
+	if _, err := c.run(ctx, "api",
 		fmt.Sprintf("repos/%s/%s/milestones/%d", owner, repo, number),
 		"-X", "PATCH",
 		"-f", "state=closed",
@@ -120,18 +120,18 @@ func CloseMilestone(ctx context.Context, owner, repo string, number int) error {
 
 // ListIssuesByMilestone returns every page of issues (open and closed)
 // assigned to Milestone milestoneNumber, sorted by Number ascending.
-func ListIssuesByMilestone(ctx context.Context, owner, repo string, milestoneNumber int) ([]Issue, error) {
-	return listRepoIssuesByNumber(ctx, owner, repo, "state=all&milestone="+strconv.Itoa(milestoneNumber))
+func (c *Client) ListIssuesByMilestone(ctx context.Context, owner, repo string, milestoneNumber int) ([]Issue, error) {
+	return c.listRepoIssuesByNumber(ctx, owner, repo, "state=all&milestone="+strconv.Itoa(milestoneNumber))
 }
 
 // ListAllIssues returns every page of issues (open and closed) of
 // owner/repo, sorted by Number ascending.
-func ListAllIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
-	return listRepoIssuesByNumber(ctx, owner, repo, "state=all")
+func (c *Client) ListAllIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
+	return c.listRepoIssuesByNumber(ctx, owner, repo, "state=all")
 }
 
-func listRepoIssuesByNumber(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
-	issues, err := listRepoIssues(ctx, owner, repo, filter)
+func (c *Client) listRepoIssuesByNumber(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
+	issues, err := c.listRepoIssues(ctx, owner, repo, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -143,8 +143,8 @@ func listRepoIssuesByNumber(ctx context.Context, owner, repo, filter string) ([]
 // with their repository and authoritative state. It returns an error wrapping
 // ErrUnsupported when GitHub does not support sub-issues; any other error
 // means the child set is incomplete and the caller must not close the Feature.
-func SubIssues(ctx context.Context, owner, repo string, featureNumber int) ([]RelatedIssue, error) {
-	subs, err := issueConnection(ctx, owner, repo, featureNumber, "subIssues")
+func (c *Client) SubIssues(ctx context.Context, owner, repo string, featureNumber int) ([]RelatedIssue, error) {
+	subs, err := c.issueConnection(ctx, owner, repo, featureNumber, "subIssues")
 	if err != nil {
 		return nil, fmt.Errorf("sub-issues of #%d: %w", featureNumber, err)
 	}
@@ -193,12 +193,12 @@ func ExtractFeatureChildTasks(feature Issue, repoIssues []Issue, subIssues []int
 
 // CloseIssueWithComment closes issue number in owner/repo, posting comment
 // first when it is non-empty.
-func CloseIssueWithComment(ctx context.Context, owner, repo string, number int, comment string) error {
+func (c *Client) CloseIssueWithComment(ctx context.Context, owner, repo string, number int, comment string) error {
 	args := []string{"issue", "close", strconv.Itoa(number), "--repo", owner + "/" + repo}
 	if strings.TrimSpace(comment) != "" {
 		args = append(args, "--comment", comment)
 	}
-	if _, err := ghRunner(ctx, args...); err != nil {
+	if _, err := c.run(ctx, args...); err != nil {
 		return fmt.Errorf("close issue #%d: %w", number, err)
 	}
 	return nil
@@ -270,7 +270,7 @@ var ErrArchivePRIdentity = errors.New("archive pull request identity conflict")
 // FindOpenArchivePR returns the verified open archive PR for the
 // milestone, or a zero ArchivePR when no candidate exists. Every page is fetched. Missing
 // facts return ErrIncomplete and confirmed conflicts return ErrArchivePRIdentity.
-func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (ArchivePR, error) {
+func (c *Client) FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (ArchivePR, error) {
 	if milestoneNumber <= 0 {
 		return ArchivePR{}, fmt.Errorf("invalid archive milestone number %d", milestoneNumber)
 	}
@@ -294,7 +294,7 @@ func FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber 
 		Head      ref             `json:"head"`
 		Base      ref             `json:"base"`
 		Milestone json.RawMessage `json:"milestone"`
-	}](ctx, path)
+	}](ctx, c, path)
 	if err != nil {
 		return ArchivePR{}, fmt.Errorf("list archive PRs: %w", err)
 	}

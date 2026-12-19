@@ -63,7 +63,7 @@ func (r RelatedIssue) Ref(owner, repo string) string {
 // already carry a query string) and decodes the concatenated items. It stops
 // after the first page shorter than restPerPage. Any failed or malformed page
 // aborts the whole listing so callers never see a partial result.
-func restList[T any](ctx context.Context, path string) ([]T, error) {
+func restList[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 	sep := "?"
 	if strings.Contains(path, "?") {
 		sep = "&"
@@ -74,7 +74,7 @@ func restList[T any](ctx context.Context, path string) ([]T, error) {
 			return nil, err
 		}
 		url := fmt.Sprintf("%s%sper_page=%d&page=%d", path, sep, restPerPage, page)
-		out, err := ghRunner(ctx, "api", url)
+		out, err := c.run(ctx, "api", url)
 		if err != nil {
 			return nil, fmt.Errorf("gh api %s: %w", url, err)
 		}
@@ -109,7 +109,7 @@ type connection[T any] struct {
 // decodes the response "data" into data. GraphQL errors become Go errors;
 // a schema error for a native Issue relationship on its first page becomes
 // ErrUnsupported.
-func graphQLPage(ctx context.Context, query string, vars map[string]string, cursor, field string, data any) error {
+func (c *Client) graphQLPage(ctx context.Context, query string, vars map[string]string, cursor, field string, data any) error {
 	args := []string{"api", "graphql", "-f", "query=" + query}
 	for _, k := range sortedKeys(vars) {
 		args = append(args, "-F", k+"="+vars[k])
@@ -118,7 +118,7 @@ func graphQLPage(ctx context.Context, query string, vars map[string]string, curs
 		args = append(args, "-f", "endCursor="+cursor)
 	}
 	schemaError := unsupportedFieldMessage(field)
-	out, err := ghRunner(ctx, args...)
+	out, err := c.run(ctx, args...)
 	if err != nil {
 		msg := strings.TrimSpace(err.Error())
 		if schemaError != "" && strings.Contains(msg, schemaError) {
@@ -214,7 +214,7 @@ func (r RelatedIssue) hasIdentity() bool {
 
 // issueConnection fetches every page of the Issue connection field (for
 // example "blockedBy" or "subIssues") of issue number in owner/repo.
-func issueConnection(ctx context.Context, owner, repo string, number int, field string) ([]RelatedIssue, error) {
+func (c *Client) issueConnection(ctx context.Context, owner, repo string, number int, field string) ([]RelatedIssue, error) {
 	query := fmt.Sprintf(`query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     issue(number: $number) {
@@ -236,7 +236,7 @@ func issueConnection(ctx context.Context, owner, repo string, number int, field 
 				Issue map[string]json.RawMessage `json:"issue"`
 			} `json:"repository"`
 		}
-		if err := graphQLPage(ctx, query, vars, cursor, field, &raw); err != nil {
+		if err := c.graphQLPage(ctx, query, vars, cursor, field, &raw); err != nil {
 			return nil, err
 		}
 		if raw.Repository == nil || raw.Repository.Issue == nil {

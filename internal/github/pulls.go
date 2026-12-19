@@ -56,7 +56,7 @@ func (p PullRequest) HasLabelPrefix(prefix string) bool {
 
 // ListOpenPRs returns every open pull request of owner/repo sorted by number.
 // All pages are fetched; any failed page fails the whole listing.
-func ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error) {
+func (c *Client) ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error) {
 	type restPR struct {
 		Number  int    `json:"number"`
 		HTMLURL string `json:"html_url"`
@@ -76,7 +76,7 @@ func ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error)
 			Number int `json:"number"`
 		} `json:"milestone"`
 	}
-	raw, err := restList[restPR](ctx, fmt.Sprintf("repos/%s/%s/pulls?state=open", owner, repo))
+	raw, err := restList[restPR](ctx, c, fmt.Sprintf("repos/%s/%s/pulls?state=open", owner, repo))
 	if err != nil {
 		return nil, fmt.Errorf("list open PRs: %w", err)
 	}
@@ -108,8 +108,8 @@ func ListOpenPRs(ctx context.Context, owner, repo string) ([]PullRequest, error)
 
 // GetIssue returns issue number of owner/repo with its title, body, state,
 // labels and Milestone.
-func GetIssue(ctx context.Context, owner, repo string, number int) (Issue, error) {
-	out, err := ghRunner(ctx, "issue", "view", strconv.Itoa(number), "--repo", owner+"/"+repo,
+func (c *Client) GetIssue(ctx context.Context, owner, repo string, number int) (Issue, error) {
+	out, err := c.run(ctx, "issue", "view", strconv.Itoa(number), "--repo", owner+"/"+repo,
 		"--json", "number,title,body,state,labels,milestone")
 	if err != nil {
 		return Issue{}, fmt.Errorf("gh issue view %d: %w", number, err)

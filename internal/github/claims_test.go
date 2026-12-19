@@ -131,22 +131,19 @@ func isIssueList(args []string) bool {
 	return len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "repos/o/r/issues?")
 }
 
-// fakeGH replaces ghRunner for the duration of a test. The issue listing
+// fakeGH returns a Client with a fake gh runner. The issue listing
 // returns issueJSON as a single page; GraphQL reports blockedBy as
 // unsupported so body-text blockers are used.
-func fakeGH(t *testing.T, issueJSON string) *[][]string {
+func fakeGH(t *testing.T, issueJSON string) (*Client, *[][]string) {
 	t.Helper()
 	var calls [][]string
-	orig := ghRunner
-	ghRunner = func(_ context.Context, args ...string) (string, error) {
+	return NewClient(func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, args)
 		if isIssueList(args) {
 			return issueJSON, nil
 		}
 		return "", errUnsupportedBlockedBy
-	}
-	t.Cleanup(func() { ghRunner = orig })
-	return &calls
+	}), &calls
 }
 
 const testIssueList = `[
@@ -172,8 +169,8 @@ func issueNumbers(issues []Issue) []int {
 // TestOpenIssues checks that the open issue listing starts at the first page
 // of the open state and decodes Milestones.
 func TestOpenIssues(t *testing.T) {
-	calls := fakeGH(t, testIssueList)
-	got, err := OpenIssues(context.Background(), "o", "r")
+	gh, calls := fakeGH(t, testIssueList)
+	got, err := gh.OpenIssues(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatalf("OpenIssues() error = %v", err)
 	}
@@ -196,8 +193,7 @@ func TestOpenIssues(t *testing.T) {
 func TestDiscoveryPassesContextToGH(t *testing.T) {
 	type key struct{}
 	ctx := context.WithValue(context.Background(), key{}, "discovery")
-	orig := ghRunner
-	ghRunner = func(got context.Context, args ...string) (string, error) {
+	gh := NewClient(func(got context.Context, args ...string) (string, error) {
 		if got.Value(key{}) != "discovery" {
 			t.Errorf("gh %v ran without the caller context", args)
 		}
@@ -205,32 +201,29 @@ func TestDiscoveryPassesContextToGH(t *testing.T) {
 			return testIssueList, nil
 		}
 		return emptyConnections, nil
-	}
-	t.Cleanup(func() { ghRunner = orig })
+	})
 
-	if _, err := OpenIssues(ctx, "o", "r"); err != nil {
+	if _, err := gh.OpenIssues(ctx, "o", "r"); err != nil {
 		t.Fatalf("OpenIssues: %v", err)
 	}
-	if _, _, err := BlockingIssues(ctx, "o", "r", Issue{Number: 1}, nil, quietLogger()); err != nil {
+	if _, _, err := gh.BlockingIssues(ctx, "o", "r", Issue{Number: 1}, nil, quietLogger()); err != nil {
 		t.Fatalf("BlockingIssues: %v", err)
 	}
-	if _, err := OpenPRClaimedIssues(ctx, "o", "r"); err != nil {
+	if _, err := gh.OpenPRClaimedIssues(ctx, "o", "r"); err != nil {
 		t.Fatalf("OpenPRClaimedIssues: %v", err)
 	}
 }
 
 func TestGHErrorsPropagate(t *testing.T) {
-	orig := ghRunner
-	ghRunner = func(context.Context, ...string) (string, error) { return "", errors.New("boom") }
-	t.Cleanup(func() { ghRunner = orig })
+	gh := NewClient(func(context.Context, ...string) (string, error) { return "", errors.New("boom") })
 
-	if _, err := OpenIssues(context.Background(), "o", "r"); err == nil {
+	if _, err := gh.OpenIssues(context.Background(), "o", "r"); err == nil {
 		t.Error("OpenIssues: expected error")
 	}
-	if _, _, err := DispatchState(context.Background(), "o", "r", 1); err == nil {
+	if _, _, err := gh.DispatchState(context.Background(), "o", "r", 1); err == nil {
 		t.Error("DispatchState: expected error")
 	}
-	if _, err := OpenPRClaimedIssues(context.Background(), "o", "r"); err == nil {
+	if _, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r"); err == nil {
 		t.Error("OpenPRClaimedIssues: expected error")
 	}
 }
@@ -243,16 +236,14 @@ const emptyConnections = `{"data":{"repository":{
 
 func TestOpenPRClaimedIssuesArgs(t *testing.T) {
 	var got []string
-	orig := ghRunner
-	ghRunner = func(_ context.Context, args ...string) (string, error) {
+	gh := NewClient(func(_ context.Context, args ...string) (string, error) {
 		got = args
 		return `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[
 		  {"number": 3, "url": "u3", "body": "Fixes #9", "headRefName": "x",
 		   "closingIssuesReferences": {"pageInfo":{"hasNextPage":false},"nodes":[]}}]}}}}`, nil
-	}
-	t.Cleanup(func() { ghRunner = orig })
+	})
 
-	claims, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+	claims, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatalf("OpenPRClaimedIssues() error = %v", err)
 	}

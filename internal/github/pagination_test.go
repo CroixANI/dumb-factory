@@ -12,17 +12,14 @@ import (
 	"testing"
 )
 
-// routeGH replaces ghRunner with route for the test and records every call.
-func routeGH(t *testing.T, route func(args []string) (string, error)) *[][]string {
+// routeGH returns a Client whose gh runner is route and records every call.
+func routeGH(t *testing.T, route func(args []string) (string, error)) (*Client, *[][]string) {
 	t.Helper()
 	var calls [][]string
-	orig := ghRunner
-	ghRunner = func(_ context.Context, args ...string) (string, error) {
+	return NewClient(func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, append([]string(nil), args...))
 		return route(args)
-	}
-	t.Cleanup(func() { ghRunner = orig })
-	return &calls
+	}), &calls
 }
 
 // argValue returns the value of a "name=value" gh field argument, or "".
@@ -99,9 +96,9 @@ func TestRestListFollowsPages(t *testing.T) {
 	for n := 250; n >= 1; n-- {
 		items = append(items, restIssueItem(n, "open", ""))
 	}
-	calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+	gh, calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
 
-	got, err := ListAllIssues(context.Background(), "o", "r")
+	got, err := gh.ListAllIssues(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatalf("ListAllIssues: %v", err)
 	}
@@ -132,8 +129,8 @@ func TestRestListExactMultipleStopsOnEmptyPage(t *testing.T) {
 	for n := 1; n <= 200; n++ {
 		items = append(items, restIssueItem(n, "closed", ""))
 	}
-	calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-	got, err := ListAllIssues(context.Background(), "o", "r")
+	gh, calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+	got, err := gh.ListAllIssues(context.Background(), "o", "r")
 	if err != nil || len(got) != 200 {
 		t.Fatalf("got %d, %v; want 200 issues", len(got), err)
 	}
@@ -147,13 +144,13 @@ func TestRestListLatePageFailureFailsListing(t *testing.T) {
 	for n := 1; n <= 150; n++ {
 		items = append(items, restIssueItem(n, "open", ""))
 	}
-	routeGH(t, func(args []string) (string, error) {
+	gh, _ := routeGH(t, func(args []string) (string, error) {
 		if restQuery(t, args[1]).Get("page") == "2" {
 			return "", errors.New("HTTP 502: Bad Gateway")
 		}
 		return restPage(t, args[1], items), nil
 	})
-	got, err := ListAllIssues(context.Background(), "o", "r")
+	got, err := gh.ListAllIssues(context.Background(), "o", "r")
 	if err == nil || !strings.Contains(err.Error(), "502") || got != nil {
 		t.Fatalf("got %d issues, err %v; want failure without partial data", len(got), err)
 	}
@@ -169,13 +166,13 @@ func TestRestListRejectsIncompletePages(t *testing.T) {
 	} {
 		for _, badPage := range []int{1, 2} {
 			t.Run(fmt.Sprintf("%s/page_%d", name, badPage), func(t *testing.T) {
-				calls := routeGH(t, func(args []string) (string, error) {
+				gh, calls := routeGH(t, func(args []string) (string, error) {
 					if restQuery(t, args[1]).Get("page") == strconv.Itoa(badPage) {
 						return out, nil
 					}
 					return restPage(t, args[1], items), nil
 				})
-				got, err := ListAllIssues(context.Background(), "o", "r")
+				got, err := gh.ListAllIssues(context.Background(), "o", "r")
 				if got != nil || !errors.Is(err, ErrIncomplete) {
 					t.Errorf("got %d issues, %v; want ErrIncomplete without issues", len(got), err)
 				}
@@ -193,8 +190,8 @@ func TestRestListPageCapIsIncomplete(t *testing.T) {
 		full[i] = restIssueItem(i+1, "open", "")
 	}
 	raw, _ := json.Marshal(full)
-	calls := routeGH(t, func([]string) (string, error) { return string(raw), nil })
-	_, err := ListAllIssues(context.Background(), "o", "r")
+	gh, calls := routeGH(t, func([]string) (string, error) { return string(raw), nil })
+	_, err := gh.ListAllIssues(context.Background(), "o", "r")
 	if !errors.Is(err, ErrIncomplete) {
 		t.Fatalf("err = %v, want ErrIncomplete", err)
 	}
@@ -210,8 +207,8 @@ func TestRestListStopsOnCancellation(t *testing.T) {
 		full[i] = restIssueItem(i+1, "open", "")
 	}
 	raw, _ := json.Marshal(full)
-	calls := routeGH(t, func([]string) (string, error) { cancel(); return string(raw), nil })
-	if _, err := ListAllIssues(ctx, "o", "r"); !errors.Is(err, context.Canceled) {
+	gh, calls := routeGH(t, func([]string) (string, error) { cancel(); return string(raw), nil })
+	if _, err := gh.ListAllIssues(ctx, "o", "r"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 	if len(*calls) != 1 {
@@ -220,14 +217,14 @@ func TestRestListStopsOnCancellation(t *testing.T) {
 }
 
 func TestListRepoIssuesSkipsPullRequests(t *testing.T) {
-	routeGH(t, func([]string) (string, error) {
+	gh, _ := routeGH(t, func([]string) (string, error) {
 		return `[
 		  {"number": 3, "state": "open", "body": null, "labels": [{"name": "bug"}], "milestone": {"title": "release/0.0.5"}},
 		  {"number": 2, "state": "open", "pull_request": {"url": "x"}},
 		  {"number": 1, "state": "closed", "pull_request": null}
 		]`, nil
 	})
-	got, err := ListAllIssues(context.Background(), "o", "r")
+	got, err := gh.ListAllIssues(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,10 +237,10 @@ func TestListRepoIssuesSkipsPullRequests(t *testing.T) {
 }
 
 func TestListIssuesByMilestoneUsesNumber(t *testing.T) {
-	calls := routeGH(t, func([]string) (string, error) {
+	gh, calls := routeGH(t, func([]string) (string, error) {
 		return `[{"number": 4, "state": "open"}, {"number": 2, "state": "closed"}, {"number": 3, "state": "open"}]`, nil
 	})
-	got, err := ListIssuesByMilestone(context.Background(), "o", "r", 7)
+	got, err := gh.ListIssuesByMilestone(context.Background(), "o", "r", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,13 +265,13 @@ func TestListOpenReleaseMilestonesPaginates(t *testing.T) {
 		map[string]any{"number": 105, "title": "release/0.0.5", "state": "open", "open_issues": 0, "closed_issues": 3},
 		map[string]any{"number": 101, "title": "release/0.0.4", "description": "see openspec/changes/foo", "state": "open"},
 	)
-	calls := routeGH(t, func(args []string) (string, error) {
+	gh, calls := routeGH(t, func(args []string) (string, error) {
 		if !strings.HasPrefix(args[1], "repos/o/r/milestones?state=open&") {
 			t.Errorf("unexpected call %v", args)
 		}
 		return restPage(t, args[1], items), nil
 	})
-	got, err := ListOpenReleaseMilestones(context.Background(), "o", "r")
+	got, err := gh.ListOpenReleaseMilestones(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,12 +286,12 @@ func TestListOpenReleaseMilestonesPaginates(t *testing.T) {
 		t.Errorf("calls = %d, want 2", len(*calls))
 	}
 
-	routeGH(t, func([]string) (string, error) { return "", errors.New("boom") })
-	if _, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err == nil || !strings.Contains(err.Error(), "boom") {
+	gh, _ = routeGH(t, func([]string) (string, error) { return "", errors.New("boom") })
+	if _, err := gh.ListOpenReleaseMilestones(context.Background(), "o", "r"); err == nil || !strings.Contains(err.Error(), "boom") {
 		t.Errorf("expected wrapped error, got %v", err)
 	}
-	routeGH(t, func([]string) (string, error) { return "[]", nil })
-	if got, err := ListOpenReleaseMilestones(context.Background(), "o", "r"); err != nil || got != nil {
+	gh, _ = routeGH(t, func([]string) (string, error) { return "[]", nil })
+	if got, err := gh.ListOpenReleaseMilestones(context.Background(), "o", "r"); err != nil || got != nil {
 		t.Errorf("empty = %v, %v", got, err)
 	}
 }
@@ -313,8 +310,8 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 	items = append(items, foreign, archivePRFixture(101))
 
 	t.Run("reuse on later page", func(t *testing.T) {
-		calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-		got, err := FindOpenArchivePR(context.Background(), "o", "r", 3)
+		gh, calls := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+		got, err := gh.FindOpenArchivePR(context.Background(), "o", "r", 3)
 		if err != nil || got.URL != "https://github.com/O/R/pull/101" {
 			t.Fatalf("got %+v, %v; want late-page https://github.com/O/R/pull/101", got, err)
 		}
@@ -335,20 +332,20 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 		incomplete["head"] = map[string]any{"ref": "spec/archive-milestone-3"}
 		items[1] = incomplete
 		t.Cleanup(func() { items[1] = original })
-		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, ErrArchivePRIdentity) {
+		gh, _ := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+		if got, err := gh.FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, ErrArchivePRIdentity) {
 			t.Errorf("got %+v, %v; want identity conflict", got, err)
 		}
 	})
 	t.Run("later page failure", func(t *testing.T) {
 		failed := errors.New("page failed")
-		routeGH(t, func(args []string) (string, error) {
+		gh, _ := routeGH(t, func(args []string) (string, error) {
 			if restQuery(t, args[1]).Get("page") == "2" {
 				return "", failed
 			}
 			return restPage(t, args[1], items), nil
 		})
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, failed) {
+		if got, err := gh.FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, failed) {
 			t.Errorf("got %+v, %v; want wrapped page failure", got, err)
 		}
 	})
@@ -356,21 +353,21 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 		unverified := archivePRFixture(101)
 		delete(unverified, "milestone")
 		items[restPerPage] = unverified
-		routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, ErrIncomplete) {
+		gh, _ := routeGH(t, func(args []string) (string, error) { return restPage(t, args[1], items), nil })
+		if got, err := gh.FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || !errors.Is(err, ErrIncomplete) {
 			t.Errorf("got %+v, %v; want incomplete result", got, err)
 		}
 	})
 	t.Run("empty listing", func(t *testing.T) {
-		stubGH(t, "[]", nil)
-		if got, err := FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || err != nil {
+		gh, _ := stubGH(t, "[]", nil)
+		if got, err := gh.FindOpenArchivePR(context.Background(), "o", "r", 3); got != (ArchivePR{}) || err != nil {
 			t.Errorf("got %+v, %v; want empty result", got, err)
 		}
 	})
 }
 
 func TestSubIssuesFollowsCursors(t *testing.T) {
-	calls := routeGH(t, func(args []string) (string, error) {
+	gh, calls := routeGH(t, func(args []string) (string, error) {
 		if !strings.Contains(argValue(args, "query"), "subIssues(first: 100, after: $endCursor)") {
 			t.Errorf("unexpected query %v", args)
 		}
@@ -381,7 +378,7 @@ func TestSubIssuesFollowsCursors(t *testing.T) {
 		return `{"data":{"repository":{"issue":{"subIssues":` +
 			connPage("", node("x/y", 10, "CLOSED")) + `}}}}`, nil
 	})
-	got, err := SubIssues(context.Background(), "o", "r", 9)
+	got, err := gh.SubIssues(context.Background(), "o", "r", 9)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -421,8 +418,8 @@ func TestSubIssuesErrors(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			routeGH(t, func([]string) (string, error) { return tc.out, tc.err })
-			got, err := SubIssues(context.Background(), "o", "r", 9)
+			gh, _ := routeGH(t, func([]string) (string, error) { return tc.out, tc.err })
+			got, err := gh.SubIssues(context.Background(), "o", "r", 9)
 			if err == nil || got != nil {
 				t.Fatalf("got %v, %v; want error", got, err)
 			}
@@ -440,7 +437,7 @@ func TestSubIssuesErrors(t *testing.T) {
 }
 
 // blockerRoute serves REST open issues and per-issue blockedBy pages.
-func blockerRoute(t *testing.T, issues []any, blockers func(number, cursor string) (string, error)) *[][]string {
+func blockerRoute(t *testing.T, issues []any, blockers func(number, cursor string) (string, error)) (*Client, *[][]string) {
 	t.Helper()
 	return routeGH(t, func(args []string) (string, error) {
 		if isIssueList(args) {
@@ -456,10 +453,10 @@ func blockedByPage(conn string) string {
 
 // blockersOf lists the open issues and returns the blockers of each, or the
 // error that makes selection defer the issue, keyed by issue number.
-func blockersOf(t *testing.T) (map[int][]string, map[int]error) {
+func blockersOf(t *testing.T, gh *Client) (map[int][]string, map[int]error) {
 	t.Helper()
 	ctx := context.Background()
-	issues, err := OpenIssues(ctx, "o", "r")
+	issues, err := gh.OpenIssues(ctx, "o", "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -470,7 +467,7 @@ func blockersOf(t *testing.T) (map[int][]string, map[int]error) {
 	blockers := make(map[int][]string, len(issues))
 	errs := make(map[int]error)
 	for _, iss := range issues {
-		blockers[iss.Number], _, errs[iss.Number] = BlockingIssues(ctx, "o", "r", iss, openNums, quietLogger())
+		blockers[iss.Number], _, errs[iss.Number] = gh.BlockingIssues(ctx, "o", "r", iss, openNums, quietLogger())
 	}
 	return blockers, errs
 }
@@ -485,8 +482,8 @@ func TestBlockingIssuesLatePageTextBlocker(t *testing.T) {
 	for n := 3; n <= 150; n++ {
 		items = append(items, restIssueItem(n, "open", ""))
 	}
-	blockerRoute(t, items, func(string, string) (string, error) { return blockedByPage(connPage("")), nil })
-	blockers, errs := blockersOf(t)
+	gh, _ := blockerRoute(t, items, func(string, string) (string, error) { return blockedByPage(connPage("")), nil })
+	blockers, errs := blockersOf(t, gh)
 	if errs[1] != nil || errs[2] != nil {
 		t.Fatal(errs)
 	}
@@ -499,7 +496,7 @@ func TestBlockingIssuesLatePageTextBlocker(t *testing.T) {
 // are followed and that blockers in other repositories use their own state.
 func TestBlockingIssuesLatePageNativeBlocker(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", ""), restIssueItem(3, "open", "")}
-	calls := blockerRoute(t, items, func(number, cursor string) (string, error) {
+	gh, calls := blockerRoute(t, items, func(number, cursor string) (string, error) {
 		switch {
 		case number == "1" && cursor == "":
 			return blockedByPage(connPage("p2", node("o/r", 3, "CLOSED"))), nil
@@ -510,7 +507,7 @@ func TestBlockingIssuesLatePageNativeBlocker(t *testing.T) {
 		}
 		return blockedByPage(connPage("")), nil
 	})
-	blockers, errs := blockersOf(t)
+	blockers, errs := blockersOf(t, gh)
 	if errs[1] != nil || errs[2] != nil || errs[3] != nil {
 		t.Fatal(errs)
 	}
@@ -552,13 +549,13 @@ func TestBlockingIssuesIncompleteData(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			blockerRoute(t, items, func(number, _ string) (string, error) {
+			gh, _ := blockerRoute(t, items, func(number, _ string) (string, error) {
 				if number == "1" {
 					return tc.resp()
 				}
 				return blockedByPage(connPage("")), nil
 			})
-			blockers, errs := blockersOf(t)
+			blockers, errs := blockersOf(t, gh)
 			if (errs[1] != nil) != tc.incomplete {
 				t.Errorf("#1 error = %v, want incomplete=%v", errs[1], tc.incomplete)
 			}
@@ -573,11 +570,11 @@ func TestBlockingIssuesIncompleteData(t *testing.T) {
 }
 
 func TestBlockingIssuesCombinesSources(t *testing.T) {
-	routeGH(t, func([]string) (string, error) {
+	gh, _ := routeGH(t, func([]string) (string, error) {
 		return blockedByPage(connPage("", node("o/r", 4, "OPEN"), node("O/R", 5, "OPEN"), node("z/z", 1, "OPEN"), node("a/a", 9, "OPEN"))), nil
 	})
 	iss := Issue{Number: 10, Body: "Blocked by #5\nBlocked by #6"}
-	got, source, err := BlockingIssues(context.Background(), "o", "r", iss, map[int]bool{5: true, 6: true}, quietLogger())
+	got, source, err := gh.BlockingIssues(context.Background(), "o", "r", iss, map[int]bool{5: true, 6: true}, quietLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -588,7 +585,7 @@ func TestBlockingIssuesCombinesSources(t *testing.T) {
 }
 
 // claimsRoute serves open PR pages and per-PR closing reference pages.
-func claimsRoute(t *testing.T, pages map[string]string, refs map[string]string) *[][]string {
+func claimsRoute(t *testing.T, pages map[string]string, refs map[string]string) (*Client, *[][]string) {
 	t.Helper()
 	return routeGH(t, func(args []string) (string, error) {
 		q := argValue(args, "query")
@@ -640,8 +637,8 @@ func TestOpenPRClaimedIssuesLatePages(t *testing.T) {
 		"30@r2": `{"data":{"repository":{"pullRequest":{"closingIssuesReferences":` +
 			connPage("", `{"number":40,"repository":{"nameWithOwner":"o/r"}}`) + `}}}}`,
 	}
-	claimsRoute(t, pages, refs)
-	got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+	gh, _ := claimsRoute(t, pages, refs)
+	got, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -678,8 +675,8 @@ func TestOpenPRClaimedIssuesIncomplete(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			claimsRoute(t, tc.pages, tc.refs)
-			got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+			gh, _ := claimsRoute(t, tc.pages, tc.refs)
+			got, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r")
 			if err == nil || got != nil {
 				t.Errorf("got %v, %v; want error without claims", got, err)
 			}
@@ -723,8 +720,8 @@ func TestOpenPRClaimedIssuesRejectsIncompleteConnections(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/cursor_%q", name, cursor), func(t *testing.T) {
 				pages := map[string]string{"": prPage(connPage("p2", prNode(1, "Fixes #8", "x", connPage(""))))}
 				pages[cursor] = `{"data":{"repository":` + fieldObject("pullRequests", page) + `}}`
-				claimsRoute(t, pages, nil)
-				got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+				gh, _ := claimsRoute(t, pages, nil)
+				got, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r")
 				if got != nil || !errors.Is(err, ErrIncomplete) {
 					t.Errorf("got %v, %v; want ErrIncomplete without claims", got, err)
 				}
@@ -739,22 +736,22 @@ func TestOpenPRClaimedIssuesRejectsIncompleteClosingReferences(t *testing.T) {
 	tests["missing issue repository"] = connPage("", `{"number":10}`)
 	for name, page := range tests {
 		t.Run(name+"/first", func(t *testing.T) {
-			calls := claimsRoute(t, map[string]string{
+			gh, calls := claimsRoute(t, map[string]string{
 				"": prPage(connPage("", prNode(30, "Fixes #8", "issue-9", page))),
 			}, nil)
-			got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+			got, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r")
 			if got != nil || !errors.Is(err, ErrIncomplete) || len(*calls) != 1 {
 				t.Errorf("got %v, %v after %d calls; want ErrIncomplete without claims after one call", got, err, len(*calls))
 			}
 		})
 		t.Run(name+"/later", func(t *testing.T) {
-			calls := claimsRoute(t, map[string]string{
+			gh, calls := claimsRoute(t, map[string]string{
 				"": prPage(connPage("", prNode(30, "Fixes #8", "issue-9",
 					connPage("r2", `{"number":7,"repository":{"nameWithOwner":"o/r"}}`)))),
 			}, map[string]string{
 				"30@r2": `{"data":{"repository":{"pullRequest":` + fieldObject("closingIssuesReferences", page) + `}}}`,
 			})
-			got, err := OpenPRClaimedIssues(context.Background(), "o", "r")
+			got, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r")
 			if got != nil || !errors.Is(err, ErrIncomplete) || len(*calls) != 2 {
 				t.Errorf("got %v, %v after %d calls; want ErrIncomplete without claims after two calls", got, err, len(*calls))
 			}
@@ -770,13 +767,13 @@ func TestNativeIssueRelationshipsRejectIncompletePages(t *testing.T) {
 	for _, field := range []string{"blockedBy", "subIssues"} {
 		for name, page := range tests {
 			t.Run(field+"/"+name, func(t *testing.T) {
-				routeGH(t, func(args []string) (string, error) {
+				gh, _ := routeGH(t, func(args []string) (string, error) {
 					if argValue(args, "endCursor") == "" {
 						return `{"data":{"repository":{"issue":` + fieldObject(field, connPage("p2", node("o/r", 11, "CLOSED"))) + `}}}`, nil
 					}
 					return `{"data":{"repository":{"issue":` + fieldObject(field, page) + `}}}`, nil
 				})
-				got, err := issueConnection(context.Background(), "o", "r", 9, field)
+				got, err := gh.issueConnection(context.Background(), "o", "r", 9, field)
 				if got != nil || !errors.Is(err, ErrIncomplete) {
 					t.Errorf("got %v, %v; want ErrIncomplete without issues", got, err)
 				}
@@ -796,13 +793,13 @@ func TestSubIssuesRejectsUnsupportedErrorAfterFirstPage(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			routeGH(t, func(args []string) (string, error) {
+			gh, _ := routeGH(t, func(args []string) (string, error) {
 				if argValue(args, "endCursor") == "" {
 					return `{"data":{"repository":{"issue":{"subIssues":` + connPage("p2", node("o/r", 11, "CLOSED")) + `}}}}`, nil
 				}
 				return tc.out, tc.err
 			})
-			got, err := SubIssues(context.Background(), "o", "r", 9)
+			got, err := gh.SubIssues(context.Background(), "o", "r", 9)
 			if got != nil || !errors.Is(err, ErrIncomplete) || errors.Is(err, ErrUnsupported) {
 				t.Errorf("got %v, %v; want ErrIncomplete without issues", got, err)
 			}

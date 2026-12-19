@@ -8,16 +8,13 @@ import (
 	"testing"
 )
 
-func installGH(t *testing.T, fn func(args []string) (string, error)) *[][]string {
+func installGH(t *testing.T, fn func(args []string) (string, error)) (*Client, *[][]string) {
 	t.Helper()
 	var calls [][]string
-	orig := ghRunner
-	ghRunner = func(_ context.Context, args ...string) (string, error) {
+	return NewClient(func(_ context.Context, args ...string) (string, error) {
 		calls = append(calls, args)
 		return fn(args)
-	}
-	t.Cleanup(func() { ghRunner = orig })
-	return &calls
+	}), &calls
 }
 
 func restPRJSON(n int, draft bool) string {
@@ -31,13 +28,13 @@ func TestListOpenPRsFollowsEveryPage(t *testing.T) {
 	for i := range first {
 		first[i] = restPRJSON(restPerPage+1-i, false)
 	}
-	calls := installGH(t, func(args []string) (string, error) {
+	gh, calls := installGH(t, func(args []string) (string, error) {
 		if strings.HasSuffix(args[1], "&page=1") {
 			return "[" + strings.Join(first, ",") + "]", nil
 		}
 		return "[" + restPRJSON(500, true) + `,{"number":501,"html_url":"u","head":{"ref":"x","sha":"d","repo":null},"base":{"ref":"main"}}]`, nil
 	})
-	prs, err := ListOpenPRs(context.Background(), "o", "r")
+	prs, err := gh.ListOpenPRs(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +55,8 @@ func TestListOpenPRsFollowsEveryPage(t *testing.T) {
 }
 
 func TestListOpenPRsFailsOnPartialData(t *testing.T) {
-	installGH(t, func([]string) (string, error) { return "", errors.New("HTTP 502") })
-	if _, err := ListOpenPRs(context.Background(), "o", "r"); err == nil {
+	gh, _ := installGH(t, func([]string) (string, error) { return "", errors.New("HTTP 502") })
+	if _, err := gh.ListOpenPRs(context.Background(), "o", "r"); err == nil {
 		t.Fatal("failed page accepted")
 	}
 }
@@ -69,10 +66,10 @@ func TestListOpenPRsKeepsDraftAndMilestoneEvidence(t *testing.T) {
 	missingDraft := strings.Replace(restPRJSON(2, false), `"draft":false,`, "", 1)
 	nullDraft := strings.Replace(restPRJSON(3, false), `"draft":false`, `"draft":null`, 1)
 	archive := strings.TrimSuffix(ready, "}") + `,"milestone":{"number":5}}`
-	installGH(t, func([]string) (string, error) {
+	gh, _ := installGH(t, func([]string) (string, error) {
 		return "[" + strings.Join([]string{archive, missingDraft, nullDraft}, ",") + "]", nil
 	})
-	prs, err := ListOpenPRs(context.Background(), "o", "r")
+	prs, err := gh.ListOpenPRs(context.Background(), "o", "r")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,10 +80,10 @@ func TestListOpenPRsKeepsDraftAndMilestoneEvidence(t *testing.T) {
 }
 
 func TestGetIssue(t *testing.T) {
-	calls := installGH(t, func([]string) (string, error) {
+	gh, calls := installGH(t, func([]string) (string, error) {
 		return `{"number":7,"title":"Do X","body":"b","state":"OPEN","labels":[],"milestone":{"title":"release/0.0.5"}}`, nil
 	})
-	iss, err := GetIssue(context.Background(), "o", "r", 7)
+	iss, err := gh.GetIssue(context.Background(), "o", "r", 7)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +93,7 @@ func TestGetIssue(t *testing.T) {
 	if got := strings.Join((*calls)[0], " "); !strings.Contains(got, "issue view 7 --repo o/r") {
 		t.Fatalf("args = %s", got)
 	}
-	if _, err := GetIssue(context.Background(), "o", "r", 8); err == nil {
+	if _, err := gh.GetIssue(context.Background(), "o", "r", 8); err == nil {
 		t.Fatal("mismatched issue number accepted")
 	}
 }
