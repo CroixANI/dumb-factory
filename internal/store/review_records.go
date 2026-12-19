@@ -659,8 +659,8 @@ func decodeReviewRecord(data []byte, repo string, pr int) (ReviewRecord, error) 
 	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
 		return ReviewRecord{}, fmt.Errorf("%w: data after the record", ErrReviewRecordCorrupt)
 	}
-	if rec.Repository != repo || rec.PR != pr {
-		return ReviewRecord{}, ErrReviewRecordIdentity
+	if err := checkReviewIdentity(rec, repo, pr); err != nil {
+		return ReviewRecord{}, err
 	}
 	// A stored record has been saved at least once. Revision zero would let
 	// a fresh Save, which starts from zero, replace it.
@@ -671,6 +671,38 @@ func decodeReviewRecord(data []byte, repo string, pr int) (ReviewRecord, error) 
 		return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordCorrupt, err)
 	}
 	return rec, nil
+}
+
+// checkReviewIdentity separates a record that positively belongs elsewhere
+// from one that merely lacks identity. A repository naming another valid
+// repository, or a valid PR number other than the file's, is foreign even if
+// the other field is absent or invalid, and such a record must never be
+// removed or trusted. A missing or malformed repository or PR, with nothing
+// that points elsewhere, is damage.
+func checkReviewIdentity(rec ReviewRecord, repo string, pr int) error {
+	recRepo, repoOK := parseReviewRepository(rec.Repository)
+	prOK := checkReviewPR(rec.PR) == nil
+	if (repoOK && recRepo != repo) || (prOK && rec.PR != pr) {
+		return ErrReviewRecordIdentity
+	}
+	if !repoOK || !prOK {
+		return fmt.Errorf("%w: repository or pr is missing or malformed", ErrReviewRecordCorrupt)
+	}
+	return nil
+}
+
+// parseReviewRepository normalizes a well-formed owner/repo.
+func parseReviewRepository(s string) (string, bool) {
+	owner, name, ok := strings.Cut(s, "/")
+	if !ok {
+		return "", false
+	}
+	o, oerr := normalizeOwner(owner)
+	r, rerr := normalizeRepo(name)
+	if oerr != nil || rerr != nil {
+		return "", false
+	}
+	return o + "/" + r, true
 }
 
 // validateReviewRecord checks the field rules shared by Save and Load. Its

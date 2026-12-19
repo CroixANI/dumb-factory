@@ -598,6 +598,13 @@ func TestReviewRecordCorruptionFailsClosed(t *testing.T) {
 		{"negative revision", replace(`"revision": 1`, `"revision": -1`), ErrReviewRecordCorrupt},
 		{"newer version", replace(`"schema_version": 1`, `"schema_version": 2`), ErrReviewRecordVersion},
 		{"newer version with new fields", []byte(`{"schema_version": 99, "future": {"a": 1}}`), ErrReviewRecordVersion},
+		{"missing repository", replace("\"repository\": \"o/r\",\n  ", ""), ErrReviewRecordCorrupt},
+		{"empty repository", replace(`"o/r"`, `""`), ErrReviewRecordCorrupt},
+		{"malformed repository", replace(`"o/r"`, `"nonsense"`), ErrReviewRecordCorrupt},
+		{"missing pr", replace("\"pr\": 7,\n  ", ""), ErrReviewRecordCorrupt},
+		{"zero pr", replace(`"pr": 7`, `"pr": 0`), ErrReviewRecordCorrupt},
+		{"negative pr", replace(`"pr": 7`, `"pr": -3`), ErrReviewRecordCorrupt},
+		{"pr beyond range", replace(`"pr": 7`, `"pr": 99999999999`), ErrReviewRecordCorrupt},
 		{"other repository", replace(`"o/r"`, `"o/other"`), ErrReviewRecordIdentity},
 		{"other pr", replace(`"pr": 7`, `"pr": 8`), ErrReviewRecordIdentity},
 		{"oversized", bytes.Repeat([]byte(" "), MaxReviewRecordBytes+1), ErrReviewRecordTooLarge},
@@ -1668,4 +1675,87 @@ func TestReviewRecordAbsentEffectRules(t *testing.T) {
 	next = mustSave(t, recs, next)
 	next.Effects[3].State = ReviewEffectAbsent
 	mustSave(t, recs, next)
+}
+
+// TestReviewRecordIdentityDamageIsNotForeign checks that a record lacking
+// identity is damage, which a confirmed outcome may retire, while any
+// positive sign of another repository or PR keeps it foreign and untouched.
+func TestReviewRecordIdentityDamageIsNotForeign(t *testing.T) {
+	fixture := func() []byte {
+		_, recs := openRecords(t, t.TempDir(), "o", "r")
+		mustSave(t, recs, baseRecord(7))
+		data, err := os.ReadFile(recordFile(recs.lock, 7))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}()
+	edit := func(pairs ...string) []byte {
+		data := fixture
+		for i := 0; i < len(pairs); i += 2 {
+			if !bytes.Contains(data, []byte(pairs[i])) {
+				t.Fatalf("fixture lacks %q", pairs[i])
+			}
+			data = bytes.Replace(data, []byte(pairs[i]), []byte(pairs[i+1]), 1)
+		}
+		return data
+	}
+	noRepo, noPR := "\"repository\": \"o/r\",\n  ", "\"pr\": 7,\n  "
+	cases := []struct {
+		name    string
+		data    []byte
+		foreign bool
+	}{
+		{"missing repository", edit(noRepo, ""), false},
+		{"missing pr", edit(noPR, ""), false},
+		{"missing both", edit(noRepo, "", noPR, ""), false},
+		{"malformed repository and zero pr", edit(`"o/r"`, `"x"`, `"pr": 7`, `"pr": 0`), false},
+		{"matching repository and invalid pr", edit(`"pr": 7`, `"pr": -1`), false},
+		{"other repository", edit(`"o/r"`, `"o/other"`), true},
+		{"other repository without pr", edit(`"o/r"`, `"o/other"`, noPR, ""), true},
+		{"other repository with invalid pr", edit(`"o/r"`, `"o/other"`, `"pr": 7`, `"pr": 0`), true},
+		{"other pr", edit(`"pr": 7`, `"pr": 8`), true},
+		{"other pr without repository", edit(`"pr": 7`, `"pr": 8`, noRepo, ""), true},
+		{"other pr with malformed repository", edit(`"pr": 7`, `"pr": 8`, `"o/r"`, `"x"`), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			want := ErrReviewRecordCorrupt
+			if tc.foreign {
+				want = ErrReviewRecordIdentity
+			}
+			other := ErrReviewRecordIdentity
+			if tc.foreign {
+				other = ErrReviewRecordCorrupt
+			}
+
+			l, recs := openRecords(t, t.TempDir(), "o", "r")
+			path := recordFile(l, 7)
+			if err := os.WriteFile(path, tc.data, FilePerm); err != nil {
+				t.Fatal(err)
+			}
+			_, err := recs.Load(7)
+			if !errors.Is(err, want) || errors.Is(err, other) {
+				t.Fatalf("Load = %v, want only %v", err, want)
+			}
+			if _, err := recs.Save(baseRecord(7)); err == nil {
+				t.Fatal("Save replaced an unusable record")
+			}
+			if after, _ := os.ReadFile(path); !bytes.Equal(after, tc.data) {
+				t.Fatal("a refused Save changed the file")
+			}
+
+			err = recs.Retire(7, ReviewOutcomeMerged)
+			_, statErr := os.Stat(path)
+			if tc.foreign {
+				if !errors.Is(err, ErrReviewRecordIdentity) || statErr != nil {
+					t.Fatalf("Retire of a foreign record = %v (stat %v), want refusal and the file kept", err, statErr)
+				}
+				return
+			}
+			if err != nil || !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("Retire of a damaged record = %v (stat %v), want it removed", err, statErr)
+			}
+		})
+	}
 }
