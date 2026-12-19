@@ -242,8 +242,11 @@ func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
 				if ctx.Err() != nil {
 					return reviewCanceled
 				}
-				rlog.Error("failed to mark PR ready for review", "err", err)
-				return l.escalate(ctx, rlog, round, maxRounds, readyFailed)
+				// The response may have been lost after GitHub applied the
+				// write, so one fresh read decides. Ready is never repeated.
+				if outcome, ok := l.reconcileReady(ctx, rlog, round, maxRounds, headSHA, err); !ok {
+					return outcome
+				}
 			}
 			if l.conflicts != nil {
 				l.conflicts.draft = false
@@ -314,6 +317,36 @@ func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, 
 		return l.escalate(ctx, logger, round, maxRounds, headChanged), false
 	}
 	return 0, true
+}
+
+// reconcileReady resolves a failed Ready write whose outcome is uncertain: the
+// error may have followed an applied write. It makes one fresh read and admits
+// the PR as a non-Draft with the exact reviewed head, so identity, branch,
+// base, holds, labels and head are all rechecked. It reports ok=true only for
+// that confirmed postcondition, which continues like a successful Ready. It
+// never repeats Ready and does not write anything itself. Otherwise it reports
+// ok=false with the terminal outcome: cancellation, a merged or closed PR, or
+// the unchanged escalation, whose own guard rejects any PR that is no longer
+// the reviewed Draft, so a PR in any unverified state gets no note or label.
+func (l *reviewLoop) reconcileReady(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA string, readyErr error) (reviewOutcome, bool) {
+	pr := l.publication()
+	pr.draft = false
+	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
+	if ctx.Err() != nil {
+		return reviewCanceled, false
+	}
+	if err == nil {
+		err = pr.admit(snap, reviewedSHA)
+	}
+	if err == nil {
+		logger.Warn("marking PR ready for review reported an error, but GitHub shows the reviewed head as ready; accepting without retry", "err", readyErr)
+		return 0, true
+	}
+	if outcome, ok := reviewEnded(err); ok {
+		return outcome, false
+	}
+	logger.Error("failed to mark PR ready for review", "err", readyErr, "reconcile_err", err)
+	return l.escalate(ctx, logger, round, maxRounds, readyFailed), false
 }
 
 func (l *reviewLoop) publication() publishedPR {
