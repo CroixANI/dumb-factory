@@ -675,6 +675,15 @@ func (l *reviewLoop) postComment(ctx context.Context, kind ReviewMarkerKind, rou
 	return err
 }
 
+// escalationNote is the visible text of the escalation comment. The handoff
+// proof rebuilds it to match the comment a covered record names.
+func escalationNote(round, maxRounds int, reason escalationReason) string {
+	return fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
+		"Automated review could not approve this pull request: %s.\n\n"+
+		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
+		round, maxRounds, reason, automationStoppedLabel)
+}
+
 // escalate posts an escalation note, applies the automation-stopped label on
 // a best-effort basis, and leaves the PR as a Draft.
 func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
@@ -692,12 +701,8 @@ func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, m
 	// The reason is saved before the comment and the label, so neither has to
 	// say why the factory stopped.
 	l.checkpoint.escalationIntent(round, reason)
-	note := fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
-		"Automated review could not approve this pull request: %s.\n\n"+
-		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
-		round, maxRounds, reason, automationStoppedLabel)
 	if ctx.Err() == nil {
-		if err := l.postComment(ctx, ReviewMarkerEscalation, round, note); err != nil {
+		if err := l.postComment(ctx, ReviewMarkerEscalation, round, escalationNote(round, maxRounds, reason)); err != nil {
 			if l.handedOff() && errors.Is(err, context.Canceled) {
 				return reviewCanceled
 			}
