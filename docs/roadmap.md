@@ -71,7 +71,8 @@ After the release, compare tokens by provider per completed task, task duration,
 - Use Markdown in `docs/` as the single source for user guides and reference pages. Publish only selected pages and keep internal reviews out of site navigation and search.
 - Show a terminal demo, the dashboard and the path from an issue to a human-reviewed PR. Link the README to a walkthrough that takes a new user from repository setup to their first PR.
 - Cover provider configuration, permissions, workers, skills, slots, costs and troubleshooting. Include runnable JSON Blueprint examples for common workflows.
-- Update guides and examples in the same PR as behavior changes. Check the site build and links in CI. Prepare GitHub Pages deployment for the public launch with optional custom domain support.
+- Update guides and examples in the same PR as behavior changes. Check the site build and links in CI.
+- At public launch, configure GitHub Pages for the registered domain `dumbfactory.dev`. Verify DNS and HTTPS before sharing the site.
 
 ### 5. `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
 - **OpenSpec:** [openspec/changes/self-update-soaking/](../openspec/changes/self-update-soaking/proposal.md)
