@@ -11,7 +11,7 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
 ## 2. Targeted continuation
 
-- [ ] 2.1 Derive the pending action from remote evidence and local records. Table-test every design row, reduced budgets, ambiguous writes and foreign commits. Blocked by 1.2 and 1.4.
+- [ ] 2.1 Derive the pending action from remote evidence and local records. Table-test every design row, reduced budgets, ambiguous writes and foreign commits. Blocked by 1.2 and 1.4. Started (R23m): a pure proof that an active hold label is the automatic technical handoff (`ProveTechnicalHandoff`, from the legacy pair or a covered record plus the exact label event). Left: deriving the next action, reduced budgets, unconfirmed writes and foreign commits.
 - [ ] 2.2 Prepare the verified branch and run the pending fix or review through existing quota handling. Use local Git fixtures to verify fast-forward safety, preserved OpenSpec marks, cancellation and retention of dirty work. Blocked by 2.1 and harness-rate-limit-pause.
 - [ ] 2.3 Reconcile publication and technical label cleanup. Verify repeated requests after a crash produce one comment per round, no duplicate pushes, no clearing of human holds and no automatic merge. Blocked by 2.2.
 
