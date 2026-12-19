@@ -31,66 +31,25 @@ func TestOnceCLIFinalLine(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			write := func(name, content string, mode os.FileMode) {
-				t.Helper()
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(content), mode); err != nil {
-					t.Fatal(err)
-				}
-			}
 			slots := 1
 			if tc.name == "mixed" {
 				slots = 2
 			}
-			write("config.json", `{"repo":"o/r","log_dir":"logs","workflow_skill":"skill.md","coder":"claude","slots":`+strconv.Itoa(slots)+`,"poll_interval":1}`, 0600)
-			write("skill.md", "offline test", 0600)
-			write("git", `#!/bin/sh
-if [ "$1" = -C ]; then shift 2; fi
-case "$1 $2" in
- "rev-parse --show-toplevel") pwd ;;
- "worktree add") /bin/mkdir -p "$4"; printf "%s\n" "$4" > "$WORKTREE" ;;
- "worktree remove") /bin/rm -rf "$4"; printf "cleanup %s\n" "$4" >> "$EVENTS" ;;
- "symbolic-ref "*) echo refs/heads/feat/test ;;
- "remote get-url") echo https://github.com/o/r.git ;;
- "rev-parse "*) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
- "rev-list "*) echo 1 ;;
-esac
-`, 0700)
-			write("gh", `#!/bin/sh
-case "$1 $2" in
- "api graphql") number=1; for arg do case "$arg" in number=*) number=${arg#number=} ;; esac; done; printf '{"data":{"repository":{"issue":{"number":%s,"state":"OPEN","timelineItems":{"totalCount":0},"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}\n' "$number" ;;
- "api repos/o/r/pulls?"*) if [ -f "$WORKTREE" ]; then IFS= read -r worktree < "$WORKTREE"; fi; if [ -d "${worktree%/worktrees/*}" ]; then printf "pulls-live\n" >> "$EVENTS"; else printf "pulls-dead\n" >> "$EVENTS"; fi; echo '[]' ;;
- "api repos/o/r/issues?"*) printf "discovery\n" >> "$EVENTS"; if [ "$BATCH" = empty ]; then echo '[]'; elif [ "$BATCH" = mixed ]; then echo '[{"number":1,"title":"task","state":"open"},{"number":2,"title":"task","state":"open"},{"number":3,"title":"task","state":"open"}]'; else echo '[{"number":1,"title":"task","state":"open"}]'; fi ;;
- "issue view") printf '{"number":%s,"state":"OPEN","title":"task"}\n' "$3" ;;
- "pr create") echo https://github.com/o/r/pull/42 ;;
- "pr view") echo '{"number":42,"state":"MERGED","mergedAt":"2026-01-01T00:00:00Z"}' ;;
- *) echo '[]' ;;
-esac
-`, 0700)
-			write("claude", `#!/bin/sh
-/bin/cat >/dev/null
-case "$BATCH" in
- quota) echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1997440400,"rateLimitType":"five_hour"}}'; echo '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}'; exit 1 ;;
- canceled) printf "ready\n" > "$READY"; exec /bin/cat "$BLOCK" ;;
- failed) exit 1 ;;
- mixed) case "$PWD" in */issue-2) exit 1 ;; esac; echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
- merged) echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
-esac
-`, 0700)
+			writeOnceFixtures(t, dir, slots)
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcessRun$", "--", "--config", filepath.Join(dir, "config.json"), "--once") //nolint:gosec // test binary
-			cmd.Dir = dir
-			cmd.Env = []string{helperRunEnv + "=1", "BATCH=" + tc.name, "EVENTS=" + filepath.Join(dir, "events"), "WORKTREE=" + filepath.Join(dir, "worktree"), "READY=" + filepath.Join(dir, "ready"), "BLOCK=" + filepath.Join(dir, "block"), "PATH=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_STATE_HOME=" + dir, "XDG_DATA_HOME=" + dir}
+			cmd := onceCLICommand(ctx, dir, tc.name, "--once")
 			var out []byte
 			var err error
 			if tc.name == "canceled" {
-				out, err = runUntilCoderReady(ctx, t, cmd, dir)
+				out, err = runUntilCoderReady(ctx, t, cmd, dir, nil)
 			} else {
 				out, err = cmd.CombinedOutput()
 			}
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != tc.code {
 				t.Fatalf("exit: %v\n%s", err, out)
 			}
+			assertOnceTelemetry(t, dir, onceCLIRuns[tc.name], tc.name == "quota", false)
 			if tc.name == "canceled" {
 				events, readErr := os.ReadFile(filepath.Join(dir, "events"))
 				eventLines := strings.Split(strings.TrimSpace(string(events)), "\n")
@@ -135,8 +94,74 @@ esac
 	}
 }
 
-// runUntilCoderReady interrupts the CLI only after its coder has started in a worktree.
-func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string) ([]byte, error) {
+// writeOnceFixtures writes the offline config and the fake git, gh and
+// claude executables of the single-batch CLI tests into dir, which is also
+// their PATH. BATCH selects how the fake claude behaves.
+func writeOnceFixtures(t *testing.T, dir string, slots int) {
+	t.Helper()
+	write := func(name, content string, mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("config.json", `{"repo":"o/r","log_dir":"logs","workflow_skill":"skill.md","coder":"claude","slots":`+strconv.Itoa(slots)+`,"poll_interval":1}`, 0600)
+	write("skill.md", "offline test", 0600)
+	write("git", `#!/bin/sh
+if [ "$1" = -C ]; then shift 2; fi
+case "$1 $2" in
+ "rev-parse --show-toplevel") pwd ;;
+ "worktree add") /bin/mkdir -p "$4"; printf "%s\n" "$4" > "$WORKTREE" ;;
+ "worktree remove") /bin/rm -rf "$4"; printf "cleanup %s\n" "$4" >> "$EVENTS" ;;
+ "symbolic-ref "*) echo refs/heads/feat/test ;;
+ "remote get-url") echo https://github.com/o/r.git ;;
+ "rev-parse "*) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+ "rev-list "*) echo 1 ;;
+esac
+`, 0700)
+	write("gh", `#!/bin/sh
+case "$1 $2" in
+ "api graphql") number=1; for arg do case "$arg" in number=*) number=${arg#number=} ;; esac; done; printf '{"data":{"repository":{"issue":{"number":%s,"state":"OPEN","timelineItems":{"totalCount":0},"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}\n' "$number" ;;
+ "api repos/o/r/pulls?"*) if [ -f "$WORKTREE" ]; then IFS= read -r worktree < "$WORKTREE"; fi; if [ -d "${worktree%/worktrees/*}" ]; then printf "pulls-live\n" >> "$EVENTS"; else printf "pulls-dead\n" >> "$EVENTS"; fi; echo '[]' ;;
+ "api repos/o/r/issues?"*) printf "discovery\n" >> "$EVENTS"; if [ "$BATCH" = empty ]; then echo '[]'; elif [ "$BATCH" = mixed ]; then echo '[{"number":1,"title":"task","state":"open"},{"number":2,"title":"task","state":"open"},{"number":3,"title":"task","state":"open"}]'; else echo '[{"number":1,"title":"task","state":"open"}]'; fi ;;
+ "issue view") printf '{"number":%s,"state":"OPEN","title":"task"}\n' "$3" ;;
+ "pr create") echo https://github.com/o/r/pull/42 ;;
+ "pr view") echo '{"number":42,"state":"MERGED","mergedAt":"2026-01-01T00:00:00Z"}' ;;
+ *) echo '[]' ;;
+esac
+`, 0700)
+	write("claude", `#!/bin/sh
+/bin/cat >/dev/null
+case "$BATCH" in
+ quota) echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1997440400,"rateLimitType":"five_hour"}}'; echo '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}'; exit 1 ;;
+ canceled) printf "ready\n" > "$READY"; exec /bin/cat "$BLOCK" ;;
+ failed) exit 1 ;;
+ mixed) case "$PWD" in */issue-2) exit 1 ;; esac; echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
+ merged) echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
+esac
+`, 0700)
+}
+
+// onceCLICommand re-executes the test binary as the CLI against the fixtures
+// in dir with batch as the fake claude's behavior. Every state and cache
+// directory is private to dir.
+func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", filepath.Join(dir, "config.json")}, args...)...) //nolint:gosec // test binary
+	cmd.Dir = dir
+	cmd.Env = []string{helperRunEnv + "=1", "BATCH=" + batch, "EVENTS=" + filepath.Join(dir, "events"), "WORKTREE=" + filepath.Join(dir, "worktree"), "READY=" + filepath.Join(dir, "ready"), "BLOCK=" + filepath.Join(dir, "block"), "PATH=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_STATE_HOME=" + dir, "XDG_DATA_HOME=" + dir}
+	return cmd
+}
+
+// onceCLIStopGrace bounds how long runUntilCoderReady waits for the CLI to
+// shut down after SIGINT before it kills it.
+const onceCLIStopGrace = 10 * time.Second
+
+// runUntilCoderReady interrupts the CLI only after its coder has started in a
+// worktree. onReady, when set, runs first, while the coder is still blocked.
+// However the helper or onReady ends, including a t.Fatal in onReady, the CLI
+// is stopped and reaped exactly once before it returns, so no process outlives
+// the test's temporary directory.
+func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string, onReady func()) ([]byte, error) {
 	t.Helper()
 	ready := filepath.Join(dir, "ready")
 	block := filepath.Join(dir, "block")
@@ -159,6 +184,11 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	defer func() { _ = os.Remove(block); _ = blockFifo.Close() }()
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
+	// The coder's cat holds the output pipes until the block FIFO closes, so a
+	// killed CLI must not make Wait hang on them.
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = 2 * time.Second
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -170,31 +200,58 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	}()
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
-	unblockRead := func() {
-		_, _ = fifo.Write([]byte{0})
-		<-readyCh //nolint:errcheck // only wait for the reader to stop
+
+	// stop ends the CLI once and records its result. A graceful stop sends
+	// SIGINT and falls back to a kill after the grace period.
+	var (
+		waitErr   error
+		reaped    bool
+		readyDone bool
+	)
+	stop := func(graceful bool) {
+		if reaped {
+			return
+		}
+		if graceful {
+			_ = cmd.Process.Signal(os.Interrupt)
+			select {
+			case waitErr = <-waitCh:
+				reaped = true
+				return
+			case <-time.After(onceCLIStopGrace):
+			}
+		}
+		_ = cmd.Process.Kill()
+		waitErr = <-waitCh
+		reaped = true
 	}
+	// This also runs when onReady or the checks below end the test with
+	// t.Fatal (runtime.Goexit).
+	defer func() {
+		stop(true)
+		if !readyDone {
+			_, _ = fifo.Write([]byte{0})
+			<-readyCh //nolint:errcheck // only wait for the reader to stop
+		}
+	}()
+
 	select {
 	case err := <-readyCh:
+		readyDone = true
 		if err != nil {
-			_ = cmd.Process.Kill()
-			<-waitCh //nolint:errcheck // process was killed or canceled
+			stop(false)
 			t.Fatal(err)
 		}
-		if err := cmd.Process.Signal(os.Interrupt); err != nil {
-			_ = cmd.Process.Kill()
-			<-waitCh //nolint:errcheck // process was killed or canceled
-			t.Fatal(err)
+		if onReady != nil {
+			onReady()
 		}
-	case waitErr := <-waitCh:
-		unblockRead()
-		t.Fatalf("CLI exited before coder was ready: %v\n%s", waitErr, output.String())
+		stop(true)
+	case werr := <-waitCh:
+		reaped, waitErr = true, werr
+		t.Fatalf("CLI exited before coder was ready: %v\n%s", werr, output.String())
 	case <-ctx.Done():
-		_ = cmd.Process.Kill()
-		<-waitCh //nolint:errcheck // process was killed or canceled
-		unblockRead()
+		stop(false)
 		t.Fatalf("coder did not become ready: %v\n%s", ctx.Err(), output.String())
 	}
-	err = <-waitCh
-	return output.Bytes(), err
+	return output.Bytes(), waitErr
 }
