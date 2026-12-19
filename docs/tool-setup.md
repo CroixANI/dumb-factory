@@ -1,7 +1,7 @@
 # `dumb-factory` Tool Setup & Configuration Guide
 
-This guide covers installing, configuring, running, and troubleshooting `dumb-factory` on your machine.
-To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see [repo-setup.md](./repo-setup.md).
+This guide covers how to install, configure, run and troubleshoot `dumb-factory`.
+To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see [repo-setup.md](./repo-setup.md). For the repository lock, run history and dashboard, see [operations.md](./operations.md).
 
 ---
 
@@ -90,7 +90,7 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory where full per-run coder transcripts (`stdout`, `stderr`, args, duration, errors) are written with `0600` permissions. |
-| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. Can be overridden per run with the upcoming `--slots` flag. With more than one slot, coder `stderr` is written only to the per-run transcript in `log_dir` (not to the terminal) to avoid interleaved output. |
+| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. The `--slots` flag overrides it for one run. With more than one slot, coder `stderr` goes only to the per-run transcript in `log_dir`, not to the terminal, so output does not interleave. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
@@ -192,29 +192,29 @@ Run `dumb-factory` from inside a local checkout of the target repository. After 
 |---|---|---|
 | `--config <path>` | `~/.config/dumb-factory/config.json` | Override the configuration file path. |
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
-| `--slots <n>` | `slots` from config (`1`) | *(upcoming, release 0.0.2)* Override the number of parallel worker slots for this run; must be `>= 1`. |
-| `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](../README.md#dashboard). |
+| `--slots <n>` | `slots` from config (`1`) | Override the number of parallel worker slots for this run. Must be `>= 1`. |
+| `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](./operations.md#dashboard). |
 | `--once` | `false` | Process a single batch of up to `slots` workable issues, run enabled idle reconciliation once, and exit without retrying. The final batch line follows cleanup and includes counts, discovery and idle failures, exhausted providers and the process exit code. Exits `0` when the batch was empty, merged or handed off to a human after `max_rounds`, and `1` on any failure (see [Exit codes](../README.md#exit-codes)). |
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 
 ### Recommended workflow
 
-1. **Dry-run / smoke test (recommended first run):**
+1. **Smoke test (recommended first run):**
    ```sh
    ./dumb-factory --once --debug
    ```
-   Confirms config loading, GitHub API permissions, issue selection, and coder execution on a single issue.
+   Checks configuration loading, GitHub permissions, issue selection and coder execution on one batch of issues.
 2. **Continuous loop:**
    ```sh
    ./dumb-factory
    ```
    Stops cleanly on `Ctrl+C` (`SIGINT` / `SIGTERM`).
-3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (it exists whether or not the factory runs), or start the factory with a live view:
+3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./operations.md#dashboard)), or start the factory with a live view:
    ```sh
    ./dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
    ```
-   The file changes on each recorded transition, not on the 10-second heartbeat, so it can look idle while a long harness call runs. If the address is already in use, the factory logs `live dashboard not started` and continues with the file only.
+   The file changes on each recorded transition, not on the 10-second heartbeat. It can look idle while a long harness call runs. If the address is in use, the factory logs `live dashboard not started` and continues with the file only.
 
 ---
 
@@ -222,7 +222,7 @@ Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` 
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout` and streams the coder's live `stderr`:
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout` and streams the coder's `stderr`:
 - Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `issue_label`, `log_dir`, `once`, `debug`).
 - Issue filtering & blocking reasons (`skipping blocked issue`, `blocked_by=[5]`, `source=body` / `graphql`).
 - Periodic `coder still running` heartbeats every 30 seconds while the coder executes.

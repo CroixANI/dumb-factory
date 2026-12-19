@@ -1,0 +1,62 @@
+# Operations Reference
+
+This document describes what `dumb-factory` stores and enforces while it runs: the repository lock, the run history and the dashboard.
+For installation and configuration, see [tool-setup.md](./tool-setup.md). For internals, see [architecture.md](./architecture.md).
+
+## Repository ownership
+
+Only one factory runs for each GitHub repository on a machine. In both continuous and `--once` mode, the factory takes a nonblocking exclusive OS lock before it uses git, GitHub, worktrees or telemetry. It uses `flock` on Linux and macOS and `LockFileEx` on Windows.
+
+| OS | Lock file |
+|---|---|
+| Linux | `$XDG_STATE_HOME/dumb-factory/<owner>/<repo>/factory.lock` (default `~/.local/state/...`) |
+| macOS | `~/Library/Application Support/dumb-factory/<owner>/<repo>/factory.lock` |
+| Windows | `%LocalAppData%\dumb-factory\<owner>\<repo>\factory.lock` |
+
+- `<owner>` and `<repo>` are the lowercased `repo` value from the configuration. The checkout path, PID and slot do not matter. A second clone of the same repository is refused. The repositories `a-b/c` and `a/b-c` run side by side, each with its own slots.
+- A duplicate launch logs `another dumb-factory process already owns this repository` and exits with code `1` before discovery. Other lock errors (for example, an unwritable state directory) also exit with code `1`, but the log does not claim that another factory runs.
+- The lock stays held until the workers stop and the runtime directory is removed. The OS releases it when the process exits or crashes, so no manual cleanup is needed. The lock file stays in place and holds the last owner's PID for diagnostics only. Child processes (git, `gh`, coders) do not inherit the lock.
+- Scope: processes that share one user state directory on one machine. The lock does not coordinate machines or users with different state directories.
+
+### Status report from a duplicate launch
+
+On contention only, the duplicate launch reads the owner's `state.json` (next to `factory.lock`) once. It prints the last observation to stderr: snapshot age, PID, uptime, busy and total slots, each slot's issue or archive with provider, stage and elapsed time, and the dashboard address if enabled. It contacts no GitHub, starts no workers, binds no port and writes no files. Text fields have control characters removed and are length-bounded. Raw JSON, prompts and logs are never shown.
+
+- A heartbeat at most 30 seconds old is reported as recent. An older heartbeat adds a warning that the status may be stale. The owner keeps running, and the duplicate still exits with code `1`.
+- A missing, unreadable, malformed, future-dated, stopped or other-repository snapshot is reported as `Status unavailable`, without details.
+- The snapshot never decides ownership. A heartbeat or PID cannot override a held lock. A new invocation that acquires the lock starts normally, even if a crashed process left a recent heartbeat.
+
+## Run history and recovery
+
+After it takes the lock and before the first dispatch, the factory starts one telemetry writer for the repository. Every worker slot, review round, fix, conflict repair, merge wait and archive sends updates to this writer. The writer stores them next to `factory.lock`, under `<owner>/<repo>/` of the state directory. Directories use mode `0700` and files use mode `0600`.
+
+| File | Content |
+|---|---|
+| `runs/<run-id>/run.json` | Versioned summary of one run: issue or archive identity, milestone, slot, branch, PR, stage, status, timestamps and steps. |
+| `runs/<run-id>/events.jsonl` | Timestamped stage, progress and step events of that run. |
+| `provider-events.jsonl` | Sanitized provider quota transitions (`paused`, `deadline_extended`, `probe`, `recovered`) with the affected slots. |
+| `state.json` | Heartbeat snapshot of the process and its slots. Refreshed every 10 seconds, also while idle. |
+| `dashboard.html` | Offline dashboard. See [Dashboard](#dashboard). |
+
+- **One run per attempt.** Each attempt on an issue has its own run ID. This includes a retry of the same issue and a reused slot. A run moves through `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving`. It ends as `completed`, `escalated` or `failed`. A run stopped by shutdown is `interrupted` and keeps its last stage.
+- **Steps carry identifiers.** Every harness invocation is a step with `blueprint_id` (`builtin-issue` or `builtin-archive`), `stage_id` (`implementation`, `review`, `fix`, `conflict-repair`, `archive` or `merge-wait`), `worker_id` (`coder`, `reviewer` or `host`), a one-based `attempt` within the run and stage, and the review `round`. Its events carry the same identifiers. Waiting for the merge is a `host` step. It excludes the repairs and reviews done in the meantime.
+- **Quota pauses.** A shared pause is one provider transition. It never ends a run. Each affected slot keeps its run, stage and review round. The first invocation after the pause is a new attempt of the same stage and round. The wait time is stored as `wait_ms` on that step, separate from `duration_ms`. Under `--once`, the exhausted provider is recorded as one `paused` transition with its reset time. See [Provider quota pauses](./tool-setup.md#provider-quota-pauses).
+- **Unknown is not zero.** Tokens, cost and turns that a provider does not report stay unknown. Aggregates show how many invocations were measured out of those eligible. A measured `0` USD differs from a missing value. Host steps do not count as invocations for metric coverage.
+- **Recovery after a crash.** At startup the factory reads the stored summaries once. Runs left unfinished become `interrupted` and are not shown as active slots. An incomplete final event line is ignored. An unreadable summary is skipped with a warning. Statistics are rebuilt from valid summaries only, so no step is counted twice. Earlier provider pauses stay visible as history, but the factory does not restore a pause. A restarted factory probes the provider itself.
+- **Telemetry never blocks work.** The writer uses a bounded queue and merges progress events. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start, the factory logs `telemetry disabled` and runs without history.
+- **Shutdown.** The workers stop first. Then the writer drains its queue and publishes a final `stopped` snapshot. Only after that, the factory removes the runtime directory and releases the lock.
+
+## Dashboard
+
+The telemetry writer renders one self-contained dashboard from the same snapshots. It shows active slots with stage and progress, recent runs with PR links and transcript paths, cost, token and duration cards with metric coverage, and provider quota pauses. HTML, CSS and JavaScript are embedded in the binary. The dashboard needs no network access, CDN or build step.
+
+| View | How to get it | Content |
+|---|---|---|
+| Offline file | Always: `dashboard.html` next to `state.json` (`<state>/dumb-factory/<owner>/<repo>/dashboard.html`) | A timestamped snapshot. Open it from disk, also when the factory is stopped. |
+| Live page and API | Only with `--ui <host:port>`, for example `--ui 127.0.0.1:8080`: `GET /` and read-only JSON at `GET /api/status` | The same data. The page polls every 5 seconds and counts down to the next attempt of a paused provider. |
+
+- **No port by default.** Without `--ui`, the factory binds no port. With `--ui`, it binds exactly the address you give, after it takes the repository lock. A duplicate launch never opens a port. The server has **no authentication**. Use a loopback address such as `127.0.0.1:8080`. An address such as `:8080` listens on every interface. Give each repository that runs at the same time its own address. A malformed address exits with code `2`. The bound address is stored in `state.json` and shown in the status report of a duplicate launch.
+- **Freshness.** The factory writes the file atomically (temporary file, then rename) at startup and after every recorded change: a run start, a stage or step transition, a progress note, a provider pause or recovery, and the final `stopped` snapshot. The 10-second heartbeat refreshes only `state.json`. An idle or waiting factory therefore shows the time of its last change. To tell a stale view from a stopped factory, compare the page's `generated at` time with the heartbeat in `state.json`. An offline file never implies live recovery. It lists pauses with their observation time and absolute deadlines.
+- **Private output.** Both views escape their text. They show the path of each transcript, never its content. They show no prompts and no raw harness output.
+- **Failures never stop work.** If the factory cannot write `dashboard.html` or cannot bind the `--ui` address (for example, the address is in use), it logs one warning per failure streak (an error for the bind failure) and keeps processing issues. Telemetry history is not affected. If telemetry is disabled, the factory ignores `--ui` and logs a warning.
+- **Shutdown.** On `SIGINT`, `SIGTERM` or the end of a `--once` batch, the workers stop first. Then the live server stops (in-flight requests get 5 seconds), the writer drains and writes the final snapshot and `dashboard.html`, and the factory removes the runtime directory and releases the lock.
