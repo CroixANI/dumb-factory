@@ -32,7 +32,7 @@ Released at tag `release/0.0.6` (commit `14b8043`).
 
 ## Planned Release Order
 
-All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep Go and frontend dependencies at zero. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
+All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
 
 ### 1. `release/0.0.7` — Persistent Slot Worktrees for Large Repos *(Idea 9)*
 - **OpenSpec:** [openspec/changes/persistent-slot-worktrees/](../openspec/changes/persistent-slot-worktrees/proposal.md)
@@ -65,7 +65,15 @@ After the release, compare tokens by provider per completed task, task duration,
 - Resolve worker settings per stage. Validate typed results and route in Go. Preserve conflict checks, review budgets and human merge authority.
 - Further references for reusable steps include [Archon](https://github.com/coleam00/archon) and [dw](https://github.com/CroixANI/dw). Consider CI gates, nested graphs, scorers and benchmarks separately.
 
-### 4. `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
+### 4. Project Website and Documentation (after 0.1.0)
+
+- Build an English landing page and documentation site with Astro and Starlight in `website/`. Keep the site build independent of the CLI and dashboard.
+- Use Markdown in `docs/` as the single source for user guides and reference pages. Publish only selected pages and keep internal reviews out of site navigation and search.
+- Show a terminal demo, the dashboard and the path from an issue to a human-reviewed PR. Link the README to a walkthrough that takes a new user from repository setup to their first PR.
+- Cover provider configuration, permissions, workers, skills, slots, costs and troubleshooting. Include runnable JSON Blueprint examples for common workflows.
+- Update guides and examples in the same PR as behavior changes. Check the site build and links in CI. Prepare GitHub Pages deployment for the public launch with optional custom domain support.
+
+### 5. `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
 - **OpenSpec:** [openspec/changes/self-update-soaking/](../openspec/changes/self-update-soaking/proposal.md)
 - **Scope:**
   - Build-time `Version` injection (`--version`), SemVer Major-version breaking-change guard, and `SHA256SUMS.txt` cryptographic verification.
