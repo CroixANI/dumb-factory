@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -105,9 +104,10 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 		logger.Warn("could not set upstream for published branch", "branch", branch, "err", err)
 	}
 
+	gh := github.NewClient(ghRunner)
 	milestone := strings.TrimSpace(opts.Milestone)
 	if milestone == "" && opts.IssueNumber > 0 && opts.Repo != "" {
-		if ms, msErr := lookupIssueMilestone(ctx, opts.Repo, opts.IssueNumber); msErr != nil {
+		if ms, msErr := gh.IssueMilestone(ctx, opts.Repo, opts.IssueNumber); msErr != nil {
 			logger.Debug("could not resolve issue milestone; creating PR without milestone",
 				"issue", opts.IssueNumber, "err", msErr)
 		} else {
@@ -118,21 +118,6 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 	title := EnsurePRTitle(opts.Title, opts.IssueTitle, opts.IssueNumber)
 	body := EnsurePRBody(opts.Body, opts.Summary, opts.IssueNumber)
 
-	args := []string{
-		"pr", "create",
-		"--repo", opts.Repo,
-		"--head", branch,
-		"--base", "main",
-		"--title", title,
-		"--body", body,
-	}
-	if milestone != "" {
-		args = append(args, "--milestone", milestone)
-	}
-	if opts.Draft {
-		args = append(args, "--draft")
-	}
-
 	logger.Info("creating pull request from host",
 		"repo", opts.Repo,
 		"branch", branch,
@@ -140,14 +125,17 @@ func PublishPR(ctx context.Context, opts PublishOptions) (string, error) {
 		"title", title,
 		"draft", opts.Draft,
 	)
-	out, err := ghRunner(ctx, args...)
+	prURL, err := gh.CreatePR(ctx, github.CreatePRRequest{
+		Repo:      opts.Repo,
+		Head:      branch,
+		Base:      "main",
+		Title:     title,
+		Body:      body,
+		Milestone: milestone,
+		Draft:     opts.Draft,
+	})
 	if err != nil {
-		return "", fmt.Errorf("gh pr create: %w", err)
-	}
-
-	prURL := extractPRURL(out)
-	if prURL == "" {
-		return "", fmt.Errorf("gh pr create returned unexpected output: %q", truncate(out, 200))
+		return "", err
 	}
 
 	if strings.TrimSpace(opts.CoderProvider) != "" {
@@ -322,38 +310,6 @@ func EnsurePRBody(coderBody, summary string, issueNumber int) string {
 		return fmt.Sprintf("Closes #%d", issueNumber)
 	}
 	return fmt.Sprintf("%s\n\nCloses #%d", body, issueNumber)
-}
-
-func lookupIssueMilestone(ctx context.Context, repo string, issueNumber int) (string, error) {
-	out, err := ghRunner(ctx, "issue", "view", strconv.Itoa(issueNumber),
-		"--repo", repo,
-		"--json", "milestone",
-	)
-	if err != nil {
-		return "", err
-	}
-	var v struct {
-		Milestone *struct {
-			Title string `json:"title"`
-		} `json:"milestone"`
-	}
-	if err := json.Unmarshal([]byte(out), &v); err != nil {
-		return "", err
-	}
-	if v.Milestone == nil {
-		return "", nil
-	}
-	return strings.TrimSpace(v.Milestone.Title), nil
-}
-
-func extractPRURL(out string) string {
-	for _, line := range strings.Split(out, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "https://") || strings.HasPrefix(trimmed, "http://") {
-			return trimmed
-		}
-	}
-	return ""
 }
 
 // PushBranch pushes new commits on an existing feature branch (for example,
