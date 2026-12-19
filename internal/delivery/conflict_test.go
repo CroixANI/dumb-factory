@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
@@ -83,14 +84,14 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 			e.log("sync")
 			return nil
 		},
-		check: func(_ context.Context, _, headRef string) (runner.MergeCheck, error) {
+		check: func(_ context.Context, _, headRef string) (git.MergeCheck, error) {
 			e.checks++
 			e.log("check")
 			if e.checkErrs > 0 {
 				e.checkErrs--
-				return runner.MergeCheck{}, runner.ErrMergeCheck
+				return git.MergeCheck{}, git.ErrMergeCheck
 			}
-			return runner.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: headRef, Conflict: e.conflicts[headRef]}, nil
+			return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: headRef, Conflict: e.conflicts[headRef]}, nil
 		},
 		verifyCheckout: func(context.Context, string, string, string) (runner.VerifiedCheckout, error) {
 			return runner.VerifiedCheckout{Branch: e.coderBranch, HeadSHA: e.head}, nil
@@ -250,7 +251,7 @@ func TestRepairerUnsafeCases(t *testing.T) {
 	}{
 		{"external head change", func(e *repairEnv) { e.remoteHead = publishedSHA(5) }, conflictUnsafe, 0},
 		{"ambiguous resolution", func(e *repairEnv) {
-			e.resolutionErr = runner.ErrUnsafeResolution
+			e.resolutionErr = git.ErrUnsafeResolution
 		}, conflictAmbiguous, 1},
 		{"coder needs human", func(e *repairEnv) { e.coderStatus = "failed" }, conflictAmbiguous, 1},
 		{"coder crashed", func(e *repairEnv) { e.coderErr = errors.New("exit 1") }, conflictRepairFailed, 1},
@@ -332,10 +333,10 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	checks := 0
-	r.check = func(_ context.Context, _, head string) (runner.MergeCheck, error) {
+	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
 		checks++
 		// Second check (before Ready) sees main advanced with a conflict.
-		return runner.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
+		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
 	}
 	e.draft, r.draft = true, true
 	l.conflicts = r

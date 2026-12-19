@@ -12,6 +12,7 @@ import (
 	"strings"
 	"unicode"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/hostcmd"
 )
 
@@ -116,12 +117,9 @@ func VerifyReviewHead(ctx context.Context, repo, workDir, branch, prURL string) 
 // branchComponentRe matches one allowed component of a branch name.
 var branchComponentRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// shaRe matches a full SHA-1 or SHA-256 object name.
-var shaRe = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
-
 // IsFullCommitSHA reports whether sha is a full SHA-1 or SHA-256 object name.
 func IsFullCommitSHA(sha string) bool {
-	return shaRe.MatchString(strings.ToLower(sha))
+	return git.IsCommitID(strings.ToLower(sha))
 }
 
 // ValidateBranchName checks that branch is a plain, publishable local branch
@@ -227,7 +225,7 @@ func VerifyCheckout(ctx context.Context, workDir, repo, wantBranch string) (Veri
 		return VerifiedCheckout{}, fmt.Errorf("resolve HEAD of %q: %w", actual, err)
 	}
 	sha = strings.TrimSpace(sha)
-	if !shaRe.MatchString(sha) {
+	if !git.IsCommitID(sha) {
 		return VerifiedCheckout{}, fmt.Errorf("unexpected commit id %q for branch %q", sha, actual)
 	}
 
@@ -251,7 +249,7 @@ func VerifyRepairCheckout(ctx context.Context, workDir, repo, wantBranch, oldHea
 	if _, err := splitRepo(repo); err != nil {
 		return err
 	}
-	if !shaRe.MatchString(oldHead) {
+	if !git.IsCommitID(oldHead) {
 		return fmt.Errorf("verify repair checkout: invalid commit id %q", oldHead)
 	}
 	ref, err := gitRunner(ctx, workDir, "symbolic-ref", "--quiet", "HEAD")
@@ -261,12 +259,12 @@ func VerifyRepairCheckout(ctx context.Context, workDir, repo, wantBranch, oldHea
 	if actual, ok := strings.CutPrefix(strings.TrimSpace(ref), "refs/heads/"); !ok || actual != want {
 		return fmt.Errorf("checked-out ref %q is not repair branch %q", strings.TrimSpace(ref), want)
 	}
-	tip, err := resolveCommit(ctx, workDir, branchRef(want))
+	tip, err := git.NewChecker(gitRunner).ResolveCommit(ctx, workDir, branchRef(want))
 	if err != nil {
 		return fmt.Errorf("resolve tip of %q: %w", want, err)
 	}
 	if tip != oldHead {
-		ok, err := isAncestor(ctx, workDir, oldHead, tip)
+		ok, err := git.NewChecker(gitRunner).IsAncestor(ctx, workDir, oldHead, tip)
 		if err != nil {
 			return fmt.Errorf("verify repair checkout: %w", err)
 		}
@@ -447,7 +445,7 @@ func VerifyPR(ctx context.Context, prURL string, want PRExpectation) (*PRInfo, e
 	if err := ValidateBranchName(want.Branch); err != nil {
 		return nil, fmt.Errorf("verify PR %s: %w", prURL, err)
 	}
-	if !shaRe.MatchString(want.HeadSHA) {
+	if !git.IsCommitID(want.HeadSHA) {
 		return nil, fmt.Errorf("verify PR %s: invalid expected head %q", prURL, want.HeadSHA)
 	}
 
