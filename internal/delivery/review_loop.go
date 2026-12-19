@@ -421,6 +421,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	logger.Info("running coder to address review findings", "branch", l.branch)
 	prompt := fixPrompt
 	var resp *runner.CoderResult
+	resumed := false
 	for attempt := 1; ; attempt++ {
 		var err error
 		resp, err = l.newCoder(round).Run(ctx, prompt, l.workDir)
@@ -438,7 +439,13 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 			return outcome, false
 		}
 		logger.Info("resuming interrupted review fix after provider quota pause", "provider", l.coderProvider, "attempt", attempt+1)
-		prompt = fixPrompt + reviewFixResume(publishedSHA)
+		// A call skipped before it started changed nothing, but once any
+		// attempt was interrupted every later one continues its work.
+		resumed = resumed || !errors.Is(err, errProviderPaused)
+		prompt = fixPrompt
+		if resumed {
+			prompt += reviewFixResume(publishedSHA)
+		}
 	}
 	logger.Info("review fix coder finished",
 		"status", resp.Status,
