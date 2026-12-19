@@ -205,7 +205,7 @@ type publishedLabelGuard struct {
 	err                       error
 }
 
-// check is the final pre-edit guard passed to addPRLabel.
+// check is the final pre-edit guard passed to github.Client.AddPRLabel.
 func (g *publishedLabelGuard) check(ctx context.Context) error {
 	if g.err == nil {
 		g.err = g.verify(ctx)
@@ -274,7 +274,11 @@ func addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color st
 		logger.Warn("skipping invalid coder setting label", "pr", prURL, "setting", key)
 		return
 	}
-	if err := addPRLabel(ctx, repo, prURL, label, color, "Coder "+key+" used for this pull request", logger, guard); err != nil {
+	if err := github.NewClient(ghRunner).AddPRLabel(ctx, repo, prURL, github.PRLabel{
+		Name:        label,
+		Color:       color,
+		Description: "Coder " + key + " used for this pull request",
+	}, logger, guard); err != nil {
 		logger.Warn("failed to apply coder setting label", "pr", prURL, "setting", key, "err", err)
 	}
 }
@@ -392,27 +396,6 @@ func PushBranch(ctx context.Context, repo, workDir, branch, expectedHead string,
 	return head, nil
 }
 
-// CommentPR posts body as a comment on the pull request prURL.
-func CommentPR(ctx context.Context, repo, prURL, body string) error {
-	if _, err := ghRunner(ctx, "pr", "comment", prURL, "--repo", repo, "--body", body); err != nil {
-		return fmt.Errorf("gh pr comment %s: %w", prURL, err)
-	}
-	return nil
-}
-
-// ReadyPR promotes the Draft pull request prURL to Ready for Review.
-func ReadyPR(ctx context.Context, repo, prURL string) error {
-	if _, err := ghRunner(ctx, "pr", "ready", prURL, "--repo", repo); err != nil {
-		return fmt.Errorf("gh pr ready %s: %w", prURL, err)
-	}
-	return nil
-}
-
-// escalationLabelColor is the color used when creating labels through
-// AddPRLabel (such as automation-stopped). Red is reserved for escalation;
-// agent attribution labels use the distinct colors from agentLabelColor.
-const escalationLabelColor = "d93f0b"
-
 // agentLabelPrefix prefixes the attribution label applied to PRs published
 // from the host, e.g. "agent:claude".
 const agentLabelPrefix = "agent:"
@@ -449,22 +432,6 @@ func agentLabelColor(label string) string {
 	return "5319e7"
 }
 
-// AddPRLabel applies label to the pull request prURL. When the label does not
-// exist in repo yet, it is created on a best-effort basis without --force, so
-// existing or concurrently created labels keep their name, color and
-// description. Only the attachment failure is returned.
-func AddPRLabel(ctx context.Context, repo, prURL, label string) error {
-	return AddPRLabelIf(ctx, repo, prURL, label, nil)
-}
-
-// AddPRLabelIf is AddPRLabel with a final check. guard runs once the label
-// exists, immediately before it is attached, so that a PR state change during
-// label preparation stops the write. A guard error is returned unchanged and
-// nothing is attached.
-func AddPRLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
-	return addPRLabel(ctx, repo, prURL, label, escalationLabelColor, "", slog.Default(), guard)
-}
-
 // AddAgentLabel applies the canonical agent:<provider> attribution label to
 // the pull request prURL, creating the label only when it is absent. It does
 // nothing when provider is empty and returns an error for providers that
@@ -484,68 +451,11 @@ func addAgentLabel(ctx context.Context, repo, prURL, provider string, logger *sl
 	if label == "" {
 		return fmt.Errorf("invalid coder provider %q for agent label", provider)
 	}
-	return addPRLabel(ctx, repo, prURL, label, agentLabelColor(label),
-		"Pull request authored by the "+strings.TrimPrefix(label, agentLabelPrefix)+" coding agent", logger, guard)
-}
-
-func addPRLabel(ctx context.Context, repo, prURL, label, color, description string, logger *slog.Logger, guard func(context.Context) error) error {
-	if err := ensureLabel(ctx, repo, label, color, description); err != nil {
-		logger.Debug("could not ensure label exists; attempting to attach anyway",
-			"label", label, "err", err)
-	}
-	if guard != nil {
-		if err := guard(ctx); err != nil {
-			return err
-		}
-	}
-	if _, err := ghRunner(ctx, "pr", "edit", prURL, "--repo", repo, "--add-label", label); err != nil {
-		return fmt.Errorf("gh pr edit %s --add-label %s: %w", prURL, label, err)
-	}
-	return nil
-}
-
-// ensureLabel creates label in repo only when it is absent. It never passes
-// --force, so an existing label (including one created concurrently between
-// the lookup and the create call) is left untouched. When the lookup fails,
-// a non-forced create is still attempted because it cannot modify metadata.
-func ensureLabel(ctx context.Context, repo, label, color, description string) error {
-	exists, lookupErr := labelExists(ctx, repo, label)
-	if lookupErr == nil && exists {
-		return nil
-	}
-	args := []string{"label", "create", label, "--repo", repo, "--color", color}
-	if description != "" {
-		args = append(args, "--description", description)
-	}
-	if _, err := ghRunner(ctx, args...); err != nil {
-		if lookupErr != nil {
-			return fmt.Errorf("look up label %s: %w; gh label create: %w", label, lookupErr, err)
-		}
-		return fmt.Errorf("gh label create %s: %w", label, err)
-	}
-	return nil
-}
-
-// labelExists reports whether repo already has a label named label (GitHub
-// label names are case-insensitive).
-func labelExists(ctx context.Context, repo, label string) (bool, error) {
-	out, err := ghRunner(ctx, "label", "list", "--repo", repo,
-		"--search", label, "--json", "name", "--limit", "1000")
-	if err != nil {
-		return false, fmt.Errorf("gh label list: %w", err)
-	}
-	var labels []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal([]byte(out), &labels); err != nil {
-		return false, fmt.Errorf("decode gh label list: %w", err)
-	}
-	for _, l := range labels {
-		if strings.EqualFold(l.Name, label) {
-			return true, nil
-		}
-	}
-	return false, nil
+	return github.NewClient(ghRunner).AddPRLabel(ctx, repo, prURL, github.PRLabel{
+		Name:        label,
+		Color:       agentLabelColor(label),
+		Description: "Pull request authored by the " + strings.TrimPrefix(label, agentLabelPrefix) + " coding agent",
+	}, logger, guard)
 }
 
 // ReviewFinding is a single reviewer finding rendered by FormatReviewComment.

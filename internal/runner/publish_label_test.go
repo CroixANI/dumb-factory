@@ -6,6 +6,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/github"
 )
 
 const (
@@ -152,7 +154,7 @@ func TestAgentLabelColorsDistinctAndNotEscalation(t *testing.T) {
 	seen := map[string]string{}
 	for _, p := range []string{"claude", "antigravity", "codex", "other"} {
 		c := agentLabelColor(AgentLabel(p))
-		if c == escalationLabelColor {
+		if c == github.EscalationLabelColor {
 			t.Errorf("provider %q uses escalation color %s", p, c)
 		}
 		if prev, ok := seen[c]; ok {

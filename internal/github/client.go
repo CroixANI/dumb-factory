@@ -109,3 +109,18 @@ func FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error
 func DraftPR(ctx context.Context, repo, prURL string) error {
 	return NewClient(nil).DraftPR(ctx, repo, prURL)
 }
+
+// CommentPR is Client.CommentPR on the production gh runner.
+func CommentPR(ctx context.Context, repo, prURL, body string) error {
+	return NewClient(nil).CommentPR(ctx, repo, prURL, body)
+}
+
+// ReadyPR is Client.ReadyPR on the production gh runner.
+func ReadyPR(ctx context.Context, repo, prURL string) error {
+	return NewClient(nil).ReadyPR(ctx, repo, prURL)
+}
+
+// AddPRLabelIf is Client.AddPRLabelIf on the production gh runner.
+func AddPRLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
+	return NewClient(nil).AddPRLabelIf(ctx, repo, prURL, label, guard)
+}

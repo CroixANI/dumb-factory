@@ -258,7 +258,7 @@ func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, 
 		return ResultFailed
 	}
 	if published.supplied {
-		report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
+		report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf})
 		report(ctx, repairer.publication(), repairer.expectedHead, repairer.failure)
 		return ResultEscalated
 	}
@@ -339,7 +339,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 // returned to Draft and reviewed again before Ready.
 func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branch, prURL string, repairer *conflictRepairer, logger *slog.Logger) *mergeMonitor {
 	repo := w.cfg.Repo
-	report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf})
+	report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf})
 	return &mergeMonitor{
 		repo:   repo,
 		prURL:  prURL,
@@ -420,9 +420,9 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		newCoder: func(round int) runner.Coder {
 			return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger), roleFix)
 		},
-		comment:  runner.CommentPR,
-		ready:    runner.ReadyPR,
-		addLabel: runner.AddPRLabelIf,
+		comment:  github.CommentPR,
+		ready:    github.ReadyPR,
+		addLabel: github.AddPRLabelIf,
 		push:     runner.PushBranch,
 		checkoutHead: func(ctx context.Context, repo, workDir, branch string) (string, error) {
 			co, err := git.VerifyCheckout(ctx, workDir, repo, branch)

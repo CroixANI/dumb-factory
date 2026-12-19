@@ -744,11 +744,11 @@ type prWrites struct {
 	snapshot func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	comment  func(ctx context.Context, repo, prURL, body string) error
 	// addLabel runs guard after the label exists and right before it is
-	// attached (runner.AddPRLabelIf).
+	// attached (github.AddPRLabelIf).
 	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
 }
 
-var hostPRWrites = prWrites{snapshot: github.FetchPRSnapshot, comment: runner.CommentPR, addLabel: runner.AddPRLabelIf}
+var hostPRWrites = prWrites{snapshot: github.FetchPRSnapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf}
 
 // escalate reports reason on prURL only while check admits the PR: before the
 // comment and, separately, right before the label is attached. It returns
