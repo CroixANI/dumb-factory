@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
 // minMonitorRetry is the first retry delay after a failed or inconclusive
@@ -20,6 +19,18 @@ const minMonitorRetry = 10 * time.Second
 var (
 	previousHeadRetryDelays = [...]time.Duration{time.Second, 2 * time.Second, 4 * time.Second}
 	errPreviousPRHead       = errors.New("PR still reports the previously published head")
+)
+
+// PROutcome describes how a PR merge wait terminated.
+type PROutcome string
+
+const (
+	// PRMerged indicates the pull request was merged.
+	PRMerged PROutcome = "merged"
+	// PRClosed indicates the pull request was closed without merging.
+	PRClosed PROutcome = "closed"
+	// PRCanceled indicates waiting was canceled via context.
+	PRCanceled PROutcome = "canceled"
 )
 
 // monitorOutcome is the terminal state of a mergeMonitor.
@@ -57,16 +68,16 @@ func (o monitorOutcome) String() string {
 	return fmt.Sprintf("monitorOutcome(%d)", int(o))
 }
 
-// toPROutcome maps a monitor outcome to the runner outcome used by callers
+// toPROutcome maps a monitor outcome to the PROutcome used by callers
 // that only distinguish merged, closed and canceled.
-func (o monitorOutcome) toPROutcome() runner.PROutcome {
+func (o monitorOutcome) toPROutcome() PROutcome {
 	switch o {
 	case monitorMerged:
-		return runner.PRMerged
+		return PRMerged
 	case monitorCanceled:
-		return runner.PRCanceled
+		return PRCanceled
 	}
-	return runner.PRClosed
+	return PRClosed
 }
 
 func endedPR(err error) (monitorOutcome, bool) {

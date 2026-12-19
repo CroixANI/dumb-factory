@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // testSHA is a well-formed commit id returned by fake gh.
@@ -71,6 +72,7 @@ func TestParsePRSnapshotStates(t *testing.T) {
 		{"unknown", snapshotJSON("UNKNOWN", "OPEN", "", false, false), false, false, false, false, true},
 		{"clean", snapshotJSON("MERGEABLE", "OPEN", "", false, false), false, false, true, false, true},
 		{"merged", snapshotJSON("UNKNOWN", "MERGED", "2026-01-01T00:00:00Z", false, false), true, false, false, false, true},
+		{"merged by mergedAt only", snapshotJSON("UNKNOWN", "OPEN", "2026-01-01T00:00:00Z", false, false), true, false, false, false, true},
 		{"closed", snapshotJSON("CONFLICTING", "CLOSED", "", false, false), false, true, true, true, true},
 		{"cross repository", snapshotJSON("CONFLICTING", "OPEN", "", false, true), false, false, true, true, false},
 	}
@@ -171,6 +173,34 @@ func TestPRSnapshotPassesContextToGH(t *testing.T) {
 	}
 	if err := c.DraftPR(ctx, "o/r", url); !errors.Is(err, context.Canceled) {
 		t.Errorf("DraftPR error = %v, want cancellation", err)
+	}
+}
+
+// TestFetchPRSnapshotCancelsStalledQuery checks that canceling the context
+// releases a stalled gh query with a cancellation error.
+func TestFetchPRSnapshotCancelsStalledQuery(t *testing.T) {
+	started := make(chan struct{})
+	c := NewClient(func(ctx context.Context, _ ...string) (string, error) {
+		close(started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.FetchPRSnapshot(ctx, "o/r", "https://github.com/o/r/pull/9")
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Errorf("FetchPRSnapshot error = %v, want cancellation", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("FetchPRSnapshot did not return after cancellation")
 	}
 }
 

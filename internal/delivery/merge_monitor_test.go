@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -266,13 +267,112 @@ func TestMonitorEscalationAndCancellation(t *testing.T) {
 }
 
 func TestMonitorOutcomeMapping(t *testing.T) {
-	for o, want := range map[monitorOutcome]runner.PROutcome{
-		monitorMerged: runner.PRMerged, monitorCanceled: runner.PRCanceled,
-		monitorClosed: runner.PRClosed, monitorEscalated: runner.PRClosed, monitorHandoff: runner.PRClosed,
+	for o, want := range map[monitorOutcome]PROutcome{
+		monitorMerged: PRMerged, monitorCanceled: PRCanceled,
+		monitorClosed: PRClosed, monitorEscalated: PRClosed, monitorHandoff: PRClosed,
 	} {
 		if got := o.toPROutcome(); got != want {
 			t.Errorf("%v -> %v, want %v", o, got, want)
 		}
+	}
+}
+
+// TestPROutcomeValues pins the strings that telemetry and logs record.
+func TestPROutcomeValues(t *testing.T) {
+	for got, want := range map[PROutcome]string{PRMerged: "merged", PRClosed: "closed", PRCanceled: "canceled"} {
+		if string(got) != want {
+			t.Errorf("outcome %q, want %q", got, want)
+		}
+	}
+}
+
+// adapterSnapshotJSON is the gh pr view payload of the test PR.
+func adapterSnapshotJSON(state, mergedAt, mergeable string) string {
+	return fmt.Sprintf(`{"number":9,"url":%q,"state":%q,"mergedAt":%q,"isDraft":false,"isCrossRepository":false,
+		"baseRefName":"main","headRefName":"feat/issue-7-x","headRefOid":%q,"headRepository":{"name":"r"},
+		"headRepositoryOwner":{"login":"o"},"mergeable":%q,"labels":[]}`,
+		testPRURL, state, mergedAt, publishedSHA(0), mergeable)
+}
+
+// TestMonitorWaitsThroughRealSnapshotAdapter drives the monitor with the
+// production github adapter over scripted gh output. A failed read and
+// unknown mergeability are retried with backoff, then each terminal
+// response ends the wait; mergedAt alone is enough to report a merge.
+func TestMonitorWaitsThroughRealSnapshotAdapter(t *testing.T) {
+	const mergedAt = "2026-12-16T00:00:00Z"
+	for _, tc := range []struct {
+		name, final string
+		want        monitorOutcome
+	}{
+		{"merged state", adapterSnapshotJSON("MERGED", mergedAt, "UNKNOWN"), monitorMerged},
+		{"mergedAt without merged state", adapterSnapshotJSON("OPEN", mergedAt, "UNKNOWN"), monitorMerged},
+		{"closed", adapterSnapshotJSON("CLOSED", "", "UNKNOWN"), monitorClosed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			responses := []struct {
+				out string
+				err error
+			}{
+				{err: errors.New("gh: 502")},
+				{out: adapterSnapshotJSON("OPEN", "", "UNKNOWN")},
+				{out: adapterSnapshotJSON("OPEN", "", "MERGEABLE")},
+				{out: tc.final},
+			}
+			var calls [][]string
+			client := github.NewClient(func(_ context.Context, args ...string) (string, error) {
+				calls = append(calls, args)
+				r := responses[len(calls)-1]
+				return r.out, r.err
+			})
+			s := &scriptedMonitor{}
+			m := s.monitor(publishedSHA(0))
+			m.snapshot = client.FetchPRSnapshot
+			m.onConflict = func(context.Context, github.PRSnapshot) conflictAction {
+				t.Error("started conflict repair")
+				return conflictAction{}
+			}
+			if got := m.run(context.Background()); got != tc.want {
+				t.Fatalf("outcome = %v, want %v", got, tc.want)
+			}
+			if len(calls) != len(responses) {
+				t.Fatalf("gh calls = %d, want %d", len(calls), len(responses))
+			}
+			want := []time.Duration{time.Second, 2 * time.Second, time.Minute}
+			if fmt.Sprint(s.sleeps) != fmt.Sprint(want) {
+				t.Fatalf("sleeps = %v, want %v", s.sleeps, want)
+			}
+		})
+	}
+}
+
+// TestMonitorCancelsStalledSnapshotFetch checks that shutdown while the
+// production adapter's gh query is stalled cancels the query and stops the
+// wait as canceled instead of blocking.
+func TestMonitorCancelsStalledSnapshotFetch(t *testing.T) {
+	started := make(chan struct{})
+	client := github.NewClient(func(ctx context.Context, _ ...string) (string, error) {
+		close(started)
+		<-ctx.Done() // a stalled gh pr view only returns on cancellation
+		return "", ctx.Err()
+	})
+	s := &scriptedMonitor{}
+	m := s.monitor(publishedSHA(0))
+	m.snapshot = client.FetchPRSnapshot
+	m.poll = time.Hour
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan monitorOutcome, 1)
+	go func() { done <- m.run(ctx) }()
+	<-started
+	cancel()
+	select {
+	case got := <-done:
+		if got != monitorCanceled || got.toPROutcome() != PRCanceled {
+			t.Errorf("outcome = %v (%q), want canceled", got, got.toPROutcome())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("monitor did not return after cancellation")
 	}
 }
 

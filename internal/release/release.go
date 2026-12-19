@@ -17,7 +17,6 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
-	"dumb-factory/internal/runner"
 )
 
 // featureLabel is the label identifying parent Feature issues.
@@ -72,7 +71,7 @@ type operations struct {
 	// from the host, or returns an existing PR verified after a quota pause.
 	runArchive func(ctx context.Context, ms github.MilestoneInfo, changes []string, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error)
 	// waitForMerge blocks until the PR is merged, closed, or ctx is canceled.
-	waitForMerge func(ctx context.Context, pr github.ArchivePR) runner.PROutcome
+	waitForMerge func(ctx context.Context, pr github.ArchivePR) delivery.PROutcome
 }
 
 // Reconciler performs opt-in idle-time reconciliation: closing completed

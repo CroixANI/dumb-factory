@@ -23,7 +23,6 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/runner"
 )
 
 // Result is the terminal state of one Issue run.
@@ -195,7 +194,7 @@ func (d *Delivery) RunArchive(ctx context.Context, ms github.MilestoneInfo, chan
 
 // WaitArchiveMerge monitors an archive PR until it is merged or closed.
 // Eligible conflicts are repaired in a fresh worktree.
-func (d *Delivery) WaitArchiveMerge(ctx context.Context, pr github.ArchivePR) runner.PROutcome {
+func (d *Delivery) WaitArchiveMerge(ctx context.Context, pr github.ArchivePR) PROutcome {
 	return waitForArchiveMerge(ctx, d.cfg.Repo, pr, d.poll, d.logger, d.registry, d.repair)
 }
 

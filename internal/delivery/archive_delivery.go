@@ -43,12 +43,12 @@ var ErrArchiveNotNeeded = errors.New("no active OpenSpec changes remain to archi
 // watched elsewhere is observed without attempting a second repair.
 func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll time.Duration, logger *slog.Logger,
 	registry *prRegistry, repair *publishedRepair,
-) runner.PROutcome {
+) PROutcome {
 	prRepo, number, err := github.ParsePRURL(pr.URL)
 	if err != nil || !strings.EqualFold(prRepo, repo) || number != pr.Number ||
 		pr.MilestoneNumber <= 0 || pr.Branch != github.ArchiveBranchName(pr.MilestoneNumber) || pr.HeadSHA == "" {
 		logger.Warn("lifecycle: cannot monitor unverified archive PR", "pr_number", pr.Number)
-		return runner.PRClosed
+		return PRClosed
 	}
 	state := registry.acquire(pr.URL)
 	ownsPR := state != nil
@@ -60,7 +60,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 	if state.externalHead == "" && state.expectedHead != "" && !state.isExpectedHead(pr.HeadSHA) {
 		logger.Warn("lifecycle: discovered archive head differs from the tracked head", "pr_url", pr.URL,
 			"expected", state.expectedHead, "discovered", pr.HeadSHA)
-		return runner.PRClosed
+		return PRClosed
 	}
 	if state.externalHead == "" {
 		state.expectedHead = pr.HeadSHA

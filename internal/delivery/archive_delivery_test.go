@@ -116,11 +116,11 @@ esac
 			t.Setenv("ARCHIVE_VIEWED", filepath.Join(dir, "viewed"))
 			t.Setenv("ARCHIVE_AFTER_COMMENT", tt.afterComment)
 			initial, terminal := verified, ""
-			wantOutcome, wantAttempts := runner.PRClosed, 1
+			wantOutcome, wantAttempts := PRClosed, 1
 			if tt.draft {
 				initial = strings.Replace(verified, `"isDraft":false`, `"isDraft":true`, 1)
 				terminal = strings.Replace(verified, `"state":"OPEN"`, `"state":"MERGED"`, 1)
-				wantOutcome, wantAttempts = runner.PRMerged, 0
+				wantOutcome, wantAttempts = PRMerged, 0
 			}
 			t.Setenv("ARCHIVE_SNAPSHOT", initial)
 			t.Setenv("ARCHIVE_TERMINAL", terminal)
@@ -210,29 +210,29 @@ esac
 	for _, tc := range []struct {
 		name, discovery, ref, initial, beforeComment, afterComment string
 		wantCalls, reenter                                         string
-		want                                                       runner.PROutcome
+		want                                                       PROutcome
 		attempted                                                  bool
 	}{
 		{name: "external discovery", discovery: external, initial: conflict, wantCalls: "pr view\n" + writes + "pr view\n",
-			want: runner.PRClosed, reenter: snapshot(external, "OPEN", stopped), attempted: true},
+			want: PRClosed, reenter: snapshot(external, "OPEN", stopped), attempted: true},
 		{name: "stale discovery", discovery: expected, initial: conflict, wantCalls: "pr view\n" + writes,
-			want: runner.PRClosed, attempted: true},
+			want: PRClosed, attempted: true},
 		{name: "hold after comment", discovery: external, initial: conflict, afterComment: snapshot(external, "OPEN", held),
-			wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\npr view\n", want: runner.PRClosed, reenter: conflict, attempted: true},
+			wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\npr view\n", want: PRClosed, reenter: conflict, attempted: true},
 		{name: "head changed before comment", discovery: external, initial: conflict, beforeComment: rollback,
-			wantCalls: "pr view\npr view\n", want: runner.PRClosed},
+			wantCalls: "pr view\npr view\n", want: PRClosed},
 		{name: "head changed after comment", discovery: external, initial: conflict, afterComment: rollback,
-			wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\n", want: runner.PRClosed, attempted: true},
+			wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\n", want: PRClosed, attempted: true},
 		{name: "held external conflict", discovery: external, initial: snapshot(external, "OPEN", held),
-			wantCalls: "pr view\n", want: runner.PRCanceled},
+			wantCalls: "pr view\n", want: PRCanceled},
 		{name: "merged external head", discovery: external, initial: snapshot(external, "MERGED", attributed),
-			wantCalls: "pr view\n", want: runner.PRClosed},
+			wantCalls: "pr view\n", want: PRClosed},
 		{name: "merged expected head", discovery: external, initial: snapshot(expected, "MERGED", attributed),
-			wantCalls: "pr view\n", want: runner.PRMerged},
+			wantCalls: "pr view\n", want: PRMerged},
 		{name: "stale expected snapshot", discovery: expected, ref: external, initial: rollback,
-			wantCalls: "pr view\n" + confirmRef, want: runner.PRCanceled},
+			wantCalls: "pr view\n" + confirmRef, want: PRCanceled},
 		{name: "confirmed rollback", discovery: expected, ref: expected, initial: rollback,
-			wantCalls: "pr view\n" + confirmRef + writes, want: runner.PRClosed, attempted: true},
+			wantCalls: "pr view\n" + confirmRef + writes, want: PRClosed, attempted: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -265,7 +265,7 @@ esac
 			discovered.HeadSHA = tc.discovery
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if tc.want == runner.PRCanceled {
+			if tc.want == PRCanceled {
 				ctx, cancel = context.WithTimeout(ctx, time.Second)
 				defer cancel()
 			}
@@ -280,7 +280,7 @@ esac
 			registry.release(pr.URL)
 			if tc.reenter != "" {
 				t.Setenv("ARCHIVE_AFTER_COMMENT", tc.reenter)
-				if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, discardLogger(), registry, nil); got != runner.PRClosed {
+				if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, discardLogger(), registry, nil); got != PRClosed {
 					t.Errorf("archive wait after report = %v, want escalation", got)
 				}
 			}
@@ -561,8 +561,8 @@ esac
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if got := d.WaitArchiveMerge(ctx, pr); got != runner.PRClosed {
-		t.Fatalf("archive wait = %v, want %v", got, runner.PRClosed)
+	if got := d.WaitArchiveMerge(ctx, pr); got != PRClosed {
+		t.Fatalf("archive wait = %v, want %v", got, PRClosed)
 	}
 	raw, err := os.ReadFile(calls)
 	if err != nil {

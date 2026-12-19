@@ -440,8 +440,8 @@ func TestNilTelemetryAcceptsEveryWorkflowCall(t *testing.T) {
 	tele.observePause(runner.PauseEvent{Kind: runner.PauseEventPaused, Provider: "claude"})
 	at := tele.BeginArchive(github.MilestoneInfo{Number: 2}, []string{"change"})
 	at.Published(github.ArchivePR{URL: "https://example.test/pr/2"})
-	at.WaitMerge()(runner.PRMerged)
-	at.Finish(runner.PRMerged, nil)
+	at.WaitMerge()(PRMerged)
+	at.Finish(PRMerged, nil)
 	if got := at.Context(ctx); got != ctx {
 		t.Error("a nil archive trace changed the context")
 	}
@@ -643,7 +643,7 @@ func TestTelemetryResultMapping(t *testing.T) {
 		issue := github.Issue{Number: c.issue}
 		env.tele.beginIssue(1, &issue).finishIssue(c.res)
 	}
-	env.tele.beginArchive(github.MilestoneInfo{Title: "release/1"}, []string{"a", "b"}).finishArchive(runner.PRMerged, nil)
+	env.tele.beginArchive(github.MilestoneInfo{Title: "release/1"}, []string{"a", "b"}).finishArchive(PRMerged, nil)
 	runs := env.runs()
 	for _, c := range cases {
 		r := runForIssue(t, runs, c.issue)
