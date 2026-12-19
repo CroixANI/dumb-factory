@@ -243,7 +243,8 @@ func TestDecideResumeLegacy(t *testing.T) {
 		got.Handoff == nil || got.Handoff.Source != HandoffFromComments || got.Handoff.Label != handoffHold || got.Handoff.LabelEventID != "LE_1" {
 		t.Fatalf("legacy #116 decision = %+v, %v", got, err)
 	}
-	if ready, err := DecideResume(legacyResume(handoffReady())); err != nil || ready.Review != nil || ready.Handoff == nil || ready.Handoff.Label != handoffAuto {
+	if ready, err := DecideResume(legacyResume(handoffReady())); err != nil || ready.Action != ResumeActionPromote || ready.Handoff == nil || ready.Handoff.Label != handoffAuto ||
+		ready.Provider != "antigravity" || ready.Review == nil || ready.Review.Verdict != runner.VerdictApprove || ready.Review.Summary != "A summary." {
 		t.Fatalf("legacy Ready failure = %+v, %v", ready, err)
 	}
 }
@@ -803,13 +804,12 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 	})
 	t.Run("canceled during the push", func(t *testing.T) {
 		for _, tc := range []struct {
-			name    string
-			landed  bool
-			want    ResumeDecision
-			unbound bool
+			name   string
+			landed bool
+			want   ResumeDecision
 		}{
-			{"push lost", false, step(ResumeActionPushFix, 1, 3, a, f), false},
-			{"push landed, response lost", true, step(ResumeActionReview, 2, 3, f, ""), false},
+			{"push lost", false, step(ResumeActionPushFix, 1, 3, a, f)},
+			{"push landed, response lost", true, step(ResumeActionReview, 2, 3, f, "")},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				ctx, cancel := context.WithCancel(context.Background())
@@ -854,4 +854,37 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 			t.Errorf("error = %v; want a refusal of the uncovered record", err)
 		}
 	})
+}
+
+// TestDecideResumeCarriesTheReviewOfEveryStepThatNeedsIt: the stored verdict
+// reaches exactly the fix, the publication and the promotion, from a legacy
+// pair and from a record alike, and never a review or a push.
+func TestDecideResumeCarriesTheReviewOfEveryStepThatNeedsIt(t *testing.T) {
+	inputs := map[string]ResumeInput{
+		"legacy fix":     legacyResume(handoff116()),
+		"legacy promote": legacyResume(handoffReady()),
+		"record fix":     atVerdict(t),
+		"record promote": atApproval(t),
+		"record publish": func() ResumeInput {
+			in := atApproval(t)
+			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+			in.History.Comments = nil
+			return in
+		}(),
+		"record review":     atReview(t),
+		"record push fix":   atPush(t),
+		"record next round": func() ResumeInput { in := atPush(t); moveHead(&in, decF); return in }(),
+	}
+	for name, in := range inputs {
+		t.Run(name, func(t *testing.T) {
+			d, err := DecideResume(in)
+			if err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			wantReview := d.Action == ResumeActionFix || d.Action == ResumeActionPublishReview || d.Action == ResumeActionPromote
+			if has := d.Review != nil; has != wantReview || (d.Provider != "") != wantReview || (d.Review != nil && d.Review.Verdict == "") {
+				t.Errorf("%s carries provider %q, model %q, review %+v", d.Action, d.Provider, d.Model, d.Review)
+			}
+		})
+	}
 }

@@ -237,12 +237,16 @@ func recordLoadProblem(err error) string {
 
 // legacyDecision is the step of a proven legacy pair: the coder fix of the
 // recorded findings (the parser left a round after it), or only the promotion
-// of an approval whose Ready write failed.
+// of an approval whose Ready write failed. Both carry the parsed review as a
+// record-backed step does.
 func legacyDecision(lr LegacyReview) ResumeDecision {
-	d := ResumeDecision{Action: ResumeActionPromote, Round: lr.Round, MaxRounds: lr.Max, RecordedMax: lr.RecordedMax, HeadSHA: strings.ToLower(lr.HeadSHA), Legacy: true}
+	d := ResumeDecision{
+		Action: ResumeActionPromote, Round: lr.Round, MaxRounds: lr.Max, RecordedMax: lr.RecordedMax, HeadSHA: strings.ToLower(lr.HeadSHA), Legacy: true,
+		Provider: lr.Provider, Model: lr.Model,
+		Review: &runner.ReviewResult{Verdict: lr.Verdict, Summary: lr.Summary, Comments: lr.Findings},
+	}
 	if lr.Failure == LegacyFixFailed {
-		d.Action, d.Provider, d.Model = ResumeActionFix, lr.Provider, lr.Model
-		d.Review = &runner.ReviewResult{Verdict: lr.Verdict, Summary: lr.Summary, Comments: lr.Findings}
+		d.Action = ResumeActionFix
 	}
 	return d
 }
