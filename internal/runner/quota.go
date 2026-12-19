@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
@@ -51,6 +52,11 @@ type QuotaError struct {
 	ObservedAt time.Time
 	// LogFile is the private transcript path, when one was written.
 	LogFile string
+	// Unreaped reports that the harness process exited but a child still held
+	// its output pipes after the wait delay (whatever the exit status), so
+	// something may still be running in the working directory. A caller must
+	// not reuse or remove it.
+	Unreaped bool
 }
 
 // Error implements error without exposing provider output.
@@ -126,7 +132,7 @@ func detectQuota(provider, role string, run *harnessRun, now time.Time) *QuotaEr
 		if !ok {
 			return nil
 		}
-		return &QuotaError{Provider: provider, Role: role, Reason: QuotaReasonUsageLimit, ResetAt: resetAt, ObservedAt: now}
+		return &QuotaError{Provider: provider, Role: role, Reason: QuotaReasonUsageLimit, ResetAt: resetAt, ObservedAt: now, Unreaped: errors.Is(run.runErr, exec.ErrWaitDelay) || run.drainIncomplete}
 	default:
 		return nil
 	}

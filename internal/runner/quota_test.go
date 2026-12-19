@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -327,5 +331,67 @@ EOF
 	res, err := coder.Run(context.Background(), "prompt", dir)
 	if err != nil || res.Summary != "documented the limit message" {
 		t.Fatalf("expected ordinary success, got res=%+v err=%v", res, err)
+	}
+}
+
+// TestDetectQuotaReportsUnreapedChildren checks that a quota failure whose
+// harness left a child holding the output pipes says so: something may still
+// write in the working directory.
+func TestDetectQuotaReportsUnreapedChildren(t *testing.T) {
+	now := time.Date(2026, time.December, 16, 21, 37, 0, 0, time.UTC)
+	run := claudeRun(redactedClaudeLimitEnvelope, quotaSignal{})
+	if qe := detectQuota(ProviderClaude, "coder", run, now); qe == nil || qe.Unreaped {
+		t.Fatalf("clean exit: %+v", qe)
+	}
+	run.runErr = fmt.Errorf("wait: %w", exec.ErrWaitDelay)
+	if qe := detectQuota(ProviderClaude, "coder", run, now); qe == nil || !qe.Unreaped {
+		t.Fatalf("abandoned pipes: %+v", qe)
+	}
+}
+
+// fakeClaudeLimitScriptWithChild is fakeClaudeLimitScript whose harness leaves a
+// background child that inherited stdout and stderr, then exits 1 like the real
+// CLI does on a quota failure. The child's pid is written to pidFile.
+func fakeClaudeLimitScriptWithChild(resetAt time.Time, pidFile string) string {
+	script := fakeClaudeLimitScript(resetAt)
+	return strings.Replace(script, "cat >/dev/null\n", "cat >/dev/null\nsleep 30 &\necho $! > '"+pidFile+"'\n", 1)
+}
+
+// TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes checks the real
+// harness: a quota failure that exits non-zero while a child still holds the
+// output pipes past the wait delay reports Unreaped (exec reports only a
+// successful exit as ErrWaitDelay), and an ordinary quota exit does not.
+func TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes(t *testing.T) {
+	skipWithoutShell(t)
+	old := harnessWaitDelay
+	harnessWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { harnessWaitDelay = old })
+	resetAt := time.Now().Add(2 * time.Hour).Truncate(time.Second)
+
+	for _, role := range []string{"coder", "reviewer"} {
+		for _, child := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/child=%t", role, child), func(t *testing.T) {
+				dir := t.TempDir()
+				pidFile := filepath.Join(dir, "child.pid")
+				body := fakeClaudeLimitScript(resetAt)
+				if child {
+					body = fakeClaudeLimitScriptWithChild(resetAt, pidFile)
+					t.Cleanup(func() {
+						if pid, err := os.ReadFile(pidFile); err == nil {
+							_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()
+						}
+					})
+				}
+				script := writeFakeBinary(t, dir, "fake-claude.sh", body)
+				err := runTestHarness(context.Background(), role, script, dir, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+				qe, ok := AsQuotaError(err)
+				if !ok || !qe.ResetAt.Equal(resetAt) {
+					t.Fatalf("err = %v, want the usual quota error", err)
+				}
+				if qe.Unreaped != child {
+					t.Errorf("Unreaped = %t, want %t", qe.Unreaped, child)
+				}
+			})
+		}
 	}
 }

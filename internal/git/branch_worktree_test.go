@@ -2541,3 +2541,36 @@ func TestAProtectedPathIsCheckedEvenWhenItsDirectoryIsMissing(t *testing.T) {
 		t.Error("registration removed")
 	}
 }
+
+// TestRetainKeepsACleanCheckoutThroughClose checks the explicit retention for a
+// writer that may still run: even a clean checkout is neither removed nor
+// pruned by Close, and the registration, its lock and the files stay.
+func TestRetainKeepsACleanCheckoutThroughClose(t *testing.T) {
+	f := newVerifiedFixture(t)
+	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+
+	re := b.Retain("the harness was canceled and a child may still write")
+	if re == nil || re.Path != b.Path() || re.Branch != repairBranch || !errors.Is(re, ErrWorktreeRetained) || re.Unproven {
+		t.Fatalf("Retain = %+v", re)
+	}
+	if again := b.Retain("another reason"); again != re {
+		t.Errorf("a repeated Retain returned %+v, want the first retention", again)
+	}
+	if err := f.m.Close(); !errors.Is(err, ErrWorktreeRetained) {
+		t.Fatalf("Close = %v, want retention", err)
+	}
+	if got := readTestFile(t, b.Path(), tasksFile); got != tasksOpen {
+		t.Errorf("Close touched the checkout: %q", got)
+	}
+	if !listsWorktree(t, f.clone, b.Path()) {
+		t.Error("Close dropped the registration of a retained checkout")
+	}
+	// The owner can still release it once nothing writes there.
+	if _, err := b.Release(); err != nil {
+		t.Fatalf("Release after the writers stopped: %v", err)
+	}
+	assertNoPath(t, b.Path())
+	if b.Retain("late") != nil {
+		t.Error("Retain on a released checkout returned a retention")
+	}
+}

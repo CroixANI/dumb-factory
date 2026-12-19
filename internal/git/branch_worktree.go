@@ -373,6 +373,26 @@ func (b *BranchWorktree) Release() (preservedRef string, err error) {
 	return b.releaseLocked(ctx)
 }
 
+// Retain keeps the checkout exactly as it is, untouched, because a process the
+// owner started may still write in it: a harness that was canceled, timed out
+// or left its output pipes held by a child. It runs no git command and reads
+// nothing from the checkout, so it cannot race with that writer. Close reports
+// the checkout and never removes it. Release stays callable and, like Close
+// and Release elsewhere, is for the owner to use only once nothing writes in the
+// checkout and its work was saved or dealt with (see RetainedError). A repeated
+// call returns the existing retention; a released checkout returns nil.
+func (b *BranchWorktree) Retain(reason string) *RetainedError {
+	b.m.mu.Lock()
+	defer b.m.mu.Unlock()
+	if b.released {
+		return nil
+	}
+	if b.retained == nil {
+		_, _ = b.retainLocked("", reason, nil)
+	}
+	return b.retained
+}
+
 // settleLocked releases a worktree this attempt created whose verification
 // failed, using a cleanup context independent of the work context. It returns a
 // retention error, or a *PreservedError when it removed the checkout after
