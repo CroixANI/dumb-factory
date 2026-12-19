@@ -92,11 +92,11 @@ type reviewLoop struct {
 	newReviewer func(round int) runner.Reviewer
 	// newCoder returns the coder used for the fix after the given round.
 	newCoder func(round int) runner.Coder
-	// comment posts a PR comment (runner.CommentPR).
+	// comment posts a PR comment (github.CommentPR).
 	comment func(ctx context.Context, repo, prURL, body string) error
-	// ready promotes a Draft PR (runner.ReadyPR).
+	// ready promotes a Draft PR (github.ReadyPR).
 	ready func(ctx context.Context, repo, prURL string) error
-	// addLabel labels a PR after guard passes (runner.AddPRLabelIf).
+	// addLabel labels a PR after guard passes (github.AddPRLabelIf).
 	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
 	// push verifies the fix checkout and returns the SHA it pushed.
 	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)

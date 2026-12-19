@@ -145,7 +145,7 @@ func (g *fakeGH) addLabel(_ context.Context, _, _, label string) error {
 	return g.labelErr
 }
 
-// addLabelIf attaches the label only if guard still passes, like runner.AddPRLabelIf.
+// addLabelIf attaches the label only if guard still passes, like github.AddPRLabelIf.
 func (g *fakeGH) addLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
 	if guard != nil {
 		if err := guard(ctx); err != nil {
