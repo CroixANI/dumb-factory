@@ -99,10 +99,13 @@ type harnessRun struct {
 	// streamMetrics holds usage reported by progress records (codex).
 	streamMetrics Metrics
 	// quota holds machine-readable rate limit hints from the stream.
-	quota     quotaSignal
-	runErr    error
-	startedAt time.Time
-	elapsed   time.Duration
+	quota  quotaSignal
+	runErr error
+	// drainIncomplete reports that an output pipe was closed by force before EOF
+	// (a child held it past the wait delay), whatever the exit status says.
+	drainIncomplete bool
+	startedAt       time.Time
+	elapsed         time.Duration
 
 	transcript *transcript
 	role       string
@@ -145,6 +148,10 @@ func (r *harnessRun) finish(parseErr error) string {
 	return path
 }
 
+// harnessWaitDelay bounds the wait for output pipes after the harness exits or
+// is killed. It is a variable so tests can lower it.
+var harnessWaitDelay = hostcmd.DefaultWaitDelay
+
 // harnessCommand builds the subprocess for inv. Claude and Codex read the
 // prompt from stdin. Inline agy requires a value for -p, so it receives the whole
 // prompt as one "-p=<prompt>" argument and an empty stdin. The prompt is
@@ -160,7 +167,7 @@ func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	cmd.Dir = workDir
 	// Bound the wait for output pipes once the harness exits or is killed on
 	// cancellation, even if a child process still holds them.
-	cmd.WaitDelay = hostcmd.DefaultWaitDelay
+	cmd.WaitDelay = harnessWaitDelay
 	return cmd
 }
 
@@ -204,7 +211,8 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	stderrBuf := &tailBuffer{limit: harnessDiagnosticLimit}
 	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider})
 	splitter := &lineSplitter{limit: harnessLineLimit, dec: dec}
-	cmd.Stdout = &streamSink{section: transcriptStdout, tr: tr, capture: io.MultiWriter(stdoutBuf, splitter)}
+	stdoutSink := &streamSink{section: transcriptStdout, tr: tr, capture: io.MultiWriter(stdoutBuf, splitter)}
+	cmd.Stdout = stdoutSink
 	stderrSink := &streamSink{section: transcriptStderr, tr: tr, capture: stderrBuf}
 	if !opts.suppressStderr {
 		stderrSink.terminal = os.Stderr // stream live as well as to the transcript
@@ -236,14 +244,15 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	close(done)
 
 	res := &harnessRun{
-		stdout:     stdoutBuf.Bytes(),
-		stderr:     stderrBuf.Bytes(),
-		runErr:     runErr,
-		startedAt:  startedAt,
-		elapsed:    time.Since(startedAt),
-		transcript: tr,
-		role:       role,
-		logger:     logger,
+		stdout:          stdoutBuf.Bytes(),
+		stderr:          stderrBuf.Bytes(),
+		runErr:          runErr,
+		startedAt:       startedAt,
+		drainIncomplete: stdoutSink.incomplete.Load() || stderrSink.incomplete.Load(),
+		elapsed:         time.Since(startedAt),
+		transcript:      tr,
+		role:            role,
+		logger:          logger,
 	}
 	splitter.flush()
 	res.streamMetrics = dec.metrics()

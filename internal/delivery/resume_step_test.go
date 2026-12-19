@@ -1095,3 +1095,114 @@ func TestResumeStepCancellationWhileSavingTheFixRef(t *testing.T) {
 		})
 	}
 }
+
+// TestResumeStepCancellationAfterTheHarnessAnswered checks that a cancellation
+// right after a successful Developer or reviewer response, or during the reads
+// that validate it, ends canceled, not failed, and that the checkout is still
+// released: a clean commit is saved under a ref and the checkout removed.
+func TestResumeStepCancellationAfterTheHarnessAnswered(t *testing.T) {
+	cancelOn := func(f *resumeStepFixture, cancel context.CancelFunc, command string) {
+		f.step.Git = func(c context.Context, dir string, args ...string) (string, error) {
+			if len(args) > 0 && args[0] == command {
+				cancel()
+			}
+			return githubOrigin(c, dir, args...)
+		}
+	}
+	t.Run("fix answered then canceled", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+			commitFix(t, dir, "fix.txt")
+			cancel()
+			return fixSuccess()
+		})
+		res := f.run(ctx)
+		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+		if res.PreservedRef == "" || res.Retained != nil || len(f.cp.done) != 0 {
+			t.Errorf("ref=%q retained=%v done=%d", res.PreservedRef, res.Retained, len(f.cp.done))
+		}
+		f.assertGone(f.wtPath())
+	})
+	t.Run("fix validation canceled", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancelOn(f, cancel, "diff")
+		f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+			commitFix(t, dir, "fix.txt")
+			return fixSuccess()
+		})
+		res := f.run(ctx)
+		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+		// The unverified commit is not reported as the fix, but Release saved it.
+		if res.FixSHA != "" || res.PreservedRef == "" || len(f.cp.done) != 0 {
+			t.Errorf("fix=%q ref=%q done=%d", res.FixSHA, res.PreservedRef, len(f.cp.done))
+		}
+		f.assertGone(f.wtPath())
+	})
+	t.Run("review answered then canceled", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		f.in.Decision = f.reviewDecision(f.head)
+		f.reviewer.results = []*runner.ReviewResult{approve()}
+		f.reviewer.onCall = cancel
+		res := f.run(ctx)
+		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+		if res.Review != nil || res.Retained != nil || len(f.cp.done) != 0 {
+			t.Errorf("review=%v retained=%v done=%d", res.Review, res.Retained, len(f.cp.done))
+		}
+		f.assertGone(f.wtPath())
+	})
+	t.Run("review validation canceled", func(t *testing.T) {
+		f := newResumeStepFixture(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		f.in.Decision = f.reviewDecision(f.head)
+		f.reviewer.results = []*runner.ReviewResult{approve()}
+		statuses := 0
+		f.step.Git = func(c context.Context, dir string, args ...string) (string, error) {
+			// The first status is the start check; cancel on the one that
+			// validates the answer.
+			if len(args) > 0 && args[0] == "status" {
+				if statuses++; statuses == 2 {
+					cancel()
+				}
+			}
+			return githubOrigin(c, dir, args...)
+		}
+		res := f.run(ctx)
+		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+		if res.Review != nil || len(f.cp.done) != 0 {
+			t.Errorf("review=%v done=%d", res.Review, len(f.cp.done))
+		}
+		f.assertGone(f.wtPath())
+	})
+}
+
+// TestResumeStepFailedExactRefStillReportsTheReleasedRef checks that when the
+// exact ref of the fix commit cannot be saved, the step stays failed and the
+// ref Release saved is reported as the only diagnostic.
+func TestResumeStepFailedExactRefStillReportsTheReleasedRef(t *testing.T) {
+	f := newResumeStepFixture(t)
+	f.step.Git = func(c context.Context, dir string, args ...string) (string, error) {
+		if len(args) > 0 && args[0] == "update-ref" {
+			return "", errors.New("cannot lock ref")
+		}
+		return githubOrigin(c, dir, args...)
+	}
+	f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+		commitFix(t, dir, "fix.txt")
+		return fixSuccess()
+	})
+	res := f.run(context.Background())
+	wantOutcome(t, res, ResumeStepFailed, ResumeStepNotRetained)
+	if res.FixSHA == "" || res.PreservedRef == "" || len(f.cp.done) != 0 {
+		t.Fatalf("fix=%q ref=%q done=%d", res.FixSHA, res.PreservedRef, len(f.cp.done))
+	}
+	if strings.Contains(res.PreservedRef, "resume-fix-") {
+		t.Errorf("the failed exact ref %q is reported", res.PreservedRef)
+	}
+	if got := gitFixture(t, f.clone, "rev-parse", res.PreservedRef+"^{commit}"); got != res.FixSHA {
+		t.Errorf("the released ref points at %s, want %s", got, res.FixSHA)
+	}
+	f.assertGone(f.wtPath())
+}

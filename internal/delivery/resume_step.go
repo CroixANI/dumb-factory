@@ -226,10 +226,13 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 		s.release(ctx, logger, wt, res)
 	}
 
+	// A cancellation wins over whatever it broke after the harness returned
+	// (the reads that verify its answer fail with it); the release above has
+	// already kept or saved the work.
+	if ctx.Err() != nil && res.Outcome != ResumeStepCanceled {
+		res.stop(ResumeStepCanceled, ResumeStepStopRequested, errors.Join(res.Err, ctx.Err()))
+	}
 	if res.Outcome == ResumeStepDone {
-		if ctx.Err() != nil {
-			return res.stop(ResumeStepCanceled, ResumeStepStopRequested, ctx.Err())
-		}
 		if err := in.Checkpoint.StepDone(ctx, d, *res); err != nil {
 			logger.Error("could not save the result of the resumed step; it is not usable", "err", err)
 			return res.stop(ResumeStepFailed, ResumeStepCheckpoint, fmt.Errorf("checkpoint: %w", err))
@@ -609,7 +612,10 @@ func (s *ResumeStep) release(_ context.Context, logger *slog.Logger, wt *git.Bra
 		res.attach(err)
 		logger.Warn("worktree kept after the resumed step", "err", err)
 	}
-	if res.FixSHA == "" {
+	if res.FixSHA == "" || res.PreservedRef == "" {
+		// Without the exact ref of the fix commit the ref Release reports is all
+		// there is to point at; it can name another commit, so it is a
+		// diagnostic and the step stays failed.
 		if ref != "" {
 			res.PreservedRef = ref
 		}

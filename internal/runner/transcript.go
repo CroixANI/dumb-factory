@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -181,6 +182,9 @@ type streamSink struct {
 	tr       *transcript
 	terminal io.Writer
 	capture  io.Writer
+	// incomplete is set when the pipe feeding the sink failed before EOF: exec
+	// closed it after WaitDelay because a process still held its write end.
+	incomplete atomic.Bool
 }
 
 // Write implements io.Writer.
@@ -191,6 +195,24 @@ func (s *streamSink) Write(p []byte) (int, error) {
 	}
 	_, _ = s.capture.Write(p)
 	return len(p), nil
+}
+
+// sinkWriter hides ReadFrom so that io.Copy in ReadFrom does not recurse.
+type sinkWriter struct{ s *streamSink }
+
+func (w sinkWriter) Write(p []byte) (int, error) { return w.s.Write(p) }
+
+// ReadFrom drains r like exec's own copy and, unlike it, notices a read that
+// failed before EOF. exec reports a forced pipe close as ErrWaitDelay only when
+// the command otherwise succeeded: a non-zero exit hides it, although a child
+// may still hold the pipe and write in the working directory. The error is
+// swallowed as before; only incomplete records it.
+func (s *streamSink) ReadFrom(r io.Reader) (int64, error) {
+	n, err := io.Copy(sinkWriter{s}, r)
+	if err != nil {
+		s.incomplete.Store(true)
+	}
+	return n, nil
 }
 
 // cappedBuffer keeps the first limit bytes written to it and records whether
