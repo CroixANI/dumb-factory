@@ -536,8 +536,12 @@ func TestReleaseRetainsWorkItCannotProveSafe(t *testing.T) {
 
 			_, err := b.Release()
 			re := retainedOf(t, err)
-			if re.Path != b.Path() || !strings.Contains(err.Error(), b.Path()) || !strings.Contains(err.Error(), "git worktree remove") {
+			if re.Path != b.Path() || re.Unproven || !strings.Contains(err.Error(), b.Path()) || !strings.Contains(err.Error(), "local ref") {
 				t.Errorf("error is not actionable: %v", err)
+			}
+			// No unconditional advice to unlock or remove it by hand.
+			if strings.Contains(err.Error(), "git worktree unlock") || strings.Contains(err.Error(), "git worktree remove") {
+				t.Errorf("error advises a destructive command: %v", err)
 			}
 			if _, statErr := os.Stat(b.Path()); statErr != nil {
 				t.Fatalf("checkout removed: %v", statErr)
@@ -1675,4 +1679,192 @@ fi`)
 			t.Errorf("lock unexpectedly present: %q", e.lockReason)
 		}
 	})
+}
+
+// replaceCheckout removes the clean checkout of b the way its owner would, and
+// registers someone else's clean, unlocked checkout of the same branch at the
+// same path.
+func replaceCheckout(t *testing.T, f verifiedFixture, b *BranchWorktree) {
+	t.Helper()
+	runGit(t, f.clone, "worktree", "unlock", b.Path())
+	runGit(t, f.clone, "worktree", "remove", b.Path())
+	runGit(t, f.clone, "worktree", "add", "-q", b.Path(), repairBranch)
+	writeTestFile(t, b.Path(), "theirs.txt", "not ours\n")
+	runGit(t, b.Path(), "add", "theirs.txt")
+	runGit(t, b.Path(), "commit", "-q", "-m", "theirs")
+}
+
+func assertReplacementSurvives(t *testing.T, f verifiedFixture, b *BranchWorktree, when string) {
+	t.Helper()
+	if got := readTestFile(t, b.Path(), "theirs.txt"); got != "not ours\n" {
+		t.Fatalf("%s: replacement changed: %q", when, got)
+	}
+	e := worktreeEntryOf(t, f.clone, b.Path())
+	if e.locked {
+		t.Errorf("%s: replacement was locked: %q", when, e.lockReason)
+	}
+	if e.branch != "refs/heads/"+repairBranch {
+		t.Errorf("%s: replacement registration changed: %+v", when, e)
+	}
+}
+
+func TestAnUnlockedReplacementCheckoutSurvivesReleaseAndClose(t *testing.T) {
+	t.Run("Close", func(t *testing.T) {
+		f := newVerifiedFixture(t)
+		b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+		replaceCheckout(t, f, b)
+		err := f.m.Close()
+		if re := retainedOf(t, err); !re.Unproven {
+			t.Errorf("replacement is not reported as unproven: %v", err)
+		}
+		assertReplacementSurvives(t, f, b, "after Close")
+	})
+	t.Run("Release", func(t *testing.T) {
+		f := newVerifiedFixture(t)
+		b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+		replaceCheckout(t, f, b)
+		_, err := b.Release()
+		if re := retainedOf(t, err); !re.Unproven || strings.Contains(err.Error(), "call Release again") {
+			t.Errorf("err = %v, want an unproven retention without advice to retry or remove", err)
+		}
+		assertReplacementSurvives(t, f, b, "after Release")
+		// The lease keeps protecting it from the unverified lifecycle.
+		if err := f.m.CleanupNamed("fix-pr-9"); !errors.Is(err, ErrWorktreeRetained) {
+			t.Errorf("CleanupNamed = %v, want retention", err)
+		}
+		assertReplacementSurvives(t, f, b, "after CleanupNamed")
+	})
+	t.Run("the owner's own unlock does not lose ownership", func(t *testing.T) {
+		f := newVerifiedFixture(t)
+		b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+		// Someone lifted our lock; the registration is still ours.
+		runGit(t, f.clone, "worktree", "unlock", b.Path())
+		if _, err := b.Release(); err != nil {
+			t.Fatalf("Release: %v", err)
+		}
+		assertNoPath(t, b.Path())
+	})
+}
+
+func TestReconcileNeverLocksAReplacementRegistration(t *testing.T) {
+	f := newVerifiedFixture(t)
+	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+	// The removal reports a failure, but by then our checkout is gone and
+	// somebody else's registration sits at the path.
+	installRawGitWrapper(t, `if [ "$3" = "worktree" ] && [ "$4" = "remove" ]; then
+    "$DUMB_FACTORY_TEST_REAL_GIT" "$@"
+    "$DUMB_FACTORY_TEST_REAL_GIT" -C "$2" worktree add -q "$5" `+repairBranch+`
+    echo "theirs" > "$5/theirs.txt"
+    echo "fatal: injected" >&2
+    exit 1
+fi`)
+	_, err := b.Release()
+	_ = retainedOf(t, err)
+	if !strings.Contains(err.Error(), "not locking it") {
+		t.Errorf("err = %v, want the refusal to lock a replacement reported", err)
+	}
+	if e := worktreeEntryOf(t, f.clone, b.Path()); e.locked {
+		t.Errorf("replacement locked with %q", e.lockReason)
+	}
+	if got := readTestFile(t, b.Path(), "theirs.txt"); got != "theirs\n" {
+		t.Errorf("replacement changed: %q", got)
+	}
+}
+
+func TestPrepareBranchIgnoresStaleUnrelatedWorktrees(t *testing.T) {
+	f := newVerifiedFixture(t)
+	// An unrelated attached worktree whose directory is stale: its path now
+	// holds a plain file. Legacy PrepareBranch never looked inside it.
+	stale := f.m.NamedWorktreePath("unrelated")
+	runGit(t, f.clone, "worktree", "add", "-q", "-b", "unrelated", stale, "main")
+	if err := os.Rename(stale, filepath.Join(t.TempDir(), "moved")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(stale, []byte("a file where the worktree was\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, head, err := f.m.PrepareBranch(context.Background(), "second", repairBranch)
+	if err != nil || head != f.head {
+		t.Fatalf("PrepareBranch = %q, %v, want the stale unrelated worktree to be ignored", head, err)
+	}
+}
+
+func TestPrepareBranchFindsMarkersInAnyRegisteredWorktree(t *testing.T) {
+	// The state comes from git's metadata, so it is found whatever HEAD or the
+	// directory of the worktree looks like.
+	cases := map[string]func(t *testing.T, f verifiedFixture){
+		"attached HEAD (a bisect that outlived its checkout)": func(t *testing.T, f verifiedFixture) {
+			other := f.m.NamedWorktreePath("bisecting")
+			runGit(t, f.clone, "worktree", "add", "-q", "-b", "scratch", other, "main")
+			writeTestFile(t, runGit(t, other, "rev-parse", "--absolute-git-dir"), "BISECT_START", repairBranch+"\n")
+		},
+		"directory gone": func(t *testing.T, f verifiedFixture) {
+			other := f.m.NamedWorktreePath("rebasing")
+			runGit(t, f.clone, "worktree", "add", "-q", "--detach", other, "main")
+			writeTestFile(t, runGit(t, other, "rev-parse", "--absolute-git-dir"), "rebase-merge/head-name", "refs/heads/"+repairBranch+"\n")
+			if err := os.RemoveAll(other); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"main worktree": func(t *testing.T, f verifiedFixture) {
+			runGit(t, f.clone, "checkout", "-q", "--detach")
+			writeTestFile(t, filepath.Join(f.clone, ".git"), "rebase-apply/head-name", "refs/heads/"+repairBranch+"\n")
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newVerifiedFixture(t)
+			runGit(t, f.clone, "fetch", "-q", "origin")
+			runGit(t, f.clone, "branch", repairBranch, "main")
+			older := refSHA(t, f.clone, "refs/heads/"+repairBranch)
+			setup(t, f)
+			_, _, err := f.m.PrepareBranch(context.Background(), "second", repairBranch)
+			if !errors.Is(err, ErrBranchBusy) {
+				t.Fatalf("err = %v, want ErrBranchBusy", err)
+			}
+			if got := refSHA(t, f.clone, "refs/heads/"+repairBranch); got != older {
+				t.Errorf("branch moved to %s", got)
+			}
+		})
+	}
+}
+
+func TestLinkedGitDirsResolveARelativeGitdirAgainstItsOwnDirectory(t *testing.T) {
+	common := filepath.Join(t.TempDir(), "repo", ".git")
+	dir := filepath.Join(common, "worktrees", "wt")
+	// Git can record the path of the worktree relative to the directory that
+	// holds the gitdir file.
+	writeTestFile(t, dir, "gitdir", "../../../../wt/.git\n")
+	writeTestFile(t, filepath.Join(common, "worktrees", "abs"), "gitdir", "/somewhere/abs/.git\n")
+	got, err := readLinkedGitDirs(common)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byDir := map[string]string{}
+	for _, l := range got {
+		byDir[l.dir] = l.worktree
+	}
+	if w := byDir[dir]; w != filepath.Join(filepath.Dir(filepath.Dir(common)), "wt") {
+		t.Errorf("relative gitdir resolved to %q", w)
+	}
+	if w := byDir[filepath.Join(common, "worktrees", "abs")]; w != "/somewhere/abs" {
+		t.Errorf("absolute gitdir resolved to %q", w)
+	}
+}
+
+func TestVerifiedWorktreeWithRelativeGitdirFiles(t *testing.T) {
+	f := newVerifiedFixture(t)
+	runGit(t, f.clone, "config", "worktree.useRelativePaths", "true")
+	b, err := f.m.PrepareVerifiedBranch(context.Background(), "fix-pr-9", repairBranch, f.head)
+	if err != nil {
+		t.Skipf("this git cannot record relative worktree paths: %v", err)
+	}
+	dirs, err := readLinkedGitDirs(filepath.Join(f.clone, ".git"))
+	if err != nil || len(dirs) != 1 || !samePath(dirs[0].worktree, b.Path()) {
+		t.Fatalf("linked dirs = %v, %v, want the worktree at %s", dirs, err, b.Path())
+	}
+	if _, err := b.Release(); err != nil {
+		t.Fatalf("Release: %v", err)
+	}
+	assertNoPath(t, b.Path())
 }

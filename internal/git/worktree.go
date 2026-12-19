@@ -323,6 +323,9 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 //     commits were saved under a local ref, and the error wraps
 //     ErrCommitsPreserved and names the ref.
 //
+// Like Release, Close requires every writer in the checkouts to be stopped
+// first: it reads each checkout once and then removes it.
+//
 // A nil result therefore means nothing was kept and nothing needs attention.
 // Every other worktree is removed as before.
 func (m *WorktreeManager) Close() error {
