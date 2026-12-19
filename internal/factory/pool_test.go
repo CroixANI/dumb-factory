@@ -750,3 +750,79 @@ func TestCombineIdle(t *testing.T) {
 		t.Fatalf("got=%+v calls=%d", got, calls)
 	}
 }
+
+func TestPoolOnIdleRunsOnlyWhenIdle(t *testing.T) {
+	gh := &fakeGitHub{issues: []int{1}}
+	var idleCalls atomic.Int32
+	var working atomic.Bool
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, issue github.Issue) WorkResult {
+		working.Store(true)
+		time.Sleep(30 * time.Millisecond)
+		gh.closeIssue(issue.Number)
+		working.Store(false)
+		return WorkMerged
+	})
+	p.OnIdle = func(context.Context) IdleResult {
+		if working.Load() {
+			t.Error("onIdle called while a worker is active")
+		}
+		if idleCalls.Add(1) >= 2 {
+			cancel()
+		}
+		return IdleResult{}
+	}
+	waitDone(t, runPool(ctx, t, p))
+	if idleCalls.Load() < 2 {
+		t.Errorf("onIdle calls = %d, want >= 2", idleCalls.Load())
+	}
+}
+
+func TestPoolOnIdleChangeReevaluatesImmediately(t *testing.T) {
+	gh := &fakeGitHub{}
+	var calls atomic.Int32
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) WorkResult { return WorkMerged })
+	p.Poll = time.Hour // a sleep would hang the test
+	p.OnIdle = func(context.Context) IdleResult {
+		if calls.Add(1) == 3 {
+			cancel()
+			return IdleResult{}
+		}
+		return IdleResult{Changed: true}
+	}
+	waitDone(t, runPool(ctx, t, p))
+	if calls.Load() != 3 {
+		t.Errorf("onIdle calls = %d, want 3", calls.Load())
+	}
+}
+
+func TestPoolOnceRunsOnIdleAfterBatch(t *testing.T) {
+	for name, issues := range map[string][]int{"no issues": nil, "after batch": {1, 2}} {
+		t.Run(name, func(t *testing.T) {
+			gh := &fakeGitHub{issues: issues}
+			var active, idleCalls atomic.Int32
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) WorkResult {
+				active.Add(1)
+				time.Sleep(10 * time.Millisecond)
+				active.Add(-1)
+				return WorkMerged
+			})
+			p.Poll = time.Hour
+			p.OnIdle = func(context.Context) IdleResult {
+				if active.Load() != 0 {
+					t.Error("onIdle called with active workers")
+				}
+				idleCalls.Add(1)
+				return IdleResult{Changed: true}
+			}
+			waitDone(t, runPool(context.Background(), t, p))
+			if idleCalls.Load() != 1 {
+				t.Errorf("onIdle calls under --once = %d, want 1", idleCalls.Load())
+			}
+		})
+	}
+}

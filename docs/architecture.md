@@ -324,7 +324,7 @@ After every Task in a Feature and Milestone is merged, `dumb-factory` can option
 | `auto_archive_openspec` | `bool` | `false` | Only with `auto_close_milestone`: archive still-active OpenSpec changes via a PR before closing the Milestone. |
 | `archive_skill` | `string` | `.agents/skills/archive-milestone/SKILL.md` | Skill file (relative to the repository root) used as the archive coder prompt. |
 
-The reconciler (`lifecycle.go` in the root package) is wired into the coordinator only when `auto_close_features` or `auto_close_milestone` is `true`.
+The reconciler (`release.Reconciler` in `internal/release`) is wired into the coordinator only when `auto_close_features` or `auto_close_milestone` is `true`.
 
 ### Idle Lifecycle Reconciliation
 
@@ -452,9 +452,10 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 | `main.go` | Composition root: CLI flags (`--config`, `--debug`, `--once`, `--slots`), `log/slog` setup, `SIGINT`/`SIGTERM` context cancellation, runtime directory setup, telemetry startup (state store, single writer, dashboard feed and the `telemetry` handle that closes them), construction of one `delivery.Delivery`, concrete wiring of `internal/factory` to GitHub, delivery and the idle steps, the final `--once` log line and the exit-code mapping. |
 | `delivery_wiring.go` | The explicit mapping from `delivery.Result` and `delivery.IdleResult` to `factory.WorkResult` and `factory.IdleResult`. Delivery cannot import the scheduler, so every case is named here. |
 | `dashboard_wiring.go` | `--ui` validation and the dashboard feed that renders the offline `dashboard.html` and the optional live server from the writer's snapshots and the provider pause notices. |
-| `lifecycle.go` | Opt-in idle lifecycle reconciliation policy (release code until R17): Feature auto-close, Milestone eligibility, active OpenSpec change detection on `origin/main`, archive PR reuse, the resume decision after a provider quota pause (it implements `delivery.ArchiveResumeFunc`), Milestone close, per-Milestone cooldowns, and the archive trace around `Delivery.RunArchive` and `Delivery.WaitArchiveMerge`. |
+| `release_wiring.go` | The explicit mapping from `release.IdleResult` to `factory.IdleResult`. Release cannot import the scheduler, so it is named here. |
 | `internal/delivery` | Issue and archive delivery without a CLI or scheduler. `delivery.New` builds the dependencies every scenario shares exactly once (one PR registry with its repair budgets, one provider gate, one telemetry recorder) and exposes a narrow API: `RunIssue` (a `delivery.Result`), `ReconcileIdle` (a `delivery.IdleResult`), `RunArchive`, `WaitArchiveMerge` (with the `ArchiveResumePlan`, `ArchiveResumeFunc` and `ErrArchiveNotNeeded` resume contract), `DispatchReady` and `ExhaustedProviders` (so `*Delivery` satisfies `factory.Gate` without importing it) and `Telemetry` with `ArchiveTrace`. Workflow internals stay private: `issue_worker.go` (prompt, numbered worktree, coder run, Issue publication policy, the review loop and merge monitor wiring), `archive_delivery.go` (named `archive-milestone-<M>` worktree, archive coder loop and prompt, archive publication policy, `waitForArchiveMerge`), `publication.go` (shared Issue and archive publication: gate, supplied-vs-created PR, PR tracking handoff, `issuePROptions` and `archivePROptions`), `review_loop.go` and `agy_review.go` (Draft PR review/fix loop and `automation-stopped` escalation), `merge_monitor.go` (merge wait, `prRegistry` and `prRepairState`), `conflict.go`, `conflict_resume.go` and `conflict_admission.go` (conflict gate, repair and idle reconciliation), `pr_write_admission.go` (PR identity and label admission), `quota_pause.go` (`providerGate`) and `telemetry.go` (run traces recorded through the writer that the root owns). It imports `internal/config`, `git`, `github`, `runner` and `store`, never `main`, `internal/factory` or release code; `TestDependencyDirection` enforces this for its production and internal test files. Tests that cross it with the scheduler live in the external `delivery_test` package. |
 | `internal/factory` | Scheduling and worker coordination without a CLI: the bounded `Pool` with its coordinator loop (claim and issue discovery through injected functions, slot assignment, failure cooldowns, dispatch, shutdown drain), `WorkResult`, the `--once` `Report` and `Result`, `IdleResult` and `CombineIdle`, and the narrow `Gate` interface that suspends dispatch. It owns the worker-done channel and starts the worker goroutines. `selection.go` owns issue-selection orchestration (`SelectIssues`): it lists open issues, applies the `internal/scheduling` policies, reads blockers and fresh dispatch state lazily and in the same API order, honors `Exclude`, the required label and the `Merged` reopen check, and stops on cancellation. It reads GitHub through the small `IssueSource` interface (`GitHubIssues` is the production adapter) so tests use offline fakes. It imports only `internal/github` and `internal/scheduling`, never `main`, delivery or release code, and has no knowledge of PRs, review or milestones. |
+| `internal/release` | Opt-in idle Feature and Milestone reconciliation without a CLI, scheduler or slot. `release.New` builds one `Reconciler` from `Options` (configuration flags, repository, poll interval, the concrete `*delivery.Delivery` and an optional `*delivery.Telemetry`) and exposes `Enabled` and `Reconcile` (a `release.IdleResult` with the same `Changed` and `Failed` meaning as the scheduler's). Internals stay private: `feature.go` (Feature auto-close: native sub-issues, foreign repositories, textual children), `milestone.go` (Milestone eligibility rechecks around every step, active OpenSpec change references and verification on `origin/main`, per-Milestone failure cooldowns), `archive.go` (the archive run and its `delivery.ArchiveTrace` around `Delivery.RunArchive` and `Delivery.WaitArchiveMerge`, archive PR reuse, and the post-quota-pause recheck that implements `delivery.ArchiveResumeFunc`) and `release.go` (the `operations` seam over GitHub, git and delivery, and its production wiring). It imports `internal/config`, `delivery`, `github`, `hostcmd` and `runner`, never `main` or `internal/factory`; `TestDependencyDirection` enforces this. It runs only while the scheduler holds all slots idle, so it needs no slot ownership. |
 | `internal/scheduling` | Pure issue-selection policies (eligibility decisions, ranking, post-verification checks). `internal/factory` calls them while it orchestrates selection and the lazy blocker reads; they never touch I/O. |
 | `internal/config` | Loading, saving (`0600`), defaults (`PollInterval`, `LogDir`, `Slots`, `EffectiveArchiveSkill()`), nested `AgentConfig` (`coder`, with legacy string support) and optional `ReviewerConfig` (`reviewer`, `max_rounds`), provider normalization, opt-in lifecycle flags, and interactive first-run setup for `~/.config/dumb-factory/config.json`. |
 | `internal/git` | Per-process runtime directory under `os.UserCacheDir()`, detached worktree `Prepare`/`Cleanup` and `PrepareNamed`/`CleanupNamed`, mutex-serialized git metadata commands, startup `Prune`, and `Close` (removing the run directory). |
@@ -468,14 +469,14 @@ Every `dumb-factory` process creates its own runtime directory under the OS user
 
 ### Dependency direction
 
-`internal/delivery` now holds the Issue and archive delivery code. The root package still holds the Feature and Milestone lifecycle policy (`lifecycle.go`), which moves into `internal/release` in a later step. The rules below apply to both packages:
+`internal/delivery` holds the Issue and archive delivery code and `internal/release` holds the Feature and Milestone reconciliation policy. The rules below apply to both packages:
 
 ```mermaid
 flowchart TD
     Main["main (composition root)"]
     Factory["internal/factory"]
     Delivery["internal/delivery"]
-    Release["internal/release (planned)"]
+    Release["internal/release"]
     Infra["internal/config · github · git · runner · store · scheduling"]
 
     Main --> Factory
@@ -483,11 +484,12 @@ flowchart TD
     Main --> Release
     Factory --> Infra
     Delivery --> Infra
+    Release --> Delivery
     Release --> Infra
 ```
 
 - `internal/factory` knows nothing about delivery or release. The root injects the worker (`factory.WorkFunc`), the idle steps (`func(context.Context) factory.IdleResult`) and the quota gate (`factory.Gate`).
-- `internal/delivery` and `internal/release` import neither `internal/factory` nor each other. The root adapts delivery outcomes to `factory.WorkResult` and `factory.IdleResult` in `delivery_wiring.go`, hands `*delivery.Delivery` to the scheduler as its `factory.Gate`, and gives the release policy `Delivery.RunArchive` and `Delivery.WaitArchiveMerge` as callbacks. Until R17 that policy is `lifecycle.go` in the root package.
+- Neither `internal/delivery` nor `internal/release` imports `internal/factory`, and delivery imports no release code. Release imports delivery and reuses its archive operations: the root hands `*delivery.Delivery` to `release.New`, whose `Reconciler` calls `Delivery.RunArchive` and `Delivery.WaitArchiveMerge`. The root adapts delivery and release outcomes to `factory.WorkResult` and `factory.IdleResult` in `delivery_wiring.go` and `release_wiring.go`, and hands `*delivery.Delivery` to the scheduler as its `factory.Gate`.
 - The root creates the telemetry writer and the dashboard feed and passes delivery only a `delivery.Telemetry` recorder; delivery never opens the state store or serves a dashboard.
 - No package imports `main`. Slot ownership, cooldowns and the `--once` batch stay in `internal/factory`; the other packages never touch slots.
 - The root keeps the CLI, configuration, final user output, exit-code mapping and every concrete constructor.

@@ -115,13 +115,14 @@ dumb-factory/
   main.go                      # CLI flags, logging, signal handling, telemetry startup, wiring, exit codes
   delivery_wiring.go           # Maps internal/delivery results to internal/factory results
   dashboard_wiring.go          # Offline and live dashboard feed fed by the telemetry writer
-  lifecycle.go                 # Opt-in idle Feature/Milestone lifecycle reconciliation and archive policy
+  release_wiring.go            # Maps internal/release idle results to internal/factory results
   internal/
     config/                    # Config load/save, nested coder/reviewer config, lifecycle flags, setup
     delivery/                  # Issue and archive delivery: worker, publication, review loop, merge monitor, conflict repair, quota gate, run trace
     factory/                   # Worker pool coordinator and issue selection: dispatch, cooldowns, --once report, idle coordination
     git/                       # Per-process runtime dir, issue and named git worktrees
     github/                    # Issues, blockedBy, open-PR claims, Feature/Milestone lifecycle
+    release/                   # Opt-in idle Feature/Milestone reconciliation: closure, eligibility, cooldowns, archive orchestration
     runner/                    # Coder subprocess, host PR publishing/review helpers, PR watcher
       reviewer.go              # Reviewer interface and read-only claude/agy/codex adapters
     scheduling/                # Pure issue-selection policies
