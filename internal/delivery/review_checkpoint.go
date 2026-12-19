@@ -224,9 +224,10 @@ func (c *reviewCheckpoint) pushIntent(ctx context.Context, local string, readErr
 }
 
 // pushed confirms p after the push returned head and pushErr. Only a push that
-// reported success and the recorded commit confirms it; an error, even one the
-// push reconciles itself, any other commit and a canceled run leave the intent
-// pending and stop recording. The push is never repeated and nothing is read.
+// reported success and the recorded commit confirms it. That includes a push
+// that PushBranch reconciled itself: its exact origin read made it return the
+// commit without an error. An error that remains (even if the push landed), any
+// other commit and a canceled run leave the intent pending and stop recording. The push is never repeated and nothing is read.
 func (c *reviewCheckpoint) pushed(ctx context.Context, p *pendingPush, head string, pushErr error) {
 	if c == nil || p == nil || c.disabled {
 		return

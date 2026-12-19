@@ -191,10 +191,12 @@ func TestReviewFixPushRefusedWhenLocalHeadChanged(t *testing.T) {
 	}
 }
 
-// TestReviewFixErrorAfterAppliedPushIsNeverRepeated lets the push land and then
-// report an error: it is the ambiguous case. The push is not repeated, the
-// intent stays pending, and nothing after it is recorded.
-func TestReviewFixErrorAfterAppliedPushIsNeverRepeated(t *testing.T) {
+// TestReviewFixUnresolvedPushErrorStaysPendingAndIsNeverRepeated lets the push
+// land and then return an error that PushBranch did not resolve (a push it
+// reconciles itself returns the commit and confirms instead). The outcome is
+// ambiguous: the push is not repeated, the intent stays pending, and nothing
+// after it is recorded.
+func TestReviewFixUnresolvedPushErrorStaysPendingAndIsNeverRepeated(t *testing.T) {
 	rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}, successCoder())
 	probe := probePushes(rl, w.gh)
 	probe.after = func(_ int, _ string, err error) (string, error) {
@@ -211,7 +213,7 @@ func TestReviewFixErrorAfterAppliedPushIsNeverRepeated(t *testing.T) {
 		t.Errorf("escalation = %q, push calls = %v, applied = %v; want one push and the ordinary push failure", rl.escalation, probe.expected, w.gh.pushes)
 	}
 	rec := rl.load(t)
-	wantPhase(t, "after the lost response", rec, store.ReviewPhasePush, 1, publishedSHA(0), publishedSHA(1))
+	wantPhase(t, "after the unresolved push error", rec, store.ReviewPhasePush, 1, publishedSHA(0), publishedSHA(1))
 	if got := rec.Effects[len(rec.Effects)-1]; got != pushEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectPending) {
 		t.Errorf("push effect = %+v, want it pending", got)
 	}
