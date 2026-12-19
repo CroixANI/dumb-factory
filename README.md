@@ -4,7 +4,6 @@
 
 ## Project principles
 
-- **Human merges.** Only people merge PRs. The factory never enables auto-merge.
 - **One factory per repository.** The lock applies to processes that share a user state directory on one machine.
 - **Isolated work.** Each parallel slot uses its own Git worktree.
 - **One binary.** The Go standard library powers the factory and its embedded dashboard. The factory calls installed Git, GitHub and agent CLIs.
