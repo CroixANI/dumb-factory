@@ -22,6 +22,21 @@ The system SHALL use one writer per factory for shared telemetry under `<stateDi
 - **WHEN** telemetry writes fail or the bounded queue fills after ownership is established
 - **THEN** the factory warns about dropped updates and continues processing issues without waiting on storage
 
+#### Scenario: Final run summary under a full queue
+- **WHEN** the ordinary queue is full, storage is blocked and a run sends its terminal summary
+- **THEN** the writer accepts it from a bounded reserve that running updates and progress cannot fill, without waiting on storage
+- **AND** it is applied after the run's earlier accepted updates, and later running updates or progress for that run are ignored, so it is not resurrected or counted twice
+
+#### Scenario: Terminal reserve also full
+- **WHEN** the terminal reserve is full as well
+- **THEN** the update is rejected, counted in dropped updates and reported by a warning distinct from ordinary drops
+- **AND** the Issue result is unchanged, and a run that stays `running` is marked `interrupted` by the next recovery
+
+#### Scenario: Shutdown with accepted updates
+- **WHEN** the writer closes while accepted updates, terminal ones included, are still queued
+- **THEN** it attempts every accepted update before it publishes the `stopped` state, and a canceled close leaves the drain to finish later
+- **AND** acceptance means queued, not stored: storage failures are counted and do not stop the drain
+
 #### Scenario: Cross-platform zero-CGO compilation preserved
 - **WHEN** building release binaries with `CGO_ENABLED=0` for `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64`, and `windows/amd64`
 - **THEN** all builds succeed without a C compiler

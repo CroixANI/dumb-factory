@@ -53,7 +53,10 @@ func newRealTicker(d time.Duration) Ticker { return realTicker{time.NewTicker(d)
 
 // WriterOptions configures a Writer. Zero values select defaults.
 type WriterOptions struct {
-	// QueueSize bounds queued summaries and, separately, pending progress IDs.
+	// QueueSize bounds queued ordinary updates (running summaries and provider
+	// transitions) and, separately, pending progress IDs. Terminal run
+	// summaries are admitted against a separate reserve of the same size, so
+	// a full ordinary queue never rejects a run's final summary.
 	QueueSize int
 	// RecentLimit bounds the finished runs listed in a snapshot.
 	RecentLimit int
@@ -95,7 +98,8 @@ type WriterOptions struct {
 
 // TelemetryHealth reports telemetry losses since the writer started.
 type TelemetryHealth struct {
-	// DroppedUpdates counts run updates rejected because the queue was full.
+	// DroppedUpdates counts updates rejected because their queue was full,
+	// terminal run summaries rejected by a full reserve included.
 	DroppedUpdates int64 `json:"dropped_updates"`
 	// CoalescedProgress counts progress updates replaced by a newer one
 	// before the writer persisted them.
@@ -129,6 +133,8 @@ type update struct {
 	ev  *Event
 	// prov, when set, is a provider transition and sum is unused.
 	prov *ProviderEvent
+	// terminal marks a finished run summary, admitted against the reserve.
+	terminal bool
 }
 
 type progressUpdate struct {
@@ -147,6 +153,11 @@ type runState struct {
 // Begin, Update and Progress; they never block on storage. One goroutine
 // serializes all writes, coalesces progress, keeps aggregates in memory and
 // publishes immutable snapshots.
+//
+// Accepted updates wait in one FIFO channel, so a run's updates are applied in
+// the order they were accepted. Its capacity is the ordinary queue (QueueSize)
+// plus an equal reserve that only terminal run summaries use; qmu counts both
+// shares so neither can crowd out the other.
 type Writer struct {
 	st   *Store
 	be   backend
@@ -155,6 +166,11 @@ type Writer struct {
 	ch   chan update
 	wake chan struct{}
 	done chan struct{}
+
+	qmu      sync.Mutex // guards the counts of accepted, not yet dequeued updates
+	ordinary int
+	terminal int
+	reserve  int
 
 	mu     sync.RWMutex // guards closed against sends on a closed channel
 	closed bool
@@ -168,11 +184,12 @@ type Writer struct {
 	progMu   sync.Mutex
 	progress map[string]progressUpdate
 
-	dropped   atomic.Int64
-	coalesced atomic.Int64
-	snap      atomic.Pointer[Snapshot]
-	state     atomic.Pointer[FactoryState]
-	startedAt time.Time
+	dropped         atomic.Int64 // rejected ordinary updates and progress IDs
+	droppedTerminal atomic.Int64 // rejected terminal run summaries
+	coalesced       atomic.Int64
+	snap            atomic.Pointer[Snapshot]
+	state           atomic.Pointer[FactoryState]
+	startedAt       time.Time
 
 	// State below is owned by the writer goroutine.
 	runs          map[string]*runState
@@ -184,6 +201,7 @@ type Writer struct {
 	failing       int64
 	lastErr       string
 	reportedDrops int64
+	reportedTerm  int64
 	stateDirty    bool
 	stateFailing  int64
 	providers     []ProviderEvent
@@ -241,7 +259,8 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		st:       st,
 		be:       be,
 		opts:     opts,
-		ch:       make(chan update, opts.QueueSize),
+		ch:       make(chan update, 2*opts.QueueSize),
+		reserve:  opts.QueueSize,
 		wake:     make(chan struct{}, 1),
 		done:     make(chan struct{}),
 		reserved: make(map[string]struct{}, len(ids)+len(runs)),
@@ -326,8 +345,20 @@ func (w *Writer) isReserved(id string) bool {
 // Update queues r as the complete new summary of its run, stamped with the
 // current UpdatedAt, together with an optional event (a zero event time
 // defaults to now). It never blocks: it returns false if the update was
-// dropped because the queue is full or the writer is closed. Because each
-// update replaces the whole summary, a dropped update loses only its event.
+// dropped because its queue is full or the writer is closed. Because each
+// update replaces the whole summary, a dropped running update loses only its
+// event.
+//
+// A finished summary (see RunSummary.Finished) is terminal: it is admitted
+// against a bounded reserve that running updates cannot fill, so only a full
+// reserve rejects it. Such a loss is counted in TelemetryHealth.DroppedUpdates
+// and reported by its own warning; the caller's outcome is unaffected. Once a
+// run has a terminal summary, later non-terminal updates and progress for it
+// are ignored.
+//
+// True means accepted, not persisted: the writer goroutine stores it later and
+// storage failures are counted in TelemetryHealth.StorageErrors. Close waits
+// for the writer to attempt every accepted update, not for it to succeed.
 func (w *Writer) Update(r RunSummary, ev *Event) bool {
 	now := w.opts.Now().UTC()
 	r.UpdatedAt = now
@@ -359,7 +390,7 @@ func (w *Writer) RecordProvider(e ProviderEvent) bool {
 }
 
 func (w *Writer) send(r RunSummary, ev *Event) bool {
-	return w.sendUpdate(update{sum: r, ev: ev})
+	return w.sendUpdate(update{sum: r, ev: ev, terminal: r.Finished()})
 }
 
 func (w *Writer) sendUpdate(u update) bool {
@@ -368,14 +399,46 @@ func (w *Writer) sendUpdate(u update) bool {
 	if w.closed {
 		return false
 	}
-	select {
-	case w.ch <- u:
+	if w.admit(u) {
 		return true
-	default:
+	}
+	if u.terminal {
+		w.droppedTerminal.Add(1)
+	} else {
 		w.dropped.Add(1)
-		w.signal()
+	}
+	w.signal()
+	return false
+}
+
+// admit enqueues u if its share of the queue has room. The counts cover every
+// accepted update until the writer dequeues it, so the channel, sized for both
+// shares, never fills and the send below cannot block.
+func (w *Writer) admit(u update) bool {
+	w.qmu.Lock()
+	defer w.qmu.Unlock()
+	n, limit := &w.ordinary, w.opts.QueueSize
+	if u.terminal {
+		n, limit = &w.terminal, w.reserve
+	}
+	if *n >= limit {
 		return false
 	}
+	*n++
+	w.ch <- u
+	return true
+}
+
+// dequeued releases the queue share held by u. Only the writer goroutine
+// calls it, right after receiving u.
+func (w *Writer) dequeued(u update) {
+	w.qmu.Lock()
+	if u.terminal {
+		w.terminal--
+	} else {
+		w.ordinary--
+	}
+	w.qmu.Unlock()
 }
 
 func (w *Writer) isClosed() bool {
@@ -433,10 +496,13 @@ func (w *Writer) State() (FactoryState, bool) {
 	return cloneState(*st), true
 }
 
-// Close stops accepting updates and heartbeats, waits for the writer to
-// persist everything already queued, publish a final snapshot and attempt
-// a stopped state.json, and returns ctx.Err() if ctx ends first. Callers
-// release the repository lock only after Close returns. Close is idempotent.
+// Close stops accepting updates and heartbeats, then waits for the writer to
+// attempt every update already accepted, terminal reserve included, publish a
+// final snapshot and attempt a stopped state.json. It waits for attempts, not
+// for storage to succeed; failures are counted in TelemetryHealth. It returns
+// ctx.Err() if ctx ends first, and the writer keeps draining in the background.
+// Callers release the repository lock only after Close returns. Close is
+// idempotent.
 func (w *Writer) Close(ctx context.Context) error {
 	w.mu.Lock()
 	if !w.closed {
@@ -470,6 +536,7 @@ func (w *Writer) loop() {
 		case u, ok := <-w.ch:
 			open = ok
 			if ok {
+				w.dequeued(u)
 				w.apply(u)
 			}
 		case <-w.wake:
@@ -490,7 +557,9 @@ func (w *Writer) loop() {
 		w.progress = make(map[string]progressUpdate)
 		w.progMu.Unlock()
 		for n := len(w.ch); n > 0; n-- {
-			w.apply(<-w.ch)
+			u := <-w.ch
+			w.dequeued(u)
+			w.apply(u)
 		}
 		w.applyProgress(pending)
 		w.reportDrops()
@@ -568,6 +637,12 @@ func (w *Writer) apply(u update) {
 		}
 		rs = &runState{}
 		w.runs[id] = rs
+	}
+	// A finished run never returns to running: a stale update accepted after
+	// its terminal summary must not resurrect it or count it twice.
+	if rs.sum.Finished() && !u.sum.Finished() {
+		w.warn(fmt.Errorf("telemetry: ignore running update for finished run %q", id))
+		return
 	}
 	// Progress fields belong to the writer; keep them while the run stays
 	// in the same stage and the update does not set its own.
@@ -668,11 +743,18 @@ func (w *Writer) storageOK() {
 	}
 }
 
+// reportDrops warns about rejected updates. Lost terminal summaries get their
+// own warning because, unlike a dropped running update, nothing later repairs
+// them.
 func (w *Writer) reportDrops() {
-	d := w.dropped.Load()
+	d, term := w.dropped.Load(), w.droppedTerminal.Load()
 	if d > w.reportedDrops {
 		w.warn(fmt.Errorf("telemetry queue full: dropped %d updates", d-w.reportedDrops))
 		w.reportedDrops = d
+	}
+	if term > w.reportedTerm {
+		w.warn(fmt.Errorf("telemetry terminal reserve full: lost %d final run summaries; those runs can stay running until a restart marks them interrupted", term-w.reportedTerm))
+		w.reportedTerm = term
 	}
 }
 
@@ -693,7 +775,7 @@ func (w *Writer) publish() {
 		Recent:      make([]RunSummary, len(w.recent)),
 		Aggregates:  w.agg,
 		Health: TelemetryHealth{
-			DroppedUpdates:    w.dropped.Load(),
+			DroppedUpdates:    w.dropped.Load() + w.droppedTerminal.Load(),
 			CoalescedProgress: w.coalesced.Load(),
 			StorageErrors:     w.storageErrors,
 			LastError:         w.lastErr,
