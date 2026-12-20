@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -309,6 +310,16 @@ type ReviewResumeLandedFix struct {
 	EscalationReason string `json:"escalation_reason,omitempty"`
 }
 
+// ReviewPreviousRepairedFix keeps the settled effects of the previous round
+// when a resumed review advances past a fix with conflict repairs. The new
+// round has its own effects. Only the exact landed tip can use this proof.
+type ReviewPreviousRepairedFix struct {
+	ReviewedSHA      string         `json:"reviewed_sha"`
+	FixSHA           string         `json:"fix_sha"`
+	ReviewBodySHA256 string         `json:"review_body_sha256"`
+	Effects          []ReviewEffect `json:"effects"`
+}
+
 // ReviewFinding is one structured finding of a validated verdict.
 type ReviewFinding struct {
 	File     string `json:"file,omitempty"`
@@ -385,6 +396,9 @@ type ReviewRecord struct {
 	// ResumeHandoff is set when a local fix adopts a proven technical stop.
 	// Each later decision must reprove it from fresh GitHub evidence.
 	ResumeHandoff *ReviewResumeHandoff `json:"resume_handoff,omitempty"`
+	// PreviousRepairedFix preserves the exact chain and comment identities
+	// behind a new review intent across restart.
+	PreviousRepairedFix *ReviewPreviousRepairedFix `json:"previous_repaired_fix,omitempty"`
 	// Coverage is the writer's claim about its records; see ReviewCoverage. It
 	// only ever lapses.
 	Coverage ReviewCoverage `json:"coverage,omitempty"`
@@ -592,6 +606,9 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	case errors.Is(err, ErrReviewRecordMissing):
 		if rec.Revision != 0 {
 			return ReviewRecord{}, fmt.Errorf("%w: no record exists for revision %d", ErrReviewRecordStale, rec.Revision)
+		}
+		if rec.PreviousRepairedFix != nil {
+			return ReviewRecord{}, fmt.Errorf("%w: a previous repaired fix requires an existing record", ErrReviewRecordInvalid)
 		}
 		if b := rec.ResumeHandoff; b != nil {
 			if b.LegacyFix == nil || rec.Phase != ReviewPhaseFix {
@@ -927,6 +944,22 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	if err := validateReviewEffects(rec.Effects, rec.Round); err != nil {
 		return err
 	}
+	if p := rec.PreviousRepairedFix; p != nil {
+		if rec.Round < 2 || rec.ResumeHandoff != nil || rec.Escalation != nil ||
+			!validReviewSHA(p.ReviewedSHA) || !validReviewSHA(p.FixSHA) || p.FixSHA == p.ReviewedSHA ||
+			len(p.ReviewBodySHA256) != 64 || !validReviewSHA(p.ReviewBodySHA256) ||
+			len(p.Effects) < 3 || p.Effects[len(p.Effects)-1].Target != rec.HeadSHA {
+			return errors.New("invalid previous repaired fix")
+		}
+		if err := validateReviewEffects(p.Effects, rec.Round-1); err != nil {
+			return err
+		}
+		for _, e := range p.Effects {
+			if e.State != ReviewEffectConfirmed || e.Kind != ReviewEffectPush && e.Kind != ReviewEffectComment {
+				return errors.New("a previous repaired fix needs settled push and review effects")
+			}
+		}
+	}
 	return validateReviewResumeHandoff(rec)
 }
 
@@ -1169,7 +1202,25 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 		return err
 	}
 	if next.Round != prev.Round {
+		if p := next.PreviousRepairedFix; p != nil {
+			if next.Round != prev.Round+1 || prev.Phase != ReviewPhasePush || next.Phase != ReviewPhaseReview ||
+				prev.ResumeHandoff != nil || prev.Escalation != nil || p.ReviewedSHA != prev.HeadSHA ||
+				p.FixSHA != prev.FixSHA || len(p.Effects) != len(prev.Effects) {
+				return errors.New("the next review must carry the previous repaired fix")
+			}
+			for i, old := range prev.Effects {
+				if i == len(prev.Effects)-1 && old.Kind == ReviewEffectPush && old.State == ReviewEffectPending {
+					old.State = ReviewEffectConfirmed
+				}
+				if p.Effects[i] != old {
+					return errors.New("a carried effect changed")
+				}
+			}
+		}
 		return nil
+	}
+	if !reflect.DeepEqual(prev.PreviousRepairedFix, next.PreviousRepairedFix) {
+		return errors.New("the previous repaired fix changed within the round")
 	}
 	if prev.Escalation != nil && (next.Escalation == nil || *next.Escalation != *prev.Escalation) {
 		return errors.New("the escalation of the round cannot change")
@@ -1267,6 +1318,11 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 		rec.Verdict = &v
 	}
 	rec.Effects = append([]ReviewEffect(nil), rec.Effects...)
+	if rec.PreviousRepairedFix != nil {
+		p := *rec.PreviousRepairedFix
+		p.Effects = slices.Clone(p.Effects)
+		rec.PreviousRepairedFix = &p
+	}
 	if rec.Escalation != nil {
 		e := *rec.Escalation
 		rec.Escalation = &e

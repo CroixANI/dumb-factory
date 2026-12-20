@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -330,6 +331,7 @@ func sameResumeStep(a, b ResumeDecision) bool {
 	if a.Action != b.Action || a.Round != b.Round || a.MaxRounds != b.MaxRounds || a.RecordedMax != b.RecordedMax ||
 		!strings.EqualFold(a.HeadSHA, b.HeadSHA) || !strings.EqualFold(a.FixSHA, b.FixSHA) ||
 		a.Provider != b.Provider || a.Model != b.Model || a.reviewCommentID != b.reviewCommentID ||
+		!slices.Equal(a.repairedFix, b.repairedFix) ||
 		a.Legacy != b.Legacy || !reflect.DeepEqual(a.Review, b.Review) {
 		return false
 	}

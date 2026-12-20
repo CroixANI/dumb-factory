@@ -99,6 +99,9 @@ type ResumeDecision struct {
 	// reviewCommentID binds a record-backed Fix to the exact posted review,
 	// including when fresh readback is the first confirmation of the comment.
 	reviewCommentID string
+	// repairedFix binds a local step to the ordered proof, including after
+	// the checkpoint confirms an intent or starts the next round.
+	repairedFix []store.ReviewEffect
 	// Legacy is true when the original handoff was proven by legacy host
 	// comments, including after the fix checkpoint binds them.
 	Legacy bool
@@ -554,6 +557,17 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds an escalation marker for the next review")
 	}
 	d := ResumeDecision{Round: rec.Round, MaxRounds: min(rec.MaxRounds, in.ConfiguredMaxRounds), RecordedMax: rec.MaxRounds, HeadSHA: head}
+	proveRepairedFix := func(id string) error {
+		if !hasRecordedRepair(rec) || rec.Escalation != nil || rec.ResumeHandoff != nil {
+			return nil
+		}
+		effects, review, err := repairedFixEffects(rec, head, id)
+		if err != nil {
+			return err
+		}
+		d.repairedFix = effects
+		return checkRepairedFixHistory(in, rec, effects, review)
+	}
 	// unreviewed refuses a review of heads that the fresh history already shows
 	// reviewed: the record is then older than the comments, and reviewing again
 	// would post the round twice.
@@ -606,6 +620,15 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		if err := unreviewed(rec.HeadSHA, head); err != nil {
 			return ResumeDecision{}, err
 		}
+		if rec.PreviousRepairedFix != nil {
+			if head != rec.HeadSHA || escalationMarkerShown(in.History, rec.Repository, rec.PR, head, rec.Round) {
+				return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the next review is no longer at its verified repair tip without an escalation")
+			}
+			d.repairedFix, err = reproveRepairedFix(in, rec)
+			if err != nil {
+				return ResumeDecision{}, err
+			}
+		}
 		if escalation == "" && rec.ResumeHandoff == nil && hasRecordedPush(rec) {
 			if err := checkRepairedReviewHistory(in, rec, head, reviewKey); err != nil {
 				return ResumeDecision{}, err
@@ -645,6 +668,9 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			return step(ResumeActionPromote, 0)
 		}
 		d.reviewCommentID = id
+		if err := proveRepairedFix(id); err != nil {
+			return ResumeDecision{}, err
+		}
 		return step(ResumeActionFix, rec.Round+1)
 
 	case store.ReviewPhaseFix:
@@ -653,10 +679,17 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			return ResumeDecision{}, err
 		}
 		d.reviewCommentID = id
+		if err := proveRepairedFix(id); err != nil {
+			return ResumeDecision{}, err
+		}
 		return step(ResumeActionFix, rec.Round+1)
 
 	case store.ReviewPhasePush:
-		if _, err := reviewPublished(in, rec, reviewKey, true); err != nil {
+		id, err := reviewPublished(in, rec, reviewKey, true)
+		if err != nil {
+			return ResumeDecision{}, err
+		}
+		if err := proveRepairedFix(id); err != nil {
 			return ResumeDecision{}, err
 		}
 		fix := later
@@ -675,7 +708,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			// The next round's start will check its own escalation history.
 			// Apply that gate before replacing the previous round as well.
 			if competingEscalation(in.History, c.Evidence.Viewer, d.Round, "") ||
-				rec.ResumeHandoff != nil && escalationMarkerShown(in.History, rec.Repository, rec.PR, head, d.Round) {
+				(rec.ResumeHandoff != nil || len(d.repairedFix) > 0) && escalationMarkerShown(in.History, rec.Repository, rec.PR, head, d.Round) {
 				return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history already holds an escalation of the next round")
 			}
 			return step(ResumeActionReview, d.Round)
