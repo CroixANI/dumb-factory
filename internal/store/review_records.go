@@ -393,7 +393,7 @@ type ReviewRecord struct {
 	// fixed within the round: a later save keeps it, and the next round starts
 	// without one.
 	Escalation *ReviewEscalation `json:"escalation,omitempty"`
-	// ResumeHandoff is set when a local fix adopts a proven technical stop.
+	// ResumeHandoff is set when a local step adopts a proven technical stop.
 	// Each later decision must reprove it from fresh GitHub evidence.
 	ResumeHandoff *ReviewResumeHandoff `json:"resume_handoff,omitempty"`
 	// PreviousRepairedFix preserves the exact chain and comment identities
@@ -945,7 +945,7 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 		return err
 	}
 	if p := rec.PreviousRepairedFix; p != nil {
-		if rec.Round < 2 || rec.ResumeHandoff != nil || rec.Escalation != nil ||
+		if rec.Round < 2 || rec.Escalation != nil ||
 			!validReviewSHA(p.ReviewedSHA) || !validReviewSHA(p.FixSHA) || p.FixSHA == p.ReviewedSHA ||
 			len(p.ReviewBodySHA256) != 64 || !validReviewSHA(p.ReviewBodySHA256) ||
 			len(p.Effects) < 3 || p.Effects[len(p.Effects)-1].Target != rec.HeadSHA {
@@ -973,6 +973,14 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 			return errors.New("resume handoff ID is empty, too long or has unsupported characters")
 		}
 	}
+	if p := rec.PreviousRepairedFix; p != nil {
+		if b.LandedFix == nil || b.LegacyFix != nil {
+			return errors.New("a carried repaired handoff requires a landed record-backed fix")
+		}
+		if err := validateLandedRepairedHandoff(rec, p); err != nil {
+			return err
+		}
+	}
 	if landed := b.LandedFix; landed != nil {
 		switch {
 		case rec.Round < 2 || rec.HeadSHA != landed.FixSHA || !validReviewSHA(landed.ReviewedSHA) || landed.ReviewedSHA == rec.HeadSHA:
@@ -995,35 +1003,7 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 	if b.LegacyFix != nil {
 		return validateLegacyResumeFix(rec)
 	}
-	if rec.Escalation == nil || rec.Escalation.Kind != ReviewEscalationTechnical ||
-		rec.Phase != ReviewPhaseFix && rec.Phase != ReviewPhasePush || rec.Round >= rec.MaxRounds {
-		return errors.New("resume handoff requires a technical escalation and a fix with a round left")
-	}
-	n := 3
-	if rec.Phase == ReviewPhasePush {
-		n++
-	}
-	if len(rec.Effects) != n {
-		return errors.New("resume handoff requires the original comments and label, and only its fix push in the push phase")
-	}
-	review, escalation, label := rec.Effects[0], rec.Effects[1], rec.Effects[2]
-	for _, e := range rec.Effects[:3] {
-		if e.HeadSHA != rec.HeadSHA || e.State != ReviewEffectConfirmed {
-			return errors.New("resume handoff requires confirmed effects at the original head")
-		}
-	}
-	if review.Kind != ReviewEffectComment || escalation.Kind != ReviewEffectComment ||
-		review.CommentID == b.EscalationCommentID || escalation.CommentID != b.EscalationCommentID ||
-		label.Kind != ReviewEffectLabel || label.Target != "automation-stopped" {
-		return errors.New("resume handoff effects do not match the original stop")
-	}
-	if rec.Phase == ReviewPhasePush {
-		push := rec.Effects[3]
-		if push.Kind != ReviewEffectPush || push.HeadSHA != rec.HeadSHA || push.Target != rec.FixSHA || push.State == ReviewEffectAbsent {
-			return errors.New("resume handoff push does not match the intended fix")
-		}
-	}
-	return nil
+	return validateBoundReviewStop(rec)
 }
 
 func validateLegacyResumeFix(rec ReviewRecord) error {
@@ -1204,12 +1184,23 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 	if next.Round != prev.Round {
 		if p := next.PreviousRepairedFix; p != nil {
 			if next.Round != prev.Round+1 || prev.Phase != ReviewPhasePush || next.Phase != ReviewPhaseReview ||
-				prev.ResumeHandoff != nil || prev.Escalation != nil || p.ReviewedSHA != prev.HeadSHA ||
-				p.FixSHA != prev.FixSHA || len(p.Effects) != len(prev.Effects) {
+				p.ReviewedSHA != prev.HeadSHA || p.FixSHA != prev.FixSHA {
 				return errors.New("the next review must carry the previous repaired fix")
 			}
-			for i, old := range prev.Effects {
-				if i == len(prev.Effects)-1 && old.Kind == ReviewEffectPush && old.State == ReviewEffectPending {
+			effects := prev.Effects
+			switch {
+			case prev.ResumeHandoff != nil && prev.ResumeHandoff.LegacyFix == nil && next.ResumeHandoff != nil:
+				// The handoff binding carries these two effects separately.
+				n := len(effects)
+				effects = append(slices.Clone(effects[:n-3]), effects[n-1])
+			case prev.ResumeHandoff != nil || prev.Escalation != nil || next.ResumeHandoff != nil:
+				return errors.New("the repaired fix must keep its original handoff")
+			}
+			if len(p.Effects) != len(effects) {
+				return errors.New("the next review must carry every effect of the repaired fix")
+			}
+			for i, old := range effects {
+				if i == len(effects)-1 && old.Kind == ReviewEffectPush && old.State == ReviewEffectPending {
 					old.State = ReviewEffectConfirmed
 				}
 				if p.Effects[i] != old {
@@ -1275,10 +1266,14 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 			landed.ReviewedSHA != prev.HeadSHA || landed.FixSHA != prev.FixSHA {
 			return errors.New("landed resume fix must advance the bound push to the next review")
 		}
-		if after.LegacyFix == nil && (!prev.ReconciliationCandidate() || !next.ReconciliationCandidate() ||
-			landed.ReviewCommentID != prev.Effects[0].CommentID || landed.EscalationReason != prev.Escalation.Reason ||
-			prev.Effects[3].Key != "push:"+prev.HeadSHA+":"+prev.FixSHA) {
-			return errors.New("landed resume fix must advance the bound push to the next review")
+		if after.LegacyFix == nil {
+			n := len(prev.Effects)
+			if !prev.ReconciliationCandidate() || !next.ReconciliationCandidate() ||
+				landed.ReviewCommentID != prev.Effects[n-4].CommentID || landed.EscalationReason != prev.Escalation.Reason ||
+				prev.Effects[n-1].Key != "push:"+prev.HeadSHA+":"+prev.FixSHA ||
+				(n > 4) != (next.PreviousRepairedFix != nil) {
+				return errors.New("landed resume fix must carry the bound push and its repair evidence into the next review")
+			}
 		}
 		return nil
 	}
@@ -1290,6 +1285,12 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 		}
 		return nil
 	}
+	if next.Phase == ReviewPhaseReview || next.Phase == ReviewPhaseVerdict {
+		return checkBoundReviewerStopTransition(prev, next)
+	}
+	if before != nil && (prev.Phase == ReviewPhaseReview || prev.Phase == ReviewPhaseVerdict) {
+		return errors.New("a bound reviewer stop can only record its local verdict")
+	}
 	if prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
 		!sameReviewVerdict(prev.Verdict, next.Verdict) {
 		return errors.New("resume handoff must keep the original head, round, budget and verdict")
@@ -1300,7 +1301,7 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 			!slices.Equal(prev.Effects, next.Effects) {
 			return errors.New("resume handoff can only be adopted at the start of the recorded fix")
 		}
-	} else if prev.Phase == ReviewPhaseFix && next.Phase == ReviewPhasePush && next.Effects[3].State != ReviewEffectPending {
+	} else if prev.Phase == ReviewPhaseFix && next.Phase == ReviewPhasePush && next.Effects[len(next.Effects)-1].State != ReviewEffectPending {
 		return errors.New("a new resume fix push starts pending")
 	}
 	return nil

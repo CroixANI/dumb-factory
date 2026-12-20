@@ -1006,9 +1006,9 @@ func TestDecideResumeRefusesSupersededOrCompetedApprovals(t *testing.T) {
 	})
 }
 
-// TestDecideResumeAfterRecordedPushesOfAHeldHandoff: the proven technical
-// handoff of the escalation head stays valid when the remote head moved only by
-// the factory's own recorded pushes and nothing else happened since.
+// The original handoff stays valid when the remote reaches an explained fix
+// head. A repair after a failed push is outside the ordinary writer's order:
+// it exits on the push failure before entering the next conflict gate.
 func TestDecideResumeAfterRecordedPushesOfAHeldHandoff(t *testing.T) {
 	held := func(reason escalationReason, effects ...store.ReviewEffect) func(*testing.T) ResumeInput {
 		return func(t *testing.T) ResumeInput {
@@ -1024,7 +1024,7 @@ func TestDecideResumeAfterRecordedPushesOfAHeldHandoff(t *testing.T) {
 	runDecisionCases(t, []decisionCase{
 		{name: "restart after the fix push landed, confirmed", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: toFix, want: step(ResumeActionReview, 2, 3, decF, "")},
 		{name: "restart after the fix push landed, unconfirmed", base: held(pushFailed, push(store.ReviewEffectPending)), mutate: toFix, want: step(ResumeActionReview, 2, 3, decF, "")},
-		{name: "fix and a conflict repair after it", base: held(pushFailed, push(store.ReviewEffectConfirmed), repairEffect(1, decF, decG, store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) { moveHead(in, decG) }, want: step(ResumeActionReview, 2, 3, decG, "")},
+		{name: "unsupported repair after a failed fix push", base: held(pushFailed, push(store.ReviewEffectConfirmed), repairEffect(1, decF, decG, store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) { moveHead(in, decG) }, code: ResumeRefusedRecord},
 		{name: "push not landed stays refused", base: held(pushFailed, push(store.ReviewEffectPending)), code: ResumeRefusedHandoff, detail: "not proven"},
 		{name: "foreign commit beyond the fix", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) { moveHead(in, decB) }, code: ResumeRefusedForeign},
 		{name: "remote at a commit that is no recorded push", base: held(pushFailed, push(store.ReviewEffectConfirmed)), mutate: func(in *ResumeInput) { moveHead(in, decG) }, code: ResumeRefusedForeign},

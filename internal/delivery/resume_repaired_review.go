@@ -179,7 +179,69 @@ func repairPrefix(rec store.ReviewRecord, effects []store.ReviewEffect) store.Re
 	return rec
 }
 
-func checkRepairedFixHistory(in ResumeInput, rec store.ReviewRecord, effects []store.ReviewEffect, review int) error {
+// repairedHandoffRecord separates the ordinary stop's two confirmed effects
+// from the repair and review evidence. A resumed Developer may add one push,
+// after the stop. The original loop exits at escalation, so no later repair
+// belongs to this shape.
+func repairedHandoffRecord(rec store.ReviewRecord, escalationID string) (store.ReviewRecord, error) {
+	refuse := func() (store.ReviewRecord, error) {
+		return store.ReviewRecord{}, resumeRefuse(ResumeRefusedRecord, "the repaired handoff does not match a verified reviewer or Developer stop")
+	}
+	if rec.Escalation == nil || rec.Escalation.Kind != store.ReviewEscalationTechnical || escalationID == "" {
+		return refuse()
+	}
+	end := len(rec.Effects)
+	if rec.Phase == store.ReviewPhasePush {
+		end--
+	}
+	if end < 3 || !technicalStopEffects(rec, escalationID, rec.Effects[end-2], rec.Effects[end-1]) {
+		return refuse()
+	}
+	projected := rec
+	projected.Escalation, projected.ResumeHandoff = nil, nil
+	switch escalationReason(rec.Escalation.Reason) {
+	case reviewerFailed:
+		if rec.Phase != store.ReviewPhaseReview && (rec.Phase != store.ReviewPhaseVerdict || rec.ResumeHandoff == nil) {
+			return refuse()
+		}
+		projected = repairPrefix(projected, rec.Effects[:end-2])
+	case fixFailed, fixIncomplete, wrongFixBranch:
+		// The stop records the original reviewed head and findings. The
+		// reported branch and any work on it are never part of the proof.
+		if rec.Phase != store.ReviewPhaseFix && (rec.Phase != store.ReviewPhasePush || rec.ResumeHandoff == nil) || end < 4 {
+			return refuse()
+		}
+		tail := rec
+		tail.Effects = rec.Effects[end-3:]
+		if !technicalHandoffFix(tail, escalationID) {
+			return refuse()
+		}
+		projected.Effects = append(slices.Clone(rec.Effects[:end-2]), rec.Effects[end:]...)
+	default:
+		return refuse()
+	}
+	if !hasRecordedRepair(projected) {
+		return refuse()
+	}
+	return projected, nil
+}
+
+func checkRepairedReviewHandoff(in ResumeInput, rec store.ReviewRecord, escalation string) error {
+	if _, err := repairedReviewIntent(rec, rec.HeadSHA); err != nil {
+		return err
+	}
+	last, err := carriedRepairReviews(in, rec)
+	if err != nil {
+		return err
+	}
+	if supersededReview(in.History, in.Candidate.Evidence.Viewer, last.ID) ||
+		reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, "") {
+		return resumeRefuse(ResumeRefusedUnsettled, "the history already shows a competing review of the repaired round")
+	}
+	return checkRepairEscalations(in, rec, rec.Effects, escalation)
+}
+
+func checkRepairedFixHistory(in ResumeInput, rec store.ReviewRecord, effects []store.ReviewEffect, review int, escalation string) error {
 	last, err := carriedRepairReviews(in, repairPrefix(rec, effects[:review]))
 	if err != nil {
 		return err
@@ -193,9 +255,20 @@ func checkRepairedFixHistory(in ResumeInput, rec store.ReviewRecord, effects []s
 			return resumeRefuse(ResumeRefusedUnsettled, "the history already shows a review of an intermediate fix or repair head")
 		}
 	}
+	if escalation != "" && rec.FixSHA != "" && reviewShown(in.History, rec.Repository, rec.PR, rec.FixSHA, "") {
+		return resumeRefuse(ResumeRefusedUnsettled, "the history already shows a review of the resumed fix")
+	}
+	return checkRepairEscalations(in, rec, effects, escalation)
+}
+
+func checkRepairEscalations(in ResumeInput, rec store.ReviewRecord, effects []store.ReviewEffect, allowed string) error {
+	h := in.History
+	if allowed != "" {
+		h.Comments = slices.DeleteFunc(slices.Clone(h.Comments), func(c github.PRComment) bool { return c.ID == allowed })
+	}
 	for _, e := range effects {
-		if escalationMarkerShown(in.History, rec.Repository, rec.PR, e.HeadSHA, rec.Round) ||
-			e.Kind == store.ReviewEffectPush && escalationMarkerShown(in.History, rec.Repository, rec.PR, e.Target, rec.Round) {
+		if escalationMarkerShown(h, rec.Repository, rec.PR, e.HeadSHA, rec.Round) ||
+			e.Kind == store.ReviewEffectPush && escalationMarkerShown(h, rec.Repository, rec.PR, e.Target, rec.Round) {
 			return resumeRefuse(ResumeRefusedUnsettled, "the history shows an unaccounted escalation of the repaired round")
 		}
 	}
@@ -205,9 +278,10 @@ func checkRepairedFixHistory(in ResumeInput, rec store.ReviewRecord, effects []s
 // reproveRepairedFix restores just the previous round's proof for the next
 // review. It checks the stored comment body by digest and still requires its
 // original ID, marker, author and position in the fresh history.
-func reproveRepairedFix(in ResumeInput, rec store.ReviewRecord) ([]store.ReviewEffect, error) {
+func reproveRepairedFix(in ResumeInput, rec store.ReviewRecord, escalation string) ([]store.ReviewEffect, error) {
 	p := rec.PreviousRepairedFix
 	tip := rec.HeadSHA
+	rec.ResumeHandoff = nil
 	rec.Round--
 	rec.HeadSHA, rec.FixSHA, rec.Effects, rec.Phase = p.ReviewedSHA, p.FixSHA, p.Effects, store.ReviewPhasePush
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
@@ -222,7 +296,7 @@ func reproveRepairedFix(in ResumeInput, rec store.ReviewRecord) ([]store.ReviewE
 		id, err := FindReviewMarker(in.History, in.Candidate.Evidence.Viewer, m, c.Body)
 		if err != nil || reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, id) ||
 			supersededReview(in.History, in.Candidate.Evidence.Viewer, id) ||
-			competingEscalation(in.History, in.Candidate.Evidence.Viewer, rec.Round, "") {
+			competingEscalation(in.History, in.Candidate.Evidence.Viewer, rec.Round, escalation) {
 			break
 		}
 		effects, i, err := repairedFixEffects(rec, tip, id)
@@ -232,7 +306,7 @@ func reproveRepairedFix(in ResumeInput, rec store.ReviewRecord) ([]store.ReviewE
 		if !slices.Equal(effects, p.Effects) || !hasRecordedRepair(rec) || tip == rec.HeadSHA {
 			return nil, resumeRefuse(ResumeRefusedUnsettled, "the previous repaired fix is not settled at its final tip")
 		}
-		return effects, checkRepairedFixHistory(in, rec, effects, i)
+		return effects, checkRepairedFixHistory(in, rec, effects, i, escalation)
 	}
 	return nil, resumeRefuse(ResumeRefusedUnsettled, "the previous request for changes is missing, changed or superseded")
 }

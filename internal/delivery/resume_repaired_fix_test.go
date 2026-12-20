@@ -25,15 +25,27 @@ const (
 	stopAfterPendingPush
 	stopBeforePendingPushLands
 	stopAtHeldFix
+	stopAtHeldIncompleteFix
+	stopAtHeldWrongFixBranch
 	stopAtHeldReview
 	stopAtHeldGate
 )
+
+const unexpectedFixBranch = "unexpected-fix"
 
 // ordinaryRepairedFix runs the ordinary loop through one repair per prior
 // approval, then (when requested) through the fix and the next conflict gate.
 func ordinaryRepairedFix(t *testing.T, approvals, after int, stop repairedFixStop) *ckEnv {
 	t.Helper()
+	return ordinaryRepairedFixAtRound(t, 1, approvals, after, stop).ckEnv
+}
+
+func ordinaryRepairedFixAtRound(t *testing.T, round, approvals, after int, stop repairedFixStop) *ordinaryRepairFixture {
+	t.Helper()
 	reviewer := &fakeReviewer{}
+	for i := 1; i < round; i++ {
+		reviewer.results = append(reviewer.results, requestChanges())
+	}
 	for i := 0; i < approvals; i++ {
 		reviewer.results = append(reviewer.results, approve())
 	}
@@ -49,20 +61,34 @@ func ordinaryRepairedFix(t *testing.T, approvals, after int, stop repairedFixSto
 	l.checkoutHead = func(context.Context, string, string, string) (string, error) {
 		return gitFixture(t, k.dir, "rev-parse", "HEAD"), nil
 	}
-	developer.onCall = func() { commitFix(t, k.dir, "ordinary-fix.txt") }
-	switch stop {
-	case stopAtFix:
-		developer.err = context.Canceled
-	case stopAtHeldFix:
-		developer.err = errors.New("ordinary Developer failed")
-	case stopAtHeldReview:
-		reviewer.errs = make([]error, approvals+1)
-		reviewer.errs[approvals] = errors.New("ordinary reviewer failed")
+	developer.onCall = func() {
+		if developer.calls < round {
+			commitFix(t, k.dir, "earlier-fix.txt")
+			return
+		}
+		switch stop {
+		case stopAtFix:
+			developer.err = context.Canceled
+		case stopAtHeldFix:
+			developer.err = errors.New("ordinary Developer failed")
+		case stopAtHeldIncompleteFix:
+			developer.result.Status = "failed"
+		case stopAtHeldWrongFixBranch:
+			gitFixture(t, k.dir, "switch", "-q", "-c", unexpectedFixBranch)
+			commitFix(t, k.dir, "wrong-branch.txt")
+			developer.result.Branch = strPtr(unexpectedFixBranch)
+			return
+		}
+		commitFix(t, k.dir, "ordinary-fix.txt")
+	}
+	if stop == stopAtHeldReview {
+		reviewer.errs = make([]error, round+approvals)
+		reviewer.errs[round+approvals-1] = errors.New("ordinary reviewer failed")
 	}
 	comment := l.comment
 	l.comment = func(ctx context.Context, repo, url, body string) error {
 		err := comment(ctx, repo, url, body)
-		if stop == stopAtReviewComment && len(k.e.gh.comments) == approvals+1 {
+		if stop == stopAtReviewComment && len(k.e.gh.comments) == round+approvals {
 			cancel()
 			return ctx.Err()
 		}
@@ -87,15 +113,15 @@ func ordinaryRepairedFix(t *testing.T, approvals, after int, stop repairedFixSto
 			// Fail the refreshed merge check at the new head, before round 2.
 			return git.MergeCheck{}, git.ErrMergeCheck
 		}
-		k.host.conflicts[head] = repairs < min(approvals, reviewer.calls) ||
-			developer.calls > 0 && repairs < approvals+after
+		started := min(approvals, reviewer.calls-(round-1))
+		k.host.conflicts[head] = repairs < started || developer.calls >= round && repairs < approvals+after
 		return check(ctx, dir, head)
 	}
 	push := r.push
 	l.push = func(ctx context.Context, repo, dir, branch, head string, logger *slog.Logger) (string, error) {
 		pushed, err := push(ctx, repo, dir, branch, head, logger)
 		k.host.head = pushed
-		if after == 0 {
+		if developer.calls == round && after == 0 {
 			cancel()
 			if stop == stopAfterPendingPush {
 				return "", ctx.Err()
@@ -104,7 +130,7 @@ func ordinaryRepairedFix(t *testing.T, approvals, after int, stop repairedFixSto
 		return pushed, err
 	}
 	r.push = func(ctx context.Context, repo, dir, branch, head string, logger *slog.Logger) (string, error) {
-		last := developer.calls > 0 && len(k.host.coderPrompts) == approvals+after
+		last := developer.calls >= round && len(k.host.coderPrompts) == approvals+after
 		if last && stop == stopBeforePendingPushLands {
 			cancel()
 			return "", ctx.Err()
@@ -130,7 +156,7 @@ func ordinaryRepairedFix(t *testing.T, approvals, after int, stop repairedFixSto
 		k.f.head != k.e.gh.head || k.f.head == k.gh.initialHead {
 		t.Fatalf("unexpected ordinary writer state: %+v", k.record())
 	}
-	return k.ckEnv
+	return k
 }
 
 func TestResumeFixAfterOrdinaryRepair(t *testing.T) {
@@ -206,7 +232,7 @@ func TestResumeNextReviewAfterOrdinaryRepairedFix(t *testing.T) {
 			k.authorize()
 			before, d := k.record(), k.az.Decision
 			if before.Phase != store.ReviewPhasePush || d.Action != ResumeActionReview || d.HeadSHA != k.f.head ||
-				d.Round != 2 || d.MaxRounds != 2 || d.RecordedMax != 3 || d.Review != nil || len(d.repairedFix) != 2*tc.before+2+tc.after {
+				d.Round != 2 || d.MaxRounds != 2 || d.RecordedMax != 3 || d.Review != nil || len(d.repairEffects) != 2*tc.before+2+tc.after {
 				t.Fatalf("next review = %+v from %+v", d, before)
 			}
 			k.f.step.WaitProvider = nil
@@ -409,6 +435,7 @@ func TestOrdinaryRepairHandoffReachability(t *testing.T) {
 	}{
 		{"technical stop after repaired round start", stopAtHeldReview, 0, store.ReviewPhaseReview, ResumeActionReview},
 		{"technical fix failure at repaired head", stopAtHeldFix, 0, store.ReviewPhaseFix, ResumeActionFix},
+		{"unsuccessful fix at repaired head", stopAtHeldIncompleteFix, 0, store.ReviewPhaseFix, ResumeActionFix},
 		{"technical gate failure after fix and repair before round start", stopAtHeldGate, 1, store.ReviewPhasePush, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -432,12 +459,12 @@ func TestOrdinaryRepairHandoffReachability(t *testing.T) {
 					before.Escalation == nil || before.Escalation.Kind != store.ReviewEscalationTechnical {
 					t.Fatalf("expected a proven handoff and a local decision, got %+v, %v", az.Decision, err)
 				}
-				if _, err := a.RecordCheckpoint(az); !errors.Is(err, ErrResumeRecordUnsupported) {
-					t.Fatalf("unsupported repaired handoff reached a checkpoint: %v", err)
+				if _, err := a.RecordCheckpoint(az); err != nil {
+					t.Fatalf("proven repaired handoff could not checkpoint: %v", err)
 				}
 			}
 			if !reflect.DeepEqual(before, k.record()) {
-				t.Fatal("held refusal changed the record")
+				t.Fatal("authorization changed the record")
 			}
 		})
 	}
@@ -522,7 +549,7 @@ func TestCheckpointRepairedFixRequiresLandedHeadForNextReview(t *testing.T) {
 	in.Record.Effects = append([]store.ReviewEffect{repairEffect(1, decB, decA, store.ReviewEffectConfirmed)}, in.Record.Effects...)
 	push, err := DecideResume(in)
 	if err != nil || push.Action != ResumeActionPushFix || push.HeadSHA != decA || push.FixSHA != decF ||
-		len(push.repairedFix) != 3 || push.repairedFix[2].State != store.ReviewEffectPending {
+		len(push.repairEffects) != 3 || push.repairEffects[2].State != store.ReviewEffectPending {
 		t.Fatalf("pending fix should still select PushFix: %+v, %v", push, err)
 	}
 	inconsistent := push
