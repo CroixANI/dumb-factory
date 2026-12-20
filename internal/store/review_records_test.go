@@ -73,7 +73,7 @@ func mustSave(t *testing.T, recs *ReviewRecords, rec ReviewRecord) ReviewRecord 
 }
 
 func TestReviewResumeHandoffIsAdoptedAndImmutable(t *testing.T) {
-	_, recs := openRecords(t, t.TempDir(), "o", "r")
+	lock, recs := openRecords(t, t.TempDir(), "o", "r")
 	rec := baseRecord(7)
 	rec.Phase, rec.Verdict, rec.Coverage = ReviewPhaseFix, requestChanges(), ReviewCoverageIntentsV1
 	rec.Escalation = &ReviewEscalation{Kind: ReviewEscalationTechnical, Reason: "fix failed"}
@@ -96,7 +96,7 @@ func TestReviewResumeHandoffIsAdoptedAndImmutable(t *testing.T) {
 	rec.ResumeHandoff = &binding
 	toPush := func(rec ReviewRecord) ReviewRecord {
 		rec.Phase, rec.FixSHA = ReviewPhasePush, testSHA2
-		rec.Effects = append(rec.Effects, ReviewEffect{Key: "push", Kind: ReviewEffectPush, State: ReviewEffectPending,
+		rec.Effects = append(rec.Effects, ReviewEffect{Key: "push:" + testSHA1 + ":" + testSHA2, Kind: ReviewEffectPush, State: ReviewEffectPending,
 			Round: 1, HeadSHA: testSHA1, Target: testSHA2})
 		return rec
 	}
@@ -131,6 +131,75 @@ func TestReviewResumeHandoffIsAdoptedAndImmutable(t *testing.T) {
 	got, err := recs.Load(push.PR)
 	if err != nil || !reflect.DeepEqual(got, push) {
 		t.Fatalf("Load = %+v, %v, want %+v", got, err, push)
+	}
+
+	start := cloneReviewRecord(push)
+	start.HeadSHA, start.Round, start.Phase = testSHA2, 2, ReviewPhaseReview
+	start.Verdict, start.FixSHA, start.Effects, start.Escalation = nil, "", nil, nil
+	start.ResumeHandoff.LandedFix = &ReviewResumeLandedFix{
+		ReviewedSHA: testSHA1, FixSHA: testSHA2, ReviewCommentID: "IC_1",
+		ReviewBodySHA256: strings.Repeat("c", 64), EscalationReason: push.Escalation.Reason,
+	}
+	for _, change := range []func(*ReviewRecord){
+		func(r *ReviewRecord) { r.Round++ },
+		func(r *ReviewRecord) { r.MaxRounds-- },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewedSHA = strings.Repeat("d", 40) },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewCommentID = "IC_other" },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.EscalationReason = "other" },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewBodySHA256 = testSHA1 },
+		func(r *ReviewRecord) { r.Coverage = ReviewCoverageLapsed },
+		func(r *ReviewRecord) { r.Phase, r.Verdict = ReviewPhaseVerdict, approval() },
+	} {
+		changed := cloneReviewRecord(start)
+		change(&changed)
+		invalid(changed)
+	}
+	saved := mustSave(t, recs, start)
+	start.ResumeHandoff.LandedFix.ReviewCommentID = "IC_changed"
+	if got := saved.ResumeHandoff.LandedFix.ReviewCommentID; got != "IC_1" {
+		t.Errorf("saved binding aliases its landed fix input: %q", got)
+	}
+	for _, change := range []func(*ReviewRecord){
+		func(r *ReviewRecord) { r.ResumeHandoff = nil },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix = nil },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewBodySHA256 = strings.Repeat("d", 64) },
+		func(r *ReviewRecord) { r.ResumeHandoff.LabelEventID = "LE_other" },
+		func(r *ReviewRecord) { r.Round++ },
+		func(r *ReviewRecord) {
+			r.HeadSHA = strings.Repeat("d", 40)
+			r.ResumeHandoff.LandedFix.FixSHA = r.HeadSHA
+		},
+		func(r *ReviewRecord) {
+			r.Effects = []ReviewEffect{{Key: "next", Kind: ReviewEffectComment, State: ReviewEffectAbsent, Round: 2, HeadSHA: r.HeadSHA}}
+		},
+	} {
+		changed := cloneReviewRecord(saved)
+		change(&changed)
+		invalid(changed)
+	}
+	saved.Phase, saved.Verdict = ReviewPhaseVerdict, approval()
+	saved = mustSave(t, recs, saved)
+	got, err = recs.Load(saved.PR)
+	if err != nil || !reflect.DeepEqual(got, saved) {
+		t.Fatalf("Load verdict = %+v, %v, want %+v", got, err, saved)
+	}
+	changed := cloneReviewRecord(saved)
+	changed.Verdict.Summary = "different verdict"
+	invalid(changed)
+	changed = cloneReviewRecord(saved)
+	changed.ResumeHandoff.LandedFix.FixSHA = testSHA1
+	data, err := json.Marshal(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(recordFile(lock, got.PR), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := recs.Load(got.PR); !errors.Is(err, ErrReviewRecordCorrupt) {
+		t.Fatalf("Load after corruption = %v", err)
+	}
+	if _, err := recs.Save(got); !errors.Is(err, ErrReviewRecordCorrupt) {
+		t.Fatalf("Save over corrupt record = %v", err)
 	}
 }
 

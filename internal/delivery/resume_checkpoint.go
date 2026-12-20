@@ -76,16 +76,16 @@ type ResumeRecordStore interface {
 //     without running the coder again. Under a proven record-backed technical
 //     hold, StepStarted also binds the original escalation comment and label
 //     event IDs. The push itself is not made.
-//   - Next Review after a fix push, without a hold or escalation: the previous
-//     round must contain only its confirmed review comment and the exact fix
-//     push. Fresh authorization verifies the comment and the remote fix SHA,
-//     which also settles a pending push to that SHA. StepStarted saves the new
-//     round, dropping the settled effects and clearing the old verdict and
-//     fix SHA. StepDone saves the new verdict as evidence, as above.
+//   - Next Review after a fix push: fresh authorization verifies the previous
+//     review comment and the exact remote fix SHA, settling a pending push to
+//     that SHA. The only other effects allowed are the confirmed escalation
+//     and label of a bound resumed fix. StepStarted replaces the old round
+//     and keeps enough of that handoff to reprove it from fresh history.
+//     StepDone saves the new verdict as evidence, as above.
 //
 // Everything else is refused before any write, by NewResumeRecordCheckpoint:
 // legacy adoption, repair pushes, additional effects in a round being advanced,
-// handoff transfer across rounds, a fix whose review comment is unconfirmed,
+// unbound handoffs across rounds, a fix whose review comment is unconfirmed,
 // and a technical fix with effects beyond the original handoff. Saves preserve
 // the recorded budget, coverage claim and interim mark. Within a round they
 // keep its existing effects and escalation.
@@ -162,7 +162,7 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		return unsupported("the record does not claim coverage of every write")
 	case d.Action != ResumeActionReview && d.Action != ResumeActionFix:
 		return unsupported("the action is not a local fix or review")
-	case d.RecordedMax != rec.MaxRounds || d.MaxRounds > rec.MaxRounds:
+	case d.RecordedMax != rec.MaxRounds || d.MaxRounds > rec.MaxRounds || d.Round > d.MaxRounds:
 		return unsupported("the budget of the decision is not the one of the record")
 	}
 	key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}.Key()
@@ -180,15 +180,22 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		comment.CommentID != "" && comment.Round == rec.Round && comment.HeadSHA == rec.HeadSHA && comment.Target == ""
 	if d.Round != rec.Round {
 		switch {
-		case d.Action != ResumeActionReview || rec.Phase != store.ReviewPhasePush || d.Round != rec.Round+1 || d.Round > d.MaxRounds:
+		case d.Action != ResumeActionReview || rec.Phase != store.ReviewPhasePush || d.Round != rec.Round+1:
 			return unsupported("only the next review after a fix push can advance the round")
-		case d.Handoff != nil || rec.Escalation != nil || rec.ResumeHandoff != nil:
-			return unsupported("a new round cannot carry a hold label or an escalation")
 		case !confirmedReview || v == nil || v.Verdict != store.ReviewVerdictRequestChanges ||
 			d.Review != nil || d.FixSHA != "" || d.Provider != "" || d.Model != "":
 			return unsupported("a new round needs a confirmed request for changes from the previous round")
-		case d.HeadSHA != rec.FixSHA || len(rec.Effects) != 2:
-			return unsupported("a new round needs the exact fix head and only the review and fix push effects")
+		case d.HeadSHA != rec.FixSHA:
+			return unsupported("a new round needs the exact fix head")
+		}
+		if d.Handoff != nil || rec.Escalation != nil || rec.ResumeHandoff != nil {
+			b := rec.ResumeHandoff
+			if b == nil || b.LandedFix != nil || !matchesBoundHandoff(b, d.Handoff, rec.Round, rec.HeadSHA) ||
+				!technicalHandoffFix(rec, b.EscalationCommentID) {
+				return unsupported("a held next review needs the original bound handoff and its exact fix push")
+			}
+		} else if len(rec.Effects) != 2 {
+			return unsupported("a new round needs only the review and fix push effects")
 		}
 		moved, later, err := recordHops(rec, d.HeadSHA)
 		if err != nil || len(moved) != 1 || !moved[0].fix || len(later) != 0 {
@@ -213,6 +220,10 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		if rec.Phase != store.ReviewPhaseReview || v != nil || comment != nil || d.Review != nil || d.FixSHA != "" {
 			return unsupported("a review needs the review phase with no verdict and no review comment effect")
 		}
+		if b := rec.ResumeHandoff; b != nil && (b.LandedFix == nil ||
+			!matchesBoundHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA)) {
+			return unsupported("the next review needs its original bound handoff")
+		}
 		return nil
 	}
 	switch {
@@ -235,6 +246,12 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		return unsupported("a fix of an escalated record needs its proven handoff")
 	}
 	return nil
+}
+
+func matchesBoundHandoff(b *store.ReviewResumeHandoff, p *HandoffProof, round int, head string) bool {
+	return p != nil && p.Source == HandoffFromRecord && p.Label == automationStoppedLabel && p.Legacy == nil &&
+		p.Round == round && p.HeadSHA == head && p.EscalationCommentID == b.EscalationCommentID &&
+		p.LabelEventID != "" && p.LabelEventID == b.LabelEventID
 }
 
 // load reads the record and requires it to be the one stored last saw. A
@@ -303,8 +320,20 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 		if err := c.revalidate(ctx); err != nil {
 			return err
 		}
+		if b := rec.ResumeHandoff; b != nil {
+			m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
+			body, err := recordedReviewBody(rec, m)
+			if err != nil {
+				return ErrResumeRecordVerdict
+			}
+			b.LandedFix = &store.ReviewResumeLandedFix{
+				ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA, ReviewCommentID: rec.Effects[0].CommentID,
+				ReviewBodySHA256: reviewBodyDigest(body), EscalationReason: rec.Escalation.Reason,
+			}
+		}
 		rec.HeadSHA, rec.Round, rec.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
 		rec.Verdict, rec.FixSHA, rec.Effects = nil, "", nil
+		rec.Escalation = nil
 	case d.Action == ResumeActionFix && d.Handoff != nil && rec.ResumeHandoff == nil:
 		if err := c.revalidate(ctx); err != nil {
 			return err

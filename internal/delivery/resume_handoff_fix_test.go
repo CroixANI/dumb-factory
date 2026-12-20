@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -142,28 +144,50 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 	_, _, err = authorize(decF)
 	wantAuthRefusal(t, err, ResumeRefusedForeign)
 	gh.set(func(g *authGH) { g.head = res.FixSHA })
+	f.step.Config.Reviewer.MaxRounds = 2
 	a, next, err := authorize(res.FixSHA)
 	if d := next.Decision; err != nil || d.Action != ResumeActionReview || d.Round != 2 || d.HeadSHA != res.FixSHA ||
+		d.MaxRounds != 2 || d.RecordedMax != 3 ||
 		!reflect.DeepEqual(d.Handoff, f.in.Decision.Handoff) {
 		t.Fatalf("authorization on the landed fix = %+v, %v", d, err)
 	}
-	if _, err := a.RecordCheckpoint(next); !errors.Is(err, ErrResumeRecordUnsupported) {
-		t.Fatalf("next round checkpoint = %v", err)
-	}
-	if got := loadRecord(t, records, pr); !reflect.DeepEqual(got, after) {
-		t.Fatal("restart or refused round transfer changed the record")
-	}
 
-	for _, tc := range []struct {
+	negative := []struct {
 		name   string
 		mutate func(*authGH)
 		code   ResumeRefusalCode
 	}{
 		{"substituted label event", func(g *authGH) { g.events[0].ID = "LE_other" }, ResumeRefusedHandoff},
 		{"substituted escalation comment", func(g *authGH) { g.comments[1].ID = "IC_other" }, ResumeRefusedHandoff},
+		{"missing escalation comment", func(g *authGH) { g.comments = g.comments[:1] }, ResumeRefusedHandoff},
 		{"missing label event", func(g *authGH) { g.events = nil }, ResumeRefusedHandoff},
 		{"missing hold label", func(g *authGH) { g.labels = []string{"agent:claude"} }, ResumeRefusedHandoff},
 		{"missing review comment", func(g *authGH) { g.comments = g.comments[1:] }, ResumeRefusedUnsettled},
+		{"substituted review comment", func(g *authGH) { g.comments[0].ID = "IC_replacement" }, ResumeRefusedUnsettled},
+		{"changed review body", func(g *authGH) {
+			g.comments[0].Body = strings.Replace(g.comments[0].Body, "\n", "\n\nEarlier text.\n", 1)
+		}, ResumeRefusedUnsettled},
+		{"competing review of the fixed head", func(g *authGH) {
+			c := g.comments[0]
+			c.ID, c.CreatedAt = "IC_review", c.CreatedAt.Add(-time.Second)
+			c.Body = formatReviewComment(2, 3, "codex", "m1", res.FixSHA, runner.VerdictApprove, approve().Summary, nil)
+			g.comments = append([]github.PRComment{c}, g.comments...)
+		}, ResumeRefusedUnsettled},
+		{"competing escalation of the next round", func(g *authGH) {
+			c := g.comments[0]
+			c.ID, c.CreatedAt, c.Body = "IC_next", c.CreatedAt.Add(-time.Second), escalationNote(2, 3, fixFailed)
+			g.comments = append([]github.PRComment{c}, g.comments...)
+		}, ResumeRefusedUnsettled},
+		{"competing escalation marker", func(g *authGH) {
+			c := g.comments[0]
+			m := ReviewMarker{Repo: "o/r", PR: pr, HeadSHA: res.FixSHA, Round: 2, Kind: ReviewMarkerEscalation}
+			key, err := m.Key()
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.ID, c.CreatedAt, c.Body = "IC_next", c.CreatedAt.Add(-time.Second), reviewMarkerLine(key)
+			g.comments = append([]github.PRComment{c}, g.comments...)
+		}, ResumeRefusedUnsettled},
 		{"new hold event", func(g *authGH) {
 			e := g.events[0]
 			e.ID, e.Removed, e.CreatedAt = "LE_removed", true, e.CreatedAt.Add(time.Second)
@@ -179,20 +203,193 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 			g.comments[0].Edited, g.comments[0].LastEditedAt = true, g.events[0].CreatedAt
 		}, ResumeRefusedHandoff},
 		{"competing claim", func(g *authGH) { g.contenders = []int{56} }, ResumeRefusedClaim},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			bad := newAuthGH(t, in)
-			bad.comments, bad.events = slices.Clone(bad.comments), slices.Clone(bad.events)
-			tc.mutate(bad)
-			for _, head := range []string{f.head, res.FixSHA} {
-				bad.head = head
-				a, err := NewResumeEvidenceAuthorizer(f.step.Config, bad.client(), records, ResumeTarget{Repo: "o/r", PR: pr, Head: head})
+	}
+	refuseChangedEvidence := func(stage string) {
+		t.Helper()
+		for _, tc := range negative {
+			t.Run(stage+"/"+tc.name, func(t *testing.T) {
+				bad := newAuthGH(t, in)
+				bad.comments, bad.events = slices.Clone(bad.comments), slices.Clone(bad.events)
+				tc.mutate(bad)
+				bad.head = res.FixSHA
+				a, err := NewResumeEvidenceAuthorizer(f.step.Config, bad.client(), records, ResumeTarget{Repo: "o/r", PR: pr, Head: res.FixSHA})
 				if err != nil {
 					t.Fatal(err)
 				}
 				_, err = a.Authorize(ctx)
 				wantAuthRefusal(t, err, tc.code)
+			})
+		}
+	}
+	refuseChangedEvidence("before start")
+	if got := loadRecord(t, records, pr); !reflect.DeepEqual(got, after) {
+		t.Fatal("a read changed the push intent")
+	}
+
+	// Simulate the recorded push landing, then stop after the checkpoint
+	// commits the next round and before the reviewer can be dispatched.
+	gitFixture(t, f.clone, "push", "-q", "origin", rsBranch)
+	f.head = res.FixSHA
+	cp, err := a.RecordCheckpoint(next)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stopCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	f.in, err = a.StepInput(next, stopAfterResumeIntent{cp, cancel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantOutcome(t, f.run(stopCtx), ResumeStepCanceled, ResumeStepStopRequested)
+	started := loadRecord(t, records, pr)
+	if f.reviewer.calls != 0 || started.Round != 2 || started.MaxRounds != 3 || started.HeadSHA != res.FixSHA ||
+		started.Phase != store.ReviewPhaseReview || started.Verdict != nil || started.FixSHA != "" ||
+		started.Revision != after.Revision+1 || started.Escalation != nil || len(started.Effects) != 0 {
+		t.Fatalf("next review intent = %+v; reviewer calls = %d", started, f.reviewer.calls)
+	}
+	b := started.ResumeHandoff
+	if b == nil || b.EscalationCommentID != binding.EscalationCommentID || b.LabelEventID != binding.LabelEventID ||
+		b.LandedFix == nil || b.LandedFix.ReviewedSHA != after.HeadSHA || b.LandedFix.FixSHA != res.FixSHA ||
+		b.LandedFix.ReviewCommentID != after.Effects[0].CommentID || b.LandedFix.EscalationReason != after.Escalation.Reason {
+		t.Fatalf("carried handoff = %+v", b)
+	}
+
+	reopen()
+	refuseChangedEvidence("after restart")
+	for _, moved := range []string{after.HeadSHA, decB} {
+		gh.set(func(g *authGH) { g.head = moved })
+		_, _, err := authorize(moved)
+		wantAuthRefusal(t, err, ResumeRefusedForeign)
+	}
+	gh.set(func(g *authGH) { g.head = res.FixSHA })
+	f.step.Config.Reviewer.MaxRounds = 1
+	_, _, err = authorize(res.FixSHA)
+	wantAuthRefusal(t, err, ResumeRefusedRounds)
+	f.step.Config.Reviewer.MaxRounds = 2
+	a, again, err := authorize(res.FixSHA)
+	if err != nil || !sameResumeStep(next.Decision, again.Decision) || !reflect.DeepEqual(again.Record, started) {
+		t.Fatalf("restart authorization = %+v, %v", again, err)
+	}
+	cp, err = a.RecordCheckpoint(again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.in, err = a.StepInput(again, cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.reviewer.results = []*runner.ReviewResult{approve()}
+	f.reviewer.onCall = func() {
+		path := f.wm.NamedWorktreePath(fmt.Sprintf("resume-pr-%d", pr))
+		if got := gitFixture(t, path, "rev-parse", "HEAD"); got != res.FixSHA {
+			t.Errorf("reviewer checkout = %s, want %s", got, res.FixSHA)
+		}
+	}
+	wantOutcome(t, f.run(ctx), ResumeStepDone, "")
+	verdict := loadRecord(t, records, pr)
+	if verdict.Phase != store.ReviewPhaseVerdict || verdict.Verdict == nil || verdict.Verdict.Verdict != runner.VerdictApprove ||
+		verdict.Revision != started.Revision+1 || !reflect.DeepEqual(verdict.ResumeHandoff, b) || len(verdict.Effects) != 0 {
+		t.Fatalf("saved verdict = %+v", verdict)
+	}
+	reopen()
+	_, _, err = authorize(res.FixSHA)
+	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+	if f.coder.calls() != 2 || f.reviewer.calls != 1 || !strings.Contains(f.reviewer.prompts[0], "2/2") {
+		t.Errorf("coder calls = %d, reviewer prompts = %v", f.coder.calls(), f.reviewer.prompts)
+	}
+	f.assertNothingPublished()
+}
+
+type stopAfterResumeIntent struct {
+	ResumeCheckpoint
+	cancel context.CancelFunc
+}
+
+func (s stopAfterResumeIntent) StepStarted(ctx context.Context, d ResumeDecision) error {
+	if err := s.ResumeCheckpoint.StepStarted(ctx, d); err != nil {
+		return err
+	}
+	s.cancel()
+	return nil
+}
+
+func TestResumeTechnicalNextReviewChecksFreshEvidenceBeforeCAS(t *testing.T) {
+	held := inputAt(store.ReviewPhaseVerdict, store.ReviewVerdictRequestChanges, fixFailed)
+	for _, name := range []string{"confirmed push", "stale revision", "canceled", "event changed", "budget reduced", "remote moved"} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, held, 2)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			commitFixOnce(t, k.f)
+			fix := k.f.run(ctx)
+			wantOutcome(t, fix, ResumeStepDone, "")
+			before := k.record()
+			gitFixture(t, k.f.clone, "push", "-q", "origin", rsBranch)
+			k.f.head = fix.FixSHA
+			k.e.gh.set(func(g *authGH) { g.head = fix.FixSHA })
+			if name == "confirmed push" {
+				before.Effects[3].State = store.ReviewEffectConfirmed
+				var err error
+				before, err = k.e.recs.Save(before)
+				if err != nil {
+					t.Fatal(err)
+				}
 			}
+			k.authorize()
+			flaky := &flakyRecords{ResumeRecordStore: k.e.recs}
+			flaky.afterLoad = func(n int) {
+				if n != 1 {
+					return
+				}
+				switch name {
+				case "stale revision":
+					var err error
+					before, err = k.e.recs.Save(before)
+					if err != nil {
+						t.Fatal(err)
+					}
+				case "canceled":
+					cancel()
+				case "event changed":
+					k.e.gh.set(func(g *authGH) { g.events[0].ID = "LE_other" })
+				case "budget reduced":
+					k.e.cfg.Reviewer.MaxRounds = 1
+				case "remote moved":
+					k.e.gh.set(func(g *authGH) { g.head = decB })
+				}
+			}
+			var err error
+			k.f.in.Checkpoint, err = NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			k.f.reviewer.results = []*runner.ReviewResult{approve()}
+			res := k.f.run(ctx)
+			switch name {
+			case "confirmed push":
+				wantOutcome(t, res, ResumeStepDone, "")
+				got := k.record()
+				if got.Revision != before.Revision+2 || got.ResumeHandoff == nil || got.ResumeHandoff.LandedFix == nil ||
+					got.Phase != store.ReviewPhaseVerdict || k.f.reviewer.calls != 1 {
+					t.Fatalf("record after review = %+v, reviewer calls = %d", got, k.f.reviewer.calls)
+				}
+			default:
+				if name == "canceled" {
+					wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+				} else {
+					wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckpoint)
+				}
+				if name == "stale revision" && !errors.Is(res.Err, store.ErrReviewRecordStale) {
+					t.Fatalf("error = %v, want stale revision", res.Err)
+				}
+				if !reflect.DeepEqual(k.record(), before) || k.f.reviewer.calls != 0 {
+					t.Fatal("refusal changed the push intent or ran the reviewer")
+				}
+			}
+			if k.f.coder.calls() != 1 {
+				t.Fatalf("coder calls = %d, want one", k.f.coder.calls())
+			}
+			k.f.assertNothingPublished()
 		})
 	}
 }

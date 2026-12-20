@@ -1,6 +1,7 @@
 package delivery
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"slices"
@@ -148,9 +149,9 @@ func resumeRefuse(code ResumeRefusalCode, format string, args ...any) *ResumeRef
 // A hold label proven at the escalation head stays valid after the factory's
 // own recorded fix pushes moved the head: the proof is repeated at the head of
 // the escalation, on the same fresh history and label event, only when the
-// remote head is reached by a fully validated chain of recorded pushes. The
-// proof itself stays fail closed for any other head. Keeping the proof across
-// later rounds is the executor's task, not this function's.
+// remote head is reached by a fully validated chain of recorded pushes. A
+// checkpoint of the next review after a bound resumed fix keeps the original
+// evidence so the decision can reprove that same handoff after restart.
 //
 // The budget is the lower of the recorded and the configured one. A fix and its
 // push need a round after them, a review needs its own round, and a reduced
@@ -219,6 +220,9 @@ func resumeHandoffProof(in ResumeInput, label string, rec *store.ReviewRecord) (
 	c, h, proofRecord := in.Candidate, in.History, rec
 	if rec != nil {
 		b := rec.ResumeHandoff
+		if b != nil && b.LandedFix != nil {
+			return proveLandedResumeHandoff(in, label, *rec)
+		}
 		if b != nil && !technicalHandoffFix(*rec, b.EscalationCommentID) {
 			return HandoffProof{}, resumeRefuse(ResumeRefusedRecord, "the record does not hold the original technical handoff and its exact resume fix intent")
 		}
@@ -237,12 +241,63 @@ func resumeHandoffProof(in ResumeInput, label string, rec *store.ReviewRecord) (
 			proofRecord = &original
 		}
 	}
-	p, err := ProveTechnicalHandoff(HandoffInput{Candidate: c, History: h, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds, Record: proofRecord})
+	return proveResumeHandoff(HandoffInput{Candidate: c, History: h, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds, Record: proofRecord})
+}
+
+func proveResumeHandoff(in HandoffInput) (HandoffProof, error) {
+	p, err := ProveTechnicalHandoff(in)
 	if err != nil {
 		return HandoffProof{}, &ResumeRefusal{Code: ResumeRefusedHandoff, Detail: "the hold label is not proven to be the automatic technical handoff", Err: err}
 	}
 	return p, nil
 }
+
+// proveLandedResumeHandoff checks the exact landed head and replays the
+// original proof against fresh history. The saved digest binds the original
+// request for changes even after the current round replaces its verdict.
+func proveLandedResumeHandoff(in ResumeInput, label string, rec store.ReviewRecord) (HandoffProof, error) {
+	b := rec.ResumeHandoff
+	landed := b.LandedFix
+	if rec.HeadSHA != landed.FixSHA || !strings.EqualFold(in.Candidate.Head, landed.FixSHA) {
+		return HandoffProof{}, resumeRefuse(ResumeRefusedForeign, "the current head is not the landed resume fix")
+	}
+	original, c, h := rec, in.Candidate, in.History
+	original.HeadSHA, original.Round = landed.ReviewedSHA, rec.Round-1
+	original.Escalation = &store.ReviewEscalation{Kind: store.ReviewEscalationTechnical, Reason: landed.EscalationReason}
+	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: original.HeadSHA, Round: original.Round, Kind: ReviewMarkerReview}
+	escalationMarker := m
+	escalationMarker.Kind = ReviewMarkerEscalation
+	key, err := escalationMarker.Key()
+	if err != nil {
+		return HandoffProof{}, resumeRefuse(ResumeRefusedRecord, "the carried escalation identity is invalid")
+	}
+	original.Effects = []store.ReviewEffect{
+		{Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectConfirmed, Round: original.Round, HeadSHA: original.HeadSHA, CommentID: b.EscalationCommentID},
+		{Key: labelKey(original.HeadSHA, automationStoppedLabel), Kind: store.ReviewEffectLabel, State: store.ReviewEffectConfirmed,
+			Round: original.Round, HeadSHA: original.HeadSHA, Target: automationStoppedLabel},
+	}
+	c.Head, c.Evidence.HeadSHA, c.Claim.HeadSHA, h.HeadSHA = original.HeadSHA, original.HeadSHA, original.HeadSHA, original.HeadSHA
+	p, err := proveResumeHandoff(HandoffInput{Candidate: c, History: h, Label: label, Record: &original})
+	if err != nil {
+		return HandoffProof{}, err
+	}
+	viewer := c.Evidence.Viewer
+	for _, comment := range h.Comments {
+		if comment.ID != landed.ReviewCommentID {
+			continue
+		}
+		id, err := FindReviewMarker(h, viewer, m, comment.Body)
+		if err == nil && id == comment.ID && reviewBodyDigest(comment.Body) == landed.ReviewBodySHA256 &&
+			!reviewShown(h, rec.Repository, rec.PR, original.HeadSHA, id) && !supersededReview(h, viewer, id) &&
+			!competingEscalation(h, viewer, original.Round, p.EscalationCommentID) {
+			return p, nil
+		}
+		break
+	}
+	return HandoffProof{}, resumeRefuse(ResumeRefusedUnsettled, "the original request for changes or its escalation is missing, changed or superseded")
+}
+
+func reviewBodyDigest(body string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(body))) }
 
 // technicalHandoffFix recognizes the ordinary writer's confirmed review,
 // escalation and label, followed only by the exact push that a resumed fix
@@ -411,6 +466,10 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds an escalation of this round that the record does not hold, so the record is stale")
 	}
 	head := strings.ToLower(c.Evidence.HeadSHA)
+	if rec.ResumeHandoff != nil && rec.ResumeHandoff.LandedFix != nil &&
+		escalationMarkerShown(in.History, rec.Repository, rec.PR, head, rec.Round) {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds an escalation marker for the next review")
+	}
 	d := ResumeDecision{Round: rec.Round, MaxRounds: min(rec.MaxRounds, in.ConfiguredMaxRounds), RecordedMax: rec.MaxRounds, HeadSHA: head}
 	// unreviewed refuses a review of heads that the fresh history already shows
 	// reviewed: the record is then older than the comments, and reviewing again
@@ -519,7 +578,8 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			d.Round = rec.Round + 1
 			// The next round's start will check its own escalation history.
 			// Apply that gate before replacing the previous round as well.
-			if competingEscalation(in.History, c.Evidence.Viewer, d.Round, "") {
+			if competingEscalation(in.History, c.Evidence.Viewer, d.Round, "") ||
+				rec.ResumeHandoff != nil && escalationMarkerShown(in.History, rec.Repository, rec.PR, head, d.Round) {
 				return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history already holds an escalation of the next round")
 			}
 			return step(ResumeActionReview, d.Round)
@@ -554,6 +614,14 @@ func competingEscalation(h github.PRHistory, trusted github.PRActor, round int, 
 		}
 	}
 	return false
+}
+
+func escalationMarkerShown(h github.PRHistory, repo string, pr int, head string, round int) bool {
+	m := ReviewMarker{Repo: repo, PR: pr, HeadSHA: head, Round: round, Kind: ReviewMarkerEscalation}
+	key, err := m.Key()
+	return err == nil && slices.ContainsFunc(h.Comments, func(c github.PRComment) bool {
+		return strings.Contains(strings.ToLower(c.Body), key)
+	})
 }
 
 func reviewResult(v *store.ReviewVerdict) *runner.ReviewResult {
@@ -751,8 +819,7 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		return unsettled("the review comment is not confirmed although the review went on")
 	}
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
-	v, r := rec.Verdict, reviewResult(rec.Verdict)
-	body, err := MarkReviewBody(formatReviewComment(rec.Round, rec.MaxRounds, v.Provider, v.Model, rec.HeadSHA, v.Verdict, r.Summary, r.Comments), m)
+	body, err := recordedReviewBody(rec, m)
 	if err != nil {
 		return false, resumeRefuse(ResumeRefusedRecord, "the stored review cannot be rendered as its marked comment")
 	}
@@ -797,6 +864,11 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		}
 	}
 	return false, nil
+}
+
+func recordedReviewBody(rec store.ReviewRecord, m ReviewMarker) (string, error) {
+	v, r := rec.Verdict, reviewResult(rec.Verdict)
+	return MarkReviewBody(formatReviewComment(rec.Round, rec.MaxRounds, v.Provider, v.Model, rec.HeadSHA, v.Verdict, r.Summary, r.Comments), m)
 }
 
 // reviewBeforeRepair reports whether the record itself proves that c, a review
