@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/store"
 )
 
@@ -79,21 +80,132 @@ func removeLegacyTestLabel(g *authGH) {
 }
 
 func (p *legacyPromotionFixture) landRemoval(actor github.PRActor) {
+	p.landRemovalAt(actor, promotionEventTime())
+}
+
+func (p *legacyPromotionFixture) landRemovalAt(actor github.PRActor, at time.Time) {
 	p.gh.set(func(g *authGH) {
 		removeLegacyTestLabel(g)
 		g.events = append(g.events, github.PRLabelEvent{
-			ID: "LE_removed", Label: needsHumanReviewLabel, Removed: true, Actor: actor, CreatedAt: promotionEventTime(),
+			ID: "LE_removed", Label: needsHumanReviewLabel, Removed: true, Actor: actor, CreatedAt: at,
 		})
 	})
 }
 
 func (p *legacyPromotionFixture) landReady(actor github.PRActor) {
+	p.landReadyAt(actor, promotionEventTime())
+}
+
+func (p *legacyPromotionFixture) landReadyAt(actor github.PRActor, at time.Time) {
 	p.gh.set(func(g *authGH) {
 		g.draft = false
 		g.promotionEvents = append(g.promotionEvents, github.PRPromotionEvent{
-			ID: "Ready_1", Type: "ReadyForReviewEvent", Actor: actor, At: promotionEventTime(),
+			ID: "Ready_1", Type: "ReadyForReviewEvent", Actor: actor, At: at,
 		})
 	})
+}
+
+func TestPromoteLegacyReconcilesBothSkewedWritesOnRestart(t *testing.T) {
+	p := newLegacyPromotionFixture(t, true)
+	removeCtx, cancelRemove := context.WithCancel(context.Background())
+	defer cancelRemove()
+	p.remove = func() error { cancelRemove(); return removeCtx.Err() }
+	if err := p.auth.PromoteLegacy(removeCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted removal = %v", err)
+	}
+	pending := p.k.record().LegacyPromotion
+	if pending == nil || pending.RemovalEventID != "" || pending.ReadyAt != nil {
+		t.Fatalf("pending removal = %+v", pending)
+	}
+	p.landRemovalAt(handoffBy, pending.RemoveAt.Add(-5*time.Second).Truncate(time.Second))
+	p.restart(t)
+
+	readyCtx, cancelReady := context.WithCancel(context.Background())
+	defer cancelReady()
+	p.promote = func() error { cancelReady(); return readyCtx.Err() }
+	if err := p.auth.PromoteLegacy(readyCtx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted Ready = %v", err)
+	}
+	pending = p.k.record().LegacyPromotion
+	if pending == nil || pending.RemovalEventID != "LE_removed" || pending.ReadyAt == nil {
+		t.Fatalf("pending Ready = %+v", pending)
+	}
+	p.landReadyAt(handoffBy, pending.ReadyAt.Add(hostcmd.DefaultTimeout+5*time.Second).Truncate(time.Second))
+	p.restart(t)
+
+	if err := p.auth.PromoteLegacy(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.recs.Load(p.target.PR); !errors.Is(err, store.ErrReviewRecordMissing) {
+		t.Fatalf("record after Ready: %v", err)
+	}
+	if p.removals.Load() != 1 || p.ready.Load() != 1 {
+		t.Fatalf("replayed a write: removals = %d, Ready = %d", p.removals.Load(), p.ready.Load())
+	}
+}
+
+func TestLegacyPromotionTimelineBoundsAttemptsByServerTime(t *testing.T) {
+	// Use independent local intent times with a fractional part. GitHub dates
+	// every event at whole seconds on its own clock.
+	removalIntent := time.Date(2026, 12, 20, 12, 0, 0, 750_000_000, time.UTC)
+	readyIntent := time.Date(2026, 12, 20, 12, 3, 0, 125_000_000, time.UTC)
+	removalFloor := time.Date(2026, 12, 20, 11, 59, 55, 0, time.UTC)
+	removalCeiling := time.Date(2026, 12, 20, 12, 2, 5, 0, time.UTC)
+	readyFloor := time.Date(2026, 12, 20, 12, 2, 55, 0, time.UTC)
+	readyCeiling := time.Date(2026, 12, 20, 12, 5, 5, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		removeAt    time.Time
+		readyAt     time.Time
+		intervene   func(*ResumeInput, []github.PRPromotionEvent)
+		wantRefusal bool
+	}{
+		{name: "fast Ready clock and slow removal clock", removeAt: removalFloor, readyAt: readyCeiling},
+		{name: "slow Ready clock and fast removal clock", removeAt: removalCeiling, readyAt: readyFloor},
+		{name: "removal before the window", removeAt: removalFloor.Add(-time.Second), readyAt: readyFloor, wantRefusal: true},
+		{name: "removal after the window", removeAt: removalCeiling.Add(time.Second), readyAt: readyFloor, wantRefusal: true},
+		{name: "Ready before the window", removeAt: removalCeiling, readyAt: readyFloor.Add(-time.Second), wantRefusal: true},
+		{name: "Ready after the window", removeAt: removalCeiling, readyAt: readyCeiling.Add(time.Second), wantRefusal: true},
+		{name: "removal predates approval", removeAt: removalFloor, readyAt: readyFloor, wantRefusal: true,
+			intervene: func(in *ResumeInput, events []github.PRPromotionEvent) {
+				in.History.Comments[1].CreatedAt = events[1].At.Add(time.Second)
+			}},
+		{name: "Ready precedes removal in the same second", removeAt: removalCeiling, readyAt: removalCeiling, wantRefusal: true,
+			intervene: func(in *ResumeInput, events []github.PRPromotionEvent) {
+				in.Record.LegacyPromotion.ReadyAt = &removalIntent
+				events[1], events[2] = events[2], events[1]
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := ResumeInput{
+				Candidate: ResumeCandidate{Evidence: github.PREligibilityEvidence{Viewer: handoffBy}},
+				History: github.PRHistory{Comments: []github.PRComment{
+					{ID: "IC_escalation", CreatedAt: removalFloor.Add(-20 * time.Second)},
+					{ID: "IC_approval", CreatedAt: removalFloor.Add(-10 * time.Second)},
+				}},
+				Record: store.ReviewRecord{
+					Effects: []store.ReviewEffect{{CommentID: "IC_approval"}},
+					ResumeHandoff: &store.ReviewResumeHandoff{EscalationCommentID: "IC_escalation", LabelEventID: "LE_original",
+						LegacyFix: &store.ReviewResumeLegacyFix{Label: needsHumanReviewLabel}},
+					LegacyPromotion: &store.ReviewLegacyPromotion{RemoveAt: removalIntent, RemovalEventID: "LE_removed", ReadyAt: &readyIntent},
+				},
+			}
+			events := []github.PRPromotionEvent{
+				{ID: "LE_original", Type: "LabeledEvent", Label: needsHumanReviewLabel, Actor: handoffBy, At: removalFloor.Add(-18 * time.Second)},
+				{ID: "LE_removed", Type: "UnlabeledEvent", Label: needsHumanReviewLabel, Actor: handoffBy, At: tc.removeAt},
+				{ID: "Ready_1", Type: "ReadyForReviewEvent", Actor: handoffBy, At: tc.readyAt},
+			}
+			if tc.intervene != nil {
+				tc.intervene(&in, events)
+			}
+			timeline, err := legacyPromotionEvents(in, events)
+			if tc.wantRefusal {
+				wantAuthRefusal(t, err, ResumeRefusedHandoff)
+			} else if err != nil || timeline.removalID != "LE_removed" || !timeline.ready {
+				t.Fatalf("timeline = %+v, %v", timeline, err)
+			}
+		})
+	}
 }
 
 func addCodeownersRequest(g *authGH, at time.Time) {

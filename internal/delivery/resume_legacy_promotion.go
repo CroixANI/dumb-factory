@@ -286,8 +286,11 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (le
 	return timeline, nil
 }
 
-// GitHub timestamps have second precision. The lower bound is the second
-// containing the saved intent, and the upper bound is the command deadline.
+// Allow the same clock skew as comment reconciliation at both endpoints.
+// GitHub reports whole seconds, so include the second containing the lower
+// bound. The approval floor and server timeline order are checked separately.
 func legacyWriteWindow(at, started time.Time) bool {
-	return !at.Before(started.Truncate(time.Second)) && !at.After(started.Add(hostcmd.DefaultTimeout))
+	from := started.Add(-github.PRWriteTimeTolerance).Truncate(time.Second)
+	to := started.Add(hostcmd.DefaultTimeout + github.PRWriteTimeTolerance)
+	return !at.Before(from) && !at.After(to)
 }

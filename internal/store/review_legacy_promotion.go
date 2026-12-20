@@ -11,6 +11,8 @@ import (
 // ReviewLegacyPromotion belongs to the confirmed approval in the same record.
 // Each timestamp starts a single attempt. An attempt can only be settled with
 // positive evidence, even when the process stopped before its command ran.
+// The timestamps are wall-clock samples for GitHub readback. The journal's
+// revision and state transitions establish write order even if the clock jumps.
 type ReviewLegacyPromotion struct {
 	RemoveAt       time.Time  `json:"remove_at"`
 	RemovalEventID string     `json:"removal_event_id,omitempty"`
@@ -28,7 +30,7 @@ func validateLegacyPromotion(rec ReviewRecord) error {
 	if p == nil {
 		return nil
 	}
-	if !rec.HasConfirmedLegacyApproval() || p.RemoveAt.IsZero() || p.RemoveAt.After(rec.UpdatedAt) {
+	if !rec.HasConfirmedLegacyApproval() || p.RemoveAt.IsZero() {
 		return errors.New("legacy promotion requires the confirmed approval and a removal intent")
 	}
 	if p.RemovalEventID != "" && (len(p.RemovalEventID) > maxReviewTokenBytes || !validReviewToken(p.RemovalEventID) ||
@@ -36,8 +38,8 @@ func validateLegacyPromotion(rec ReviewRecord) error {
 		p.RemovalEventID == rec.ResumeHandoff.EscalationCommentID || p.RemovalEventID == rec.ResumeHandoff.LegacyFix.ReviewCommentID) {
 		return errors.New("invalid legacy label removal event ID")
 	}
-	if p.ReadyAt != nil && (p.RemovalEventID == "" || p.ReadyAt.Before(p.RemoveAt) || p.ReadyAt.After(rec.UpdatedAt)) {
-		return errors.New("legacy Ready intent requires the confirmed removal")
+	if p.ReadyAt != nil && (p.RemovalEventID == "" || p.ReadyAt.IsZero()) {
+		return errors.New("legacy Ready intent requires a timestamp and the confirmed removal")
 	}
 	return nil
 }
