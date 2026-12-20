@@ -72,7 +72,7 @@ func mustSave(t *testing.T, recs *ReviewRecords, rec ReviewRecord) ReviewRecord 
 	return got
 }
 
-func TestReviewRecordLegacyFixIsCreatedAndBoundToItsPush(t *testing.T) {
+func TestReviewRecordLegacyFixIsBoundThroughItsNextReview(t *testing.T) {
 	_, records := openRecords(t, t.TempDir(), "o", "r")
 	start := baseRecord(116)
 	start.Phase, start.Verdict, start.Interim = ReviewPhaseFix, requestChanges(), false
@@ -116,6 +116,37 @@ func TestReviewRecordLegacyFixIsCreatedAndBoundToItsPush(t *testing.T) {
 	got, err := records.Load(start.PR)
 	if err != nil || !reflect.DeepEqual(got, finished) || !reflect.DeepEqual(got.ResumeHandoff, start.ResumeHandoff) {
 		t.Fatalf("Load = %+v, %v, want %+v with the original binding", got, err, finished)
+	}
+
+	review := cloneReviewRecord(finished)
+	review.HeadSHA, review.Round, review.Phase = testSHA2, 2, ReviewPhaseReview
+	review.FixSHA, review.Verdict, review.Effects = "", nil, nil
+	review.ResumeHandoff.LandedFix = &ReviewResumeLandedFix{ReviewedSHA: testSHA1, FixSHA: testSHA2}
+	for _, change := range []func(*ReviewRecord){
+		func(r *ReviewRecord) { r.Round++ },
+		func(r *ReviewRecord) { r.MaxRounds-- },
+		func(r *ReviewRecord) {
+			r.HeadSHA, r.ResumeHandoff.LandedFix.FixSHA = strings.Repeat("c", 40), strings.Repeat("c", 40)
+		},
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewedSHA = strings.Repeat("c", 40) },
+		func(r *ReviewRecord) { r.ResumeHandoff.LegacyFix.ReviewCommentID = "IC_replaced" },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewCommentID = "IC_marked" },
+		func(r *ReviewRecord) { r.Phase, r.Verdict = ReviewPhaseVerdict, approval() },
+	} {
+		changed := cloneReviewRecord(review)
+		change(&changed)
+		invalid(changed)
+	}
+	review = mustSave(t, records, review)
+	verdict := cloneReviewRecord(review)
+	verdict.Phase, verdict.Verdict = ReviewPhaseVerdict, approval()
+	verdict.Effects = []ReviewEffect{{Key: "round-2", Kind: ReviewEffectComment, State: ReviewEffectAbsent, Round: 2, HeadSHA: testSHA2}}
+	invalid(verdict)
+	verdict.Effects = nil
+	verdict = mustSave(t, records, verdict)
+	got, err = records.Load(start.PR)
+	if err != nil || !reflect.DeepEqual(got, verdict) {
+		t.Fatalf("Load = %+v, %v, want %+v with the next review verdict", got, err, verdict)
 	}
 }
 

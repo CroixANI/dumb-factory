@@ -82,8 +82,9 @@ type ResumeRecordStore interface {
 //   - Next Review after a fix push: fresh authorization verifies the previous
 //     review comment and the exact remote fix SHA, settling a pending push to
 //     that SHA. The only other effects allowed are the confirmed escalation
-//     and label of a bound resumed fix. StepStarted replaces the old round
-//     and keeps enough of that handoff to reprove it from fresh history.
+//     and label of a bound resumed fix. For an adopted legacy fix, the exact
+//     original pair and hold event take the place of marked effects.
+//     StepStarted replaces the old round and keeps the bound proof for restart.
 //     StepDone saves the new verdict as evidence, as above.
 //
 // NewResumeRecordCheckpoint supports only the rows above. Saves preserve the
@@ -137,7 +138,7 @@ func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization
 	if err != nil || !strings.EqualFold(repo, records.Repository()) {
 		return nil, fmt.Errorf("%w: the pull request does not match the record store", ErrResumeRecordChanged)
 	}
-	if az.Decision.Legacy {
+	if az.Decision.Legacy && az.Decision.Action == ResumeActionFix {
 		return newLegacyFixCheckpoint(records, az, revalidate, pr)
 	}
 	if err := checkpointRow(az.Decision, az.Record, records.Repository()); err != nil {
@@ -208,16 +209,20 @@ func unsupported(format string, args ...any) error {
 // derived from are a supported row.
 func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error {
 	switch {
-	case rec.Revision == 0 || rec.ResumeHandoff != nil && rec.ResumeHandoff.LegacyFix != nil:
-		return unsupported("the step needs an ordinary review record")
+	case rec.Revision == 0:
+		return unsupported("the step needs an existing review record")
 	case !strings.EqualFold(rec.Repository, repo):
 		return unsupported("the record belongs to another repository than the store")
-	case !rec.ReconciliationCandidate():
-		return unsupported("the record does not claim coverage of every write")
 	case d.Action != ResumeActionReview && d.Action != ResumeActionFix:
 		return unsupported("the action is not a local fix or review")
 	case d.RecordedMax != rec.MaxRounds || d.MaxRounds > rec.MaxRounds || d.Round > d.MaxRounds:
 		return unsupported("the budget of the decision is not the one of the record")
+	}
+	if b := rec.ResumeHandoff; b != nil && b.LegacyFix != nil {
+		return checkpointLegacyReviewRow(d, rec)
+	}
+	if d.Legacy || !rec.ReconciliationCandidate() {
+		return unsupported("the record does not claim coverage of every write")
 	}
 	key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}.Key()
 	if err != nil {
@@ -300,6 +305,26 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		return unsupported("a fix of an escalated record needs its proven handoff")
 	}
 	return nil
+}
+
+func checkpointLegacyReviewRow(d ResumeDecision, rec store.ReviewRecord) error {
+	b := rec.ResumeHandoff
+	switch {
+	case !d.Legacy || d.Action != ResumeActionReview || d.Review != nil || d.FixSHA != "" || d.Provider != "" || d.Model != "":
+		return unsupported("a landed legacy fix only authorizes its next local review")
+	case b.LandedFix != nil:
+		landed := b.LandedFix
+		if rec.Phase == store.ReviewPhaseReview && d.Round == rec.Round && d.HeadSHA == rec.HeadSHA &&
+			d.HeadSHA == landed.FixSHA && matchesLegacyHandoff(b, d.Handoff, d.Round-1, landed.ReviewedSHA, rec.MaxRounds) {
+			return nil
+		}
+	case rec.Phase == store.ReviewPhasePush:
+		if d.Round == rec.Round+1 && d.HeadSHA == rec.FixSHA &&
+			matchesLegacyHandoff(b, d.Handoff, rec.Round, rec.HeadSHA, rec.MaxRounds) {
+			return nil
+		}
+	}
+	return unsupported("the review needs the exact landed legacy fix and original bound handoff")
 }
 
 func matchesBoundHandoff(b *store.ReviewResumeHandoff, p *HandoffProof, round int, head string) bool {
@@ -385,15 +410,18 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 			return err
 		}
 		if b := rec.ResumeHandoff; b != nil {
-			m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
-			body, err := recordedReviewBody(rec, m)
-			if err != nil {
-				return ErrResumeRecordVerdict
+			landed := &store.ReviewResumeLandedFix{ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA}
+			if b.LegacyFix == nil {
+				m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
+				body, err := recordedReviewBody(rec, m)
+				if err != nil {
+					return ErrResumeRecordVerdict
+				}
+				landed.ReviewCommentID = rec.Effects[0].CommentID
+				landed.ReviewBodySHA256 = reviewBodyDigest(body)
+				landed.EscalationReason = rec.Escalation.Reason
 			}
-			b.LandedFix = &store.ReviewResumeLandedFix{
-				ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA, ReviewCommentID: rec.Effects[0].CommentID,
-				ReviewBodySHA256: reviewBodyDigest(body), EscalationReason: rec.Escalation.Reason,
-			}
+			b.LandedFix = landed
 		}
 		rec.HeadSHA, rec.Round, rec.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
 		rec.Verdict, rec.FixSHA, rec.Effects = nil, "", nil

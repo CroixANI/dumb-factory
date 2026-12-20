@@ -17,9 +17,11 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
   Partial (R23x, library only). A confirmed record-backed fix can run under a proven technical hold. The start checkpoint binds the original escalation comment and label event IDs by revision. After the local fix, fresh evidence selects PushFix at the original head or the next Review at the exact fix SHA.
 
-  Partial (R23y, library only). Fresh authorization at the exact landed fix SHA can checkpoint the next Review while retaining the original bound handoff. The store keeps that proof through a restart and the local verdict save. GitHub writes and label cleanup remain in 2.3. Legacy adoption remains open.
+  Partial (R23y, library only). Fresh authorization at the exact landed fix SHA can checkpoint the next Review while retaining the original record-backed handoff. The store keeps that proof through a restart and the local verdict save. GitHub writes and label cleanup remain in 2.3.
 
-  Partial (R23z, library only). The original #116-style legacy fix can create its checkpoint after fresh proof and save the exact preserved fix as a pending push. Restarts re-prove the bound comments and hold event. The decision selects PushFix at the original SHA and Review at the exact landed SHA. Transferring the legacy proof into the next review checkpoint remains open.
+  Partial (R23z–R23aa, library only). The #116-style fix checkpoints the original pair and hold event and saves its exact preserved commit as a pending push. At that remote SHA, fresh proof and a revision-checked save start the next review. Restart re-proves the original handoff, applies the lower budget and runs only the reviewer. The verdict preserves the historical evidence without claiming coverage or a comment outcome.
+
+  Acceptance audit (R23aa). The merged worktree and executor tests cover fast-forward safety, OpenSpec marks, quota, cancellation and retention. The local checkpoints cover a started review, a confirmed fix and the next review after a single landed fix, including the adopted legacy case. Task 2.2 stays open. The checkpoint still refuses reviews selected after a recorded conflict repair and ordinary records with a technical handoff that was not bound before the push. A fix selected from an exact comment recovered by readback still requires a stored confirmation of that comment.
 - [ ] 2.3 Reconcile publication and technical label cleanup. Verify repeated requests after a crash produce one comment per round, no duplicate pushes, no clearing of human holds and no automatic merge. Blocked by 2.2.
 
 ## 3. Scheduler and CLI
