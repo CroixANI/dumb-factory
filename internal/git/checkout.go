@@ -182,6 +182,9 @@ func (c Checker) verifyOrigin(ctx context.Context, workDir, repo string) error {
 // Git errors can contain config values and remote URLs, including credentials.
 // Preserve cancellation and timeout without including the command's stderr.
 func repositoryReadError(action string, err error) error {
+	if errors.Is(err, hostcmd.ErrTimeout) {
+		return fmt.Errorf("%s: %w: %w", action, hostcmd.ErrTimeout, context.DeadlineExceeded)
+	}
 	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
 		if errors.Is(err, cause) {
 			return fmt.Errorf("%s: %w", action, cause)
