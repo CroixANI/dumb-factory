@@ -96,6 +96,13 @@ func (p *legacyPromotionFixture) landReady(actor github.PRActor) {
 	})
 }
 
+func addCodeownersRequest(g *authGH, at time.Time) {
+	g.reviewRequests = []github.PRReviewer{{Type: "Team", Name: "code-owners"}}
+	g.promotionEvents = append(g.promotionEvents, github.PRPromotionEvent{
+		ID: "RR_codeowners", Type: "ReviewRequestedEvent", At: at,
+	})
+}
+
 func TestPromoteLegacyCompletesWithoutRepeatingWork(t *testing.T) {
 	replyLost := errors.New("response lost")
 	for _, mode := range []string{"success", "lost responses", "restart after removal", "restart after removal confirmation", "restart after Ready"} {
@@ -145,7 +152,7 @@ func TestPromoteLegacyCompletesWithoutRepeatingWork(t *testing.T) {
 				p.restart(t)
 				if mode == "restart after removal confirmation" {
 					_, err := p.auth.Authorize(context.Background())
-					wantAuthRefusal(t, err, ResumeRefusedHandoff)
+					wantAuthRefusal(t, err, ResumeRefusedUnsettled)
 				}
 				err = p.auth.PromoteLegacy(context.Background())
 			}
@@ -164,6 +171,44 @@ func TestPromoteLegacyCompletesWithoutRepeatingWork(t *testing.T) {
 				!slices.Equal(p.gh.comments, comments) {
 				t.Fatalf("unexpected work or state: removals=%d Ready=%d comments=%d labels=%v",
 					p.removals.Load(), p.ready.Load(), p.posts.Load(), p.gh.labels)
+			}
+		})
+	}
+}
+
+func TestPromoteLegacyConfirmsReadyWithCodeownersRequest(t *testing.T) {
+	for _, mode := range []string{"immediate", "restart"} {
+		t.Run(mode, func(t *testing.T) {
+			p := newLegacyPromotionFixture(t, true)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			p.promote = func() error {
+				p.landReady(handoffBy)
+				p.gh.set(func(g *authGH) {
+					addCodeownersRequest(g, g.promotionEvents[0].At)
+				})
+				if mode == "restart" {
+					cancel()
+					return ctx.Err()
+				}
+				return nil
+			}
+			err := p.auth.PromoteLegacy(ctx)
+			if mode == "restart" {
+				if !errors.Is(err, context.Canceled) || p.k.record().LegacyPromotion.ReadyAt == nil {
+					t.Fatalf("interrupted Ready = %v", err)
+				}
+				p.restart(t)
+				err = p.auth.PromoteLegacy(context.Background())
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := p.recs.Load(p.target.PR); !errors.Is(err, store.ErrReviewRecordMissing) {
+				t.Fatalf("record after Ready: %v", err)
+			}
+			if p.removals.Load() != 1 || p.ready.Load() != 1 || p.gh.draft || len(p.gh.reviewRequests) != 1 {
+				t.Fatal("completion replayed a write or changed the new review request")
 			}
 		})
 	}
@@ -249,6 +294,33 @@ func TestPromoteLegacyRefusesReviewSubmittedAfterEscalation(t *testing.T) {
 	}
 }
 
+func TestPromoteLegacyChecksEditsOfEarlierReviews(t *testing.T) {
+	for name, offset := range map[string]time.Duration{
+		"before escalation": -time.Second,
+		"at escalation":     0,
+		"after escalation":  time.Second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := newLegacyPromotionFixture(t, true)
+			p.gh.promotionEvents = []github.PRPromotionEvent{{
+				ID: "R_earlier", Type: "PullRequestReview", At: p.gh.comments[0].CreatedAt,
+				LastEditedAt: p.gh.comments[1].CreatedAt.Add(offset),
+			}}
+			err := p.auth.PromoteLegacy(context.Background())
+			if offset < 0 {
+				if err != nil || p.ready.Load() != 1 {
+					t.Fatalf("older edit blocked promotion: %v", err)
+				}
+				return
+			}
+			wantAuthRefusal(t, err, ResumeRefusedHandoff)
+			if p.removals.Load() != 0 || p.ready.Load() != 0 || p.k.record().LegacyPromotion != nil {
+				t.Fatal("edit at or after escalation did not block the label removal")
+			}
+		})
+	}
+}
+
 func TestPromoteLegacyPreservesRecordReadErrors(t *testing.T) {
 	p := newLegacyPromotionFixture(t, true)
 	for _, want := range []error{
@@ -310,6 +382,12 @@ func TestPromoteLegacyRequiresExactRemovalEvidence(t *testing.T) {
 			if rec := p.k.record().LegacyPromotion; rec == nil || (rec.RemovalEventID != "") != (mode == "replaced after confirmation") || rec.ReadyAt != nil {
 				t.Fatalf("unexpected checkpoint: %+v", rec)
 			}
+			if mode == "no effect" {
+				// Even with the original label still attached, deciding the
+				// ordinary next step cannot offer Promote on this journal.
+				_, err := p.auth.Authorize(context.Background())
+				wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+			}
 		})
 	}
 }
@@ -323,6 +401,9 @@ func TestPromoteLegacyRefusesChangedStateAfterRemoval(t *testing.T) {
 			g.comments = append(g.comments, c)
 		},
 		"newly unknown mergeability": func(g *authGH) { g.mergeable = github.MergeableUnknown },
+		"pending review request": func(g *authGH) {
+			g.reviewRequests = []github.PRReviewer{{Type: "User", Name: mallory.Login}}
+		},
 		"edited original comment": func(g *authGH) {
 			g.comments[0].Edited, g.comments[0].LastEditedAt = true, promotionEventTime()
 		},
@@ -342,7 +423,8 @@ func TestPromoteLegacyRefusesChangedStateAfterRemoval(t *testing.T) {
 }
 
 func TestPromoteLegacyRequiresExactReadyReadback(t *testing.T) {
-	for _, mode := range []string{"still Draft", "Ready without event", "human Ready", "returned to Draft"} {
+	for _, mode := range []string{"still Draft", "Ready without event", "human Ready", "returned to Draft",
+		"request before Ready in the same second", "request without an event", "new hold with subsequent request"} {
 		t.Run(mode, func(t *testing.T) {
 			p := newLegacyPromotionFixture(t, true)
 			p.promote = func() error {
@@ -352,6 +434,23 @@ func TestPromoteLegacyRequiresExactReadyReadback(t *testing.T) {
 					p.gh.set(func(g *authGH) { g.draft = false })
 				case "human Ready":
 					p.landReady(mallory)
+				case "request before Ready in the same second":
+					p.landReady(handoffBy)
+					p.gh.set(func(g *authGH) {
+						addCodeownersRequest(g, g.promotionEvents[0].At)
+						g.promotionEvents[0], g.promotionEvents[1] = g.promotionEvents[1], g.promotionEvents[0]
+					})
+				case "request without an event":
+					p.landReady(handoffBy)
+					p.gh.set(func(g *authGH) {
+						g.reviewRequests = []github.PRReviewer{{Type: "Team", Name: "code-owners"}}
+					})
+				case "new hold with subsequent request":
+					p.landReady(handoffBy)
+					p.gh.set(func(g *authGH) {
+						addCodeownersRequest(g, g.promotionEvents[0].At)
+						g.labels = append(g.labels, automationStoppedLabel)
+					})
 				case "returned to Draft":
 					p.landReady(handoffBy)
 					p.gh.set(func(g *authGH) {

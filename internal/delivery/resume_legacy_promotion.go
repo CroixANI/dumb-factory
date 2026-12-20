@@ -159,23 +159,28 @@ func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (str
 	if !promotionLabelsMatch(in.History.LabelEvents, events) {
 		return "", resumeRefuse(ResumeRefusedEvidence, "promotion timeline and label history disagree")
 	}
-	removalID, err := legacyPromotionEvents(in, events)
+	timeline, err := legacyPromotionEvents(in, events)
 	if err != nil {
 		return "", err
 	}
-	if removalID != "" {
-		// Check the actual state first, including every hold and the
-		// mergeability and review gates. A Ready transition was established
-		// above when the record has a pending Ready intent.
-		actual := in.Candidate
-		actual.Evidence.Draft = true
-		if err := resumeGates(actual, ""); err != nil {
+	if timeline.removalID != "" {
+		if timeline.ready {
+			// Only read-only completion can accept a Ready PR and review
+			// requests GitHub issued after the proven transition.
+			if err := checkLegacyReadyState(in.Candidate, timeline.reviewRequestedAfterReady); err != nil {
+				return "", err
+			}
+			in.Candidate.Evidence.ReviewRequests = nil
+		} else if err := resumeGates(in.Candidate, ""); err != nil {
 			return "", err
 		}
+		// Reprove the original approval using a local copy. The real journal
+		// and current PR state are used to choose and guard the next effect.
+		in.Record.LegacyPromotion = nil
 		in.Candidate.Evidence.Draft = true
 		in.Candidate.Evidence.Labels = append(slices.Clone(ev.Labels), rec.ResumeHandoff.LegacyFix.Label)
 		in.History.LabelEvents = slices.DeleteFunc(slices.Clone(in.History.LabelEvents),
-			func(e github.PRLabelEvent) bool { return e.ID == removalID })
+			func(e github.PRLabelEvent) bool { return e.ID == timeline.removalID })
 	}
 	d, err := DecideResume(in)
 	if err != nil {
@@ -185,7 +190,18 @@ func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (str
 		!matchesLegacyHandoff(rec.ResumeHandoff, d.Handoff, rec.Round-1, rec.ResumeHandoff.LandedFix.ReviewedSHA, rec.MaxRounds) {
 		return "", resumeRefuse(ResumeRefusedHandoff, "the current legacy approval and original handoff could not be re-proven")
 	}
-	return removalID, nil
+	return timeline.removalID, nil
+}
+
+// The timeline proof has already required the current Ready state. Every
+// other gate still applies, except requests explained by the later timeline.
+func checkLegacyReadyState(c ResumeCandidate, requestedAfterReady bool) error {
+	for _, refusal := range CheckResumeEligibility(c).Refusals {
+		if refusal.Code != ResumeRefusedNotDraft && (refusal.Code != ResumeRefusedReviewRequested || !requestedAfterReady) {
+			return &refusal
+		}
+	}
+	return nil
 }
 
 func promotionLabelsMatch(labels []github.PRLabelEvent, events []github.PRPromotionEvent) bool {
@@ -209,7 +225,13 @@ func promotionLabelsMatch(labels []github.PRLabelEvent, events []github.PRPromot
 	return len(labels) == 0
 }
 
-func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (string, error) {
+type legacyPromotionTimeline struct {
+	removalID                 string
+	ready                     bool
+	reviewRequestedAfterReady bool
+}
+
+func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (legacyPromotionTimeline, error) {
 	rec, ev := in.Record, in.Candidate.Evidence
 	b, p := rec.ResumeHandoff, rec.LegacyPromotion
 	var escalationAt, approvalAt time.Time
@@ -222,40 +244,46 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (st
 		}
 	}
 	if escalationAt.IsZero() || approvalAt.IsZero() {
-		return "", resumeRefuse(ResumeRefusedUnsettled, "the confirmed approval or original escalation comment is missing")
+		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the confirmed approval or original escalation comment is missing")
 	}
 
-	var added, ready bool
-	var removalID string
+	var timeline legacyPromotionTimeline
+	var added bool
 	for _, e := range events {
 		if e.At.Before(escalationAt) {
+			if e.Type == "PullRequestReview" && !e.LastEditedAt.IsZero() && !e.LastEditedAt.Before(escalationAt) {
+				return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "an earlier review was edited at or after the legacy escalation")
+			}
 			continue
 		}
 		switch {
 		case e.Type == "LabeledEvent" && e.ID == b.LabelEventID:
 			added = true // The original proof checks the ID, label, actor and timing.
-		case e.Type == "UnlabeledEvent" && p != nil && added && removalID == "" &&
+		case e.Type == "UnlabeledEvent" && p != nil && added && timeline.removalID == "" &&
 			strings.EqualFold(e.Label, b.LegacyFix.Label) && e.Actor == ev.Viewer &&
 			!e.At.Before(approvalAt) && legacyWriteWindow(e.At, p.RemoveAt):
-			removalID = e.ID
+			timeline.removalID = e.ID
 		case e.Type == "ReadyForReviewEvent" && p != nil && p.ReadyAt != nil &&
-			removalID != "" && !ready && e.Actor == ev.Viewer && legacyWriteWindow(e.At, *p.ReadyAt):
-			ready = true
+			timeline.removalID != "" && !timeline.ready && e.Actor == ev.Viewer && legacyWriteWindow(e.At, *p.ReadyAt):
+			timeline.ready = true
+		case timeline.ready && e.Type == "ReviewRequestedEvent":
+			// CODEOWNERS requests can follow Ready in the same second.
+			timeline.reviewRequestedAfterReady = true
 		default:
-			return "", resumeRefuse(ResumeRefusedHandoff, "the pull request timeline shows an intervening label, review or state change")
+			return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "the pull request timeline shows an intervening label, review or state change")
 		}
 	}
 	switch {
-	case p != nil && (removalID == "" || ev.HasLabel(b.LegacyFix.Label)):
-		return "", resumeRefuse(ResumeRefusedUnsettled, "the legacy label removal lacks positive readback")
-	case p != nil && p.RemovalEventID != "" && p.RemovalEventID != removalID:
-		return "", resumeRefuse(ResumeRefusedUnsettled, "the confirmed legacy removal event changed")
-	case p != nil && p.ReadyAt != nil && (!ready || ev.Draft):
-		return "", resumeRefuse(ResumeRefusedUnsettled, "the legacy Ready attempt lacks positive readback")
+	case p != nil && (timeline.removalID == "" || ev.HasLabel(b.LegacyFix.Label)):
+		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the legacy label removal lacks positive readback")
+	case p != nil && p.RemovalEventID != "" && p.RemovalEventID != timeline.removalID:
+		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the confirmed legacy removal event changed")
+	case p != nil && p.ReadyAt != nil && (!timeline.ready || ev.Draft):
+		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the legacy Ready attempt lacks positive readback")
 	case (p == nil || p.ReadyAt == nil) && !ev.Draft:
-		return "", resumeRefuse(ResumeRefusedNotDraft, "the pull request became Ready before the authorized promotion")
+		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedNotDraft, "the pull request became Ready before the authorized promotion")
 	}
-	return removalID, nil
+	return timeline, nil
 }
 
 // GitHub timestamps have second precision. The lower bound is the second

@@ -1,6 +1,7 @@
 package github
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 )
@@ -12,6 +13,8 @@ type PRPromotionEvent struct {
 	Actor           PRActor
 	// At is the event time, or the submission time of a pull request review.
 	At time.Time
+	// LastEditedAt is the review's most recent edit, when GitHub reports one.
+	LastEditedAt time.Time
 }
 
 // Keep label and Draft events in one ordered connection so two events in the
@@ -42,18 +45,19 @@ const promotionTimelineFields = `
           ... on ReviewRequestedEvent { createdAt }
           ... on ReviewRequestRemovedEvent { createdAt }
           ... on ReviewDismissedEvent { createdAt }
-          ... on PullRequestReview { submittedAt state }
+          ... on PullRequestReview { submittedAt state lastEditedAt }
         }
       }`
 
 type promotionEventNode struct {
-	ID          string        `json:"id"`
-	Type        string        `json:"__typename"`
-	CreatedAt   string        `json:"createdAt"`
-	SubmittedAt string        `json:"submittedAt"`
-	State       string        `json:"state"`
-	Actor       *historyActor `json:"actor"`
-	Label       *struct {
+	ID           string          `json:"id"`
+	Type         string          `json:"__typename"`
+	CreatedAt    string          `json:"createdAt"`
+	SubmittedAt  string          `json:"submittedAt"`
+	State        string          `json:"state"`
+	LastEditedAt json.RawMessage `json:"lastEditedAt"`
+	Actor        *historyActor   `json:"actor"`
+	Label        *struct {
 		Name string `json:"name"`
 	} `json:"label"`
 }
@@ -83,6 +87,19 @@ func decodePromotionEvents(conn *claimConn[promotionEventNode]) ([]PRPromotionEv
 			return nil, fmt.Errorf("promotion timeline event identity missing: %w", ErrIncomplete)
 		}
 		switch n.Type {
+		case "PullRequestReview":
+			if len(n.LastEditedAt) == 0 {
+				return nil, fmt.Errorf("promotion timeline review edit evidence missing: %w", ErrIncomplete)
+			}
+			if string(n.LastEditedAt) != "null" {
+				var editedAt string
+				if err := json.Unmarshal(n.LastEditedAt, &editedAt); err != nil {
+					return nil, fmt.Errorf("promotion timeline review edit time: %w: %w", ErrIncomplete, err)
+				}
+				if e.LastEditedAt, err = parseHistoryTime(editedAt, "promotion timeline review edit"); err != nil {
+					return nil, err
+				}
+			}
 		case "LabeledEvent", "UnlabeledEvent":
 			if n.Label == nil || n.Label.Name == "" {
 				return nil, fmt.Errorf("promotion timeline label missing: %w", ErrIncomplete)

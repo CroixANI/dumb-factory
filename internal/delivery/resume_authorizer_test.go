@@ -48,6 +48,7 @@ type authGH struct {
 	author           github.PRActor
 	comments         []github.PRComment
 	events           []github.PRLabelEvent
+	reviewRequests   []github.PRReviewer
 	promotionEvents  []github.PRPromotionEvent
 	partialPromotion bool
 	// hidden comments are served by the history but come back null from the
@@ -153,11 +154,17 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 		for _, l := range g.labels {
 			labels = append(labels, map[string]any{"name": l})
 		}
+		var requests []any
+		for _, reviewer := range g.reviewRequests {
+			requests = append(requests, map[string]any{"requestedReviewer": map[string]any{
+				"__typename": reviewer.Type, "login": reviewer.Name, "slug": reviewer.Name,
+			}})
+		}
 		pr := map[string]any{
 			"number": g.pr, "url": url, "state": g.state, "isDraft": g.draft, "baseRefName": "main",
 			"headRefName": g.branch, "headRefOid": g.head, "isCrossRepository": false,
 			"headRepository": map[string]any{"nameWithOwner": "o/r"}, "author": actorJSON(g.author),
-			"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(), "latestOpinionatedReviews": conn(),
+			"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(requests...), "latestOpinionatedReviews": conn(),
 		}
 		data := map[string]any{"viewer": actorJSON(g.viewer), "repository": map[string]any{"pullRequest": pr}}
 		if kind != "eligibility" {
@@ -197,6 +204,10 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 						// This review was drafted before the legacy escalation.
 						node["createdAt"] = g.comments[0].CreatedAt.Add(-time.Second).Format(time.RFC3339)
 						node["submittedAt"], node["state"] = e.At.Format(time.RFC3339), "COMMENTED"
+						node["lastEditedAt"] = nil
+						if !e.LastEditedAt.IsZero() {
+							node["lastEditedAt"] = e.LastEditedAt.Format(time.RFC3339)
+						}
 					}
 					nodes = append(nodes, node)
 				}

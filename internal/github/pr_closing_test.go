@@ -88,26 +88,33 @@ func TestFetchPRClosingEvidenceWithoutHistory(t *testing.T) {
 
 func TestFetchPRPromotionClosingEvidenceUsesFilteredCountAndReviewSubmission(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		state       string
-		submittedAt any
-		wantErr     error
+		name         string
+		state        string
+		submittedAt  any
+		lastEditedAt any
+		wantErr      error
 	}{
-		{"submitted after label", "COMMENTED", stamp(3), nil},
-		{"submission out of order", "COMMENTED", stamp(1), ErrInconsistent},
-		{"pending review", "PENDING", stamp(3), ErrIncomplete},
-		{"no submission", "COMMENTED", nil, ErrIncomplete},
+		{"submitted after label", "COMMENTED", stamp(3), nil, nil},
+		{"edited review", "COMMENTED", stamp(3), stamp(4), nil},
+		{"submission out of order", "COMMENTED", stamp(1), nil, ErrInconsistent},
+		{"pending review", "PENDING", stamp(3), nil, ErrIncomplete},
+		{"no submission", "COMMENTED", nil, nil, ErrIncomplete},
+		{"missing edit field", "COMMENTED", stamp(3), nil, ErrIncomplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			resp := closingResponse()
+			review := map[string]any{
+				"id": "R_1", "__typename": "PullRequestReview",
+				"createdAt": stamp(0), "submittedAt": tc.submittedAt, "state": tc.state, "lastEditedAt": tc.lastEditedAt,
+			}
+			if tc.name == "missing edit field" {
+				delete(review, "lastEditedAt")
+			}
 			// The production query aliases the filtered count to totalCount,
 			// which lets the regular single-page bounds check decode it.
 			eligPRNode(resp)["promotionEvents"] = map[string]any{
 				"totalCount": 2, "pageInfo": map[string]any{"hasNextPage": false},
-				"nodes": []any{labelFixture(2, false), map[string]any{
-					"id": "R_1", "__typename": "PullRequestReview",
-					"createdAt": stamp(0), "submittedAt": tc.submittedAt, "state": tc.state,
-				}},
+				"nodes": []any{labelFixture(2, false), review},
 			}
 			out, err := json.Marshal(resp)
 			if err != nil {
@@ -122,13 +129,17 @@ func TestFetchPRPromotionClosingEvidenceUsesFilteredCountAndReviewSubmission(t *
 				if len(got.PromotionEvents) != 2 || got.PromotionEvents[1].At.Format(time.RFC3339) != tc.submittedAt {
 					t.Fatalf("timeline = %+v", got.PromotionEvents)
 				}
+				edit := got.PromotionEvents[1].LastEditedAt
+				if tc.lastEditedAt == nil && !edit.IsZero() || tc.lastEditedAt != nil && edit.Format(time.RFC3339) != tc.lastEditedAt {
+					t.Errorf("last edit = %v, want %v", edit, tc.lastEditedAt)
+				}
 			} else if !reflect.DeepEqual(got, PRClosingEvidence{}) {
 				t.Fatalf("a failed read returned %+v", got)
 			}
 			q := strings.Join(strings.Fields(argValue((*calls)[0], "query")), "")
 			if !strings.Contains(q, "PULL_REQUEST_REVIEW]){totalCount:filteredCountpageInfo{") ||
-				!strings.Contains(q, "...onPullRequestReview{submittedAtstate}") {
-				t.Errorf("promotion query must select the filtered count and review submission: %s", q)
+				!strings.Contains(q, "...onPullRequestReview{submittedAtstatelastEditedAt}") {
+				t.Errorf("promotion query must select the filtered count, review submission and review edit: %s", q)
 			}
 		})
 	}
