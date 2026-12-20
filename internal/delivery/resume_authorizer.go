@@ -118,9 +118,9 @@ type resumeBinding struct {
 // succeeded, the authenticated account, the pull request URL, its branch and
 // the issue of its claim are fixed: a later read that shows another one refuses
 // instead of authorizing a different pull request. The record is never assumed:
-// only a missing record selects the legacy comments (DecideResume), and a record
-// that cannot be read, a corrupt, foreign or unsupported one included, refuses
-// and never falls back to comments.
+// Only a missing record permits adopting the legacy comments (DecideResume).
+// An adopted record pins the original pair and label event for later
+// revalidation. A corrupt, foreign or otherwise unreadable record refuses.
 //
 // Errors: a *ResumeRefusal is final (ResumeStep does not retry it). Anything
 // else means the state could not be read (a failed gh call, an incomplete,

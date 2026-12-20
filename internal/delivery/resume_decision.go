@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -95,7 +96,8 @@ type ResumeDecision struct {
 	// summary and comments.
 	Provider, Model string
 	Review          *runner.ReviewResult
-	// Legacy is true when only the host comments proved the step.
+	// Legacy is true when the original handoff was proven by legacy host
+	// comments, including after the fix checkpoint binds them.
 	Legacy bool
 	// Handoff proves the automatic handoff label, nil when no hold label is on
 	// the pull request. The label stays until approval; only the promotion
@@ -119,10 +121,9 @@ func resumeRefuse(code ResumeRefusalCode, format string, args ...any) *ResumeRef
 //
 // The record load result selects the source. Without a record (only
 // ErrReviewRecordMissing) the exact legacy pair decides, and it needs the proven
-// handoff label. A readable record is the only source then: it never falls back
-// to comments, and an uncovered or lapsed one refuses, since its writer never
-// claimed it saved every intent. A record that escalated needs its label proven
-// too; a label that is missing then is a refusal, not a permission.
+// handoff label. An adopted legacy record requires that same exact pair and
+// label event. Other readable records need positive coverage and never fall
+// back to the legacy comments. An escalated record requires its proven label.
 //
 // A record is compared with fresh reads, never trusted. The review comment is
 // settled by its exact marker: found once, it is posted whatever the record
@@ -178,6 +179,9 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 	default:
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "%s", recordLoadProblem(in.RecordErr))
 	}
+	if rec != nil && rec.ResumeHandoff != nil && rec.ResumeHandoff.LegacyFix != nil {
+		return adoptedLegacyDecision(in, label, *rec)
+	}
 
 	var proof *HandoffProof
 	switch {
@@ -200,6 +204,9 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 			// a person's Ready followed by a Draft again, which looks like this
 			// failure, cannot be excluded. A positive transition record is needed.
 			return ResumeDecision{}, resumeRefuse(ResumeRefusedNoStep, "a legacy Ready failure is not resumed: no transition evidence excludes a manual Ready and Draft again")
+		}
+		if reviewShown(in.History, c.Repo, c.Number, c.Head, proof.Legacy.ReviewCommentID) {
+			return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds a competing review of the legacy head")
 		}
 		d = legacyDecision(*proof.Legacy)
 	} else {
@@ -434,6 +441,60 @@ func legacyDecision(lr LegacyReview) ResumeDecision {
 		Provider: lr.Provider, Model: lr.Model,
 		Review: &runner.ReviewResult{Verdict: lr.Verdict, Summary: lr.Summary, Comments: lr.Findings},
 	}
+}
+
+// adoptedLegacyDecision requires both a valid local checkpoint and fresh
+// proof of the original comment pair. Only its exact pending push can explain
+// a move from the reviewed head. The evidence itself stays at that head.
+func adoptedLegacyDecision(in ResumeInput, label string, rec store.ReviewRecord) (ResumeDecision, error) {
+	c, h, b := in.Candidate, in.History, rec.ResumeHandoff
+	if problem := recordBindingProblem(&rec, c); problem != "" {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "%s", problem)
+	}
+	if label != b.LegacyFix.Label {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedHandoff, "the original legacy hold label is missing or changed")
+	}
+	head := strings.ToLower(c.Head)
+	if head != rec.HeadSHA && (rec.Phase != store.ReviewPhasePush || head != rec.FixSHA) {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedForeign, "the current head is neither the original legacy head nor its recorded fix")
+	}
+	if rec.Verdict == nil {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "the legacy record has no request for changes")
+	}
+	c.Head, c.Evidence.HeadSHA, c.Claim.HeadSHA, h.HeadSHA = rec.HeadSHA, rec.HeadSHA, rec.HeadSHA, rec.HeadSHA
+	p, err := proveResumeHandoff(HandoffInput{Candidate: c, History: h, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds})
+	if err != nil {
+		return ResumeDecision{}, err
+	}
+	if p.Legacy.Failure != LegacyFixFailed || p.Round != rec.Round || p.Legacy.RecordedMax != rec.MaxRounds ||
+		p.legacyFix != *b.LegacyFix || p.EscalationCommentID != b.EscalationCommentID || p.LabelEventID != b.LabelEventID ||
+		p.Legacy.Provider != rec.Verdict.Provider || p.Legacy.Model != rec.Verdict.Model ||
+		!reflect.DeepEqual(legacyDecision(*p.Legacy).Review, reviewResult(rec.Verdict)) {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedHandoff, "the original legacy review, escalation or label event differs from the checkpoint")
+	}
+	if reviewShown(h, c.Repo, c.Number, rec.HeadSHA, p.Legacy.ReviewCommentID) {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds a competing review of the legacy head")
+	}
+	if rec.Phase == store.ReviewPhaseFix {
+		d := legacyDecision(*p.Legacy)
+		d.Handoff = &p
+		return d, nil
+	}
+
+	d := ResumeDecision{
+		Action: ResumeActionPushFix, HeadSHA: head, FixSHA: rec.FixSHA, Round: rec.Round,
+		RecordedMax: rec.MaxRounds, MaxRounds: p.Legacy.Max, Legacy: true, Handoff: &p,
+	}
+	if head == rec.HeadSHA {
+		return d, nil
+	}
+	if reviewShown(h, c.Repo, c.Number, head, "") ||
+		competingEscalation(h, c.Evidence.Viewer, rec.Round+1, "") ||
+		escalationMarkerShown(h, c.Repo, c.Number, head, rec.Round+1) {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history already shows a review or escalation of the next round")
+	}
+	d.Action, d.FixSHA, d.Round = ResumeActionReview, "", rec.Round+1
+	return d, nil
 }
 
 // recordDecision derives the step from a record and the fresh reads of in.

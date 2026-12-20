@@ -284,6 +284,17 @@ type ReviewResumeHandoff struct {
 	EscalationCommentID string                 `json:"escalation_comment_id"`
 	LabelEventID        string                 `json:"label_event_id"`
 	LandedFix           *ReviewResumeLandedFix `json:"landed_fix,omitempty"`
+	LegacyFix           *ReviewResumeLegacyFix `json:"legacy_fix,omitempty"`
+}
+
+// ReviewResumeLegacyFix identifies the exact unmarked host comments and the
+// hold label proved at adoption. The historical evidence is independent of
+// recorded effects. The outer handoff holds the escalation and event IDs.
+type ReviewResumeLegacyFix struct {
+	Label                string `json:"label"`
+	ReviewCommentID      string `json:"review_comment_id"`
+	ReviewBodySHA256     string `json:"review_body_sha256"`
+	EscalationBodySHA256 string `json:"escalation_body_sha256"`
 }
 
 // ReviewResumeLandedFix keeps the evidence needed to reprove the original
@@ -551,11 +562,12 @@ func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
 	return r.load(pr)
 }
 
-// Save atomically replaces the record of rec.PR and returns what it stored,
+// Save atomically creates or replaces the record of rec.PR and returns what it stored,
 // with the next Revision and a fresh UpdatedAt. rec.Revision must be the
 // revision the caller read, or zero for a new record, otherwise Save fails
 // with ErrReviewRecordStale. Save never replaces a record it cannot read, so
-// damaged evidence is not overwritten. A record's issue and branch never
+// damaged evidence is not overwritten. A legacy adoption also requires the
+// destination path to be absent at publication. A record's issue and branch never
 // change, its round never decreases, its round budget never grows, and
 // within a round an effect is never dropped, a confirmed effect never changes
 // and an absent one is pending again before it can be confirmed.
@@ -574,13 +586,17 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	}
 
 	prev, err := r.load(rec.PR)
+	write := r.write
 	switch {
 	case errors.Is(err, ErrReviewRecordMissing):
 		if rec.Revision != 0 {
 			return ReviewRecord{}, fmt.Errorf("%w: no record exists for revision %d", ErrReviewRecordStale, rec.Revision)
 		}
-		if rec.ResumeHandoff != nil {
-			return ReviewRecord{}, fmt.Errorf("%w: a resume handoff requires an existing record", ErrReviewRecordInvalid)
+		if b := rec.ResumeHandoff; b != nil {
+			if b.LegacyFix == nil || rec.Phase != ReviewPhaseFix {
+				return ReviewRecord{}, fmt.Errorf("%w: a resume handoff requires an existing record", ErrReviewRecordInvalid)
+			}
+			write = createReviewRecord
 		}
 		release, rerr := r.reserve(rec.PR)
 		if rerr != nil {
@@ -610,11 +626,26 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	if len(data) > MaxReviewRecordBytes {
 		return ReviewRecord{}, fmt.Errorf("%w: %d bytes, limit %d", ErrReviewRecordTooLarge, len(data), MaxReviewRecordBytes)
 	}
-	if err := r.write(r.path(rec.PR), data); err != nil {
+	if err := write(r.path(rec.PR), data); err != nil {
 		return ReviewRecord{}, fmt.Errorf("write review record: %w", err)
 	}
 	syncDir(r.dir)
 	return rec, nil
+}
+
+// Publish the flushed temporary file without replacing a path that appeared
+// after the missing-record check. The temporary file is on the same volume.
+func createReviewRecord(path string, data []byte) error {
+	return writeFileAtomic(path, data, func(temp, target string) error {
+		if err := os.Link(temp, target); err != nil {
+			if errors.Is(err, os.ErrExist) {
+				return ErrReviewRecordStale
+			}
+			return err
+		}
+		_ = os.Remove(temp)
+		return nil
+	})
 }
 
 // Retire removes the record of pr after a confirmed terminal outcome of the
@@ -699,7 +730,7 @@ func (r *ReviewRecords) reserve(pr int) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	// A PR whose file was just renamed into place is in both sets until its
+	// A PR whose file was just published is in both sets until its
 	// reservation is released, so count the union.
 	total := len(existing)
 	onDisk := make(map[int]struct{}, len(existing))
@@ -908,6 +939,9 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 			return errors.New("resume handoff ID is empty, too long or has unsupported characters")
 		}
 	}
+	if b.LegacyFix != nil {
+		return validateLegacyResumeFix(rec)
+	}
 	if landed := b.LandedFix; landed != nil {
 		switch {
 		case rec.Round < 2 || rec.HeadSHA != landed.FixSHA || !validReviewSHA(landed.ReviewedSHA) || landed.ReviewedSHA == rec.HeadSHA:
@@ -951,6 +985,34 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 		}
 	}
 	return nil
+}
+
+func validateLegacyResumeFix(rec ReviewRecord) error {
+	b := rec.ResumeHandoff
+	l := b.LegacyFix
+	switch {
+	case b.LandedFix != nil || rec.Coverage != ReviewCoverageNone || rec.Interim || rec.Escalation != nil:
+		return errors.New("legacy resume fix must carry only the original comment and label evidence")
+	case l.Label != "needs-human-review" && l.Label != "automation-stopped":
+		return errors.New("legacy resume fix has an invalid hold label")
+	case l.ReviewCommentID == "" || l.ReviewCommentID == b.EscalationCommentID ||
+		len(l.ReviewCommentID) > maxReviewTokenBytes || !validReviewToken(l.ReviewCommentID):
+		return errors.New("legacy resume fix has an invalid review comment ID")
+	case len(l.ReviewBodySHA256) != 64 || !validReviewSHA(l.ReviewBodySHA256) ||
+		len(l.EscalationBodySHA256) != 64 || !validReviewSHA(l.EscalationBodySHA256):
+		return errors.New("legacy resume fix has an invalid comment digest")
+	case rec.Round >= rec.MaxRounds:
+		return errors.New("legacy resume fix needs a round after the fix")
+	case rec.Phase == ReviewPhaseFix && len(rec.Effects) == 0:
+		return nil
+	case rec.Phase == ReviewPhasePush && len(rec.Effects) == 1 && rec.Effects[0] == (ReviewEffect{
+		Key: "push:" + rec.HeadSHA + ":" + rec.FixSHA, Kind: ReviewEffectPush, State: ReviewEffectPending,
+		Round: rec.Round, HeadSHA: rec.HeadSHA, Target: rec.FixSHA,
+	}):
+		return nil
+	default:
+		return errors.New("legacy resume fix permits only its pending fix push")
+	}
 }
 
 func validateReviewEscalation(e ReviewEscalation) error {
@@ -1129,6 +1191,15 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 	if before != nil && (after == nil || before.EscalationCommentID != after.EscalationCommentID || before.LabelEventID != after.LabelEventID) {
 		return errors.New("resume handoff binding cannot change")
 	}
+	if (before != nil && before.LegacyFix != nil) || after.LegacyFix != nil {
+		if before == nil || before.LegacyFix == nil || after.LegacyFix == nil || *before.LegacyFix != *after.LegacyFix ||
+			prev.Phase != ReviewPhaseFix || next.Phase != ReviewPhasePush ||
+			prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
+			!sameReviewVerdict(prev.Verdict, next.Verdict) {
+			return errors.New("a legacy resume can only advance the original fix to its pending push")
+		}
+		return nil
+	}
 	if before != nil && before.LandedFix != nil {
 		if after.LandedFix == nil || *before.LandedFix != *after.LandedFix ||
 			prev.Round != next.Round || prev.HeadSHA != next.HeadSHA || prev.MaxRounds != next.MaxRounds ||
@@ -1183,6 +1254,10 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 	}
 	if rec.ResumeHandoff != nil {
 		b := *rec.ResumeHandoff
+		if b.LegacyFix != nil {
+			fix := *b.LegacyFix
+			b.LegacyFix = &fix
+		}
 		if b.LandedFix != nil {
 			fix := *b.LandedFix
 			b.LandedFix = &fix

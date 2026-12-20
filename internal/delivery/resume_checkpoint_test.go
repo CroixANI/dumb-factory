@@ -583,7 +583,6 @@ func TestResumeCheckpointRefusesUnsupportedRowsBeforeAnyWrite(t *testing.T) {
 		in     func(*testing.T) ResumeInput
 		action ResumeAction
 	}{
-		"legacy #116 comments, no record": {func(*testing.T) ResumeInput { return authLegacy(handoffHead, "feat/issue-3-x", 3) }, ResumeActionFix},
 		"fix under the hold label with an extra effect": {func(t *testing.T) ResumeInput {
 			in := atFix(t)
 			holdFor(t, fixFailed)(&in)

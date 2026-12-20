@@ -118,8 +118,11 @@ type HandoffProof struct {
 	// of the timeline event.
 	EscalationCommentID string
 	LabelEventID        string
-	// Legacy is the parsed review pair of the comment source, nil for a record.
+	// Legacy is the parsed review pair of the comment source.
 	Legacy *LegacyReview
+	// legacyFix binds the unmarked pair byte for byte, including the optional
+	// final line feed that the parser accepts.
+	legacyFix store.ReviewResumeLegacyFix
 }
 
 // ProveTechnicalHandoff proves that an active hold label on a pull request is
@@ -266,8 +269,20 @@ func proveFromComments(in HandoffInput) (HandoffProof, time.Time, error) {
 	if err != nil {
 		return HandoffProof{}, time.Time{}, &HandoffRefusal{Code: HandoffRefusedEvidence, Detail: "legacy review comments do not prove a technical escalation", Err: err}
 	}
-	return HandoffProof{Source: HandoffFromComments, Label: lr.Label, Round: lr.Round, HeadSHA: lr.HeadSHA,
-		EscalationCommentID: lr.EscalationCommentID, Legacy: &lr}, lr.EscalatedAt, nil
+	p := HandoffProof{Source: HandoffFromComments, Label: lr.Label, Round: lr.Round, HeadSHA: lr.HeadSHA,
+		EscalationCommentID: lr.EscalationCommentID, Legacy: &lr}
+	if lr.Failure == LegacyFixFailed {
+		p.legacyFix.Label, p.legacyFix.ReviewCommentID = lr.Label, lr.ReviewCommentID
+		for _, comment := range in.History.Comments {
+			switch comment.ID {
+			case lr.ReviewCommentID:
+				p.legacyFix.ReviewBodySHA256 = reviewBodyDigest(comment.Body)
+			case lr.EscalationCommentID:
+				p.legacyFix.EscalationBodySHA256 = reviewBodyDigest(comment.Body)
+			}
+		}
+	}
+	return p, lr.EscalatedAt, nil
 }
 
 // proveFromRecord is the source of a covered record. Beyond the record's own
@@ -323,6 +338,16 @@ func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 // claim is present, issue, or "" when it is one. Coverage is only a claim of
 // the writer: it makes the record worth reconciling and proves nothing.
 func recordIdentityProblem(rec *store.ReviewRecord, c ResumeCandidate) string {
+	if problem := recordBindingProblem(rec, c); problem != "" {
+		return problem
+	}
+	if !rec.ReconciliationCandidate() {
+		return "record does not claim coverage of every write"
+	}
+	return ""
+}
+
+func recordBindingProblem(rec *store.ReviewRecord, c ResumeCandidate) string {
 	switch {
 	case !strings.EqualFold(rec.Repository, c.Repo) || rec.PR != c.Number:
 		return "record is for another pull request"
@@ -330,8 +355,6 @@ func recordIdentityProblem(rec *store.ReviewRecord, c ResumeCandidate) string {
 		return "record names another branch"
 	case c.Claim != (github.PRIssueClaim{}) && rec.Issue != c.Claim.IssueNumber:
 		return "record names another issue than the verified claim"
-	case !rec.ReconciliationCandidate():
-		return "record does not claim coverage of every write"
 	}
 	return ""
 }
