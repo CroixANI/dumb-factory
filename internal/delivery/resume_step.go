@@ -321,14 +321,16 @@ func (s *ResumeStep) authorize(ctx context.Context, logger *slog.Logger, in Resu
 }
 
 // sameResumeStep reports whether b is the step a authorized: the same action,
-// round, budget, head, commit, stored verdict and reviewer, and a handoff proof
-// for the same escalation comment and label event. For legacy fixes the proof
-// also compares the review comment ID and exact digests of both bodies. The
-// parsed pair itself is represented by those identities and the verdict.
+// round, budget, head, commit, stored verdict, reviewer and review comment ID,
+// and a handoff proof for the same escalation comment and label event. For
+// legacy fixes the proof also compares the review comment ID and exact digests
+// of both bodies. The parsed pair is represented by those identities and the
+// verdict.
 func sameResumeStep(a, b ResumeDecision) bool {
 	if a.Action != b.Action || a.Round != b.Round || a.MaxRounds != b.MaxRounds || a.RecordedMax != b.RecordedMax ||
 		!strings.EqualFold(a.HeadSHA, b.HeadSHA) || !strings.EqualFold(a.FixSHA, b.FixSHA) ||
-		a.Provider != b.Provider || a.Model != b.Model || a.Legacy != b.Legacy || !reflect.DeepEqual(a.Review, b.Review) {
+		a.Provider != b.Provider || a.Model != b.Model || a.reviewCommentID != b.reviewCommentID ||
+		a.Legacy != b.Legacy || !reflect.DeepEqual(a.Review, b.Review) {
 		return false
 	}
 	if a.Handoff == nil || b.Handoff == nil {
