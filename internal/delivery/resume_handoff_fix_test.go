@@ -106,7 +106,7 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 	if b := after.ResumeHandoff; b == nil || *b != binding || after.Phase != store.ReviewPhasePush ||
 		after.Revision != in.Record.Revision+2 || after.FixSHA != res.FixSHA || len(after.Effects) != 4 ||
 		!slices.Equal(after.Effects[:3], in.Record.Effects) ||
-		after.Effects[3] != pushEffect(1, f.head, res.FixSHA, store.ReviewEffectPending) {
+		after.Effects[3] != pushEffect(1, f.head, res.FixSHA, store.ReviewEffectAbsent) {
 		t.Fatalf("finished record = %+v", after)
 	}
 	if got := gitFixture(t, f.clone, "rev-parse", res.PreservedRef); got != res.FixSHA {
@@ -230,6 +230,7 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 	// commits the next round and before the reviewer can be dispatched.
 	gitFixture(t, f.clone, "push", "-q", "origin", rsBranch)
 	f.head = res.FixSHA
+	next = confirmFixtureResumePush(t, f, a, next)
 	cp, err := a.RecordCheckpoint(next)
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +245,7 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 	started := loadRecord(t, records, pr)
 	if f.reviewer.calls != 0 || started.Round != 2 || started.MaxRounds != 3 || started.HeadSHA != res.FixSHA ||
 		started.Phase != store.ReviewPhaseReview || started.Verdict != nil || started.FixSHA != "" ||
-		started.Revision != after.Revision+1 || started.Escalation != nil || len(started.Effects) != 0 {
+		started.Revision != after.Revision+2 || started.Escalation != nil || len(started.Effects) != 0 {
 		t.Fatalf("next review intent = %+v; reviewer calls = %d", started, f.reviewer.calls)
 	}
 	b := started.ResumeHandoff
@@ -323,18 +324,18 @@ func TestResumeTechnicalNextReviewChecksFreshEvidenceBeforeCAS(t *testing.T) {
 			commitFixOnce(t, k.f)
 			fix := k.f.run(ctx)
 			wantOutcome(t, fix, ResumeStepDone, "")
-			before := k.record()
 			gitFixture(t, k.f.clone, "push", "-q", "origin", rsBranch)
 			k.f.head = fix.FixSHA
 			k.e.gh.set(func(g *authGH) { g.head = fix.FixSHA })
 			if name == "confirmed push" {
-				before.Effects[3].State = store.ReviewEffectConfirmed
-				var err error
-				before, err = k.e.recs.Save(before)
-				if err != nil {
+				rec := k.record()
+				rec.Effects[3].State = store.ReviewEffectConfirmed
+				if _, err := k.e.recs.Save(rec); err != nil {
 					t.Fatal(err)
 				}
 			}
+			k.confirmFixturePush()
+			before := k.record()
 			k.authorize()
 			flaky := &flakyRecords{ResumeRecordStore: k.e.recs}
 			flaky.afterLoad = func(n int) {

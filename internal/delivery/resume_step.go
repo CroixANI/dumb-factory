@@ -336,10 +336,14 @@ func sameResumeStep(a, b ResumeDecision) bool {
 		a.Legacy != b.Legacy || !reflect.DeepEqual(a.Review, b.Review) {
 		return false
 	}
-	if a.Handoff == nil || b.Handoff == nil {
-		return a.Handoff == b.Handoff
+	return sameResumeHandoff(a.Handoff, b.Handoff)
+}
+
+func sameResumeHandoff(a, b *HandoffProof) bool {
+	if a == nil || b == nil {
+		return a == b
 	}
-	x, y := *a.Handoff, *b.Handoff
+	x, y := *a, *b
 	x.Legacy, y.Legacy = nil, nil
 	return x == y
 }

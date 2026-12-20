@@ -24,6 +24,7 @@ func landedLegacy116(t *testing.T) *ckEnv {
 	gitFixture(t, k.f.clone, "push", "-q", "origin", rsBranch)
 	k.f.head = fix.FixSHA
 	k.e.gh.set(func(g *authGH) { g.head = fix.FixSHA })
+	k.confirmFixturePush()
 	k.authorize()
 	return k
 }
@@ -46,7 +47,7 @@ func TestResumeLegacy116ReviewsLandedFixAfterRestart(t *testing.T) {
 	want.Revision++
 	want.UpdatedAt = started.UpdatedAt
 	want.HeadSHA, want.Round, want.Phase = push.FixSHA, 2, store.ReviewPhaseReview
-	want.Effects, want.FixSHA, want.Verdict, want.ResumeHandoff = nil, "", nil, &binding
+	want.Effects, want.FixSHA, want.PreservedFixRef, want.Verdict, want.ResumeHandoff = nil, "", "", nil, &binding
 	if k.f.reviewer.calls != 0 || !reflect.DeepEqual(started, want) {
 		t.Fatalf("review intent = %+v, want %+v; reviewer calls = %d", started, want, k.f.reviewer.calls)
 	}

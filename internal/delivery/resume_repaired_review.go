@@ -164,7 +164,7 @@ func repairedFixEffects(rec store.ReviewRecord, head, reviewID string) ([]store.
 	if err != nil {
 		return nil, 0, err
 	}
-	if head == rec.HeadSHA && len(after) == 1 && after[0].State == store.ReviewEffectPending {
+	if head == rec.HeadSHA && len(after) == 1 && (after[0].State == store.ReviewEffectPending || unsentPreservedFix(rec)) {
 		return effects, i, nil
 	}
 	if len(later) != 0 || len(moved) != len(after) {
