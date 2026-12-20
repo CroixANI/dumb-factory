@@ -1,53 +1,124 @@
 ---
 name: swarm
-description: По запросу swarm или параллельной реализации через отдельные PR в T3 раздели задачу между агентами, организуй независимое ревью и CI/CD, покажи готовые к одобрению PR и число раундов. Для одиночного ревью используй review-pr.
+description: Use swarm in T3 to split work across parallel agents with separate pull requests. Review each PR, test them together, and report which PRs need owner approval. For review alone, use review-pr.
 ---
 
 # Swarm
 
-Координируй работу из основной сессии T3. Выполняй правила репозитория и ограничения среды. Не сливай PR, не включай auto-merge, не одобряй от имени владельца. Не запускай деплой вручную.
+Follow AGENTS.md. Never merge PRs, enable auto-merge, approve for the owner, or deploy manually.
 
-## Контракты и задания
+## Plan the work
 
-До запуска зафиксируй в треде общий SHA базы, сигнатуры, форматы JSON/JSONL, поведение при ошибках и требования совместимости. Проверь потребителей, тестовые двойники и фикстуры. Если контракт меняется, останови затронутые работы и обнови задания согласованно.
+1. Read the request, specifications, code, tests, and fixtures.
+2. Record the base SHA and shared contracts before you start. Include signatures, JSON/JSONL formats, error handling, and compatibility requirements.
+3. Assign each file to one author. Include tests, documentation, and generated files.
+4. Combine tasks that share files, require dependent contract changes, or require a specific merge order.
+   Each PR must work alone and with the others. Use one PR if necessary.
+5. If a contract changes, pause affected tasks. Update all affected instructions before you resume.
 
-Каждый delegate_task стартует без истории родителя. Включай в задание репозиторий, базу, суть запроса, область ответственности и запреты, применимые контракты, критерии приёмки, пути к спецификациям и точные команды проверок. Не передавай секреты. Запрещай вложенную делегацию.
+## Start the agents
 
-После последней правки автор повторяет проверки и возвращает координатору структурированный отчёт по полям:
+Call `orchestrator_capabilities` once per thread before the first `delegate_task`.
+Set `target.model` and `target.options` for each agent. Use the provider's supported settings.
+Honor explicit user choices. Report unavailable choices. Do not switch providers without permission.
 
-- Изменения — файлы, устранённая причина и результат.
-- Проверки — команды, статусы, число тестов при наличии, краткие причины пропусков или падений.
-- Совместимость — изменения контрактов и фикстур, допущения и остаточные риски.
-- Последняя строка — «PR <URL>, head <SHA>, checks and reviews <state>».
+| Task | Model | Effort |
+| --- | --- | --- |
+| Mechanical edit | Fast | low |
+| Routine code or review | Coding | medium |
+| Concurrency, storage, complex defects, or integration review | Strong reasoning | high |
 
-## Разделение и запуск
+Prefer a different, equally capable model for review. Otherwise, use the same model with fresh context.
 
-1. Изучи запрос, базовый коммит, код, тесты и применимые спецификации. Для каждой части задай проверяемый результат, разрешённые пути и проверки. Включи тесты, документацию и генерируемые файлы. У каждого файла один автор. Объедини части с общими файлами, зависимыми контрактами или требованием определённого порядка слияния. Каждый PR должен работать отдельно и вместе с остальными. Если разделение невозможно, оставь один PR.
-2. Перед первым delegate_task вызови orchestrator_capabilities один раз за тред. Для каждого нового агента сам выбери доступную модель и поддерживаемый effort через target.model и target.options по схеме провайдера. Учитывай явный выбор пользователя. Для механических правок выбирай быструю модель и low, для обычной реализации и локального ревью — модель для кода и medium, для конкурентности, хранения данных, сложных регрессий и их ревью — сильную модель и high. Запиши модель и effort каждого автора. Для ревью предпочитай другую сопоставимую по возможностям модель в рамках доступного провайдера и выбора пользователя. Если такой нет, используй ту же модель в новом независимом контексте. Для интеграционного ревью предпочитай сильную модель и high. При недоступности запрошенной конфигурации сообщи о блокировке, не меняй провайдера самовольно.
-3. Сразу отправь все независимые части через delegate_task с role=implementation, isolation=worktree, mode=async. Заполни доступные слоты до ожидания ответов, остальные запускай при освобождении слотов. Поручи каждому автору создать один обычный PR из своей ветки по правилам AGENTS.md. Требуй остановиться перед выходом за границы. Запрети самостоятельное ожидание через watch.
-4. Веди внутреннюю запись для каждой части в контексте треда. Сохраняй taskId, childThreadId автора, пути, ветку, URL, текущий SHA, номера раундов с taskId ревьюера и SHA, решения, принятый SHA и состояние CI. Следуй next для асинхронных задач. При возобновлении восстанови записи из истории. Обрабатывай каждый результат один раз, не жди завершения всей группы. Свяжи полученные PR с основной сессией через link_pull_request.
+Each agent starts without parent history. Give each agent the repository, base SHA, goal, allowed paths, exclusions, contracts,
+specifications, acceptance criteria, and exact check commands. Exclude secrets. Prohibit further delegation.
 
-## Ревью каждого PR
+Start all independent tasks with `delegate_task(role=implementation, isolation=worktree, mode=async)`.
+Fill available slots before waiting. Start queued tasks as slots open.
+Tell each author to stop before editing outside their scope. Require one non-draft PR per branch.
+Only the parent can watch PRs.
 
-- Через pull_request_read с include=["diff"] пройди все страницы по cursor и проверь базу, актуальный head и полный список файлов против распределения и остальных PR. При пересечении останови затронутые работы, согласуй единственного автора и верни правки исходным исполнителям. Не принимай чужие изменения за результат агента.
-- Первое ревью всегда индивидуальное. Для нескольких PR резервируй последний доступный раунд каждого под общую проверку. Если для исправленного PR остался только этот раунд, совмести повторное индивидуальное ревью с общим. При наличии свободного индивидуального раунда запусти **новый** delegate_task с role=review, mode=async. Засчитай один раунд при успешном запуске, максимум три на PR за всё время, включая интеграционные и повторные проверки после CI. Повтор уведомления не расходует раунд. Передай URL, базу, SHA, критерии, предыдущие замечания и возражения. Поручи только чтение полного diff PR на указанном SHA через инструменты T3, без переключения общей ветки, правок, публикаций и вложенной делегации. Запроси проверенный SHA, вердикт и для каждого замечания место, сценарий, последствия и способ проверки.
-- Каждому ревьюеру поручай проверять тесты так же строго, как рабочий код. Требуй указать, какой дефект обнаружит тест и почему он упадёт при регрессии. Проверь ослабленные утверждения, расширенные допуски, пропуски, подмену эталонов и моки, скрывающие ошибку. Для конкурентного кода проверь отмену, порядок событий и завершение горутин.
-- Сам проверь аргументы. Возвращай автору подтверждённые дефекты, нарушения требований и существенные пробелы в тестах. Для отклонённых замечаний сохрани причину внутри треда. Если существенных замечаний нет и проверенный SHA всё ещё актуален, зафиксируй его как принятый. Неполное или устаревшее ревью не даёт допуска.
-- Для исправлений используй t3_thread_send в исходный childThreadId автора. Передай принятые замечания, ожидаемые проверки и поручение обновить ту же ветку и PR. Сохрани новый taskId. После изменения head сбрось допуск и результат CI, сохрани счётчик и назначь новое независимое ревью с учётом резерва. При исчерпании трёх раундов без допуска останови автоматические доработки этого PR и отметь блокировку. Не создавай четвёртое ревью или заменяющий PR.
+After the final edit, require the author to repeat all checks and report these items privately.
 
-## Совместная проверка нескольких PR
+- Changed files, cause, and fix
+- Commands, results, test counts, and reasons for failures or skipped checks
+- Contract and fixture changes, assumptions, and remaining risks
+- Final line in the format `PR <URL>, head <SHA>, checks and reviews <state>`
 
-1. Для одного PR достаточно индивидуального допуска. Для нескольких дождись по каждой части либо индивидуального допуска, либо исправленного SHA, ожидающего совмещённого раунда. Во втором случае предварительный допуск не требуется. Собери список из SHA актуальной базы и пар «PR, head SHA». Перед запуском убедись, что у каждого есть свободный раунд. Если хотя бы один исчерпал лимит, останови повторную общую проверку и отметь блокировку. Не исключай неудобный PR из набора.
-2. Координатор создаёт временную локальную ветку от базы в отдельном каталоге через mktemp -d и git worktree add -b с уникальным именем. Это локальная проверка координатора. Не создавай так checkout для дочернего агента. Последовательно объедини точные проверенные SHA в порядке номеров PR через git merge --no-ff --no-edit. Не переключай рабочую ветку пользователя, не публикуй сборную ветку и не меняй ветки авторов. При конфликте прерви локальное слияние, верни проблему авторам и пересобери набор после исправления.
-3. На объединённом дереве выполни все проверки AGENTS.md и тесты взаимодействия затронутых компонентов. При ошибке сборки или тестов передай воспроизведение ответственному автору. Сама сборка раунд не расходует.
-4. Запусти нового независимого delegate_task с role=review, isolation=shared, mode=async. Передай базу, список SHA, локальный коммит объединения, результаты проверок и открытые вопросы. Поручи только чтение через git diff между базой и объединённым коммитом и git show без переключения веток. Проверь совместимость производителей и потребителей, порядок событий, обработку ошибок и качество тестов на стыках. Для совмещённого раунда потребуй также полный разбор каждого исправленного PR. Запроси вердикты по PR и всему набору. При запуске запиши один taskId и прибавь ровно один раунд каждому включённому PR, даже при совмещении.
-5. Прими набор только при успешных проверках и отсутствии подтверждённых блокирующих замечаний. Сохрани одобренный список SHA. После общего ревью любые доработки проверяй следующим совмещённым раундом. До возврата автору убедись, что бюджет остался у всех. Изменение базы или любого head аннулирует общий допуск. Повтори сборку и ревью в пределах лимита. Устаревший результат не используй.
-6. После завершения чтения при любом исходе удали только созданные координатором временный worktree и локальную ветку. При неожиданных чужих изменениях останови очистку без потери данных.
+Follow each task's `next`. Process each result once as it arrives. Link each PR with `link_pull_request`.
+Keep a private record per PR. Restore it from thread history when you resume.
 
-## CI/CD и передача владельцу
+- Author task IDs, childThreadId, model, effort, paths, branch, URL, and head SHA
+- Review task IDs, round count, reviewed SHAs, decisions, accepted SHA, and CI status
 
-После индивидуального допуска для одиночного PR или общего допуска для нескольких поручай исходному автору через t3_thread_send проверить CI/CD для принятого SHA и разобрать падения через ci_logs. При pending автор возвращает управление. Только родитель вызывает watch_pull_request с until=checks и завершает ход по инструкции T3. Перед ожиданием обработай доступные результаты других частей. При пробуждении сверяй все открытые PR, продолжай с тем же автором, не дублируй активную подписку. Не опрашивай CI в цикле.
+## Review each PR
 
-Разрешай ограниченный повтор явно временного сбоя один раз на проверку и SHA. При дефекте кода верни работу автору по правилам ревью с тем же лимитом. Не считай отсутствие данных успехом. При недоступной проверке или устойчивом внешнем сбое зафиксируй блокировку. Учитывай проверки, применимые до слияния. Если исправление кода после CI требует нового общего ревью, приостанови выдачу всего набора до повторного допуска. При исчерпанном бюджете сообщи о блокировке набора до внесения правок. Для нескольких PR перед выдачей любого результата сверь весь список SHA с общим допуском. Перед передачей перепроверь через pull_request_read с include=["checks","threads"], что PR открыт, не draft, без конфликтов и нерешённых блокирующих замечаний, head совпадает с принятым SHA, проверки успешны и требуется одобрение владельца. Сними свои подписки через unwatch_pull_request при завершении работы по PR.
+Read all diff pages with `pull_request_read(include=["diff"])` and `cursor`.
+Check the base, head, and file ownership. If paths overlap, pause affected authors until each file has one owner.
 
-В основной сессии опускай планы, логи, переписку и промежуточные вердикты. Показывай только готовые PR по одной строке в формате «[#123](URL) — 2 раунда ревью». Согласуй слово «раунд» с числом. Если готовых нет, скажи «Нет PR, ожидающих одобрения». Отдельно кратко сообщай только о блокировках, требующих решения пользователя. Не включай такие PR в список готовых.
+**Limit each PR to three rounds, including integration reviews and reviews after CI fixes.**
+Count each successful review launch once per included PR. Ignore duplicate notifications.
+Keep the count across commits. Never bypass the limit with a replacement PR.
+
+1. Start a fresh `delegate_task(role=review, isolation=shared, mode=async)` for each review.
+   Review each PR separately first. For multiple PRs, reserve the last available round for integration.
+2. Give the reviewer the PR URL, exact SHAs, previous findings, and objections.
+   Require a read-only review of the full diff. Prohibit branch changes and published comments.
+3. Require the same scrutiny for tests and production code. Ask which regression makes each test fail.
+   Check weaker assertions, wider tolerances, skipped tests, changed baselines, and misleading mocks.
+   For concurrent code, check cancellation, event order, and goroutine shutdown.
+4. Require the reviewed SHA and verdict. For each finding, request the location, scenario, impact, and verification steps.
+5. Verify each finding. Record why you dismiss any finding.
+   Accept only a complete review of the current SHA with no confirmed defects, unmet requirements, or material test gaps.
+6. Before requesting changes, check the remaining rounds. If none remain, stop and report the blocker.
+   Send confirmed findings and required checks to the original author's `childThreadId` with `t3_thread_send`.
+   Require updates to the same branch and PR. Record the new task ID.
+7. On a new head, clear acceptance and CI results. Repeat the review.
+   If only the reserved round remains, review the corrected PR in full during integration.
+   If the third review fails, stop automatic fixes. Report the blocker.
+
+## Test multiple PRs together
+
+Skip this section for one PR. Otherwise, wait for each PR to pass individual review or enter its reserved round.
+Record the current base SHA and every PR head SHA. Never omit a blocked PR.
+
+1. Check that every PR has a round left. Otherwise, block the set.
+2. As coordinator, use `mktemp -d` for a temporary directory.
+   Run `git worktree add -b <unique-branch> <directory>/combined <base-sha>` for local tests only.
+   Never use this checkout for a child agent. Never push the temporary branch.
+3. In PR number order, run `git merge --no-ff --no-edit <head-sha>` in the temporary worktree.
+   On conflict, abort the merge. Return conflicts to the responsible authors before you retry.
+   Run all repository checks and cross-component tests on the combined tree. Return failures to the authors. Rebuild after fixes. Builds consume no review rounds.
+4. After the checks pass, start one fresh read-only reviewer under the same review rules.
+   Supply the SHA list, local merge commit, test results, and open questions.
+   Use `git diff` and `git show` on those commits without switching branches.
+   Check producer and consumer compatibility, event order, error handling, and tests across components.
+   Include full reviews of corrected PRs. Require a verdict per PR and one for the set.
+   Count this task once per PR, even when it includes a full individual review.
+5. Accept the exact SHA list only after all checks pass and all blocking findings are resolved.
+   Any base or head change invalidates this result.
+   After integration review, check every PR's budget before requesting fixes, including CI fixes.
+   If any budget is exhausted, block the set before edits. Otherwise, rebuild and repeat the combined review after fixes.
+6. On every exit, wait until readers finish. Remove only your temporary worktree and branch.
+   Stop cleanup if you find unexpected changes.
+
+## Check CI/CD and report
+
+After acceptance, use `t3_thread_send` to return each PR to its author.
+Require CI/CD verification for the accepted SHA and failure analysis with `ci_logs`.
+Retry a clear transient failure once per check and SHA. Route code fixes through the review rules.
+Treat missing results as unknown. Report persistent external failures or unavailable checks as blockers.
+
+For pending checks, the author returns control. Process other available results first.
+Then call `watch_pull_request(until=checks)` as parent and end the turn.
+On wake, check all open PRs. Do not poll or duplicate active watches.
+
+Before handoff, verify the entire accepted SHA list. Withhold the set during integration fixes.
+Use `pull_request_read(include=["checks","threads"])` to confirm each PR is open, ready, conflict-free, and still needs owner approval.
+Require the accepted head, successful pre-merge checks, and no unresolved blocking comments.
+Call `unwatch_pull_request` for each watch you started before handoff.
+
+Reply in the user's language. Show only ready PRs, one per line, with the total review count.
+Use the format `[#123](URL) — 2 review rounds`.
+If none qualify, say that no PRs await approval.
+Report blockers separately only if the user must decide. Omit plans, logs, and intermediate verdicts.
