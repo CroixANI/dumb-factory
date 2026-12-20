@@ -56,7 +56,7 @@ func (d resumeDir) paths() [5]string {
 }
 
 func resumeDirInfo(path string, root bool) (os.FileInfo, error) {
-	info, err := os.Lstat(path)
+	info, err := statResumeDirectory(path)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +69,13 @@ func resumeDirInfo(path string, root bool) (os.FileInfo, error) {
 func (d resumeDir) check() error {
 	for i, path := range d.paths() {
 		info, err := resumeDirInfo(path, i == 0)
-		if err != nil || !os.SameFile(d.chain[i], info) {
+		if errors.Is(err, os.ErrNotExist) {
+			return errUnsafeResumePath
+		}
+		if err != nil {
+			return err
+		}
+		if !os.SameFile(d.chain[i], info) {
 			return errUnsafeResumePath
 		}
 	}
@@ -124,7 +130,11 @@ func (d resumeDir) read(name string, value any, fields string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	if opened, err := f.Stat(); err != nil || !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+	opened, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
 		return errUnsafeResumePath
 	}
 	if err := d.check(); err != nil {

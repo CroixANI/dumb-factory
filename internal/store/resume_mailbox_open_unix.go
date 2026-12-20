@@ -7,6 +7,8 @@ import (
 	"syscall"
 )
 
+func statResumeDirectory(path string) (os.FileInfo, error) { return os.Lstat(path) }
+
 // O_NONBLOCK keeps a racing FIFO from blocking admission or the client.
 func openResumeFile(path string) (*os.File, error) {
 	fd, err := syscall.Open(path, syscall.O_RDONLY|syscall.O_CLOEXEC|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)

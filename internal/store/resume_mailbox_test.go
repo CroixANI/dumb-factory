@@ -192,6 +192,36 @@ func TestResumeMailboxLostReplyDoesNotReplay(t *testing.T) {
 	}
 }
 
+func TestResumeMailboxExpiredAdmissionAfterRescan(t *testing.T) {
+	ctx := context.Background()
+	r := newResumeTest(t)
+	ticket := r.submit(t, 116)
+	admission := r.scan(t, 1)[0]
+	req := admission.Request()
+	r.now = req.Deadline
+	r.scan(t, 0)
+	if _, ok := r.owner.seen[req.ID]; ok {
+		t.Fatal("rescan retained the expired receipt")
+	}
+	if _, err := admission.Resolve(ctx, unexpectedReserve(t)); !errors.Is(err, ErrResumeExpired) {
+		t.Fatalf("reservation after pruning the receipt: %v", err)
+	}
+
+	// Exercise a recycled map entry directly. The wire ID binds its deadline,
+	// so a second request cannot legitimately renew this ID.
+	replacement := &resumeReceipt{deadline: r.now.Add(ResumeRequestTimeout)}
+	r.owner.seen[req.ID] = replacement
+	if _, err := admission.Resolve(ctx, unexpectedReserve(t)); !errors.Is(err, ErrResumeExpired) {
+		t.Fatalf("reservation after replacing the receipt: %v", err)
+	}
+	if r.owner.seen[req.ID] != replacement || replacement.resolved {
+		t.Fatal("expired admission consumed the replacement receipt")
+	}
+	if _, err := os.Lstat(ticket.testPath("reply")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expired admission wrote a reply: %v", err)
+	}
+}
+
 func TestResumeMailboxOwnerTurnover(t *testing.T) {
 	ctx := context.Background()
 	r := newResumeTest(t)
@@ -286,6 +316,110 @@ func TestResumeMailboxCancellationAndClose(t *testing.T) {
 	r.owner = next
 	r.owner.now = r.clock
 	r.scan(t, 0)
+}
+
+func TestResumeMailboxShutdownDuringResolution(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		stop        func(*resumeTest) error
+		stopping    func(*resumeTest) bool
+		unavailable error
+	}{
+		{
+			name: "close",
+			stop: func(r *resumeTest) error { return r.owner.Close() },
+			stopping: func(r *resumeTest) bool {
+				return r.owner.closed.Load()
+			},
+			unavailable: ErrResumeUnavailable,
+		},
+		{
+			name: "release",
+			stop: func(r *resumeTest) error { return r.lock.Release() },
+			stopping: func(r *resumeTest) bool {
+				// A pending writer prevents new readers from taking the lock.
+				if r.lock.mu.TryRLock() {
+					r.lock.mu.RUnlock()
+					return false
+				}
+				return true
+			},
+			unavailable: ErrRepoNotOwned,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			r := newResumeTest(t)
+			r.submit(t, 116)
+			r.submit(t, 117)
+			batch := r.scan(t, 2)
+			entered := make(chan struct{})
+			finish := make(chan struct{})
+			resolved := make(chan error, 1)
+			go func() {
+				_, err := batch[0].Resolve(ctx, func() ResumeDisposition {
+					close(entered)
+					select {
+					case <-finish:
+					case <-ctx.Done():
+					}
+					return ResumeAccepted
+				})
+				resolved <- err
+			}()
+			select {
+			case <-entered:
+			case err := <-resolved:
+				t.Fatalf("reservation did not start: %v", err)
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+
+			stopped := make(chan error, 1)
+			go func() { stopped <- tc.stop(r) }()
+			for !tc.stopping(r) {
+				select {
+				case err := <-stopped:
+					t.Fatalf("shutdown returned during reservation: %v", err)
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				default:
+					runtime.Gosched()
+				}
+			}
+			select {
+			case err := <-stopped:
+				t.Fatalf("shutdown returned during reservation: %v", err)
+			default:
+			}
+
+			second := make(chan error, 1)
+			go func() {
+				_, err := batch[1].Resolve(ctx, unexpectedReserve(t))
+				second <- err
+			}()
+			close(finish)
+			for name, result := range map[string]<-chan error{"resolution": resolved, "shutdown": stopped} {
+				select {
+				case err := <-result:
+					if err != nil {
+						t.Errorf("%s: %v", name, err)
+					}
+				case <-ctx.Done():
+					t.Fatalf("%s: %v", name, ctx.Err())
+				}
+			}
+			select {
+			case err := <-second:
+				if !errors.Is(err, tc.unavailable) {
+					t.Fatalf("second reservation during shutdown: %v", err)
+				}
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		})
+	}
 }
 
 func TestResumeMailboxRejectsMalformedRequests(t *testing.T) {
@@ -527,8 +661,8 @@ func TestResumeMailboxRejectsUnsafePaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		symlinkResumeTest(t, target, marker)
-		if _, err := SubmitResume(ctx, r.root, "owner", "repo", 116, mailboxSHA); !errors.Is(err, errUnsafeResumePath) {
-			t.Fatalf("client followed owner marker link: %v", err)
+		if _, err := SubmitResume(ctx, r.root, "owner", "repo", 116, mailboxSHA); !errors.Is(err, errUnsafeResumePath) || errors.Is(err, ErrResumeUnavailable) {
+			t.Fatalf("client misclassified owner marker link: %v", err)
 		}
 		if err := r.owner.Close(); !errors.Is(err, errUnsafeResumePath) {
 			t.Fatalf("owner withdrew a symlinked marker: %v", err)
@@ -537,6 +671,47 @@ func TestResumeMailboxRejectsUnsafePaths(t *testing.T) {
 			t.Fatalf("owner overwrote a symlinked marker: %v", err)
 		}
 	})
+}
+
+func TestResumeMailboxClientMissingAndInvalidMarker(t *testing.T) {
+	r := newResumeTest(t)
+	ctx := context.Background()
+	marker := filepath.Join(r.owner.dir.path, resumeOwnerFile)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SubmitResume(ctx, r.root, "owner", "repo", 116, mailboxSHA); !errors.Is(err, ErrResumeUnavailable) {
+		t.Fatalf("missing marker: %v", err)
+	}
+	if err := WriteFileAtomic(marker, []byte(`{"version":`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SubmitResume(ctx, r.root, "owner", "repo", 116, mailboxSHA); !errors.Is(err, errInvalidResumeJSON) || errors.Is(err, ErrResumeUnavailable) {
+		t.Fatalf("malformed marker: %v", err)
+	}
+	wrong := r.owner.owner
+	wrong.Repository = "other/repo"
+	writeResumeTestJSON(t, marker, wrong)
+	if _, err := SubmitResume(ctx, r.root, "owner", "repo", 116, mailboxSHA); !errors.Is(err, errInvalidResumeJSON) || errors.Is(err, ErrResumeUnavailable) {
+		t.Fatalf("marker for another repository: %v", err)
+	}
+}
+
+func TestResumeMailboxCapturesDirectoryIdentityBeforeFirstUse(t *testing.T) {
+	r := newResumeTest(t)
+	dir, err := openResumeDir(filepath.Dir(r.lock.Path()), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(dir.path, dir.path+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(dir.path, DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.check(); !errors.Is(err, errUnsafeResumePath) {
+		t.Fatalf("captured directory accepted its replacement: %v", err)
+	}
 }
 
 func unexpectedReserve(t *testing.T) func() ResumeDisposition {

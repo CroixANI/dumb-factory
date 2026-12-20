@@ -89,7 +89,7 @@ type ResumeMailbox struct {
 	mu      sync.Mutex
 	now     func() time.Time
 	lastNow time.Time
-	seen    map[string]resumeReceipt
+	seen    map[string]*resumeReceipt
 	closed  atomic.Bool
 }
 
@@ -122,7 +122,7 @@ func (l *RepoLock) StartResumeMailbox() (*ResumeMailbox, error) {
 	}
 	m := &ResumeMailbox{
 		lock: l, dir: dir, owner: resumeOwner{resumeVersion, l.repo, generation},
-		now: time.Now, seen: make(map[string]resumeReceipt),
+		now: time.Now, seen: make(map[string]*resumeReceipt),
 	}
 	if err := m.checkLock(); err != nil {
 		return nil, err
@@ -163,6 +163,7 @@ func (m *ResumeMailbox) Close() error {
 type ResumeAdmission struct {
 	mailbox *ResumeMailbox
 	request ResumeRequest
+	receipt *resumeReceipt
 }
 
 // Request returns the validated request.
@@ -195,7 +196,7 @@ func (m *ResumeMailbox) Scan(ctx context.Context) ([]*ResumeAdmission, error) {
 		return nil, err
 	}
 	for _, request := range requests {
-		m.seen[request.request.ID] = resumeReceipt{deadline: request.request.Deadline}
+		m.seen[request.request.ID] = request.receipt
 	}
 	return requests, nil
 }
@@ -207,6 +208,7 @@ func (m *ResumeMailbox) scan(ctx context.Context, now time.Time) ([]*ResumeAdmis
 	}
 	defer func() { _ = f.Close() }()
 	var requests []*ResumeAdmission
+	ids := make(map[string]bool, resumeScanBatch)
 	for {
 		if m.closed.Load() {
 			return nil, ErrResumeUnavailable
@@ -219,8 +221,10 @@ func (m *ResumeMailbox) scan(ctx context.Context, now time.Time) ([]*ResumeAdmis
 			return nil, err
 		}
 		for _, entry := range entries {
-			if request, ok := m.inspect(entry, now); ok {
-				requests = append(requests, &ResumeAdmission{mailbox: m, request: request})
+			if request, ok := m.inspect(entry, now); ok && !ids[request.ID] {
+				ids[request.ID] = true
+				receipt := &resumeReceipt{deadline: request.Deadline}
+				requests = append(requests, &ResumeAdmission{mailbox: m, request: request, receipt: receipt})
 				if len(requests) == resumeScanBatch {
 					return requests, nil
 				}
@@ -290,12 +294,16 @@ func (a *ResumeAdmission) Resolve(ctx context.Context, reserve func() ResumeDisp
 	if m.closed.Load() {
 		return "", ErrResumeUnavailable
 	}
-	receipt, ok := m.seen[a.request.ID]
-	if !ok || receipt.resolved {
+	// A scan may already have pruned the receipt. Check the admission's own
+	// deadline before looking up or consuming a receipt for its ID.
+	if !liveResumeDeadline(m.clock(), a.request.Deadline) {
+		return "", ErrResumeExpired
+	}
+	receipt := m.seen[a.request.ID]
+	if receipt == nil || receipt != a.receipt || receipt.resolved {
 		return "", errors.New("resume request no longer pending")
 	}
 	receipt.resolved = true
-	m.seen[a.request.ID] = receipt
 	if err := m.checkOwner(); err != nil {
 		return "", err
 	}
@@ -384,11 +392,14 @@ func submitResume(ctx context.Context, stateRoot, owner, repo string, pr int, ob
 	}
 	var advertised resumeOwner
 	if err := dir.read(resumeOwnerFile, &advertised, resumeOwnerFields); err != nil {
-		return nil, fmt.Errorf("%w: %w", ErrResumeUnavailable, err)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ErrResumeUnavailable
+		}
+		return nil, fmt.Errorf("read resume owner: %w", err)
 	}
 	if advertised.Version != resumeVersion || advertised.Repository != normalizedRepository(owner, repo) ||
 		!validResumeToken(advertised.Generation) {
-		return nil, ErrResumeUnavailable
+		return nil, fmt.Errorf("read resume owner: %w", errInvalidResumeJSON)
 	}
 	token, err := newResumeToken()
 	if err != nil {
