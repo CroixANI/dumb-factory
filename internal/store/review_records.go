@@ -279,11 +279,22 @@ type ReviewEscalation struct {
 }
 
 // ReviewResumeHandoff binds a resumed fix to the original technical stop.
-// The record's head, round, verdict and escalation and its confirmed effects
-// remain the context for these opaque GitHub IDs.
+// Until the fix lands, the record's round holds the original evidence.
 type ReviewResumeHandoff struct {
-	EscalationCommentID string `json:"escalation_comment_id"`
-	LabelEventID        string `json:"label_event_id"`
+	EscalationCommentID string                 `json:"escalation_comment_id"`
+	LabelEventID        string                 `json:"label_event_id"`
+	LandedFix           *ReviewResumeLandedFix `json:"landed_fix,omitempty"`
+}
+
+// ReviewResumeLandedFix keeps the evidence needed to reprove the original
+// handoff after one recorded fix lands. The original round is Round-1 and
+// used the same MaxRounds. The digest covers the exact marked review body.
+type ReviewResumeLandedFix struct {
+	ReviewedSHA      string `json:"reviewed_sha"`
+	FixSHA           string `json:"fix_sha"`
+	ReviewCommentID  string `json:"review_comment_id"`
+	ReviewBodySHA256 string `json:"review_body_sha256"`
+	EscalationReason string `json:"escalation_reason"`
 }
 
 // ReviewFinding is one structured finding of a validated verdict.
@@ -892,14 +903,28 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 	if b == nil {
 		return nil
 	}
-	if rec.Escalation == nil || rec.Escalation.Kind != ReviewEscalationTechnical ||
-		rec.Phase != ReviewPhaseFix && rec.Phase != ReviewPhasePush || rec.Round >= rec.MaxRounds {
-		return errors.New("resume handoff requires a technical escalation and a fix with a round left")
-	}
 	for _, id := range []string{b.EscalationCommentID, b.LabelEventID} {
 		if id == "" || len(id) > maxReviewTokenBytes || !validReviewToken(id) {
 			return errors.New("resume handoff ID is empty, too long or has unsupported characters")
 		}
+	}
+	if landed := b.LandedFix; landed != nil {
+		switch {
+		case rec.Round < 2 || rec.HeadSHA != landed.FixSHA || !validReviewSHA(landed.ReviewedSHA) || landed.ReviewedSHA == rec.HeadSHA:
+			return errors.New("landed resume fix must link the previous reviewed head to the current head")
+		case rec.Phase != ReviewPhaseReview && rec.Phase != ReviewPhaseVerdict || rec.Escalation != nil || len(rec.Effects) != 0:
+			return errors.New("landed resume fix covers only the next review and its local verdict")
+		case landed.ReviewCommentID == "" || landed.ReviewCommentID == b.EscalationCommentID ||
+			len(landed.ReviewCommentID) > maxReviewTokenBytes || !validReviewToken(landed.ReviewCommentID):
+			return errors.New("landed resume fix has an invalid review comment ID")
+		case len(landed.ReviewBodySHA256) != 64 || !validReviewSHA(landed.ReviewBodySHA256):
+			return errors.New("landed resume fix has an invalid review body digest")
+		}
+		return validateReviewEscalation(ReviewEscalation{Kind: ReviewEscalationTechnical, Reason: landed.EscalationReason})
+	}
+	if rec.Escalation == nil || rec.Escalation.Kind != ReviewEscalationTechnical ||
+		rec.Phase != ReviewPhaseFix && rec.Phase != ReviewPhasePush || rec.Round >= rec.MaxRounds {
+		return errors.New("resume handoff requires a technical escalation and a fix with a round left")
 	}
 	n := 3
 	if rec.Phase == ReviewPhasePush {
@@ -1097,19 +1122,38 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 }
 
 func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
-	if prev.ResumeHandoff == nil && next.ResumeHandoff == nil {
+	before, after := prev.ResumeHandoff, next.ResumeHandoff
+	if before == nil && after == nil {
 		return nil
 	}
-	if prev.ResumeHandoff != nil && (next.ResumeHandoff == nil || *prev.ResumeHandoff != *next.ResumeHandoff) {
+	if before != nil && (after == nil || before.EscalationCommentID != after.EscalationCommentID || before.LabelEventID != after.LabelEventID) {
 		return errors.New("resume handoff binding cannot change")
 	}
+	if before != nil && before.LandedFix != nil {
+		if after.LandedFix == nil || *before.LandedFix != *after.LandedFix ||
+			prev.Round != next.Round || prev.HeadSHA != next.HeadSHA || prev.MaxRounds != next.MaxRounds ||
+			prev.Phase == ReviewPhaseVerdict && (next.Phase != ReviewPhaseVerdict || !sameReviewVerdict(prev.Verdict, next.Verdict)) {
+			return errors.New("landed resume fix evidence and saved verdict cannot change")
+		}
+		return nil
+	}
+	if after.LandedFix != nil {
+		landed := after.LandedFix
+		if before == nil || prev.Phase != ReviewPhasePush || next.Phase != ReviewPhaseReview ||
+			next.Round != prev.Round+1 || next.MaxRounds != prev.MaxRounds ||
+			!prev.ReconciliationCandidate() || !next.ReconciliationCandidate() ||
+			landed.ReviewedSHA != prev.HeadSHA || landed.FixSHA != prev.FixSHA ||
+			landed.ReviewCommentID != prev.Effects[0].CommentID || landed.EscalationReason != prev.Escalation.Reason ||
+			prev.Effects[3].Key != "push:"+prev.HeadSHA+":"+prev.FixSHA {
+			return errors.New("landed resume fix must advance the bound push to the next review")
+		}
+		return nil
+	}
 	if prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
-		prev.Verdict == nil || next.Verdict == nil || prev.Verdict.Verdict != next.Verdict.Verdict ||
-		prev.Verdict.Provider != next.Verdict.Provider || prev.Verdict.Model != next.Verdict.Model ||
-		prev.Verdict.Summary != next.Verdict.Summary || !slices.Equal(prev.Verdict.Findings, next.Verdict.Findings) {
+		!sameReviewVerdict(prev.Verdict, next.Verdict) {
 		return errors.New("resume handoff must keep the original head, round, budget and verdict")
 	}
-	if prev.ResumeHandoff == nil {
+	if before == nil {
 		if next.Phase != ReviewPhaseFix || prev.Phase != ReviewPhaseVerdict && prev.Phase != ReviewPhaseFix ||
 			prev.Escalation == nil || !prev.ReconciliationCandidate() || !next.ReconciliationCandidate() ||
 			!slices.Equal(prev.Effects, next.Effects) {
@@ -1119,6 +1163,11 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 		return errors.New("a new resume fix push starts pending")
 	}
 	return nil
+}
+
+func sameReviewVerdict(a, b *ReviewVerdict) bool {
+	return a != nil && b != nil && a.Verdict == b.Verdict && a.Provider == b.Provider &&
+		a.Model == b.Model && a.Summary == b.Summary && slices.Equal(a.Findings, b.Findings)
 }
 
 func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
@@ -1134,6 +1183,10 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 	}
 	if rec.ResumeHandoff != nil {
 		b := *rec.ResumeHandoff
+		if b.LandedFix != nil {
+			fix := *b.LandedFix
+			b.LandedFix = &fix
+		}
 		rec.ResumeHandoff = &b
 	}
 	return rec
