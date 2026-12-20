@@ -39,6 +39,8 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
   Partial (R23ah, library only). An unheld, non-repaired review after a confirmed preserved Developer push can carry the exact preceding comment and push through restart when the chain starts at round one. The result saves its marked verdict and `Absent` intent together, so the existing guarded publication can confirm the comment and return Fix or Promote. Each following unheld fix can extend the proven chain. Publication and pending readback refuse missing, edited, competing or unexplained review evidence. An inherited round or ambiguous history at the first push can still confirm a landed fix and save an evidence-only verdict under the existing gates. Technical label cleanup and Ready remain open.
 
+  Partial (R23ai, library only). An adopted legacy fix failure such as #116 can publish a fresh approval after its confirmed preserved fix lands. A single save records the approval and `Absent` intent. Dispatch and restart readback re-prove the original legacy comments, hold event, account, budget, eligibility and exact landed SHA. Only the exact matching approval can pass the no-later-comment gate. The executor confirms its ID and returns Promote with the original handoff proof. Inherited verdicts and requests for changes still require manual handling. Technical label cleanup and Ready remain open.
+
 ## 3. Scheduler and CLI
 
 - [ ] 3.1 Implement the private mailbox and generation-bound acknowledgements. Test malformed requests, unsafe paths, owner changes, timeouts and expiry with a fake clock. Blocked by 1.3.

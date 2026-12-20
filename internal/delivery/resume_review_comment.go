@@ -24,7 +24,7 @@ type resumeReviewCommentWriter interface {
 	PostPRCommentOnce(ctx context.Context, repo, prURL, body string) error
 }
 
-// PublishReview resumes one ordinary review comment under the caller's
+// PublishReview resumes one stored review comment under the caller's
 // explicit PR admission. It posts a PublishReview decision with an absent
 // intent, or confirms a pending intent from a fresh Fix or Promote decision.
 // It returns the freshly authorized next step only after saving the exact
@@ -43,9 +43,8 @@ func (a *ResumeEvidenceAuthorizer) PublishReview(ctx context.Context, az ResumeA
 	rec, d := az.Record, az.Decision
 	if rec.PR != a.target.PR || rec.Issue != az.Issue.Number || rec.Branch != az.Branch ||
 		rec.HeadSHA != a.target.Head || rec.Round != d.Round || rec.Phase != store.ReviewPhaseVerdict ||
-		!rec.ReconciliationCandidate() || rec.Verdict == nil || rec.Escalation != nil || rec.ResumeHandoff != nil ||
-		d.Legacy || d.Handoff != nil {
-		return ResumeAuthorization{}, unsupported("the decision is not for an ordinary stored verdict at the authorized head")
+		rec.Verdict == nil || rec.Escalation != nil || !reviewPublicationAllowed(d, rec) {
+		return ResumeAuthorization{}, unsupported("the decision is not for an eligible stored verdict at the authorized head")
 	}
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 	key, err := m.Key()
@@ -67,7 +66,7 @@ func (a *ResumeEvidenceAuthorizer) PublishReview(ctx context.Context, az ResumeA
 		if err != nil {
 			return ResumeAuthorization{}, err
 		}
-	case nextAfterReview(d) && effect.State == store.ReviewEffectPending:
+	case nextAfterReview(d, rec) && effect.State == store.ReviewEffectPending:
 	default:
 		return ResumeAuthorization{}, unsupported("the decision neither dispatches nor reconciles the review comment")
 	}
@@ -127,8 +126,17 @@ func (a *ResumeEvidenceAuthorizer) dispatchReviewComment(ctx context.Context, az
 	return pending, postErr, err
 }
 
-func nextAfterReview(d ResumeDecision) bool {
-	return (d.Action == ResumeActionFix || d.Action == ResumeActionPromote) && d.reviewCommentID != "" && d.Handoff == nil && !d.Legacy
+func reviewPublicationAllowed(d ResumeDecision, rec store.ReviewRecord) bool {
+	if rec.HasLegacyApprovalIntent() {
+		b := rec.ResumeHandoff
+		return d.Legacy && matchesLegacyHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA, rec.MaxRounds)
+	}
+	return rec.ReconciliationCandidate() && rec.ResumeHandoff == nil && d.Handoff == nil && !d.Legacy
+}
+
+func nextAfterReview(d ResumeDecision, rec store.ReviewRecord) bool {
+	return (d.Action == ResumeActionPromote || d.Action == ResumeActionFix && !d.Legacy) &&
+		d.reviewCommentID != "" && reviewPublicationAllowed(d, rec)
 }
 
 func (a *ResumeEvidenceAuthorizer) confirmReviewComment(ctx context.Context, az ResumeAuthorization,
@@ -138,11 +146,11 @@ func (a *ResumeEvidenceAuthorizer) confirmReviewComment(ctx context.Context, az 
 	if err != nil {
 		return ResumeAuthorization{}, err
 	}
-	if !nextAfterReview(next.Decision) || !reflect.DeepEqual(next.Record, pending) ||
+	if !nextAfterReview(next.Decision, pending) || !reflect.DeepEqual(next.Record, pending) ||
 		(az.Decision.Action != ResumeActionPublishReview && !sameResumeStep(next.Decision, az.Decision)) {
 		return ResumeAuthorization{}, ErrResumeRecordChanged
 	}
-	if az.Decision.Action == ResumeActionPublishReview && len(pending.ResumeFixes) != 0 {
+	if az.Decision.Action == ResumeActionPublishReview && (len(pending.ResumeFixes) != 0 || pending.HasLegacyApprovalIntent()) {
 		readback := next.Decision
 		readback.Action, readback.reviewCommentID = az.Decision.Action, ""
 		if !sameResumeStep(readback, az.Decision) {

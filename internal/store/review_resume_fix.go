@@ -6,6 +6,20 @@ import (
 	"strings"
 )
 
+// HasLegacyApprovalIntent identifies the single covered effect of a landed
+// legacy fix. The historical handoff itself still has no ordinary coverage.
+func (rec ReviewRecord) HasLegacyApprovalIntent() bool {
+	b := rec.ResumeHandoff
+	if b == nil || b.LegacyFix == nil || b.LandedFix == nil || !b.LandedFix.Preserved ||
+		rec.Coverage != ReviewCoverageNone || rec.Phase != ReviewPhaseVerdict || rec.Verdict == nil ||
+		rec.Verdict.Verdict != ReviewVerdictApprove || len(rec.Effects) != 1 {
+		return false
+	}
+	e := rec.Effects[0]
+	return validResumeReviewComment(e, rec.HeadSHA, rec.Round) &&
+		e.CommentID != b.LegacyFix.ReviewCommentID && e.CommentID != b.EscalationCommentID
+}
+
 func validateResumeReview(rec ReviewRecord) error {
 	if len(rec.ResumeFixes) == 0 {
 		return nil
