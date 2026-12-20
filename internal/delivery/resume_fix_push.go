@@ -114,10 +114,7 @@ func confirmResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resum
 ) (ResumeAuthorization, error) {
 	// Reuse the original binding at exactly one other head: the preserved
 	// target. The usual gates still check the claim, holds and mergeability.
-	post := &ResumeEvidenceAuthorizer{
-		cfg: a.cfg, gh: a.gh, records: a.records, bound: a.binding(), maxUnreadable: a.maxUnreadable,
-		target: ResumeTarget{Repo: a.target.Repo, PR: a.target.PR, Head: rec.FixSHA},
-	}
+	post := a.atFixHead(rec.FixSHA)
 	next, err := post.Authorize(ctx)
 	if err != nil {
 		return ResumeAuthorization{}, err
@@ -158,4 +155,14 @@ func confirmResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resum
 		return ResumeAuthorization{}, err
 	}
 	return next, nil
+}
+
+// atFixHead keeps the authorization's identity for preserved push readback
+// and, once the push is confirmed, the following review.
+func (a *ResumeEvidenceAuthorizer) atFixHead(head string) *ResumeEvidenceAuthorizer {
+	target := a.target
+	target.Head = head
+	return &ResumeEvidenceAuthorizer{
+		cfg: a.cfg, gh: a.gh, records: a.records, bound: a.binding(), maxUnreadable: a.maxUnreadable, target: target,
+	}
 }
