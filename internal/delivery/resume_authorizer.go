@@ -69,6 +69,10 @@ type ResumeAuthorization struct {
 	Branch   string
 	Issue    github.Issue
 	Viewer   github.PRActor
+	// Record is the review record the decision was derived from, or the zero
+	// record (Revision 0) when only the legacy comments decided. RecordCheckpoint
+	// binds a step to exactly this record.
+	Record store.ReviewRecord
 }
 
 // resumeBinding is what the first authorization fixed and every later read must
@@ -194,20 +198,48 @@ func (a *ResumeEvidenceAuthorizer) Revalidate(ctx context.Context) (ResumeDecisi
 // must be the bound ones and the decision must be for the authorized head. Its
 // Authorize is Revalidate.
 func (a *ResumeEvidenceAuthorizer) StepInput(az ResumeAuthorization, checkpoint ResumeCheckpoint) (ResumeStepInput, error) {
-	b := a.binding()
-	switch {
-	case checkpoint == nil:
+	if checkpoint == nil {
 		return ResumeStepInput{}, errors.New("resume authorizer: a checkpoint is required")
-	case b == nil || az.PRURL != b.url || az.Branch != b.branch || az.Issue.Number != b.issue || az.Viewer != b.viewer:
-		return ResumeStepInput{}, errors.New("resume authorizer: the authorization is not the one this authorizer bound")
-	case !strings.EqualFold(az.Decision.HeadSHA, a.target.Head):
-		return ResumeStepInput{}, errors.New("resume authorizer: the decision is not for the authorized head")
+	}
+	if err := a.owns(az); err != nil {
+		return ResumeStepInput{}, err
 	}
 	issue := az.Issue
 	return ResumeStepInput{
 		Decision: az.Decision, PRURL: az.PRURL, Branch: az.Branch, Issue: &issue,
 		Authorize: a.Revalidate, Checkpoint: checkpoint,
 	}, nil
+}
+
+// RecordCheckpoint returns the production checkpoint of az (see
+// ResumeRecordCheckpoint), bound to the record of the authorization and
+// revalidating through this authorizer. The record store of the authorizer must
+// be writable (*store.ReviewRecords is). A step the checkpoint does not carry is
+// refused with ErrResumeRecordUnsupported and nothing is written. Pass the
+// result to StepInput.
+func (a *ResumeEvidenceAuthorizer) RecordCheckpoint(az ResumeAuthorization) (*ResumeRecordCheckpoint, error) {
+	if err := a.owns(az); err != nil {
+		return nil, err
+	}
+	records, ok := a.records.(ResumeRecordStore)
+	if !ok {
+		return nil, errors.New("resume authorizer: the record store cannot save")
+	}
+	return NewResumeRecordCheckpoint(records, az, a.Revalidate)
+}
+
+// owns reports whether az is an authorization of this authorizer: the pull
+// request, branch, issue and account are the bound ones and the decision is for
+// the authorized head.
+func (a *ResumeEvidenceAuthorizer) owns(az ResumeAuthorization) error {
+	b := a.binding()
+	switch {
+	case b == nil || az.PRURL != b.url || az.Branch != b.branch || az.Issue.Number != b.issue || az.Viewer != b.viewer:
+		return errors.New("resume authorizer: the authorization is not the one this authorizer bound")
+	case !strings.EqualFold(az.Decision.HeadSHA, a.target.Head):
+		return errors.New("resume authorizer: the decision is not for the authorized head")
+	}
+	return nil
 }
 
 func (a *ResumeEvidenceAuthorizer) binding() *resumeBinding {
@@ -249,6 +281,9 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 		return ResumeAuthorization{}, a.final(ctx, err)
 	}
 	az := ResumeAuthorization{Decision: d, PRURL: snap.ev.URL, Branch: snap.ev.HeadRef, Viewer: snap.ev.Viewer}
+	if snap.recErr == nil {
+		az.Record = snap.record
+	}
 	if withIssue {
 		owner, name, _ := strings.Cut(a.target.Repo, "/")
 		issue, err := a.gh.GetIssue(ctx, owner, name, snap.claim.IssueNumber)

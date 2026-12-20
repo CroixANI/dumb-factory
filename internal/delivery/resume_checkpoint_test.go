@@ -1,0 +1,975 @@
+package delivery
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/git"
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
+)
+
+// These tests run the production record checkpoint with the real ResumeStep
+// (local Git, fake harnesses), the real evidence authorizer (real GitHub client
+// on a fake gh) and the real record store in a temporary directory. A restart
+// is a new authorizer that decides again from what the store holds.
+
+// retarget points the fixture input at the branch and issue of the step fixture.
+func retarget(in ResumeInput) ResumeInput {
+	in.Candidate.Evidence.HeadRef, in.Candidate.Claim.HeadRef, in.Candidate.Claim.IssueNumber = rsBranch, rsBranch, 97
+	if in.Record.Revision > 0 {
+		in.Record.Branch, in.Record.Issue = rsBranch, 97
+	}
+	return in
+}
+
+// inputAt builds the record of round 1 at phase, with the automatic handoff of
+// hold when one is given.
+func inputAt(phase store.ReviewPhase, verdict string, hold escalationReason) func(*testing.T, string) ResumeInput {
+	return func(t *testing.T, head string) ResumeInput {
+		in := decisionInputAt(t, phase, verdict, 1, head)
+		if hold != "" {
+			holdForAt(t, hold, head)(&in)
+		}
+		return retarget(in)
+	}
+}
+
+var (
+	reviewRow  = inputAt(store.ReviewPhaseReview, "", "")
+	verdictRow = inputAt(store.ReviewPhaseVerdict, store.ReviewVerdictRequestChanges, "")
+	fixRow     = inputAt(store.ReviewPhaseFix, store.ReviewVerdictRequestChanges, "")
+)
+
+type ckEnv struct {
+	t  *testing.T
+	f  *resumeStepFixture
+	e  *authEnv
+	az ResumeAuthorization
+	cp *ResumeRecordCheckpoint
+}
+
+// newCkEnv wires the real step, authorizer, store and checkpoint for the
+// record that build describes at the head of the step fixture. A positive
+// maxRounds replaces the configured budget.
+func newCkEnv(t *testing.T, build func(*testing.T, string) ResumeInput, maxRounds int) *ckEnv {
+	t.Helper()
+	f := newResumeStepFixture(t)
+	if maxRounds > 0 {
+		f.step.Config.Reviewer.MaxRounds = maxRounds
+	}
+	e := newAuthEnv(t, build(t, f.head))
+	e.cfg = f.step.Config
+	var err error
+	e.auth, err = NewResumeEvidenceAuthorizer(e.cfg, e.gh.client(), e.recs, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: f.head})
+	if err != nil {
+		t.Fatal(err)
+	}
+	k := &ckEnv{t: t, f: f, e: e}
+	k.authorize()
+	return k
+}
+
+// authorize makes a fresh authorization with a fresh authorizer, as a restart
+// does, and wires its checkpoint into the step.
+func (k *ckEnv) authorize() {
+	k.t.Helper()
+	var err error
+	if k.e.auth, err = NewResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), k.e.recs, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: k.f.head}); err != nil {
+		k.t.Fatal(err)
+	}
+	if k.az, err = k.e.auth.Authorize(context.Background()); err != nil {
+		k.t.Fatal(err)
+	}
+	if k.cp, err = k.e.auth.RecordCheckpoint(k.az); err != nil {
+		k.t.Fatal(err)
+	}
+	if k.f.in, err = k.e.auth.StepInput(k.az, k.cp); err != nil {
+		k.t.Fatal(err)
+	}
+}
+
+func (k *ckEnv) record() store.ReviewRecord {
+	k.t.Helper()
+	rec, err := k.e.recs.Load(handoffPR)
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	return rec
+}
+
+// wantDecision decides again from the store with a fresh authorizer.
+func (k *ckEnv) decideAgain() ResumeDecision {
+	k.t.Helper()
+	a, err := NewResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), k.e.recs, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: k.f.head})
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	az, err := a.Authorize(context.Background())
+	if err != nil {
+		k.t.Fatalf("decision after the step: %v", err)
+	}
+	return az.Decision
+}
+
+func recordPath(e *authEnv) string {
+	return filepath.Join(filepath.Dir(e.lock.Path()), store.ReviewRecordsDirName, "pr-116.json")
+}
+
+func recordBytes(t *testing.T, e *authEnv) []byte {
+	t.Helper()
+	b, err := os.ReadFile(recordPath(e))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// wantKept checks that after carries everything of before that a step must keep.
+func wantKept(t *testing.T, before, after store.ReviewRecord) {
+	t.Helper()
+	if after.Revision != before.Revision+1 || after.Repository != before.Repository || after.Issue != before.Issue || after.PR != before.PR ||
+		after.Branch != before.Branch || after.HeadSHA != before.HeadSHA || after.Round != before.Round || after.MaxRounds != before.MaxRounds ||
+		after.Coverage != before.Coverage || after.Interim != before.Interim || !reflect.DeepEqual(after.Escalation, before.Escalation) {
+		t.Errorf("identity, budget, coverage or escalation changed:\nbefore %+v\nafter  %+v", before, after)
+	}
+	if len(after.Effects) < len(before.Effects) || len(before.Effects) > 0 && !reflect.DeepEqual(after.Effects[:len(before.Effects)], before.Effects) {
+		t.Errorf("an effect was dropped or changed:\nbefore %+v\nafter  %+v", before.Effects, after.Effects)
+	}
+}
+
+func commitFixOnce(t *testing.T, f *resumeStepFixture) {
+	f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+		commitFix(t, dir, "fix.txt")
+		return fixSuccess()
+	})
+}
+
+func TestResumeCheckpointReviewSavesTheVerdictWithPositiveAbsence(t *testing.T) {
+	for name, tc := range map[string]struct {
+		result *runner.ReviewResult
+	}{"approval": {approve()}, "request for changes": {requestChanges()}} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, reviewRow, 0)
+			k.f.reviewer.results = []*runner.ReviewResult{tc.result}
+			before := k.record()
+			var started store.ReviewRecord
+			k.f.reviewer.onCall = func() { started = k.record() }
+
+			res := k.f.run(context.Background())
+			wantOutcome(t, res, ResumeStepDone, "")
+			// The intent is the record itself: nothing is written at the start.
+			if started.Revision != before.Revision {
+				t.Errorf("the start wrote revision %d, want %d", started.Revision, before.Revision)
+			}
+			after := k.record()
+			wantKept(t, before, after)
+			key, err := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: k.f.head, Round: 1, Kind: ReviewMarkerReview}.Key()
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := store.ReviewEffect{Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectAbsent, Round: 1, HeadSHA: k.f.head}
+			if after.Phase != store.ReviewPhaseVerdict || after.Verdict == nil || after.Verdict.Verdict != tc.result.Verdict ||
+				after.Verdict.Provider != "codex" || after.Verdict.Model != "m1" || after.Verdict.Summary != tc.result.Summary ||
+				len(after.Effects) != 1 || after.Effects[0] != want || after.FixSHA != "" {
+				t.Fatalf("record = %+v", after)
+			}
+			// A restart decides to publish the stored verdict exactly once; the
+			// absent intent is no permission by itself and nothing was sent.
+			d := k.decideAgain()
+			if d.Action != ResumeActionPublishReview || d.Round != 1 || d.HeadSHA != k.f.head || d.Provider != "codex" || d.Model != "m1" ||
+				d.Review == nil || d.Review.Verdict != tc.result.Verdict || !reflect.DeepEqual(d.Review.Comments, tc.result.Comments) {
+				t.Errorf("decision after the review = %+v", d)
+			}
+			k.f.assertNothingPublished()
+		})
+	}
+}
+
+func TestResumeCheckpointReviewUnderTheHandoffKeepsTheHold(t *testing.T) {
+	k := newCkEnv(t, inputAt(store.ReviewPhaseReview, "", reviewerFailed), 0)
+	if k.az.Decision.Handoff == nil {
+		t.Fatal("the fixture has no hold")
+	}
+	k.f.reviewer.results = []*runner.ReviewResult{requestChanges()}
+	before := k.record()
+	wantOutcome(t, k.f.run(context.Background()), ResumeStepDone, "")
+	after := k.record()
+	wantKept(t, before, after)
+	if after.Escalation == nil || len(after.Effects) != len(before.Effects)+1 {
+		t.Fatalf("record = %+v", after)
+	}
+	// The label, the escalation comment and its proof survive: the decision
+	// still lifts exactly this handoff.
+	d := k.decideAgain()
+	if d.Action != ResumeActionPublishReview || d.Handoff == nil || *d.Handoff != *k.az.Decision.Handoff {
+		t.Errorf("decision = %+v, handoff %+v", d, d.Handoff)
+	}
+}
+
+func TestResumeCheckpointFixSavesThePushIntent(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row func(*testing.T, string) ResumeInput
+		// startWrites is whether the start moves the verdict phase to the fix phase.
+		startWrites bool
+	}{
+		"after the review comment": {verdictRow, true},
+		"fix phase":                {fixRow, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, tc.row, 0)
+			commitFixOnce(t, k.f)
+			before := k.record()
+			var started store.ReviewRecord
+			var revalidated ResumeDecision
+			k.f.coder.step = func(_ int, _, dir string) (*runner.CoderResult, error) {
+				started = k.record()
+				revalidated, _ = k.e.auth.Revalidate(context.Background())
+				commitFix(t, dir, "fix.txt")
+				return fixSuccess()
+			}
+
+			res := k.f.run(context.Background())
+			wantOutcome(t, res, ResumeStepDone, "")
+			// The start leaves the authorized decision: the same step on the next
+			// revalidation, whether or not it wrote the fix phase.
+			if started.Phase != store.ReviewPhaseFix || (started.Revision == before.Revision) == tc.startWrites || !sameResumeStep(k.az.Decision, revalidated) {
+				t.Errorf("at the start: phase %s revision %d (was %d), revalidated %+v", started.Phase, started.Revision, before.Revision, revalidated)
+			}
+			after := k.record()
+			if after.Phase != store.ReviewPhasePush || after.FixSHA != res.FixSHA || after.HeadSHA != k.f.head || after.Round != 1 ||
+				len(after.Effects) != len(before.Effects)+1 || after.Effects[len(after.Effects)-1] != pushEffect(1, k.f.head, res.FixSHA, store.ReviewEffectPending) {
+				t.Fatalf("record = %+v", after)
+			}
+			if after.Revision != started.Revision+1 || !reflect.DeepEqual(after.Effects[:len(before.Effects)], before.Effects) || !reflect.DeepEqual(after.Verdict, before.Verdict) {
+				t.Errorf("the save did not extend the started record: %+v", after)
+			}
+			// A restart finds the fix commit under its exact ref and decides the
+			// push without the Developer; nothing was pushed.
+			d := k.decideAgain()
+			if d.Action != ResumeActionPushFix || d.FixSHA != res.FixSHA || d.HeadSHA != k.f.head || d.Round != 1 {
+				t.Errorf("decision after the fix = %+v", d)
+			}
+			if got := gitFixture(t, k.f.clone, "rev-parse", preservedRefPrefix+"resume-fix-"+res.FixSHA); got != res.FixSHA {
+				t.Errorf("preserved ref = %s, want %s", got, res.FixSHA)
+			}
+			if k.f.coder.calls() != 1 {
+				t.Errorf("coder calls = %d", k.f.coder.calls())
+			}
+			k.f.assertNothingPublished()
+		})
+	}
+}
+
+// TestResumeCheckpointKeepsTheIntentOfAPausedFix pauses a fix on a quota, then
+// restarts: the same step is authorized again from the stored record and the
+// second run completes it.
+func TestResumeCheckpointKeepsTheIntentOfAPausedFix(t *testing.T) {
+	k := newCkEnv(t, verdictRow, 0)
+	k.f.step.WaitProvider = nil
+	k.f.coderDoes(func(int, string, string) (*runner.CoderResult, error) { return nil, quotaErr(time.Time{}) })
+	wantOutcome(t, k.f.run(context.Background()), ResumeStepPaused, ResumeStepQuota)
+	if rec := k.record(); rec.Phase != store.ReviewPhaseFix || rec.Revision != 2 || rec.FixSHA != "" {
+		t.Fatalf("record after the pause = %+v", rec)
+	}
+	first := k.az.Decision
+	k.authorize()
+	if !sameResumeStep(first, k.az.Decision) || k.az.Record.Revision != 2 {
+		t.Fatalf("restart decision = %+v at revision %d", k.az.Decision, k.az.Record.Revision)
+	}
+	commitFixOnce(t, k.f)
+	res := k.f.run(context.Background())
+	wantOutcome(t, res, ResumeStepDone, "")
+	if rec := k.record(); rec.Phase != store.ReviewPhasePush || rec.FixSHA != res.FixSHA || rec.Revision != 3 {
+		t.Errorf("record = %+v", rec)
+	}
+}
+
+func TestResumeCheckpointFailedHarnessLeavesTheRecord(t *testing.T) {
+	k := newCkEnv(t, reviewRow, 0)
+	before := recordBytes(t, k.e)
+	k.f.reviewer.errs = []error{errors.New("reviewer crashed")}
+	k.f.reviewer.results = []*runner.ReviewResult{nil}
+	wantOutcome(t, k.f.run(context.Background()), ResumeStepFailed, ResumeStepHarness)
+	if !bytes.Equal(before, recordBytes(t, k.e)) {
+		t.Error("a failed step changed the record")
+	}
+}
+
+func TestResumeCheckpointRefusesUnsupportedRowsBeforeAnyWrite(t *testing.T) {
+	moved := func(in *ResumeInput, head string, effects ...store.ReviewEffect) {
+		in.Record.Effects = append(in.Record.Effects, effects...)
+		moveHead(in, head)
+	}
+	for name, tc := range map[string]struct {
+		in     func(*testing.T) ResumeInput
+		action ResumeAction
+	}{
+		"legacy #116 comments, no record": {func(*testing.T) ResumeInput { return authLegacy(handoffHead, "feat/issue-3-x", 3) }, ResumeActionFix},
+		"fix under the hold label": {func(t *testing.T) ResumeInput {
+			in := atFix(t)
+			holdFor(t, fixFailed)(&in)
+			return in
+		}, ResumeActionFix},
+		"review comment found but not confirmed by the record": {func(t *testing.T) ResumeInput {
+			in := atVerdict(t)
+			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+			return in
+		}, ResumeActionFix},
+		"review of a head a recorded repair moved": {func(t *testing.T) ResumeInput {
+			in := atReview(t)
+			moved(&in, decB, repairEffect(1, decA, decB, store.ReviewEffectConfirmed))
+			return in
+		}, ResumeActionReview},
+		"approval whose head a recorded repair moved": {func(t *testing.T) ResumeInput {
+			in := atApproval(t)
+			moved(&in, decB, repairEffect(1, decA, decB, store.ReviewEffectConfirmed))
+			return in
+		}, ResumeActionReview},
+		"review of a pushed fix in the next round": {func(t *testing.T) ResumeInput {
+			in := atPush(t)
+			moveHead(&in, decF)
+			return in
+		}, ResumeActionReview},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newAuthEnv(t, tc.in(t))
+			az, err := e.auth.Authorize(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if az.Decision.Action != tc.action {
+				t.Fatalf("decision = %+v, want %s", az.Decision, tc.action)
+			}
+			before, existed := recordBytesIfAny(e)
+			_, err = e.auth.RecordCheckpoint(az)
+			if !errors.Is(err, ErrResumeRecordUnsupported) {
+				t.Fatalf("err = %v, want the unsupported row", err)
+			}
+			if after, ok := recordBytesIfAny(e); ok != existed || !bytes.Equal(before, after) {
+				t.Error("a refused row changed the record")
+			}
+		})
+	}
+}
+
+func recordBytesIfAny(e *authEnv) ([]byte, bool) {
+	b, err := os.ReadFile(recordPath(e))
+	return b, err == nil
+}
+
+// TestResumeCheckpointRowGuards pins the guards the decision already enforces,
+// on records that a changed decision policy could let through.
+func TestResumeCheckpointRowGuards(t *testing.T) {
+	for name, tc := range map[string]struct {
+		in     func(*testing.T) ResumeInput
+		mutate func(*ResumeDecision, *store.ReviewRecord)
+	}{
+		"pending write beside a review": {atReview, func(_ *ResumeDecision, r *store.ReviewRecord) {
+			r.Effects = append(r.Effects, labelEffect(1, decA, store.ReviewEffectPending))
+		}},
+		"push beside a fix": {atVerdict, func(_ *ResumeDecision, r *store.ReviewRecord) {
+			r.Effects = append(r.Effects, pushEffect(1, decA, decF, store.ReviewEffectAbsent))
+		}},
+		"review comment already named": {atReview, func(_ *ResumeDecision, r *store.ReviewRecord) {
+			r.Effects = append(r.Effects, store.ReviewEffect{Key: "k", Kind: store.ReviewEffectComment, State: store.ReviewEffectAbsent, Round: 1, HeadSHA: decA})
+			key, _ := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: decA, Round: 1, Kind: ReviewMarkerReview}.Key()
+			r.Effects[len(r.Effects)-1].Key = key
+		}},
+		"lapsed coverage":       {atReview, func(_ *ResumeDecision, r *store.ReviewRecord) { r.Coverage = store.ReviewCoverageLapsed }},
+		"another budget":        {atReview, func(d *ResumeDecision, _ *store.ReviewRecord) { d.RecordedMax = 2 }},
+		"a budget above record": {atReview, func(d *ResumeDecision, _ *store.ReviewRecord) { d.MaxRounds = 4 }},
+		"another verdict":       {atVerdict, func(d *ResumeDecision, _ *store.ReviewRecord) { d.Review.Summary = "other" }},
+		"another reviewer":      {atVerdict, func(d *ResumeDecision, _ *store.ReviewRecord) { d.Model = "m2" }},
+		"a fix commit":          {atVerdict, func(d *ResumeDecision, _ *store.ReviewRecord) { d.FixSHA = decF }},
+		"an approval is no fix": {atApproval, func(d *ResumeDecision, _ *store.ReviewRecord) {
+			d.Action = ResumeActionFix
+		}},
+		"another action": {atReview, func(d *ResumeDecision, _ *store.ReviewRecord) { d.Action = ResumeActionPromote }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := tc.in(t)
+			d, err := DecideResume(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rec := in.Record
+			tc.mutate(&d, &rec)
+			if _, err := checkpointRow(d, rec, "o/r"); !errors.Is(err, ErrResumeRecordUnsupported) {
+				t.Errorf("err = %v, want the unsupported row", err)
+			}
+		})
+	}
+	// The unmodified rows are carried.
+	for name, in := range map[string]func(*testing.T) ResumeInput{"review": atReview, "verdict": atVerdict, "fix": atFix} {
+		in := in(t)
+		d, err := DecideResume(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := checkpointRow(d, in.Record, "o/r"); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestResumeCheckpointNeverOverwritesConcurrentChanges(t *testing.T) {
+	touch := func(k *ckEnv) store.ReviewRecord {
+		rec := k.record()
+		saved, err := k.e.recs.Save(rec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return saved
+	}
+	t.Run("before the start", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		other := touch(k)
+		commitFixOnce(t, k.f)
+		res := k.f.run(context.Background())
+		wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckpoint)
+		if !errors.Is(res.Err, ErrResumeRecordChanged) || k.f.coder.calls() != 0 || !reflect.DeepEqual(k.record(), other) {
+			t.Errorf("err = %v, coder calls = %d, record %+v", res.Err, k.f.coder.calls(), k.record())
+		}
+	})
+	t.Run("while the Developer works", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		var other store.ReviewRecord
+		k.f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+			other = touch(k)
+			commitFix(t, dir, "fix.txt")
+			return fixSuccess()
+		})
+		res := k.f.run(context.Background())
+		wantOutcome(t, res, ResumeStepFailed, ResumeStepCheckpoint)
+		if !errors.Is(res.Err, ErrResumeRecordChanged) || !reflect.DeepEqual(k.record(), other) || other.Phase != store.ReviewPhaseFix {
+			t.Errorf("err = %v, record %+v", res.Err, k.record())
+		}
+		// The commit is still held by its ref; the unsaved result is no push intent.
+		if res.FixSHA == "" || gitFixture(t, k.f.clone, "rev-parse", res.PreservedRef) != res.FixSHA {
+			t.Errorf("fix commit %q, ref %q", res.FixSHA, res.PreservedRef)
+		}
+	})
+	t.Run("another writer decides first", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		var other store.ReviewRecord
+		k.f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+			// The original run moved on to its own push phase meanwhile.
+			rec := k.record()
+			rec.Phase, rec.FixSHA = store.ReviewPhasePush, decF
+			rec.Effects = append(rec.Effects, pushEffect(1, k.f.head, decF, store.ReviewEffectPending))
+			var err error
+			if other, err = k.e.recs.Save(rec); err != nil {
+				t.Fatal(err)
+			}
+			commitFix(t, dir, "fix.txt")
+			return fixSuccess()
+		})
+		res := k.f.run(context.Background())
+		t.Logf("outcome %s/%s: %v", res.Outcome, res.Reason, res.Err)
+		if res.Outcome != ResumeStepRefused || res.Reason != ResumeStepDrift || !reflect.DeepEqual(k.record(), other) {
+			t.Errorf("outcome %s/%s, record %+v", res.Outcome, res.Reason, k.record())
+		}
+	})
+	t.Run("between the read and the save", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		flaky := &flakyRecords{ResumeRecordStore: k.e.recs}
+		cp, err := NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		k.f.in.Checkpoint = cp
+		commitFixOnce(t, k.f)
+		var other store.ReviewRecord
+		flaky.afterLoad = func(n int) {
+			if n == 2 { // the read of the end: the start read first
+				other = touch(k)
+			}
+		}
+		res := k.f.run(context.Background())
+		wantOutcome(t, res, ResumeStepFailed, ResumeStepCheckpoint)
+		if !errors.Is(res.Err, store.ErrReviewRecordStale) || !reflect.DeepEqual(k.record(), other) {
+			t.Errorf("err = %v, record %+v", res.Err, k.record())
+		}
+	})
+}
+
+// flakyRecords lets a test fail or interleave the reads and saves of the
+// checkpoint, which the authorizer does not share.
+type flakyRecords struct {
+	ResumeRecordStore
+	loads, saves int
+	loadErr      func(n int) error
+	saveErr      func(n int) error
+	afterLoad    func(n int)
+}
+
+func (r *flakyRecords) Load(pr int) (store.ReviewRecord, error) {
+	r.loads++
+	if r.loadErr != nil {
+		if err := r.loadErr(r.loads); err != nil {
+			return store.ReviewRecord{}, err
+		}
+	}
+	rec, err := r.ResumeRecordStore.Load(pr)
+	if r.afterLoad != nil {
+		r.afterLoad(r.loads)
+	}
+	return rec, err
+}
+
+func (r *flakyRecords) Save(rec store.ReviewRecord) (store.ReviewRecord, error) {
+	r.saves++
+	if r.saveErr != nil {
+		if err := r.saveErr(r.saves); err != nil {
+			return store.ReviewRecord{}, err
+		}
+	}
+	return r.ResumeRecordStore.Save(rec)
+}
+
+func TestResumeCheckpointFailsClosedOnStoreErrors(t *testing.T) {
+	boom := errors.New("disk on fire")
+	for name, tc := range map[string]struct {
+		row    func(*testing.T, string) ResumeInput
+		flaky  func(*flakyRecords)
+		coder  bool
+		result ResumeStepOutcome
+		reason ResumeStepReason
+		// phase is what the record holds afterwards.
+		phase store.ReviewPhase
+	}{
+		"read at the start":    {verdictRow, func(r *flakyRecords) { r.loadErr = func(int) error { return boom } }, false, ResumeStepRefused, ResumeStepCheckpoint, store.ReviewPhaseVerdict},
+		"save of the start":    {verdictRow, func(r *flakyRecords) { r.saveErr = func(int) error { return boom } }, false, ResumeStepRefused, ResumeStepCheckpoint, store.ReviewPhaseVerdict},
+		"read at the end":      {verdictRow, func(r *flakyRecords) { r.loadErr = func(n int) error { return errIf(n == 2, boom) } }, true, ResumeStepFailed, ResumeStepCheckpoint, store.ReviewPhaseFix},
+		"save of the fix":      {verdictRow, func(r *flakyRecords) { r.saveErr = func(n int) error { return errIf(n == 2, boom) } }, true, ResumeStepFailed, ResumeStepCheckpoint, store.ReviewPhaseFix},
+		"save of the fix only": {fixRow, func(r *flakyRecords) { r.saveErr = func(int) error { return boom } }, true, ResumeStepFailed, ResumeStepCheckpoint, store.ReviewPhaseFix},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, tc.row, 0)
+			flaky := &flakyRecords{ResumeRecordStore: k.e.recs}
+			tc.flaky(flaky)
+			var err error
+			if k.f.in.Checkpoint, err = NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate); err != nil {
+				t.Fatal(err)
+			}
+			commitFixOnce(t, k.f)
+			res := k.f.run(context.Background())
+			wantOutcome(t, res, tc.result, tc.reason)
+			if !errors.Is(res.Err, boom) || (k.f.coder.calls() == 1) != tc.coder {
+				t.Errorf("err = %v, coder calls = %d", res.Err, k.f.coder.calls())
+			}
+			rec := k.record()
+			if rec.Phase != tc.phase || rec.FixSHA != "" || len(rec.Effects) != 1 {
+				t.Errorf("record = %+v", rec)
+			}
+			// What the store holds is still decidable: the fix is repeated, since
+			// no push intent was saved.
+			if d := k.decideAgain(); d.Action != ResumeActionFix {
+				t.Errorf("decision = %+v", d)
+			}
+		})
+	}
+	t.Run("the review verdict is not saved", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 0)
+		flaky := &flakyRecords{ResumeRecordStore: k.e.recs, saveErr: func(int) error { return boom }}
+		var err error
+		if k.f.in.Checkpoint, err = NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate); err != nil {
+			t.Fatal(err)
+		}
+		k.f.reviewer.results = []*runner.ReviewResult{approve()}
+		before := recordBytes(t, k.e)
+		res := k.f.run(context.Background())
+		wantOutcome(t, res, ResumeStepFailed, ResumeStepCheckpoint)
+		if !errors.Is(res.Err, boom) || !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Errorf("err = %v", res.Err)
+		}
+	})
+	t.Run("a verdict beyond the record bounds", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 0)
+		long := requestChanges()
+		long.Summary = strings.Repeat("x", store.MaxReviewSummaryBytes+1)
+		k.f.reviewer.results = []*runner.ReviewResult{long}
+		before := recordBytes(t, k.e)
+		res := k.f.run(context.Background())
+		wantOutcome(t, res, ResumeStepFailed, ResumeStepCheckpoint)
+		if !errors.Is(res.Err, store.ErrReviewRecordInvalid) || !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Errorf("err = %v", res.Err)
+		}
+	})
+}
+
+func errIf(cond bool, err error) error {
+	if cond {
+		return err
+	}
+	return nil
+}
+
+func TestResumeCheckpointRevalidatesRightBeforeTheSave(t *testing.T) {
+	// The authorization is the first read of each kind, the revalidation before
+	// the intent the second, the one before the dispatch the third, the final
+	// one of the step the fourth and the one of the checkpoint the fifth.
+	for name, tc := range map[string]struct {
+		row    func(*testing.T, string) ResumeInput
+		kind   string
+		change func(*authGH)
+		// phase is what the record holds afterwards.
+		phase store.ReviewPhase
+	}{
+		"review, a Draft promoted":  {reviewRow, "closing", func(g *authGH) { g.draft = false }, store.ReviewPhaseReview},
+		"review, a competing claim": {reviewRow, "claim", func(g *authGH) { g.contenders = []int{117} }, store.ReviewPhaseReview},
+		"fix, a hold label":         {verdictRow, "closing", func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) }, store.ReviewPhaseFix},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, tc.row, 0)
+			k.f.reviewer.results = []*runner.ReviewResult{approve()}
+			commitFixOnce(t, k.f)
+			k.e.gh.hook = func(kind string, n int) {
+				if kind == tc.kind && n == 5 {
+					k.e.gh.set(tc.change)
+				}
+			}
+			res := k.f.run(context.Background())
+			wantOutcome(t, res, ResumeStepFailed, ResumeStepCheckpoint)
+			var refusal *ResumeRefusal
+			if !errors.As(res.Err, &refusal) {
+				t.Errorf("err = %v, want the refusal of the authorizer", res.Err)
+			}
+			if rec := k.record(); rec.Phase != tc.phase || rec.Verdict != nil && rec.Phase == store.ReviewPhaseReview || rec.FixSHA != "" {
+				t.Errorf("a result was saved after the evidence changed: %+v", rec)
+			}
+		})
+	}
+}
+
+func TestResumeCheckpointCancellation(t *testing.T) {
+	t.Run("before the start", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		before := recordBytes(t, k.e)
+		if err := k.cp.StepStarted(ctx, k.az.Decision); !errors.Is(err, context.Canceled) {
+			t.Errorf("err = %v", err)
+		}
+		if !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Error("a canceled start wrote the record")
+		}
+		if err := k.cp.StepStarted(context.Background(), k.az.Decision); err == nil {
+			t.Error("a checkpoint whose start failed was used again")
+		}
+	})
+	t.Run("the step ends canceled at the start", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		k.e.gh.hook = func(kind string, n int) {
+			if kind == "closing" && n == 3 { // right before the dispatch
+				cancel()
+			}
+		}
+		res := k.f.run(ctx)
+		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+		// The intent was saved before the cancellation and keeps the decision.
+		if rec := k.record(); rec.Phase != store.ReviewPhaseFix || k.f.coder.calls() != 0 {
+			t.Errorf("record = %+v, coder calls = %d", rec, k.f.coder.calls())
+		}
+		if d := k.decideAgain(); !sameResumeStep(k.az.Decision, d) {
+			t.Errorf("decision = %+v", d)
+		}
+	})
+	t.Run("during the revalidation of the end", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 0)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		if err := k.cp.StepStarted(ctx, k.az.Decision); err != nil {
+			t.Fatal(err)
+		}
+		k.e.gh.hook = func(kind string, n int) {
+			if kind == "closing" && n == 2 {
+				cancel()
+			}
+		}
+		before := recordBytes(t, k.e)
+		err := k.cp.StepDone(ctx, k.az.Decision, ckReviewDone(k, approve()))
+		if !errors.Is(err, context.Canceled) || !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("before the end", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 0)
+		ctx, cancel := context.WithCancel(context.Background())
+		if err := k.cp.StepStarted(ctx, k.az.Decision); err != nil {
+			t.Fatal(err)
+		}
+		cancel()
+		before := recordBytes(t, k.e)
+		if err := k.cp.StepDone(ctx, k.az.Decision, ckReviewDone(k, approve())); !errors.Is(err, context.Canceled) || !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
+func ckReviewDone(k *ckEnv, v *runner.ReviewResult) ResumeStepResult {
+	return ResumeStepResult{Outcome: ResumeStepDone, Action: ResumeActionReview, Round: 1, HeadSHA: k.f.head, Review: v, Provider: "codex", Model: "m1"}
+}
+
+func ckFixDone(k *ckEnv, fix string) ResumeStepResult {
+	return ResumeStepResult{Outcome: ResumeStepDone, Action: ResumeActionFix, Round: 1, HeadSHA: k.f.head, FixSHA: fix, PreservedRef: preservedRefPrefix + "resume-fix-" + fix}
+}
+
+func TestResumeCheckpointRejectsAMismatchedOutcome(t *testing.T) {
+	fix := strings.Repeat("c", 40)
+	for name, tc := range map[string]struct {
+		row    func(*testing.T, string) ResumeInput
+		result func(*ckEnv) ResumeStepResult
+		// decision, when set, replaces the decision the step passes.
+		decision func(*ResumeDecision)
+	}{
+		"review: no verdict": {reviewRow, func(k *ckEnv) ResumeStepResult { return ckReviewDone(k, nil) }, nil},
+		"review: unknown verdict": {reviewRow, func(k *ckEnv) ResumeStepResult {
+			return ckReviewDone(k, &runner.ReviewResult{Verdict: "maybe"})
+		}, nil},
+		"review: a fix commit": {reviewRow, func(k *ckEnv) ResumeStepResult {
+			r := ckReviewDone(k, approve())
+			r.FixSHA = fix
+			return r
+		}, nil},
+		"review: another head": {reviewRow, func(k *ckEnv) ResumeStepResult {
+			r := ckReviewDone(k, approve())
+			r.HeadSHA = decB
+			return r
+		}, nil},
+		"review: another round": {reviewRow, func(k *ckEnv) ResumeStepResult {
+			r := ckReviewDone(k, approve())
+			r.Round = 2
+			return r
+		}, nil},
+		"review: not done": {reviewRow, func(k *ckEnv) ResumeStepResult {
+			r := ckReviewDone(k, approve())
+			r.Outcome = ResumeStepFailed
+			return r
+		}, nil},
+		"review: a kept checkout": {reviewRow, func(k *ckEnv) ResumeStepResult {
+			r := ckReviewDone(k, approve())
+			r.Retained = &git.RetainedError{Path: "/x"}
+			return r
+		}, nil},
+		"review: the result of a fix": {reviewRow, func(k *ckEnv) ResumeStepResult { return ckFixDone(k, fix) }, nil},
+		"review: another decision":    {reviewRow, func(k *ckEnv) ResumeStepResult { return ckReviewDone(k, approve()) }, func(d *ResumeDecision) { d.Round = 2 }},
+		"fix: no commit":              {verdictRow, func(k *ckEnv) ResumeStepResult { return ckFixDone(k, "") }, nil},
+		"fix: the reviewed head":      {verdictRow, func(k *ckEnv) ResumeStepResult { return ckFixDone(k, k.f.head) }, nil},
+		"fix: a short commit":         {verdictRow, func(k *ckEnv) ResumeStepResult { return ckFixDone(k, "abc123") }, nil},
+		"fix: an upper case commit": {verdictRow, func(k *ckEnv) ResumeStepResult {
+			return ckFixDone(k, strings.ToUpper(fix))
+		}, nil},
+		"fix: another ref": {verdictRow, func(k *ckEnv) ResumeStepResult {
+			r := ckFixDone(k, fix)
+			r.PreservedRef = preservedRefPrefix + "resume-fix-" + decB
+			return r
+		}, nil},
+		"fix: no ref": {verdictRow, func(k *ckEnv) ResumeStepResult {
+			r := ckFixDone(k, fix)
+			r.PreservedRef = ""
+			return r
+		}, nil},
+		"fix: a verdict": {verdictRow, func(k *ckEnv) ResumeStepResult {
+			r := ckFixDone(k, fix)
+			r.Review = approve()
+			return r
+		}, nil},
+		"fix: the result of a review": {verdictRow, func(k *ckEnv) ResumeStepResult { return ckReviewDone(k, approve()) }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, tc.row, 0)
+			d := k.az.Decision
+			if err := k.cp.StepStarted(context.Background(), d); err != nil {
+				t.Fatal(err)
+			}
+			before := recordBytes(t, k.e)
+			if tc.decision != nil {
+				tc.decision(&d)
+			}
+			err := k.cp.StepDone(context.Background(), d, tc.result(k))
+			if !errors.Is(err, ErrResumeRecordChanged) {
+				t.Errorf("err = %v, want a mismatched outcome", err)
+			}
+			if !bytes.Equal(before, recordBytes(t, k.e)) {
+				t.Error("a mismatched outcome changed the record")
+			}
+			// The checkpoint is spent: even the right result is refused now.
+			good := ckReviewDone(k, approve())
+			if k.az.Decision.Action == ResumeActionFix {
+				good = ckFixDone(k, fix)
+			}
+			if err := k.cp.StepDone(context.Background(), k.az.Decision, good); err == nil {
+				t.Error("a spent checkpoint saved a result")
+			}
+		})
+	}
+	t.Run("a different step at the start", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		d := k.az.Decision
+		d.HeadSHA = decB
+		before := recordBytes(t, k.e)
+		if err := k.cp.StepStarted(context.Background(), d); !errors.Is(err, ErrResumeRecordChanged) || !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("a result before the start", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 0)
+		if err := k.cp.StepDone(context.Background(), k.az.Decision, ckReviewDone(k, approve())); err == nil {
+			t.Error("a result was saved before the step started")
+		}
+	})
+	t.Run("a second start", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 0)
+		if err := k.cp.StepStarted(context.Background(), k.az.Decision); err != nil {
+			t.Fatal(err)
+		}
+		if err := k.cp.StepStarted(context.Background(), k.az.Decision); err == nil {
+			t.Error("a checkpoint started twice")
+		}
+	})
+}
+
+func TestResumeCheckpointKeepsTheBudgets(t *testing.T) {
+	t.Run("a lower configured budget never rewrites the recorded one", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 2)
+		if d := k.az.Decision; d.MaxRounds != 2 || d.RecordedMax != 3 {
+			t.Fatalf("decision = %+v", d)
+		}
+		commitFixOnce(t, k.f)
+		before := k.record()
+		res := k.f.run(context.Background())
+		wantOutcome(t, res, ResumeStepDone, "")
+		after := k.record()
+		if after.MaxRounds != 3 || before.MaxRounds != 3 {
+			t.Errorf("recorded budget = %d, want 3", after.MaxRounds)
+		}
+		if d := k.decideAgain(); d.Action != ResumeActionPushFix || d.MaxRounds != 2 || d.RecordedMax != 3 {
+			t.Errorf("decision = %+v", d)
+		}
+	})
+	t.Run("a budget that no longer leaves a round saves nothing", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 2)
+		if err := k.cp.StepStarted(context.Background(), k.az.Decision); err != nil {
+			t.Fatal(err)
+		}
+		k.e.cfg.Reviewer.MaxRounds = 1 // lowered after the authorization
+		before := recordBytes(t, k.e)
+		err := k.cp.StepDone(context.Background(), k.az.Decision, ckFixDone(k, strings.Repeat("c", 40)))
+		wantAuthRefusal(t, err, ResumeRefusedRounds)
+		if !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Error("the record changed")
+		}
+	})
+	t.Run("the verdict of a review keeps the recorded budget for its comment", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 2)
+		k.f.reviewer.results = []*runner.ReviewResult{requestChanges()}
+		wantOutcome(t, k.f.run(context.Background()), ResumeStepDone, "")
+		if rec := k.record(); rec.MaxRounds != 3 {
+			t.Errorf("recorded budget = %d, want 3", rec.MaxRounds)
+		}
+		// The restart publishes with the recorded maximum, never the lowered one.
+		if d := k.decideAgain(); d.Action != ResumeActionPublishReview || d.MaxRounds != 2 || d.RecordedMax != 3 {
+			t.Errorf("decision = %+v", d)
+		}
+	})
+}
+
+// TestResumeCheckpointRacingResultsSaveOnce lets two checkpoints of the same
+// authorization finish together: the store lock and the revision check admit
+// exactly one result.
+func TestResumeCheckpointRacingResultsSaveOnce(t *testing.T) {
+	k := newCkEnv(t, reviewRow, 0)
+	cps := []*ResumeRecordCheckpoint{k.cp}
+	other, err := k.e.auth.RecordCheckpoint(k.az)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cps = append(cps, other)
+	for _, cp := range cps {
+		if err := cp.StepStarted(context.Background(), k.az.Decision); err != nil {
+			t.Fatal(err)
+		}
+	}
+	errs := make(chan error, len(cps))
+	for i, cp := range cps {
+		v := approve()
+		if i == 1 {
+			v = requestChanges()
+		}
+		go func(cp *ResumeRecordCheckpoint, r ResumeStepResult) {
+			errs <- cp.StepDone(context.Background(), k.az.Decision, r)
+		}(cp, ckReviewDone(k, v))
+	}
+	saved := 0
+	for range cps {
+		if err := <-errs; err == nil {
+			saved++
+		} else if !errors.Is(err, ErrResumeRecordChanged) && !errors.Is(err, store.ErrReviewRecordStale) {
+			t.Errorf("err = %v", err)
+		}
+	}
+	if rec := k.record(); saved != 1 || rec.Revision != 2 || rec.Phase != store.ReviewPhaseVerdict || len(rec.Effects) != 1 {
+		t.Errorf("saved %d results, record %+v", saved, rec)
+	}
+}
+
+func TestResumeAuthorizerRecordCheckpointBinding(t *testing.T) {
+	k := newCkEnv(t, reviewRow, 0)
+	t.Run("another authorization", func(t *testing.T) {
+		az := k.az
+		az.Branch = "feat/other"
+		if _, err := k.e.auth.RecordCheckpoint(az); err == nil || errors.Is(err, ErrResumeRecordUnsupported) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("before any authorization", func(t *testing.T) {
+		a, err := NewResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), k.e.recs, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: k.f.head})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.RecordCheckpoint(k.az); err == nil {
+			t.Error("a checkpoint was built for an authorizer that bound nothing")
+		}
+	})
+	t.Run("a record store that cannot save", func(t *testing.T) {
+		a, err := newResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), readOnlyRecords{k.e.recs}, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: k.f.head})
+		if err != nil {
+			t.Fatal(err)
+		}
+		az, err := a.Authorize(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.RecordCheckpoint(az); err == nil || errors.Is(err, ErrResumeRecordUnsupported) {
+			t.Errorf("err = %v", err)
+		}
+	})
+	t.Run("the authorization carries its record", func(t *testing.T) {
+		if k.az.Record.Revision != 1 || k.az.Record.Phase != store.ReviewPhaseReview || k.az.Record.PR != handoffPR {
+			t.Errorf("record = %+v", k.az.Record)
+		}
+		if _, err := NewResumeRecordCheckpoint(nil, k.az, k.e.auth.Revalidate); err == nil {
+			t.Error("no store was accepted")
+		}
+		if _, err := NewResumeRecordCheckpoint(k.e.recs, k.az, nil); err == nil {
+			t.Error("no revalidation was accepted")
+		}
+	})
+}
+
+// readOnlyRecords hides the Save of a record store.
+type readOnlyRecords struct{ r ResumeRecordReader }
+
+func (r readOnlyRecords) Repository() string                      { return r.r.Repository() }
+func (r readOnlyRecords) Load(pr int) (store.ReviewRecord, error) { return r.r.Load(pr) }
