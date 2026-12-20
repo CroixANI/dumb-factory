@@ -48,8 +48,7 @@ type ResumeRecordStore interface {
 // The checkpoint reads GitHub through the supplied authorizer and serves one
 // step per authorization.
 //
-// The same-round rows use the reviewed head and require no recorded push or
-// pending write:
+// The supported rows are:
 //
 //   - Review of the review phase: StepStarted writes nothing, since the record
 //     already says that the reviewer started at this head and round. StepDone
@@ -79,6 +78,11 @@ type ResumeRecordStore interface {
 //     record only if missing. The record carries that evidence independently
 //     of ordinary effects. Once adopted, the same fix can be reauthorized and
 //     StepDone saves its pending push as for a record-backed fix.
+//   - Same-round Review after conflict repair: a fresh decision verifies the
+//     exact landed tip and earlier review comments. StepStarted advances to
+//     that tip, clears any superseded approval and confirms a pending repair
+//     shown at its exact target. It keeps the comment and repair effects. An
+//     ordinary writer may already have saved this review start.
 //   - Next Review after a fix push: fresh authorization verifies the previous
 //     review comment and the exact remote fix SHA, settling a pending push to
 //     that SHA. The only other effects allowed are the confirmed escalation
@@ -267,8 +271,17 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		}
 		return nil
 	}
+	if d.Action == ResumeActionReview && hasRecordedPush(rec) {
+		if d.Handoff != nil || d.Review != nil || d.FixSHA != "" || d.Provider != "" || d.Model != "" {
+			return unsupported("a repaired review needs an unheld decision without a verdict or fix")
+		}
+		if _, err := repairedReviewIntent(rec, d.HeadSHA); err != nil {
+			return unsupported("%s", err)
+		}
+		return nil
+	}
 	if !strings.EqualFold(d.HeadSHA, rec.HeadSHA) {
-		return unsupported("a review of a repaired head is deferred")
+		return unsupported("the record has no landed repair at the authorized head")
 	}
 	for _, e := range rec.Effects {
 		if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending {
@@ -372,8 +385,8 @@ func (c *ResumeRecordCheckpoint) save(ctx context.Context, next store.ReviewReco
 
 // StepStarted verifies that the step is the authorized one and that the stored
 // record is still the authorized one, then saves the intent for a new review
-// round or for a fix of the verdict phase. A step already recorded as started
-// needs no save. It runs once, before any local effect.
+// round, a review of a repaired head or a fix of the verdict phase. It runs
+// once before any local effect. A step already recorded as started needs no save.
 func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecision) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -426,6 +439,14 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 		rec.HeadSHA, rec.Round, rec.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
 		rec.Verdict, rec.FixSHA, rec.Effects = nil, "", nil
 		rec.Escalation = nil
+	case d.Action == ResumeActionReview && rec.HeadSHA != d.HeadSHA && hasRecordedPush(rec):
+		if err := c.revalidate(ctx); err != nil {
+			return err
+		}
+		rec, err = repairedReviewIntent(rec, d.HeadSHA)
+		if err != nil {
+			return err
+		}
 	case d.Action == ResumeActionFix && d.Handoff != nil && rec.ResumeHandoff == nil:
 		if err := c.revalidate(ctx); err != nil {
 			return err

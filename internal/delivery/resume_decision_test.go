@@ -579,7 +579,7 @@ func TestDecideResumeNeverReviewsAHeadTheHistoryShowsReviewed(t *testing.T) {
 		}, code: ResumeRefusedUnsettled, detail: "already shows"},
 		{name: "review of another head is history", base: atReview, mutate: shown(1, decB, true), want: step(ResumeActionReview, 1, 3, decA, "")},
 		{name: "repaired head already reviewed", base: atReview, mutate: both(repaired, shown(1, decB, true)), code: ResumeRefusedUnsettled, detail: "already shows"},
-		{name: "repaired head not yet reviewed, the old head's review is history", base: atReview, mutate: both(repaired, shown(1, decA, true)), want: step(ResumeActionReview, 1, 3, decB, "")},
+		{name: "repaired head not yet reviewed, old review missing from the record", base: atReview, mutate: both(repaired, shown(1, decA, true)), code: ResumeRefusedUnsettled, detail: "unaccounted review"},
 		{name: "recorded head reviewed, remote repaired past it", base: atReview, mutate: both(func(in *ResumeInput) {
 			in.Record.Effects = []store.ReviewEffect{repairEffect(1, decA, decB, store.ReviewEffectConfirmed)}
 			moveHead(in, decB)
