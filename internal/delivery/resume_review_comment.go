@@ -142,6 +142,13 @@ func (a *ResumeEvidenceAuthorizer) confirmReviewComment(ctx context.Context, az 
 		(az.Decision.Action != ResumeActionPublishReview && !sameResumeStep(next.Decision, az.Decision)) {
 		return ResumeAuthorization{}, ErrResumeRecordChanged
 	}
+	if az.Decision.Action == ResumeActionPublishReview && len(pending.ResumeFixes) != 0 {
+		readback := next.Decision
+		readback.Action, readback.reviewCommentID = az.Decision.Action, ""
+		if !sameResumeStep(readback, az.Decision) {
+			return ResumeAuthorization{}, ErrResumeRecordChanged
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return ResumeAuthorization{}, err
 	}

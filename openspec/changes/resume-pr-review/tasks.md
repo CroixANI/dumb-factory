@@ -37,6 +37,8 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
   Partial (R23ag, library only). The ordinary writer's explicit `Absent` review comment intent can be consumed by one guarded post of the stored marked verdict and recorded budget. Fresh authorization and a revision-checked `Pending` save precede dispatch. Exact unique comment readback can settle that intent after a lost response or restart. A repaired round must re-prove its carried review history and confirmed repairs before posting or accepting readback. Durable confirmation and fresh authorization return Fix or Promote. Local verdicts without an intent, technical and legacy handoffs, Ready and label cleanup stay outside this executor.
 
+  Partial (R23ah, library only). After a confirmed preserved Developer push on an unheld, non-repaired round, the new review intent carries the exact preceding comment and push through restart. The result saves its marked verdict and `Absent` intent together, so the existing guarded publication can confirm the comment and return Fix or Promote. Each following unheld fix can extend the proven chain. Publication and pending readback refuse missing, edited, competing or unexplained review evidence. Ordinary inherited starts still save evidence-only verdicts. Technical label cleanup and Ready remain open.
+
 ## 3. Scheduler and CLI
 
 - [ ] 3.1 Implement the private mailbox and generation-bound acknowledgements. Test malformed requests, unsafe paths, owner changes, timeouts and expiry with a fake clock. Blocked by 1.3.

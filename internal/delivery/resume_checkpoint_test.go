@@ -402,6 +402,15 @@ func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
 			before, d := k.record(), k.az.Decision
 			want := k.f.reviewDecision(k.f.head)
 			want.MaxRounds = budget
+			m := ReviewMarker{Repo: before.Repository, PR: before.PR, HeadSHA: before.HeadSHA, Round: before.Round, Kind: ReviewMarkerReview}
+			body, err := recordedReviewBody(before, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want.resumeFixes = []store.ReviewResumeFix{{
+				Review: before.Effects[0], Push: before.Effects[1], ReviewBodySHA256: reviewBodyDigest(body),
+				AuthorLogin: k.az.Viewer.Login, AuthorType: k.az.Viewer.Type,
+			}}
 			if !sameResumeStep(d, want) {
 				t.Fatalf("authorized step = %+v, want %+v", d, want)
 			}
@@ -421,6 +430,7 @@ func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
 			next.UpdatedAt = started.UpdatedAt
 			next.HeadSHA, next.Round, next.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
 			next.Verdict, next.FixSHA, next.PreservedFixRef, next.Effects = nil, "", "", nil
+			next.ResumeFixes = want.resumeFixes
 			if !reflect.DeepEqual(started, next) {
 				t.Fatalf("record at dispatch = %+v, want %+v", started, next)
 			}
@@ -431,12 +441,15 @@ func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
 			wantOutcome(t, k.f.run(context.Background()), ResumeStepDone, "")
 			after := k.record()
 			wantKept(t, next, after)
-			if after.Phase != store.ReviewPhaseVerdict || after.FixSHA != "" || len(after.Effects) != 0 ||
+			if after.Phase != store.ReviewPhaseVerdict || after.FixSHA != "" ||
 				!reflect.DeepEqual(after.Verdict, &store.ReviewVerdict{Verdict: runner.VerdictApprove, Provider: "codex", Model: "m1", Summary: approve().Summary}) {
 				t.Errorf("record after review = %+v", after)
 			}
-			_, err := k.tryDecide()
-			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+			m.HeadSHA, m.Round = after.HeadSHA, after.Round
+			wantEffects(t, "verdict", after, commentEffect(t, m, store.ReviewEffectAbsent, ""))
+			if d := k.decideAgain(); d.Action != ResumeActionPublishReview {
+				t.Fatalf("decision after the saved verdict = %+v", d)
+			}
 			if k.f.coder.calls() != 1 || k.f.reviewer.calls != 2 || !strings.Contains(k.f.reviewer.prompts[1], "2/2") {
 				t.Errorf("coder calls = %d, reviewer prompts = %v", k.f.coder.calls(), k.f.reviewer.prompts)
 			}

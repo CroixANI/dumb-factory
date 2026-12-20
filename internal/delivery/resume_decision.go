@@ -103,6 +103,8 @@ type ResumeDecision struct {
 	// repairEffects binds a local step to its ordered repair and review
 	// evidence, including after the checkpoint starts the next round.
 	repairEffects []store.ReviewEffect
+	// resumeFixes binds a resume-owned round to its confirmed predecessors.
+	resumeFixes []store.ReviewResumeFix
 	// Legacy is true when the original handoff was proven by legacy host
 	// comments, including after the fix checkpoint binds them.
 	Legacy bool
@@ -152,7 +154,8 @@ func resumeRefuse(code ResumeRefusalCode, format string, args ...any) *ResumeRef
 // head, so a head that came back after another was reviewed), and an
 // escalation of the record's round that the record does not hold (its saves
 // failed and the factory stopped anyway), contradict the record and refuse.
-// Reviews before the found one, of other heads, are history.
+// For a resume-owned round, the settled fix chain identifies the only older
+// reviews and the decision refuses any additional review or escalation.
 //
 // A hold label proven at the escalation head stays valid after the factory's
 // own recorded fix pushes moved the head: the proof is repeated at the head of
@@ -561,7 +564,8 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		escalationMarkerShown(in.History, rec.Repository, rec.PR, head, rec.Round) {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds an escalation marker for the next review")
 	}
-	d := ResumeDecision{Round: rec.Round, MaxRounds: min(rec.MaxRounds, in.ConfiguredMaxRounds), RecordedMax: rec.MaxRounds, HeadSHA: head}
+	d := ResumeDecision{Round: rec.Round, MaxRounds: min(rec.MaxRounds, in.ConfiguredMaxRounds), RecordedMax: rec.MaxRounds, HeadSHA: head,
+		resumeFixes: slices.Clone(rec.ResumeFixes)}
 	repairRecord := rec
 	if hasRecordedRepair(rec) && escalation != "" {
 		var err error
@@ -648,7 +652,11 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		if hasEffect(rec, reviewKey) {
 			return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "a review comment is recorded before any verdict")
 		}
-		if err := unreviewed(rec.HeadSHA, head); err != nil {
+		if len(rec.ResumeFixes) != 0 {
+			if err := checkResumeReviewHistory(in, rec, ""); err != nil {
+				return ResumeDecision{}, err
+			}
+		} else if err := unreviewed(rec.HeadSHA, head); err != nil {
 			return ResumeDecision{}, err
 		}
 		if escalation == "" && rec.ResumeHandoff == nil && hasRecordedPush(rec) {
@@ -740,8 +748,14 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		}
 		if len(moved) > 0 {
 			// The remote already holds the fix: review it as the next round.
-			if err := unreviewed(head); err != nil {
+			d.resumeFixes, err = nextResumeReview(in, rec, reviewKey, id)
+			if err != nil {
 				return ResumeDecision{}, err
+			}
+			if len(d.resumeFixes) == 0 {
+				if err := unreviewed(head); err != nil {
+					return ResumeDecision{}, err
+				}
 			}
 			d.Round = rec.Round + 1
 			// The next round's start will check its own escalation history.
@@ -978,10 +992,10 @@ func supersededReview(h github.PRHistory, trusted github.PRActor, id string) boo
 // Not found, it is unposted only on positive evidence: the record holds the
 // intent proven absent, and the fresh history holds no copy without its marker
 // and no edited comment of the account, which could be the post with its marker
-// removed. The
-// absent comment has no time, so a review of the account for another head also
-// refuses unless the record proves it older (reviewBeforeRepair). A pending intent is an unknown outcome: the original post may still
-// be in flight after a cancellation, so absence alone never permits another.
+// removed. An absent comment has no time. A review of another head needs proof
+// from a same-round repair or the chain of landed resume fixes. A pending
+// intent is an unknown outcome because the original post may still be in flight
+// after cancellation, so absence alone never permits another.
 // An effect the record never named refuses too. strict is for the phases after
 // the comment, where the writer went on only after confirming it.
 func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict bool) (string, error) {
@@ -1013,11 +1027,16 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		return unsettled("the record confirmed another review comment than the marked one found")
 	case err == nil && eff != nil && eff.State == store.ReviewEffectAbsent:
 		return unsettled("the record proves the review comment absent but it is posted")
-	case err == nil && reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, id):
+	case err == nil && len(rec.ResumeFixes) == 0 && reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, id):
 		return unsettled("another comment shows a review of this head, so the found one may be superseded")
-	case err == nil && supersededReview(in.History, in.Candidate.Evidence.Viewer, id):
+	case err == nil && len(rec.ResumeFixes) == 0 && supersededReview(in.History, in.Candidate.Evidence.Viewer, id):
 		return unsettled("a review comment of the account follows the found one or shares its second, so the found one may be superseded")
 	case err == nil:
+		if len(rec.ResumeFixes) != 0 {
+			if err := checkResumeReviewHistory(in, rec, id); err != nil {
+				return "", err
+			}
+		}
 		return id, nil
 	case !errors.Is(err, ErrReviewMarkerAbsent):
 		return unsettled("the review comment marker is ambiguous or not usable")
@@ -1027,8 +1046,11 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 		return unsettled("the confirmed review comment is no longer in the history")
 	case eff.State != store.ReviewEffectAbsent:
 		return unsettled("the review comment is pending and its marker is absent, so an original post may be in flight")
-	case reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, ""):
+	case len(rec.ResumeFixes) == 0 && reviewShown(in.History, rec.Repository, rec.PR, rec.HeadSHA, ""):
 		return unsettled("the history shows a review of this head without its marker, so a post is not excluded")
+	}
+	if len(rec.ResumeFixes) != 0 {
+		return "", checkResumeReviewHistory(in, rec, "")
 	}
 	for _, c := range in.History.Comments {
 		if c.Edited && c.Author == in.Candidate.Evidence.Viewer {

@@ -319,6 +319,16 @@ type ReviewPreviousRepairedFix struct {
 	Effects          []ReviewEffect `json:"effects"`
 }
 
+// ReviewResumeFix carries one confirmed request for changes and its landed
+// preserved Developer push into a new review owned by resume.
+type ReviewResumeFix struct {
+	Review           ReviewEffect `json:"review"`
+	Push             ReviewEffect `json:"push"`
+	ReviewBodySHA256 string       `json:"review_body_sha256"`
+	AuthorLogin      string       `json:"author_login"`
+	AuthorType       string       `json:"author_type"`
+}
+
 // ReviewFinding is one structured finding of a validated verdict.
 type ReviewFinding struct {
 	File     string `json:"file,omitempty"`
@@ -401,6 +411,8 @@ type ReviewRecord struct {
 	// PreviousRepairedFix preserves the exact chain and comment identities
 	// behind a new review intent across restart.
 	PreviousRepairedFix *ReviewPreviousRepairedFix `json:"previous_repaired_fix,omitempty"`
+	// ResumeFixes is the ordered, settled chain to a resume-owned Review.
+	ResumeFixes []ReviewResumeFix `json:"resume_fixes,omitempty"`
 	// Coverage is the writer's claim about its records; see ReviewCoverage. It
 	// only ever lapses.
 	Coverage ReviewCoverage `json:"coverage,omitempty"`
@@ -712,6 +724,9 @@ func (r *ReviewRecords) save(rec ReviewRecord) (ReviewRecord, error) {
 		}
 		if rec.PreviousRepairedFix != nil {
 			return ReviewRecord{}, fmt.Errorf("%w: a previous repaired fix requires an existing record", ErrReviewRecordInvalid)
+		}
+		if len(rec.ResumeFixes) != 0 {
+			return ReviewRecord{}, fmt.Errorf("%w: resume review provenance requires an existing fix record", ErrReviewRecordInvalid)
 		}
 		if rec.PreservedFixRef != "" {
 			return ReviewRecord{}, fmt.Errorf("%w: a preserved fix requires an existing fix record", ErrReviewRecordInvalid)
@@ -1076,6 +1091,9 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 			}
 		}
 	}
+	if err := validateResumeReview(rec); err != nil {
+		return err
+	}
 	return validateReviewResumeHandoff(rec)
 }
 
@@ -1301,6 +1319,9 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 	if err := checkReviewResumeHandoffTransition(prev, next); err != nil {
 		return err
 	}
+	if err := checkResumeReviewTransition(prev, next); err != nil {
+		return err
+	}
 	if next.Round != prev.Round {
 		if next.PreservedFixRef != "" || prev.PreservedFixRef != "" &&
 			(prev.Effects[len(prev.Effects)-1].State != ReviewEffectConfirmed || next.Round != prev.Round+1 ||
@@ -1472,6 +1493,7 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 		rec.Verdict = &v
 	}
 	rec.Effects = append([]ReviewEffect(nil), rec.Effects...)
+	rec.ResumeFixes = append([]ReviewResumeFix(nil), rec.ResumeFixes...)
 	if rec.PreviousRepairedFix != nil {
 		p := *rec.PreviousRepairedFix
 		p.Effects = slices.Clone(p.Effects)

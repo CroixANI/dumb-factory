@@ -53,18 +53,11 @@ type ResumeRecordStore interface {
 //
 //   - Review of the review phase: StepStarted writes nothing, since the record
 //     already says that the reviewer started at this head and round. StepDone
-//     saves the validated verdict and its reviewer in the verdict phase and adds
-//     NO review comment effect. The saved verdict is evidence for a person or a
-//     later reconciler and authorizes no publication: the record cannot prove
-//     that no comment was sent. An ordinary writer may have produced a verdict,
-//     failed to save it and the lapse of its coverage, and posted anyway (or its
-//     post may still be in flight and invisible to a read), so the claim of a
-//     covered record is no proof of absence. The decision after the save
-//     therefore refuses (the review comment write is not recorded) unless the
-//     exact comment of the stored verdict is already in the history, and this
-//     checkpoint never saves an effect as absent. The verdict must render as
-//     its marked comment with the recorded budget, or nothing is saved. A hold
-//     label and the escalation of the record are carried unchanged.
+//     saves the validated verdict and its reviewer. For an inherited review,
+//     the verdict is evidence only: an ordinary writer may have failed to save
+//     its verdict and the lapse of its coverage and tried to post anyway.
+//     A hold label and the escalation of the record are carried unchanged.
+//     Every verdict must render as its marked comment with the recorded budget.
 //   - Fix of the verdict phase (request_changes with an exact posted review)
 //     or of the fix phase: StepStarted saves the fix phase
 //     (the ordinary fixStarted), which decides the same step. StepDone saves
@@ -93,7 +86,9 @@ type ResumeRecordStore interface {
 //     For a repaired round, StepStarted carries the settled chain and its
 //     comments into the next round's proof. A bound technical handoff keeps
 //     its original escalation and label proof at the exact fix SHA.
-//     StepDone saves the new verdict as evidence.
+//     After an unheld confirmed preserved fix, StepStarted keeps the preceding
+//     review and push as proof that resume owns the round. Only such a review
+//     can atomically save a verdict with an Absent comment intent in StepDone.
 //
 // NewResumeRecordCheckpoint supports only the rows above. Saves preserve the
 // recorded budget, coverage claim and interim mark. Within a round they keep
@@ -284,6 +279,10 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 			if e.Kind == store.ReviewEffectPush && (e.Round != rec.Round || e.CommentID != "") {
 				return unsupported("the fix push effect does not match the previous round")
 			}
+		}
+		if rec.PreservedFixRef != "" && d.Handoff == nil && rec.PreviousRepairedFix == nil &&
+			len(d.resumeFixes) != len(rec.ResumeFixes)+1 {
+			return unsupported("the next review needs the confirmed preserved fix provenance")
 		}
 		return nil
 	}
@@ -510,6 +509,7 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 			reviewDigest = reviewBodyDigest(body)
 		}
 		rec.PreviousRepairedFix = nil
+		rec.ResumeFixes = slices.Clone(d.resumeFixes)
 		if len(d.repairEffects) > 0 {
 			rec.PreviousRepairedFix = &store.ReviewPreviousRepairedFix{
 				ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA,
@@ -635,10 +635,19 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 		})
 		return c.save(ctx, rec)
 	}
-	// The verdict is evidence only: no review comment effect is added, absent
-	// or otherwise (see the type), so no later step publishes it on this record's
-	// word alone.
 	rec.Phase, rec.Verdict = store.ReviewPhaseVerdict, verdict
+	if len(rec.ResumeFixes) != 0 {
+		// Resume opened this round from an exact confirmed preserved push.
+		// Its local reviewer has no publication path before this atomic save.
+		m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
+		key, err := m.Key()
+		if err != nil {
+			return err
+		}
+		rec.Effects = []store.ReviewEffect{{
+			Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectAbsent, Round: rec.Round, HeadSHA: rec.HeadSHA,
+		}}
+	}
 	return c.save(ctx, rec)
 }
 
