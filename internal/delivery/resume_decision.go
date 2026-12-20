@@ -447,6 +447,11 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 				return ResumeDecision{}, err
 			}
 			d.Round = rec.Round + 1
+			// The next round's start will check its own escalation history.
+			// Apply that gate before replacing the previous round as well.
+			if competingEscalation(in.History, c.Evidence.Viewer, d.Round, "") {
+				return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history already holds an escalation of the next round")
+			}
 			return step(ResumeActionReview, d.Round)
 		}
 		d.FixSHA = rec.FixSHA
