@@ -59,6 +59,10 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	if err != nil {
 		return result, err
 	}
+	if az.Decision.Round > az.Decision.MaxRounds {
+		return result, resumeRefuse(ResumeRefusedRounds, "round %d exceeds the effective resume budget of %d",
+			az.Decision.Round, az.Decision.MaxRounds)
+	}
 	push := ResumeFixPush{Worktrees: step.Worktrees, Git: step.Git}
 	// At most one review, publication, fix and push per remaining round.
 	// Ready is terminal and its executor handles its own journal transitions.
@@ -85,10 +89,14 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 			a = a.atFixHead(az.Decision.HeadSHA)
 			result.Target = a.target
 		}
-		az, result.LastStep, err = runResumeLocal(ctx, a, step, az)
+		next, local, err := runResumeLocal(ctx, a, step, az)
+		if local.Outcome != "" {
+			result.LastStep = local
+		}
 		if err != nil {
 			return result, err
 		}
+		az = next
 	}
 	return result, resumeRefuse(ResumeRefusedRounds, "the admitted resume reached its step limit")
 }

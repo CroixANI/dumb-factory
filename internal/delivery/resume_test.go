@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -41,22 +42,23 @@ func newResumeExecutionFixture(t *testing.T, row func(*testing.T, string) Resume
 		}
 		return out, err
 	}
-	work.coderDoes(func(_ int, prompt, dir string) (*runner.CoderResult, error) {
+	work.coderDoes(func(round int, prompt, dir string) (*runner.CoderResult, error) {
 		rec := f.record()
-		if rec.Phase != store.ReviewPhaseFix || rec.Round != 1 || rec.MaxRounds != 3 ||
-			gitFixture(t, dir, "rev-parse", "HEAD") != work.head || !strings.Contains(prompt, "1/2") {
+		budget := fmt.Sprintf("%d/%d", round, f.cfg.Reviewer.EffectiveMaxRounds())
+		if rec.Phase != store.ReviewPhaseFix || rec.Round != round || rec.MaxRounds != 3 ||
+			gitFixture(t, dir, "rev-parse", "HEAD") != rec.HeadSHA || rec.HeadSHA != work.remoteHead() || !strings.Contains(prompt, budget) {
 			t.Fatalf("Developer started at the wrong round or head: %+v", rec)
 		}
 		if len(rec.Effects) != 0 && rec.Effects[0].State != store.ReviewEffectConfirmed {
 			t.Fatal("Developer started before the review comment was confirmed")
 		}
-		commitFix(t, dir, "resume-fix.txt")
+		commitFix(t, dir, fmt.Sprintf("resume-fix-%d.txt", round))
 		return fixSuccess()
 	})
 	work.reviewer.results = []*runner.ReviewResult{approve()}
 	work.reviewer.onCall = func() {
 		rec := f.record()
-		if rec.Phase != store.ReviewPhaseReview || rec.Round != 2 || rec.HeadSHA == work.head || rec.HeadSHA != work.remoteHead() {
+		if rec.Phase != store.ReviewPhaseReview || rec.Round != work.reviewer.calls+1 || rec.HeadSHA == work.head || rec.HeadSHA != work.remoteHead() {
 			t.Fatalf("reviewer started before the landed fix was checkpointed: %+v", rec)
 		}
 	}
@@ -157,12 +159,12 @@ func (f *resumeExecutionFixture) interrupt(t *testing.T, effect, head string) Re
 	return result
 }
 
-func (f *resumeExecutionFixture) verifyReady(t *testing.T, result ResumeResult, coderCalls int, wantEffects ...string) {
+func (f *resumeExecutionFixture) verifyReady(t *testing.T, result ResumeResult, approvalRound, coderCalls int, wantEffects ...string) {
 	t.Helper()
 	head := f.work.remoteHead()
 	if result.Target != (ResumeTarget{Repo: "o/r", PR: 116, Head: head}) || result.PRURL != rsPR ||
 		result.Branch != rsBranch || result.Issue != 97 || f.gh.draft || f.gh.state != "OPEN" ||
-		f.work.coder.calls() != coderCalls || f.work.reviewer.calls != 1 || !slices.Equal(f.effects, wantEffects) {
+		f.work.coder.calls() != coderCalls || f.work.reviewer.calls != approvalRound-1 || !slices.Equal(f.effects, wantEffects) {
 		t.Fatalf("Ready result = %+v, effects = %v, developer = %d, reviewer = %d", result, f.effects, f.work.coder.calls(), f.work.reviewer.calls)
 	}
 	if _, err := f.recs.Load(handoffPR); !errors.Is(err, store.ErrReviewRecordMissing) {
@@ -172,7 +174,7 @@ func (f *resumeExecutionFixture) verifyReady(t *testing.T, result ResumeResult, 
 		t.Fatalf("repeat after Ready: effects = %v, error = %v", f.effects, err)
 	}
 	body := f.bodies[len(f.bodies)-1]
-	if !strings.Contains(body, "Automated review — round 2/3") || !strings.Contains(body, head) {
+	if !strings.Contains(body, fmt.Sprintf("Automated review — round %d/3", approvalRound)) || !strings.Contains(body, head) {
 		t.Fatalf("published approval lacks the original budget or landed head: %s", body)
 	}
 }
@@ -199,7 +201,7 @@ func TestRunResumeLegacy116ThroughReady(t *testing.T) {
 		t.Fatalf("quota or legacy cleanup: waits = %d, calls = %d, labels = %v, comments = %d",
 			f.work.waits, f.work.coder.calls(), f.gh.labels, len(f.gh.comments))
 	}
-	f.verifyReady(t, result, 2, "push", "comment", "remove", "ready")
+	f.verifyReady(t, result, 2, 2, "push", "comment", "remove", "ready")
 }
 
 func TestRunResumeLegacy116RestartsEveryEffect(t *testing.T) {
@@ -234,7 +236,7 @@ func TestRunResumeLegacy116RestartsEveryEffect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.verifyReady(t, result, 1, "push", "comment", "remove", "ready")
+	f.verifyReady(t, result, 2, 1, "push", "comment", "remove", "ready")
 }
 
 func ordinaryUndispatchedReview(t *testing.T, head string) ResumeInput {
@@ -252,14 +254,78 @@ func TestRunResumeOrdinaryPendingCommentAndReady(t *testing.T) {
 		t.Fatal("unconfirmed actionable comment allowed Developer dispatch")
 	}
 	f.interrupt(t, "ready", f.work.head)
-	if f.record().UnheldReadyAt == nil {
+	journal := f.record()
+	if journal.UnheldReadyAt == nil {
 		t.Fatal("Ready intent was not retained")
+	}
+	_, err := f.run(context.Background(), f.work.head)
+	wantAuthRefusal(t, err, ResumeRefusedHeadChanged)
+	if f.record().Revision != journal.Revision {
+		t.Fatal("the stale target changed the Ready journal")
 	}
 	result, err := f.run(context.Background(), f.work.remoteHead())
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.verifyReady(t, result, 1, "comment", "push", "comment", "ready")
+	f.verifyReady(t, result, 2, 1, "comment", "push", "comment", "ready")
+}
+
+func TestRunResumeOrdinaryContinuesAcrossRounds(t *testing.T) {
+	f := newResumeExecutionFixture(t, ordinaryUndispatchedReview, "")
+	f.cfg.Reviewer.MaxRounds = 3
+	f.work.reviewer.results = []*runner.ReviewResult{requestChanges(), approve()}
+	result, err := f.run(context.Background(), f.work.head)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.verifyReady(t, result, 3, 2, "comment", "push", "comment", "push", "comment", "ready")
+	for i, head := range []string{f.work.head, gitFixture(t, f.work.clone, "rev-parse", f.work.remoteHead()+"^")} {
+		body := f.bodies[i]
+		if !strings.Contains(body, fmt.Sprintf("Automated review — round %d/3", i+1)) || !strings.Contains(body, head) {
+			t.Fatalf("round %d comment does not name its round and reviewed head: %s", i+1, body)
+		}
+	}
+}
+
+func TestRunResumeOrdinaryStopsAtExhaustedRound(t *testing.T) {
+	f := newResumeExecutionFixture(t, ordinaryUndispatchedReview, "")
+	f.work.reviewer.results = []*runner.ReviewResult{requestChanges()}
+	result, err := f.run(context.Background(), f.work.head)
+	wantAuthRefusal(t, err, ResumeRefusedRounds)
+	rec := f.record()
+	if result.LastStep.Outcome != ResumeStepDone || result.LastStep.Round != 2 ||
+		rec.Phase != store.ReviewPhaseVerdict || rec.Round != 2 || rec.Verdict == nil ||
+		rec.Verdict.Verdict != store.ReviewVerdictRequestChanges ||
+		len(rec.Effects) != 1 || rec.Effects[0].State != store.ReviewEffectAbsent {
+		t.Fatalf("last step = %+v, record = %+v", result.LastStep, rec)
+	}
+	_, err = f.run(context.Background(), f.work.remoteHead())
+	wantAuthRefusal(t, err, ResumeRefusedRounds)
+	if f.record().Revision != rec.Revision || !f.gh.draft || f.work.coder.calls() != 1 || f.work.reviewer.calls != 1 ||
+		!slices.Equal(f.effects, []string{"comment", "push"}) {
+		t.Fatalf("exhausted budget allowed further work: effects = %v", f.effects)
+	}
+}
+
+func TestRunResumeRefusesApprovalAboveLoweredBudget(t *testing.T) {
+	row := func(t *testing.T, head string) ResumeInput {
+		in := retarget(decisionInputAt(t, store.ReviewPhaseVerdict, store.ReviewVerdictApprove, 3, head))
+		in.History.Comments = nil
+		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
+		return in
+	}
+	f := newResumeExecutionFixture(t, row, "")
+	before := f.record()
+	_, err := f.run(context.Background(), f.work.head)
+	wantAuthRefusal(t, err, ResumeRefusedRounds)
+	var refusal *ResumeRefusal
+	if !errors.As(err, &refusal) || refusal.Detail != "round 3 exceeds the effective resume budget of 2" {
+		t.Fatalf("lowered budget refusal = %v", err)
+	}
+	if f.record().Revision != before.Revision || !f.gh.draft || len(f.effects) != 0 ||
+		f.work.coder.calls() != 0 || f.work.reviewer.calls != 0 {
+		t.Fatalf("approval above the lowered budget allowed work: effects = %v", f.effects)
+	}
 }
 
 func TestRunResumeRecordedHandoff(t *testing.T) {
@@ -270,7 +336,7 @@ func TestRunResumeRecordedHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.verifyReady(t, result, 1, "push", "comment", "remove", "ready")
+	f.verifyReady(t, result, 2, 1, "push", "comment", "remove", "ready")
 }
 
 func TestRunResumeAmbiguousCommentStopsWithoutReplay(t *testing.T) {
