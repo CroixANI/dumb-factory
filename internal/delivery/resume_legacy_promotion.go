@@ -147,7 +147,13 @@ func (a *ResumeEvidenceAuthorizer) readLegacyPromotion(ctx context.Context, load
 // requiring the active label everywhere else.
 func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (string, error) {
 	rec, ev := in.Record, in.Candidate.Evidence
-	if in.RecordErr != nil || rec.Revision == 0 || !rec.HasConfirmedLegacyApproval() {
+	if errors.Is(in.RecordErr, store.ErrReviewRecordMissing) {
+		return "", errors.Join(unsupported("legacy promotion requires a review record"), in.RecordErr)
+	}
+	if in.RecordErr != nil {
+		return "", fmt.Errorf("load the legacy promotion record: %w", in.RecordErr)
+	}
+	if rec.Revision == 0 || !rec.HasConfirmedLegacyApproval() {
 		return "", unsupported("legacy promotion requires the durably confirmed approval comment")
 	}
 	if !promotionLabelsMatch(in.History.LabelEvents, events) {
@@ -195,7 +201,7 @@ func promotionLabelsMatch(labels []github.PRLabelEvent, events []github.PRPromot
 		}
 		l := labels[0]
 		if l.ID != e.ID || l.Actor != e.Actor || l.Label != e.Label ||
-			l.Removed != (e.Type == "UnlabeledEvent") || !l.CreatedAt.Equal(e.CreatedAt) {
+			l.Removed != (e.Type == "UnlabeledEvent") || !l.CreatedAt.Equal(e.At) {
 			return false
 		}
 		labels = labels[1:]
@@ -222,7 +228,7 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (st
 	var added, ready bool
 	var removalID string
 	for _, e := range events {
-		if e.CreatedAt.Before(escalationAt) {
+		if e.At.Before(escalationAt) {
 			continue
 		}
 		switch {
@@ -230,10 +236,10 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (st
 			added = true // The original proof checks the ID, label, actor and timing.
 		case e.Type == "UnlabeledEvent" && p != nil && added && removalID == "" &&
 			strings.EqualFold(e.Label, b.LegacyFix.Label) && e.Actor == ev.Viewer &&
-			!e.CreatedAt.Before(approvalAt) && legacyWriteWindow(e.CreatedAt, p.RemoveAt):
+			!e.At.Before(approvalAt) && legacyWriteWindow(e.At, p.RemoveAt):
 			removalID = e.ID
 		case e.Type == "ReadyForReviewEvent" && p != nil && p.ReadyAt != nil &&
-			removalID != "" && !ready && e.Actor == ev.Viewer && legacyWriteWindow(e.CreatedAt, *p.ReadyAt):
+			removalID != "" && !ready && e.Actor == ev.Viewer && legacyWriteWindow(e.At, *p.ReadyAt):
 			ready = true
 		default:
 			return "", resumeRefuse(ResumeRefusedHandoff, "the pull request timeline shows an intervening label, review or state change")

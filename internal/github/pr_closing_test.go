@@ -17,7 +17,7 @@ func closingResponse() map[string]any {
 	resp := eligResponse()
 	pr := eligPRNode(resp)
 	pr["comments"] = map[string]any{"totalCount": 2, "nodes": []any{map[string]any{"id": "IC_2"}}}
-	pr["timelineItems"] = map[string]any{"totalCount": 3, "nodes": []any{map[string]any{"__typename": "UnlabeledEvent", "id": "LE_3"}}}
+	pr["timelineItems"] = map[string]any{"totalCount": 27, "filteredCount": 3, "nodes": []any{map[string]any{"__typename": "UnlabeledEvent", "id": "LE_3"}}}
 	author := map[string]any{"__typename": "User", "login": "factory-bot"}
 	resp["data"].(map[string]any)["nodes"] = []any{
 		map[string]any{"__typename": "IssueComment", "id": "IC_1", "createdAt": "2026-01-02T03:04:05Z", "lastEditedAt": "2026-01-02T04:00:00Z", "author": author},
@@ -66,13 +66,16 @@ func TestFetchPRClosingEvidenceReadsEligibilityAndIdentities(t *testing.T) {
 	if !strings.Contains(q[0], `nodes(ids: ["IC_1", "IC_2"])`) || !strings.Contains(q[0], "latestOpinionatedReviews") {
 		t.Errorf("query = %s", q[0])
 	}
+	if !strings.Contains(strings.Join(strings.Fields(q[0]), ""), "timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],last:1){filteredCountnodes{") {
+		t.Errorf("label count must select filteredCount: %s", q[0])
+	}
 }
 
 func TestFetchPRClosingEvidenceWithoutHistory(t *testing.T) {
 	ev, q, err := closingFetch(t, nil, func(resp map[string]any) {
 		pr := eligPRNode(resp)
 		pr["comments"] = map[string]any{"totalCount": 0, "nodes": []any{}}
-		pr["timelineItems"] = map[string]any{"totalCount": 0, "nodes": []any{}}
+		pr["timelineItems"] = map[string]any{"totalCount": 5, "filteredCount": 0, "nodes": []any{}}
 		delete(resp["data"].(map[string]any), "nodes")
 	})
 	if err != nil || ev.CommentCount != 0 || ev.LastCommentID != "" || ev.LabelEventCount != 0 || ev.LastLabelEventID != "" || len(ev.Comments) != 0 {
@@ -80,6 +83,54 @@ func TestFetchPRClosingEvidenceWithoutHistory(t *testing.T) {
 	}
 	if strings.Contains(q[0], "nodes(ids") {
 		t.Errorf("a query without comments selects nodes(ids:): %s", q[0])
+	}
+}
+
+func TestFetchPRPromotionClosingEvidenceUsesFilteredCountAndReviewSubmission(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		state       string
+		submittedAt any
+		wantErr     error
+	}{
+		{"submitted after label", "COMMENTED", stamp(3), nil},
+		{"submission out of order", "COMMENTED", stamp(1), ErrInconsistent},
+		{"pending review", "PENDING", stamp(3), ErrIncomplete},
+		{"no submission", "COMMENTED", nil, ErrIncomplete},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := closingResponse()
+			// The production query aliases the filtered count to totalCount,
+			// which lets the regular single-page bounds check decode it.
+			eligPRNode(resp)["promotionEvents"] = map[string]any{
+				"totalCount": 2, "pageInfo": map[string]any{"hasNextPage": false},
+				"nodes": []any{labelFixture(2, false), map[string]any{
+					"id": "R_1", "__typename": "PullRequestReview",
+					"createdAt": stamp(0), "submittedAt": tc.submittedAt, "state": tc.state,
+				}},
+			}
+			out, err := json.Marshal(resp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gh, calls := routeGH(t, func([]string) (string, error) { return string(out), nil })
+			got, err := gh.FetchPRPromotionClosingEvidence(context.Background(), eligRepo, eligPR, []string{"IC_1", "IC_2"})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("read = %+v, %v, want %v", got, err, tc.wantErr)
+			}
+			if tc.wantErr == nil {
+				if len(got.PromotionEvents) != 2 || got.PromotionEvents[1].At.Format(time.RFC3339) != tc.submittedAt {
+					t.Fatalf("timeline = %+v", got.PromotionEvents)
+				}
+			} else if !reflect.DeepEqual(got, PRClosingEvidence{}) {
+				t.Fatalf("a failed read returned %+v", got)
+			}
+			q := strings.Join(strings.Fields(argValue((*calls)[0], "query")), "")
+			if !strings.Contains(q, "PULL_REQUEST_REVIEW]){totalCount:filteredCountpageInfo{") ||
+				!strings.Contains(q, "...onPullRequestReview{submittedAtstate}") {
+				t.Errorf("promotion query must select the filtered count and review submission: %s", q)
+			}
+		})
 	}
 }
 
@@ -113,7 +164,9 @@ func TestFetchPRClosingEvidenceFailsClosed(t *testing.T) {
 			eligPRNode(r)["comments"].(map[string]any)["nodes"] = []any{map[string]any{"id": ""}}
 		}, ErrIncomplete},
 		"history identities gone": {func(r map[string]any) { delete(eligPRNode(r), "timelineItems") }, ErrIncomplete},
-		"label count missing":     {func(r map[string]any) { eligPRNode(r)["timelineItems"] = map[string]any{"nodes": []any{}} }, ErrIncomplete},
+		"label filtered count missing": {func(r map[string]any) {
+			delete(eligPRNode(r)["timelineItems"].(map[string]any), "filteredCount")
+		}, ErrIncomplete},
 		"newest item not a label": {func(r map[string]any) {
 			eligPRNode(r)["timelineItems"].(map[string]any)["nodes"].([]any)[0].(map[string]any)["__typename"] = "ClosedEvent"
 		}, ErrInconsistent},

@@ -91,7 +91,7 @@ func (p *legacyPromotionFixture) landReady(actor github.PRActor) {
 	p.gh.set(func(g *authGH) {
 		g.draft = false
 		g.promotionEvents = append(g.promotionEvents, github.PRPromotionEvent{
-			ID: "Ready_1", Type: "ReadyForReviewEvent", Actor: actor, CreatedAt: promotionEventTime(),
+			ID: "Ready_1", Type: "ReadyForReviewEvent", Actor: actor, At: promotionEventTime(),
 		})
 	})
 }
@@ -214,8 +214,8 @@ func TestPromoteLegacyRefusesInterventionBeforeRemoval(t *testing.T) {
 		"partial timeline":            func(g *authGH) { g.partialPromotion = true },
 		"Ready then Draft": func(g *authGH) {
 			g.promotionEvents = []github.PRPromotionEvent{
-				{ID: "Ready_human", Type: "ReadyForReviewEvent", Actor: handoffBy, CreatedAt: promotionEventTime()},
-				{ID: "Draft_human", Type: "ConvertToDraftEvent", CreatedAt: promotionEventTime()},
+				{ID: "Ready_human", Type: "ReadyForReviewEvent", Actor: handoffBy, At: promotionEventTime()},
+				{ID: "Draft_human", Type: "ConvertToDraftEvent", At: promotionEventTime()},
 			}
 		},
 	} {
@@ -232,6 +232,36 @@ func TestPromoteLegacyRefusesInterventionBeforeRemoval(t *testing.T) {
 			if err := p.auth.PromoteLegacy(context.Background()); err == nil ||
 				p.removals.Load() != 0 || p.ready.Load() != 0 || !reflect.DeepEqual(p.k.record(), before) {
 				t.Fatalf("stale removal authorization: %v", err)
+			}
+		})
+	}
+}
+
+func TestPromoteLegacyRefusesReviewSubmittedAfterEscalation(t *testing.T) {
+	p := newLegacyPromotionFixture(t, true)
+	p.gh.promotionEvents = []github.PRPromotionEvent{{
+		ID: "R_late", Type: "PullRequestReview", At: promotionEventTime(),
+	}}
+	err := p.auth.PromoteLegacy(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedHandoff)
+	if p.removals.Load() != 0 || p.ready.Load() != 0 || p.k.record().LegacyPromotion != nil {
+		t.Fatal("late review did not block the label removal")
+	}
+}
+
+func TestPromoteLegacyPreservesRecordReadErrors(t *testing.T) {
+	p := newLegacyPromotionFixture(t, true)
+	for _, want := range []error{
+		store.ErrRepoNotOwned, store.ErrReviewRecordUnsafe, store.ErrReviewRecordCorrupt,
+		store.ErrReviewRecordVersion, store.ErrReviewRecordMissing,
+	} {
+		t.Run(want.Error(), func(t *testing.T) {
+			_, err := p.auth.readLegacyPromotion(context.Background(), func(int) (store.ReviewRecord, error) {
+				return store.ReviewRecord{}, fmt.Errorf("load failed: %w", want)
+			}, p.gh.client().FetchPRPromotionClosingEvidence)
+			if !errors.Is(err, want) ||
+				errors.Is(err, ErrResumeRecordUnsupported) != errors.Is(want, store.ErrReviewRecordMissing) {
+				t.Fatalf("load error = %v, want %v", err, want)
 			}
 		})
 	}
@@ -327,7 +357,7 @@ func TestPromoteLegacyRequiresExactReadyReadback(t *testing.T) {
 					p.gh.set(func(g *authGH) {
 						g.draft = true
 						g.promotionEvents = append(g.promotionEvents, github.PRPromotionEvent{
-							ID: "Draft_1", Type: "ConvertToDraftEvent", CreatedAt: promotionEventTime(),
+							ID: "Draft_1", Type: "ConvertToDraftEvent", At: promotionEventTime(),
 						})
 					})
 				}

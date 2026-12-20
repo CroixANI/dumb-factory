@@ -118,7 +118,7 @@ const historyLabelsQuery = `query($owner:String!,$name:String!,$number:Int!,$end
     pullRequest(number:$number){
       ` + historyIdentityFields + `
       timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:100,after:$endCursor){
-        totalCount
+        filteredCount
         pageInfo{hasNextPage endCursor}
         nodes{
           __typename
@@ -138,15 +138,16 @@ const historyFinalQuery = `query($owner:String!,$name:String!,$number:Int!){
     pullRequest(number:$number){
       ` + historyIdentityFields + `
       comments(first:1){totalCount}
-      timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:1){totalCount}
+      timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:1){filteredCount}
     }
   }
 }`
 
 type historyConn struct {
-	TotalCount *int              `json:"totalCount"`
-	PageInfo   pageInfo          `json:"pageInfo"`
-	Nodes      []json.RawMessage `json:"nodes"`
+	TotalCount    *int              `json:"totalCount"`
+	FilteredCount *int              `json:"filteredCount"`
+	PageInfo      pageInfo          `json:"pageInfo"`
+	Nodes         []json.RawMessage `json:"nodes"`
 }
 
 type historyPRNode struct {
@@ -263,8 +264,8 @@ func (r *historyRead) verify(viewer string, pr *historyPRNode) error {
 }
 
 // pages follows one connection to exhaustion and returns its raw nodes. The
-// connection must report a stable totalCount within max, make progress on
-// every page, never repeat a cursor and end with exactly totalCount nodes.
+// connection must report a stable count within limit, make progress on every
+// page, never repeat a cursor and end with exactly the count of nodes promised.
 func (r *historyRead) pages(ctx context.Context, query, field string, conn func(*historyPRNode) *historyConn, limit int) ([]json.RawMessage, error) {
 	var (
 		nodes   []json.RawMessage
@@ -280,16 +281,25 @@ func (r *historyRead) pages(ctx context.Context, query, field string, conn func(
 			return nil, err
 		}
 		cn := conn(pr)
-		if cn == nil || cn.TotalCount == nil || *cn.TotalCount < 0 {
-			return nil, fmt.Errorf("%s: connection or totalCount missing: %w", where, ErrIncomplete)
+		if cn == nil {
+			return nil, fmt.Errorf("%s: connection missing: %w", where, ErrIncomplete)
+		}
+		count, read := cn.TotalCount, 0
+		if field == "timelineItems" {
+			// GitHub counts all timeline types in totalCount. filteredCount
+			// counts the requested types remaining after the page cursor.
+			count, read = cn.FilteredCount, len(nodes)
+		}
+		if count == nil || *count < 0 {
+			return nil, fmt.Errorf("%s: valid item count missing: %w", where, ErrIncomplete)
 		}
 		if page == 1 {
-			total = *cn.TotalCount
+			total = *count
 			if total > limit {
 				return nil, fmt.Errorf("%s: %d items exceed the limit of %d: %w", where, total, limit, ErrIncomplete)
 			}
-		} else if *cn.TotalCount != total {
-			return nil, fmt.Errorf("%s: totalCount changed from %d to %d: %w", where, total, *cn.TotalCount, ErrInconsistent)
+		} else if *count != total-read {
+			return nil, fmt.Errorf("%s: page count %d differs from expected %d: %w", where, *count, total-read, ErrInconsistent)
 		}
 		next, err := (&connection[json.RawMessage]{PageInfo: cn.PageInfo, Nodes: cn.Nodes}).nextCursor(field, page)
 		if err != nil {
@@ -305,7 +315,7 @@ func (r *historyRead) pages(ctx context.Context, query, field string, conn func(
 		}
 		nodes = append(nodes, cn.Nodes...)
 		if len(nodes) > total {
-			return nil, fmt.Errorf("%s: %d nodes exceed totalCount %d: %w", where, len(nodes), total, ErrInconsistent)
+			return nil, fmt.Errorf("%s: %d nodes exceed the initial count of %d: %w", where, len(nodes), total, ErrInconsistent)
 		}
 		if next == "" {
 			if len(nodes) != total {
@@ -417,8 +427,8 @@ func checkHistoryOrder[T any](items []T, what string, key func(T) []string, crea
 //
 // The result is all or nothing. Every page must name the same authenticated
 // viewer, the requested repository and pull request, and a head equal to
-// wantHead (otherwise a *HeadMismatchError); totalCount must stay constant
-// and match what was read; a closing read repeats the identity and both
+// wantHead (otherwise a *HeadMismatchError); the counts must agree with the
+// number of nodes read; a closing read repeats the identity and both
 // counts after the last page. Missing fields, truncation, a repeated cursor
 // or item, out-of-order timestamps, more than historyMaxComments comments or
 // historyMaxLabelEvents label events, oversized bodies, a failed page and
@@ -480,10 +490,10 @@ func (c *Client) FetchPRHistory(ctx context.Context, repo string, number int, wa
 	if err != nil {
 		return PRHistory{}, err
 	}
-	if final.Comments == nil || final.Comments.TotalCount == nil || final.TimelineItems == nil || final.TimelineItems.TotalCount == nil {
+	if final.Comments == nil || final.Comments.TotalCount == nil || final.TimelineItems == nil || final.TimelineItems.FilteredCount == nil {
 		return PRHistory{}, fmt.Errorf("closing read of %s#%d: counts missing: %w", repo, number, ErrIncomplete)
 	}
-	if *final.Comments.TotalCount != len(comments) || *final.TimelineItems.TotalCount != len(events) {
+	if *final.Comments.TotalCount != len(comments) || *final.TimelineItems.FilteredCount != len(events) {
 		return PRHistory{}, fmt.Errorf("closing read of %s#%d: history changed while it was read: %w", repo, number, ErrInconsistent)
 	}
 	return PRHistory{

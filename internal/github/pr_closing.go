@@ -82,7 +82,7 @@ func closingQuery(ids []string, promotion bool) string {
       ` + eligibilityPRFields + `
       comments(last: 1) { totalCount nodes { id } }
       timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 1) {
-        totalCount
+        filteredCount
         nodes { __typename ... on LabeledEvent { id } ... on UnlabeledEvent { id } }
       }
       ` + timeline + `
@@ -101,8 +101,8 @@ type closingNode struct {
 		} `json:"nodes"`
 	} `json:"comments"`
 	TimelineItems *struct {
-		TotalCount *int `json:"totalCount"`
-		Nodes      []struct {
+		FilteredCount *int `json:"filteredCount"`
+		Nodes         []struct {
 			Type string `json:"__typename"`
 			ID   string `json:"id"`
 		} `json:"nodes"`
@@ -224,7 +224,7 @@ func (c *Client) fetchPRClosingEvidence(ctx context.Context, repo string, number
 		}
 		newest = append(newest, n.ID)
 	}
-	if out.LabelEventCount, out.LastLabelEventID, err = closingNewest(where+": label events", pr.TimelineItems.TotalCount, newest); err != nil {
+	if out.LabelEventCount, out.LastLabelEventID, err = closingNewest(where+": label events", pr.TimelineItems.FilteredCount, newest); err != nil {
 		return PRClosingEvidence{}, err
 	}
 	if len(data.Nodes) != len(commentIDs) {

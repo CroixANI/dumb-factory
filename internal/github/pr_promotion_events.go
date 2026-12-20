@@ -10,7 +10,8 @@ import (
 type PRPromotionEvent struct {
 	ID, Type, Label string
 	Actor           PRActor
-	CreatedAt       time.Time
+	// At is the event time, or the submission time of a pull request review.
+	At time.Time
 }
 
 // Keep label and Draft events in one ordered connection so two events in the
@@ -22,7 +23,8 @@ const promotionTimelineFields = `
         CLOSED_EVENT, REOPENED_EVENT, COMMENT_DELETED_EVENT,
         REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT, PULL_REQUEST_REVIEW
       ]) {
-        totalCount pageInfo { hasNextPage }
+        totalCount: filteredCount
+        pageInfo { hasNextPage }
         nodes {
           __typename
           ... on Node { id }
@@ -40,16 +42,18 @@ const promotionTimelineFields = `
           ... on ReviewRequestedEvent { createdAt }
           ... on ReviewRequestRemovedEvent { createdAt }
           ... on ReviewDismissedEvent { createdAt }
-          ... on PullRequestReview { createdAt }
+          ... on PullRequestReview { submittedAt state }
         }
       }`
 
 type promotionEventNode struct {
-	ID        string        `json:"id"`
-	Type      string        `json:"__typename"`
-	CreatedAt string        `json:"createdAt"`
-	Actor     *historyActor `json:"actor"`
-	Label     *struct {
+	ID          string        `json:"id"`
+	Type        string        `json:"__typename"`
+	CreatedAt   string        `json:"createdAt"`
+	SubmittedAt string        `json:"submittedAt"`
+	State       string        `json:"state"`
+	Actor       *historyActor `json:"actor"`
+	Label       *struct {
 		Name string `json:"name"`
 	} `json:"label"`
 }
@@ -61,11 +65,20 @@ func decodePromotionEvents(conn *claimConn[promotionEventNode]) ([]PRPromotionEv
 	}
 	events := make([]PRPromotionEvent, 0, len(nodes))
 	for _, n := range nodes {
-		created, err := parseHistoryTime(n.CreatedAt, "promotion timeline event")
+		at := n.CreatedAt
+		if n.Type == "PullRequestReview" {
+			// A review draft can predate the escalation even though its
+			// eventual submission intervened in the handoff.
+			if n.State == "" || n.State == "PENDING" || n.SubmittedAt == "" {
+				return nil, fmt.Errorf("promotion timeline review lacks a submission: %w", ErrIncomplete)
+			}
+			at = n.SubmittedAt
+		}
+		eventTime, err := parseHistoryTime(at, "promotion timeline event")
 		if err != nil {
 			return nil, err
 		}
-		e := PRPromotionEvent{ID: n.ID, Type: n.Type, CreatedAt: created}
+		e := PRPromotionEvent{ID: n.ID, Type: n.Type, At: eventTime}
 		if n.ID == "" || n.Type == "" {
 			return nil, fmt.Errorf("promotion timeline event identity missing: %w", ErrIncomplete)
 		}
@@ -86,7 +99,7 @@ func decodePromotionEvents(conn *claimConn[promotionEventNode]) ([]PRPromotionEv
 	}
 	if err := checkHistoryOrder(events, "promotion timeline event",
 		func(e PRPromotionEvent) []string { return []string{e.ID} },
-		func(e PRPromotionEvent) time.Time { return e.CreatedAt }); err != nil {
+		func(e PRPromotionEvent) time.Time { return e.At }); err != nil {
 		return nil, err
 	}
 	return events, nil
