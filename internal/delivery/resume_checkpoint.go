@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 
@@ -72,9 +73,9 @@ type ResumeRecordStore interface {
 //     and finds the commit under refs/dumb-factory/preserved/resume-fix-<sha>
 //     without running the coder again. Under a proven record-backed technical
 //     hold, StepStarted also binds the original escalation comment and label
-//     event IDs. For an otherwise effect-free ordinary verdict, fresh readback
-//     can confirm a missing or pending comment effect in the same save that
-//     starts the fix. The push itself is not made.
+//     event IDs. For an ordinary verdict, fresh readback can confirm a missing
+//     or pending comment effect in the save that starts the fix. A repaired
+//     round keeps its confirmed repairs and earlier reviews through the result.
 //   - Fix of a legacy request for changes followed by a proven technical
 //     handoff: StepStarted revalidates the original pair and creates the fix
 //     record only if missing. The record carries that evidence independently
@@ -86,12 +87,11 @@ type ResumeRecordStore interface {
 //     shown at its exact target. It keeps the comment and repair effects. An
 //     ordinary writer may already have saved this review start.
 //   - Next Review after a fix push: fresh authorization verifies the previous
-//     review comment and the exact remote fix SHA, settling a pending push to
-//     that SHA. The only other effects allowed are the confirmed escalation
-//     and label of a bound resumed fix. For an adopted legacy fix, the exact
-//     original pair and hold event take the place of marked effects.
-//     StepStarted replaces the old round and keeps the bound proof for restart.
-//     StepDone saves the new verdict as evidence, as above.
+//     review comment and the remote tip of the fix and any following repairs.
+//     For an unheld repaired round, StepStarted carries the settled chain and
+//     its comments into the next round's proof. A bound technical handoff keeps
+//     its original escalation and label proof at the exact fix SHA.
+//     StepDone saves the new verdict as evidence.
 //
 // NewResumeRecordCheckpoint supports only the rows above. Saves preserve the
 // recorded budget, coverage claim and interim mark. Within a round they keep
@@ -250,7 +250,11 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		case !confirmedReview || v == nil || v.Verdict != store.ReviewVerdictRequestChanges ||
 			d.Review != nil || d.FixSHA != "" || d.Provider != "" || d.Model != "":
 			return unsupported("a new round needs a confirmed request for changes from the previous round")
-		case d.HeadSHA != rec.FixSHA:
+		}
+		if d.Handoff == nil && hasRecordedRepair(rec) {
+			return checkpointRepairedFix(d, rec, comment.CommentID)
+		}
+		if d.HeadSHA != rec.FixSHA {
 			return unsupported("a new round needs the exact fix head")
 		}
 		if d.Handoff != nil || rec.Escalation != nil || rec.ResumeHandoff != nil {
@@ -292,9 +296,12 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		(len(rec.Effects) == 0 || len(rec.Effects) == 1 && comment != nil && *comment == (store.ReviewEffect{
 			Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectPending, Round: rec.Round, HeadSHA: rec.HeadSHA,
 		}))
-	for _, e := range rec.Effects {
-		if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending && !readback {
-			return unsupported("the record holds a push or a pending write")
+	repairedFix := d.Action == ResumeActionFix && d.Handoff == nil && hasRecordedRepair(rec)
+	if !repairedFix {
+		for _, e := range rec.Effects {
+			if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending && !readback {
+				return unsupported("the record holds a push or a pending write")
+			}
 		}
 	}
 	if d.Action == ResumeActionReview {
@@ -310,10 +317,13 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 	switch {
 	case rec.Phase != store.ReviewPhaseVerdict && rec.Phase != store.ReviewPhaseFix, v == nil || v.Verdict != store.ReviewVerdictRequestChanges:
 		return unsupported("a fix needs the verdict or fix phase of a request for changes")
-	case !readback && (!confirmedReview || comment.CommentID != d.reviewCommentID):
+	case !readback && !repairedFix && (!confirmedReview || comment.CommentID != d.reviewCommentID):
 		return unsupported("the fix needs confirmation of the exact review comment")
 	case d.FixSHA != "" || d.Provider != v.Provider || d.Model != v.Model || !reflect.DeepEqual(d.Review, reviewResult(v)):
 		return unsupported("the decision is not the stored request for changes")
+	}
+	if repairedFix {
+		return checkpointRepairedFix(d, rec, d.reviewCommentID)
 	}
 	if p := d.Handoff; p != nil {
 		if p.Source != HandoffFromRecord || p.Label != automationStoppedLabel || p.Round != rec.Round || p.HeadSHA != rec.HeadSHA ||
@@ -325,6 +335,17 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		}
 	} else if rec.Escalation != nil || rec.ResumeHandoff != nil {
 		return unsupported("a fix of an escalated record needs its proven handoff")
+	}
+	return nil
+}
+
+func checkpointRepairedFix(d ResumeDecision, rec store.ReviewRecord, id string) error {
+	effects, _, err := repairedFixEffects(rec, d.HeadSHA, id)
+	if err != nil {
+		return unsupported("%s", err)
+	}
+	if !slices.Equal(d.repairedFix, effects) {
+		return unsupported("the decision does not hold the exact repaired fix effects")
 	}
 	return nil
 }
@@ -431,6 +452,18 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 		if err := c.revalidate(ctx); err != nil {
 			return err
 		}
+		rec.PreviousRepairedFix = nil
+		if len(d.repairedFix) > 0 {
+			m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
+			body, err := recordedReviewBody(rec, m)
+			if err != nil {
+				return ErrResumeRecordVerdict
+			}
+			rec.PreviousRepairedFix = &store.ReviewPreviousRepairedFix{
+				ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA,
+				ReviewBodySHA256: reviewBodyDigest(body), Effects: d.repairedFix,
+			}
+		}
 		if b := rec.ResumeHandoff; b != nil {
 			landed := &store.ReviewResumeLandedFix{ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA}
 			if b.LegacyFix == nil {
@@ -466,9 +499,14 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 			LabelEventID:        d.Handoff.LabelEventID,
 		}
 	case d.Action == ResumeActionFix && rec.Phase == store.ReviewPhaseVerdict:
-		// checkpointRow allows an unconfirmed review only as the sole
-		// effect (or no effect) of this ordinary verdict.
-		if len(rec.Effects) == 0 || len(rec.Effects) == 1 && rec.Effects[0].State == store.ReviewEffectPending {
+		// The fresh decision can confirm only the actionable comment.
+		// Keep every settled repair and earlier review in its original order.
+		if len(d.repairedFix) > 0 {
+			if err := c.revalidate(ctx); err != nil {
+				return err
+			}
+			rec.Effects = d.repairedFix
+		} else if len(rec.Effects) == 0 || len(rec.Effects) == 1 && rec.Effects[0].State == store.ReviewEffectPending {
 			if err := c.revalidate(ctx); err != nil {
 				return err
 			}

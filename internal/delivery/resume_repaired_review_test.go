@@ -17,10 +17,17 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// ordinaryRepair stops the ordinary review loop at a real writer boundary.
-// The conflict gate uses scripted merge checks and the repair push lands on
-// the same local origin that ResumeStep will fetch.
-func ordinaryRepair(t *testing.T, afterApproval, advanced, pending bool, repairs int) *ckEnv {
+type ordinaryRepairFixture struct {
+	*ckEnv
+	loop *recordedLoop
+	host *repairEnv
+	gh   *fakeGH
+	dir  string
+}
+
+// newOrdinaryRepairFixture runs the real writer and gate on scripted merge
+// checks. Pushes land on the same local origin that ResumeStep will fetch.
+func newOrdinaryRepairFixture(t *testing.T, reviewer *fakeReviewer, developer *fakeCoder) *ordinaryRepairFixture {
 	t.Helper()
 	f := newResumeStepFixture(t)
 	f.step.Config.Reviewer.MaxRounds = 2
@@ -34,8 +41,6 @@ func ordinaryRepair(t *testing.T, afterApproval, advanced, pending bool, repairs
 	gitFixture(t, dir, "checkout", "-q", "-b", rsBranch, "origin/"+rsBranch)
 	old := f.head
 	gh := &fakeGH{initialHead: old}
-	reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
-	developer := successCoder()
 	l := newTestLoop(t, 3, reviewer, developer, gh)
 	l.prURL, l.branch, l.issue.Number = rsPR, rsBranch, 97
 	l.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
@@ -53,8 +58,6 @@ func ordinaryRepair(t *testing.T, afterApproval, advanced, pending bool, repairs
 	client := e.gh.client()
 	l.checkpoint.reads = commentReads{evidence: client.FetchPREligibilityEvidence, history: client.FetchPRHistory}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
 	host := newRepairEnv(old)
 	host.publishedBranch, host.coderBranch, host.draft = rsBranch, rsBranch, true
 	host.nextHead = func(n int) string {
@@ -63,17 +66,34 @@ func ordinaryRepair(t *testing.T, afterApproval, advanced, pending bool, repairs
 	}
 	r := host.repairer(rsPR)
 	r.branch = rsBranch
-	check := r.check
-	r.check = func(ctx context.Context, workDir, head string) (git.MergeCheck, error) {
-		host.conflicts[head] = len(host.coderPrompts) < repairs && (!afterApproval || reviewer.calls > 0)
-		return check(ctx, workDir, head)
-	}
 	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
 		gitFixture(t, dir, "push", "-q", "origin", head+":refs/heads/"+branch)
 		host.remoteHead = head
 		e.gh.set(func(g *authGH) { g.head = head })
-		pushed, err := gh.push(ctx, repo, workDir, branch, head, logger)
-		if !advanced && len(gh.pushes) == repairs {
+		return gh.push(ctx, repo, workDir, branch, head, logger)
+	}
+	l.conflicts = r
+	return &ordinaryRepairFixture{ckEnv: &ckEnv{t: t, f: f, e: e}, loop: rl, host: host, gh: gh, dir: dir}
+}
+
+func ordinaryRepair(t *testing.T, afterApproval, advanced, pending bool, repairs int) *ordinaryRepairFixture {
+	t.Helper()
+	reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
+	developer := successCoder()
+	k := newOrdinaryRepairFixture(t, reviewer, developer)
+	old := k.f.head
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	r := k.loop.conflicts
+	check := r.check
+	r.check = func(ctx context.Context, workDir, head string) (git.MergeCheck, error) {
+		k.host.conflicts[head] = len(k.host.coderPrompts) < repairs && (!afterApproval || reviewer.calls > 0)
+		return check(ctx, workDir, head)
+	}
+	push := r.push
+	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
+		pushed, err := push(ctx, repo, workDir, branch, head, logger)
+		if !advanced && len(k.gh.pushes) == repairs {
 			cancel()
 			if pending {
 				return "", ctx.Err()
@@ -81,29 +101,27 @@ func ordinaryRepair(t *testing.T, afterApproval, advanced, pending bool, repairs
 		}
 		return pushed, err
 	}
-	l.conflicts = r
 	reviewer.onCall = func() {
-		if advanced && gh.publishedHead() != old {
+		if advanced && k.gh.publishedHead() != old {
 			cancel()
 		}
 	}
-	if got := rl.run(ctx); got != reviewCanceled {
+	if got := k.loop.run(ctx); got != reviewCanceled {
 		t.Fatalf("ordinary review ended %v, want canceled", got)
 	}
 	wantComments := 0
 	if afterApproval {
 		wantComments = 1
 	}
-	if len(gh.pushes) != repairs || len(host.coderPrompts) != repairs || gh.readies != 0 ||
-		developer.calls != 0 || len(e.gh.comments) != wantComments || rl.warnings() != 0 {
+	if len(k.gh.pushes) != repairs || len(k.host.coderPrompts) != repairs || k.gh.readies != 0 ||
+		developer.calls != 0 || len(k.e.gh.comments) != wantComments || k.loop.warnings() != 0 {
 		t.Fatalf("ordinary side effects: pushes %v, repairs %d, Ready %d, fixes %d, comments %d, warnings %d",
-			gh.pushes, len(host.coderPrompts), gh.readies, developer.calls, len(e.gh.comments), rl.warnings())
+			k.gh.pushes, len(k.host.coderPrompts), k.gh.readies, developer.calls, len(k.e.gh.comments), k.loop.warnings())
 	}
-	f.head = f.remoteHead()
-	k := &ckEnv{t: t, f: f, e: e}
+	k.f.head = k.f.remoteHead()
 	k.authorize()
 	d := k.az.Decision
-	if d.Action != ResumeActionReview || d.HeadSHA != f.head || d.Round != 1 || d.MaxRounds != 2 || d.RecordedMax != 3 ||
+	if d.Action != ResumeActionReview || d.HeadSHA != k.f.head || d.Round != 1 || d.MaxRounds != 2 || d.RecordedMax != 3 ||
 		d.Review != nil || d.Provider != "" || d.Model != "" {
 		t.Fatalf("decision = %+v, want a fresh same-round review", d)
 	}
