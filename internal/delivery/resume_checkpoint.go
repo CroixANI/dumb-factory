@@ -25,6 +25,10 @@ var (
 	// ErrResumeRecordChanged means the stored record is not the authorized one,
 	// or the step or its result is not the authorized step.
 	ErrResumeRecordChanged = errors.New("the review record or the step is not the authorized one")
+	// ErrResumeRecordVerdict means the verdict cannot be stored as the marked
+	// review comment of its round (it holds reserved marker text, or the comment
+	// cannot be rendered), so nothing was saved and the record stays usable.
+	ErrResumeRecordVerdict = errors.New("the verdict cannot be stored as a publishable review comment")
 )
 
 // ResumeRecordStore is the record side of the production checkpoint;
@@ -50,14 +54,17 @@ type ResumeRecordStore interface {
 //
 //   - Review of the review phase: StepStarted writes nothing, since the record
 //     already says that the reviewer started at this head and round. StepDone
-//     saves the validated verdict, its reviewer and the review comment effect of
-//     the round as absent, in the verdict phase. The absence is positive, not
-//     inferred from a missing comment: the record names no comment effect for
-//     the round and the head (a covered writer saved the intent of every write
-//     before it), the comment needs a verdict that did not exist before this
-//     step, the authorization read no review of the head in the history, and
-//     right before the save the same decision is read again. Nothing is sent
-//     here, so a later publication saves the intent as pending first. A hold
+//     saves the validated verdict and its reviewer in the verdict phase and adds
+//     NO review comment effect. The saved verdict is evidence for a person or a
+//     later reconciler and authorizes no publication: the record cannot prove
+//     that no comment was sent. An ordinary writer may have produced a verdict,
+//     failed to save it and the lapse of its coverage, and posted anyway (or its
+//     post may still be in flight and invisible to a read), so the claim of a
+//     covered record is no proof of absence. The decision after the save
+//     therefore refuses (the review comment write is not recorded) unless the
+//     exact comment of the stored verdict is already in the history, and this
+//     checkpoint never saves an effect as absent. The verdict must render as
+//     its marked comment with the recorded budget, or nothing is saved. A hold
 //     label and the escalation of the record are carried unchanged.
 //   - Fix of the verdict phase (request_changes whose review comment the
 //     record confirmed) or of the fix phase: StepStarted saves the fix phase
@@ -75,21 +82,19 @@ type ResumeRecordStore interface {
 // the handoff proof refuse the record). Saves keep every effect (a pending one
 // stays unknown), the escalation, the recorded budget, the coverage claim and
 // the interim mark exactly; only the phase, the verdict, the fix commit and the
-// one new effect change.
+// pending push effect of a fix change.
 //
 // Limits: a failed StepDone leaves the record at the start of the step, so a
 // later resume runs the Developer or reviewer again. The record cannot rule out
 // a writer that still runs in this process and posts later; the caller (the
 // scheduler) must not resume a pull request that an ordinary review of this
-// process still holds. The verdict of a round above 1 is saved, but the
-// decision policy refuses to publish it while an earlier review comment of the
-// account is in the history.
+// process still holds. The context is checked again after each read of the
+// record and before each save.
 type ResumeRecordCheckpoint struct {
 	records   ResumeRecordStore
 	authorize ResumeAuthorizer
 	decision  ResumeDecision
 	pr        int
-	reviewKey string
 
 	mu    sync.Mutex
 	state resumeCheckpointState
@@ -113,48 +118,47 @@ func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization
 	if records == nil || revalidate == nil {
 		return nil, errors.New("resume checkpoint: the record store and the revalidation are required")
 	}
-	key, err := checkpointRow(az.Decision, az.Record, records.Repository())
-	if err != nil {
+	if err := checkpointRow(az.Decision, az.Record, records.Repository()); err != nil {
 		return nil, err
 	}
 	stored, err := json.Marshal(az.Record)
 	if err != nil {
 		return nil, fmt.Errorf("resume checkpoint: encode the authorized record: %w", err)
 	}
-	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, pr: az.Record.PR, reviewKey: key, stored: stored}, nil
+	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, pr: az.Record.PR, stored: stored}, nil
 }
 
 func unsupported(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrResumeRecordUnsupported, fmt.Sprintf(format, args...))
 }
 
-// checkpointRow returns the key of the review comment of the round when the
-// decision d and the record rec it was derived from are a supported row.
-func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) (string, error) {
+// checkpointRow returns nil when the decision d and the record rec it was
+// derived from are a supported row.
+func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error {
 	switch {
 	case rec.Revision == 0 || d.Legacy:
-		return "", unsupported("the step rests on the legacy comments and no record exists (adopting #116 is deferred)")
+		return unsupported("the step rests on the legacy comments and no record exists (adopting #116 is deferred)")
 	case !strings.EqualFold(rec.Repository, repo):
-		return "", unsupported("the record belongs to another repository than the store")
+		return unsupported("the record belongs to another repository than the store")
 	case !rec.ReconciliationCandidate():
-		return "", unsupported("the record does not claim coverage of every write")
+		return unsupported("the record does not claim coverage of every write")
 	case d.Action != ResumeActionReview && d.Action != ResumeActionFix:
-		return "", unsupported("the action is not a local fix or review")
+		return unsupported("the action is not a local fix or review")
 	case !strings.EqualFold(d.HeadSHA, rec.HeadSHA):
-		return "", unsupported("recorded pushes moved the head (a later round or a repaired head is deferred)")
+		return unsupported("recorded pushes moved the head (a later round or a repaired head is deferred)")
 	case d.Round != rec.Round:
-		return "", unsupported("the step belongs to another round than the record (handoff proof across rounds is deferred)")
+		return unsupported("the step belongs to another round than the record (handoff proof across rounds is deferred)")
 	case d.RecordedMax != rec.MaxRounds || d.MaxRounds > rec.MaxRounds:
-		return "", unsupported("the budget of the decision is not the one of the record")
+		return unsupported("the budget of the decision is not the one of the record")
 	}
 	for _, e := range rec.Effects {
 		if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending {
-			return "", unsupported("the record holds a push or a pending write")
+			return unsupported("the record holds a push or a pending write")
 		}
 	}
 	key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}.Key()
 	if err != nil {
-		return "", unsupported("the review comment of the round has no key")
+		return unsupported("the review comment of the round has no key")
 	}
 	var comment *store.ReviewEffect
 	for i := range rec.Effects {
@@ -165,28 +169,32 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) (strin
 	v := rec.Verdict
 	if d.Action == ResumeActionReview {
 		if rec.Phase != store.ReviewPhaseReview || v != nil || comment != nil || d.Review != nil || d.FixSHA != "" {
-			return "", unsupported("a review needs the review phase with no verdict and no review comment effect")
+			return unsupported("a review needs the review phase with no verdict and no review comment effect")
 		}
-		return key, nil
+		return nil
 	}
 	switch {
 	case d.Handoff != nil || rec.Escalation != nil:
-		return "", unsupported("a fix under a hold label: its pending push makes the handoff proof refuse the record")
+		return unsupported("a fix under a hold label: its pending push makes the handoff proof refuse the record")
 	case rec.Phase != store.ReviewPhaseVerdict && rec.Phase != store.ReviewPhaseFix, v == nil || v.Verdict != store.ReviewVerdictRequestChanges:
-		return "", unsupported("a fix needs the verdict or fix phase of a request for changes")
+		return unsupported("a fix needs the verdict or fix phase of a request for changes")
 	case comment == nil || comment.Kind != store.ReviewEffectComment || comment.State != store.ReviewEffectConfirmed || comment.CommentID == "":
-		return "", unsupported("the record does not confirm the review comment of the fix")
+		return unsupported("the record does not confirm the review comment of the fix")
 	case d.FixSHA != "" || d.Provider != v.Provider || d.Model != v.Model || !reflect.DeepEqual(d.Review, reviewResult(v)):
-		return "", unsupported("the decision is not the stored request for changes")
+		return unsupported("the decision is not the stored request for changes")
 	}
-	return key, nil
+	return nil
 }
 
-// load reads the record and requires it to be the one stored last saw.
-func (c *ResumeRecordCheckpoint) load() (store.ReviewRecord, error) {
+// load reads the record and requires it to be the one stored last saw. A
+// context that ended during the read ends the step before anything is saved.
+func (c *ResumeRecordCheckpoint) load(ctx context.Context) (store.ReviewRecord, error) {
 	rec, err := c.records.Load(c.pr)
 	if err != nil {
 		return store.ReviewRecord{}, fmt.Errorf("read the review record: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return store.ReviewRecord{}, err
 	}
 	got, err := json.Marshal(rec)
 	if err != nil {
@@ -199,8 +207,12 @@ func (c *ResumeRecordCheckpoint) load() (store.ReviewRecord, error) {
 }
 
 // save replaces the record the checkpoint holds with next, which starts from
-// the revision that was read, and remembers the stored result.
-func (c *ResumeRecordCheckpoint) save(next store.ReviewRecord) error {
+// the revision that was read, and remembers the stored result. It saves nothing
+// once the context ended; the save itself is the store's atomic replacement.
+func (c *ResumeRecordCheckpoint) save(ctx context.Context, next store.ReviewRecord) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	saved, err := c.records.Save(next)
 	if err != nil {
 		return fmt.Errorf("save the review record: %w", err)
@@ -228,13 +240,13 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 	if !sameResumeStep(c.decision, d) {
 		return fmt.Errorf("%w: the step is not the authorized one", ErrResumeRecordChanged)
 	}
-	rec, err := c.load()
+	rec, err := c.load(ctx)
 	if err != nil {
 		return err
 	}
 	if d.Action == ResumeActionFix && rec.Phase == store.ReviewPhaseVerdict {
 		rec.Phase = store.ReviewPhaseFix
-		if err := c.save(rec); err != nil {
+		if err := c.save(ctx, rec); err != nil {
 			return err
 		}
 	}
@@ -262,10 +274,15 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 		return fmt.Errorf("%w: the result is not a finished authorized step", ErrResumeRecordChanged)
 	}
 	fix := strings.ToLower(r.FixSHA)
+	var verdict *store.ReviewVerdict
 	switch d.Action {
 	case ResumeActionReview:
 		if r.Review == nil || r.FixSHA != "" || r.Review.Verdict != runner.VerdictApprove && r.Review.Verdict != runner.VerdictRequestChanges {
 			return fmt.Errorf("%w: the result holds no valid verdict", ErrResumeRecordChanged)
+		}
+		var err error
+		if verdict, err = c.publishableVerdict(d, r); err != nil {
+			return err
 		}
 	default:
 		if r.Review != nil || !git.IsCommitID(fix) || fix != r.FixSHA || strings.EqualFold(fix, d.HeadSHA) || r.PreservedRef != preservedRefPrefix+"resume-fix-"+fix {
@@ -282,7 +299,7 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 	if !sameResumeStep(c.decision, fresh) {
 		return fmt.Errorf("%w: the fresh decision differs from the authorized step", ErrResumeRecordChanged)
 	}
-	rec, err := c.load()
+	rec, err := c.load(ctx)
 	if err != nil {
 		return err
 	}
@@ -291,15 +308,29 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 		rec.Effects = append(rec.Effects, store.ReviewEffect{
 			Key: pushKey(rec.HeadSHA, fix), Kind: store.ReviewEffectPush, State: store.ReviewEffectPending, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: fix,
 		})
-		return c.save(rec)
+		return c.save(ctx, rec)
 	}
+	// The verdict is evidence only: no review comment effect is added, absent
+	// or otherwise (see the type), so no later step publishes it on this record's
+	// word alone.
+	rec.Phase, rec.Verdict = store.ReviewPhaseVerdict, verdict
+	return c.save(ctx, rec)
+}
+
+// publishableVerdict converts the reviewer's verdict to its stored form and
+// proves that the decision can render it as the marked review comment of the
+// round with the recorded budget, exactly as DecideResume does. A verdict that
+// cannot be rendered (a reserved marker in a summary or a finding) would make
+// the record refuse forever, so it is never saved.
+func (c *ResumeRecordCheckpoint) publishableVerdict(d ResumeDecision, r ResumeStepResult) (*store.ReviewVerdict, error) {
 	v := &store.ReviewVerdict{Verdict: r.Review.Verdict, Provider: r.Provider, Model: r.Model, Summary: r.Review.Summary}
 	for _, f := range r.Review.Comments {
 		v.Findings = append(v.Findings, store.ReviewFinding{File: f.File, Line: f.Line, Severity: f.Severity, Comment: f.Comment})
 	}
-	rec.Phase, rec.Verdict = store.ReviewPhaseVerdict, v
-	rec.Effects = append(rec.Effects, store.ReviewEffect{
-		Key: c.reviewKey, Kind: store.ReviewEffectComment, State: store.ReviewEffectAbsent, Round: rec.Round, HeadSHA: rec.HeadSHA,
-	})
-	return c.save(rec)
+	m := ReviewMarker{Repo: c.records.Repository(), PR: c.pr, HeadSHA: strings.ToLower(d.HeadSHA), Round: d.Round, Kind: ReviewMarkerReview}
+	res := reviewResult(v)
+	if _, err := MarkReviewBody(formatReviewComment(d.Round, d.RecordedMax, v.Provider, v.Model, m.HeadSHA, v.Verdict, res.Summary, res.Comments), m); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrResumeRecordVerdict, err)
+	}
+	return v, nil
 }

@@ -105,18 +105,25 @@ func (k *ckEnv) record() store.ReviewRecord {
 	return rec
 }
 
-// wantDecision decides again from the store with a fresh authorizer.
+// decideAgain decides again from the store with a fresh authorizer, as a
+// restart does.
 func (k *ckEnv) decideAgain() ResumeDecision {
+	k.t.Helper()
+	d, err := k.tryDecide()
+	if err != nil {
+		k.t.Fatalf("decision after the step: %v", err)
+	}
+	return d
+}
+
+func (k *ckEnv) tryDecide() (ResumeDecision, error) {
 	k.t.Helper()
 	a, err := NewResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), k.e.recs, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: k.f.head})
 	if err != nil {
 		k.t.Fatal(err)
 	}
 	az, err := a.Authorize(context.Background())
-	if err != nil {
-		k.t.Fatalf("decision after the step: %v", err)
-	}
-	return az.Decision
+	return az.Decision, err
 }
 
 func recordPath(e *authEnv) string {
@@ -152,7 +159,7 @@ func commitFixOnce(t *testing.T, f *resumeStepFixture) {
 	})
 }
 
-func TestResumeCheckpointReviewSavesTheVerdictWithPositiveAbsence(t *testing.T) {
+func TestResumeCheckpointReviewSavesTheVerdictAsEvidenceOnly(t *testing.T) {
 	for name, tc := range map[string]struct {
 		result *runner.ReviewResult
 	}{"approval": {approve()}, "request for changes": {requestChanges()}} {
@@ -171,46 +178,99 @@ func TestResumeCheckpointReviewSavesTheVerdictWithPositiveAbsence(t *testing.T) 
 			}
 			after := k.record()
 			wantKept(t, before, after)
-			key, err := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: k.f.head, Round: 1, Kind: ReviewMarkerReview}.Key()
-			if err != nil {
-				t.Fatal(err)
-			}
-			want := store.ReviewEffect{Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectAbsent, Round: 1, HeadSHA: k.f.head}
 			if after.Phase != store.ReviewPhaseVerdict || after.Verdict == nil || after.Verdict.Verdict != tc.result.Verdict ||
 				after.Verdict.Provider != "codex" || after.Verdict.Model != "m1" || after.Verdict.Summary != tc.result.Summary ||
-				len(after.Effects) != 1 || after.Effects[0] != want || after.FixSHA != "" {
+				after.FixSHA != "" {
 				t.Fatalf("record = %+v", after)
 			}
-			// A restart decides to publish the stored verdict exactly once; the
-			// absent intent is no permission by itself and nothing was sent.
-			d := k.decideAgain()
-			if d.Action != ResumeActionPublishReview || d.Round != 1 || d.HeadSHA != k.f.head || d.Provider != "codex" || d.Model != "m1" ||
-				d.Review == nil || d.Review.Verdict != tc.result.Verdict || !reflect.DeepEqual(d.Review.Comments, tc.result.Comments) {
-				t.Errorf("decision after the review = %+v", d)
+			// No effect is added, least of all an absent comment: the record cannot
+			// prove that no comment went out, so a restart refuses to publish the
+			// stored verdict instead of authorizing a second post.
+			if len(after.Effects) != 0 {
+				t.Errorf("effects = %+v, want none", after.Effects)
+			}
+			d, err := k.tryDecide()
+			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+			if d.Action == ResumeActionPublishReview {
+				t.Errorf("decision = %+v", d)
 			}
 			k.f.assertNothingPublished()
 		})
 	}
 }
 
-func TestResumeCheckpointReviewUnderTheHandoffKeepsTheHold(t *testing.T) {
-	k := newCkEnv(t, inputAt(store.ReviewPhaseReview, "", reviewerFailed), 0)
-	if k.az.Decision.Handoff == nil {
-		t.Fatal("the fixture has no hold")
+// TestResumeCheckpointNeverMintsAbsenceFromAnInheritedRecord runs the real
+// ordinary writer into the double failure that makes a covered record lie: the
+// verdict save fails and so does the lapse of its coverage, and the run goes on
+// and posts. The record still claims coverage and holds no comment effect, and
+// the post is not visible when the resume reads (a delayed or in-flight
+// comment). The resume reviews again and saves its verdict, but the saved
+// record never authorizes a post, before or after the old comment shows up.
+func TestResumeCheckpointNeverMintsAbsenceFromAnInheritedRecord(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("a read-only directory does not stop root")
 	}
-	k.f.reviewer.results = []*runner.ReviewResult{requestChanges()}
-	before := k.record()
-	wantOutcome(t, k.f.run(context.Background()), ResumeStepDone, "")
-	after := k.record()
-	wantKept(t, before, after)
-	if after.Escalation == nil || len(after.Effects) != len(before.Effects)+1 {
+	f := newResumeStepFixture(t)
+	in := retarget(decisionInputAt(t, store.ReviewPhaseReview, "", 1, f.head))
+	// The record is made by the real writer below, not by the fixture.
+	in.Record, in.RecordErr = store.ReviewRecord{}, store.ErrReviewRecordMissing
+	e := newAuthEnv(t, in)
+	e.cfg = f.step.Config
+
+	// The real ordinary writer: the round start is saved with the coverage
+	// claim, then the store refuses the verdict and the lapse.
+	client := e.gh.client()
+	rc := newReviewCheckpoint(e.recs, 97, rsPR, rsBranch, discardLogger())
+	rc.reads = commentReads{evidence: client.FetchPREligibilityEvidence, history: client.FetchPRHistory}
+	rc.roundStarted(1, 3, f.head)
+	dir := filepath.Dir(recordPath(e))
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	restore := func() {
+		if err := os.Chmod(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(restore)
+	rc.verdictReached(1, 3, f.head, "codex", "m1", requestChanges())
+	restore()
+	rec, err := e.recs.Load(handoffPR)
+	if err != nil || !rc.disabled || rec.Phase != store.ReviewPhaseReview || rec.Coverage != store.ReviewCoverageIntentsV1 || len(rec.Effects) != 0 {
+		t.Fatalf("the writer left %+v (disabled %v), %v; want the stale covered round start", rec, rc.disabled, err)
+	}
+
+	k := &ckEnv{t: t, f: f, e: e}
+	k.authorize()
+	if k.az.Decision.Action != ResumeActionReview {
+		t.Fatalf("decision = %+v", k.az.Decision)
+	}
+	f.reviewer.results = []*runner.ReviewResult{requestChanges()}
+	wantOutcome(t, f.run(context.Background()), ResumeStepDone, "")
+	if after := k.record(); after.Phase != store.ReviewPhaseVerdict || len(after.Effects) != 0 {
 		t.Fatalf("record = %+v", after)
 	}
-	// The label, the escalation comment and its proof survive: the decision
-	// still lifts exactly this handoff.
-	d := k.decideAgain()
-	if d.Action != ResumeActionPublishReview || d.Handoff == nil || *d.Handoff != *k.az.Decision.Handoff {
-		t.Errorf("decision = %+v, handoff %+v", d, d.Handoff)
+	refused := func(when string) {
+		t.Helper()
+		d, err := k.tryDecide()
+		var r *ResumeRefusal
+		if !errors.As(err, &r) || d.Action == ResumeActionPublishReview {
+			t.Errorf("%s: decision %+v, err %v; want a refusal and no publication", when, d, err)
+		}
+	}
+	refused("the old post is not visible yet")
+	// The delayed post of the original run shows up: plain (its intent was never
+	// saved, so it carries no marker), then again with the marker of the round
+	// but another body than the stored verdict.
+	m := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: f.head, Round: 1, Kind: ReviewMarkerReview}
+	other := formatReviewComment(1, 3, "codex", "m1", f.head, runner.VerdictApprove, "an older verdict", nil)
+	marked, err := MarkReviewBody(other, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, body := range map[string]string{"plain": other, "marked": marked} {
+		k.e.gh.set(func(g *authGH) { g.comments = append(g.comments[:0:0], legacyComment(7, handoffBy, body)) })
+		refused("the old post is visible, " + name)
 	}
 }
 
@@ -402,7 +462,7 @@ func TestResumeCheckpointRowGuards(t *testing.T) {
 			}
 			rec := in.Record
 			tc.mutate(&d, &rec)
-			if _, err := checkpointRow(d, rec, "o/r"); !errors.Is(err, ErrResumeRecordUnsupported) {
+			if err := checkpointRow(d, rec, "o/r"); !errors.Is(err, ErrResumeRecordUnsupported) {
 				t.Errorf("err = %v, want the unsupported row", err)
 			}
 		})
@@ -414,7 +474,7 @@ func TestResumeCheckpointRowGuards(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := checkpointRow(d, in.Record, "o/r"); err != nil {
+		if err := checkpointRow(d, in.Record, "o/r"); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -717,6 +777,84 @@ func TestResumeCheckpointCancellation(t *testing.T) {
 	})
 }
 
+// TestResumeCheckpointCancelsAfterEveryRead cancels the context right after a
+// read of the record, so a save must not follow it.
+func TestResumeCheckpointCancelsAfterEveryRead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		row func(*testing.T, string) ResumeInput
+		// at is the read after which the context ends: 1 the one of the start,
+		// 2 the one of the end.
+		at int
+		// saves is how many saves precede the cancellation.
+		saves int
+	}{
+		"start of a fix":    {verdictRow, 1, 0},
+		"start of a review": {reviewRow, 1, 0},
+		"end of a fix":      {verdictRow, 2, 1},
+		"end of a review":   {reviewRow, 2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, tc.row, 0)
+			flaky := &flakyRecords{ResumeRecordStore: k.e.recs}
+			cp, err := NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			flaky.afterLoad = func(n int) {
+				if n == tc.at {
+					cancel()
+				}
+			}
+			d := k.az.Decision
+			if tc.at == 2 {
+				if err := cp.StepStarted(ctx, d); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := recordBytes(t, k.e)
+			if tc.at == 1 {
+				err = cp.StepStarted(ctx, d)
+			} else if d.Action == ResumeActionFix {
+				err = cp.StepDone(ctx, d, ckFixDone(k, strings.Repeat("c", 40)))
+			} else {
+				err = cp.StepDone(ctx, d, ckReviewDone(k, approve()))
+			}
+			if !errors.Is(err, context.Canceled) || flaky.saves != tc.saves || !bytes.Equal(before, recordBytes(t, k.e)) {
+				t.Errorf("err = %v, saves = %d (want %d), record changed: %v", err, flaky.saves, tc.saves, !bytes.Equal(before, recordBytes(t, k.e)))
+			}
+		})
+	}
+}
+
+// TestResumeCheckpointRefusesAVerdictThatCannotBePublished pins that a verdict
+// with reserved marker text, which no marked comment can carry, is never saved:
+// the record would refuse every later decision.
+func TestResumeCheckpointRefusesAVerdictThatCannotBePublished(t *testing.T) {
+	for name, mutate := range map[string]func(*runner.ReviewResult){
+		"summary":         func(r *runner.ReviewResult) { r.Summary = "see <!-- " + reviewMarkerNamespace + " -->" },
+		"finding comment": func(r *runner.ReviewResult) { r.Comments[0].Comment = "key " + reviewKeyPrefix + "review:x" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newCkEnv(t, reviewRow, 0)
+			v := requestChanges()
+			mutate(v)
+			k.f.reviewer.results = []*runner.ReviewResult{v}
+			before := recordBytes(t, k.e)
+			res := k.f.run(context.Background())
+			wantOutcome(t, res, ResumeStepFailed, ResumeStepCheckpoint)
+			if !errors.Is(res.Err, ErrResumeRecordVerdict) || !bytes.Equal(before, recordBytes(t, k.e)) {
+				t.Fatalf("err = %v", res.Err)
+			}
+			// The record is not bricked: the same round can be reviewed again.
+			if d := k.decideAgain(); d.Action != ResumeActionReview {
+				t.Errorf("decision = %+v", d)
+			}
+		})
+	}
+}
+
 func ckReviewDone(k *ckEnv, v *runner.ReviewResult) ResumeStepResult {
 	return ResumeStepResult{Outcome: ResumeStepDone, Action: ResumeActionReview, Round: 1, HeadSHA: k.f.head, Review: v, Provider: "codex", Model: "m1"}
 }
@@ -878,9 +1016,10 @@ func TestResumeCheckpointKeepsTheBudgets(t *testing.T) {
 		if rec := k.record(); rec.MaxRounds != 3 {
 			t.Errorf("recorded budget = %d, want 3", rec.MaxRounds)
 		}
-		// The restart publishes with the recorded maximum, never the lowered one.
-		if d := k.decideAgain(); d.Action != ResumeActionPublishReview || d.MaxRounds != 2 || d.RecordedMax != 3 {
-			t.Errorf("decision = %+v", d)
+		// The comment of the stored verdict is rendered with the recorded
+		// maximum, as it would be published; the restart still refuses to post.
+		if _, err := k.tryDecide(); err == nil {
+			t.Error("a saved verdict authorized a step")
 		}
 	})
 }
@@ -919,7 +1058,7 @@ func TestResumeCheckpointRacingResultsSaveOnce(t *testing.T) {
 			t.Errorf("err = %v", err)
 		}
 	}
-	if rec := k.record(); saved != 1 || rec.Revision != 2 || rec.Phase != store.ReviewPhaseVerdict || len(rec.Effects) != 1 {
+	if rec := k.record(); saved != 1 || rec.Revision != 2 || rec.Phase != store.ReviewPhaseVerdict || len(rec.Effects) != 0 {
 		t.Errorf("saved %d results, record %+v", saved, rec)
 	}
 }
