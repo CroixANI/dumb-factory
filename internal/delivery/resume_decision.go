@@ -603,6 +603,11 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		if err := unreviewed(rec.HeadSHA, head); err != nil {
 			return ResumeDecision{}, err
 		}
+		if escalation == "" && rec.ResumeHandoff == nil && hasRecordedPush(rec) {
+			if err := checkRepairedReviewHistory(in, rec, head, reviewKey); err != nil {
+				return ResumeDecision{}, err
+			}
+		}
 		return step(ResumeActionReview, rec.Round)
 
 	case store.ReviewPhaseVerdict:
@@ -615,6 +620,11 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			}
 			if err := unreviewed(head); err != nil {
 				return ResumeDecision{}, err
+			}
+			if escalation == "" && rec.ResumeHandoff == nil {
+				if err := checkRepairedReviewHistory(in, rec, head, reviewKey); err != nil {
+					return ResumeDecision{}, err
+				}
 			}
 			return step(ResumeActionReview, rec.Round)
 		}

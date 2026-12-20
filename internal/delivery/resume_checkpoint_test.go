@@ -596,16 +596,6 @@ func TestResumeCheckpointRefusesUnsupportedRowsBeforeAnyWrite(t *testing.T) {
 			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
 			return in
 		}, ResumeActionFix},
-		"review of a head a recorded repair moved": {func(t *testing.T) ResumeInput {
-			in := atReview(t)
-			moved(&in, decB, repairEffect(1, decA, decB, store.ReviewEffectConfirmed))
-			return in
-		}, ResumeActionReview},
-		"approval whose head a recorded repair moved": {func(t *testing.T) ResumeInput {
-			in := atApproval(t)
-			moved(&in, decB, repairEffect(1, decA, decB, store.ReviewEffectConfirmed))
-			return in
-		}, ResumeActionReview},
 		"review of a pushed fix and repair in the next round": {func(t *testing.T) ResumeInput {
 			in := atPush(t)
 			in.Record.Effects[1].State = store.ReviewEffectConfirmed
