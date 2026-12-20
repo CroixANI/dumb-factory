@@ -96,8 +96,9 @@ type ResumeDecision struct {
 	// summary and comments.
 	Provider, Model string
 	Review          *runner.ReviewResult
-	// reviewCommentID binds a record-backed Fix to the exact posted review,
-	// including when fresh readback is the first confirmation of the comment.
+	// reviewCommentID binds a record-backed Fix or a Promote from the verdict
+	// phase to the exact posted review, including when fresh readback is the
+	// first confirmation of the comment.
 	reviewCommentID string
 	// repairEffects binds a local step to its ordered repair and review
 	// evidence, including after the checkpoint starts the next round.
@@ -572,13 +573,13 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			if head != rec.HeadSHA {
 				return ResumeDecision{}, resumeRefuse(ResumeRefusedForeign, "the repaired reviewer stop is not at its verified head")
 			}
-			if err := checkRepairedReviewHandoff(in, repairRecord, escalation); err != nil {
+			if err := checkUnreviewedRepairHistory(in, repairRecord, escalation); err != nil {
 				return ResumeDecision{}, err
 			}
 			d.repairEffects = slices.Clone(repairRecord.Effects)
 		}
 	}
-	proveRepairedFix := func(id string) error {
+	proveRepairedReview := func(id string) error {
 		if !hasRecordedRepair(repairRecord) {
 			return nil
 		}
@@ -676,6 +677,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			return step(ResumeActionReview, rec.Round)
 		}
 		id, err := reviewPublished(in, rec, reviewKey, false)
+		ordinary := escalation == "" && rec.ResumeHandoff == nil
 		switch {
 		case err != nil:
 			return ResumeDecision{}, err
@@ -684,13 +686,29 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			// in a refusal after a write.
 			return step(ResumeActionFix, rec.Round+1)
 		case id == "":
+			if ordinary && hasRecordedRepair(rec) {
+				// The absent review is the only effect after the carried repairs.
+				// Re-prove their history even when an older comment is missing.
+				last := len(rec.Effects) - 1
+				if rec.Effects[last].Key != reviewKey {
+					return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the repaired round has effects after its absent review comment")
+				}
+				prefix := repairPrefix(rec, rec.Effects[:last])
+				if err := checkUnreviewedRepairHistory(in, prefix, ""); err != nil {
+					return ResumeDecision{}, err
+				}
+				d.repairEffects = slices.Clone(prefix.Effects)
+			}
 			return step(ResumeActionPublishReview, 0)
-		case approved:
-			return step(ResumeActionPromote, 0)
 		}
 		d.reviewCommentID = id
-		if err := proveRepairedFix(id); err != nil {
-			return ResumeDecision{}, err
+		if !approved || ordinary {
+			if err := proveRepairedReview(id); err != nil {
+				return ResumeDecision{}, err
+			}
+		}
+		if approved {
+			return step(ResumeActionPromote, 0)
 		}
 		return step(ResumeActionFix, rec.Round+1)
 
@@ -700,7 +718,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			return ResumeDecision{}, err
 		}
 		d.reviewCommentID = id
-		if err := proveRepairedFix(id); err != nil {
+		if err := proveRepairedReview(id); err != nil {
 			return ResumeDecision{}, err
 		}
 		return step(ResumeActionFix, rec.Round+1)
@@ -710,7 +728,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		if err != nil {
 			return ResumeDecision{}, err
 		}
-		if err := proveRepairedFix(id); err != nil {
+		if err := proveRepairedReview(id); err != nil {
 			return ResumeDecision{}, err
 		}
 		fix := later

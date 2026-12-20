@@ -630,6 +630,53 @@ func (r *ReviewRecords) DispatchPreservedFix(ctx context.Context, want ReviewRec
 	return nil
 }
 
+// DispatchReviewComment consumes an absent comment intent of the exact
+// authorized revision. It holds repository ownership and the PR record lock
+// through revalidation, the pending save, and one dispatch. The callbacks
+// must be bounded and must not call the record store.
+func (r *ReviewRecords) DispatchReviewComment(ctx context.Context, want ReviewRecord, key string, revalidate func() error, dispatch func()) (ReviewRecord, error) {
+	if err := ctx.Err(); err != nil {
+		return ReviewRecord{}, err
+	}
+	end, err := r.begin(want.PR)
+	if err != nil {
+		return ReviewRecord{}, err
+	}
+	defer end()
+	rec, err := r.load(want.PR)
+	if err != nil {
+		return ReviewRecord{}, err
+	}
+	if !reflect.DeepEqual(rec, want) || rec.Phase != ReviewPhaseVerdict || !rec.ReconciliationCandidate() {
+		return ReviewRecord{}, ErrReviewRecordStale
+	}
+	idx := slices.Index(rec.Effects, ReviewEffect{
+		Key: key, Kind: ReviewEffectComment, State: ReviewEffectAbsent, Round: rec.Round, HeadSHA: rec.HeadSHA,
+	})
+	if idx < 0 {
+		return ReviewRecord{}, ErrReviewRecordStale
+	}
+	if err := revalidate(); err != nil {
+		return ReviewRecord{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		return ReviewRecord{}, err
+	}
+	if err := r.checkDir(); err != nil {
+		return ReviewRecord{}, err
+	}
+	rec.Effects[idx].State = ReviewEffectPending
+	pending, err := r.save(rec)
+	if err != nil {
+		return ReviewRecord{}, fmt.Errorf("save the pending review comment: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return ReviewRecord{}, err
+	}
+	dispatch()
+	return pending, nil
+}
+
 // Save atomically creates or replaces the record of rec.PR and returns what it stored,
 // with the next Revision and a fresh UpdatedAt. rec.Revision must be the
 // revision the caller read, or zero for a new record, otherwise Save fails
@@ -644,7 +691,11 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 		return ReviewRecord{}, err
 	}
 	defer end()
+	return r.save(rec)
+}
 
+// save runs under begin for rec.PR.
+func (r *ReviewRecords) save(rec ReviewRecord) (ReviewRecord, error) {
 	rec = cloneReviewRecord(rec)
 	rec.SchemaVersion = ReviewRecordSchemaVersion
 	rec.UpdatedAt = r.now().UTC()

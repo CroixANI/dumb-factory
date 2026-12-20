@@ -279,38 +279,41 @@ func TestAbsentCommentRefusesReviewsOfEarlierRounds(t *testing.T) {
 	})
 }
 
-// TestAbsentCommentAfterAConflictRepairOfTheSameRound is the one proven earlier
+// ordinaryRepairedApprovalBeforeComment produces the proven earlier
 // review: the approval of the old head was posted and confirmed, a conflict
 // repair pushed a new head, the round was repeated on it and a shutdown came
 // before its comment. The record holds the confirmed comment and the confirmed
 // repair chain to the current head, so the old review is older and the new one
 // publishes. Anything the record does not prove still refuses.
+func ordinaryRepairedApprovalBeforeComment(t *testing.T, summary string) (*recordedLoop, *commentWorld) {
+	t.Helper()
+	repaired := publishedSHA(1)
+	first := approve()
+	if summary != "" {
+		first.Summary = summary
+	}
+	rev := &fakeReviewer{results: []*runner.ReviewResult{first, approve()}}
+	h := newRepairHarness(t, 3, rev)
+	h.use(h.r, func(call int, _ string) bool { return call == 2 })
+	secondIntent := func() bool {
+		rec, err := h.rl.recs.Load(9)
+		return err == nil && rec.HeadSHA == repaired && rec.Phase == store.ReviewPhaseVerdict && commentIntentSavedAt(h.rl, 1)()
+	}
+	ctx, cancel := newTriggerCtx(secondIntent, nil)
+	defer cancel()
+	if got := h.rl.run(ctx); got != reviewCanceled {
+		t.Fatalf("outcome = %v", got)
+	}
+	rec := h.rl.load(t)
+	if len(h.w.posts) != 1 || len(rec.Effects) != 3 || rec.Effects[2].State != store.ReviewEffectAbsent || h.w.gh.readies != 0 {
+		t.Fatalf("posts = %d, effects = %+v; want the old review, the repair and an absent new review", len(h.w.posts), rec.Effects)
+	}
+	return h.rl, h.w
+}
+
 func TestAbsentCommentAfterAConflictRepairOfTheSameRound(t *testing.T) {
 	repaired := publishedSHA(1)
-	runRepaired := func(t *testing.T, summary string) (*recordedLoop, *commentWorld) {
-		first := approve()
-		if summary != "" {
-			first.Summary = summary
-		}
-		rev := &fakeReviewer{results: []*runner.ReviewResult{first, approve()}}
-		h := newRepairHarness(t, 3, rev)
-		h.use(h.r, func(call int, _ string) bool { return call == 2 })
-		secondIntent := func() bool {
-			rec, err := h.rl.recs.Load(9)
-			return err == nil && rec.HeadSHA == repaired && rec.Phase == store.ReviewPhaseVerdict && commentIntentSavedAt(h.rl, 1)()
-		}
-		ctx, cancel := newTriggerCtx(secondIntent, nil)
-		t.Cleanup(cancel)
-		if got := h.rl.run(ctx); got != reviewCanceled {
-			t.Fatalf("outcome = %v", got)
-		}
-		rec := h.rl.load(t)
-		if len(h.w.posts) != 1 || len(rec.Effects) != 3 || rec.Effects[2].State != store.ReviewEffectAbsent || h.w.gh.readies != 0 {
-			t.Fatalf("posts = %d, effects = %+v; want the old review, the repair and an absent new review", len(h.w.posts), rec.Effects)
-		}
-		return h.rl, h.w
-	}
-	run := func(t *testing.T) (*recordedLoop, *commentWorld) { return runRepaired(t, "") }
+	run := func(t *testing.T) (*recordedLoop, *commentWorld) { return ordinaryRepairedApprovalBeforeComment(t, "") }
 	t.Run("the record proves the old review older", func(t *testing.T) {
 		rl, w := run(t)
 		wantDecision(t, loopResume(t, rl, w, ""), step(ResumeActionPublishReview, 1, 3, repaired, ""))
@@ -318,7 +321,7 @@ func TestAbsentCommentAfterAConflictRepairOfTheSameRound(t *testing.T) {
 	t.Run("the old review's summary quotes the host title", func(t *testing.T) {
 		// Reviewer text of any content is data: it must neither break the proof
 		// of a genuine confirmed review nor be parsed as host structure.
-		rl, w := runRepaired(t, "As in the ## Automated review — round 1/3 of an earlier pull request, the loop is unbounded.")
+		rl, w := ordinaryRepairedApprovalBeforeComment(t, "As in the ## Automated review — round 1/3 of an earlier pull request, the loop is unbounded.")
 		if !strings.Contains(w.comments[0].Body, "## Automated review — round 1/3 of an earlier") {
 			t.Fatalf("the old review does not hold the quoted title: %q", w.comments[0].Body)
 		}

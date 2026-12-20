@@ -139,3 +139,75 @@ func TestDispatchPreservedFixSerializesOnlyItsPR(t *testing.T) {
 		t.Fatalf("next owner cannot read the confirmed record: %+v, %v", rec, err)
 	}
 }
+
+func TestDispatchReviewCommentGuardsPendingSaveAndSend(t *testing.T) {
+	for _, name := range []string{"send", "save failure", "cancel after save"} {
+		t.Run(name, func(t *testing.T) {
+			owner, records := openRecords(t, t.TempDir(), "o", "r")
+			rec := baseRecord(10)
+			rec.Phase, rec.Verdict, rec.Coverage = ReviewPhaseVerdict, requestChanges(), ReviewCoverageIntentsV1
+			intent := ReviewEffect{Key: "review-key", Kind: ReviewEffectComment, State: ReviewEffectAbsent, Round: rec.Round, HeadSHA: rec.HeadSHA}
+			rec.Effects = []ReviewEffect{intent}
+			rec = mustSave(t, records, rec)
+			assertLocked := func() {
+				if owner.mu.TryLock() {
+					owner.mu.Unlock()
+					t.Fatal("repository ownership is not guarded")
+				}
+				records.prMu.Lock()
+				guard := records.prLocks[rec.PR]
+				records.prMu.Unlock()
+				if guard == nil {
+					t.Fatal("PR has no lock entry")
+				}
+				if guard.mu.TryLock() {
+					guard.mu.Unlock()
+					t.Fatal("same-PR store updates are not guarded")
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			failure := errors.New("could not write pending checkpoint")
+			write := records.write
+			records.write = func(path string, data []byte) error {
+				assertLocked()
+				if name == "save failure" {
+					return failure
+				}
+				err := write(path, data)
+				if name == "cancel after save" {
+					cancel()
+				}
+				return err
+			}
+			sends := 0
+			_, err := records.DispatchReviewComment(ctx, rec, intent.Key, func() error {
+				assertLocked()
+				return nil
+			}, func() { assertLocked(); sends++ })
+			wantErr, wantState, wantSends := error(nil), ReviewEffectPending, 0
+			switch name {
+			case "save failure":
+				wantErr, wantState = failure, ReviewEffectAbsent
+			case "cancel after save":
+				wantErr = context.Canceled
+			case "send":
+				wantSends = 1
+			}
+			if !errors.Is(err, wantErr) || sends != wantSends {
+				t.Fatalf("dispatch = %v, sends = %d, want %v and %d", err, sends, wantErr, wantSends)
+			}
+			current, err := records.Load(rec.PR)
+			if err != nil || len(current.Effects) != 1 || current.Effects[0].State != wantState {
+				t.Fatalf("stored intent = %+v, %v, want %s", current.Effects, err, wantState)
+			}
+			if wantState == ReviewEffectPending {
+				_, err := records.DispatchReviewComment(context.Background(), current, intent.Key,
+					func() error { t.Error("a pending intent revalidated for dispatch"); return nil }, func() { t.Error("duplicate send") })
+				if !errors.Is(err, ErrReviewRecordStale) {
+					t.Fatalf("pending dispatch = %v", err)
+				}
+			}
+		})
+	}
+}
