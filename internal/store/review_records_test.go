@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,9 +73,8 @@ func mustSave(t *testing.T, recs *ReviewRecords, rec ReviewRecord) ReviewRecord 
 	return got
 }
 
-func TestReviewRecordLegacyFixIsBoundThroughItsNextReview(t *testing.T) {
-	_, records := openRecords(t, t.TempDir(), "o", "r")
-	start := baseRecord(116)
+func legacyFixRecord(pr int) ReviewRecord {
+	start := baseRecord(pr)
 	start.Phase, start.Verdict, start.Interim = ReviewPhaseFix, requestChanges(), false
 	start.ResumeHandoff = &ReviewResumeHandoff{
 		EscalationCommentID: "IC_2", LabelEventID: "LE_1",
@@ -83,6 +83,12 @@ func TestReviewRecordLegacyFixIsBoundThroughItsNextReview(t *testing.T) {
 			ReviewBodySHA256: strings.Repeat("a", 64), EscalationBodySHA256: strings.Repeat("b", 64),
 		},
 	}
+	return start
+}
+
+func TestReviewRecordLegacyFixIsBoundThroughItsNextReview(t *testing.T) {
+	_, records := openRecords(t, t.TempDir(), "o", "r")
+	start := legacyFixRecord(116)
 	toPush := func(rec ReviewRecord) ReviewRecord {
 		rec.Phase, rec.FixSHA = ReviewPhasePush, testSHA2
 		rec.Effects = []ReviewEffect{{Key: "push:" + testSHA1 + ":" + testSHA2, Kind: ReviewEffectPush, State: ReviewEffectPending,
@@ -131,6 +137,7 @@ func TestReviewRecordLegacyFixIsBoundThroughItsNextReview(t *testing.T) {
 		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewedSHA = strings.Repeat("c", 40) },
 		func(r *ReviewRecord) { r.ResumeHandoff.LegacyFix.ReviewCommentID = "IC_replaced" },
 		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.ReviewCommentID = "IC_marked" },
+		func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.Preserved = true },
 		func(r *ReviewRecord) { r.Phase, r.Verdict = ReviewPhaseVerdict, approval() },
 	} {
 		changed := cloneReviewRecord(review)
@@ -147,6 +154,80 @@ func TestReviewRecordLegacyFixIsBoundThroughItsNextReview(t *testing.T) {
 	got, err = records.Load(start.PR)
 	if err != nil || !reflect.DeepEqual(got, verdict) {
 		t.Fatalf("Load = %+v, %v, want %+v with the next review verdict", got, err, verdict)
+	}
+}
+
+func TestReviewRecordLegacyApprovalTransitions(t *testing.T) {
+	_, records := openRecords(t, t.TempDir(), "o", "r")
+	for _, tc := range []struct {
+		name string
+		pr   int
+	}{
+		{"new verdict with intent", 116},
+		{"inherited verdict", 117},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			invalid := func(rec ReviewRecord) {
+				t.Helper()
+				if _, err := records.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+					t.Fatalf("Save = %v, want invalid record", err)
+				}
+			}
+			push := mustSave(t, records, legacyFixRecord(tc.pr))
+			push.Phase, push.FixSHA = ReviewPhasePush, testSHA2
+			push.PreservedFixRef = "refs/dumb-factory/preserved/resume-fix-" + testSHA2
+			push.Effects = []ReviewEffect{resumeFixEffect(push, ReviewEffectAbsent)}
+			push = mustSave(t, records, push)
+			review := cloneReviewRecord(push)
+			review.HeadSHA, review.Round, review.Phase = testSHA2, 2, ReviewPhaseReview
+			review.FixSHA, review.PreservedFixRef, review.Verdict, review.Effects = "", "", nil, nil
+			review.ResumeHandoff.LandedFix = &ReviewResumeLandedFix{ReviewedSHA: testSHA1, FixSHA: testSHA2, Preserved: true}
+			invalid(review) // The preserved push is still absent.
+			push.Effects[0].State = ReviewEffectConfirmed
+			push = mustSave(t, records, push)
+			review.Revision = push.Revision
+			review = mustSave(t, records, review)
+
+			verdict := cloneReviewRecord(review)
+			verdict.Phase, verdict.Verdict = ReviewPhaseVerdict, approval()
+			effect := ReviewEffect{Key: "df:v1:review:" + strings.Repeat("a", 64),
+				Kind: ReviewEffectComment, HeadSHA: testSHA2, Round: 2, State: ReviewEffectAbsent}
+			if tc.pr == 117 {
+				verdict = mustSave(t, records, verdict)
+				verdict.Effects = []ReviewEffect{effect}
+				invalid(verdict)
+				return
+			}
+			verdict.Effects = []ReviewEffect{effect}
+			for _, change := range []func(*ReviewRecord){
+				func(r *ReviewRecord) { r.Verdict = requestChanges() },
+				func(r *ReviewRecord) { r.Effects[0].State = ReviewEffectPending },
+				func(r *ReviewRecord) { r.Effects[0].State, r.Effects[0].CommentID = ReviewEffectConfirmed, "IC_3" },
+				func(r *ReviewRecord) { r.ResumeHandoff.LandedFix.Preserved = false },
+			} {
+				rec := cloneReviewRecord(verdict)
+				change(&rec)
+				invalid(rec)
+			}
+			verdict = mustSave(t, records, verdict)
+			confirmed := cloneReviewRecord(verdict)
+			confirmed.Effects[0].State, confirmed.Effects[0].CommentID = ReviewEffectConfirmed, "IC_3"
+			invalid(confirmed) // Absent may only advance through Pending.
+			pending, err := records.DispatchReviewComment(context.Background(), verdict, effect.Key, func() error { return nil }, func() {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			reset := cloneReviewRecord(pending)
+			reset.Effects[0].State = ReviewEffectAbsent
+			invalid(reset)
+			confirmed.Revision = pending.Revision
+			confirmed.Effects[0].CommentID = review.ResumeHandoff.LegacyFix.ReviewCommentID
+			invalid(confirmed)
+			confirmed.Effects[0].CommentID = "IC_3"
+			confirmed = mustSave(t, records, confirmed)
+			confirmed.Effects[0].CommentID = "IC_reposted"
+			invalid(confirmed)
+		})
 	}
 }
 

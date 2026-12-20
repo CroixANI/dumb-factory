@@ -42,7 +42,7 @@ func TestResumeLegacy116ReviewsLandedFixAfterRestart(t *testing.T) {
 	wantOutcome(t, k.f.run(ctx), ResumeStepCanceled, ResumeStepStopRequested)
 	started := k.record()
 	binding := *push.ResumeHandoff
-	binding.LandedFix = &store.ReviewResumeLandedFix{ReviewedSHA: push.HeadSHA, FixSHA: push.FixSHA}
+	binding.LandedFix = &store.ReviewResumeLandedFix{ReviewedSHA: push.HeadSHA, FixSHA: push.FixSHA, Preserved: true}
 	want := push
 	want.Revision++
 	want.UpdatedAt = started.UpdatedAt

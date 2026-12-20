@@ -307,6 +307,8 @@ type ReviewResumeLandedFix struct {
 	ReviewCommentID  string `json:"review_comment_id,omitempty"`
 	ReviewBodySHA256 string `json:"review_body_sha256,omitempty"`
 	EscalationReason string `json:"escalation_reason,omitempty"`
+	// Preserved records that the legacy fix advanced from a confirmed preserved push.
+	Preserved bool `json:"preserved,omitempty"`
 }
 
 // ReviewPreviousRepairedFix keeps the settled effects of the previous round
@@ -659,7 +661,8 @@ func (r *ReviewRecords) DispatchReviewComment(ctx context.Context, want ReviewRe
 	if err != nil {
 		return ReviewRecord{}, err
 	}
-	if !reflect.DeepEqual(rec, want) || rec.Phase != ReviewPhaseVerdict || !rec.ReconciliationCandidate() {
+	if !reflect.DeepEqual(rec, want) || rec.Phase != ReviewPhaseVerdict ||
+		!rec.ReconciliationCandidate() && !rec.HasLegacyApprovalIntent() {
 		return ReviewRecord{}, ErrReviewRecordStale
 	}
 	idx := slices.Index(rec.Effects, ReviewEffect{
@@ -1119,13 +1122,15 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 		switch {
 		case rec.Round < 2 || rec.HeadSHA != landed.FixSHA || !validReviewSHA(landed.ReviewedSHA) || landed.ReviewedSHA == rec.HeadSHA:
 			return errors.New("landed resume fix must link the previous reviewed head to the current head")
-		case rec.Phase != ReviewPhaseReview && rec.Phase != ReviewPhaseVerdict || rec.Escalation != nil || len(rec.Effects) != 0:
-			return errors.New("landed resume fix covers only the next review and its local verdict")
+		case rec.Phase != ReviewPhaseReview && rec.Phase != ReviewPhaseVerdict || rec.Escalation != nil:
+			return errors.New("landed resume fix covers only the next review and its verdict")
 		}
 		if b.LegacyFix != nil {
 			return validateLegacyResumeFix(rec)
 		}
 		switch {
+		case landed.Preserved || len(rec.Effects) != 0:
+			return errors.New("record-backed landed resume fix permits only a local verdict")
 		case landed.ReviewCommentID == "" || landed.ReviewCommentID == b.EscalationCommentID ||
 			len(landed.ReviewCommentID) > maxReviewTokenBytes || !validReviewToken(landed.ReviewCommentID):
 			return errors.New("landed resume fix has an invalid review comment ID")
@@ -1158,7 +1163,10 @@ func validateLegacyResumeFix(rec ReviewRecord) error {
 		if landed := b.LandedFix; landed.ReviewCommentID != "" || landed.ReviewBodySHA256 != "" || landed.EscalationReason != "" {
 			return errors.New("legacy landed fix must use the original legacy comment evidence")
 		}
-		return nil
+		if len(rec.Effects) == 0 || rec.HasLegacyApprovalIntent() {
+			return nil
+		}
+		return errors.New("a landed legacy fix permits only its own approval comment")
 	case rec.Round >= rec.MaxRounds:
 		return errors.New("legacy resume fix needs a round after the fix")
 	case rec.Phase == ReviewPhaseFix && len(rec.Effects) == 0:
@@ -1428,6 +1436,14 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 			prev.Phase == ReviewPhaseVerdict && (next.Phase != ReviewPhaseVerdict || !sameReviewVerdict(prev.Verdict, next.Verdict)) {
 			return errors.New("landed resume fix evidence and saved verdict cannot change")
 		}
+		if next.HasLegacyApprovalIntent() {
+			switch {
+			case prev.Phase == ReviewPhaseReview && next.Effects[0].State == ReviewEffectAbsent:
+			case prev.HasLegacyApprovalIntent() && (prev.Effects[0].State != ReviewEffectPending || next.Effects[0].State != ReviewEffectAbsent):
+			default:
+				return errors.New("a legacy approval intent must start with the verdict and cannot become absent again")
+			}
+		}
 		return nil
 	}
 	if after.LandedFix != nil {
@@ -1445,6 +1461,8 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 				(n > 4) != (next.PreviousRepairedFix != nil) {
 				return errors.New("landed resume fix must carry the bound push and its repair evidence into the next review")
 			}
+		} else if landed.Preserved && (prev.PreservedFixRef == "" || prev.Effects[0] != resumeFixEffect(prev, ReviewEffectConfirmed)) {
+			return errors.New("landed legacy fix publication needs the confirmed preserved push")
 		}
 		return nil
 	}

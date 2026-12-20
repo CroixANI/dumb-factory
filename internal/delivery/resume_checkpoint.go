@@ -518,7 +518,9 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 		}
 		if b != nil {
 			landed := &store.ReviewResumeLandedFix{ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA}
-			if b.LegacyFix == nil {
+			if b.LegacyFix != nil {
+				landed.Preserved = rec.PreservedFixRef != "" && rec.Effects[0].State == store.ReviewEffectConfirmed
+			} else {
 				landed.ReviewCommentID = rec.Effects[0].CommentID
 				if len(d.repairEffects) > 0 {
 					// The held round permits one Developer push after its
@@ -636,7 +638,10 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 		return c.save(ctx, rec)
 	}
 	rec.Phase, rec.Verdict = store.ReviewPhaseVerdict, verdict
-	if len(rec.ResumeFixes) != 0 {
+	b := rec.ResumeHandoff
+	legacyApproval := b != nil && b.LegacyFix != nil && b.LandedFix != nil && b.LandedFix.Preserved &&
+		verdict.Verdict == store.ReviewVerdictApprove
+	if len(rec.ResumeFixes) != 0 || legacyApproval {
 		// Resume opened this round from an exact confirmed preserved push.
 		// Its local reviewer has no publication path before this atomic save.
 		m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}

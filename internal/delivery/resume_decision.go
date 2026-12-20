@@ -474,6 +474,15 @@ func adoptedLegacyDecision(in ResumeInput, label string, rec store.ReviewRecord)
 	} else if head != reviewed && (rec.Phase != store.ReviewPhasePush || head != rec.FixSHA) {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedForeign, "the current head is neither the original legacy head nor its recorded fix")
 	}
+	hasApproval := rec.HasLegacyApprovalIntent()
+	var approvalID string
+	if hasApproval {
+		var err error
+		h, approvalID, err = legacyApprovalHistory(in, rec)
+		if err != nil {
+			return ResumeDecision{}, err
+		}
+	}
 	c.Head, c.Evidence.HeadSHA, c.Claim.HeadSHA, h.HeadSHA = reviewed, reviewed, reviewed, reviewed
 	p, err := proveResumeHandoff(HandoffInput{Candidate: c, History: h, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds})
 	if err != nil {
@@ -517,10 +526,49 @@ func adoptedLegacyDecision(in ResumeInput, label string, rec store.ReviewRecord)
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history already shows a review or escalation of the next round")
 	}
 	if rec.Phase == store.ReviewPhaseVerdict {
+		if hasApproval {
+			d.Action, d.reviewCommentID = ResumeActionPublishReview, approvalID
+			d.Provider, d.Model, d.Review = rec.Verdict.Provider, rec.Verdict.Model, reviewResult(rec.Verdict)
+			if approvalID != "" {
+				d.Action = ResumeActionPromote
+			}
+			return d, nil
+		}
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the next legacy review verdict is saved but the comment outcome is not established")
 	}
 	d.Action = ResumeActionReview
 	return d, nil
+}
+
+// legacyApprovalHistory gives the original handoff proof its full history
+// except for the exact approval of a dispatched intent. Every other comment,
+// including any later intervention, is still subject to the original gates.
+func legacyApprovalHistory(in ResumeInput, rec store.ReviewRecord) (github.PRHistory, string, error) {
+	h, e := in.History, rec.Effects[0]
+	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
+	key, err := m.Key()
+	if err != nil || e.Key != key {
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedRecord, "the legacy approval intent has the wrong marker")
+	}
+	body, err := recordedReviewBody(rec, m)
+	if err != nil {
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedRecord, "the stored legacy approval cannot be rendered as its marked comment")
+	}
+	id, err := FindReviewMarker(h, in.Candidate.Evidence.Viewer, m, body)
+	switch {
+	case e.State == store.ReviewEffectAbsent && errors.Is(err, ErrReviewMarkerAbsent):
+		return h, "", nil
+	case err != nil || e.State != store.ReviewEffectPending && e.State != store.ReviewEffectConfirmed ||
+		e.State == store.ReviewEffectConfirmed && e.CommentID != id:
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedUnsettled, "the legacy approval does not match the recorded comment intent")
+	}
+	event := slices.IndexFunc(h.LabelEvents, func(e github.PRLabelEvent) bool { return e.ID == rec.ResumeHandoff.LabelEventID })
+	comment := slices.IndexFunc(h.Comments, func(c github.PRComment) bool { return c.ID == id })
+	if event < 0 || !h.Comments[comment].CreatedAt.After(h.LabelEvents[event].CreatedAt) {
+		return github.PRHistory{}, "", resumeRefuse(ResumeRefusedHandoff, "the legacy approval is not proven later than the original hold label")
+	}
+	h.Comments = slices.Delete(slices.Clone(h.Comments), comment, comment+1)
+	return h, id, nil
 }
 
 func matchesLegacyHandoff(b *store.ReviewResumeHandoff, p *HandoffProof, round int, head string, budget int) bool {
