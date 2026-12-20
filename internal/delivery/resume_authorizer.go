@@ -176,7 +176,7 @@ func newResumeEvidenceAuthorizer(cfg *config.Config, gh ResumeEvidence, records 
 // must show the same identity. It also reads the issue of the claim, which must
 // be that claim's open issue.
 func (a *ResumeEvidenceAuthorizer) Authorize(ctx context.Context) (ResumeAuthorization, error) {
-	return a.authorize(ctx, true)
+	return a.authorize(ctx, true, a.records.Load)
 }
 
 // Revalidate is a ResumeAuthorizer: a fresh decision for the authorized target,
@@ -186,7 +186,7 @@ func (a *ResumeEvidenceAuthorizer) Revalidate(ctx context.Context) (ResumeDecisi
 	if a.binding() == nil {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedEvidence, "the target was not authorized before it was revalidated")
 	}
-	az, err := a.authorize(ctx, false)
+	az, err := a.authorize(ctx, false, a.records.Load)
 	if err != nil {
 		return ResumeDecision{}, err
 	}
@@ -257,7 +257,9 @@ type resumeSnapshot struct {
 	recErr  error
 }
 
-func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool) (ResumeAuthorization, error) {
+// loadRecord is the live store read, or the exact stored revision while a
+// dispatch already holds the record lock.
+func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool, loadRecord func(int) (store.ReviewRecord, error)) (ResumeAuthorization, error) {
 	if err := ctx.Err(); err != nil {
 		return ResumeAuthorization{}, err
 	}
@@ -266,7 +268,7 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 	}
 	maxRounds := a.cfg.Reviewer.EffectiveMaxRounds()
 
-	snap, err := a.snapshot(ctx)
+	snap, err := a.snapshot(ctx, loadRecord)
 	if err != nil {
 		return ResumeAuthorization{}, a.account(ctx, err)
 	}
@@ -325,9 +327,9 @@ func (a *ResumeEvidenceAuthorizer) settle() {
 
 // snapshot reads the bracketed evidence, repeating the whole read a bounded
 // number of times when the pull request changes meanwhile.
-func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context) (resumeSnapshot, error) {
+func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context, loadRecord func(int) (store.ReviewRecord, error)) (resumeSnapshot, error) {
 	for attempt := 1; ; attempt++ {
-		snap, err := a.read(ctx)
+		snap, err := a.read(ctx, loadRecord)
 		if errors.Is(err, errResumeUnstable) && attempt < resumeSnapshotAttempts && ctx.Err() == nil {
 			continue
 		}
@@ -335,7 +337,7 @@ func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context) (resumeSnapshot
 	}
 }
 
-func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, error) {
+func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int) (store.ReviewRecord, error)) (resumeSnapshot, error) {
 	t := a.target
 	// A cheap read that refuses a moved head before the long reads start.
 	early, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
@@ -349,7 +351,7 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, er
 	if err != nil {
 		return resumeSnapshot{}, a.classify(ctx, "the history", err)
 	}
-	rec, recErr := a.records.Load(t.PR)
+	rec, recErr := loadRecord(t.PR)
 	if err := ctx.Err(); err != nil {
 		return resumeSnapshot{}, err
 	}

@@ -96,8 +96,9 @@ type ResumeDecision struct {
 	// summary and comments.
 	Provider, Model string
 	Review          *runner.ReviewResult
-	// reviewCommentID binds a record-backed Fix to the exact posted review,
-	// including when fresh readback is the first confirmation of the comment.
+	// reviewCommentID binds a record-backed Fix or a Promote from the verdict
+	// phase to the exact posted review, including when fresh readback is the
+	// first confirmation of the comment.
 	reviewCommentID string
 	// repairEffects binds a local step to its ordered repair and review
 	// evidence, including after the checkpoint starts the next round.
@@ -685,10 +686,11 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			return step(ResumeActionFix, rec.Round+1)
 		case id == "":
 			return step(ResumeActionPublishReview, 0)
-		case approved:
-			return step(ResumeActionPromote, 0)
 		}
 		d.reviewCommentID = id
+		if approved {
+			return step(ResumeActionPromote, 0)
+		}
 		if err := proveRepairedFix(id); err != nil {
 			return ResumeDecision{}, err
 		}

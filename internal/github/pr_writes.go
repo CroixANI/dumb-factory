@@ -30,7 +30,7 @@ type PRLabel struct {
 // including an unreadable result and cancellation, returns the original error.
 func (c *Client) CommentPR(ctx context.Context, repo, prURL, body string) error {
 	started := time.Now()
-	_, err := c.run(ctx, "pr", "comment", prURL, "--repo", repo, "--body", body)
+	err := c.PostPRCommentOnce(ctx, repo, prURL, body)
 	if err == nil {
 		return nil
 	}
@@ -39,7 +39,17 @@ func (c *Client) CommentPR(ctx context.Context, repo, prURL, body string) error 
 			return nil
 		}
 	}
-	return fmt.Errorf("gh pr comment %s: %w", prURL, err)
+	return err
+}
+
+// PostPRCommentOnce dispatches one comment. Callers that checkpoint the
+// effect must confirm it from their own fresh evidence, regardless of the
+// command result.
+func (c *Client) PostPRCommentOnce(ctx context.Context, repo, prURL, body string) error {
+	if _, err := c.run(ctx, "pr", "comment", prURL, "--repo", repo, "--body", body); err != nil {
+		return fmt.Errorf("gh pr comment %s: %w", prURL, err)
+	}
+	return nil
 }
 
 // ReadyPR promotes the Draft pull request prURL to Ready for Review.

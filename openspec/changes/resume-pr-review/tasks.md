@@ -35,6 +35,8 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
   Partial (R23af, library only). One guarded fast-forward publishes a verified preserved fix. The record distinguishes an undispatched fix from an uncertain push, and exact Git and GitHub readback confirms the next review across restart. Comment publication, Ready and technical label cleanup remain open.
 
+  Partial (R23ag, library only). The ordinary writer's explicit `Absent` review comment intent can be consumed by one guarded post of the stored marked verdict and recorded budget. Fresh authorization and a revision-checked `Pending` save precede dispatch. Exact unique comment readback can settle that intent after a lost response or restart. Durable confirmation and fresh authorization return Fix or Promote. Local verdicts without an intent, technical and legacy handoffs, Ready and label cleanup stay outside this executor.
+
 ## 3. Scheduler and CLI
 
 - [ ] 3.1 Implement the private mailbox and generation-bound acknowledgements. Test malformed requests, unsafe paths, owner changes, timeouts and expiry with a fake clock. Blocked by 1.3.
