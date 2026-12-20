@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,20 +34,23 @@ type authGH struct {
 	t  *testing.T
 	mu sync.Mutex
 
-	pr           int
-	head, branch string
-	issue        int
-	refs         []int
-	contenders   []int
-	issueState   string
-	state        string
-	draft        bool
-	mergeable    string
-	labels       []string
-	viewer       github.PRActor
-	author       github.PRActor
-	comments     []github.PRComment
-	events       []github.PRLabelEvent
+	pr               int
+	head, branch     string
+	issue            int
+	refs             []int
+	contenders       []int
+	issueState       string
+	state            string
+	draft            bool
+	mergeable        string
+	labels           []string
+	viewer           github.PRActor
+	author           github.PRActor
+	comments         []github.PRComment
+	events           []github.PRLabelEvent
+	reviewRequests   []github.PRReviewer
+	promotionEvents  []github.PRPromotionEvent
+	partialPromotion bool
 	// hidden comments are served by the history but come back null from the
 	// closing read (a deleted comment); badType ones come back as another type.
 	hidden, badType map[string]bool
@@ -101,6 +105,8 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 	switch {
 	case len(args) > 1 && args[0] == "issue" && args[1] == "view":
 		kind = "issue"
+	case strings.Contains(query, "promotionEvents:"):
+		kind = "promotion-closing"
 	case strings.Contains(query, "comments(last: 1)"):
 		kind = "closing"
 	case strings.Contains(query, "latestOpinionatedReviews"):
@@ -143,19 +149,25 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 	switch kind {
 	case "issue":
 		resp = map[string]any{"number": g.issue, "title": "Do X", "body": "issue body", "state": g.issueState, "labels": []any{}, "milestone": nil}
-	case "eligibility", "closing":
+	case "eligibility", "closing", "promotion-closing":
 		var labels []any
 		for _, l := range g.labels {
 			labels = append(labels, map[string]any{"name": l})
+		}
+		var requests []any
+		for _, reviewer := range g.reviewRequests {
+			requests = append(requests, map[string]any{"requestedReviewer": map[string]any{
+				"__typename": reviewer.Type, "login": reviewer.Name, "slug": reviewer.Name,
+			}})
 		}
 		pr := map[string]any{
 			"number": g.pr, "url": url, "state": g.state, "isDraft": g.draft, "baseRefName": "main",
 			"headRefName": g.branch, "headRefOid": g.head, "isCrossRepository": false,
 			"headRepository": map[string]any{"nameWithOwner": "o/r"}, "author": actorJSON(g.author),
-			"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(), "latestOpinionatedReviews": conn(),
+			"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(requests...), "latestOpinionatedReviews": conn(),
 		}
 		data := map[string]any{"viewer": actorJSON(g.viewer), "repository": map[string]any{"pullRequest": pr}}
-		if kind == "closing" {
+		if kind != "eligibility" {
 			newest := func(ids ...string) []any {
 				if len(ids) == 0 {
 					return []any{}
@@ -170,7 +182,41 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 				eventIDs = append(eventIDs, e.ID)
 			}
 			pr["comments"] = map[string]any{"totalCount": len(commentIDs), "nodes": newest(commentIDs...)}
-			pr["timelineItems"] = map[string]any{"totalCount": len(eventIDs), "nodes": newest(eventIDs...)}
+			pr["timelineItems"] = map[string]any{"filteredCount": len(eventIDs), "nodes": newest(eventIDs...)}
+			if kind == "promotion-closing" {
+				var events []github.PRPromotionEvent
+				for _, e := range g.events {
+					typ := "LabeledEvent"
+					if e.Removed {
+						typ = "UnlabeledEvent"
+					}
+					events = append(events, github.PRPromotionEvent{ID: e.ID, Type: typ, Label: e.Label, Actor: e.Actor, At: e.CreatedAt})
+				}
+				events = append(events, g.promotionEvents...)
+				slices.SortStableFunc(events, func(a, b github.PRPromotionEvent) int { return a.At.Compare(b.At) })
+				var nodes []any
+				for _, e := range events {
+					node := map[string]any{
+						"__typename": e.Type, "id": e.ID, "createdAt": e.At.Format(time.RFC3339),
+						"actor": actorJSON(e.Actor), "label": map[string]any{"name": e.Label},
+					}
+					if e.Type == "PullRequestReview" {
+						// This review was drafted before the legacy escalation.
+						node["createdAt"] = g.comments[0].CreatedAt.Add(-time.Second).Format(time.RFC3339)
+						node["submittedAt"], node["state"] = e.At.Format(time.RFC3339), "COMMENTED"
+						node["lastEditedAt"] = nil
+						if !e.LastEditedAt.IsZero() {
+							node["lastEditedAt"] = e.LastEditedAt.Format(time.RFC3339)
+						}
+					}
+					nodes = append(nodes, node)
+				}
+				timeline := conn(nodes...)
+				if g.partialPromotion {
+					timeline["totalCount"] = len(nodes) + 1
+				}
+				pr["promotionEvents"] = timeline
+			}
 			if m := closingIDsRe.FindStringSubmatch(query); m != nil {
 				var versions []any
 				for _, quoted := range strings.Split(m[1], ", ") {
@@ -247,10 +293,13 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 		case "history":
 			pr["comments"] = conn(comments...)
 		case "history-labels":
-			pr["timelineItems"] = conn(events...)
+			timeline := conn(events...)
+			delete(timeline, "totalCount")
+			timeline["filteredCount"] = len(events)
+			pr["timelineItems"] = timeline
 		default:
 			pr["comments"] = map[string]any{"totalCount": len(comments)}
-			pr["timelineItems"] = map[string]any{"totalCount": len(events)}
+			pr["timelineItems"] = map[string]any{"filteredCount": len(events)}
 		}
 		resp = map[string]any{"data": map[string]any{"viewer": map[string]any{"login": g.viewer.Login}, "repository": map[string]any{"pullRequest": pr}}}
 	}

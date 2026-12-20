@@ -9,11 +9,9 @@ import (
 	"time"
 )
 
-// commentTimeTolerance is how far outside the comment call's time window
-// GitHub may date a comment created for that call. GitHub timestamps have
-// whole-second precision and come from another clock; a comment dated outside
-// the widened window is never ours.
-const commentTimeTolerance = 5 * time.Second
+// PRWriteTimeTolerance bounds clock skew when matching a pull request write
+// against GitHub's timestamps. Callers must also verify the resulting event.
+const PRWriteTimeTolerance = 5 * time.Second
 
 // commentScanLimit is the number of newest comments one read asks for; it
 // must match last: in commentReconcileQuery.
@@ -104,7 +102,7 @@ func (c *Client) confirmCommentPosted(ctx context.Context, repo, prURL, body str
 	if pr.Comments == nil || pr.Comments.TotalCount == nil || len(pr.Comments.Nodes) != min(*pr.Comments.TotalCount, commentScanLimit) {
 		return false, errors.New("comment list incomplete")
 	}
-	from, to := started.Add(-commentTimeTolerance), finished.Add(commentTimeTolerance)
+	from, to := started.Add(-PRWriteTimeTolerance), finished.Add(PRWriteTimeTolerance)
 	// The read covers the window when it holds every comment, or when some
 	// inspected comment predates the window (the newest are read, so nothing
 	// inside the window is missing).

@@ -41,6 +41,8 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
   Partial (R23ai, library only). An adopted legacy fix failure such as #116 can publish a fresh approval after its confirmed preserved fix lands. A single save records the approval and `Absent` intent. Dispatch and restart readback re-prove the original legacy comments, hold event, account, budget, eligibility and exact landed SHA. Only the exact matching approval can pass the no-later-comment gate. The executor confirms its ID and returns Promote with the original handoff proof. Inherited verdicts and requests for changes still require manual handling. Technical label cleanup and Ready remain open.
 
+  Partial (R23aj, library only). The approved legacy fix path now consumes the durable confirmation from R23ai. Guarded cleanup removes the verified automatic technical label and saves its exact removal event ID before attempting Ready. The executor re-proves the original pair, label event, approval, landed head and eligibility after cleanup and on restart. The existing Ready write has a durable intent and requires a matching transition and fresh state before record retirement. Lost responses and interruptions reconcile from positive evidence without replaying either write. Other promotion and hold paths remain open, along with CLI and scheduler integration.
+
 ## 3. Scheduler and CLI
 
 - [ ] 3.1 Implement the private mailbox and generation-bound acknowledgements. Test malformed requests, unsafe paths, owner changes, timeouts and expiry with a fake clock. Blocked by 1.3.

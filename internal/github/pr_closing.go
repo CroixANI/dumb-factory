@@ -52,11 +52,13 @@ type PRClosingEvidence struct {
 	LastLabelEventID string
 	// Comments are the versions of the requested comments, in request order.
 	Comments []PRCommentVersion
+	// PromotionEvents is populated only by FetchPRPromotionClosingEvidence.
+	PromotionEvents []PRPromotionEvent
 }
 
 // closingQuery selects the eligibility fields, the newest comment and label
 // event with their counts and, for ids, the version data of each comment.
-func closingQuery(ids []string) string {
+func closingQuery(ids []string, promotion bool) string {
 	nodes := ""
 	if len(ids) > 0 {
 		quoted := make([]string, len(ids))
@@ -69,6 +71,10 @@ func closingQuery(ids []string) string {
     ... on IssueComment { id createdAt lastEditedAt author { __typename login } }
   }`
 	}
+	timeline := ""
+	if promotion {
+		timeline = promotionTimelineFields
+	}
 	return `query($owner: String!, $repo: String!, $number: Int!) {
   viewer { __typename login }
   repository(owner: $owner, name: $repo) {
@@ -76,9 +82,10 @@ func closingQuery(ids []string) string {
       ` + eligibilityPRFields + `
       comments(last: 1) { totalCount nodes { id } }
       timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 1) {
-        totalCount
+        filteredCount
         nodes { __typename ... on LabeledEvent { id } ... on UnlabeledEvent { id } }
       }
+      ` + timeline + `
     }
   }` + nodes + `
 }`
@@ -86,15 +93,16 @@ func closingQuery(ids []string) string {
 
 type closingNode struct {
 	eligibilityNode
-	Comments *struct {
+	PromotionEvents *claimConn[promotionEventNode] `json:"promotionEvents"`
+	Comments        *struct {
 		TotalCount *int `json:"totalCount"`
 		Nodes      []struct {
 			ID string `json:"id"`
 		} `json:"nodes"`
 	} `json:"comments"`
 	TimelineItems *struct {
-		TotalCount *int `json:"totalCount"`
-		Nodes      []struct {
+		FilteredCount *int `json:"filteredCount"`
+		Nodes         []struct {
 			Type string `json:"__typename"`
 			ID   string `json:"id"`
 		} `json:"nodes"`
@@ -136,6 +144,17 @@ func closingNewest(what string, total *int, ids []string) (int, string, error) {
 // (also an ErrIncomplete); every other failure is not. It is no snapshot of the earlier read: a
 // caller must still revalidate before it writes.
 func (c *Client) FetchPRClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string) (PRClosingEvidence, error) {
+	return c.fetchPRClosingEvidence(ctx, repo, number, commentIDs, false)
+}
+
+// FetchPRPromotionClosingEvidence adds the bounded promotion timeline to the
+// same closing read, so Draft state and the transition events can be checked
+// together. A partial timeline fails the entire read.
+func (c *Client) FetchPRPromotionClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string) (PRClosingEvidence, error) {
+	return c.fetchPRClosingEvidence(ctx, repo, number, commentIDs, true)
+}
+
+func (c *Client) fetchPRClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string, promotion bool) (PRClosingEvidence, error) {
 	if err := validateRepo(repo); err != nil {
 		return PRClosingEvidence{}, fmt.Errorf("fetch PR closing evidence: %w", err)
 	}
@@ -170,7 +189,7 @@ func (c *Client) FetchPRClosingEvidence(ctx context.Context, repo string, number
 		} `json:"nodes"`
 	}
 	vars := map[string]string{"owner": owner, "repo": name, "number": strconv.Itoa(number)}
-	if err := c.graphQLPage(ctx, closingQuery(commentIDs), vars, "", "pullRequest", &data); err != nil {
+	if err := c.graphQLPage(ctx, closingQuery(commentIDs, promotion), vars, "", "pullRequest", &data); err != nil {
 		return PRClosingEvidence{}, fmt.Errorf("read closing evidence of %s#%d: %w", repo, number, err)
 	}
 	if err := ctx.Err(); err != nil {
@@ -205,7 +224,7 @@ func (c *Client) FetchPRClosingEvidence(ctx context.Context, repo string, number
 		}
 		newest = append(newest, n.ID)
 	}
-	if out.LabelEventCount, out.LastLabelEventID, err = closingNewest(where+": label events", pr.TimelineItems.TotalCount, newest); err != nil {
+	if out.LabelEventCount, out.LastLabelEventID, err = closingNewest(where+": label events", pr.TimelineItems.FilteredCount, newest); err != nil {
 		return PRClosingEvidence{}, err
 	}
 	if len(data.Nodes) != len(commentIDs) {
@@ -241,6 +260,11 @@ func (c *Client) FetchPRClosingEvidence(ctx context.Context, repo string, number
 			v.Edited = true
 		}
 		out.Comments = append(out.Comments, v)
+	}
+	if promotion {
+		if out.PromotionEvents, err = decodePromotionEvents(pr.PromotionEvents); err != nil {
+			return PRClosingEvidence{}, fmt.Errorf("%s: %w", where, err)
+		}
 	}
 	return out, nil
 }

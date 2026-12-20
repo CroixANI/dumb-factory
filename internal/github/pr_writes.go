@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -56,6 +57,23 @@ func (c *Client) PostPRCommentOnce(ctx context.Context, repo, prURL, body string
 func (c *Client) ReadyPR(ctx context.Context, repo, prURL string) error {
 	if _, err := c.run(ctx, "pr", "ready", prURL, "--repo", repo); err != nil {
 		return fmt.Errorf("gh pr ready %s: %w", prURL, err)
+	}
+	return nil
+}
+
+// RemovePRLabelOnce removes one named label from the pull request. It uses
+// the single-label endpoint so unrelated labels are never replaced. The
+// caller must authorize the removal and independently confirm its outcome.
+func (c *Client) RemovePRLabelOnce(ctx context.Context, repo string, number int, label string) error {
+	if err := validateRepo(repo); err != nil {
+		return err
+	}
+	if number <= 0 || strings.TrimSpace(label) == "" || label == "." || label == ".." {
+		return fmt.Errorf("invalid pull request number or label for removal")
+	}
+	endpoint := fmt.Sprintf("repos/%s/issues/%d/labels/%s", repo, number, url.PathEscape(label))
+	if _, err := c.run(ctx, "api", "--hostname", "github.com", "--method", "DELETE", endpoint); err != nil {
+		return fmt.Errorf("remove label from %s#%d: %w", repo, number, err)
 	}
 	return nil
 }

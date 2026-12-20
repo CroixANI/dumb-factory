@@ -410,6 +410,8 @@ type ReviewRecord struct {
 	// ResumeHandoff is set when a local step adopts a proven technical stop.
 	// Each later decision must reprove it from fresh GitHub evidence.
 	ResumeHandoff *ReviewResumeHandoff `json:"resume_handoff,omitempty"`
+	// LegacyPromotion journals cleanup and Ready for a confirmed legacy approval.
+	LegacyPromotion *ReviewLegacyPromotion `json:"legacy_promotion,omitempty"`
 	// PreviousRepairedFix preserves the exact chain and comment identities
 	// behind a new review intent across restart.
 	PreviousRepairedFix *ReviewPreviousRepairedFix `json:"previous_repaired_fix,omitempty"`
@@ -815,6 +817,10 @@ func (r *ReviewRecords) Retire(pr int, outcome ReviewOutcome) error {
 	default:
 		return err
 	}
+	return r.remove(pr)
+}
+
+func (r *ReviewRecords) remove(pr int) error {
 	if err := os.Remove(r.path(pr)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove review record pr %d: %w", pr, err)
 	}
@@ -1097,6 +1103,9 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	if err := validateResumeReview(rec); err != nil {
 		return err
 	}
+	if err := validateLegacyPromotion(rec); err != nil {
+		return err
+	}
 	return validateReviewResumeHandoff(rec)
 }
 
@@ -1327,6 +1336,9 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 	if err := checkReviewResumeHandoffTransition(prev, next); err != nil {
 		return err
 	}
+	if err := checkLegacyPromotionTransition(prev, next); err != nil {
+		return err
+	}
 	if err := checkResumeReviewTransition(prev, next); err != nil {
 		return err
 	}
@@ -1532,6 +1544,14 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 			b.LandedFix = &fix
 		}
 		rec.ResumeHandoff = &b
+	}
+	if rec.LegacyPromotion != nil {
+		p := *rec.LegacyPromotion
+		if p.ReadyAt != nil {
+			at := *p.ReadyAt
+			p.ReadyAt = &at
+		}
+		rec.LegacyPromotion = &p
 	}
 	return rec
 }

@@ -70,7 +70,7 @@ func (f *historyFake) run(_ context.Context, args ...string) (string, error) {
 	}
 	if kind == "final" {
 		pr["comments"] = map[string]any{"totalCount": len(f.comments)}
-		pr["timelineItems"] = map[string]any{"totalCount": len(f.labels)}
+		pr["timelineItems"] = map[string]any{"totalCount": len(f.labels) + 10, "filteredCount": len(f.labels)}
 	} else {
 		end := min(start+historyPageSize, len(items))
 		nodes := append([]map[string]any{}, items[min(start, end):end]...)
@@ -78,11 +78,11 @@ func (f *historyFake) run(_ context.Context, args ...string) (string, error) {
 		if end < len(items) {
 			info["endCursor"] = "o" + strconv.Itoa(end)
 		}
-		field := "comments"
 		if kind == "labels" {
-			field = "timelineItems"
+			pr["timelineItems"] = map[string]any{"totalCount": len(items) + 10, "filteredCount": len(items) - start, "pageInfo": info, "nodes": nodes}
+		} else {
+			pr["comments"] = map[string]any{"totalCount": len(items), "pageInfo": info, "nodes": nodes}
 		}
-		pr[field] = map[string]any{"totalCount": len(items), "pageInfo": info, "nodes": nodes}
 	}
 	resp := map[string]any{"data": map[string]any{
 		"viewer":     map[string]any{"login": "factory-bot"},
@@ -217,14 +217,14 @@ func TestFetchPRHistoryQueriesAreReadOnlyBoundedAndKeyedByIdentity(t *testing.T)
 			t.Errorf("call %d lacks repository coordinates: %q", i, call)
 		}
 		q := argValue(call, "query")
-		for _, want := range []string{"viewer{login}", "nameWithOwner", "headRefOid", "number", "url", "totalCount"} {
+		for _, want := range []string{"viewer{login}", "nameWithOwner", "headRefOid", "number", "url"} {
 			if !strings.Contains(strings.Join(strings.Fields(q), ""), want) {
 				t.Errorf("call %d query lacks %q", i, want)
 			}
 		}
 	}
 	norm := func(i int) string { return strings.Join(strings.Fields(argValue(f.calls[i], "query")), "") }
-	for _, want := range []string{"id", "body", "createdAt", "lastEditedAt", "author{__typename", "login", "pageInfo{hasNextPage", "endCursor", "after:$endCursor"} {
+	for _, want := range []string{"id", "body", "createdAt", "lastEditedAt", "author{__typename", "login", "pageInfo{hasNextPage", "endCursor", "after:$endCursor", "totalCount"} {
 		if !strings.Contains(norm(0), want) {
 			t.Errorf("comments query lacks %q: %s", want, norm(0))
 		}
@@ -234,11 +234,17 @@ func TestFetchPRHistoryQueriesAreReadOnlyBoundedAndKeyedByIdentity(t *testing.T)
 			t.Errorf("label query lacks %q: %s", want, norm(2))
 		}
 	}
+	for _, i := range []int{2, 3} {
+		if !strings.Contains(norm(i), "first:100,after:$endCursor){filteredCountpageInfo{") || strings.Contains(norm(i), "totalCount") {
+			t.Errorf("label page %d needs the count remaining after its cursor: %s", i-1, norm(i))
+		}
+	}
 	if argValue(f.calls[0], "endCursor") != "" || argValue(f.calls[1], "endCursor") != "o100" ||
 		argValue(f.calls[2], "endCursor") != "" || argValue(f.calls[3], "endCursor") != "o100" {
 		t.Errorf("cursors = %q", f.calls)
 	}
-	if !strings.Contains(norm(4), "comments(first:1)") || !strings.Contains(norm(4), "timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:1)") ||
+	if !strings.Contains(norm(4), "comments(first:1){totalCount}") ||
+		!strings.Contains(norm(4), "timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:1){filteredCount}") ||
 		strings.Contains(norm(4), "body") {
 		t.Errorf("closing read = %s", norm(4))
 	}
@@ -429,9 +435,11 @@ func TestFetchPRHistoryFailsClosed(t *testing.T) {
 		{"totalCount missing", 2, 2, conn("comments", 1, "comments", func(c map[string]any) { delete(c, "totalCount") }), ErrIncomplete},
 		{"totalCount negative", 2, 2, conn("comments", 1, "comments", func(c map[string]any) { c["totalCount"] = -1 }), ErrIncomplete},
 		{"totalCount changes between pages", 150, 2, conn("comments", 2, "comments", func(c map[string]any) { c["totalCount"] = 151 }), ErrInconsistent},
-		{"label totalCount changes between pages", 2, 150, conn("labels", 2, "timelineItems", func(c map[string]any) { c["totalCount"] = 151 }), ErrInconsistent},
+		{"remaining label count changes between pages", 2, 150, conn("labels", 2, "timelineItems", func(c map[string]any) { c["filteredCount"] = 51 }), ErrInconsistent},
+		{"label filtered count missing", 2, 2, conn("labels", 1, "timelineItems", func(c map[string]any) { delete(c, "filteredCount") }), ErrIncomplete},
 		{"comment added during read", 2, 2, conn("final", 1, "comments", func(c map[string]any) { c["totalCount"] = 3 }), ErrInconsistent},
-		{"label event added during read", 2, 2, conn("final", 1, "timelineItems", func(c map[string]any) { c["totalCount"] = 3 }), ErrInconsistent},
+		{"label event added during read", 2, 2, conn("final", 1, "timelineItems", func(c map[string]any) { c["filteredCount"] = 3 }), ErrInconsistent},
+		{"closing label filtered count missing", 2, 2, conn("final", 1, "timelineItems", func(c map[string]any) { delete(c, "filteredCount") }), ErrIncomplete},
 		{"closing comment count missing", 2, 2, conn("final", 1, "comments", func(c map[string]any) { delete(c, "totalCount") }), ErrIncomplete},
 		{"closing connection missing", 2, 2, pr("final", 1, func(p map[string]any) { delete(p, "timelineItems") }), ErrIncomplete},
 		{"cursor repeats", 350, 2, conn("comments", 2, "comments", func(c map[string]any) { c["pageInfo"].(map[string]any)["endCursor"] = "o100" }), ErrInconsistent},

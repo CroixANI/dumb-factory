@@ -106,6 +106,35 @@ func TestPRWriteErrorMessages(t *testing.T) {
 	}
 }
 
+func TestRemovePRLabelOnceUsesOnlyTheEscapedTarget(t *testing.T) {
+	const repo, label = "o/r", "Risk / #1?"
+	boom := errors.New("delete response lost")
+	want := [][]string{{"api", "--hostname", "github.com", "--method", "DELETE", "repos/o/r/issues/7/labels/Risk%20%2F%20%231%3F"}}
+	for _, responseErr := range []error{nil, boom} {
+		gh, calls := installGH(t, func([]string) (string, error) { return "", responseErr })
+		err := gh.RemovePRLabelOnce(context.Background(), repo, 7, label)
+		if !errors.Is(err, responseErr) || !reflect.DeepEqual(*calls, want) {
+			t.Fatalf("remove = %v, calls = %v, want %v and %v", err, *calls, responseErr, want)
+		}
+	}
+
+	for _, tc := range []struct {
+		repo   string
+		number int
+		label  string
+	}{
+		{"../r", 7, label},
+		{repo, 0, label},
+		{repo, 7, " "},
+		{repo, 7, ".."},
+	} {
+		gh, calls := installGH(t, okGH)
+		if err := gh.RemovePRLabelOnce(context.Background(), tc.repo, tc.number, tc.label); err == nil || len(*calls) != 0 {
+			t.Fatalf("invalid target %+v: err = %v, calls = %v", tc, err, *calls)
+		}
+	}
+}
+
 func TestAddPRLabelIfGuard(t *testing.T) {
 	const repo, url = "o/r", "https://github.com/o/r/pull/7"
 
