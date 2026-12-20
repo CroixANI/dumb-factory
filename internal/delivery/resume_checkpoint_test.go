@@ -373,6 +373,196 @@ func TestResumeCheckpointKeepsTheIntentOfAPausedFix(t *testing.T) {
 	}
 }
 
+// pushedReview starts with a fix checkpoint produced by ResumeStep. Only the
+// test publishes the fix, leaving either a confirmed or a pending push intent.
+func pushedReview(t *testing.T, state store.ReviewEffectState, budget int) *ckEnv {
+	t.Helper()
+	k := newCkEnv(t, fixRow, budget)
+	commitFixOnce(t, k.f)
+	res := k.f.run(context.Background())
+	wantOutcome(t, res, ResumeStepDone, "")
+	gitFixture(t, k.f.clone, "push", "-q", "origin", rsBranch)
+	if state == store.ReviewEffectConfirmed {
+		rec := k.record()
+		rec.Effects[1].State = state
+		if _, err := k.e.recs.Save(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	k.f.head = res.FixSHA
+	k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
+	k.authorize()
+	return k
+}
+
+func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
+	for _, state := range []store.ReviewEffectState{store.ReviewEffectConfirmed, store.ReviewEffectPending} {
+		t.Run(string(state), func(t *testing.T) {
+			const budget = 2
+			k := pushedReview(t, state, budget)
+			before, d := k.record(), k.az.Decision
+			want := k.f.reviewDecision(k.f.head)
+			want.MaxRounds = budget
+			if !sameResumeStep(d, want) {
+				t.Fatalf("authorized step = %+v, want %+v", d, want)
+			}
+			k.f.step.WaitProvider = nil
+			k.f.reviewer.errs = []error{quotaErr(time.Time{})}
+			k.f.reviewer.results = []*runner.ReviewResult{nil, approve()}
+			var started store.ReviewRecord
+			k.f.reviewer.onCall = func() {
+				started = k.record()
+				if got := gitFixture(t, k.f.wtPath(), "rev-parse", "HEAD"); got != d.HeadSHA {
+					t.Errorf("reviewer checkout = %s, want %s", got, d.HeadSHA)
+				}
+			}
+			wantOutcome(t, k.f.run(context.Background()), ResumeStepPaused, ResumeStepQuota)
+			next := before
+			next.Revision++
+			next.UpdatedAt = started.UpdatedAt
+			next.HeadSHA, next.Round, next.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
+			next.Verdict, next.FixSHA, next.Effects = nil, "", nil
+			if !reflect.DeepEqual(started, next) {
+				t.Fatalf("record at dispatch = %+v, want %+v", started, next)
+			}
+			k.authorize()
+			if !sameResumeStep(d, k.az.Decision) || !reflect.DeepEqual(k.az.Record, next) {
+				t.Fatalf("after restart: decision %+v, record %+v", k.az.Decision, k.az.Record)
+			}
+			wantOutcome(t, k.f.run(context.Background()), ResumeStepDone, "")
+			after := k.record()
+			wantKept(t, next, after)
+			if after.Phase != store.ReviewPhaseVerdict || after.FixSHA != "" || len(after.Effects) != 0 ||
+				!reflect.DeepEqual(after.Verdict, &store.ReviewVerdict{Verdict: runner.VerdictApprove, Provider: "codex", Model: "m1", Summary: approve().Summary}) {
+				t.Errorf("record after review = %+v", after)
+			}
+			_, err := k.tryDecide()
+			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+			if k.f.coder.calls() != 1 || k.f.reviewer.calls != 2 || !strings.Contains(k.f.reviewer.prompts[1], "2/2") {
+				t.Errorf("coder calls = %d, reviewer prompts = %v", k.f.coder.calls(), k.f.reviewer.prompts)
+			}
+			k.f.assertNothingPublished()
+		})
+	}
+}
+
+func TestResumeCheckpointNextReviewStartFailureKeepsPushEvidence(t *testing.T) {
+	boom := errors.New("save failed")
+	for _, name := range []string{"save failure", "stale revision", "canceled", "prior review edited", "next round escalated", "budget reduced"} {
+		t.Run(name, func(t *testing.T) {
+			k := pushedReview(t, store.ReviewEffectPending, 2)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			want := k.record()
+			flaky := &flakyRecords{ResumeRecordStore: k.e.recs}
+			if name == "save failure" {
+				flaky.saveErr = func(int) error { return boom }
+			}
+			// Inject the change after the checkpoint loads the authorized
+			// record, before it reads fresh evidence and attempts the CAS.
+			flaky.afterLoad = func(int) {
+				switch name {
+				case "stale revision":
+					var err error
+					if want, err = k.e.recs.Save(want); err != nil {
+						t.Fatal(err)
+					}
+				case "canceled":
+					cancel()
+				case "prior review edited":
+					k.e.gh.set(func(g *authGH) {
+						g.comments[0].Edited, g.comments[0].LastEditedAt = true, handoffAt.Add(time.Minute)
+					})
+				case "next round escalated":
+					k.e.gh.set(func(g *authGH) {
+						g.comments = append(g.comments, legacyComment(2, handoffBy, escalationNote(2, 3, fixFailed)))
+					})
+				case "budget reduced":
+					k.e.cfg.Reviewer.MaxRounds = 1
+				}
+			}
+			var err error
+			if k.f.in.Checkpoint, err = NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate); err != nil {
+				t.Fatal(err)
+			}
+			res := k.f.run(ctx)
+			switch name {
+			case "canceled":
+				wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+			case "stale revision":
+				wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckpoint)
+				if !errors.Is(res.Err, store.ErrReviewRecordStale) {
+					t.Errorf("error = %v, want the store's stale revision error", res.Err)
+				}
+			default:
+				wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckpoint)
+			}
+			if after := k.record(); !reflect.DeepEqual(after, want) || k.f.reviewer.calls != 0 || k.f.coder.calls() != 1 {
+				t.Errorf("record after refusal = %+v, want %+v; reviewer calls = %d, coder calls = %d",
+					after, want, k.f.reviewer.calls, k.f.coder.calls())
+			}
+		})
+	}
+}
+
+func TestResumeCheckpointNextReviewKeepsStartedRoundOnInterruption(t *testing.T) {
+	for _, name := range []string{"result save fails", "head moves at result save", "canceled while waiting for quota"} {
+		t.Run(name, func(t *testing.T) {
+			k := pushedReview(t, store.ReviewEffectPending, 2)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			k.f.reviewer.results = []*runner.ReviewResult{approve()}
+			var started store.ReviewRecord
+			k.f.reviewer.onCall = func() { started = k.record() }
+			switch name {
+			case "result save fails":
+				flaky := &flakyRecords{ResumeRecordStore: k.e.recs, saveErr: func(n int) error {
+					return errIf(n == 2, errors.New("verdict save failed"))
+				}}
+				var err error
+				if k.f.in.Checkpoint, err = NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate); err != nil {
+					t.Fatal(err)
+				}
+			case "head moves at result save":
+				// Before the result save, after the step validated the verdict
+				// and released its worktree, the next closing read sees a move.
+				last := k.e.gh.count("closing") + 5
+				k.e.gh.hook = func(kind string, n int) {
+					if kind == "closing" && n == last {
+						k.e.gh.set(func(g *authGH) { g.head = decB })
+					}
+				}
+			case "canceled while waiting for quota":
+				k.f.reviewer.errs = []error{quotaErr(time.Time{})}
+				k.f.step.WaitProvider = func(ctx context.Context, _ string) error {
+					cancel()
+					return ctx.Err()
+				}
+			}
+			res := k.f.run(ctx)
+			if name == "canceled while waiting for quota" {
+				wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+				if res.Waits != 1 {
+					t.Errorf("waits = %d, want one", res.Waits)
+				}
+			} else {
+				wantOutcome(t, res, ResumeStepFailed, ResumeStepCheckpoint)
+			}
+			if res.Review != nil || started.Round != 2 || started.Phase != store.ReviewPhaseReview ||
+				!reflect.DeepEqual(started, k.record()) || k.f.coder.calls() != 1 || k.f.reviewer.calls != 1 {
+				t.Errorf("interruption changed the review intent or exposed a verdict: %+v", res)
+			}
+			// With the original remote evidence, the next request can review
+			// the same round. The fake head move above only changes GitHub reads.
+			k.e.gh.set(func(g *authGH) { g.head = k.f.head })
+			if !sameResumeStep(k.az.Decision, k.decideAgain()) {
+				t.Error("restart changed the authorized review")
+			}
+			k.f.assertNothingPublished()
+		})
+	}
+}
+
 func TestResumeCheckpointFailedHarnessLeavesTheRecord(t *testing.T) {
 	k := newCkEnv(t, reviewRow, 0)
 	before := recordBytes(t, k.e)
@@ -414,11 +604,24 @@ func TestResumeCheckpointRefusesUnsupportedRowsBeforeAnyWrite(t *testing.T) {
 			moved(&in, decB, repairEffect(1, decA, decB, store.ReviewEffectConfirmed))
 			return in
 		}, ResumeActionReview},
-		"review of a pushed fix in the next round": {func(t *testing.T) ResumeInput {
+		"review of a pushed fix and repair in the next round": {func(t *testing.T) ResumeInput {
 			in := atPush(t)
+			in.Record.Effects[1].State = store.ReviewEffectConfirmed
+			moved(&in, decB, repairEffect(1, decF, decB, store.ReviewEffectConfirmed))
+			return in
+		}, ResumeActionReview},
+		"review of a pushed fix with a technical handoff": {func(t *testing.T) ResumeInput {
+			in := atPush(t)
+			holdFor(t, fixFailed)(&in)
 			moveHead(&in, decF)
 			return in
 		}, ResumeActionReview},
+		"review of a pushed fix with an extra effect": {func(t *testing.T) ResumeInput {
+			in := atPush(t)
+			moved(&in, decF, labelEffect(1, decA, store.ReviewEffectConfirmed))
+			return in
+		}, ResumeActionReview},
+		"pending fix push without its target on the remote": {atPush, ResumeActionPushFix},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAuthEnv(t, tc.in(t))

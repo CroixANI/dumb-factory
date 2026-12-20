@@ -50,8 +50,8 @@ type ResumeRecordStore interface {
 // nothing, reads GitHub only through the authorizer it is given and is used for
 // one step: build one per authorization.
 //
-// Supported rows (the same round, the head the record holds, a covered record
-// without any recorded push or pending write):
+// Supported rows all require a covered record. The same-round rows use the
+// recorded head and require no recorded push or pending write:
 //
 //   - Review of the review phase: StepStarted writes nothing, since the record
 //     already says that the reviewer started at this head and round. StepDone
@@ -74,16 +74,19 @@ type ResumeRecordStore interface {
 //     effect of that commit over the head, so a restart decides ResumeActionPushFix
 //     and finds the commit under refs/dumb-factory/preserved/resume-fix-<sha>
 //     without running the coder again. The push itself is not made.
+//   - Next Review after a fix push, without a hold or escalation: the previous
+//     round must contain only its confirmed review comment and the exact fix
+//     push. Fresh authorization verifies the comment and the remote fix SHA,
+//     which also settles a pending push to that SHA. StepStarted saves the new
+//     round, dropping the settled effects and clearing the old verdict and
+//     fix SHA. StepDone saves the new verdict as evidence, as above.
 //
 // Everything else is refused before any write, by NewResumeRecordCheckpoint:
-// the legacy comment pair without a record (adoption of #116), a head that
-// recorded pushes moved, a round that advances (a review of the pushed fix; the
-// handoff cannot cross rounds), a verdict phase whose review comment the record
-// does not confirm, and a fix under a hold label (its pending push intent makes
-// the handoff proof refuse the record). Saves keep every effect (a pending one
-// stays unknown), the escalation, the recorded budget, the coverage claim and
-// the interim mark exactly; only the phase, the verdict, the fix commit and the
-// pending push effect of a fix change.
+// legacy adoption, repair pushes, additional effects in a round being advanced,
+// handoff transfer across rounds, a fix whose review comment is unconfirmed,
+// and a fix under a hold label. Saves preserve the recorded budget, coverage
+// claim and interim mark. Within a round they keep its existing effects and
+// escalation.
 //
 // Limits: a failed StepDone leaves the record at the start of the step. A
 // review is reviewed again. A clean fix leaves its commit under its exact ref
@@ -119,7 +122,8 @@ const (
 
 // NewResumeRecordCheckpoint binds a checkpoint to az, the authorization of the
 // step, and to revalidate, the ResumeAuthorizer of the same step. The record
-// must match the authorized repository, pull request, branch, issue and head.
+// must match the authorized repository, pull request, branch and issue and
+// explain the authorized head.
 // It refuses unsupported steps with ErrResumeRecordUnsupported.
 func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization, revalidate ResumeAuthorizer) (*ResumeRecordCheckpoint, error) {
 	if records == nil || revalidate == nil {
@@ -156,17 +160,8 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		return unsupported("the record does not claim coverage of every write")
 	case d.Action != ResumeActionReview && d.Action != ResumeActionFix:
 		return unsupported("the action is not a local fix or review")
-	case !strings.EqualFold(d.HeadSHA, rec.HeadSHA):
-		return unsupported("recorded pushes moved the head (a later round or a repaired head is deferred)")
-	case d.Round != rec.Round:
-		return unsupported("the step belongs to another round than the record (handoff proof across rounds is deferred)")
 	case d.RecordedMax != rec.MaxRounds || d.MaxRounds > rec.MaxRounds:
 		return unsupported("the budget of the decision is not the one of the record")
-	}
-	for _, e := range rec.Effects {
-		if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending {
-			return unsupported("the record holds a push or a pending write")
-		}
 	}
 	key, err := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}.Key()
 	if err != nil {
@@ -179,6 +174,39 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		}
 	}
 	v := rec.Verdict
+	confirmedReview := comment != nil && comment.Kind == store.ReviewEffectComment && comment.State == store.ReviewEffectConfirmed &&
+		comment.CommentID != "" && comment.Round == rec.Round && comment.HeadSHA == rec.HeadSHA && comment.Target == ""
+	if d.Round != rec.Round {
+		switch {
+		case d.Action != ResumeActionReview || rec.Phase != store.ReviewPhasePush || d.Round != rec.Round+1 || d.Round > d.MaxRounds:
+			return unsupported("only the next review after a fix push can advance the round")
+		case d.Handoff != nil || rec.Escalation != nil:
+			return unsupported("a new round cannot carry a hold label or an escalation")
+		case !confirmedReview || v == nil || v.Verdict != store.ReviewVerdictRequestChanges ||
+			d.Review != nil || d.FixSHA != "" || d.Provider != "" || d.Model != "":
+			return unsupported("a new round needs a confirmed request for changes from the previous round")
+		case d.HeadSHA != rec.FixSHA || len(rec.Effects) != 2:
+			return unsupported("a new round needs the exact fix head and only the review and fix push effects")
+		}
+		moved, later, err := recordHops(rec, d.HeadSHA)
+		if err != nil || len(moved) != 1 || !moved[0].fix || len(later) != 0 {
+			return unsupported("a new round needs a single landed fix push from the previous head")
+		}
+		for _, e := range rec.Effects {
+			if e.Kind == store.ReviewEffectPush && (e.Round != rec.Round || e.CommentID != "") {
+				return unsupported("the fix push effect does not match the previous round")
+			}
+		}
+		return nil
+	}
+	if !strings.EqualFold(d.HeadSHA, rec.HeadSHA) {
+		return unsupported("a review of a repaired head is deferred")
+	}
+	for _, e := range rec.Effects {
+		if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending {
+			return unsupported("the record holds a push or a pending write")
+		}
+	}
 	if d.Action == ResumeActionReview {
 		if rec.Phase != store.ReviewPhaseReview || v != nil || comment != nil || d.Review != nil || d.FixSHA != "" {
 			return unsupported("a review needs the review phase with no verdict and no review comment effect")
@@ -236,9 +264,9 @@ func (c *ResumeRecordCheckpoint) save(ctx context.Context, next store.ReviewReco
 }
 
 // StepStarted verifies that the step is the authorized one and that the stored
-// record is still the authorized one, then saves the intent: the fix phase for
-// a fix of the verdict phase, nothing for a review and a fix that the record
-// already holds as started. It runs once, before any local effect.
+// record is still the authorized one, then saves the intent for a new review
+// round or for a fix of the verdict phase. A step already recorded as started
+// needs no save. It runs once, before any local effect.
 func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecision) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -256,11 +284,24 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 	if err != nil {
 		return err
 	}
-	if d.Action == ResumeActionFix && rec.Phase == store.ReviewPhaseVerdict {
-		rec.Phase = store.ReviewPhaseFix
-		if err := c.save(ctx, rec); err != nil {
+	switch {
+	case d.Round != rec.Round:
+		// In the push phase a pending fix push is settled only by a fresh
+		// decision to review its exact remote target. Save the new round in a
+		// single revision so a restart sees the same Review.
+		if err := c.revalidate(ctx); err != nil {
 			return err
 		}
+		rec.HeadSHA, rec.Round, rec.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
+		rec.Verdict, rec.FixSHA, rec.Effects = nil, "", nil
+	case d.Action == ResumeActionFix && rec.Phase == store.ReviewPhaseVerdict:
+		rec.Phase = store.ReviewPhaseFix
+	default:
+		c.state = checkpointStarted
+		return nil
+	}
+	if err := c.save(ctx, rec); err != nil {
+		return err
 	}
 	c.state = checkpointStarted
 	return nil
@@ -301,15 +342,8 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 			return fmt.Errorf("%w: the result holds no verified fix commit under its exact ref", ErrResumeRecordChanged)
 		}
 	}
-	fresh, err := c.authorize(ctx)
-	if err != nil {
-		return fmt.Errorf("revalidate the step: %w", err)
-	}
-	if err := ctx.Err(); err != nil {
+	if err := c.revalidate(ctx); err != nil {
 		return err
-	}
-	if !sameResumeStep(c.decision, fresh) {
-		return fmt.Errorf("%w: the fresh decision differs from the authorized step", ErrResumeRecordChanged)
 	}
 	rec, err := c.load(ctx)
 	if err != nil {
@@ -327,6 +361,20 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 	// word alone.
 	rec.Phase, rec.Verdict = store.ReviewPhaseVerdict, verdict
 	return c.save(ctx, rec)
+}
+
+func (c *ResumeRecordCheckpoint) revalidate(ctx context.Context) error {
+	fresh, err := c.authorize(ctx)
+	if err != nil {
+		return fmt.Errorf("revalidate the step: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !sameResumeStep(c.decision, fresh) {
+		return fmt.Errorf("%w: the fresh decision differs from the authorized step", ErrResumeRecordChanged)
+	}
+	return nil
 }
 
 // publishableVerdict converts the reviewer's verdict to its stored form and
