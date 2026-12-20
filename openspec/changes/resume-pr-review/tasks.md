@@ -33,6 +33,8 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
 - [ ] 2.3 Reconcile publication and technical label cleanup. Verify repeated requests after a crash produce one comment per round, no duplicate pushes, no clearing of human holds and no automatic merge. Blocked by 2.2.
 
+  Partial (R23af, library only). One guarded fast-forward publishes a verified preserved fix. The record distinguishes an undispatched fix from an uncertain push, and exact Git and GitHub readback confirms the next review across restart. Comment publication, Ready and technical label cleanup remain open.
+
 ## 3. Scheduler and CLI
 
 - [ ] 3.1 Implement the private mailbox and generation-bound acknowledgements. Test malformed requests, unsafe paths, owner changes, timeouts and expiry with a fake clock. Blocked by 1.3.

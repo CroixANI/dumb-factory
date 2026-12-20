@@ -120,7 +120,7 @@ func TestResumeFixConfirmsOrdinaryReviewByReadback(t *testing.T) {
 			wantOutcome(t, result, ResumeStepDone, "")
 			after := k.record()
 			wantKept(t, started, after)
-			wantEffects(t, "after local fix", after, confirmed, pushEffect(1, k.f.head, result.FixSHA, store.ReviewEffectPending))
+			wantEffects(t, "after local fix", after, confirmed, pushEffect(1, k.f.head, result.FixSHA, store.ReviewEffectAbsent))
 			if after.Phase != store.ReviewPhasePush || after.FixSHA != result.FixSHA ||
 				gitFixture(t, k.f.clone, "rev-parse", result.PreservedRef) != result.FixSHA {
 				t.Fatalf("record = %+v, result = %+v", after, result)

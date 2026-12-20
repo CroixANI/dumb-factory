@@ -123,7 +123,7 @@ func TestResumeFixAndNextReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 	fixed := k.record()
 	wantKept(t, started, fixed)
 	wantEffects(t, "held fix result", fixed, append(slices.Clone(started.Effects),
-		pushEffect(1, d.HeadSHA, res.FixSHA, store.ReviewEffectPending))...)
+		pushEffect(1, d.HeadSHA, res.FixSHA, store.ReviewEffectAbsent))...)
 	if fixed.Phase != store.ReviewPhasePush || fixed.FixSHA != res.FixSHA ||
 		!reflect.DeepEqual(fixed.ResumeHandoff, started.ResumeHandoff) ||
 		gitFixture(t, k.f.clone, "rev-parse", res.PreservedRef) != res.FixSHA || k.f.remoteHead() != d.HeadSHA {
@@ -150,6 +150,7 @@ func TestResumeFixAndNextReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 	gitFixture(t, k.f.clone, "push", "-q", "origin", res.PreservedRef+":refs/heads/"+rsBranch)
 	k.f.head = res.FixSHA
 	k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
+	k.confirmFixturePush()
 	k.authorize()
 	next := k.az.Decision
 	if next.Action != ResumeActionReview || next.HeadSHA != res.FixSHA || next.Round != 2 ||
@@ -159,7 +160,7 @@ func TestResumeFixAndNextReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 	cancelAfterRepairedHandoffIntent(t, k)
 	review := k.record()
 	settled := append(slices.Clone(d.repairEffects), pushEffect(1, d.HeadSHA, res.FixSHA, store.ReviewEffectConfirmed))
-	if review.Revision != fixed.Revision+1 || review.Round != 2 || review.HeadSHA != res.FixSHA ||
+	if review.Revision != fixed.Revision+2 || review.Round != 2 || review.HeadSHA != res.FixSHA ||
 		review.PreviousRepairedFix == nil || !slices.Equal(review.PreviousRepairedFix.Effects, settled) ||
 		review.ResumeHandoff.LandedFix.ReviewCommentID != d.reviewCommentID || len(review.Effects) != 0 ||
 		review.FixSHA != "" || review.Escalation != nil || review.Verdict != nil || k.f.reviewer.calls != 0 {
@@ -299,7 +300,7 @@ func TestResumeRepairedRoundTwoFixAfterWrongBranchReport(t *testing.T) {
 	fixed := k.record()
 	wantKept(t, started, fixed)
 	wantEffects(t, "wrong-branch fix retry", fixed, append(slices.Clone(started.Effects),
-		pushEffect(2, d.HeadSHA, res.FixSHA, store.ReviewEffectPending))...)
+		pushEffect(2, d.HeadSHA, res.FixSHA, store.ReviewEffectAbsent))...)
 	if fixed.FixSHA != res.FixSHA || fixed.FixSHA == wrongSHA ||
 		gitFixture(t, k.f.clone, "rev-parse", res.PreservedRef+"^") != d.HeadSHA ||
 		gitFixture(t, k.f.clone, "rev-parse", wrongRef) != wrongSHA {
@@ -316,6 +317,7 @@ func TestResumeRepairedRoundTwoFixAfterWrongBranchReport(t *testing.T) {
 	gitFixture(t, k.f.clone, "push", "-q", "origin", res.PreservedRef+":refs/heads/"+rsBranch)
 	k.f.head = res.FixSHA
 	k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
+	k.confirmFixturePush()
 	k.authorize()
 	next := k.az.Decision
 	if next.Action != ResumeActionReview || next.Round != 3 || next.HeadSHA != res.FixSHA ||

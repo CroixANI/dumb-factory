@@ -202,7 +202,7 @@ func TestResumeFixAfterOrdinaryRepair(t *testing.T) {
 			wantOutcome(t, result, ResumeStepDone, "")
 			after := k.record()
 			wantKept(t, started, after)
-			wantEffects(t, "fix result", after, append(want.Effects, pushEffect(1, k.f.head, result.FixSHA, store.ReviewEffectPending))...)
+			wantEffects(t, "fix result", after, append(want.Effects, pushEffect(1, k.f.head, result.FixSHA, store.ReviewEffectAbsent))...)
 			push := k.decideAgain()
 			if push.Action != ResumeActionPushFix || push.FixSHA != result.FixSHA ||
 				gitFixture(t, k.f.clone, "rev-parse", result.PreservedRef) != result.FixSHA {
@@ -539,18 +539,18 @@ func TestResumeRepairedFixConfirmsMissingCommentIntent(t *testing.T) {
 	wantOutcome(t, result, ResumeStepDone, "")
 	m := ReviewMarker{Repo: before.Repository, PR: before.PR, HeadSHA: before.HeadSHA, Round: before.Round, Kind: ReviewMarkerReview}
 	want := append(slices.Clone(before.Effects), commentEffect(t, m, store.ReviewEffectConfirmed, "IC_2"),
-		pushEffect(1, k.f.head, result.FixSHA, store.ReviewEffectPending))
+		pushEffect(1, k.f.head, result.FixSHA, store.ReviewEffectAbsent))
 	wantEffects(t, "fix result after missing intent", k.record(), want...)
 	k.f.assertNothingPublished()
 }
 
 func TestCheckpointRepairedFixRequiresLandedHeadForNextReview(t *testing.T) {
-	in := atPush(t)
+	in := atPreservedPush(t)
 	in.Record.Effects = append([]store.ReviewEffect{repairEffect(1, decB, decA, store.ReviewEffectConfirmed)}, in.Record.Effects...)
 	push, err := DecideResume(in)
 	if err != nil || push.Action != ResumeActionPushFix || push.HeadSHA != decA || push.FixSHA != decF ||
-		len(push.repairEffects) != 3 || push.repairEffects[2].State != store.ReviewEffectPending {
-		t.Fatalf("pending fix should still select PushFix: %+v, %v", push, err)
+		len(push.repairEffects) != 3 || push.repairEffects[2].State != store.ReviewEffectAbsent {
+		t.Fatalf("unsent preserved fix should select PushFix: %+v, %v", push, err)
 	}
 	inconsistent := push
 	inconsistent.Action, inconsistent.Round, inconsistent.FixSHA = ResumeActionReview, 2, ""
@@ -563,6 +563,10 @@ func TestCheckpointRepairedFixRequiresLandedHeadForNextReview(t *testing.T) {
 	if err != nil || review.Action != ResumeActionReview || review.Round != 2 || review.HeadSHA != decF {
 		t.Fatalf("landed fix should select the next Review: %+v, %v", review, err)
 	}
+	if err := checkpointRow(review, in.Record, in.Record.Repository); !errors.Is(err, ErrResumeRecordUnsupported) {
+		t.Fatalf("unconfirmed landed fix admitted a review: %v", err)
+	}
+	in.Record.Effects[2].State = store.ReviewEffectConfirmed
 	if err := checkpointRow(review, in.Record, in.Record.Repository); err != nil {
 		t.Fatalf("checkpoint of next review at the exact landed head: %v", err)
 	}

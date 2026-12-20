@@ -284,8 +284,11 @@ func TestDecideResumeDesignRows(t *testing.T) {
 		{name: "comment pending but found by its marker: it was posted", base: atVerdict, mutate: pendingComment, want: step(ResumeActionFix, 1, 3, decA, "")},
 		{name: "changes requested, comment confirmed: Developer in a verified worktree", base: atVerdict, want: step(ResumeActionFix, 1, 3, decA, "")},
 		{name: "fix started", base: atFix, want: step(ResumeActionFix, 1, 3, decA, "")},
-		{name: "fix commit recorded, remote at the reviewed head: push it", base: atPush, want: step(ResumeActionPushFix, 1, 3, decA, decF)},
-		{name: "push proven absent, remote at the reviewed head: push it", base: atPush, mutate: func(in *ResumeInput) { in.Record.Effects[1].State = store.ReviewEffectAbsent }, want: step(ResumeActionPushFix, 1, 3, decA, decF)},
+		{name: "ordinary pending push at the reviewed head is unknown", base: atPush, code: ResumeRefusedUnsettled},
+		{name: "unsent preserved fix at the reviewed head: push it", base: atPreservedPush, want: step(ResumeActionPushFix, 1, 3, decA, decF)},
+		{name: "absent push without a preserved fix", base: atPush, mutate: func(in *ResumeInput) {
+			in.Record.Effects[1].State = store.ReviewEffectAbsent
+		}, code: ResumeRefusedUnsettled},
 		{name: "remote equals the fix SHA, push unconfirmed: review it as round 2", base: atPush, mutate: func(in *ResumeInput) { moveHead(in, decF) }, want: step(ResumeActionReview, 2, 3, decF, "")},
 		{name: "remote equals the fix SHA, push confirmed", base: atPush, mutate: func(in *ResumeInput) {
 			confirmPush(in)
@@ -302,9 +305,16 @@ func TestDecideResumeDesignRows(t *testing.T) {
 	if err != nil || d.Provider != "codex" || d.Model != "m1" || d.Review == nil || d.Review.Summary != "missing tests" || len(d.Review.Comments) != 1 || d.Review.Comments[0].File != "main.go" || d.Legacy || d.Handoff != nil {
 		t.Fatalf("fix decision = %+v, %v", d, err)
 	}
-	if d, err := DecideResume(atPush(t)); err != nil || d.Review != nil {
+	if d, err := DecideResume(atPreservedPush(t)); err != nil || d.Review != nil {
 		t.Errorf("push decision carries a review: %+v, %v", d, err)
 	}
+}
+
+func atPreservedPush(t *testing.T) ResumeInput {
+	in := atPush(t)
+	in.Record.PreservedFixRef = preservedRefPrefix + "resume-fix-" + in.Record.FixSHA
+	in.Record.Effects[1].State = store.ReviewEffectAbsent
+	return in
 }
 
 func TestDecideResumeBudgets(t *testing.T) {
@@ -854,7 +864,7 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 			landed bool
 			want   ResumeDecision
 		}{
-			{"push lost", false, step(ResumeActionPushFix, 1, 3, a, f)},
+			{"push lost", false, ResumeDecision{}},
 			{"push landed, response lost", true, step(ResumeActionReview, 2, 3, f, "")},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -872,6 +882,8 @@ func TestDecideResumeOfRealLoopRecords(t *testing.T) {
 				}
 				if !tc.landed {
 					gh.remoteHead = ""
+					wantRefusal(t, loopResume(t, rl, w, ""), ResumeRefusedUnsettled, "")
+					return
 				}
 				wantDecision(t, loopResume(t, rl, w, ""), tc.want)
 			})
@@ -937,7 +949,7 @@ func TestDecideResumeCarriesTheReviewOfEveryStepThatNeedsIt(t *testing.T) {
 			return in
 		}(),
 		"record review":     atReview(t),
-		"record push fix":   atPush(t),
+		"record push fix":   atPreservedPush(t),
 		"record next round": func() ResumeInput { in := atPush(t); moveHead(&in, decF); return in }(),
 	}
 	for name, in := range inputs {

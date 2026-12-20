@@ -64,7 +64,7 @@ func TestResumeAdoptsLegacy116AndSavesTheExactFix(t *testing.T) {
 	wantKept(t, started, after)
 	if after.Phase != store.ReviewPhasePush || after.FixSHA != res.FixSHA ||
 		!reflect.DeepEqual(after.ResumeHandoff, b) || !reflect.DeepEqual(after.Verdict, started.Verdict) ||
-		!reflect.DeepEqual(after.Effects, []store.ReviewEffect{pushEffect(1, k.f.head, res.FixSHA, store.ReviewEffectPending)}) {
+		!reflect.DeepEqual(after.Effects, []store.ReviewEffect{pushEffect(1, k.f.head, res.FixSHA, store.ReviewEffectAbsent)}) {
 		t.Fatalf("record after StepDone = %+v", after)
 	}
 	if got := gitFixture(t, k.f.clone, "rev-parse", res.PreservedRef); got != res.FixSHA {
@@ -98,8 +98,8 @@ func TestResumeAdoptsLegacy116AndSavesTheExactFix(t *testing.T) {
 			d.RecordedMax != 3 || d.Handoff == nil || d.Handoff.HeadSHA != started.HeadSHA || d.Handoff.LabelEventID != b.LabelEventID {
 			t.Fatalf("exact landed fix decided %+v, %v", d, err)
 		}
-		if _, err := a.RecordCheckpoint(az); err != nil {
-			t.Fatalf("legacy next round checkpoint = %v", err)
+		if _, err := a.RecordCheckpoint(az); !errors.Is(err, ErrResumeRecordUnsupported) {
+			t.Fatalf("legacy next round without Git readback = %v", err)
 		}
 	}
 	k.e.cfg.Reviewer.MaxRounds = 1

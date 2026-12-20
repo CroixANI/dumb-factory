@@ -40,7 +40,8 @@ func validateBoundReviewStop(rec ReviewRecord) error {
 		prefix = prefix[:len(prefix)-1]
 		if rec.Phase == ReviewPhasePush {
 			push := rec.Effects[n]
-			if push.Kind != ReviewEffectPush || push.HeadSHA != rec.HeadSHA || push.Target != rec.FixSHA || push.State == ReviewEffectAbsent ||
+			if push.Kind != ReviewEffectPush || push.HeadSHA != rec.HeadSHA || push.Target != rec.FixSHA ||
+				push.State == ReviewEffectAbsent && rec.PreservedFixRef == "" ||
 				len(prefix) > 0 && push.Key != "push:"+rec.HeadSHA+":"+rec.FixSHA {
 				return errors.New("resume handoff push does not match the intended fix")
 			}

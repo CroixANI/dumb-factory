@@ -139,13 +139,22 @@ func Git(ctx context.Context, dir string, args ...string) (string, error) {
 	return Run(ctx, Options{Timeout: GitTimeout(args...)}, "git", full...)
 }
 
-// GitTimeout returns the deadline used for git args: NetworkTimeout for
-// fetch and push, DefaultTimeout otherwise.
+// GitTimeout skips the leading Git options used by the host before selecting
+// a deadline. An option's value and the subcommand's args are never commands.
 func GitTimeout(args ...string) time.Duration {
-	if len(args) > 0 {
+	for len(args) > 0 {
 		switch args[0] {
+		case "-C", "-c":
+			if len(args) < 2 {
+				return DefaultTimeout
+			}
+			args = args[2:]
+		case "--no-replace-objects", "--no-lazy-fetch":
+			args = args[1:]
 		case "fetch", "push":
 			return NetworkTimeout
+		default:
+			return DefaultTimeout
 		}
 	}
 	return DefaultTimeout

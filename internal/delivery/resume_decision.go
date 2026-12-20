@@ -332,7 +332,7 @@ func technicalHandoffFix(rec store.ReviewRecord, escalationID string) bool {
 			return false
 		}
 		push := rec.Effects[3]
-		if push.State != store.ReviewEffectPending && push.State != store.ReviewEffectConfirmed ||
+		if push.State != store.ReviewEffectPending && push.State != store.ReviewEffectConfirmed && !unsentPreservedFix(rec) ||
 			push != (store.ReviewEffect{Key: pushKey(rec.HeadSHA, rec.FixSHA), Kind: store.ReviewEffectPush,
 				State: push.State, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: rec.FixSHA}) {
 			return false
@@ -500,6 +500,9 @@ func adoptedLegacyDecision(in ResumeInput, label string, rec store.ReviewRecord)
 			return original, nil
 		}
 		if head == reviewed {
+			if !unsentPreservedFix(rec) {
+				return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the legacy fix push has no proof it was never sent")
+			}
 			d.Action, d.FixSHA, d.Round = ResumeActionPushFix, rec.FixSHA, originalRound
 			return d, nil
 		}
@@ -731,6 +734,12 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			}
 			return step(ResumeActionReview, d.Round)
 		}
+		if rec.Round+1 > d.MaxRounds {
+			return step(ResumeActionPushFix, rec.Round+1)
+		}
+		if !unsentPreservedFix(rec) {
+			return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the fix push has no proof it was never sent")
+		}
 		d.FixSHA = rec.FixSHA
 		return step(ResumeActionPushFix, rec.Round+1)
 
@@ -745,6 +754,14 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		}
 		return step(ResumeActionPromote, 0)
 	}
+}
+
+func unsentPreservedFix(rec store.ReviewRecord) bool {
+	return rec.Phase == store.ReviewPhasePush && rec.PreservedFixRef == preservedRefPrefix+"resume-fix-"+rec.FixSHA &&
+		len(rec.Effects) > 0 && rec.Effects[len(rec.Effects)-1] == (store.ReviewEffect{
+		Key: pushKey(rec.HeadSHA, rec.FixSHA), Kind: store.ReviewEffectPush, State: store.ReviewEffectAbsent,
+		Round: rec.Round, HeadSHA: rec.HeadSHA, Target: rec.FixSHA,
+	})
 }
 
 // competingEscalation reports whether the trusted account posted an escalation
@@ -835,7 +852,9 @@ func recordHops(rec store.ReviewRecord, head string) (moved, later []resumeHop, 
 	for i, h := range hops[:at] {
 		// A push before the remote head has landed; the last one may still be
 		// unconfirmed in the record, since the remote read settles it.
-		if h.state != store.ReviewEffectConfirmed && (i != at-1 || h.state != store.ReviewEffectPending) {
+		readback := h.state == store.ReviewEffectPending ||
+			h.fix && h.to == rec.FixSHA && unsentPreservedFix(rec)
+		if h.state != store.ReviewEffectConfirmed && (i != at-1 || !readback) {
 			return nil, nil, resumeRefuse(ResumeRefusedUnsettled, "a recorded push before the remote head is not confirmed")
 		}
 	}

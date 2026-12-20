@@ -305,7 +305,8 @@ func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 		return refuse("record is stale: its head is not the current head")
 	}
 	for _, e := range rec.Effects {
-		if (e.Kind == store.ReviewEffectPush || e.Kind == store.ReviewEffectReady) && e.State == store.ReviewEffectPending {
+		if (e.Kind == store.ReviewEffectPush || e.Kind == store.ReviewEffectReady) && e.State == store.ReviewEffectPending ||
+			e.Kind == store.ReviewEffectPush && e.Target == rec.FixSHA && rec.PreservedFixRef != "" && e.State == store.ReviewEffectAbsent {
 			return refuse("record holds an unsettled push or Ready")
 		}
 	}

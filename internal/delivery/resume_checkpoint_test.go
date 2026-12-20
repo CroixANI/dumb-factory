@@ -326,7 +326,7 @@ func TestResumeCheckpointFixSavesThePushIntent(t *testing.T) {
 			}
 			after := k.record()
 			if after.Phase != store.ReviewPhasePush || after.FixSHA != res.FixSHA || after.HeadSHA != k.f.head || after.Round != 1 ||
-				len(after.Effects) != len(before.Effects)+1 || after.Effects[len(after.Effects)-1] != pushEffect(1, k.f.head, res.FixSHA, store.ReviewEffectPending) {
+				len(after.Effects) != len(before.Effects)+1 || after.Effects[len(after.Effects)-1] != pushEffect(1, k.f.head, res.FixSHA, store.ReviewEffectAbsent) {
 				t.Fatalf("record = %+v", after)
 			}
 			if after.Revision != started.Revision+1 || !reflect.DeepEqual(after.Effects[:len(before.Effects)], before.Effects) || !reflect.DeepEqual(after.Verdict, before.Verdict) {
@@ -373,8 +373,8 @@ func TestResumeCheckpointKeepsTheIntentOfAPausedFix(t *testing.T) {
 	}
 }
 
-// pushedReview starts with a fix checkpoint produced by ResumeStep. Only the
-// test publishes the fix, leaving either a confirmed or a pending push intent.
+// pushedReview starts with a fix checkpoint produced by ResumeStep and
+// confirms the exact landed fix before attempting the review checkpoint.
 func pushedReview(t *testing.T, state store.ReviewEffectState, budget int) *ckEnv {
 	t.Helper()
 	k := newCkEnv(t, fixRow, budget)
@@ -382,15 +382,14 @@ func pushedReview(t *testing.T, state store.ReviewEffectState, budget int) *ckEn
 	res := k.f.run(context.Background())
 	wantOutcome(t, res, ResumeStepDone, "")
 	gitFixture(t, k.f.clone, "push", "-q", "origin", rsBranch)
-	if state == store.ReviewEffectConfirmed {
-		rec := k.record()
-		rec.Effects[1].State = state
-		if _, err := k.e.recs.Save(rec); err != nil {
-			t.Fatal(err)
-		}
+	rec := k.record()
+	rec.Effects[1].State = state
+	if _, err := k.e.recs.Save(rec); err != nil {
+		t.Fatal(err)
 	}
 	k.f.head = res.FixSHA
 	k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
+	k.confirmFixturePush()
 	k.authorize()
 	return k
 }
@@ -421,7 +420,7 @@ func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
 			next.Revision++
 			next.UpdatedAt = started.UpdatedAt
 			next.HeadSHA, next.Round, next.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
-			next.Verdict, next.FixSHA, next.Effects = nil, "", nil
+			next.Verdict, next.FixSHA, next.PreservedFixRef, next.Effects = nil, "", "", nil
 			if !reflect.DeepEqual(started, next) {
 				t.Fatalf("record at dispatch = %+v, want %+v", started, next)
 			}
@@ -608,7 +607,6 @@ func TestResumeCheckpointRefusesUnsupportedRowsBeforeAnyWrite(t *testing.T) {
 			moved(&in, decF, labelEffect(1, decA, store.ReviewEffectConfirmed))
 			return in
 		}, ResumeActionReview},
-		"pending fix push without its target on the remote": {atPush, ResumeActionPushFix},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newAuthEnv(t, tc.in(t))
@@ -745,7 +743,7 @@ func TestResumeCheckpointNeverOverwritesConcurrentChanges(t *testing.T) {
 		})
 		res := k.f.run(context.Background())
 		t.Logf("outcome %s/%s: %v", res.Outcome, res.Reason, res.Err)
-		if res.Outcome != ResumeStepRefused || res.Reason != ResumeStepDrift || !reflect.DeepEqual(k.record(), other) {
+		if res.Outcome != ResumeStepRefused || res.Reason != ResumeStepUnauthorized || !reflect.DeepEqual(k.record(), other) {
 			t.Errorf("outcome %s/%s, record %+v", res.Outcome, res.Reason, k.record())
 		}
 	})
@@ -1526,6 +1524,12 @@ func TestResumeCheckpointRecordIdentity(t *testing.T) {
 		"head":              {func(a *ResumeAuthorization) { a.Record.HeadSHA = decB }, ErrResumeRecordUnsupported},
 		"zero record":       {func(a *ResumeAuthorization) { a.Record = store.ReviewRecord{} }, ErrResumeRecordUnsupported},
 		"legacy decision":   {func(a *ResumeAuthorization) { a.Decision.Legacy = true }, ErrResumeRecordUnsupported},
+		"preserved fix without a push effect": {func(a *ResumeAuthorization) {
+			a.Record.Phase, a.Record.HeadSHA, a.Record.FixSHA = store.ReviewPhasePush, decB, a.Decision.HeadSHA
+			a.Record.PreservedFixRef = preservedRefPrefix + "resume-fix-" + a.Record.FixSHA
+			a.Record.Effects = nil
+			a.Decision.Round = a.Record.Round + 1
+		}, ErrResumeRecordUnsupported},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := az

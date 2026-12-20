@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -134,7 +135,6 @@ const (
 	maxReviewBranchBytes   = 255
 	maxReviewSeverityBytes = 32
 	maxReviewTokenBytes    = 128
-	reviewStripes          = 32
 	reviewRecordPrefix     = "pr-"
 	reviewRecordSuffix     = ".json"
 )
@@ -217,13 +217,12 @@ type ReviewEffectState string
 // after a fresh read proved it, so a crash in between leaves a pending effect
 // that must be reconciled against GitHub before any retry.
 //
-// ReviewEffectAbsent records definitive evidence that a pending write did not
-// take effect, for example a rejected push or a fresh read that shows no
-// comment after a refused request. Only then may the round try again: the same
-// key goes back to pending, or a different effect is started. The caller must
-// never use it to resolve an ambiguous write (lost response, unknown outcome):
-// that stays pending until a read settles it. Absent does not count as
-// pending, keeps the effect's identity, and never becomes confirmed directly.
+// ReviewEffectAbsent records definitive evidence that a write did not take
+// effect. The caller must never infer it from missing remote evidence or use
+// it to resolve an ambiguous write. Absent keeps the effect's identity and
+// normally goes through pending before confirmation. An undispatched
+// preserved fix can be confirmed directly if its exact target is already on
+// the remote. Once dispatched it can never return to absent.
 const (
 	ReviewEffectPending   ReviewEffectState = "pending"
 	ReviewEffectConfirmed ReviewEffectState = "confirmed"
@@ -384,6 +383,9 @@ type ReviewRecord struct {
 	Verdict *ReviewVerdict `json:"verdict,omitempty"`
 	// FixSHA is the fix commit a push is pending for (ReviewPhasePush only).
 	FixSHA string `json:"fix_sha,omitempty"`
+	// PreservedFixRef binds a resumed Developer result to its exact local
+	// ref. Its push effect starts Absent because StepDone never sends it.
+	PreservedFixRef string `json:"preserved_fix_ref,omitempty"`
 	// Effects are the external writes of the current round; each names that
 	// round. At most one is pending. Within a round an effect is never
 	// dropped, and a confirmed one never changes; a pending one may be proven
@@ -431,13 +433,19 @@ type ReviewRecords struct {
 	write func(path string, data []byte) error
 	now   func() time.Time
 
-	// stripes serialize operations on the same PR without blocking others.
-	stripes [reviewStripes]sync.Mutex
+	// prMu protects the entries for PRs with a running or waiting operation.
+	prMu    sync.Mutex
+	prLocks map[int]*reviewPRLock
 
 	// mu guards creating, the PRs whose first record is being written, so the
 	// record limit holds without serializing the writes themselves.
 	mu       sync.Mutex
 	creating map[int]struct{}
+}
+
+type reviewPRLock struct {
+	mu    sync.Mutex
+	users int // holders and waiters, guarded by ReviewRecords.prMu
 }
 
 // Repository returns the normalized owner/repo the records belong to. It is
@@ -472,6 +480,7 @@ func (l *RepoLock) ReviewRecords() (*ReviewRecords, error) {
 		dirInfo:  info,
 		write:    WriteFileAtomic,
 		now:      time.Now,
+		prLocks:  make(map[int]*reviewPRLock),
 		creating: map[int]struct{}{},
 	}
 	return l.records, nil
@@ -532,9 +541,25 @@ func (r *ReviewRecords) path(pr int) string {
 
 // lockPR serializes operations on one PR and returns the unlock function.
 func (r *ReviewRecords) lockPR(pr int) func() {
-	m := &r.stripes[pr%reviewStripes]
-	m.Lock()
-	return m.Unlock
+	r.prMu.Lock()
+	entry := r.prLocks[pr]
+	if entry == nil {
+		entry = &reviewPRLock{}
+		r.prLocks[pr] = entry
+	}
+	entry.users++
+	r.prMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		r.prMu.Lock()
+		entry.users--
+		if entry.users == 0 {
+			delete(r.prLocks, pr)
+		}
+		r.prMu.Unlock()
+	}
 }
 
 // begin checks ownership and the PR number and serializes on the PR. The
@@ -548,11 +573,12 @@ func (r *ReviewRecords) begin(pr int) (func(), error) {
 		done()
 		return nil, err
 	}
+	unlock := r.lockPR(pr)
 	if err := r.checkDir(); err != nil {
+		unlock()
 		done()
 		return nil, err
 	}
-	unlock := r.lockPR(pr)
 	return func() { unlock(); done() }, nil
 }
 
@@ -577,6 +603,33 @@ func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
 	return r.load(pr)
 }
 
+// DispatchPreservedFix runs one bounded Git command while the repository is
+// still owned and the exact pending revision is protected from other store
+// operations. The callback must not call the record store.
+func (r *ReviewRecords) DispatchPreservedFix(ctx context.Context, want ReviewRecord, dispatch func()) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	end, err := r.begin(want.PR)
+	if err != nil {
+		return err
+	}
+	defer end()
+	rec, err := r.load(want.PR)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(rec, want) || rec.PreservedFixRef == "" ||
+		rec.Effects[len(rec.Effects)-1].State != ReviewEffectPending {
+		return ErrReviewRecordStale
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	dispatch()
+	return nil
+}
+
 // Save atomically creates or replaces the record of rec.PR and returns what it stored,
 // with the next Revision and a fresh UpdatedAt. rec.Revision must be the
 // revision the caller read, or zero for a new record, otherwise Save fails
@@ -584,8 +637,7 @@ func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
 // damaged evidence is not overwritten. A legacy adoption also requires the
 // destination path to be absent at publication. A record's issue and branch never
 // change, its round never decreases, its round budget never grows, and
-// within a round an effect is never dropped, a confirmed effect never changes
-// and an absent one is pending again before it can be confirmed.
+// within a round an effect is never dropped and a confirmed effect never changes.
 func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	end, err := r.begin(rec.PR)
 	if err != nil {
@@ -609,6 +661,9 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 		}
 		if rec.PreviousRepairedFix != nil {
 			return ReviewRecord{}, fmt.Errorf("%w: a previous repaired fix requires an existing record", ErrReviewRecordInvalid)
+		}
+		if rec.PreservedFixRef != "" {
+			return ReviewRecord{}, fmt.Errorf("%w: a preserved fix requires an existing fix record", ErrReviewRecordInvalid)
 		}
 		if b := rec.ResumeHandoff; b != nil {
 			if b.LegacyFix == nil || rec.Phase != ReviewPhaseFix {
@@ -944,6 +999,16 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 	if err := validateReviewEffects(rec.Effects, rec.Round); err != nil {
 		return err
 	}
+	if rec.PreservedFixRef != "" {
+		if rec.Phase != ReviewPhasePush || rec.PreservedFixRef != "refs/dumb-factory/preserved/resume-fix-"+rec.FixSHA ||
+			rec.HeadSHA == rec.FixSHA || rec.Round >= rec.MaxRounds || len(rec.Effects) == 0 {
+			return errors.New("invalid preserved resume fix")
+		}
+		push := rec.Effects[len(rec.Effects)-1]
+		if push != resumeFixEffect(rec, push.State) {
+			return errors.New("the preserved resume fix needs its exact push effect")
+		}
+	}
 	if p := rec.PreviousRepairedFix; p != nil {
 		if rec.Round < 2 || rec.Escalation != nil ||
 			!validReviewSHA(p.ReviewedSHA) || !validReviewSHA(p.FixSHA) || p.FixSHA == p.ReviewedSHA ||
@@ -1029,14 +1094,18 @@ func validateLegacyResumeFix(rec ReviewRecord) error {
 		return errors.New("legacy resume fix needs a round after the fix")
 	case rec.Phase == ReviewPhaseFix && len(rec.Effects) == 0:
 		return nil
-	case rec.Phase == ReviewPhasePush && len(rec.Effects) == 1 && rec.Effects[0] == (ReviewEffect{
-		Key: "push:" + rec.HeadSHA + ":" + rec.FixSHA, Kind: ReviewEffectPush, State: ReviewEffectPending,
-		Round: rec.Round, HeadSHA: rec.HeadSHA, Target: rec.FixSHA,
-	}):
+	case rec.Phase == ReviewPhasePush && len(rec.Effects) == 1 &&
+		rec.Effects[0] == resumeFixEffect(rec, rec.Effects[0].State) &&
+		(rec.PreservedFixRef != "" || rec.Effects[0].State == ReviewEffectPending):
 		return nil
 	default:
-		return errors.New("legacy resume fix permits only its pending fix push")
+		return errors.New("legacy resume fix permits only its exact fix push")
 	}
+}
+
+func resumeFixEffect(rec ReviewRecord, state ReviewEffectState) ReviewEffect {
+	return ReviewEffect{Key: "push:" + rec.HeadSHA + ":" + rec.FixSHA, Kind: ReviewEffectPush,
+		State: state, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: rec.FixSHA}
 }
 
 func validateReviewEscalation(e ReviewEscalation) error {
@@ -1182,6 +1251,11 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 		return err
 	}
 	if next.Round != prev.Round {
+		if next.PreservedFixRef != "" || prev.PreservedFixRef != "" &&
+			(prev.Effects[len(prev.Effects)-1].State != ReviewEffectConfirmed || next.Round != prev.Round+1 ||
+				next.HeadSHA != prev.FixSHA || next.Phase != ReviewPhaseReview) {
+			return errors.New("a confirmed preserved resume fix can advance only to its next review")
+		}
 		if p := next.PreviousRepairedFix; p != nil {
 			if next.Round != prev.Round+1 || prev.Phase != ReviewPhasePush || next.Phase != ReviewPhaseReview ||
 				p.ReviewedSHA != prev.HeadSHA || p.FixSHA != prev.FixSHA {
@@ -1210,6 +1284,9 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 		}
 		return nil
 	}
+	if err := checkPreservedFixTransition(prev, next); err != nil {
+		return err
+	}
 	if !reflect.DeepEqual(prev.PreviousRepairedFix, next.PreviousRepairedFix) {
 		return errors.New("the previous repaired fix changed within the round")
 	}
@@ -1230,7 +1307,29 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 		case old.State == ReviewEffectConfirmed && (e.State != ReviewEffectConfirmed || e.CommentID != old.CommentID):
 			return errors.New("a confirmed effect changed")
 		case old.State == ReviewEffectAbsent && e.State == ReviewEffectConfirmed:
-			return errors.New("an absent effect must be pending again before it is confirmed")
+			if prev.PreservedFixRef == "" || old != resumeFixEffect(prev, ReviewEffectAbsent) {
+				return errors.New("an absent effect must be pending again before it is confirmed")
+			}
+		}
+	}
+	return nil
+}
+
+func checkPreservedFixTransition(prev, next ReviewRecord) error {
+	switch {
+	case prev.PreservedFixRef == "" && next.PreservedFixRef != "":
+		if prev.Phase != ReviewPhaseFix || prev.HeadSHA != next.HeadSHA || !sameReviewVerdict(prev.Verdict, next.Verdict) ||
+			len(next.Effects) != len(prev.Effects)+1 || !slices.Equal(prev.Effects, next.Effects[:len(prev.Effects)]) ||
+			next.Effects[len(prev.Effects)] != resumeFixEffect(next, ReviewEffectAbsent) {
+			return errors.New("a preserved fix must be saved as an undispatched result of the fix phase")
+		}
+	case prev.PreservedFixRef != "":
+		if prev.PreservedFixRef != next.PreservedFixRef || prev.HeadSHA != next.HeadSHA || prev.FixSHA != next.FixSHA ||
+			!sameReviewVerdict(prev.Verdict, next.Verdict) || len(prev.Effects) != len(next.Effects) {
+			return errors.New("the preserved fix evidence cannot change within the round")
+		}
+		if prev.Effects[len(prev.Effects)-1].State == ReviewEffectPending && next.Effects[len(next.Effects)-1].State == ReviewEffectAbsent {
+			return errors.New("a dispatched resume fix cannot become absent")
 		}
 	}
 	return nil
@@ -1278,10 +1377,12 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 		return nil
 	}
 	if after.LegacyFix != nil {
-		if prev.Phase != ReviewPhaseFix || next.Phase != ReviewPhasePush ||
+		progresses := prev.Phase == ReviewPhaseFix && next.Phase == ReviewPhasePush ||
+			prev.PreservedFixRef != "" && next.PreservedFixRef == prev.PreservedFixRef
+		if !progresses ||
 			prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
 			!sameReviewVerdict(prev.Verdict, next.Verdict) {
-			return errors.New("a legacy resume fix can only advance to its pending push")
+			return errors.New("a legacy resume fix can only advance to its exact push")
 		}
 		return nil
 	}
@@ -1301,7 +1402,8 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 			!slices.Equal(prev.Effects, next.Effects) {
 			return errors.New("resume handoff can only be adopted at the start of the recorded fix")
 		}
-	} else if prev.Phase == ReviewPhaseFix && next.Phase == ReviewPhasePush && next.Effects[len(next.Effects)-1].State != ReviewEffectPending {
+	} else if prev.Phase == ReviewPhaseFix && next.Phase == ReviewPhasePush && next.PreservedFixRef == "" &&
+		next.Effects[len(next.Effects)-1].State != ReviewEffectPending {
 		return errors.New("a new resume fix push starts pending")
 	}
 	return nil

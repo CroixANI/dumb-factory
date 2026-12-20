@@ -131,19 +131,24 @@ func TestRunRefusesCanceledContext(t *testing.T) {
 }
 
 func TestGitTimeout(t *testing.T) {
-	cases := map[string]time.Duration{
-		"fetch":  NetworkTimeout,
-		"push":   NetworkTimeout,
-		"status": DefaultTimeout,
-		"":       DefaultTimeout,
-	}
-	for arg, want := range cases {
-		var args []string
-		if arg != "" {
-			args = []string{arg, "origin"}
-		}
-		if got := GitTimeout(args...); got != want {
-			t.Errorf("GitTimeout(%q) = %s, want %s", arg, got, want)
+	for _, tc := range []struct {
+		args []string
+		want time.Duration
+	}{
+		{[]string{"fetch", "origin"}, NetworkTimeout},
+		{[]string{"push", "origin"}, NetworkTimeout},
+		{[]string{"-C", "checkout", "-c", "http.followRedirects=false", "fetch"}, NetworkTimeout},
+		{[]string{"--no-replace-objects", "--no-lazy-fetch", "-c", "core.hooksPath=hooks", "push"}, NetworkTimeout},
+		{[]string{"-C", "push", "-c", "fetch", "status"}, DefaultTimeout},
+		{[]string{"--no-lazy-fetch", "-c", "core.hooksPath=push", "hook", "run", "pre-push"}, DefaultTimeout},
+		{[]string{"-c", "remote.push.url=fetch", "ls-remote", "--get-url", "push"}, DefaultTimeout},
+		{[]string{"status", "push", "fetch"}, DefaultTimeout},
+		{[]string{"-c", "push"}, DefaultTimeout},
+		{[]string{"--version", "push"}, DefaultTimeout},
+		{nil, DefaultTimeout},
+	} {
+		if got := GitTimeout(tc.args...); got != tc.want {
+			t.Errorf("GitTimeout(%q) = %s, want %s", tc.args, got, tc.want)
 		}
 	}
 }

@@ -68,7 +68,7 @@ type ResumeRecordStore interface {
 //   - Fix of the verdict phase (request_changes with an exact posted review)
 //     or of the fix phase: StepStarted saves the fix phase
 //     (the ordinary fixStarted), which decides the same step. StepDone saves
-//     the push phase with the exact fix commit as FixSHA and the pending push
+//     the push phase with the exact fix commit and its ref, and the unsent push
 //     effect of that commit over the head, so a restart decides ResumeActionPushFix
 //     and finds the commit under refs/dumb-factory/preserved/resume-fix-<sha>
 //     without running the coder again. Under a proven record-backed technical
@@ -80,7 +80,7 @@ type ResumeRecordStore interface {
 //     handoff: StepStarted revalidates the original pair and creates the fix
 //     record only if missing. The record carries that evidence independently
 //     of ordinary effects. Once adopted, the same fix can be reauthorized and
-//     StepDone saves its pending push as for a record-backed fix.
+//     StepDone saves its unsent push as for a record-backed fix.
 //   - Same-round Review after conflict repair: a fresh decision verifies the
 //     exact landed tip and earlier review comments. StepStarted advances to
 //     that tip, clears any superseded approval and confirms a pending repair
@@ -225,6 +225,9 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		return unsupported("the action is not a local fix or review")
 	case d.RecordedMax != rec.MaxRounds || d.MaxRounds > rec.MaxRounds || d.Round > d.MaxRounds:
 		return unsupported("the budget of the decision is not the one of the record")
+	case rec.PreservedFixRef != "" &&
+		(len(rec.Effects) == 0 || rec.Effects[len(rec.Effects)-1].State != store.ReviewEffectConfirmed):
+		return unsupported("the preserved fix push needs confirmation before review")
 	}
 	if b := rec.ResumeHandoff; b != nil && b.LegacyFix != nil {
 		return checkpointLegacyReviewRow(d, rec)
@@ -528,7 +531,7 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 			b.LandedFix = landed
 		}
 		rec.HeadSHA, rec.Round, rec.Phase = d.HeadSHA, d.Round, store.ReviewPhaseReview
-		rec.Verdict, rec.FixSHA, rec.Effects = nil, "", nil
+		rec.Verdict, rec.FixSHA, rec.PreservedFixRef, rec.Effects = nil, "", "", nil
 		rec.Escalation = nil
 	case d.Action == ResumeActionReview && rec.HeadSHA != d.HeadSHA && hasRecordedPush(rec):
 		if err := c.revalidate(ctx); err != nil {
@@ -626,8 +629,9 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 	}
 	if d.Action == ResumeActionFix {
 		rec.Phase, rec.FixSHA = store.ReviewPhasePush, fix
+		rec.PreservedFixRef = r.PreservedRef
 		rec.Effects = append(rec.Effects, store.ReviewEffect{
-			Key: pushKey(rec.HeadSHA, fix), Kind: store.ReviewEffectPush, State: store.ReviewEffectPending, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: fix,
+			Key: pushKey(rec.HeadSHA, fix), Kind: store.ReviewEffectPush, State: store.ReviewEffectAbsent, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: fix,
 		})
 		return c.save(ctx, rec)
 	}
