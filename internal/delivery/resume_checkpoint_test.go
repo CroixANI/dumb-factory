@@ -584,9 +584,12 @@ func TestResumeCheckpointRefusesUnsupportedRowsBeforeAnyWrite(t *testing.T) {
 		action ResumeAction
 	}{
 		"legacy #116 comments, no record": {func(*testing.T) ResumeInput { return authLegacy(handoffHead, "feat/issue-3-x", 3) }, ResumeActionFix},
-		"fix under the hold label": {func(t *testing.T) ResumeInput {
+		"fix under the hold label with an extra effect": {func(t *testing.T) ResumeInput {
 			in := atFix(t)
 			holdFor(t, fixFailed)(&in)
+			in.Record.Effects = append(in.Record.Effects, commentEffect(t,
+				ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: decB, Round: 1, Kind: ReviewMarkerReview},
+				store.ReviewEffectConfirmed, "IC_3"))
 			return in
 		}, ResumeActionFix},
 		"review comment found but not confirmed by the record": {func(t *testing.T) ResumeInput {

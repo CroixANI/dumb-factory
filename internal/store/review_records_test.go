@@ -72,6 +72,68 @@ func mustSave(t *testing.T, recs *ReviewRecords, rec ReviewRecord) ReviewRecord 
 	return got
 }
 
+func TestReviewResumeHandoffIsAdoptedAndImmutable(t *testing.T) {
+	_, recs := openRecords(t, t.TempDir(), "o", "r")
+	rec := baseRecord(7)
+	rec.Phase, rec.Verdict, rec.Coverage = ReviewPhaseFix, requestChanges(), ReviewCoverageIntentsV1
+	rec.Escalation = &ReviewEscalation{Kind: ReviewEscalationTechnical, Reason: "fix failed"}
+	rec.Effects = []ReviewEffect{
+		{Key: "review", Kind: ReviewEffectComment, State: ReviewEffectConfirmed, Round: 1, HeadSHA: testSHA1, CommentID: "IC_1"},
+		{Key: "escalation", Kind: ReviewEffectComment, State: ReviewEffectConfirmed, Round: 1, HeadSHA: testSHA1, CommentID: "IC_2"},
+		{Key: "label", Kind: ReviewEffectLabel, State: ReviewEffectConfirmed, Round: 1, HeadSHA: testSHA1, Target: "automation-stopped"},
+	}
+	binding := ReviewResumeHandoff{EscalationCommentID: "IC_2", LabelEventID: "LE_1"}
+	rec.ResumeHandoff = &binding
+	invalid := func(rec ReviewRecord) {
+		t.Helper()
+		if _, err := recs.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+			t.Fatalf("Save = %v, want invalid record", err)
+		}
+	}
+	invalid(rec)
+	rec.ResumeHandoff = nil
+	rec = mustSave(t, recs, rec)
+	rec.ResumeHandoff = &binding
+	toPush := func(rec ReviewRecord) ReviewRecord {
+		rec.Phase, rec.FixSHA = ReviewPhasePush, testSHA2
+		rec.Effects = append(rec.Effects, ReviewEffect{Key: "push", Kind: ReviewEffectPush, State: ReviewEffectPending,
+			Round: 1, HeadSHA: testSHA1, Target: testSHA2})
+		return rec
+	}
+	invalid(toPush(rec))
+	rec = mustSave(t, recs, rec)
+	binding.LabelEventID = "LE_other"
+	if got := rec.ResumeHandoff.LabelEventID; got != "LE_1" {
+		t.Errorf("saved binding aliases its input: %q", got)
+	}
+	for _, change := range []func(*ReviewRecord){
+		func(r *ReviewRecord) { r.ResumeHandoff.LabelEventID = "LE_other" },
+		func(r *ReviewRecord) { r.ResumeHandoff.EscalationCommentID = "IC_other" },
+		func(r *ReviewRecord) { r.ResumeHandoff = nil },
+		func(r *ReviewRecord) { r.Verdict.Summary = "different verdict" },
+		func(r *ReviewRecord) { r.MaxRounds-- },
+		func(r *ReviewRecord) {
+			r.Round++
+			for i := range r.Effects {
+				r.Effects[i].Round = r.Round
+			}
+		},
+	} {
+		changed := cloneReviewRecord(rec)
+		change(&changed)
+		invalid(changed)
+	}
+	push := toPush(rec)
+	push.Effects[3].State = ReviewEffectConfirmed
+	invalid(push)
+	push.Effects[3].State = ReviewEffectPending
+	push = mustSave(t, recs, push)
+	got, err := recs.Load(push.PR)
+	if err != nil || !reflect.DeepEqual(got, push) {
+		t.Fatalf("Load = %+v, %v, want %+v", got, err, push)
+	}
+}
+
 func recordFile(l *RepoLock, pr int) string {
 	return filepath.Join(filepath.Dir(l.Path()), ReviewRecordsDirName, fmt.Sprintf("pr-%d.json", pr))
 }

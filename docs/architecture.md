@@ -267,6 +267,12 @@ The factory preserves manual `needs-human-review` labels. Automatic assignment i
 
 After escalation the worker removes its worktree and releases the slot **without** a failure cooldown and without waiting for merge: the open Draft PR still claims `#N`, so the issue is not picked up again until a human resolves it. Canceling the context (`SIGINT`/`SIGTERM`) stops the loop without escalating.
 
+#### Resuming a fix after a technical stop
+
+The local resume checkpoint can adopt a covered `request_changes` record with a confirmed review comment, escalation comment and `automation-stopped` attach. `StepStarted` revalidates the handoff and atomically saves the fix phase and an optional `resume_handoff` field with the escalation comment ID and label event ID. The store binds those IDs to the original head, round, verdict and effects through the existing record revision check. Older records load with the field unset.
+
+`StepDone` appends the pending push intent for the verified fix retained under `refs/dumb-factory/preserved/resume-fix-<sha>`. A fresh decision re-proves the original handoff and matches both IDs. It selects `PushFix` at the original head or `Review` for the next round at the exact fix SHA. A pending push remains an unknown outcome until reconciled. The next-round checkpoint refuses while it would have to discard the original handoff. This library path stops at the local checkpoint and decision.
+
 ### Conflict Recovery During Publication and Merge Waiting
 
 Parallel branches start from the same `origin/main`, so one merged PR can make another conflict (for example two tasks marking adjacent OpenSpec checkboxes complete, as in PRs #68 and #70). The host checks and repairs this itself (`internal/delivery/conflict.go`, `merge_monitor.go`, `conflict_resume.go`, with the local Git checks in `internal/git/merge.go` and `internal/git/resolution.go`):

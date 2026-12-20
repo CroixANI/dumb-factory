@@ -210,6 +210,12 @@ func ProveTechnicalHandoff(in HandoffInput) (HandoffProof, error) {
 	if proof.LabelEventID, err = handoffLabelEvent(in.History, ev.Viewer, label, proof.EscalationCommentID, at); err != nil {
 		return HandoffProof{}, err
 	}
+	if in.Record != nil && in.Record.ResumeHandoff != nil {
+		b := in.Record.ResumeHandoff
+		if proof.EscalationCommentID != b.EscalationCommentID || proof.LabelEventID != b.LabelEventID {
+			return HandoffProof{}, handoffRefuse(HandoffRefusedEvidence, "the escalation comment or label event differs from the original resume handoff")
+		}
+	}
 	return proof, nil
 }
 

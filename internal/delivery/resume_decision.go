@@ -181,21 +181,14 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 	var proof *HandoffProof
 	switch {
 	case label != "":
-		pc, ph, pr := c, in.History, rec
-		if rec != nil && !strings.EqualFold(rec.HeadSHA, c.Head) {
-			var err error
-			if pc, ph, pr, err = escalationHead(in, *rec); err != nil {
-				return ResumeDecision{}, err
-			}
-		}
-		p, err := ProveTechnicalHandoff(HandoffInput{Candidate: pc, History: ph, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds, Record: pr})
+		p, err := resumeHandoffProof(in, label, rec)
 		if err != nil {
-			return ResumeDecision{}, &ResumeRefusal{Code: ResumeRefusedHandoff, Detail: "the hold label is not proven to be the automatic technical handoff", Err: err}
+			return ResumeDecision{}, err
 		}
 		proof = &p
 	case rec == nil:
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedNoStep, "no review record and no hold label: nothing shows an interrupted automated review")
-	case rec.Escalation != nil:
+	case rec.Escalation != nil || rec.ResumeHandoff != nil:
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedHandoff, "the record escalated but no hold label is on the pull request")
 	}
 
@@ -220,6 +213,83 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 	}
 	d.Handoff = proof
 	return d, nil
+}
+
+func resumeHandoffProof(in ResumeInput, label string, rec *store.ReviewRecord) (HandoffProof, error) {
+	c, h, proofRecord := in.Candidate, in.History, rec
+	if rec != nil {
+		b := rec.ResumeHandoff
+		if b != nil && !technicalHandoffFix(*rec, b.EscalationCommentID) {
+			return HandoffProof{}, resumeRefuse(ResumeRefusedRecord, "the record does not hold the original technical handoff and its exact resume fix intent")
+		}
+		switch {
+		case !strings.EqualFold(rec.HeadSHA, c.Head):
+			var err error
+			if c, h, proofRecord, err = escalationHead(in, *rec); err != nil {
+				return HandoffProof{}, err
+			}
+		case b != nil && rec.Phase == store.ReviewPhasePush:
+			// Prove the original stop without the intent that StepDone added.
+			// recordDecision still sees the full record and treats the push
+			// as pending until its exact target is observed.
+			original := *rec
+			original.Effects = rec.Effects[:3]
+			proofRecord = &original
+		}
+	}
+	p, err := ProveTechnicalHandoff(HandoffInput{Candidate: c, History: h, Label: label, ConfiguredMaxRounds: in.ConfiguredMaxRounds, Record: proofRecord})
+	if err != nil {
+		return HandoffProof{}, &ResumeRefusal{Code: ResumeRefusedHandoff, Detail: "the hold label is not proven to be the automatic technical handoff", Err: err}
+	}
+	return p, nil
+}
+
+// technicalHandoffFix recognizes the ordinary writer's confirmed review,
+// escalation and label, followed only by the exact push that a resumed fix
+// may add. The markers and comment bodies are also checked against fresh
+// history by ProveTechnicalHandoff and reviewPublished.
+func technicalHandoffFix(rec store.ReviewRecord, escalationID string) bool {
+	if rec.Verdict == nil || rec.Verdict.Verdict != store.ReviewVerdictRequestChanges ||
+		rec.Escalation == nil || escalationID == "" ||
+		rec.ResumeHandoff != nil && rec.Phase == store.ReviewPhaseVerdict {
+		return false
+	}
+	switch rec.Phase {
+	case store.ReviewPhaseVerdict, store.ReviewPhaseFix:
+		if len(rec.Effects) != 3 || rec.FixSHA != "" {
+			return false
+		}
+	case store.ReviewPhasePush:
+		if len(rec.Effects) != 4 || !git.IsCommitID(rec.FixSHA) || rec.FixSHA == rec.HeadSHA {
+			return false
+		}
+		push := rec.Effects[3]
+		if push.State != store.ReviewEffectPending && push.State != store.ReviewEffectConfirmed ||
+			push != (store.ReviewEffect{Key: pushKey(rec.HeadSHA, rec.FixSHA), Kind: store.ReviewEffectPush,
+				State: push.State, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: rec.FixSHA}) {
+			return false
+		}
+	default:
+		return false
+	}
+	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
+	reviewKey, err := m.Key()
+	if err != nil {
+		return false
+	}
+	m.Kind = ReviewMarkerEscalation
+	escalationKey, err := m.Key()
+	if err != nil {
+		return false
+	}
+	reviewID := rec.Effects[0].CommentID
+	return reviewID != "" && reviewID != escalationID &&
+		rec.Effects[0] == (store.ReviewEffect{Key: reviewKey, Kind: store.ReviewEffectComment,
+			State: store.ReviewEffectConfirmed, Round: rec.Round, HeadSHA: rec.HeadSHA, CommentID: reviewID}) &&
+		rec.Effects[1] == (store.ReviewEffect{Key: escalationKey, Kind: store.ReviewEffectComment,
+			State: store.ReviewEffectConfirmed, Round: rec.Round, HeadSHA: rec.HeadSHA, CommentID: escalationID}) &&
+		rec.Effects[2] == (store.ReviewEffect{Key: labelKey(rec.HeadSHA, automationStoppedLabel), Kind: store.ReviewEffectLabel,
+			State: store.ReviewEffectConfirmed, Round: rec.Round, HeadSHA: rec.HeadSHA, Target: automationStoppedLabel})
 }
 
 // escalationHead returns the evidence of a handoff at the head of its

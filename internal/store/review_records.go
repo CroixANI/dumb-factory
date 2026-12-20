@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -277,6 +278,14 @@ type ReviewEscalation struct {
 	Reason string               `json:"reason"`
 }
 
+// ReviewResumeHandoff binds a resumed fix to the original technical stop.
+// The record's head, round, verdict and escalation and its confirmed effects
+// remain the context for these opaque GitHub IDs.
+type ReviewResumeHandoff struct {
+	EscalationCommentID string `json:"escalation_comment_id"`
+	LabelEventID        string `json:"label_event_id"`
+}
+
 // ReviewFinding is one structured finding of a validated verdict.
 type ReviewFinding struct {
 	File     string `json:"file,omitempty"`
@@ -350,6 +359,9 @@ type ReviewRecord struct {
 	// fixed within the round: a later save keeps it, and the next round starts
 	// without one.
 	Escalation *ReviewEscalation `json:"escalation,omitempty"`
+	// ResumeHandoff is set when a local fix adopts a proven technical stop.
+	// Each later decision must reprove it from fresh GitHub evidence.
+	ResumeHandoff *ReviewResumeHandoff `json:"resume_handoff,omitempty"`
 	// Coverage is the writer's claim about its records; see ReviewCoverage. It
 	// only ever lapses.
 	Coverage ReviewCoverage `json:"coverage,omitempty"`
@@ -555,6 +567,9 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	case errors.Is(err, ErrReviewRecordMissing):
 		if rec.Revision != 0 {
 			return ReviewRecord{}, fmt.Errorf("%w: no record exists for revision %d", ErrReviewRecordStale, rec.Revision)
+		}
+		if rec.ResumeHandoff != nil {
+			return ReviewRecord{}, fmt.Errorf("%w: a resume handoff requires an existing record", ErrReviewRecordInvalid)
 		}
 		release, rerr := r.reserve(rec.PR)
 		if rerr != nil {
@@ -866,7 +881,51 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 			return err
 		}
 	}
-	return validateReviewEffects(rec.Effects, rec.Round)
+	if err := validateReviewEffects(rec.Effects, rec.Round); err != nil {
+		return err
+	}
+	return validateReviewResumeHandoff(rec)
+}
+
+func validateReviewResumeHandoff(rec ReviewRecord) error {
+	b := rec.ResumeHandoff
+	if b == nil {
+		return nil
+	}
+	if rec.Escalation == nil || rec.Escalation.Kind != ReviewEscalationTechnical ||
+		rec.Phase != ReviewPhaseFix && rec.Phase != ReviewPhasePush || rec.Round >= rec.MaxRounds {
+		return errors.New("resume handoff requires a technical escalation and a fix with a round left")
+	}
+	for _, id := range []string{b.EscalationCommentID, b.LabelEventID} {
+		if id == "" || len(id) > maxReviewTokenBytes || !validReviewToken(id) {
+			return errors.New("resume handoff ID is empty, too long or has unsupported characters")
+		}
+	}
+	n := 3
+	if rec.Phase == ReviewPhasePush {
+		n++
+	}
+	if len(rec.Effects) != n {
+		return errors.New("resume handoff requires the original comments and label, and only its fix push in the push phase")
+	}
+	review, escalation, label := rec.Effects[0], rec.Effects[1], rec.Effects[2]
+	for _, e := range rec.Effects[:3] {
+		if e.HeadSHA != rec.HeadSHA || e.State != ReviewEffectConfirmed {
+			return errors.New("resume handoff requires confirmed effects at the original head")
+		}
+	}
+	if review.Kind != ReviewEffectComment || escalation.Kind != ReviewEffectComment ||
+		review.CommentID == b.EscalationCommentID || escalation.CommentID != b.EscalationCommentID ||
+		label.Kind != ReviewEffectLabel || label.Target != "automation-stopped" {
+		return errors.New("resume handoff effects do not match the original stop")
+	}
+	if rec.Phase == ReviewPhasePush {
+		push := rec.Effects[3]
+		if push.Kind != ReviewEffectPush || push.HeadSHA != rec.HeadSHA || push.Target != rec.FixSHA || push.State == ReviewEffectAbsent {
+			return errors.New("resume handoff push does not match the intended fix")
+		}
+	}
+	return nil
 }
 
 func validateReviewEscalation(e ReviewEscalation) error {
@@ -1008,6 +1067,9 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 	case next.Coverage != prev.Coverage && (prev.Coverage != ReviewCoverageIntentsV1 || next.Coverage != ReviewCoverageLapsed):
 		return errors.New("coverage can only lapse")
 	}
+	if err := checkReviewResumeHandoffTransition(prev, next); err != nil {
+		return err
+	}
 	if next.Round != prev.Round {
 		return nil
 	}
@@ -1034,6 +1096,31 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 	return nil
 }
 
+func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
+	if prev.ResumeHandoff == nil && next.ResumeHandoff == nil {
+		return nil
+	}
+	if prev.ResumeHandoff != nil && (next.ResumeHandoff == nil || *prev.ResumeHandoff != *next.ResumeHandoff) {
+		return errors.New("resume handoff binding cannot change")
+	}
+	if prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
+		prev.Verdict == nil || next.Verdict == nil || prev.Verdict.Verdict != next.Verdict.Verdict ||
+		prev.Verdict.Provider != next.Verdict.Provider || prev.Verdict.Model != next.Verdict.Model ||
+		prev.Verdict.Summary != next.Verdict.Summary || !slices.Equal(prev.Verdict.Findings, next.Verdict.Findings) {
+		return errors.New("resume handoff must keep the original head, round, budget and verdict")
+	}
+	if prev.ResumeHandoff == nil {
+		if next.Phase != ReviewPhaseFix || prev.Phase != ReviewPhaseVerdict && prev.Phase != ReviewPhaseFix ||
+			prev.Escalation == nil || !prev.ReconciliationCandidate() || !next.ReconciliationCandidate() ||
+			!slices.Equal(prev.Effects, next.Effects) {
+			return errors.New("resume handoff can only be adopted at the start of the recorded fix")
+		}
+	} else if prev.Phase == ReviewPhaseFix && next.Phase == ReviewPhasePush && next.Effects[3].State != ReviewEffectPending {
+		return errors.New("a new resume fix push starts pending")
+	}
+	return nil
+}
+
 func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 	if rec.Verdict != nil {
 		v := *rec.Verdict
@@ -1044,6 +1131,10 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 	if rec.Escalation != nil {
 		e := *rec.Escalation
 		rec.Escalation = &e
+	}
+	if rec.ResumeHandoff != nil {
+		b := *rec.ResumeHandoff
+		rec.ResumeHandoff = &b
 	}
 	return rec
 }
