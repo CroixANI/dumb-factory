@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -64,7 +65,8 @@ func (f *resumeReviewFixture) reopen(t *testing.T) {
 			return f.gh.run(ctx, args...)
 		}
 		f.posts.Add(1)
-		if !slices.Equal(args, []string{"pr", "comment", testPRURL, "--repo", "o/r", "--body", f.body}) {
+		url := fmt.Sprintf("https://github.com/%s/pull/%d", f.target.Repo, f.target.PR)
+		if !slices.Equal(args, []string{"pr", "comment", url, "--repo", f.target.Repo, "--body", f.body}) {
 			f.t.Errorf("unexpected comment command: %v", args)
 		}
 		return "", f.post(ctx, args[len(args)-1])
