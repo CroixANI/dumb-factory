@@ -177,9 +177,20 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 
 	waitFor(t, "shared pause", func() bool { return pc.Status("claude").Paused })
 	waitFor(t, "both slots asleep", func() bool { return clock.timerCount() == 2 })
-	// One slot's history shows the pause before recovery.
-	if snap := env.tele.w.Snapshot(); len(snap.Active) != 2 {
-		t.Fatalf("active runs during the pause = %d, want 2 (a pause never ends a run)", len(snap.Active))
+	// The pause event is queued after both runs begin. Wait for the writer to
+	// publish it while the fake clock still holds both slots in the pause.
+	var pauseSnapshot *store.Snapshot
+	waitFor(t, "pause in telemetry snapshot", func() bool {
+		pauseSnapshot = env.w.Snapshot()
+		for _, ev := range pauseSnapshot.Providers {
+			if ev.Provider == "claude" && ev.Kind == runner.PauseEventPaused {
+				return true
+			}
+		}
+		return false
+	})
+	if len(pauseSnapshot.Active) != 2 {
+		t.Fatalf("active runs during the pause = %d, want 2 (a pause never ends a run)", len(pauseSnapshot.Active))
 	}
 	h.setMode("ok")
 	clock.advance(reset)
