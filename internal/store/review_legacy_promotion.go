@@ -67,6 +67,12 @@ func checkLegacyPromotionTransition(prev, next ReviewRecord) error {
 // ownership and the exact record revision. The caller supplies the bounded
 // revalidation and write for that phase. Callbacks must not use the store.
 func (r *ReviewRecords) DispatchLegacyPromotion(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func()) (ReviewRecord, error) {
+	return r.dispatchPromotion(ctx, want, revalidate, dispatch, false)
+}
+
+// Both promotion paths share the ownership, revision and pre-send checks.
+// The journal transition depends on whether there is a hold to clean up.
+func (r *ReviewRecords) dispatchPromotion(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func(), unheld bool) (ReviewRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return ReviewRecord{}, err
 	}
@@ -80,8 +86,12 @@ func (r *ReviewRecords) DispatchLegacyPromotion(ctx context.Context, want Review
 		return ReviewRecord{}, err
 	}
 	p := rec.LegacyPromotion
-	if !reflect.DeepEqual(rec, want) || !rec.HasConfirmedLegacyApproval() ||
-		p != nil && (p.RemovalEventID == "" || p.ReadyAt != nil) {
+	switch {
+	case !reflect.DeepEqual(rec, want):
+		return ReviewRecord{}, ErrReviewRecordStale
+	case unheld && (!rec.HasConfirmedUnheldApproval() || rec.UnheldReadyAt != nil):
+		return ReviewRecord{}, ErrReviewRecordStale
+	case !unheld && (!rec.HasConfirmedLegacyApproval() || p != nil && (p.RemovalEventID == "" || p.ReadyAt != nil)):
 		return ReviewRecord{}, ErrReviewRecordStale
 	}
 	if err := revalidate(); err != nil {
@@ -94,14 +104,19 @@ func (r *ReviewRecords) DispatchLegacyPromotion(ctx context.Context, want Review
 		return ReviewRecord{}, err
 	}
 	at := r.now().UTC()
-	if p == nil {
+	effect := "legacy promotion"
+	switch {
+	case unheld:
+		rec.UnheldReadyAt = &at
+		effect = "unheld Ready"
+	case p == nil:
 		rec.LegacyPromotion = &ReviewLegacyPromotion{RemoveAt: at}
-	} else {
+	default:
 		p.ReadyAt = &at
 	}
-	pending, err := r.save(rec)
+	pending, err := r.save(rec, unheld)
 	if err != nil {
-		return ReviewRecord{}, fmt.Errorf("save legacy promotion intent: %w", err)
+		return ReviewRecord{}, fmt.Errorf("save %s intent: %w", effect, err)
 	}
 	if err := ctx.Err(); err != nil {
 		return ReviewRecord{}, err
