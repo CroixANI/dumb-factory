@@ -81,11 +81,10 @@ func (e PREligibilityEvidence) HasLabel(label string) bool {
 	return false
 }
 
-const eligibilityQuery = `query($owner: String!, $repo: String!, $number: Int!) {
-  viewer { __typename login }
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      number url state isDraft baseRefName headRefName headRefOid isCrossRepository
+// eligibilityPRFields is the selection of one pull request that
+// FetchPREligibilityEvidence reads; the closing read of FetchPRClosingEvidence
+// selects the same fields, so both decode through decodeEligibility.
+const eligibilityPRFields = `number url state isDraft baseRefName headRefName headRefOid isCrossRepository
       headRepository { nameWithOwner }
       author { __typename login }
       mergeable
@@ -103,7 +102,13 @@ const eligibilityQuery = `query($owner: String!, $repo: String!, $number: Int!) 
         totalCount
         pageInfo { hasNextPage }
         nodes { state author { __typename login } }
-      }
+      }`
+
+const eligibilityQuery = `query($owner: String!, $repo: String!, $number: Int!) {
+  viewer { __typename login }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      ` + eligibilityPRFields + `
     }
   }
 }`
