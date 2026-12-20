@@ -105,13 +105,13 @@ func (a *ResumeEvidenceAuthorizer) dispatchReviewComment(ctx context.Context, az
 	if err != nil {
 		return store.ReviewRecord{}, nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
-	defer cancel()
 	var postErr error
 	pending, err := records.DispatchReviewComment(ctx, az.Record, key, func() error {
 		// The guard already loaded and compared this record while holding its
 		// lock. Reuse it as input to the usual fresh evidence and decision path.
-		fresh, err := a.authorize(ctx, false, func(int) (store.ReviewRecord, error) { return az.Record, nil })
+		readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
+		defer cancel()
+		fresh, err := a.authorize(readCtx, false, func(int) (store.ReviewRecord, error) { return az.Record, nil })
 		if err != nil {
 			return err
 		}
@@ -119,7 +119,11 @@ func (a *ResumeEvidenceAuthorizer) dispatchReviewComment(ctx context.Context, az
 			return ErrResumeRecordChanged
 		}
 		return nil
-	}, func() { postErr = writer.PostPRCommentOnce(ctx, a.target.Repo, az.PRURL, body) })
+	}, func() {
+		postCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
+		defer cancel()
+		postErr = writer.PostPRCommentOnce(postCtx, a.target.Repo, az.PRURL, body)
+	})
 	return pending, postErr, err
 }
 

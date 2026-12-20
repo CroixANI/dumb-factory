@@ -114,14 +114,14 @@ func carriedRepairReviews(in ResumeInput, rec store.ReviewRecord) (github.PRComm
 }
 
 // repairedFixEffects splits a round at its actionable review. Only confirmed
-// repairs can precede it. A Developer push, then any following repairs, must
-// follow it in order. The returned effects incorporate only exact readbacks:
-// the actionable comment and, at the final remote tip, the last pending push.
+// repairs can precede it. For a pushed fix, its Developer push and any
+// following repairs must follow the review in order. The returned effects
+// incorporate only exact readbacks of the comment and the last pending push.
 func repairedFixEffects(rec store.ReviewRecord, head, reviewID string) ([]store.ReviewEffect, int, error) {
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 	key, err := m.Key()
 	if err != nil || reviewID == "" || rec.Escalation != nil || rec.ResumeHandoff != nil {
-		return nil, 0, resumeRefuse(ResumeRefusedRecord, "the repaired fix needs an unheld round with an exact review comment")
+		return nil, 0, resumeRefuse(ResumeRefusedRecord, "the repaired round needs an unheld record with an exact review comment")
 	}
 	effects := slices.Clone(rec.Effects)
 	i := slices.IndexFunc(effects, func(e store.ReviewEffect) bool { return e.Key == key })
@@ -137,7 +137,7 @@ func repairedFixEffects(rec store.ReviewRecord, head, reviewID string) ([]store.
 	case i >= 0 && rec.Phase == store.ReviewPhaseVerdict && effects[i] == pending:
 		effects[i] = confirmed
 	default:
-		return nil, 0, resumeRefuse(ResumeRefusedUnsettled, "the repaired fix does not hold the exact actionable comment")
+		return nil, 0, resumeRefuse(ResumeRefusedUnsettled, "the repaired round does not hold the exact actionable comment")
 	}
 	before := repairPrefix(rec, effects[:i])
 	if _, err := repairedReviewIntent(before, rec.HeadSHA); err != nil {
@@ -146,7 +146,7 @@ func repairedFixEffects(rec store.ReviewRecord, head, reviewID string) ([]store.
 	after := effects[i+1:]
 	if rec.Phase != store.ReviewPhasePush {
 		if len(after) != 0 || rec.FixSHA != "" {
-			return nil, 0, resumeRefuse(ResumeRefusedRecord, "the repaired fix has effects after its review comment")
+			return nil, 0, resumeRefuse(ResumeRefusedRecord, "the repaired round has effects after its review comment")
 		}
 		return effects, i, nil
 	}
@@ -226,7 +226,7 @@ func repairedHandoffRecord(rec store.ReviewRecord, escalationID string) (store.R
 	return projected, nil
 }
 
-func checkRepairedReviewHandoff(in ResumeInput, rec store.ReviewRecord, escalation string) error {
+func checkUnreviewedRepairHistory(in ResumeInput, rec store.ReviewRecord, escalation string) error {
 	if _, err := repairedReviewIntent(rec, rec.HeadSHA); err != nil {
 		return err
 	}

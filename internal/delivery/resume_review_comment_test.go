@@ -19,9 +19,11 @@ import (
 
 type resumeReviewFixture struct {
 	*authEnv
-	body  string
-	posts atomic.Int32
-	post  func(context.Context, string) error
+	target ResumeTarget
+	body   string
+	posts  atomic.Int32
+	onRead func(context.Context)
+	post   func(context.Context, string) error
 }
 
 func newResumeReviewFixture(t *testing.T, res *runner.ReviewResult) *resumeReviewFixture {
@@ -33,10 +35,16 @@ func newResumeReviewFixture(t *testing.T, res *runner.ReviewResult) *resumeRevie
 	if got := rl.run(ctx); got != reviewCanceled || len(w.posts) != 0 {
 		t.Fatalf("ordinary writer outcome = %v, posts = %d", got, len(w.posts))
 	}
+	return resumeReviewFromOrdinary(t, rl, w, res, 0)
+}
+
+func resumeReviewFromOrdinary(t *testing.T, rl *recordedLoop, w *commentWorld, res *runner.ReviewResult, headIndex int) *resumeReviewFixture {
+	t.Helper()
 	in := loopResume(t, rl, w, "")
 	f := &resumeReviewFixture{
 		authEnv: &authEnv{t: t, gh: newAuthGH(t, in), cfg: authConfig(2), lock: rl.lock, recs: rl.recs},
-		body:    markedVisible(t, visibleReview(1, 3, 0, res), roundMarker(ReviewMarkerReview, 1, 0)),
+		target:  ResumeTarget{Repo: "o/r", PR: 9, Head: in.Candidate.Head},
+		body:    markedVisible(t, visibleReview(1, 3, headIndex, res), roundMarker(ReviewMarkerReview, 1, headIndex)),
 	}
 	// The current reviewer settings differ from those in the stored verdict.
 	f.cfg.Reviewer.Model = "replacement-model"
@@ -50,6 +58,9 @@ func (f *resumeReviewFixture) reopen(t *testing.T) {
 	reopenLegacyRecords(t, f.authEnv)
 	client := github.NewClient(func(ctx context.Context, args ...string) (string, error) {
 		if !slices.Equal(args[:min(2, len(args))], []string{"pr", "comment"}) {
+			if f.onRead != nil {
+				f.onRead(ctx)
+			}
 			return f.gh.run(ctx, args...)
 		}
 		f.posts.Add(1)
@@ -59,7 +70,7 @@ func (f *resumeReviewFixture) reopen(t *testing.T) {
 		return "", f.post(ctx, args[len(args)-1])
 	})
 	var err error
-	f.auth, err = NewResumeEvidenceAuthorizer(f.cfg, client, f.recs, ResumeTarget{Repo: "o/r", PR: 9, Head: publishedSHA(0)})
+	f.auth, err = NewResumeEvidenceAuthorizer(f.cfg, client, f.recs, f.target)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +78,12 @@ func (f *resumeReviewFixture) reopen(t *testing.T) {
 
 func (f *resumeReviewFixture) land(body string) {
 	f.gh.set(func(g *authGH) {
-		g.comments = append(g.comments, legacyComment(len(g.comments)+1, g.viewer, body))
+		n := len(g.comments)
+		comment := legacyComment(n+1, g.viewer, body)
+		if n > 0 {
+			comment.CreatedAt = g.comments[n-1].CreatedAt.Add(time.Second)
+		}
+		g.comments = append(g.comments, comment)
 	})
 }
 
@@ -170,6 +186,109 @@ func TestResumeReviewCommentRestartAfterUncertainCall(t *testing.T) {
 			}
 			f.record(t, store.ReviewEffectConfirmed, "IC_1")
 		})
+	}
+}
+
+func TestResumeReviewCommentReprovesCarriedRepairs(t *testing.T) {
+	escalation := markedVisible(t, "Earlier technical stop", roundMarker(ReviewMarkerEscalation, 1, 0))
+	for _, tc := range []struct {
+		name   string
+		change func(*authGH)
+		code   ResumeRefusalCode
+	}{
+		{name: "intact"},
+		{"deleted predecessor", func(g *authGH) { g.comments = g.comments[1:] }, ResumeRefusedUnsettled},
+		{"competing predecessor", func(g *authGH) {
+			comment := legacyComment(len(g.comments)+1, mallory, g.comments[0].Body)
+			comment.CreatedAt = g.comments[len(g.comments)-1].CreatedAt.Add(time.Second)
+			g.comments = append(g.comments, comment)
+		}, ResumeRefusedUnsettled},
+		{"escalated predecessor", func(g *authGH) {
+			comment := legacyComment(len(g.comments)+1, g.viewer, escalation)
+			comment.CreatedAt = g.comments[len(g.comments)-1].CreatedAt.Add(time.Second)
+			g.comments = append(g.comments, comment)
+		}, ResumeRefusedUnsettled},
+		{"edited approval", func(g *authGH) {
+			g.comments[1].Edited = true
+			g.comments[1].LastEditedAt = g.comments[1].CreatedAt.Add(time.Second)
+		}, ResumeRefusedUnsettled},
+		{"new hold", func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) }, ResumeRefusedHandoff},
+	} {
+		for _, pending := range []bool{false, true} {
+			if tc.name == "edited approval" && !pending {
+				continue
+			}
+			mode := "before dispatch"
+			if pending {
+				mode = "pending on restart"
+			}
+			t.Run(tc.name+"/"+mode, func(t *testing.T) {
+				rl, w := ordinaryRepairedApprovalBeforeComment(t, "")
+				f := resumeReviewFromOrdinary(t, rl, w, approve(), 1)
+				az := f.authorize(t, ResumeActionPublishReview)
+				ctx := context.Background()
+				var priorPosts int32
+				if pending {
+					attempt, cancel := context.WithCancel(ctx)
+					defer cancel()
+					f.post = func(_ context.Context, body string) error { f.land(body); cancel(); return context.Canceled }
+					next, err := f.auth.PublishReview(attempt, az)
+					if !errors.Is(err, context.Canceled) || next.Decision.Action != "" {
+						t.Fatalf("interrupted dispatch = %+v, %v", next.Decision, err)
+					}
+					f.reopen(t)
+					az = f.authorize(t, ResumeActionPromote)
+					priorPosts = 1
+				}
+				if tc.change != nil {
+					f.gh.set(tc.change)
+				}
+				next, err := f.auth.PublishReview(ctx, az)
+				if tc.change != nil {
+					wantAuthRefusal(t, err, tc.code)
+					if next.Decision.Action != "" || f.posts.Load() != priorPosts {
+						t.Fatalf("refused step returned %+v, posts = %d", next.Decision, f.posts.Load())
+					}
+					current, err := f.recs.Load(9)
+					if err != nil || !reflect.DeepEqual(current, az.Record) {
+						t.Fatalf("refused step changed the record: %+v, %v", current, err)
+					}
+					return
+				}
+				if err != nil || next.Decision.Action != ResumeActionPromote || f.posts.Load() != 1 {
+					t.Fatalf("repaired approval = %+v, %v, posts = %d", next.Decision, err, f.posts.Load())
+				}
+				wantEffects(t, "repaired approval", next.Record, az.Record.Effects[0], az.Record.Effects[1],
+					commentEffect(t, roundMarker(ReviewMarkerReview, 1, 1), store.ReviewEffectConfirmed, "IC_2"))
+			})
+		}
+	}
+}
+
+func TestResumeReviewCommentBoundsReadsAndPostIndependently(t *testing.T) {
+	f := newResumeReviewFixture(t, approve())
+	az := f.authorize(t, ResumeActionPublishReview)
+	var readCtx context.Context
+	f.onRead = func(ctx context.Context) {
+		if f.posts.Load() == 0 {
+			readCtx = ctx
+		}
+	}
+	f.post = func(ctx context.Context, body string) error {
+		if readCtx == nil {
+			t.Fatal("post ran before preflight reads")
+		}
+		if _, ok := readCtx.Deadline(); !ok || !errors.Is(readCtx.Err(), context.Canceled) {
+			t.Fatalf("read context is not bounded and finished: %v", readCtx.Err())
+		}
+		if _, ok := ctx.Deadline(); !ok || ctx.Err() != nil {
+			t.Fatalf("post context does not have its own active deadline: %v", ctx.Err())
+		}
+		f.land(body)
+		return nil
+	}
+	if next, err := f.auth.PublishReview(context.Background(), az); err != nil || next.Decision.Action != ResumeActionPromote {
+		t.Fatalf("publish = %+v, %v", next.Decision, err)
 	}
 }
 
@@ -338,9 +457,10 @@ func TestResumeReviewCommentSaveFailures(t *testing.T) {
 	}
 }
 
-func TestResumeReviewCommentRefusesMissingIntentAndLegacy(t *testing.T) {
+func TestResumeReviewCommentRefusesUnsupportedRows(t *testing.T) {
 	for name, in := range map[string]ResumeInput{
-		"legacy": legacyResume(handoff116()),
+		"legacy":         legacyResume(handoff116()),
+		"technical hold": inputAt(store.ReviewPhaseVerdict, store.ReviewVerdictRequestChanges, fixFailed)(t, decA),
 		"verdict without intent": func() ResumeInput {
 			in := atVerdict(t)
 			in.Record.Effects = nil
