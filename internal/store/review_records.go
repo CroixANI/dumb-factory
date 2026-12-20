@@ -307,8 +307,11 @@ type ReviewResumeLandedFix struct {
 	ReviewCommentID  string `json:"review_comment_id,omitempty"`
 	ReviewBodySHA256 string `json:"review_body_sha256,omitempty"`
 	EscalationReason string `json:"escalation_reason,omitempty"`
-	// Preserved records that the legacy fix advanced from a confirmed preserved push.
+	// Preserved records that the fix advanced from a confirmed preserved push.
 	Preserved bool `json:"preserved,omitempty"`
+	// The record-backed handoff pins the authenticated author across restarts.
+	AuthorLogin string `json:"author_login,omitempty"`
+	AuthorType  string `json:"author_type,omitempty"`
 }
 
 // ReviewPreviousRepairedFix keeps the settled effects of the previous round
@@ -410,7 +413,8 @@ type ReviewRecord struct {
 	// ResumeHandoff is set when a local step adopts a proven technical stop.
 	// Each later decision must reprove it from fresh GitHub evidence.
 	ResumeHandoff *ReviewResumeHandoff `json:"resume_handoff,omitempty"`
-	// LegacyPromotion journals cleanup and Ready for a confirmed legacy approval.
+	// LegacyPromotion journals confirmed approvals' held cleanup and Ready.
+	// The field name is retained for compatibility with legacy records.
 	LegacyPromotion *ReviewLegacyPromotion `json:"legacy_promotion,omitempty"`
 	// PreviousRepairedFix preserves the exact chain and comment identities
 	// behind a new review intent across restart.
@@ -669,7 +673,8 @@ func (r *ReviewRecords) DispatchReviewComment(ctx context.Context, want ReviewRe
 		return ReviewRecord{}, err
 	}
 	if !reflect.DeepEqual(rec, want) || rec.Phase != ReviewPhaseVerdict ||
-		!rec.ReconciliationCandidate() && !rec.HasLegacyApprovalIntent() {
+		!rec.ReconciliationCandidate() && !rec.HasLegacyApprovalIntent() ||
+		rec.ResumeHandoff != nil && !rec.HasLegacyApprovalIntent() && !rec.HasRecordedHandoffApprovalIntent() {
 		return ReviewRecord{}, ErrReviewRecordStale
 	}
 	idx := slices.Index(rec.Effects, ReviewEffect{
@@ -720,7 +725,7 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 }
 
 // save runs under begin for rec.PR.
-func (r *ReviewRecords) save(rec ReviewRecord, unheldDispatch bool) (ReviewRecord, error) {
+func (r *ReviewRecords) save(rec ReviewRecord, guardedDispatch bool) (ReviewRecord, error) {
 	rec = cloneReviewRecord(rec)
 	rec.SchemaVersion = ReviewRecordSchemaVersion
 	rec.UpdatedAt = r.now().UTC()
@@ -767,7 +772,10 @@ func (r *ReviewRecords) save(rec ReviewRecord, unheldDispatch bool) (ReviewRecor
 		if err := checkReviewTransition(prev, rec); err != nil {
 			return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
 		}
-		if err := checkUnheldPromotionTransition(prev, rec, unheldDispatch); err != nil {
+		if err := checkUnheldPromotionTransition(prev, rec, guardedDispatch); err != nil {
+			return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
+		}
+		if err := checkRecordedHandoffDispatch(prev, rec, guardedDispatch); err != nil {
 			return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
 		}
 	}
@@ -1155,8 +1163,11 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 			return validateLegacyResumeFix(rec)
 		}
 		switch {
-		case landed.Preserved || len(rec.Effects) != 0:
-			return errors.New("record-backed landed resume fix permits only a local verdict")
+		case landed.Preserved && (!rec.RecordedPreservedHandoff() ||
+			len(rec.Effects) != 0 && !rec.HasRecordedHandoffApprovalIntent()):
+			return errors.New("a preserved record-backed handoff permits only its own approval effect")
+		case !landed.Preserved && (len(rec.Effects) != 0 || landed.AuthorLogin != "" || landed.AuthorType != ""):
+			return errors.New("a record-backed handoff without preserved provenance permits only a local verdict")
 		case landed.ReviewCommentID == "" || landed.ReviewCommentID == b.EscalationCommentID ||
 			len(landed.ReviewCommentID) > maxReviewTokenBytes || !validReviewToken(landed.ReviewCommentID):
 			return errors.New("landed resume fix has an invalid review comment ID")
@@ -1186,7 +1197,8 @@ func validateLegacyResumeFix(rec ReviewRecord) error {
 		len(l.EscalationBodySHA256) != 64 || !validReviewSHA(l.EscalationBodySHA256):
 		return errors.New("legacy resume fix has an invalid comment digest")
 	case b.LandedFix != nil:
-		if landed := b.LandedFix; landed.ReviewCommentID != "" || landed.ReviewBodySHA256 != "" || landed.EscalationReason != "" {
+		if landed := b.LandedFix; landed.ReviewCommentID != "" || landed.ReviewBodySHA256 != "" || landed.EscalationReason != "" ||
+			landed.AuthorLogin != "" || landed.AuthorType != "" {
 			return errors.New("legacy landed fix must use the original legacy comment evidence")
 		}
 		if len(rec.Effects) == 0 || rec.HasLegacyApprovalIntent() {
@@ -1465,12 +1477,13 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 			prev.Phase == ReviewPhaseVerdict && (next.Phase != ReviewPhaseVerdict || !sameReviewVerdict(prev.Verdict, next.Verdict)) {
 			return errors.New("landed resume fix evidence and saved verdict cannot change")
 		}
-		if next.HasLegacyApprovalIntent() {
+		if next.HasLegacyApprovalIntent() || next.HasRecordedHandoffApprovalIntent() {
 			switch {
 			case prev.Phase == ReviewPhaseReview && next.Effects[0].State == ReviewEffectAbsent:
-			case prev.HasLegacyApprovalIntent() && (prev.Effects[0].State != ReviewEffectPending || next.Effects[0].State != ReviewEffectAbsent):
+			case (prev.HasLegacyApprovalIntent() || prev.HasRecordedHandoffApprovalIntent()) &&
+				(prev.Effects[0].State != ReviewEffectPending || next.Effects[0].State != ReviewEffectAbsent):
 			default:
-				return errors.New("a legacy approval intent must start with the verdict and cannot become absent again")
+				return errors.New("a held approval intent must start with the verdict and cannot become absent again")
 			}
 		}
 		return nil
@@ -1489,6 +1502,9 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 				prev.Effects[n-1].Key != "push:"+prev.HeadSHA+":"+prev.FixSHA ||
 				(n > 4) != (next.PreviousRepairedFix != nil) {
 				return errors.New("landed resume fix must carry the bound push and its repair evidence into the next review")
+			}
+			if landed.Preserved && (n != 4 || prev.PreservedFixRef == "" || prev.Effects[n-1] != resumeFixEffect(prev, ReviewEffectConfirmed)) {
+				return errors.New("record-backed publication needs the exact confirmed preserved push without repairs")
 			}
 		} else if landed.Preserved && (prev.PreservedFixRef == "" || prev.Effects[0] != resumeFixEffect(prev, ReviewEffectConfirmed)) {
 			return errors.New("landed legacy fix publication needs the confirmed preserved push")

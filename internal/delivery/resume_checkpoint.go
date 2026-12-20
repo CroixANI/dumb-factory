@@ -110,6 +110,7 @@ type ResumeRecordCheckpoint struct {
 	records   ResumeRecordStore
 	authorize ResumeAuthorizer
 	decision  ResumeDecision
+	viewer    github.PRActor
 	pr        int
 
 	mu    sync.Mutex
@@ -156,7 +157,7 @@ func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization
 	if err != nil {
 		return nil, fmt.Errorf("resume checkpoint: encode the authorized record: %w", err)
 	}
-	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, pr: pr, stored: stored}, nil
+	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, viewer: az.Viewer, pr: pr, stored: stored}, nil
 }
 
 func newLegacyFixCheckpoint(records ResumeRecordStore, az ResumeAuthorization, revalidate ResumeAuthorizer, pr int) (*ResumeRecordCheckpoint, error) {
@@ -529,6 +530,11 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 				}
 				landed.ReviewBodySHA256 = reviewDigest
 				landed.EscalationReason = rec.Escalation.Reason
+				if len(d.repairEffects) == 0 && rec.PreservedFixRef != "" {
+					// checkpointRow requires the exact preserved push to be confirmed.
+					landed.Preserved = true
+					landed.AuthorLogin, landed.AuthorType = c.viewer.Login, c.viewer.Type
+				}
 			}
 			b.LandedFix = landed
 		}
@@ -641,7 +647,8 @@ func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision,
 	b := rec.ResumeHandoff
 	legacyApproval := b != nil && b.LegacyFix != nil && b.LandedFix != nil && b.LandedFix.Preserved &&
 		verdict.Verdict == store.ReviewVerdictApprove
-	if len(rec.ResumeFixes) != 0 || legacyApproval {
+	recordedApproval := rec.RecordedPreservedHandoff() && verdict.Verdict == store.ReviewVerdictApprove
+	if len(rec.ResumeFixes) != 0 || legacyApproval || recordedApproval {
 		// Resume opened this round from an exact confirmed preserved push.
 		// Its local reviewer has no publication path before this atomic save.
 		m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}

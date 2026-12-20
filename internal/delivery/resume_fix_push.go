@@ -7,6 +7,7 @@ import (
 	"reflect"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/store"
 )
 
@@ -104,9 +105,30 @@ func dispatchResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resu
 	if err != nil {
 		return rec, nil, fmt.Errorf("save the pending fix push: %w", err)
 	}
-	var pushErr error
-	if err := records.DispatchPreservedFix(ctx, rec, func() { pushErr = dispatch(ctx) }); err != nil {
+	var pushErr, guardErr error
+	if err := records.DispatchPreservedFix(ctx, rec, func() {
+		if needsRecordedHandoffTimeline(rec) {
+			// The guarded revision has the pending push. Decide on the
+			// pre-dispatch copy so a pre-existing pending push is still
+			// never eligible for a send.
+			readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
+			defer cancel()
+			current, err := a.authorize(readCtx, false, func(int) (store.ReviewRecord, error) { return az.Record, nil })
+			if err != nil {
+				guardErr = err
+				return
+			}
+			if !sameResumeStep(current.Decision, az.Decision) {
+				guardErr = ErrResumeRecordChanged
+				return
+			}
+		}
+		pushErr = dispatch(ctx)
+	}); err != nil {
 		return rec, nil, fmt.Errorf("guard the pending fix push: %w", err)
+	}
+	if guardErr != nil {
+		return rec, nil, fmt.Errorf("revalidate the guarded fix push: %w", guardErr)
 	}
 	return rec, pushErr, nil
 }
