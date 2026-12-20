@@ -223,6 +223,17 @@ func TestPromoteUnheldReconcilesPendingReadyOnRestart(t *testing.T) {
 				t.Fatalf("lost Ready intent: %+v", pending)
 			}
 			p.restart(t)
+			snap, err := p.auth.snapshot(context.Background(), p.recs.Load, p.gh.client().FetchPRClosingEvidence)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := DecideResume(snap.input(p.target, p.cfg.Reviewer.EffectiveMaxRounds()))
+			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+			az, err := p.auth.Authorize(context.Background())
+			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+			if d.Action != "" || az.Decision.Action != "" {
+				t.Fatalf("ordinary decision paths exposed a step for the pending Ready intent: %+v, %+v", d, az.Decision)
+			}
 			if err := p.auth.PromoteUnheld(context.Background()); err == nil || !reflect.DeepEqual(p.current(t), pending) {
 				t.Fatalf("Draft without positive readback settled a pending attempt: %v", err)
 			}
@@ -238,6 +249,103 @@ func TestPromoteUnheldReconcilesPendingReadyOnRestart(t *testing.T) {
 				p.assertRetired(t)
 			} else if p.ready.Load() != 1 {
 				t.Fatal("replayed a pending Ready")
+			}
+		})
+	}
+}
+
+func TestPromoteUnheldRejectsInterventionBeforeApprovalPublication(t *testing.T) {
+	for _, kind := range []string{
+		"PullRequestReview", "ReviewDismissedEvent", "ReviewRequestedEvent", "ReviewRequestRemovedEvent", "CommentDeletedEvent",
+		"human comment", "human comment edit", "unaccounted label",
+	} {
+		t.Run(kind, func(t *testing.T) {
+			f := newResumeReviewFixture(t, approve())
+			az := f.authorize(t, ResumeActionPublishReview)
+			f.post = func(_ context.Context, body string) error {
+				// The verdict is already durable. Record the intervention
+				// before publishing the approval and give it an earlier
+				// server timestamp than the posted comment.
+				f.gh.set(func(g *authGH) {
+					at := promotionEventTime()
+					switch kind {
+					case "human comment", "human comment edit":
+						c := legacyComment(1, mallory, "Please wait for my review")
+						c.CreatedAt = at.Add(-time.Second)
+						if kind == "human comment edit" {
+							c.Edited, c.LastEditedAt = true, at
+						}
+						g.comments = append(g.comments, c)
+					case "unaccounted label":
+						g.labels = append(g.labels, "triage")
+						g.events = append(g.events, labelEvent("LE_triage", "triage", mallory, at))
+					default:
+						g.promotionEvents = append(g.promotionEvents, github.PRPromotionEvent{
+							ID: "Intervention_1", Type: kind, At: at,
+						})
+					}
+					approval := legacyComment(len(g.comments)+1, g.viewer, body)
+					approval.CreatedAt = at.Add(time.Second)
+					g.comments = append(g.comments, approval)
+				})
+				return nil
+			}
+			next, err := f.auth.PublishReview(context.Background(), az)
+			if err != nil || next.Decision.Action != ResumeActionPromote || !next.Record.HasConfirmedUnheldApproval() {
+				t.Fatalf("publish approval = %+v, %v", next.Decision, err)
+			}
+			p := newUnheldPromotionFixture(t, f)
+			wantAuthRefusal(t, p.auth.PromoteUnheld(context.Background()), ResumeRefusedUnsettled)
+			if p.ready.Load() != 0 || !reflect.DeepEqual(p.current(t), next.Record) {
+				t.Fatal("intervention before publication permitted a Ready intent or call")
+			}
+		})
+	}
+}
+
+func TestPromoteUnheldAccountsForInitialFactoryLabels(t *testing.T) {
+	for name, extra := range map[string]func(*authGH, time.Time){
+		"initial labels only": nil,
+		"duplicate addition": func(g *authGH, at time.Time) {
+			g.events = append(g.events, labelEvent("LE_double", "agent:claude", g.viewer, at))
+		},
+		"removed attribution": func(g *authGH, at time.Time) {
+			remove := labelEvent("LE_removed", "effort:high", g.viewer, at)
+			remove.Removed = true
+			g.events = append(g.events, remove)
+			g.labels = slices.DeleteFunc(g.labels, func(label string) bool { return label == "effort:high" })
+		},
+		"human attribution": func(g *authGH, _ time.Time) { g.events[1].Actor = mallory },
+		"late attribution": func(g *authGH, at time.Time) {
+			g.events[2].CreatedAt = at.Add(time.Second)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newResumeReviewFixture(t, approve())
+			confirmUnheldApproval(t, f)
+			p := newUnheldPromotionFixture(t, f)
+			p.gh.set(func(g *authGH) {
+				at := g.comments[0].CreatedAt
+				g.labels = append(g.labels, "model:claude-opus-4-7", "effort:high")
+				g.events = append(g.events,
+					labelEvent("LE_agent", "agent:claude", g.viewer, at.Add(-time.Second)),
+					labelEvent("LE_model", "model:claude-opus-4-7", g.viewer, at.Add(-time.Second)),
+					labelEvent("LE_effort", "effort:high", g.viewer, at))
+				if extra != nil {
+					extra(g, at)
+				}
+			})
+			err := p.auth.PromoteUnheld(context.Background())
+			if extra == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				p.assertRetired(t)
+			} else {
+				wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+				if p.ready.Load() != 0 || p.current(t).UnheldReadyAt != nil {
+					t.Fatal("unexpected label timeline permitted Ready")
+				}
 			}
 		})
 	}

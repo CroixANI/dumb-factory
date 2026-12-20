@@ -78,10 +78,6 @@ func checkResumeReviewHistory(in ResumeInput, rec store.ReviewRecord, currentID 
 		}
 		allowed[id] = true
 	}
-	return checkUnaccountedReviewComments(h, viewer, allowed)
-}
-
-func checkUnaccountedReviewComments(h github.PRHistory, viewer github.PRActor, allowed map[string]bool) error {
 	title := strings.ToLower(legacyAutomatedPrefix)
 	for _, c := range h.Comments {
 		if allowed[c.ID] {

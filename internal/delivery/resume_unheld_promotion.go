@@ -114,11 +114,11 @@ func proveUnheldPromotion(in ResumeInput, events []github.PRPromotionEvent) erro
 			allowed[e.CommentID] = true
 		}
 	}
-	floor, approvalAt, err := unheldApprovalTimes(in, allowed, approvalID)
+	firstCommentAt, approvalAt, err := unheldApprovalComments(in.History, allowed, approvalID)
 	if err != nil {
 		return err
 	}
-	requested, err := unheldPromotionEvents(in, events, floor, approvalAt)
+	requested, err := unheldPromotionEvents(in, events, firstCommentAt, approvalAt)
 	if err != nil {
 		return err
 	}
@@ -145,35 +145,32 @@ func proveUnheldPromotion(in ResumeInput, events []github.PRPromotionEvent) erro
 	return nil
 }
 
-// Use server times for the horizon of the approval and its proven predecessors.
-// The decision still checks their exact identities, bodies and repair or fix chain.
-func unheldApprovalTimes(in ResumeInput, allowed map[string]bool, approvalID string) (time.Time, time.Time, error) {
-	var floor, at time.Time
-	for _, c := range in.History.Comments {
-		if !allowed[c.ID] {
-			continue
+// The verdict may have been stored before any recorded comment was posted.
+// Only known comments can be explained, regardless of their creation times.
+// DecideResume still checks the exact authors, bodies and repair or fix chain.
+func unheldApprovalComments(history github.PRHistory, allowed map[string]bool, approvalID string) (time.Time, time.Time, error) {
+	var first, approval time.Time
+	for _, c := range history.Comments {
+		if !allowed[c.ID] || c.Edited {
+			return first, approval, resumeRefuse(ResumeRefusedUnsettled, "the promotion history contains an unaccounted or edited comment")
 		}
-		if floor.IsZero() || c.CreatedAt.Before(floor) {
-			floor = c.CreatedAt
+		if first.IsZero() || c.CreatedAt.Before(first) {
+			first = c.CreatedAt
 		}
 		if c.ID == approvalID {
-			at = c.CreatedAt
+			approval = c.CreatedAt
 		}
 	}
-	if at.IsZero() {
-		return floor, at, resumeRefuse(ResumeRefusedUnsettled, "the confirmed approval comment is missing")
+	if approval.IsZero() {
+		return first, approval, resumeRefuse(ResumeRefusedUnsettled, "the confirmed approval comment is missing")
 	}
-	for _, c := range in.History.Comments {
-		if !allowed[c.ID] && (!c.CreatedAt.Before(floor) || c.Edited && !c.LastEditedAt.Before(floor)) {
-			return floor, at, resumeRefuse(ResumeRefusedUnsettled, "a comment or edit intervened in the approval history")
-		}
-	}
-	return floor, at, checkUnaccountedReviewComments(in.History, in.Candidate.Evidence.Viewer, allowed)
+	return first, approval, nil
 }
 
-func unheldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, floor, approvalAt time.Time) (bool, error) {
+func unheldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, firstCommentAt, approvalAt time.Time) (bool, error) {
 	rec, ev := in.Record, in.Candidate.Evidence
 	var ready, requested bool
+	attribution := make(map[string]bool)
 	intervened := func() error {
 		return resumeRefuse(ResumeRefusedUnsettled, "the timeline shows an intervening label, review or state change")
 	}
@@ -185,30 +182,48 @@ func unheldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, flo
 				return false, intervened()
 			}
 			ready = true
-			continue
-		case "ConvertToDraftEvent", "HeadRefForcePushedEvent", "HeadRefDeletedEvent", "HeadRefRestoredEvent",
-			"BaseRefChangedEvent", "ClosedEvent", "ReopenedEvent":
-			// A change predating the published comment may still have
-			// intervened after the verdict was saved.
-			return false, intervened()
-		case "LabeledEvent", "UnlabeledEvent":
-			if strings.EqualFold(e.Label, needsHumanReviewLabel) || strings.EqualFold(e.Label, automationStoppedLabel) {
+		case "LabeledEvent":
+			// The publisher may attach metadata when it creates the Draft.
+			// Only allow one surviving addition per known kind by the factory.
+			// A timestamp before a comment alone would not explain a label.
+			key := promotionAttributionKey(e.Label)
+			if ready || key == "" || attribution[key] || e.Actor != ev.Viewer ||
+				!ev.HasLabel(e.Label) || e.At.After(firstCommentAt) {
 				return false, intervened()
 			}
-		}
-		if e.At.Before(floor) && (e.LastEditedAt.IsZero() || e.LastEditedAt.Before(floor)) {
-			continue
-		}
-		if ready && e.Type == "ReviewRequestedEvent" {
+			attribution[key] = true
+		case "ReviewRequestedEvent":
 			// GitHub can issue CODEOWNERS requests in the same second as
 			// Ready. The shared timeline establishes their order.
+			if !ready {
+				return false, intervened()
+			}
 			requested = true
-			continue
+		default:
+			return false, intervened()
 		}
-		return false, intervened()
 	}
 	if rec.UnheldReadyAt != nil && (!ready || ev.Draft) {
 		return false, resumeRefuse(ResumeRefusedUnsettled, "the unheld Ready attempt lacks positive readback")
 	}
 	return requested, nil
+}
+
+// Use the label formats the publisher can attach when it creates a Draft.
+func promotionAttributionKey(label string) string {
+	key, value, ok := strings.Cut(strings.ToLower(label), ":")
+	if !ok || len(label) > 50 {
+		return ""
+	}
+	switch key {
+	case "agent":
+		if agentProviderRe.MatchString(value) {
+			return key
+		}
+	case "model", "effort":
+		if coderSettingRe.MatchString(value) {
+			return key
+		}
+	}
+	return ""
 }
