@@ -433,14 +433,21 @@ func (c *ResumeRecordCheckpoint) load(ctx context.Context) (store.ReviewRecord, 
 	if err := ctx.Err(); err != nil {
 		return store.ReviewRecord{}, err
 	}
-	got, err := json.Marshal(rec)
-	if err != nil {
-		return store.ReviewRecord{}, fmt.Errorf("encode the review record: %w", err)
-	}
-	if !bytes.Equal(got, c.stored) {
-		return store.ReviewRecord{}, fmt.Errorf("%w: the stored record changed since it was authorized", ErrResumeRecordChanged)
+	if err := c.checkRecord(rec); err != nil {
+		return store.ReviewRecord{}, err
 	}
 	return rec, nil
+}
+
+func (c *ResumeRecordCheckpoint) checkRecord(rec store.ReviewRecord) error {
+	got, err := json.Marshal(rec)
+	if err != nil {
+		return fmt.Errorf("encode the review record: %w", err)
+	}
+	if !bytes.Equal(got, c.stored) {
+		return fmt.Errorf("%w: the stored record changed since it was authorized", ErrResumeRecordChanged)
+	}
+	return nil
 }
 
 // save replaces the record the checkpoint holds with next, which starts from
