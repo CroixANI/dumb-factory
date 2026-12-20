@@ -25,7 +25,7 @@ type ResumeFixPush struct {
 
 type resumeFixPushStore interface {
 	ResumeRecordStore
-	DispatchPreservedFix(context.Context, store.ReviewRecord, func()) error
+	DispatchPreservedFix(context.Context, store.ReviewRecord, func() error, func()) (store.ReviewRecord, error)
 }
 
 // Run returns the authorized next review only after exact Git and GitHub
@@ -86,51 +86,27 @@ func dispatchResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resu
 		return rec, nil, err
 	}
 	defer cleanup()
-	fresh, err := a.Authorize(ctx)
-	if err != nil {
-		return rec, nil, err
-	}
-	if !sameResumeStep(fresh.Decision, az.Decision) || !reflect.DeepEqual(fresh.Record, rec) {
-		return rec, nil, ErrResumeRecordChanged
-	}
-	if err := plan.VerifyLocal(ctx); err != nil {
-		return rec, nil, err
-	}
-	rec = fresh.Record
-	rec.Effects[len(rec.Effects)-1].State = store.ReviewEffectPending
-	if err := ctx.Err(); err != nil {
-		return rec, nil, err
-	}
-	rec, err = records.Save(rec)
-	if err != nil {
-		return rec, nil, fmt.Errorf("save the pending fix push: %w", err)
-	}
-	var pushErr, guardErr error
-	if err := records.DispatchPreservedFix(ctx, rec, func() {
-		if needsRecordedHandoffTimeline(rec) {
-			// The guarded revision has the pending push. Decide on the
-			// pre-dispatch copy so a pre-existing pending push is still
-			// never eligible for a send.
-			readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
-			defer cancel()
-			current, err := a.authorize(readCtx, false, func(int) (store.ReviewRecord, error) { return az.Record, nil })
-			if err != nil {
-				guardErr = err
-				return
-			}
-			if !sameResumeStep(current.Decision, az.Decision) {
-				guardErr = ErrResumeRecordChanged
-				return
-			}
+	var pushErr error
+	pending, err := records.DispatchPreservedFix(ctx, rec, func() error {
+		readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
+		defer cancel()
+		// The store has already matched and locked this absent revision.
+		// Revalidate the external evidence without reopening the store.
+		current, err := a.authorize(readCtx, false, func(int) (store.ReviewRecord, error) { return rec, nil })
+		if err != nil {
+			return err
 		}
+		if !sameResumeStep(current.Decision, az.Decision) {
+			return ErrResumeRecordChanged
+		}
+		return plan.VerifyLocal(readCtx)
+	}, func() {
 		pushErr = dispatch(ctx)
-	}); err != nil {
-		return rec, nil, fmt.Errorf("guard the pending fix push: %w", err)
+	})
+	if err != nil {
+		return rec, nil, fmt.Errorf("guard the preserved fix push: %w", err)
 	}
-	if guardErr != nil {
-		return rec, nil, fmt.Errorf("revalidate the guarded fix push: %w", guardErr)
-	}
-	return rec, pushErr, nil
+	return pending, pushErr, nil
 }
 
 func confirmResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az ResumeAuthorization, rec store.ReviewRecord,

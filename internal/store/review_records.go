@@ -628,31 +628,45 @@ func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
 	return r.load(pr)
 }
 
-// DispatchPreservedFix runs one bounded Git command while the repository is
-// still owned and the exact pending revision is protected from other store
-// operations. The callback must not call the record store.
-func (r *ReviewRecords) DispatchPreservedFix(ctx context.Context, want ReviewRecord, dispatch func()) error {
+// DispatchPreservedFix consumes the exact revision's absent push intent.
+// The repository and PR stay locked through revalidation, the pending save
+// and one Git command. Callbacks must be bounded and must not use the store.
+func (r *ReviewRecords) DispatchPreservedFix(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func()) (ReviewRecord, error) {
 	if err := ctx.Err(); err != nil {
-		return err
+		return ReviewRecord{}, err
 	}
 	end, err := r.begin(want.PR)
 	if err != nil {
-		return err
+		return ReviewRecord{}, err
 	}
 	defer end()
 	rec, err := r.load(want.PR)
 	if err != nil {
-		return err
+		return ReviewRecord{}, err
 	}
 	if !reflect.DeepEqual(rec, want) || rec.PreservedFixRef == "" ||
-		rec.Effects[len(rec.Effects)-1].State != ReviewEffectPending {
-		return ErrReviewRecordStale
+		rec.Effects[len(rec.Effects)-1] != resumeFixEffect(rec, ReviewEffectAbsent) {
+		return ReviewRecord{}, ErrReviewRecordStale
+	}
+	if err := revalidate(); err != nil {
+		return ReviewRecord{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return ReviewRecord{}, err
+	}
+	if err := r.checkDir(); err != nil {
+		return ReviewRecord{}, err
+	}
+	rec.Effects[len(rec.Effects)-1].State = ReviewEffectPending
+	pending, err := r.save(rec, false)
+	if err != nil {
+		return ReviewRecord{}, fmt.Errorf("save the pending fix push: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return ReviewRecord{}, err
 	}
 	dispatch()
-	return nil
+	return pending, nil
 }
 
 // DispatchReviewComment consumes an absent comment intent of the exact

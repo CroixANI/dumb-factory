@@ -219,6 +219,13 @@ func TestRecordedHandoffRefusesChangedEvidenceBeforeWrites(t *testing.T) {
 			}
 			return func() { g.promotionEvents = nil }
 		},
+		"review intervention strictly before escalation": func(g *authGH) func() {
+			g.promotionEvents = []github.PRPromotionEvent{
+				{ID: "RR_earlier", Type: "ReviewRequestedEvent", At: g.comments[1].CreatedAt.Add(-2 * time.Second)},
+				{ID: "RRM_earlier", Type: "ReviewRequestRemovedEvent", At: g.comments[1].CreatedAt.Add(-time.Second)},
+			}
+			return func() { g.promotionEvents = nil }
+		},
 	}
 	assertRejected(t, func() error { _, err := f.auth.PublishReview(ctx, before); return err }, changes)
 	if f.posts.Load() != 0 {
@@ -279,5 +286,44 @@ func TestRecordedHandoffFollowupRequestChangesRemainsLocal(t *testing.T) {
 	}
 	_, err := k.tryDecide()
 	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+	k.f.assertNothingPublished()
+}
+
+func TestRecordedHandoffInheritedApprovalRemainsLocal(t *testing.T) {
+	k := recordedHandoffReview(t, false)
+	push := k.record()
+	m := ReviewMarker{Repo: push.Repository, PR: push.PR, HeadSHA: push.HeadSHA, Round: push.Round, Kind: ReviewMarkerReview}
+	body, err := recordedReviewBody(push, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The prior checkpoint format carried the fix and comments into the
+	// next round without reserving any external approval effect.
+	start := push
+	start.ResumeHandoff.LandedFix = &store.ReviewResumeLandedFix{
+		ReviewedSHA: push.HeadSHA, FixSHA: push.FixSHA, ReviewCommentID: push.Effects[0].CommentID,
+		ReviewBodySHA256: reviewBodyDigest(body), EscalationReason: push.Escalation.Reason,
+	}
+	start.HeadSHA, start.Round, start.Phase = push.FixSHA, push.Round+1, store.ReviewPhaseReview
+	start.Verdict, start.FixSHA, start.PreservedFixRef, start.Effects, start.Escalation = nil, "", "", nil, nil
+	start, err = k.e.recs.Save(start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start.Phase, start.Verdict = store.ReviewPhaseVerdict, storedResumeVerdict(approve(), "codex", "m1")
+	if _, err := k.e.recs.Save(start); err != nil {
+		t.Fatal(err)
+	}
+	reopenLegacyRecords(t, k.e)
+	a, err := NewResumeEvidenceAuthorizer(k.e.cfg, k.e.gh.client(), k.e.recs,
+		ResumeTarget{Repo: push.Repository, PR: push.PR, Head: push.FixSHA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.Authorize(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+	if err := a.PromoteRecordedHandoff(context.Background()); !errors.Is(err, ErrResumeRecordUnsupported) {
+		t.Fatalf("inherited approval authorized promotion: %v", err)
+	}
 	k.f.assertNothingPublished()
 }
