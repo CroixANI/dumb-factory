@@ -289,12 +289,15 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 	wantOutcome(t, f.run(ctx), ResumeStepDone, "")
 	verdict := loadRecord(t, records, pr)
 	if verdict.Phase != store.ReviewPhaseVerdict || verdict.Verdict == nil || verdict.Verdict.Verdict != runner.VerdictApprove ||
-		verdict.Revision != started.Revision+1 || !reflect.DeepEqual(verdict.ResumeHandoff, b) || len(verdict.Effects) != 0 {
+		verdict.Revision != started.Revision+1 || !reflect.DeepEqual(verdict.ResumeHandoff, b) ||
+		!verdict.HasRecordedHandoffApprovalIntent() || verdict.Effects[0].State != store.ReviewEffectAbsent {
 		t.Fatalf("saved verdict = %+v", verdict)
 	}
 	reopen()
-	_, _, err = authorize(res.FixSHA)
-	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+	_, publish, err := authorize(res.FixSHA)
+	if err != nil || publish.Decision.Action != ResumeActionPublishReview {
+		t.Fatalf("publication after restart = %+v, %v", publish.Decision, err)
+	}
 	if f.coder.calls() != 2 || f.reviewer.calls != 1 || !strings.Contains(f.reviewer.prompts[0], "2/2") {
 		t.Errorf("coder calls = %d, reviewer prompts = %v", f.coder.calls(), f.reviewer.prompts)
 	}

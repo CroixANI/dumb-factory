@@ -14,18 +14,22 @@ import (
 	"dumb-factory/internal/store"
 )
 
-type legacyPromotionStore interface {
+type heldPromotionStore interface {
 	ResumeRecordStore
-	DispatchLegacyPromotion(context.Context, store.ReviewRecord, func() error, func()) (store.ReviewRecord, error)
-	RetireLegacyPromotion(context.Context, store.ReviewRecord) error
+	DispatchHeldPromotion(context.Context, store.ReviewRecord, func() error, func()) (store.ReviewRecord, error)
+	RetireHeldPromotion(context.Context, store.ReviewRecord, func() error) error
+}
+
+type promotionEvidenceReader interface {
+	FetchPRPromotionClosingEvidence(context.Context, string, int, []string) (github.PRClosingEvidence, error)
 }
 
 type promotionGitHub interface {
-	FetchPRPromotionClosingEvidence(context.Context, string, int, []string) (github.PRClosingEvidence, error)
+	promotionEvidenceReader
 	ReadyPR(context.Context, string, string) error
 }
 
-type legacyPromotionGitHub interface {
+type heldPromotionGitHub interface {
 	promotionGitHub
 	RemovePRLabelOnce(context.Context, string, int, string) error
 }
@@ -35,25 +39,44 @@ type legacyPromotionGitHub interface {
 // requires durable approval confirmation by PublishReview and only retries
 // reads and local confirmation of an uncertain external write.
 func (a *ResumeEvidenceAuthorizer) PromoteLegacy(ctx context.Context) error {
-	records, ok := a.records.(legacyPromotionStore)
+	return a.promoteHeld(ctx, true)
+}
+
+// PromoteRecordedHandoff completes the technical stop after PublishReview
+// durably confirms the fresh approval of the exact preserved fix.
+func (a *ResumeEvidenceAuthorizer) PromoteRecordedHandoff(ctx context.Context) error {
+	return a.promoteHeld(ctx, false)
+}
+
+func (a *ResumeEvidenceAuthorizer) promoteHeld(ctx context.Context, legacy bool) error {
+	records, ok := a.records.(heldPromotionStore)
 	if !ok {
-		return unsupported("the record store cannot guard legacy promotion")
+		return unsupported("the record store cannot guard held promotion")
 	}
-	gh, ok := a.gh.(legacyPromotionGitHub)
+	gh, ok := a.gh.(heldPromotionGitHub)
 	if !ok {
-		return unsupported("the GitHub client cannot complete legacy promotion")
+		return unsupported("the GitHub client cannot complete held promotion")
 	}
 
-	proof, err := a.readLegacyPromotion(ctx, records.Load, gh.FetchPRPromotionClosingEvidence)
+	read := func(load func(int) (store.ReviewRecord, error)) (heldPromotionProof, error) {
+		return a.readHeldPromotion(ctx, load, gh.FetchPRPromotionClosingEvidence, legacy)
+	}
+	proof, err := read(records.Load)
 	if err != nil {
 		return err
 	}
 	for {
 		rec := proof.record
+		revalidate := func() (heldPromotionProof, error) {
+			// The store holds ownership and this PR's revision during dispatch
+			// or retirement. The remote proof must not open the store.
+			return read(func(int) (store.ReviewRecord, error) { return rec, nil })
+		}
 		if p := rec.LegacyPromotion; p != nil && p.ReadyAt != nil {
-			// The proof requires the exact Ready transition and current Ready
-			// state in this case. Retiring this revision is the confirmation.
-			return records.RetireLegacyPromotion(ctx, rec)
+			return records.RetireHeldPromotion(ctx, rec, func() error {
+				_, err := revalidate()
+				return err
+			})
 		} else if p != nil && p.RemovalEventID == "" {
 			if err := ctx.Err(); err != nil {
 				return err
@@ -63,15 +86,13 @@ func (a *ResumeEvidenceAuthorizer) PromoteLegacy(ctx context.Context) error {
 			rec.LegacyPromotion = &confirmed
 			rec, err = records.Save(rec)
 			if err != nil {
-				return fmt.Errorf("confirm legacy label removal: %w", err)
+				return fmt.Errorf("confirm held label removal: %w", err)
 			}
 		}
-		var current legacyPromotionProof
+		var current heldPromotionProof
 		var writeErr error
-		want, err := records.DispatchLegacyPromotion(ctx, rec, func() error {
-			// The store holds repository ownership and this PR's exact
-			// revision. Reread the remote proof without opening the store.
-			fresh, err := a.readLegacyPromotion(ctx, func(int) (store.ReviewRecord, error) { return rec, nil }, gh.FetchPRPromotionClosingEvidence)
+		want, err := records.DispatchHeldPromotion(ctx, rec, func() error {
+			fresh, err := revalidate()
 			current = fresh
 			return err
 		}, func() {
@@ -86,7 +107,7 @@ func (a *ResumeEvidenceAuthorizer) PromoteLegacy(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		proof, err = a.readLegacyPromotion(ctx, records.Load, gh.FetchPRPromotionClosingEvidence)
+		proof, err = read(records.Load)
 		if err != nil {
 			return errors.Join(err, writeErr)
 		}
@@ -96,44 +117,44 @@ func (a *ResumeEvidenceAuthorizer) PromoteLegacy(ctx context.Context) error {
 	}
 }
 
-type legacyPromotionProof struct {
+type heldPromotionProof struct {
 	record    store.ReviewRecord
 	url       string
 	label     string
 	removalID string
 }
 
-func (a *ResumeEvidenceAuthorizer) readLegacyPromotion(ctx context.Context, load func(int) (store.ReviewRecord, error), closeRead resumeClosingRead) (legacyPromotionProof, error) {
+func (a *ResumeEvidenceAuthorizer) readHeldPromotion(ctx context.Context, load func(int) (store.ReviewRecord, error), closeRead resumeClosingRead, legacy bool) (heldPromotionProof, error) {
 	if err := ctx.Err(); err != nil {
-		return legacyPromotionProof{}, err
+		return heldPromotionProof{}, err
 	}
 	if !reviewEnabled(a.cfg) {
-		return legacyPromotionProof{}, resumeRefuse(ResumeRefusedReviewer, "no reviewer is configured")
+		return heldPromotionProof{}, resumeRefuse(ResumeRefusedReviewer, "no reviewer is configured")
 	}
 	readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
 	defer cancel()
 	snap, err := a.snapshot(readCtx, load, closeRead)
 	if err != nil {
-		return legacyPromotionProof{}, err
+		return heldPromotionProof{}, err
 	}
 	if err := a.checkBinding(snap); err != nil {
-		return legacyPromotionProof{}, err
+		return heldPromotionProof{}, err
 	}
 	in := snap.input(a.target, a.cfg.Reviewer.EffectiveMaxRounds())
-	removalID, err := proveLegacyPromotion(in, snap.promotionEvents)
+	removalID, err := proveHeldPromotion(in, snap.promotionEvents, legacy)
 	if err != nil {
-		return legacyPromotionProof{}, err
+		return heldPromotionProof{}, err
 	}
 	if err := readCtx.Err(); err != nil {
-		return legacyPromotionProof{}, err
+		return heldPromotionProof{}, err
 	}
 	if err := a.bind(snap); err != nil {
-		return legacyPromotionProof{}, err
+		return heldPromotionProof{}, err
 	}
-	proof := legacyPromotionProof{record: snap.record, url: snap.ev.URL, removalID: removalID}
+	proof := heldPromotionProof{record: snap.record, url: snap.ev.URL, removalID: removalID}
 	if snap.record.LegacyPromotion == nil {
 		for _, label := range snap.ev.Labels {
-			if strings.EqualFold(label, snap.record.ResumeHandoff.LegacyFix.Label) {
+			if strings.EqualFold(label, handoffPromotionLabel(snap.record)) {
 				proof.label = label
 				break
 			}
@@ -146,21 +167,25 @@ func (a *ResumeEvidenceAuthorizer) readLegacyPromotion(ctx context.Context, load
 // label here. Reprove the original held decision on a copy reconstructed
 // from that evidence. DecideResume and the ordinary missing-hold gate keep
 // requiring the active label everywhere else.
-func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (string, error) {
+func proveHeldPromotion(in ResumeInput, events []github.PRPromotionEvent, legacy bool) (string, error) {
 	rec, ev := in.Record, in.Candidate.Evidence
 	if errors.Is(in.RecordErr, store.ErrReviewRecordMissing) {
-		return "", errors.Join(unsupported("legacy promotion requires a review record"), in.RecordErr)
+		return "", errors.Join(unsupported("held promotion requires a review record"), in.RecordErr)
 	}
 	if in.RecordErr != nil {
-		return "", fmt.Errorf("load the legacy promotion record: %w", in.RecordErr)
+		return "", fmt.Errorf("load the held promotion record: %w", in.RecordErr)
 	}
-	if rec.Revision == 0 || !rec.HasConfirmedLegacyApproval() {
-		return "", unsupported("legacy promotion requires the durably confirmed approval comment")
+	approved := rec.HasConfirmedLegacyApproval()
+	if !legacy {
+		approved = rec.HasRecordedHandoffApprovalIntent() && rec.Effects[0].State == store.ReviewEffectConfirmed
+	}
+	if rec.Revision == 0 || !approved {
+		return "", unsupported("held promotion requires its durably confirmed approval comment")
 	}
 	if !promotionLabelsMatch(in.History.LabelEvents, events) {
 		return "", resumeRefuse(ResumeRefusedEvidence, "promotion timeline and label history disagree")
 	}
-	timeline, err := legacyPromotionEvents(in, events)
+	timeline, err := heldPromotionEvents(in, events, rec.Effects[0].CommentID)
 	if err != nil {
 		return "", err
 	}
@@ -179,7 +204,7 @@ func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (str
 		// and current PR state are used to choose and guard the next effect.
 		in.Record.LegacyPromotion = nil
 		in.Candidate.Evidence.Draft = true
-		in.Candidate.Evidence.Labels = append(slices.Clone(ev.Labels), rec.ResumeHandoff.LegacyFix.Label)
+		in.Candidate.Evidence.Labels = append(slices.Clone(ev.Labels), handoffPromotionLabel(rec))
 		in.History.LabelEvents = slices.DeleteFunc(slices.Clone(in.History.LabelEvents),
 			func(e github.PRLabelEvent) bool { return e.ID == timeline.removalID })
 	}
@@ -187,9 +212,13 @@ func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (str
 	if err != nil {
 		return "", err
 	}
-	if d.Action != ResumeActionPromote || d.reviewCommentID != rec.Effects[0].CommentID ||
-		!matchesLegacyHandoff(rec.ResumeHandoff, d.Handoff, rec.Round-1, rec.ResumeHandoff.LandedFix.ReviewedSHA, rec.MaxRounds) {
-		return "", resumeRefuse(ResumeRefusedHandoff, "the current legacy approval and original handoff could not be re-proven")
+	b := rec.ResumeHandoff
+	original := matchesBoundHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA)
+	if legacy {
+		original = matchesLegacyHandoff(b, d.Handoff, rec.Round-1, b.LandedFix.ReviewedSHA, rec.MaxRounds)
+	}
+	if d.Action != ResumeActionPromote || d.reviewCommentID != rec.Effects[0].CommentID || !original {
+		return "", resumeRefuse(ResumeRefusedHandoff, "the current approval and original handoff could not be re-proven")
 	}
 	return timeline.removalID, nil
 }
@@ -226,13 +255,20 @@ func promotionLabelsMatch(labels []github.PRLabelEvent, events []github.PRPromot
 	return len(labels) == 0
 }
 
-type legacyPromotionTimeline struct {
+type heldPromotionTimeline struct {
 	removalID                 string
 	ready                     bool
 	reviewRequestedAfterReady bool
 }
 
-func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (legacyPromotionTimeline, error) {
+func handoffPromotionLabel(rec store.ReviewRecord) string {
+	if b := rec.ResumeHandoff; b.LegacyFix != nil {
+		return b.LegacyFix.Label
+	}
+	return automationStoppedLabel
+}
+
+func heldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, approvalID string) (heldPromotionTimeline, error) {
 	rec, ev := in.Record, in.Candidate.Evidence
 	b, p := rec.ResumeHandoff, rec.LegacyPromotion
 	var escalationAt, approvalAt time.Time
@@ -240,20 +276,23 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (le
 		switch c.ID {
 		case b.EscalationCommentID:
 			escalationAt = c.CreatedAt
-		case rec.Effects[0].CommentID:
+		case approvalID:
 			approvalAt = c.CreatedAt
 		}
 	}
-	if escalationAt.IsZero() || approvalAt.IsZero() {
-		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the confirmed approval or original escalation comment is missing")
+	if escalationAt.IsZero() || approvalID != "" && approvalAt.IsZero() {
+		return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the confirmed approval or original escalation comment is missing")
 	}
 
-	var timeline legacyPromotionTimeline
+	var timeline heldPromotionTimeline
 	var added bool
 	for _, e := range events {
 		if e.At.Before(escalationAt) {
+			if b.LegacyFix == nil && e.Type != "LabeledEvent" && e.Type != "UnlabeledEvent" {
+				return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "the pull request timeline shows an earlier review or state change")
+			}
 			if e.Type == "PullRequestReview" && !e.LastEditedAt.IsZero() && !e.LastEditedAt.Before(escalationAt) {
-				return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "an earlier review was edited at or after the legacy escalation")
+				return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "an earlier review was edited at or after the escalation")
 			}
 			continue
 		}
@@ -261,7 +300,7 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (le
 		case e.Type == "LabeledEvent" && e.ID == b.LabelEventID:
 			added = true // The original proof checks the ID, label, actor and timing.
 		case e.Type == "UnlabeledEvent" && p != nil && added && timeline.removalID == "" &&
-			strings.EqualFold(e.Label, b.LegacyFix.Label) && e.Actor == ev.Viewer &&
+			strings.EqualFold(e.Label, handoffPromotionLabel(rec)) && e.Actor == ev.Viewer &&
 			!e.At.Before(approvalAt) && promotionWriteWindow(e.At, p.RemoveAt):
 			timeline.removalID = e.ID
 		case e.Type == "ReadyForReviewEvent" && p != nil && p.ReadyAt != nil &&
@@ -271,18 +310,18 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (le
 			// CODEOWNERS requests can follow Ready in the same second.
 			timeline.reviewRequestedAfterReady = true
 		default:
-			return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "the pull request timeline shows an intervening label, review or state change")
+			return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "the pull request timeline shows an intervening label, review or state change")
 		}
 	}
 	switch {
-	case p != nil && (timeline.removalID == "" || ev.HasLabel(b.LegacyFix.Label)):
-		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the legacy label removal lacks positive readback")
+	case p != nil && (timeline.removalID == "" || ev.HasLabel(handoffPromotionLabel(rec))):
+		return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the held label removal lacks positive readback")
 	case p != nil && p.RemovalEventID != "" && p.RemovalEventID != timeline.removalID:
-		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the confirmed legacy removal event changed")
+		return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the confirmed held removal event changed")
 	case p != nil && p.ReadyAt != nil && (!timeline.ready || ev.Draft):
-		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the legacy Ready attempt lacks positive readback")
+		return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedUnsettled, "the held Ready attempt lacks positive readback")
 	case (p == nil || p.ReadyAt == nil) && !ev.Draft:
-		return legacyPromotionTimeline{}, resumeRefuse(ResumeRefusedNotDraft, "the pull request became Ready before the authorized promotion")
+		return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedNotDraft, "the pull request became Ready before the authorized promotion")
 	}
 	return timeline, nil
 }

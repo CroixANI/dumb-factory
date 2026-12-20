@@ -12,23 +12,37 @@ import (
 func TestDispatchPreservedFixSerializesOnlyItsPR(t *testing.T) {
 	root := t.TempDir()
 	owner, records := openRecords(t, root, "o", "r")
-	pending := baseRecord(10)
-	pending.Phase, pending.Verdict = ReviewPhaseFix, requestChanges()
-	pending = mustSave(t, records, pending)
-	pending.Phase, pending.FixSHA = ReviewPhasePush, testSHA2
-	pending.PreservedFixRef = "refs/dumb-factory/preserved/resume-fix-" + pending.FixSHA
-	pending.Effects = []ReviewEffect{resumeFixEffect(pending, ReviewEffectAbsent)}
-	pending = mustSave(t, records, pending)
-	pending.Effects[0].State = ReviewEffectPending
-	pending = mustSave(t, records, pending)
+	absent := baseRecord(10)
+	absent.Phase, absent.Verdict = ReviewPhaseFix, requestChanges()
+	absent = mustSave(t, records, absent)
+	absent.Phase, absent.FixSHA = ReviewPhasePush, testSHA2
+	absent.PreservedFixRef = "refs/dumb-factory/preserved/resume-fix-" + absent.FixSHA
+	absent.Effects = []ReviewEffect{resumeFixEffect(absent, ReviewEffectAbsent)}
+	absent = mustSave(t, records, absent)
 	// #10 and #42 shared a stripe.
 	other := mustSave(t, records, baseRecord(42))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	stale := pending
+	check := func() error { return nil }
+	failure := errors.New("could not write pending push checkpoint")
+	write := records.write
+	records.write = func(string, []byte) error { return failure }
+	_, err := records.DispatchPreservedFix(ctx, absent, check, func() { t.Error("push ran after the save failed") })
+	records.write = write
+	if !errors.Is(err, failure) {
+		t.Fatalf("pending save returned %v", err)
+	}
+	if rec, err := records.Load(absent.PR); err != nil || rec.Revision != absent.Revision || rec.Effects[0].State != ReviewEffectAbsent {
+		t.Fatalf("failed pending save changed the absent intent: %+v, %v", rec, err)
+	}
+
+	stale := absent
 	stale.Revision--
-	if err := records.DispatchPreservedFix(ctx, stale, func() { t.Fatal("stale dispatch ran") }); !errors.Is(err, ErrReviewRecordStale) {
+	if _, err := records.DispatchPreservedFix(ctx, stale, func() error {
+		t.Error("stale revision revalidated")
+		return nil
+	}, func() { t.Error("stale dispatch ran") }); !errors.Is(err, ErrReviewRecordStale) {
 		t.Fatalf("stale dispatch returned %v", err)
 	}
 	if n := len(records.prLocks); n != 0 {
@@ -41,10 +55,17 @@ func TestDispatchPreservedFixSerializesOnlyItsPR(t *testing.T) {
 	defer unblock()
 	push := make(chan error, 1)
 	go func() {
-		push <- records.DispatchPreservedFix(ctx, pending, func() {
+		_, err := records.DispatchPreservedFix(ctx, absent, func() error {
+			if owner.mu.TryLock() {
+				owner.mu.Unlock()
+				t.Error("revalidation let go of repository ownership")
+			}
+			return nil
+		}, func() {
 			close(entered)
 			<-proceed
 		})
+		push <- err
 	}()
 	select {
 	case <-entered:
@@ -85,17 +106,23 @@ func TestDispatchPreservedFixSerializesOnlyItsPR(t *testing.T) {
 
 	same := make(chan error, 1)
 	go func() {
-		next := pending
-		next.Effects = []ReviewEffect{resumeFixEffect(pending, ReviewEffectConfirmed)}
-		_, err := records.Save(next)
+		_, err := records.DispatchPreservedFix(ctx, absent, func() error {
+			t.Error("an already consumed revision revalidated")
+			return nil
+		}, func() { t.Error("duplicate dispatch ran") })
+		if errors.Is(err, ErrReviewRecordStale) {
+			err = nil
+		} else if err == nil {
+			err = errors.New("already consumed revision was accepted")
+		}
 		same <- err
 	}()
 	awaitWaiting(func() bool {
 		records.prMu.Lock()
 		defer records.prMu.Unlock()
-		entry := records.prLocks[pending.PR]
+		entry := records.prLocks[absent.PR]
 		return entry != nil && entry.users == 2
-	}, same, "same PR save")
+	}, same, "same PR dispatch")
 
 	colliding := make(chan error, 1)
 	go func() {
@@ -108,7 +135,7 @@ func TestDispatchPreservedFixSerializesOnlyItsPR(t *testing.T) {
 	await(colliding, "colliding PR read and save")
 	select {
 	case err := <-same:
-		t.Fatalf("same PR save passed the dispatch guard: %v", err)
+		t.Fatalf("same PR dispatch passed the dispatch guard: %v", err)
 	default:
 	}
 
@@ -125,18 +152,23 @@ func TestDispatchPreservedFixSerializesOnlyItsPR(t *testing.T) {
 
 	unblock()
 	await(push, "dispatch")
-	await(same, "same PR save")
+	await(same, "same PR dispatch")
 	await(released, "repository release")
 	if n := len(records.prLocks); n != 0 {
 		t.Fatalf("%d PR locks remain after all operations", n)
 	}
-	if _, err := records.Load(pending.PR); !errors.Is(err, ErrRepoNotOwned) {
+	if _, err := records.Load(absent.PR); !errors.Is(err, ErrRepoNotOwned) {
 		t.Fatalf("old store loaded a record after release: %v", err)
 	}
 	_, nextOwner := openRecords(t, root, "o", "r")
-	if rec, err := nextOwner.Load(pending.PR); err != nil ||
-		rec.Revision != pending.Revision+1 || len(rec.Effects) != 1 || rec.Effects[0].State != ReviewEffectConfirmed {
-		t.Fatalf("next owner cannot read the confirmed record: %+v, %v", rec, err)
+	if rec, err := nextOwner.Load(absent.PR); err != nil ||
+		rec.Revision != absent.Revision+1 || len(rec.Effects) != 1 || rec.Effects[0].State != ReviewEffectPending {
+		t.Fatalf("next owner cannot read the pending record: %+v, %v", rec, err)
+	} else if _, err := nextOwner.DispatchPreservedFix(ctx, rec, func() error {
+		t.Error("pending revision revalidated")
+		return nil
+	}, func() { t.Error("pending dispatch ran") }); !errors.Is(err, ErrReviewRecordStale) {
+		t.Fatalf("pending dispatch = %v", err)
 	}
 }
 

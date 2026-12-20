@@ -198,6 +198,11 @@ func TestResumeFixAndNextReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 		k.f.coder.calls() != 1 || !strings.Contains(k.f.reviewer.prompts[0], "2/2") {
 		t.Fatalf("next round verdict = %+v", after)
 	}
+	_, err = k.tryDecide()
+	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+	if err := k.e.auth.PromoteRecordedHandoff(context.Background()); !errors.Is(err, ErrResumeRecordUnsupported) {
+		t.Fatalf("repaired predecessor authorized promotion: %v", err)
+	}
 	k.e.gh.set(func(g *authGH) { g.comments[0].ID = "IC_replaced" })
 	_, err = k.tryDecide()
 	var refusal *ResumeRefusal

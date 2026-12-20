@@ -282,14 +282,14 @@ func (s *resumePushTestStore) Save(rec store.ReviewRecord) (store.ReviewRecord, 
 	return s.ReviewRecords.Save(rec)
 }
 
-func (s *resumePushTestStore) DispatchPreservedFix(ctx context.Context, want store.ReviewRecord, dispatch func()) error {
+func (s *resumePushTestStore) DispatchPreservedFix(ctx context.Context, want store.ReviewRecord, revalidate func() error, dispatch func()) (store.ReviewRecord, error) {
 	if s.onGuard != nil {
 		s.onGuard(want)
 	}
-	return s.ReviewRecords.DispatchPreservedFix(ctx, want, dispatch)
+	return s.ReviewRecords.DispatchPreservedFix(ctx, want, revalidate, dispatch)
 }
 
-func TestResumePushStopsAtChangedPendingCheckpoint(t *testing.T) {
+func TestResumePushStopsAtChangedAbsentCheckpoint(t *testing.T) {
 	for _, name := range []string{"canceled", "revised"} {
 		t.Run(name, func(t *testing.T) {
 			k := newResumePushFixture(t, fixRow)
@@ -297,8 +297,8 @@ func TestResumePushStopsAtChangedPendingCheckpoint(t *testing.T) {
 			defer cancel()
 			k.a.records = &resumePushTestStore{ReviewRecords: k.e.recs, onGuard: func(want store.ReviewRecord) {
 				rec := k.record()
-				if !reflect.DeepEqual(rec, want) || rec.Effects[len(rec.Effects)-1].State != store.ReviewEffectPending {
-					t.Fatalf("dispatch guard entered without its durable intent: %+v", rec)
+				if !reflect.DeepEqual(rec, want) || rec.Effects[len(rec.Effects)-1].State != store.ReviewEffectAbsent {
+					t.Fatalf("dispatch guard entered without the exact absent intent: %+v", rec)
 				}
 				if name == "canceled" {
 					cancel()
@@ -308,7 +308,7 @@ func TestResumePushStopsAtChangedPendingCheckpoint(t *testing.T) {
 			}}
 			k.push.Git = func(ctx context.Context, dir string, args ...string) (string, error) {
 				if isFixturePush(args) {
-					t.Fatal("Git dispatched after the pending checkpoint changed")
+					t.Fatal("Git dispatched after the absent checkpoint changed")
 				}
 				return hostcmd.Git(ctx, dir, args...)
 			}
@@ -317,7 +317,8 @@ func TestResumePushStopsAtChangedPendingCheckpoint(t *testing.T) {
 			if name == "canceled" {
 				want = context.Canceled
 			}
-			if !errors.Is(err, want) || k.f.remoteHead() != k.f.head {
+			rec := k.record()
+			if !errors.Is(err, want) || k.f.remoteHead() != k.f.head || rec.Effects[len(rec.Effects)-1].State != store.ReviewEffectAbsent {
 				t.Fatalf("changed checkpoint error = %v, remote = %s", err, k.f.remoteHead())
 			}
 			k.assertKept()
@@ -325,10 +326,66 @@ func TestResumePushStopsAtChangedPendingCheckpoint(t *testing.T) {
 	}
 }
 
+func TestRecordedHandoffPushCanRestartAfterFinalReadFails(t *testing.T) {
+	for _, name := range []string{"transient read error", "canceled read"} {
+		t.Run(name, func(t *testing.T) {
+			k := newResumePushFixture(t, inputAt(store.ReviewPhaseVerdict, store.ReviewVerdictRequestChanges, fixFailed))
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			wantErr := errors.New("temporary failure reading the promotion timeline")
+			if name == "canceled read" {
+				wantErr = context.Canceled
+			}
+			reads := 0
+			k.a.records = &resumePushTestStore{ReviewRecords: k.e.recs, onGuard: func(store.ReviewRecord) {
+				k.e.gh.fail = func(kind string, _ int) error {
+					if kind != "promotion-closing" {
+						return nil
+					}
+					reads++
+					if name == "canceled read" {
+						cancel()
+					}
+					return wantErr
+				}
+			}}
+			sends := 0
+			k.push.Git = func(ctx context.Context, dir string, args ...string) (string, error) {
+				out, err := hostcmd.Git(ctx, dir, args...)
+				if isFixturePush(args) {
+					sends++
+					if err == nil {
+						k.reportLanded()
+					}
+				}
+				return out, err
+			}
+			before := k.record()
+			_, err := k.push.Run(ctx, k.a, k.az)
+			if !errors.Is(err, wantErr) || reads != 1 || sends != 0 || !reflect.DeepEqual(k.record(), before) ||
+				k.f.remoteHead() != before.HeadSHA {
+				t.Fatalf("failed preflight = %v, reads = %d, sends = %d, record = %+v", err, reads, sends, k.record())
+			}
+
+			k.e.gh.fail = nil
+			reopenLegacyRecords(t, k.e)
+			a, az := resumePushAuthorization(t, k.e, handoffPR, before.HeadSHA)
+			next, err := k.push.Run(context.Background(), a, az)
+			if err != nil || sends != 1 || next.Decision.Action != ResumeActionReview ||
+				k.f.remoteHead() != k.result.FixSHA || next.Record.Effects[3].State != store.ReviewEffectConfirmed {
+				t.Fatalf("restart = %+v, %v, sends = %d", next.Decision, err, sends)
+			}
+			if _, err := k.push.Run(context.Background(), a, az); err == nil || sends != 1 {
+				t.Fatalf("stale dispatch = %v, sends = %d", err, sends)
+			}
+		})
+	}
+}
+
 func TestResumePushRefusesChangedEvidenceBeforeDispatch(t *testing.T) {
 	for _, name := range []string{"foreign fetch URL", "foreign push URL", "multiple push URLs", "wrong ref", "symbolic ref",
 		"diverged branch", "checked out branch", "non-fast-forward", "ignored hook", "unsupported hooks", "disabled hook", "new hold", "claim changed",
-		"branch changed", "mergeability unknown", "changed revision", "save failed", "canceled"} {
+		"branch changed", "mergeability unknown", "changed revision", "canceled"} {
 		t.Run(name, func(t *testing.T) {
 			k := newResumePushFixture(t, fixRow)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -370,10 +427,6 @@ func TestResumePushRefusesChangedEvidenceBeforeDispatch(t *testing.T) {
 				k.a.target.Head = k.result.FixSHA
 				gitFixture(t, k.f.clone, "update-ref", k.az.Record.PreservedFixRef, k.f.head)
 				gitFixture(t, k.f.clone, "update-ref", "refs/heads/"+rsBranch, k.f.head)
-			case "save failed":
-				k.a.records = &resumePushTestStore{ReviewRecords: k.e.recs, onSave: func(store.ReviewRecord) error {
-					return errors.New("intent save failed")
-				}}
 			}
 			dispatched := false
 			k.push.Git = func(ctx context.Context, dir string, args ...string) (string, error) {

@@ -6,6 +6,31 @@ import (
 	"strings"
 )
 
+// RecordedPreservedHandoff identifies the next round opened by resume after
+// the original technical stop and its confirmed, unrepaired Developer push.
+func (rec ReviewRecord) RecordedPreservedHandoff() bool {
+	b := rec.ResumeHandoff
+	if b == nil || b.LegacyFix != nil || b.LandedFix == nil || !b.LandedFix.Preserved ||
+		rec.PreviousRepairedFix != nil || !rec.ReconciliationCandidate() {
+		return false
+	}
+	l := b.LandedFix
+	return l.AuthorLogin != "" && len(l.AuthorLogin) <= maxReviewTokenBytes && validReviewToken(l.AuthorLogin) &&
+		l.AuthorType != "" && len(l.AuthorType) <= maxReviewTokenBytes && validReviewToken(l.AuthorType)
+}
+
+// HasRecordedHandoffApprovalIntent binds the fresh verdict to the one review
+// comment resume owns at the landed fix head.
+func (rec ReviewRecord) HasRecordedHandoffApprovalIntent() bool {
+	if !rec.RecordedPreservedHandoff() || rec.Phase != ReviewPhaseVerdict || rec.Verdict == nil ||
+		rec.Verdict.Verdict != ReviewVerdictApprove || len(rec.Effects) != 1 {
+		return false
+	}
+	b, e := rec.ResumeHandoff, rec.Effects[0]
+	return validResumeReviewComment(e, rec.HeadSHA, rec.Round) &&
+		e.CommentID != b.LandedFix.ReviewCommentID && e.CommentID != b.EscalationCommentID && e.CommentID != b.LabelEventID
+}
+
 // HasLegacyApprovalIntent identifies the single covered effect of a landed
 // legacy fix. The historical handoff itself still has no ordinary coverage.
 func (rec ReviewRecord) HasLegacyApprovalIntent() bool {

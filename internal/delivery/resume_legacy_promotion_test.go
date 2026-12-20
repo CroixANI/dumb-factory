@@ -16,14 +16,15 @@ import (
 	"dumb-factory/internal/store"
 )
 
-type legacyPromotionFixture struct {
+type heldPromotionFixture struct {
 	*resumeReviewFixture
 	k               *ckEnv
+	label           string
 	removals, ready atomic.Int32
 	remove, promote func() error
 }
 
-func newLegacyPromotionFixture(t *testing.T, confirm bool) *legacyPromotionFixture {
+func newLegacyPromotionFixture(t *testing.T, confirm bool) *heldPromotionFixture {
 	t.Helper()
 	k, f := legacyApprovalFixture(t)
 	if confirm {
@@ -31,17 +32,17 @@ func newLegacyPromotionFixture(t *testing.T, confirm bool) *legacyPromotionFixtu
 			t.Fatal(err)
 		}
 	}
-	p := &legacyPromotionFixture{resumeReviewFixture: f, k: k}
+	p := &heldPromotionFixture{resumeReviewFixture: f, k: k, label: needsHumanReviewLabel}
 	p.remove = func() error { p.landRemoval(handoffBy); return nil }
 	p.promote = func() error { p.landReady(handoffBy); return nil }
 	p.usePromotionClient(t)
 	return p
 }
 
-func (p *legacyPromotionFixture) usePromotionClient(t *testing.T) {
+func (p *heldPromotionFixture) usePromotionClient(t *testing.T) {
 	t.Helper()
 	prURL := fmt.Sprintf("https://github.com/o/r/pull/%d", p.target.PR)
-	endpoint := fmt.Sprintf("repos/o/r/issues/%d/labels/needs-human-review", p.target.PR)
+	endpoint := fmt.Sprintf("repos/o/r/issues/%d/labels/%s", p.target.PR, p.label)
 	client := github.NewClient(func(ctx context.Context, args ...string) (string, error) {
 		switch {
 		case slices.Contains(args, "DELETE"):
@@ -67,7 +68,7 @@ func (p *legacyPromotionFixture) usePromotionClient(t *testing.T) {
 	}
 }
 
-func (p *legacyPromotionFixture) restart(t *testing.T) {
+func (p *heldPromotionFixture) restart(t *testing.T) {
 	t.Helper()
 	reopenLegacyRecords(t, p.authEnv)
 	p.usePromotionClient(t)
@@ -79,24 +80,24 @@ func removeLegacyTestLabel(g *authGH) {
 	g.labels = slices.DeleteFunc(g.labels, func(l string) bool { return l == needsHumanReviewLabel })
 }
 
-func (p *legacyPromotionFixture) landRemoval(actor github.PRActor) {
+func (p *heldPromotionFixture) landRemoval(actor github.PRActor) {
 	p.landRemovalAt(actor, promotionEventTime())
 }
 
-func (p *legacyPromotionFixture) landRemovalAt(actor github.PRActor, at time.Time) {
+func (p *heldPromotionFixture) landRemovalAt(actor github.PRActor, at time.Time) {
 	p.gh.set(func(g *authGH) {
-		removeLegacyTestLabel(g)
+		g.labels = slices.DeleteFunc(g.labels, func(l string) bool { return l == p.label })
 		g.events = append(g.events, github.PRLabelEvent{
-			ID: "LE_removed", Label: needsHumanReviewLabel, Removed: true, Actor: actor, CreatedAt: at,
+			ID: "LE_removed", Label: p.label, Removed: true, Actor: actor, CreatedAt: at,
 		})
 	})
 }
 
-func (p *legacyPromotionFixture) landReady(actor github.PRActor) {
+func (p *heldPromotionFixture) landReady(actor github.PRActor) {
 	p.landReadyAt(actor, promotionEventTime())
 }
 
-func (p *legacyPromotionFixture) landReadyAt(actor github.PRActor, at time.Time) {
+func (p *heldPromotionFixture) landReadyAt(actor github.PRActor, at time.Time) {
 	p.gh.set(func(g *authGH) {
 		g.draft = false
 		g.promotionEvents = append(g.promotionEvents, github.PRPromotionEvent{
@@ -198,7 +199,7 @@ func TestLegacyPromotionTimelineBoundsAttemptsByServerTime(t *testing.T) {
 			if tc.intervene != nil {
 				tc.intervene(&in, events)
 			}
-			timeline, err := legacyPromotionEvents(in, events)
+			timeline, err := heldPromotionEvents(in, events, in.Record.Effects[0].CommentID)
 			if tc.wantRefusal {
 				wantAuthRefusal(t, err, ResumeRefusedHandoff)
 			} else if err != nil || timeline.removalID != "LE_removed" || !timeline.ready {
@@ -440,9 +441,9 @@ func TestPromoteLegacyPreservesRecordReadErrors(t *testing.T) {
 		store.ErrReviewRecordVersion, store.ErrReviewRecordMissing,
 	} {
 		t.Run(want.Error(), func(t *testing.T) {
-			_, err := p.auth.readLegacyPromotion(context.Background(), func(int) (store.ReviewRecord, error) {
+			_, err := p.auth.readHeldPromotion(context.Background(), func(int) (store.ReviewRecord, error) {
 				return store.ReviewRecord{}, fmt.Errorf("load failed: %w", want)
-			}, p.gh.client().FetchPRPromotionClosingEvidence)
+			}, p.gh.client().FetchPRPromotionClosingEvidence, true)
 			if !errors.Is(err, want) ||
 				errors.Is(err, ErrResumeRecordUnsupported) != errors.Is(want, store.ErrReviewRecordMissing) {
 				t.Fatalf("load error = %v, want %v", err, want)

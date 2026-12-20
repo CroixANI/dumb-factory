@@ -278,16 +278,29 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 	}
 	maxRounds := a.cfg.Reviewer.EffectiveMaxRounds()
 
-	snap, err := a.snapshot(ctx, loadRecord, a.gh.FetchPRClosingEvidence)
+	snap, err := a.snapshot(ctx, loadRecord, nil)
 	if err != nil {
 		return ResumeAuthorization{}, a.account(ctx, err)
 	}
 	if err := a.checkBinding(snap); err != nil {
 		return ResumeAuthorization{}, a.final(ctx, err)
 	}
-	d, err := DecideResume(snap.input(a.target, maxRounds))
+	in := snap.input(a.target, maxRounds)
+	d, err := DecideResume(in)
 	if err != nil {
 		return ResumeAuthorization{}, a.final(ctx, err)
+	}
+	if snap.recErr == nil && needsRecordedHandoffTimeline(snap.record) {
+		if !promotionLabelsMatch(in.History.LabelEvents, snap.promotionEvents) {
+			return ResumeAuthorization{}, a.final(ctx, resumeRefuse(ResumeRefusedEvidence, "promotion timeline and label history disagree"))
+		}
+		var approvalID string
+		if d.Action == ResumeActionPromote {
+			approvalID = d.reviewCommentID
+		}
+		if _, err := heldPromotionEvents(in, snap.promotionEvents, approvalID); err != nil {
+			return ResumeAuthorization{}, a.final(ctx, err)
+		}
 	}
 	az := ResumeAuthorization{Decision: d, PRURL: snap.ev.URL, Branch: snap.ev.HeadRef, Viewer: snap.ev.Viewer}
 	if snap.recErr == nil {
@@ -362,6 +375,16 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 	if err := ctx.Err(); err != nil {
 		return resumeSnapshot{}, err
 	}
+	if closeRead == nil {
+		closeRead = a.gh.FetchPRClosingEvidence
+		if recErr == nil && needsRecordedHandoffTimeline(rec) {
+			reader, ok := a.gh.(promotionEvidenceReader)
+			if !ok {
+				return resumeSnapshot{}, unsupported("the GitHub client cannot verify the held timeline")
+			}
+			closeRead = reader.FetchPRPromotionClosingEvidence
+		}
+	}
 	// The claim follows the long history read, so a competitor that claimed the
 	// issue meanwhile contends with this pull request.
 	claim, err := a.gh.VerifyPRIssueClaim(ctx, t.Repo, t.PR, t.Head)
@@ -389,6 +412,16 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 		return resumeSnapshot{}, errResumeUnstable
 	}
 	return resumeSnapshot{ev: closing.Evidence, claim: claim, history: history, record: rec, recErr: recErr, promotionEvents: closing.PromotionEvents}, nil
+}
+
+// Start requiring the timeline at the preserved push, before the next
+// round can acquire publication provenance.
+func needsRecordedHandoffTimeline(rec store.ReviewRecord) bool {
+	if rec.RecordedPreservedHandoff() {
+		return true
+	}
+	b := rec.ResumeHandoff
+	return b != nil && b.LegacyFix == nil && b.LandedFix == nil && rec.PreservedFixRef != "" && !hasRecordedRepair(rec)
 }
 
 // commentIDs are the IDs of every comment of the history, in order. The decision
