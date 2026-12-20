@@ -471,6 +471,18 @@ func TestRepairedFixRefusesCyclesAndPrematureEffects(t *testing.T) {
 			c.ID, c.CreatedAt = "IC_extra", in.History.Comments[0].CreatedAt.Add(-time.Hour)
 			in.History.Comments = append([]github.PRComment{c}, in.History.Comments...)
 		}, code: ResumeRefusedUnsettled},
+		{name: "actionable review summary quotes an intermediate head", base: func(t *testing.T) ResumeInput {
+			in := base(t)
+			rec := in.Record
+			rec.Verdict.Summary = "Compare with commit " + decF
+			m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
+			body, err := recordedReviewBody(rec, m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.History.Comments[0].Body = body
+			return in
+		}, code: ResumeRefusedUnsettled},
 		{name: "budget lowered", base: base, mutate: func(in *ResumeInput) {
 			in.ConfiguredMaxRounds = 1
 		}, code: ResumeRefusedRounds},
@@ -503,4 +515,28 @@ func TestResumeRepairedFixConfirmsMissingCommentIntent(t *testing.T) {
 		pushEffect(1, k.f.head, result.FixSHA, store.ReviewEffectPending))
 	wantEffects(t, "fix result after missing intent", k.record(), want...)
 	k.f.assertNothingPublished()
+}
+
+func TestCheckpointRepairedFixRequiresLandedHeadForNextReview(t *testing.T) {
+	in := atPush(t)
+	in.Record.Effects = append([]store.ReviewEffect{repairEffect(1, decB, decA, store.ReviewEffectConfirmed)}, in.Record.Effects...)
+	push, err := DecideResume(in)
+	if err != nil || push.Action != ResumeActionPushFix || push.HeadSHA != decA || push.FixSHA != decF ||
+		len(push.repairedFix) != 3 || push.repairedFix[2].State != store.ReviewEffectPending {
+		t.Fatalf("pending fix should still select PushFix: %+v, %v", push, err)
+	}
+	inconsistent := push
+	inconsistent.Action, inconsistent.Round, inconsistent.FixSHA = ResumeActionReview, 2, ""
+	if err := checkpointRow(inconsistent, in.Record, in.Record.Repository); !errors.Is(err, ErrResumeRecordUnsupported) {
+		t.Fatalf("checkpoint of next review at the original head = %v, want unsupported", err)
+	}
+
+	moveHead(&in, decF)
+	review, err := DecideResume(in)
+	if err != nil || review.Action != ResumeActionReview || review.Round != 2 || review.HeadSHA != decF {
+		t.Fatalf("landed fix should select the next Review: %+v, %v", review, err)
+	}
+	if err := checkpointRow(review, in.Record, in.Record.Repository); err != nil {
+		t.Fatalf("checkpoint of next review at the exact landed head: %v", err)
+	}
 }

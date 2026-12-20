@@ -340,6 +340,9 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 }
 
 func checkpointRepairedFix(d ResumeDecision, rec store.ReviewRecord, id string) error {
+	if d.Action == ResumeActionReview && d.HeadSHA == rec.HeadSHA {
+		return unsupported("the next review needs the landed tip of the repaired fix")
+	}
 	effects, _, err := repairedFixEffects(rec, d.HeadSHA, id)
 	if err != nil {
 		return unsupported("%s", err)
