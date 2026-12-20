@@ -250,12 +250,15 @@ func (a *ResumeEvidenceAuthorizer) binding() *resumeBinding {
 
 // resumeSnapshot is one bracketed read.
 type resumeSnapshot struct {
-	ev      github.PREligibilityEvidence
-	claim   github.PRIssueClaim
-	history github.PRHistory
-	record  store.ReviewRecord
-	recErr  error
+	ev              github.PREligibilityEvidence
+	claim           github.PRIssueClaim
+	history         github.PRHistory
+	record          store.ReviewRecord
+	recErr          error
+	promotionEvents []github.PRPromotionEvent
 }
+
+type resumeClosingRead func(context.Context, string, int, []string) (github.PRClosingEvidence, error)
 
 // loadRecord is the live store read, or the exact stored revision while a
 // dispatch already holds the record lock.
@@ -268,7 +271,7 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 	}
 	maxRounds := a.cfg.Reviewer.EffectiveMaxRounds()
 
-	snap, err := a.snapshot(ctx, loadRecord)
+	snap, err := a.snapshot(ctx, loadRecord, a.gh.FetchPRClosingEvidence)
 	if err != nil {
 		return ResumeAuthorization{}, a.account(ctx, err)
 	}
@@ -327,9 +330,9 @@ func (a *ResumeEvidenceAuthorizer) settle() {
 
 // snapshot reads the bracketed evidence, repeating the whole read a bounded
 // number of times when the pull request changes meanwhile.
-func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context, loadRecord func(int) (store.ReviewRecord, error)) (resumeSnapshot, error) {
+func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context, loadRecord func(int) (store.ReviewRecord, error), closeRead resumeClosingRead) (resumeSnapshot, error) {
 	for attempt := 1; ; attempt++ {
-		snap, err := a.read(ctx, loadRecord)
+		snap, err := a.read(ctx, loadRecord, closeRead)
 		if errors.Is(err, errResumeUnstable) && attempt < resumeSnapshotAttempts && ctx.Err() == nil {
 			continue
 		}
@@ -337,7 +340,7 @@ func (a *ResumeEvidenceAuthorizer) snapshot(ctx context.Context, loadRecord func
 	}
 }
 
-func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int) (store.ReviewRecord, error)) (resumeSnapshot, error) {
+func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int) (store.ReviewRecord, error), closeRead resumeClosingRead) (resumeSnapshot, error) {
 	t := a.target
 	// A cheap read that refuses a moved head before the long reads start.
 	early, err := a.gh.FetchPREligibilityEvidence(ctx, t.Repo, t.PR)
@@ -365,7 +368,7 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 	if len(ids) > github.ClosingMaxComments {
 		return resumeSnapshot{}, resumeRefuse(ResumeRefusedEvidence, "the history has %d comments, more than the %d the closing read binds", len(ids), github.ClosingMaxComments)
 	}
-	closing, err := a.gh.FetchPRClosingEvidence(ctx, t.Repo, t.PR, ids)
+	closing, err := closeRead(ctx, t.Repo, t.PR, ids)
 	if errors.Is(err, github.ErrCommentMissing) && ctx.Err() == nil {
 		// A comment of the history was deleted since it was read: the history is
 		// stale, and reading it again settles that. Any other incomplete or
@@ -381,7 +384,7 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context, loadRecord func(int
 	if !closingMatches(history, closing, ids) {
 		return resumeSnapshot{}, errResumeUnstable
 	}
-	return resumeSnapshot{ev: closing.Evidence, claim: claim, history: history, record: rec, recErr: recErr}, nil
+	return resumeSnapshot{ev: closing.Evidence, claim: claim, history: history, record: rec, recErr: recErr, promotionEvents: closing.PromotionEvents}, nil
 }
 
 // commentIDs are the IDs of every comment of the history, in order. The decision

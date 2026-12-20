@@ -437,7 +437,7 @@ func TestRepairedHandoffRefusesUnsupportedEvidence(t *testing.T) {
 			// Inject the input to the pure decision without mutating the
 			// immutable effects that the ordinary writer already confirmed.
 			k.authorize()
-			snap, err := k.e.auth.snapshot(context.Background(), k.e.recs.Load)
+			snap, err := k.e.auth.snapshot(context.Background(), k.e.recs.Load, k.e.gh.client().FetchPRClosingEvidence)
 			if err != nil {
 				t.Fatal(err)
 			}
