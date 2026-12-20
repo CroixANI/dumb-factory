@@ -205,7 +205,9 @@ func repairedHandoffRecord(rec store.ReviewRecord, escalationID string) (store.R
 			return refuse()
 		}
 		projected = repairPrefix(projected, rec.Effects[:end-2])
-	case fixFailed, fixIncomplete:
+	case fixFailed, fixIncomplete, wrongFixBranch:
+		// The stop records the original reviewed head and findings. The
+		// reported branch and any work on it are never part of the proof.
 		if rec.Phase != store.ReviewPhaseFix && (rec.Phase != store.ReviewPhasePush || rec.ResumeHandoff == nil) || end < 4 {
 			return refuse()
 		}

@@ -205,6 +205,95 @@ func TestResumeFixAndNextReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 	k.f.assertNothingPublished()
 }
 
+func TestResumeRepairedRoundTwoFixAfterWrongBranchReport(t *testing.T) {
+	writer := ordinaryRepairedFixAtRound(t, 2, 1, 0, stopAtHeldWrongFixBranch)
+	k := writer.ckEnv
+	k.e.cfg.Reviewer.MaxRounds = 3
+	before := k.record()
+	if before.Round != 2 || before.Phase != store.ReviewPhaseFix || before.FixSHA != "" || before.Escalation == nil ||
+		before.Escalation.Kind != store.ReviewEscalationTechnical || before.Escalation.Reason != string(wrongFixBranch) ||
+		!hasRecordedRepair(before) || len(writer.gh.pushes) != 2 || len(k.e.gh.comments) != 4 {
+		t.Fatalf("ordinary writer did not reach the round-two wrong-branch stop: %+v", before)
+	}
+	wrongRef := "refs/heads/" + unexpectedFixBranch
+	wrongSHA := gitFixture(t, writer.dir, "rev-parse", wrongRef)
+	// Make the stopped coder's branch visible locally, as it would be in a
+	// repo shared by the ordinary and resumed worktrees.
+	gitFixture(t, k.f.clone, "fetch", "-q", writer.dir, wrongRef+":"+wrongRef)
+	k.authorize()
+	d := k.az.Decision
+	if d.Action != ResumeActionFix || d.Round != 2 || d.HeadSHA != before.HeadSHA ||
+		d.reviewCommentID != "IC_3" || k.f.in.Branch != rsBranch {
+		t.Fatalf("wrong-branch recovery selected %+v on %s", d, k.f.in.Branch)
+	}
+	cancelAfterRepairedHandoffIntent(t, k)
+	started := k.record()
+	wantKept(t, before, started)
+	if !reflect.DeepEqual(before.Effects, started.Effects) || !matchesBoundHandoff(started.ResumeHandoff, d.Handoff, d.Round, d.HeadSHA) {
+		t.Fatalf("recovered start = %+v", started)
+	}
+	reopenRepairedHandoffStore(t, k)
+	k.authorize()
+	labels := slices.Clone(k.e.gh.labels)
+	k.e.gh.set(func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) })
+	wantOutcome(t, k.f.run(context.Background()), ResumeStepRefused, ResumeStepUnauthorized)
+	if k.f.coder.calls() != 0 || !reflect.DeepEqual(started, k.record()) {
+		t.Fatal("human hold allowed the resumed fix to start")
+	}
+	k.e.gh.set(func(g *authGH) { g.labels = labels })
+	k.authorize()
+	if !sameResumeStep(d, k.az.Decision) {
+		t.Fatalf("restart selected %+v, want %+v", k.az.Decision, d)
+	}
+	k.f.coderDoes(func(_ int, prompt, dir string) (*runner.CoderResult, error) {
+		if !strings.Contains(prompt, "review round 2/3") ||
+			gitFixture(t, dir, "symbolic-ref", "--short", "HEAD") != rsBranch ||
+			gitFixture(t, dir, "rev-parse", "HEAD") != d.HeadSHA ||
+			gitFixture(t, dir, "status", "--porcelain", "--untracked-files=all") != "" ||
+			gitFixture(t, dir, "ls-tree", "HEAD", "--", "wrong-branch.txt") != "" {
+			t.Fatal("the resumed coder did not receive a clean checkout of the original reviewed branch")
+		}
+		commitFix(t, dir, "resumed-round-two.txt")
+		return fixSuccess()
+	})
+	res := k.f.run(context.Background())
+	wantOutcome(t, res, ResumeStepDone, "")
+	fixed := k.record()
+	wantKept(t, started, fixed)
+	wantEffects(t, "wrong-branch fix retry", fixed, append(slices.Clone(started.Effects),
+		pushEffect(2, d.HeadSHA, res.FixSHA, store.ReviewEffectPending))...)
+	if fixed.FixSHA != res.FixSHA || fixed.FixSHA == wrongSHA ||
+		gitFixture(t, k.f.clone, "rev-parse", res.PreservedRef+"^") != d.HeadSHA ||
+		gitFixture(t, k.f.clone, "rev-parse", wrongRef) != wrongSHA {
+		t.Fatalf("retry adopted or changed the stopped coder's work: %+v", res)
+	}
+	k.f.assertNothingPublished()
+	reopenRepairedHandoffStore(t, k)
+	push := k.decideAgain()
+	if push.Action != ResumeActionPushFix || push.FixSHA != res.FixSHA || !reflect.DeepEqual(push.Handoff, d.Handoff) {
+		t.Fatalf("pending fix after restart = %+v", push)
+	}
+
+	// Simulate the exact fix landing on the test origin and in fake gh.
+	gitFixture(t, k.f.clone, "push", "-q", "origin", res.PreservedRef+":refs/heads/"+rsBranch)
+	k.f.head = res.FixSHA
+	k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
+	k.authorize()
+	next := k.az.Decision
+	if next.Action != ResumeActionReview || next.Round != 3 || next.HeadSHA != res.FixSHA ||
+		!reflect.DeepEqual(next.Handoff, d.Handoff) {
+		t.Fatalf("landed round-three decision = %+v", next)
+	}
+	cancelAfterRepairedHandoffIntent(t, k)
+	reopenRepairedHandoffStore(t, k)
+	review := k.record()
+	if !sameResumeStep(k.decideAgain(), next) || review.ResumeHandoff.LandedFix.EscalationReason != string(wrongFixBranch) ||
+		review.PreviousRepairedFix == nil || !slices.Equal(review.PreviousRepairedFix.Effects, next.repairEffects) {
+		t.Fatalf("round-three checkpoint lost the original stop or repair chain: %+v", review)
+	}
+	k.f.assertNothingPublished()
+}
+
 func verifyRepairedHandoffRefusals(t *testing.T, k *ckEnv) {
 	t.Helper()
 	g := k.e.gh
