@@ -18,6 +18,8 @@ Each task includes Go standard-library unit tests and the repository checks `gof
   Partial (R23x, library only). A confirmed record-backed fix can run under a proven technical hold. The start checkpoint binds the original escalation comment and label event IDs by revision. After the local fix, fresh evidence selects PushFix at the original head or the next Review at the exact fix SHA.
 
   Partial (R23y, library only). Fresh authorization at the exact landed fix SHA can checkpoint the next Review while retaining the original bound handoff. The store keeps that proof through a restart and the local verdict save. GitHub writes and label cleanup remain in 2.3. Legacy adoption remains open.
+
+  Partial (R23z, library only). The original #116-style legacy fix can create its checkpoint after fresh proof and save the exact preserved fix as a pending push. Restarts re-prove the bound comments and hold event. The decision selects PushFix at the original SHA and Review at the exact landed SHA. Transferring the legacy proof into the next review checkpoint remains open.
 - [ ] 2.3 Reconcile publication and technical label cleanup. Verify repeated requests after a crash produce one comment per round, no duplicate pushes, no clearing of human holds and no automatic merge. Blocked by 2.2.
 
 ## 3. Scheduler and CLI

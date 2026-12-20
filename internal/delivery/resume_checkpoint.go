@@ -41,17 +41,15 @@ type ResumeRecordStore interface {
 }
 
 // ResumeRecordCheckpoint is the production ResumeCheckpoint of one already
-// authorized, record-backed fix or review step. It is bound to the review
-// record the authorization was derived from (ResumeAuthorization.Record) and
-// writes only through store.ReviewRecords.Save, so the store lock and the
-// revision check are the only synchronization: a record that changed since is
-// never overwritten, a failed or canceled save leaves the stored record as it
-// was, and every failure ends the step (nothing is retried). It publishes
-// nothing, reads GitHub only through the authorizer it is given and is used for
-// one step: build one per authorization.
+// authorized fix or review step. It is bound to the review record the
+// authorization was derived from, or to the exact legacy pair and missing
+// record at adoption. It writes through store.ReviewRecords.Save, which keeps
+// concurrent changes and existing records safe. A failed save ends the step.
+// The checkpoint reads GitHub through the supplied authorizer and serves one
+// step per authorization.
 //
-// Supported rows all require a covered record. The same-round rows use the
-// recorded head and require no recorded push or pending write:
+// The same-round rows use the reviewed head and require no recorded push or
+// pending write:
 //
 //   - Review of the review phase: StepStarted writes nothing, since the record
 //     already says that the reviewer started at this head and round. StepDone
@@ -76,6 +74,11 @@ type ResumeRecordStore interface {
 //     without running the coder again. Under a proven record-backed technical
 //     hold, StepStarted also binds the original escalation comment and label
 //     event IDs. The push itself is not made.
+//   - Fix of a legacy request for changes followed by a proven technical
+//     handoff: StepStarted revalidates the original pair and creates the fix
+//     record only if missing. The record carries that evidence independently
+//     of ordinary effects. Once adopted, the same fix can be reauthorized and
+//     StepDone saves its pending push as for a record-backed fix.
 //   - Next Review after a fix push: fresh authorization verifies the previous
 //     review comment and the exact remote fix SHA, settling a pending push to
 //     that SHA. The only other effects allowed are the confirmed escalation
@@ -83,12 +86,9 @@ type ResumeRecordStore interface {
 //     and keeps enough of that handoff to reprove it from fresh history.
 //     StepDone saves the new verdict as evidence, as above.
 //
-// Everything else is refused before any write, by NewResumeRecordCheckpoint:
-// legacy adoption, repair pushes, additional effects in a round being advanced,
-// unbound handoffs across rounds, a fix whose review comment is unconfirmed,
-// and a technical fix with effects beyond the original handoff. Saves preserve
-// the recorded budget, coverage claim and interim mark. Within a round they
-// keep its existing effects and escalation.
+// NewResumeRecordCheckpoint supports only the rows above. Saves preserve the
+// recorded budget, coverage claim and interim mark. Within a round they keep
+// its existing effects and escalation.
 //
 // Limits: a failed StepDone leaves the record at the start of the step. A
 // review is reviewed again. A clean fix leaves its commit under its exact ref
@@ -112,6 +112,8 @@ type ResumeRecordCheckpoint struct {
 	// stored is the record the next save must start from, as it was encoded
 	// when it was read or saved.
 	stored []byte
+	// create is set only when the legacy authorization observed a missing record.
+	create *store.ReviewRecord
 }
 
 type resumeCheckpointState int
@@ -131,11 +133,17 @@ func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization
 	if records == nil || revalidate == nil {
 		return nil, errors.New("resume checkpoint: the record store and the revalidation are required")
 	}
+	repo, pr, err := github.ParsePRURL(az.PRURL)
+	if err != nil || !strings.EqualFold(repo, records.Repository()) {
+		return nil, fmt.Errorf("%w: the pull request does not match the record store", ErrResumeRecordChanged)
+	}
+	if az.Decision.Legacy {
+		return newLegacyFixCheckpoint(records, az, revalidate, pr)
+	}
 	if err := checkpointRow(az.Decision, az.Record, records.Repository()); err != nil {
 		return nil, err
 	}
-	repo, pr, err := github.ParsePRURL(az.PRURL)
-	if err != nil || !strings.EqualFold(repo, az.Record.Repository) || pr != az.Record.PR ||
+	if pr != az.Record.PR ||
 		az.Branch != az.Record.Branch || az.Issue.Number != az.Record.Issue {
 		return nil, fmt.Errorf("%w: the record does not match the authorized pull request, branch or issue", ErrResumeRecordChanged)
 	}
@@ -146,6 +154,52 @@ func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization
 	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, pr: pr, stored: stored}, nil
 }
 
+func newLegacyFixCheckpoint(records ResumeRecordStore, az ResumeAuthorization, revalidate ResumeAuthorizer, pr int) (*ResumeRecordCheckpoint, error) {
+	d := az.Decision
+	p := d.Handoff
+	switch {
+	case d.Action != ResumeActionFix:
+		return nil, unsupported("only the legacy fix step can be checkpointed")
+	case p == nil || p.Legacy == nil || p.Source != HandoffFromComments || p.Legacy.Failure != LegacyFixFailed ||
+		p.Round != d.Round || p.HeadSHA != d.HeadSHA || p.Label != p.legacyFix.Label ||
+		p.EscalationCommentID == "" || p.LabelEventID == "" || p.legacyFix.ReviewCommentID == "" ||
+		p.legacyFix.ReviewBodySHA256 == "" || p.legacyFix.EscalationBodySHA256 == "":
+		return nil, unsupported("a legacy fix needs the exact original request for changes and its automatic hold")
+	}
+	expected := legacyDecision(*p.Legacy)
+	expected.Handoff = p
+	if !sameResumeStep(d, expected) {
+		return nil, ErrResumeRecordChanged
+	}
+	binding := p.legacyFix
+	want := store.ReviewRecord{
+		Repository: records.Repository(), PR: pr, Branch: az.Branch, Issue: az.Issue.Number,
+		HeadSHA: d.HeadSHA, Round: d.Round, MaxRounds: d.RecordedMax, Phase: store.ReviewPhaseFix,
+		Verdict: storedResumeVerdict(d.Review, d.Provider, d.Model),
+		ResumeHandoff: &store.ReviewResumeHandoff{
+			EscalationCommentID: p.EscalationCommentID, LabelEventID: p.LabelEventID, LegacyFix: &binding,
+		},
+	}
+	cp := &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: d, pr: pr}
+	rec := az.Record
+	if rec.Revision == 0 {
+		if !reflect.DeepEqual(rec, store.ReviewRecord{}) {
+			return nil, ErrResumeRecordChanged
+		}
+		cp.create = &want
+		return cp, nil
+	}
+	want.SchemaVersion, want.Revision, want.UpdatedAt = rec.SchemaVersion, rec.Revision, rec.UpdatedAt
+	if !reflect.DeepEqual(want, rec) {
+		return nil, ErrResumeRecordChanged
+	}
+	var err error
+	if cp.stored, err = json.Marshal(rec); err != nil {
+		return nil, fmt.Errorf("resume checkpoint: encode the authorized record: %w", err)
+	}
+	return cp, nil
+}
+
 func unsupported(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrResumeRecordUnsupported, fmt.Sprintf(format, args...))
 }
@@ -154,8 +208,8 @@ func unsupported(format string, args ...any) error {
 // derived from are a supported row.
 func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error {
 	switch {
-	case rec.Revision == 0 || d.Legacy:
-		return unsupported("the step rests on the legacy comments and no record exists (adopting #116 is deferred)")
+	case rec.Revision == 0 || rec.ResumeHandoff != nil && rec.ResumeHandoff.LegacyFix != nil:
+		return unsupported("the step needs an ordinary review record")
 	case !strings.EqualFold(rec.Repository, repo):
 		return unsupported("the record belongs to another repository than the store")
 	case !rec.ReconciliationCandidate():
@@ -308,6 +362,16 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 	if !sameResumeStep(c.decision, d) {
 		return fmt.Errorf("%w: the step is not the authorized one", ErrResumeRecordChanged)
 	}
+	if c.create != nil {
+		if err := c.revalidate(ctx); err != nil {
+			return err
+		}
+		if err := c.save(ctx, *c.create); err != nil {
+			return err
+		}
+		c.state = checkpointStarted
+		return nil
+	}
 	rec, err := c.load(ctx)
 	if err != nil {
 		return err
@@ -432,14 +496,19 @@ func (c *ResumeRecordCheckpoint) revalidate(ctx context.Context) error {
 // cannot be rendered (a reserved marker in a summary or a finding) would make
 // the record refuse forever, so it is never saved.
 func (c *ResumeRecordCheckpoint) publishableVerdict(d ResumeDecision, r ResumeStepResult) (*store.ReviewVerdict, error) {
-	v := &store.ReviewVerdict{Verdict: r.Review.Verdict, Provider: r.Provider, Model: r.Model, Summary: r.Review.Summary}
-	for _, f := range r.Review.Comments {
-		v.Findings = append(v.Findings, store.ReviewFinding{File: f.File, Line: f.Line, Severity: f.Severity, Comment: f.Comment})
-	}
+	v := storedResumeVerdict(r.Review, r.Provider, r.Model)
 	m := ReviewMarker{Repo: c.records.Repository(), PR: c.pr, HeadSHA: strings.ToLower(d.HeadSHA), Round: d.Round, Kind: ReviewMarkerReview}
 	res := reviewResult(v)
 	if _, err := MarkReviewBody(formatReviewComment(d.Round, d.RecordedMax, v.Provider, v.Model, m.HeadSHA, v.Verdict, res.Summary, res.Comments), m); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrResumeRecordVerdict, err)
 	}
 	return v, nil
+}
+
+func storedResumeVerdict(r *runner.ReviewResult, provider, model string) *store.ReviewVerdict {
+	v := &store.ReviewVerdict{Verdict: r.Verdict, Provider: provider, Model: model, Summary: r.Summary}
+	for _, f := range r.Comments {
+		v.Findings = append(v.Findings, store.ReviewFinding{File: f.File, Line: f.Line, Severity: f.Severity, Comment: f.Comment})
+	}
+	return v
 }

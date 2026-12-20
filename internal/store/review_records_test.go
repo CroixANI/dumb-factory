@@ -72,6 +72,66 @@ func mustSave(t *testing.T, recs *ReviewRecords, rec ReviewRecord) ReviewRecord 
 	return got
 }
 
+func TestReviewRecordLegacyFixIsCreatedAndBoundToItsPush(t *testing.T) {
+	_, records := openRecords(t, t.TempDir(), "o", "r")
+	start := baseRecord(116)
+	start.Phase, start.Verdict, start.Interim = ReviewPhaseFix, requestChanges(), false
+	start.ResumeHandoff = &ReviewResumeHandoff{
+		EscalationCommentID: "IC_2", LabelEventID: "LE_1",
+		LegacyFix: &ReviewResumeLegacyFix{
+			Label: "needs-human-review", ReviewCommentID: "IC_1",
+			ReviewBodySHA256: strings.Repeat("a", 64), EscalationBodySHA256: strings.Repeat("b", 64),
+		},
+	}
+	toPush := func(rec ReviewRecord) ReviewRecord {
+		rec.Phase, rec.FixSHA = ReviewPhasePush, testSHA2
+		rec.Effects = []ReviewEffect{{Key: "push:" + testSHA1 + ":" + testSHA2, Kind: ReviewEffectPush, State: ReviewEffectPending,
+			Round: 1, HeadSHA: testSHA1, Target: testSHA2}}
+		return rec
+	}
+	invalid := func(rec ReviewRecord) {
+		t.Helper()
+		if _, err := records.Save(rec); !errors.Is(err, ErrReviewRecordInvalid) {
+			t.Fatalf("Save = %v, want invalid record", err)
+		}
+	}
+	invalid(toPush(start))
+	saved := mustSave(t, records, start)
+	if _, err := records.Save(start); !errors.Is(err, ErrReviewRecordStale) {
+		t.Fatalf("second create = %v, want stale", err)
+	}
+	for _, change := range []func(*ReviewRecord){
+		func(r *ReviewRecord) { r.ResumeHandoff.LegacyFix.ReviewCommentID = "IC_other" },
+		func(r *ReviewRecord) { r.ResumeHandoff.LegacyFix.EscalationBodySHA256 = strings.Repeat("c", 64) },
+		func(r *ReviewRecord) { r.Verdict.Summary = "different verdict" },
+		func(r *ReviewRecord) { r.Coverage = ReviewCoverageIntentsV1 },
+		func(r *ReviewRecord) { r.Effects[0].State = ReviewEffectAbsent },
+		func(r *ReviewRecord) { r.Effects[0].Key = "repair:" + testSHA1 + ":" + testSHA2 },
+	} {
+		changed := toPush(cloneReviewRecord(saved))
+		change(&changed)
+		invalid(changed)
+	}
+	finished := mustSave(t, records, toPush(saved))
+	got, err := records.Load(start.PR)
+	if err != nil || !reflect.DeepEqual(got, finished) || !reflect.DeepEqual(got.ResumeHandoff, start.ResumeHandoff) {
+		t.Fatalf("Load = %+v, %v, want %+v with the original binding", got, err, finished)
+	}
+}
+
+func TestCreateReviewRecordDoesNotClobberAPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pr-116.json")
+	if err := createReviewRecord(path, []byte("first record")); err != nil {
+		t.Fatal(err)
+	}
+	if err := createReviewRecord(path, []byte("second record")); !errors.Is(err, ErrReviewRecordStale) {
+		t.Fatalf("second create = %v, want stale", err)
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "first record" {
+		t.Fatalf("record = %q, %v", got, err)
+	}
+}
+
 func TestReviewResumeHandoffIsAdoptedAndImmutable(t *testing.T) {
 	lock, recs := openRecords(t, t.TempDir(), "o", "r")
 	rec := baseRecord(7)

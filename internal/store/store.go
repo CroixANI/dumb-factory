@@ -296,7 +296,11 @@ func ValidateRunID(id string) error {
 // WriteFileAtomic replaces path with data via a private temporary file in the
 // same directory followed by a rename, so readers never observe a partial
 // file. The result has FilePerm permissions where supported.
-func WriteFileAtomic(path string, data []byte) (err error) {
+func WriteFileAtomic(path string, data []byte) error {
+	return writeFileAtomic(path, data, os.Rename)
+}
+
+func writeFileAtomic(path string, data []byte, publish func(string, string) error) (err error) {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -321,8 +325,8 @@ func WriteFileAtomic(path string, data []byte) (err error) {
 	if err = tmp.Close(); err != nil {
 		return fmt.Errorf("close %s: %w", tmpName, err)
 	}
-	if err = os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("replace %s: %w", path, err)
+	if err = publish(tmpName, path); err != nil {
+		return fmt.Errorf("publish %s: %w", path, err)
 	}
 	return nil
 }
