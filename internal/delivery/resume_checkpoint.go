@@ -85,11 +85,13 @@ type ResumeRecordStore interface {
 //     exact landed tip and earlier review comments. StepStarted advances to
 //     that tip, clears any superseded approval and confirms a pending repair
 //     shown at its exact target. It keeps the comment and repair effects. An
-//     ordinary writer may already have saved this review start.
+//     ordinary writer may already have saved this review start. If the
+//     reviewer failed at this verified head, StepStarted binds its proven
+//     technical handoff and keeps the repair effects and original stop.
 //   - Next Review after a fix push: fresh authorization verifies the previous
 //     review comment and the remote tip of the fix and any following repairs.
-//     For an unheld repaired round, StepStarted carries the settled chain and
-//     its comments into the next round's proof. A bound technical handoff keeps
+//     For a repaired round, StepStarted carries the settled chain and its
+//     comments into the next round's proof. A bound technical handoff keeps
 //     its original escalation and label proof at the exact fix SHA.
 //     StepDone saves the new verdict as evidence.
 //
@@ -259,9 +261,14 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		}
 		if d.Handoff != nil || rec.Escalation != nil || rec.ResumeHandoff != nil {
 			b := rec.ResumeHandoff
-			if b == nil || b.LandedFix != nil || !matchesBoundHandoff(b, d.Handoff, rec.Round, rec.HeadSHA) ||
-				!technicalHandoffFix(rec, b.EscalationCommentID) {
+			if b == nil || b.LandedFix != nil || !matchesBoundHandoff(b, d.Handoff, rec.Round, rec.HeadSHA) {
 				return unsupported("a held next review needs the original bound handoff and its exact fix push")
+			}
+			if hasRecordedRepair(rec) {
+				return checkpointRepairedFix(d, rec, comment.CommentID)
+			}
+			if !technicalHandoffFix(rec, b.EscalationCommentID) {
+				return unsupported("a held next review needs the exact fix push")
 			}
 		} else if len(rec.Effects) != 2 {
 			return unsupported("a new round needs only the review and fix push effects")
@@ -278,8 +285,21 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		return nil
 	}
 	if d.Action == ResumeActionReview && hasRecordedPush(rec) {
-		if d.Handoff != nil || d.Review != nil || d.FixSHA != "" || d.Provider != "" || d.Model != "" {
-			return unsupported("a repaired review needs an unheld decision without a verdict or fix")
+		if d.Review != nil || d.FixSHA != "" || d.Provider != "" || d.Model != "" {
+			return unsupported("a repaired review needs a decision without a verdict or fix")
+		}
+		if d.Handoff != nil {
+			if rec.Phase != store.ReviewPhaseReview || d.HeadSHA != rec.HeadSHA {
+				return unsupported("a held repaired review needs a verified start at its exact head")
+			}
+			projected, err := checkpointRepairedHandoff(d, rec)
+			if err != nil {
+				return err
+			}
+			if !slices.Equal(d.repairEffects, projected.Effects) {
+				return unsupported("the decision does not hold the exact repaired review effects")
+			}
+			rec = projected
 		}
 		if _, err := repairedReviewIntent(rec, d.HeadSHA); err != nil {
 			return unsupported("%s", err)
@@ -296,7 +316,7 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		(len(rec.Effects) == 0 || len(rec.Effects) == 1 && comment != nil && *comment == (store.ReviewEffect{
 			Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectPending, Round: rec.Round, HeadSHA: rec.HeadSHA,
 		}))
-	repairedFix := d.Action == ResumeActionFix && d.Handoff == nil && hasRecordedRepair(rec)
+	repairedFix := d.Action == ResumeActionFix && hasRecordedRepair(rec)
 	if !repairedFix {
 		for _, e := range rec.Effects {
 			if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending && !readback {
@@ -343,14 +363,35 @@ func checkpointRepairedFix(d ResumeDecision, rec store.ReviewRecord, id string) 
 	if d.Action == ResumeActionReview && d.HeadSHA == rec.HeadSHA {
 		return unsupported("the next review needs the landed tip of the repaired fix")
 	}
+	if d.Handoff != nil {
+		var err error
+		rec, err = checkpointRepairedHandoff(d, rec)
+		if err != nil {
+			return err
+		}
+	}
 	effects, _, err := repairedFixEffects(rec, d.HeadSHA, id)
 	if err != nil {
 		return unsupported("%s", err)
 	}
-	if !slices.Equal(d.repairedFix, effects) {
+	if !slices.Equal(d.repairEffects, effects) {
 		return unsupported("the decision does not hold the exact repaired fix effects")
 	}
 	return nil
+}
+
+func checkpointRepairedHandoff(d ResumeDecision, rec store.ReviewRecord) (store.ReviewRecord, error) {
+	p := d.Handoff
+	b := rec.ResumeHandoff
+	if p.Source != HandoffFromRecord || p.Label != automationStoppedLabel || p.Round != rec.Round || p.HeadSHA != rec.HeadSHA ||
+		p.LabelEventID == "" || b != nil && !matchesBoundHandoff(b, p, rec.Round, rec.HeadSHA) {
+		return store.ReviewRecord{}, unsupported("the repaired round needs its original technical handoff")
+	}
+	projected, err := repairedHandoffRecord(rec, p.EscalationCommentID)
+	if err != nil {
+		return store.ReviewRecord{}, unsupported("%s", err)
+	}
+	return projected, nil
 }
 
 func checkpointLegacyReviewRow(d ResumeDecision, rec store.ReviewRecord) error {
@@ -374,7 +415,7 @@ func checkpointLegacyReviewRow(d ResumeDecision, rec store.ReviewRecord) error {
 }
 
 func matchesBoundHandoff(b *store.ReviewResumeHandoff, p *HandoffProof, round int, head string) bool {
-	return p != nil && p.Source == HandoffFromRecord && p.Label == automationStoppedLabel && p.Legacy == nil &&
+	return b != nil && p != nil && p.Source == HandoffFromRecord && p.Label == automationStoppedLabel && p.Legacy == nil &&
 		p.Round == round && p.HeadSHA == head && p.EscalationCommentID == b.EscalationCommentID &&
 		p.LabelEventID != "" && p.LabelEventID == b.LabelEventID
 }
@@ -455,28 +496,33 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 		if err := c.revalidate(ctx); err != nil {
 			return err
 		}
-		rec.PreviousRepairedFix = nil
-		if len(d.repairedFix) > 0 {
+		b := rec.ResumeHandoff
+		var reviewDigest string
+		if len(d.repairEffects) > 0 || b != nil && b.LegacyFix == nil {
 			m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 			body, err := recordedReviewBody(rec, m)
 			if err != nil {
 				return ErrResumeRecordVerdict
 			}
+			reviewDigest = reviewBodyDigest(body)
+		}
+		rec.PreviousRepairedFix = nil
+		if len(d.repairEffects) > 0 {
 			rec.PreviousRepairedFix = &store.ReviewPreviousRepairedFix{
 				ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA,
-				ReviewBodySHA256: reviewBodyDigest(body), Effects: d.repairedFix,
+				ReviewBodySHA256: reviewDigest, Effects: d.repairEffects,
 			}
 		}
-		if b := rec.ResumeHandoff; b != nil {
+		if b != nil {
 			landed := &store.ReviewResumeLandedFix{ReviewedSHA: rec.HeadSHA, FixSHA: rec.FixSHA}
 			if b.LegacyFix == nil {
-				m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
-				body, err := recordedReviewBody(rec, m)
-				if err != nil {
-					return ErrResumeRecordVerdict
-				}
 				landed.ReviewCommentID = rec.Effects[0].CommentID
-				landed.ReviewBodySHA256 = reviewBodyDigest(body)
+				if len(d.repairEffects) > 0 {
+					// The held round permits one Developer push after its
+					// actionable review and no repairs after that push.
+					landed.ReviewCommentID = d.repairEffects[len(d.repairEffects)-2].CommentID
+				}
+				landed.ReviewBodySHA256 = reviewDigest
 				landed.EscalationReason = rec.Escalation.Reason
 			}
 			b.LandedFix = landed
@@ -492,11 +538,13 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 		if err != nil {
 			return err
 		}
-	case d.Action == ResumeActionFix && d.Handoff != nil && rec.ResumeHandoff == nil:
+	case d.Handoff != nil && rec.ResumeHandoff == nil && (d.Action == ResumeActionFix || hasRecordedRepair(rec)):
 		if err := c.revalidate(ctx); err != nil {
 			return err
 		}
-		rec.Phase = store.ReviewPhaseFix
+		if d.Action == ResumeActionFix {
+			rec.Phase = store.ReviewPhaseFix
+		}
 		rec.ResumeHandoff = &store.ReviewResumeHandoff{
 			EscalationCommentID: d.Handoff.EscalationCommentID,
 			LabelEventID:        d.Handoff.LabelEventID,
@@ -504,11 +552,11 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 	case d.Action == ResumeActionFix && rec.Phase == store.ReviewPhaseVerdict:
 		// The fresh decision can confirm only the actionable comment.
 		// Keep every settled repair and earlier review in its original order.
-		if len(d.repairedFix) > 0 {
+		if len(d.repairEffects) > 0 {
 			if err := c.revalidate(ctx); err != nil {
 				return err
 			}
-			rec.Effects = d.repairedFix
+			rec.Effects = d.repairEffects
 		} else if len(rec.Effects) == 0 || len(rec.Effects) == 1 && rec.Effects[0].State == store.ReviewEffectPending {
 			if err := c.revalidate(ctx); err != nil {
 				return err

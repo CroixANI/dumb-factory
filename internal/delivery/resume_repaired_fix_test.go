@@ -206,7 +206,7 @@ func TestResumeNextReviewAfterOrdinaryRepairedFix(t *testing.T) {
 			k.authorize()
 			before, d := k.record(), k.az.Decision
 			if before.Phase != store.ReviewPhasePush || d.Action != ResumeActionReview || d.HeadSHA != k.f.head ||
-				d.Round != 2 || d.MaxRounds != 2 || d.RecordedMax != 3 || d.Review != nil || len(d.repairedFix) != 2*tc.before+2+tc.after {
+				d.Round != 2 || d.MaxRounds != 2 || d.RecordedMax != 3 || d.Review != nil || len(d.repairEffects) != 2*tc.before+2+tc.after {
 				t.Fatalf("next review = %+v from %+v", d, before)
 			}
 			k.f.step.WaitProvider = nil
@@ -432,12 +432,12 @@ func TestOrdinaryRepairHandoffReachability(t *testing.T) {
 					before.Escalation == nil || before.Escalation.Kind != store.ReviewEscalationTechnical {
 					t.Fatalf("expected a proven handoff and a local decision, got %+v, %v", az.Decision, err)
 				}
-				if _, err := a.RecordCheckpoint(az); !errors.Is(err, ErrResumeRecordUnsupported) {
-					t.Fatalf("unsupported repaired handoff reached a checkpoint: %v", err)
+				if _, err := a.RecordCheckpoint(az); err != nil {
+					t.Fatalf("proven repaired handoff could not checkpoint: %v", err)
 				}
 			}
 			if !reflect.DeepEqual(before, k.record()) {
-				t.Fatal("held refusal changed the record")
+				t.Fatal("authorization changed the record")
 			}
 		})
 	}
@@ -522,7 +522,7 @@ func TestCheckpointRepairedFixRequiresLandedHeadForNextReview(t *testing.T) {
 	in.Record.Effects = append([]store.ReviewEffect{repairEffect(1, decB, decA, store.ReviewEffectConfirmed)}, in.Record.Effects...)
 	push, err := DecideResume(in)
 	if err != nil || push.Action != ResumeActionPushFix || push.HeadSHA != decA || push.FixSHA != decF ||
-		len(push.repairedFix) != 3 || push.repairedFix[2].State != store.ReviewEffectPending {
+		len(push.repairEffects) != 3 || push.repairEffects[2].State != store.ReviewEffectPending {
 		t.Fatalf("pending fix should still select PushFix: %+v, %v", push, err)
 	}
 	inconsistent := push
