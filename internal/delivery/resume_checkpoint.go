@@ -64,15 +64,17 @@ type ResumeRecordStore interface {
 //     checkpoint never saves an effect as absent. The verdict must render as
 //     its marked comment with the recorded budget, or nothing is saved. A hold
 //     label and the escalation of the record are carried unchanged.
-//   - Fix of the verdict phase (request_changes whose review comment the
-//     record confirmed) or of the fix phase: StepStarted saves the fix phase
+//   - Fix of the verdict phase (request_changes with an exact posted review)
+//     or of the fix phase: StepStarted saves the fix phase
 //     (the ordinary fixStarted), which decides the same step. StepDone saves
 //     the push phase with the exact fix commit as FixSHA and the pending push
 //     effect of that commit over the head, so a restart decides ResumeActionPushFix
 //     and finds the commit under refs/dumb-factory/preserved/resume-fix-<sha>
 //     without running the coder again. Under a proven record-backed technical
 //     hold, StepStarted also binds the original escalation comment and label
-//     event IDs. The push itself is not made.
+//     event IDs. For an otherwise effect-free ordinary verdict, fresh readback
+//     can confirm a missing or pending comment effect in the same save that
+//     starts the fix. The push itself is not made.
 //   - Fix of a legacy request for changes followed by a proven technical
 //     handoff: StepStarted revalidates the original pair and creates the fix
 //     record only if missing. The record carries that evidence independently
@@ -283,8 +285,15 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 	if !strings.EqualFold(d.HeadSHA, rec.HeadSHA) {
 		return unsupported("the record has no landed repair at the authorized head")
 	}
+	// Only the ordinary verdict can use readback to settle a write at local
+	// step start. Any other recorded effect needs its own reconciliation.
+	readback := d.Action == ResumeActionFix && d.reviewCommentID != "" && d.Handoff == nil &&
+		rec.Phase == store.ReviewPhaseVerdict && rec.Escalation == nil && rec.ResumeHandoff == nil &&
+		(len(rec.Effects) == 0 || len(rec.Effects) == 1 && comment != nil && *comment == (store.ReviewEffect{
+			Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectPending, Round: rec.Round, HeadSHA: rec.HeadSHA,
+		}))
 	for _, e := range rec.Effects {
-		if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending {
+		if e.Kind == store.ReviewEffectPush || e.State == store.ReviewEffectPending && !readback {
 			return unsupported("the record holds a push or a pending write")
 		}
 	}
@@ -301,8 +310,8 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 	switch {
 	case rec.Phase != store.ReviewPhaseVerdict && rec.Phase != store.ReviewPhaseFix, v == nil || v.Verdict != store.ReviewVerdictRequestChanges:
 		return unsupported("a fix needs the verdict or fix phase of a request for changes")
-	case !confirmedReview:
-		return unsupported("the record does not confirm the review comment of the fix")
+	case !readback && (!confirmedReview || comment.CommentID != d.reviewCommentID):
+		return unsupported("the fix needs confirmation of the exact review comment")
 	case d.FixSHA != "" || d.Provider != v.Provider || d.Model != v.Model || !reflect.DeepEqual(d.Review, reviewResult(v)):
 		return unsupported("the decision is not the stored request for changes")
 	}
@@ -457,6 +466,21 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 			LabelEventID:        d.Handoff.LabelEventID,
 		}
 	case d.Action == ResumeActionFix && rec.Phase == store.ReviewPhaseVerdict:
+		// checkpointRow allows an unconfirmed review only as the sole
+		// effect (or no effect) of this ordinary verdict.
+		if len(rec.Effects) == 0 || len(rec.Effects) == 1 && rec.Effects[0].State == store.ReviewEffectPending {
+			if err := c.revalidate(ctx); err != nil {
+				return err
+			}
+			key, err := (ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}).Key()
+			if err != nil {
+				return err
+			}
+			rec.Effects = []store.ReviewEffect{{
+				Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectConfirmed,
+				Round: rec.Round, HeadSHA: rec.HeadSHA, CommentID: d.reviewCommentID,
+			}}
+		}
 		rec.Phase = store.ReviewPhaseFix
 	default:
 		c.state = checkpointStarted

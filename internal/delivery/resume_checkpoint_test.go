@@ -591,9 +591,15 @@ func TestResumeCheckpointRefusesUnsupportedRowsBeforeAnyWrite(t *testing.T) {
 				store.ReviewEffectConfirmed, "IC_3"))
 			return in
 		}, ResumeActionFix},
-		"review comment found but not confirmed by the record": {func(t *testing.T) ResumeInput {
+		"readback with an unrelated effect": {func(t *testing.T) ResumeInput {
 			in := atVerdict(t)
 			in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectPending, ""
+			in.Record.Effects = append(in.Record.Effects, labelEffect(1, decA, store.ReviewEffectConfirmed))
+			return in
+		}, ResumeActionFix},
+		"fix after a repair of the reviewed head": {func(t *testing.T) ResumeInput {
+			in := atVerdict(t)
+			in.Record.Effects = append([]store.ReviewEffect{repairEffect(1, decB, decA, store.ReviewEffectConfirmed)}, in.Record.Effects...)
 			return in
 		}, ResumeActionFix},
 		"review of a pushed fix and repair in the next round": {func(t *testing.T) ResumeInput {

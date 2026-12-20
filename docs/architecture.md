@@ -267,6 +267,12 @@ The factory preserves manual `needs-human-review` labels. Automatic assignment i
 
 After escalation the worker removes its worktree and releases the slot **without** a failure cooldown and without waiting for merge: the open Draft PR still claims `#N`, so the issue is not picked up again until a human resolves it. Canceling the context (`SIGINT`/`SIGTERM`) stops the loop without escalating.
 
+#### Resuming a fix after review comment readback
+
+For a covered ordinary `request_changes` verdict at the recorded SHA, fresh history can confirm a review comment whose effect is pending or missing. `DecideResume` uses the ordinary marker and exact body checks, rejects competing and superseding reviews, and carries the matched comment ID in the Fix decision. The checkpoint revalidates that decision, then records the confirmed ID and starts the fix in one revision-checked save. Restart requires the same confirmed comment in the strict fix phase. Dispatch, quota retry and the result save each require fresh authorization. The result is a preserved local commit with a pending push intent.
+
+The readback path requires an unheld verdict with no other effects. A fix with carried repair effects, a next review after a combined fix and repair chain, and a repaired round under a technical hold still require separate recovery. Task 2.3 owns publication and technical label cleanup.
+
 #### Resuming review after a technical stop
 
 The local resume checkpoint can adopt a covered `request_changes` record with a confirmed review comment, escalation comment and `automation-stopped` attach. `StepStarted` revalidates the handoff and atomically saves the fix phase and an optional `resume_handoff` field with the escalation comment ID and label event ID. The store binds those IDs to the original head, round, verdict and effects through the existing record revision check. Older records load with the field unset.

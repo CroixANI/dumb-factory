@@ -96,6 +96,9 @@ type ResumeDecision struct {
 	// summary and comments.
 	Provider, Model string
 	Review          *runner.ReviewResult
+	// reviewCommentID binds a record-backed Fix to the exact posted review,
+	// including when fresh readback is the first confirmation of the comment.
+	reviewCommentID string
 	// Legacy is true when the original handoff was proven by legacy host
 	// comments, including after the fix checkpoint binds them.
 	Legacy bool
@@ -628,7 +631,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			}
 			return step(ResumeActionReview, rec.Round)
 		}
-		published, err := reviewPublished(in, rec, reviewKey, false)
+		id, err := reviewPublished(in, rec, reviewKey, false)
 		switch {
 		case err != nil:
 			return ResumeDecision{}, err
@@ -636,17 +639,20 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			// Nothing follows the findings, so publishing them would only end
 			// in a refusal after a write.
 			return step(ResumeActionFix, rec.Round+1)
-		case !published:
+		case id == "":
 			return step(ResumeActionPublishReview, 0)
 		case approved:
 			return step(ResumeActionPromote, 0)
 		}
+		d.reviewCommentID = id
 		return step(ResumeActionFix, rec.Round+1)
 
 	case store.ReviewPhaseFix:
-		if _, err := reviewPublished(in, rec, reviewKey, true); err != nil {
+		id, err := reviewPublished(in, rec, reviewKey, true)
+		if err != nil {
 			return ResumeDecision{}, err
 		}
+		d.reviewCommentID = id
 		return step(ResumeActionFix, rec.Round+1)
 
 	case store.ReviewPhasePush:
@@ -870,8 +876,8 @@ func supersededReview(h github.PRHistory, trusted github.PRActor, id string) boo
 }
 
 // reviewPublished settles the review comment of the record's round and head
-// against the fresh history and reports whether it is posted. It always
-// consults the history; the record alone never proves absence.
+// against the fresh history and returns its ID, or an empty ID if unposted.
+// It always consults the history; the record alone never proves absence.
 //
 // The comment is found by its exact marker, once, unedited and of the trusted
 // account. Found, it is posted whether the record confirmed it, still has it
@@ -890,19 +896,19 @@ func supersededReview(h github.PRHistory, trusted github.PRActor, id string) boo
 // be in flight after a cancellation, so absence alone never permits another.
 // An effect the record never named refuses too. strict is for the phases after
 // the comment, where the writer went on only after confirming it.
-func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict bool) (bool, error) {
+func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict bool) (string, error) {
 	var eff *store.ReviewEffect
 	for i := range rec.Effects {
 		if rec.Effects[i].Key == key {
 			eff = &rec.Effects[i]
 		}
 	}
-	unsettled := func(format string, args ...any) (bool, error) {
-		return false, resumeRefuse(ResumeRefusedUnsettled, format, args...)
+	unsettled := func(format string, args ...any) (string, error) {
+		return "", resumeRefuse(ResumeRefusedUnsettled, format, args...)
 	}
 	switch {
 	case eff != nil && (eff.Kind != store.ReviewEffectComment || eff.Round != rec.Round || !strings.EqualFold(eff.HeadSHA, rec.HeadSHA)):
-		return false, resumeRefuse(ResumeRefusedRecord, "the review comment effect is for another effect, round or head")
+		return "", resumeRefuse(ResumeRefusedRecord, "the review comment effect is for another effect, round or head")
 	case strict && eff == nil:
 		return unsettled("the review comment write is not recorded although the review went on")
 	case strict && eff.State != store.ReviewEffectConfirmed:
@@ -911,7 +917,7 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 	body, err := recordedReviewBody(rec, m)
 	if err != nil {
-		return false, resumeRefuse(ResumeRefusedRecord, "the stored review cannot be rendered as its marked comment")
+		return "", resumeRefuse(ResumeRefusedRecord, "the stored review cannot be rendered as its marked comment")
 	}
 	id, err := FindReviewMarker(in.History, in.Candidate.Evidence.Viewer, m, body)
 	switch {
@@ -924,7 +930,7 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 	case err == nil && supersededReview(in.History, in.Candidate.Evidence.Viewer, id):
 		return unsettled("a review comment of the account follows the found one or shares its second, so the found one may be superseded")
 	case err == nil:
-		return true, nil
+		return id, nil
 	case !errors.Is(err, ErrReviewMarkerAbsent):
 		return unsettled("the review comment marker is ambiguous or not usable")
 	case eff == nil:
@@ -953,7 +959,7 @@ func reviewPublished(in ResumeInput, rec store.ReviewRecord, key string, strict 
 			return unsettled("a review comment of the account for another head is not proven older than the stored round by the record, so it may supersede it")
 		}
 	}
-	return false, nil
+	return "", nil
 }
 
 func recordedReviewBody(rec store.ReviewRecord, m ReviewMarker) (string, error) {
