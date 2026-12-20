@@ -29,40 +29,48 @@ var (
 // the push phase and the pending Ready in the approved phase.
 func decisionInput(t *testing.T, phase store.ReviewPhase, verdict string, round int) ResumeInput {
 	t.Helper()
+	return decisionInputAt(t, phase, verdict, round, decA)
+}
+
+// decisionInputAt is decisionInput for a pull request whose head is head.
+func decisionInputAt(t *testing.T, phase store.ReviewPhase, verdict string, round int, head string) ResumeInput {
+	t.Helper()
 	cand := handoffCandidate(handoffAuto)
 	cand.Evidence.Labels = []string{"agent:claude"}
 	rec := store.ReviewRecord{
 		SchemaVersion: store.ReviewRecordSchemaVersion, Revision: 4, Repository: "o/r", Issue: 3, PR: handoffPR,
-		Branch: "feat/issue-3-x", HeadSHA: decA, Round: round, MaxRounds: 3, Phase: phase,
+		Branch: "feat/issue-3-x", HeadSHA: head, Round: round, MaxRounds: 3, Phase: phase,
 		Coverage: store.ReviewCoverageIntentsV1, Interim: true, UpdatedAt: handoffAt,
 	}
-	h := github.PRHistory{Repo: "o/r", URL: "https://github.com/o/r/pull/116", Number: handoffPR, HeadSHA: decA, Viewer: handoffBy.Login}
+	h := github.PRHistory{Repo: "o/r", URL: "https://github.com/o/r/pull/116", Number: handoffPR, HeadSHA: head, Viewer: handoffBy.Login}
 	if phase != store.ReviewPhaseReview {
 		v := &store.ReviewVerdict{Verdict: verdict, Provider: "codex", Model: "m1", Summary: "missing tests"}
 		if verdict == store.ReviewVerdictRequestChanges {
 			v.Findings = []store.ReviewFinding{{File: "main.go", Line: 42, Severity: "blocker", Comment: "add a test for X"}}
 		}
 		rec.Verdict = v
-		m := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: decA, Round: round, Kind: ReviewMarkerReview}
+		m := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: head, Round: round, Kind: ReviewMarkerReview}
 		key, err := m.Key()
 		if err != nil {
 			t.Fatal(err)
 		}
-		body, err := MarkReviewBody(formatReviewComment(round, 3, "codex", "m1", decA, verdict, v.Summary, reviewResult(v).Comments), m)
+		body, err := MarkReviewBody(formatReviewComment(round, 3, "codex", "m1", head, verdict, v.Summary, reviewResult(v).Comments), m)
 		if err != nil {
 			t.Fatal(err)
 		}
 		h.Comments = []github.PRComment{legacyComment(1, handoffBy, body)}
-		rec.Effects = []store.ReviewEffect{{Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectConfirmed, Round: round, HeadSHA: decA, CommentID: "IC_1"}}
+		rec.Effects = []store.ReviewEffect{{Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectConfirmed, Round: round, HeadSHA: head, CommentID: "IC_1"}}
 	}
 	switch phase {
 	case store.ReviewPhasePush:
 		rec.FixSHA = decF
-		rec.Effects = append(rec.Effects, pushEffect(round, decA, decF, store.ReviewEffectPending))
+		rec.Effects = append(rec.Effects, pushEffect(round, head, decF, store.ReviewEffectPending))
 	case store.ReviewPhaseApproved:
-		rec.Effects = append(rec.Effects, readyEffect(round, decA, store.ReviewEffectPending))
+		rec.Effects = append(rec.Effects, readyEffect(round, head, store.ReviewEffectPending))
 	}
-	return ResumeInput{Candidate: cand, History: h, Record: rec, ConfiguredMaxRounds: 3}
+	in := ResumeInput{Candidate: cand, History: h, Record: rec, ConfiguredMaxRounds: 3}
+	moveHead(&in, head)
+	return in
 }
 
 func phaseInput(phase store.ReviewPhase, verdict string) func(*testing.T) ResumeInput {
@@ -91,12 +99,17 @@ func moveHead(in *ResumeInput, sha string) {
 // escalation comment, the record's escalation with its confirmed comment and
 // label effects, the label on the pull request and its event.
 func holdFor(t *testing.T, reason escalationReason) func(*ResumeInput) {
+	return holdForAt(t, reason, decA)
+}
+
+// holdForAt is holdFor for a pull request whose head is head.
+func holdForAt(t *testing.T, reason escalationReason, head string) func(*ResumeInput) {
 	return func(in *ResumeInput) {
-		key, err := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: decA, Round: in.Record.Round, Kind: ReviewMarkerEscalation}.Key()
+		key, err := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: head, Round: in.Record.Round, Kind: ReviewMarkerEscalation}.Key()
 		if err != nil {
 			t.Fatal(err)
 		}
-		m := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: decA, Round: in.Record.Round, Kind: ReviewMarkerEscalation}
+		m := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: head, Round: in.Record.Round, Kind: ReviewMarkerEscalation}
 		body, err := MarkReviewBody(escalationNote(in.Record.Round, 3, reason), m)
 		if err != nil {
 			t.Fatal(err)
@@ -106,8 +119,8 @@ func holdFor(t *testing.T, reason escalationReason) func(*ResumeInput) {
 		in.Candidate.Evidence.Labels = []string{"agent:claude", handoffAuto}
 		in.Record.Escalation = &store.ReviewEscalation{Kind: escalationKind(reason), Reason: string(reason)}
 		in.Record.Effects = append(in.Record.Effects,
-			store.ReviewEffect{Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectConfirmed, Round: in.Record.Round, HeadSHA: decA, CommentID: "IC_2"},
-			store.ReviewEffect{Key: labelKey(decA, handoffAuto), Kind: store.ReviewEffectLabel, State: store.ReviewEffectConfirmed, Round: in.Record.Round, HeadSHA: decA, Target: handoffAuto})
+			store.ReviewEffect{Key: key, Kind: store.ReviewEffectComment, State: store.ReviewEffectConfirmed, Round: in.Record.Round, HeadSHA: head, CommentID: "IC_2"},
+			store.ReviewEffect{Key: labelKey(head, handoffAuto), Kind: store.ReviewEffectLabel, State: store.ReviewEffectConfirmed, Round: in.Record.Round, HeadSHA: head, Target: handoffAuto})
 	}
 }
 
