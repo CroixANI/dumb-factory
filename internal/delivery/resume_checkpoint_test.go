@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,6 +200,38 @@ func TestResumeCheckpointReviewSavesTheVerdictAsEvidenceOnly(t *testing.T) {
 	}
 }
 
+// breakRecordDir swaps the record directory for a regular file, which the store
+// refuses to read or write (a removed or replaced directory is unsafe, never an
+// empty set of records), and returns the function that puts it back. It works
+// for any user and on any platform that can rename a directory.
+func breakRecordDir(t *testing.T, e *authEnv) func() {
+	t.Helper()
+	dir := filepath.Dir(recordPath(e))
+	moved := dir + ".moved"
+	if err := os.Rename(dir, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("not a directory"), 0o600); err != nil {
+		_ = os.Rename(moved, dir)
+		t.Fatal(err)
+	}
+	restored := false
+	restore := func() {
+		if restored {
+			return
+		}
+		restored = true
+		if err := os.Remove(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(moved, dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(restore)
+	return restore
+}
+
 // TestResumeCheckpointNeverMintsAbsenceFromAnInheritedRecord runs the real
 // ordinary writer into the double failure that makes a covered record lie: the
 // verdict save fails and so does the lapse of its coverage, and the run goes on
@@ -207,9 +240,6 @@ func TestResumeCheckpointReviewSavesTheVerdictAsEvidenceOnly(t *testing.T) {
 // comment). The resume reviews again and saves its verdict, but the saved
 // record never authorizes a post, before or after the old comment shows up.
 func TestResumeCheckpointNeverMintsAbsenceFromAnInheritedRecord(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("a read-only directory does not stop root")
-	}
 	f := newResumeStepFixture(t)
 	in := retarget(decisionInputAt(t, store.ReviewPhaseReview, "", 1, f.head))
 	// The record is made by the real writer below, not by the fixture.
@@ -223,16 +253,7 @@ func TestResumeCheckpointNeverMintsAbsenceFromAnInheritedRecord(t *testing.T) {
 	rc := newReviewCheckpoint(e.recs, 97, rsPR, rsBranch, discardLogger())
 	rc.reads = commentReads{evidence: client.FetchPREligibilityEvidence, history: client.FetchPRHistory}
 	rc.roundStarted(1, 3, f.head)
-	dir := filepath.Dir(recordPath(e))
-	if err := os.Chmod(dir, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	restore := func() {
-		if err := os.Chmod(dir, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Cleanup(restore)
+	restore := breakRecordDir(t, e)
 	rc.verdictReached(1, 3, f.head, "codex", "m1", requestChanges())
 	restore()
 	rec, err := e.recs.Load(handoffPR)
@@ -1024,43 +1045,216 @@ func TestResumeCheckpointKeepsTheBudgets(t *testing.T) {
 	})
 }
 
-// TestResumeCheckpointRacingResultsSaveOnce lets two checkpoints of the same
-// authorization finish together: the store lock and the revision check admit
-// exactly one result.
+// TestResumeCheckpointRacingResultsSaveOnce finishes two checkpoints of the
+// same authorization at the three orderings that matter, forced with barriers:
+// the loser revalidates after the winner saved, the loser revalidated before
+// but reads after, and both read before either saves. Each time exactly one
+// result is saved.
 func TestResumeCheckpointRacingResultsSaveOnce(t *testing.T) {
-	k := newCkEnv(t, reviewRow, 0)
-	cps := []*ResumeRecordCheckpoint{k.cp}
-	other, err := k.e.auth.RecordCheckpoint(k.az)
-	if err != nil {
-		t.Fatal(err)
+	two := func(t *testing.T, revalidate func(k *ckEnv, loser *bool) ResumeAuthorizer) (*ckEnv, []*ResumeRecordCheckpoint, []*flakyRecords) {
+		k := newCkEnv(t, reviewRow, 0)
+		var cps []*ResumeRecordCheckpoint
+		var flakies []*flakyRecords
+		for i := 0; i < 2; i++ {
+			fl := &flakyRecords{ResumeRecordStore: k.e.recs}
+			loser := i == 1
+			cp, err := NewResumeRecordCheckpoint(fl, k.az, revalidate(k, &loser))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cp.StepStarted(context.Background(), k.az.Decision); err != nil {
+				t.Fatal(err)
+			}
+			cps, flakies = append(cps, cp), append(flakies, fl)
+		}
+		return k, cps, flakies
 	}
-	cps = append(cps, other)
-	for _, cp := range cps {
-		if err := cp.StepStarted(context.Background(), k.az.Decision); err != nil {
+	done := func(k *ckEnv, cp *ResumeRecordCheckpoint, v *runner.ReviewResult) error {
+		return cp.StepDone(context.Background(), k.az.Decision, ckReviewDone(k, v))
+	}
+	wantOneSave := func(t *testing.T, k *ckEnv, saves int, flakies []*flakyRecords) {
+		t.Helper()
+		got := 0
+		for _, fl := range flakies {
+			got += fl.saves
+		}
+		if rec := k.record(); rec.Revision != 2 || rec.Phase != store.ReviewPhaseVerdict || rec.Verdict.Verdict != runner.VerdictApprove || got != saves {
+			t.Errorf("record %+v, save attempts %d (want %d)", rec, got, saves)
+		}
+	}
+	plain := func(k *ckEnv, _ *bool) ResumeAuthorizer { return k.e.auth.Revalidate }
+
+	t.Run("the loser revalidates after the winner saved", func(t *testing.T) {
+		k, cps, fl := two(t, plain)
+		if err := done(k, cps[0], approve()); err != nil {
 			t.Fatal(err)
 		}
-	}
-	errs := make(chan error, len(cps))
-	for i, cp := range cps {
-		v := approve()
-		if i == 1 {
-			v = requestChanges()
+		// The saved verdict makes the fresh decision a refusal; the loser never
+		// reaches its own save.
+		err := done(k, cps[1], requestChanges())
+		wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+		wantOneSave(t, k, 1, fl)
+	})
+	t.Run("the loser reads the record after the winner saved", func(t *testing.T) {
+		revalidated, winnerDone := make(chan struct{}), make(chan struct{})
+		k, cps, fl := two(t, func(k *ckEnv, loser *bool) ResumeAuthorizer {
+			if !*loser {
+				return k.e.auth.Revalidate
+			}
+			return func(ctx context.Context) (ResumeDecision, error) {
+				d, err := k.e.auth.Revalidate(ctx) // the authorized step still
+				close(revalidated)
+				<-winnerDone
+				return d, err
+			}
+		})
+		errs := make(chan error, 1)
+		go func() { errs <- done(k, cps[1], requestChanges()) }()
+		<-revalidated
+		if err := done(k, cps[0], approve()); err != nil {
+			t.Fatal(err)
 		}
-		go func(cp *ResumeRecordCheckpoint, r ResumeStepResult) {
-			errs <- cp.StepDone(context.Background(), k.az.Decision, r)
-		}(cp, ckReviewDone(k, v))
+		close(winnerDone)
+		if err := <-errs; !errors.Is(err, ErrResumeRecordChanged) {
+			t.Errorf("loser err = %v", err)
+		}
+		wantOneSave(t, k, 1, fl)
+	})
+	t.Run("both read before either saves", func(t *testing.T) {
+		k, cps, fl := two(t, plain)
+		var read sync.WaitGroup
+		read.Add(2)
+		for _, f := range fl {
+			f.afterLoad = func(n int) {
+				if n == 2 { // the read of the end; the start read first
+					read.Done()
+					read.Wait()
+				}
+			}
+		}
+		errs := make(chan error, 2)
+		for i, cp := range cps {
+			v := approve()
+			if i == 1 {
+				v = requestChanges()
+			}
+			go func(cp *ResumeRecordCheckpoint, v *runner.ReviewResult) { errs <- done(k, cp, v) }(cp, v)
+		}
+		var failed []error
+		for range cps {
+			if err := <-errs; err != nil {
+				failed = append(failed, err)
+			}
+		}
+		if len(failed) != 1 || !errors.Is(failed[0], store.ErrReviewRecordStale) {
+			t.Fatalf("errors = %v, want exactly one stale save", failed)
+		}
+		// Both reached the save; the revision check let exactly one through.
+		if fl[0].saves != 1 || fl[1].saves != 1 {
+			t.Errorf("save attempts = %d and %d", fl[0].saves, fl[1].saves)
+		}
+		if rec := k.record(); rec.Revision != 2 || rec.Phase != store.ReviewPhaseVerdict {
+			t.Errorf("record = %+v", rec)
+		}
+	})
+}
+
+// TestResumeCheckpointRetryAfterAFailedResultStaysRefused follows a clean fix
+// whose result could not be saved. The commit stays on the local branch and
+// under its exact ref, the record stays at the fix phase, and the next decision
+// is the fix again, but a real retry through Run refuses at the verified branch:
+// the branch is ahead of origin and nothing proves that the commits are this
+// factory's, so it is neither reset nor adopted, the coder does not run again
+// and the ref survives. The diagnostic tells a person what to compare.
+func TestResumeCheckpointRetryAfterAFailedResultStaysRefused(t *testing.T) {
+	k := newCkEnv(t, verdictRow, 0)
+	boom := errors.New("disk on fire")
+	flaky := &flakyRecords{ResumeRecordStore: k.e.recs, saveErr: func(n int) error { return errIf(n == 2, boom) }}
+	var err error
+	if k.f.in.Checkpoint, err = NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate); err != nil {
+		t.Fatal(err)
 	}
-	saved := 0
-	for range cps {
-		if err := <-errs; err == nil {
-			saved++
-		} else if !errors.Is(err, ErrResumeRecordChanged) && !errors.Is(err, store.ErrReviewRecordStale) {
-			t.Errorf("err = %v", err)
+	commitFixOnce(t, k.f)
+	first := k.f.run(context.Background())
+	wantOutcome(t, first, ResumeStepFailed, ResumeStepCheckpoint)
+	if first.FixSHA == "" || first.PreservedRef != preservedRefPrefix+"resume-fix-"+first.FixSHA {
+		t.Fatalf("diagnostics = %q, %q", first.FixSHA, first.PreservedRef)
+	}
+	before := recordBytes(t, k.e)
+
+	// The store recovered: a restart decides the fix again and builds a new
+	// checkpoint on the stored record.
+	k.authorize()
+	if k.az.Decision.Action != ResumeActionFix || k.az.Record.Phase != store.ReviewPhaseFix {
+		t.Fatalf("restart decision = %+v at %s", k.az.Decision, k.az.Record.Phase)
+	}
+	second := k.f.run(context.Background())
+	wantOutcome(t, second, ResumeStepRefused, ResumeStepCheckout)
+	for _, want := range []string{rsBranch, "diverged", preservedRefPrefix, "nothing is reset or adopted"} {
+		if second.Err == nil || !strings.Contains(second.Err.Error(), want) {
+			t.Errorf("diagnostic %q lacks %q", second.Err, want)
 		}
 	}
-	if rec := k.record(); saved != 1 || rec.Revision != 2 || rec.Phase != store.ReviewPhaseVerdict || len(rec.Effects) != 0 {
-		t.Errorf("saved %d results, record %+v", saved, rec)
+	if k.f.coder.calls() != 1 || !bytes.Equal(before, recordBytes(t, k.e)) || second.FixSHA != "" {
+		t.Errorf("coder calls = %d, record changed = %v, fix = %q", k.f.coder.calls(), !bytes.Equal(before, recordBytes(t, k.e)), second.FixSHA)
 	}
+	// Nothing was lost: the ref still holds the first commit and the local
+	// branch was not touched; origin was not pushed to.
+	if got := gitFixture(t, k.f.clone, "rev-parse", first.PreservedRef); got != first.FixSHA {
+		t.Errorf("preserved ref = %s, want %s", got, first.FixSHA)
+	}
+	if got := gitFixture(t, k.f.clone, "rev-parse", "refs/heads/"+rsBranch); got != first.FixSHA {
+		t.Errorf("local branch = %s, want the fix commit %s", got, first.FixSHA)
+	}
+	k.f.assertNothingPublished()
+}
+
+// TestResumeCheckpointCancellationEndsTheStepCanceled cuts the real step during
+// the revalidation and the reads of its result save: the step is canceled, not
+// failed, and nothing is saved.
+func TestResumeCheckpointCancellationEndsTheStepCanceled(t *testing.T) {
+	t.Run("during the revalidation of a review", func(t *testing.T) {
+		k := newCkEnv(t, reviewRow, 0)
+		k.f.reviewer.results = []*runner.ReviewResult{approve()}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		// The fifth closing read is the revalidation of the result save.
+		k.e.gh.hook = func(kind string, n int) {
+			if kind == "closing" && n == 5 {
+				cancel()
+			}
+		}
+		before := recordBytes(t, k.e)
+		res := k.f.run(ctx)
+		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+		if !errors.Is(res.Err, context.Canceled) || res.Review != nil || !bytes.Equal(before, recordBytes(t, k.e)) {
+			t.Errorf("err = %v, review = %+v", res.Err, res.Review)
+		}
+	})
+	t.Run("right after the read of a fix result", func(t *testing.T) {
+		k := newCkEnv(t, verdictRow, 0)
+		flaky := &flakyRecords{ResumeRecordStore: k.e.recs}
+		var err error
+		if k.f.in.Checkpoint, err = NewResumeRecordCheckpoint(flaky, k.az, k.e.auth.Revalidate); err != nil {
+			t.Fatal(err)
+		}
+		commitFixOnce(t, k.f)
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		flaky.afterLoad = func(n int) {
+			if n == 2 {
+				cancel()
+			}
+		}
+		res := k.f.run(ctx)
+		wantOutcome(t, res, ResumeStepCanceled, ResumeStepStopRequested)
+		if rec := k.record(); rec.Phase != store.ReviewPhaseFix || rec.FixSHA != "" || flaky.saves != 1 {
+			t.Errorf("record = %+v after %d saves", rec, flaky.saves)
+		}
+		if res.FixSHA == "" || gitFixture(t, k.f.clone, "rev-parse", res.PreservedRef) != res.FixSHA {
+			t.Errorf("the commit is not held by its ref: %q %q", res.FixSHA, res.PreservedRef)
+		}
+	})
 }
 
 func TestResumeAuthorizerRecordCheckpointBinding(t *testing.T) {

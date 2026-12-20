@@ -84,8 +84,13 @@ type ResumeRecordStore interface {
 // the interim mark exactly; only the phase, the verdict, the fix commit and the
 // pending push effect of a fix change.
 //
-// Limits: a failed StepDone leaves the record at the start of the step, so a
-// later resume runs the Developer or reviewer again. The record cannot rule out
+// Limits: a failed StepDone leaves the record at the start of the step. A
+// review is reviewed again. A clean fix leaves its commit under its exact ref
+// and on the local branch, now ahead of origin: the next decision is the fix
+// again, but a retry through ResumeStep refuses at the verified branch, runs no
+// second coder and loses no ref. That is the conservative refusal until durable
+// evidence says the commits are the factory's; nothing here resets, adopts or
+// infers ownership from an ahead branch or a ref. The record cannot rule out
 // a writer that still runs in this process and posts later; the caller (the
 // scheduler) must not resume a pull request that an ordinary review of this
 // process still holds. The context is checked again after each read of the

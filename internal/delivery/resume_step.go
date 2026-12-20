@@ -64,8 +64,8 @@ const (
 // before any local effect (no worktree, no harness call): when it fails, the
 // step stops and nothing ran. StepDone saves the verified result (the verdict,
 // or the fix commit and the ref that holds it) and runs before the step reports
-// ResumeStepDone: when it fails, the step is Failed, and its result is only
-// diagnostics that nothing may publish. A step that does not reach StepDone
+// ResumeStepDone: when it fails, the step is Failed (Canceled when the context
+// ended), and its result is only diagnostics that nothing may publish. A step that does not reach StepDone
 // (pause, cancellation, refusal, failure) leaves its intent for the next
 // resume, which keeps the round.
 //
@@ -210,6 +210,13 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 			return res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 		}
 		logger.Warn("could not prepare the verified branch worktree", "err", err)
+		if errors.Is(err, git.ErrBranchDiverged) {
+			// An earlier step may have left its fix commit on this local branch
+			// (and under its ref) when its result could not be saved. Whose
+			// commits these are is not provable here, so nothing is reset or
+			// adopted: a person compares the branch with the preserved refs.
+			err = fmt.Errorf("%w; the branch may hold a fix commit of an earlier step whose result was not saved: compare it with the refs under %s and push or remove it by hand, nothing is reset or adopted", err, preservedRefPrefix)
+		}
 		return res.stop(ResumeStepRefused, ResumeStepCheckout, err)
 	}
 	logger.Info("prepared verified branch worktree", "worktree", wt.Path())
@@ -234,6 +241,10 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 	}
 	if res.Outcome == ResumeStepDone {
 		if err := in.Checkpoint.StepDone(ctx, d, *res); err != nil {
+			if ctx.Err() != nil {
+				// The save was cut short by the cancellation; the result is void.
+				return res.stop(ResumeStepCanceled, ResumeStepStopRequested, fmt.Errorf("checkpoint: %w", err))
+			}
 			logger.Error("could not save the result of the resumed step; it is not usable", "err", err)
 			return res.stop(ResumeStepFailed, ResumeStepCheckpoint, fmt.Errorf("checkpoint: %w", err))
 		}
