@@ -1301,6 +1301,96 @@ func TestResumeAuthorizerRecordCheckpointBinding(t *testing.T) {
 	})
 }
 
+func TestResumeCheckpointRecordIdentity(t *testing.T) {
+	ctx := context.Background()
+	e := newAuthEnv(t, reviewRow(t, decA))
+	az, err := e.auth.Authorize(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// PR #117 has a valid review record with the same head, round and budget.
+	other := az.Record
+	other.PR, other.Revision = handoffPR+1, 0
+	if _, err := e.recs.Save(other); err != nil {
+		t.Fatal(err)
+	}
+	load := func(t *testing.T, pr int) store.ReviewRecord {
+		t.Helper()
+		rec, err := e.recs.Load(pr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec
+	}
+	before := load(t, handoffPR)
+	other = load(t, other.PR)
+
+	for name, tc := range map[string]struct {
+		mutate func(*ResumeAuthorization)
+		want   error
+	}{
+		"swapped PR record": {func(a *ResumeAuthorization) { a.Record = other }, ErrResumeRecordChanged},
+		"repository":        {func(a *ResumeAuthorization) { a.Record.Repository = "o/other" }, ErrResumeRecordUnsupported},
+		"branch":            {func(a *ResumeAuthorization) { a.Record.Branch = strings.ToUpper(a.Branch) }, ErrResumeRecordChanged},
+		"issue":             {func(a *ResumeAuthorization) { a.Record.Issue++ }, ErrResumeRecordChanged},
+		"head":              {func(a *ResumeAuthorization) { a.Record.HeadSHA = decB }, ErrResumeRecordUnsupported},
+		"zero record":       {func(a *ResumeAuthorization) { a.Record = store.ReviewRecord{} }, ErrResumeRecordUnsupported},
+		"legacy decision":   {func(a *ResumeAuthorization) { a.Decision.Legacy = true }, ErrResumeRecordUnsupported},
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := az
+			tc.mutate(&candidate)
+			if cp, err := e.auth.RecordCheckpoint(candidate); cp != nil || !errors.Is(err, tc.want) {
+				t.Errorf("RecordCheckpoint returned checkpoint %t and error %v, want %v", cp != nil, err, tc.want)
+			}
+			if cp, err := NewResumeRecordCheckpoint(e.recs, candidate, e.auth.Revalidate); cp != nil || !errors.Is(err, tc.want) {
+				t.Errorf("NewResumeRecordCheckpoint returned checkpoint %t and error %v, want %v", cp != nil, err, tc.want)
+			}
+			if !reflect.DeepEqual(load(t, before.PR), before) || !reflect.DeepEqual(load(t, other.PR), other) {
+				t.Error("refused authorization changed a stored record")
+			}
+		})
+	}
+
+	for name, url := range map[string]string{
+		"another authorized repository": "https://github.com/o/other/pull/116",
+		"invalid PR URL":                "https://example.com/o/r/pull/116",
+	} {
+		t.Run(name, func(t *testing.T) {
+			candidate := az
+			candidate.PRURL = url
+			if cp, err := NewResumeRecordCheckpoint(e.recs, candidate, e.auth.Revalidate); cp != nil || !errors.Is(err, ErrResumeRecordChanged) {
+				t.Errorf("NewResumeRecordCheckpoint returned checkpoint %t and error %v, want %v", cp != nil, err, ErrResumeRecordChanged)
+			}
+		})
+	}
+
+	t.Run("matching identity with uppercase repository", func(t *testing.T) {
+		az.PRURL = "https://github.com/O/R/pull/116"
+		cp, err := NewResumeRecordCheckpoint(e.recs, az, e.auth.Revalidate)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := az.Decision
+		if err := cp.StepStarted(ctx, d); err != nil {
+			t.Fatal(err)
+		}
+		result := ResumeStepResult{Outcome: ResumeStepDone, Action: d.Action, Round: d.Round, HeadSHA: d.HeadSHA,
+			Review: approve(), Provider: "codex", Model: "m1"}
+		if err := cp.StepDone(ctx, d, result); err != nil {
+			t.Fatal(err)
+		}
+		after := load(t, before.PR)
+		wantKept(t, before, after)
+		if after.Phase != store.ReviewPhaseVerdict || after.Verdict == nil || after.Verdict.Verdict != store.ReviewVerdictApprove {
+			t.Error("the authorized record did not receive the review verdict")
+		}
+		if !reflect.DeepEqual(load(t, other.PR), other) {
+			t.Error("the checkpoint changed the other record")
+		}
+	})
+}
+
 // readOnlyRecords hides the Save of a record store.
 type readOnlyRecords struct{ r ResumeRecordReader }
 

@@ -11,6 +11,7 @@ import (
 	"sync"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -117,8 +118,9 @@ const (
 )
 
 // NewResumeRecordCheckpoint binds a checkpoint to az, the authorization of the
-// step, and to revalidate, the ResumeAuthorizer of the same step. It refuses a
-// step it does not carry with ErrResumeRecordUnsupported and writes nothing.
+// step, and to revalidate, the ResumeAuthorizer of the same step. The record
+// must match the authorized repository, pull request, branch, issue and head.
+// It refuses unsupported steps with ErrResumeRecordUnsupported.
 func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization, revalidate ResumeAuthorizer) (*ResumeRecordCheckpoint, error) {
 	if records == nil || revalidate == nil {
 		return nil, errors.New("resume checkpoint: the record store and the revalidation are required")
@@ -126,11 +128,16 @@ func NewResumeRecordCheckpoint(records ResumeRecordStore, az ResumeAuthorization
 	if err := checkpointRow(az.Decision, az.Record, records.Repository()); err != nil {
 		return nil, err
 	}
+	repo, pr, err := github.ParsePRURL(az.PRURL)
+	if err != nil || !strings.EqualFold(repo, az.Record.Repository) || pr != az.Record.PR ||
+		az.Branch != az.Record.Branch || az.Issue.Number != az.Record.Issue {
+		return nil, fmt.Errorf("%w: the record does not match the authorized pull request, branch or issue", ErrResumeRecordChanged)
+	}
 	stored, err := json.Marshal(az.Record)
 	if err != nil {
 		return nil, fmt.Errorf("resume checkpoint: encode the authorized record: %w", err)
 	}
-	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, pr: az.Record.PR, stored: stored}, nil
+	return &ResumeRecordCheckpoint{records: records, authorize: revalidate, decision: az.Decision, pr: pr, stored: stored}, nil
 }
 
 func unsupported(format string, args ...any) error {
