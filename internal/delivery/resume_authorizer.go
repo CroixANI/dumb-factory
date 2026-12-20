@@ -96,16 +96,18 @@ type resumeBinding struct {
 // that bind the history to that moment: the comment count and newest comment,
 // the label event count and newest label event (a person who removed and added
 // the hold label again leaves the same label set but another newest event), and
-// the version data of every comment of the trusted account, which an edit
+// the version data of every comment, whoever wrote it (the handoff proof refuses
+// an edit of any earlier comment made after the escalation), which an edit
 // changes while the counts stay the same. Anything that differs from the
-// history read means the reads are no snapshot, and the whole read is repeated
-// (a bounded number of times, then an unreadable state). The claim follows the
+// history read, a comment deleted meanwhile included, means the reads are no
+// snapshot, and the whole read is repeated (a bounded number of times, then an
+// unreadable state). A history with more than github.ClosingMaxComments
+// comments refuses, since the closing read cannot bind it. The claim follows the
 // long history read, so a competing claim that lands during it is seen. The
 // record is read after the history, so every effect the history shows has its
 // intent in the record. The reads are not atomic and nothing rereads without
-// bound: a change after the closing read, or a comment of another author that
-// is edited (only its presence matters to the decision), is seen by the next
-// revalidation at the latest.
+// bound: a change after the closing read is seen by the next revalidation at
+// the latest.
 //
 // A head other than the observed one refuses (head-changed) wherever it shows;
 // the authorizer never decides for another head. Once an authorization
@@ -322,11 +324,17 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, er
 	if err != nil {
 		return resumeSnapshot{}, a.classify(ctx, "the issue claim", err)
 	}
-	ids := trustedCommentIDs(history)
+	ids := commentIDs(history)
 	if len(ids) > github.ClosingMaxComments {
-		return resumeSnapshot{}, resumeRefuse(ResumeRefusedEvidence, "the account has %d comments, more than the %d the closing read binds", len(ids), github.ClosingMaxComments)
+		return resumeSnapshot{}, resumeRefuse(ResumeRefusedEvidence, "the history has %d comments, more than the %d the closing read binds", len(ids), github.ClosingMaxComments)
 	}
 	closing, err := a.gh.FetchPRClosingEvidence(ctx, t.Repo, t.PR, ids)
+	if errors.Is(err, github.ErrCommentMissing) && ctx.Err() == nil {
+		// A comment of the history was deleted since it was read: the history is
+		// stale, and reading it again settles that. Any other incomplete or
+		// inconsistent closing evidence stays an unreadable state.
+		return resumeSnapshot{}, errResumeUnstable
+	}
 	if err != nil {
 		return resumeSnapshot{}, a.classify(ctx, "the closing evidence", err)
 	}
@@ -339,21 +347,20 @@ func (a *ResumeEvidenceAuthorizer) read(ctx context.Context) (resumeSnapshot, er
 	return resumeSnapshot{ev: closing.Evidence, claim: claim, history: history, record: rec, recErr: recErr}, nil
 }
 
-// trustedCommentIDs are the comments of the account that read the history: the
-// ones the decision parses (reviews, escalations) and whose edits matter.
-func trustedCommentIDs(h github.PRHistory) []string {
-	var ids []string
-	for _, c := range h.Comments {
-		if c.Author.Login == h.Viewer {
-			ids = append(ids, c.ID)
-		}
+// commentIDs are the IDs of every comment of the history, in order. The decision
+// relies on all of them: it parses the account's, and the handoff proof refuses
+// an edit of any earlier comment, whoever wrote it, made after the escalation.
+func commentIDs(h github.PRHistory) []string {
+	ids := make([]string, len(h.Comments))
+	for i, c := range h.Comments {
+		ids[i] = c.ID
 	}
 	return ids
 }
 
 // closingMatches reports whether the closing read describes the history that was
-// read: the same counts and newest items, and for each trusted comment the same
-// author, creation and last edit.
+// read: the same counts and newest items, and for each comment the same author,
+// creation and last edit.
 func closingMatches(h github.PRHistory, c github.PRClosingEvidence, ids []string) bool {
 	lastComment, lastEvent := "", ""
 	if n := len(h.Comments); n > 0 {
@@ -423,11 +430,14 @@ func (a *ResumeEvidenceAuthorizer) account(ctx context.Context, err error) error
 	var refusal *ResumeRefusal
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	switch {
-	case errors.As(err, &refusal):
+	// A canceled context outranks everything and leaves the run as it was: it
+	// says nothing about the evidence, whatever the read that it cut short
+	// classified.
+	if cerr := ctx.Err(); cerr != nil {
+		return cerr
+	}
+	if errors.As(err, &refusal) {
 		a.unreadable = 0
-		return err
-	case ctx.Err() != nil:
 		return err
 	}
 	a.unreadable++

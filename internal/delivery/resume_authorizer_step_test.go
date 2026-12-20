@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
 
@@ -19,8 +20,14 @@ import (
 // and takes the initial authorization.
 func newAuthStep(t *testing.T) (*resumeStepFixture, *authEnv) {
 	t.Helper()
+	return newAuthStepWith(t, func(in ResumeInput) ResumeInput { return in })
+}
+
+// newAuthStepWith is newAuthStep for a legacy history that tweak changes.
+func newAuthStepWith(t *testing.T, tweak func(ResumeInput) ResumeInput) (*resumeStepFixture, *authEnv) {
+	t.Helper()
 	f := newResumeStepFixture(t)
-	e := newAuthEnv(t, authLegacy(f.head, rsBranch, 97))
+	e := newAuthEnv(t, tweak(authLegacy(f.head, rsBranch, 97)))
 	e.cfg = f.step.Config
 	var err error
 	e.auth, err = NewResumeEvidenceAuthorizer(e.cfg, e.gh.client(), e.recs, ResumeTarget{Repo: "o/r", PR: handoffPR, Head: f.head})
@@ -272,4 +279,45 @@ func TestResumeStepRefusesLateChangesDuringTheLongReads(t *testing.T) {
 			f.assertNothingPublished()
 		})
 	}
+}
+
+// TestResumeStepRefusesAnEditOfAnOlderCommentOfAnotherAuthor runs the #116 fix
+// with an older comment of a person in the history. The handoff proof refuses an
+// edit of any earlier comment made after the escalation, so an edit that lands
+// before the pre-dispatch closing read, with the counts and IDs unchanged, must
+// stop the Developer; an edit from before the escalation does not.
+func TestResumeStepRefusesAnEditOfAnOlderCommentOfAnotherAuthor(t *testing.T) {
+	withPerson := func(in ResumeInput) ResumeInput {
+		person := legacyComment(0, handoffMe, "looks fine so far")
+		in.History.Comments = append([]github.PRComment{person}, in.History.Comments...)
+		return in
+	}
+	t.Run("edited after the escalation", func(t *testing.T) {
+		f, e := newAuthStepWith(t, withPerson)
+		commitingCoder(t, f)
+		// The authorization is the first closing read, the revalidation before
+		// the intent the second and the one before the dispatch the third.
+		e.gh.hook = func(kind string, n int) {
+			if kind == "closing" && n == 3 {
+				e.gh.set(editedPerson)
+			}
+		}
+		res := f.run(context.Background())
+		wantOutcome(t, res, ResumeStepRefused, ResumeStepUnauthorized)
+		wantAuthRefusal(t, res.Err, ResumeRefusedHandoff)
+		if f.coder.calls() != 0 || len(f.cp.done) != 0 || len(f.cp.started) != 1 {
+			t.Errorf("coder calls = %d, intents = %d, results = %d", f.coder.calls(), len(f.cp.started), len(f.cp.done))
+		}
+		f.assertNothingPublished()
+	})
+	t.Run("edited before the escalation", func(t *testing.T) {
+		f, _ := newAuthStepWith(t, func(in ResumeInput) ResumeInput {
+			in = withPerson(in)
+			in.History.Comments[0].Edited = true
+			in.History.Comments[0].LastEditedAt = in.History.Comments[0].CreatedAt.Add(time.Second)
+			return in
+		})
+		commitingCoder(t, f)
+		wantOutcome(t, f.run(context.Background()), ResumeStepDone, "")
+	})
 }

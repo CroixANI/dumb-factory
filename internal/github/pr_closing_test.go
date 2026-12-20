@@ -128,6 +128,10 @@ func TestFetchPRClosingEvidenceFailsClosed(t *testing.T) {
 			if !reflect.DeepEqual(ev, PRClosingEvidence{}) {
 				t.Errorf("a failed read returned %+v", ev)
 			}
+			// Only a deleted comment is settled by reading the history again.
+			if got := errors.Is(err, ErrCommentMissing); got != (name == "deleted comment") {
+				t.Errorf("errors.Is(err, ErrCommentMissing) = %v", got)
+			}
 		})
 	}
 }

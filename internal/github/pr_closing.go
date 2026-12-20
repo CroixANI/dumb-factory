@@ -3,6 +3,7 @@ package github
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -10,8 +11,15 @@ import (
 	"time"
 )
 
-// ClosingMaxComments is the most comments one closing read binds by version.
+// ClosingMaxComments is the most comments one closing read binds by version
+// (the limit of one nodes(ids:) selection).
 const ClosingMaxComments = 100
+
+// ErrCommentMissing reports that a requested comment no longer exists, which a
+// deleted comment looks like. The error also wraps ErrIncomplete. It is the one
+// closing failure a caller can settle by reading the history again, so it is
+// distinct from any other incomplete or inconsistent evidence.
+var ErrCommentMissing = errors.New("requested comment is missing or deleted")
 
 // closingIDRe is the shape of a GraphQL node ID, which is spliced into the
 // query text and so must never carry a quote or a space.
@@ -124,7 +132,8 @@ func closingNewest(what string, total *int, ids []string) (int, string, error) {
 // and a missing or deleted comment, a node that is not an issue comment or is
 // another one than requested, a missing count, newest node or edit field and
 // cancellation return an error wrapping ErrIncomplete, ErrInconsistent or the
-// cause, and a zero PRClosingEvidence. It is no snapshot of the earlier read: a
+// cause, and a zero PRClosingEvidence. A deleted comment is an ErrCommentMissing
+// (also an ErrIncomplete); every other failure is not. It is no snapshot of the earlier read: a
 // caller must still revalidate before it writes.
 func (c *Client) FetchPRClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string) (PRClosingEvidence, error) {
 	if err := validateRepo(repo); err != nil {
@@ -204,7 +213,7 @@ func (c *Client) FetchPRClosingEvidence(ctx context.Context, repo string, number
 	}
 	for i, n := range data.Nodes {
 		if n == nil {
-			return PRClosingEvidence{}, fmt.Errorf("%s: comment %s is missing or deleted: %w", where, commentIDs[i], ErrIncomplete)
+			return PRClosingEvidence{}, fmt.Errorf("%s: comment %s: %w: %w", where, commentIDs[i], ErrCommentMissing, ErrIncomplete)
 		}
 		author, ok := n.Author.actor()
 		if n.Type != "IssueComment" || n.ID != commentIDs[i] {
