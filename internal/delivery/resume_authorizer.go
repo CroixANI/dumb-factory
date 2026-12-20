@@ -260,6 +260,13 @@ type resumeSnapshot struct {
 
 type resumeClosingRead func(context.Context, string, int, []string) (github.PRClosingEvidence, error)
 
+func (s resumeSnapshot) input(t ResumeTarget, maxRounds int) ResumeInput {
+	return ResumeInput{
+		Candidate: ResumeCandidate{Repo: t.Repo, Number: t.PR, Head: t.Head, Evidence: s.ev, Claim: s.claim},
+		History:   s.history, Record: s.record, RecordErr: s.recErr, ConfiguredMaxRounds: maxRounds,
+	}
+}
+
 // loadRecord is the live store read, or the exact stored revision while a
 // dispatch already holds the record lock.
 func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool, loadRecord func(int) (store.ReviewRecord, error)) (ResumeAuthorization, error) {
@@ -278,10 +285,7 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 	if err := a.checkBinding(snap); err != nil {
 		return ResumeAuthorization{}, a.final(ctx, err)
 	}
-	d, err := DecideResume(ResumeInput{
-		Candidate: ResumeCandidate{Repo: a.target.Repo, Number: a.target.PR, Head: a.target.Head, Evidence: snap.ev, Claim: snap.claim},
-		History:   snap.history, Record: snap.record, RecordErr: snap.recErr, ConfiguredMaxRounds: maxRounds,
-	})
+	d, err := DecideResume(snap.input(a.target, maxRounds))
 	if err != nil {
 		return ResumeAuthorization{}, a.final(ctx, err)
 	}

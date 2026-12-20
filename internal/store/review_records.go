@@ -417,6 +417,11 @@ type ReviewRecord struct {
 	PreviousRepairedFix *ReviewPreviousRepairedFix `json:"previous_repaired_fix,omitempty"`
 	// ResumeFixes is the ordered, settled chain to a resume-owned Review.
 	ResumeFixes []ReviewResumeFix `json:"resume_fixes,omitempty"`
+	// ResumedApproval records that resume consumed a proven undispatched
+	// approval comment. The ordinary review ended before it could send Ready.
+	ResumedApproval bool `json:"resumed_approval,omitempty"`
+	// UnheldReadyAt journals the single Ready attempt for this resumed verdict.
+	UnheldReadyAt *time.Time `json:"unheld_ready_at,omitempty"`
 	// Coverage is the writer's claim about its records; see ReviewCoverage. It
 	// only ever lapses.
 	Coverage ReviewCoverage `json:"coverage,omitempty"`
@@ -683,7 +688,10 @@ func (r *ReviewRecords) DispatchReviewComment(ctx context.Context, want ReviewRe
 		return ReviewRecord{}, err
 	}
 	rec.Effects[idx].State = ReviewEffectPending
-	pending, err := r.save(rec)
+	if len(rec.ResumeFixes) == 0 && idx == len(rec.Effects)-1 && unheldApprovalEffect(rec) != nil {
+		rec.ResumedApproval = true
+	}
+	pending, err := r.save(rec, true)
 	if err != nil {
 		return ReviewRecord{}, fmt.Errorf("save the pending review comment: %w", err)
 	}
@@ -708,11 +716,11 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 		return ReviewRecord{}, err
 	}
 	defer end()
-	return r.save(rec)
+	return r.save(rec, false)
 }
 
 // save runs under begin for rec.PR.
-func (r *ReviewRecords) save(rec ReviewRecord) (ReviewRecord, error) {
+func (r *ReviewRecords) save(rec ReviewRecord, unheldDispatch bool) (ReviewRecord, error) {
 	rec = cloneReviewRecord(rec)
 	rec.SchemaVersion = ReviewRecordSchemaVersion
 	rec.UpdatedAt = r.now().UTC()
@@ -732,6 +740,9 @@ func (r *ReviewRecords) save(rec ReviewRecord) (ReviewRecord, error) {
 		}
 		if len(rec.ResumeFixes) != 0 {
 			return ReviewRecord{}, fmt.Errorf("%w: resume review provenance requires an existing fix record", ErrReviewRecordInvalid)
+		}
+		if rec.ResumedApproval || rec.UnheldReadyAt != nil {
+			return ReviewRecord{}, fmt.Errorf("%w: unheld promotion needs an existing review record", ErrReviewRecordInvalid)
 		}
 		if rec.PreservedFixRef != "" {
 			return ReviewRecord{}, fmt.Errorf("%w: a preserved fix requires an existing fix record", ErrReviewRecordInvalid)
@@ -754,6 +765,9 @@ func (r *ReviewRecords) save(rec ReviewRecord) (ReviewRecord, error) {
 			return ReviewRecord{}, fmt.Errorf("%w: stored revision %d, saved from %d", ErrReviewRecordStale, prev.Revision, rec.Revision)
 		}
 		if err := checkReviewTransition(prev, rec); err != nil {
+			return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
+		}
+		if err := checkUnheldPromotionTransition(prev, rec, unheldDispatch); err != nil {
 			return ReviewRecord{}, fmt.Errorf("%w: %w", ErrReviewRecordInvalid, err)
 		}
 	}
@@ -1104,6 +1118,9 @@ func validateReviewRecord(rec ReviewRecord, repo string) error {
 		return err
 	}
 	if err := validateLegacyPromotion(rec); err != nil {
+		return err
+	}
+	if err := validateUnheldPromotion(rec); err != nil {
 		return err
 	}
 	return validateReviewResumeHandoff(rec)
@@ -1552,6 +1569,10 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 			p.ReadyAt = &at
 		}
 		rec.LegacyPromotion = &p
+	}
+	if rec.UnheldReadyAt != nil {
+		at := *rec.UnheldReadyAt
+		rec.UnheldReadyAt = &at
 	}
 	return rec
 }

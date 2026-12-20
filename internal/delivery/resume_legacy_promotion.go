@@ -20,10 +20,14 @@ type legacyPromotionStore interface {
 	RetireLegacyPromotion(context.Context, store.ReviewRecord) error
 }
 
-type legacyPromotionGitHub interface {
+type promotionGitHub interface {
 	FetchPRPromotionClosingEvidence(context.Context, string, int, []string) (github.PRClosingEvidence, error)
-	RemovePRLabelOnce(context.Context, string, int, string) error
 	ReadyPR(context.Context, string, string) error
+}
+
+type legacyPromotionGitHub interface {
+	promotionGitHub
+	RemovePRLabelOnce(context.Context, string, int, string) error
 }
 
 // PromoteLegacy completes the approved legacy-fix handoff under the caller's
@@ -115,10 +119,7 @@ func (a *ResumeEvidenceAuthorizer) readLegacyPromotion(ctx context.Context, load
 	if err := a.checkBinding(snap); err != nil {
 		return legacyPromotionProof{}, err
 	}
-	in := ResumeInput{
-		Candidate: ResumeCandidate{Repo: a.target.Repo, Number: a.target.PR, Head: a.target.Head, Evidence: snap.ev, Claim: snap.claim},
-		History:   snap.history, Record: snap.record, RecordErr: snap.recErr, ConfiguredMaxRounds: a.cfg.Reviewer.EffectiveMaxRounds(),
-	}
+	in := snap.input(a.target, a.cfg.Reviewer.EffectiveMaxRounds())
 	removalID, err := proveLegacyPromotion(in, snap.promotionEvents)
 	if err != nil {
 		return legacyPromotionProof{}, err
@@ -167,7 +168,7 @@ func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (str
 		if timeline.ready {
 			// Only read-only completion can accept a Ready PR and review
 			// requests GitHub issued after the proven transition.
-			if err := checkLegacyReadyState(in.Candidate, timeline.reviewRequestedAfterReady); err != nil {
+			if err := checkPromotedEligibility(in.Candidate, timeline.reviewRequestedAfterReady); err != nil {
 				return "", err
 			}
 			in.Candidate.Evidence.ReviewRequests = nil
@@ -195,7 +196,7 @@ func proveLegacyPromotion(in ResumeInput, events []github.PRPromotionEvent) (str
 
 // The timeline proof has already required the current Ready state. Every
 // other gate still applies, except requests explained by the later timeline.
-func checkLegacyReadyState(c ResumeCandidate, requestedAfterReady bool) error {
+func checkPromotedEligibility(c ResumeCandidate, requestedAfterReady bool) error {
 	for _, refusal := range CheckResumeEligibility(c).Refusals {
 		if refusal.Code != ResumeRefusedNotDraft && (refusal.Code != ResumeRefusedReviewRequested || !requestedAfterReady) {
 			return &refusal
@@ -261,10 +262,10 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (le
 			added = true // The original proof checks the ID, label, actor and timing.
 		case e.Type == "UnlabeledEvent" && p != nil && added && timeline.removalID == "" &&
 			strings.EqualFold(e.Label, b.LegacyFix.Label) && e.Actor == ev.Viewer &&
-			!e.At.Before(approvalAt) && legacyWriteWindow(e.At, p.RemoveAt):
+			!e.At.Before(approvalAt) && promotionWriteWindow(e.At, p.RemoveAt):
 			timeline.removalID = e.ID
 		case e.Type == "ReadyForReviewEvent" && p != nil && p.ReadyAt != nil &&
-			timeline.removalID != "" && !timeline.ready && e.Actor == ev.Viewer && legacyWriteWindow(e.At, *p.ReadyAt):
+			timeline.removalID != "" && !timeline.ready && e.Actor == ev.Viewer && promotionWriteWindow(e.At, *p.ReadyAt):
 			timeline.ready = true
 		case timeline.ready && e.Type == "ReviewRequestedEvent":
 			// CODEOWNERS requests can follow Ready in the same second.
@@ -289,7 +290,7 @@ func legacyPromotionEvents(in ResumeInput, events []github.PRPromotionEvent) (le
 // Allow the same clock skew as comment reconciliation at both endpoints.
 // GitHub reports whole seconds, so include the second containing the lower
 // bound. The approval floor and server timeline order are checked separately.
-func legacyWriteWindow(at, started time.Time) bool {
+func promotionWriteWindow(at, started time.Time) bool {
 	from := started.Add(-github.PRWriteTimeTolerance).Truncate(time.Second)
 	to := started.Add(hostcmd.DefaultTimeout + github.PRWriteTimeTolerance)
 	return !at.Before(from) && !at.After(to)

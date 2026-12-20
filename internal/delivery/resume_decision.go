@@ -185,6 +185,8 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 	switch {
 	case in.RecordErr == nil && in.Record.Revision > 0 && in.Record.LegacyPromotion != nil:
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the legacy promotion journal requires dedicated reconciliation")
+	case in.RecordErr == nil && in.Record.Revision > 0 && in.Record.UnheldReadyAt != nil:
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the unheld promotion journal requires dedicated reconciliation")
 	case in.RecordErr == nil && in.Record.Revision > 0:
 		rec = &in.Record
 	case errors.Is(in.RecordErr, store.ErrReviewRecordMissing):

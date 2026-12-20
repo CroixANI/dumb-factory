@@ -7,7 +7,7 @@ import (
 )
 
 // PRPromotionEvent records a label change, a Draft transition or another
-// intervention relevant to completing a verified technical handoff.
+// intervention relevant to promoting a verified approval.
 type PRPromotionEvent struct {
 	ID, Type, Label string
 	Actor           PRActor
