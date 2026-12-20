@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -202,6 +203,43 @@ func TestResumeFixAndNextReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 	if !errors.As(err, &refusal) || !strings.Contains(refusal.Detail, "carried review comment") {
 		t.Fatalf("the stored verdict did not reprove the repair evidence: %v", err)
 	}
+	k.f.assertNothingPublished()
+}
+
+func TestResumeRepairedFixRefusesAheadLocalPRBranch(t *testing.T) {
+	writer := ordinaryRepairedFixAtRound(t, 1, 1, 0, stopAtHeldFix)
+	k := writer.ckEnv
+	ref := "refs/heads/" + rsBranch
+	local := gitFixture(t, writer.dir, "rev-parse", ref)
+	if local == k.f.head || gitFixture(t, writer.dir, "rev-parse", ref+"^") != k.f.head {
+		t.Fatal("the stopped Developer did not leave an unpublished commit on the PR branch")
+	}
+	// Import the ahead local ref into the resume clone to model the ordinary
+	// and resumed worktrees sharing one repository. Origin stays at the
+	// reviewed SHA, and no worktree holds the PR branch when resume starts.
+	gitFixture(t, k.f.clone, "fetch", "-q", writer.dir, ref+":"+ref)
+
+	k.authorize()
+	before, d := k.record(), k.az.Decision
+	if before.Phase != store.ReviewPhaseFix || d.Action != ResumeActionFix || d.Handoff == nil || d.HeadSHA != k.f.head {
+		t.Fatalf("the remote evidence did not authorize the pending fix: %+v", d)
+	}
+	res := k.f.run(context.Background())
+	wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckout)
+	if !errors.Is(res.Err, git.ErrBranchDiverged) || k.f.coder.calls() != 0 || k.f.reviewer.calls != 0 ||
+		res.FixSHA != "" || res.PreservedRef != "" {
+		t.Fatalf("the checkout refusal dispatched a harness or adopted the stopped Developer's commit: %+v", res)
+	}
+	if got := gitFixture(t, k.f.clone, "rev-parse", ref); got != local {
+		t.Fatalf("local PR branch moved from %s to %s", local, got)
+	}
+	after := k.record()
+	wantKept(t, before, after)
+	if after.Phase != store.ReviewPhaseFix || after.FixSHA != "" || !slices.Equal(after.Effects, before.Effects) ||
+		!matchesBoundHandoff(after.ResumeHandoff, d.Handoff, d.Round, d.HeadSHA) {
+		t.Fatalf("checkout refusal recorded more than the fix intent: %+v", after)
+	}
+	k.f.assertGone(k.f.wtPath())
 	k.f.assertNothingPublished()
 }
 
