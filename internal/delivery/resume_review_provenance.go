@@ -8,12 +8,14 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// nextResumeReview carries only a preserved Developer result. An ordinary
-// push record can survive failures to save the next round and its lapse,
-// even if the ordinary writer already tried to post that round's verdict.
+// nextResumeReview opts a first preserved fix into publication only when the
+// history proves the entire chain from round one. A landed fix can still be
+// confirmed and reviewed under the ordinary gates without publication proof.
+// Once a review owns a chain, every subsequent round must preserve it.
 func nextResumeReview(in ResumeInput, rec store.ReviewRecord, reviewKey, id string) ([]store.ReviewResumeFix, error) {
 	if rec.PreservedFixRef == "" || rec.Escalation != nil || rec.ResumeHandoff != nil ||
-		rec.PreviousRepairedFix != nil || hasRecordedRepair(rec) {
+		rec.PreviousRepairedFix != nil || hasRecordedRepair(rec) ||
+		rec.Round > 1 && len(rec.ResumeFixes) == 0 {
 		return nil, nil
 	}
 	if len(rec.Effects) != 2 || rec.Effects[0] != (store.ReviewEffect{
@@ -32,11 +34,21 @@ func nextResumeReview(in ResumeInput, rec store.ReviewRecord, reviewKey, id stri
 		return nil, resumeRefuse(ResumeRefusedRecord, "the previous review body cannot be reproduced")
 	}
 	viewer := in.Candidate.Evidence.Viewer
+	extendsChain := len(rec.ResumeFixes) != 0
 	rec.ResumeFixes = append(slices.Clone(rec.ResumeFixes), store.ReviewResumeFix{
 		Review: rec.Effects[0], Push: push, ReviewBodySHA256: reviewBodyDigest(body),
 		AuthorLogin: viewer.Login, AuthorType: viewer.Type,
 	})
-	return rec.ResumeFixes, checkResumeReviewHistory(in, rec, "")
+	if err := checkResumeReviewHistory(in, rec, ""); err != nil {
+		if extendsChain {
+			return nil, err
+		}
+		// reviewPublished has already checked the actionable comment. Extra
+		// history can prevent opening a new chain without invalidating the
+		// landed push. The caller still checks that its target is unreviewed.
+		return nil, nil
+	}
+	return rec.ResumeFixes, nil
 }
 
 // checkResumeReviewHistory re-proves every predecessor by its exact identity

@@ -86,9 +86,10 @@ type ResumeRecordStore interface {
 //     For a repaired round, StepStarted carries the settled chain and its
 //     comments into the next round's proof. A bound technical handoff keeps
 //     its original escalation and label proof at the exact fix SHA.
-//     After an unheld confirmed preserved fix, StepStarted keeps the preceding
-//     review and push as proof that resume owns the round. Only such a review
-//     can atomically save a verdict with an Absent comment intent in StepDone.
+//     For an unheld preserved fix with a proven chain from round one,
+//     StepStarted keeps the preceding review and push as proof that resume owns
+//     the new round. Only such a review can atomically save a verdict with an
+//     Absent comment intent in StepDone.
 //
 // NewResumeRecordCheckpoint supports only the rows above. Saves preserve the
 // recorded budget, coverage claim and interim mark. Within a round they keep
@@ -280,8 +281,7 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 				return unsupported("the fix push effect does not match the previous round")
 			}
 		}
-		if rec.PreservedFixRef != "" && d.Handoff == nil && rec.PreviousRepairedFix == nil &&
-			len(d.resumeFixes) != len(rec.ResumeFixes)+1 {
+		if len(rec.ResumeFixes) != 0 && len(d.resumeFixes) != len(rec.ResumeFixes)+1 {
 			return unsupported("the next review needs the confirmed preserved fix provenance")
 		}
 		return nil

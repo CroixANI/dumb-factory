@@ -162,6 +162,92 @@ func TestResumeReviewAfterOrdinaryPushSavesEvidenceOnly(t *testing.T) {
 	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
 }
 
+func TestResumePushConfirmsWithHistoryThatCannotStartPublicationProof(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		round      int
+		interrupt  bool
+		addHistory func(*testing.T, *ResumeInput)
+	}{
+		{"inherited second round", 2, false, func(t *testing.T, in *ResumeInput) {
+			earlier := atFix(t).History.Comments[0]
+			current := in.History.Comments[0]
+			current.ID, current.CreatedAt = "IC_2", earlier.CreatedAt.Add(time.Second)
+			in.History.Comments = []github.PRComment{earlier, current}
+			in.Record.Effects[0].CommentID = current.ID
+		}},
+		{"unrelated edited comment", 1, true, func(_ *testing.T, in *ResumeInput) {
+			note := legacyComment(2, in.Candidate.Evidence.Viewer, "Status update")
+			note.Edited, note.LastEditedAt = true, note.CreatedAt.Add(time.Second)
+			in.History.Comments = append(in.History.Comments, note)
+		}},
+		{"quoted heading without SHA", 1, false, func(_ *testing.T, in *ResumeInput) {
+			in.History.Comments = append(in.History.Comments, legacyComment(2, mallory, "> ## Automated review"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			k := newCkEnv(t, func(t *testing.T, head string) ResumeInput {
+				in := retarget(decisionInputAt(t, store.ReviewPhaseFix, store.ReviewVerdictRequestChanges, tc.round, head))
+				tc.addHistory(t, &in)
+				return in
+			}, 3)
+			ctx := context.Background()
+			commitFixOnce(t, k.f)
+			res := k.f.run(ctx)
+			wantOutcome(t, res, ResumeStepDone, "")
+			a, az := resumePushAuthorization(t, k.e, handoffPR, k.f.head)
+			useResumePushTransport(t, k.f)
+			dispatchCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			pushes := 0
+			push := ResumeFixPush{Worktrees: k.f.wm, Git: func(ctx context.Context, dir string, args ...string) (string, error) {
+				out, err := hostcmd.Git(ctx, dir, args...)
+				if isFixturePush(args) {
+					pushes++
+					if err == nil {
+						k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
+						if tc.interrupt {
+							cancel()
+						}
+					}
+				}
+				return out, err
+			}}
+			next, err := push.Run(dispatchCtx, a, az)
+			if tc.interrupt {
+				if !errors.Is(err, ErrResumeFixPushUnconfirmed) || k.record().Effects[1].State != store.ReviewEffectPending {
+					t.Fatalf("interrupted push = %+v, %v", next, err)
+				}
+			} else if err != nil || next.Record.Effects[1].State != store.ReviewEffectConfirmed {
+				t.Fatalf("confirmed push = %+v, %v", next, err)
+			}
+			reopenLegacyRecords(t, k.e)
+			a, landed := resumePushAuthorization(t, k.e, handoffPR, res.FixSHA)
+			next, err = push.Run(ctx, a, landed)
+			if err != nil || next.Decision.Action != ResumeActionReview || len(next.Decision.resumeFixes) != 0 ||
+				next.Record.Effects[1].State != store.ReviewEffectConfirmed || k.f.remoteHead() != res.FixSHA || pushes != 1 {
+				t.Fatalf("restart = %+v, %v, pushes = %d", next, err, pushes)
+			}
+			gitFixture(t, k.f.clone, "remote", "set-url", "origin", k.f.remote)
+			k.f.head = res.FixSHA
+			if tc.round == 2 {
+				// An inherited later round still lacks provenance even if the
+				// older review stops appearing in GitHub reads.
+				k.e.gh.set(func(g *authGH) { g.comments = g.comments[1:] })
+			}
+			k.authorize()
+			k.f.reviewer.results = []*runner.ReviewResult{approve()}
+			wantOutcome(t, k.f.run(ctx), ResumeStepDone, "")
+			if rec := k.record(); rec.Round != tc.round+1 || rec.Phase != store.ReviewPhaseVerdict ||
+				len(rec.Effects) != 0 || len(rec.ResumeFixes) != 0 {
+				t.Fatalf("review saved more than evidence: %+v", rec)
+			}
+			_, err = k.tryDecide()
+			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+		})
+	}
+}
+
 func TestResumeReviewAfterPreservedFixRejectsChangedPublicationEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name   string

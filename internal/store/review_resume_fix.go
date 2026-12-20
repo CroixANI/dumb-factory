@@ -10,7 +10,7 @@ func validateResumeReview(rec ReviewRecord) error {
 	if len(rec.ResumeFixes) == 0 {
 		return nil
 	}
-	if len(rec.ResumeFixes) >= rec.Round || rec.PreviousRepairedFix != nil || rec.ResumeHandoff != nil || rec.Escalation != nil {
+	if len(rec.ResumeFixes) != rec.Round-1 || rec.PreviousRepairedFix != nil || rec.ResumeHandoff != nil || rec.Escalation != nil {
 		return errors.New("invalid resume review provenance")
 	}
 	first := rec.ResumeFixes[0]
@@ -18,7 +18,7 @@ func validateResumeReview(rec ReviewRecord) error {
 	heads := map[string]bool{tip: true}
 	ids := make(map[string]bool, len(rec.ResumeFixes))
 	for i, fix := range rec.ResumeFixes {
-		round := rec.Round - len(rec.ResumeFixes) + i
+		round := i + 1
 		r, p := fix.Review, fix.Push
 		if !validResumeReviewComment(r, tip, round) || r.State != ReviewEffectConfirmed || ids[r.CommentID] ||
 			p != (ReviewEffect{Key: "push:" + tip + ":" + p.Target, Kind: ReviewEffectPush, State: ReviewEffectConfirmed,
