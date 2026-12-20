@@ -299,13 +299,14 @@ type ReviewResumeLegacyFix struct {
 
 // ReviewResumeLandedFix keeps the evidence needed to reprove the original
 // handoff after one recorded fix lands. The original round is Round-1 and
-// used the same MaxRounds. The digest covers the exact marked review body.
+// used the same MaxRounds. For legacy fixes, LegacyFix and the outer handoff
+// already hold the original comment and label evidence.
 type ReviewResumeLandedFix struct {
 	ReviewedSHA      string `json:"reviewed_sha"`
 	FixSHA           string `json:"fix_sha"`
-	ReviewCommentID  string `json:"review_comment_id"`
-	ReviewBodySHA256 string `json:"review_body_sha256"`
-	EscalationReason string `json:"escalation_reason"`
+	ReviewCommentID  string `json:"review_comment_id,omitempty"`
+	ReviewBodySHA256 string `json:"review_body_sha256,omitempty"`
+	EscalationReason string `json:"escalation_reason,omitempty"`
 }
 
 // ReviewFinding is one structured finding of a validated verdict.
@@ -939,15 +940,17 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 			return errors.New("resume handoff ID is empty, too long or has unsupported characters")
 		}
 	}
-	if b.LegacyFix != nil {
-		return validateLegacyResumeFix(rec)
-	}
 	if landed := b.LandedFix; landed != nil {
 		switch {
 		case rec.Round < 2 || rec.HeadSHA != landed.FixSHA || !validReviewSHA(landed.ReviewedSHA) || landed.ReviewedSHA == rec.HeadSHA:
 			return errors.New("landed resume fix must link the previous reviewed head to the current head")
 		case rec.Phase != ReviewPhaseReview && rec.Phase != ReviewPhaseVerdict || rec.Escalation != nil || len(rec.Effects) != 0:
 			return errors.New("landed resume fix covers only the next review and its local verdict")
+		}
+		if b.LegacyFix != nil {
+			return validateLegacyResumeFix(rec)
+		}
+		switch {
 		case landed.ReviewCommentID == "" || landed.ReviewCommentID == b.EscalationCommentID ||
 			len(landed.ReviewCommentID) > maxReviewTokenBytes || !validReviewToken(landed.ReviewCommentID):
 			return errors.New("landed resume fix has an invalid review comment ID")
@@ -955,6 +958,9 @@ func validateReviewResumeHandoff(rec ReviewRecord) error {
 			return errors.New("landed resume fix has an invalid review body digest")
 		}
 		return validateReviewEscalation(ReviewEscalation{Kind: ReviewEscalationTechnical, Reason: landed.EscalationReason})
+	}
+	if b.LegacyFix != nil {
+		return validateLegacyResumeFix(rec)
 	}
 	if rec.Escalation == nil || rec.Escalation.Kind != ReviewEscalationTechnical ||
 		rec.Phase != ReviewPhaseFix && rec.Phase != ReviewPhasePush || rec.Round >= rec.MaxRounds {
@@ -991,7 +997,7 @@ func validateLegacyResumeFix(rec ReviewRecord) error {
 	b := rec.ResumeHandoff
 	l := b.LegacyFix
 	switch {
-	case b.LandedFix != nil || rec.Coverage != ReviewCoverageNone || rec.Interim || rec.Escalation != nil:
+	case rec.Coverage != ReviewCoverageNone || rec.Interim || rec.Escalation != nil:
 		return errors.New("legacy resume fix must carry only the original comment and label evidence")
 	case l.Label != "needs-human-review" && l.Label != "automation-stopped":
 		return errors.New("legacy resume fix has an invalid hold label")
@@ -1001,6 +1007,11 @@ func validateLegacyResumeFix(rec ReviewRecord) error {
 	case len(l.ReviewBodySHA256) != 64 || !validReviewSHA(l.ReviewBodySHA256) ||
 		len(l.EscalationBodySHA256) != 64 || !validReviewSHA(l.EscalationBodySHA256):
 		return errors.New("legacy resume fix has an invalid comment digest")
+	case b.LandedFix != nil:
+		if landed := b.LandedFix; landed.ReviewCommentID != "" || landed.ReviewBodySHA256 != "" || landed.EscalationReason != "" {
+			return errors.New("legacy landed fix must use the original legacy comment evidence")
+		}
+		return nil
 	case rec.Round >= rec.MaxRounds:
 		return errors.New("legacy resume fix needs a round after the fix")
 	case rec.Phase == ReviewPhaseFix && len(rec.Effects) == 0:
@@ -1191,14 +1202,12 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 	if before != nil && (after == nil || before.EscalationCommentID != after.EscalationCommentID || before.LabelEventID != after.LabelEventID) {
 		return errors.New("resume handoff binding cannot change")
 	}
-	if (before != nil && before.LegacyFix != nil) || after.LegacyFix != nil {
-		if before == nil || before.LegacyFix == nil || after.LegacyFix == nil || *before.LegacyFix != *after.LegacyFix ||
-			prev.Phase != ReviewPhaseFix || next.Phase != ReviewPhasePush ||
-			prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
-			!sameReviewVerdict(prev.Verdict, next.Verdict) {
-			return errors.New("a legacy resume can only advance the original fix to its pending push")
+	if after.LegacyFix != nil {
+		if before == nil || before.LegacyFix == nil || *before.LegacyFix != *after.LegacyFix {
+			return errors.New("legacy resume handoff evidence cannot be introduced or changed")
 		}
-		return nil
+	} else if before != nil && before.LegacyFix != nil {
+		return errors.New("legacy resume handoff evidence cannot be dropped")
 	}
 	if before != nil && before.LandedFix != nil {
 		if after.LandedFix == nil || *before.LandedFix != *after.LandedFix ||
@@ -1212,11 +1221,21 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 		landed := after.LandedFix
 		if before == nil || prev.Phase != ReviewPhasePush || next.Phase != ReviewPhaseReview ||
 			next.Round != prev.Round+1 || next.MaxRounds != prev.MaxRounds ||
-			!prev.ReconciliationCandidate() || !next.ReconciliationCandidate() ||
-			landed.ReviewedSHA != prev.HeadSHA || landed.FixSHA != prev.FixSHA ||
-			landed.ReviewCommentID != prev.Effects[0].CommentID || landed.EscalationReason != prev.Escalation.Reason ||
-			prev.Effects[3].Key != "push:"+prev.HeadSHA+":"+prev.FixSHA {
+			landed.ReviewedSHA != prev.HeadSHA || landed.FixSHA != prev.FixSHA {
 			return errors.New("landed resume fix must advance the bound push to the next review")
+		}
+		if after.LegacyFix == nil && (!prev.ReconciliationCandidate() || !next.ReconciliationCandidate() ||
+			landed.ReviewCommentID != prev.Effects[0].CommentID || landed.EscalationReason != prev.Escalation.Reason ||
+			prev.Effects[3].Key != "push:"+prev.HeadSHA+":"+prev.FixSHA) {
+			return errors.New("landed resume fix must advance the bound push to the next review")
+		}
+		return nil
+	}
+	if after.LegacyFix != nil {
+		if prev.Phase != ReviewPhaseFix || next.Phase != ReviewPhasePush ||
+			prev.HeadSHA != next.HeadSHA || prev.Round != next.Round || prev.MaxRounds != next.MaxRounds ||
+			!sameReviewVerdict(prev.Verdict, next.Verdict) {
+			return errors.New("a legacy resume fix can only advance to its pending push")
 		}
 		return nil
 	}

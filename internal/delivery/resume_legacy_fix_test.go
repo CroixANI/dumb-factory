@@ -98,7 +98,7 @@ func TestResumeAdoptsLegacy116AndSavesTheExactFix(t *testing.T) {
 			d.RecordedMax != 3 || d.Handoff == nil || d.Handoff.HeadSHA != started.HeadSHA || d.Handoff.LabelEventID != b.LabelEventID {
 			t.Fatalf("exact landed fix decided %+v, %v", d, err)
 		}
-		if _, err := a.RecordCheckpoint(az); !errors.Is(err, ErrResumeRecordUnsupported) {
+		if _, err := a.RecordCheckpoint(az); err != nil {
 			t.Fatalf("legacy next round checkpoint = %v", err)
 		}
 	}
@@ -122,19 +122,7 @@ func TestResumeLegacyFixRestartsAfterQuota(t *testing.T) {
 	k.f.coderDoes(func(int, string, string) (*runner.CoderResult, error) { return nil, quotaErr(time.Time{}) })
 	wantOutcome(t, k.f.run(context.Background()), ResumeStepPaused, ResumeStepQuota)
 	started, first := k.record(), k.az.Decision
-	state := filepath.Join(filepath.Dir(k.e.lock.Path()), "..", "..", "..")
-	if err := k.e.lock.Release(); err != nil {
-		t.Fatal(err)
-	}
-	lock, err := store.AcquireRepoLock(state, "o", "r")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = lock.Release() })
-	k.e.recs, err = lock.ReviewRecords()
-	if err != nil {
-		t.Fatal(err)
-	}
+	reopenLegacyRecords(t, k.e)
 	k.authorize()
 	if !sameResumeStep(first, k.az.Decision) || !reflect.DeepEqual(k.az.Record, started) {
 		t.Fatalf("restart decision = %+v, record = %+v", k.az.Decision, k.az.Record)
@@ -146,6 +134,24 @@ func TestResumeLegacyFixRestartsAfterQuota(t *testing.T) {
 		t.Fatalf("record after finishing the resumed fix = %+v", rec)
 	}
 	k.f.assertNothingPublished()
+}
+
+func reopenLegacyRecords(t *testing.T, e *authEnv) {
+	t.Helper()
+	state := filepath.Join(filepath.Dir(e.lock.Path()), "..", "..", "..")
+	if err := e.lock.Release(); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := store.AcquireRepoLock(state, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Release() })
+	e.lock = lock
+	e.recs, err = lock.ReviewRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestResumeLegacyAdoptionRevalidatesBeforeCreate(t *testing.T) {
