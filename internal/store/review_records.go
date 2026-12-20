@@ -135,7 +135,6 @@ const (
 	maxReviewBranchBytes   = 255
 	maxReviewSeverityBytes = 32
 	maxReviewTokenBytes    = 128
-	reviewStripes          = 32
 	reviewRecordPrefix     = "pr-"
 	reviewRecordSuffix     = ".json"
 )
@@ -434,13 +433,19 @@ type ReviewRecords struct {
 	write func(path string, data []byte) error
 	now   func() time.Time
 
-	// stripes serialize operations on the same PR without blocking others.
-	stripes [reviewStripes]sync.Mutex
+	// prMu protects the entries for PRs with a running or waiting operation.
+	prMu    sync.Mutex
+	prLocks map[int]*reviewPRLock
 
 	// mu guards creating, the PRs whose first record is being written, so the
 	// record limit holds without serializing the writes themselves.
 	mu       sync.Mutex
 	creating map[int]struct{}
+}
+
+type reviewPRLock struct {
+	mu    sync.Mutex
+	users int // holders and waiters, guarded by ReviewRecords.prMu
 }
 
 // Repository returns the normalized owner/repo the records belong to. It is
@@ -475,6 +480,7 @@ func (l *RepoLock) ReviewRecords() (*ReviewRecords, error) {
 		dirInfo:  info,
 		write:    WriteFileAtomic,
 		now:      time.Now,
+		prLocks:  make(map[int]*reviewPRLock),
 		creating: map[int]struct{}{},
 	}
 	return l.records, nil
@@ -535,9 +541,25 @@ func (r *ReviewRecords) path(pr int) string {
 
 // lockPR serializes operations on one PR and returns the unlock function.
 func (r *ReviewRecords) lockPR(pr int) func() {
-	m := &r.stripes[pr%reviewStripes]
-	m.Lock()
-	return m.Unlock
+	r.prMu.Lock()
+	entry := r.prLocks[pr]
+	if entry == nil {
+		entry = &reviewPRLock{}
+		r.prLocks[pr] = entry
+	}
+	entry.users++
+	r.prMu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		r.prMu.Lock()
+		entry.users--
+		if entry.users == 0 {
+			delete(r.prLocks, pr)
+		}
+		r.prMu.Unlock()
+	}
 }
 
 // begin checks ownership and the PR number and serializes on the PR. The
@@ -551,11 +573,12 @@ func (r *ReviewRecords) begin(pr int) (func(), error) {
 		done()
 		return nil, err
 	}
+	unlock := r.lockPR(pr)
 	if err := r.checkDir(); err != nil {
+		unlock()
 		done()
 		return nil, err
 	}
-	unlock := r.lockPR(pr)
 	return func() { unlock(); done() }, nil
 }
 

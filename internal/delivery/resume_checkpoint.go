@@ -225,7 +225,8 @@ func checkpointRow(d ResumeDecision, rec store.ReviewRecord, repo string) error 
 		return unsupported("the action is not a local fix or review")
 	case d.RecordedMax != rec.MaxRounds || d.MaxRounds > rec.MaxRounds || d.Round > d.MaxRounds:
 		return unsupported("the budget of the decision is not the one of the record")
-	case rec.PreservedFixRef != "" && rec.Effects[len(rec.Effects)-1].State != store.ReviewEffectConfirmed:
+	case rec.PreservedFixRef != "" &&
+		(len(rec.Effects) == 0 || rec.Effects[len(rec.Effects)-1].State != store.ReviewEffectConfirmed):
 		return unsupported("the preserved fix push needs confirmation before review")
 	}
 	if b := rec.ResumeHandoff; b != nil && b.LegacyFix != nil {

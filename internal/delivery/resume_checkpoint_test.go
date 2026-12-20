@@ -1524,6 +1524,12 @@ func TestResumeCheckpointRecordIdentity(t *testing.T) {
 		"head":              {func(a *ResumeAuthorization) { a.Record.HeadSHA = decB }, ErrResumeRecordUnsupported},
 		"zero record":       {func(a *ResumeAuthorization) { a.Record = store.ReviewRecord{} }, ErrResumeRecordUnsupported},
 		"legacy decision":   {func(a *ResumeAuthorization) { a.Decision.Legacy = true }, ErrResumeRecordUnsupported},
+		"preserved fix without a push effect": {func(a *ResumeAuthorization) {
+			a.Record.Phase, a.Record.HeadSHA, a.Record.FixSHA = store.ReviewPhasePush, decB, a.Decision.HeadSHA
+			a.Record.PreservedFixRef = preservedRefPrefix + "resume-fix-" + a.Record.FixSHA
+			a.Record.Effects = nil
+			a.Decision.Round = a.Record.Round + 1
+		}, ErrResumeRecordUnsupported},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := az
