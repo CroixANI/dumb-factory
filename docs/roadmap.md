@@ -70,9 +70,16 @@ Track a documentation task in each integration's OpenSpec `tasks.md` and carry i
 
 - [ ] Document the [MCP child and result lifecycle](../openspec/changes/ephemeral-stdio-mcp/tasks.md) and [ACP reviewer](../openspec/changes/antigravity-acp/tasks.md), including inspection limits, permission decisions and recovery.
 
+#### Review reliability and recovery
+
+- Reject headless approvals with unknown finding severities. Only suggestions can accompany approval.
+- Keep the PR in Draft when an oversized stream record could hide a conflicting verdict. Preserve bounded memory and support for large progress messages.
+
+The `resume --pr <number>` command can request a slot from the running factory or continue one interrupted review in the foreground. The [PR review resume specification](../openspec/specs/pr-review-resume/spec.md) describes the supported behavior. Task 4.1 verified the legacy #116 recovery and foreground restart offline, including Ready readback after an interrupted response. It also verified CGO-disabled builds for Linux and macOS on amd64 and arm64 and for Windows on amd64. See the [archived OpenSpec tasks](../openspec/changes/archive/2026-12-21-resume-pr-review/tasks.md).
+
 #### Running the release
 
-The workers building the release and the reviewer under test can differ. The planned build pair is Antigravity (`gemini-4-neon-high`, high) as coder and Claude (`sonnet`, medium, three rounds) as reviewer. Verify binary paths and effective startup settings before marking tasks ready. Run a separate qualification with agy as reviewer. Compare duration, review rounds, tokens by provider and interventions against comparable 0.0.6 tasks. Report missing data explicitly.
+Build the release with Codex (`gpt-6.2-astra`, medium) as coder and headless Antigravity (`gemini-4-neon-high`, high, three rounds) as reviewer. Verify binary paths and effective startup settings before marking tasks ready. Qualify the opt-in ACP reviewer separately on disposable fixtures. Compare duration, review rounds, tokens by provider and interventions against comparable 0.0.6 tasks. Report missing data explicitly.
 
 ### 0.0.8 — Antigravity ACP coding
 
@@ -139,12 +146,6 @@ First aggregate cost and delivery time by issue, feature and release. Separate A
   - `dumb-factory update [--check]` subcommand and idle-only periodic checks.
 
 ---
-
-## Completed Work Without a Release Assignment
-
-### Explicit PR review resume
-
-The `resume --pr <number>` command can request a slot from the running factory or continue one interrupted review in the foreground. The [PR review resume specification](../openspec/specs/pr-review-resume/spec.md) describes the supported behavior. Task 4.1 verified the legacy #116 recovery and foreground restart offline, including Ready readback after an interrupted response. It also verified CGO-disabled builds for Linux and macOS on amd64 and arm64 and for Windows on amd64. See the [archived OpenSpec tasks](../openspec/changes/archive/2026-12-21-resume-pr-review/tasks.md).
 
 ## Phase 5 backlog
 
