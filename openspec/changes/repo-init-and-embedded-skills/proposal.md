@@ -9,7 +9,7 @@ A repository should be able to use the factory without copying instructions or a
 - Embed generic Markdown instructions for implementation, review, review fixes, conflict repair and optional OpenSpec archival.
 - Resolve overrides in memory. Startup creates no skills, workflow files, GitHub templates or labels. No `init` command is required.
 - Separate a worker's role, harness settings and skill. Preserve existing coder and reviewer configuration.
-- In `release/0.0.13`, let maintainers choose a coder model and reasoning effort per GitHub issue using optional `model:<name>` and `effort:<level>` labels. This lets routine tasks use less expensive settings while complex work can use more reasoning. Show the effective settings in the dashboard.
+- In `release/0.0.14`, let maintainers choose a coder model and reasoning effort per GitHub issue using optional `model:<name>` and `effort:<level>` labels. This lets routine tasks use less expensive settings while complex work can use more reasoning. Show the effective settings in the dashboard.
 
 ## Capabilities
 
