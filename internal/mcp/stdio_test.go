@@ -89,9 +89,9 @@ func TestLegacy(t *testing.T) {
 		request("90071992547409931234", "ping", ""),
 		list, init, call,
 		request("", "notifications/initialized", ""),
-		list, call, call,
+		list, call, call, init,
 	)
-	expectCodes(t, rs, 0, -32600, 0, -32600, 0, 0, 0)
+	expectCodes(t, rs, 0, -32600, 0, -32600, 0, 0, 0, -32600)
 	if string(rs[0].ID) != "90071992547409931234" || asString(rs[2].Result["protocolVersion"]) != legacyVersion || string(rs[5].Result["isError"]) != "false" || string(rs[6].Result["isError"]) != "true" || n != 1 {
 		t.Fatalf("unexpected legacy exchange %+v, published %d", rs, n)
 	}
@@ -117,14 +117,15 @@ func TestModern(t *testing.T) {
 		request("3", "tools/list", "{"+meta+"}"),
 		request("4", "tools/call", strings.Replace(params, "approve", "invalid", 1)),
 		request("5", "tools/call", params),
+		request("7", "ping", "{"+meta+"}"),
 		request("6", "tools/list", ""),
 	)
-	expectCodes(t, rs, 0, 0, 0, 0, 0, -32600)
+	expectCodes(t, rs, 0, 0, 0, 0, 0, 0, -32600)
 	d := rs[1].Result
 	if string(d["supportedVersions"]) != `["2026-07-28","2025-11-25"]` || string(d["capabilities"]) != `{"tools":{}}` || string(d["ttlMs"]) != "0" || asString(d["cacheScope"]) != "private" {
 		t.Fatalf("bad discovery %+v", d)
 	}
-	for _, r := range rs[:5] {
+	for _, r := range rs[:6] {
 		info := asFields(asFields(r.Result["_meta"])[prefix+"serverInfo"])
 		if asString(r.Result["resultType"]) != "complete" || asString(info["name"]) != "dumb-factory" || asString(info["version"]) == "" {
 			t.Fatalf("missing modern result metadata %+v", r)
@@ -214,6 +215,12 @@ func TestOversizeReply(t *testing.T) {
 }
 
 func TestInvalidContext(t *testing.T) {
+	if err := Serve(nil, io.Discard, "coder", neverPublish(t)); err == nil {
+		t.Fatal("expected an error for missing input")
+	}
+	if err := Serve(strings.NewReader(""), nil, "coder", neverPublish(t)); err == nil {
+		t.Fatal("expected an error for missing output")
+	}
 	for _, test := range []struct {
 		role    string
 		publish func(runner.Submission) error

@@ -80,7 +80,10 @@ func (s *session) dispatch(method string, p fields, modern bool) (object, *rpcEr
 		if modern {
 			return nil, unknownMethod
 		}
-		if s.phase != fresh || !p.only("protocolVersion", "capabilities", "clientInfo") || asString(p["protocolVersion"]) == "" || asFields(p["capabilities"]) == nil || !validInfo(asFields(p["clientInfo"])) {
+		if s.phase != fresh {
+			return nil, &rpcError{Code: -32600, Message: "Initialization already started"}
+		}
+		if !p.only("protocolVersion", "capabilities", "clientInfo") || asString(p["protocolVersion"]) == "" || asFields(p["capabilities"]) == nil || !validInfo(asFields(p["clientInfo"])) {
 			return nil, badParams
 		}
 		s.phase = initializing
@@ -94,9 +97,6 @@ func (s *session) dispatch(method string, p fields, modern bool) (object, *rpcEr
 		}
 		return object{"supportedVersions": versions, "capabilities": capabilities, "ttlMs": 0, "cacheScope": "private"}, nil
 	case "ping":
-		if modern {
-			return nil, unknownMethod
-		}
 		if !p.only() {
 			return nil, badParams
 		}

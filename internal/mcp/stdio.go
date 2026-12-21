@@ -27,6 +27,9 @@ func Serve(in io.Reader, out io.Writer, role string, publish func(runner.Submiss
 	if publish == nil {
 		return errors.New("missing submission publisher")
 	}
+	if in == nil || out == nil {
+		return errors.New("missing MCP input or output stream")
+	}
 	s := session{tool: tool, publish: publish}
 	r := bufio.NewReaderSize(in, maxFrame+1)
 	var frame bytes.Buffer
