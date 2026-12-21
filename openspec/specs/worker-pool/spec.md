@@ -40,12 +40,17 @@ The system SHALL dispatch up to `slots` unblocked, unclaimed issues concurrently
 The system SHALL isolate failures per slot so an error on one issue does not interrupt other active slots and does not cause immediate tight retries on the failing issue.
 
 #### Scenario: One slot fails while another succeeds
-- **WHEN** default retry handling is active and slot `1` has a non-quota failure on issue `#10` while slot `2` is executing issue `#11`
+- **WHEN** default retry handling is active in a private repository and slot `1` has a non-quota failure on issue `#10` while slot `2` is executing issue `#11`
 - **THEN** slot `1` cleans up `#10`'s worktree, places `#10` on cooldown for `poll_interval`, and becomes available for other eligible issues without interrupting slot `2`
 
 #### Scenario: Hold failed issues
 - **WHEN** `hold_failed_issues` is enabled and a continuous worker returns failed
 - **THEN** discovery excludes that issue until restart while other eligible issues can run
+
+#### Scenario: A task requiring public approval fails
+- **WHEN** a continuous worker returns failed for a task selected under [public issue approval](../public-issue-approval/spec.md)
+- **THEN** discovery SHALL exclude that issue until restart even when `hold_failed_issues` is false
+- **AND** other eligible issues may still run
 
 #### Scenario: Coder pauses mid-task
 - **WHEN** a provider reports quota exhaustion during implementation in continuous mode
