@@ -6,6 +6,11 @@ body:
   - type: markdown
     attributes:
       value: |
+        For vulnerabilities, follow the [security policy](https://github.com/CroixANI/dumb-factory/security/policy).
+        Remove tokens, personal paths and raw transcripts. Opening an issue does not authorize an agent run.
+  - type: markdown
+    attributes:
+      value: |
         Keep each **Task** small, unambiguous, and deliverable in a single pull request.
         Use `Blocked by #NNN` lines in **Dependencies** when this task must wait for another issue.
   - type: input

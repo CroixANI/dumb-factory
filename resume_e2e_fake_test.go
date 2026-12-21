@@ -176,6 +176,8 @@ func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue
 	data := e2eJSON{"viewer": resumeE2EActor(), "repository": repo}
 	kind := ""
 	switch {
+	case strings.Contains(query, "query Launch"):
+		kind, repo["visibility"] = "access", "PRIVATE"
 	case strings.Contains(query, "pullRequests(states: OPEN"):
 		kind, repo["pullRequests"] = "claim", resumeE2EConn(claim)
 	case strings.Contains(query, "REOPENED_EVENT") && slices.Contains(args, "number=97"):

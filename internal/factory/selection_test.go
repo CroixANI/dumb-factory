@@ -359,3 +359,18 @@ esac
 		t.Errorf("selected %v, want [2]", nums)
 	}
 }
+
+func TestApprovalBeforeAllocation(t *testing.T) {
+	labels := []github.Label{{Name: github.ApprovalLabel}}
+	src := &fakeSource{issues: []github.Issue{{Number: 1}, {Number: 2, Labels: labels}, {Number: 3, Labels: labels}}}
+	opts := SelectOptions{Logger: quietLogger(), Approve: func(_ context.Context, i github.Issue) error {
+		if i.Number == 2 {
+			return errors.New("approval revoked")
+		}
+		return nil
+	}}
+	got, err := SelectIssues(context.Background(), src, opts, 1)
+	if err != nil || !slices.Equal(issueNumbers(got), []int{3}) || !slices.Equal(src.calls, []string{"list", "blockers 3"}) {
+		t.Fatalf("selection %v calls %v err %v", got, src.calls, err)
+	}
+}

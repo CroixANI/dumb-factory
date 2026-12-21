@@ -58,6 +58,7 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Res
 
 	// One run per attempt, correlated through ctx with every step below.
 	tr := w.tele.beginIssue(slot, &issue)
+	ctx = context.WithValue(ctx, launchIssueKey{}, issue)
 	res := w.process(withTrace(ctx, tr), logger, issue)
 	tr.finishIssue(res)
 	return res

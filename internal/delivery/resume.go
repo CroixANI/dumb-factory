@@ -144,6 +144,7 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 	case ResumeActionReview:
 		traceFrom(ctx).stage(store.StageReviewing)
 	}
+	ctx = context.WithValue(ctx, launchIssueKey{}, az.Issue)
 	local := step.Run(withRound(ctx, az.Decision.Round), in)
 	if local.Outcome != ResumeStepDone {
 		return ResumeAuthorization{}, local, fmt.Errorf("resume %s %s (%s): %w", local.Action, local.Outcome, local.Reason, local.Err)
