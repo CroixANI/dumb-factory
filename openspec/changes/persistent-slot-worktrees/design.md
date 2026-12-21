@@ -23,13 +23,13 @@
 
 ### 2. Deterministic worktree hygiene before each task
 - `PrepareSlot(ctx, slot int)`:
-  1. Refresh `origin/main` via `resolveBaseRefLocked`.
-  2. If `<slotPath>` does not exist (or `.git` pointer is broken), create it via `git worktree add --detach <slotPath> <baseRef>`.
+  1. Resolve the base commit via `resolveBaseCommitLocked` and use that SHA for the remaining steps.
+  2. If `<slotPath>` does not exist (or `.git` pointer is broken), create it via `git worktree add --detach <slotPath> <baseSHA>`.
   3. Before any destructive operation on an existing path, verify it is a managed worktree of the current clone. Refuse paths owned by another clone, even if its GitHub repository matches.
   4. For a verified worktree:
      - Best-effort abort leftover states (`git rebase --abort`, `git merge --abort`, `git cherry-pick --abort`).
-     - `git -C <slotPath> checkout --detach --force <baseRef>`
-     - `git -C <slotPath> reset --hard <baseRef>`
+     - `git -C <slotPath> checkout --detach --force <baseSHA>`
+     - `git -C <slotPath> reset --hard <baseSHA>`
      - `git -C <slotPath> clean -fdx` with `-e <path>` for every sanitized entry in `worktree_keep_paths` (rejecting paths containing `..` or absolute paths).
 
 ### 3. Named worktrees (`archive-milestone-<M>`) stay ephemeral

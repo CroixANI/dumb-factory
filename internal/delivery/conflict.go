@@ -152,10 +152,10 @@ type conflictRepairer struct {
 	// repairPushHook. Only a review gate sets it, for the length of that gate.
 	onPush repairPushHook
 
-	// syncMain refreshes origin/main (git.SyncOriginMain).
-	syncMain func(ctx context.Context, workDir string) error
-	// check runs the merge check of headRef (git.CheckMerge).
-	check func(ctx context.Context, workDir, headRef string) (git.MergeCheck, error)
+	// refreshMain returns the verified origin/main commit.
+	refreshMain func(ctx context.Context) (string, error)
+	// check runs the merge check of headRef against the refreshed base.
+	check func(ctx context.Context, workDir, base, headRef string) (git.MergeCheck, error)
 	// verifyCheckout verifies the clean branch checkout (git.VerifyCheckout).
 	verifyCheckout func(ctx context.Context, workDir, repo, branch string) (git.VerifiedCheckout, error)
 	// verifyResolution checks the coder's resolution
@@ -337,10 +337,11 @@ func (r *conflictRepairer) checkOnce(ctx context.Context) (git.MergeCheck, error
 	if err != nil {
 		return git.MergeCheck{}, fmt.Errorf("verify checkout: %w", err)
 	}
-	if err := r.syncMain(ctx, r.workDir); err != nil {
+	base, err := r.refreshMain(ctx)
+	if err != nil {
 		return git.MergeCheck{}, err
 	}
-	mc, err := r.check(ctx, r.workDir, co.HeadSHA)
+	mc, err := r.check(ctx, r.workDir, base, co.HeadSHA)
 	if err != nil {
 		return git.MergeCheck{}, err
 	}
@@ -719,7 +720,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 }
 
 // newHostRepairer wires a conflictRepairer to host git, gh and coder runs.
-func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logger *slog.Logger, newCoder func(attempt int) runner.Coder) *conflictRepairer {
+func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, workflowPrompt string, logger *slog.Logger, newCoder func(attempt int) runner.Coder) *conflictRepairer {
 	return &conflictRepairer{
 		prRepairState:  &prRepairState{},
 		repo:           repo,
@@ -728,10 +729,10 @@ func newHostRepairer(repo, workDir, branch, subject, workflowPrompt string, logg
 		subject:        subject,
 		workflowPrompt: workflowPrompt,
 		logger:         logger,
-		syncMain: func(ctx context.Context, dir string) error {
-			return git.SyncOriginMain(ctx, dir, logger)
+		refreshMain: func(ctx context.Context) (string, error) {
+			return wm.RefreshMain(ctx, workDir, logger)
 		},
-		check:            git.CheckMerge,
+		check:            git.NewChecker(nil).CheckMergeAgainst,
 		verifyCheckout:   git.VerifyCheckout,
 		verifyResolution: git.VerifyConflictResolution,
 		push:             git.PushBranch,

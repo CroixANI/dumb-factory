@@ -279,7 +279,7 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 	}
 	// Publish only a head that merges cleanly with refreshed main; a
 	// confirmed conflict goes back to the archive coder first.
-	repairer := newHostRepairer(a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
+	repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))

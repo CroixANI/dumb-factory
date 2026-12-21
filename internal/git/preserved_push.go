@@ -28,12 +28,16 @@ func (m *WorktreeManager) PreparePreservedFixPush(ctx context.Context, c Checker
 		ref != "refs/dumb-factory/preserved/resume-fix-"+fix {
 		return nil, errors.New("invalid branch, commits or preserved fix ref")
 	}
+	if err := m.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer m.mu.Unlock()
 	p := &PreservedFixPush{checker: c, worktrees: m, dir: m.repoDir, repo: repo, branch: branch, before: before, fix: fix, ref: ref}
 	var err error
 	if p.fetchURL, p.pushURL, err = p.origin(ctx); err != nil {
 		return nil, err
 	}
-	if err := p.VerifyLocal(ctx); err != nil {
+	if err := p.verifyLocalLocked(ctx); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -41,12 +45,20 @@ func (m *WorktreeManager) PreparePreservedFixPush(ctx context.Context, c Checker
 
 // VerifyLocal rechecks the exact local refs, ancestry, and worktree use.
 func (p *PreservedFixPush) VerifyLocal(ctx context.Context) error {
+	m := p.worktrees
+	if err := m.lock(ctx); err != nil {
+		return err
+	}
+	defer m.mu.Unlock()
+	return p.verifyLocalLocked(ctx)
+}
+
+// verifyLocalLocked reads the local proof while the manager lock is held.
+func (p *PreservedFixPush) verifyLocalLocked(ctx context.Context) error {
 	if err := p.checkLocal(ctx); err != nil {
 		return err
 	}
 	m := p.worktrees
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	list, err := m.git(ctx, "worktree", "list", "--porcelain")
 	if err != nil {
 		return repositoryReadError("list the Git worktrees", err)

@@ -75,13 +75,21 @@ var ErrMergeCheck = errors.New("merge check failed")
 
 // CheckMerge resolves origin/main and headRef in workDir to commits and runs
 // git merge-tree --write-tree on that exact pair without touching the index,
-// the working tree or any ref. Callers refresh origin/main first (see
-// SyncOriginMain). Failures wrap ErrMergeCheck and are distinct from
-// conflicts.
+// the working tree or any ref. Callers with a verified base commit from
+// RefreshMain use CheckMergeAgainst. Failures wrap ErrMergeCheck and are
+// distinct from conflicts.
 func (c Checker) CheckMerge(ctx context.Context, workDir, headRef string) (MergeCheck, error) {
 	base, err := c.ResolveCommit(ctx, workDir, originMainRef)
 	if err != nil {
 		return MergeCheck{}, fmt.Errorf("%w: resolve origin/main: %w", ErrMergeCheck, err)
+	}
+	return c.CheckMergeAgainst(ctx, workDir, base, headRef)
+}
+
+// CheckMergeAgainst checks headRef against the supplied full base commit ID.
+func (c Checker) CheckMergeAgainst(ctx context.Context, workDir, base, headRef string) (MergeCheck, error) {
+	if !IsCommitID(base) {
+		return MergeCheck{}, fmt.Errorf("%w: invalid base commit id %q", ErrMergeCheck, base)
 	}
 	head, err := c.ResolveCommit(ctx, workDir, headRef)
 	if err != nil {

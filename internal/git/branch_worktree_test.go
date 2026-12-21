@@ -1214,9 +1214,11 @@ func TestCleanupBudgetStartsAfterTheLockIsHeld(t *testing.T) {
 
 	t.Run("budget is created under the lock", func(t *testing.T) {
 		newCleanupContext = func() (context.Context, context.CancelFunc) {
-			if f.m.mu.TryLock() {
+			select {
+			case f.m.mu <- struct{}{}:
 				f.m.mu.Unlock()
 				t.Error("cleanup budget started before the lock was held")
+			default:
 			}
 			return orig()
 		}

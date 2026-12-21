@@ -60,7 +60,7 @@ func (h *repairHarness) use(r *conflictRepairer, conflicts func(call int, head s
 		return sha, err
 	}
 	calls := 0
-	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		calls++
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: conflicts(calls, head)}, nil
 	}

@@ -331,7 +331,7 @@ func reviewWorkResult(loop *reviewLoop, outcome reviewOutcome, prURL string, log
 // repair budget is shared by publication, review and merge waiting.
 func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, branch string, logger *slog.Logger) *conflictRepairer {
 	subject := fmt.Sprintf("issue #%d: %s", issue.Number, issue.Title)
-	r := newHostRepairer(w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
+	r := newHostRepairer(w.wm, w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
 		return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger), roleConflict)
 	})
 	// Before publication a resumed repair rechecks that the issue is still

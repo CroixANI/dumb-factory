@@ -333,7 +333,7 @@ func TestReviewCheckpointRepeatsSameRoundAfterConflictRepair(t *testing.T) {
 		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	checks := 0
-	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		checks++
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
 	}

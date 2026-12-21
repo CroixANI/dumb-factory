@@ -357,12 +357,13 @@ func milestoneIssueEligibility(issues []github.Issue) error {
 // existingChanges refreshes origin/main and returns the names whose
 // openspec/changes/<name> directory still exists there.
 func (m *Reconciler) existingChanges(ctx context.Context, names []string) ([]string, error) {
-	if err := m.ops.syncOriginMain(ctx); err != nil {
+	base, err := m.ops.refreshMain(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("refresh origin/main: %w", err)
 	}
 	var active []string
 	for _, name := range names {
-		ok, err := m.ops.changeExists(ctx, name)
+		ok, err := m.ops.changeExists(ctx, base, name)
 		if err != nil {
 			return nil, fmt.Errorf("check openspec/changes/%s: %w", name, err)
 		}

@@ -225,13 +225,14 @@ func (m *WorktreeManager) PrepareVerifiedBranch(ctx context.Context, name, branc
 	if !IsCommitID(expected) {
 		return nil, fmt.Errorf("invalid expected head %q: want a full commit id", expectedHead)
 	}
+	if err := m.lock(ctx); err != nil {
+		return nil, err
+	}
+	defer m.mu.Unlock()
 	if _, err := m.git(ctx, "check-ref-format", "--branch", branch); err != nil {
 		return nil, fmt.Errorf("check branch name %q: %w", branch, err)
 	}
 	path := m.NamedWorktreePath(name)
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	if err := m.protectedLocked(path); err != nil {
 		return nil, err

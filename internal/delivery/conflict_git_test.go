@@ -3,6 +3,7 @@ package delivery
 import (
 	"bytes"
 	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 )
 
@@ -138,9 +140,11 @@ func (c *mergingCoder) Run(_ context.Context, prompt, dir string) (*runner.Coder
 }
 
 func realRepairer(t *testing.T, dir, branch, prURL string, coder runner.Coder, pushes *[]string) *conflictRepairer {
-	r := newHostRepairer("o/r", dir, branch, "test", "", discardLogger(), func(int) runner.Coder { return coder })
+	r := newHostRepairer(nil, "o/r", dir, branch, "test", "", discardLogger(), func(int) runner.Coder { return coder })
 	r.prURL = prURL
-	r.syncMain = func(context.Context, string) error { return nil } // origin/main is already set
+	r.refreshMain = func(ctx context.Context) (string, error) {
+		return git.NewChecker(nil).ResolveCommit(ctx, dir, gittest.OriginMainRef)
+	}
 	if prURL != "" {
 		r.expectedHead = gitFixture(t, dir, "rev-parse", "HEAD")
 	}
@@ -383,26 +387,80 @@ func TestCleanBehindBranchNeedsNoRepair(t *testing.T) {
 	}
 }
 
-// TestHostRepairerRefreshesOriginMain runs the production syncMain wiring of
-// a repairer against a real remote: it must fetch the new origin/main in the
-// repairer's own directory and fail strictly when the remote is gone.
-func TestHostRepairerRefreshesOriginMain(t *testing.T) {
-	clone, remote := gittest.NewOriginClone(t)
-	advanced := gittest.AdvanceOrigin(t, remote)
-	r := newHostRepairer("o/r", clone, "feat/issue-1-x", "test", "", discardLogger(), nil)
+func TestHostRepairerWithMissingManagerFailsBeforeCheckingMerge(t *testing.T) {
+	r := newHostRepairer(nil, "o/r", "/work", gittest.Branch, "test", "", discardLogger(), nil)
+	r.verifyCheckout = func(context.Context, string, string, string) (git.VerifiedCheckout, error) {
+		return git.VerifiedCheckout{Branch: gittest.Branch, HeadSHA: testBaseSHA}, nil
+	}
+	r.check = func(context.Context, string, string, string) (git.MergeCheck, error) {
+		t.Fatal("merge check ran without a worktree manager")
+		return git.MergeCheck{}, nil
+	}
+	if _, err := r.checkOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "worktree manager is not initialized") {
+		t.Fatalf("check = %v, want worktree manager error", err)
+	}
+}
 
-	if err := r.syncMain(context.Background(), clone); err != nil {
+func TestHostRepairerChecksPinnedMain(t *testing.T) {
+	f := gittest.NewTaskFixture(t)
+	remote := t.TempDir()
+	gitFixture(t, remote, "init", "--bare", "-q")
+	gitFixture(t, f.Dir, "remote", "add", "origin", remote)
+	gitFixture(t, f.Dir, "push", "origin", "main")
+	gitFixture(t, f.Dir, "checkout", "main")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	wm, err := git.NewWorktreeManager(f.Dir, "o", "r")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gitFixture(t, clone, "rev-parse", gittest.OriginMainRef); got != advanced {
-		t.Fatalf("origin/main = %s, want %s", got, advanced)
+	ctx := context.Background()
+	dir, err := wm.Prepare(ctx, 70)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitFixture(t, dir, "checkout", gittest.Branch)
+	// Verify and fetch in the same checkout even with worktree-local config.
+	gitFixture(t, f.Dir, "config", "extensions.worktreeConfig", "true")
+	gitFixture(t, f.Dir, "config", "--unset", "remote.origin.url")
+	gitFixture(t, f.Dir, "config", "--worktree", "remote.origin.url", filepath.Join(t.TempDir(), "missing.git"))
+	gitFixture(t, dir, "config", "--worktree", "remote.origin.url", remote)
+	gitFixture(t, f.Dir, "update-ref", gittest.OriginMainRef, f.Base)
+
+	r := newHostRepairer(wm, "o/r", dir, gittest.Branch, "test", "", discardLogger(), nil)
+	// The transport is local. Let the real identity check see a GitHub URL.
+	r.verifyCheckout = git.NewChecker(func(ctx context.Context, dir string, args ...string) (string, error) {
+		if args[0] == "remote" && args[1] == "get-url" {
+			return "https://github.com/o/r.git", nil
+		}
+		return hostcmd.Git(ctx, dir, args...)
+	}).VerifyCheckout
+	check := r.check
+	r.check = func(ctx context.Context, dir, base, head string) (git.MergeCheck, error) {
+		if got := gitFixture(t, dir, "rev-parse", gittest.OriginMainRef); got != f.Main {
+			t.Fatalf("origin/main = %s, want refreshed %s", got, f.Main)
+		}
+		// The older base merges cleanly. The check must still find the
+		// conflict against the commit returned by the refresh.
+		gitFixture(t, f.Dir, "update-ref", gittest.OriginMainRef, f.Base)
+		return check(ctx, dir, base, head)
+	}
+	mc, err := r.checkOnce(ctx)
+	if err != nil || mc != (git.MergeCheck{BaseSHA: f.Main, HeadSHA: f.Head, Conflict: true}) {
+		t.Fatalf("check = %+v, %v; want conflict against %s at head %s", mc, err, f.Main, f.Head)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, got := r.checkWithRetry(canceled); got != gateCanceled {
+		t.Fatalf("canceled check = %v, want canceled", got)
 	}
 
 	if err := os.RemoveAll(remote); err != nil {
 		t.Fatal(err)
 	}
-	err := r.syncMain(context.Background(), clone)
-	if err == nil || !strings.HasPrefix(err.Error(), "git fetch origin main: ") {
+	_, err = r.checkOnce(ctx)
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || !strings.HasPrefix(err.Error(), "git fetch origin main: ") {
 		t.Fatalf("err = %v, want a strict git fetch origin main failure", err)
 	}
 }

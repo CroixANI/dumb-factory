@@ -4,39 +4,54 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-
-	"dumb-factory/internal/hostcmd"
 )
 
-// fetchOriginMain runs the plain `git fetch origin main` in workDir through
-// run, which callers must supply, and returns run's error unchanged. It is the
-// one definition of this fetch: SyncOriginMain and WorktreeManager use it with
-// their own error wrapping, logging, locking and fallback rules, none of which
-// belong here. Callers that fetch more refs, such as PrepareBranch, run their
-// own command.
+// fetchOriginMain runs the plain `git fetch origin main` and returns the
+// runner's error unchanged. Callers that fetch more refs, such as
+// PrepareBranch, run their own command.
 func fetchOriginMain(ctx context.Context, run Runner, workDir string) error {
 	_, err := run(ctx, workDir, "fetch", "origin", "main")
 	return err
 }
 
-// SyncOriginMain fetches the latest origin/main in workDir on the host before
-// an offline or sandboxed coder starts, or before a merge check that needs a
-// current base. Callers pass the repository's primary checkout or one of its
-// issue worktrees. The refresh is strict: any failure, including cancellation
-// of ctx, is returned wrapped (the cause stays reachable with errors.Is) and
-// there is no fallback to an existing origin/main. A nil logger selects
-// slog.Default().
-//
-// It does not take WorktreeManager.mu. Every checkout of one repository shares
-// its refs and object database, so a refresh can overlap a manager's fetch or
-// worktree changes; this function adds no serialization with them.
-func SyncOriginMain(ctx context.Context, workDir string, logger *slog.Logger) error {
+// RefreshMain fetches origin/main in workDir, which must be the manager's
+// primary checkout or one of its worktrees. It verifies the fetched commit
+// under the same lock as branch and worktree changes. Failures and
+// cancellation are returned without falling back to a local ref. A nil
+// logger selects slog.Default().
+func (m *WorktreeManager) RefreshMain(ctx context.Context, workDir string, logger *slog.Logger) (string, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	logger.Debug("fetching origin/main", "work_dir", workDir)
-	if err := fetchOriginMain(ctx, hostcmd.Git, workDir); err != nil {
-		return fmt.Errorf("git fetch origin main: %w", err)
+	if err := m.lock(ctx); err != nil {
+		return "", fmt.Errorf("git fetch origin main: %w", err)
 	}
-	return nil
+	defer m.mu.Unlock()
+	if err := fetchOriginMain(ctx, m.runGit, workDir); err != nil {
+		return "", fmt.Errorf("git fetch origin main: %w", err)
+	}
+	return m.fetchedMainLocked(ctx, workDir)
+}
+
+// fetchedMainLocked verifies that the tracking ref matches the fetched tip. A
+// custom fetch refspec can leave origin/main stale even on a successful
+// fetch. The caller must hold m.mu across the fetch and this verification.
+func (m *WorktreeManager) fetchedMainLocked(ctx context.Context, workDir string) (string, error) {
+	checker := NewChecker(m.runGit)
+	fetched, err := checker.ResolveCommit(ctx, workDir, "FETCH_HEAD")
+	if err != nil {
+		return "", fmt.Errorf("resolve fetched main: %w", err)
+	}
+	tracking, err := checker.ResolveCommit(ctx, workDir, originMainRef)
+	if err != nil {
+		return "", fmt.Errorf("resolve origin/main: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("verify origin/main: %w", err)
+	}
+	if tracking != fetched {
+		return "", fmt.Errorf("origin/main is at %s after fetching %s", tracking, fetched)
+	}
+	return fetched, nil
 }

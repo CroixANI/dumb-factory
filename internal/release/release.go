@@ -8,6 +8,7 @@ package release
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -59,10 +60,10 @@ type operations struct {
 	listMilestoneIssues func(ctx context.Context, ms github.MilestoneInfo) ([]github.Issue, error)
 	// closeMilestone closes a Milestone by number.
 	closeMilestone func(ctx context.Context, number int) error
-	// syncOriginMain refreshes origin/main on the host.
-	syncOriginMain func(ctx context.Context) error
-	// changeExists reports whether openspec/changes/<name> exists on origin/main.
-	changeExists func(ctx context.Context, name string) (bool, error)
+	// refreshMain returns the verified origin/main commit.
+	refreshMain func(ctx context.Context) (string, error)
+	// changeExists reports whether openspec/changes/<name> exists at commit.
+	changeExists func(ctx context.Context, commit, name string) (bool, error)
 	// listOpenPRs identifies Milestones worth checking for an attached archive.
 	listOpenPRs func(ctx context.Context) ([]github.PullRequest, error)
 	// findArchivePR verifies the existing archive PR for a Milestone, if any.
@@ -103,6 +104,8 @@ type Options struct {
 	Owner, Repo string
 	// RepoRoot is the host checkout whose origin/main is inspected.
 	RepoRoot string
+	// Worktrees is the repository's shared manager, required for archive checks.
+	Worktrees *git.WorktreeManager
 	// Poll is the retry interval, also used as the cooldown of a failed
 	// Milestone.
 	Poll   time.Duration
@@ -146,9 +149,14 @@ func New(opts Options) *Reconciler {
 				return github.ListIssuesByMilestone(ctx, owner, repo, ms.Number)
 			},
 			closeMilestone: func(ctx context.Context, n int) error { return github.CloseMilestone(ctx, owner, repo, n) },
-			syncOriginMain: func(ctx context.Context) error { return git.SyncOriginMain(ctx, repoRoot, logger) },
-			changeExists: func(ctx context.Context, name string) (bool, error) {
-				return changeExistsOnOriginMain(ctx, repoRoot, name)
+			refreshMain: func(ctx context.Context) (string, error) {
+				if opts.Worktrees == nil {
+					return "", errors.New("archive checks require a worktree manager")
+				}
+				return opts.Worktrees.RefreshMain(ctx, repoRoot, logger)
+			},
+			changeExists: func(ctx context.Context, commit, name string) (bool, error) {
+				return changeExistsAt(ctx, repoRoot, commit, name)
 			},
 			listOpenPRs: func(ctx context.Context) ([]github.PullRequest, error) {
 				return github.ListOpenPRs(ctx, owner, repo)
@@ -162,11 +170,11 @@ func New(opts Options) *Reconciler {
 	}
 }
 
-// changeExistsOnOriginMain reports whether directory openspec/changes/<name>
-// exists in the origin/main tree of repoRoot.
-func changeExistsOnOriginMain(ctx context.Context, repoRoot, name string) (bool, error) {
+// changeExistsAt reports whether directory openspec/changes/<name>
+// exists in the given commit's tree.
+func changeExistsAt(ctx context.Context, repoRoot, commit, name string) (bool, error) {
 	out, err := hostcmd.Git(ctx, repoRoot, "ls-tree", "-d", "--name-only",
-		"origin/main", "openspec/changes/"+name)
+		commit, "openspec/changes/"+name)
 	if err != nil {
 		return false, fmt.Errorf("git ls-tree: %w", err)
 	}
