@@ -61,6 +61,10 @@ type Sandbox func(context.Context, Attempt, ...string) (*exec.Cmd, error)
 // Run completes only the transport turn. A caller must separately validate the
 // submission, inspection and revisions before using any verdict.
 func Run(parent context.Context, a Attempt, sandbox Sandbox) error {
+	return run(parent, a, sandbox, nil)
+}
+
+func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate) error {
 	if sandbox == nil {
 		return errors.New("ACP read-only isolation unavailable")
 	}
@@ -106,7 +110,7 @@ func Run(parent context.Context, a Attempt, sandbox Sandbox) error {
 	if err = cmd.Start(); err != nil {
 		return fmt.Errorf("start ACP: %w", err)
 	}
-	c := client{Attempt: a, input: input, frames: make(chan frame), ctx: ctx}
+	c := client{Attempt: a, gate: gate, input: input, frames: make(chan frame), ctx: ctx}
 	stopped := make(chan struct{})
 	readerDone := make(chan struct{})
 	go func() {
@@ -201,6 +205,7 @@ func readFrames(r io.Reader, frames chan<- frame, stopped <-chan struct{}) {
 }
 
 type client struct {
+	gate *reviewGate
 	Attempt
 	ctx     context.Context
 	input   io.Writer
@@ -320,10 +325,13 @@ func providerQuota(raw json.RawMessage) bool {
 func (c *client) validateUpdate(f frame) error {
 	var p struct {
 		SessionID string
-		Update    struct{ SessionUpdate string }
+		Update    toolUpdate
 	}
 	if f.ID != nil || f.Result != nil || f.Error != nil || json.Unmarshal(f.Params, &p) != nil || c.session == "" || p.SessionID != c.session {
 		return errors.New("invalid ACP update")
+	}
+	if c.gate != nil && p.Update.SessionUpdate == "tool_call_update" {
+		return c.gate.update(c.ctx, p.Update)
 	}
 	switch p.Update.SessionUpdate {
 	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "usage_update":
@@ -392,6 +400,9 @@ func (c *client) turn() error {
 	}
 	if result.StopReason != "end_turn" {
 		return errors.New("incomplete ACP turn")
+	}
+	if c.gate != nil {
+		return c.gate.endTurn()
 	}
 	return nil
 }

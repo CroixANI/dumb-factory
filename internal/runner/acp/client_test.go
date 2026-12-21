@@ -17,6 +17,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 func fixture(dir string) Attempt {
@@ -123,7 +126,14 @@ func TestFakePeer(t *testing.T) {
 				send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update"}}})
 				gitRead()
 			} else {
-				permission(17, "other", object{"tool": "submit_review", "server": a.Server.Name, "arguments": object{}})
+				if mode == "approved" || mode == "uninspected" {
+					output := "full diff"
+					if mode == "uninspected" {
+						output = "partial diff"
+					}
+					send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update", "toolCallId": "git", "status": "completed", "content": []object{{"type": "content", "content": object{"type": "text", "text": output}}}}}})
+				}
+				permission(17, "other", object{"tool": "submit_review", "server": a.Server.Name, "arguments": peerReview(mode)})
 			}
 			ids := []string{`"git"`, "17"}
 			if mode == "denied" {
@@ -144,6 +154,45 @@ func TestFakePeer(t *testing.T) {
 				}
 				check(r.Result, object{"outcome": object{"outcome": "selected", "optionId": decision}})
 			}
+			if scopeJSON := os.Getenv("ACP_TEST_SCOPE"); scopeJSON != "" && mode != "denied" {
+				var scope store.AttemptScope
+				if err := json.Unmarshal([]byte(scopeJSON), &scope); err != nil {
+					t.Fatal(err)
+				}
+				publish := func() {
+					pub, err := store.OpenAttemptPublisher(a.Server.Args[len(a.Server.Args)-1], strings.TrimPrefix(a.Server.Name, "review-"), scope)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := pub(runner.Submission{Review: peerReview(mode)}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode == "late" {
+					reply(f, object{"stopReason": "end_turn"})
+					receive("session/cancel")
+					publish()
+					os.Exit(0)
+				}
+				if mode == "invalid" {
+					path := filepath.Join(a.Server.Args[len(a.Server.Args)-1], "result.json")
+					if err := os.WriteFile(path, []byte("{}"), 0600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if mode != "missing" && mode != "invalid" {
+					publish()
+				}
+				if mode == "twice" {
+					permission(18, "other", object{"tool": "submit_review", "server": a.Server.Name, "arguments": peerReview(mode)})
+					r := receive("")
+					check(r.Result, object{"outcome": object{"outcome": "selected", "optionId": "no"}})
+					receive("session/cancel")
+					reply(f, object{"stopReason": "end_turn"})
+					os.Exit(0)
+				}
+				send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update", "toolCallId": "17", "status": "completed"}}})
+			}
 			send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": `{"verdict":"approve","summary":"console","comments":[]}`}}}})
 			reason := "end_turn"
 			if mode == "incomplete" {
@@ -161,7 +210,9 @@ func TestFakePeer(t *testing.T) {
 			}
 		}
 	}
-	if mode != "ok" && mode != "denied" && mode != "exit" && mode != "trailing" {
+	switch mode {
+	case "ok", "denied", "exit", "trailing", "cleanup", "stale", "approved":
+	default:
 		f = receive("session/cancel")
 		check(f.Params, object{"sessionId": "review"})
 		if mode == "timeout" {

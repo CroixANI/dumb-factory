@@ -11,6 +11,8 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/store"
 )
 
 func acpFixture(t *testing.T, dir string) reviewAssignment {
@@ -54,7 +56,7 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 	// Every file including the tail defect and both sides of the cross-file
 	// defect has its own obligation, independent of the size of values.csv.
 	for name, kind := range map[string]string{"values.csv": "A", "load.go": "A", "interval.go": "A", "window.go": "A", "sample.txt": "M", "private.md": "D"} {
-		if got := i.required[acpRead{i.mergeBase, i.head, name}].kind; got != kind {
+		if got := i.required[acp.Read{From: i.mergeBase, To: i.head, Path: name}]; got != kind {
 			t.Fatalf("%s status %q", name, got)
 		}
 	}
@@ -62,29 +64,40 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 		if count := strings.Count(prepared.prompt, name); count != 1 {
 			t.Errorf("document %q listed %d times", name, count)
 		}
-		if i.required[acpRead{to: i.head, path: name}].kind != "blob" {
+		if i.required[acp.Read{To: i.head, Path: name}] != "blob" {
 			t.Fatalf("missing required document %q", name)
 		}
 	}
-	deletion := acpRead{i.mergeBase, i.head, "private.md"}
-	for r := range i.required {
-		if r != deletion {
-			i.observe(r, true)
-		}
+	ctx := context.Background()
+	rules := acp.Read{To: i.head, Path: "AGENTS.md"}
+	if !i.MatchesOutput(ctx, rules, "project rules\n") || i.MatchesOutput(ctx, rules, "project rules") {
+		t.Fatal("document coverage must preserve exact bytes")
 	}
-	i.observe(acpRead{i.head, i.head, deletion.path}, true)
-	i.observe(acpRead{to: i.head, path: deletion.path}, true)
-	i.observe(deletion, false)
-	if i.complete() {
-		t.Fatal("skipped, stale or partial diff counted")
+	deletion := acp.Read{From: i.mergeBase, To: i.head, Path: "private.md"}
+	patch, err := acpGitOutput(ctx, dir, "diff", "--no-color", i.mergeBase, i.head, "--", deletion.Path)
+	if err != nil {
+		t.Fatal(err)
 	}
-	i.observe(deletion, true)
-	if !i.complete() {
-		t.Fatal("complete pinned evidence rejected")
+	if !i.MatchesOutput(ctx, deletion, patch) || i.MatchesOutput(ctx, deletion, strings.TrimSuffix(patch, "\n")) ||
+		i.MatchesOutput(ctx, acp.Read{To: i.head, Path: deletion.Path}, patch) {
+		t.Fatal("deleted lines require a complete diff of the pinned revisions")
+	}
+	scope := store.AttemptScope{Base: i.base, Head: i.head, Repository: "o/r", Issue: a.issue.Number, Round: a.round}
+	turn := acp.Attempt{Dir: dir, Head: i.head, MergeBase: i.mergeBase}
+	if reads := i.RequiredReads(); len(reads) != len(i.required) {
+		t.Fatal("missing obligations")
+	}
+	if err := i.Verify(context.Background(), scope, turn); err != nil {
+		t.Fatal(err)
 	}
 	reviewGit(t, dir, "update-ref", reviewBaseRef, i.head)
-	if err := i.verify(context.Background(), dir, "o/r", a.branch); err == nil {
+	if err := i.Verify(context.Background(), scope, turn); err == nil {
 		t.Fatal("stale base accepted")
+	}
+	reviewGit(t, dir, "update-ref", reviewBaseRef, i.base)
+	reviewCommit(t, dir, "new head")
+	if err := i.Verify(context.Background(), scope, turn); err == nil {
+		t.Fatal("stale head accepted")
 	}
 }
 
@@ -139,7 +152,7 @@ func TestACPRejectsUnsafeDocument(t *testing.T) {
 	const name = "openspec/test.key"
 	reviewGit(t, dir, "mv", "private.md", name)
 	reviewGit(t, dir, "commit", "-qm", "test document")
-	i := acpInventory{head: "HEAD", required: make(map[acpRead]acpRequirement)}
+	i := acpInventory{head: "HEAD", required: make(map[acp.Read]string)}
 	if err := i.documents(context.Background(), dir, []string{"AGENTS.md", name}); err == nil || len(i.required) != 0 {
 		t.Fatal("unsafe document list must be rejected before collecting any records")
 	}
