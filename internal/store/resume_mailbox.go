@@ -191,7 +191,7 @@ func (m *ResumeMailbox) Scan(ctx context.Context) ([]*ResumeAdmission, error) {
 			delete(m.seen, id)
 		}
 	}
-	requests, err := m.scan(ctx, now)
+	requests, err := m.scan(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,7 @@ func (m *ResumeMailbox) Scan(ctx context.Context) ([]*ResumeAdmission, error) {
 	return requests, nil
 }
 
-func (m *ResumeMailbox) scan(ctx context.Context, now time.Time) ([]*ResumeAdmission, error) {
+func (m *ResumeMailbox) scan(ctx context.Context) ([]*ResumeAdmission, error) {
 	f, err := m.dir.open()
 	if err != nil {
 		return nil, err
@@ -221,7 +221,7 @@ func (m *ResumeMailbox) scan(ctx context.Context, now time.Time) ([]*ResumeAdmis
 			return nil, err
 		}
 		for _, entry := range entries {
-			if request, ok := m.inspect(entry, now); ok && !ids[request.ID] {
+			if request, ok := m.inspect(entry); ok && !ids[request.ID] {
 				ids[request.ID] = true
 				receipt := &resumeReceipt{deadline: request.Deadline}
 				requests = append(requests, &ResumeAdmission{mailbox: m, request: request, receipt: receipt})
@@ -236,12 +236,15 @@ func (m *ResumeMailbox) scan(ctx context.Context, now time.Time) ([]*ResumeAdmis
 	}
 }
 
-func (m *ResumeMailbox) inspect(entry os.DirEntry, now time.Time) (ResumeRequest, bool) {
+func (m *ResumeMailbox) inspect(entry os.DirEntry) (ResumeRequest, bool) {
 	var req ResumeRequest
 	name := entry.Name()
 	if !entry.Type().IsRegular() {
 		return req, false
 	}
+	// A client can publish during enumeration. Sample after observing the
+	// entry so a newly published request is not mistaken for a future one.
+	now := m.clock()
 	kind, id, deadline, ok := resumeFileName(name)
 	if !ok {
 		// Temporary atomic writes and malformed protocol entries may be left

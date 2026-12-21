@@ -192,6 +192,35 @@ func TestResumeMailboxLostReplyDoesNotReplay(t *testing.T) {
 	}
 }
 
+func TestResumeMailboxAcceptsRequestPublishedDuringScan(t *testing.T) {
+	ctx := context.Background()
+	r := newResumeTest(t)
+	var ticket *ResumeTicket
+	r.owner.now = func() time.Time {
+		if ticket == nil {
+			// Publish after capturing the scan's initial time, before it
+			// enumerates the directory.
+			scanStart := r.now
+			r.now = r.now.Add(time.Second)
+			ticket = r.submit(t, 116)
+			return scanStart
+		}
+		return r.now
+	}
+
+	admission := r.scan(t, 1)[0]
+	if admission.Request() != ticket.Request() {
+		t.Fatal("scan returned a different request")
+	}
+	decision, err := admission.Resolve(ctx, func() ResumeDisposition { return ResumeAccepted })
+	if decision != ResumeAccepted || err != nil {
+		t.Fatalf("reservation = %q, %v", decision, err)
+	}
+	if got, err := ticket.Wait(ctx); got != ResumeAccepted || err != nil {
+		t.Fatalf("wait = %q, %v", got, err)
+	}
+}
+
 func TestResumeMailboxExpiredAdmissionAfterRescan(t *testing.T) {
 	ctx := context.Background()
 	r := newResumeTest(t)
