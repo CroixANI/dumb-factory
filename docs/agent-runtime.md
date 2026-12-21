@@ -14,7 +14,7 @@ This is a migration plan. See [architecture](architecture.md) for shipped behavi
 
 ## Migration
 
-1. **Review first.** [Antigravity ACP](../openspec/changes/antigravity-acp/proposal.md) addresses large inputs. [Per-attempt MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) delivers the verdict. A larger pipe alone cannot guarantee complete review.
+1. **Review first.** [Antigravity ACP](../openspec/changes/antigravity-acp/proposal.md) lets the agent inspect a pinned checkout on demand. [Per-attempt MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) delivers the verdict. A larger pipe alone cannot guarantee complete review.
 2. **Coding next.** Exercise the same client with explicit edit permissions and submit_result. Compare fresh and continued sessions for fixes. Keep reviewer context independent. Do not offer a reviewer the coder's tools.
 3. **Second protocol.** Use Codex App Server over stdio. Compare its turn, item, interrupt and usage semantics with ACP before extracting a common interface. Require an adapter compatibility test for each supported version.
 4. **Claude.** Test session hooks and scoped MCP in trusted worktrees. Require reliable unattended prompts, cancellation, permissions and completion without terminal scraping or a required shared daemon. Keep the existing transport if these conditions fail.
@@ -23,7 +23,7 @@ Roll out per role. Unsupported combinations fail before dispatch. Allow an expli
 
 ## Measurements from the first adapter
 
-Join repository, issue, PR head, run, stage, role, logical round and attempt to session, turn and part when known. A session can span attempts. A turn can contain several model requests. Record transport, harness version, effective model and effort, procedure digest, timing, outcome, retries and failure phase. Distinguish the supplied procedure from observed skill loading.
+Join repository, issue, PR head, run, stage, role, logical round and attempt to session and turn when known. A session can span attempts. A turn can contain several model requests. Record transport, harness version, effective model and effort, procedure digest, timing, outcome, retries and failure phase. Distinguish the supplied procedure from observed skill loading.
 
 Keep input, output, cache, reasoning and reported cost separately with provider semantics. Derive deltas from cumulative counters only with a known baseline. Do not sum parent and child totals or count context occupancy as spend. Keep tariff estimates separate from reported cost. Report coverage alongside aggregates. Do not copy prompts, patches or tool arguments into shared metrics.
 

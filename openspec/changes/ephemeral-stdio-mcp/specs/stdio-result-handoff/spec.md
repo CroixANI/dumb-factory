@@ -21,12 +21,12 @@ The binary SHALL serve bounded newline-delimited JSON-RPC on stdio for `dumb-fac
 The child SHALL publish at most one valid result per host-assigned attempt. The host MUST require a clean execution and revalidate the role and identity before consuming the outcome.
 
 #### Scenario: Reviewer
-- **WHEN** the reviewer calls submit_review with a valid verdict, summary and comments
-- **THEN** the child acknowledges the atomic publication bound to this repository, issue, run, attempt, round, part and revision
+- **WHEN** the reviewer calls submit_review with a valid verdict, summary and comments with severity critical, major, minor or suggestion
+- **THEN** the child acknowledges the atomic publication bound to this repository, issue, run, attempt, round and revision
 - **AND** submit_result is unavailable and duplicate submissions cannot replace the original
 
 #### Scenario: Invalid arguments
-- **WHEN** arguments are malformed, incomplete or include host metadata
+- **WHEN** arguments are malformed, incomplete, contain an unknown severity or include host metadata
 - **THEN** the tool rejects them without consuming the first valid submission
 
 #### Scenario: Incomplete execution

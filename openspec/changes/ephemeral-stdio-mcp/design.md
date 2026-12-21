@@ -12,7 +12,7 @@ Support read-only review first, then reuse the same channel for coding. Keep the
 
 ### Child protocol
 
-Route `dumb-factory mcp --issue <N>` before setup, logging, repository locking or GitHub access. Require host-supplied repository, run, role, attempt and absolute private directory. For reviews bind the base and head, round and part as well. Use direct argv and child-scoped settings. The harness owns both stdio pipes.
+Route `dumb-factory mcp --issue <N>` before setup, logging, repository locking or GitHub access. Require host-supplied repository, run, role, attempt and absolute private directory. For reviews bind the base, head and round as well. Use direct argv and child-scoped settings. The harness owns both stdio pipes.
 
 Use bounded newline-delimited UTF-8 JSON-RPC with one compact flushed response per request, exact string/integer IDs, stderr diagnostics and no replies or tool execution for notifications. Reject duplicate keys, trailing values and invalid parameters. Bound frames to 1 MiB and stop on oversize, EOF or broken pipes. Return protocol errors for invalid requests and sanitized tool failures via isError.
 
@@ -21,7 +21,7 @@ Use bounded newline-delimited UTF-8 JSON-RPC with one compact flushed response p
 
 ### Domain and storage
 
-Select a fixed schema from the host role. Validate the existing ReviewResult (verdict, summary, comments with file, line, severity and comment) or CoderResult (success/failed status, explicit nullable prUrl, nonblank summary and optional nullable branch, prTitle and prBody). Reject extra fields and role mismatches. Reuse host severity rules. Never accept identity, destination, cost, duration or transcript paths from the model.
+Select a fixed schema from the host role. Validate the existing ReviewResult (verdict, summary, comments with file, line, severity and comment) or CoderResult (success/failed status, explicit nullable prUrl, nonblank summary and optional nullable branch, prTitle and prBody). Reject extra fields and role mismatches. Constrain submit_review severity to critical, major, minor or suggestion in both the schema and validator. Preserve the existing headless parser and host blocking rules. Never accept identity, destination, cost, duration or transcript paths from the model.
 
 Allocate a private random attempt directory under the owning runtime root outside the checkout. Use at least 128 random bits for identity. Place configuration and a versioned identity-bound result there. Use confined, exclusive creation and atomic no-replace publication (e.g. close a private temporary file, then hard-link within that directory). Refuse unsupported filesystems or redirected paths. Acknowledge only after publication. Competing children cannot overwrite a result. The host checks ownership, bounds, identity and schema again. Same-user processes are not an authentication boundary.
 

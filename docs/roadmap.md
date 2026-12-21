@@ -63,12 +63,12 @@ Track a documentation task in each integration's OpenSpec `tasks.md` and carry i
 
 ### 0.0.7 — Large Antigravity reviews and reliable results
 
-- Start with the headless baseline. Distinguish the argument threshold, the factory's 1 MiB review limit and provider rejection. Test a defect after the first MiB and a cross-file defect.
-- [Antigravity ACP review](../openspec/changes/antigravity-acp/proposal.md) partitions verified evidence under explicit budgets. Require full coverage, read-only permissions and one verdict per verified revision, including resume.
+- Start with the [local review experiment](agy-acp-review-experiment.md). Distinguish the argument threshold, the factory's 1 MiB review limit and provider rejection. Test a defect after the first MiB and a cross-file defect.
+- [Antigravity ACP review](../openspec/changes/antigravity-acp/proposal.md) uses a short assignment and local Git and file reads. Verify permissions, inspection coverage and one verdict per pinned revision, including resume.
 - [Ephemeral stdio MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) returns typed results outside the checkout. Land the child before integrating ACP verdicts. Keep existing transports as defaults.
-- Qualify the opt-in reviewer with an actual model call on disposable fixtures before recommending it. Failure to review the last part must leave the PR in Draft.
+- Qualify the opt-in reviewer with an actual model call on disposable fixtures before recommending it. Keep the PR in Draft if the agent skips required changes or ends without submitting.
 
-- [ ] Document the [MCP child and result lifecycle](../openspec/changes/ephemeral-stdio-mcp/tasks.md) and [ACP reviewer](../openspec/changes/antigravity-acp/tasks.md), including evidence limits, permissions and recovery.
+- [ ] Document the [MCP child and result lifecycle](../openspec/changes/ephemeral-stdio-mcp/tasks.md) and [ACP reviewer](../openspec/changes/antigravity-acp/tasks.md), including inspection limits, permission decisions and recovery.
 
 #### Running the release
 

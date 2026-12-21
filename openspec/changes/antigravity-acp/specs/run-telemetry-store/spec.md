@@ -21,7 +21,7 @@ The runner SHALL process coder and reviewer streams incrementally with bounded m
 - **AND** healthy transcripts preserve raw output including skipped records
 
 #### Scenario: ACP review attempts
-- **WHEN** ACP completes, fails or retries part of a review
-- **THEN** history distinguishes transport, version, skill digest, model, effort, logical round, part, attempt, session, turn, evidence size, elapsed time and failure phase when available
+- **WHEN** ACP completes, fails or retries a review
+- **THEN** history distinguishes transport, version, skill digest, model, effort, logical round, attempt, session, turn, prompt bytes, tool outcomes, permission decisions, elapsed time and failure phase when available
 - **AND** the writer counts reported usage once per attempt, keeps unknown values distinct from zero and never treats context occupancy as token spend
 - **AND** neither progress nor end_turn alone authorizes approval

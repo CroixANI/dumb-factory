@@ -2,35 +2,43 @@
 
 ## Purpose
 
-Allow read-only Antigravity review of large changes while preventing approval from incomplete or stale evidence.
+Allow Antigravity to inspect a large local PR directly while preventing approval from incomplete or stale evidence.
 
 ## ADDED Requirements
 
-### Requirement: Complete review evidence
-The ACP reviewer SHALL cover every required evidence range for the verified revision within finite request, total size, part count and time budgets. The factory MUST preserve tracked rules, referenced specs, commit history, status and the complete text patch.
+### Requirement: On-demand local inspection
+The factory SHALL give one read-only ACP session a bounded assignment for a verified checkout and revision per attempt. It MUST NOT embed the full patch or fan out review by patch size.
 
 #### Scenario: Large text change
-- **WHEN** a valid 1.25 MiB text patch with small shared instructions fits the ACP budgets
-- **THEN** the host sends bounded requests including the final changed lines and verifies complete range coverage before accepting approval
-- **AND** it bypasses the legacy single-prompt builder in both ordinary and resumed reviews
+- **WHEN** a valid PR exceeds the 1 MiB headless input budget during ordinary review or resume
+- **THEN** the reviewer can inspect local Git changes and files on demand, including changed lines beyond the first MiB and related code
+- **AND** the factory bypasses the legacy prompt builder and records completed inspection separately from attempted calls
 
-#### Scenario: Incomplete evidence
-- **WHEN** collection fails, a patch is empty, binary or invalid, a required range is missing or any budget is exceeded
-- **THEN** the PR stays Draft with an actionable diagnostic and no partial approval
+#### Scenario: Unverified coverage
+- **WHEN** required instructions or changed ranges are skipped, sampled, unavailable or truncated
+- **THEN** the host cannot promote the Draft based on approval and reports incomplete inspection
+- **AND** it may retain validated change requests for correction
 
-### Requirement: One read-only review per revision
-The factory SHALL require successful read-only sessions bound to the same base and head and one validated MCP review per session. It MUST NOT grant write permissions, change global settings or silently retry through print mode.
+### Requirement: Scoped read-only decisions
+The adapter SHALL enforce read-only workspace access and restrict tool permissions to verified inspection operations and the attempt's submission. It MUST NOT rely solely on permission callbacks or grant persistent access.
 
-#### Scenario: Multiple parts in one round
-- **WHEN** all parts complete and the cross-file synthesis approves but one part has a blocking finding
-- **THEN** one review requests changes and preserves the finding with its original file and line
-- **AND** the host counts one round regardless of session count
+#### Scenario: Independent tool decisions
+- **WHEN** concurrent requests include a valid pinned diff and an unrelated write or external read
+- **THEN** the host correlates decisions by request ID, permits only authorized operations once and fails the attempt on denial
+- **AND** if read-only isolation cannot be verified before dispatch, the adapter refuses to start the review
 
-#### Scenario: Failed or stale session
-- **WHEN** permissions cannot be constrained, a session fails or is interrupted, a submission is missing or the base or head changes
-- **THEN** the host rejects that batch and cannot mark the PR Ready
+### Requirement: One verified verdict
+The factory SHALL require successful completion, unchanged base and head and one valid MCP submission for the attempt. It MUST NOT silently retry through print mode.
+
+#### Scenario: Findings across files
+- **WHEN** the reviewer submits two blocking findings and completes successfully
+- **THEN** the host preserves file and line information in one request for changes and counts one review round
+
+#### Scenario: Missing or stale result
+- **WHEN** end_turn arrives without a valid submission, a tool is denied, the session fails, the checkout changes or either revision moves
+- **THEN** the host rejects the attempt and keeps the PR in Draft
 
 #### Scenario: Provider pause
 - **WHEN** a verified quota failure interrupts a review
-- **THEN** continuous mode retains the logical round and rebuilds evidence after recovery with fresh attempt identities
+- **THEN** continuous mode retains the logical round and rechecks the revision with a fresh attempt and session after recovery
 - **AND** single-run mode fails without waiting
