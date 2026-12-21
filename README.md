@@ -10,6 +10,10 @@ automate review and fixes. You decide when to merge.
 
 [First run](docs/first-run.md) · [Security](SECURITY.md) · [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
 
+![Light dashboard showing active slots, recent runs and provider usage](docs/assets/dashboard-light.png)
+
+*Expected in 0.0.10*
+
 ## Project principles
 
 - **One factory per repository.** The lock applies to processes that share a user state directory on one machine.
