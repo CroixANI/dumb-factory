@@ -43,6 +43,10 @@ func verificationCanceled(err, parentErr error) bool {
 // returns the process exit code. Keeping it separate from main lets deferred
 // cleanup (worktree manager Close, signal stop) run before os.Exit.
 func run() int {
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		return runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
+	}
+
 	configFlag := flag.String("config", config.DefaultConfigPath, "path to config file")
 	debugFlag := flag.Bool("debug", false, "enable debug logging")
 	onceFlag := flag.Bool("once", false, "process a single batch of up to slots workable issues and exit")
