@@ -24,6 +24,20 @@ In the last run the client selected allow_once six times for git ls-files, a pin
 
 Final ACP turn usage reported 26,903 input, 7,196 output, 73,629 cached read, 0 cached write, 5,853 thought and 107,728 total tokens. The final context update reported 24,398 used. Preserve provider counters without adding thought tokens again. A small assignment does not imply a small model bill.
 
+## Reproducing the headless baseline offline
+
+Run `go test -race -v -run TestAgyHeadless ./internal/delivery ./internal/runner`. The delivery test generates temporary Git commits with a milliseconds-to-seconds mismatch between `load.go` and `interval.go` and an inclusive comparison in the final hunk of `window.go`. CSV rows before that hunk set the size. Each fixture starts with the same short assignment. The measured size includes the rules, Git evidence and instructions added by the headless collector.
+
+| Complete prompt size | Observed headless behavior |
+| --- | --- |
+| One byte below and exactly at the platform argv threshold | One inline prompt argument and empty stdin. The threshold is 120 KiB on Unix and 12 KiB on Windows. The runner test exercises the threshold of the current OS. |
+| One byte above the argv threshold | The runner sends the complete prompt as one JSON user event on stdin. |
+| 1 MiB minus one byte and exactly 1 MiB | Collection preserves the entire diff, including the final finding. The 1 MiB prompt fits the stdin transport. |
+| 1 MiB plus one byte | Collection returns an empty prompt and the host size diagnostic before dispatch. |
+| 1.25 MiB, also one byte below and above | Collection rejects the prompt. The generated Git diff still contains the final defect beyond its first MiB. |
+
+The runner failure controls use a missing executable for spawn failure and an injected reader error for a failed stdin copy after spawn. Two fake CLI processes consume stdin and then reject the invocation. One reports an unsupported input flag, the other reports a model context-window error. Both produce exit errors with the diagnostic in the private transcript. These controls demonstrate where to look for each failure. Provider context capacity and defect detection require a live run.
+
 ## Release implications
 
 - Keep the full patch out of the initial assignment. Use local reads, scoped permission decisions and one validated submission per attempt. Reject unknown severities at the MCP boundary.
