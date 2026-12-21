@@ -1,10 +1,12 @@
 # Continuing an approved release
 
-Use the [audit and checks](../SKILL.md#checks) for current evidence. Before resuming, refresh GitHub state, the approved scope, the relevant main revision and factory activity. Reconcile partially completed steps and reuse existing milestones, issues, branches and PRs. After an ambiguous network failure, check the remote result before retrying a write.
+Use the [audit and checks](../SKILL.md#checks) for current evidence. Refresh GitHub state, the approved scope, the relevant main revision and factory activity before continuing. Reconcile partially completed steps and reuse existing milestones, issues, branches and PRs. After an ambiguous network failure, check the remote result before retrying a write.
+
+Confirm which project edits, GitHub writes and execution actions the maintainer authorized. Treat planning approval, write permission and execution permission as separate. Approval to run the factory covers only the expected automation effects within its approved scope. Obtain specific approval for operator writes, configuration or binary changes, and requests to resume individual PRs.
 
 ## 4. Prepare the approved scope
 
-- Resolve outstanding design decisions with the maintainer. Put approved pre-release fixes on separate branches and PRs. Wait for human merge before relying on them.
+- Resolve outstanding design decisions with the maintainer. With permission to edit and publish, put approved pre-release fixes on separate branches and PRs. Wait for human merge before relying on them.
 - Use the relevant OpenSpec skills to update or propose the agreed change. Reconcile proposal, design, delta specs, tasks and roadmap. Keep tasks independently reviewable, identify dependencies and serialize edits to shared files where practical. Note likely parallel worktree conflicts.
 - Run strict OpenSpec validation and the required checks before publishing a documentation PR. If the agreed change is already complete on main, verify it and skip redundant work.
 - After human merge, fast-forward main safely and verify the actual change files and tasks on `origin/main`. Do not plan GitHub work from an unmerged draft.
@@ -20,12 +22,18 @@ Use the [audit and checks](../SKILL.md#checks) for current evidence. Before resu
 
 ## 6. Run and monitor only with explicit execution permission
 
-- Recheck main, active slots, service, worktrees, actual binary SHA, host tools and non-secret coder/reviewer configuration. Ensure no second process will operate on this repository. Preserve an existing healthy instance when appropriate.
-- If a rebuild is needed, build the verified clean main revision with `CGO_ENABLED=0 go build -trimpath` to a temporary location outside the checkout. Verify build metadata before replacing the installed binary and recheck the running executable after restart. Obtain approval for configuration changes or interruption of active work.
-- Prefer the existing user systemd service when available. Inspect its actual unit and log destination. Start with `--debug` and confirm the PID, repository, slots, harnesses and startup logs. For an already running gated instance, release the verified tasks only after preflight. Never start a competing process.
+- Recheck main, active slots, service or process, worktrees, actual binary SHA, host tools and non-secret coder/reviewer configuration. Verify repository ownership and state root using the [Operations Reference](../../../../docs/operations.md#repository-ownership). Preserve an existing healthy instance when appropriate.
+- If a rebuild is needed, build the verified clean main revision with `CGO_ENABLED=0 go build -trimpath` to a temporary location outside the checkout. Verify build metadata before any authorized replacement of the installed binary and recheck the running executable after an authorized restart.
+- Use the actual service manager when available. Inspect the unit or launch configuration and log destination. Confirm the PID, repository, slots, harnesses and startup logs. For an already running gated instance, release the verified tasks only after preflight and with permission to apply the readiness labels. Never start a competing process.
 - Let dumb-factory drive implementation and automatic review. Keep host networking and GitHub credentials outside offline agent sandboxes. Preserve configured harnesses on quota exhaustion. Do not silently take over task implementation, change providers or bypass policy.
 - Monitor runtime logs for slot assignment, worktree setup, coder and review rounds, publication, CI, conflicts, timeouts, quota pauses and cleanup. Distinguish requested changes, technical failures and manual handoff. Report ready PR links, verified head, check state and actionable blockers. Redact raw agent output and secrets.
 - After each reported merge, confirm what happened in GitHub and the service logs. Diagnose failures and propose fixes within the authorized scope. Report the last observed state if monitoring ends. Claim background monitoring only when it is actually active.
+
+### Resume one interrupted review
+
+Follow [Operations](../../../../docs/operations.md#resume-an-interrupted-review) and the [resume specification](../../../../openspec/specs/pr-review-resume/spec.md). Before an approved request, identify the repository, PR, current head, owner and holds. Confirm permission to execute this continuation and for the writes it can trigger, including mailbox or checkpoint writes and eligible GitHub effects. Use the existing configuration and let the owner perform its proof and admission checks.
+
+Check the request ID and owner's outcome after scheduler admission. On an unconfirmed reply, inspect the owner log or telemetry before considering another request. In foreground mode, check the verified Ready outcome and cleanup. After a refusal, preserve manual holds and retained evidence. Report the specific blocker and leave any manual push, label removal, Ready transition or checkpoint cleanup to separately authorized handling.
 
 ## 7. Verify completion
 
