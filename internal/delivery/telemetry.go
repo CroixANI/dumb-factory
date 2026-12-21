@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
 
@@ -472,6 +474,7 @@ type stepOutcome struct {
 	summary string
 	logFile string
 	metrics runner.Metrics
+	acp     *store.ACPAttempt
 }
 
 // finishStep records the finished invocation as a step of the run.
@@ -501,6 +504,10 @@ func (tr *runTrace) finishStep(sr *stepRun, out stepOutcome) {
 		Status:       out.status,
 		LogFile:      out.logFile,
 		Summary:      truncateText(out.summary, maxStepSummaryBytes),
+	}
+	if out.acp != nil {
+		step.Transport = "acp"
+		step.ACP = out.acp
 	}
 	tr.appendStep(step)
 }
@@ -706,6 +713,40 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 	}
 	tr.finishStep(step, out)
 	return resp, err
+}
+
+// reviewACP admits one prepared attempt under the shared provider gate. The
+// review loop owns waiting and retrying the round; skipped calls have no step.
+func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeRoot string, scope store.AttemptScope, model, effort string, sandbox acp.Sandbox) (*runner.ReviewResult, error) {
+	const provider = runner.ProviderAntigravity
+	var result *runner.ReviewResult
+	err := g.invoke(ctx, provider, roleReview, func(ctx context.Context) error {
+		i := p.inventory
+		if i == nil {
+			return errors.New("missing ACP inventory")
+		}
+		paths := make(map[string]bool, len(i.required))
+		for read := range i.required {
+			paths[read.Path] = true
+		}
+		a := acp.Attempt{Dir: i.dir, Head: i.head, MergeBase: i.mergeBase, Assignment: p.prompt, Paths: paths,
+			Model: model, Effort: effort, SkillDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(acpInstructions)))}
+		tr := traceFrom(ctx)
+		step := tr.startStep(stepReview, provider, "", scope.Round)
+		var report acp.Report
+		var err error
+		result, report, err = acp.ReviewMeasured(ctx, runtimeRoot, scope, a, sandbox, i)
+		out := stepOutcome{status: outcomeStatus(err), acp: &report.Attempt, metrics: report.Metrics}
+		if result != nil {
+			out.status = result.Verdict
+		}
+		if step != nil {
+			step.model = report.Model
+		}
+		tr.finishStep(step, out)
+		return err
+	})
+	return result, err
 }
 
 // truncateText cuts s to at most n bytes at a UTF-8 boundary.

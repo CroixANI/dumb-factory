@@ -63,7 +63,7 @@ func TestScopedReview(t *testing.T) {
 	for _, mode := range []string{"quota", "missing", "invalid", "exit", "incomplete", "denied", "cleanup", "ok", "twice", "late", "stale", "uninspected", "approved"} {
 		t.Run(mode, func(t *testing.T) {
 			var attemptDir string
-			got, err := Review(context.Background(), root, scope, a, func(_ context.Context, turn Attempt, _ ...string) (*exec.Cmd, error) {
+			got, report, err := ReviewMeasured(context.Background(), root, scope, a, func(_ context.Context, turn Attempt, _ ...string) (*exec.Cmd, error) {
 				server := turn.Server
 				id := strings.TrimPrefix(server.Name, "review-")
 				attemptDir = filepath.Join(root, "attempt-"+id)
@@ -94,6 +94,33 @@ func TestScopedReview(t *testing.T) {
 				cmd.Env = append(os.Environ(), "ACP_TEST_PEER="+mode, "ACP_TEST_SCOPE="+string(scopeJSON), "ACP_TEST_SERVER="+string(raw), "GORACE=atexit_sleep_ms=0")
 				return cmd, nil
 			}, &testInventory{mode: mode})
+			if report.Attempt.AttemptID == "" || report.Attempt.SessionID == "" || report.Attempt.Version != "1.6.1" || report.Model != "test" || report.Attempt.Effort != "high" {
+				t.Fatalf("unexpected report %+v", report)
+			}
+			if mode == "incomplete" {
+				if report.Metrics.CostUSD == nil || *report.Metrics.CostUSD != 0 {
+					t.Fatal("missing measured zero cost")
+				}
+			} else if report.Metrics.CostUSD != nil {
+				t.Fatal("invented cost")
+			}
+			if (report.Attempt.FailurePhase == "") != (err == nil) {
+				t.Fatalf("failure phase %q for %v", report.Attempt.FailurePhase, err)
+			}
+			switch mode {
+			case "quota":
+				if report.Metrics.InputTokens == nil || *report.Metrics.InputTokens != 5 || report.Metrics.OutputTokens != nil {
+					t.Fatalf("partial usage: %+v", report.Metrics)
+				}
+			case "approved", "exit", "incomplete", "stale":
+				if report.Metrics.InputTokens == nil || *report.Metrics.InputTokens != 8 || report.Metrics.OutputTokens == nil || *report.Metrics.OutputTokens != 0 || report.Attempt.TotalTokens == nil || *report.Attempt.TotalTokens != 12 || report.Attempt.Allowed != 2 || report.Attempt.TurnID == "" {
+					t.Fatalf("terminal report: %+v", report)
+				}
+			case "denied":
+				if report.Attempt.Denied != 1 {
+					t.Fatalf("permissions: %+v", report.Attempt)
+				}
+			}
 			if mode == "approved" {
 				if err != nil || got == nil || got.Verdict != runner.VerdictApprove {
 					t.Fatalf("approval: %+v, %v", got, err)

@@ -66,8 +66,10 @@ func (c *client) permission(f frame) error {
 		return err
 	}
 	if !allowed || outcome["outcome"] != "selected" {
+		c.report.Attempt.Denied++
 		return errDenied
 	}
+	c.report.Attempt.Allowed++
 	return nil
 }
 
