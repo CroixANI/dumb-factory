@@ -5,7 +5,7 @@ Each item is one PR with offline unit tests and AGENTS.md checks (empty `gofmt -
 ## 1. Protocol and isolation
 
 - [x] 1.1 Share strict role-specific schemas with domain validation. Test both tools, nullable fields, rejection of MCP severity `high`, malformed payloads, duplicate keys, cross-role rejection and unchanged headless parsing.
-- [ ] 1.2 After 1.1, implement bounded MCP stdio handling. Test legacy initialization, modern discovery and inline calls, metadata, ping, IDs, notifications, malformed frames, EOF and protocol-only stdout.
+- [x] 1.2 After 1.1, implement bounded MCP stdio handling. Test legacy initialization, modern discovery and inline calls, metadata, ping, IDs, notifications, malformed frames, EOF and protocol-only stdout.
 - [ ] 1.3 After 1.1, add private runtime attempt storage. Test atomic no-replace writes, parallel clients, stale and mismatched identities, unsafe paths, two repositories with issue 1, checkout reuse and cleanup failure.
 
 ## 2. Child and host boundary
