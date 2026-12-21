@@ -107,7 +107,7 @@ func TestServerServesPageAndStatus(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
 		t.Fatalf("GET / = %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	if resp.Header.Get("Cache-Control") != "no-store" || resp.Header.Get("Content-Security-Policy") == "" {
+	if resp.Header.Get("Cache-Control") != "no-store" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "img-src data:;") {
 		t.Errorf("missing no-store or CSP headers: %v", resp.Header)
 	}
 	for _, want := range []string{`data-live="1"`, "owner/repo", "#42", "Live view of snapshot", "setInterval", `fetch("api/status"`} {
