@@ -18,6 +18,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"dumb-factory/internal/runner"
 )
 
 // Review records are the durable, per-PR checkpoints of an automated review.
@@ -1306,6 +1308,8 @@ func validateReviewVerdict(v ReviewVerdict) error {
 			return errors.New("finding line is negative")
 		case len(f.Severity) > maxReviewSeverityBytes || !utf8.ValidString(f.Severity):
 			return errors.New("finding severity is too long or not UTF-8")
+		case v.Verdict == ReviewVerdictApprove && !runner.IsSuggestionSeverity(f.Severity):
+			return errors.New("approval contains a non-suggestion finding")
 		case len(f.Comment) > MaxReviewFindingBytes || !utf8.ValidString(f.Comment):
 			return errors.New("finding comment is too long or not UTF-8")
 		}

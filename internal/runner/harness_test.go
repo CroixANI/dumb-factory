@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -553,36 +554,52 @@ func TestParseReviewOutputValidation(t *testing.T) {
 			}
 		})
 	}
+}
 
-	t.Run("approval with any blocking severity is rejected", func(t *testing.T) {
-		for _, sev := range []string{"blocker", "critical", "major", "minor", "CRITICAL", " Major ", "Minor"} {
-			raw := `{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":1,"severity":"` + sev + `","comment":"bug"}]}`
-			_, err := ParseReviewOutput([]byte(raw))
-			if err == nil || !strings.Contains(err.Error(), "contradictory") {
-				t.Errorf("severity %q: expected contradictory approval error, got %v", sev, err)
+func TestParseReviewOutputFindingSeverities(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		severities []string
+		approve    bool
+		changes    bool
+	}{
+		{"empty array", nil, true, true},
+		{"suggestion", []string{"suggestion"}, true, true},
+		{"normalized suggestions", []string{" SuGgEsTiOn ", "suggestion"}, true, true},
+		{"critical", []string{"critical"}, false, true},
+		{"major", []string{"major"}, false, true},
+		{"minor", []string{"minor"}, false, true},
+		{"legacy blocker", []string{"blocker"}, false, true},
+		{"normalized major", []string{" MaJoR "}, false, true},
+		{"high", []string{"high"}, false, true},
+		{"lookalike severity", []string{"ſuggestion"}, false, true},
+		{"unknown after suggestion", []string{"suggestion", "other"}, false, true},
+		{"blank", []string{""}, false, false},
+		{"whitespace", []string{"  "}, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			comments := make([]ReviewComment, 0, len(tc.severities))
+			for _, severity := range tc.severities {
+				comments = append(comments, ReviewComment{File: "a.go", Line: 3, Severity: severity, Comment: "finding"})
 			}
-		}
-	})
-
-	t.Run("request_changes with blocker is valid", func(t *testing.T) {
-		res, err := ParseReviewOutput([]byte(`{"verdict":"request_changes","summary":"fix","comments":[{"file":"a.go","line":3,"severity":"blocker","comment":"bug"}]}`))
-		if err != nil {
-			t.Fatalf("ParseReviewOutput: %v", err)
-		}
-		if len(res.Comments) != 1 || res.Comments[0].Line != 3 {
-			t.Errorf("unexpected result: %+v", res)
-		}
-	})
-
-	t.Run("approval with non-blocker comments is valid", func(t *testing.T) {
-		res, err := ParseReviewOutput([]byte(`{"verdict":"approve","summary":"ok","comments":[{"file":"a.go","line":3,"severity":"suggestion","comment":"nit"}]}`))
-		if err != nil {
-			t.Fatalf("ParseReviewOutput: %v", err)
-		}
-		if res.Verdict != VerdictApprove || len(res.Comments) != 1 {
-			t.Errorf("unexpected result: %+v", res)
-		}
-	})
+			for verdict, valid := range map[string]bool{VerdictApprove: tc.approve, VerdictRequestChanges: tc.changes} {
+				payload, err := json.Marshal(ReviewResult{Verdict: verdict, Summary: "review", Comments: comments})
+				if err != nil {
+					t.Fatal(err)
+				}
+				for format, raw := range map[string]string{
+					"direct":     string(payload),
+					"structured": fmt.Sprintf(`{"type":"result","structured_output":%s}`, payload),
+					"result":     fmt.Sprintf(`{"type":"result","result":%q}`, payload),
+				} {
+					res, err := ParseReviewOutput([]byte(raw))
+					if (err == nil) != valid || valid && (res.Verdict != verdict || len(res.Comments) != len(comments)) {
+						t.Errorf("%s %s: result=%+v err=%v, want valid=%t", format, verdict, res, err, valid)
+					}
+				}
+			}
+		})
+	}
 }
 
 func TestCodexOptionalSettings(t *testing.T) {

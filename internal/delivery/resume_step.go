@@ -627,8 +627,8 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	if !ok {
 		return
 	}
-	if verdict == nil || verdict.Verdict != runner.VerdictApprove && verdict.Verdict != runner.VerdictRequestChanges {
-		res.stop(ResumeStepFailed, ResumeStepBadResult, errors.New("the reviewer returned no valid verdict"))
+	if err := verdict.ValidateVerdict(); err != nil {
+		res.stop(ResumeStepFailed, ResumeStepBadResult, err)
 		return
 	}
 	// The verdict applies to the head it was given for: a reviewer that changed

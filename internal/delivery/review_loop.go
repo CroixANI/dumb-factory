@@ -458,6 +458,9 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 	for attempt := 1; ; attempt++ {
 		res, err := l.newReviewer(round).Review(ctx, prompt, l.workDir)
 		if err == nil {
+			err = res.ValidateVerdict()
+		}
+		if err == nil {
 			return res, 0, true
 		}
 		if errors.Is(err, context.Canceled) {
