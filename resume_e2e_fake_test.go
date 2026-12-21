@@ -1,0 +1,307 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/git/gittest"
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
+)
+
+const (
+	resumeE2ERepo     = "o/r"
+	resumeE2EURL      = "https://github.com/o/r/pull/116"
+	resumeE2EBranch   = "feat/issue-97-recovery"
+	resumeE2EHold     = "needs-human-review"
+	resumeE2EEnv      = "DF_RESUME_E2E"
+	resumeE2EApproval = "All five findings are resolved."
+)
+
+type e2eJSON = map[string]any
+
+type resumeE2EGitHub struct {
+	Labels   []string
+	Comments []e2eJSON
+	Timeline []e2eJSON
+	Draft    bool
+}
+
+type resumeE2EHarnessCall struct {
+	Dir, Head, Branch, Prompt string
+	Record                    store.ReviewRecord
+}
+
+// TestResumeE2EExecutable is launched by the fake gh and harness executables.
+// Each invocation has its own process, just as on the host.
+func TestResumeE2EExecutable(t *testing.T) {
+	dir := os.Getenv(resumeE2EEnv)
+	if dir == "" {
+		t.Skip("executable fixture only")
+	}
+	at := slices.Index(os.Args, "--")
+	if at < 0 || at+1 == len(os.Args) {
+		t.Fatal("missing fixture command")
+	}
+	args := os.Args[at+2:]
+	switch role := os.Args[at+1]; role {
+	case "gh":
+		var gh resumeE2EGitHub
+		readResumeE2EJSON(t, filepath.Join(dir, "github.json"), &gh)
+		head := gittest.Git(t, filepath.Join(dir, "remote.git"), false, "rev-parse", "refs/heads/"+resumeE2EBranch)
+		response := gh.run(t, dir, head, args)
+		if response != nil {
+			if err := json.NewEncoder(os.Stdout).Encode(response); err != nil {
+				t.Fatal(err)
+			}
+		}
+	case "developer", "reviewer":
+		runResumeE2EHarness(t, dir, role, args)
+	default:
+		t.Fatalf("unexpected fixture command %q", role)
+	}
+	os.Exit(0)
+}
+
+func resumeE2EActor() e2eJSON { return e2eJSON{"__typename": "User", "login": "factory-bot"} }
+
+func resumeE2EComment(id, body string, at time.Time) e2eJSON {
+	return e2eJSON{"__typename": "IssueComment", "id": id, "body": body, "author": resumeE2EActor(), "createdAt": at, "lastEditedAt": nil}
+}
+
+func resumeE2EEvent(id, kind, label string, at time.Time) e2eJSON {
+	return e2eJSON{"id": id, "__typename": kind, "label": e2eJSON{"name": label}, "actor": resumeE2EActor(), "createdAt": at}
+}
+
+func resumeE2EConn(nodes ...e2eJSON) e2eJSON {
+	if nodes == nil {
+		nodes = []e2eJSON{}
+	}
+	return e2eJSON{"totalCount": len(nodes), "pageInfo": e2eJSON{"hasNextPage": false}, "nodes": nodes}
+}
+
+func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) any {
+	t.Helper()
+	labels := make([]e2eJSON, 0, len(gh.Labels))
+	for _, label := range gh.Labels {
+		labels = append(labels, e2eJSON{"name": label})
+	}
+	issue := e2eJSON{"number": 97, "state": "OPEN", "title": "Recover the original issue", "body": "Original issue body"}
+	repo := e2eJSON{"nameWithOwner": resumeE2ERepo}
+	claim := e2eJSON{"number": 116, "url": resumeE2EURL, "body": "Closes #97", "headRefName": resumeE2EBranch,
+		"headRefOid": head, "closingIssuesReferences": resumeE2EConn(e2eJSON{"number": 97, "repository": repo})}
+	pr := e2eJSON{
+		"number": 116, "url": resumeE2EURL, "state": "OPEN", "isDraft": gh.Draft, "baseRefName": "main",
+		"headRefName": resumeE2EBranch, "headRefOid": head, "isCrossRepository": false, "headRepository": repo,
+		"author": resumeE2EActor(), "mergeable": "MERGEABLE", "labels": resumeE2EConn(labels...),
+		"reviewRequests": resumeE2EConn(), "latestOpinionatedReviews": resumeE2EConn(), "repository": repo,
+	}
+	labelEvents := gh.Timeline
+	if !gh.Draft {
+		labelEvents = gh.Timeline[:len(gh.Timeline)-1]
+	}
+	kind := ""
+	var response any
+	switch {
+	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "view", "116", "--repo", resumeE2ERepo, "--json"}):
+		kind = "snapshot"
+		pr["labels"] = labels
+		pr["headRepository"], pr["headRepositoryOwner"] = e2eJSON{"name": "r"}, e2eJSON{"login": "o"}
+		response = pr
+	case len(args) == 7 && slices.Equal(args[:6], []string{"issue", "view", "97", "--repo", resumeE2ERepo, "--json"}):
+		kind, response = "issue", issue
+	case slices.Equal(args, []string{"api", "repos/o/r/issues?state=open&sort=created&direction=asc&per_page=100&page=1"}):
+		kind, response = "discovery", []e2eJSON{issue}
+	case slices.Equal(args, []string{"api", "repos/o/r/pulls?state=open&per_page=100&page=1"}):
+		kind = "open-pulls"
+		response = []e2eJSON{{
+			"number": 116, "html_url": resumeE2EURL, "draft": gh.Draft, "labels": labels, "base": e2eJSON{"ref": "main"},
+			"head": e2eJSON{"ref": resumeE2EBranch, "sha": head, "repo": e2eJSON{"full_name": resumeE2ERepo}},
+		}}
+	case len(args) > 2 && slices.Equal(args[:2], []string{"api", "graphql"}):
+		kind, response = gh.graphQL(t, args[2:], pr, claim, issue, labelEvents)
+	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "comment", resumeE2EURL, "--repo", resumeE2ERepo, "--body"}):
+		kind = "comment"
+		gh.Comments = append(gh.Comments, resumeE2EComment("IC_approval", args[6], time.Now().UTC().Truncate(time.Second)))
+	case slices.Equal(args, []string{"api", "--hostname", "github.com", "--method", "DELETE", "repos/o/r/issues/116/labels/" + resumeE2EHold}):
+		kind = "remove-hold"
+		gh.Labels = slices.DeleteFunc(gh.Labels, func(label string) bool { return label == resumeE2EHold })
+		gh.Timeline = append(gh.Timeline, resumeE2EEvent("LE_removed", "UnlabeledEvent", resumeE2EHold, time.Now().UTC().Truncate(time.Second)))
+	case slices.Equal(args, []string{"pr", "ready", resumeE2EURL, "--repo", resumeE2ERepo}):
+		kind = "ready"
+		gh.Draft = false
+		gh.Timeline = append(gh.Timeline, resumeE2EEvent("RE_ready", "ReadyForReviewEvent", "", time.Now().UTC().Truncate(time.Second)))
+	default:
+		kind = "unexpected"
+	}
+	appendResumeE2E(t, filepath.Join(dir, "gh-operations"), kind+"\n")
+	switch kind {
+	case "comment", "remove-hold", "ready":
+		writeResumeE2EJSON(t, filepath.Join(dir, "github.json"), gh)
+		if kind == "ready" {
+			// A persisted write with no response models an interrupted host call.
+			gate := filepath.Join(dir, "hold-ready-response")
+			waitForResumeE2E(t, "release of Ready response", func() bool {
+				_, err := os.Stat(gate)
+				return os.IsNotExist(err)
+			})
+		}
+	case "unexpected":
+		t.Fatalf("unexpected gh arguments: %q", args)
+	}
+	return response
+}
+
+var resumeE2EClosingIDs = regexp.MustCompile(`nodes\(ids: \[(.*?)\]\)`)
+
+func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue e2eJSON, labels []e2eJSON) (string, any) {
+	t.Helper()
+	var query string
+	for _, arg := range args {
+		if value, ok := strings.CutPrefix(arg, "query="); ok {
+			query = value
+		}
+	}
+	flat := strings.Join(strings.Fields(query), "")
+	repo := e2eJSON{"nameWithOwner": resumeE2ERepo}
+	data := e2eJSON{"viewer": resumeE2EActor(), "repository": repo}
+	kind := ""
+	switch {
+	case strings.Contains(query, "pullRequests(states: OPEN"):
+		kind, repo["pullRequests"] = "claim", resumeE2EConn(claim)
+	case strings.Contains(query, "REOPENED_EVENT") && slices.Contains(args, "number=97"):
+		issue["timelineItems"] = e2eJSON{"totalCount": 0}
+		kind, repo["issue"] = "dispatch-issue", issue
+	case strings.Contains(query, "issue(number: $number)") && slices.Contains(args, "number=97"):
+		issue["repository"] = e2eJSON{"nameWithOwner": resumeE2ERepo}
+		kind, repo["issue"] = "claim-issue", issue
+	case strings.Contains(query, "comments(last: 1)"):
+		kind = "closing"
+		pr["comments"] = resumeE2EConn(gh.Comments[len(gh.Comments)-1])
+		pr["comments"].(e2eJSON)["totalCount"] = len(gh.Comments)
+		pr["timelineItems"] = e2eJSON{"filteredCount": len(labels), "nodes": labels[len(labels)-1:]}
+		if strings.Contains(query, "promotionEvents:") {
+			kind, pr["promotionEvents"] = "promotion-closing", resumeE2EConn(gh.Timeline...)
+			if !gh.Draft {
+				kind = "ready-readback"
+			}
+		}
+		if match := resumeE2EClosingIDs.FindStringSubmatch(query); match != nil {
+			nodes := []e2eJSON{}
+			for _, quoted := range strings.Split(match[1], ", ") {
+				id, err := strconv.Unquote(quoted)
+				if err != nil {
+					t.Fatal(err)
+				}
+				index := slices.IndexFunc(gh.Comments, func(comment e2eJSON) bool { return comment["id"] == id })
+				if index < 0 {
+					t.Fatalf("unknown closing comment %q", id)
+				}
+				nodes = append(nodes, gh.Comments[index])
+			}
+			data["nodes"] = nodes
+		}
+	case strings.Contains(query, "latestOpinionatedReviews"):
+		kind = "eligibility"
+	case strings.Contains(flat, "comments(first:100"):
+		kind, pr["comments"] = "history", resumeE2EConn(gh.Comments...)
+	case strings.Contains(flat, "timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:100"):
+		kind = "history-labels"
+		timeline := resumeE2EConn(labels...)
+		timeline["filteredCount"] = len(labels)
+		pr["timelineItems"] = timeline
+	case strings.Contains(flat, "comments(first:1)"):
+		kind = "history-final"
+		pr["comments"] = e2eJSON{"totalCount": len(gh.Comments)}
+		pr["timelineItems"] = e2eJSON{"filteredCount": len(labels)}
+	default:
+		return "unexpected", nil
+	}
+	repo["pullRequest"] = pr
+	if strings.Contains(query, "pullRequest(number:") && !slices.Contains(args, "number=116") {
+		t.Fatalf("unexpected PR number: %q", args)
+	}
+	return kind, e2eJSON{"data": data}
+}
+
+func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
+	t.Helper()
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt, err := io.ReadAll(os.Stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := resumeE2EHarnessCall{
+		Dir: cwd, Prompt: string(prompt),
+		Head:   gittest.Git(t, cwd, false, "rev-parse", "HEAD"),
+		Branch: gittest.Git(t, cwd, false, "branch", "--show-current"),
+	}
+	readResumeE2EJSON(t, resumeE2ERecordPath(dir), &call.Record)
+	appendResumeE2E(t, filepath.Join(dir, "harness-calls"), role+"\n")
+	writeResumeE2EJSON(t, filepath.Join(dir, role+".json"), call)
+	var result e2eJSON
+	if role == "developer" {
+		waitForResumeE2E(t, "release of Developer", func() bool {
+			_, err := os.Stat(filepath.Join(dir, "release-fix"))
+			return err == nil
+		})
+		gittest.WriteFile(t, cwd, "resume-fix.txt", "The five review findings were addressed.\n")
+		gittest.CommitAll(t, cwd, "Address the original review findings")
+		result = e2eJSON{"status": "success", "branch": resumeE2EBranch, "prUrl": nil, "summary": "Fixed"}
+	} else {
+		if i := slices.Index(args, "--allowedTools"); i == -1 || i+1 == len(args) || args[i+1] != runner.ReadOnlyReviewerTools {
+			t.Fatalf("reviewer missing read-only permission mode: %q", args)
+		}
+		result = e2eJSON{"verdict": "approve", "summary": resumeE2EApproval, "comments": []e2eJSON{}}
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(e2eJSON{"type": "result", "subtype": "success", "is_error": false, "structured_output": result}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readResumeE2EJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, value); err != nil {
+		t.Fatalf("decode %s: %v", path, err)
+	}
+}
+
+func writeResumeE2EJSON(t *testing.T, path string, value any) {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteFileAtomic(path, data); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appendResumeE2E(t *testing.T, path, text string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = fmt.Fprint(f, text)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		t.Fatalf("append %s: %v, close: %v", path, err, closeErr)
+	}
+}
