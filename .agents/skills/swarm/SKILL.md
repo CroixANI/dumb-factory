@@ -66,10 +66,16 @@ Check the base, head, and file ownership. If paths overlap, pause affected autho
 Count each successful review launch once per included PR. Ignore duplicate notifications.
 Keep the count across commits. Never bypass the limit with a replacement PR.
 
+Before launching any review, including integration, require private author evidence or a justified N/A for each PR's exact current head SHA.
+A head change invalidates prior evidence and any N/A until the author refreshes or explicitly reconfirms it for the new SHA.
+If the report is missing or stale, request it for that SHA with `t3_thread_send` and wait for the author's private reply before launching.
+Evidence requests and author checks consume no review rounds.
+
 1. Start a fresh `delegate_task(role=review, isolation=shared, mode=async)` for each review.
    Review each PR separately first. For multiple PRs, reserve the last available round for integration.
-2. Give the reviewer the PR URL, exact SHAs, previous findings, objections, and private author evidence for the reviewed head.
-   Require a read-only review of the full diff, independent scrutiny beyond the author's cases, and verification of each fix.
+2. Give the reviewer the PR URL, exact SHAs, previous findings, objections, and private author evidence or justified N/A for the reviewed head.
+   Require a read-only review that verifies the author's cases, evidence, any N/A rationale, and each fix.
+   Require independent scrutiny of the full diff, including behavior beyond the author's cases.
    Prohibit branch changes and published comments.
 3. Require the same scrutiny for tests and production code. Ask which regression makes each test fail.
    Check weaker assertions, wider tolerances, skipped tests, changed baselines, and misleading mocks.
@@ -87,13 +93,13 @@ Keep the count across commits. Never bypass the limit with a replacement PR.
 For each confirmed fix, require the author to check analogous sites, alternate paths, partial completion and cancellation, and regressions the fix could introduce.
 Have the author route out-of-scope work to the coordinator.
 Require a private report of the checks and test or verifiable code evidence for the updated head SHA.
-Refresh affected edge cases and confirm that any reused evidence still applies at the new head.
-Author checks consume no review rounds.
+Refresh affected edge cases and explicitly reconfirm any reused evidence for that SHA.
 
 ## Test multiple PRs together
 
 Skip this section for one PR. Otherwise, wait for each PR to pass individual review or enter its reserved round.
 Record the current base SHA and every PR head SHA. Never omit a blocked PR.
+Apply the author fix checks to every edit prompted by integration, including merge conflicts, combined test failures, and integration review findings.
 
 1. Check that every PR has a round left. Otherwise, block the set.
 2. As coordinator, use `mktemp -d` for a temporary directory.
@@ -102,9 +108,8 @@ Record the current base SHA and every PR head SHA. Never omit a blocked PR.
 3. In PR number order, run `git merge --no-ff --no-edit <head-sha>` in the temporary worktree.
    On conflict, abort the merge. Return conflicts to the responsible authors before you retry.
    Run all repository checks and cross-component tests on the combined tree. Return failures to the authors. Rebuild after fixes. Builds consume no review rounds.
-   Require the same author checks and evidence for confirmed integration fixes.
-4. After the checks pass, start one fresh read-only reviewer under the same review rules.
-   Supply the SHA list, local merge commit, test results, open questions, and current private author evidence for each PR.
+4. After the checks pass, verify the recorded heads and apply the evidence requirement above before launching one fresh read-only reviewer.
+   Supply the SHA list, local merge commit, test results, open questions, and private author evidence or justified N/A for each PR head.
    Use `git diff` and `git show` on those commits without switching branches.
    Check producer and consumer compatibility, event order, error handling, and tests across components.
    Include full reviews of corrected PRs. Require a verdict per PR and one for the set.
