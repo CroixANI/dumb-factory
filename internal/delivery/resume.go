@@ -14,10 +14,14 @@ import (
 // its local diagnostics (including any retained work). A nil error from
 // RunResume means Ready was verified and the completed record was retired.
 type ResumeResult struct {
-	Target   ResumeTarget
-	PRURL    string
-	Branch   string
-	Issue    int
+	Target ResumeTarget
+	PRURL  string
+	Branch string
+	Issue  int
+	// Action and Round identify the last decision attempted, including host
+	// steps that have no LastStep result.
+	Action   ResumeAction
+	Round    int
 	LastStep ResumeStepResult
 }
 
@@ -51,7 +55,8 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	switch {
 	case err != nil && !errors.Is(err, store.ErrReviewRecordMissing):
 		return result, a.final(ctx, resumeRefuse(ResumeRefusedRecord, "%s", recordLoadProblem(err)))
-	case rec.LegacyPromotion != nil || rec.UnheldReadyAt != nil:
+	case hasResumePromotionJournal(rec):
+		result.Action, result.Round = ResumeActionPromote, rec.Round
 		return result, a.promoteResumed(ctx, rec)
 	}
 
@@ -70,16 +75,20 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		if az.Decision.Action == ResumeActionPublishReview || pendingResumeComment(az) {
+			result.Action = ResumeActionPublishReview
 			az, err = a.PublishReview(ctx, az)
 			if err != nil {
 				return result, err
 			}
 		}
+		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		if az.Decision.Action == ResumeActionPromote {
 			return result, a.promoteResumed(ctx, az.Record)
 		}
 		if az.Decision.Action == ResumeActionPushFix || az.Decision.Action == ResumeActionReview && az.Record.PreservedFixRef != "" {
+			result.Action = ResumeActionPushFix
 			az, err = push.Run(ctx, a, az)
 			if err != nil {
 				return result, err
@@ -89,6 +98,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 			a = a.atFixHead(az.Decision.HeadSHA)
 			result.Target = a.target
 		}
+		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		next, local, err := runResumeLocal(ctx, a, step, az)
 		if local.Outcome != "" {
 			result.LastStep = local
@@ -155,4 +165,8 @@ func (a *ResumeEvidenceAuthorizer) promoteResumed(ctx context.Context, rec store
 		return a.PromoteRecordedHandoff(ctx)
 	}
 	return a.PromoteUnheld(ctx)
+}
+
+func hasResumePromotionJournal(rec store.ReviewRecord) bool {
+	return rec.LegacyPromotion != nil || rec.UnheldReadyAt != nil
 }

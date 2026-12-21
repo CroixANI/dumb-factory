@@ -21,6 +21,8 @@ const (
 	KindIssue = "issue"
 	// KindArchive marks a run that archives an OpenSpec change.
 	KindArchive = "archive"
+	// KindResume marks a run that continues a PR after explicit admission.
+	KindResume = "resume"
 )
 
 // Stage is the lifecycle stage of a run.
@@ -62,6 +64,10 @@ const (
 	EventStep = "step"
 	// EventInterrupted records that recovery flagged an unfinished run.
 	EventInterrupted = "interrupted"
+	// EventResumeAccepted records the local reservation of a requested resume.
+	EventResumeAccepted = "resume_accepted"
+	// EventResumeOutcome records the outcome of the review continuation.
+	EventResumeOutcome = "resume_outcome"
 )
 
 // WorkerHost is the worker ID of steps performed by the factory itself, such
@@ -150,16 +156,28 @@ func (r *RunSummary) NextAttempt(stageID string) int {
 
 // Event is one line of runs/<run-id>/events.jsonl.
 type Event struct {
-	Time        time.Time `json:"ts"`
-	RunID       string    `json:"run_id"`
-	Type        string    `json:"type"`
-	Stage       Stage     `json:"stage,omitempty"`
-	Status      Status    `json:"status,omitempty"`
-	BlueprintID string    `json:"blueprint_id,omitempty"`
-	StageID     string    `json:"stage_id,omitempty"`
-	WorkerID    string    `json:"worker_id,omitempty"`
-	Attempt     int       `json:"attempt,omitempty"`
-	Note        string    `json:"note,omitempty"`
-	Turn        int       `json:"turn,omitempty"`
-	Step        *Step     `json:"step,omitempty"`
+	Time        time.Time    `json:"ts"`
+	RunID       string       `json:"run_id"`
+	Type        string       `json:"type"`
+	Stage       Stage        `json:"stage,omitempty"`
+	Status      Status       `json:"status,omitempty"`
+	BlueprintID string       `json:"blueprint_id,omitempty"`
+	StageID     string       `json:"stage_id,omitempty"`
+	WorkerID    string       `json:"worker_id,omitempty"`
+	Attempt     int          `json:"attempt,omitempty"`
+	Note        string       `json:"note,omitempty"`
+	Turn        int          `json:"turn,omitempty"`
+	Step        *Step        `json:"step,omitempty"`
+	Resume      *ResumeEvent `json:"resume,omitempty"`
+}
+
+// ResumeEvent carries only validated identities and scheduler or executor
+// codes. It contains no review evidence, filesystem paths or command output.
+type ResumeEvent struct {
+	RequestID string `json:"request_id"`
+	PR        int    `json:"pr"`
+	HeadSHA   string `json:"head_sha"`
+	Step      string `json:"step"`
+	Round     int    `json:"round"`
+	Reason    string `json:"reason"`
 }

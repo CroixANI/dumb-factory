@@ -368,6 +368,10 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 			st := cloneStep(*e.Step)
 			e.Step = &st
 		}
+		if e.Resume != nil {
+			resume := *e.Resume
+			e.Resume = &resume
+		}
 		if e.Time.IsZero() {
 			e.Time = now
 		} else {

@@ -150,6 +150,10 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	outcome := w.newMonitor(&issue, prompt, dir, branch, prURL, repairer, logger).run(ctx)
 	endWait(outcome.String())
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
+	return issueMonitorResult(outcome)
+}
+
+func issueMonitorResult(outcome monitorOutcome) Result {
 	switch outcome {
 	case monitorMerged:
 		return ResultMerged

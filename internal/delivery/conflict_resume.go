@@ -130,8 +130,10 @@ type publishedRepair struct {
 	reviewEnabled bool
 	logger        *slog.Logger
 	attributed    bool
-	snapshot      func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
-	report        conflictReporter
+	// issueNumber is set by an explicitly resumed issue PR with a verified claim.
+	issueNumber int
+	snapshot    func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
+	report      conflictReporter
 
 	// prepare checks branch out for PR number and returns the worktree, its
 	// head and a release function.
@@ -214,8 +216,11 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	var issue *github.Issue
 	subject := "OpenSpec archive pull request " + snap.URL
 	review := false
-	if !isArchiveBranch(snap.HeadRefName) {
-		n := issueFromBranch(snap.HeadRefName)
+	if p.issueNumber != 0 || !isArchiveBranch(snap.HeadRefName) {
+		n := p.issueNumber
+		if n == 0 {
+			n = issueFromBranch(snap.HeadRefName)
+		}
 		if n == 0 {
 			logger.Error("cannot determine the issue of a conflicting factory PR")
 			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
