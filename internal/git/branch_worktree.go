@@ -327,8 +327,10 @@ func (m *WorktreeManager) verifiedBranchTipLocked(ctx context.Context, branch, r
 		return tip, nil
 	}
 	if _, err := m.git(ctx, "merge-base", "--is-ancestor", tip, remoteSHA); err != nil {
-		if ctx.Err() == nil && exitStatusOne(err) {
-			return "", fmt.Errorf("%w: %s: %w", ErrBranchDiverged, branch, err)
+		if ctx.Err() == nil && !errors.Is(err, context.DeadlineExceeded) && exitStatusOne(err) {
+			// Exit status 1 proves non-ancestry. Keep its diagnostic with
+			// the refusal without adding a separate operational cause.
+			return "", fmt.Errorf("%w: %s: %s", ErrBranchDiverged, branch, err.Error())
 		}
 		return "", err
 	}

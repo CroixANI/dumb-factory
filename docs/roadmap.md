@@ -85,6 +85,10 @@ After the release, compare tokens by provider per completed task, task duration,
 
 ## Ideas for Future Releases
 
+### Explicit PR review resume (unassigned)
+
+The `resume --pr <number>` command can request a slot from the running factory or continue one interrupted review in the foreground. The separate end-to-end recovery and release-build verification remains tracked as task 4.1. [OpenSpec resume tasks](../openspec/changes/resume-pr-review/tasks.md)
+
 ### Release progress on the statistics dashboard
 
 - Show the release name, a progress bar and a summary such as **0.0.6 — 15 of 19 tasks complete (79%)**.

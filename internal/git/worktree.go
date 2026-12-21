@@ -340,6 +340,17 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 // Every other worktree is removed as before, and the stale metadata of those is
 // pruned only when no verified checkout was kept.
 func (m *WorktreeManager) Close() error {
+	return m.close(true)
+}
+
+// CloseWithoutPrune releases this manager's verified worktrees and removes
+// its runtime directory without pruning unrelated Git registrations. Use it
+// for targeted operations that only prepare verified worktrees.
+func (m *WorktreeManager) CloseWithoutPrune() error {
+	return m.close(false)
+}
+
+func (m *WorktreeManager) close(prune bool) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	// The budget starts once the lock is held: another slot's fetch may have
@@ -374,7 +385,7 @@ func (m *WorktreeManager) Close() error {
 	// A global prune would also drop the registration of a checkout that was
 	// kept, a missing one included, and of unrelated vanished worktrees, with
 	// the commits only they register. Nothing is pruned while anything is kept.
-	if len(keep) == 0 {
+	if prune && len(keep) == 0 {
 		if err := m.pruneLocked(ctx); err != nil {
 			errs = append(errs, err)
 		}

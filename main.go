@@ -48,7 +48,15 @@ func run() int {
 	onceFlag := flag.Bool("once", false, "process a single batch of up to slots workable issues and exit")
 	slotsFlag := flag.Int("slots", 0, "number of concurrent worker slots (overrides config slots; must be >= 1)")
 	uiFlag := flag.String("ui", "", "serve the live dashboard on this host:port, e.g. 127.0.0.1:8080 (default: no port is opened)")
+	flag.Usage = func() {
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
+		flag.PrintDefaults()
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  resume --pr <number> [--config <path>] [--debug]")
+	}
 	flag.Parse()
+	if flag.Arg(0) == "resume" {
+		return runResumeCLI(flag.Args()[1:], *configFlag, *debugFlag)
+	}
 
 	level := slog.LevelInfo
 	if *debugFlag {
@@ -279,11 +287,11 @@ func run() int {
 const (
 	// exitOK: a run shut down on a signal without an earlier --once failure,
 	// or a --once batch was empty, merged or handed off to a human without an
-	// operational failure.
+	// operational failure, or a resume completed or was accepted by the owner.
 	exitOK = 0
 	// exitFailure: startup failed (config, setup, repository format, repository
 	// lock, checkout identity, runtime directory) or a --once batch had an
-	// operational failure.
+	// operational failure, or a resume failed, was refused or was unconfirmed.
 	exitFailure = 1
 	// exitUsage: invalid command-line arguments (including --slots < 1).
 	exitUsage = 2

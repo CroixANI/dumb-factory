@@ -138,14 +138,8 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 	tr, event := p.d.worker.tele.beginResume(req, p, slot, replyLost)
 	ctx = withTrace(ctx, tr)
 	result, err := runResume(ctx, p.auth, step)
-	reason := ResumeFailureReason(err)
-	switch {
-	case err != nil && ctx.Err() != nil:
-		reason = "canceled"
-	case reason == "operational-failure" && result.LastStep.Reason != "":
-		reason = string(result.LastStep.Reason)
-	}
-	tr.resumeOutcome(event, result, reason)
+	reason := resumeOutcomeReason(ctx, result, err)
+	tr.resumeOutcome(event, result, reason, true)
 	logger.Info("resume review ended", "request_id", req.ID, "pr", req.PR, "head", result.Target.Head,
 		"step", result.Action, "round", result.Round, "reason", reason)
 	if err != nil {

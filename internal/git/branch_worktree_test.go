@@ -2187,6 +2187,32 @@ func TestReleaseOfAVanishedWorktreeDoesNotPruneUnrelatedRegistrations(t *testing
 	}
 }
 
+func TestCloseWithoutPruneKeepsUnrelatedMissingRegistration(t *testing.T) {
+	f := newVerifiedFixture(t)
+	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)
+	other := filepath.Join(t.TempDir(), "unrelated")
+	runGit(t, f.clone, "worktree", "add", "-q", "--detach", other, "main")
+	otherCommit := commitIn(t, other, "unpublished.txt", "unpublished\n")
+	otherDir := runGit(t, other, "rev-parse", "--absolute-git-dir")
+	if err := os.RemoveAll(other); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := f.m.CloseWithoutPrune(); err != nil {
+		t.Fatal(err)
+	}
+	assertNoPath(t, f.m.RuntimeRoot())
+	if listsWorktree(t, f.clone, b.Path()) {
+		t.Error("managed worktree is still registered")
+	}
+	if entry := worktreeEntryOf(t, f.clone, other); entry.head != otherCommit || !entry.detached || entry.locked {
+		t.Errorf("unrelated registration changed: %+v", entry)
+	}
+	if _, err := os.Stat(filepath.Join(otherDir, "logs", "HEAD")); err != nil {
+		t.Errorf("unrelated reflog is gone: %v", err)
+	}
+}
+
 func TestCloseDoesNotPruneWhileACheckoutIsKept(t *testing.T) {
 	f := newVerifiedFixture(t)
 	b := mustPrepare(t, f.m, "fix-pr-9", repairBranch, f.head)

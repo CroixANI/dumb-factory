@@ -24,6 +24,42 @@ func (c advancingResumeClock) NewTimer(d time.Duration) runner.Timer {
 	return timer
 }
 
+func TestForegroundResumeCompletesExistingReadyJournal(t *testing.T) {
+	f := newResumeExecutionFixture(t, func(t *testing.T, head string) ResumeInput {
+		in := retarget(decisionInputAt(t, store.ReviewPhaseVerdict, store.ReviewVerdictApprove, 1, head))
+		in.History.Comments = nil
+		in.Record.Effects[0].State, in.Record.Effects[0].CommentID = store.ReviewEffectAbsent, ""
+		return in
+	}, "")
+	f.interrupt(t, "ready", f.work.head)
+	if f.record().UnheldReadyAt == nil || f.gh.draft {
+		t.Fatal("expected a pending journal for the Ready PR")
+	}
+	env := startTeleEnv(t, 1, nil)
+	d := New(Options{Config: f.cfg, Owner: "o", Repo: "r", Slots: 1, Once: true, ReviewRecords: f.recs, Telemetry: env.tele, Logger: discardLogger()})
+	target := ResumeTarget{Repo: "o/r", PR: handoffPR, Head: f.work.head}
+	a, err := NewResumeEvidenceAuthorizer(f.cfg, github.NewClient(f.runGH), f.recs, target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := d.runForegroundResume(context.Background(), 1, a, f.work.step)
+	if err != nil || result.Action != ResumeActionPromote || result.Issue != 97 ||
+		!reflect.DeepEqual(f.effects, []string{"comment", "ready"}) {
+		t.Fatalf("foreground journal readback = %+v, %v, effects = %v", result, err, f.effects)
+	}
+	if _, err := f.recs.Load(target.PR); !errors.Is(err, store.ErrReviewRecordMissing) {
+		t.Fatalf("record after foreground readback = %v", err)
+	}
+	runs := env.runs()
+	if len(runs) != 1 || runs[0].Kind != store.KindResume || runs[0].IssueNumber != 97 ||
+		runs[0].Stage != store.StageCompleted || runs[0].Status != store.StatusSucceeded || len(runs[0].Steps) != 0 {
+		t.Fatalf("foreground runs = %+v", runs)
+	}
+	wantResumeEvents(t, env.store(), runs[0].RunID, []store.ResumeEvent{
+		{PR: target.PR, HeadSHA: target.Head, Step: "promote", Round: 1, Reason: "ready"},
+	})
+}
+
 func TestContinuousResumeSharesTraceThroughReviewAndMergeConflict(t *testing.T) {
 	f := newResumeExecutionFixture(t, legacy116Row, needsHumanReviewLabel)
 	env := startTeleEnv(t, 2, nil)
@@ -133,7 +169,7 @@ func TestResumeOutcomeDoesNotPersistRawRefusal(t *testing.T) {
 	tr, event := env.tele.beginResume(req, p, 1, false)
 	raw := "RAW-HARNESS-ERROR /private/checkout"
 	refusal := &ResumeRefusal{Code: ResumeRefusedHeadChanged, Detail: raw, Err: errors.New(raw)}
-	tr.resumeOutcome(event, ResumeResult{Target: p.auth.target}, ResumeFailureReason(refusal))
+	tr.resumeOutcome(event, ResumeResult{Target: p.auth.target}, ResumeFailureReason(refusal), true)
 
 	run := env.runs()[0]
 	if run.Status != store.StatusFailed {
@@ -167,7 +203,11 @@ func wantResumeEvents(t *testing.T, st *store.Store, id string, want []store.Res
 			types = append(types, event.Type)
 		}
 	}
-	if !reflect.DeepEqual(events, want) || !reflect.DeepEqual(types, []string{store.EventResumeAccepted, store.EventResumeOutcome}) {
-		t.Fatalf("resume events = %+v (%v), want %+v", events, types, want)
+	wantTypes := []string{store.EventResumeOutcome}
+	if len(want) == 2 {
+		wantTypes = []string{store.EventResumeAccepted, store.EventResumeOutcome}
+	}
+	if !reflect.DeepEqual(events, want) || !reflect.DeepEqual(types, wantTypes) {
+		t.Fatalf("resume events = %+v (%v), want %+v (%v)", events, types, want, wantTypes)
 	}
 }
