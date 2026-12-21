@@ -1766,6 +1766,18 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 	}
 }
 
+func TestReconcilerWithMissingManagerFailsBeforeReadingChanges(t *testing.T) {
+	m := New(Options{Config: &config.Config{Repo: "o/r"}, Owner: "o", Repo: "r", Logger: discardLogger()})
+	m.ops.changeExists = func(context.Context, string, string) (bool, error) {
+		t.Fatal("archive tree read ran without a worktree manager")
+		return false, nil
+	}
+	if got, err := m.existingChanges(context.Background(), []string{"change"}); len(got) != 0 ||
+		err == nil || !strings.Contains(err.Error(), "archive checks require a worktree manager") {
+		t.Fatalf("active changes = %v, %v; want worktree manager error", got, err)
+	}
+}
+
 func TestReconcilerReadsChangesAtPinnedMain(t *testing.T) {
 	clone, remote := gittest.NewOriginClone(t)
 	old := gittest.Git(t, clone, false, "rev-parse", "HEAD")

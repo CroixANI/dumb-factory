@@ -226,7 +226,7 @@ func TestPrepareUsesPinnedMainAfterRefMoves(t *testing.T) {
 	}
 }
 
-// observedDone signals when the refresh has reached its cancellable lock wait.
+// observedDone signals when an operation reaches its cancellable lock wait.
 type observedDone struct {
 	context.Context
 	waiting chan struct{}
@@ -249,6 +249,95 @@ func receiveRefreshTest[T any](t *testing.T, ch <-chan T) T {
 		t.Fatal("timed out waiting for the Git operation")
 		var zero T
 		return zero
+	}
+}
+
+// holdRefreshLock blocks a refresh in its fetch until test cleanup.
+func holdRefreshLock(t *testing.T, m *WorktreeManager) {
+	t.Helper()
+	entered := make(chan struct{})
+	run := m.runGit
+	m.runGit = func(ctx context.Context, dir string, args ...string) (string, error) {
+		if slices.Equal(args, []string{"fetch", "origin", "main"}) {
+			close(entered)
+			<-ctx.Done()
+			return "", ctx.Err()
+		}
+		return run(ctx, dir, args...)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := m.RefreshMain(ctx, m.repoDir, nil)
+		done <- err
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := receiveRefreshTest(t, done); !errors.Is(err, context.Canceled) {
+			t.Errorf("blocked refresh = %v, want context.Canceled", err)
+		}
+	})
+	receiveRefreshTest(t, entered)
+}
+
+func TestPrepareCancelsWhileRefreshHoldsLock(t *testing.T) {
+	f := newVerifiedFixture(t)
+	const name = "repair"
+	holdRefreshLock(t, f.m)
+	for _, tt := range []struct {
+		name string
+		run  func(context.Context) error
+	}{
+		{"issue", func(ctx context.Context) error {
+			_, err := f.m.Prepare(ctx, 7)
+			return err
+		}},
+		{"named", func(ctx context.Context) error {
+			_, err := f.m.PrepareNamed(ctx, name)
+			return err
+		}},
+		{"branch", func(ctx context.Context) error {
+			_, _, err := f.m.PrepareBranch(ctx, name, repairBranch)
+			return err
+		}},
+		{"verified branch", func(ctx context.Context) error {
+			_, err := f.m.PrepareVerifiedBranch(ctx, name, repairBranch, f.head)
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			waiting := make(chan struct{}, 1)
+			done := make(chan error, 1)
+			go func() { done <- tt.run(observedDone{ctx, waiting}) }()
+			receiveRefreshTest(t, waiting)
+			cancel()
+			if err := receiveRefreshTest(t, done); !errors.Is(err, context.Canceled) {
+				t.Fatalf("prepare = %v, want context.Canceled", err)
+			}
+		})
+	}
+	assertNoPath(t, f.m.WorktreePath(7))
+	assertNoPath(t, f.m.NamedWorktreePath(name))
+	if refExists(t, f.clone, BranchRef(repairBranch)) {
+		t.Fatal("canceled preparation created the local branch")
+	}
+}
+
+func TestUninitializedManagerReturnsError(t *testing.T) {
+	for _, m := range []*WorktreeManager{nil, {}} {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		_, err := m.RefreshMain(ctx, "", nil)
+		cancel()
+		if err == nil || !strings.Contains(err.Error(), "worktree manager is not initialized") {
+			t.Errorf("refresh with manager %p = %v, want initialization error", m, err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- m.Close() }()
+		if err := receiveRefreshTest(t, done); err == nil || !strings.Contains(err.Error(), "worktree manager is not initialized") {
+			t.Errorf("close with manager %p = %v, want initialization error", m, err)
+		}
 	}
 }
 

@@ -7,10 +7,76 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/store"
 )
+
+func TestPreservedFixGuardDeadlineWhileRefreshHoldsLock(t *testing.T) {
+	f := newVerifiedFixture(t)
+	runGit(t, f.clone, "fetch", "origin")
+	runGit(t, f.clone, "switch", "-c", repairBranch, "origin/"+repairBranch)
+	fix := commitIn(t, f.clone, "fix.txt", "fix\n")
+	runGit(t, f.clone, "switch", "main")
+	ref := "refs/dumb-factory/preserved/resume-fix-" + fix
+	runGit(t, f.clone, "update-ref", ref, fix)
+	runGit(t, f.clone, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	ctx := context.Background()
+	plan, err := f.m.PreparePreservedFixPush(ctx, NewChecker(nil), "o/r", repairBranch, f.head, fix, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := store.AcquireRepoLock(t.TempDir(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := owner.Release(); err != nil {
+			t.Error(err)
+		}
+	})
+	records, err := owner.ReviewRecords()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := records.Save(store.ReviewRecord{
+		Repository: "o/r", Issue: 7, PR: 9, Branch: repairBranch, HeadSHA: f.head,
+		Round: 1, MaxRounds: 3, Phase: store.ReviewPhaseFix,
+		Verdict: &store.ReviewVerdict{Verdict: store.ReviewVerdictRequestChanges, Summary: "needs a fix"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.Phase, rec.FixSHA, rec.PreservedFixRef = store.ReviewPhasePush, fix, ref
+	absent := store.ReviewEffect{
+		Key: "push:" + f.head + ":" + fix, Kind: store.ReviewEffectPush, State: store.ReviewEffectAbsent,
+		Round: rec.Round, HeadSHA: f.head, Target: fix,
+	}
+	rec.Effects = []store.ReviewEffect{absent}
+	rec, err = records.Save(rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	holdRefreshLock(t, f.m)
+
+	done := make(chan error, 1)
+	go func() {
+		_, err := records.DispatchPreservedFix(ctx, rec, func() error {
+			readCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			defer cancel()
+			return plan.VerifyLocal(readCtx)
+		}, func() { t.Error("push ran after the guard exceeded its deadline") })
+		done <- err
+	}()
+	if err := receiveRefreshTest(t, done); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("dispatch guard = %v, want context.DeadlineExceeded while refresh is blocked", err)
+	}
+	if got, err := records.Load(rec.PR); err != nil || got.Revision != rec.Revision || !slices.Equal(got.Effects, rec.Effects) {
+		t.Fatalf("guard changed absent intent or held its lock: %+v, %v", got, err)
+	}
+}
 
 func newOfflinePreservedPush(t *testing.T) *PreservedFixPush {
 	t.Helper()

@@ -24,7 +24,7 @@ func (m *WorktreeManager) RefreshMain(ctx context.Context, workDir string, logge
 		logger = slog.Default()
 	}
 	logger.Debug("fetching origin/main", "work_dir", workDir)
-	if err := m.mu.lock(ctx); err != nil {
+	if err := m.lock(ctx); err != nil {
 		return "", fmt.Errorf("git fetch origin main: %w", err)
 	}
 	defer m.mu.Unlock()

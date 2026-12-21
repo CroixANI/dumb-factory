@@ -387,6 +387,20 @@ func TestCleanBehindBranchNeedsNoRepair(t *testing.T) {
 	}
 }
 
+func TestHostRepairerWithMissingManagerFailsBeforeCheckingMerge(t *testing.T) {
+	r := newHostRepairer(nil, "o/r", "/work", gittest.Branch, "test", "", discardLogger(), nil)
+	r.verifyCheckout = func(context.Context, string, string, string) (git.VerifiedCheckout, error) {
+		return git.VerifiedCheckout{Branch: gittest.Branch, HeadSHA: testBaseSHA}, nil
+	}
+	r.check = func(context.Context, string, string, string) (git.MergeCheck, error) {
+		t.Fatal("merge check ran without a worktree manager")
+		return git.MergeCheck{}, nil
+	}
+	if _, err := r.checkOnce(context.Background()); err == nil || !strings.Contains(err.Error(), "worktree manager is not initialized") {
+		t.Fatalf("check = %v, want worktree manager error", err)
+	}
+}
+
 func TestHostRepairerChecksPinnedMain(t *testing.T) {
 	f := gittest.NewTaskFixture(t)
 	remote := t.TempDir()

@@ -33,6 +33,7 @@ const (
 // WorktreeManager owns a per-process runtime root and creates/removes
 // detached git worktrees for individual issues. It serializes host-managed
 // fetches and branch and worktree changes in the shared repository.
+// Construct it with NewWorktreeManager.
 type WorktreeManager struct {
 	repoDir      string
 	runtimeRoot  string
@@ -45,20 +46,22 @@ type WorktreeManager struct {
 	leases map[string]*BranchWorktree
 }
 
-// worktreeMutex serializes repository mutations and allows a refresh to
-// abandon its wait when the caller's context ends.
+// worktreeMutex serializes repository operations with cancellable waits.
 type worktreeMutex chan struct{}
 
 func (mu worktreeMutex) Lock()   { mu <- struct{}{} }
 func (mu worktreeMutex) Unlock() { <-mu }
 
-func (mu worktreeMutex) lock(ctx context.Context) error {
+func (m *WorktreeManager) lock(ctx context.Context) error {
+	if m == nil || m.mu == nil {
+		return errors.New("worktree manager is not initialized")
+	}
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case mu <- struct{}{}:
+	case m.mu <- struct{}{}:
 		if err := ctx.Err(); err != nil {
-			mu.Unlock()
+			m.mu.Unlock()
 			return err
 		}
 		return nil
@@ -147,10 +150,12 @@ func issueWorktreeName(issueNumber int) string {
 // metadata (e.g. left behind by previously crashed processes). It is bounded
 // by hostcmd.CleanupTimeout.
 func (m *WorktreeManager) Prune() error {
+	if err := m.lock(context.Background()); err != nil {
+		return err
+	}
+	defer m.mu.Unlock()
 	ctx, cancel := hostcmd.CleanupContext()
 	defer cancel()
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	return m.pruneLocked(ctx)
 }
 
@@ -174,7 +179,9 @@ func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string
 	if strings.TrimSpace(name) == "" {
 		return "", errors.New("worktree name is empty")
 	}
-	m.mu.Lock()
+	if err := m.lock(ctx); err != nil {
+		return "", err
+	}
 	defer m.mu.Unlock()
 
 	path := m.NamedWorktreePath(name)
@@ -225,11 +232,13 @@ func (m *WorktreeManager) PrepareBranch(ctx context.Context, name, branch string
 	if branch == "" || strings.HasPrefix(branch, "-") {
 		return "", "", fmt.Errorf("invalid branch %q", branch)
 	}
+	if err := m.lock(ctx); err != nil {
+		return "", "", err
+	}
+	defer m.mu.Unlock()
 	if _, err := m.git(ctx, "check-ref-format", "--branch", branch); err != nil {
 		return "", "", fmt.Errorf("check branch name %q: %w", branch, err)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
 
 	path := m.NamedWorktreePath(name)
 	// Before anything is fetched or any ref moves: a kept or leased checkout
@@ -331,10 +340,12 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("worktree name is empty")
 	}
+	if err := m.lock(context.Background()); err != nil {
+		return err
+	}
+	defer m.mu.Unlock()
 	ctx, cancel := hostcmd.CleanupContext()
 	defer cancel()
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	return m.removeLocked(ctx, m.NamedWorktreePath(name))
 }
 
@@ -372,7 +383,9 @@ func (m *WorktreeManager) CloseWithoutPrune() error {
 }
 
 func (m *WorktreeManager) close(prune bool) error {
-	m.mu.Lock()
+	if err := m.lock(context.Background()); err != nil {
+		return err
+	}
 	defer m.mu.Unlock()
 	// The budget starts once the lock is held: another slot's fetch may have
 	// held it for longer than the budget.
