@@ -4,6 +4,7 @@ package jsonwire
 import (
 	"encoding/json"
 	"strings"
+	"unicode"
 )
 
 // UniqueKeys walks a syntactically valid value before map decoding loses
@@ -31,7 +32,7 @@ func UniqueKeys(d *json.Decoder, caseInsensitive bool) bool {
 				return false
 			}
 			if caseInsensitive {
-				name = strings.ToLower(name)
+				name = strings.Map(foldRune, name)
 			}
 			if seen[name] {
 				return false
@@ -44,4 +45,15 @@ func UniqueKeys(d *json.Decoder, caseInsensitive bool) bool {
 	}
 	_, err = d.Token()
 	return err == nil
+}
+
+// SimpleFold visits each member in increasing order and wraps to the minimum.
+func foldRune(r rune) rune {
+	for {
+		next := unicode.SimpleFold(r)
+		if next <= r {
+			return next
+		}
+		r = next
+	}
 }

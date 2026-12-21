@@ -9,10 +9,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -108,6 +110,7 @@ func TestFakePeer(t *testing.T) {
 			}
 			if mode == "denied" {
 				permission(17, "execute", object{"tool": "exec", "cwd": dir, "argv": append(args, "&&", "other")})
+				send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update"}}})
 				gitRead()
 			} else {
 				permission(17, "other", object{"tool": "submit_review", "server": a.Server.Name, "arguments": object{}})
@@ -138,7 +141,16 @@ func TestFakePeer(t *testing.T) {
 			reply(f, object{"stopReason": reason})
 		}
 	}
-	if mode != "ok" && mode != "denied" && mode != "exit" {
+	if mode == "trailing" {
+		// Keep writing past pipe capacity until the client closes its reader.
+		signal.Ignore(syscall.SIGPIPE)
+		for {
+			if err := out.Encode(object{"jsonrpc": "2.0", "id": f.ID, "result": object{}}); err != nil {
+				break
+			}
+		}
+	}
+	if mode != "ok" && mode != "denied" && mode != "exit" && mode != "trailing" {
 		f = receive("session/cancel")
 		check(f.Params, object{"sessionId": "review"})
 		if mode == "timeout" {
@@ -158,9 +170,13 @@ func TestFakePeer(t *testing.T) {
 }
 
 func TestTransport(t *testing.T) {
-	for _, mode := range []string{"ok", "denied", "settings", "malformed", "oversized", "duplicate", "exit", "incomplete", "cancel", "timeout"} {
+	for _, mode := range []string{"ok", "denied", "settings", "malformed", "oversized", "duplicate", "exit", "trailing", "incomplete", "cancel", "timeout"} {
 		t.Run(mode, func(t *testing.T) {
-			a := fixture(t.TempDir())
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := fixture(dir)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			if mode == "timeout" {
@@ -185,7 +201,7 @@ func TestTransport(t *testing.T) {
 				}()
 			}
 			var peer *exec.Cmd
-			err := Run(ctx, a, func(_ context.Context, _ Attempt, args ...string) (*exec.Cmd, error) {
+			err = Run(ctx, a, func(_ context.Context, _ Attempt, args ...string) (*exec.Cmd, error) {
 				if !slices.Equal(args, []string{"acp", "--sandbox"}) {
 					t.Fatal(args)
 				}
@@ -292,5 +308,30 @@ func TestPersistentOptionCannotAuthorizeRead(t *testing.T) {
 	}
 	if err = json.Unmarshal(out.Bytes(), &response); err != nil || response.ID != 42 || response.Result.Outcome.Outcome != "cancelled" || response.Result.Outcome.OptionID != "" {
 		t.Fatalf("unexpected decision %s (%v)", out.Bytes(), err)
+	}
+}
+
+func TestReadFileSymlinks(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.go"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "a.go"), filepath.Join(root, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	c := client{Attempt: fixture(alias)}
+	c.Paths["link.go"] = true
+	for path, allowed := range map[string]bool{"a.go": true, "link.go": false} {
+		raw, err := json.Marshal(object{"tool": "read_file", "cwd": alias, "path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.permitted(toolCall{Kind: "read", RawInput: raw}) != allowed {
+			t.Errorf("read_file(%q) want allowed=%t", path, allowed)
+		}
 	}
 }

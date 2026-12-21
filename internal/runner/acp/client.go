@@ -53,6 +53,8 @@ type Attempt struct {
 // Implementations must verify read-only mounts, tool/network and private-data
 // isolation, disable inherited servers and helpers, and contain descendants for
 // the lifetime of the peer. An unqualified platform must return an error.
+// Run owns session cancellation and the shutdown deadline. The command should
+// let Run send session/cancel before terminating the peer on context cancellation.
 type Sandbox func(context.Context, Attempt, ...string) (*exec.Cmd, error)
 
 // Run completes only the transport turn. A caller must separately validate the
@@ -105,8 +107,11 @@ func Run(parent context.Context, a Attempt, sandbox Sandbox) error {
 	}
 	c := client{Attempt: a, input: input, frames: make(chan frame), ctx: ctx}
 	stopped := make(chan struct{})
-	defer close(stopped)
-	go readFrames(output, c.frames, stopped)
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		readFrames(output, c.frames, stopped)
+	}()
 	// The supervisor also bounds writes if a peer stops consuming its stdin.
 	kill := func() {
 		_ = cmd.Process.Kill()
@@ -142,6 +147,9 @@ func Run(parent context.Context, a Attempt, sandbox Sandbox) error {
 			turnErr = errors.New("unexpected ACP output after end_turn")
 		}
 	}
+	close(stopped)
+	_ = output.Close()
+	<-readerDone
 	waitErr := cmd.Wait()
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -206,7 +214,13 @@ func (c *client) finishPermissions() {
 		case <-c.ctx.Done():
 			return
 		case f := <-c.frames:
-			if f.err != nil || f.Method != "session/request_permission" || f.Result != nil || f.Error != nil {
+			if f.err != nil {
+				return
+			}
+			if f.Method == "session/update" && c.validateUpdate(f) == nil {
+				continue
+			}
+			if f.Method != "session/request_permission" || f.Result != nil || f.Error != nil {
 				return
 			}
 			if err := c.permission(f); err != nil && !errors.Is(err, errDenied) {
@@ -252,23 +266,30 @@ func (c *client) call(method string, params object, result any) error {
 				if err := c.permission(f); err != nil {
 					return err
 				}
-			case f.Method == "session/update" && f.ID == nil && f.Result == nil && f.Error == nil:
-				var p struct {
-					SessionID string
-					Update    struct{ SessionUpdate string }
-				}
-				if json.Unmarshal(f.Params, &p) != nil || c.session == "" || p.SessionID != c.session {
-					return errors.New("invalid ACP update")
-				}
-				switch p.Update.SessionUpdate {
-				case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "usage_update":
-				default:
-					return errors.New("unexpected ACP session update")
+			case f.Method == "session/update":
+				if err := c.validateUpdate(f); err != nil {
+					return err
 				}
 			default:
 				return errors.New("unexpected ACP method")
 			}
 		}
+	}
+}
+
+func (c *client) validateUpdate(f frame) error {
+	var p struct {
+		SessionID string
+		Update    struct{ SessionUpdate string }
+	}
+	if f.ID != nil || f.Result != nil || f.Error != nil || json.Unmarshal(f.Params, &p) != nil || c.session == "" || p.SessionID != c.session {
+		return errors.New("invalid ACP update")
+	}
+	switch p.Update.SessionUpdate {
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "usage_update":
+		return nil
+	default:
+		return errors.New("unexpected ACP session update")
 	}
 }
 

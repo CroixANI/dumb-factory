@@ -88,7 +88,11 @@ func (c *client) permitted(t toolCall) bool {
 		if !exactInput(t.RawInput, &p) || p.Tool != "read_file" || p.Cwd != c.Dir || !c.literalPath(p.Path) {
 			return false
 		}
-		path := filepath.Join(c.Dir, filepath.FromSlash(p.Path))
+		root, err := filepath.EvalSymlinks(c.Dir)
+		if err != nil {
+			return false
+		}
+		path := filepath.Join(root, filepath.FromSlash(p.Path))
 		actual, err := filepath.EvalSymlinks(path)
 		if err != nil || actual != path {
 			return false
