@@ -766,7 +766,9 @@ type prWrites struct {
 	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
 }
 
-var hostPRWrites = prWrites{snapshot: github.FetchPRSnapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf}
+func hostPRWrites() prWrites {
+	return prWrites{snapshot: github.FetchPRSnapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf}
+}
 
 // escalate reports reason on prURL only while check admits the PR: before the
 // comment and, separately, right before the label is attached. It returns
@@ -809,13 +811,13 @@ func (w prWrites) admission(repo, prURL string, admit func(github.PRSnapshot) bo
 
 // reportConflictWithAdmission escalates a confirmed conflict that admit still
 // accepts on a fresh snapshot before each write.
-func reportConflictWithAdmission(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
+func (w prWrites) reportConflictWithAdmission(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
 	admit func(github.PRSnapshot) bool,
 ) bool {
-	check := hostPRWrites.admission(repo, prURL, func(snap github.PRSnapshot) bool {
+	check := w.admission(repo, prURL, func(snap github.PRSnapshot) bool {
 		return snap.Conflicting() && admit(snap)
 	})
-	return hostPRWrites.escalate(ctx, logger, repo, prURL, reason, check)
+	return w.escalate(ctx, logger, repo, prURL, reason, check)
 }
 
 // conflictReporter reports whether an escalation was attempted. A skipped

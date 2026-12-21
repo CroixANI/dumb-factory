@@ -35,10 +35,11 @@ const (
 // fetches and branch and worktree changes in the shared repository.
 // Construct it with NewWorktreeManager.
 type WorktreeManager struct {
-	repoDir      string
-	runtimeRoot  string
-	worktreesDir string
-	runGit       Runner
+	repoDir        string
+	runtimeRoot    string
+	worktreesDir   string
+	runGit         Runner
+	cleanupContext func() (context.Context, context.CancelFunc)
 
 	mu worktreeMutex
 	// leases holds every verified branch worktree that is active or retained
@@ -114,11 +115,12 @@ func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid
 	}
 
 	return &WorktreeManager{
-		repoDir:      absRepo,
-		runtimeRoot:  root,
-		worktreesDir: worktrees,
-		runGit:       hostcmd.Git,
-		mu:           make(worktreeMutex, 1),
+		repoDir:        absRepo,
+		runtimeRoot:    root,
+		worktreesDir:   worktrees,
+		runGit:         hostcmd.Git,
+		cleanupContext: hostcmd.CleanupContext,
+		mu:             make(worktreeMutex, 1),
 	}, nil
 }
 
@@ -389,7 +391,7 @@ func (m *WorktreeManager) close(prune bool) error {
 	defer m.mu.Unlock()
 	// The budget starts once the lock is held: another slot's fetch may have
 	// held it for longer than the budget.
-	ctx, cancel := newCleanupContext()
+	ctx, cancel := m.cleanupContext()
 	defer cancel()
 
 	var errs []error

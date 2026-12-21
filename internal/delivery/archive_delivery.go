@@ -135,7 +135,7 @@ func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string
 	// A recovered PR needs agent attribution on every fresh read; one repaired
 	// earlier also keeps the labels that proved it.
 	publication := publishedPR{repo: repo, url: pr.URL, branch: pr.Branch, recoveredLabels: recoveredLabels}
-	return reportConflictWithAdmission(ctx, logger, repo, pr.URL, reason, func(snap github.PRSnapshot) bool {
+	return hostPRWrites().reportConflictWithAdmission(ctx, logger, repo, pr.URL, reason, func(snap github.PRSnapshot) bool {
 		return verifyArchiveSnapshot(pr, snap, head) == nil && publication.admit(snap, head) == nil &&
 			archiveRepairEligible(pr, snap)
 	})

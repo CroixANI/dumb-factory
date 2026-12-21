@@ -35,19 +35,20 @@ exit 0
 `, spawn, goFile, payload)
 }
 
-// injectSuccessfulCancel makes the cancellation of every harness command report
-// success without killing anything and release the fake harness, so the process
-// exits 0 by itself after the context ended: the exit that races a successful
-// cancellation.
-func injectSuccessfulCancel(t *testing.T, goFile string) {
-	t.Helper()
-	old := newHarnessCommand
-	newHarnessCommand = func(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
-		cmd := harnessCommand(ctx, inv, prompt, workDir)
+func harnessCommandWithShortWait(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
+	cmd := harnessCommand(ctx, inv, prompt, workDir)
+	cmd.WaitDelay = 200 * time.Millisecond
+	return cmd
+}
+
+// successfulCancelCommand lets the subprocess exit normally after Cancel
+// reports success. The release file belongs to this invocation.
+func successfulCancelCommand(goFile string) harnessCommandFactory {
+	return func(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
+		cmd := harnessCommandWithShortWait(ctx, inv, prompt, workDir)
 		cmd.Cancel = func() error { return os.WriteFile(goFile, nil, 0o600) }
 		return cmd
 	}
-	t.Cleanup(func() { newHarnessCommand = old })
 }
 
 // TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain runs the
@@ -58,18 +59,17 @@ func injectSuccessfulCancel(t *testing.T, goFile string) {
 // forced close, so neither a result nor a quota may pass as complete.
 func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testing.T) {
 	skipWithoutShell(t)
-	old := harnessWaitDelay
-	harnessWaitDelay = 200 * time.Millisecond
-	t.Cleanup(func() { harnessWaitDelay = old })
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	for _, role := range []string{"coder", "reviewer"} {
 		for _, quota := range []bool{false, true} {
 			for _, child := range []bool{false, true} {
+				role, quota, child := role, quota, child
 				t.Run(fmt.Sprintf("%s/quota=%t/child=%t", role, quota, child), func(t *testing.T) {
 					dir := t.TempDir()
 					goFile, pidFile := filepath.Join(dir, "go"), filepath.Join(dir, "child.pid")
-					injectSuccessfulCancel(t, goFile)
+					execution := harnessExecution{command: successfulCancelCommand(goFile)}
+					t.Parallel()
 					payload := coderSuccessJSON
 					switch {
 					case quota:
@@ -87,12 +87,7 @@ func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testin
 					ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 					defer cancel()
 					progress := func(Progress) { cancel() }
-					var err error
-					if role == "coder" {
-						_, err = (&SubprocessCoder{Provider: ProviderClaude, Binary: binary, Logger: logger, SuppressStderr: true, OnProgress: progress}).Run(ctx, "prompt", dir)
-					} else {
-						_, err = (&SubprocessReviewer{Provider: ProviderClaude, Binary: binary, Logger: logger, SuppressStderr: true, OnProgress: progress}).Review(ctx, "prompt", dir)
-					}
+					err := runTestHarness(ctx, role, binary, dir, logger, progress, execution)
 					if !errors.Is(ctx.Err(), context.Canceled) {
 						t.Fatalf("context = %v, want the cancellation that raced the exit", ctx.Err())
 					}

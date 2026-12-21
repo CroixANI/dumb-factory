@@ -13,6 +13,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 const (
@@ -1208,19 +1210,18 @@ func TestPrepareVerifiedBranchFindsABranchInTheMiddleOfAnOperation(t *testing.T)
 }
 
 func TestCleanupBudgetStartsAfterTheLockIsHeld(t *testing.T) {
-	f := newVerifiedFixture(t)
-	orig := newCleanupContext
-	t.Cleanup(func() { newCleanupContext = orig })
-
 	t.Run("budget is created under the lock", func(t *testing.T) {
-		newCleanupContext = func() (context.Context, context.CancelFunc) {
+		f := newVerifiedFixture(t)
+		calls := 0
+		f.m.cleanupContext = func() (context.Context, context.CancelFunc) {
+			calls++
 			select {
 			case f.m.mu <- struct{}{}:
 				f.m.mu.Unlock()
 				t.Error("cleanup budget started before the lock was held")
 			default:
 			}
-			return orig()
+			return hostcmd.CleanupContext()
 		}
 		b := mustPrepare(t, f.m, "one", repairBranch, f.head)
 		if _, err := b.Release(); err != nil {
@@ -1229,10 +1230,14 @@ func TestCleanupBudgetStartsAfterTheLockIsHeld(t *testing.T) {
 		if err := f.m.Close(); err != nil {
 			t.Fatal(err)
 		}
+		if calls != 2 {
+			t.Errorf("cleanup budgets = %d, want one each for Release and Close", calls)
+		}
 	})
 
 	t.Run("a long wait for the lock does not spend it", func(t *testing.T) {
-		newCleanupContext = func() (context.Context, context.CancelFunc) {
+		f := newVerifiedFixture(t)
+		f.m.cleanupContext = func() (context.Context, context.CancelFunc) {
 			return context.WithTimeout(context.Background(), 2*time.Second)
 		}
 		b := mustPrepare(t, f.m, "two", repairBranch, f.head)
@@ -1654,18 +1659,15 @@ func TestPrepareBranchNeverAdvancesALeasedBranchInADetachedRebase(t *testing.T) 
 
 // useCleanupContexts makes the first cleanup budget come from first and the
 // later ones from the real function.
-func useCleanupContexts(t *testing.T, first func() (context.Context, context.CancelFunc)) {
-	t.Helper()
-	orig := newCleanupContext
+func useCleanupContexts(m *WorktreeManager, first func() (context.Context, context.CancelFunc)) {
 	calls := 0
-	newCleanupContext = func() (context.Context, context.CancelFunc) {
+	m.cleanupContext = func() (context.Context, context.CancelFunc) {
 		calls++
 		if calls == 1 {
 			return first()
 		}
-		return orig()
+		return hostcmd.CleanupContext()
 	}
-	t.Cleanup(func() { newCleanupContext = orig })
 }
 
 func TestReleaseRestoresItsLockWhenTheRemovalIsCanceled(t *testing.T) {
@@ -1687,7 +1689,7 @@ fi`
 		installRawGitWrapper(t, script)
 		signalCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 		t.Cleanup(stop)
-		useCleanupContexts(t, func() (context.Context, context.CancelFunc) {
+		useCleanupContexts(f.m, func() (context.Context, context.CancelFunc) {
 			return context.WithTimeout(signalCtx, 20*time.Second)
 		})
 		return f, b

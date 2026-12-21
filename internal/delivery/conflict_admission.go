@@ -14,10 +14,10 @@ import (
 
 // reportExternalConflict reports an external change at the observed head. A
 // non-nil labels pins the attribution of a recovered PR.
-func reportExternalConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, number int, branch, head string,
+func (w prWrites) reportExternalConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, number int, branch, head string,
 	labels map[string]struct{},
 ) bool {
-	return reportConflictWithAdmission(ctx, logger, repo, prURL, conflictUnsafe, func(snap github.PRSnapshot) bool {
+	return w.reportConflictWithAdmission(ctx, logger, repo, prURL, conflictUnsafe, func(snap github.PRSnapshot) bool {
 		current, eligible := readyRepairLabels(snap)
 		return eligible && !automationHeld(snap) && strings.EqualFold(snap.HeadSHA, head) &&
 			(labels == nil || maps.Equal(current, labels)) &&

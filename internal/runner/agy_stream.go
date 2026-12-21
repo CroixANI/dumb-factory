@@ -45,11 +45,11 @@ type agyDecoder struct {
 	progress *progressEmitter
 	// allowLegacy accepts output without any stream event as a whole JSON
 	// envelope (inline prompts with older or custom binaries).
-	allowLegacy bool
-	final       json.RawMessage
-	sawEvent    bool
-	oversize    bool
-	err         error
+	allowLegacy   bool
+	final         json.RawMessage
+	sawEvent      bool
+	exceededLimit int
+	err           error
 }
 
 func (d *agyDecoder) fail(err error) {
@@ -107,22 +107,22 @@ func firstJSONString(values ...json.RawMessage) string {
 	return ""
 }
 
-func (d *agyDecoder) oversized() {
-	d.oversize = true
+func (d *agyDecoder) oversized(limit int) {
+	d.exceededLimit = limit
 	if d.final != nil {
 		d.fail(errors.New("unexpected event after agy result"))
 	}
 }
 
 func (d *agyDecoder) result() ([]byte, bool, error) {
-	if !d.sawEvent && !d.oversize && d.allowLegacy {
+	if !d.sawEvent && d.exceededLimit == 0 && d.allowLegacy {
 		return nil, true, nil
 	}
 	if d.err != nil {
 		return nil, false, d.err
 	}
 	if d.final == nil {
-		return nil, false, missingResultErr("agy", d.oversize)
+		return nil, false, missingResultErr("agy", d.exceededLimit)
 	}
 	var meta struct {
 		Status string            `json:"status"`

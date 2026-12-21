@@ -518,11 +518,11 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 // reconcilerReport adapts escalations of idle reconciliation. An external
 // change is reported at the head the reconciler observed. The attribution seen
 // with the conflict stays pinned for each write.
-func reconcilerReport(logger *slog.Logger, repo string, recovered conflictReporter) func(context.Context, github.PRSnapshot, escalationReason, bool) bool {
+func reconcilerReport(logger *slog.Logger, repo string, recovered conflictReporter, writes prWrites) func(context.Context, github.PRSnapshot, escalationReason, bool) bool {
 	return func(ctx context.Context, snap github.PRSnapshot, reason escalationReason, external bool) bool {
 		labels, _ := idleRepairLabels(snap.Labels)
 		if external {
-			return reportExternalConflict(ctx, logger, repo, snap.URL, snap.Number, snap.HeadRefName, snap.HeadSHA, labels)
+			return writes.reportExternalConflict(ctx, logger, repo, snap.URL, snap.Number, snap.HeadRefName, snap.HeadSHA, labels)
 		}
 		pr := publishedPR{repo: repo, url: snap.URL, branch: snap.HeadRefName, recoveredLabels: labels}
 		return recovered(ctx, pr, snap.HeadSHA, reason)

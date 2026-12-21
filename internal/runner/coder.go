@@ -87,6 +87,8 @@ type SubprocessCoder struct {
 	// OnProgress, when set, receives bounded live progress updates decoded
 	// from the harness stream. It must return quickly.
 	OnProgress ProgressFunc
+
+	execution harnessExecution
 }
 
 func (s *SubprocessCoder) settings() config.AgentConfig {
@@ -175,6 +177,7 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		suppressStderr: s.SuppressStderr,
 		logger:         logger,
 		progress:       s.OnProgress,
+		execution:      s.execution,
 	})
 
 	resp, parseErr := parseHarnessOutput(run, ParseCoderOutput)

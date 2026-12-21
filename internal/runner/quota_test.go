@@ -363,14 +363,14 @@ func fakeClaudeLimitScriptWithChild(resetAt time.Time, pidFile string) string {
 // successful exit as ErrWaitDelay), and an ordinary quota exit does not.
 func TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes(t *testing.T) {
 	skipWithoutShell(t)
-	old := harnessWaitDelay
-	harnessWaitDelay = 200 * time.Millisecond
-	t.Cleanup(func() { harnessWaitDelay = old })
+	execution := harnessExecution{command: harnessCommandWithShortWait}
 	resetAt := time.Now().Add(2 * time.Hour).Truncate(time.Second)
 
 	for _, role := range []string{"coder", "reviewer"} {
 		for _, child := range []bool{false, true} {
+			role, child := role, child
 			t.Run(fmt.Sprintf("%s/child=%t", role, child), func(t *testing.T) {
+				t.Parallel()
 				dir := t.TempDir()
 				pidFile := filepath.Join(dir, "child.pid")
 				body := fakeClaudeLimitScript(resetAt)
@@ -383,7 +383,7 @@ func TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes(t *testing.T)
 					})
 				}
 				script := writeFakeBinary(t, dir, "fake-claude.sh", body)
-				err := runTestHarness(context.Background(), role, script, dir, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+				err := runTestHarness(context.Background(), role, script, dir, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, execution)
 				qe, ok := AsQuotaError(err)
 				if !ok || !qe.ResetAt.Equal(resetAt) {
 					t.Fatalf("err = %v, want the usual quota error", err)

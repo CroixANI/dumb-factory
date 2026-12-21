@@ -38,10 +38,6 @@ var (
 	ErrCommitsPreserved = errors.New("unpublished commits preserved under a local ref")
 )
 
-// newCleanupContext starts the bounded budget of a cleanup. It is a variable
-// so tests can observe when it is called.
-var newCleanupContext = hostcmd.CleanupContext
-
 // preservedRefPrefix is the namespace of local refs that keep commits not
 // published to origin reachable after their worktree is gone. The host never
 // deletes them.
@@ -371,7 +367,7 @@ func (b *BranchWorktree) Release() (preservedRef string, err error) {
 	defer b.m.mu.Unlock()
 	// The budget starts once the lock is held: another slot's fetch may have
 	// held it for longer than the budget.
-	ctx, cancel := newCleanupContext()
+	ctx, cancel := b.m.cleanupContext()
 	defer cancel()
 	return b.releaseLocked(ctx)
 }
@@ -402,7 +398,7 @@ func (b *BranchWorktree) Retain(reason string) *RetainedError {
 // saving commits that appeared in it (a hook may commit), so the caller's error
 // never hides them. The caller must hold m.mu.
 func (b *BranchWorktree) settleLocked() error {
-	ctx, cancel := newCleanupContext()
+	ctx, cancel := b.m.cleanupContext()
 	defer cancel()
 	return b.settleIn(ctx)
 }
@@ -423,7 +419,7 @@ func (b *BranchWorktree) settleIn(ctx context.Context) error {
 // returns nil only when nothing exists at the path and git registers nothing
 // there. The caller must hold m.mu.
 func (b *BranchWorktree) settleFailedAddLocked() error {
-	ctx, cancel := newCleanupContext()
+	ctx, cancel := b.m.cleanupContext()
 	defer cancel()
 
 	list, err := b.m.git(ctx, "worktree", "list", "--porcelain")
@@ -941,7 +937,7 @@ func (b *BranchWorktree) settleFailureLocked(head, reason string, cause error) (
 // attempt's, locked or not: a failed read, a missing marker or a replacement
 // all give reconUnproven. The caller must hold m.mu.
 func (b *BranchWorktree) reconcileLocked() (reconcileState, error) {
-	ctx, cancel := newCleanupContext()
+	ctx, cancel := b.m.cleanupContext()
 	defer cancel()
 	list, err := b.m.git(ctx, "worktree", "list", "--porcelain")
 	if err != nil {

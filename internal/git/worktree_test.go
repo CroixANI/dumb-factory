@@ -99,6 +99,45 @@ func newTestManager(t *testing.T, repoDir string) *WorktreeManager {
 	return m
 }
 
+func TestWorktreeManagersUseIndependentCleanupContexts(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		want error
+	}{
+		{"live", nil},
+		{"canceled", context.Canceled},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestManager(t, t.TempDir())
+			cleanupCtx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			if tc.want != nil {
+				cancel()
+			}
+			m.cleanupContext = func() (context.Context, context.CancelFunc) {
+				return cleanupCtx, cancel
+			}
+			prunes := 0
+			m.runGit = func(ctx context.Context, dir string, args ...string) (string, error) {
+				if ctx != cleanupCtx || dir != m.repoDir || strings.Join(args, " ") != "worktree prune" {
+					t.Errorf("unexpected cleanup context or command in %q: %v", dir, args)
+				}
+				prunes++
+				return "", ctx.Err()
+			}
+			t.Parallel()
+
+			if err := m.Close(); !errors.Is(err, tc.want) {
+				t.Fatalf("Close = %v, want %v", err, tc.want)
+			}
+			if prunes != 1 {
+				t.Errorf("worktree prune calls = %d, want 1", prunes)
+			}
+		})
+	}
+}
+
 func TestNewWorktreeManagerLayout(t *testing.T) {
 	base := t.TempDir()
 	now := time.Date(2026, 12, 16, 9, 8, 7, 0, time.UTC)
