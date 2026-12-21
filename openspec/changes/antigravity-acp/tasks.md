@@ -4,7 +4,7 @@ Each task is one PR with offline unit tests and the AGENTS.md checks (empty `gof
 
 ## 1. Reproduce and bound the problem
 
-- [ ] 1.1 Add generated fixtures around the argv thresholds, 1 MiB and 1.25 MiB. Distinguish collection, spawn, stdin, CLI rejection and context errors. Place known findings in the last hunk and across files. Record the headless baseline.
+- [x] 1.1 Add generated fixtures around the argv thresholds, 1 MiB and 1.25 MiB. Distinguish collection, spawn, stdin, CLI rejection and context errors. Place known findings in the last hunk and across files. Record the headless baseline.
 - [ ] 1.2 After 1.1, prepare a short assignment, trusted ACP review instructions and pinned change inventory before the legacy prompt builder. Test large patches, local requirements, unsafe paths, deletions, skipped files, partial reads and stale revisions.
 - [ ] 1.3 After 1.1, build a sandboxed ACP client against a fake stdio peer. Test initialization, scoped MCP, settings, simultaneous permission requests, allow-once Git reads, rejection of compound commands, denials, cancellation, stderr pressure, malformed frames, end_turn, timeout and process cleanup.
 
