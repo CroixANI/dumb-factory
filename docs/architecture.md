@@ -48,6 +48,7 @@ sequenceDiagram
     participant G as GitHub
     participant C as Coder
     participant R as Reviewer
+    participant M as MCP child
     S->>G: Read open PR claims and eligible issues
     S->>S: Reserve the issue and slot
     S->>D: Dispatch the worker
@@ -67,8 +68,23 @@ sequenceDiagram
     opt Reviewer configured
         loop Until Ready or a stop within the review budget
             D->>D: Check conflicts and verify the Draft head
-            D->>R: Review the verified Draft head
-            R-->>D: Return verdict and findings
+            alt Headless review (default transport)
+                D->>R: Review the verified Draft head
+                R-->>D: Return verdict and findings
+            else Antigravity ACP review adapter
+                D->>R: Register attempt-scoped MCP server and send assignment over ACP
+                R->>M: Launch child and call submit_review over stdio
+                M->>M: Atomically publish one private result
+                M-->>R: Acknowledge submission
+                R-->>D: Finish turn and shut down
+                opt Clean turn and child shutdown
+                    D->>D: Read and validate the bound result
+                end
+                D->>D: Clean up owned attempt state
+                break Failed turn, invalid or missing result, or cleanup error
+                    D->>D: Stop review before GitHub publication
+                end
+            end
             D->>G: Recheck the reviewed head
             D->>G: Post the review comment
             alt Changes requested and another round remains
@@ -100,6 +116,8 @@ sequenceDiagram
     D-->>S: Return the worker outcome
 ```
 
+For the two MCP request sequences and the conditions for accepting a submission, see the [MCP review attempt lifecycle](operations.md#mcp-review-attempt-lifecycle).
+
 The slot stays occupied through merge monitoring. A handoff or a failure can end the worker earlier. On `SIGINT` or `SIGTERM`, the scheduler cancels work and drains the mailbox and workers. The root then stops the live dashboard, drains telemetry, cleans up the runtime directory and releases repository ownership. The lock stays held if the telemetry writer is still draining. See [shutdown tests](../shutdown_lock_test.go).
 
 ## Automated PR Review
@@ -120,7 +138,7 @@ Use this guidance when you choose explicit settings. The entries are examples fr
 |---|---|---|---|
 | Routine issue work | `coder` | `codex` / `gpt-5.4` / `medium` | Start with a setting that passes the repository checks on a representative small issue. [Codex configuration example](tool-setup.md#nested-coder-and-reviewer-configuration) |
 | Work across several components | `coder` | `claude` / `sonnet` / `high` | Try higher effort when the task needs more analysis. Check elapsed time and the resulting diff before using it for a full queue. [Claude configuration example](tool-setup.md#nested-coder-and-reviewer-configuration) |
-| Independent PR review | `reviewer` | `claude` / `sonnet` / `medium` | Test the reviewer on a PR with a known defect. Use the role's own settings and round budget. [Repository worker example](roadmap.md#worker-settings-for-this-repositorys-007-release-run) |
+| Independent PR review | `reviewer` | `claude` / `sonnet` / `medium` | Test the reviewer on a PR with a known defect. Use the role's own settings and round budget. [Repository worker example](roadmap.md#running-the-release) |
 | Antigravity in either role | `coder` or `reviewer` | `antigravity` / `gemini-4-neon` / `high` | Verify the role's headless result. For review, test with a representative diff and referenced specs. [Antigravity configuration examples](tool-setup.md#nested-coder-and-reviewer-configuration) |
 
 The coder settings also apply to review fixes, conflict repairs and archive runs. Check the effective settings in the startup log before dispatch. Compare task duration, reported usage, review rounds and manual interventions when you change settings. See [coder role support](../openspec/specs/multi-harness-coder/spec.md) and [reviewer role support](../openspec/specs/automated-pr-review/spec.md).
