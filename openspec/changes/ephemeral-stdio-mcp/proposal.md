@@ -2,25 +2,24 @@
 
 ## Why
 
-Today the Developer can finish a commit but lose the handoff because the CLI wraps its answer in prose or a provider-specific envelope. A typed tool call gives the host a single result contract while keeping progress, diagnostics and the human decision to merge separate.
+A harness can finish its work yet lose the result in free-form output. The factory needs one validated local handoff per attempt, independent of how it sends the task or receives progress.
 
 ## What Changes
 
-- Add `dumb-factory mcp --issue <N>` to the Go binary. Each harness launches its own stdio child with exactly one tool, `submit_result`. Normal invocation continues to poll GitHub.
-- **BREAKING** For Claude and Antigravity issue coding, review fixes and issue conflict repairs, require a valid submission and successful execution. A plausible answer on stdout cannot rescue a missing submission. Keep non-interactive CLI invocation, existing CLI logins and bounded streaming.
-- Isolate each issue run in a uniquely named disposable worktree. Give every invocation fresh MCP configuration and a single-use `.dumb-factory-result.json`. Remove both before checking the checkout or publishing.
-- Reuse provider quota handling, publication checks and review budgets. Preserve Codex, read-only reviewers and milestone archive workflows on their existing transports.
-- Leave the release unassigned. Integrate after the streaming and quota contracts planned in 0.0.6. No global installation, new authentication, persistent daemon or listening port.
+- Add a small stdio child in the existing Go binary. Each invocation exposes exactly one role-specific submission tool.
+- Deliver the channel and `submit_review` for the [opt-in Antigravity ACP reviewer](../antigravity-acp/proposal.md) in 0.0.7. That change owns large review inputs and session control.
+- Define and test the `submit_result` contract for the subsequent ACP coder. Keep current headless roles, archive behavior and default transports unchanged.
+- Store temporary configuration and results in a private runtime directory per attempt. Leave worktree allocation and cleanup to the existing manager.
 
 ## Capabilities
 
 ### New Capabilities
-- `stdio-result-handoff` — MCP lifecycle, typed submission, ephemeral configuration and safe result consumption.
+- `stdio-result-handoff` — dual MCP discovery, typed submission and validated consumption.
 
 ### Modified Capabilities
-- `multi-harness-coder` — choose the result transport by provider and workflow, preserve domain validation and classify execution failures before accepting a result.
-- `runtime-workspace` — uniquely identify issue worktrees and separate invocation cleanup from issue cleanup.
+- `runtime-workspace` — isolate temporary result state from checkout and durable history.
+- `multi-harness-coder` — protect existing result contracts when the reviewer uses MCP.
 
 ## Impact
 
-Affects CLI routing, `internal/runner`, `internal/git`, issue prompts and skills, repair wiring, tests and operator docs. Keep Go stdlib only. CLI versions must demonstrate unattended tool discovery and invocation before enabling the new path. No production changes or release assignments in this proposal.
+Affects child dispatch, runner validation, runtime storage and adapter tests. No provider SDK, new login, global config edits, daemon or network listener. Enabling a role requires a separate integration and verified unattended operation.

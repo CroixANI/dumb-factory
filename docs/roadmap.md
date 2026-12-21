@@ -1,6 +1,29 @@
 # dumb-factory Roadmap
 
-This document tracks the release history and planned release order after **`release/0.0.6`**, linking milestones to their OpenSpec change specifications.
+This document owns the release order and public summaries. [Agent runtime direction](agent-runtime.md) explains the migration. OpenSpec defines acceptance criteria for individual changes.
+
+## Public roadmap
+
+Only released features are available today. Later targets can move as we validate each integration.
+
+<!-- public-roadmap:start -->
+| Target | Status | What users gain |
+| --- | --- | --- |
+| 0.0.6 | Released | Follow live progress, token usage, costs and provider pauses in a local dashboard. |
+| 0.0.7 | Next | Review large pull requests with Antigravity and keep incomplete reviews in Draft. |
+| 0.0.8 | Planned | Let Antigravity continue coding through review fixes in a managed session. |
+| 0.0.9 | Planned | Start independent work while completed PRs wait for human review. |
+| 0.0.10 | Planned | Run Codex sessions with structured progress and token accounting. |
+| 0.0.11 | Planned | Track Claude Code sessions and tool activity through hooks. |
+| 0.0.12 | Planned | Reuse workspaces and dependency caches safely across tasks. |
+| 0.0.13 | Planned | Use built-in skills and assign models and effort to individual tasks. |
+| 0.0.14 | Planned | Trace agent work and compare instruction versions. |
+| 0.1.0 | Planned | Define workflows with agent roles, automated steps and human approval gates. |
+| 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. |
+| 0.2.0 | Planned | Update the factory with release verification and a configurable waiting period. |
+<!-- public-roadmap:end -->
+
+The website can extract the table between the public-roadmap markers at build time from a pinned revision of this file. Keep the three columns stable. Localize by target and link back here. Update the table and technical plan in the same PR when priorities change. Promote a target to Released only after tagging it.
 
 > **Important:** Milestones and GitHub Issues are created **one release at a time** (not in bulk) so `dumb-factory` stays focused on a single active release.
 
@@ -34,47 +57,81 @@ Released at tag `release/0.0.6` (commit `14b8043`).
 
 All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
 
-### 1. `release/0.0.7` — Persistent Slot Worktrees for Large Repos *(Idea 9)*
-- **OpenSpec:** [openspec/changes/persistent-slot-worktrees/](../openspec/changes/persistent-slot-worktrees/proposal.md)
-- **Scope:**
-  - `worktree_mode: "persistent" | "ephemeral"` (default `"persistent"`) under `<UserCacheDir>/dumb-factory/<owner>/<repo>/slots/slot-<S>/`.
-  - Deterministic hard reset/clean between tasks with opt-in `worktree_keep_paths` to preserve heavy build/dependency caches (`node_modules`, `.venv`, etc.).
-- Requires repository locking from `0.0.6`.
+#### Documentation for harness changes
 
-#### Worker settings for this repository’s 0.0.7 release run
+Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
 
-Before starting the factory or marking the first tasks `agent:ready`, verify the following settings for the full release.
+### 0.0.7 — Large Antigravity reviews and reliable results
 
-- [ ] Use Antigravity (`agy`) as coder with model `gemini-4-neon-high` and effort `high`.
-- [ ] Use Claude (`claude`) as reviewer with model `sonnet`, effort `medium` and `max_rounds: 3`.
-- [ ] Check that any explicit binary paths match the new roles and confirm the effective settings in the startup log before dispatch.
+- Start with the [local review experiment](agy-acp-review-experiment.md). Distinguish the argument threshold, the factory's 1 MiB review limit and provider rejection. Test a defect after the first MiB and a cross-file defect.
+- [Antigravity ACP review](../openspec/changes/antigravity-acp/proposal.md) uses a short assignment and local Git and file reads. Verify permissions, inspection coverage and one verdict per pinned revision, including resume.
+- [Ephemeral stdio MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) returns typed results outside the checkout. Land the child before integrating ACP verdicts. Keep existing transports as defaults.
+- Qualify the opt-in reviewer with an actual model call on disposable fixtures before recommending it. Keep the PR in Draft if the agent skips required changes or ends without submitting.
 
-After the release, compare tokens by provider per completed task, task duration, review rounds and manual interventions against available 0.0.6 data. Record missing measurements as unavailable.
+- [ ] Document the [MCP child and result lifecycle](../openspec/changes/ephemeral-stdio-mcp/tasks.md) and [ACP reviewer](../openspec/changes/antigravity-acp/tasks.md), including inspection limits, permission decisions and recovery.
 
-### 2. `release/0.0.8` — Embedded Skills & Workers
+#### Running the release
 
-- [OpenSpec change](../openspec/changes/repo-init-and-embedded-skills/proposal.md)
-- Start with built-in Markdown procedures. No `init` command, automatic templates, label provisioning or mandatory OpenSpec files.
-- Prefer explicit paths, then `.dumb-factory/skills/`, legacy agent skills and finally embedded defaults.
-- Bind worker roles to configured harnesses. Preserve optional review and archive behavior.
+The workers building the release and the reviewer under test can differ. The planned build pair is Antigravity (`gemini-4-neon-high`, high) as coder and Claude (`sonnet`, medium, three rounds) as reviewer. Verify binary paths and effective startup settings before marking tasks ready. Run a separate qualification with agy as reviewer. Compare duration, review rounds, tokens by provider and interventions against comparable 0.0.6 tasks. Report missing data explicitly.
 
-### 3. `release/0.1.0` — Declarative JSON Blueprints
+### 0.0.8 — Antigravity ACP coding
 
-- [OpenSpec change](../openspec/changes/declarative-blueprints/proposal.md) and [example workflow](open-factory-spec.md#example)
-- Keep the existing workflow by default. Allow an operator to select a bounded graph of agent stages, host actions and human gates.
-- Resolve worker settings per stage. Validate typed results and route in Go. Preserve conflict checks, review budgets and human merge authority.
-- Further references for reusable steps include [Archon](https://github.com/coleam00/archon) and [dw](https://github.com/CroixANI/dw). Consider CI gates, nested graphs, scorers and benchmarks separately.
+Enable the coder role separately. Qualify submit_result, edit permissions, cancellation, quota recovery, fixes and same-session continuation. Verify mixed transports with an independent reviewer. Keep archive behavior unchanged.
 
-### 4. Project Website and Documentation (after 0.1.0)
+- [ ] Document coder session continuation, edit permissions, submit_result and mixed reviewer transports. Show how to recover from an interrupted fix.
 
-- Build an English landing page and documentation site with Astro and Starlight in `website/`. Keep the site build independent of the CLI and dashboard.
+### 0.0.9 — Free slots after Ready
+
+[Release slots for Ready PRs](../openspec/changes/release-slots-for-ready-prs/proposal.md) transfers monitoring to a watcher under a pending-PR limit. Preserve ownership, repair priority and human merge control. See [observed slot waits](ready-pr-slot-analysis.md).
+
+### 0.0.10 — Codex App Server
+
+Verify scoped MCP, turn cancellation, review isolation, tool events and cumulative usage. Extract common session behavior after testing both protocols.
+
+- [ ] Document App Server startup, thread and turn lifetimes, scoped MCP, cancellation and usage counters. Include a tested configuration and rollback.
+
+### 0.0.11 — Claude Code sessions and hooks
+
+Verify trusted workspace behavior, temporary hooks and unattended result submission. Gate rollout on reliable session control without mandatory global setup.
+
+- [ ] Document Claude session control, workspace trust, hook configuration and cleanup. Explain permission failures and the supported fallback.
+
+### 0.0.12 — Persistent slot worktrees
+
+[Reuse worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) under the repository lock with clean resets, explicit cache preservation and disposable fallback. Keep all attempt state separate.
+
+### 0.0.13 — Embedded skills and workers
+
+[Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides.
+
+- [ ] Document [worker bindings and skill selection](../openspec/changes/repo-init-and-embedded-skills/tasks.md) with role-specific configuration examples.
+
+### 0.0.14 — Agent observability
+
+Build on [measurements collected since the first adapter](agent-runtime.md#measurements-from-the-first-adapter). Inspect stage, tool, skill and usage records across providers with explicit coverage and privacy boundaries.
+
+- [ ] Document event sources, provider coverage, missing values, cost calculation and privacy. Verify a dashboard example against recorded usage.
+
+### 0.1.0 — Declarative JSON blueprints
+
+[Blueprints](../openspec/changes/declarative-blueprints/proposal.md) add opt-in bounded graphs of agents, host actions and human gates to the built-in workflow. Resolve workers per stage and validate typed results in Go. Preserve conflict checks, review budgets and human merge authority. See the [example](open-factory-spec.md#example).
+
+- [ ] Document [stage-to-harness routing](../openspec/changes/declarative-blueprints/tasks.md), result validation and how to return to the built-in workflow.
+
+### 0.1.x — Analytics, evaluations and experiments
+
+First aggregate cost and delivery time by issue, feature and release. Separate AI approval from human and CI waits. Next evaluate agents on fixed historical fixtures with known outcomes. Finally compare skill revisions and calibrate risk against confirmed defects over equal observation windows.
+
+### Project Website and Documentation (after 0.1.0)
+
+- Extend the separate landing site with public documentation. Keep its build independent of the CLI and dashboard.
 - Use Markdown in `docs/` as the single source for user guides and reference pages. Publish only selected pages and keep internal reviews out of site navigation and search.
 - Show a terminal demo, the dashboard and the path from an issue to a human-reviewed PR. Link the README to a walkthrough that takes a new user from repository setup to their first PR.
 - Cover provider configuration, permissions, workers, skills, slots, costs and troubleshooting. Include runnable JSON Blueprint examples for common workflows.
 - Update guides and examples in the same PR as behavior changes. Check the site build and links in CI.
 - At public launch, configure GitHub Pages for the registered domain `dumbfactory.dev`. Verify DNS and HTTPS before sharing the site.
 
-### 5. `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
+### `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
 - **OpenSpec:** [openspec/changes/self-update-soaking/](../openspec/changes/self-update-soaking/proposal.md)
 - **Scope:**
   - Build-time `Version` injection (`--version`), SemVer Major-version breaking-change guard, and `SHA256SUMS.txt` cryptographic verification.
@@ -97,7 +154,7 @@ R24, R25 and R27 are deferred. Review the evidence in each brief before proposin
 | --- | --- |
 | [R24. Nonblocking archive reconciliation](phase-5-backlog.md#r24-nonblocking-archive-reconciliation) | Record archive waits that delay eligible work for a later release. Agree on idle and `--once` behavior. |
 | [R25. Incremental telemetry aggregates](phase-5-backlog.md#r25-incremental-telemetry-aggregates) | Show degradation in benchmarks at representative run history sizes. |
-| [R26. Persistent slot worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) | Verify exclusive slot ownership, clean reuse and cleanup under the repository lock. See the existing 0.0.7 entry. |
+| [R26. Persistent slot worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) | Verify exclusive slot ownership, clean reuse and cleanup under the repository lock. See the 0.0.12 entry. |
 | [R27. Configurable issue selection](phase-5-backlog.md#r27-configurable-issue-selection) | Show a need for a second order and agree on concrete priority rules. |
 | [R28. Declarative blueprints](../openspec/changes/declarative-blueprints/proposal.md) | Verify stable built-in workflows and step contracts. See the existing 0.1.0 entry. |
 

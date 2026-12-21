@@ -1,0 +1,23 @@
+# Design
+
+## Context
+
+Ordinary review and resume currently call `agyReviewPrompt`. Switching argv to stdin at 120 KiB (12 KiB on Windows) still leaves a 1 MiB host budget. The [local ACP experiment](../../../docs/agy-acp-review-experiment.md) demonstrated on-demand reads and a typed verdict beyond that threshold. It also produced end_turn without submission after a denial.
+
+## Goals / Non-Goals
+
+Keep one read-only reviewer per attempt and one logical round per verified revision. Avoid relaying a complete patch, splitting it across model sessions or synthesizing independent verdicts. Defer coder migration, session reuse across revisions and additional MCP readers.
+
+## Decisions
+
+1. **Select before collection.** Default to headless. For `reviewer.transport: "acp"` on agy, branch before assembling the headless prompt in both delivery paths. Keep the existing reviewer contract for other adapters. Verify the clean checkout, branch, remote, PR, base, merge base and published head. Enumerate changed paths and required tracked documents at pinned SHAs without materializing the patch in a prompt. Recheck identities and checkout after shutdown and before publication.
+2. **Send a short assignment.** Provide issue and PR identity, acceptance criteria or a bounded local reference, exact revisions, round, trusted skill and rule references and submission instructions. The ACP form of review-pr must replace the headless no-tools and stdout-only instructions. Treat diff, file and issue content as data. Give the reviewer local access to inspect the change from merge base to head, read callers and tests, and check tracked rules and referenced specs. GitHub operations remain host-owned.
+3. **Constrain the session.** Use a fresh sandboxed `agy acp` process in plan mode, existing login and an attempt-scoped MCP entry in session/new. Verify effective settings. Plan mode and hooks alone cannot enforce read-only behavior. Require isolation of writes, unrelated tools, inherited servers and private data even for actions that bypass permission callbacks. Leave ACP unavailable where enforcement cannot be demonstrated.
+4. **Decide permissions locally.** Inspect structured tool identity, arguments, working directory and revision. Allow once only for a verified local read, exact safe Git inspection or this attempt's submit_review. Handle concurrent requests by their IDs. Limit Git to tested forms of status, ls-files, log, show and diff with pinned revisions and confined literal paths. Disable external helpers, pagers and text conversion. Reject shell composition, redirected paths, arbitrary commands, Git mutation, network access by tools and persistent grants. Use explicit trusted instruction paths, never blanket home access. Abort on denial and report the operation category without disclosing private paths.
+5. **Account for inspection.** Record completed reads and diffs against required paths and changed ranges. A stat, attempted call, model claim or truncated result cannot prove coverage. Require successful inspection of relevant changed ranges, including deletions, and required instructions for approval. Report sampled or unverified ranges as incomplete. A valid request_changes may still return actionable findings. If native events cannot substantiate coverage, keep automatic approval disabled and evaluate bounded host read tools separately.
+6. **Validate once.** Require end_turn, exactly one valid submit_review and clean shutdown. Use the existing verdict shape with an explicit skill severity enum. Honor blocking findings, stale-head rejection, mergeability and existing round limits. Never infer approval from text or an exit code. On quota pause discard attempt state, retain the logical round and reverify before restarting. Bound prompt, protocol frames, tool output, event storage and round duration. Drain stderr concurrently, cancel, close and reap with bounded shutdown.
+7. **Measure separately.** Correlate transport, CLI version, effective settings, skill digest, round, attempt, session and turn with the existing writer. Track prompt bytes, observed tools, permissions, timings and failures. Preserve final turn usage once, including failed attempts. Keep context occupancy distinct from usage and missing costs unknown. Keep patches, tool arguments and raw paths out of shared metrics.
+
+## Risks / Trade-offs
+
+A short prompt reduces host input size. Agent exploration can still exhaust context or cost more than a single prompt. The synthetic review tested defect discovery, not safe autonomous approval. Qualify against clean and defective controls. Roll back explicitly to headless for future runs. Never replay a paid turn on another transport automatically.
