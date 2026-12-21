@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,19 +14,56 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/delivery"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
 )
 
 const resumeCLIHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
-func TestResumeCLICompletedReport(t *testing.T) {
-	var out bytes.Buffer
-	logger := slog.New(slog.NewTextHandler(&out, nil))
-	report := resumeReport{pr: 42, head: resumeCLIHead, disposition: "completed"}
-	if code := report.log(logger, nil); code != exitOK ||
-		!strings.Contains(out.String(), "completed through verified Ready") ||
-		!strings.Contains(out.String(), "pr=42 expected_sha="+resumeCLIHead+" disposition=completed") {
-		t.Fatalf("exit = %d, output = %s", code, &out)
+func TestResumeCLIStandaloneReport(t *testing.T) {
+	busy := fmt.Errorf("local checkout: %w", git.ErrBranchBusy)
+	diverged := fmt.Errorf("local ref: %w", git.ErrBranchDiverged)
+	unsupported := fmt.Errorf("reconcile checkpoint: %w", delivery.ErrResumeRecordUnsupported)
+	ioError := fmt.Errorf("storage unavailable: %w", os.ErrPermission)
+	checkout := delivery.ResumeStepCheckout
+	checkpoint := delivery.ResumeStepCheckpoint
+	for _, tc := range []struct {
+		name, disposition string
+		reason            delivery.ResumeStepReason
+		err, cleanupErr   error
+		wantMessage       string
+		code              int
+	}{
+		{name: "ready", disposition: "completed", wantMessage: "completed through verified Ready", code: exitOK},
+		{name: "ready with failed cleanup", cleanupErr: ioError, disposition: "ready-cleanup-failed",
+			wantMessage: "reached verified Ready. Local worktree cleanup failed. Do not retry resume.", code: exitFailure},
+		{name: "busy checkout", reason: checkout, err: busy, disposition: "refused", code: exitFailure},
+		{name: "diverged checkout", reason: checkout, err: diverged, disposition: "refused", code: exitFailure},
+		{name: "failed checkout read", reason: checkout, err: ioError, disposition: "failed", code: exitFailure},
+		{name: "failed checkpoint write", reason: checkpoint, err: ioError, disposition: "failed", code: exitFailure},
+		{name: "policy refusal", err: &delivery.ResumeRefusal{Code: delivery.ResumeRefusedHeadChanged}, disposition: "refused", code: exitFailure},
+		{name: "unsupported checkpoint", err: unsupported, disposition: "refused", code: exitFailure},
+		{name: "unsupported checkpoint and write failure", err: fmt.Errorf("promotion: %w", errors.Join(unsupported, ioError)),
+			disposition: "failed", wantMessage: "storage unavailable", code: exitFailure},
+		{name: "uncertain push and new refusal", err: errors.Join(delivery.ErrResumeFixPushUnconfirmed,
+			&delivery.ResumeRefusal{Code: delivery.ResumeRefusedHeadChanged}), disposition: "failed", code: exitFailure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&out, nil))
+			report := resumeReport{pr: 42, head: resumeCLIHead, disposition: "failed"}
+			var result delivery.ResumeResult
+			if tc.reason != "" {
+				result.LastStep = delivery.ResumeStepResult{Outcome: delivery.ResumeStepRefused, Reason: tc.reason, Err: tc.err}
+			}
+			err := report.finishStandalone(result, tc.err, tc.cleanupErr)
+			if code := report.log(logger, err); code != tc.code ||
+				!strings.Contains(out.String(), "pr=42 expected_sha="+resumeCLIHead+" disposition="+tc.disposition) ||
+				!strings.Contains(out.String(), tc.wantMessage) {
+				t.Fatalf("exit = %d, output = %s", code, &out)
+			}
+		})
 	}
 }
 
@@ -119,6 +157,7 @@ func TestResumeCLIMailbox(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeResumeCLIFixtures(t)
+			writeResumeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
 			lock := holdResumeCLILock(t, dir)
 			mb, err := lock.StartResumeMailbox()
 			if err != nil {
@@ -186,6 +225,24 @@ func TestResumeCLIMailbox(t *testing.T) {
 			assertResumeCLIReads(t, dir, "")
 		})
 	}
+}
+
+func TestResumeCLIStandaloneRequiresReviewerBeforeResources(t *testing.T) {
+	dir := writeResumeCLIFixtures(t)
+	writeResumeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	cmd := onceCLICommand(ctx, dir, "", "resume", "--pr=42")
+	out, err := cmd.CombinedOutput()
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitFailure ||
+		!strings.Contains(string(out), "no reviewer is configured for foreground resume") ||
+		!strings.Contains(string(out), "expected_sha="+resumeCLIHead+" disposition=refused") {
+		t.Fatalf("exit = %v, output = %s", err, out)
+	}
+	assertResumeCLIReads(t, dir, "")
+	assertResumeCLINoRuntime(t, dir)
+	assertResumeCLIAbsent(t, filepath.Join(dir, "dumb-factory", "o", "r", store.ReviewRecordsDirName))
+	holdResumeCLILock(t, dir)
 }
 
 func TestResumeCLIStandaloneCancellation(t *testing.T) {

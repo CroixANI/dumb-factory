@@ -73,7 +73,7 @@ func runResumeCLI(args []string, cfgPath string, debug bool) int {
 
 	report := resumeReport{pr: pr, head: "unknown", disposition: "failed"}
 	err := runResumeCommand(ctx, logger, config.ExpandHome(cfgPath), &report)
-	if errors.Is(err, context.Canceled) && report.requestID == "" {
+	if errors.Is(err, context.Canceled) && report.disposition == "failed" && report.requestID == "" {
 		report.disposition = "canceled"
 	}
 	return report.log(logger, err)
@@ -92,7 +92,11 @@ func (r *resumeReport) log(logger *slog.Logger, err error) int {
 		attrs = append(attrs, "request_id", r.requestID)
 	}
 	if err != nil {
-		logger.Error("PR resume", append(attrs, "err", err)...)
+		message := "PR resume"
+		if r.disposition == "ready-cleanup-failed" {
+			message = "PR resume reached verified Ready. Local worktree cleanup failed. Do not retry resume."
+		}
+		logger.Error(message, append(attrs, "err", err)...)
 		return exitFailure
 	}
 	switch r.disposition {
@@ -146,18 +150,12 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 	if lock == nil {
 		return dispatchResume(ctx, root, owner, repo, report)
 	}
-
-	target := delivery.ResumeTarget{Repo: cfg.Repo, PR: report.pr, Head: report.head}
-	pending, err = runStandaloneResume(ctx, logger, cfg, lock, root, repoRoot, owner, repo, target)
-	var refusal *delivery.ResumeRefusal
-	switch {
-	case err == nil:
-		report.disposition = "completed"
-	case ctx.Err() != nil:
-		report.disposition = "canceled"
-	case errors.As(err, &refusal):
+	if !cfg.Reviewer.Enabled() {
 		report.disposition = "refused"
+		return errors.New("no reviewer is configured for foreground resume")
 	}
+
+	pending, err = runStandaloneResume(ctx, logger, cfg, lock, root, repoRoot, owner, repo, report)
 	return err
 }
 
@@ -180,7 +178,7 @@ func dispatchResume(ctx context.Context, root, owner, repo string, report *resum
 }
 
 func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.Config, lock *store.RepoLock,
-	root, repoRoot, owner, repo string, target delivery.ResumeTarget) (pending *store.Writer, err error) {
+	root, repoRoot, owner, repo string, report *resumeReport) (pending *store.Writer, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -192,13 +190,13 @@ func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.C
 	if err != nil {
 		return nil, fmt.Errorf("create runtime directory: %w", err)
 	}
+	var result delivery.ResumeResult
 	defer func() {
-		if cleanupErr := wm.CloseWithoutPrune(); cleanupErr != nil {
+		cleanupErr := wm.CloseWithoutPrune()
+		if cleanupErr != nil && err != nil {
 			logger.Warn("resume worktree cleanup needs attention", "runtime_dir", wm.RuntimeRoot(), "err", cleanupErr)
-			if err == nil {
-				err = cleanupErr
-			}
 		}
+		err = report.finishStandalone(result, err, cleanupErr)
 	}()
 	const slot = 1
 	tele := startTelemetry(logger, func() (string, error) { return root, nil }, owner, repo, slot, "", time.Now, nil)
@@ -209,9 +207,61 @@ func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.C
 		Slots: slot, Once: true, Worktrees: wm, Logger: logger,
 		Telemetry: tele.recorder(), ReviewRecords: records,
 	})
-	result, err := d.RunResume(ctx, slot, target)
+	target := delivery.ResumeTarget{Repo: cfg.Repo, PR: report.pr, Head: report.head}
+	result, err = d.RunResume(ctx, slot, target)
 	if ref := result.LastStep.PreservedRef; ref != "" && err != nil {
 		logger.Info("resume fix preserved locally", "pr", target.PR, "ref", ref)
 	}
 	return nil, err
+}
+
+func (r *resumeReport) finishStandalone(result delivery.ResumeResult, err, cleanupErr error) error {
+	step := result.LastStep
+	switch {
+	case err == nil && cleanupErr != nil:
+		r.disposition = "ready-cleanup-failed"
+		return cleanupErr
+	case err == nil:
+		r.disposition = "completed"
+	case errors.Is(err, context.Canceled) || step.Outcome == delivery.ResumeStepCanceled:
+		r.disposition = "canceled"
+	case resumeRefusalOnly(err) || localResumeRefusal(step):
+		r.disposition = "refused"
+	}
+	return err
+}
+
+// An uncertain write can join a policy refusal with an operational failure.
+// The whole error must describe refusal before reporting it as such.
+func resumeRefusalOnly(err error) bool {
+	var joined interface{ Unwrap() []error }
+	if errors.As(err, &joined) {
+		causes := joined.Unwrap()
+		for _, cause := range causes {
+			if !resumeRefusalOnly(cause) {
+				return false
+			}
+		}
+		return len(causes) > 0
+	}
+	var refusal *delivery.ResumeRefusal
+	return errors.As(err, &refusal) || errors.Is(err, delivery.ErrResumeRecordUnsupported) ||
+		errors.Is(err, store.ErrReviewRecordMissing)
+}
+
+// ResumeStepRefused also covers reads and checkpoint writes that failed.
+// Identify affirmative local guards without treating I/O errors as refusals.
+func localResumeRefusal(step delivery.ResumeStepResult) bool {
+	if step.Outcome != delivery.ResumeStepRefused {
+		return false
+	}
+	if step.Reason == delivery.ResumeStepDrift {
+		return true
+	}
+	if step.Reason != delivery.ResumeStepCheckout {
+		return false
+	}
+	return errors.Is(step.Err, git.ErrBranchBusy) || errors.Is(step.Err, git.ErrBranchDiverged) ||
+		errors.Is(step.Err, git.ErrBranchSymbolic) || errors.Is(step.Err, git.ErrStaleHead) ||
+		errors.Is(step.Err, git.ErrWorktreePathOccupied) || errors.Is(step.Err, git.ErrWorktreeLeased)
 }
