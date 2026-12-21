@@ -1,0 +1,137 @@
+package acp
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+// The fake peer's structured tool profile. An adapter for a real CLI must
+// establish the same binding to actual execution before it can be qualified.
+// Display titles, locations and model-generated descriptions are never grants.
+type toolCall struct {
+	ToolCallID, Kind string
+	RawInput         json.RawMessage
+}
+type option struct{ OptionID, Kind string }
+
+var errDenied = errors.New("ACP tool permission denied")
+
+func (c *client) permission(f frame) error {
+	var id any
+	d := json.NewDecoder(bytes.NewReader(f.ID))
+	d.UseNumber()
+	if d.Decode(&id) != nil {
+		return errors.New("missing ACP permission ID")
+	}
+	switch id.(type) {
+	case string, json.Number:
+	default:
+		return errors.New("invalid ACP permission ID")
+	}
+	var p struct {
+		SessionID string
+		ToolCall  toolCall
+		Options   []option
+	}
+	if json.Unmarshal(f.Params, &p) != nil {
+		return errors.New("invalid ACP permission")
+	}
+	allowed := p.SessionID == c.session && p.ToolCall.ToolCallID != "" && c.permitted(p.ToolCall)
+	kind := "reject_once"
+	if allowed {
+		kind = "allow_once"
+	}
+	outcome := object{"outcome": "cancelled"}
+	seen := map[string]bool{}
+	for _, o := range p.Options {
+		if o.OptionID == "" || seen[o.OptionID] {
+			return errors.New("ambiguous ACP permission options")
+		}
+		seen[o.OptionID] = true
+		if o.Kind == kind {
+			outcome = object{"outcome": "selected", "optionId": o.OptionID}
+		}
+	}
+	if err := c.send(object{"id": f.ID, "result": object{"outcome": outcome}}); err != nil {
+		return err
+	}
+	if !allowed || outcome["outcome"] != "selected" {
+		return errDenied
+	}
+	return nil
+}
+
+// Decode only known argument shapes. Never ignore additional execution fields.
+func exactInput(raw json.RawMessage, dst any) bool {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode(dst) == nil
+}
+
+func (c *client) permitted(t toolCall) bool {
+	switch t.Kind {
+	case "execute":
+		var p struct {
+			Tool, Cwd string
+			Argv      []string
+		}
+		return exactInput(t.RawInput, &p) && p.Tool == "exec" && p.Cwd == c.Dir && c.gitRead(p.Argv)
+	case "read":
+		var p struct{ Tool, Cwd, Path string }
+		if !exactInput(t.RawInput, &p) || p.Tool != "read_file" || p.Cwd != c.Dir || !c.literalPath(p.Path) {
+			return false
+		}
+		path := filepath.Join(c.Dir, filepath.FromSlash(p.Path))
+		actual, err := filepath.EvalSymlinks(path)
+		if err != nil || actual != path {
+			return false
+		}
+		info, err := os.Stat(actual)
+		return err == nil && info.Mode().IsRegular()
+	case "other":
+		var p struct {
+			Tool, Server string
+			Arguments    json.RawMessage
+		}
+		return exactInput(t.RawInput, &p) && p.Tool == "submit_review" && p.Server == c.Server.Name && len(p.Arguments) > 0 && p.Arguments[0] == '{'
+	}
+	return false
+}
+
+var plainPath = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
+
+func (c *client) literalPath(path string) bool {
+	return c.Paths[path] && fs.ValidPath(path) && path != "." && filepath.IsLocal(path) && plainPath.MatchString(path)
+}
+
+func (c *client) gitRead(argv []string) bool {
+	prefix := []string{"git", "--no-pager", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "-c", "core.fsmonitor=false"}
+	if len(argv) <= len(prefix) || !slices.Equal(argv[:len(prefix)], prefix) {
+		return false
+	}
+	args := argv[len(prefix):]
+	switch args[0] {
+	case "status":
+		return slices.Equal(args, []string{"status", "--short", "--untracked-files=no", "--ignore-submodules=all"})
+	case "ls-files":
+		return slices.Equal(args, []string{"ls-files", "--cached"})
+	case "log":
+		return slices.Equal(args, []string{"log", "--no-patch", "--no-notes", "--format=%H", c.MergeBase + ".." + c.Head, "--"})
+	case "show":
+		if len(args) != 5 || args[1] != "--no-ext-diff" || args[2] != "--no-textconv" || args[4] != "--" {
+			return false
+		}
+		rev, path, ok := strings.Cut(args[3], ":")
+		return ok && (rev == c.Head || rev == c.MergeBase) && c.literalPath(path)
+	case "diff":
+		return len(args) == 9 && slices.Equal(args[:8], []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", c.MergeBase, c.Head, "--"}) && c.literalPath(args[8])
+	}
+	return false
+}
