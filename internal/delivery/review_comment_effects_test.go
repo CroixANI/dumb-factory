@@ -524,7 +524,7 @@ func TestReviewCommentRepeatedRoundKeepsEffectsAndAddsNewHead(t *testing.T) {
 		return w.gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	checks := 0
-	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		checks++
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
 	}
@@ -733,7 +733,7 @@ func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testi
 		return sha, err
 	}
 	checks := 0
-	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		checks++
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
 	}
@@ -776,7 +776,7 @@ func TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain(t *testing.T)
 		return sha, err
 	}
 	checks := 0
-	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		checks++
 		// Clean before the review; conflicting after approval and again after the repair.
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks >= 2}, nil

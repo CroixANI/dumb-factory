@@ -107,7 +107,7 @@ func ordinaryRepairedFixAtRound(t *testing.T, round, approvals, after int, stop 
 	}
 	r.maxRepairs = approvals + after
 	check := r.check
-	r.check = func(ctx context.Context, dir, head string) (git.MergeCheck, error) {
+	r.check = func(ctx context.Context, dir, base, head string) (git.MergeCheck, error) {
 		repairs := len(k.host.coderPrompts)
 		if stop == stopAtHeldGate && repairs == approvals+after {
 			// Fail the refreshed merge check at the new head, before round 2.
@@ -115,7 +115,7 @@ func ordinaryRepairedFixAtRound(t *testing.T, round, approvals, after int, stop 
 		}
 		started := min(approvals, reviewer.calls-(round-1))
 		k.host.conflicts[head] = repairs < started || developer.calls >= round && repairs < approvals+after
-		return check(ctx, dir, head)
+		return check(ctx, dir, base, head)
 	}
 	push := r.push
 	l.push = func(ctx context.Context, repo, dir, branch, head string, logger *slog.Logger) (string, error) {

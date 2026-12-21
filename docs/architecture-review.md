@@ -1095,7 +1095,7 @@ func (c Client) ListOpenPRs(
 
 **Evidence** · [worktree.go:37–43](https://github.com/CroixANI/dumb-factory/blob/94f6b30fba4ed91dcbf0e5f47b45951ea9d19f6b/internal/git/worktree.go#L37-L43) · [worktree.go:148–171](https://github.com/CroixANI/dumb-factory/blob/94f6b30fba4ed91dcbf0e5f47b45951ea9d19f6b/internal/git/worktree.go#L148-L171) · [publish.go:58–66](https://github.com/CroixANI/dumb-factory/blob/94f6b30fba4ed91dcbf0e5f47b45951ea9d19f6b/internal/runner/publish.go#L58-L66) · [conflict.go:229–245](https://github.com/CroixANI/dumb-factory/blob/94f6b30fba4ed91dcbf0e5f47b45951ea9d19f6b/conflict.go#L229-L245)
 
-**Scenario and cause.** WorktreeManager serializes its own fetch and worktree changes. SyncOriginMain fetches outside that mutex. Workers share refs and an object database, so one worker preparing a checkout may race another refreshing main before Ready. Ref updates can fail transiently or checks may observe different bases.
+**Scenario and cause.** At review time, WorktreeManager serialized its own fetch and worktree changes, while SyncOriginMain fetched outside that mutex. Workers shared refs and an object database, so one worker preparing a checkout could race another refreshing main before Ready. Ref updates could fail transiently or checks could observe different bases.
 
 **Recommendation.** Centralize refresh per local repository and return the exact SHA to use downstream. Serialize only overlapping mutations.
 
@@ -1108,6 +1108,8 @@ func (r *Repository) RefreshMain(
 **Alternative.** Retain concurrent fetches with explicit handling of transient ref contention.
 
 **Refactoring risk.** A global lock around every Git command would reduce slot throughput.
+
+**Resolution (Phase 4.5 S3a).** The factory shares one WorktreeManager across checkout preparation, delivery and release. Strict refresh fetches and verifies one main SHA under the manager lock. Detached worktrees, merge checks and each pass over archive directories use the verified commit. The lock covers host-managed operations on that repository. External Git processes and harnesses can still move shared refs.
 
 ### A18. Review write failures have inconsistent effects
 
@@ -2545,6 +2547,8 @@ Move local operations to git and remote calls to github. Replace global fakes in
 - **Acceptance.** Runner no longer owns publication policy. Independent clients support parallel tests without cycles.
 - **Tests.** Race detector, real Git fixtures and concurrent fake clients.
 - **Risk.** Keep mechanical moves separate from behavior changes.
+
+Phase 4.5 S3a completes the Git refresh portion (A17). Replacing mutable test globals is tracked separately in S3b.
 
 ### Phase 4 — Reliability, telemetry and recovery
 

@@ -563,7 +563,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 			return buildPrompt(cfg, repoRoot, issue)
 		},
 		newRepairer: func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer {
-			r := newHostRepairer(cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
+			r := newHostRepairer(wm, cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
 				return gate.gateCoder(w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger), roleConflict)
 			})
 			r.prURL = prURL

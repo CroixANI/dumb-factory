@@ -17,6 +17,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/delivery"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
@@ -50,7 +51,7 @@ type fakeLifecycle struct {
 	issuesErrAfter int
 	issuesErr      error
 	issuesCalls    int
-	// syncErr fails syncOriginMain after the given number of calls.
+	// syncErr fails refreshMain after the given number of calls.
 	syncErrAfter int
 	syncErr      error
 	// onArchive, when set, replaces the canned archive result and receives
@@ -125,14 +126,14 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 				f.closedMilestones = append(f.closedMilestones, n)
 				return nil
 			},
-			syncOriginMain: func(context.Context) error {
+			refreshMain: func(context.Context) (string, error) {
 				f.syncs++
 				if f.syncErr != nil && f.syncs > f.syncErrAfter {
-					return f.syncErr
+					return "", f.syncErr
 				}
-				return nil
+				return "", nil
 			},
-			changeExists: func(_ context.Context, name string) (bool, error) {
+			changeExists: func(_ context.Context, _, name string) (bool, error) {
 				return f.existing[name], nil
 			},
 			listOpenPRs: func(context.Context) ([]github.PullRequest, error) { return nil, nil },
@@ -655,14 +656,14 @@ esac
 				}
 				return outcome
 			}
-			m.ops.syncOriginMain = func(context.Context) error {
+			m.ops.refreshMain = func(context.Context) (string, error) {
 				if tt.reopen {
 					t.Setenv("ARCHIVE_MILESTONE", msJSON(1, 1))
 					t.Setenv("ARCHIVE_ISSUES", "["+issue+openIssue+"]")
 				}
-				return nil
+				return "", nil
 			}
-			m.ops.changeExists = func(context.Context, string) (bool, error) { return false, nil }
+			m.ops.changeExists = func(context.Context, string, string) (bool, error) { return false, nil }
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			if got, want := m.Reconcile(ctx), (IdleResult{Changed: tt.wantChanged, Failed: tt.wantFailed}); got != want {
@@ -1162,9 +1163,9 @@ func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
 				outcome:    delivery.PRMerged,
 			}
 			m := f.manager(t, false, true, true)
-			syncMain := m.ops.syncOriginMain
-			m.ops.syncOriginMain = func(ctx context.Context) error {
-				err := syncMain(ctx)
+			syncMain := m.ops.refreshMain
+			m.ops.refreshMain = func(ctx context.Context) (string, error) {
+				sha, err := syncMain(ctx)
 				if f.syncs == 2 {
 					// The set being verified is already fixed. Replace the
 					// reference so comparing only the counts would miss it.
@@ -1179,7 +1180,7 @@ func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
 						}
 					}
 				}
-				return err
+				return sha, err
 			}
 			if got := m.Reconcile(context.Background()); got.Changed || got.Failed || len(f.closedMilestones) != 0 {
 				t.Fatalf("expected deferral, got %+v, closed %v", got, f.closedMilestones)
@@ -1200,13 +1201,13 @@ func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
 		existing:   map[string]bool{"late-change": true},
 	}
 	m := f.manager(t, false, true, true)
-	syncMain := m.ops.syncOriginMain
-	m.ops.syncOriginMain = func(ctx context.Context) error {
-		err := syncMain(ctx)
+	syncMain := m.ops.refreshMain
+	m.ops.refreshMain = func(ctx context.Context) (string, error) {
+		sha, err := syncMain(ctx)
 		if f.syncs == 1 {
 			f.refreshed = map[int]github.MilestoneInfo{listed.Number: fresh}
 		}
-		return err
+		return sha, err
 	}
 	if m.Reconcile(context.Background()).Changed || len(f.closedMilestones) != 0 {
 		t.Errorf("milestone closed with newly referenced active change: %v", f.closedMilestones)
@@ -1765,27 +1766,52 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 	}
 }
 
-// TestReconcilerRefreshesOriginMainOnRepoRoot runs the production
-// syncOriginMain wiring against a real remote: it fetches in the configured
-// repository root and fails strictly when the remote is gone.
-func TestReconcilerRefreshesOriginMainOnRepoRoot(t *testing.T) {
+func TestReconcilerReadsChangesAtPinnedMain(t *testing.T) {
 	clone, remote := gittest.NewOriginClone(t)
-	advanced := gittest.AdvanceOrigin(t, remote)
-	cfg := &config.Config{Repo: "o/r"}
-	m := New(Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: clone, Poll: time.Minute, Logger: discardLogger()})
-
-	if err := m.ops.syncOriginMain(context.Background()); err != nil {
+	old := gittest.Git(t, clone, false, "rev-parse", "HEAD")
+	writer := filepath.Join(t.TempDir(), "writer")
+	gittest.Git(t, clone, false, "clone", "-q", remote, writer)
+	names := []string{"first", "second"}
+	for _, name := range names {
+		gittest.WriteFile(t, writer, "openspec/changes/"+name+"/tasks.md", "# Tasks\n")
+	}
+	advanced := gittest.CommitAll(t, writer, "add active changes")
+	gittest.Git(t, writer, false, "push", "origin", "main")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	wm, err := git.NewWorktreeManager(clone, "o", "r")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := gittest.Git(t, clone, false, "rev-parse", gittest.OriginMainRef); got != advanced {
-		t.Fatalf("origin/main = %s, want %s", got, advanced)
+	cfg := &config.Config{Repo: "o/r"}
+	m := New(Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: clone, Worktrees: wm, Poll: time.Minute, Logger: discardLogger()})
+	changeExists := m.ops.changeExists
+	m.ops.changeExists = func(ctx context.Context, base, name string) (bool, error) {
+		if name == names[0] {
+			if got := gittest.Git(t, clone, false, "rev-parse", gittest.OriginMainRef); got != advanced {
+				t.Fatalf("origin/main = %s, want %s", got, advanced)
+			}
+		}
+		ok, err := changeExists(ctx, base, name)
+		if name == names[0] {
+			gittest.Git(t, clone, false, "update-ref", gittest.OriginMainRef, old)
+		}
+		return ok, err
+	}
+	ctx := context.Background()
+	if got, err := m.existingChanges(ctx, names); err != nil || !reflect.DeepEqual(got, names) {
+		t.Fatalf("active changes = %v, %v; want %v", got, err, names)
+	}
+
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if got, err := m.existingChanges(canceled, names); !errors.Is(err, context.Canceled) || len(got) != 0 {
+		t.Fatalf("canceled active changes = %v, %v", got, err)
 	}
 
 	if err := os.RemoveAll(remote); err != nil {
 		t.Fatal(err)
 	}
-	err := m.ops.syncOriginMain(context.Background())
-	if err == nil || !strings.HasPrefix(err.Error(), "git fetch origin main: ") {
-		t.Fatalf("err = %v, want a strict git fetch origin main failure", err)
+	if got, err := m.existingChanges(ctx, names); err == nil || !strings.Contains(err.Error(), "git fetch origin main: ") || len(got) != 0 {
+		t.Fatalf("active changes = %v, %v; want a strict fetch failure", got, err)
 	}
 }

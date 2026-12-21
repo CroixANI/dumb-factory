@@ -79,19 +79,19 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 		workflowPrompt: "WORKFLOW PROMPT",
 		retryDelay:     time.Millisecond,
 		logger:         discardLogger(),
-		syncMain: func(context.Context, string) error {
+		refreshMain: func(context.Context) (string, error) {
 			e.syncs++
 			e.log("sync")
-			return nil
+			return testBaseSHA, nil
 		},
-		check: func(_ context.Context, _, headRef string) (git.MergeCheck, error) {
+		check: func(_ context.Context, _, base, headRef string) (git.MergeCheck, error) {
 			e.checks++
 			e.log("check")
 			if e.checkErrs > 0 {
 				e.checkErrs--
 				return git.MergeCheck{}, git.ErrMergeCheck
 			}
-			return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: headRef, Conflict: e.conflicts[headRef]}, nil
+			return git.MergeCheck{BaseSHA: base, HeadSHA: headRef, Conflict: e.conflicts[headRef]}, nil
 		},
 		verifyCheckout: func(context.Context, string, string, string) (git.VerifiedCheckout, error) {
 			return git.VerifiedCheckout{Branch: e.coderBranch, HeadSHA: e.head}, nil
@@ -333,7 +333,7 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 		return gh.push(ctx, repo, workDir, branch, head, logger)
 	}
 	checks := 0
-	r.check = func(_ context.Context, _, head string) (git.MergeCheck, error) {
+	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		checks++
 		// Second check (before Ready) sees main advanced with a conflict.
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil

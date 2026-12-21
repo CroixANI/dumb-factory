@@ -86,9 +86,9 @@ func ordinaryRepair(t *testing.T, afterApproval, advanced, pending bool, repairs
 	defer cancel()
 	r := k.loop.conflicts
 	check := r.check
-	r.check = func(ctx context.Context, workDir, head string) (git.MergeCheck, error) {
+	r.check = func(ctx context.Context, workDir, base, head string) (git.MergeCheck, error) {
 		k.host.conflicts[head] = len(k.host.coderPrompts) < repairs && (!afterApproval || reviewer.calls > 0)
-		return check(ctx, workDir, head)
+		return check(ctx, workDir, base, head)
 	}
 	push := r.push
 	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {

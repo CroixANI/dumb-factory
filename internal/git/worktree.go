@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"dumb-factory/internal/hostcmd"
@@ -32,18 +31,38 @@ const (
 )
 
 // WorktreeManager owns a per-process runtime root and creates/removes
-// detached git worktrees for individual issues. Git commands that mutate the
-// shared .git directory (fetch, worktree add/remove/prune) are serialized by
-// an internal mutex so concurrent workers never race on git lock files.
+// detached git worktrees for individual issues. It serializes host-managed
+// fetches and branch and worktree changes in the shared repository.
 type WorktreeManager struct {
 	repoDir      string
 	runtimeRoot  string
 	worktreesDir string
+	runGit       Runner
 
-	mu sync.Mutex
+	mu worktreeMutex
 	// leases holds every verified branch worktree that is active or retained
 	// for manual recovery, keyed by its cleaned path. Guarded by mu.
 	leases map[string]*BranchWorktree
+}
+
+// worktreeMutex serializes repository mutations and allows a refresh to
+// abandon its wait when the caller's context ends.
+type worktreeMutex chan struct{}
+
+func (mu worktreeMutex) Lock()   { mu <- struct{}{} }
+func (mu worktreeMutex) Unlock() { <-mu }
+
+func (mu worktreeMutex) lock(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case mu <- struct{}{}:
+		if err := ctx.Err(); err != nil {
+			mu.Unlock()
+			return err
+		}
+		return nil
+	}
 }
 
 // NewWorktreeManager allocates the per-process runtime root at
@@ -95,6 +114,8 @@ func newWorktreeManager(repoDir, baseDir, owner, repo string, now time.Time, pid
 		repoDir:      absRepo,
 		runtimeRoot:  root,
 		worktreesDir: worktrees,
+		runGit:       hostcmd.Git,
+		mu:           make(worktreeMutex, 1),
 	}, nil
 }
 
@@ -162,7 +183,7 @@ func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string
 	if err := m.protectedLocked(path); err != nil {
 		return "", err
 	}
-	baseRef, err := m.resolveBaseRefLocked(ctx)
+	base, err := m.resolveBaseCommitLocked(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -174,7 +195,7 @@ func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string
 		}
 	}
 
-	if _, err := m.git(ctx, "worktree", "add", "--detach", path, baseRef); err != nil {
+	if _, err := m.git(ctx, "worktree", "add", "--detach", path, base); err != nil {
 		return "", fmt.Errorf("git worktree add %s: %w", filepath.Base(path), err)
 	}
 	return path, nil
@@ -393,33 +414,27 @@ func (m *WorktreeManager) close(prune bool) error {
 	return errors.Join(errs...)
 }
 
-// resolveBaseRefLocked fetches origin main (fetchOriginMain) and returns the
-// ref to base new worktrees on. The caller must hold m.mu. If the fetch fails
+// resolveBaseCommitLocked fetches origin main and returns the commit to base
+// new worktrees on. The caller must hold m.mu. If the fetch fails
 // and origin/main does not exist locally, it falls back to HEAD; if
 // origin/main exists but cannot be refreshed, the fetch error is returned
 // rather than silently using a stale base.
-func (m *WorktreeManager) resolveBaseRefLocked(ctx context.Context) (string, error) {
-	fetchErr := fetchOriginMain(ctx, m.run, m.repoDir)
+func (m *WorktreeManager) resolveBaseCommitLocked(ctx context.Context) (string, error) {
+	fetchErr := fetchOriginMain(ctx, m.runGit, m.repoDir)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return "", fmt.Errorf("git fetch origin main: %w", ctxErr)
 	}
 	if fetchErr == nil {
-		return originMainRef, nil
+		return m.fetchedMainLocked(ctx, m.repoDir)
 	}
 	if _, err := m.git(ctx, "rev-parse", "--verify", "--quiet", originMainRef+"^{commit}"); err == nil {
 		return "", fmt.Errorf("git fetch origin main: %w", fetchErr)
 	}
-	if _, err := m.git(ctx, "rev-parse", "--verify", "--quiet", "HEAD^{commit}"); err != nil {
+	head, err := NewChecker(m.runGit).ResolveCommit(ctx, m.repoDir, "HEAD")
+	if err != nil {
 		return "", fmt.Errorf("origin/main does not exist and HEAD is not a valid commit: %w", err)
 	}
-	return "HEAD", nil
-}
-
-// run adapts git to Runner so shared git operations keep this manager's
-// command prefix and error wrapping. It ignores workDir: git always runs in
-// repoDir.
-func (m *WorktreeManager) run(ctx context.Context, _ string, args ...string) (string, error) {
-	return m.git(ctx, args...)
+	return head, nil
 }
 
 // removeLocked removes the worktree at path and prunes metadata. The caller
@@ -458,7 +473,7 @@ func (m *WorktreeManager) pruneLocked(ctx context.Context) error {
 // git runs a bounded, cancellable git command in the repository directory
 // and returns trimmed stdout. Errors include trimmed stderr.
 func (m *WorktreeManager) git(ctx context.Context, args ...string) (string, error) {
-	out, err := hostcmd.Git(ctx, m.repoDir, args...)
+	out, err := m.runGit(ctx, m.repoDir, args...)
 	if err != nil {
 		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}

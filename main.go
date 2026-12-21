@@ -272,6 +272,7 @@ func run() int {
 		Owner:     owner,
 		Repo:      repo,
 		RepoRoot:  repoRoot,
+		Worktrees: wm,
 		Poll:      poll,
 		Logger:    logger,
 		Delivery:  d,
