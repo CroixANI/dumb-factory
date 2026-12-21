@@ -3,8 +3,10 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"html"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -82,6 +84,16 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 	}
 }
 
+func TestDashboardMatchesRepositoryIcon(t *testing.T) {
+	icon, err := os.ReadFile(filepath.Join("..", "..", "favicon.svg"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(icon, faviconSVG) {
+		t.Fatal("dashboard favicon differs from repository favicon")
+	}
+}
+
 func TestRenderIsOfflineAndSelfContained(t *testing.T) {
 	snap := &store.Snapshot{
 		GeneratedAt: t0,
@@ -91,6 +103,16 @@ func TestRenderIsOfflineAndSelfContained(t *testing.T) {
 		}},
 	}
 	out := render(t, Input{Repository: "o/r", Snapshot: snap})
+	out = html.UnescapeString(out)
+	icon := regexp.MustCompile(`<link rel="icon" type="image/svg\+xml" href="data:image/svg\+xml;base64,([^"]+)">`).FindStringSubmatch(out)
+	if icon == nil {
+		t.Fatal("missing embedded SVG favicon")
+	}
+	decoded, err := base64.StdEncoding.DecodeString(icon[1])
+	if err != nil || !bytes.Equal(decoded, faviconSVG) {
+		t.Fatalf("invalid embedded favicon: %v", err)
+	}
+	out = strings.Replace(out, icon[0], "", 1)
 	for _, bad := range []*regexp.Regexp{
 		regexp.MustCompile(`(?i)<script[^>]*\ssrc=`),
 		regexp.MustCompile(`(?i)<link\b`),

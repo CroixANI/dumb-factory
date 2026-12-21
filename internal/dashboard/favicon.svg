@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+<title>Dumb Factory</title>
+<rect width="32" height="32" rx="7" fill="#2854CF"/>
+<path fill="white" fill-rule="evenodd" d="M5 26V15l8-5v5l8-5v5h1V6h5v20zM9 19v4h3v-4zM15 19v4h3v-4zM21 19v4h3v-4z"/>
+</svg>

@@ -179,8 +179,11 @@ case "$2" in
 esac
 `, 0o700)
 	writeResumeCLIFile(t, remote, "hooks/post-receive", "#!/bin/sh\nexec /bin/cat >> \"$DF_RESUME_E2E/pushed-refs\"\n", 0o700)
+	// Exercise one discovery pass. Keep the next idle reconciliation outside
+	// the owner's 45s lifetime so it cannot race the independent 1s mailbox
+	// tick and legitimately reject the first resume as busy.
 	writeResumeCLIFile(t, dir, "config.json", `{
-  "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":1,
+  "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":60,
   "coder":{"provider":"claude","binary":"fake-developer"},
   "reviewer":{"provider":"claude","binary":"fake-reviewer","skill":"review.md","max_rounds":3}
 }`, 0o600)

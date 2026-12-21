@@ -6,7 +6,8 @@ package dashboard
 
 import (
 	"bytes"
-	_ "embed" // for the embedded template
+	_ "embed" // for the embedded template and icon
+	"encoding/base64"
 	"fmt"
 	"html/template"
 	"io"
@@ -29,6 +30,12 @@ const DefaultHistoryLimit = store.DefaultRecentLimit
 
 //go:embed template.html
 var templateHTML string
+
+//go:embed favicon.svg
+var faviconSVG []byte
+
+// Only the embedded asset is trusted as a data URL.
+var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(faviconSVG))
 
 var pageTemplate = template.Must(template.New("dashboard").Parse(templateHTML))
 
@@ -306,6 +313,7 @@ func newPause(p ProviderPause) pauseView {
 }
 
 type page struct {
+	Favicon     template.URL
 	Repository  string
 	GeneratedAt timeView
 	Slots       int
@@ -338,6 +346,7 @@ func buildPage(in Input) page {
 		limit = DefaultHistoryLimit
 	}
 	p := page{
+		Favicon:     faviconURL,
 		Repository:  in.Repository,
 		GeneratedAt: newTime(snap.GeneratedAt),
 		Slots:       in.Slots,
