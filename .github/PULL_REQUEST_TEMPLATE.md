@@ -2,9 +2,7 @@
 
 <!-- Short summary of what this PR changes and why. -->
 
-## Linked Issue
-
-<!-- Link a related issue if applicable. -->
+<!-- A linked issue is optional. For bug fixes, include reproduction steps and expected behavior. -->
 
 ## Changes
 
