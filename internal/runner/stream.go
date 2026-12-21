@@ -191,7 +191,9 @@ type streamDecoder interface {
 	// reused after the call returns.
 	line(b []byte)
 	// oversized reports that a record exceeding limit was skipped.
-	oversized(limit int)
+	oversized(limit int, record *oversizedRecord)
+	// discriminator names the outer event field, or is empty for file-based results.
+	discriminator() string
 	// result returns the terminal payload to validate. legacy reports that
 	// the output contained no stream records and must be parsed as a whole.
 	result() (payload []byte, legacy bool, err error)
@@ -219,6 +221,7 @@ type lineSplitter struct {
 	dec      streamDecoder
 	buf      []byte
 	dropping bool
+	record   oversizedRecord
 }
 
 // Write implements io.Writer.
@@ -233,14 +236,16 @@ func (s *lineSplitter) Write(p []byte) (int, error) {
 		} else {
 			p = nil
 		}
-		if !s.dropping {
-			if len(s.buf)+len(chunk) > s.limit {
-				s.buf = s.buf[:0]
-				s.dropping = true
-				s.dec.oversized(s.limit)
-			} else {
-				s.buf = append(s.buf, chunk...)
-			}
+		if !s.dropping && len(chunk) > s.limit-len(s.buf) {
+			s.dropping = true
+			s.record = oversizedRecord{}
+			s.record.write(s.buf, s.dec.discriminator())
+			s.buf = s.buf[:0]
+		}
+		if s.dropping {
+			s.record.write(chunk, s.dec.discriminator())
+		} else {
+			s.buf = append(s.buf, chunk...)
 		}
 		if i >= 0 {
 			s.emit()
@@ -258,7 +263,9 @@ func (s *lineSplitter) flush() {
 
 // emit delivers the buffered record and resets the splitter.
 func (s *lineSplitter) emit() {
-	if !s.dropping {
+	if s.dropping {
+		s.dec.oversized(s.limit, &s.record)
+	} else {
 		line := bytes.TrimSpace(s.buf)
 		if len(line) > 0 {
 			s.dec.line(line)
@@ -289,6 +296,7 @@ type claudeDecoder struct {
 	results       int
 	sawEvent      bool
 	exceededLimit int
+	ambiguous     bool
 	turn          int
 	lastMsgID     string
 	rateLimit     quotaSignal
@@ -344,12 +352,21 @@ func (d *claudeDecoder) line(b []byte) {
 	}
 }
 
-func (d *claudeDecoder) oversized(limit int) { d.exceededLimit = limit }
+func (*claudeDecoder) discriminator() string { return "type" }
+
+func (d *claudeDecoder) oversized(limit int, record *oversizedRecord) {
+	d.exceededLimit = limit
+	if !record.plainText && !record.progress() {
+		d.ambiguous = true
+	}
+}
 
 func (d *claudeDecoder) result() ([]byte, bool, error) {
 	switch {
 	case d.results > 1:
 		return nil, false, fmt.Errorf("contradictory claude stream: %d terminal results", d.results)
+	case d.ambiguous && d.results != 0:
+		return nil, false, fmt.Errorf("ambiguous claude terminal result: %w", errOutputTooLarge)
 	case d.results == 1:
 		return d.payload, false, nil
 	case !d.sawEvent && d.exceededLimit == 0:
@@ -400,7 +417,9 @@ func (d *codexDecoder) line(b []byte) {
 	}
 }
 
-func (d *codexDecoder) oversized(int) {}
+func (*codexDecoder) discriminator() string { return "" }
+
+func (*codexDecoder) oversized(int, *oversizedRecord) {}
 
 func (d *codexDecoder) result() ([]byte, bool, error) {
 	if d.failed {

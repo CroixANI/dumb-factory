@@ -564,3 +564,45 @@ printf '%s' '`+stderr+`' >&2
 		})
 	}
 }
+
+func TestOversizedReviewRecordAcrossWrites(t *testing.T) {
+	const limit = 192
+	for _, provider := range []string{ProviderClaude, ProviderAntigravity} {
+		key := "type"
+		body := `"structured_output":{"verdict":"approve","summary":"ok","comments":[]}`
+		if provider == ProviderAntigravity {
+			key = "event"
+			body = `"result":{"status":"SUCCESS",` + body + `}`
+		}
+		result := fmt.Sprintf(`{"%s":"result",%s}`, key, body)
+		// Nested and quoted discriminators are data. The real discriminator
+		// follows the oversized field and can straddle two writes.
+		prefix := `{"data":[{"type":"result","event":"result","text":"` + strings.Repeat(`x\",}`, 80) + `"}],`
+		big := prefix + strings.TrimPrefix(strings.Replace(result, "approve", "request_changes", 1), "{")
+		progress := prefix + fmt.Sprintf(`"%s":"message"}`, key)
+		duplicate := strings.Replace(progress, "{", fmt.Sprintf(`{"%s":"result",`, key), 1)
+		for _, tc := range []struct {
+			name, stream string
+			wantApprove  bool
+		}{
+			{"request then approve", big + "\n" + result, false},
+			{"approve then request", result + "\n" + big, false},
+			{"duplicate approval", strings.Replace(big, "request_changes", "approve", 1) + "\n" + result, false},
+			{"duplicate discriminator", duplicate + "\n" + result, false},
+			{"unidentified object", prefix + `"other":true}` + "\n" + result, false},
+			{"progress then approve", progress + "\n" + result, true},
+		} {
+			t.Run(provider+"/"+tc.name, func(t *testing.T) {
+				dec := newStreamDecoder(&harnessInvocation{provider: provider}, nil)
+				res, err := parseStreamWithLimit(dec, tc.stream, ParseReviewOutput, limit)
+				if tc.wantApprove {
+					if err != nil || res.Verdict != VerdictApprove {
+						t.Fatalf("verdict = %v, error = %v", res, err)
+					}
+				} else if err == nil {
+					t.Fatalf("accepted ambiguous stream: %+v", res)
+				}
+			})
+		}
+	}
+}

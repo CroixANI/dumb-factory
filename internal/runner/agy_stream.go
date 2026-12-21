@@ -107,8 +107,14 @@ func firstJSONString(values ...json.RawMessage) string {
 	return ""
 }
 
-func (d *agyDecoder) oversized(limit int) {
-	d.exceededLimit = limit
+func (*agyDecoder) discriminator() string { return "event" }
+
+func (d *agyDecoder) oversized(limit int, record *oversizedRecord) {
+	if record.progress() {
+		d.sawEvent = true
+	} else {
+		d.exceededLimit = limit
+	}
 	if d.final != nil {
 		d.fail(errors.New("unexpected event after agy result"))
 	}
@@ -123,6 +129,9 @@ func (d *agyDecoder) result() ([]byte, bool, error) {
 	}
 	if d.final == nil {
 		return nil, false, missingResultErr("agy", d.exceededLimit)
+	}
+	if d.exceededLimit != 0 {
+		return nil, false, fmt.Errorf("ambiguous agy terminal result: %w", errOutputTooLarge)
 	}
 	var meta struct {
 		Status string            `json:"status"`
