@@ -98,7 +98,7 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
-| `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory where full per-run coder transcripts (`stdout`, `stderr`, args, duration, errors) are written with `0600` permissions. |
+| `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
 | `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. The `--slots` flag overrides it for one run. With one slot, coder and reviewer `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
@@ -150,7 +150,7 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `skill` | `reviewer` | `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the review skill file. Empty falls back to the default. The coder uses the top-level `workflow_skill` (implementation and review fixes) and `archive_skill` (Milestone archive) instead. |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
-The `coder` provider is used for issue implementation, review fixes and Milestone archive runs. An unknown provider fails before any process starts. Headless invocations per provider are listed in [Coder Harness Adapters](./architecture.md#coder-harness-adapters).
+The `coder` provider is used for issue implementation, review fixes, conflict fixes and Milestone archive runs. An unknown provider fails before any process starts. See the [coder adapters](./architecture.md#coder-harness-adapters) and [reviewer adapters](./architecture.md#reviewer-interface--harness-adapters) for headless invocations and output handling.
 
 For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medium"}` runs Codex with `--model gpt-5.4 -c model_reasoning_effort="medium"`. The same options apply independently to a Codex reviewer. Omit either value to leave that option to the CLI. The factory leaves the global Codex configuration unchanged.
 

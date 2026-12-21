@@ -196,15 +196,19 @@ Here `agy` is normalized to `antigravity`. `dumb-factory` runs `agy` for the imp
 
 ### Coder Harness Adapters
 
-`SubprocessCoder` (`internal/runner/coder.go`) picks the adapter from `coder.provider` (`cfg.Coder.EffectiveProvider()`). It shares provider normalization, temporary schema files and transcript logging with the reviewer (`internal/runner/harness.go`). An unknown provider fails before any process starts. Every adapter must return the coder JSON contract (`status`, `prUrl`, `branch`, `prTitle`, `prBody`, `summary`); error envelopes and incomplete payloads are rejected before publication.
+`SubprocessCoder` (`internal/runner/coder.go`) picks the adapter from the resolved coder provider. It shares provider normalization, temporary schema files and transcript logging with the reviewer (`internal/runner/harness.go`). An unknown provider fails before any process starts. The host requires `status`, an explicit `prUrl` (which can be null) and a non-empty `summary`. The strict Codex schema also requires the nullable `branch`, `prTitle` and `prBody` keys. The host rejects error envelopes and invalid payloads before publication.
 
 | Provider | Default binary | Headless write-capable invocation |
 |---|---|---|
 | `claude` | `claude` | `claude -p --output-format stream-json --verbose --json-schema <schema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200 [--model] [--effort]` (prompt on stdin) |
-| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format stream-json --json-schema <schema> --mode accept-edits --sandbox [--model] [--effort]` (whole prompt in one argument), or stdin stream mode for large prompts as described for the reviewer |
+| `antigravity` / `agy` | `agy` | `agy --output-format stream-json --json-schema <schema> --mode accept-edits --sandbox [--model] [--effort] -p=<prompt>` for inline input. See [Antigravity prompt transport](#antigravity-prompt-transport) for large prompts. |
 | `codex` | `codex` | `codex exec --json -s workspace-write --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model <model>] [-c model_reasoning_effort="<level>"] -` (prompt on stdin; result read only from `output.json`; temp files removed after the run) |
 
-The same provider runs the issue implementation, the review fixes and the archive run. Publication, pushes and labels always stay on the host.
+The Claude coder's default `--allowedTools` includes `Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)`. The workflow skill directs the coder to work locally and leave branch pushes, PR creation and labels to the host. The same configured provider runs implementation, review fixes, conflict fixes and Milestone archival.
+
+#### Antigravity prompt transport
+
+Both roles pass prompts up to 120 KiB (12 KiB on Windows) as one `-p=<prompt>` argument visible to local process inspection. For larger prompts, the factory replaces that argument with `--input-format stream-json -p=` and writes one newline-terminated JSON user event (`{"event":"user","message":{"content":"<complete prompt>"}}`) to stdin. Both input forms keep stream-json output, the role's mode and schema, the sandbox and any configured model or effort. The 1 MiB host budget applies to the complete review prompt assembled with Git evidence.
 
 ### PR & Commit Attribution
 
@@ -227,26 +231,23 @@ Label conventions:
 
 ### `Reviewer` Interface & Harness Adapters
 
-`internal/runner/reviewer.go` defines `Reviewer.Review(ctx, prompt, workDir) (*ReviewResult, error)`, where `ReviewResult` holds `verdict` (`approve` | `request_changes`), `summary`, and `comments` (`file`, `line`, `severity`, `comment`). `SubprocessReviewer` uses stdin for Claude and Codex and either inline or streamed input for agy, enforces `ReviewerTimeout` (15 minutes), saves a per-round transcript (`review-issue-<N>-round-<R>`) in `log_dir`, and parses the output with `ParseReviewOutput` (harness JSON envelope or direct JSON). Every adapter runs **read-only** and only reports findings; the coder applies fixes.
+`internal/runner/reviewer.go` defines `Reviewer.Review(ctx, prompt, workDir) (*ReviewResult, error)`, where `ReviewResult` holds `verdict` (`approve` | `request_changes`), `summary`, and `comments` (`file`, `line`, `severity`, `comment`). `SubprocessReviewer` enforces `ReviewerTimeout` (15 minutes), saves a per-round transcript (for example `<timestamp>-<random>-review-issue-<N>-round-<R>.log`) in `log_dir`, and validates the selected payload with `ParseReviewOutput`. The skill instructs reviewers to inspect and report findings. The coder applies fixes.
 
-For headless Antigravity review the host rebuilds the evidence in the worker checkout each round. It supplies worktree status, commit history, tracked `AGENTS.md`, `openspec/config.yaml`, explicit OpenSpec document paths from the issue and the full `origin/main...HEAD` text diff. The reviewer is instructed to use this evidence without calling tools. Missing required files, Git errors, binary or empty patches, invalid text and prompts over 1 MiB trigger the normal Draft escalation. No partial patch is submitted.
-
-Antigravity review prompts up to 120 KiB (12 KiB on Windows) use a single argument visible to local process inspection. All agy runs use `--output-format stream-json`. Larger prompts (reviews and coder runs) additionally use `--input-format stream-json -p=`. The host sends one newline-delimited JSON user message on stdin with the entire prompt in `message.content`. The host validates only the final successful result event. Missing, malformed, denied or duplicate results trigger escalation. Both modes keep `--mode plan --sandbox` and the review schema. The 1 MiB host limit bounds evidence collection independently of the model's context capacity.
-
+For headless Antigravity review the host rebuilds the evidence in the worker checkout each round. It supplies worktree status, commit history, tracked `AGENTS.md` and `openspec/config.yaml`, the contents of OpenSpec documents referenced by path in the issue body and the full `origin/main...HEAD` text diff. The reviewer is instructed to use this evidence without calling tools. Missing required files, Git errors, binary or empty patches, invalid text and prompts over 1 MiB stop review before the harness runs and trigger escalation in the ordinary Draft loop.
 
 | Provider | Default binary | Headless read-only invocation |
 |---|---|---|
-| `claude` | `claude` | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` |
-| `antigravity` / `agy` | `agy` | `agy -p=<prompt> --output-format stream-json --json-schema <schema> --mode plan --sandbox [--model] [--effort]` (inline), or stdin stream mode as described above |
-| `codex` | `codex` | `codex exec --json -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model <model>] [-c model_reasoning_effort="<level>"] -` (temp files removed after the run) |
+| `claude` | `claude` | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 [--model] [--effort]` (prompt on stdin) |
+| `antigravity` / `agy` | `agy` | `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox [--model] [--effort] -p=<prompt>` for inline input. See [Antigravity prompt transport](#antigravity-prompt-transport) for large prompts. |
+| `codex` | `codex` | `codex exec --json -s read-only --ephemeral --output-schema <tmp>/schema.json -o <tmp>/output.json -C <worktree> [--model <model>] [-c model_reasoning_effort="<level>"] -` (prompt on stdin) |
 
 ### Streaming progress and usage metrics
 
 Both `SubprocessCoder` and `SubprocessReviewer` accept an optional `OnProgress` callback. A per-provider decoder (`internal/runner/stream.go`, `agy_stream.go`) reads stdout line by line and forwards short, sanitized activity labels (for example `tool Bash`), the current turn when known and a timestamp. Prompts, tool arguments and model text never reach the callback. Progress never substitutes for the final result:
 
-- **Claude** — only the terminal `type=result` envelope is validated (`structured_output`, `usage`, `total_cost_usd`, `num_turns`). A missing, duplicate, malformed or error result fails closed.
-- **Antigravity** — exactly one `event=result` record is required; its nested `result` must report success without denied actions. Inline runs whose output contains no stream events are parsed as a single legacy JSON envelope.
-- **Codex** — `--json` events supply progress and `turn.completed` token usage; the final payload comes only from the `-o` file. A missing or empty file or a `turn.failed` event fails closed.
+- **Claude** uses one `type=result` envelope for the structured payload and reported usage, cost and turns. Streams with a missing, duplicate or invalid result fail. Output with no stream events can be parsed as a legacy JSON payload.
+- **Antigravity** uses one terminal `event=result` record. Its nested `result` must report success and have no denied actions. The host reads any reported usage, cost and turns from that result. Inline runs with no stream events can be parsed as a legacy JSON payload.
+- **Codex** uses `--json` stdout events for progress and sums input/output token usage from `turn.completed` records. The structured result comes exclusively from the `-o` file. A missing, empty, oversized or invalid file, or a `turn.failed` event, fails the run. The temporary schema and output files are removed after the run.
 
 Each stdout record is bounded by `harnessLineLimit` (16 MiB). Longer records are drained and skipped, so an oversized progress record cannot hide a later result, while an oversized terminal record fails validation. Raw output, including skipped records, stays in the transcript. `CoderResult.Metrics` and `ReviewResult.Metrics` hold optional turns, input tokens (Claude cache reads and writes included), output tokens and USD cost; a value the provider did not report stays `nil`, distinct from a measured zero.
 

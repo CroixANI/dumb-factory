@@ -25,7 +25,7 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 
 ### How `dumb-factory` uses `workflow_skill` vs interactive skills
 
-- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory` using the `workflow_skill` path from `~/.config/dumb-factory/config.json` (read and passed to `claude -p` on `stdin` together with the GitHub issue). It does **not** rely on harness auto-discovery, so it does not need a `.claude/skills/` symlink; keep its YAML frontmatter (`name`, `description`, `compatibility`, `allowed-tools`, `metadata`) compliant with the [Agent Skills Specification](https://agentskills.io/specification).
+- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory`. The host reads the configured `workflow_skill` from the primary checkout, appends the issue details and passes the prompt to the configured coder. Claude and Codex receive it on stdin. Antigravity uses a prompt argument or stream-json stdin for large prompts. The factory reads the file directly, so the workflow works without a `.claude/skills/` symlink. Keep its YAML frontmatter (`name`, `description`, `compatibility`, `allowed-tools`, `metadata`) compliant with the [Agent Skills Specification](https://agentskills.io/specification).
 - **Interactive skills** (such as the OpenSpec skills installed by `openspec init`) are discovered by Antigravity and Codex from `.agents/skills/`, and by Claude Code via **relative symlinks** in `.claude/skills/` pointing to `../../.agents/skills/<skill>`.
 
 > **Windows note:** Git relative symlinks (`mode 120000`) used for OpenSpec `.claude/skills/` require `git config core.symlinks true` and Windows Developer Mode (or symlink privilege). `dumb-factory` reads `workflow_skill` directly from its configured path (`.agents/skills/implement-issue/SKILL.md`), so the factory loop works even without symlinks.
@@ -66,7 +66,9 @@ The skill should cover:
 
 ### What `review-pr/SKILL.md` should cover
 
-`review-pr/SKILL.md` is the third explicitly invoked skill. When a `reviewer` is configured in `config.json`, `dumb-factory` opens the PR as a Draft and runs a read-only headless reviewer (`claude`, `antigravity`/`agy`, or `codex`) in the same worktree with this skill (from `reviewer.skill`, default `.agents/skills/review-pr/SKILL.md`), the issue, the PR URL, and the round number (`R/N`). Like the other workflow skills it is read from its configured path, needs no `.claude/skills/` symlink, and its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
+`review-pr/SKILL.md` is the third explicitly invoked skill. When a `reviewer` is configured in `config.json`, `dumb-factory` opens the PR as a Draft and runs a headless reviewer in the same worktree. The prompt includes the skill (from `reviewer.skill`, default `.agents/skills/review-pr/SKILL.md`), the issue, the PR URL and the round number (`R/N`). The factory reads the skill from the configured path without a `.claude/skills/` symlink. Its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
+
+Claude receives an `--allowedTools` list for read-only inspection. Codex uses the `read-only` sandbox. Antigravity uses sandboxed plan mode and receives evidence collected by the host, including the complete text diff and the contents of referenced OpenSpec documents. Its prompt instructs it to use that evidence without calling tools. See the [reviewer adapters](architecture.md#reviewer-interface--harness-adapters) for the exact CLI flags and result formats.
 
 The skill should cover:
 
@@ -80,7 +82,7 @@ The skill should cover:
   "verdict": "request_changes",
   "summary": "Overall assessment of the PR.",
   "comments": [
-    { "file": "internal/runner/publish.go", "line": 42, "severity": "major", "comment": "What to fix and why." }
+    { "file": "internal/delivery/publisher.go", "line": 42, "severity": "major", "comment": "What to fix and why." }
   ]
 }
 ```
@@ -115,7 +117,7 @@ This creates:
 
 When planning work:
 1. Draft the change proposal, design, delta specs, and tasks with OpenSpec (`openspec/changes/<change-name>/`).
-2. Link OpenSpec across all three GitHub layers so `claude -p` (via `implement-issue/SKILL.md`) has unambiguous requirements without bloating issue bodies:
+2. Link OpenSpec across all three GitHub layers so the configured coder has specific requirements when it runs with `implement-issue/SKILL.md`:
    - **Milestone description**: list the OpenSpec change(s) included in the release (e.g. `OpenSpec: openspec/changes/<change-name>/`).
    - **Feature issue** (`OpenSpec Reference` field): link the change folder and capability specs.
    - **Task issue** (`OpenSpec Reference` field): link the exact spec requirement(s) and `tasks.md` item(s) implemented by that PR.

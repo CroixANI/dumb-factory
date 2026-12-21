@@ -7,11 +7,10 @@ In large repositories with heavy dependency trees or build caches (`node_modules
 ## What Changes
 
 - Add optional `worktree_mode` (`"persistent"` | `"ephemeral"`, default `"persistent"`) and `worktree_keep_paths` (`[]string`, optional relative paths preserved during `git clean`, e.g. `["node_modules", ".venv"]`) settings to `config.json`.
-- Extend `internal/git.WorktreeManager` to manage persistent per-slot worktrees under `<UserCacheDir>/dumb-factory/<owner>/<repo>/slots/slot-<S>/`:
-  - Reserve each slot within the factory holding the repository lock from `progress-and-cost-dashboard`.
-  - Before each issue, fetch `origin/main`, abort any leftover merge/rebase/cherry-pick state, switch to detached `origin/main`, run `git reset --hard origin/main`, and run `git clean -fdx` (applying `-e <path>` exclusions for `worktree_keep_paths`).
-  - Keep the persistent slot directory intact after the issue finishes (instead of deleting it), while still removing ephemeral worktrees when `worktree_mode == "ephemeral"` or for one-off named worktrees like `archive-milestone-<M>`.
-- Wire `worktree_mode` and `worktree_keep_paths` into `main.go` and document both modes and large-repository tips in `docs/architecture.md` and `docs/tool-setup.md`.
+- Extend `git.WorktreeManager` to manage persistent ordinary-issue worktrees under `<UserCacheDir>/dumb-factory/<owner>/<repo>/slots/slot-<S>/`. Use the scheduler's slot number and the existing repository lock for both modes.
+- Before starting a new issue in an owned slot worktree, abort any leftover merge, rebase or cherry-pick, detach and reset to the commit resolved by the worktree manager, and run `git clean -fdx` with `-e <path>` exclusions for `worktree_keep_paths`.
+- Retain the persistent directory after delivery finishes. Ephemeral ordinary issues continue to use `<runtimeDir>/worktrees/issue-<N>`. Standalone conflict repair, PR review resume and Milestone archival keep their separate per-run worktree lifecycles.
+- Select the worktree mode in `internal/delivery` and document both modes and large-repository tips in `docs/architecture.md` and `docs/tool-setup.md`.
 
 ## Capabilities
 
@@ -24,6 +23,7 @@ In large repositories with heavy dependency trees or build caches (`node_modules
 ## Impact
 
 - `internal/config`: adds `WorktreeMode` (`"persistent"` | `"ephemeral"`) and `WorktreeKeepPaths` (`[]string`) with `EffectiveWorktreeMode()`.
-- `internal/git`: adds persistent slot allocation, in-process slot reservation and release, and hard reset/clean with keep-path exclusions in `worktree.go` + `worktree_test.go`.
-- `main.go`: passes `slot` index and mode/keep-paths into `WorktreeManager`.
+- `internal/git`: adds persistent slot preparation and release with managed-path checks and hard reset/clean with keep-path exclusions.
+- `internal/delivery`: selects the ordinary issue worktree using the slot already passed to `Delivery.RunIssue` and the configuration already supplied through `delivery.Options`. Passes the validated keep paths to each persistent preparation call.
+- `main.go`, `internal/factory` and `internal/store`: reuse the existing composition, scheduler reservations and repository lock.
 - `docs/architecture.md`, `docs/tool-setup.md`.
