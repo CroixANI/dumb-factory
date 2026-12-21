@@ -102,7 +102,7 @@ Our outer JSON envelope, Go foreman, stage-level gate and built-in contracts are
 ## Adoption
 
 - [0.0.6 — telemetry](../openspec/changes/archive/2026-12-18-progress-and-cost-dashboard/design.md) records identifiers even for the current fixed workflow.
-- [0.0.13 — embedded skills](../openspec/changes/repo-init-and-embedded-skills/design.md) separates workers, procedures and result contracts without scaffolding.
+- [0.0.14 — embedded skills](../openspec/changes/repo-init-and-embedded-skills/design.md) separates workers, procedures and result contracts without scaffolding.
 - [0.1.0 — declarative blueprints](../openspec/changes/declarative-blueprints/design.md) adds opt-in local execution. Existing configurations retain the default workflow.
 
 Nested blueprints, scorers and benchmarks are future research topics. Cloud runners, remote imports, hooks, webhooks and secret provisioning are outside this plan.

@@ -27,7 +27,7 @@ Keep omitted paths distinct from defaults during setup. Only absent implicit can
 
 Map current coder and reviewer settings to named worker roles with provider, binary, model and effort. Keep reviewer opt-in. Use coder settings for implementation, review fixes, conflict repair and archive work. Bind each to its own skill and existing coder response contract. Preserve project checks and original task context during repair. Review stays read-only and uses its reviewer contract.
 
-### Per-issue coder settings for 0.0.13
+### Per-issue coder settings for 0.0.14
 
 Use existing GitHub issue labels so maintainers can choose settings during task decomposition. No Projects field or automatic label creation is required. An optional allowlist in local coder configuration defines permitted model and effort pairs for the selected provider. Omission disables label handling. A pair may explicitly allow an unset field to retain a CLI default.
 
