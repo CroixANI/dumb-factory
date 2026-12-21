@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -435,6 +436,34 @@ func TestReviewLoopReviewerError(t *testing.T) {
 	if len(gh.comments) != 1 || !strings.Contains(gh.comments[0], "reviewer failed") {
 		t.Fatalf("comments = %q", gh.comments)
 	}
+}
+
+func TestReviewLoopOversizedConflictingVerdictKeepsDraft(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("fake reviewer requires a POSIX shell")
+	}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, nil, successCoder(), gh)
+	l.reviewerCfg.Provider = runner.ProviderClaude
+	// Pad a real request_changes record past the production 16 MiB bound.
+	script := `#!/bin/sh
+cat >/dev/null
+printf '{"type":"result","structured_output":{"verdict":"request_changes","summary":"%16777216s","comments":[]}}\n' changes
+printf '%s' '{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}'
+`
+	binary := filepath.Join(t.TempDir(), "claude")
+	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l.newReviewer = func(int) runner.Reviewer {
+		return &runner.SubprocessReviewer{Provider: runner.ProviderClaude, Binary: binary}
+	}
+	var local strings.Builder
+	l.logger = slog.New(slog.NewTextHandler(&local, nil))
+	if got := l.run(context.Background()); got != reviewEscalated || gh.readies != 0 {
+		t.Fatalf("outcome = %v, Ready calls = %d", got, gh.readies)
+	}
+	assertPrivateDiagnostic(t, gh.comments, local.String(), "ambiguous claude terminal result")
 }
 
 func TestReviewLoopReviewerCanceled(t *testing.T) {
