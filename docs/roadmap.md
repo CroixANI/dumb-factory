@@ -57,12 +57,18 @@ Released at tag `release/0.0.6` (commit `14b8043`).
 
 All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
 
+#### Documentation for harness changes
+
+Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
+
 ### 0.0.7 — Large Antigravity reviews and reliable results
 
 - Start with the headless baseline. Distinguish the argument threshold, the factory's 1 MiB review limit and provider rejection. Test a defect after the first MiB and a cross-file defect.
 - [Antigravity ACP review](../openspec/changes/antigravity-acp/proposal.md) partitions verified evidence under explicit budgets. Require full coverage, read-only permissions and one verdict per verified revision, including resume.
 - [Ephemeral stdio MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) returns typed results outside the checkout. Land the child before integrating ACP verdicts. Keep existing transports as defaults.
 - Qualify the opt-in reviewer with an actual model call on disposable fixtures before recommending it. Failure to review the last part must leave the PR in Draft.
+
+- [ ] Document the [MCP child and result lifecycle](../openspec/changes/ephemeral-stdio-mcp/tasks.md) and [ACP reviewer](../openspec/changes/antigravity-acp/tasks.md), including evidence limits, permissions and recovery.
 
 #### Running the release
 
@@ -72,6 +78,8 @@ The workers building the release and the reviewer under test can differ. The pla
 
 Enable the coder role separately. Qualify submit_result, edit permissions, cancellation, quota recovery, fixes and same-session continuation. Verify mixed transports with an independent reviewer. Keep archive behavior unchanged.
 
+- [ ] Document coder session continuation, edit permissions, submit_result and mixed reviewer transports. Show how to recover from an interrupted fix.
+
 ### 0.0.9 — Free slots after Ready
 
 [Release slots for Ready PRs](../openspec/changes/release-slots-for-ready-prs/proposal.md) transfers monitoring to a watcher under a pending-PR limit. Preserve ownership, repair priority and human merge control. See [observed slot waits](ready-pr-slot-analysis.md).
@@ -80,9 +88,13 @@ Enable the coder role separately. Qualify submit_result, edit permissions, cance
 
 Verify scoped MCP, turn cancellation, review isolation, tool events and cumulative usage. Extract common session behavior after testing both protocols.
 
+- [ ] Document App Server startup, thread and turn lifetimes, scoped MCP, cancellation and usage counters. Include a tested configuration and rollback.
+
 ### 0.0.11 — Claude Code sessions and hooks
 
 Verify trusted workspace behavior, temporary hooks and unattended result submission. Gate rollout on reliable session control without mandatory global setup.
+
+- [ ] Document Claude session control, workspace trust, hook configuration and cleanup. Explain permission failures and the supported fallback.
 
 ### 0.0.12 — Persistent slot worktrees
 
@@ -92,13 +104,19 @@ Verify trusted workspace behavior, temporary hooks and unattended result submiss
 
 [Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides.
 
+- [ ] Document [worker bindings and skill selection](../openspec/changes/repo-init-and-embedded-skills/tasks.md) with role-specific configuration examples.
+
 ### 0.0.14 — Agent observability
 
 Build on [measurements collected since the first adapter](agent-runtime.md#measurements-from-the-first-adapter). Inspect stage, tool, skill and usage records across providers with explicit coverage and privacy boundaries.
 
+- [ ] Document event sources, provider coverage, missing values, cost calculation and privacy. Verify a dashboard example against recorded usage.
+
 ### 0.1.0 — Declarative JSON blueprints
 
 [Blueprints](../openspec/changes/declarative-blueprints/proposal.md) add opt-in bounded graphs of agents, host actions and human gates to the built-in workflow. Resolve workers per stage and validate typed results in Go. Preserve conflict checks, review budgets and human merge authority. See the [example](open-factory-spec.md#example).
+
+- [ ] Document [stage-to-harness routing](../openspec/changes/declarative-blueprints/tasks.md), result validation and how to return to the built-in workflow.
 
 ### 0.1.x — Analytics, evaluations and experiments
 
