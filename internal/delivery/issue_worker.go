@@ -150,6 +150,10 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	outcome := w.newMonitor(&issue, prompt, dir, branch, prURL, repairer, logger).run(ctx)
 	endWait(outcome.String())
 	logger.Info("PR wait completed", "pr_url", prURL, "outcome", outcome)
+	return issueMonitorResult(outcome)
+}
+
+func issueMonitorResult(outcome monitorOutcome) Result {
 	switch outcome {
 	case monitorMerged:
 		return ResultMerged
@@ -370,7 +374,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			}
 			return action
 		},
-		report: func(ctx context.Context, head string, reason escalationReason) bool {
+		report: func(ctx context.Context, _ github.PRSnapshot, head string, reason escalationReason) bool {
 			if repairer.externalHead != "" {
 				_, number, _ := github.ParsePRURL(prURL)
 				return reportExternalConflict(ctx, logger, repo, prURL, number, branch, head, nil)

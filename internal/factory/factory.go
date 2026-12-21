@@ -124,7 +124,7 @@ type Result struct {
 }
 
 // Gate lets an external policy suspend dispatch and report quota exhaustion.
-// Both methods run on the coordinator goroutine and must not block. A nil
+// DispatchReady may also run on the mailbox goroutine. Neither method may block. A nil
 // Gate never suspends dispatch and reports no exhaustion.
 type Gate interface {
 	// DispatchReady reports whether new issues may be dispatched. While it is
@@ -144,10 +144,9 @@ type workerDone struct {
 	result      WorkResult
 }
 
-// Pool is a coordinator-driven bounded worker pool. All scheduling state
-// (active issues, slot occupancy, cooldowns) is owned by the coordinator
-// goroutine in Run; workers communicate back only through a channel that Run
-// owns. Set the fields before calling Run and do not change them afterwards.
+// Pool coordinates discovery, cooldowns and worker completion. The resume
+// mailbox shares the slot and issue registry with discovery and idle work.
+// Set the fields before Run and do not change them afterwards.
 type Pool struct {
 	// Merged holds reopen counts at dispatch for issues merged in this run.
 	// Run writes it on the coordinator goroutine; FetchIssues may read it on
@@ -173,6 +172,8 @@ type Pool struct {
 	// Gate, when non-nil, suspends dispatch while the coder provider is
 	// paused (continuous mode) and reports quota exhaustion under Once.
 	Gate Gate
+	// Resume enables explicit admissions in continuous mode.
+	Resume *ResumeOptions
 }
 
 // dispatchReady consults the gate, treating a nil gate as always ready.
@@ -212,10 +213,10 @@ func (p *Pool) Run(ctx context.Context) Result {
 		slots = 1
 	}
 
-	active := make(map[int]int) // issue number -> slot
-	busy := make([]bool, slots+1)
+	claims := &slotClaims{issues: make(map[int]int), busy: make([]bool, slots+1)}
 	cooldowns := make(map[int]time.Time)
 	doneCh := make(chan workerDone, slots)
+	resumeDone := p.startResume(ctx, logger, claims, doneCh)
 
 	batchDone := false // under once: the single batch was already attempted
 	ctxDone := ctx.Done()
@@ -226,8 +227,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 		if d.result == WorkMerged && p.Merged != nil {
 			p.Merged[d.issue] = d.reopenCount
 		}
-		delete(active, d.issue)
-		busy[d.slot] = false
+		claims.release(d.issue, d.slot)
 		// Escalated issues keep an open Draft PR that claims them, so only
 		// plain failures cool down. Under once nothing is ever retried.
 		if d.result == WorkFailed && !p.Once {
@@ -243,7 +243,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			report.Failed++
 		}
 		logger.Info("slot released", "slot", d.slot, "issue", d.issue,
-			"result", d.result.String(), "failed", d.result.Failed(), "active", len(active))
+			"result", d.result.String(), "failed", d.result.Failed(), "active", claims.count())
 	}
 	result := func() Result {
 		if !p.Once {
@@ -258,13 +258,29 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 
 	for {
-		stopping := ctx.Err() != nil
-		if stopping && len(active) == 0 {
-			return result()
+		// Apply completions before retrying discovery or considering idle work.
+		select {
+		case d := <-doneCh:
+			finish(d)
+			continue
+		default:
 		}
-		if p.Once && batchDone && len(active) == 0 {
+		stopping := ctx.Err() != nil
+		if stopping {
+			// Join admission before deciding that the pool has drained. A
+			// reservation already past its cancellation check can still add
+			// a worker while the mailbox is shutting down.
+			if resumeDone != nil {
+				<-resumeDone
+				resumeDone = nil
+			}
+			if claims.count() == 0 {
+				return result()
+			}
+		}
+		if p.Once && batchDone && claims.count() == 0 {
 			// The dispatched batch drained: reconcile once before exiting.
-			report.IdleFailed = p.idle(ctx).Failed
+			report.IdleFailed = p.idle(ctx, claims).Failed
 			return result()
 		}
 
@@ -275,27 +291,27 @@ func (p *Pool) Run(ctx context.Context) Result {
 		var pauseChanged <-chan struct{}
 		var pauseUntil time.Time
 		paused := false
-		if !stopping && !batchDone && len(active) < slots {
+		if !stopping && !batchDone && claims.count() < slots {
 			var ready bool
 			ready, pauseChanged, pauseUntil = p.dispatchReady()
 			paused = !ready
 			switch {
 			case paused && !dispatchPaused:
-				attrs := []any{"active", len(active)}
+				attrs := []any{"active", claims.count()}
 				if !pauseUntil.IsZero() {
 					attrs = append(attrs, "next_attempt", pauseUntil.UTC().Format(time.RFC3339))
 				}
 				logger.Info("dispatch paused: coder provider quota", attrs...)
 			case !paused && dispatchPaused:
-				logger.Info("dispatch resumed after quota pause", "active", len(active))
+				logger.Info("dispatch resumed after quota pause", "active", claims.count())
 			}
 			dispatchPaused = paused
 		}
 
 		// waitPoll reports whether to wake up after poll to try dispatching.
 		waitPoll := false
-		if !stopping && !batchDone && !paused && len(active) < slots {
-			dispatched, ok := p.dispatch(ctx, logger, now(), active, busy, cooldowns, doneCh)
+		if !stopping && !batchDone && !paused && claims.count() < slots {
+			dispatched, ok := p.dispatch(ctx, logger, now(), claims, cooldowns, doneCh)
 			if p.Once {
 				batchDone = true
 				report.Dispatched = dispatched
@@ -306,7 +322,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 					// Idle reconciliation runs only after successful discovery.
 					if ok {
 						logger.Info("no workable open issues (--once)")
-						report.IdleFailed = p.idle(ctx).Failed
+						report.IdleFailed = p.idle(ctx, claims).Failed
 					}
 					return result()
 				}
@@ -314,13 +330,13 @@ func (p *Pool) Run(ctx context.Context) Result {
 			}
 			// Retry immediately if slots are still free and work was found;
 			// otherwise wait for the next poll tick or a finished worker.
-			if dispatched > 0 && len(active) < slots {
+			if dispatched > 0 && claims.count() < slots {
 				continue
 			}
-			waitPoll = len(active) < slots
+			waitPoll = claims.count() < slots
 			if dispatched == 0 && ok {
-				logger.Info("no workable open issues", "active", len(active), "wait", p.Poll.String())
-				if len(active) == 0 && p.idle(ctx).Changed {
+				logger.Info("no workable open issues", "active", claims.count(), "wait", p.Poll.String())
+				if claims.count() == 0 && p.idle(ctx, claims).Changed {
 					// Lifecycle work changed GitHub state: re-evaluate now.
 					continue
 				}
@@ -343,7 +359,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 		case <-pauseChanged:
 		case <-tick:
 		case <-ctxDone:
-			logger.Info("shutdown requested; waiting for active workers", "active", len(active))
+			logger.Info("shutdown requested; waiting for active workers", "active", claims.count())
 			// Workers share ctx and are already canceled; stop selecting on
 			// the closed channel and keep draining doneCh until all exit.
 			ctxDone = nil
@@ -356,10 +372,11 @@ func (p *Pool) Run(ctx context.Context) Result {
 
 // idle invokes OnIdle when set and ctx is still live and returns its result.
 // It must only be called with zero active workers.
-func (p *Pool) idle(ctx context.Context) IdleResult {
-	if p.OnIdle == nil || ctx.Err() != nil {
+func (p *Pool) idle(ctx context.Context, slots *slotClaims) IdleResult {
+	if p.OnIdle == nil || ctx.Err() != nil || !slots.startIdle() {
 		return IdleResult{}
 	}
+	defer slots.endIdle()
 	return p.OnIdle(ctx)
 }
 
@@ -371,12 +388,11 @@ func (p *Pool) dispatch(
 	ctx context.Context,
 	logger *slog.Logger,
 	now time.Time,
-	active map[int]int,
-	busy []bool,
+	slots *slotClaims,
 	cooldowns map[int]time.Time,
 	doneCh chan<- workerDone,
 ) (int, bool) {
-	free := len(busy) - 1 - len(active)
+	free := slots.free()
 	if free <= 0 {
 		return 0, true
 	}
@@ -392,10 +408,7 @@ func (p *Pool) dispatch(
 		return 0, false
 	}
 
-	exclude := make(map[int]bool, len(active)+len(cooldowns)+len(claims))
-	for n := range active {
-		exclude[n] = true
-	}
+	exclude := slots.excluded()
 	for n, until := range cooldowns {
 		if now.Before(until) {
 			exclude[n] = true
@@ -433,18 +446,17 @@ func (p *Pool) dispatch(
 		if exclude[issue.Number] {
 			continue
 		}
-		slot := 0
-		for s := 1; s < len(busy); s++ {
-			if !busy[s] {
-				slot = s
-				break
-			}
+		slots.mu.Lock()
+		slot := slots.available(issue.Number)
+		if slot != 0 && ctx.Err() == nil {
+			slots.reserve(issue.Number, slot)
+		} else {
+			slot = 0
 		}
+		slots.mu.Unlock()
 		if slot == 0 {
-			break
+			continue
 		}
-		busy[slot] = true
-		active[issue.Number] = slot
 		exclude[issue.Number] = true
 		started++
 

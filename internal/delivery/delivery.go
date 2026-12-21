@@ -143,7 +143,7 @@ func New(opts Options) *Delivery {
 		revalidate: githubIssueRevalidator(owner, repo),
 		records:    opts.ReviewRecords,
 	}
-	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Worktrees, logger, gate)
+	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Slots, opts.Worktrees, logger, gate)
 	repair.tele = opts.Telemetry
 	recovered := *repair
 	recovered.attributed = true

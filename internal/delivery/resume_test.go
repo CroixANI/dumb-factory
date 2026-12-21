@@ -228,10 +228,12 @@ func TestRunResumeLegacy116RestartsEveryEffect(t *testing.T) {
 	if p := f.record().LegacyPromotion; p == nil || p.RemovalEventID != "" || p.ReadyAt != nil {
 		t.Fatalf("unfinished removal = %+v", p)
 	}
+	f.wantPromotionPreflight(t, head)
 	f.interrupt(t, "ready", head)
 	if p := f.record().LegacyPromotion; p == nil || p.RemovalEventID != "LE_removed" || p.ReadyAt == nil {
 		t.Fatalf("unfinished Ready = %+v", p)
 	}
+	f.wantPromotionPreflight(t, head)
 	result, err := f.run(context.Background(), head)
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +265,7 @@ func TestRunResumeOrdinaryPendingCommentAndReady(t *testing.T) {
 	if f.record().Revision != journal.Revision {
 		t.Fatal("the stale target changed the Ready journal")
 	}
+	f.wantPromotionPreflight(t, f.work.remoteHead())
 	result, err := f.run(context.Background(), f.work.remoteHead())
 	if err != nil {
 		t.Fatal(err)

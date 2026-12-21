@@ -62,7 +62,7 @@ func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 			}
 			return s.action(s.conflicts, sn)
 		},
-		report: func(_ context.Context, _ string, r escalationReason) bool {
+		report: func(_ context.Context, _ github.PRSnapshot, _ string, r escalationReason) bool {
 			s.reports = append(s.reports, r)
 			return true
 		},

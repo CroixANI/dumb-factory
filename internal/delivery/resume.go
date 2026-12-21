@@ -14,10 +14,14 @@ import (
 // its local diagnostics (including any retained work). A nil error from
 // RunResume means Ready was verified and the completed record was retired.
 type ResumeResult struct {
-	Target   ResumeTarget
-	PRURL    string
-	Branch   string
-	Issue    int
+	Target ResumeTarget
+	PRURL  string
+	Branch string
+	Issue  int
+	// Action and Round identify the last decision attempted, including host
+	// steps that have no LastStep result.
+	Action   ResumeAction
+	Round    int
 	LastStep ResumeStepResult
 }
 
@@ -51,7 +55,9 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	switch {
 	case err != nil && !errors.Is(err, store.ErrReviewRecordMissing):
 		return result, a.final(ctx, resumeRefuse(ResumeRefusedRecord, "%s", recordLoadProblem(err)))
-	case rec.LegacyPromotion != nil || rec.UnheldReadyAt != nil:
+	case hasResumePromotionJournal(rec):
+		result.Action, result.Round = ResumeActionPromote, rec.Round
+		traceFrom(ctx).stage(store.StagePublishingPR)
 		return result, a.promoteResumed(ctx, rec)
 	}
 
@@ -59,9 +65,8 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	if err != nil {
 		return result, err
 	}
-	if az.Decision.Round > az.Decision.MaxRounds {
-		return result, resumeRefuse(ResumeRefusedRounds, "round %d exceeds the effective resume budget of %d",
-			az.Decision.Round, az.Decision.MaxRounds)
+	if err := checkResumeBudget(az.Decision); err != nil {
+		return result, err
 	}
 	push := ResumeFixPush{Worktrees: step.Worktrees, Git: step.Git}
 	// At most one review, publication, fix and push per remaining round.
@@ -70,16 +75,22 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		if err := ctx.Err(); err != nil {
 			return result, err
 		}
+		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		if az.Decision.Action == ResumeActionPublishReview || pendingResumeComment(az) {
+			result.Action = ResumeActionPublishReview
+			traceFrom(ctx).stage(store.StagePublishingPR)
 			az, err = a.PublishReview(ctx, az)
 			if err != nil {
 				return result, err
 			}
 		}
+		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		if az.Decision.Action == ResumeActionPromote {
+			traceFrom(ctx).stage(store.StagePublishingPR)
 			return result, a.promoteResumed(ctx, az.Record)
 		}
 		if az.Decision.Action == ResumeActionPushFix || az.Decision.Action == ResumeActionReview && az.Record.PreservedFixRef != "" {
+			result.Action = ResumeActionPushFix
 			az, err = push.Run(ctx, a, az)
 			if err != nil {
 				return result, err
@@ -89,6 +100,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 			a = a.atFixHead(az.Decision.HeadSHA)
 			result.Target = a.target
 		}
+		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		next, local, err := runResumeLocal(ctx, a, step, az)
 		if local.Outcome != "" {
 			result.LastStep = local
@@ -110,7 +122,13 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 	if err != nil {
 		return ResumeAuthorization{}, ResumeStepResult{}, err
 	}
-	local := step.Run(ctx, in)
+	switch az.Decision.Action {
+	case ResumeActionFix:
+		traceFrom(ctx).stage(store.StageFixing)
+	case ResumeActionReview:
+		traceFrom(ctx).stage(store.StageReviewing)
+	}
+	local := step.Run(withRound(ctx, az.Decision.Round), in)
 	if local.Outcome != ResumeStepDone {
 		return ResumeAuthorization{}, local, fmt.Errorf("resume %s %s (%s): %w", local.Action, local.Outcome, local.Reason, local.Err)
 	}
@@ -134,6 +152,15 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 	return next, local, nil
 }
 
+// checkResumeBudget covers steps that use an existing round, including
+// publishing or confirming an approval without starting another review.
+func checkResumeBudget(d ResumeDecision) error {
+	if d.Round > d.MaxRounds {
+		return resumeRefuse(ResumeRefusedRounds, "round %d exceeds the effective resume budget of %d", d.Round, d.MaxRounds)
+	}
+	return nil
+}
+
 // A Fix or Promote decision can identify a matching remote comment while
 // its intent is still pending. Confirm it durably before any downstream step.
 func pendingResumeComment(az ResumeAuthorization) bool {
@@ -155,4 +182,8 @@ func (a *ResumeEvidenceAuthorizer) promoteResumed(ctx context.Context, rec store
 		return a.PromoteRecordedHandoff(ctx)
 	}
 	return a.PromoteUnheld(ctx)
+}
+
+func hasResumePromotionJournal(rec store.ReviewRecord) bool {
+	return rec.LegacyPromotion != nil || rec.UnheldReadyAt != nil
 }

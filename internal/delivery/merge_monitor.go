@@ -135,7 +135,7 @@ type mergeMonitor struct {
 	// onConflict handles a GitHub-reported conflict. Nil only logs.
 	onConflict func(ctx context.Context, snap github.PRSnapshot) conflictAction
 	// report attempts escalation at head and reports whether a write was attempted.
-	report func(ctx context.Context, head string, reason escalationReason) bool
+	report func(ctx context.Context, snap github.PRSnapshot, head string, reason escalationReason) bool
 	// sleep waits d or until ctx is done; defaults to sleepCtx.
 	sleep func(ctx context.Context, d time.Duration) error
 }
@@ -235,7 +235,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 					return monitorCanceled
 				}
 				if m.report != nil && !m.state.externalHeadReported {
-					m.state.externalHeadReported = m.report(ctx, snap.HeadSHA, conflictUnsafe)
+					m.state.externalHeadReported = m.report(ctx, snap, snap.HeadSHA, conflictUnsafe)
 				}
 				return monitorEscalated
 			}
@@ -253,7 +253,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 					continue
 				}
 				if action.escalate != "" && m.report != nil && ctx.Err() == nil {
-					m.report(ctx, m.state.expectedHead, action.escalate)
+					m.report(ctx, snap, m.state.expectedHead, action.escalate)
 				}
 				return action.outcome
 			}

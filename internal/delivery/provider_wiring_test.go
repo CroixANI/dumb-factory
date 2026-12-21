@@ -92,7 +92,11 @@ func TestAgentSubprocessWiring(t *testing.T) {
 			}
 
 			repair := w.newRepairer(issue, "prompt", "dir", "branch", logger)
-			published := newPublishedRepair(cfg, "o", "r", "repo", "logs", nil, logger, gate)
+			published := newPublishedRepair(cfg, "o", "r", "repo", "logs", 2, nil, logger, gate)
+			publishedReview := published.newReviewLoop(issue, "prompt", "dir", "branch", "url", logger)
+			if !publishedReview.newReviewer(1).(gatedReviewer).inner.(*runner.SubprocessReviewer).SuppressStderr {
+				t.Fatal("published PR re-review writes stderr to a shared console")
+			}
 			publishedRepair := published.newRepairer("dir", "spec/archive-milestone-5", "url", "archive", "prompt", logger)
 			for _, repairer := range []*conflictRepairer{repair, publishedRepair} {
 				if repairer.provider != c.coderProvider {
@@ -111,7 +115,7 @@ func TestAgentSubprocessWiring(t *testing.T) {
 				{loop.newCoder(1), "issue-1-review-fix-1", roleFix, true},
 				{repair.newCoder(1), "issue-1-conflict-1", roleConflict, true},
 				{a.newCoder("archive-milestone-5", logger), "archive-milestone-5", "", false},
-				{publishedRepair.newCoder(1), "conflict-spec-archive-milestone-5-1", roleConflict, false},
+				{publishedRepair.newCoder(1), "conflict-spec-archive-milestone-5-1", roleConflict, true},
 			} {
 				coder := run.coder
 				if run.gateRole != "" {
