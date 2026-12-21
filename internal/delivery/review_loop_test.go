@@ -414,6 +414,16 @@ func assertPrivateDiagnostic(t *testing.T, comments []string, local, marker stri
 	}
 }
 
+func TestReviewLoopRejectsApprovalWithUnknownSeverity(t *testing.T) {
+	result := approve()
+	result.Comments = []runner.ReviewComment{{File: "a.go", Severity: "high", Comment: "bug"}}
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{result}}, successCoder(), gh)
+	if got := l.run(context.Background()); got != reviewEscalated || gh.readies != 0 {
+		t.Fatalf("outcome=%v readies=%d", got, gh.readies)
+	}
+}
+
 func TestReviewLoopReviewerError(t *testing.T) {
 	rev := &fakeReviewer{errs: []error{errors.New("boom")}}
 	coder := successCoder()

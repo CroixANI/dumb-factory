@@ -649,6 +649,9 @@ func TestReviewRecordBoundsAndText(t *testing.T) {
 		mut    func(*ReviewRecord)
 		wantOK bool
 	}{
+		{"approval with unknown severity", func(r *ReviewRecord) {
+			r.Verdict = &ReviewVerdict{Verdict: ReviewVerdictApprove, Findings: []ReviewFinding{ok}}
+		}, false},
 		{"finding comment at bound", func(r *ReviewRecord) {
 			f := ok
 			f.Comment = long(MaxReviewFindingBytes)

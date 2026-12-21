@@ -463,6 +463,19 @@ func TestResumeStepReviewRejectsInvalidVerdict(t *testing.T) {
 	f.assertGone(f.wtPath())
 }
 
+func TestResumeStepRejectsApprovalWithUnknownSeverity(t *testing.T) {
+	f := newResumeStepFixture(t)
+	f.in.Decision = f.reviewDecision(f.head)
+	result := approve()
+	result.Comments = []runner.ReviewComment{{File: "a.go", Severity: "high", Comment: "bug"}}
+	f.reviewer.results = []*runner.ReviewResult{result}
+	res := f.run(context.Background())
+	wantOutcome(t, res, ResumeStepFailed, ResumeStepBadResult)
+	if res.Review != nil || len(f.cp.done) != 0 {
+		t.Fatal("invalid approval was returned or checkpointed")
+	}
+}
+
 func TestResumeStepReviewHarnessFailureEscalatesNothing(t *testing.T) {
 	f := newResumeStepFixture(t)
 	f.in.Decision = f.reviewDecision(f.head)

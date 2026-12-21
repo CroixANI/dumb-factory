@@ -239,22 +239,35 @@ const (
 	SeveritySuggestion = "suggestion"
 )
 
-// isBlockingSeverity reports whether a review comment severity forbids an
-// approve verdict. Matching is case-insensitive and ignores surrounding space.
-func isBlockingSeverity(s string) bool {
-	switch strings.ToLower(strings.TrimSpace(s)) {
-	case SeverityBlocker, SeverityCritical, SeverityMajor, SeverityMinor:
-		return true
+// IsSuggestionSeverity reports whether a finding may accompany approval.
+func IsSuggestionSeverity(severity string) bool {
+	return strings.ToLower(strings.TrimSpace(severity)) == SeveritySuggestion
+}
+
+// ValidateVerdict checks that the verdict is recognized and agrees with its findings.
+func (r *ReviewResult) ValidateVerdict() error {
+	if r == nil {
+		return errors.New("missing review result")
 	}
-	return false
+	switch r.Verdict {
+	case VerdictApprove:
+		for i, c := range r.Comments {
+			if !IsSuggestionSeverity(c.Severity) {
+				return fmt.Errorf("contradictory review result: approval contains blocking %q finding at comments[%d] (%s:%d)", c.Severity, i, c.File, c.Line)
+			}
+		}
+	case VerdictRequestChanges:
+	default:
+		return fmt.Errorf("invalid review verdict %q (expected %q or %q)", r.Verdict, VerdictApprove, VerdictRequestChanges)
+	}
+	return nil
 }
 
 // ParseReviewOutput parses raw reviewer output into a ReviewResult. It
 // supports CLI JSON envelopes (extracting `structured_output` or JSON inside
 // `result`) and a direct ReviewResult object. Error envelopes are rejected
 // before any verdict is read; the verdict, a non-empty summary and a comments
-// array of well-formed findings are required, and approvals must not contain
-// blocking (critical, major, minor or legacy blocker) findings.
+// array of well-formed findings are required, and only suggestions may accompany approval.
 func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
 	dec, err := decodeAgentOutput(raw, "reviewer", "verdict")
 	if err != nil {
@@ -284,11 +297,6 @@ func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error
 	if err != nil {
 		return nil, fmt.Errorf("invalid review result: %w", err)
 	}
-	switch verdict {
-	case VerdictApprove, VerdictRequestChanges:
-	default:
-		return nil, fmt.Errorf("invalid review verdict %q (expected %q or %q)", verdict, VerdictApprove, VerdictRequestChanges)
-	}
 	res := &ReviewResult{Verdict: verdict}
 
 	if res.Summary, err = requireString(obj, "summary"); err != nil {
@@ -312,10 +320,10 @@ func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error
 		if err != nil {
 			return nil, fmt.Errorf("invalid review result: comments[%d]: %w", i, err)
 		}
-		if verdict == VerdictApprove && isBlockingSeverity(c.Severity) {
-			return nil, fmt.Errorf("contradictory review result: approval contains blocking %q finding at comments[%d] (%s:%d)", c.Severity, i, c.File, c.Line)
-		}
 		res.Comments = append(res.Comments, c)
+	}
+	if err := res.ValidateVerdict(); err != nil {
+		return nil, err
 	}
 	return res, nil
 }
