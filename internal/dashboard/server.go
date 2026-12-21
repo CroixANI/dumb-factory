@@ -27,7 +27,7 @@ const readHeaderTimeout = 10 * time.Second
 
 // contentSecurityPolicy keeps the served page offline: it may run only its
 // own inline script and styles and talk only to this server.
-const contentSecurityPolicy = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+const contentSecurityPolicy = "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 // ServerOptions configures a live dashboard Server.
 type ServerOptions struct {

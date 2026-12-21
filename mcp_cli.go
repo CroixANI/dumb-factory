@@ -1,0 +1,43 @@
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+
+	"dumb-factory/internal/mcp"
+	"dumb-factory/internal/store"
+)
+
+func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var scope store.AttemptScope
+	flags := flag.NewFlagSet("mcp", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.StringVar(&scope.Repository, "repo", "", "host repository (owner/repo)")
+	flags.IntVar(&scope.Issue, "issue", 0, "issue number")
+	flags.StringVar(&scope.Run, "run", "", "host run ID")
+	flags.StringVar(&scope.Role, "role", "", "coder or reviewer")
+	flags.IntVar(&scope.Round, "round", 0, "review round")
+	flags.StringVar(&scope.Base, "base", "", "review base revision")
+	flags.StringVar(&scope.Head, "head", "", "review head revision")
+	id := flags.String("attempt", "", "host attempt ID")
+	dir := flags.String("attempt-dir", "", "absolute private attempt directory")
+	if err := flags.Parse(args); err != nil {
+		return exitUsage
+	}
+	if flags.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, "mcp: unexpected positional argument")
+		return exitUsage
+	}
+
+	publish, err := store.OpenAttemptPublisher(*dir, *id, scope)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "mcp: invalid or unavailable submission attempt")
+		return exitFailure
+	}
+	if err := mcp.Serve(stdin, stdout, scope.Role, publish); err != nil {
+		_, _ = fmt.Fprintln(stderr, "mcp:", err)
+		return exitFailure
+	}
+	return exitOK
+}
