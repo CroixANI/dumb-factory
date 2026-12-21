@@ -602,10 +602,9 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	}
 	rc := s.Config.Reviewer
 	provider := rc.ResolvedReviewer().Provider
-	prompt, err := buildReviewPrompt(s.RepoRoot, rc.EffectiveSkill(), in.Issue, in.PRURL, in.Branch, d.Round, d.MaxRounds)
-	if err == nil && provider == runner.ProviderAntigravity {
-		prompt, err = agyReviewPrompt(ctx, wt.Path(), prompt, in.Issue.Body)
-	}
+	assignment := reviewAssignment{repoRoot: s.RepoRoot, skill: rc.EffectiveSkill(), workDir: wt.Path(),
+		issue: in.Issue, prURL: in.PRURL, branch: in.Branch, head: d.HeadSHA, round: d.Round, maxRounds: d.MaxRounds}
+	prepared, err := assignment.prepare(ctx, provider, "headless")
 	if ctx.Err() != nil {
 		res.stop(ResumeStepCanceled, ResumeStepStopRequested, ctx.Err())
 		return
@@ -617,7 +616,7 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	var verdict *runner.ReviewResult
 	ok := s.harness(ctx, logger, in, res, provider, roleReview, func(ctx context.Context, _ bool) error {
 		var err error
-		verdict, err = s.NewReviewer(d.Round).Review(ctx, prompt, wt.Path())
+		verdict, err = s.NewReviewer(d.Round).Review(ctx, prepared.prompt, wt.Path())
 		return err
 	}, func(ctx context.Context) error {
 		// A read-only review has no partial work: every retry needs the exact,
