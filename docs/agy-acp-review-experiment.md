@@ -44,3 +44,22 @@ The runner failure controls use a missing executable for spawn failure and an in
 - A denial can still end in end_turn. Require a valid verdict separately. Callback logs alone cannot establish read-only isolation.
 - Neither successful run read the entire CSV. A sampled file cannot count as fully inspected for automatic approval. Preserve actionable requests for changes.
 - Before enabling approval, test a clean control, missing and truncated evidence, real skill instructions, cancellation, stale revisions, simultaneous slots and write isolation. This fixture contains mostly generated data and says little about a similarly sized code-only diff.
+
+## Production qualification, 2026-12-22 (#271)
+
+**Decision: keep headless as the default and automatic ACP approval disabled.** The maintainer authorized a supervised run with the existing login. On Linux, `agy --version` reported 1.6.1 and `agy acp --help` listed stdio and sandbox support. The production worker has no configured implementation of `delivery.Options.ACPSandbox`. Its pre-dispatch check returns `ACP read-only isolation unavailable`. Changing machines alone will not supply this launcher.
+
+| Qualification record | Result |
+| --- | --- |
+| Failure | Isolation prerequisite missing before process launch. No model session, tool callback or submission. |
+| Usage | Zero model calls during this qualification. No provider token, cost or context counters were reported. The usage above belongs to the December 21 experiment. |
+| Controls | Defective, clean and cancellation turns remain unrun on the real adapter. The existing login and global settings were left untouched. |
+
+The offline regressions passed on Linux. Repeat them with `go test -race -count=1 -run 'Test(AgyHeadless|ACPPreparesPinnedLargeChange|WorkerACPRequiresIsolatedLauncher|Transport|ScopedReview)' ./internal/delivery ./internal/runner ./internal/runner/acp`. They exercise the generated large Git fixture, bounded assignment, refusal without an isolated launcher, and verdict and cancellation handling with a fake peer.
+
+### Remaining supervised host checks
+
+1. Supply a verified launcher for the production adapter. On disposable canaries, verify that the checkout and Git metadata are read-only, private files and inherited servers are inaccessible, and tool network access is blocked. Include native tools that act without permission callbacks. Check effective settings and compare global settings before and after without recording their contents. Stop before model dispatch if enforcement cannot be demonstrated.
+2. Use the same oversized Git fixture as the headless baseline (`generateHeadlessFixture` at 1.25 MiB). For the clean control, preserve the base, CSV and changed paths, correct the milliseconds conversion in `Load` and restore the exclusive upper bound in `InWindow`. Pin each head separately. Send the production assignment and skill in fresh sessions without the patch or hints about the defects.
+3. Require unattended inspection, one model-originated `submit_review`, `end_turn`, clean shutdown and unchanged revisions and checkout. On the defective head, require both the cross-file units error and the final-hunk bounds error in one change request. On the clean head, check for false findings and compare completed reads with the inventory. Sampling the CSV leaves coverage incomplete and must keep the PR in Draft.
+4. Cancel a separate active turn. Verify bounded shutdown, reaped descendants, discarded attempt state and no publishable verdict. Record pass or failure per control, including its phase, separately from any reported final usage and context occupancy. Keep raw tool arguments, settings, credentials and transcripts out of the report. Run these model turns only under maintainer supervision, outside CI.
