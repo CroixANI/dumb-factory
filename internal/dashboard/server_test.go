@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testnet"
 )
 
 // testClient opens one connection per request, so no pre-dialed idle
@@ -29,6 +30,7 @@ var testClient = &http.Client{
 
 func startServer(t *testing.T, opts ServerOptions) (*Server, string) {
 	t.Helper()
+	testnet.RequireLoopback(t)
 	if opts.Warn == nil {
 		opts.Warn = func(err error) { t.Errorf("warn: %v", err) }
 	}
@@ -365,6 +367,7 @@ func TestServerConcurrentReaders(t *testing.T) {
 }
 
 func TestServerBindFailure(t *testing.T) {
+	testnet.RequireLoopback(t)
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -384,6 +387,7 @@ func TestServerBindFailure(t *testing.T) {
 }
 
 func TestServerGracefulShutdown(t *testing.T) {
+	testnet.RequireLoopback(t)
 	s := NewServer(ServerOptions{Warn: func(err error) { t.Errorf("warn: %v", err) }})
 	entered, release := make(chan struct{}), make(chan struct{})
 	s.wrap = func(h http.Handler) http.Handler {
@@ -453,6 +457,7 @@ func TestServerGracefulShutdown(t *testing.T) {
 }
 
 func TestServerShutdownDeadline(t *testing.T) {
+	testnet.RequireLoopback(t)
 	s := NewServer(ServerOptions{})
 	if err := s.Start("127.0.0.1:0"); err != nil {
 		t.Fatal(err)

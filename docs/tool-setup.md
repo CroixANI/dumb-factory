@@ -96,6 +96,8 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `coder` | Yes | — | Coder harness. Either a legacy string with the executable name or path (e.g. `"claude"`), or a nested object — see [Nested `coder` and `reviewer` configuration](#nested-coder-and-reviewer-configuration). |
 | `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
 | `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
+| `codex_host_commit` | No | `false` | Let the host create the branch and commit files named by a successful Codex coder. See [restricted worktrees](#restricted-codex-worktrees). |
+| `hold_failed_issues` | No | `false` | Exclude failed issues from automatic discovery until process restart. |
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
@@ -153,6 +155,23 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 The `coder` provider is used for issue implementation, review fixes, conflict fixes and Milestone archive runs. An unknown provider fails before any process starts. See the [coder adapters](./architecture.md#coder-harness-adapters) and [reviewer adapters](./architecture.md#reviewer-interface--harness-adapters) for headless invocations and output handling.
 
 For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medium"}` runs Codex with `--model gpt-5.4 -c model_reasoning_effort="medium"`. The same options apply independently to a Codex reviewer. Omit either value to leave that option to the CLI. The factory leaves the global Codex configuration unchanged.
+
+#### Restricted Codex worktrees
+
+When Codex can edit a checkout but cannot write the shared Git index, add these top-level fields to the existing configuration.
+
+```json
+{
+  "codex_host_commit": true,
+  "hold_failed_issues": true
+}
+```
+
+The host checks out a unique issue branch before coding. Review fixes use the existing branch and archive runs use the designated archive branch. Codex still runs with `workspace-write`. It runs the checks and returns an explicit list of paths in its output file. The host verifies the checkout, matches all edits, stages literal paths, checks the staged diff and commits locally. Normal publication checks still apply. Conflict repair still requires a coder capable of performing the local Git merge.
+
+The hold applies to failed issue workers in continuous mode, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. Review retained work before restarting. The hold is local to this process and changes no GitHub labels.
+
+For this repository, live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only tests requiring live sockets. Run `CI=true go test -race ./...` on a host with loopback before merging. CI treats a denied probe as a failure.
 
 #### Example: Antigravity coder with Claude reviewer
 

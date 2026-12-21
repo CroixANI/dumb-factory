@@ -40,8 +40,12 @@ The system SHALL dispatch up to `slots` unblocked, unclaimed issues concurrently
 The system SHALL isolate failures per slot so an error on one issue does not interrupt other active slots and does not cause immediate tight retries on the failing issue.
 
 #### Scenario: One slot fails while another succeeds
-- **WHEN** slot `1` has a non-quota failure on issue `#10` while slot `2` is executing issue `#11`
+- **WHEN** default retry handling is active and slot `1` has a non-quota failure on issue `#10` while slot `2` is executing issue `#11`
 - **THEN** slot `1` cleans up `#10`'s worktree, places `#10` on cooldown for `poll_interval`, and becomes available for other eligible issues without interrupting slot `2`
+
+#### Scenario: Hold failed issues
+- **WHEN** `hold_failed_issues` is enabled and a continuous worker returns failed
+- **THEN** discovery excludes that issue until restart while other eligible issues can run
 
 #### Scenario: Coder pauses mid-task
 - **WHEN** a provider reports quota exhaustion during implementation in continuous mode
@@ -91,11 +95,11 @@ The system SHALL include slot and issue identifiers in worker logs and prevent i
 - **THEN** coder `stderr` is written only to the per-run transcript file in `log_dir` and NOT streamed live to the terminal, preventing garbled output across concurrent coders
 
 ### Requirement: Graceful shutdown across active workers
-The system SHALL cancel all active workers and clean up all active worktrees before exiting upon receiving `SIGINT` or `SIGTERM`.
+The system SHALL cancel all active workers and attempt cleanup of all active worktrees while preserving retained edits before exiting upon receiving `SIGINT` or `SIGTERM`.
 
 #### Scenario: Signal during parallel execution
 - **WHEN** `SIGINT` or `SIGTERM` is received while two workers are running coders or waiting on PRs
-- **THEN** `dumb-factory` cancels the shared context, waits for both worker goroutines to stop and remove their worktrees, removes the process runtime directory, and exits cleanly
+- **THEN** `dumb-factory` cancels the shared context, waits for both worker goroutines to stop and remove their disposable worktrees, preserves any retained worktrees and removes the remaining runtime data
 
 ### Requirement: Bounded host commands and cancellation
 Host git and gh operations SHALL have finite deadlines and honor cancellation. Cleanup SHALL have an independent finite deadline.

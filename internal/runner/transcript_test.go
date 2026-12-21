@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -91,13 +92,18 @@ func TestConcurrentCodersSameLabelKeepSeparateTranscripts(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make([]*CoderResult, n)
 	errs := make([]error, n)
-	for i := 0; i < n; i++ {
-		repo := t.TempDir()
-		script := writeFakeBinary(t, repo, "fake-claude.sh", fmt.Sprintf(`#!/bin/sh
+	// Finish writing all executables before any fork can inherit an open
+	// writer for another coder's script and cause ETXTBSY on Linux.
+	scripts := make([]string, n)
+	for i := range scripts {
+		scripts[i] = writeFakeBinary(t, t.TempDir(), "fake-claude.sh", fmt.Sprintf(`#!/bin/sh
 cat >/dev/null
 echo "marker-repo-%d" >&2
 echo '%s'
 `, i, coderSuccessJSON))
+	}
+	for i, script := range scripts {
+		repo := filepath.Dir(script)
 		c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "issue-5", SuppressStderr: true}
 		wg.Add(1)
 		go func(i int) {
@@ -107,11 +113,22 @@ echo '%s'
 	}
 	wg.Wait()
 
+	// Skip only when Linux could not execute a fixture. A different
+	// failure in a sibling must still fail the test.
+	busy := false
+	for i, err := range errs {
+		if runtime.GOOS == "linux" && IsNotStarted(err) && errors.Is(err, syscall.ETXTBSY) {
+			busy = true
+		} else if err != nil {
+			t.Fatalf("run %d: %v", i, err)
+		}
+	}
+	if busy {
+		t.Skip("Linux could not start a busy test executable (ETXTBSY)")
+	}
+
 	seen := map[string]bool{}
 	for i := 0; i < n; i++ {
-		if errs[i] != nil {
-			t.Fatalf("run %d: %v", i, errs[i])
-		}
 		path := results[i].LogFile
 		if seen[path] {
 			t.Fatalf("duplicate transcript path %s", path)

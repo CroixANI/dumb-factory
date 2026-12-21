@@ -826,3 +826,27 @@ func TestPoolOnceRunsOnIdleAfterBatch(t *testing.T) {
 		})
 	}
 }
+
+func TestHoldFailedIssuesUntilRestart(t *testing.T) {
+	gh := &fakeGitHub{issues: []int{1, 2}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls atomic.Int32
+	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, i github.Issue) WorkResult {
+		if i.Number == 1 {
+			calls.Add(1)
+			return WorkFailed
+		}
+		gh.closeIssue(i.Number)
+		return WorkMerged
+	})
+	p.HoldFailedIssues = true
+	p.OnIdle = func(context.Context) IdleResult { cancel(); return IdleResult{} }
+	// Advance beyond every ordinary cooldown on each discovery.
+	var tick atomic.Int64
+	p.Now = func() time.Time { return time.Unix(tick.Add(60), 0) }
+	waitDone(t, runPool(ctx, t, p))
+	if calls.Load() != 1 {
+		t.Fatalf("paid attempts = %d", calls.Load())
+	}
+}

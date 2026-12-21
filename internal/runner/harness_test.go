@@ -601,3 +601,37 @@ func TestCodexOptionalSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexHostCommitRequiresExplicitSuccess(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell")
+	}
+	for _, tc := range []struct {
+		name, payload         string
+		wantCommit, wantError bool
+	}{
+		{"success", `{"status":"success","prUrl":null,"branch":"work/1","summary":"ok","files":["a.go"]}`, true, false},
+		{"failed", `{"status":"failed","prUrl":null,"branch":"work/1","summary":"failed","files":["a.go"]}`, false, false},
+		{"missing files", `{"status":"success","prUrl":null,"branch":"work/1","summary":"ok"}`, false, true},
+		{"wrong branch", `{"status":"success","prUrl":null,"branch":"main","summary":"ok","files":["a.go"]}`, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			script := writeFakeBinary(t, dir, "codex", fakeCodexScript(filepath.Join(dir, "record"), tc.payload, false))
+			calls := 0
+			c := &SubprocessCoder{Provider: "codex", Binary: script, BeginEdits: func(context.Context, string) (string, func(context.Context, []string) error, error) {
+				return "work/1", func(_ context.Context, files []string) error {
+					calls++
+					if len(files) != 1 || files[0] != "a.go" {
+						t.Fatal(files)
+					}
+					return nil
+				}, nil
+			}}
+			_, err := c.Run(context.Background(), "implement", dir)
+			if (err != nil) != tc.wantError || (calls == 1) != tc.wantCommit {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+		})
+	}
+}

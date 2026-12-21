@@ -215,6 +215,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	logger.Info("prepared archive worktree", "worktree", dir)
 
 	coder := a.newCoder(name, logger)
+	configureEdits(coder, a.cfg, a.wm, branch)
 	loop := archiveCoderLoop{
 		gate:     a.gate,
 		coder:    a.gate.gateCoder(coder, roleArchive),

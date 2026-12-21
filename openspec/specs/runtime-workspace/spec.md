@@ -18,7 +18,7 @@ The system SHALL create a dedicated runtime directory for each admitted `dumb-fa
 - **THEN** each process receives a distinct runtime directory path and neither process reads, modifies, or deletes the other's runtime directory
 
 #### Scenario: Runtime directory removal on clean exit
-- **WHEN** a `dumb-factory` process exits cleanly after all active workers stop
+- **WHEN** a `dumb-factory` process exits cleanly after all active workers stop with no retained checkouts
 - **THEN** it removes its own `<YYYYMMDD-HHMMSS>-pid-<PID>/` runtime directory while leaving sibling run directories for other processes untouched
 
 ### Requirement: Isolated git worktree per active issue
@@ -32,15 +32,22 @@ The system SHALL prepare a fresh detached `git worktree` rooted at the latest `o
 - **WHEN** `dumb-factory` starts
 - **THEN** it runs `git worktree prune` on the target repository to clear stale administrative metadata left by previously crashed processes
 
+### Requirement: Codex edit preservation
+The system SHALL keep uncommitted Codex host edits for manual recovery across cleanup and shutdown. This exception takes precedence over automatic worktree removal and reuse.
+
+#### Scenario: Recoverable Codex edits
+- **WHEN** cleanup cannot verify a clean registered checkout after a Codex host commit attempt
+- **THEN** the process retains the worktree and reports its path, including during shutdown
+
 ### Requirement: Automatic worktree cleanup
-The system SHALL remove an issue's git worktree whenever processing for that issue finishes, fails, times out, or is canceled.
+Except for retained Codex edits, the system SHALL remove an issue's git worktree whenever processing for that issue finishes, fails, times out, or is canceled.
 
 #### Scenario: Cleanup after PR merge or close
 - **WHEN** waiting for an issue's PR completes with `merged` or `closed`
 - **THEN** the system forcefully removes `<runtimeDir>/worktrees/issue-<N>` via `git worktree remove --force` (and prunes metadata if needed) before releasing the slot
 
 #### Scenario: Cleanup after coder failure, timeout, or cancellation
-- **WHEN** the coder subprocess fails, returns `status=failed`, times out, or is canceled by shutdown signal
+- **WHEN** the coder fails, times out or is canceled with no retained edits
 - **THEN** the system removes `<runtimeDir>/worktrees/issue-<N>` automatically while preserving the per-run transcript log file in `log_dir`
 
 ### Requirement: Named detached worktrees for non-issue workflows
@@ -48,7 +55,7 @@ The system SHALL support preparing and cleaning up named detached git worktrees 
 
 #### Scenario: Preparing and cleaning up a named worktree
 - **WHEN** an orchestrator workflow requests a named worktree such as `archive-milestone-2`
-- **THEN** the system sanitizes the name into a safe single path segment, fetches `origin/main` (falling back to local `HEAD` only if `origin/main` does not exist), creates a detached worktree at `<runtimeDir>/worktrees/archive-milestone-2`, and removes it cleanly via `CleanupNamed` regardless of outcome
+- **THEN** the system sanitizes the name into a safe single path segment, fetches `origin/main` (falling back to local `HEAD` only if `origin/main` does not exist), creates a detached worktree at `<runtimeDir>/worktrees/archive-milestone-2`, and removes it cleanly via `CleanupNamed` unless retained for manual recovery
 
 ### Requirement: One active factory per local repository identity
 The system SHALL admit at most one factory for a case-insensitive GitHub `owner/repo` in the same local user state directory across clones, continuous mode and `--once`. Different repositories SHALL run concurrently with independent slots, state and dashboards.
