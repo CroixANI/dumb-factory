@@ -47,7 +47,7 @@ type Attempt struct {
 	Dir, MergeBase, Head, Assignment string
 	Paths                            map[string]bool
 	Server                           MCPServer
-	Model, Effort                    string
+	Model, Effort, SkillDigest       string
 }
 
 // Sandbox prepares an unstarted, isolated command for the supplied agy arguments.
@@ -61,10 +61,10 @@ type Sandbox func(context.Context, Attempt, ...string) (*exec.Cmd, error)
 // Run completes only the transport turn. A caller must separately validate the
 // submission, inspection and revisions before using any verdict.
 func Run(parent context.Context, a Attempt, sandbox Sandbox) error {
-	return run(parent, a, sandbox, nil)
+	return run(parent, a, sandbox, nil, &Report{})
 }
 
-func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate) error {
+func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate, report *Report) error {
 	if sandbox == nil {
 		return errors.New("ACP read-only isolation unavailable")
 	}
@@ -88,6 +88,7 @@ func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	report.Attempt.FailurePhase = "launch"
 	cmd, err := sandbox(ctx, a, "acp", "--sandbox")
 	if err != nil {
 		return fmt.Errorf("prepare ACP isolation: %w", err)
@@ -110,7 +111,7 @@ func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate) e
 	if err = cmd.Start(); err != nil {
 		return fmt.Errorf("start ACP: %w", err)
 	}
-	c := client{Attempt: a, gate: gate, input: input, frames: make(chan frame), ctx: ctx}
+	c := client{report: report, Attempt: a, gate: gate, input: input, frames: make(chan frame), ctx: ctx}
 	stopped := make(chan struct{})
 	readerDone := make(chan struct{})
 	go func() {
@@ -134,6 +135,9 @@ func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate) e
 	})
 	defer stopWatch()
 	turnErr := c.turn()
+	if turnErr == nil {
+		report.Attempt.FailurePhase = "shutdown"
+	}
 	timer := time.AfterFunc(shutdown, kill)
 	defer timer.Stop()
 	if turnErr != nil && c.session != "" {
@@ -205,7 +209,8 @@ func readFrames(r io.Reader, frames chan<- frame, stopped <-chan struct{}) {
 }
 
 type client struct {
-	gate *reviewGate
+	report *Report
+	gate   *reviewGate
 	Attempt
 	ctx     context.Context
 	input   io.Writer
@@ -250,6 +255,7 @@ func (c *client) send(msg object) error {
 }
 
 func (c *client) call(method string, params object, result any) error {
+	c.report.Attempt.FailurePhase = method
 	c.next++
 	if err := c.send(object{"id": c.next, "method": method, "params": params}); err != nil {
 		return err
@@ -267,8 +273,20 @@ func (c *client) call(method string, params object, result any) error {
 				if string(f.ID) != strconv.Itoa(c.next) || f.Params != nil {
 					return errors.New("invalid ACP response")
 				}
-				if method == "session/prompt" && f.Result == nil && providerQuota(f.Error) {
-					return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: "reviewer", Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
+				if method == "session/prompt" && f.Result == nil && f.Error != nil {
+					var failure struct {
+						Data struct {
+							Usage usage
+							Cost  cost
+						}
+					}
+					if json.Unmarshal(f.Error, &failure) == nil {
+						c.report.usage(failure.Data.Usage)
+						c.report.cost(failure.Data.Cost)
+					}
+					if providerQuota(f.Error) {
+						return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: "reviewer", Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
+					}
 				}
 				if f.Error != nil || len(f.Result) == 0 || f.Result[0] != '{' {
 					return errors.New("invalid ACP response")
@@ -330,15 +348,31 @@ func (c *client) validateUpdate(f frame) error {
 	if f.ID != nil || f.Result != nil || f.Error != nil || json.Unmarshal(f.Params, &p) != nil || c.session == "" || p.SessionID != c.session {
 		return errors.New("invalid ACP update")
 	}
-	if c.gate != nil && p.Update.SessionUpdate == "tool_call_update" {
-		return c.gate.update(c.ctx, p.Update)
-	}
 	switch p.Update.SessionUpdate {
-	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "usage_update":
-		return nil
+	case "usage_update":
+		if c.report.Attempt.FailurePhase == "session/prompt" {
+			c.report.usage(p.Update.Usage)
+			c.report.cost(p.Update.Cost)
+		}
+	case "tool_call_update":
+		if c.gate != nil {
+			if err := c.gate.update(c.ctx, p.Update); err != nil {
+				return err
+			}
+		}
+		if c.report.Attempt.FailurePhase == "session/prompt" {
+			switch p.Update.Status {
+			case "completed":
+				c.report.Attempt.ToolsCompleted++
+			case "failed":
+				c.report.Attempt.ToolsFailed++
+			}
+		}
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "plan":
 	default:
 		return errors.New("unexpected ACP session update")
 	}
+	return nil
 }
 
 type configOption struct{ ID, CurrentValue string }
@@ -360,10 +394,14 @@ func (s settings) value(id string) string {
 }
 
 func (c *client) turn() error {
-	var init struct{ ProtocolVersion int }
+	var init struct {
+		ProtocolVersion int
+		AgentInfo       struct{ Version string }
+	}
 	if err := c.call("initialize", object{"protocolVersion": 1, "clientCapabilities": object{}}, &init); err != nil {
 		return err
 	}
+	c.report.Attempt.Version = metricLabel(init.AgentInfo.Version)
 	if init.ProtocolVersion != 1 {
 		return errors.New("unsupported ACP protocol")
 	}
@@ -378,6 +416,7 @@ func (c *client) turn() error {
 		return errors.New("missing ACP session")
 	}
 	c.session = session.SessionID
+	c.report.Attempt.SessionID = correlationID(c.session)
 	want := []configOption{{"mode", "plan"}, {"model", c.Model}, {"effort", c.Effort}}
 	effective := session.settings
 	for _, o := range want {
@@ -394,14 +433,24 @@ func (c *client) turn() error {
 			return errors.New("ACP effective settings mismatch")
 		}
 	}
-	var result struct{ StopReason string }
+	c.report.Model = metricLabel(effective.value("model"))
+	c.report.Attempt.Effort = metricLabel(effective.value("effort"))
+	var result struct {
+		StopReason, TurnID string
+		Usage              usage
+		Cost               cost
+	}
 	if err := c.call("session/prompt", object{"sessionId": c.session, "prompt": []object{{"type": "text", "text": c.Assignment}}}, &result); err != nil {
 		return err
 	}
+	c.report.usage(result.Usage)
+	c.report.cost(result.Cost)
+	c.report.Attempt.TurnID = correlationID(result.TurnID)
 	if result.StopReason != "end_turn" {
 		return errors.New("incomplete ACP turn")
 	}
 	if c.gate != nil {
+		c.report.Attempt.FailurePhase = "submission"
 		return c.gate.endTurn()
 	}
 	return nil

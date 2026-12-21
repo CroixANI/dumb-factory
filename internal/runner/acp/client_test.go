@@ -86,7 +86,7 @@ func TestFakePeer(t *testing.T) {
 		_, _ = fmt.Fprintln(os.Stdout, line)
 		os.Exit(0)
 	}
-	reply(f, object{"protocolVersion": 1})
+	reply(f, object{"protocolVersion": 1, "agentInfo": object{"version": "1.6.1"}})
 	f = receive("session/new")
 	check(f.Params, object{"cwd": a.Dir, "mcpServers": []MCPServer{a.Server}})
 	opts := []object{{"id": "mode", "currentValue": "edit"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"}}
@@ -100,6 +100,9 @@ func TestFakePeer(t *testing.T) {
 	if mode != "settings" {
 		f = receive("session/prompt")
 		check(f.Params, object{"sessionId": "review", "prompt": []object{{"type": "text", "text": a.Assignment}}})
+		for _, n := range []int{3, 5} {
+			send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "usage_update", "used": 999, "size": 2000, "usage": object{"inputTokens": n}}}})
+		}
 		switch mode {
 		case "quota":
 			send(object{"id": f.ID, "error": object{"code": -32603, "message": "provider failure", "data": object{"error": object{
@@ -126,6 +129,9 @@ func TestFakePeer(t *testing.T) {
 				send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update"}}})
 				gitRead()
 			} else {
+				if mode == "ok" {
+					send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update", "toolCallId": "git", "status": "failed"}}})
+				}
 				if mode == "approved" || mode == "uninspected" {
 					output := "full diff"
 					if mode == "uninspected" {
@@ -198,7 +204,11 @@ func TestFakePeer(t *testing.T) {
 			if mode == "incomplete" {
 				reason = "max_tokens"
 			}
-			reply(f, object{"stopReason": reason})
+			terminal := object{"stopReason": reason, "usage": object{"inputTokens": 8, "outputTokens": 0, "thoughtTokens": 2, "totalTokens": 12}, "turnId": "turn-1"}
+			if mode == "incomplete" {
+				terminal["cost"] = object{"amount": 0, "currency": "USD"}
+			}
+			reply(f, terminal)
 		}
 	}
 	if mode == "trailing" {
@@ -350,7 +360,7 @@ func TestScopedOperations(t *testing.T) {
 func TestPersistentOptionCannotAuthorizeRead(t *testing.T) {
 	a := fixture(t.TempDir())
 	var out bytes.Buffer
-	c := client{Attempt: a, input: &out, session: "review"}
+	c := client{report: &Report{}, Attempt: a, input: &out, session: "review"}
 	params, err := json.Marshal(object{
 		"sessionId": "review",
 		"toolCall":  object{"toolCallId": "git", "kind": "execute", "rawInput": object{"tool": "exec", "cwd": a.Dir, "argv": diffArgs(a)}},

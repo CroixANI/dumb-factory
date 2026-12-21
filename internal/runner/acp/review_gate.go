@@ -67,6 +67,8 @@ func (g *reviewGate) record(a Attempt, call toolCall) bool {
 }
 
 type toolUpdate struct {
+	Usage                             usage
+	Cost                              cost
 	SessionUpdate, ToolCallID, Status string
 	Content                           json.RawMessage
 }

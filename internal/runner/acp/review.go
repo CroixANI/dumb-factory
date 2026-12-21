@@ -2,12 +2,10 @@ package acp
 
 import (
 	"context"
-
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-
 	"strconv"
 
 	"dumb-factory/internal/runner"
@@ -25,6 +23,22 @@ type Inventory interface {
 // caller supplies the owning worktree manager's runtime root and the verified
 // assignment. Inventory rechecks the pinned checkout and revisions after shutdown.
 func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox, inventory Inventory) (*runner.ReviewResult, error) {
+	result, _, err := ReviewMeasured(ctx, runtimeRoot, scope, a, sandbox, inventory)
+	return result, err
+}
+
+// ReviewMeasured preserves the attempt report independently of verdict validation.
+func ReviewMeasured(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox, inventory Inventory) (*runner.ReviewResult, Report, error) {
+	report := Report{Attempt: store.ACPAttempt{FailurePhase: "prepare", PromptBytes: len(a.Assignment), SkillDigest: metricLabel(a.SkillDigest)}}
+	result, err := review(ctx, runtimeRoot, scope, a, sandbox, inventory, &report)
+	if err == nil {
+		report.Attempt.FailurePhase = ""
+		result.Metrics = report.Metrics
+	}
+	return result, report, err
+}
+
+func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox, inventory Inventory, report *Report) (*runner.ReviewResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -53,6 +67,7 @@ func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 	if err != nil {
 		return nil, fmt.Errorf("allocate review submission: %w", err)
 	}
+	report.Attempt.AttemptID = attempt.ID()
 	a.Server = MCPServer{
 		Name: "review-" + attempt.ID(), Command: executable, Env: []EnvVar{},
 		Args: []string{"mcp", "--repo", scope.Repository, "--issue", strconv.Itoa(scope.Issue),
@@ -65,7 +80,7 @@ func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 		gate.missing[r] = true
 	}
 	gate.hasInventory = len(required) > 0
-	err = run(ctx, a, sandbox, &gate)
+	err = run(ctx, a, sandbox, &gate, report)
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -74,6 +89,7 @@ func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 		// turn never needs a result, even if the child already submitted one.
 		return nil, errors.Join(err, attempt.Cleanup())
 	}
+	report.Attempt.FailurePhase = "submission"
 	submission, err := attempt.Consume()
 	if ctx.Err() != nil {
 		return nil, errors.Join(ctx.Err(), err)
@@ -84,6 +100,7 @@ func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 	if !gate.matches(submission.Review) {
 		return nil, errors.New("ACP review submission changed")
 	}
+	report.Attempt.FailurePhase = "verify"
 	if err := inventory.Verify(ctx, scope, a); err != nil {
 		return nil, err
 	}

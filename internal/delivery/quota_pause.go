@@ -236,6 +236,15 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 // done. It never reserves a probe: the following Acquire does.
 func (g *providerGate) waitAvailable(ctx context.Context, provider string) error {
 	provider = canonicalProvider(provider)
+	if g.once {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if qe := g.exhaustedErr(provider); qe != nil {
+			return skipped(provider, qe)
+		}
+		return nil
+	}
 	// Time spent here is wait time of the run, kept apart from the
 	// execution time of the invocation that follows.
 	tr := traceFrom(ctx)

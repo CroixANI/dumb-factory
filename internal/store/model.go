@@ -74,6 +74,26 @@ const (
 // as waiting for a merge, rather than by a harness invocation.
 const WorkerHost = "host"
 
+// ACPAttempt records bounded transport details for a single reviewer step.
+type ACPAttempt struct {
+	AttemptID         string `json:"attempt_id,omitempty"`
+	SessionID         string `json:"session_id,omitempty"`
+	TurnID            string `json:"turn_id,omitempty"`
+	Version           string `json:"version,omitempty"`
+	Effort            string `json:"effort,omitempty"`
+	SkillDigest       string `json:"skill_digest,omitempty"`
+	PromptBytes       int    `json:"prompt_bytes"`
+	Allowed           int    `json:"permissions_allowed"`
+	Denied            int    `json:"permissions_denied"`
+	ToolsCompleted    int    `json:"tools_completed"`
+	ToolsFailed       int    `json:"tools_failed"`
+	FailurePhase      string `json:"failure_phase,omitempty"`
+	CachedReadTokens  *int64 `json:"cached_read_tokens,omitempty"`
+	CachedWriteTokens *int64 `json:"cached_write_tokens,omitempty"`
+	ThoughtTokens     *int64 `json:"thought_tokens,omitempty"`
+	TotalTokens       *int64 `json:"total_tokens,omitempty"`
+}
+
 // Step is the summary of one coder, reviewer or host coordinator invocation.
 // Metrics a provider did not report stay nil so aggregates can distinguish
 // unknown values from a measured zero.
@@ -102,6 +122,9 @@ type Step struct {
 	// copied into telemetry.
 	LogFile string `json:"log_file,omitempty"`
 	Summary string `json:"summary,omitempty"`
+
+	Transport string      `json:"transport,omitempty"`
+	ACP       *ACPAttempt `json:"acp,omitempty"`
 }
 
 // RunSummary is the versioned content of runs/<run-id>/run.json.

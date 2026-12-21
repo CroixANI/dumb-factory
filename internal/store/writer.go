@@ -874,6 +874,14 @@ func cloneStep(s Step) Step {
 	s.InputTokens = clonePtr(s.InputTokens)
 	s.OutputTokens = clonePtr(s.OutputTokens)
 	s.CostUSD = clonePtr(s.CostUSD)
+	if s.ACP != nil {
+		a := *s.ACP
+		a.CachedReadTokens = clonePtr(a.CachedReadTokens)
+		a.CachedWriteTokens = clonePtr(a.CachedWriteTokens)
+		a.ThoughtTokens = clonePtr(a.ThoughtTokens)
+		a.TotalTokens = clonePtr(a.TotalTokens)
+		s.ACP = &a
+	}
 	return s
 }
 
