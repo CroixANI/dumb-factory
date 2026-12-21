@@ -519,3 +519,48 @@ echo '`+coderSuccessJSON+`'
 		})
 	}
 }
+
+func TestRunHarnessPartialLimitsPreserveStreamDecoding(t *testing.T) {
+	skipWithoutShell(t)
+
+	const progress = `{"type":"system","subtype":"init"}` + "\n"
+	const stdout = progress + coderSuccessJSON + "\n"
+	const stderr = "first diagnostic\nlast diagnostic\n"
+	dir := t.TempDir()
+	script := writeFakeBinary(t, dir, "claude", `#!/bin/sh
+cat >/dev/null
+printf '%s' '`+stdout+`'
+printf '%s' '`+stderr+`' >&2
+`)
+	for _, tc := range []struct {
+		name   string
+		limits harnessLimits
+		stdout string
+		stderr string
+	}{
+		{"stdout only", harnessLimits{output: len(progress), diagnostic: -1}, progress, stderr},
+		{"diagnostics only", harnessLimits{line: -1, diagnostic: 5}, stdout, "stic\n"},
+		{"line only", harnessLimits{output: -1, line: len(coderSuccessJSON)}, stdout, stderr},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &progressRecorder{}
+			inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+			opts := harnessOptions{role: "coder", suppressStderr: true, progress: rec.record,
+				execution: harnessExecution{limits: tc.limits}}
+			run := runHarness(context.Background(), inv, "p", dir, opts)
+			res, parseErr := parseHarnessOutput(run, ParseCoderOutput)
+			run.finish(parseErr)
+			if run.runErr != nil || parseErr != nil || res.Summary != "done" {
+				t.Fatalf("run error = %v, parse error = %v, result = %+v", run.runErr, parseErr, res)
+			}
+			if got := strings.Join(rec.labels(), ","); got != "started" {
+				t.Errorf("progress = %q, want started", got)
+			}
+			if string(run.stdout) != tc.stdout || string(run.stderr) != tc.stderr {
+				t.Errorf("capture = (%q, %q), want (%q, %q)", run.stdout, run.stderr, tc.stdout, tc.stderr)
+			}
+		})
+	}
+}

@@ -126,7 +126,7 @@ type harnessOptions struct {
 	execution      harnessExecution
 }
 
-// A custom set of limits supplies a positive bound for each buffer.
+// Each non-positive limit uses the production default for that buffer.
 type harnessLimits struct {
 	output     int // stdout prefix or Codex output file
 	diagnostic int // stderr tail
@@ -222,8 +222,14 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		command = harnessCommand
 	}
 	limits := opts.execution.limits
-	if limits == (harnessLimits{}) {
-		limits = harnessLimits{output: harnessOutputLimit, diagnostic: harnessDiagnosticLimit, line: harnessLineLimit}
+	if limits.output <= 0 {
+		limits.output = harnessOutputLimit
+	}
+	if limits.diagnostic <= 0 {
+		limits.diagnostic = harnessDiagnosticLimit
+	}
+	if limits.line <= 0 {
+		limits.line = harnessLineLimit
 	}
 	cmd := command(ctx, inv, prompt, workDir)
 

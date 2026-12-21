@@ -156,7 +156,7 @@ func (m *WorktreeManager) Prune() error {
 		return err
 	}
 	defer m.mu.Unlock()
-	ctx, cancel := hostcmd.CleanupContext()
+	ctx, cancel := m.cleanupContext()
 	defer cancel()
 	return m.pruneLocked(ctx)
 }
@@ -346,7 +346,7 @@ func (m *WorktreeManager) CleanupNamed(name string) error {
 		return err
 	}
 	defer m.mu.Unlock()
-	ctx, cancel := hostcmd.CleanupContext()
+	ctx, cancel := m.cleanupContext()
 	defer cancel()
 	return m.removeLocked(ctx, m.NamedWorktreePath(name))
 }
