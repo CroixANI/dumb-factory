@@ -44,10 +44,10 @@ type EnvVar struct {
 // Attempt is prepared by the host for one verified checkout. Paths are literal,
 // inventory-verified regular files (including paths deleted since MergeBase).
 type Attempt struct {
-	Dir, MergeBase, Head, Assignment string
-	Paths                            map[string]bool
-	Server                           MCPServer
-	Model, Effort, SkillDigest       string
+	Dir, MergeBase, Head, Assignment   string
+	Paths                              map[string]bool
+	Server                             MCPServer
+	Binary, Model, Effort, SkillDigest string
 }
 
 // Sandbox prepares an unstarted, isolated command for the supplied agy arguments.

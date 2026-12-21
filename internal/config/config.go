@@ -107,11 +107,17 @@ func (a *AgentConfig) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	type plain AgentConfig // drops methods to avoid recursion
-	var p plain
+	var p struct {
+		plain
+		Transport string `json:"transport"`
+	}
 	if err := json.Unmarshal(data, &p); err != nil {
 		return fmt.Errorf("decode agent object: %w", err)
 	}
-	*a = AgentConfig(p)
+	if p.Transport != "" && p.Transport != "headless" {
+		return fmt.Errorf("unsupported coder transport %q", p.Transport)
+	}
+	*a = AgentConfig(p.plain)
 	return nil
 }
 
@@ -197,7 +203,8 @@ func (a AgentConfig) resolved(provider string) AgentConfig {
 // ReviewerConfig configures the optional automated PR reviewer agent.
 type ReviewerConfig struct {
 	AgentConfig
-	MaxRounds int `json:"max_rounds,omitempty"` // maximum review/fix rounds (default 3)
+	Transport string `json:"transport,omitempty"`
+	MaxRounds int    `json:"max_rounds,omitempty"` // maximum review/fix rounds (default 3)
 }
 
 // UnmarshalJSON decodes either a legacy JSON string or a JSON object. It is
@@ -218,6 +225,7 @@ func (r *ReviewerConfig) UnmarshalJSON(data []byte) error {
 		Model     string `json:"model"`
 		Effort    string `json:"effort"`
 		Skill     string `json:"skill"`
+		Transport string `json:"transport"`
 		MaxRounds int    `json:"max_rounds"`
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
@@ -231,9 +239,26 @@ func (r *ReviewerConfig) UnmarshalJSON(data []byte) error {
 			Effort:   p.Effort,
 			Skill:    p.Skill,
 		},
+		Transport: p.Transport,
 		MaxRounds: p.MaxRounds,
 	}
-	return nil
+	switch r.EffectiveTransport() {
+	case "headless":
+		return nil
+	case "acp":
+		if r.EffectiveProvider() == ProviderAntigravity {
+			return nil
+		}
+	}
+	return fmt.Errorf("unsupported reviewer transport %q for provider %q", r.Transport, r.EffectiveProvider())
+}
+
+// EffectiveTransport selects headless review unless explicitly configured.
+func (r *ReviewerConfig) EffectiveTransport() string {
+	if r == nil || r.Transport == "" {
+		return "headless"
+	}
+	return r.Transport
 }
 
 // Enabled reports whether automated review is configured: r is non-nil and

@@ -700,7 +700,7 @@ func (c *ResumeRecordCheckpoint) publishableVerdict(d ResumeDecision, r ResumeSt
 }
 
 func storedResumeVerdict(r *runner.ReviewResult, provider, model string) *store.ReviewVerdict {
-	v := &store.ReviewVerdict{Verdict: r.Verdict, Provider: provider, Model: model, Summary: r.Summary}
+	v := &store.ReviewVerdict{BaseSHA: r.BaseSHA, Verdict: r.Verdict, Provider: provider, Model: model, Summary: r.Summary}
 	for _, f := range r.Comments {
 		v.Findings = append(v.Findings, store.ReviewFinding{File: f.File, Line: f.Line, Severity: f.Severity, Comment: f.Comment})
 	}

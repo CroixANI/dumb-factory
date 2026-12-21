@@ -34,23 +34,23 @@ type authGH struct {
 	t  *testing.T
 	mu sync.Mutex
 
-	pr               int
-	head, branch     string
-	issue            int
-	refs             []int
-	contenders       []int
-	issueState       string
-	state            string
-	draft            bool
-	mergeable        string
-	labels           []string
-	viewer           github.PRActor
-	author           github.PRActor
-	comments         []github.PRComment
-	events           []github.PRLabelEvent
-	reviewRequests   []github.PRReviewer
-	promotionEvents  []github.PRPromotionEvent
-	partialPromotion bool
+	pr                 int
+	head, base, branch string
+	issue              int
+	refs               []int
+	contenders         []int
+	issueState         string
+	state              string
+	draft              bool
+	mergeable          string
+	labels             []string
+	viewer             github.PRActor
+	author             github.PRActor
+	comments           []github.PRComment
+	events             []github.PRLabelEvent
+	reviewRequests     []github.PRReviewer
+	promotionEvents    []github.PRPromotionEvent
+	partialPromotion   bool
 	// hidden comments are served by the history but come back null from the
 	// closing read (a deleted comment); badType ones come back as another type.
 	hidden, badType map[string]bool
@@ -65,7 +65,7 @@ func newAuthGH(t *testing.T, in ResumeInput) *authGH {
 	t.Helper()
 	ev, cl := in.Candidate.Evidence, in.Candidate.Claim
 	return &authGH{
-		t: t, pr: ev.Number, head: ev.HeadSHA, branch: ev.HeadRef, issue: cl.IssueNumber, refs: []int{cl.IssueNumber},
+		t: t, pr: ev.Number, head: ev.HeadSHA, base: ev.BaseSHA, branch: ev.HeadRef, issue: cl.IssueNumber, refs: []int{cl.IssueNumber},
 		issueState: "OPEN", state: ev.State, draft: ev.Draft, mergeable: ev.Mergeable, labels: append([]string(nil), ev.Labels...),
 		viewer: ev.Viewer, author: ev.Author, comments: in.History.Comments, events: in.History.LabelEvents,
 		calls: map[string]int{},
@@ -161,7 +161,7 @@ func (g *authGH) run(_ context.Context, args ...string) (string, error) {
 			}})
 		}
 		pr := map[string]any{
-			"number": g.pr, "url": url, "state": g.state, "isDraft": g.draft, "baseRefName": "main",
+			"number": g.pr, "url": url, "state": g.state, "isDraft": g.draft, "baseRefName": "main", "baseRefOid": g.base,
 			"headRefName": g.branch, "headRefOid": g.head, "isCrossRepository": false,
 			"headRepository": map[string]any{"nameWithOwner": "o/r"}, "author": actorJSON(g.author),
 			"mergeable": g.mergeable, "labels": conn(labels...), "reviewRequests": conn(requests...), "latestOpinionatedReviews": conn(),
@@ -1209,4 +1209,17 @@ func TestEvidenceAuthorizerCancellationLeavesTheRunAlone(t *testing.T) {
 	if err := e.auth.account(context.Background(), resumeRefuse(ResumeRefusedClaim, "x")); err == nil || e.auth.unreadable != 0 {
 		t.Fatalf("a refusal left the run at %d", e.auth.unreadable)
 	}
+}
+
+func TestResumeRejectsMovedACPBase(t *testing.T) {
+	in := atVerdict(t)
+	in.Record.Verdict.BaseSHA = publishedSHA(5)
+	in.Candidate.Evidence.BaseSHA = in.Record.Verdict.BaseSHA
+	e := newAuthEnv(t, in)
+	if _, err := e.auth.Authorize(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	e.gh.set(func(g *authGH) { g.base = publishedSHA(4) })
+	_, err := e.auth.Authorize(context.Background())
+	wantAuthRefusal(t, err, ResumeRefusedBase)
 }

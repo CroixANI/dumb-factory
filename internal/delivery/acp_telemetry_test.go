@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
@@ -88,7 +89,7 @@ func TestACPQuotaAttemptHistory(t *testing.T) {
 				slots = append(slots, slot{p, withTrace(ctx, tr), scope, tr})
 			}
 			call := func(s slot, probe bool) error {
-				_, err := s.p.reviewACP(s.ctx, g, root, s.scope, "", "", func(ctx context.Context, _ acp.Attempt, _ ...string) (*exec.Cmd, error) {
+				_, err := s.p.reviewACP(s.ctx, g, root, s.scope, config.AgentConfig{}, func(ctx context.Context, _ acp.Attempt, _ ...string) (*exec.Cmd, error) {
 					cmd := exec.Command(os.Args[0], "-test.run=^TestACPQuotaPeer$")
 					cmd.Env = append(os.Environ(), fmt.Sprintf("ACP_TEST_INPUT=%d", s.scope.Issue), "GORACE=atexit_sleep_ms=0")
 					if probe {

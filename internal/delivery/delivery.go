@@ -23,6 +23,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
 
@@ -73,7 +74,10 @@ type IdleResult struct {
 
 // Options are the dependencies shared by every delivery scenario.
 type Options struct {
-	Config *config.Config
+	// ACPSandbox prepares the configured reviewer binary under verified isolation.
+	// A nil launcher leaves ACP unavailable on unqualified hosts.
+	ACPSandbox acp.Sandbox
+	Config     *config.Config
 	// Owner and Repo identify the configured GitHub repository.
 	Owner, Repo string
 	// RepoRoot is the verified local checkout.
@@ -140,6 +144,7 @@ func New(opts Options) *Delivery {
 		poll:       opts.Poll,
 		slots:      opts.Slots,
 		wm:         opts.Worktrees,
+		acpSandbox: opts.ACPSandbox,
 		logger:     logger,
 		registry:   registry,
 		gate:       gate,
