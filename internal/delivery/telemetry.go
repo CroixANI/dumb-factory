@@ -116,7 +116,9 @@ func (t *Telemetry) begin(blueprint string, r store.RunSummary) *runTrace {
 		return nil
 	}
 	r.BlueprintID = blueprint
-	r.Stage = store.StagePreparingWorktree
+	if r.Stage == "" {
+		r.Stage = store.StagePreparingWorktree
+	}
 	r.Status = store.StatusRunning
 	sum, err := t.w.Begin(r)
 	if err != nil {
@@ -563,6 +565,10 @@ func (tr *runTrace) waitMerge() func(outcome string) {
 
 // finish ends the run exactly once with its terminal status and stage.
 func (tr *runTrace) finish(status store.Status, stage store.Stage, summary string) {
+	tr.finishEvent(status, stage, summary, store.Event{Type: store.EventStage})
+}
+
+func (tr *runTrace) finishEvent(status store.Status, stage store.Stage, summary string, ev store.Event) {
 	if tr == nil {
 		return
 	}
@@ -582,7 +588,7 @@ func (tr *runTrace) finish(status store.Status, stage store.Stage, summary strin
 	tr.sum.DurationMS = max(now.Sub(tr.sum.StartedAt).Milliseconds(), 0)
 	tr.sum.ProgressNote = ""
 	tr.sum.CurrentTurn = 0
-	ev := store.Event{Type: store.EventStage, Stage: tr.sum.Stage, Status: status, BlueprintID: tr.blueprint, Note: tr.sum.Summary}
+	ev.Stage, ev.Status, ev.BlueprintID, ev.Note = tr.sum.Stage, status, tr.blueprint, tr.sum.Summary
 	tr.send(&ev)
 	tr.mu.Unlock()
 	tr.t.forget(tr)

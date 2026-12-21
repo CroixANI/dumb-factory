@@ -374,7 +374,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			}
 			return action
 		},
-		report: func(ctx context.Context, head string, reason escalationReason) bool {
+		report: func(ctx context.Context, _ github.PRSnapshot, head string, reason escalationReason) bool {
 			if repairer.externalHead != "" {
 				_, number, _ := github.ParsePRURL(prURL)
 				return reportExternalConflict(ctx, logger, repo, prURL, number, branch, head, nil)

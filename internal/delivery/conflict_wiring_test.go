@@ -56,7 +56,7 @@ func TestPublishedRepairerResumesAfterPause(t *testing.T) {
 	cfg := &config.Config{Repo: "o/r"}
 	build := func(once bool) *conflictRepairer {
 		gate := newProviderGate(nil, nil, once, "claude", discardLogger())
-		p := newPublishedRepair(cfg, "o", "r", t.TempDir(), t.TempDir(), nil, discardLogger(), gate)
+		p := newPublishedRepair(cfg, "o", "r", t.TempDir(), t.TempDir(), 1, nil, discardLogger(), gate)
 		return p.newRepairer(t.TempDir(), "spec/archive-milestone-5", "https://github.com/o/r/pull/5", "archive", "", discardLogger())
 	}
 	if r := build(false); r.waitProvider == nil || r.provider != "claude" || r.revalidate != nil || r.snapshot == nil {

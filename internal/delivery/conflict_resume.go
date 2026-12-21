@@ -531,8 +531,8 @@ func reconcilerReport(logger *slog.Logger, repo string, recovered conflictReport
 
 // newPublishedRepair wires publishedRepair to the worktree manager, gh and
 // the configured coder and reviewer.
-func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, wm *git.WorktreeManager, logger *slog.Logger, gate *providerGate) *publishedRepair {
-	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, wm: wm, logger: logger, gate: gate}
+func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, slots int, wm *git.WorktreeManager, logger *slog.Logger, gate *providerGate) *publishedRepair {
+	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, slots: slots, wm: wm, logger: logger, gate: gate}
 	return &publishedRepair{
 		repo:          cfg.Repo,
 		reviewEnabled: reviewEnabled(cfg),

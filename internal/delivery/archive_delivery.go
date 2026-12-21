@@ -112,7 +112,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 			}
 			return action
 		}
-		mon.report = func(ctx context.Context, head string, reason escalationReason) bool {
+		mon.report = func(ctx context.Context, _ github.PRSnapshot, head string, reason escalationReason) bool {
 			return reportArchiveConflict(ctx, logger, repo, pr, head, recoveredLabels, reason)
 		}
 	}

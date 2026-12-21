@@ -57,6 +57,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		return result, a.final(ctx, resumeRefuse(ResumeRefusedRecord, "%s", recordLoadProblem(err)))
 	case hasResumePromotionJournal(rec):
 		result.Action, result.Round = ResumeActionPromote, rec.Round
+		traceFrom(ctx).stage(store.StagePublishingPR)
 		return result, a.promoteResumed(ctx, rec)
 	}
 
@@ -78,6 +79,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		if az.Decision.Action == ResumeActionPublishReview || pendingResumeComment(az) {
 			result.Action = ResumeActionPublishReview
+			traceFrom(ctx).stage(store.StagePublishingPR)
 			az, err = a.PublishReview(ctx, az)
 			if err != nil {
 				return result, err
@@ -85,6 +87,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		}
 		result.Action, result.Round = az.Decision.Action, az.Decision.Round
 		if az.Decision.Action == ResumeActionPromote {
+			traceFrom(ctx).stage(store.StagePublishingPR)
 			return result, a.promoteResumed(ctx, az.Record)
 		}
 		if az.Decision.Action == ResumeActionPushFix || az.Decision.Action == ResumeActionReview && az.Record.PreservedFixRef != "" {
@@ -120,7 +123,13 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 	if err != nil {
 		return ResumeAuthorization{}, ResumeStepResult{}, err
 	}
-	local := step.Run(ctx, in)
+	switch az.Decision.Action {
+	case ResumeActionFix:
+		traceFrom(ctx).stage(store.StageFixing)
+	case ResumeActionReview:
+		traceFrom(ctx).stage(store.StageReviewing)
+	}
+	local := step.Run(withRound(ctx, az.Decision.Round), in)
 	if local.Outcome != ResumeStepDone {
 		return ResumeAuthorization{}, local, fmt.Errorf("resume %s %s (%s): %w", local.Action, local.Outcome, local.Reason, local.Err)
 	}

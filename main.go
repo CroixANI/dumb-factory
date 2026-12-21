@@ -249,7 +249,7 @@ func run() int {
 		Gate: d,
 	}
 	if !*onceFlag {
-		p.Resume = resumeOptions(ownership, d, tele, logger)
+		p.Resume = resumeOptions(ownership, d, logger)
 	}
 	idle := []func(context.Context) factory.IdleResult{
 		func(ctx context.Context) factory.IdleResult { return idleResult(d.ReconcileIdle(ctx)) },

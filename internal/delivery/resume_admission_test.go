@@ -104,7 +104,9 @@ func TestPreparedResumeSharesMergeMonitorRegistry(t *testing.T) {
 		}
 	}
 	done := make(chan Result, 1)
-	go func() { done <- prepared.WaitMerge(ctx, 1, ResumeResult{Target: e.auth.target}) }()
+	go func() {
+		done <- issueMonitorResult(prepared.mergeMonitor(ResumeResult{Target: e.auth.target}, discardLogger(), prWrites{}).run(ctx))
+	}()
 	select {
 	case <-waiting:
 	case <-ctx.Done():

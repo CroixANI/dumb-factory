@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"dumb-factory/internal/github"
@@ -123,51 +124,39 @@ func (p *PreparedResume) Release() {
 	}
 }
 
-// Run continues the prepared request through Ready using the ordinary resume
-// executor. The scheduler holds the issue, slot and PR for the entire call.
-func (p *PreparedResume) Run(ctx context.Context, slot int) (ResumeResult, error) {
-	return runResume(ctx, p.auth, p.d.worker.resumeStep(p.d.logger.With("slot", slot, "issue", p.Issue.Number)))
+// RunContinuous records one admitted attempt from the initial resume step
+// through the end of merge monitoring. The scheduler owns its reservations.
+func (p *PreparedResume) RunContinuous(ctx context.Context, slot int, req store.ResumeRequest, replyLost bool) Result {
+	logger := p.d.logger.With("slot", slot, "issue", p.Issue.Number)
+	return p.runContinuous(ctx, slot, req, replyLost, p.d.worker.resumeStep(logger), logger)
 }
 
-// WaitMerge uses the normal monitor and published repair path after Ready.
-// Resume has already released its temporary branch checkout. A later
-// conflict can therefore use a fresh worktree, as idle repair does.
-func (p *PreparedResume) WaitMerge(ctx context.Context, slot int, result ResumeResult) Result {
-	d := p.d
-	b := p.auth.binding()
-	logger := d.logger.With("slot", slot, "issue", b.issue)
-	// Ready verified this exact factory head. Keep the existing repair budget.
-	*p.state = prRepairState{repairs: p.state.repairs, expectedHead: result.Target.Head}
-	repair := *d.repair
-	repair.attributed = true
-	repair.report = newConflictReporter(logger, hostPRWrites)
-	repair.issueNumber = b.issue
-	monitor := &mergeMonitor{
-		repo: d.cfg.Repo, prURL: b.url, branch: b.branch, poll: d.poll, logger: logger,
-		state: p.state, snapshot: repair.snapshot, branchHead: fetchBranchHead,
-		validateSnapshot: func(snap github.PRSnapshot) error {
-			if !snap.URLVerified {
-				return errors.New("resumed PR identity could not be verified")
-			}
-			return nil
-		},
-		onConflict: func(ctx context.Context, snap github.PRSnapshot) conflictAction {
-			if _, eligible := readyRepairLabels(snap); !eligible {
-				return conflictAction{}
-			}
-			claim, err := p.auth.gh.VerifyPRIssueClaim(ctx, d.cfg.Repo, snap.Number, snap.HeadSHA)
-			if err != nil || claim.IssueNumber != b.issue || claim.HeadRef != b.branch {
-				if ctx.Err() == nil {
-					logger.Warn("resumed PR claim could not be verified for conflict repair")
-				}
-				return conflictAction{stop: true, outcome: monitorEscalated}
-			}
-			action, err := repair.repair(ctx, snap, p.state)
-			if err != nil && ctx.Err() == nil {
-				logger.Warn("resumed PR conflict repair deferred")
-			}
-			return action
-		},
+func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.ResumeRequest, replyLost bool, step *ResumeStep, logger *slog.Logger) Result {
+	tr, event := p.d.worker.tele.beginResume(req, p, slot, replyLost)
+	ctx = withTrace(ctx, tr)
+	result, err := runResume(ctx, p.auth, step)
+	reason := ResumeFailureReason(err)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		reason = "canceled"
+	case reason == "operational-failure" && result.LastStep.Reason != "":
+		reason = string(result.LastStep.Reason)
 	}
-	return issueMonitorResult(monitor.run(ctx))
+	tr.resumeOutcome(event, result, reason)
+	logger.Info("resume review ended", "request_id", req.ID, "pr", req.PR, "head", result.Target.Head,
+		"step", result.Action, "round", result.Round, "reason", reason)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ResultCanceled
+		}
+		// The open PR keeps its issue claimed after a failed continuation.
+		return ResultEscalated
+	}
+
+	endWait := tr.waitMerge()
+	outcome := p.mergeMonitor(result, logger, hostPRWrites).run(ctx)
+	endWait(outcome.String())
+	terminal := issueMonitorResult(outcome)
+	tr.finishIssue(terminal)
+	return terminal
 }
