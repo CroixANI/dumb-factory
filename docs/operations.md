@@ -48,6 +48,27 @@ Each process creates its own runtime directory under the OS user cache directory
 
 For worktree details, see [Runtime Directory & Worktrees](./architecture.md#runtime-directory--worktrees).
 
+### MCP review attempt lifecycle
+
+The Antigravity ACP review adapter uses ACP for the assignment and turn status and MCP for one typed verdict. Headless review is the default transport. Coder, fix, conflict repair and archive invocations keep their configured headless result handling. Factory configuration is tracked in the separate [ACP reviewer integration tasks](../openspec/changes/antigravity-acp/tasks.md).
+
+1. The host creates a private `attempt-<random-id>/` directly under its runtime directory, outside the checkout. Its `attempt.json` binds the repository, issue, run, role and attempt ID, plus the review round and base and head SHAs. The host registers the absolute factory executable and its argument vector in `session/new.mcpServers` for this session only.
+2. The harness launches `dumb-factory mcp --issue <N>` with the remaining host-supplied arguments and owns its stdin and stdout. Child dispatch bypasses factory setup, repository locking and GitHub access. It opens no listener. Each UTF-8 JSON-RPC frame occupies one line (maximum 1 MiB). Responses echo the request ID, diagnostics go to stderr, and notifications receive no reply and cannot submit a result.
+3. The client lists or calls the tool using one of the exchanges below. A reviewer can call only `submit_review`, with a verdict, summary and comments. Each comment supplies a file, line, severity and comment text. Allowed severities are `critical`, `major`, `minor` and `suggestion`. Only a child explicitly assigned the coder role exposes `submit_result`. The host supplies identity and paths separately from tool arguments.
+4. Invalid arguments leave the attempt open for a valid call. The child writes the validated record to `result.tmp` and atomically links it to `result.json` before acknowledging success. A duplicate or competing call cannot replace that file.
+5. After ACP reports `end_turn` and the child exits cleanly, the host checks the record's ownership, size, identity and role schema again. It removes the owned staging, result and configuration files and then the empty attempt directory. Only successful validation and cleanup release the verdict to the usual inspection and revision checks before GitHub publication. Sibling attempts, worktrees, telemetry and transcripts follow their own lifecycles.
+
+| MCP revision | Exchange over the child's stdio |
+|---|---|
+| 2025-11-25 | Send `initialize`, read the negotiated version, then send `notifications/initialized`. Only then are `tools/list` and `tools/call` available. A new child starts with a fresh handshake. |
+| 2026-07-28 | Supply `io.modelcontextprotocol/protocolVersion` and `io.modelcontextprotocol/clientCapabilities` in each request's `params._meta`. Call `server/discover` or send a versioned `tools/list` or `tools/call` directly. Discovery returns both supported versions, the tools capability, server identity in `_meta`, `resultType: complete`, `ttlMs: 0` and `cacheScope: private`. |
+
+On cancellation, timeout, permission denial or failed terminal status, the host stops the children and cleans up the attempt, even if the child already acknowledged a submission. A missing, malformed or stale record, an unsafe path or a cleanup error blocks publication. Console output cannot supply a missing verdict. If the adapter cannot discover or call its tool unattended, the attempt fails without switching transports or replaying the turn.
+
+Confirmed quota exhaustion takes precedence over a missing record and follows the existing quota policy. Exit code 3 alone cannot establish quota exhaustion. Recovery uses a fresh attempt ID for the same logical round, including when it reuses the checkout. A restart never adopts a leftover result.
+
+The offline fixtures exercise [both protocol exchanges](../internal/mcp/stdio_test.go), [concurrent publication and cleanup](../internal/store/attempt_test.go) and [host acceptance after the turn](../internal/runner/acp/review_test.go).
+
 ## Run history and recovery
 
 After it takes the lock and before the first dispatch, the factory starts one telemetry writer for the repository. Every worker slot, review round, fix, conflict repair, merge wait and archive sends updates to this writer. The writer stores them next to `factory.lock`, under `<owner>/<repo>/` of the state directory. Directories use mode `0700` and files use mode `0600`.
