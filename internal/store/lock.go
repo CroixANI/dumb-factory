@@ -46,6 +46,9 @@ type RepoLock struct {
 	// recMu guards records, the review record store bound to this lock.
 	recMu   sync.Mutex
 	records *ReviewRecords
+
+	resumeMu sync.Mutex
+	resume   *ResumeMailbox
 }
 
 // LockPath returns <stateRoot>/dumb-factory/<owner>/<repo>/factory.lock for
