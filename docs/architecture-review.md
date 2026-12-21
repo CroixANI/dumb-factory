@@ -1089,6 +1089,8 @@ func (c Client) ListOpenPRs(
 
 **Refactoring risk.** Migrate one family of operations at a time to limit mechanical churn.
 
+**Phase 4.5 S3b.** Delivery passes a PR-write client to escalation handlers, Git worktree managers own their cleanup context factory, and harness runs use invocation-local commands and bounds with constant production limits. Parallel tests exercise distinct clients, cleanup contexts and capture limits.
+
 ### A17. The worktree mutex covers only some shared Git mutations
 
 **Medium · Risk · M**
@@ -2548,7 +2550,7 @@ Move local operations to git and remote calls to github. Replace global fakes in
 - **Tests.** Race detector, real Git fixtures and concurrent fake clients.
 - **Risk.** Keep mechanical moves separate from behavior changes.
 
-Phase 4.5 S3a completes the Git refresh portion (A17). Replacing mutable test globals is tracked separately in S3b.
+Phase 4.5 S3a completes the Git refresh portion (A17). S3b completes the test isolation portion (A16).
 
 ### Phase 4 — Reliability, telemetry and recovery
 

@@ -92,6 +92,8 @@ type SubprocessReviewer struct {
 	// OnProgress, when set, receives bounded live progress updates decoded
 	// from the harness stream. It must return quickly.
 	OnProgress ProgressFunc
+
+	execution harnessExecution
 }
 
 func (r *SubprocessReviewer) settings() config.AgentConfig {
@@ -185,6 +187,7 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		suppressStderr: r.SuppressStderr,
 		logger:         logger,
 		progress:       r.OnProgress,
+		execution:      r.execution,
 	})
 
 	res, parseErr := parseHarnessOutput(run, ParseReviewOutput)

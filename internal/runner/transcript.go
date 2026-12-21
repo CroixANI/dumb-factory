@@ -12,10 +12,9 @@ import (
 	"time"
 )
 
-// Memory bounds for one harness invocation. Raw output of any size is
-// streamed to the transcript on disk; only these prefixes and tails are kept
-// in memory. They are variables so tests can lower them.
-var (
+// Default capture bounds. Raw output of any size is streamed to the transcript
+// on disk; only these prefixes and tails are kept in memory.
+const (
 	// harnessOutputLimit caps the stdout (or codex output file) bytes kept
 	// for structured parsing. Larger payloads fail validation.
 	harnessOutputLimit = 16 << 20
@@ -273,7 +272,7 @@ func (b *tailBuffer) Bytes() []byte {
 	return b.buf
 }
 
-// errOutputTooLarge reports a final payload beyond harnessOutputLimit.
+// errOutputTooLarge reports an oversized payload.
 var errOutputTooLarge = errors.New("harness output exceeds size limit")
 
 // readBoundedFile reads at most limit bytes of path, reporting

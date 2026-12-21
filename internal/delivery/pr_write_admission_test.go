@@ -204,13 +204,14 @@ func TestIdleRepairReportsOnItsNewDraft(t *testing.T) {
 		return r
 	}
 	gh := &fakeGH{}
-	p.report = newConflictReporter(discardLogger(), prWrites{snapshot: read, comment: gh.comment, addLabel: gh.addLabelIf})
+	writes := prWrites{snapshot: read, comment: gh.comment, addLabel: gh.addLabelIf}
+	p.report = newConflictReporter(discardLogger(), writes)
 	pr := trackedPR(9, head)
 	pr.HeadRef = e.publishedBranch
 	c := &conflictReconciler{
 		repo: p.repo, registry: newPRRegistry(), logger: discardLogger(),
 		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: read, repair: p.repair, report: reconcilerReport(discardLogger(), p.repo, p.report),
+		snapshot: read, repair: p.repair, report: reconcilerReport(discardLogger(), p.repo, p.report, writes),
 	}
 	if got := c.onIdle(context.Background()); !got.Failed || len(gh.comments) != 1 || len(gh.labels) != 1 || !e.draft {
 		t.Fatalf("idle result=%+v comments=%v labels=%v draft=%v", got, gh.comments, gh.labels, e.draft)
@@ -218,37 +219,60 @@ func TestIdleRepairReportsOnItsNewDraft(t *testing.T) {
 }
 
 func TestIdleExternalConflictReportsWhenFreshAdmissionPasses(t *testing.T) {
-	pr := trackedPR(9, publishedSHA(1))
-	registry := newPRRegistry()
-	state := registry.acquire(pr.URL)
-	state.expectedHead = publishedSHA(0)
-	registry.release(pr.URL)
-	held := true
-	gh := &fakeGH{}
-	useHostWrites(t, prWrites{snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
-		s := idleSnapshot(pr, "CONFLICTING")
-		if held {
-			s.Labels = append(s.Labels, needsHumanReviewLabel)
-		}
-		return s, nil
-	}, comment: gh.comment, addLabel: gh.addLabelIf})
-	report := reconcilerReport(discardLogger(), "o/r", nil)
-	c := &conflictReconciler{
-		repo: "o/r", registry: registry, logger: discardLogger(), report: report,
-		listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
-		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
-			return idleSnapshot(pr, "CONFLICTING"), nil
-		},
-	}
-	c.onIdle(context.Background())
-	if len(gh.comments)+len(gh.labels) != 0 {
-		t.Fatalf("held PR received comments=%v labels=%v", gh.comments, gh.labels)
-	}
-	held = false
-	c.onIdle(context.Background())
-	c.onIdle(context.Background())
-	if len(gh.comments) != 1 || len(gh.labels) != 1 {
-		t.Fatalf("expected one report after the hold cleared, got comments=%v labels=%v", gh.comments, gh.labels)
+	for _, tc := range []struct {
+		name string
+		pr   int
+		held bool
+	}{
+		{"fresh human hold", 9, true},
+		{"eligible on first read", 10, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pr := trackedPR(tc.pr, publishedSHA(1))
+			registry := newPRRegistry()
+			state := registry.acquire(pr.URL)
+			state.expectedHead = publishedSHA(0)
+			registry.release(pr.URL)
+			held := tc.held
+			gh := &fakeGH{}
+			writes := prWrites{
+				snapshot: func(_ context.Context, repo, url string) (github.PRSnapshot, error) {
+					if repo != pr.HeadRepo || url != pr.URL {
+						t.Errorf("client for %s read %s in %s", pr.URL, url, repo)
+					}
+					s := idleSnapshot(pr, "CONFLICTING")
+					if held {
+						s.Labels = append(s.Labels, needsHumanReviewLabel)
+					}
+					return s, nil
+				},
+				comment: gh.comment, addLabel: gh.addLabelIf,
+			}
+			c := &conflictReconciler{
+				repo: pr.HeadRepo, registry: registry, logger: discardLogger(),
+				report:   reconcilerReport(discardLogger(), pr.HeadRepo, nil, writes),
+				listOpen: func(context.Context) ([]github.PullRequest, error) { return []github.PullRequest{pr}, nil },
+				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
+					return idleSnapshot(pr, "CONFLICTING"), nil
+				},
+			}
+			t.Parallel()
+
+			ctx := context.Background()
+			c.onIdle(ctx)
+			if held && len(gh.comments)+len(gh.labels) != 0 {
+				t.Fatalf("held PR received comments=%v labels=%v", gh.comments, gh.labels)
+			}
+			if !held && (len(gh.comments) != 1 || len(gh.labels) != 1) {
+				t.Fatalf("eligible PR received comments=%v labels=%v, want one of each", gh.comments, gh.labels)
+			}
+			held = false
+			c.onIdle(ctx)
+			c.onIdle(ctx)
+			if len(gh.comments) != 1 || len(gh.labels) != 1 {
+				t.Fatalf("expected one report after admission, got comments=%v labels=%v", gh.comments, gh.labels)
+			}
+		})
 	}
 }
 
@@ -402,14 +426,6 @@ func TestRecoveredReviewFixRevalidatesAttributionAfterQuota(t *testing.T) {
 	if coder.calls != 1 || len(gh.comments) != 1 || len(gh.labels)+len(gh.pushes)+gh.readies != 0 {
 		t.Fatalf("fix attempts=%d comments=%v labels=%v pushes=%v ready=%d", coder.calls, gh.comments, gh.labels, gh.pushes, gh.readies)
 	}
-}
-
-// useHostWrites replaces the GitHub writes of escalations for one test.
-func useHostWrites(t *testing.T, w prWrites) {
-	t.Helper()
-	saved := hostPRWrites
-	hostPRWrites = w
-	t.Cleanup(func() { hostPRWrites = saved })
 }
 
 func TestConflictPushRetriesTransientReadWithoutRerunningCoder(t *testing.T) {

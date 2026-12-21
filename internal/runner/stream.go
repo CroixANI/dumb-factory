@@ -11,11 +11,10 @@ import (
 	"unicode/utf8"
 )
 
-// harnessLineLimit bounds one buffered stdout record of a streaming harness.
+// harnessLineLimit is the default bound for one buffered stdout record.
 // Longer records are drained and skipped: an oversized progress record cannot
 // hide a later result, while an oversized terminal record fails validation.
-// It is a variable so tests can lower it.
-var harnessLineLimit = 16 << 20
+const harnessLineLimit = 16 << 20
 
 // progressLabelLimit bounds the length of a progress activity label.
 const progressLabelLimit = 80
@@ -188,11 +187,11 @@ func (e *progressEmitter) emit(label string, turn int) {
 
 // streamDecoder consumes newline-delimited harness stdout records.
 type streamDecoder interface {
-	// line receives one complete record within harnessLineLimit. The slice is
+	// line receives one complete record within the splitter's limit. The slice is
 	// reused after the call returns.
 	line(b []byte)
-	// oversized reports that a record exceeding harnessLineLimit was skipped.
-	oversized()
+	// oversized reports that a record exceeding limit was skipped.
+	oversized(limit int)
 	// result returns the terminal payload to validate. legacy reports that
 	// the output contained no stream records and must be parsed as a whole.
 	result() (payload []byte, legacy bool, err error)
@@ -238,7 +237,7 @@ func (s *lineSplitter) Write(p []byte) (int, error) {
 			if len(s.buf)+len(chunk) > s.limit {
 				s.buf = s.buf[:0]
 				s.dropping = true
-				s.dec.oversized()
+				s.dec.oversized(s.limit)
 			} else {
 				s.buf = append(s.buf, chunk...)
 			}
@@ -274,9 +273,9 @@ var errNoTerminalResult = errors.New("stream ended without a terminal result")
 
 // missingResultErr describes a stream without a terminal record, noting
 // skipped oversized records that may have held it.
-func missingResultErr(provider string, oversized bool) error {
-	if oversized {
-		return fmt.Errorf("%s %w (a record larger than %d bytes was skipped): %w", provider, errNoTerminalResult, harnessLineLimit, errOutputTooLarge)
+func missingResultErr(provider string, exceededLimit int) error {
+	if exceededLimit > 0 {
+		return fmt.Errorf("%s %w (a record larger than %d bytes was skipped): %w", provider, errNoTerminalResult, exceededLimit, errOutputTooLarge)
 	}
 	return fmt.Errorf("%s %w", provider, errNoTerminalResult)
 }
@@ -285,14 +284,14 @@ func missingResultErr(provider string, oversized bool) error {
 // output. The terminal `type=result` envelope is the only result; assistant
 // messages only report progress.
 type claudeDecoder struct {
-	progress  *progressEmitter
-	payload   []byte
-	results   int
-	sawEvent  bool
-	oversize  bool
-	turn      int
-	lastMsgID string
-	rateLimit quotaSignal
+	progress      *progressEmitter
+	payload       []byte
+	results       int
+	sawEvent      bool
+	exceededLimit int
+	turn          int
+	lastMsgID     string
+	rateLimit     quotaSignal
 }
 
 func (d *claudeDecoder) line(b []byte) {
@@ -345,7 +344,7 @@ func (d *claudeDecoder) line(b []byte) {
 	}
 }
 
-func (d *claudeDecoder) oversized() { d.oversize = true }
+func (d *claudeDecoder) oversized(limit int) { d.exceededLimit = limit }
 
 func (d *claudeDecoder) result() ([]byte, bool, error) {
 	switch {
@@ -353,10 +352,10 @@ func (d *claudeDecoder) result() ([]byte, bool, error) {
 		return nil, false, fmt.Errorf("contradictory claude stream: %d terminal results", d.results)
 	case d.results == 1:
 		return d.payload, false, nil
-	case !d.sawEvent && !d.oversize:
+	case !d.sawEvent && d.exceededLimit == 0:
 		return nil, true, nil
 	default:
-		return nil, false, missingResultErr("claude", d.oversize)
+		return nil, false, missingResultErr("claude", d.exceededLimit)
 	}
 }
 
@@ -401,7 +400,7 @@ func (d *codexDecoder) line(b []byte) {
 	}
 }
 
-func (d *codexDecoder) oversized() {}
+func (d *codexDecoder) oversized(int) {}
 
 func (d *codexDecoder) result() ([]byte, bool, error) {
 	if d.failed {

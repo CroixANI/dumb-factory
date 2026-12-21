@@ -16,14 +16,6 @@ import (
 	"time"
 )
 
-// setHarnessLimits lowers the in-memory bounds for one test.
-func setHarnessLimits(t *testing.T, output, diag int) {
-	t.Helper()
-	prevOut, prevDiag := harnessOutputLimit, harnessDiagnosticLimit
-	harnessOutputLimit, harnessDiagnosticLimit = output, diag
-	t.Cleanup(func() { harnessOutputLimit, harnessDiagnosticLimit = prevOut, prevDiag })
-}
-
 func skipWithoutShell(t *testing.T) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -144,7 +136,8 @@ echo '%s'
 
 func TestRunHarnessLargeOutputStaysBounded(t *testing.T) {
 	skipWithoutShell(t)
-	setHarnessLimits(t, 4096, 512)
+	limits := harnessLimits{output: 4096, diagnostic: 512, line: harnessLineLimit}
+	execution := harnessExecution{limits: limits}
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 
@@ -160,7 +153,7 @@ done
 echo "final stderr marker" >&2
 echo '`+coderSuccessJSON+`'
 `)
-		c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "big-stderr", SuppressStderr: true}
+		c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "big-stderr", SuppressStderr: true, execution: execution}
 		res, err := c.Run(context.Background(), "p", dir)
 		if err != nil {
 			t.Fatalf("Run: %v", err)
@@ -187,20 +180,20 @@ done
 echo "last stderr" >&2
 `)
 		inv := &harnessInvocation{provider: ProviderClaude, binary: script}
-		run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "coder", label: "big-both", logDir: logDir, suppressStderr: true})
+		run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "coder", label: "big-both", logDir: logDir, suppressStderr: true, execution: execution})
 		_, parseErr := parseHarnessOutput(run, ParseCoderOutput)
 		path := run.finish(parseErr)
 
-		if len(run.stdout) > harnessOutputLimit {
-			t.Errorf("stdout capture %d exceeds limit %d", len(run.stdout), harnessOutputLimit)
+		if len(run.stdout) != limits.output {
+			t.Errorf("stdout capture = %d bytes, want %d", len(run.stdout), limits.output)
 		}
-		if len(run.stderr) > harnessDiagnosticLimit {
-			t.Errorf("stderr capture %d exceeds limit %d", len(run.stderr), harnessDiagnosticLimit)
+		if len(run.stderr) != limits.diagnostic {
+			t.Errorf("stderr capture = %d bytes, want %d", len(run.stderr), limits.diagnostic)
 		}
 		if !bytes.HasSuffix(run.stderr, []byte("last stderr\n")) {
 			t.Errorf("stderr tail lost the latest diagnostics: %q", run.stderr)
 		}
-		if !errors.Is(parseErr, errOutputTooLarge) {
+		if !errors.Is(parseErr, errOutputTooLarge) || !strings.Contains(parseErr.Error(), fmt.Sprintf("larger than %d bytes", limits.output)) {
 			t.Errorf("oversized stdout must fail closed, got %v", parseErr)
 		}
 		data, err := os.ReadFile(path)
@@ -222,13 +215,13 @@ cat >/dev/null
 head -c 10000 /dev/zero | tr '\0' 'x' > "$1"
 `)
 		inv := &harnessInvocation{provider: ProviderCodex, binary: script, args: []string{outPath}, outPath: outPath}
-		run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "reviewer", suppressStderr: true})
+		run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "reviewer", suppressStderr: true, execution: execution})
 		_, parseErr := parseHarnessOutput(run, ParseReviewOutput)
 		run.finish(parseErr)
 		if !errors.Is(parseErr, errOutputTooLarge) {
 			t.Fatalf("oversized output file must fail closed, got %v", parseErr)
 		}
-		if len(run.outputFile) > harnessOutputLimit {
+		if len(run.outputFile) > limits.output {
 			t.Errorf("output file capture %d exceeds limit", len(run.outputFile))
 		}
 	})

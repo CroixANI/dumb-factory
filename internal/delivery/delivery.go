@@ -147,7 +147,8 @@ func New(opts Options) *Delivery {
 	repair.tele = opts.Telemetry
 	recovered := *repair
 	recovered.attributed = true
-	recovered.report = newConflictReporter(logger, hostPRWrites)
+	writes := hostPRWrites()
+	recovered.report = newConflictReporter(logger, writes)
 	return &Delivery{
 		cfg:      cfg,
 		poll:     opts.Poll,
@@ -170,7 +171,7 @@ func New(opts Options) *Delivery {
 			snapshot:   github.FetchPRSnapshot,
 			branchHead: fetchBranchHead,
 			repair:     recovered.repair,
-			report:     reconcilerReport(logger, cfg.Repo, recovered.report),
+			report:     reconcilerReport(logger, cfg.Repo, recovered.report, writes),
 		},
 	}
 }

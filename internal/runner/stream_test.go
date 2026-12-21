@@ -3,6 +3,7 @@ package runner
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,8 +15,12 @@ import (
 // parseStream feeds raw through a lineSplitter into dec in small chunks and
 // validates the selected payload with parse, like runHarnessWith does.
 func parseStream[T any](dec streamDecoder, raw string, parse func([]byte) (T, error)) (T, error) {
+	return parseStreamWithLimit(dec, raw, parse, harnessLineLimit)
+}
+
+func parseStreamWithLimit[T any](dec streamDecoder, raw string, parse func([]byte) (T, error), limit int) (T, error) {
 	var zero T
-	s := &lineSplitter{limit: harnessLineLimit, dec: dec}
+	s := &lineSplitter{limit: limit, dec: dec}
 	for i := 0; i < len(raw); i += 7 {
 		end := min(i+7, len(raw))
 		_, _ = s.Write([]byte(raw[i:end]))
@@ -51,13 +56,6 @@ func (p *progressRecorder) labels() []string {
 		out = append(out, u.Label)
 	}
 	return out
-}
-
-func setLineLimit(t *testing.T, n int) {
-	t.Helper()
-	old := harnessLineLimit
-	harnessLineLimit = n
-	t.Cleanup(func() { harnessLineLimit = old })
 }
 
 const claudeStream = `{"type":"system","subtype":"init","session_id":"s1","tools":["Bash"]}
@@ -120,17 +118,17 @@ func TestClaudeStreamFailsClosed(t *testing.T) {
 }
 
 func TestClaudeStreamOversizedLines(t *testing.T) {
-	setLineLimit(t, 256)
+	const limit = 256
 	big := `{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"` + strings.Repeat("x", 1000) + `"}]}}`
 	result := `{"type":"result","is_error":false,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`
 
-	res, err := parseStream(&claudeDecoder{}, big+"\n"+result+"\n", ParseReviewOutput)
+	res, err := parseStreamWithLimit(&claudeDecoder{}, big+"\n"+result+"\n", ParseReviewOutput, limit)
 	if err != nil || res.Verdict != VerdictApprove {
 		t.Fatalf("oversized progress must not hide a later result: res=%+v err=%v", res, err)
 	}
 
 	bigResult := strings.Replace(result, `"ok"`, `"`+strings.Repeat("y", 1000)+`"`, 1)
-	_, err = parseStream(&claudeDecoder{}, big+"\n"+bigResult, ParseReviewOutput)
+	_, err = parseStreamWithLimit(&claudeDecoder{}, big+"\n"+bigResult, ParseReviewOutput, limit)
 	if !errors.Is(err, errOutputTooLarge) || !errors.Is(err, errNoTerminalResult) {
 		t.Fatalf("oversized terminal record must fail closed, got %v", err)
 	}
@@ -187,17 +185,18 @@ func TestAgyStreamProgressAndNestedMetrics(t *testing.T) {
 }
 
 func TestAgyStreamOversizedRecords(t *testing.T) {
-	setLineLimit(t, 256)
+	const limit = 256
 	good := `{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}`
 	big := `{"event":"message","text":"` + strings.Repeat("x", 1000) + `"}`
-	if _, err := parseStream(&agyDecoder{}, big+"\n"+good, ParseReviewOutput); err != nil {
+	if _, err := parseStreamWithLimit(&agyDecoder{}, big+"\n"+good, ParseReviewOutput, limit); err != nil {
 		t.Fatalf("oversized progress must not hide the result: %v", err)
 	}
-	if _, err := parseStream(&agyDecoder{}, good+"\n"+big, ParseReviewOutput); err == nil {
+	if _, err := parseStreamWithLimit(&agyDecoder{}, good+"\n"+big, ParseReviewOutput, limit); err == nil {
 		t.Fatal("oversized record after the result must fail")
 	}
 	bigGood := strings.Replace(good, `"ok"`, `"`+strings.Repeat("y", 1000)+`"`, 1)
-	if _, err := parseStream(&agyDecoder{allowLegacy: true}, bigGood, ParseReviewOutput); !errors.Is(err, errOutputTooLarge) {
+	if _, err := parseStreamWithLimit(&agyDecoder{allowLegacy: true}, bigGood, ParseReviewOutput, limit); !errors.Is(err, errOutputTooLarge) ||
+		!errors.Is(err, errNoTerminalResult) || !strings.Contains(err.Error(), "larger than 256 bytes") {
 		t.Fatalf("oversized terminal result must fail closed, got %v", err)
 	}
 }
@@ -457,12 +456,8 @@ EOF
 	}
 }
 
-func TestRunHarnessLargeStreamKeepsValidTerminalResult(t *testing.T) {
+func TestRunHarnessLargeStreamsUseIndependentLimits(t *testing.T) {
 	skipWithoutShell(t)
-	setLineLimit(t, 512)
-	oldOut := harnessOutputLimit
-	harnessOutputLimit = 4096
-	t.Cleanup(func() { harnessOutputLimit = oldOut })
 
 	dir := t.TempDir()
 	script := writeFakeBinary(t, dir, "claude", `#!/bin/sh
@@ -474,24 +469,98 @@ while [ $i -lt 500 ]; do
   echo '{"type":"assistant","message":{"id":"m'$i'","content":[{"type":"tool_use","name":"Read"}]}}'
   i=$((i+1))
 done
-echo '{"type":"result","is_error":false,"structured_output":{"status":"success","prUrl":null,"summary":"done"}}'
+echo 'first stderr line, followed by final diagnostics' >&2
+echo '`+coderSuccessJSON+`'
 `)
-	rec := &progressRecorder{}
-	inv := &harnessInvocation{provider: ProviderClaude, binary: script}
-	run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "coder", logDir: filepath.Join(dir, "logs"), suppressStderr: true, progress: rec.record})
-	res, parseErr := parseHarnessOutput(run, ParseCoderOutput)
-	path := run.finish(parseErr)
-	if parseErr != nil || res.Summary != "done" {
-		t.Fatalf("res=%+v err=%v", res, parseErr)
+	for _, tc := range []struct {
+		name        string
+		limits      harnessLimits
+		skipsResult bool
+	}{
+		{"valid terminal result", harnessLimits{output: 4096, diagnostic: 24, line: 512}, false},
+		{"oversized terminal result", harnessLimits{output: 1024, diagnostic: 16, line: len(coderSuccessJSON) - 1}, true},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			rec := &progressRecorder{}
+			inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+			opts := harnessOptions{role: "coder", logDir: t.TempDir(), suppressStderr: true, progress: rec.record,
+				execution: harnessExecution{limits: tc.limits}}
+			t.Parallel()
+
+			run := runHarness(context.Background(), inv, "p", dir, opts)
+			res, parseErr := parseHarnessOutput(run, ParseCoderOutput)
+			path := run.finish(parseErr)
+			if run.runErr != nil {
+				t.Fatal(run.runErr)
+			}
+			if tc.skipsResult {
+				want := fmt.Sprintf("larger than %d bytes", tc.limits.line)
+				if !errors.Is(parseErr, errOutputTooLarge) || !errors.Is(parseErr, errNoTerminalResult) || !strings.Contains(parseErr.Error(), want) {
+					t.Fatalf("err = %v, want oversized terminal result with %q", parseErr, want)
+				}
+			} else if parseErr != nil || res.Summary != "done" {
+				t.Fatalf("res=%+v err=%v", res, parseErr)
+			}
+			if len(run.stdout) != tc.limits.output {
+				t.Errorf("stdout capture = %d bytes, want %d", len(run.stdout), tc.limits.output)
+			}
+			if len(run.stderr) != tc.limits.diagnostic || !strings.HasSuffix(string(run.stderr), "diagnostics\n") {
+				t.Errorf("stderr tail = %q, want %d bytes ending with diagnostics", run.stderr, tc.limits.diagnostic)
+			}
+			if n := len(rec.labels()); n != 500 {
+				t.Errorf("progress updates = %d, want 500", n)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || !strings.Contains(string(data), strings.Repeat("x", 2000)) ||
+				!strings.Contains(string(data), `"id":"m499"`) || !strings.Contains(string(data), coderSuccessJSON) {
+				t.Fatalf("transcript must keep skipped, progress and terminal records (err=%v)", err)
+			}
+		})
 	}
-	if len(run.stdout) > harnessOutputLimit {
-		t.Fatalf("stdout capture %d exceeds limit", len(run.stdout))
-	}
-	if n := len(rec.labels()); n != 500 {
-		t.Fatalf("progress updates = %d, want 500", n)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(data), strings.Repeat("x", 2000)) || !strings.Contains(string(data), `"id":"m499"`) {
-		t.Fatalf("transcript must keep skipped and progress records (err=%v)", err)
+}
+
+func TestRunHarnessPartialLimitsPreserveStreamDecoding(t *testing.T) {
+	skipWithoutShell(t)
+
+	const progress = `{"type":"system","subtype":"init"}` + "\n"
+	const stdout = progress + coderSuccessJSON + "\n"
+	const stderr = "first diagnostic\nlast diagnostic\n"
+	dir := t.TempDir()
+	script := writeFakeBinary(t, dir, "claude", `#!/bin/sh
+cat >/dev/null
+printf '%s' '`+stdout+`'
+printf '%s' '`+stderr+`' >&2
+`)
+	for _, tc := range []struct {
+		name   string
+		limits harnessLimits
+		stdout string
+		stderr string
+	}{
+		{"stdout only", harnessLimits{output: len(progress), diagnostic: -1}, progress, stderr},
+		{"diagnostics only", harnessLimits{line: -1, diagnostic: 5}, stdout, "stic\n"},
+		{"line only", harnessLimits{output: -1, line: len(coderSuccessJSON)}, stdout, stderr},
+	} {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &progressRecorder{}
+			inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+			opts := harnessOptions{role: "coder", suppressStderr: true, progress: rec.record,
+				execution: harnessExecution{limits: tc.limits}}
+			run := runHarness(context.Background(), inv, "p", dir, opts)
+			res, parseErr := parseHarnessOutput(run, ParseCoderOutput)
+			run.finish(parseErr)
+			if run.runErr != nil || parseErr != nil || res.Summary != "done" {
+				t.Fatalf("run error = %v, parse error = %v, result = %+v", run.runErr, parseErr, res)
+			}
+			if got := strings.Join(rec.labels(), ","); got != "started" {
+				t.Errorf("progress = %q, want started", got)
+			}
+			if string(run.stdout) != tc.stdout || string(run.stderr) != tc.stderr {
+				t.Errorf("capture = (%q, %q), want (%q, %q)", run.stdout, run.stderr, tc.stdout, tc.stderr)
+			}
+		})
 	}
 }

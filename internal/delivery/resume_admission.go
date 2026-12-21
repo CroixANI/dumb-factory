@@ -151,7 +151,7 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 	}
 
 	endWait := tr.waitMerge()
-	outcome := p.mergeMonitor(result, logger, hostPRWrites).run(ctx)
+	outcome := p.mergeMonitor(result, logger, hostPRWrites()).run(ctx)
 	endWait(outcome.String())
 	terminal := issueMonitorResult(outcome)
 	tr.finishIssue(terminal)

@@ -14,16 +14,16 @@ import (
 	"time"
 )
 
-func runTestHarness(ctx context.Context, role, binary, dir string, logger *slog.Logger, progress ProgressFunc) error {
+func runTestHarness(ctx context.Context, role, binary, dir string, logger *slog.Logger, progress ProgressFunc, execution harnessExecution) error {
 	logDir := filepath.Join(dir, "logs")
 	if role == "coder" {
 		coder := &SubprocessCoder{Provider: ProviderClaude, Binary: binary, LogDir: logDir, Logger: logger,
-			SuppressStderr: true, OnProgress: progress}
+			SuppressStderr: true, OnProgress: progress, execution: execution}
 		_, err := coder.Run(ctx, "prompt", dir)
 		return err
 	}
 	reviewer := &SubprocessReviewer{Provider: ProviderClaude, Binary: binary, LogDir: logDir, Logger: logger,
-		SuppressStderr: true, OnProgress: progress}
+		SuppressStderr: true, OnProgress: progress, execution: execution}
 	_, err := reviewer.Review(ctx, "prompt", dir)
 	return err
 }
@@ -58,7 +58,7 @@ func TestSubprocessHarnessPreservesCompletedFailure(t *testing.T) {
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
 					logger := slog.New(cancelAfterTranscript{slog.NewTextHandler(io.Discard, nil), role, cancel})
-					err := runTestHarness(ctx, role, writeFakeBinary(t, dir, tc.name+".sh", tc.script), dir, logger, nil)
+					err := runTestHarness(ctx, role, writeFakeBinary(t, dir, tc.name+".sh", tc.script), dir, logger, nil, harnessExecution{})
 					if ctx.Err() == nil || errors.Is(err, context.Canceled) {
 						t.Fatalf("harness error = %v, context error = %v, want completed failure during shutdown", err, ctx.Err())
 					}
@@ -111,7 +111,7 @@ kill -STOP "$$"
 				stop := harnessStopContext{Context: context.Background(), done: make(chan struct{}), cause: cause}
 				ctx, cancel := context.WithTimeout(stop, 5*time.Second)
 				defer cancel()
-				err := runTestHarness(ctx, role, binary, dir, logger, func(Progress) { close(stop.done) })
+				err := runTestHarness(ctx, role, binary, dir, logger, func(Progress) { close(stop.done) }, harnessExecution{})
 				var exitErr *exec.ExitError
 				if stop.Err() == nil || !errors.Is(err, cause) || !errors.As(err, &exitErr) {
 					t.Fatalf("stop = %v, harness error = %v, want killed process wrapping %v", stop.Err(), err, cause)

@@ -89,10 +89,10 @@ func (inv *harnessInvocation) cleanup() {
 // harnessRun captures the bounded outcome of one harness subprocess. Raw
 // output of any size lives only in the transcript on disk.
 type harnessRun struct {
-	stdout []byte // first harnessOutputLimit bytes of stdout
-	stderr []byte // last harnessDiagnosticLimit bytes of stderr
+	stdout []byte // bounded stdout prefix
+	stderr []byte // bounded stderr tail
 	output []byte // payload to parse: codex output file when present, else stdout
-	// outputErr is set when the payload to parse exceeded harnessOutputLimit
+	// outputErr is set when the payload to parse exceeded its size limit
 	// or could not be read; parsing must then fail closed.
 	outputErr  error
 	outputFile []byte // codex output file content for the transcript
@@ -115,7 +115,7 @@ type harnessRun struct {
 	logger     *slog.Logger
 }
 
-// harnessOptions configures logging and transcripts for runHarness.
+// harnessOptions configures one harness run.
 type harnessOptions struct {
 	role           string // "coder" or "reviewer"
 	label          string // run label for logs and transcript names
@@ -123,6 +123,22 @@ type harnessOptions struct {
 	suppressStderr bool   // when false, stderr is also streamed to os.Stderr
 	logger         *slog.Logger
 	progress       ProgressFunc // optional live progress callback
+	execution      harnessExecution
+}
+
+// Each non-positive limit uses the production default for that buffer.
+type harnessLimits struct {
+	output     int // stdout prefix or Codex output file
+	diagnostic int // stderr tail
+	line       int // one streaming stdout record
+}
+
+type harnessCommandFactory func(context.Context, *harnessInvocation, string, string) *exec.Cmd
+
+// The zero value uses the host command and production capture limits.
+type harnessExecution struct {
+	command harnessCommandFactory
+	limits  harnessLimits
 }
 
 // parseHarnessOutput runs fn on the captured payload unless the payload was oversized or
@@ -151,14 +167,6 @@ func (r *harnessRun) finish(parseErr error) string {
 	return path
 }
 
-// harnessWaitDelay bounds the wait for output pipes after the harness exits or
-// is killed. It is a variable so tests can lower it.
-var harnessWaitDelay = hostcmd.DefaultWaitDelay
-
-// newHarnessCommand builds the subprocess of a run. Tests replace it to inject
-// a cancellation that reports success.
-var newHarnessCommand = harnessCommand
-
 // harnessCommand builds the subprocess for inv. Claude and Codex read the
 // prompt from stdin. Inline agy requires a value for -p, so it receives the whole
 // prompt as one "-p=<prompt>" argument and an empty stdin. The prompt is
@@ -174,7 +182,7 @@ func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	cmd.Dir = workDir
 	// Bound the wait for output pipes once the harness exits or is killed on
 	// cancellation, even if a child process still holds them.
-	cmd.WaitDelay = harnessWaitDelay
+	cmd.WaitDelay = hostcmd.DefaultWaitDelay
 	return cmd
 }
 
@@ -199,8 +207,8 @@ func runHarness(ctx context.Context, inv *harnessInvocation, prompt, workDir str
 
 // runHarnessWith executes inv, streaming stdout and stderr to tr as they
 // arrive and emitting heartbeat logs labelled with opts.role. Memory use is
-// bounded by harnessOutputLimit and harnessDiagnosticLimit regardless of the
-// output size, and both pipes are drained even after transcript failures.
+// bounded by the capture and record limits, and both pipes are drained even
+// after transcript failures.
 // The caller must call finish on the result to close tr.
 func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir string, opts harnessOptions, tr *transcript) *harnessRun {
 	logger := opts.logger
@@ -209,15 +217,29 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	if logger == nil {
 		logger = slog.Default()
 	}
-	cmd := newHarnessCommand(ctx, inv, prompt, workDir)
+	command := opts.execution.command
+	if command == nil {
+		command = harnessCommand
+	}
+	limits := opts.execution.limits
+	if limits.output <= 0 {
+		limits.output = harnessOutputLimit
+	}
+	if limits.diagnostic <= 0 {
+		limits.diagnostic = harnessDiagnosticLimit
+	}
+	if limits.line <= 0 {
+		limits.line = harnessLineLimit
+	}
+	cmd := command(ctx, inv, prompt, workDir)
 
 	startedAt := time.Now()
 	tr.writeHeader(startedAt, inv.binary, workDir, inv.args)
 
-	stdoutBuf := &cappedBuffer{limit: harnessOutputLimit}
-	stderrBuf := &tailBuffer{limit: harnessDiagnosticLimit}
+	stdoutBuf := &cappedBuffer{limit: limits.output}
+	stderrBuf := &tailBuffer{limit: limits.diagnostic}
 	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider})
-	splitter := &lineSplitter{limit: harnessLineLimit, dec: dec}
+	splitter := &lineSplitter{limit: limits.line, dec: dec}
 	stdoutSink := &streamSink{section: transcriptStdout, tr: tr, capture: io.MultiWriter(stdoutBuf, splitter)}
 	cmd.Stdout = stdoutSink
 	stderrSink := &streamSink{section: transcriptStderr, tr: tr, capture: stderrBuf}
@@ -276,9 +298,9 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		res.quota = qs.quotaSignal()
 	}
 	if inv.outPath != "" {
-		res.selectOutputFile(inv.outPath, dec)
+		res.selectOutputFile(inv.outPath, dec, limits.output)
 	} else {
-		res.selectStreamOutput(dec, stdoutBuf.truncated)
+		res.selectStreamOutput(dec, stdoutBuf.truncated, limits.output)
 	}
 	return res
 }
@@ -312,7 +334,7 @@ func runHarnessCommand(ctx context.Context, cmd *exec.Cmd) error {
 // selectStreamOutput picks the payload of a Claude or agy stream: the
 // terminal record, or the whole bounded stdout for legacy single-envelope
 // output without stream records.
-func (r *harnessRun) selectStreamOutput(dec streamDecoder, stdoutTruncated bool) {
+func (r *harnessRun) selectStreamOutput(dec streamDecoder, stdoutTruncated bool, limit int) {
 	payload, legacy, err := dec.result()
 	switch {
 	case err != nil:
@@ -320,7 +342,7 @@ func (r *harnessRun) selectStreamOutput(dec streamDecoder, stdoutTruncated bool)
 	case legacy:
 		r.output = r.stdout
 		if stdoutTruncated {
-			r.outputErr = fmt.Errorf("%w: %s stdout is larger than %d bytes", errOutputTooLarge, r.role, harnessOutputLimit)
+			r.outputErr = fmt.Errorf("%w: %s stdout is larger than %d bytes", errOutputTooLarge, r.role, limit)
 		}
 	default:
 		r.output = payload
@@ -329,8 +351,8 @@ func (r *harnessRun) selectStreamOutput(dec streamDecoder, stdoutTruncated bool)
 
 // selectOutputFile reads the codex final payload from path. Progress records
 // on stdout never stand in for a missing, empty or oversized output file.
-func (r *harnessRun) selectOutputFile(path string, dec streamDecoder) {
-	fileOut, readErr := readBoundedFile(path, harnessOutputLimit)
+func (r *harnessRun) selectOutputFile(path string, dec streamDecoder, limit int) {
+	fileOut, readErr := readBoundedFile(path, limit)
 	r.outputFile = fileOut
 	_, _, streamErr := dec.result()
 	switch {
