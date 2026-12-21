@@ -89,6 +89,18 @@ After the release, compare tokens by provider per completed task, task duration,
 
 The `resume --pr <number>` command can request a slot from the running factory or continue one interrupted review in the foreground. The [PR review resume specification](../openspec/specs/pr-review-resume/spec.md) describes the supported behavior. Task 4.1 verified the legacy #116 recovery and foreground restart offline, including Ready readback after an interrupted response. It also verified CGO-disabled builds for Linux and macOS on amd64 and arm64 and for Windows on amd64. See the [archived OpenSpec tasks](../openspec/changes/archive/2026-12-21-resume-pr-review/tasks.md).
 
+## Phase 5 backlog
+
+R24, R25 and R27 are deferred. Review the evidence in each brief before proposing a change. R26 and R28 use the existing OpenSpec changes and release entries above.
+
+| Item | Gate |
+| --- | --- |
+| [R24. Nonblocking archive reconciliation](phase-5-backlog.md#r24-nonblocking-archive-reconciliation) | Record archive waits that delay eligible work for a later release. Agree on idle and `--once` behavior. |
+| [R25. Incremental telemetry aggregates](phase-5-backlog.md#r25-incremental-telemetry-aggregates) | Show degradation in benchmarks at representative run history sizes. |
+| [R26. Persistent slot worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) | Verify exclusive slot ownership, clean reuse and cleanup under the repository lock. See the existing 0.0.7 entry. |
+| [R27. Configurable issue selection](phase-5-backlog.md#r27-configurable-issue-selection) | Show a need for a second order and agree on concrete priority rules. |
+| [R28. Declarative blueprints](../openspec/changes/declarative-blueprints/proposal.md) | Verify stable built-in workflows and step contracts. See the existing 0.1.0 entry. |
+
 ## Ideas for Future Releases
 
 ### Release progress on the statistics dashboard

@@ -1,6 +1,6 @@
 # Repository review map
 
-Start with the [README](../../../../README.md), [architecture](../../../../docs/architecture.md), [operations](../../../../docs/operations.md) and [roadmap](../../../../docs/roadmap.md) at the reviewed revision. The [architecture review](../../../../docs/architecture-review.md) records earlier snapshots and follow-up work. Use its findings as questions for the current implementation.
+Start with the [README](../../../../README.md), [architecture](../../../../docs/architecture.md), [operations](../../../../docs/operations.md) and [roadmap](../../../../docs/roadmap.md) at the reviewed revision. Use the current code, tests and OpenSpec requirements to verify findings.
 
 | Boundary | Start here | Verify |
 | --- | --- | --- |
