@@ -30,6 +30,7 @@ func TestResumeCLIStandaloneReport(t *testing.T) {
 	checkpoint := delivery.ResumeStepCheckpoint
 	for _, tc := range []struct {
 		name, disposition string
+		action            delivery.ResumeAction
 		reason            delivery.ResumeStepReason
 		err, cleanupErr   error
 		wantMessage       string
@@ -40,6 +41,12 @@ func TestResumeCLIStandaloneReport(t *testing.T) {
 			wantMessage: "reached verified Ready. Local worktree cleanup failed. Do not retry resume.", code: exitFailure},
 		{name: "busy checkout", reason: checkout, err: busy, disposition: "refused", code: exitFailure},
 		{name: "diverged checkout", reason: checkout, err: diverged, disposition: "refused", code: exitFailure},
+		{name: "busy branch on direct PushFix restart", action: delivery.ResumeActionPushFix, err: busy,
+			disposition: "refused", code: exitFailure},
+		{name: "busy branch and uncertain push on restart", action: delivery.ResumeActionPushFix,
+			err: errors.Join(delivery.ErrResumeFixPushUnconfirmed, busy), disposition: "failed", code: exitFailure},
+		{name: "checkout guard joined with an I/O failure", reason: checkout, err: errors.Join(busy, ioError),
+			disposition: "failed", wantMessage: "storage unavailable", code: exitFailure},
 		{name: "failed checkout read", reason: checkout, err: ioError, disposition: "failed", code: exitFailure},
 		{name: "failed checkpoint write", reason: checkpoint, err: ioError, disposition: "failed", code: exitFailure},
 		{name: "policy refusal", err: &delivery.ResumeRefusal{Code: delivery.ResumeRefusedHeadChanged}, disposition: "refused", code: exitFailure},
@@ -53,7 +60,7 @@ func TestResumeCLIStandaloneReport(t *testing.T) {
 			var out bytes.Buffer
 			logger := slog.New(slog.NewTextHandler(&out, nil))
 			report := resumeReport{pr: 42, head: resumeCLIHead, disposition: "failed"}
-			var result delivery.ResumeResult
+			result := delivery.ResumeResult{Action: tc.action}
 			if tc.reason != "" {
 				result.LastStep = delivery.ResumeStepResult{Outcome: delivery.ResumeStepRefused, Reason: tc.reason, Err: tc.err}
 			}

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -121,6 +122,27 @@ func (k *resumePushFixture) assertKept() {
 	if k.f.coder.calls() != 1 || k.f.reviewer.calls != 0 {
 		k.t.Errorf("Developer calls = %d, reviewer calls = %d", k.f.coder.calls(), k.f.reviewer.calls)
 	}
+}
+
+func TestRunResumeRestartsAtPushFixWithBusyBranch(t *testing.T) {
+	k := newResumePushFixture(t, fixRow)
+	inUse := filepath.Join(t.TempDir(), "in-use")
+	gitFixture(t, k.f.clone, "worktree", "add", inUse, rsBranch)
+	reopenLegacyRecords(t, k.e)
+	a, _ := resumePushAuthorization(t, k.e, handoffPR, k.f.head)
+	before := k.record()
+
+	result, err := runResume(context.Background(), a, k.f.step)
+	if !errors.Is(err, git.ErrBranchBusy) || result.Action != ResumeActionPushFix || result.LastStep.Outcome != "" {
+		t.Fatalf("direct PushFix result = %+v, %v", result, err)
+	}
+	if got := k.record(); !reflect.DeepEqual(got, before) {
+		t.Fatalf("pre-dispatch refusal changed the record to %+v", got)
+	}
+	if got := k.f.remoteHead(); got != k.f.head {
+		t.Errorf("remote moved to %s, want %s", got, k.f.head)
+	}
+	k.assertKept()
 }
 
 func TestResumePushPublishesOnePreservedFix(t *testing.T) {

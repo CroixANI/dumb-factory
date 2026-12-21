@@ -225,7 +225,7 @@ func (r *resumeReport) finishStandalone(result delivery.ResumeResult, err, clean
 		r.disposition = "completed"
 	case errors.Is(err, context.Canceled) || step.Outcome == delivery.ResumeStepCanceled:
 		r.disposition = "canceled"
-	case resumeRefusalOnly(err) || localResumeRefusal(step):
+	case resumeRefusalOnly(err), step.Outcome == delivery.ResumeStepRefused && step.Reason == delivery.ResumeStepDrift:
 		r.disposition = "refused"
 	}
 	return err
@@ -246,22 +246,8 @@ func resumeRefusalOnly(err error) bool {
 	}
 	var refusal *delivery.ResumeRefusal
 	return errors.As(err, &refusal) || errors.Is(err, delivery.ErrResumeRecordUnsupported) ||
-		errors.Is(err, store.ErrReviewRecordMissing)
-}
-
-// ResumeStepRefused also covers reads and checkpoint writes that failed.
-// Identify affirmative local guards without treating I/O errors as refusals.
-func localResumeRefusal(step delivery.ResumeStepResult) bool {
-	if step.Outcome != delivery.ResumeStepRefused {
-		return false
-	}
-	if step.Reason == delivery.ResumeStepDrift {
-		return true
-	}
-	if step.Reason != delivery.ResumeStepCheckout {
-		return false
-	}
-	return errors.Is(step.Err, git.ErrBranchBusy) || errors.Is(step.Err, git.ErrBranchDiverged) ||
-		errors.Is(step.Err, git.ErrBranchSymbolic) || errors.Is(step.Err, git.ErrStaleHead) ||
-		errors.Is(step.Err, git.ErrWorktreePathOccupied) || errors.Is(step.Err, git.ErrWorktreeLeased)
+		errors.Is(err, store.ErrReviewRecordMissing) ||
+		errors.Is(err, git.ErrBranchBusy) || errors.Is(err, git.ErrBranchDiverged) ||
+		errors.Is(err, git.ErrBranchSymbolic) || errors.Is(err, git.ErrStaleHead) ||
+		errors.Is(err, git.ErrWorktreePathOccupied) || errors.Is(err, git.ErrWorktreeLeased)
 }
