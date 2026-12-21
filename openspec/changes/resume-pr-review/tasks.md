@@ -53,7 +53,7 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
 - [x] 3.1 Implement the private mailbox and generation-bound acknowledgements. Test malformed requests, unsafe paths, owner changes, timeouts and expiry with a fake clock. Blocked by 1.3.
 - [x] 3.2 Integrate admission, slot accounting and sanitized telemetry with the continuous owner. Race duplicate requests against discovery, merge monitors, full slots and shutdown. Verify single-batch isolation. Blocked by 2.3 and 3.1.
-- [ ] 3.3 Add resume argument parsing, targeted foreground execution, client dispatch and operator documentation. Test exit codes, lock errors, lost replies and absence of unrelated work. Blocked by 3.2.
+- [x] 3.3 Add resume argument parsing, targeted foreground execution, client dispatch and operator documentation. Test exit codes, lock errors, lost replies and absence of unrelated work. Blocked by 3.2.
 
 ## 4. Integration
 

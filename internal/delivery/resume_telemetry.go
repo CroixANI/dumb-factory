@@ -53,7 +53,31 @@ func ResumeFailureReason(err error) string {
 	}
 }
 
-func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, reason string) {
+func resumeOutcomeReason(ctx context.Context, result ResumeResult, err error) string {
+	reason := ResumeFailureReason(err)
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return "canceled"
+	case reason == "operational-failure" && result.LastStep.Reason != "":
+		return string(result.LastStep.Reason)
+	default:
+		return reason
+	}
+}
+
+func (tr *runTrace) resumeIdentity(b *resumeBinding) {
+	if tr == nil || b == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.sum.IssueNumber != b.issue || tr.sum.Branch != b.branch || tr.sum.PRURL != b.url {
+		tr.sum.IssueNumber, tr.sum.Branch, tr.sum.PRURL = b.issue, b.branch, b.url
+		tr.send(nil)
+	}
+}
+
+func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, reason string, waitMerge bool) {
 	if tr == nil {
 		return
 	}
@@ -64,6 +88,10 @@ func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, 
 	ev := store.Event{Type: store.EventResumeOutcome, Resume: &event}
 	switch reason {
 	case "ready":
+		if !waitMerge {
+			tr.finishEvent(store.StatusSucceeded, store.StageCompleted, reason, ev)
+			return
+		}
 		tr.mu.Lock()
 		tr.sum.Stage = store.StageWaitingMerge
 		ev.Stage, ev.Status, ev.BlueprintID = tr.sum.Stage, tr.sum.Status, tr.blueprint

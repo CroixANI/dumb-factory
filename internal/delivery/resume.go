@@ -29,11 +29,25 @@ type ResumeResult struct {
 // holds repository ownership and reserves the issue and PR against other
 // workers for the entire call. It uses the same quota policy as RunIssue.
 func (d *Delivery) RunResume(ctx context.Context, slot int, target ResumeTarget) (ResumeResult, error) {
+	if !reviewEnabled(d.cfg) {
+		return ResumeResult{Target: target}, resumeRefuse(ResumeRefusedReviewer, "no reviewer is configured")
+	}
 	a, err := NewResumeEvidenceAuthorizer(d.cfg, github.NewClient(nil), d.worker.records, target)
 	if err != nil {
 		return ResumeResult{Target: target}, err
 	}
-	return runResume(ctx, a, d.worker.resumeStep(d.logger.With("slot", slot)))
+	return d.runForegroundResume(ctx, slot, a, d.worker.resumeStep(d.logger.With("slot", slot)))
+}
+
+func (d *Delivery) runForegroundResume(ctx context.Context, slot int, a *ResumeEvidenceAuthorizer, step *ResumeStep) (ResumeResult, error) {
+	target := a.target
+	tr := d.worker.tele.begin(store.BlueprintIssue, store.RunSummary{
+		Kind: store.KindResume, Slot: slot,
+		PRURL: fmt.Sprintf("https://github.com/%s/pull/%d", target.Repo, target.PR),
+	})
+	result, err := runResume(withTrace(ctx, tr), a, step)
+	tr.resumeOutcome(store.ResumeEvent{PR: target.PR}, result, resumeOutcomeReason(ctx, result, err), false)
+	return result, err
 }
 
 func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeStep) (result ResumeResult, err error) {
@@ -41,6 +55,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	defer func() {
 		if b := a.binding(); b != nil {
 			result.PRURL, result.Branch, result.Issue = b.url, b.branch, b.issue
+			traceFrom(ctx).resumeIdentity(b)
 		}
 	}()
 	if err := ctx.Err(); err != nil {
@@ -65,6 +80,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	if err != nil {
 		return result, err
 	}
+	traceFrom(ctx).resumeIdentity(a.binding())
 	if err := checkResumeBudget(az.Decision); err != nil {
 		return result, err
 	}

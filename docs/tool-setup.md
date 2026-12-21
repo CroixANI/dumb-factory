@@ -207,6 +207,8 @@ Run `dumb-factory` from inside a local checkout of the target repository (`cd /p
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 
+`dumb-factory resume --pr <number>` continues one interrupted review using an existing configuration. It accepts `--config` and `--debug` before or after `resume`. See [Resume an interrupted review](./operations.md#resume-an-interrupted-review) for admission, foreground execution and exit codes.
+
 ### Recommended workflow
 
 All commands run in the target repository clone.
