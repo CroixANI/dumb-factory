@@ -1,0 +1,337 @@
+package acp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func fixture(dir string) Attempt {
+	return Attempt{
+		Dir: dir, Assignment: "Inspect the pinned revisions.",
+		Head: strings.Repeat("a", 40), MergeBase: strings.Repeat("b", 40),
+		Paths: map[string]bool{"a.go": true}, Model: "test", Effort: "high",
+		Server: MCPServer{Name: "attempt-7", Command: filepath.Join(dir, "mcp"), Args: []string{"serve", "reviewer"}, Env: []EnvVar{}},
+	}
+}
+
+func diffArgs(a Attempt) []string {
+	return strings.Fields("git --no-pager --no-optional-locks --no-replace-objects --no-lazy-fetch --literal-pathspecs -c core.fsmonitor=false diff --no-ext-diff --no-textconv --no-renames --ignore-submodules=all " + a.MergeBase + " " + a.Head + " -- a.go")
+}
+
+func TestFakePeer(t *testing.T) {
+	mode := os.Getenv("ACP_TEST_PEER")
+	if mode == "" {
+		return
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := fixture(dir)
+	in := json.NewDecoder(os.Stdin)
+	out := json.NewEncoder(os.Stdout)
+	send := func(o object) {
+		o["jsonrpc"] = "2.0"
+		if err := out.Encode(o); err != nil {
+			t.Fatal(err)
+		}
+	}
+	receive := func(method string) frame {
+		var f frame
+		if err := in.Decode(&f); err != nil || f.JSONRPC != "2.0" || f.Method != method {
+			t.Fatalf("expected %s, got %+v (%v)", method, f, err)
+		}
+		return f
+	}
+	check := func(raw json.RawMessage, want any) {
+		var got, expected any
+		encoded, err := json.Marshal(want)
+		if err != nil || json.Unmarshal(raw, &got) != nil || json.Unmarshal(encoded, &expected) != nil || !reflect.DeepEqual(got, expected) {
+			t.Fatalf("got %s, want %s", raw, encoded)
+		}
+	}
+	reply := func(f frame, result object) { send(object{"id": f.ID, "result": result}) }
+	f := receive("initialize")
+	check(f.Params, object{"protocolVersion": 1, "clientCapabilities": object{}})
+	if mode == "malformed" || mode == "oversized" || mode == "duplicate" {
+		line := "{"
+		if mode == "duplicate" {
+			line = `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":0,"protocolVersion":1}}`
+		}
+		if mode == "oversized" {
+			line = strings.Repeat("x", maxFrame+1)
+		}
+		_, _ = fmt.Fprintln(os.Stdout, line)
+		os.Exit(0)
+	}
+	reply(f, object{"protocolVersion": 1})
+	f = receive("session/new")
+	check(f.Params, object{"cwd": a.Dir, "mcpServers": []MCPServer{a.Server}})
+	opts := []object{{"id": "mode", "currentValue": "edit"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"}}
+	reply(f, object{"sessionId": "review", "configOptions": opts})
+	f = receive("session/set_config_option")
+	check(f.Params, object{"sessionId": "review", "configId": "mode", "value": "plan"})
+	if mode != "settings" {
+		opts[0]["currentValue"] = "plan"
+	}
+	reply(f, object{"configOptions": opts})
+	if mode != "settings" {
+		f = receive("session/prompt")
+		check(f.Params, object{"sessionId": "review", "prompt": []object{{"type": "text", "text": a.Assignment}}})
+		if mode == "cancel" || mode == "timeout" {
+			if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if _, err := io.WriteString(os.Stderr, strings.Repeat("s", 2<<20)); err != nil {
+				t.Fatal(err)
+			}
+			args := diffArgs(a)
+			permission := func(id any, kind string, raw object) {
+				send(object{"id": id, "method": "session/request_permission", "params": object{"sessionId": "review", "toolCall": object{"toolCallId": fmt.Sprint(id), "kind": kind, "rawInput": raw}, "options": []object{{"optionId": "always", "kind": "allow_always"}, {"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}}}})
+			}
+			gitRead := func() { permission("git", "execute", object{"tool": "exec", "cwd": dir, "argv": args}) }
+			if mode != "denied" {
+				gitRead()
+			}
+			if mode == "denied" {
+				permission(17, "execute", object{"tool": "exec", "cwd": dir, "argv": append(args, "&&", "other")})
+				send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update"}}})
+				gitRead()
+			} else {
+				permission(17, "other", object{"tool": "submit_review", "server": a.Server.Name, "arguments": object{}})
+			}
+			ids := []string{`"git"`, "17"}
+			if mode == "denied" {
+				slices.Reverse(ids)
+			}
+			for _, id := range ids {
+				if mode == "denied" && id == `"git"` {
+					cancel := receive("session/cancel")
+					check(cancel.Params, object{"sessionId": "review"})
+				}
+				r := receive("")
+				if string(r.ID) != id {
+					t.Fatal("permission ID mismatch")
+				}
+				decision := "once"
+				if id == "17" && mode == "denied" {
+					decision = "no"
+				}
+				check(r.Result, object{"outcome": object{"outcome": "selected", "optionId": decision}})
+			}
+			reason := "end_turn"
+			if mode == "incomplete" {
+				reason = "max_tokens"
+			}
+			reply(f, object{"stopReason": reason})
+		}
+	}
+	if mode == "trailing" {
+		// Keep writing past pipe capacity until the client closes its reader.
+		signal.Ignore(syscall.SIGPIPE)
+		for {
+			if err := out.Encode(object{"jsonrpc": "2.0", "id": f.ID, "result": object{}}); err != nil {
+				break
+			}
+		}
+	}
+	if mode != "ok" && mode != "denied" && mode != "exit" && mode != "trailing" {
+		f = receive("session/cancel")
+		check(f.Params, object{"sessionId": "review"})
+		if mode == "timeout" {
+			time.Sleep(time.Minute)
+		}
+	}
+	if _, err := in.Token(); !errors.Is(err, io.EOF) {
+		t.Fatalf("expected EOF: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "done"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if mode == "exit" {
+		os.Exit(7)
+	}
+	os.Exit(0)
+}
+
+func TestTransport(t *testing.T) {
+	for _, mode := range []string{"ok", "denied", "settings", "malformed", "oversized", "duplicate", "exit", "trailing", "incomplete", "cancel", "timeout"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := fixture(dir)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			if mode == "timeout" {
+				ctx, cancel = context.WithTimeout(ctx, time.Second)
+				defer cancel()
+			}
+			if mode == "cancel" {
+				go func() {
+					ticker := time.NewTicker(5 * time.Millisecond)
+					defer ticker.Stop()
+					for {
+						select {
+						case <-ctx.Done():
+							return
+						case <-ticker.C:
+							if _, err := os.Stat(filepath.Join(a.Dir, "ready")); err == nil {
+								cancel()
+								return
+							}
+						}
+					}
+				}()
+			}
+			var peer *exec.Cmd
+			err = Run(ctx, a, func(_ context.Context, _ Attempt, args ...string) (*exec.Cmd, error) {
+				if !slices.Equal(args, []string{"acp", "--sandbox"}) {
+					t.Fatal(args)
+				}
+				peer = exec.Command(os.Args[0], "-test.run=^TestFakePeer$")
+				peer.Dir = a.Dir
+				peer.Env = append(os.Environ(), "ACP_TEST_PEER="+mode, "GORACE=atexit_sleep_ms=0")
+				return peer, nil
+			})
+			if peer == nil || peer.ProcessState == nil {
+				t.Fatal("peer was not reaped")
+			}
+			if mode == "cancel" && !errors.Is(err, context.Canceled) || mode == "timeout" && !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("context cause: %v", err)
+			}
+			if (err == nil) != (mode == "ok") {
+				t.Fatalf("transport returned %v", err)
+			}
+			if mode == "malformed" || mode == "duplicate" {
+				if !strings.Contains(err.Error(), "malformed ACP frame") {
+					t.Fatalf("expected malformed frame: %v", err)
+				}
+			}
+			if mode == "denied" && !errors.Is(err, errDenied) {
+				t.Fatalf("expected denial: %v", err)
+			}
+			if mode == "timeout" {
+				if peer.ProcessState.Success() {
+					t.Fatal("unresponsive peer exited successfully")
+				}
+				return
+			}
+			if mode != "malformed" && mode != "oversized" && mode != "duplicate" {
+				if _, err := os.Stat(filepath.Join(a.Dir, "done")); err != nil {
+					t.Fatal("peer did not verify protocol", err)
+				}
+			}
+		})
+	}
+}
+
+func TestIsolationRequired(t *testing.T) {
+	a := fixture(t.TempDir())
+	if Run(context.Background(), a, nil) == nil {
+		t.Fatal("missing isolation accepted")
+	}
+	unavailable := errors.New("unverified sandbox")
+	if err := Run(context.Background(), a, func(context.Context, Attempt, ...string) (*exec.Cmd, error) { return nil, unavailable }); !errors.Is(err, unavailable) {
+		t.Fatal(err)
+	}
+}
+
+func TestScopedOperations(t *testing.T) {
+	a := fixture(t.TempDir())
+	c := client{Attempt: a}
+	if err := os.WriteFile(filepath.Join(a.Dir, "a.go"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	test := func(kind string, args object, want bool) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.permitted(toolCall{Kind: kind, RawInput: raw}) != want {
+			t.Errorf("%s %s want %t", kind, raw, want)
+		}
+	}
+	test("read", object{"tool": "read_file", "cwd": a.Dir, "path": "a.go"}, true)
+	test("read", object{"tool": "read_file", "cwd": a.Dir, "path": "../private"}, false)
+	test("other", object{"tool": "submit_review", "server": "another-attempt", "arguments": object{}}, false)
+	args := diffArgs(a)
+	for _, cmd := range []string{"status --short --untracked-files=no --ignore-submodules=all", "ls-files --cached", "log --no-patch --no-notes --format=%H " + a.MergeBase + ".." + a.Head + " --", "show --no-ext-diff --no-textconv " + a.Head + ":a.go --"} {
+		test("execute", object{"tool": "exec", "cwd": a.Dir, "argv": append(slices.Clone(args[:8]), strings.Fields(cmd)...)}, true)
+	}
+	for i, value := range args {
+		mutated := slices.Clone(args)
+		mutated[i] = value + ";other"
+		test("execute", object{"tool": "exec", "cwd": a.Dir, "argv": mutated}, false)
+	}
+	test("execute", object{"tool": "exec", "cwd": a.Dir, "argv": args, "command": "other"}, false)
+	test("execute", object{"tool": "exec", "cwd": a.Dir + "x", "argv": args}, false)
+}
+
+func TestPersistentOptionCannotAuthorizeRead(t *testing.T) {
+	a := fixture(t.TempDir())
+	var out bytes.Buffer
+	c := client{Attempt: a, input: &out, session: "review"}
+	params, err := json.Marshal(object{
+		"sessionId": "review",
+		"toolCall":  object{"toolCallId": "git", "kind": "execute", "rawInput": object{"tool": "exec", "cwd": a.Dir, "argv": diffArgs(a)}},
+		"options":   []object{{"optionId": "forever", "kind": "allow_always"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = c.permission(frame{ID: json.RawMessage("42"), Params: params}); !errors.Is(err, errDenied) {
+		t.Fatal(err)
+	}
+	var response struct {
+		ID     int
+		Result struct {
+			Outcome struct{ Outcome, OptionID string }
+		}
+	}
+	if err = json.Unmarshal(out.Bytes(), &response); err != nil || response.ID != 42 || response.Result.Outcome.Outcome != "cancelled" || response.Result.Outcome.OptionID != "" {
+		t.Fatalf("unexpected decision %s (%v)", out.Bytes(), err)
+	}
+}
+
+func TestReadFileSymlinks(t *testing.T) {
+	root := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "checkout")
+	if err := os.Symlink(root, alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.go"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "a.go"), filepath.Join(root, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	c := client{Attempt: fixture(alias)}
+	c.Paths["link.go"] = true
+	for path, allowed := range map[string]bool{"a.go": true, "link.go": false} {
+		raw, err := json.Marshal(object{"tool": "read_file", "cwd": alias, "path": path})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.permitted(toolCall{Kind: "read", RawInput: raw}) != allowed {
+			t.Errorf("read_file(%q) want allowed=%t", path, allowed)
+		}
+	}
+}

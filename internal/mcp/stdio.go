@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"unicode/utf8"
 
+	"dumb-factory/internal/jsonwire"
 	"dumb-factory/internal/runner"
 )
 
@@ -76,36 +77,6 @@ func asString(raw json.RawMessage) string {
 	return s
 }
 
-// uniqueKeys walks a syntactically valid value before map decoding loses
-// duplicate keys. UseNumber also avoids rounding or limiting integer IDs.
-func uniqueKeys(d *json.Decoder) bool {
-	t, err := d.Token()
-	if err != nil {
-		return false
-	}
-	if t != json.Delim('{') && t != json.Delim('[') {
-		return true
-	}
-	var seen map[string]bool
-	if t == json.Delim('{') {
-		seen = make(map[string]bool)
-	}
-	for d.More() {
-		if seen != nil {
-			key, err := d.Token()
-			if err != nil || seen[key.(string)] {
-				return false
-			}
-			seen[key.(string)] = true
-		}
-		if !uniqueKeys(d) {
-			return false
-		}
-	}
-	_, err = d.Token()
-	return err == nil
-}
-
 var integerID = regexp.MustCompile(`^-?(0|[1-9][0-9]*)$`)
 
 type rpcError struct {
@@ -136,7 +107,7 @@ func (s *session) handle(line []byte) object {
 		(id != nil && id[0] != '"' && !integerID.Match(id)) || req["result"] != nil || req["error"] != nil {
 		return failure(nil, &rpcError{Code: -32600, Message: "Invalid request"})
 	}
-	if !uniqueKeys(d) {
+	if !jsonwire.UniqueKeys(d, false) {
 		if id == nil {
 			return nil
 		}
