@@ -225,3 +225,27 @@ func TestSaveNestedOmitsEmptyFields(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewTransportSelection(t *testing.T) {
+	for raw, want := range map[string]string{
+		`"agy"`: "headless", `{"provider":"codex","transport":"headless"}`: "headless",
+		`{"provider":"antigravity","transport":"acp"}`: "acp", `{"binary":"/opt/agy","transport":"acp"}`: "acp",
+	} {
+		cfg := loadFromString(t, `{"reviewer":`+raw+`}`)
+		if got := cfg.Reviewer.EffectiveTransport(); got != want {
+			t.Errorf("%s selected %q", raw, got)
+		}
+	}
+	for _, raw := range []string{
+		`{"coder":{"provider":"agy","transport":"acp"}}`,
+		`{"reviewer":{"provider":"claude","transport":"acp"}}`,
+		`{"reviewer":{"provider":"codex","transport":"acp"}}`,
+		`{"reviewer":{"transport":"acp"}}`,
+		`{"reviewer":{"provider":"agy","transport":"auto"}}`,
+	} {
+		var cfg Config
+		if err := json.Unmarshal([]byte(raw), &cfg); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+}

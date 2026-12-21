@@ -3,9 +3,12 @@ package delivery
 import (
 	"context"
 	"errors"
+	"path/filepath"
+	"strings"
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 // The caller has already verified the PR and its published head. Transport
@@ -34,4 +37,59 @@ func (a reviewAssignment) prepare(ctx context.Context, provider, transport strin
 		prompt, err = agyReviewPrompt(ctx, a.workDir, prompt, a.issue.Body)
 	}
 	return preparedReview{prompt: prompt}, err
+}
+
+type acpReviewer func(context.Context, preparedReview) (*runner.ReviewResult, error)
+type snapshotReader func(context.Context, string, string) (github.PRSnapshot, error)
+
+func (p preparedReview) verifyRevision(ctx context.Context, prURL string, snapshot snapshotReader) error {
+	i := p.inventory
+	snap, err := snapshot(ctx, i.repo, prURL)
+	if err != nil {
+		return err
+	}
+	if !snap.URLVerified || !strings.EqualFold(snap.URL, prURL) || !snap.SameRepo || snap.State != "OPEN" || !snap.DraftKnown || !snap.IsDraft ||
+		snap.BaseRefName != "main" || snap.HeadRefName != i.branch || snap.HeadSHA != i.head || snap.BaseSHA != i.base {
+		return errors.New("published ACP review revision changed or unverified")
+	}
+	return nil
+}
+
+func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot snapshotReader, reviewACP acpReviewer, headless func(int) runner.Reviewer) (*runner.ReviewResult, error) {
+	if p.inventory == nil {
+		return headless(a.round).Review(ctx, p.prompt, a.workDir)
+	}
+	if reviewACP == nil || snapshot == nil {
+		return nil, errors.New("ACP review unavailable")
+	}
+	if err := p.verifyRevision(ctx, a.prURL, snapshot); err != nil {
+		return nil, err
+	}
+	result, err := reviewACP(ctx, p)
+	if err != nil {
+		return nil, err
+	}
+	if result == nil {
+		return nil, errors.New("missing ACP result")
+	}
+	if err := p.verifyRevision(ctx, a.prURL, snapshot); err != nil {
+		return nil, err
+	}
+	result.BaseSHA = p.inventory.base
+	return result, nil
+}
+
+func (w *issueWorker) reviewACP(ctx context.Context, p preparedReview) (*runner.ReviewResult, error) {
+	if w.wm == nil {
+		return nil, errors.New("missing ACP runtime directory")
+	}
+	root := w.wm.RuntimeRoot()
+	run := filepath.Base(root)
+	if tr := traceFrom(ctx); tr != nil {
+		run = tr.sum.RunID
+	}
+	i := p.inventory
+	scope := store.AttemptScope{Repository: i.repo, Issue: i.issue, Role: "reviewer", Round: i.round, Run: run, Base: i.base, Head: i.head}
+	rc := w.cfg.Reviewer
+	return p.reviewACP(ctx, w.gate, root, scope, rc.ResolvedReviewer(), w.acpSandbox)
 }

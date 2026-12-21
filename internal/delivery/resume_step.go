@@ -149,6 +149,8 @@ type ResumeStep struct {
 	Git git.Runner
 	// NewCoder and NewReviewer return the gated harnesses of a round.
 	NewCoder    func(round int) runner.Coder
+	reviewACP   acpReviewer
+	snapshot    snapshotReader
 	NewReviewer func(round int) runner.Reviewer
 	// CoderProvider is the provider whose pause the fix waits for.
 	CoderProvider string
@@ -283,7 +285,7 @@ func (s *ResumeStep) check(in ResumeStepInput) (int, string) {
 			return 0, "no round remains after the fix"
 		}
 	case ResumeActionReview:
-		if s.NewReviewer == nil || !reviewEnabled(s.Config) {
+		if !reviewEnabled(s.Config) || (s.Config.Reviewer.EffectiveTransport() == "headless" && s.NewReviewer == nil) {
 			return 0, "no reviewer is configured"
 		}
 	default:
@@ -604,7 +606,7 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	provider := rc.ResolvedReviewer().Provider
 	assignment := reviewAssignment{repoRoot: s.RepoRoot, skill: rc.EffectiveSkill(), workDir: wt.Path(),
 		issue: in.Issue, prURL: in.PRURL, branch: in.Branch, head: d.HeadSHA, round: d.Round, maxRounds: d.MaxRounds}
-	prepared, err := assignment.prepare(ctx, provider, "headless")
+	prepared, err := assignment.prepare(ctx, provider, rc.EffectiveTransport())
 	if ctx.Err() != nil {
 		res.stop(ResumeStepCanceled, ResumeStepStopRequested, ctx.Err())
 		return
@@ -616,7 +618,7 @@ func (s *ResumeStep) review(ctx context.Context, logger *slog.Logger, in ResumeS
 	var verdict *runner.ReviewResult
 	ok := s.harness(ctx, logger, in, res, provider, roleReview, func(ctx context.Context, _ bool) error {
 		var err error
-		verdict, err = s.NewReviewer(d.Round).Review(ctx, prepared.prompt, wt.Path())
+		verdict, err = prepared.run(ctx, assignment, s.snapshot, s.reviewACP, s.NewReviewer)
 		return err
 	}, func(ctx context.Context) error {
 		// A read-only review has no partial work: every retry needs the exact,
@@ -727,6 +729,8 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 		Config:        w.cfg,
 		RepoRoot:      w.repoRoot,
 		Worktrees:     w.wm,
+		reviewACP:     w.reviewACP,
+		snapshot:      github.FetchPRSnapshot,
 		CoderProvider: w.cfg.Coder.ResolvedCoder().Provider,
 		RetryDelay:    w.poll,
 		Logger:        logger,

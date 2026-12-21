@@ -36,6 +36,7 @@ type PRSnapshot struct {
 	SameRepo bool
 	// BaseRefName is the PR base branch.
 	BaseRefName string
+	BaseSHA     string
 	// HeadRefName is the PR head branch.
 	HeadRefName string
 	// HeadSHA is the PR head commit.
@@ -84,7 +85,7 @@ func (s PRSnapshot) HasLabel(label string) bool {
 }
 
 // prSnapshotFields are the gh pr view JSON fields read by FetchPRSnapshot.
-const prSnapshotFields = "number,url,state,mergedAt,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid," +
+const prSnapshotFields = "number,url,state,mergedAt,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefName,headRefOid," +
 	"headRepository,headRepositoryOwner,mergeable,mergeStateStatus,labels,milestone"
 
 // gh pr view exports at most 100 labels without an indication of truncation.
@@ -117,6 +118,7 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 		IsCrossRepository *bool  `json:"isCrossRepository"`
 		BaseRefName       string `json:"baseRefName"`
 		HeadRefName       string `json:"headRefName"`
+		BaseRefOid        string `json:"baseRefOid"`
 		HeadRefOid        string `json:"headRefOid"`
 		HeadRepository    *struct {
 			Name string `json:"name"`
@@ -152,6 +154,7 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 		IsDraft:          v.IsDraft != nil && *v.IsDraft,
 		DraftKnown:       v.IsDraft != nil,
 		BaseRefName:      v.BaseRefName,
+		BaseSHA:          strings.ToLower(v.BaseRefOid),
 		HeadRefName:      v.HeadRefName,
 		HeadSHA:          strings.ToLower(strings.TrimSpace(v.HeadRefOid)),
 		Mergeable:        strings.ToUpper(strings.TrimSpace(v.Mergeable)),

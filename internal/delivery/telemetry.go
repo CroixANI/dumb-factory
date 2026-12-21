@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
@@ -717,7 +718,7 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 
 // reviewACP admits one prepared attempt under the shared provider gate. The
 // review loop owns waiting and retrying the round; skipped calls have no step.
-func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeRoot string, scope store.AttemptScope, model, effort string, sandbox acp.Sandbox) (*runner.ReviewResult, error) {
+func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeRoot string, scope store.AttemptScope, agent config.AgentConfig, sandbox acp.Sandbox) (*runner.ReviewResult, error) {
 	const provider = runner.ProviderAntigravity
 	i := p.inventory
 	if i == nil {
@@ -730,7 +731,7 @@ func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeR
 			paths[read.Path] = true
 		}
 		a := acp.Attempt{Dir: i.dir, Head: i.head, MergeBase: i.mergeBase, Assignment: p.prompt, Paths: paths,
-			Model: model, Effort: effort, SkillDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(acpInstructions)))}
+			Binary: agent.Binary, Model: strings.TrimSpace(agent.Model), Effort: strings.TrimSpace(agent.Effort), SkillDigest: fmt.Sprintf("%x", sha256.Sum256([]byte(acpInstructions)))}
 		tr := traceFrom(ctx)
 		step := tr.startStep(stepReview, provider, "", scope.Round)
 		var report acp.Report

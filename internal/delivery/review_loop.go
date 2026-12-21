@@ -88,7 +88,7 @@ type reviewLoop struct {
 	// logger receives structured logs. Uses slog.Default() when nil.
 	logger *slog.Logger
 
-	// newReviewer returns the reviewer for the given round.
+	reviewACP   acpReviewer
 	newReviewer func(round int) runner.Reviewer
 	// newCoder returns the coder used for the fix after the given round.
 	newCoder func(round int) runner.Coder
@@ -194,7 +194,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 
 		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.EffectiveSkill(), workDir: l.workDir,
 			issue: l.issue, prURL: l.prURL, branch: l.branch, head: headSHA, round: round, maxRounds: maxRounds}
-		prepared, err := assignment.prepare(ctx, provider, "headless")
+		prepared, err := assignment.prepare(ctx, provider, l.reviewerCfg.EffectiveTransport())
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}
@@ -207,7 +207,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		// A call repeated after a quota pause continues this same round.
 		l.checkpoint.roundStarted(round, maxRounds, headSHA)
 		rlog.Info("starting PR review", "reviewer_provider", provider, "reviewer_model", model)
-		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, provider, prepared.prompt, headSHA)
+		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, provider, prepared, assignment)
 		if !ok {
 			return outcome
 		}
@@ -221,7 +221,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 
 		// The verdict only applies to headSHA. Local edits, a switched
 		// branch or an external push during review invalidate it.
-		if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA); !ok {
+		if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA); !ok {
 			return outcome
 		}
 
@@ -251,7 +251,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			}
 			// Query GitHub again immediately before Ready so only an
 			// approval of the current published head promotes the Draft.
-			if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA); !ok {
+			if outcome, ok := l.checkHead(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA); !ok {
 				return outcome
 			}
 			if ctx.Err() != nil {
@@ -267,7 +267,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 				}
 				// The response may have been lost after GitHub applied the
 				// write, so one fresh read decides. Ready is never repeated.
-				if outcome, ok := l.reconcileReady(ctx, rlog, round, maxRounds, headSHA, err); !ok {
+				if outcome, ok := l.reconcileReady(ctx, rlog, round, maxRounds, headSHA, res.BaseSHA, err); !ok {
 					return outcome
 				}
 			}
@@ -332,8 +332,8 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 // checkHead re-verifies that the clean local HEAD and the open Draft head are
 // still reviewedSHA. It reports ok=true when they are; otherwise it escalates
 // (or reports cancellation) and returns the terminal outcome.
-func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA string) (reviewOutcome, bool) {
-	sha, err := l.verifyReviewHead(ctx, reviewedSHA)
+func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string) (reviewOutcome, bool) {
+	sha, err := l.verifyReviewHead(ctx, reviewedSHA, base)
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
@@ -356,9 +356,10 @@ func (l *reviewLoop) checkHead(ctx context.Context, logger *slog.Logger, round, 
 // ok=false with the terminal outcome: cancellation, a merged or closed PR, or
 // the unchanged escalation, whose own guard rejects any PR that is no longer
 // the reviewed Draft, so a PR in any unverified state gets no note or label.
-func (l *reviewLoop) reconcileReady(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA string, readyErr error) (reviewOutcome, bool) {
+func (l *reviewLoop) reconcileReady(ctx context.Context, logger *slog.Logger, round, maxRounds int, reviewedSHA, base string, readyErr error) (reviewOutcome, bool) {
 	pr := l.publication()
 	pr.draft = false
+	pr.reviewedBase = base
 	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
 	if ctx.Err() != nil {
 		return reviewCanceled, false
@@ -387,8 +388,9 @@ func (l *reviewLoop) publication() publishedPR {
 	return pr
 }
 
-func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head string) error {
+func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head, base string) error {
 	pr := l.publication()
+	pr.reviewedBase = base
 	snap, err := readPRSnapshot(ctx, pr, l.snapshot)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
@@ -398,12 +400,13 @@ func (l *reviewLoop) verifyPublishedHead(ctx context.Context, head string) error
 
 // verifyFixHead admits the push of the prepared review-fix commit. A failed
 // read is retried; the commit stays as it is and the coder is not rerun.
-func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, head string) error {
+func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, head, base string) error {
 	sleep := l.sleep
 	if sleep == nil {
 		sleep = sleepCtx
 	}
 	pr := l.publication()
+	pr.reviewedBase = base
 	snap, err := readPRBeforeWrite(ctx, logger, pr, l.snapshot, sleep)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errPRWriteBlocked, err)
@@ -411,15 +414,24 @@ func (l *reviewLoop) verifyFixHead(ctx context.Context, logger *slog.Logger, hea
 	return pr.admit(snap, head)
 }
 
-func (l *reviewLoop) verifyReviewHead(ctx context.Context, head string) (string, error) {
+func (l *reviewLoop) verifyReviewHead(ctx context.Context, head, base string) (string, error) {
 	local, err := l.checkoutHead(ctx, l.repo, l.workDir, l.branch)
 	if err != nil {
 		return "", err
 	}
+	if base != "" {
+		localBase, err := acpChecker().ResolveCommit(ctx, l.workDir, reviewBaseRef)
+		if err != nil {
+			return "", err
+		}
+		if localBase != base {
+			return "", fmt.Errorf("%w: local review base changed", errPRWriteBlocked)
+		}
+	}
 	if head == "" {
 		head = local
 	}
-	return local, l.verifyPublishedHead(ctx, head)
+	return local, l.verifyPublishedHead(ctx, head, base)
 }
 
 func (l *reviewLoop) rejectWrite(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason, err error) reviewOutcome {
@@ -453,9 +465,9 @@ func reviewEnded(err error) (reviewOutcome, bool) {
 // headSHA only the interrupted review call is repeated, so no comment is
 // posted twice and the round is not consumed. It reports ok=false with the
 // terminal outcome otherwise.
-func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, maxRounds int, provider, prompt, headSHA string) (*runner.ReviewResult, reviewOutcome, bool) {
+func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, maxRounds int, provider string, prepared preparedReview, a reviewAssignment) (*runner.ReviewResult, reviewOutcome, bool) {
 	for attempt := 1; ; attempt++ {
-		res, err := l.newReviewer(round).Review(ctx, prompt, l.workDir)
+		res, err := prepared.run(ctx, a, l.snapshot, l.reviewACP, l.newReviewer)
 		if err == nil {
 			err = res.ValidateVerdict()
 		}
@@ -469,7 +481,7 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 			logger.Error("reviewer failed", "err", err)
 			return nil, l.escalate(ctx, logger, round, maxRounds, reviewerFailed), false
 		}
-		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, provider, roleReview, headSHA, err); !ok {
+		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, provider, roleReview, a.head, err); !ok {
 			return nil, outcome, false
 		}
 		logger.Info("resuming interrupted review after provider quota pause", "reviewer_provider", provider, "attempt", attempt+1)
@@ -535,7 +547,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
-	if err := l.verifyFixHead(ctx, logger, publishedSHA); err != nil {
+	if err := l.verifyFixHead(ctx, logger, publishedSHA, res.BaseSHA); err != nil {
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
 	pin, pending := l.pushIntent(ctx)
@@ -854,7 +866,7 @@ func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previou
 		previous, expected = l.conflicts.previousHead, l.conflicts.expectedHead
 	}
 	sha, err := verifyHeadWithRetry(ctx, logger, previous, expected, delays, sleepCtx, func(ctx context.Context) (string, error) {
-		return l.verifyReviewHead(ctx, "")
+		return l.verifyReviewHead(ctx, "", "")
 	})
 	if err == nil && l.conflicts != nil {
 		l.conflicts.confirmHead(sha)

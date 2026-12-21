@@ -52,6 +52,7 @@ type PREligibilityEvidence struct {
 	Draft bool
 	// BaseRef and HeadRef are the target and source branches and HeadSHA is
 	// the full lowercase head commit.
+	BaseSHA string
 	BaseRef string
 	HeadRef string
 	HeadSHA string
@@ -84,7 +85,7 @@ func (e PREligibilityEvidence) HasLabel(label string) bool {
 // eligibilityPRFields is the selection of one pull request that
 // FetchPREligibilityEvidence reads; the closing read of FetchPRClosingEvidence
 // selects the same fields, so both decode through decodeEligibility.
-const eligibilityPRFields = `number url state isDraft baseRefName headRefName headRefOid isCrossRepository
+const eligibilityPRFields = `number url state isDraft baseRefName baseRefOid headRefName headRefOid isCrossRepository
       headRepository { nameWithOwner }
       author { __typename login }
       mergeable
@@ -118,6 +119,7 @@ type eligibilityNode struct {
 	URL               *string `json:"url"`
 	State             *string `json:"state"`
 	IsDraft           *bool   `json:"isDraft"`
+	BaseRefOid        string  `json:"baseRefOid"`
 	BaseRefName       *string `json:"baseRefName"`
 	HeadRefName       *string `json:"headRefName"`
 	HeadRefOid        *string `json:"headRefOid"`
@@ -243,7 +245,7 @@ func decodeEligibility(repo string, number int, viewer *historyActor, repository
 	ev := PREligibilityEvidence{
 		Repo: repo, URL: *pr.URL, Number: number, Viewer: viewerActor, Author: author,
 		State: strings.ToUpper(strings.TrimSpace(*pr.State)), Draft: *pr.IsDraft,
-		BaseRef: *pr.BaseRefName, HeadRef: *pr.HeadRefName, HeadSHA: head,
+		BaseSHA: strings.ToLower(pr.BaseRefOid), BaseRef: *pr.BaseRefName, HeadRef: *pr.HeadRefName, HeadSHA: head,
 		CrossRepository: *pr.IsCrossRepository, Mergeable: strings.ToUpper(strings.TrimSpace(*pr.Mergeable)),
 	}
 	if pr.HeadRepository != nil {

@@ -51,6 +51,8 @@ type ReviewComment struct {
 // ReviewResult is the structured verdict returned by a reviewer, enriched with
 // run metadata when available.
 type ReviewResult struct {
+	// BaseSHA pins the published base verified by the ACP host.
+	BaseSHA    string          `json:"-"`
 	Verdict    string          `json:"verdict"` // "approve" | "request_changes"
 	Summary    string          `json:"summary"`
 	Comments   []ReviewComment `json:"comments"`

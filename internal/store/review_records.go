@@ -347,6 +347,7 @@ type ReviewFinding struct {
 // ReviewVerdict is a validated reviewer verdict. It carries only the
 // structured fields; the raw reviewer output is never stored.
 type ReviewVerdict struct {
+	BaseSHA string `json:"base_sha,omitempty"`
 	Verdict string `json:"verdict"`
 	// Provider and Model identify the reviewer that produced the verdict, as
 	// the comment names it. They are stored so a restart publishes the same
@@ -1287,6 +1288,9 @@ func validateReviewPhase(rec ReviewRecord) error {
 }
 
 func validateReviewVerdict(v ReviewVerdict) error {
+	if v.BaseSHA != "" && !validReviewSHA(v.BaseSHA) {
+		return errors.New("invalid reviewed base")
+	}
 	if v.Verdict != ReviewVerdictApprove && v.Verdict != ReviewVerdictRequestChanges {
 		return errors.New("verdict is unknown")
 	}
@@ -1564,7 +1568,7 @@ func checkReviewResumeHandoffTransition(prev, next ReviewRecord) error {
 
 func sameReviewVerdict(a, b *ReviewVerdict) bool {
 	return a != nil && b != nil && a.Verdict == b.Verdict && a.Provider == b.Provider &&
-		a.Model == b.Model && a.Summary == b.Summary && slices.Equal(a.Findings, b.Findings)
+		a.BaseSHA == b.BaseSHA && a.Model == b.Model && a.Summary == b.Summary && slices.Equal(a.Findings, b.Findings)
 }
 
 func cloneReviewRecord(rec ReviewRecord) ReviewRecord {

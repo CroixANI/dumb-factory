@@ -18,6 +18,7 @@ var errPRWriteBlocked = errors.New("published PR is not eligible for automated w
 type publishedPR struct {
 	repo, url, branch string
 	draft             bool
+	reviewedBase      string // populated for writes bound to an ACP verdict
 	recoveredLabels   map[string]struct{}
 }
 
@@ -37,6 +38,9 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 		git.ValidateBranchName(p.branch) != nil || s.HeadRefName != p.branch ||
 		!git.IsFullCommitSHA(s.HeadSHA) || !git.IsFullCommitSHA(head) {
 		return fmt.Errorf("%w: source, base or head unverified", errPRWriteBlocked)
+	}
+	if p.reviewedBase != "" && s.BaseSHA != p.reviewedBase {
+		return fmt.Errorf("%w: reviewed base changed", errPRWriteBlocked)
 	}
 	if !s.DraftKnown || s.IsDraft != p.draft {
 		return fmt.Errorf("%w: expected Draft status %t", errPRWriteBlocked, p.draft)

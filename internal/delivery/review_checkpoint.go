@@ -184,10 +184,7 @@ func (c *reviewCheckpoint) verdictReached(round, maxRounds int, head, provider, 
 	if c == nil || c.disabled || res == nil {
 		return
 	}
-	v := &store.ReviewVerdict{Verdict: res.Verdict, Provider: provider, Model: model, Summary: res.Summary}
-	for _, f := range res.Comments {
-		v.Findings = append(v.Findings, store.ReviewFinding{File: f.File, Line: f.Line, Severity: f.Severity, Comment: f.Comment})
-	}
+	v := storedResumeVerdict(res, provider, model)
 	c.save(store.ReviewRecord{
 		HeadSHA:   strings.ToLower(head),
 		Round:     round,
