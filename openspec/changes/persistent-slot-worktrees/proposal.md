@@ -24,6 +24,6 @@ In large repositories with heavy dependency trees or build caches (`node_modules
 
 - `internal/config`: adds `WorktreeMode` (`"persistent"` | `"ephemeral"`) and `WorktreeKeepPaths` (`[]string`) with `EffectiveWorktreeMode()`.
 - `internal/git`: adds persistent slot preparation and release with managed-path checks and hard reset/clean with keep-path exclusions.
-- `internal/delivery`: selects the ordinary issue worktree using the slot already passed to `Delivery.RunIssue` and the configuration already supplied through `delivery.Options`.
+- `internal/delivery`: selects the ordinary issue worktree using the slot already passed to `Delivery.RunIssue` and the configuration already supplied through `delivery.Options`. Passes the validated keep paths to each persistent preparation call.
 - `main.go`, `internal/factory` and `internal/store`: reuse the existing composition, scheduler reservations and repository lock.
 - `docs/architecture.md`, `docs/tool-setup.md`.

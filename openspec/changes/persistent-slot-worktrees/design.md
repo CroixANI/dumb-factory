@@ -25,7 +25,7 @@ Cold checkout creation discards build and dependency caches between issues. The 
 - The scheduler owns the slot until the worker returns; delivery selects and releases the worktree within that reservation. The worktree manager guards against duplicate slot preparation and uses its existing mutex for host-managed Git operations. Keep telemetry and transcripts outside the checkout.
 
 ### 2. Deterministic worktree hygiene before each task
-- `PrepareSlot(ctx, slot int)`:
+- For persistent ordinary issue worktrees, `internal/delivery` passes the scheduler-assigned slot and the validated `WorktreeKeepPaths` from its existing configuration to `PrepareSlot(ctx context.Context, slot int, keepPaths []string)` on each call.
   1. Use `resolveBaseCommitLocked` under the worktree manager mutex. It fetches and verifies `origin/main`, with a local `HEAD` fallback only after a failed fetch with no local `origin/main`. Use the resolved SHA for the remaining steps.
   2. Create a new slot with `git worktree add --detach <slotPath> <baseSHA>` when the path is available.
   3. Before resetting or recreating a slot, verify that any existing checkout or registration at that path belongs to this manager's persistent slots in the current clone. Refuse foreign or unproven ownership and honor the manager's protection for active or retained branch worktrees.
@@ -33,7 +33,7 @@ Cold checkout creation discards build and dependency caches between issues. The 
      - Best-effort abort leftover states (`git rebase --abort`, `git merge --abort`, `git cherry-pick --abort`).
      - `git -C <slotPath> checkout --detach --force <baseSHA>`
      - `git -C <slotPath> reset --hard <baseSHA>`
-     - `git -C <slotPath> clean -fdx` with `-e <path>` for every sanitized entry in `worktree_keep_paths` (rejecting paths containing `..` or absolute paths).
+     - `git -C <slotPath> clean -fdx` with `-e <path>` for each entry in `keepPaths`. Configuration validation rejects paths containing `..` and absolute paths.
 
 ### 3. Worktree lifecycle by delivery path
 
