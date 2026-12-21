@@ -1,5 +1,4 @@
-// Package runner contains the logic for running the coder subprocess and
-// watching a pull request until it merges or closes.
+// Package runner runs coder and reviewer subprocesses.
 package runner
 
 import (
@@ -253,8 +252,8 @@ func appendModelEffort(args []string, model, effort string) []string {
 	return args
 }
 
-// ParseCoderOutput parses raw coder stdout into a CoderResult.
-// It supports CLI `--output-format json` envelopes (extracting
+// ParseCoderOutput parses the selected coder payload into a CoderResult.
+// It supports CLI result envelopes (extracting
 // `structured_output` or JSON inside `result`) and a direct CoderResult
 // object. Error envelopes are rejected before any success data is read, and
 // the payload must contain a valid status, a present (possibly null) prUrl

@@ -11,15 +11,19 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 
 #### Scenario: Claude coder invocation
 - **WHEN** `coder.provider` resolves to `claude` (including legacy string `"coder": "claude"`)
-- **THEN** `SubprocessCoder` invokes `claude -p --output-format json --json-schema <coderSchema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200` (plus `--model` and `--effort` when configured)
+- **THEN** `SubprocessCoder` invokes `claude -p --output-format stream-json --verbose --json-schema <coderSchema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200` (plus `--model` and `--effort` when configured) with the prompt on stdin
+- **AND** the factory uses the default tools `Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)`. The built-in workflow delegates pushes and PR creation to the host
 
 #### Scenario: Antigravity (`agy`) coder invocation
-- **WHEN** `coder.provider` resolves to `antigravity` or `agy`
-- **THEN** `SubprocessCoder` invokes `agy -p=<prompt> --output-format json --json-schema <coderSchema> --mode accept-edits --sandbox` (plus `--model` and `--effort` when configured) with the entire prompt in one argument
+- **WHEN** `coder.provider` resolves to `antigravity` (including the `agy` alias)
+- **THEN** `SubprocessCoder` invokes `agy --output-format stream-json --json-schema <coderSchema> --mode accept-edits --sandbox` (plus `--model` and `--effort` when configured)
+- **AND** for prompts up to 120 KiB (12 KiB on Windows) it passes the entire prompt as one `-p=<prompt>` argument
+- **AND** for larger prompts it uses `--input-format stream-json -p=` in place of `-p=<prompt>` and sends one newline-terminated JSON user event (`{"event":"user","message":{"content":"<complete prompt>"}}`) on stdin
 
 #### Scenario: Codex coder invocation
 - **WHEN** `coder.provider` resolves to `codex`
-- **THEN** `SubprocessCoder` writes the coder JSON schema to a temporary file, runs `codex exec --json -s workspace-write --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (plus `--model` and `-c model_reasoning_effort="<level>"` independently when configured), parses `CoderResult` from `<outFile>` (falling back to stdout), and removes temporary files via `defer`
+- **THEN** `SubprocessCoder` writes the strict coder JSON schema to a temporary file, runs `codex exec --json -s workspace-write --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (plus `--model` and `-c model_reasoning_effort="<level>"` independently when configured) with the prompt on stdin, reads the final result exclusively from `<outFile>`, and removes temporary files via `defer`
+- **AND** stdout JSONL provides progress and input/output token usage from `turn.completed`. A `turn.failed` event or a missing, empty, oversized or invalid final output file fails the run
 
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name
@@ -35,3 +39,15 @@ The host SHALL use the configured provider for implementation, review fixes and 
 #### Scenario: Local implementation awaiting host publication
 - **WHEN** a valid success payload contains an explicit null prUrl
 - **THEN** the host proceeds to local branch verification for publication
+
+### Requirement: Claude and Antigravity streamed coder results
+For Claude and Antigravity invocations that return their structured payload on stdout, the host SHALL select the payload from the result record when stream events are present. Intermediate records supply progress.
+
+#### Scenario: Stream result validation and usage
+- **WHEN** the host processes a Claude or Antigravity stream carrying the coder result
+- **THEN** it requires one `type=result` envelope from Claude or one terminal `event=result` with a successful nested `result` and no denied actions from Antigravity
+- **AND** missing, duplicate or invalid results fail the run. The host reads token usage, turn count and cost from these results when reported and leaves missing metrics unknown
+
+#### Scenario: Legacy output compatibility
+- **WHEN** a Claude or inline Antigravity invocation returns a legacy single JSON payload without stream events
+- **THEN** the host may parse it as a bounded legacy result

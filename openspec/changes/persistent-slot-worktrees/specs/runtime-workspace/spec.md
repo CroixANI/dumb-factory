@@ -3,11 +3,11 @@
 ## ADDED Requirements
 
 ### Requirement: Persistent per-slot worktree mode with cache preservation
-The system SHALL support `worktree_mode` (`"persistent"` or `"ephemeral"`, defaulting to `"persistent"`) and optional `worktree_keep_paths` (`[]string`) in `config.json`, allowing slots to reuse persistent worktrees across issues and process restarts without cold-rebuilding preserved dependency caches.
+The system SHALL support `worktree_mode` (`"persistent"` or `"ephemeral"`, defaulting to `"persistent"`) and optional `worktree_keep_paths` (`[]string`) in `config.json`, allowing ordinary issue delivery to reuse the worktree of its scheduler-assigned slot across issues and process restarts.
 
 #### Scenario: Persistent slot worktree reused cleanly across tasks
 - **WHEN** `worktree_mode` is `"persistent"` (or omitted) and slot `1` finishes issue `#10` and later claims issue `#11`
-- **THEN** `dumb-factory` reuses `<UserCacheDir>/dumb-factory/<owner>/<repo>/slots/slot-1/`, aborts any in-progress rebase/merge state, checks out detached `origin/main`, runs `git reset --hard origin/main` and `git clean -fdx` (excluding paths listed in `worktree_keep_paths`), and runs issue `#11` in that clean worktree without deleting the directory on completion
+- **THEN** `dumb-factory` verifies that `<UserCacheDir>/dumb-factory/<owner>/<repo>/slots/slot-1/` is a managed slot worktree of the current clone, aborts leftover rebase, merge or cherry-pick state, checks out and hard-resets to the resolved base SHA in detached mode, runs `git clean -fdx` (excluding paths listed in `worktree_keep_paths`), and retains the directory after issue `#11` completes
 
 #### Scenario: Preserving configured cache directories during reset
 - **WHEN** `worktree_keep_paths` contains `["node_modules"]` and a previous task left both `node_modules/pkg` and an untracked file `tmp.txt`
@@ -18,18 +18,19 @@ The system SHALL support `worktree_mode` (`"persistent"` or `"ephemeral"`, defau
 - **THEN** they operate on separate persistent directories under their respective repository locks and neither can reset the other’s worktree
 - **AND** a duplicate invocation for either repository exits before modifying any slot or telemetry file
 
-#### Scenario: Ephemeral mode preserves per-issue worktree creation and deletion
-- **WHEN** `worktree_mode` is set to `"ephemeral"`
-- **THEN** `dumb-factory` creates a fresh worktree under `<runtimeDir>/worktrees/issue-<N>` for each issue and removes it upon completion, failure, or shutdown
+#### Scenario: Existing branch and archive worktree lifecycles
+- **WHEN** delivery prepares a standalone conflict repair, an explicit PR review resume or a Milestone archive checkout
+- **THEN** it uses the corresponding `repair-pr-<PR>`, `resume-pr-<PR>` or `archive-milestone-<M>` under `<runtimeDir>/worktrees/`, independent of the configured issue worktree mode
+- **AND** verified resume checkouts retain their branch-worktree release and preservation behavior
 
 ## MODIFIED Requirements
 
 ### Requirement: Isolated git worktree per active issue
-The system SHALL prepare an isolated, clean, detached `git worktree` rooted at the latest `origin/main` for each active issue and pass that worktree path as the coder's working directory instead of the repository's primary checkout.
+The system SHALL prepare an isolated, clean, detached `git worktree` at a pinned base commit for each ordinary issue implementation and pass that worktree path as the coder's working directory. With the repository lock held, the worktree manager refreshes and verifies `origin/main` and uses the resulting commit, falling back to local `HEAD` only after a failed fetch with no local `origin/main`.
 
 #### Scenario: Preparing a worktree for an issue
 - **WHEN** a worker slot in ephemeral mode claims issue `#N`
-- **THEN** the system fetches `origin/main` (or falls back to local `HEAD` only if `origin/main` does not exist) and creates a detached worktree at `<runtimeDir>/worktrees/issue-<N>` so multiple worktrees can run concurrently without conflicting over the `main` branch
+- **THEN** the system creates a fresh detached worktree at the resolved base SHA under `<runtimeDir>/worktrees/issue-<N>`
 
 #### Scenario: Startup prune of stale worktree metadata
 - **WHEN** `dumb-factory` starts

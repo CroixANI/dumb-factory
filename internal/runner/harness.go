@@ -91,7 +91,7 @@ func (inv *harnessInvocation) cleanup() {
 type harnessRun struct {
 	stdout []byte // bounded stdout prefix
 	stderr []byte // bounded stderr tail
-	output []byte // payload to parse: codex output file when present, else stdout
+	output []byte // payload from the Codex output file, a terminal event, or legacy stdout
 	// outputErr is set when the payload to parse exceeded its size limit
 	// or could not be read; parsing must then fail closed.
 	outputErr  error
@@ -369,9 +369,9 @@ func (r *harnessRun) selectOutputFile(path string, dec streamDecoder, limit int)
 	}
 }
 
-// agentEnvelope mirrors the JSON envelope produced by `claude -p
-// --output-format json` and `agy --output-format json -p=<prompt>`. Status is
-// optional outer metadata (agy) and is distinct from a payload status.
+// agentEnvelope holds metadata from a Claude terminal result, an agy nested
+// result, or a legacy JSON envelope. Status can describe the envelope (agy)
+// or be a field of the coder payload.
 type agentEnvelope struct {
 	Type             string          `json:"type"`
 	Subtype          string          `json:"subtype"`

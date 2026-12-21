@@ -15,8 +15,8 @@ import (
 // ReviewerTimeout is the maximum wall-clock time a single review round may take.
 const ReviewerTimeout = 15 * time.Minute
 
-// ReadOnlyReviewerTools is the tool permission list passed to the claude
-// reviewer. It only allows reading files and inspecting git history/diffs.
+// ReadOnlyReviewerTools lists the file and git inspection tools passed to
+// the Claude reviewer via --allowedTools.
 const ReadOnlyReviewerTools = "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)"
 
 // Supported reviewer providers (normalized names).
