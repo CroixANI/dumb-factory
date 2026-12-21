@@ -280,7 +280,9 @@ func (a *Attempt) publish(sub runner.Submission) error {
 	return os.Link(filepath.Join(a.dir, attemptStage), filepath.Join(a.dir, attemptResult))
 }
 
-func (a *Attempt) result() (runner.Submission, error) {
+// CheckPublished revalidates the atomic record at the turn boundary, before
+// shutdown. Consume still revalidates and cleans up before releasing the result.
+func (a *Attempt) CheckPublished() (runner.Submission, error) {
 	if err := a.checkBinding(); err != nil {
 		return runner.Submission{}, err
 	}
@@ -301,7 +303,7 @@ func (a *Attempt) result() (runner.Submission, error) {
 // Consume returns the revalidated result only after cleanup succeeds. Call
 // after clean child shutdown. For cancellation or failure use Cleanup alone.
 func (a *Attempt) Consume() (runner.Submission, error) {
-	result, err := a.result()
+	result, err := a.CheckPublished()
 	if err := errors.Join(err, a.Cleanup()); err != nil {
 		return runner.Submission{}, err
 	}

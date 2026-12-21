@@ -44,6 +44,9 @@ func (c *client) permission(f frame) error {
 		return errors.New("invalid ACP permission")
 	}
 	allowed := p.SessionID == c.session && p.ToolCall.ToolCallID != "" && c.permitted(p.ToolCall)
+	if allowed && c.gate != nil {
+		allowed = c.gate.record(c.Attempt, p.ToolCall)
+	}
 	kind := "reject_once"
 	if allowed {
 		kind = "allow_once"
@@ -115,8 +118,10 @@ func (c *client) literalPath(path string) bool {
 	return c.Paths[path] && fs.ValidPath(path) && path != "." && filepath.IsLocal(path) && plainPath.MatchString(path)
 }
 
+var gitReadPrefix = []string{"git", "--no-pager", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "-c", "core.fsmonitor=false"}
+
 func (c *client) gitRead(argv []string) bool {
-	prefix := []string{"git", "--no-pager", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "-c", "core.fsmonitor=false"}
+	prefix := gitReadPrefix
 	if len(argv) <= len(prefix) || !slices.Equal(argv[:len(prefix)], prefix) {
 		return false
 	}

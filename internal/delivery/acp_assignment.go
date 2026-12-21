@@ -14,6 +14,8 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/store"
 )
 
 const maxACPAssignment = 16 << 10
@@ -29,47 +31,60 @@ Submit one verdict through this attempt's submit_review with verdict, summary an
 Approve only after complete inspection with at most suggestion comments.
 `
 
-// A blob read has only to set. A diff requires the exact pair, even when
-// the file has been deleted and cannot be read from the head checkout.
-type acpRead struct{ from, to, path string }
-
-type acpRequirement struct {
-	kind string // Git change status, or "blob" for a required document.
-	seen bool
-}
-
 type acpInventory struct {
 	base, mergeBase, head string
-	required              map[acpRead]acpRequirement
+	dir, repo, branch     string
+	issue, round          int
+	required              map[acp.Read]string // Git change status, or "blob" for a required document.
 }
 
-// observe accepts host observations of complete reads only. An attempted,
-// failed or truncated call must never satisfy an outstanding requirement.
-func (i *acpInventory) observe(read acpRead, complete bool) {
-	if entry, required := i.required[read]; required && complete {
-		entry.seen = true
-		i.required[read] = entry
+// RequiredReads lists the pinned inputs for a fresh attempt.
+func (i *acpInventory) RequiredReads() []acp.Read {
+	reads := make([]acp.Read, 0, len(i.required))
+	for r := range i.required {
+		reads = append(reads, r)
 	}
+	return reads
 }
 
-func (i *acpInventory) complete() bool {
-	for _, entry := range i.required {
-		if !entry.seen {
+// MatchesOutput compares one completed tool result to the complete pinned Git
+// output. Binary summaries and outputs over the host budget cannot prove coverage.
+func (i *acpInventory) MatchesOutput(ctx context.Context, r acp.Read, observed string) bool {
+	if _, required := i.required[r]; !required || strings.ContainsRune(observed, 0) {
+		return false
+	}
+	args := []string{"cat-file", "blob", r.To + ":" + r.Path}
+	if r.From != "" {
+		if !strings.Contains(observed, "\n@@ ") {
+			// A summary or mode-only diff cannot demonstrate inspection of text.
 			return false
 		}
+		args = []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", r.From, r.To, "--", r.Path}
 	}
-	return len(i.required) > 0
+	expected, err := acpGitOutput(ctx, i.dir, args...)
+	return err == nil && observed == expected
+}
+
+// Verify checks the submission scope and current checkout before releasing a verdict.
+func (i *acpInventory) Verify(ctx context.Context, scope store.AttemptScope, turn acp.Attempt) error {
+	if scope.Base != i.base || scope.Head != i.head || scope.Repository != i.repo || scope.Issue != i.issue ||
+		scope.Round != i.round || turn.Dir != i.dir || turn.Head != i.head || turn.MergeBase != i.mergeBase {
+		return errors.New("ACP review inventory does not match attempt")
+	}
+	return i.verify(ctx)
 }
 
 const reviewBaseRef = "refs/remotes/origin/main"
 
-func (i *acpInventory) verify(ctx context.Context, dir, repo, branch string) error {
+func (i *acpInventory) verify(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	checker := acpChecker()
-	co, err := checker.VerifyCheckout(ctx, dir, repo, branch)
+	co, err := checker.VerifyCheckout(ctx, i.dir, i.repo, i.branch)
 	if err != nil {
 		return err
 	}
-	base, err := checker.ResolveCommit(ctx, dir, reviewBaseRef)
+	base, err := checker.ResolveCommit(ctx, i.dir, reviewBaseRef)
 	if err != nil {
 		return err
 	}
@@ -80,23 +95,23 @@ func (i *acpInventory) verify(ctx context.Context, dir, repo, branch string) err
 }
 
 // Checker expects trimmed line output. Keep NUL-delimited inventory records
-// intact in gitMetadata, including paths with leading or trailing spaces.
+// intact in acpGitOutput, including paths with leading or trailing spaces.
 func acpChecker() git.Checker {
 	return git.NewChecker(func(ctx context.Context, dir string, args ...string) (string, error) {
-		out, err := gitMetadata(ctx, dir, args...)
+		out, err := acpGitOutput(ctx, dir, args...)
 		return strings.TrimSpace(out), err
 	})
 }
 
-// gitMetadata collects NUL-separated metadata without requesting blob contents.
-func gitMetadata(ctx context.Context, dir string, args ...string) (string, error) {
+// acpGitOutput preserves exact bytes and bounds each local Git query.
+func acpGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "status.showUntrackedFiles=all"}, args...)...)
 	cmd.Dir = dir
 	cmd.WaitDelay = 2 * time.Second
 	var b reviewEvidence
 	cmd.Stdout = &b
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("read ACP inventory metadata: %w", err)
+		return "", fmt.Errorf("read pinned ACP Git output: %w", err)
 	}
 	return b.String(), nil
 }
@@ -116,7 +131,7 @@ func safeReviewPath(name string) bool {
 func regularBlob(mode string) bool { return mode == "100644" || mode == "100755" }
 
 func (i *acpInventory) changes(ctx context.Context, dir string) error {
-	raw, err := gitMetadata(ctx, dir, "diff", "--raw", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", i.mergeBase, i.head, "--")
+	raw, err := acpGitOutput(ctx, dir, "diff", "--raw", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=none", i.mergeBase, i.head, "--")
 	if err != nil {
 		return err
 	}
@@ -135,7 +150,7 @@ func (i *acpInventory) changes(ctx context.Context, dir string) error {
 				return errors.New("ACP review needs regular files")
 			}
 		}
-		i.required[acpRead{i.mergeBase, i.head, name}] = acpRequirement{kind: fields[4]}
+		i.required[acp.Read{From: i.mergeBase, To: i.head, Path: name}] = fields[4]
 		raw = next
 	}
 	return nil
@@ -147,7 +162,7 @@ func (i *acpInventory) documents(ctx context.Context, dir string, paths []string
 			return errors.New("unsafe ACP document path")
 		}
 	}
-	out, err := gitMetadata(ctx, dir, append([]string{"ls-tree", "-z", i.head, "--"}, paths...)...)
+	out, err := acpGitOutput(ctx, dir, append([]string{"ls-tree", "-z", i.head, "--"}, paths...)...)
 	if err != nil {
 		return err
 	}
@@ -157,10 +172,10 @@ func (i *acpInventory) documents(ctx context.Context, dir string, paths []string
 		if !ok || !safeReviewPath(name) || len(fields) != 3 || !regularBlob(fields[0]) || fields[1] != "blob" {
 			return errors.New("ACP requirements must be tracked regular files")
 		}
-		i.required[acpRead{to: i.head, path: name}] = acpRequirement{kind: "blob"}
+		i.required[acp.Read{To: i.head, Path: name}] = "blob"
 	}
 	for _, name := range paths {
-		if _, ok := i.required[acpRead{to: i.head, path: name}]; !ok {
+		if _, ok := i.required[acp.Read{To: i.head, Path: name}]; !ok {
 			return fmt.Errorf("missing required document %q", name)
 		}
 	}
@@ -177,15 +192,15 @@ func (a reviewAssignment) prepareACP(ctx context.Context) (preparedReview, error
 	if a.issue == nil || a.issue.Number <= 0 || a.branch == "" || a.workDir == "" || a.round <= 0 || a.maxRounds < a.round || !git.IsFullCommitSHA(a.head) {
 		return preparedReview{}, errors.New("missing ACP review identity")
 	}
-	i := &acpInventory{head: strings.ToLower(a.head), required: make(map[acpRead]acpRequirement)}
+	i := &acpInventory{head: strings.ToLower(a.head), dir: a.workDir, repo: repo, branch: a.branch, issue: a.issue.Number, round: a.round, required: make(map[acp.Read]string)}
 	i.base, err = acpChecker().ResolveCommit(ctx, a.workDir, reviewBaseRef)
 	if err != nil {
 		return preparedReview{}, err
 	}
-	if err = i.verify(ctx, a.workDir, repo, a.branch); err != nil {
+	if err = i.verify(ctx); err != nil {
 		return preparedReview{}, err
 	}
-	merge, err := gitMetadata(ctx, a.workDir, "merge-base", "--all", i.base, i.head)
+	merge, err := acpGitOutput(ctx, a.workDir, "merge-base", "--all", i.base, i.head)
 	if err != nil {
 		return preparedReview{}, err
 	}
@@ -216,7 +231,7 @@ func (a reviewAssignment) prepareACP(ctx context.Context) (preparedReview, error
 	if err = i.documents(ctx, a.workDir, paths); err != nil {
 		return preparedReview{}, err
 	}
-	if err = i.verify(ctx, a.workDir, repo, a.branch); err != nil {
+	if err = i.verify(ctx); err != nil {
 		return preparedReview{}, err
 	}
 	return preparedReview{prompt: prompt, inventory: i}, nil

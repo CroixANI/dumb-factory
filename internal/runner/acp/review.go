@@ -2,24 +2,33 @@ package acp
 
 import (
 	"context"
+
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+
 	"strconv"
 
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
+// Inventory binds a prepared assignment to its required reads and final checkout check.
+type Inventory interface {
+	RequiredReads() []Read
+	MatchesOutput(context.Context, Read, string) bool
+	Verify(context.Context, store.AttemptScope, Attempt) error
+}
+
 // Review runs one scoped review turn and returns its typed submission. The
 // caller supplies the owning worktree manager's runtime root and the verified
-// assignment. Delivery still has to check inspection coverage and revisions.
-func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox) (*runner.ReviewResult, error) {
+// assignment. Inventory rechecks the pinned checkout and revisions after shutdown.
+func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox, inventory Inventory) (*runner.ReviewResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if scope.Role != "reviewer" || scope.Head != a.Head {
+	if scope.Role != "reviewer" || scope.Head != a.Head || inventory == nil {
 		return nil, errors.New("ACP review scope does not match assignment")
 	}
 	if !filepath.IsAbs(a.Dir) {
@@ -32,6 +41,9 @@ func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 	rel, err := filepath.Rel(checkout, runtimeRoot)
 	if err == nil && (rel == "." || filepath.IsLocal(rel)) {
 		return nil, errors.New("ACP submission directory inside checkout")
+	}
+	if err := inventory.Verify(ctx, scope, a); err != nil {
+		return nil, err
 	}
 	executable, err := os.Executable()
 	if err != nil {
@@ -47,7 +59,13 @@ func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 			"--run", scope.Run, "--role", scope.Role, "--round", strconv.Itoa(scope.Round),
 			"--base", scope.Base, "--head", scope.Head, "--attempt", attempt.ID(), "--attempt-dir", attempt.Dir()},
 	}
-	err = Run(ctx, a, sandbox)
+	required := inventory.RequiredReads()
+	gate := reviewGate{attempt: attempt, inventory: inventory, calls: make(map[string]Read), missing: make(map[Read]bool, len(required))}
+	for _, r := range required {
+		gate.missing[r] = true
+	}
+	gate.hasInventory = len(required) > 0
+	err = run(ctx, a, sandbox, &gate)
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -62,6 +80,15 @@ func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 	}
 	if err != nil {
 		return nil, fmt.Errorf("consume review submission: %w", err)
+	}
+	if !gate.matches(submission.Review) {
+		return nil, errors.New("ACP review submission changed")
+	}
+	if err := inventory.Verify(ctx, scope, a); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	return submission.Review, nil
 }

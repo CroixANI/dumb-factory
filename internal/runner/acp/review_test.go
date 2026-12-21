@@ -16,6 +16,35 @@ import (
 	"dumb-factory/internal/store"
 )
 
+func peerReview(mode string) *runner.ReviewResult {
+	if mode == "uninspected" || mode == "approved" {
+		return &runner.ReviewResult{Verdict: runner.VerdictApprove, Summary: "typed", Comments: []runner.ReviewComment{}}
+	}
+	return &runner.ReviewResult{Verdict: runner.VerdictRequestChanges, Summary: "typed", Comments: []runner.ReviewComment{
+		{File: "load.go", Line: 7, Severity: "major", Comment: "milliseconds passed as seconds"},
+		{File: "window.go", Line: 5, Severity: "minor", Comment: "end must be exclusive"},
+	}}
+}
+
+type testInventory struct {
+	mode          string
+	verifications int
+}
+
+func (i testInventory) MatchesOutput(_ context.Context, _ Read, observed string) bool {
+	return observed == "full diff"
+}
+func (i testInventory) RequiredReads() []Read {
+	return []Read{{From: strings.Repeat("b", 40), To: strings.Repeat("a", 40), Path: "a.go"}}
+}
+func (i *testInventory) Verify(context.Context, store.AttemptScope, Attempt) error {
+	i.verifications++
+	if i.mode == "stale" && i.verifications == 2 {
+		return errors.New("stale head")
+	}
+	return nil
+}
+
 func TestScopedReview(t *testing.T) {
 	root, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -31,7 +60,7 @@ func TestScopedReview(t *testing.T) {
 	a := fixture(dir)
 	scope := store.AttemptScope{Repository: "owner/repo", Issue: 7, Run: "run-1", Role: "reviewer", Round: 2, Base: strings.Repeat("c", 40), Head: a.Head}
 	seen := map[string]bool{}
-	for _, mode := range []string{"quota", "missing", "invalid", "exit", "incomplete", "denied", "cleanup", "ok"} {
+	for _, mode := range []string{"quota", "missing", "invalid", "exit", "incomplete", "denied", "cleanup", "ok", "twice", "late", "stale", "uninspected", "approved"} {
 		t.Run(mode, func(t *testing.T) {
 			var attemptDir string
 			got, err := Review(context.Background(), root, scope, a, func(_ context.Context, turn Attempt, _ ...string) (*exec.Cmd, error) {
@@ -47,30 +76,14 @@ func TestScopedReview(t *testing.T) {
 					t.Fatalf("unexpected server %+v", server)
 				}
 				seen[id] = true
-				peerMode := mode
-				switch mode {
-				case "quota":
-				case "missing":
-					peerMode = "ok"
-				case "invalid":
-					peerMode = "ok"
-					if err := os.WriteFile(filepath.Join(attemptDir, "result.json"), []byte("{}"), 0600); err != nil {
+				if mode == "cleanup" {
+					if err := os.WriteFile(filepath.Join(attemptDir, "unexpected"), nil, 0600); err != nil {
 						t.Fatal(err)
 					}
-				default:
-					publish, err := store.OpenAttemptPublisher(attemptDir, id, scope)
-					if err != nil {
-						t.Fatal(err)
-					}
-					if err := publish(runner.Submission{Review: &runner.ReviewResult{Verdict: runner.VerdictRequestChanges, Summary: "typed", Comments: []runner.ReviewComment{}}}); err != nil {
-						t.Fatal(err)
-					}
-					if mode == "cleanup" {
-						peerMode = "ok"
-						if err := os.WriteFile(filepath.Join(attemptDir, "unexpected"), nil, 0600); err != nil {
-							t.Fatal(err)
-						}
-					}
+				}
+				scopeJSON, err := json.Marshal(scope)
+				if err != nil {
+					t.Fatal(err)
 				}
 				raw, err := json.Marshal(server)
 				if err != nil {
@@ -78,11 +91,15 @@ func TestScopedReview(t *testing.T) {
 				}
 				cmd := exec.Command(os.Args[0], "-test.run=^TestFakePeer$")
 				cmd.Dir = dir
-				cmd.Env = append(os.Environ(), "ACP_TEST_PEER="+peerMode, "ACP_TEST_SERVER="+string(raw), "GORACE=atexit_sleep_ms=0")
+				cmd.Env = append(os.Environ(), "ACP_TEST_PEER="+mode, "ACP_TEST_SCOPE="+string(scopeJSON), "ACP_TEST_SERVER="+string(raw), "GORACE=atexit_sleep_ms=0")
 				return cmd, nil
-			})
-			if mode == "ok" {
-				if err != nil || got == nil || got.Summary != "typed" {
+			}, &testInventory{mode: mode})
+			if mode == "approved" {
+				if err != nil || got == nil || got.Verdict != runner.VerdictApprove {
+					t.Fatalf("approval: %+v, %v", got, err)
+				}
+			} else if mode == "ok" {
+				if err != nil || got == nil || got.Summary != "typed" || !slices.Equal(got.Comments, peerReview(mode).Comments) {
 					t.Fatalf("result %+v, %v", got, err)
 				}
 				t.Run("headless coder handles changes", func(t *testing.T) {
@@ -110,6 +127,18 @@ printf '%s\n' '{"type":"result","structured_output":{"status":"success","prUrl":
 			if _, ok := runner.AsQuotaError(err); ok != (mode == "quota") {
 				t.Fatalf("quota classification: %v", err)
 			}
+			if mode == "uninspected" && !strings.Contains(err.Error(), "incomplete ACP inspection") {
+				t.Fatal(err)
+			}
+			if mode == "stale" && err.Error() != "stale head" {
+				t.Fatal(err)
+			}
+			if mode == "twice" && !errors.Is(err, errDenied) {
+				t.Fatal(err)
+			}
+			if mode == "late" && !strings.Contains(err.Error(), "missing completed ACP submission") {
+				t.Fatal(err)
+			}
 			if mode == "exit" {
 				var exit *exec.ExitError
 				if !errors.As(err, &exit) || exit.ExitCode() != 3 {
@@ -125,5 +154,20 @@ printf '%s\n' '{"type":"result","structured_output":{"status":"success","prUrl":
 				}
 			}
 		})
+	}
+}
+
+func TestReviewGateRejectsInvalidSeverity(t *testing.T) {
+	for _, tc := range []struct{ verdict, severity string }{{"request_changes", "high"}, {"approve", "minor"}} {
+		result := peerReview("ok")
+		result.Verdict, result.Comments[0].Severity = tc.verdict, tc.severity
+		raw, err := json.Marshal(object{"arguments": result})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var gate reviewGate
+		if gate.authorize(toolCall{ToolCallID: "submit", RawInput: raw}) {
+			t.Fatalf("accepted %s with %s", tc.verdict, tc.severity)
+		}
 	}
 }
