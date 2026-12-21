@@ -45,6 +45,8 @@ type WorktreeManager struct {
 	// leases holds every verified branch worktree that is active or retained
 	// for manual recovery, keyed by its cleaned path. Guarded by mu.
 	leases map[string]*BranchWorktree
+	// editDirs pins ordinary Codex worktrees until clean removal. Guarded by mu.
+	editDirs map[string]string
 }
 
 // worktreeMutex serializes repository operations with cancellable waits.
@@ -411,6 +413,12 @@ func (m *WorktreeManager) close(prune bool) error {
 			errs = append(errs, &PreservedError{Path: b.path, Branch: b.branch, Ref: ref})
 		}
 	}
+	for path := range m.editDirs {
+		if err := m.releaseEditsLocked(ctx, path); err != nil {
+			errs = append(errs, err)
+			keep = append(keep, path)
+		}
+	}
 	if len(keep) == 0 {
 		if err := os.RemoveAll(m.runtimeRoot); err != nil {
 			errs = append(errs, fmt.Errorf("remove runtime directory %s: %w", m.runtimeRoot, err))
@@ -458,6 +466,9 @@ func (m *WorktreeManager) removeLocked(ctx context.Context, path string) error {
 	// Never force-remove a checkout that a verified branch lease owns or that
 	// was retained for manual recovery.
 	if err := m.protectedLocked(path); err != nil {
+		return err
+	}
+	if err := m.releaseEditsLocked(ctx, path); err != nil {
 		return err
 	}
 	var errs []error

@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testnet"
 )
 
 // transcriptSecret marks private harness output that must never reach a
@@ -60,6 +61,9 @@ func startUIEnv(t *testing.T, slots int) *uiEnv {
 
 func startTeleEnvUI(t *testing.T, root string, slots int, ui string) *teleEnv {
 	t.Helper()
+	if ui != "" {
+		testnet.RequireLoopback(t)
+	}
 	logs := &syncBuffer{}
 	env := &teleEnv{t: t, root: root, logs: logs, logger: textLogger(logs), ticker: newManualTicker()}
 	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", slots, ui, time.Now, func(time.Duration) store.Ticker { return env.ticker })
@@ -257,6 +261,7 @@ func TestHeartbeatDoesNotRewriteDashboard(t *testing.T) {
 // logs an error: telemetry, history and the offline dashboard keep working
 // and no other address is bound instead.
 func TestBindFailureIsIsolated(t *testing.T) {
+	testnet.RequireLoopback(t)
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

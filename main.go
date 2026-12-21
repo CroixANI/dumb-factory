@@ -239,11 +239,12 @@ func run() int {
 
 	merged := make(map[int]int)
 	p := &factory.Pool{
-		Merged: merged,
-		Slots:  slots,
-		Poll:   poll,
-		Once:   *onceFlag,
-		Logger: logger,
+		HoldFailedIssues: cfg.HoldFailedIssues,
+		Merged:           merged,
+		Slots:            slots,
+		Poll:             poll,
+		Once:             *onceFlag,
+		Logger:           logger,
 		FetchClaims: func(ctx context.Context) (map[int]string, error) {
 			return github.OpenPRClaimedIssues(ctx, owner, repo)
 		},

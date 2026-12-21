@@ -40,8 +40,9 @@ Each process creates its own runtime directory under the OS user cache directory
 | Windows | `%LocalAppData%` |
 
 - The factory creates the runtime directory and the `worktrees/` directory with mode `0700`. Each issue gets `worktrees/issue-<N>`. An archive run gets `worktrees/archive-milestone-<M>`.
-- A worker removes its worktree when its work ends. This also happens when the PR was closed, the run failed or timed out, or you stopped the factory. Transcripts in `log_dir` stay.
-- On exit, the process removes its own runtime directory. It never removes the directory of another process.
+- By default a worker removes its worktree when its work ends. This also happens when the PR was closed, the run failed or timed out, or you stopped the factory. Transcripts in `log_dir` stay.
+- With [Codex host commits](tool-setup.md#restricted-codex-worktrees), cleanup retains dirty or unverifiable edit worktrees. Check the logged path and inspect `git status` and the diff before recovering files. A restart does not import these files. Save untracked files too. Clean commits remain on local branches.
+- On exit, the process removes its own runtime directory except for retained worktrees and their parents. It never removes the directory of another process.
 - At startup in continuous and `--once` modes, the factory runs `git worktree prune`. This clears stale worktree metadata in the repository's `.git` directory. It does not delete runtime directories.
 - A hard kill (`SIGKILL` or power loss) can leave a runtime directory behind. A later start does not delete it. You can delete it by hand from the cache directory when no `dumb-factory` process uses it.
 

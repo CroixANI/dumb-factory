@@ -33,6 +33,8 @@ const coderJSONSchema = `{"type":"object","properties":{"status":{"type":"string
 // nullable and no additional properties are allowed.
 const coderStrictJSONSchema = `{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["status","prUrl","branch","prTitle","prBody","summary"]}`
 
+const editSchema = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string"}},"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["files","status","prUrl","branch","prTitle","prBody","summary"]}`
+
 // CoderResult is what we expect back from the coder's JSON output, enriched
 // with run metadata when available.
 type CoderResult struct {
@@ -60,6 +62,8 @@ type Coder interface {
 // SubprocessCoder invokes a headless coding-agent CLI (claude, agy or codex)
 // as a subprocess. It satisfies the Coder interface.
 type SubprocessCoder struct {
+	// BeginEdits enables the explicit local commit handoff for Codex.
+	BeginEdits func(context.Context, string) (string, func(context.Context, []string) error, error)
 	// Provider selects the harness: "claude", "antigravity"/"agy" or "codex".
 	// When empty it is inferred from Binary for known harness names and
 	// otherwise defaults to "claude".
@@ -124,7 +128,11 @@ func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, e
 			"--sandbox",
 		}, s.Model, s.Effort)
 	case ProviderCodex:
-		dir, schemaPath, outPath, err := writeTempSchema(coderStrictJSONSchema)
+		schema := coderStrictJSONSchema
+		if s.BeginEdits != nil {
+			schema = editSchema
+		}
+		dir, schemaPath, outPath, err := writeTempSchema(schema)
 		if err != nil {
 			return nil, err
 		}
@@ -150,6 +158,24 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	}
 	defer inv.cleanup()
 
+	var branch string
+	var commit func(context.Context, []string) error
+	if inv.provider == ProviderCodex && s.BeginEdits != nil {
+		branch, commit, err = s.BeginEdits(ctx, workDir)
+		if err != nil {
+			return nil, fmt.Errorf("prepare host commit: %w", err)
+		}
+		prompt = fmt.Sprintf(`Host commit mode supersedes all branch creation, staging and commit steps below.
+The host owns Git metadata and has already checked out %s. Edit files only in this worktree.
+Do not switch branches, stage, commit, push or request elevated permissions.
+Run all required checks. Use writable temporary Go and lint caches if needed.
+Report any sandbox-only test skips. CI must still exercise the full suite.
+On success return status success, branch %s, prUrl null and files listing every intended
+added, modified and deleted repository-relative file exactly once. Leave those edits unstaged.
+The host checks the list and commits. On failure return status failed and files [].
+
+`, branch, branch) + prompt
+	}
 	promptBytes := len(prompt)
 	if inv.provider == ProviderAntigravity {
 		if prompt, err = prepareAgyInput(inv, prompt); err != nil {
@@ -212,6 +238,17 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		return nil, fmt.Errorf("parse coder output (log=%s): %w", logPath, parseErr)
 	}
 
+	if commit != nil && resp.Status == "success" {
+		var edit struct {
+			Files []string `json:"files"`
+		}
+		if resp.PRUrl != nil || resp.Branch == nil || *resp.Branch != branch || json.Unmarshal(run.output, &edit) != nil || len(edit.Files) == 0 {
+			return nil, errors.New("invalid Codex edit handoff")
+		}
+		if err := commit(ctx, edit.Files); err != nil {
+			return nil, fmt.Errorf("commit Codex edits: %w", err)
+		}
+	}
 	resp.LogFile = logPath
 	resp.setMetrics(resp.Metrics.orElse(run.streamMetrics))
 	if resp.DurationMS == 0 {

@@ -12,6 +12,7 @@ import (
 
 	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testnet"
 )
 
 // onceRun is the terminal run a CLI case must leave in the telemetry history.
@@ -167,6 +168,7 @@ func itoa(n int) string { return strconv.Itoa(n) }
 // offline dashboard keeps the final outcome. Closing the port before the
 // repository lock is released is covered by TestShutdownStopsDashboardBeforeLockRelease.
 func TestOnceCLILiveDashboardStopsWithProcess(t *testing.T) {
+	testnet.RequireLoopback(t)
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux shell and XDG paths")
 	}

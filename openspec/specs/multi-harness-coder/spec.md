@@ -25,6 +25,12 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 - **THEN** `SubprocessCoder` writes the strict coder JSON schema to a temporary file, runs `codex exec --json -s workspace-write --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (plus `--model` and `-c model_reasoning_effort="<level>"` independently when configured) with the prompt on stdin, reads the final result exclusively from `<outFile>`, and removes temporary files via `defer`
 - **AND** stdout JSONL provides progress and input/output token usage from `turn.completed`. A `turn.failed` event or a missing, empty, oversized or invalid final output file fails the run
 
+#### Scenario: Opt-in Codex host commit
+- **WHEN** `codex_host_commit` is enabled for Codex implementation, review fixes or archival
+- **THEN** the host prepares a dedicated branch or uses the verified fix branch before dispatch and keeps the workspace-write sandbox
+- **AND** only a successful output file with the exact branch, null PR URL and explicit file list permits a commit after checking registration, repository, branch, head, index and changed paths
+- **AND** failed, ambiguous or stale edits cannot authorize publication
+
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name
 - **THEN** `SubprocessCoder.Run` returns a clear error naming the unsupported provider without spawning a broken subprocess

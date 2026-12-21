@@ -732,7 +732,9 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 		RetryDelay:    w.poll,
 		Logger:        logger,
 		NewCoder: func(round int) runner.Coder {
-			return w.gate.gateCoder(w.newCoder(fmt.Sprintf("resume-review-fix-%d", round), logger), roleFix)
+			coder := w.newCoder(fmt.Sprintf("resume-review-fix-%d", round), logger)
+			configureEdits(coder, w.cfg, w.wm, "")
+			return w.gate.gateCoder(coder, roleFix)
 		},
 	}
 	if reviewEnabled(w.cfg) {

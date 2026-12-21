@@ -271,6 +271,10 @@ type Config struct {
 	LogDir        string          `json:"log_dir,omitempty"`     // directory for per-run coder transcripts
 	Slots         int             `json:"slots,omitempty"`       // number of parallel worker slots (default 1)
 
+	// Opt-in sandboxed delivery.
+	CodexHostCommit  bool `json:"codex_host_commit,omitempty"`
+	HoldFailedIssues bool `json:"hold_failed_issues,omitempty"`
+
 	// Opt-in lifecycle automation (all disabled by default).
 	AutoCloseFeatures   bool   `json:"auto_close_features,omitempty"`   // close type:feature issues once all child tasks are closed
 	AutoCloseMilestone  bool   `json:"auto_close_milestone,omitempty"`  // close completed release/* Milestones

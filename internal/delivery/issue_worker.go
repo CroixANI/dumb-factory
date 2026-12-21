@@ -103,6 +103,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	logger.Info("prepared worktree", "worktree", dir)
 
 	coder := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger)
+	configureEdits(coder, w.cfg, w.wm, fmt.Sprintf("work/issue-%d-", issue.Number))
 	resp, err := w.implement(ctx, logger, &issue, prompt, dir, coder, coder.EffectiveProvider())
 	if err != nil {
 		return workError(logger, "coder run failed", err)
@@ -428,7 +429,9 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 			return w.gate.gateReviewer(reviewer)
 		},
 		newCoder: func(round int) runner.Coder {
-			return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger), roleFix)
+			coder := w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
+			configureEdits(coder, w.cfg, w.wm, "")
+			return w.gate.gateCoder(coder, roleFix)
 		},
 		comment:  github.CommentPR,
 		ready:    github.ReadyPR,
@@ -475,4 +478,12 @@ func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (stri
 	sb.WriteString("\n\n---\n\n")
 	writeIssueDetails(&sb, issue)
 	return sb.String(), nil
+}
+
+func configureEdits(coder *runner.SubprocessCoder, cfg *config.Config, wm *git.WorktreeManager, branch string) {
+	if cfg.CodexHostCommit && coder.EffectiveProvider() == runner.ProviderCodex {
+		coder.BeginEdits = func(ctx context.Context, dir string) (string, func(context.Context, []string) error, error) {
+			return wm.BeginEdits(ctx, dir, cfg.Repo, branch)
+		}
+	}
 }

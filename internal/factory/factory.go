@@ -148,6 +148,8 @@ type workerDone struct {
 // mailbox shares the slot and issue registry with discovery and idle work.
 // Set the fields before Run and do not change them afterwards.
 type Pool struct {
+	// HoldFailedIssues excludes failed issue numbers from discovery until restart.
+	HoldFailedIssues bool
 	// Merged holds reopen counts at dispatch for issues merged in this run.
 	// Run writes it on the coordinator goroutine; FetchIssues may read it on
 	// the same goroutine. It may be nil.
@@ -230,7 +232,10 @@ func (p *Pool) Run(ctx context.Context) Result {
 		claims.release(d.issue, d.slot)
 		// Escalated issues keep an open Draft PR that claims them, so only
 		// plain failures cool down. Under once nothing is ever retried.
-		if d.result == WorkFailed && !p.Once {
+		if d.result == WorkFailed && !p.Once && p.HoldFailedIssues {
+			cooldowns[d.issue] = time.Time{}
+			logger.Warn("issue held after failure until restart", "slot", d.slot, "issue", d.issue)
+		} else if d.result == WorkFailed && !p.Once {
 			until := now().Add(p.Poll)
 			cooldowns[d.issue] = until
 			logger.Warn("issue placed on cooldown after failure",
@@ -410,7 +415,7 @@ func (p *Pool) dispatch(
 
 	exclude := slots.excluded()
 	for n, until := range cooldowns {
-		if now.Before(until) {
+		if until.IsZero() || now.Before(until) {
 			exclude[n] = true
 		} else {
 			delete(cooldowns, n)
