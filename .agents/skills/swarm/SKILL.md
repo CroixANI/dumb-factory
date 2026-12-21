@@ -68,8 +68,13 @@ Keep the count across commits. Never bypass the limit with a replacement PR.
 
 Before launching any review, including integration, require private author evidence or a justified N/A for each PR's exact current head SHA.
 A head change invalidates prior evidence and any N/A until the author refreshes or explicitly reconfirms it for the new SHA.
-If the report is missing or stale, request it for that SHA with `t3_thread_send` and wait for the author's private reply before launching.
+If the report is missing, stale, or invalid, request it once per PR head SHA via `t3_thread_send` to the original author's `childThreadId`.
+Record the task ID and follow its `next`. Block the review if the request fails or the report is still missing or invalid for the requested SHA.
 Evidence requests and author checks consume no review rounds.
+
+After each author evidence reply and immediately before every review launch, re-read the base and heads and compare them with the SHAs used for the diff and any tested combined tree.
+If any SHA differs, hold the launch. Repeat affected diff and ownership checks, clear affected acceptance and CI results, and recheck evidence.
+Rebuild and retest any stale combined tree before repeating these launch checks.
 
 1. Start a fresh `delegate_task(role=review, isolation=shared, mode=async)` for each review.
    Review each PR separately first. For multiple PRs, reserve the last available round for integration.
@@ -108,7 +113,7 @@ Apply the author fix checks to every edit prompted by integration, including mer
 3. In PR number order, run `git merge --no-ff --no-edit <head-sha>` in the temporary worktree.
    On conflict, abort the merge. Return conflicts to the responsible authors before you retry.
    Run all repository checks and cross-component tests on the combined tree. Return failures to the authors. Rebuild after fixes. Builds consume no review rounds.
-4. After the checks pass, verify the recorded heads and apply the evidence requirement above before launching one fresh read-only reviewer.
+4. After the checks pass, apply the evidence and SHA checks above before launching one fresh read-only reviewer.
    Supply the SHA list, local merge commit, test results, open questions, and private author evidence or justified N/A for each PR head.
    Use `git diff` and `git show` on those commits without switching branches.
    Check producer and consumer compatibility, event order, error handling, and tests across components.
