@@ -1,13 +1,25 @@
 # Public launch checklist
 
-Target the visibility change after 0.0.10. This checklist does not schedule
-product features. The repository owner controls GitHub settings and publication.
+Open the repository after 0.0.7 without a promotional announcement. Announce
+the project after 0.0.10. The owner controls visibility and publication.
 
-## Required before publication
+## Release 0.0.7
 
-- [ ] Verify the released binary contains public approval checks. Test an
+- [ ] Finish the milestone tasks and merge the intended changes into main.
+  Confirm the release milestone has no open issues.
+- [ ] At the normal release handoff, closing `release/0.0.7` triggers the
+  [release workflow](../.github/workflows/release.yml). Verify it succeeds
+  and publishes the tag, binaries, checksums and automatically generated notes.
+  Do not manually create a duplicate tag or release.
+- [ ] Confirm the published build includes [public issue approval](../openspec/specs/public-issue-approval/spec.md).
+  A merge or release does not update an already running process.
+
+## Required before switching to Public after 0.0.7
+
+- [ ] Use a disposable public repository with synthetic data and fake agents.
+  Test the released binary against an
   unlabelled issue, a forged grant, a changed issue, a fork PR and a revoked
-  approval with fake agents. No paid process should start. Check the positive
+  approval. No paid process should start. Check the positive
   path with one approved test issue.
 - [ ] Confirm author and committer use noreply for new commits, including
   squash merges in GitHub. Retain the existing history as agreed.
@@ -26,7 +38,7 @@ product features. The repository owner controls GitHub settings and publication.
 - [ ] Finish active work, stop older workers during the agreed maintenance
   window, verify billing limits and obtain explicit owner approval for Public.
 
-## Recommended before launch
+## Recommended before switching to Public
 
 - [ ] Test [first run](first-run.md) in a clean environment. Check binary
   downloads, checksums, README links and screenshots against the release.
@@ -40,7 +52,9 @@ product features. The repository owner controls GitHub settings and publication.
 
 ## At the switch
 
-1. The owner changes visibility after all required checks pass.
+1. During the agreed maintenance window, install the verified release for
+   the next start. Confirm the configured executable path and checksum match
+   the tested binary. Keep workers stopped while the owner switches to Public.
 2. Before restarting workers, verify branch rules, public fork approval,
    read-only PR permissions, private vulnerability reporting, secret scanning
    and push protection. Enable available protections.
@@ -50,6 +64,17 @@ product features. The repository owner controls GitHub settings and publication.
    on any failure. Restart only the verified build with one slot initially.
 5. Review the first launches, costs and logs. If a credential is exposed,
    revoke it immediately. Making a repository private cannot recall clones.
+
+## Public announcement after 0.0.10
+
+- [ ] Verify 0.0.10 is published and its downloads and checksums work.
+- [ ] Compare the released dashboard with the README preview. Replace the
+  prototype with a sanitized screenshot and remove the preview caption only
+  once the feature ships.
+- [ ] Recheck the website, first-run guide and release links. Distinguish
+  shipped features from planned workflows and risk scoring concepts.
+- [ ] Publish the owner-approved announcement linking to the public repository,
+  release and first-run guide.
 
 ## Optional follow-up
 

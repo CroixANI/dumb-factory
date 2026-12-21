@@ -1,0 +1,68 @@
+# Public issue approval Specification
+
+## Purpose
+
+Define when the factory may spend agent capacity on work from a public or
+internal repository. Approval applies to a specific open issue. It does not
+sandbox the agent or terminate a process that has already started.
+
+## Requirements
+
+### Requirement: Verify visibility and approval before dispatch
+The factory SHALL verify the target repository identity and visibility during
+discovery. For PUBLIC and INTERNAL repositories it SHALL require a verified
+`agent:ready` grant in addition to the configured issue filter and ordinary
+eligibility checks. It SHALL defer unapproved candidates before slot allocation.
+
+#### Scenario: An external task lacks approval
+- **WHEN** an unblocked public issue has only a task label and `issue_label` is empty
+- **THEN** the factory skips it and may select a later approved issue
+
+#### Scenario: An operator configures a different label
+- **WHEN** an internal repository requires `triaged` and an issue has only `agent:ready`
+- **THEN** the issue remains ineligible until both requirements are met
+
+#### Scenario: Private repository
+- **WHEN** GitHub confirms the configured repository is PRIVATE
+- **THEN** the configured label filter remains optional and no additional public grant is required
+
+#### Scenario: Unverified target
+- **WHEN** GitHub returns an unknown visibility, a different repository or a failed visibility read
+- **THEN** the factory does not dispatch work from that read
+
+### Requirement: Bind approval to the authenticated maintainer and issue content
+For PUBLIC and INTERNAL repositories the factory SHALL verify that the
+authenticated GitHub account has WRITE, MAINTAIN or ADMIN permission and
+personally applied the current `agent:ready` label. The issue number, title
+and body SHALL match the selected snapshot and the issue SHALL remain open.
+The factory SHALL reject missing or ambiguous evidence.
+
+#### Scenario: Valid grant
+- **WHEN** the authenticated maintainer labels the reviewed issue after its last edit and all eligibility checks pass
+- **THEN** the issue may be dispatched even if other unrelated labels were subsequently added
+
+#### Scenario: A comment or another account claims approval
+- **WHEN** a comment requests a launch or the latest grant was made by another account
+- **THEN** neither authorizes a launch
+
+#### Scenario: Approval becomes stale
+- **WHEN** the issue is renamed or reopened after the grant, the label is removed, or the last edit is at or after the grant timestamp
+- **THEN** the factory refuses the launch until a fresh grant can be verified against the current content
+
+#### Scenario: Evidence exceeds the read limits
+- **WHEN** the issue has more than 100 labels or the latest 100 relevant timeline events cannot establish a valid grant
+- **THEN** the factory refuses the launch
+
+### Requirement: Recheck each agent invocation
+The factory SHALL recheck visibility and applicable approval immediately before
+each coder or reviewer invocation, including fixes, conflict repairs, quota
+retries and explicit resume. PUBLIC and INTERNAL launches SHALL require an
+associated issue snapshot.
+
+#### Scenario: Revocation between selection and launch
+- **WHEN** approval is withdrawn after selection but before the next agent invocation
+- **THEN** the next invocation is refused even if the worker already holds a slot
+
+#### Scenario: Unbound work
+- **WHEN** archive work or recovered conflict repair has no associated issue snapshot in a public repository
+- **THEN** the factory does not launch an agent for that work
