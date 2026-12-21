@@ -106,6 +106,9 @@ See [architecture.md](docs/architecture.md) for diagrams and details.
 
 ## Community and license
 
+Pull requests from forks are welcome without a linked issue. Only the owner
+and invited collaborators can create issues for the project’s work queue.
+
 Read [Contributing](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md)
 and the [security policy](SECURITY.md). Distributed under [Apache-2.0](LICENSE)
 with [third-party notices](THIRD_PARTY_NOTICES.md).
