@@ -216,9 +216,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	claims := &slotClaims{issues: make(map[int]int), busy: make([]bool, slots+1)}
 	cooldowns := make(map[int]time.Time)
 	doneCh := make(chan workerDone, slots)
-	if stopResume := p.startResume(ctx, logger, claims, doneCh); stopResume != nil {
-		defer stopResume()
-	}
+	resumeDone := p.startResume(ctx, logger, claims, doneCh)
 
 	batchDone := false // under once: the single batch was already attempted
 	ctxDone := ctx.Done()
@@ -268,8 +266,17 @@ func (p *Pool) Run(ctx context.Context) Result {
 		default:
 		}
 		stopping := ctx.Err() != nil
-		if stopping && claims.count() == 0 {
-			return result()
+		if stopping {
+			// Join admission before deciding that the pool has drained. A
+			// reservation already past its cancellation check can still add
+			// a worker while the mailbox is shutting down.
+			if resumeDone != nil {
+				<-resumeDone
+				resumeDone = nil
+			}
+			if claims.count() == 0 {
+				return result()
+			}
 		}
 		if p.Once && batchDone && claims.count() == 0 {
 			// The dispatched batch drained: reconcile once before exiting.

@@ -459,3 +459,126 @@ func TestResumeReleasesSlotAndNeverReplaysRequestAfterLostReply(t *testing.T) {
 		}
 	}
 }
+
+// delayedResumeContext lets the parent report cancellation immediately while
+// callbacks used to cancel child contexts remain blocked.
+type delayedResumeContext struct {
+	context.Context
+	propagate <-chan struct{}
+}
+
+func (c delayedResumeContext) Value(any) any { return nil }
+
+func (c delayedResumeContext) AfterFunc(cancel func()) func() bool {
+	return context.AfterFunc(c.Context, func() {
+		<-c.propagate
+		cancel()
+	})
+}
+
+func TestResumeParentCancellationRejectsLateReservationAndDrainsAcceptedWorker(t *testing.T) {
+	t.Parallel()
+	f := newResumePoolTest(t, 2)
+	trackChildren, discover, checkWatched, cleanup := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	propagate := sync.OnceFunc(func() { close(trackChildren) })
+	finishDiscovery := sync.OnceFunc(func() { close(discover) })
+	finishWatched := sync.OnceFunc(func() { close(checkWatched) })
+	finishCleanup := sync.OnceFunc(func() { close(cleanup) })
+	f.ctx = delayedResumeContext{Context: f.ctx, propagate: trackChildren}
+
+	discovering, checkingLate, workerStopping, workerReleased := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
+	f.p.FetchClaims = func(context.Context) (map[int]string, error) {
+		close(discovering)
+		<-discover
+		return nil, nil
+	}
+	lateChecks := 0 // only used by the mailbox goroutine
+	f.p.Resume.Watched = func(req store.ResumeRequest) bool {
+		if req.PR == 117 {
+			lateChecks++
+			if lateChecks == 2 { // Inside Resolve, before reserving the PR.
+				close(checkingLate)
+				<-checkWatched
+			}
+		}
+		return false
+	}
+	var lateReservations atomic.Int32
+	f.p.Resume.Prepare = func(_ context.Context, req store.ResumeRequest) (ResumeWork, error) {
+		if req.PR == 117 {
+			work := testResumeWork(98, func(context.Context, int, bool) WorkResult { return WorkFailed })
+			work.Reserve = func() bool {
+				lateReservations.Add(1)
+				return true
+			}
+			return work, nil
+		}
+		work := testResumeWork(97, func(ctx context.Context, _ int, _ bool) WorkResult {
+			<-ctx.Done()
+			close(workerStopping)
+			<-cleanup
+			return WorkCanceled
+		})
+		work.Release = func() { close(workerReleased) }
+		return work, nil
+	}
+
+	done := f.start(t)
+	t.Cleanup(func() {
+		finishWatched()
+		finishDiscovery()
+		propagate()
+		finishCleanup()
+	})
+	waitDone(t, discovering)
+	wantResumeReply(f.ctx, t, f.submit(t, 116), store.ResumeAccepted)
+	late := f.submit(t, 117)
+	waitDone(t, checkingLate)
+
+	// Leave discovery blocked so it cannot drive shutdown. The mailbox must
+	// observe parent cancellation at the reservation boundary on its own.
+	f.stop()
+	finishWatched()
+	replyCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	wantResumeReply(replyCtx, t, late, store.ResumeRefused)
+	if got := lateReservations.Load(); got != 0 {
+		t.Fatalf("mailbox tried to reserve %d PRs after parent cancellation", got)
+	}
+	waitDone(t, workerStopping)
+
+	finishDiscovery()
+	// Observe the mailbox withdrawal while the accepted worker still holds
+	// its PR. The pool must continue draining after admission has stopped.
+	ownerFile := filepath.Join(filepath.Dir(f.p.Resume.Owner.Path()), "resume-mailbox", "owner.json")
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		_, err := os.Stat(ownerFile)
+		if errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+			t.Fatal("pool returned before withdrawing admission and draining the worker")
+		case <-replyCtx.Done():
+			t.Fatal("mailbox remained advertised during shutdown")
+		case <-ticker.C:
+		}
+	}
+	select {
+	case <-done:
+		t.Fatal("pool returned while the accepted worker still held its PR")
+	default:
+	}
+	finishCleanup()
+	waitDone(t, done)
+	select {
+	case <-workerReleased:
+	default:
+		t.Fatal("pool returned before the accepted worker released its PR")
+	}
+}

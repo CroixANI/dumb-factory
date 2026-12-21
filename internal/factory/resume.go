@@ -39,7 +39,10 @@ type resumePreflight struct {
 	err       error
 }
 
-func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- workerDone) func() {
+// startResume returns a channel closed after admission has stopped and all
+// preflights have returned. It uses the pool context directly for reservation
+// and worker lifetime, so parent cancellation is visible at admission.
+func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- workerDone) <-chan struct{} {
 	if p.Once || p.Resume == nil || ctx.Err() != nil {
 		return nil
 	}
@@ -48,18 +51,14 @@ func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slot
 		logger.Warn("could not start resume mailbox")
 		return nil
 	}
-	pollCtx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		ticker := time.NewTicker(resumePollInterval)
 		defer ticker.Stop()
-		p.pollResume(pollCtx, logger, mailbox, ticker.C, slots, doneCh)
+		p.pollResume(ctx, logger, mailbox, ticker.C, slots, doneCh)
 	}()
-	return func() {
-		cancel()
-		<-done
-	}
+	return done
 }
 
 // pollResume stays responsive to new requests while preflights read GitHub.
@@ -129,6 +128,8 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 		case busy || !ready || free == 0 || p.Resume.Watched(req):
 			return store.ResumeBusy
 		case prepared.err != nil || w.Issue <= 0 || w.Reserve == nil || w.Release == nil || w.Run == nil:
+			return store.ResumeRefused
+		case ctx.Err() != nil || !time.Now().Before(req.Deadline):
 			return store.ResumeRefused
 		case !w.Reserve():
 			return store.ResumeBusy
