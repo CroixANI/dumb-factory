@@ -12,11 +12,14 @@ The binary and tests use the Go standard library. The binary embeds the dashboar
 
 ## System Overview
 
+The diagram shows the main execution paths and external services.
+
 ```mermaid
 flowchart LR
     Config["Factory config and repository skills"] --> Root["CLI and repository owner"]
     Root --> Pool["Scheduler and slot registry"]
     Pool --> Delivery["Issue delivery and explicit resume"]
+    Root -->|"Foreground resume under the lock"| Delivery
     Pool --> Release["Idle Feature and Milestone reconciliation"]
     Release --> Delivery
     Delivery --> Git["Git and disposable worktrees"]
@@ -24,6 +27,7 @@ flowchart LR
     Pool --> GH["GitHub via gh"]
     Delivery --> GH
     Release --> GH
+    Release -->|"Check archive content on main"| Git
     Delivery --> Store["Telemetry writer"]
     Release --> Store
     Store --> History["Run history and dashboard"]
@@ -45,30 +49,52 @@ sequenceDiagram
     participant C as Coder
     participant R as Reviewer
     S->>G: Read open PR claims and eligible issues
-    S->>D: Reserve an issue and a slot
+    S->>S: Reserve the issue and slot
+    S->>D: Dispatch the worker
     D->>D: Prepare an isolated worktree
     D->>C: Run the issue workflow skill
     C-->>D: Return the local branch and result
-    D->>D: Verify the checkout and gate on conflicts
-    D->>G: Publish or verify a supplied PR
+    D->>D: Verify the checkout
+    opt Coder supplied a PR
+        D->>G: Verify the PR against the checkout
+        D->>D: Reserve the verified PR
+    end
+    D->>D: Pass the publication conflict gate
+    opt Host must create the PR
+        D->>G: Push the gated head and create the PR
+        D->>D: Reserve the new PR
+    end
     opt Reviewer configured
-        loop Bounded review and fix rounds
+        loop Until Ready or a stop within the review budget
+            D->>D: Check conflicts and verify the Draft head
             D->>R: Review the verified Draft head
             R-->>D: Return verdict and findings
+            D->>G: Recheck the reviewed head
             D->>G: Post the review comment
-            opt Changes requested and another round remains
+            alt Changes requested and another round remains
                 D->>C: Fix the findings
                 D->>G: Push the verified fix commit
+            else Changes requested at the round limit
+                D->>G: Escalate if the Draft is eligible
+            else Approved
+                D->>D: Recheck conflicts against refreshed main
+                alt Repair changed the head
+                    Note over D,R: Review the new head in the same round
+                else Conflict gate passes at the reviewed head
+                    D->>G: Verify the approved Draft head again
+                    D->>G: Attempt Ready once
+                    opt Ready returns an error
+                        D->>G: Read back Ready on the reviewed head
+                        opt Ready remains unproven and the Draft is eligible
+                            D->>G: Escalate the technical stop
+                        end
+                    end
+                end
             end
         end
     end
-    alt Approved Draft or PR already Ready
-        opt Approved Draft
-            D->>G: Mark the verified head Ready
-        end
+    opt Review disabled or Ready accepted for the reviewed head
         D->>G: Monitor until merge or closure
-    else Review hands off the Draft
-        D->>G: Report the stop while eligible
     end
     D->>D: Release the worktree
     D-->>S: Return the worker outcome
@@ -111,7 +137,7 @@ The coder works locally. The workflow skill directs it to make a branch, apply c
 
 #### Antigravity prompt transport
 
-Both roles pass small prompts in a `-p=<prompt>` argument. Local process inspection can show that argument. Above 120 KiB (12 KiB on Windows), the runner sends one stream-JSON user event on stdin. The role keeps the same mode, schema and model settings. See [Antigravity prompt transport code](../internal/runner/agy_stream.go).
+Both roles place optional `--model` and `--effort` before the final prompt flags. For small prompts, the runner appends `-p=<prompt>`. Local process inspection can show that argument. Above 120 KiB (12 KiB on Windows), the runner appends `--input-format stream-json -p=` and sends one stream-JSON user event on stdin. Both forms keep the same role mode, schema, model and effort settings. See [Antigravity prompt transport code](../internal/runner/agy_stream.go).
 
 ### PR & Commit Attribution
 
@@ -121,15 +147,15 @@ After creating a PR, delivery attaches `agent:<provider>` and any explicit `mode
 
 `Reviewer.Review` returns `verdict`, `summary` and `comments`. The runner accepts `approve` or `request_changes`. Each finding has a file, line, severity and comment. A blocking finding invalidates approval. Review runs have a 15-minute timeout. Coder runs have a 30-minute timeout. Each invocation has a transcript. See [reviewer adapter code](../internal/runner/reviewer.go).
 
-| Provider | Read-only invocation before optional model and effort settings | Structured result |
+| Provider | Read-only invocation without optional settings | Structured result |
 |---|---|---|
 | Claude | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools <inspection-tools> --max-turns 50` | Stream result envelope |
 | Antigravity | `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox -p=<prompt>` for inline input | Stream result envelope |
 | Codex | `codex exec --json -s read-only --ephemeral --output-schema <schema-file> -o <result-file> -C <worktree> -` | Schema-checked output file |
 
-Claude and Codex read the prompt on stdin. The Claude allowlist covers `Read`, `Glob`, `Grep`, and Git `diff`, `log`, `status` and `show`. Codex gets optional model and effort flags before the final `-`.
+Claude and Codex read the prompt on stdin. The Claude allowlist covers `Read`, `Glob`, `Grep`, and Git `diff`, `log`, `status` and `show`. Codex gets optional model and effort flags before the final `-`. Antigravity gets them before its final prompt flags for either [prompt transport](#antigravity-prompt-transport).
 
-For Antigravity, delivery assembles the worktree status, commit history, tracked rules and referenced OpenSpec files with the full text diff. The prompt tells the reviewer to use that evidence without tools. Invalid or incomplete evidence stops the call. The complete review prompt has a 1 MiB host limit. See [Antigravity evidence assembly](../internal/delivery/agy_review.go) and [large prompt transport](#antigravity-prompt-transport).
+For Antigravity, delivery assembles the worktree status, commit history, tracked rules and referenced OpenSpec files with the full text diff. The prompt tells the reviewer to use that evidence without tools. Invalid or incomplete evidence stops the call. The complete review prompt has a 1 MiB host limit. See [Antigravity evidence assembly](../internal/delivery/agy_review.go).
 
 ### Streaming progress and usage metrics
 
@@ -143,7 +169,7 @@ The runner sends sanitized activity and any reported turns, tokens and cost to d
 4. On `request_changes` with rounds left, run the coder on the same branch. Push the verified fix. Check the new head before the next round.
 5. On `approve`, rerun the conflict gate. Review the new head in the same round if a repair changes it. Verify the approved Draft before marking it Ready.
 
-After a fix or repair push, the host allows bounded readback retries for a stale snapshot of the previous head. A different head stops that path. If the Ready call errors, one fresh read can confirm the expected head is Ready and still eligible. An equivalent transition by another actor in that window can look the same.
+After a fix or repair push, the host allows bounded readback retries for a stale snapshot of the previous head. A different head stops that path. If the Ready call errors, one fresh read can confirm the expected head is Ready and still eligible. An equivalent transition by another actor in that window can look the same. If Ready remains unproven, the worker stops review and can escalate only on the eligible Draft.
 
 At the round limit or on a technical stop, delivery can leave an escalation comment and add `automation-stopped` to the eligible Draft. Both writes use fresh PR checks. A manual `needs-human-review` hold blocks automation. The open PR continues to claim its issue after the worker releases the slot. Shutdown cancels the loop without escalation. See [review loop code](../internal/delivery/review_loop.go).
 
@@ -181,7 +207,9 @@ The host refreshes `origin/main` and tests the pinned base and head with `git me
 
 The coder merges the verified base into the same branch and runs the repository checks. The host verifies a clean checkout and a new head descending from both inputs. It checks for conflict markers and preserved OpenSpec task completions. A non-force push sends the verified commit. Publication, review and monitoring share one budget of three logical repairs per PR per factory process. Quota waits preserve the interrupted repair's place in that budget.
 
-While a PR is open, the monitor checks its identity, head, state, labels and mergeability. A verified conflict on a Ready issue PR with review configured returns the PR to Draft for repair and re-review. Eligible archive PRs use the same conflict gate and monitor. Idle reconciliation can repair eligible Ready factory PRs that have no active owner. A changed external head or ambiguous ownership stops automated writes. Either hold label blocks repair. See [delivery and conflict spec](../openspec/specs/issue-claim-tracking/spec.md) and [merge monitor code](../internal/delivery/merge_monitor.go).
+While a PR is open, the monitor checks its identity, head, state, labels and mergeability. With review configured, a verified conflict on an eligible Ready issue PR returns the PR to Draft for repair and re-review. Eligible archive PRs use the same conflict gate and monitor. Idle reconciliation can repair eligible Ready factory PRs that have no active owner.
+
+Ambiguous ownership blocks writes. An external head change blocks repair and push. If GitHub confirms a conflict at the current head and the PR remains eligible, the monitor or idle reconciler can post an escalation comment and add `automation-stopped`. Each write requires fresh evidence for that head. Either hold label blocks repair. See [merge monitor](../internal/delivery/merge_monitor.go) and [idle conflict reconciliation](../internal/delivery/conflict_resume.go).
 
 #### Shared publication path
 
@@ -255,15 +283,19 @@ Open PRs can claim issues through closing references, closing keywords or an `is
 
 | Owner | Responsibility |
 |---|---|
-| [Root](../main.go) | Parse CLI and config, acquire ownership, verify the clone, wire dependencies and map outcomes to exit codes. |
+| [Root](../main.go) | Parse CLI flags, load config, acquire ownership, verify the clone, wire dependencies and map outcomes to exit codes. |
+| [`internal/config`](../internal/config) | Load and save factory settings. Resolve role providers, binaries and defaults. |
 | [`internal/factory`](../internal/factory/factory.go) and [`internal/scheduling`](../internal/scheduling/issues.go) | Own slot and issue reservations, candidate selection, cooldowns, idle scheduling and batch reporting. |
 | [`internal/delivery`](../internal/delivery) | Run issue, archive and resume workflows. Own PR reservations, publication, review, repair and monitoring. |
 | [`internal/git`](../internal/git) and [`internal/github`](../internal/github) | Verify and execute Git and GitHub operations through host commands. |
 | [`internal/runner`](../internal/runner) and [`internal/hostcmd`](../internal/hostcmd) | Adapt headless CLIs and manage subprocess deadlines, output and cancellation. Runner owns provider quota classification and pause coordination. |
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
-| [`internal/store`](../internal/store) and [`internal/dashboard`](../internal/dashboard) | Own local lock and state primitives, review records, mailbox and telemetry. Render the dashboard from snapshots. |
+| [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
+| [`internal/dashboard`](../internal/dashboard) | Render offline and live views from store snapshots. |
 
 ### Dependency direction
+
+The diagram shows selected package dependencies.
 
 ```mermaid
 flowchart TD
@@ -271,13 +303,15 @@ flowchart TD
     Main --> Delivery["Delivery"]
     Main --> Release["Release reconciler"]
     Main --> Dashboard["Dashboard"]
+    Main --> Config["Config"]
     Release --> Delivery
-    Factory --> Adapters["GitHub, scheduling and store as needed"]
-    Delivery --> Infra["Git, GitHub and store"]
-    Delivery --> Config["Config"]
-    Runner["Runner"] --> Config
-    Runner --> Host["Host commands"]
-    Delivery --> Runner
+    Release --> Git["Git"]
+    Delivery --> Git
+    Delivery --> Runner["Runner"]
+    Delivery --> Host["Host commands"]
+    Runner --> Host
+    Dashboard --> Store["Store"]
+    Delivery --> Store
 ```
 
 The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
@@ -294,7 +328,9 @@ Set up the workflow skill, issue labels and dependency links. Add the reviewer s
 
 ### Provider Quota Pause
 
-The runner classifies verified quota failures before generic harness errors. Continuous mode shares one pause per canonical provider across slots and roles. The pause uses a reset time or bounded backoff. At expiry one caller probes recovery. A slot keeps its current work and review round during the wait. Issue implementation and archive work revalidate their targets before continuing. Active PR monitors keep running. A restart clears the in-memory pause. In `--once` the provider stays exhausted for the batch. See [quota operations](tool-setup.md#provider-quota-pauses) and [two-slot recovery tests](../internal/delivery/quota_recovery_test.go).
+Claude is the only provider with a verified quota detector. Antigravity and Codex quota failures follow ordinary harness error handling. Continuous mode shares the pause across slots and roles on that provider. The pause uses a reset time or bounded backoff. At expiry one caller probes recovery. A restart clears the pause. In `--once` the provider stays exhausted for the batch. See [quota detector](../internal/runner/quota.go) and [quota operations](tool-setup.md#provider-quota-pauses).
+
+A waiting slot keeps its current work and review round. Active PR monitoring can continue. After a wait, issue and archive steps recheck eligibility. Review, fix and published conflict repair recheck the PR and expected head. Explicit resume rechecks its authorization and checkout before retrying the interrupted step. See [two-slot recovery tests](../internal/delivery/quota_recovery_test.go) and [resume step code](../internal/delivery/resume_step.go).
 
 ## Constraints & Current Limitations
 
