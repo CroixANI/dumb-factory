@@ -17,6 +17,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/jsonwire"
+	"dumb-factory/internal/runner"
 )
 
 const (
@@ -258,7 +259,13 @@ func (c *client) call(method string, params object, result any) error {
 			}
 			switch {
 			case f.Method == "":
-				if string(f.ID) != strconv.Itoa(c.next) || f.Error != nil || len(f.Result) == 0 || f.Result[0] != '{' || f.Params != nil {
+				if string(f.ID) != strconv.Itoa(c.next) || f.Params != nil {
+					return errors.New("invalid ACP response")
+				}
+				if method == "session/prompt" && f.Result == nil && providerQuota(f.Error) {
+					return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: "reviewer", Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
+				}
+				if f.Error != nil || len(f.Result) == 0 || f.Result[0] != '{' {
 					return errors.New("invalid ACP response")
 				}
 				return json.Unmarshal(f.Result, result)
@@ -275,6 +282,39 @@ func (c *client) call(method string, params object, result any) error {
 			}
 		}
 	}
+}
+
+// Require an explicit upstream Google RPC quota violation in the correlated
+// prompt error. Resource exhaustion or a process exit alone is ambiguous.
+func providerQuota(raw json.RawMessage) bool {
+	var rpc struct {
+		Code    *int
+		Message string
+		Data    struct {
+			Error struct {
+				Code    int
+				Status  string
+				Details []struct {
+					Type       string `json:"@type"`
+					Violations []struct{ Subject string }
+				}
+			}
+		}
+	}
+	if len(raw) == 0 || json.Unmarshal(raw, &rpc) != nil || rpc.Code == nil || rpc.Message == "" ||
+		rpc.Data.Error.Code != 429 || rpc.Data.Error.Status != "RESOURCE_EXHAUSTED" {
+		return false
+	}
+	for _, d := range rpc.Data.Error.Details {
+		if d.Type == "type.googleapis.com/google.rpc.QuotaFailure" {
+			for _, v := range d.Violations {
+				if v.Subject != "" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 func (c *client) validateUpdate(f frame) error {

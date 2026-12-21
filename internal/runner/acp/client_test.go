@@ -42,6 +42,11 @@ func TestFakePeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	a := fixture(dir)
+	if server := os.Getenv("ACP_TEST_SERVER"); server != "" {
+		if err := json.Unmarshal([]byte(server), &a.Server); err != nil {
+			t.Fatal(err)
+		}
+	}
 	in := json.NewDecoder(os.Stdin)
 	out := json.NewEncoder(os.Stdout)
 	send := func(o object) {
@@ -92,11 +97,16 @@ func TestFakePeer(t *testing.T) {
 	if mode != "settings" {
 		f = receive("session/prompt")
 		check(f.Params, object{"sessionId": "review", "prompt": []object{{"type": "text", "text": a.Assignment}}})
-		if mode == "cancel" || mode == "timeout" {
+		switch mode {
+		case "quota":
+			send(object{"id": f.ID, "error": object{"code": -32603, "message": "provider failure", "data": object{"error": object{
+				"code": 429, "status": "RESOURCE_EXHAUSTED", "details": []object{{"@type": "type.googleapis.com/google.rpc.QuotaFailure", "violations": []object{{"subject": "project"}}}},
+			}}}})
+		case "cancel", "timeout":
 			if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0600); err != nil {
 				t.Fatal(err)
 			}
-		} else {
+		default:
 			if _, err := io.WriteString(os.Stderr, strings.Repeat("s", 2<<20)); err != nil {
 				t.Fatal(err)
 			}
@@ -134,6 +144,7 @@ func TestFakePeer(t *testing.T) {
 				}
 				check(r.Result, object{"outcome": object{"outcome": "selected", "optionId": decision}})
 			}
+			send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "agent_message_chunk", "content": object{"type": "text", "text": `{"verdict":"approve","summary":"console","comments":[]}`}}}})
 			reason := "end_turn"
 			if mode == "incomplete" {
 				reason = "max_tokens"
@@ -164,7 +175,7 @@ func TestFakePeer(t *testing.T) {
 		t.Fatal(err)
 	}
 	if mode == "exit" {
-		os.Exit(7)
+		os.Exit(3)
 	}
 	os.Exit(0)
 }
