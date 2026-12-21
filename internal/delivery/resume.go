@@ -65,9 +65,8 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 	if err != nil {
 		return result, err
 	}
-	if az.Decision.Round > az.Decision.MaxRounds {
-		return result, resumeRefuse(ResumeRefusedRounds, "round %d exceeds the effective resume budget of %d",
-			az.Decision.Round, az.Decision.MaxRounds)
+	if err := checkResumeBudget(az.Decision); err != nil {
+		return result, err
 	}
 	push := ResumeFixPush{Worktrees: step.Worktrees, Git: step.Git}
 	// At most one review, publication, fix and push per remaining round.
@@ -151,6 +150,15 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 		return ResumeAuthorization{}, local, ErrResumeRecordChanged
 	}
 	return next, local, nil
+}
+
+// checkResumeBudget covers steps that use an existing round, including
+// publishing or confirming an approval without starting another review.
+func checkResumeBudget(d ResumeDecision) error {
+	if d.Round > d.MaxRounds {
+		return resumeRefuse(ResumeRefusedRounds, "round %d exceeds the effective resume budget of %d", d.Round, d.MaxRounds)
+	}
+	return nil
 }
 
 // A Fix or Promote decision can identify a matching remote comment while

@@ -80,6 +80,9 @@ func (a *ResumeEvidenceAuthorizer) preflight(ctx context.Context) (ResumeDecisio
 		if err != nil {
 			return ResumeDecision{}, err
 		}
+		if err := checkResumeBudget(az.Decision); err != nil {
+			return ResumeDecision{}, err
+		}
 		if pendingResumeComment(az) {
 			az.Decision.Action = ResumeActionPublishReview
 		}

@@ -3,11 +3,13 @@ package delivery
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/store"
 )
 
 func (e *authEnv) admissionClient(ctx context.Context, args ...string) (string, error) {
@@ -67,6 +69,41 @@ func TestPrepareResumeVerifiesTargetAndOpenIssue(t *testing.T) {
 				wantAuthRefusal(t, err, ResumeRefusedClaim)
 			case "unknown mergeability":
 				wantAuthRefusal(t, err, ResumeRefusedMergeabilityUnknown)
+			}
+		})
+	}
+}
+
+func TestPrepareResumeRefusesApprovalAboveLoweredBudget(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state store.ReviewEffectState
+	}{
+		{"unposted approval", store.ReviewEffectAbsent},
+		{"posted approval pending confirmation", store.ReviewEffectPending},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := decisionInput(t, store.ReviewPhaseVerdict, store.ReviewVerdictApprove, 3)
+			in.Record.Effects[0].State = tc.state
+			in.Record.Effects[0].CommentID = ""
+			if tc.state == store.ReviewEffectAbsent {
+				in.History.Comments = nil
+			}
+			e := newAuthEnv(t, in)
+			e.cfg.Reviewer.MaxRounds = 2
+			before, err := e.recs.Load(in.Record.PR)
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := New(Options{Config: e.cfg, Owner: "o", Repo: "r", ReviewRecords: e.recs})
+			prepared, err := d.prepareResume(context.Background(), github.NewClient(e.admissionClient), e.auth.target)
+			wantAuthRefusal(t, err, ResumeRefusedRounds)
+			if prepared != nil || d.ResumeWatched(e.auth.target) {
+				t.Fatal("preflight admitted an approval above the lowered budget")
+			}
+			after, err := e.recs.Load(in.Record.PR)
+			if err != nil || !reflect.DeepEqual(after, before) || !e.gh.draft || len(e.gh.comments) != len(in.History.Comments) {
+				t.Fatalf("preflight changed the record or pull request: %v", err)
 			}
 		})
 	}
