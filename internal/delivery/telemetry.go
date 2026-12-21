@@ -719,12 +719,12 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 // review loop owns waiting and retrying the round; skipped calls have no step.
 func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeRoot string, scope store.AttemptScope, model, effort string, sandbox acp.Sandbox) (*runner.ReviewResult, error) {
 	const provider = runner.ProviderAntigravity
+	i := p.inventory
+	if i == nil {
+		return nil, errors.New("missing ACP inventory")
+	}
 	var result *runner.ReviewResult
 	err := g.invoke(ctx, provider, roleReview, func(ctx context.Context) error {
-		i := p.inventory
-		if i == nil {
-			return errors.New("missing ACP inventory")
-		}
 		paths := make(map[string]bool, len(i.required))
 		for read := range i.required {
 			paths[read.Path] = true

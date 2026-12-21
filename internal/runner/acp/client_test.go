@@ -129,6 +129,9 @@ func TestFakePeer(t *testing.T) {
 				send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update"}}})
 				gitRead()
 			} else {
+				if mode == "ok" {
+					send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update", "toolCallId": "git", "status": "failed"}}})
+				}
 				if mode == "approved" || mode == "uninspected" {
 					output := "full diff"
 					if mode == "uninspected" {

@@ -108,6 +108,20 @@ func TestScopedReview(t *testing.T) {
 				t.Fatalf("failure phase %q for %v", report.Attempt.FailurePhase, err)
 			}
 			switch mode {
+			case "approved", "uninspected":
+				if report.Attempt.ToolsCompleted != 2 || report.Attempt.ToolsFailed != 0 {
+					t.Fatalf("tool outcomes: %+v", report.Attempt)
+				}
+			case "ok":
+				if report.Attempt.ToolsCompleted != 1 || report.Attempt.ToolsFailed != 1 {
+					t.Fatalf("tool outcomes: %+v", report.Attempt)
+				}
+			case "invalid", "missing":
+				if report.Attempt.ToolsCompleted != 0 {
+					t.Fatal("counted an unverified submission")
+				}
+			}
+			switch mode {
 			case "quota":
 				if report.Metrics.InputTokens == nil || *report.Metrics.InputTokens != 5 || report.Metrics.OutputTokens != nil {
 					t.Fatalf("partial usage: %+v", report.Metrics)

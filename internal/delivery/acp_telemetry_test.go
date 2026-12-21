@@ -139,8 +139,24 @@ func TestACPQuotaAttemptHistory(t *testing.T) {
 					t.Fatal(err)
 				}
 				clock.advance(g.pauses.Status(runner.ProviderAntigravity).NextAttempt)
+				unprepared := slots[0]
+				unprepared.p.inventory = nil
+				if err := call(unprepared, true); err == nil || err.Error() != "missing ACP inventory" {
+					t.Fatalf("unprepared probe: %v", err)
+				}
+				if !g.pauses.Status(runner.ProviderAntigravity).Paused {
+					t.Fatal("unprepared review cleared the quota pause")
+				}
 				if err := call(slots[0], true); err == nil || err.Error() != "incomplete ACP turn" {
 					t.Fatalf("probe: %v", err)
+				}
+			} else {
+				err := g.waitAvailable(slots[1].ctx, "agy")
+				if !errors.Is(err, errProviderPaused) || !errors.Is(err, g.exhaustedErr(runner.ProviderAntigravity)) {
+					t.Fatalf("single-run wait lost quota failure: %v", err)
+				}
+				if n := clock.timerCount(); n != 0 {
+					t.Fatalf("single-run wait armed %d timers", n)
 				}
 			}
 			for _, s := range slots {

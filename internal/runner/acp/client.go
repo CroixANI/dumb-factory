@@ -348,27 +348,31 @@ func (c *client) validateUpdate(f frame) error {
 	if f.ID != nil || f.Result != nil || f.Error != nil || json.Unmarshal(f.Params, &p) != nil || c.session == "" || p.SessionID != c.session {
 		return errors.New("invalid ACP update")
 	}
-	if p.Update.SessionUpdate == "usage_update" && c.report.Attempt.FailurePhase == "session/prompt" {
-		c.report.usage(p.Update.Usage)
-		c.report.cost(p.Update.Cost)
-	}
-	if p.Update.SessionUpdate == "tool_call_update" {
-		switch p.Update.Status {
-		case "completed":
-			c.report.Attempt.ToolsCompleted++
-		case "failed":
-			c.report.Attempt.ToolsFailed++
-		}
-	}
-	if c.gate != nil && p.Update.SessionUpdate == "tool_call_update" {
-		return c.gate.update(c.ctx, p.Update)
-	}
 	switch p.Update.SessionUpdate {
-	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update", "plan", "usage_update":
-		return nil
+	case "usage_update":
+		if c.report.Attempt.FailurePhase == "session/prompt" {
+			c.report.usage(p.Update.Usage)
+			c.report.cost(p.Update.Cost)
+		}
+	case "tool_call_update":
+		if c.gate != nil {
+			if err := c.gate.update(c.ctx, p.Update); err != nil {
+				return err
+			}
+		}
+		if c.report.Attempt.FailurePhase == "session/prompt" {
+			switch p.Update.Status {
+			case "completed":
+				c.report.Attempt.ToolsCompleted++
+			case "failed":
+				c.report.Attempt.ToolsFailed++
+			}
+		}
+	case "agent_message_chunk", "agent_thought_chunk", "tool_call", "plan":
 	default:
 		return errors.New("unexpected ACP session update")
 	}
+	return nil
 }
 
 type configOption struct{ ID, CurrentValue string }
