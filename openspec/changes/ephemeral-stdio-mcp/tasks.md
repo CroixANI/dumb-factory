@@ -10,6 +10,6 @@ Each item is one PR with offline unit tests and AGENTS.md checks (empty `gofmt -
 
 ## 2. Child and host boundary
 
-- [ ] 2.1 After 1.2 and 1.3, dispatch the isolated mcp command before startup. Test the binary over pipes under an existing lock, bad flags, late writes, cancellation, stderr pressure and zero setup or GitHub calls.
+- [x] 2.1 After 1.2 and 1.3, dispatch the isolated mcp command before startup. Test the binary over pipes under an existing lock, bad flags, late writes, cancellation, stderr pressure and zero setup or GitHub calls.
 - [ ] 2.2 After 2.1, provide scoped server configuration and host consumption for the ACP reviewer. Test failed terminal status after submission, denied tools, missing or invalid records, confirmed quota before missing result, ambiguous exit 3, fresh retries and no stdout fallback. Verify mixed headless roles. Run strict OpenSpec validation and all five CGO-disabled builds.
 - [ ] 2.3 After 2.2, update the process diagram in `docs/architecture.md` and the attempt lifecycle in `docs/operations.md`. Cover both MCP revisions, role isolation, private result cleanup and failed submissions. Verify the exchange against protocol fixtures and check links.
