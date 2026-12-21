@@ -148,7 +148,20 @@ esac
 func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", filepath.Join(dir, "config.json")}, args...)...) //nolint:gosec // test binary
 	cmd.Dir = dir
-	cmd.Env = []string{helperRunEnv + "=1", "BATCH=" + batch, "EVENTS=" + filepath.Join(dir, "events"), "WORKTREE=" + filepath.Join(dir, "worktree"), "READY=" + filepath.Join(dir, "ready"), "BLOCK=" + filepath.Join(dir, "block"), "PATH=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_STATE_HOME=" + dir, "XDG_DATA_HOME=" + dir}
+	cmd.Env = []string{
+		helperRunEnv + "=1",
+		"BATCH=" + batch,
+		"EVENTS=" + filepath.Join(dir, "events"),
+		"WORKTREE=" + filepath.Join(dir, "worktree"),
+		"READY=" + filepath.Join(dir, "ready"),
+		"BLOCK=" + filepath.Join(dir, "block"),
+		"PATH=" + dir,
+		"XDG_CACHE_HOME=" + dir,
+		"XDG_STATE_HOME=" + dir,
+		"XDG_DATA_HOME=" + dir,
+		// The instrumented helper emits coverage when it exits via os.Exit.
+		"GOCOVERDIR=" + dir,
+	}
 	return cmd
 }
 
