@@ -25,13 +25,15 @@ const HeartbeatInterval = 30 * time.Second
 // It permits file editing, search, git/gh operations, and Go verification checks.
 const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
 
+const coderProperties = `"properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}}`
+
 // coderJSONSchema is passed inline to the coder so it returns structured output.
-const coderJSONSchema = `{"type":"object","properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["status","prUrl","summary"]}`
+const coderJSONSchema = `{"type":"object",` + coderProperties + `,"required":["status","prUrl","summary"]}`
 
 // coderStrictJSONSchema is the strict-mode variant of coderJSONSchema used
 // with codex --output-schema: every key is required, optional values are
 // nullable and no additional properties are allowed.
-const coderStrictJSONSchema = `{"type":"object","additionalProperties":false,"properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["status","prUrl","branch","prTitle","prBody","summary"]}`
+const coderStrictJSONSchema = `{"type":"object","additionalProperties":false,` + coderProperties + `,"required":["status","prUrl","branch","prTitle","prBody","summary"]}`
 
 const editSchema = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string"}},"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["files","status","prUrl","branch","prTitle","prBody","summary"]}`
 
