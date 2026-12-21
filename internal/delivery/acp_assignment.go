@@ -142,14 +142,19 @@ func (i *acpInventory) changes(ctx context.Context, dir string) error {
 }
 
 func (i *acpInventory) documents(ctx context.Context, dir string, paths []string) error {
+	for _, name := range paths {
+		if !safeReviewPath(name) {
+			return errors.New("unsafe ACP document path")
+		}
+	}
 	out, err := gitMetadata(ctx, dir, append([]string{"ls-tree", "-z", i.head, "--"}, paths...)...)
 	if err != nil {
 		return err
 	}
 	for _, line := range strings.Split(strings.TrimSuffix(out, "\x00"), "\x00") {
-		meta, name, _ := strings.Cut(line, "\t")
+		meta, name, ok := strings.Cut(line, "\t")
 		fields := strings.Fields(meta)
-		if len(fields) != 3 || !regularBlob(fields[0]) || fields[1] != "blob" {
+		if !ok || !safeReviewPath(name) || len(fields) != 3 || !regularBlob(fields[0]) || fields[1] != "blob" {
 			return errors.New("ACP requirements must be tracked regular files")
 		}
 		i.required[acpRead{to: i.head, path: name}] = acpRequirement{kind: "blob"}
@@ -169,7 +174,7 @@ func (a reviewAssignment) prepareACP(ctx context.Context) (preparedReview, error
 	if err != nil {
 		return preparedReview{}, err
 	}
-	if a.issue == nil || a.issue.Number <= 0 || a.branch == "" || !git.IsFullCommitSHA(a.head) {
+	if a.issue == nil || a.issue.Number <= 0 || a.branch == "" || a.workDir == "" || a.round <= 0 || a.maxRounds < a.round || !git.IsFullCommitSHA(a.head) {
 		return preparedReview{}, errors.New("missing ACP review identity")
 	}
 	i := &acpInventory{head: strings.ToLower(a.head), required: make(map[acpRead]acpRequirement)}
@@ -193,7 +198,10 @@ func (a reviewAssignment) prepareACP(ctx context.Context) (preparedReview, error
 	}
 
 	paths := []string{"AGENTS.md", "openspec/config.yaml"}
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(paths))
+	for _, name := range paths {
+		seen[name] = true
+	}
 	for _, p := range reviewSpecPath.FindAllString(a.issue.Body, -1) {
 		if !seen[p] {
 			paths = append(paths, p)
@@ -218,22 +226,36 @@ func (a reviewAssignment) prepareACP(ctx context.Context) (preparedReview, error
 // heading, the complete issue body is subject to the same assignment budget.
 func acpCriteria(body string) string {
 	lines := strings.Split(body, "\n")
+	start, level := -1, 0
+	var fence string
 	for index, line := range lines {
-		title := strings.TrimLeft(line, "#")
-		level := len(line) - len(title)
-		if level == 0 || !strings.EqualFold(strings.TrimSpace(title), "Acceptance Criteria") {
+		trimmed := strings.TrimLeft(line, " ")
+		if len(line)-len(trimmed) <= 3 && trimmed != "" && (trimmed[0] == '`' || trimmed[0] == '~') {
+			end := strings.TrimLeft(trimmed, trimmed[:1])
+			marker := trimmed[:len(trimmed)-len(end)]
+			if fence == "" && len(marker) >= 3 && (marker[0] == '~' || !strings.Contains(end, "`")) {
+				fence = marker
+			} else if fence != "" && strings.HasPrefix(marker, fence) && strings.TrimSpace(end) == "" {
+				fence = ""
+			}
 			continue
 		}
-		lines = lines[index+1:]
-		for end, next := range lines {
-			title = strings.TrimLeft(next, "#")
-			depth := len(next) - len(title)
-			if depth > 0 && depth <= level && strings.HasPrefix(title, " ") {
-				lines = lines[:end]
-				break
-			}
+		if fence != "" {
+			continue
 		}
-		return strings.Join(lines, "\n")
+		title := strings.TrimLeft(line, "#")
+		depth := len(line) - len(title)
+		if depth == 0 {
+			continue
+		}
+		if start < 0 && strings.EqualFold(strings.TrimSpace(title), "Acceptance Criteria") {
+			start, level = index+1, depth
+		} else if start >= 0 && depth <= level && strings.HasPrefix(title, " ") {
+			return strings.Join(lines[start:index], "\n")
+		}
+	}
+	if start >= 0 {
+		return strings.Join(lines[start:], "\n")
 	}
 	return body
 }

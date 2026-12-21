@@ -37,7 +37,7 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 	}
 	reviewGit(t, dir, "update-ref", reviewBaseRef, base)
 	const spec = "openspec/changes/example/design.md"
-	a.issue.Body = spec + " " + spec + "\n" + strings.Repeat("extra context\n", 10000) + "### Acceptance Criteria\n#### Criteria group\nCheck exclusive end\n### Verification\n"
+	a.issue.Body = "openspec/config.yaml " + spec + " " + spec + "\n" + strings.Repeat("extra context\n", 10000) + "### Acceptance Criteria\n#### Criteria group\nCheck exclusive end\n### Verification\n"
 	prepared, err := a.prepare(context.Background(), runner.ProviderAntigravity, "acp")
 	if err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 			t.Errorf("assignment missing %q", s)
 		}
 	}
-	if len(prepared.prompt) > maxACPAssignment || strings.Count(prepared.prompt, spec) != 1 || strings.Contains(prepared.prompt, baselineTail) || strings.Contains(prepared.prompt, "extra context") {
+	if len(prepared.prompt) > maxACPAssignment || strings.Contains(prepared.prompt, baselineTail) || strings.Contains(prepared.prompt, "extra context") {
 		t.Fatal("unexpected assignment content")
 	}
 	// Every file including the tail defect and both sides of the cross-file
@@ -59,6 +59,9 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"AGENTS.md", "openspec/config.yaml", spec} {
+		if count := strings.Count(prepared.prompt, name); count != 1 {
+			t.Errorf("document %q listed %d times", name, count)
+		}
 		if i.required[acpRead{to: i.head, path: name}].kind != "blob" {
 			t.Fatalf("missing required document %q", name)
 		}
@@ -127,5 +130,40 @@ func TestACPRejectsUnverifiableAssignment(t *testing.T) {
 				t.Fatal("unverifiable assignment accepted")
 			}
 		})
+	}
+}
+
+func TestACPRejectsUnsafeDocument(t *testing.T) {
+	dir := t.TempDir()
+	reviewFixture(t, dir)
+	const name = "openspec/test.key"
+	reviewGit(t, dir, "mv", "private.md", name)
+	reviewGit(t, dir, "commit", "-qm", "test document")
+	i := acpInventory{head: "HEAD", required: make(map[acpRead]acpRequirement)}
+	if err := i.documents(context.Background(), dir, []string{"AGENTS.md", name}); err == nil || len(i.required) != 0 {
+		t.Fatal("unsafe document list must be rejected before collecting any records")
+	}
+}
+
+func TestACPCriteriaFencedHeadings(t *testing.T) {
+	for _, marker := range []string{"````", "~~~~"} {
+		body := marker + "\n### Acceptance Criteria\n" + marker + "\n### Acceptance Criteria\n"
+		want := "  " + marker + "sh\n" + marker[:3] + "\n# comment\n  " + marker + "\nCheck the output."
+		if got := acpCriteria(body + want + "\n### Verification"); got != want {
+			t.Errorf("criteria = %q, want %q", got, want)
+		}
+	}
+}
+
+func TestACPRequiresDirectoryAndValidRound(t *testing.T) {
+	for _, tc := range []struct {
+		dir              string
+		round, maxRounds int
+	}{{"", 1, 1}, {".", 0, 1}, {".", 2, 1}} {
+		a := reviewAssignment{workDir: tc.dir, round: tc.round, maxRounds: tc.maxRounds,
+			issue: &github.Issue{Number: 266}, prURL: "https://github.com/o/r/pull/42", branch: "topic", head: strings.Repeat("a", 40)}
+		if _, err := a.prepareACP(context.Background()); err == nil || err.Error() != "missing ACP review identity" {
+			t.Errorf("directory %q round %d/%d: expected identity error, got %v", tc.dir, tc.round, tc.maxRounds, err)
+		}
 	}
 }
