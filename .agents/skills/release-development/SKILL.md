@@ -5,66 +5,62 @@ description: Guide the maintainer through a dumb-factory release, starting with 
 
 # Release development
 
-Use this skill interactively for `CroixANI/dumb-factory`. Answer the maintainer in Russian. Write repository docs, issues, PRs and commit messages in English, following local conventions.
+Use this skill interactively for `CroixANI/dumb-factory` when the maintainer explicitly requests it. Answer the maintainer in Russian. Write repository docs, issues, PRs and commit messages in English.
 
-**New session:** complete phases 1–3 autonomously, report and stop for the release scope decision. A request to prepare the next release grants no permission to publish, edit project files, create branches, change configuration, install a binary, run paid agents or start, stop or restart the factory. Safe Git synchronization and local checks are part of the audit.
+**Fresh invocation.** Complete phases 1–3, present the audit and stop for the scope decision. The audit allows read-only inspection, safe Git synchronization and local checks. Obtain separate permission for project edits and remote writes, and explicit execution permission before installing a binary, running paid agents, starting, stopping or restarting the factory, or requesting a PR resume. Treat `resume --pr <number>` as an execution request that can trigger local and GitHub writes even when a factory is already running.
 
-**Continuation:** when the maintainer explicitly requests a later phase, read [the execution guide](references/execution.md), refresh the relevant state and resume at the authorized step. Reuse earlier approvals within their scope. A merge notification alone does not authorize creating another milestone or launching a process.
+**Continuation.** Use the [execution guide](references/execution.md) for the phase the maintainer authorizes. Refresh the relevant evidence and reuse approvals within their stated scope. A scope decision or merge notification alone grants neither execution nor write permission.
 
-Never merge a PR, enable auto-merge, use `--admin`, force-push, bypass branch protection or expose credentials. Keep work on dedicated branches and PRs. Never overwrite local changes or interfere with active factory worktrees.
+Keep changes on dedicated branches and PRs. Never merge a PR, enable auto-merge, use `--admin`, force-push or bypass branch protection. Preserve local changes and active worktrees. Keep secrets out of commands, tool output and reports.
 
 ## 1. Synchronize and establish release state
 
-1. Read applicable home and project `AGENTS.md` and `CLAUDE.md` instructions. Confirm repository identity, checkout and host. Check `git status -sb`, branches, recent commits and `git worktree list`. Fetch origin and tags. When safe, switch to `main` and run `git pull --ff-only`. If dirty, divergent, in a factory worktree or blocked by another checkout, preserve it. Review the fetched revision with read-only Git commands where possible. Identify the exact SHA used for each check and report limitations.
-2. Inspect GitHub releases, tags, commits since the last published release, open PRs including Drafts, issues, milestones and recent CI/release runs. Check parent Features, child Tasks and any archive PR left unfinished. Distinguish GitHub milestone PR counts from issue counts. Reconcile partial releases before proposing another. Keep one active release milestone at a time.
-3. Inspect the actual runtime on the host. On the maintainer's setup, the project usually lives in `~/projects/dumb-factory` on `croixani@omarchy-server`. Use the current machine if already there. Check `systemctl --user status dumb-factory`, running processes, children, slots, worktrees and recent logs under `~/.local/state/dumb-factory/logs/`. Inspect only non-secret fields of `~/.config/dumb-factory/config.json` or the selected config. Check availability and versions of Git, gh, Go, the linter and configured harnesses without running inference.
-4. Compare `go version -m ~/.local/bin/dumb-factory` with local and remote main. On Linux inspect the active process separately with `go version -m /proc/<PID>/exe` where available. Record Go version, CGO, VCS revision, dirty flag and whether a rebuild is warranted. Report missing evidence as unknown.
-5. Read `README.md`, `docs/{architecture,roadmap,open-factory-spec,repo-setup,tool-setup}.md`, `openspec/config.yaml`, active changes, current specs and the previous archive. Inspect `.agents/skills/`, workflows and GitHub templates. Read the [historical architecture review](../../../docs/architecture-review.md) as context, then verify its findings against current code. Reconcile docs, shipped code and planned capabilities. Derive the next version from the roadmap and published history. Do not select an unassigned proposal just because it was edited recently.
+1. Read the applicable home and project `AGENTS.md` and `CLAUDE.md` files. Confirm repository identity, host, checkout, worktree ownership and exact SHA. Fetch origin and tags. When safe, fast-forward a clean local `main` with `git pull --ff-only`. Preserve dirty, divergent, occupied or factory-owned checkouts and inspect fetched `origin/main` with Git reads. State which SHA each check used and report any checkout limitation.
+2. Read GitHub releases, tags and target SHAs, open PRs including Drafts, issues, release milestones and recent CI/release runs. Reconcile unfinished Features, Tasks and archive PRs. Count milestone issues separately from PRs and account for pagination. Use the session's GitHub read tools or `gh`, and report gaps in access. An unfinished release takes precedence over proposing another milestone.
+3. Classify work as **published**, **merged without a release assignment**, or **planned**. Check publication and tag contents, compare main since the tag and consult the [roadmap](../../../docs/roadmap.md). On main, use `openspec/specs/` for the current requirements, active `openspec/changes/` for proposals and the archive for historical implementation evidence. Confirm assignments against the roadmap and published history before proposing scope. An archived change or a merged PR can still be unpublished.
+4. Verify the actual runtime on the host if accessible. Identify the service manager, checkout, selected config, state root and log destination. On Linux with a user systemd unit, inspect its status and relevant journal entries. Read [setup](../../../docs/tool-setup.md) and [operations](../../../docs/operations.md) for defaults. Inspect only necessary, non-secret settings and sanitized diagnostics. Check Git, gh, Go, the linter and configured harness availability without running inference. Compare the installed binary and, where possible, the running executable (`/proc/<pid>/exe` on Linux) with main using `go version -m`. Record the Go version, CGO, VCS revision, dirty flag and any unknowns.
 
-Run from the repository root using the project OpenSpec CLI:
+From the repository root, use an available OpenSpec CLI and a compatible Node runtime. Check the CLI's version and help. If it is available only in the local package cache, use that executable in place of `openspec`. Report a missing tool and seek separate approval before installing it.
 
 ```sh
-mise x node@26.15.0 -- npx --yes @fission-ai/openspec@latest list --json
-mise x node@26.15.0 -- npx --yes @fission-ai/openspec@latest validate --all --strict
+OPENSPEC_TELEMETRY=0 openspec list --json
+OPENSPEC_TELEMETRY=0 openspec list --specs --json
+OPENSPEC_TELEMETRY=0 openspec validate --all --strict
 ```
-
-Check the proposed release's proposal, design, delta specs, tasks, dependencies, open decisions and readiness. Report any mismatch with previously agreed requirements.
 
 ## 2. Review the whole repository
 
-Read the implementation, tests, skills, docs, specs and automation across the repository. Use recent diffs and upcoming integration points to prioritize depth. Track what you actually inspected and disclose gaps.
+Start with the [repository review map](references/audit.md) and [OpenSpec configuration](../../../openspec/config.yaml). Read the current implementation, tests, skills, docs, specs and automation. Use recent diffs and planned integration points to prioritize depth. Recheck findings from the [historical architecture review](../../../docs/architecture-review.md) against today's code.
 
-- **Correctness and recovery.** Trace errors, cancellation, exit codes, retries, backoff, timeout paths, idempotency, interruption, restart and cleanup. Check idle reconciliation and final batch logging against actual outcomes.
-- **Concurrency.** Inspect shared state, channels, mutexes, goroutine and subprocess lifetimes, slot isolation, worktree ownership, Git metadata operations and process locks.
-- **GitHub lifecycle.** Trace issue claims, dependencies, origin and ref verification, push visibility delays, stale heads, re-review, conflicts, closed PRs, feature closure, archival, milestone closure and release triggers.
-- **Harnesses.** Compare Claude, Antigravity and Codex adapters. Check prompt and diff transport limits, structured results, sandbox boundaries, quota exhaustion, reviewer failures, requested fixes, human escalation and bounded loops. Preserve the configured provider.
-- **Safety.** Follow untrusted issue, PR, model and path data through prompts, host commands, file access, URLs, logs and public comments. Check secret handling, temporary files and the separation between offline agents and network-capable host.
-- **Architecture and diagnostics.** Check zero external dependencies, platform support, maintainability, tests, telemetry integrity, log ordering, severity and correlation by slot, issue, PR, milestone and round. Distinguish planned features from regressions.
-- **CI and releases.** Inspect triggers, path filters, required checks, test gaps, flaky tests, artifact matrix, tags and checksums. Compare claims about platform support with actual builds.
+- Trace outcomes through cancellation, retries, uncertain writes, cleanup, restart, idle reconciliation and final batch reporting.
+- Inspect shared state ownership, concurrency, Git identity and refs, worktree isolation, host subprocesses, harness sandboxing and the handling of untrusted data.
+- Check issue claims, review and repair budgets, manual holds, lifecycle gates and external write readback. Trace telemetry durability separately from workflow checkpoints.
+- Check CI and release triggers, required checks, artifact targets and missing verification. Keep a record of what you inspected and where evidence was unavailable.
 
 ### Checks
 
-Run the current `AGENTS.md` checks during the audit and before every PR. Record failures separately. Require no paths from gofmt. Use the normal race-test environment and scope CGO disabling to release builds.
+Run the current [AGENTS.md checks](../../../AGENTS.md) during the audit and before every PR. Verify the linter version against the repository and CI. Require empty gofmt output and use the normal CGO-capable environment for race tests.
 
 ```sh
 gofmt -l .
 golangci-lint run ./...
 go vet ./...
 go test -race ./...
+go test -cover ./...
 go build ./...
-git diff --check
-go list -m all
 CGO_ENABLED=0 go build ./...
+go list -m all
+git diff --check
 ```
 
-During the audit also run `go test -cover ./...` and report per-package coverage. Check staged changes with `git diff --cached --check` before committing. For platform-specific work cross-build the release workflow's targets. Revalidate OpenSpec after edits. Keep build artifacts outside tracked paths. Never weaken a check to obtain a pass.
+Record failures and coverage by package. Check staged changes with `git diff --cached --check` before committing. Revalidate OpenSpec after edits. Use the [CI target matrix](../../../.github/workflows/ci.yml) for platform-specific checks. Keep build artifacts outside tracked paths and preserve check settings.
 
 ## 3. Report and decide scope
 
-Return a concise Russian report with these sections:
+Return a concise Russian report with these sections.
 
-1. **Status table.** Latest publication and tag, main and reviewed SHA, installed and running binary, service state, PRs, issues, milestones, OpenSpec, dependencies, lint, vet, tests, race, coverage, builds, CI, next release and readiness. Link relevant records. Mark unavailable checks explicitly.
-2. **Findings by severity.** Use stable IDs such as `P1-01`. P0 blocks release, P1 is high, P2 medium, P3 low. Keep optional improvements separate. For each give the source location, evidence, trigger or reproduction, impact, fix, regression test, target release and effort S/M/L. Separate confirmed defects from hypotheses. List verified previous fixes with their regression tests. Report a clean area honestly.
-3. **Recommendation.** Group findings into pre-release hotfixes, proposed release scope, later releases, tracked debt and justified exclusions. Identify scope conflicts, suggest dependency order and raise only outstanding decisions with a recommendation and trade-offs.
+1. **Status.** Latest publication and tag, main and reviewed SHA, merged work awaiting assignment, planned scope, installed and running binary, service state, PRs, issues, milestones, OpenSpec, local checks and CI. Link evidence and mark unavailable checks explicitly.
+2. **Findings by severity.** Use stable IDs such as `P1-01`. P0 blocks release, P1 is high, P2 medium and P3 low. Include source, evidence, trigger, impact, fix, regression test, candidate release and effort S/M/L. Distinguish confirmed defects from hypotheses and note verified previous fixes.
+3. **Recommendation.** Propose pre-release fixes, release scope, later work and any justified exclusions. Identify dependencies and decisions for the maintainer.
 
-**Stop here on a fresh invocation.** Wait for the maintainer's scope decision before editing anything. The remaining phases are in [references/execution.md](references/execution.md).
+**Stop after the report on a fresh invocation.** Wait for the maintainer's scope decision before proceeding to phase 4.

@@ -1,7 +1,7 @@
 interface:
   display_name: "Release Development"
   short_description: "Audit and plan the next dumb-factory release"
-  default_prompt: "Используй $release-development для подготовки следующего релиза dumb-factory. Начни с аудита и полного ревью, затем представь отчёт."
+  default_prompt: "Use $release-development to audit dumb-factory for the next release. Present the audit and stop for a scope decision."
 
 policy:
   allow_implicit_invocation: false
