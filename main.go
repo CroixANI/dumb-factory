@@ -54,8 +54,13 @@ func run() int {
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  resume --pr <number> [--config <path>] [--debug]")
 	}
 	flag.Parse()
-	if flag.Arg(0) == "resume" {
-		return runResumeCLI(flag.Args()[1:], *configFlag, *debugFlag)
+	if args := flag.Args(); len(args) > 0 {
+		if args[0] == "resume" {
+			return runResumeCLI(args[1:], *configFlag, *debugFlag)
+		}
+		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "unknown command or unexpected argument %+q\n", args[0])
+		flag.Usage()
+		return exitUsage
 	}
 
 	level := slog.LevelInfo

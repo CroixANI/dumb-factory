@@ -13,6 +13,68 @@ import (
 	"time"
 )
 
+func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("requires Linux shell and XDG paths")
+	}
+	for _, tc := range []struct {
+		name          string
+		args          []string
+		wantArg       string
+		missingConfig bool
+	}{
+		{name: "misspelled resume", args: []string{"resmue", "--pr", "116"}, wantArg: `"resmue"`, missingConfig: true},
+		{name: "extra after once", args: []string{"--once", "extra"}, wantArg: `"extra"`},
+		{name: "after separator", args: []string{"--debug", "--", "--once"}, wantArg: `"--once"`},
+		{name: "empty", args: []string{""}, wantArg: `""`},
+		{name: "empty after separator", args: []string{"--", ""}, wantArg: `""`},
+		{name: "control character", args: []string{"typo\nsecond line"}, wantArg: `"typo\nsecond line"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			configPath := filepath.Join(dir, "config.json")
+			if !tc.missingConfig {
+				if err := os.WriteFile(configPath, []byte(`{"repo":"o/r","workflow_skill":"skill.md","coder":"claude"}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, name := range []string{"git", "gh", "claude"} {
+				script := "#!/bin/sh\nprintf '%s\\n' \"$0\" >> \"$EVENTS\"\nexit 99\n"
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := onceCLICommand(ctx, dir, "", tc.args...)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitUsage {
+				t.Errorf("exit = %v, want %d\nstdout: %s\nstderr: %s", err, exitUsage, &stdout, &stderr)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("expected empty stdout, got %q", &stdout)
+			}
+			for _, want := range []string{"unknown command or unexpected argument " + tc.wantArg, "Usage of dumb-factory:", "resume --pr <number>"} {
+				if !strings.Contains(stderr.String(), want) {
+					t.Errorf("stderr missing %q:\n%s", want, &stderr)
+				}
+			}
+			absent := []string{filepath.Join(dir, "dumb-factory"), filepath.Join(dir, "events")}
+			if tc.missingConfig {
+				absent = append(absent, configPath)
+			}
+			for _, path := range absent {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("%s: expected absent, stat = %v", path, err)
+				}
+			}
+		})
+	}
+}
+
 // Exercise the actual shutdown defers with offline executables in a private PATH.
 func TestOnceCLIFinalLine(t *testing.T) {
 	if runtime.GOOS != "linux" {
