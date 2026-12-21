@@ -35,7 +35,10 @@ const (
 // reviewJSONSchema is the structured output contract for every reviewer
 // harness. It is strict-mode compatible (all properties required, no
 // additional properties) so codex --output-schema accepts it as well.
-const reviewJSONSchema = `{"type":"object","additionalProperties":false,"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"comments":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"file":{"type":"string"},"line":{"type":"integer"},"severity":{"type":"string"},"comment":{"type":"string"}},"required":["file","line","severity","comment"]}}},"required":["verdict","summary","comments"]}`
+const reviewJSONSchema = reviewSchemaStart + `{"type":"string"}` + reviewSchemaEnd
+
+const reviewSchemaStart = `{"type":"object","additionalProperties":false,"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"comments":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"file":{"type":"string"},"line":{"type":"integer"},"severity":`
+const reviewSchemaEnd = `,"comment":{"type":"string"}},"required":["file","line","severity","comment"]}}},"required":["verdict","summary","comments"]}`
 
 // ReviewComment is a single finding reported by the reviewer.
 type ReviewComment struct {
