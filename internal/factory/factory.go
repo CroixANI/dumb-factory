@@ -138,6 +138,7 @@ type Gate interface {
 
 // workerDone is sent by a worker goroutine to the coordinator when it exits.
 type workerDone struct {
+	public      bool
 	reopenCount int
 	slot        int
 	issue       int
@@ -232,7 +233,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 		claims.release(d.issue, d.slot)
 		// Escalated issues keep an open Draft PR that claims them, so only
 		// plain failures cool down. Under once nothing is ever retried.
-		if d.result == WorkFailed && !p.Once && p.HoldFailedIssues {
+		if d.result == WorkFailed && !p.Once && (p.HoldFailedIssues || d.public) {
 			cooldowns[d.issue] = time.Time{}
 			logger.Warn("issue held after failure until restart", "slot", d.slot, "issue", d.issue)
 		} else if d.result == WorkFailed && !p.Once {
@@ -473,7 +474,7 @@ func (p *Pool) dispatch(
 			"milestone", issue.MilestoneTitle(),
 		)
 		go func(slot int, issue github.Issue) {
-			doneCh <- workerDone{slot: slot, issue: issue.Number, reopenCount: issue.ReopenCount, result: p.Work(ctx, slot, issue)}
+			doneCh <- workerDone{public: issue.PublicApprovalRequired, slot: slot, issue: issue.Number, reopenCount: issue.ReopenCount, result: p.Work(ctx, slot, issue)}
 		}(slot, issue)
 	}
 	return started, true

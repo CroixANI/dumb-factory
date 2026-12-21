@@ -6,6 +6,11 @@ body:
   - type: markdown
     attributes:
       value: |
+        For vulnerabilities, follow the [security policy](https://github.com/CroixANI/dumb-factory/security/policy).
+        Remove tokens, personal paths and raw transcripts. Opening an issue does not authorize an agent run.
+  - type: markdown
+    attributes:
+      value: |
         Use **Feature** issues to group atomic **Task** issues under a Milestone (idea/release).
         Assign the corresponding **Milestone** in the sidebar.
   - type: textarea

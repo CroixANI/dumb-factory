@@ -27,13 +27,14 @@ type Milestone struct {
 
 // Issue holds the fields we care about from gh issue list / view.
 type Issue struct {
-	ReopenCount int        `json:"-"`
-	Number      int        `json:"number"`
-	Title       string     `json:"title"`
-	Body        string     `json:"body"`
-	State       string     `json:"state"`
-	Labels      []Label    `json:"labels"`
-	Milestone   *Milestone `json:"milestone"`
+	PublicApprovalRequired bool       `json:"-"`
+	ReopenCount            int        `json:"-"`
+	Number                 int        `json:"number"`
+	Title                  string     `json:"title"`
+	Body                   string     `json:"body"`
+	State                  string     `json:"state"`
+	Labels                 []Label    `json:"labels"`
+	Milestone              *Milestone `json:"milestone"`
 }
 
 // MilestoneTitle returns the issue's Milestone title, or "" when the issue

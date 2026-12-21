@@ -43,8 +43,9 @@ var errProviderPaused = errors.New("harness provider quota pause; call skipped")
 //
 // A nil *providerGate disables quota handling and calls through.
 type providerGate struct {
-	pauses *runner.PauseCoordinator
-	once   bool
+	authorize func(context.Context, github.Issue) error
+	pauses    *runner.PauseCoordinator
+	once      bool
 	// provider is the canonical coder provider gating dispatch.
 	provider string
 	logger   *slog.Logger
@@ -174,6 +175,9 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 			g.logger.Warn("skipping harness call: provider quota exhausted in this --once batch", "provider", provider, "role", role)
 			return skipped(provider, qe)
 		}
+		if err := g.authorizeLaunch(ctx); err != nil {
+			return err
+		}
 		err := call(ctx)
 		if qe, ok := runner.AsQuotaError(err); ok {
 			g.markExhausted(provider, role, qe)
@@ -185,7 +189,10 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 		g.logger.Warn("skipping harness call: provider paused", g.pauseAttrs(provider, role)...)
 		return skipped(provider, nil)
 	}
-	err := call(ctx)
+	err := g.authorizeLaunch(ctx)
+	if err == nil {
+		err = call(ctx)
+	}
 	permit.Done(err)
 	return err
 }
@@ -264,6 +271,16 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 			timer.Stop()
 		}
 	}
+}
+
+type launchIssueKey struct{}
+
+func (g *providerGate) authorizeLaunch(ctx context.Context) error {
+	if g.authorize == nil {
+		return nil
+	}
+	issue, _ := ctx.Value(launchIssueKey{}).(github.Issue)
+	return g.authorize(ctx, issue)
 }
 
 // gatedCoder runs a coder under the provider gate.
@@ -392,6 +409,10 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		}
 		if attempt > 1 {
 			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
+		}
+		if err := g.authorizeLaunch(ctx); err != nil {
+			permit.Done(err)
+			return nil, err
 		}
 		resp, err := tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
 		permit.Done(err)

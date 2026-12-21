@@ -97,9 +97,9 @@ and writes `~/.config/dumb-factory/config.json` automatically.
 | `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
 | `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
 | `codex_host_commit` | No | `false` | Let the host create the branch and commit files named by a successful Codex coder. See [restricted worktrees](#restricted-codex-worktrees). |
-| `hold_failed_issues` | No | `false` | Exclude failed issues from automatic discovery until process restart. |
+| `hold_failed_issues` | No | `false` | Exclude failed issues from automatic discovery until process restart. Always enforced for public and internal tasks. |
 | `poll_interval` | No | `30` | Seconds between issue polls, PR state checks, and failure backoffs. |
-| `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. |
+| `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
 | `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. The `--slots` flag overrides it for one run. With one slot, coder and reviewer `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
@@ -203,7 +203,7 @@ For this repository, live dashboard tests probe loopback independently. Outside 
   gh label create "agent:codex"       --repo "$REPO" --color "0e8a16" --description "Pull request authored by the codex coding agent"
   ```
 - **Coder settings:** New issue and archive PRs also show the model and effort passed to the coder CLI, for example `model:sonnet` and `effort:high`. Aliases stay as supplied. The host skips CLI defaults and unsupported options. Values must start with an ASCII letter or digit and use only ASCII letters, digits or `._:/+-`. The complete label must fit in 50 characters. Each label is applied independently using the same metadata safeguards as the provider label.
-- **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is a separate, optional issue label (`issue_label`). A manual `needs-human-review` hold is preserved. Remove `automation-stopped` only after resolving the reported cause.
+- **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is mandatory for public and internal issues, optional for private ones. A manual `needs-human-review` hold is preserved. Remove `automation-stopped` only after resolving the reported cause.
 - **Trailers:** the `implement-issue` and `archive-milestone` skills tell the coder to add its own trailer. If the harness already prescribes an attribution line (Claude Code may name a specific model), that line is used instead. GitHub shows the agent avatar only when the trailer email belongs to a GitHub account; the trailer stays in `git log` regardless. If you use custom skills via `workflow_skill` or `archive_skill`, copy this convention into them.
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.

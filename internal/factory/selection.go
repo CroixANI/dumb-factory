@@ -48,6 +48,8 @@ type SelectOptions struct {
 	Repo string
 	// RequiredLabel, when non-empty, requires issues to carry this label.
 	RequiredLabel string
+	// Approve verifies public issues before allocating a slot.
+	Approve func(context.Context, github.Issue) error
 	// Logger receives selection and skip logs. Uses slog.Default() when nil.
 	Logger *slog.Logger
 	// Exclude lists issue numbers that must not be selected (for example,
@@ -122,6 +124,19 @@ func SelectIssues(ctx context.Context, src IssueSource, opts SelectOptions, limi
 			continue
 		}
 
+		if opts.Approve != nil {
+			iss.PublicApprovalRequired = true
+			if !iss.HasLabel(github.ApprovalLabel) {
+				continue
+			}
+			if err := opts.Approve(ctx, iss); err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				logger.Warn("deferring issue without verified approval", "issue", iss.Number, "err", err)
+				continue
+			}
+		}
 		blockers, source, err := src.BlockingIssues(ctx, iss, openNums, logger)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, fmt.Errorf("check blockers of issue #%d: %w", iss.Number, ctxErr)

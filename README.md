@@ -1,6 +1,18 @@
 # dumb-factory
 
-`dumb-factory` is a terminal tool written in Go. It takes unblocked GitHub issues, runs a headless coding agent (for example `claude -p`) on each issue in its own git worktree, and opens a pull request. It monitors the PR until a human merges or closes it, and repeats. Several issues can run in parallel with `--slots`.
+[![CI](https://github.com/CroixANI/dumb-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/CroixANI/dumb-factory/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/CroixANI/dumb-factory)](https://github.com/CroixANI/dumb-factory/releases/latest)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+**Turn GitHub issues into pull requests with local AI coding agents.**
+Run Claude Code, Codex or Antigravity in parallel Git worktrees. Optionally
+automate review and fixes. You decide when to merge.
+
+[First run](docs/first-run.md) · [Security](SECURITY.md) · [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
+
+![Light dashboard showing active slots, recent runs and provider usage](docs/assets/dashboard-light.png)
+
+*Expected in 0.0.10*
 
 ## Project principles
 
@@ -9,7 +21,7 @@
 - **One binary.** The Go standard library powers the factory and its embedded dashboard. The factory calls installed Git, GitHub and agent CLIs.
 - **Persistent history.** One writer saves run history outside temporary worktrees.
 
-Current version: `0.0.6`.
+This branch may include unreleased changes. Check the [release notes](https://github.com/CroixANI/dumb-factory/releases) for your version.
 
 ## Prerequisites
 
@@ -24,20 +36,22 @@ For token permissions and the optional reviewer CLI, see [tool-setup.md](docs/to
 
 ## Quick Start
 
-Build and install the binary from a clone of this repository. Then run it from a clone of the target repository.
+Download a [release](https://github.com/CroixANI/dumb-factory/releases/latest)
+or build from a clone of this repository. These commands do not run agents.
 
 ```sh
-# 1. In the dumb-factory clone: build and install.
-cd /path/to/dumb-factory
-CGO_ENABLED=0 go install .     # installs to $(go env GOBIN), or $(go env GOPATH)/bin
-dumb-factory --help            # if not found, add that directory to PATH
-
-# 2. In the target repository clone: run one batch.
-cd /path/to/target-repo
-dumb-factory --once --debug
+CGO_ENABLED=0 go install .
+dumb-factory --help
 ```
 
-`--once` is a real batch, not a dry run. It can create branches and open PRs on GitHub. With a `reviewer` configured, it also posts review comments. With lifecycle options enabled, it can also close Features and Milestones. It never merges a PR.
+Follow the [first-run guide](docs/first-run.md) to prepare a disposable
+repository, one reviewed task and a separate configuration file.
+
+**Before starting:** `--once` runs a real batch. Agents can incur costs
+and the host can create branches, PRs and comments. Optional lifecycle
+actions can close features and milestones. The factory never merges a PR.
+Public and internal repositories require [explicit approval](docs/first-run.md#public-issue-approval)
+on this branch. Older releases may process unapproved work.
 
 If no configuration file exists, the first run asks for the repository, coder, workflow skill and other settings. It saves them to `~/.config/dumb-factory/config.json`. `--debug` shows why each issue was picked or skipped.
 
@@ -89,3 +103,9 @@ See [architecture.md](docs/architecture.md) for diagrams and details.
 ## Releases
 
 [.github/workflows/release.yml](.github/workflows/release.yml) publishes binaries for Linux, macOS and Windows with `SHA256SUMS.txt`. It runs when a `release/X.Y.Z` Milestone closes with `0` open issues, or when a `release/X.Y.Z` tag is pushed.
+
+## Community and license
+
+Read [Contributing](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md)
+and the [security policy](SECURITY.md). Distributed under [Apache-2.0](LICENSE)
+with [third-party notices](THIRD_PARTY_NOTICES.md).

@@ -249,9 +249,21 @@ func run() int {
 			return github.OpenPRClaimedIssues(ctx, owner, repo)
 		},
 		FetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
+			client := github.NewClient(nil)
+			required, err := client.PublicApprovalRequired(ctx, owner, repo)
+			if err != nil {
+				return nil, err
+			}
+			var approve func(context.Context, github.Issue) error
+			if required {
+				approve = func(ctx context.Context, issue github.Issue) error {
+					return client.AuthorizeLaunch(ctx, owner, repo, issue)
+				}
+			}
 			return factory.SelectIssues(ctx, factory.GitHubIssues{Owner: owner, Repo: repo}, factory.SelectOptions{
 				Repo:          owner + "/" + repo,
 				RequiredLabel: cfg.IssueLabel,
+				Approve:       approve,
 				Merged:        merged,
 				Logger:        logger,
 				Exclude:       exclude,

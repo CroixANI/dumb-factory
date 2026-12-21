@@ -3,6 +3,11 @@ description: Report a defect or unexpected behavior in dumb-factory
 title: "[Bug]: "
 labels: ["type:bug"]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        For vulnerabilities, follow the [security policy](https://github.com/CroixANI/dumb-factory/security/policy).
+        Remove tokens, personal paths and raw transcripts. Opening an issue does not authorize an agent run.
   - type: textarea
     id: dependencies
     attributes:

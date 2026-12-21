@@ -129,6 +129,9 @@ func New(opts Options) *Delivery {
 	owner, repo := opts.Owner, opts.Repo
 	registry := newPRRegistry()
 	gate := newConfiguredProviderGate(cfg.Coder, opts.Once, logger, opts.Telemetry.observePause)
+	gate.authorize = func(ctx context.Context, issue github.Issue) error {
+		return github.NewClient(nil).AuthorizeLaunch(ctx, owner, repo, issue)
+	}
 	worker := &issueWorker{
 		tele:       opts.Telemetry,
 		cfg:        cfg,

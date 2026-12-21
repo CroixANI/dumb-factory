@@ -131,7 +131,7 @@ On personal GitHub accounts (where native Organization Issue Types are unavailab
 - **Milestones**: releases or major ideas (e.g. `release/0.0.2` or `release/0.0.2 — Short name`).
 - **Feature issues** (`type:feature`): parent tracking issues grouping child tasks; `dumb-factory` **always skips** issues labeled `type:feature`.
 - **Task / Bug issues** (`type:task`, `type:bug`): atomic issues scoped to a single PR.
-- **Ready gate** (`agent:ready`): optional label used with `issue_label: "agent:ready"` in `dumb-factory` config so draft tasks are ignored until explicitly approved.
+- **Ready gate** (`agent:ready`): mandatory for [public and internal issues](first-run.md#public-issue-approval). On private repositories, set `issue_label: "agent:ready"` to require this label.
 
 ### Create the standard labels
 
