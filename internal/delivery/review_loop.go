@@ -192,10 +192,9 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		previousSHA = headSHA
 		rlog = rlog.With("head_sha", headSHA)
 
-		reviewPrompt, err := buildReviewPrompt(l.repoRoot, l.reviewerCfg.EffectiveSkill(), l.issue, l.prURL, l.branch, round, maxRounds)
-		if err == nil && provider == runner.ProviderAntigravity {
-			reviewPrompt, err = agyReviewPrompt(ctx, l.workDir, reviewPrompt, l.issue.Body)
-		}
+		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.EffectiveSkill(), workDir: l.workDir,
+			issue: l.issue, prURL: l.prURL, branch: l.branch, head: headSHA, round: round, maxRounds: maxRounds}
+		prepared, err := assignment.prepare(ctx, provider, "headless")
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}
@@ -208,7 +207,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		// A call repeated after a quota pause continues this same round.
 		l.checkpoint.roundStarted(round, maxRounds, headSHA)
 		rlog.Info("starting PR review", "reviewer_provider", provider, "reviewer_model", model)
-		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, provider, reviewPrompt, headSHA)
+		res, outcome, ok := l.review(ctx, rlog, round, maxRounds, provider, prepared.prompt, headSHA)
 		if !ok {
 			return outcome
 		}
