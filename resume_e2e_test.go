@@ -130,10 +130,12 @@ type resumeE2E struct {
 
 func newResumeE2E(t *testing.T) *resumeE2E {
 	t.Helper()
+	at := time.Date(2000, 1, 1, 10, 0, 0, 0, time.UTC)
+	gitDate := at.Format(time.RFC3339)
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
 	t.Setenv("GIT_CONFIG_COUNT", "0")
-	t.Setenv("GIT_AUTHOR_DATE", "2026-01-01T10:00:00Z")
-	t.Setenv("GIT_COMMITTER_DATE", "2026-01-01T10:00:00Z")
+	t.Setenv("GIT_AUTHOR_DATE", gitDate)
+	t.Setenv("GIT_COMMITTER_DATE", gitDate)
 	clone, remote := gittest.NewOriginClone(t)
 	dir := filepath.Dir(remote)
 	f := &resumeE2E{t: t, dir: dir, checkout: clone, remote: remote}
@@ -192,8 +194,8 @@ esac
 		"PATH=" + bin + ":/usr/bin:/bin", "XDG_STATE_HOME=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_DATA_HOME=" + dir,
 		"TMPDIR=" + dir,
 		"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_COUNT=0",
-		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_AUTHOR_DATE=2026-01-01T10:00:00Z",
-		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com", "GIT_COMMITTER_DATE=2026-01-01T10:00:00Z",
+		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_AUTHOR_DATE=" + gitDate,
+		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com", "GIT_COMMITTER_DATE=" + gitDate,
 		"GIT_SSH=" + filepath.Join(bin, "local-ssh"), "GIT_SSH_VARIANT=simple", "GIT_ALLOW_PROTOCOL=ssh:file",
 		"GORACE=atexit_sleep_ms=0",
 	}
@@ -201,14 +203,16 @@ esac
 	const escalation = "## Automated review — escalated to human review (round 1/3)\n\n" +
 		"Automated review could not approve this pull request: the coder could not address review findings.\n\n" +
 		"The PR is left as a **Draft** and labeled `needs-human-review`. Please review it manually.\n"
-	at := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
 	f.initial = resumeE2EGitHub{
 		Labels: []string{"agent:claude", resumeE2EHold, "keep-me"}, Draft: true,
 		Comments: []e2eJSON{
-			resumeE2EComment("IC_1", strings.Replace(review, strings.Repeat("a", 40), f.original, 1), at),
-			resumeE2EComment("IC_2", escalation, at.Add(time.Second)),
+			resumeE2EComment("IC_1", strings.Replace(review, strings.Repeat("a", 40), f.original, 1), at.Add(2*time.Second)),
+			resumeE2EComment("IC_2", escalation, at.Add(3*time.Second)),
 		},
-		Timeline: []e2eJSON{resumeE2EEvent("LE_1", "LabeledEvent", resumeE2EHold, at.Add(2*time.Second))},
+		Timeline: []e2eJSON{
+			resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:claude", at.Add(time.Second)),
+			resumeE2EEvent("LE_1", "LabeledEvent", resumeE2EHold, at.Add(4*time.Second)),
+		},
 	}
 	writeResumeE2EJSON(t, filepath.Join(dir, "github.json"), f.initial)
 	f.store, err = store.Open(dir, "o", "r")
@@ -407,7 +411,8 @@ func (f *resumeE2E) assertReady() string {
 	var gh resumeE2EGitHub
 	readResumeE2EJSON(f.t, filepath.Join(f.dir, "github.json"), &gh)
 	if gh.Draft || !slices.Equal(gh.Labels, []string{"agent:claude", "keep-me"}) || len(gh.Comments) != 3 ||
-		len(gh.Timeline) != 3 || gh.Timeline[1]["id"] != "LE_removed" || gh.Timeline[2]["id"] != "RE_ready" {
+		len(gh.Timeline) != 4 || gh.Timeline[0]["id"] != "LE_attribution" || gh.Timeline[1]["id"] != "LE_1" ||
+		gh.Timeline[2]["id"] != "LE_removed" || gh.Timeline[3]["id"] != "RE_ready" {
 		f.t.Fatalf("wrong final GitHub state: %+v", gh)
 	}
 	for i, old := range f.initial.Comments {
