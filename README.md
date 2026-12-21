@@ -81,9 +81,8 @@ See [architecture.md](docs/architecture.md) for diagrams and details.
 - [Repository Setup](docs/repo-setup.md): prepare a target repository (skills, templates, labels, `Blocked by` rules).
 - [Operations Reference](docs/operations.md): repository lock, run history files and dashboard.
 - [Architecture](docs/architecture.md): design principles, diagrams, lifecycle, package structure and limitations.
-- [Roadmap](docs/roadmap.md): release history and planned releases.
+- [Roadmap](docs/roadmap.md): release history, planned releases and deferred work.
 - [Open Factory Spec and dumb-factory](docs/open-factory-spec.md): design reference for planned blueprints.
-- [Historical architecture review](docs/architecture-review.md): a snapshot and refactoring plan. Check the current code before you schedule its findings.
 - [Release development skill](.agents/skills/release-development/SKILL.md): maintainers run `$release-development` in Codex or `/release-development` in Claude Code to audit the repository and propose the next release.
 - [AGENTS.md](AGENTS.md): repository rules and required checks before a PR.
 
