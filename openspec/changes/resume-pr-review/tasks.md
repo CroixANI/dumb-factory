@@ -57,4 +57,4 @@ Each task includes Go standard-library unit tests and the repository checks `gof
 
 ## 4. Integration
 
-- [ ] 4.1 Exercise the #116 recovery end to end with fake harnesses and fake gh, both with a running owner and after restart. Verify one fix, round 2/3 on the new SHA, Ready and correct cleanup. Cross-build with CGO_ENABLED=0 for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64. Blocked by 3.3.
+- [x] 4.1 Exercise the #116 recovery end to end with fake harnesses and fake gh, both with a running owner and after restart. Verify one fix, round 2/3 on the new SHA, Ready and correct cleanup. Cross-build with CGO_ENABLED=0 for linux/amd64, linux/arm64, darwin/amd64, darwin/arm64 and windows/amd64. Blocked by 3.3.

@@ -2595,7 +2595,7 @@ Check postconditions of PR creation, push, Ready, public comments and milestone 
 Follow resume-pr-review for admission, durable checkpoints, history and GitHub revalidation.
 
 - **Acceptance.** Keep the existing PR. Verify SHA, branch, owner and holds. Resume only safe unconfirmed work. Refuse incomplete history. Distinguish scheduler admission from standalone completion.
-- **Tests.** Interrupt before verdict, after push and after approval. Exercise duplicate admission, uncertain writes and external edits.
+- **Tests.** Interrupt before verdict, after push and after approval. Exercise duplicate admission, uncertain writes and external edits. The offline CLI fixture for #116 uses a local Git remote and fake harnesses and `gh`. It verifies admission while the Developer is blocked and foreground recovery after a Ready response is interrupted. Delivery tests exercise interruptions and evidence changes across individual steps.
 - **Risk.** Human changes require special protection. Separate from package moves.
 
 ### Phase 5 — Defer until there is evidence of demand

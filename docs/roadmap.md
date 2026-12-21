@@ -87,7 +87,7 @@ After the release, compare tokens by provider per completed task, task duration,
 
 ### Explicit PR review resume (unassigned)
 
-The `resume --pr <number>` command can request a slot from the running factory or continue one interrupted review in the foreground. The separate end-to-end recovery and release-build verification remains tracked as task 4.1. [OpenSpec resume tasks](../openspec/changes/resume-pr-review/tasks.md)
+The `resume --pr <number>` command can request a slot from the running factory or continue one interrupted review in the foreground. Task 4.1 verifies the legacy #116 recovery and foreground restart offline, including Ready readback after an interrupted response. CGO-disabled executables build for Linux and macOS on amd64 and arm64 and for Windows on amd64. [OpenSpec resume tasks](../openspec/changes/resume-pr-review/tasks.md)
 
 ### Release progress on the statistics dashboard
 

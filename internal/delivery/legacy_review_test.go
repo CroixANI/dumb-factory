@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"reflect"
@@ -48,29 +49,9 @@ func legacyEscalationStopped(round, budget int, reason string) string {
 // reviewed commit and five findings (three minor, two suggestions). Both
 // bodies of #116 end with one line feed. The bytes are spelled out so they pin
 // the format that was posted, independently of formatReviewComment.
-var legacy116Review = strings.Join([]string{
-	"## Automated review — round 1/3",
-	"",
-	"**Reviewer:** antigravity",
-	"**Reviewed commit:** `" + legacySHA(0) + "`",
-	"**Verdict:** ❌ request_changes",
-	"",
-	"### Summary",
-	"",
-	"The change does what the issue asks, but a few details need work.",
-	"",
-	"- Most points are minor.",
-	"- Two are suggestions.",
-	"",
-	"### Findings (5)",
-	"",
-	"- **minor** `internal/example/service.go:42` — Wrap the error with the name of the operation.",
-	"- **minor** `internal/example/service.go:77` — Close the response body on every path.",
-	"- **minor** `README.md` — The new option is missing from the usage section.",
-	"- **suggestion** `internal/example/service_test.go:15` — Add a table case for an empty input.",
-	"- **suggestion** `general` — Consider documenting the retry limit.",
-	"",
-}, "\n")
+//
+//go:embed testdata/legacy-116-review.md
+var legacy116Review string
 
 func legacyComment(n int, author github.PRActor, body string) github.PRComment {
 	return github.PRComment{
