@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/CroixANI/dumb-factory/actions/workflows/ci.yml/badge.svg)](https://github.com/CroixANI/dumb-factory/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/CroixANI/dumb-factory)](https://github.com/CroixANI/dumb-factory/releases/latest)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 
 **Turn GitHub issues into pull requests with local AI coding agents.**
 Run Claude Code, Codex or Antigravity in parallel Git worktrees. Optionally
@@ -110,5 +110,8 @@ Pull requests from forks are welcome without a linked issue. Only the owner
 and invited collaborators can create issues for the project’s work queue.
 
 Read [Contributing](CONTRIBUTING.md), the [Code of Conduct](CODE_OF_CONDUCT.md)
-and the [security policy](SECURITY.md). Distributed under [Apache-2.0](LICENSE)
+and the [security policy](SECURITY.md). Distributed under [MIT](LICENSE)
 with [third-party notices](THIRD_PARTY_NOTICES.md).
+
+[Release 0.0.7](https://github.com/CroixANI/dumb-factory/blob/release/0.0.7/LICENSE)
+was published under Apache-2.0.
