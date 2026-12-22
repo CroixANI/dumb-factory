@@ -12,30 +12,6 @@ import (
 
 const ApprovalLabel = "agent:ready"
 
-const visibilityQuery = `query LaunchVisibility($owner:String!, $repo:String!) {
- repository(owner:$owner,name:$repo) { nameWithOwner visibility }
-}`
-
-const approvalQuery = `
-query LaunchApproval($owner:String!, $repo:String!, $number:Int!) {
- viewer { login }
- repository(owner:$owner,name:$repo) {
-  nameWithOwner visibility viewerPermission
-  issue(number:$number) {
-   number title body state lastEditedAt
-   labels(first:100) { nodes { name } pageInfo { hasNextPage } }
-   timelineItems(last:100,itemTypes:[LABELED_EVENT,UNLABELED_EVENT,RENAMED_TITLE_EVENT,REOPENED_EVENT]) {
-    nodes {
-     __typename
-     ... on LabeledEvent { createdAt actor { login } label { name } }
-     ... on UnlabeledEvent { label { name } }
-    }
-   }
-  }
- }
-}
-`
-
 type repositoryAccess struct {
 	NameWithOwner, Visibility, ViewerPermission string
 	Issue                                       *approvalIssue

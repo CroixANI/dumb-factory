@@ -1,0 +1,13 @@
+query($owner:String!,$name:String!,$number:Int!){
+  viewer{login}
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      number url
+      repository{nameWithOwner}
+      comments(last:50){
+        totalCount
+        nodes{body createdAt lastEditedAt author{login}}
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      number state
+      timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { totalCount }
+    }
+  }
+}

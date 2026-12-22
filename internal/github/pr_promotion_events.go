@@ -13,36 +13,6 @@ type PRPromotionEvent struct {
 	LastEditedAt    time.Time
 }
 
-const promotionTimelineFields = `
-      promotionEvents: timelineItems(first: 100, itemTypes: [
-        LABELED_EVENT, UNLABELED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
-        BASE_REF_CHANGED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, HEAD_REF_DELETED_EVENT, HEAD_REF_RESTORED_EVENT,
-        CLOSED_EVENT, REOPENED_EVENT, COMMENT_DELETED_EVENT,
-        REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, REVIEW_DISMISSED_EVENT, PULL_REQUEST_REVIEW
-      ]) {
-        totalCount: filteredCount
-        pageInfo { hasNextPage }
-        nodes {
-          __typename
-          ... on Node { id }
-          ... on LabeledEvent { createdAt actor { __typename login } label { name } }
-          ... on UnlabeledEvent { createdAt actor { __typename login } label { name } }
-          ... on ReadyForReviewEvent { createdAt actor { __typename login } }
-          ... on ConvertToDraftEvent { createdAt }
-          ... on BaseRefChangedEvent { createdAt }
-          ... on HeadRefForcePushedEvent { createdAt }
-          ... on HeadRefDeletedEvent { createdAt }
-          ... on HeadRefRestoredEvent { createdAt }
-          ... on ClosedEvent { createdAt }
-          ... on ReopenedEvent { createdAt }
-          ... on CommentDeletedEvent { createdAt }
-          ... on ReviewRequestedEvent { createdAt }
-          ... on ReviewRequestRemovedEvent { createdAt }
-          ... on ReviewDismissedEvent { createdAt }
-          ... on PullRequestReview { submittedAt state lastEditedAt }
-        }
-      }`
-
 type promotionEventNode struct {
 	ID           string          `json:"id"`
 	Type         string          `json:"__typename"`

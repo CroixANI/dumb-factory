@@ -177,16 +177,10 @@ func (r RelatedIssue) hasIdentity() bool {
 }
 
 func (c *Client) issueConnection(ctx context.Context, owner, repo string, number int, field string) ([]RelatedIssue, error) {
-	query := fmt.Sprintf(`query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
-  repository(owner: $owner, name: $repo) {
-    issue(number: $number) {
-      %s(first: 100, after: $endCursor) {
-        pageInfo { hasNextPage endCursor }
-        nodes { number state repository { nameWithOwner } }
-      }
-    }
-  }
-}`, field)
+	query, ok := connectionQueries[field]
+	if !ok {
+		return nil, fmt.Errorf("unknown issue connection %q", field)
+	}
 	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(number)}
 
 	var out []RelatedIssue

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
-	"strings"
 	"time"
 
 	"dumb-factory/internal/repoid"
@@ -35,39 +34,6 @@ type PRClosingEvidence struct {
 	LastLabelEventID string
 	Comments         []PRCommentVersion
 	PromotionEvents  []PRPromotionEvent
-}
-
-func closingQuery(ids []string, promotion bool) string {
-	nodes := ""
-	if len(ids) > 0 {
-		quoted := make([]string, len(ids))
-		for i, id := range ids {
-			quoted[i] = strconv.Quote(id)
-		}
-		nodes = `
-  nodes(ids: [` + strings.Join(quoted, ", ") + `]) {
-    __typename
-    ... on IssueComment { id createdAt lastEditedAt author { __typename login } }
-  }`
-	}
-	timeline := ""
-	if promotion {
-		timeline = promotionTimelineFields
-	}
-	return `query($owner: String!, $repo: String!, $number: Int!) {
-  viewer { __typename login }
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      ` + eligibilityPRFields + `
-      comments(last: 1) { totalCount nodes { id } }
-      timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 1) {
-        filteredCount
-        nodes { __typename ... on LabeledEvent { id } ... on UnlabeledEvent { id } }
-      }
-      ` + timeline + `
-    }
-  }` + nodes + `
-}`
 }
 
 type closingNode struct {

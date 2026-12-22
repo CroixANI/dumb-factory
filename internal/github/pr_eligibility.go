@@ -51,35 +51,6 @@ func (e PREligibilityEvidence) HasLabel(label string) bool {
 	return false
 }
 
-const eligibilityPRFields = `number url state isDraft baseRefName baseRefOid headRefName headRefOid isCrossRepository
-      headRepository { nameWithOwner }
-      author { __typename login }
-      mergeable
-      labels(first: 100) {
-        totalCount
-        pageInfo { hasNextPage }
-        nodes { name }
-      }
-      reviewRequests(first: 100) {
-        totalCount
-        pageInfo { hasNextPage }
-        nodes { requestedReviewer { __typename ... on User { login } ... on Bot { login } ... on Mannequin { login } ... on Team { slug } } }
-      }
-      latestOpinionatedReviews(first: 100) {
-        totalCount
-        pageInfo { hasNextPage }
-        nodes { state author { __typename login } }
-      }`
-
-const eligibilityQuery = `query($owner: String!, $repo: String!, $number: Int!) {
-  viewer { __typename login }
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      ` + eligibilityPRFields + `
-    }
-  }
-}`
-
 type eligibilityNode struct {
 	Number            *int    `json:"number"`
 	URL               *string `json:"url"`

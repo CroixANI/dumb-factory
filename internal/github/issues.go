@@ -66,32 +66,6 @@ func (c *Client) OpenIssues(ctx context.Context, owner, repo string) ([]Issue, e
 	return c.listRepoIssues(ctx, owner, repo, "state=open")
 }
 
-const openPRsQuery = `query($owner: String!, $repo: String!, $endCursor: String) {
-  repository(owner: $owner, name: $repo) {
-    pullRequests(states: OPEN, first: 50, after: $endCursor) {
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number url body headRefName
-        closingIssuesReferences(first: 50) {
-          pageInfo { hasNextPage endCursor }
-          nodes { number repository { nameWithOwner } }
-        }
-      }
-    }
-  }
-}`
-
-const prClosingRefsQuery = `query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      closingIssuesReferences(first: 100, after: $endCursor) {
-        pageInfo { hasNextPage endCursor }
-        nodes { number repository { nameWithOwner } }
-      }
-    }
-  }
-}`
-
 type openPR struct {
 	Number                  int                      `json:"number"`
 	URL                     string                   `json:"url"`
@@ -398,14 +372,6 @@ func (c *Client) listRepoIssues(ctx context.Context, owner, repo, filter string)
 }
 
 func (c *Client) DispatchState(ctx context.Context, owner, repo string, number int) (int, bool, error) {
-	const query = `query($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    issue(number: $number) {
-      number state
-      timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { totalCount }
-    }
-  }
-}`
 	var data struct {
 		Repository struct {
 			Issue struct {
@@ -416,7 +382,7 @@ func (c *Client) DispatchState(ctx context.Context, owner, repo string, number i
 		}
 	}
 	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(number)}
-	if err := c.graphQLPage(ctx, query, vars, "", "timelineItems", &data); err != nil {
+	if err := c.graphQLPage(ctx, dispatchStateQuery, vars, "", "timelineItems", &data); err != nil {
 		return 0, false, err
 	}
 	issue := data.Repository.Issue

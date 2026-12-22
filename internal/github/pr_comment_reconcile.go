@@ -15,20 +15,6 @@ const PRWriteTimeTolerance = 5 * time.Second
 
 const commentScanLimit = 50
 
-const commentReconcileQuery = `query($owner:String!,$name:String!,$number:Int!){
-  viewer{login}
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      number url
-      repository{nameWithOwner}
-      comments(last:50){
-        totalCount
-        nodes{body createdAt lastEditedAt author{login}}
-      }
-    }
-  }
-}`
-
 func (c *Client) confirmCommentPosted(ctx context.Context, repo, prURL, body string, started, finished time.Time) (bool, error) {
 	urlRepo, number, err := ParsePRURL(prURL)
 	owner, name, repoErr := repoid.ParsePath(repo)

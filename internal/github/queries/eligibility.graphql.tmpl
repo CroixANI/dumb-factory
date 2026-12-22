@@ -1,0 +1,8 @@
+query($owner: String!, $repo: String!, $number: Int!) {
+  viewer { __typename login }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      {{template "eligibility-fields.graphql.tmpl"}}
+    }
+  }
+}

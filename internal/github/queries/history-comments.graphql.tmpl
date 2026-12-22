@@ -1,0 +1,13 @@
+query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+  viewer{login}
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      {{template "history-identity.graphql.tmpl"}}
+      comments(first:100,after:$endCursor){
+        totalCount
+        pageInfo{hasNextPage endCursor}
+        nodes{id body createdAt lastEditedAt author{__typename login}}
+      }
+    }
+  }
+}

@@ -14,22 +14,6 @@ import (
 
 const createdPRClockSkew = 2 * time.Minute
 
-const createdPRQuery = `query($owner:String!,$name:String!,$head:String!,$base:String!){
-  viewer{login}
-  repository(owner:$owner,name:$name){
-    pullRequests(states:OPEN,headRefName:$head,baseRefName:$base,first:2){
-      pageInfo{hasNextPage}
-      nodes{
-        number url state title body isDraft isCrossRepository
-        baseRefName headRefName headRefOid createdAt
-        author{login}
-        headRepository{nameWithOwner}
-        milestone{title}
-      }
-    }
-  }
-}`
-
 func (c *Client) ConfirmCreatedPR(ctx context.Context, req CreatePRRequest, headSHA string, started, finished time.Time) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

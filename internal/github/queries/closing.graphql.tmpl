@@ -1,0 +1,18 @@
+query($owner: String!, $repo: String!, $number: Int!) {
+  viewer { __typename login }
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      {{template "eligibility-fields.graphql.tmpl"}}
+      comments(last: 1) { totalCount nodes { id } }
+      timelineItems(itemTypes: [LABELED_EVENT, UNLABELED_EVENT], last: 1) {
+        filteredCount
+        nodes { __typename ... on LabeledEvent { id } ... on UnlabeledEvent { id } }
+      }
+      {{if .Promotion}}{{template "promotion-events.graphql.tmpl"}}{{end}}
+    }
+  }{{if .IDs}}
+  nodes(ids: [{{.IDs}}]) {
+    __typename
+    ... on IssueComment { id createdAt lastEditedAt author { __typename login } }
+  }{{end}}
+}
