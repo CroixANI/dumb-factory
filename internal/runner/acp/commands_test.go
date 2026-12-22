@@ -10,7 +10,12 @@ import (
 )
 
 func TestMain(m *testing.M) {
-	testcmd.Dispatch(runHeadless)
+	testcmd.Dispatch(func(c testcmd.Command) int {
+		if c.Mode == "session" {
+			return runSessionPeer(c)
+		}
+		return runHeadless(c)
+	})
 	os.Exit(m.Run())
 }
 

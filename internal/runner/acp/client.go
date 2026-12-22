@@ -15,7 +15,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"dumb-factory/internal/git"
 	"dumb-factory/internal/jsonwire"
 	"dumb-factory/internal/runner"
 )
@@ -65,104 +64,30 @@ func Run(parent context.Context, a Attempt, launch Launcher) error {
 }
 
 func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, report *Report) error {
-	if launch == nil {
-		return errors.New("missing ACP launcher")
+	if err := validateAssignment(a.Assignment); err != nil {
+		return err
 	}
-	if !filepath.IsAbs(a.Dir) || !git.IsCommitID(a.Head) || !git.IsCommitID(a.MergeBase) {
-		return errors.New("invalid ACP checkout")
-	}
-	if a.Assignment == "" || len(a.Assignment) > 16<<10 || !utf8.ValidString(a.Assignment) {
-		return errors.New("invalid ACP assignment")
-	}
-	if a.Server.Name == "" || !filepath.IsAbs(a.Server.Command) {
-		return errors.New("invalid ACP submission server")
-	}
-	if a.Server.Args == nil {
-		a.Server.Args = []string{}
-	}
-	if a.Server.Env == nil {
-		a.Server.Env = []EnvVar{}
-	}
-	ctx, cancel := context.WithTimeout(parent, 30*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, operationTimeout)
 	defer cancel()
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	report.Attempt.FailurePhase = "launch"
-	cmd, err := launch(ctx, a, "acp", "--sandbox")
-	if err != nil {
-		return fmt.Errorf("prepare ACP command: %w", err)
-	}
-	if cmd == nil {
-		return errors.New("missing ACP process")
-	}
-	input, err := cmd.StdinPipe()
+	s, err := openSession(ctx, a, launch, report)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = input.Close() }()
-	output, err := cmd.StdoutPipe()
-	if err != nil {
+	if err := s.prompt(ctx, a.Assignment, gate, report); err != nil {
+		_ = s.close()
 		return err
 	}
-	defer func() { _ = output.Close() }()
-	cmd.Stderr = nil
-	if err = cmd.Start(); err != nil {
-		return fmt.Errorf("start ACP: %w", err)
-	}
-	c := client{report: report, Attempt: a, gate: gate, input: input, frames: make(chan frame), ctx: ctx}
-	stopped := make(chan struct{})
-	readerDone := make(chan struct{})
-	go func() {
-		defer close(readerDone)
-		readFrames(output, c.frames, stopped)
-	}()
-	kill := func() {
-		_ = cmd.Process.Kill()
-		_ = input.Close()
-		_ = output.Close()
-	}
-	stopWatch := context.AfterFunc(ctx, func() {
-		timer := time.NewTimer(shutdown)
-		defer timer.Stop()
-		select {
-		case <-stopped:
-		case <-timer.C:
-			kill()
-		}
-	})
-	defer stopWatch()
-	turnErr := c.turn()
-	if turnErr == nil {
-		report.Attempt.FailurePhase = "shutdown"
-	}
-	timer := time.AfterFunc(shutdown, kill)
-	defer timer.Stop()
-	if turnErr != nil && c.session != "" {
-		err := c.send(object{"method": "session/cancel", "params": object{"sessionId": c.session}})
-		if err == nil && errors.Is(turnErr, errDenied) {
-			c.finishPermissions()
-		}
-	}
-	_ = input.Close()
-	if turnErr == nil {
-		f := <-c.frames
-		if !errors.Is(f.err, io.EOF) {
-			turnErr = errors.New("unexpected ACP output after end_turn")
-		}
-	}
-	close(stopped)
-	_ = output.Close()
-	<-readerDone
-	waitErr := cmd.Wait()
+	report.Attempt.FailurePhase = "shutdown"
+	err = s.close()
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	if turnErr != nil {
-		return turnErr
-	}
-	if waitErr != nil {
-		return fmt.Errorf("ACP shutdown: %w", waitErr)
+	return err
+}
+
+func validateAssignment(assignment string) error {
+	if assignment == "" || len(assignment) > 16<<10 || !utf8.ValidString(assignment) {
+		return errors.New("invalid ACP assignment")
 	}
 	return nil
 }
@@ -447,7 +372,7 @@ func (s settings) matches(want []configOption) bool {
 	return true
 }
 
-func (c *client) turn() error {
+func (c *client) handshake() error {
 	var init struct {
 		ProtocolVersion int
 		AgentInfo       struct{ Version string }
@@ -491,12 +416,16 @@ func (c *client) turn() error {
 	c.expected = want
 	c.report.Model = metricLabel(effective.value("model"))
 	c.report.Attempt.Effort = metricLabel(effective.value(want[2].ID))
+	return nil
+}
+
+func (c *client) turn(assignment string) error {
 	var result struct {
 		StopReason, TurnID string
 		Usage              usage
 		Cost               cost
 	}
-	if err := c.call("session/prompt", object{"sessionId": c.session, "prompt": []object{{"type": "text", "text": c.Assignment}}}, &result); err != nil {
+	if err := c.call("session/prompt", object{"sessionId": c.session, "prompt": []object{{"type": "text", "text": assignment}}}, &result); err != nil {
 		return err
 	}
 	c.report.usage(result.Usage)
