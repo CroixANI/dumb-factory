@@ -6,7 +6,7 @@ import (
 	"unicode"
 )
 
-func UniqueKeys(d *json.Decoder, caseInsensitive bool) bool {
+func UniqueKeys(d *json.Decoder, caseInsensitive bool, opaquePath ...string) bool {
 	t, err := d.Token()
 	if err != nil {
 		return false
@@ -19,6 +19,7 @@ func UniqueKeys(d *json.Decoder, caseInsensitive bool) bool {
 		seen = make(map[string]bool)
 	}
 	for d.More() {
+		var childPath []string
 		if seen != nil {
 			key, err := d.Token()
 			if err != nil {
@@ -35,8 +36,18 @@ func UniqueKeys(d *json.Decoder, caseInsensitive bool) bool {
 				return false
 			}
 			seen[name] = true
+			if len(opaquePath) != 0 && name == opaquePath[0] {
+				if len(opaquePath) == 1 {
+					var raw json.RawMessage
+					if err := d.Decode(&raw); err != nil {
+						return false
+					}
+					continue
+				}
+				childPath = opaquePath[1:]
+			}
 		}
-		if !UniqueKeys(d, caseInsensitive) {
+		if !UniqueKeys(d, caseInsensitive, childPath...) {
 			return false
 		}
 	}

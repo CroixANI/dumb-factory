@@ -17,6 +17,7 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.IntVar(&scope.Issue, "issue", 0, "issue number")
 	flags.StringVar(&scope.Run, "run", "", "host run ID")
 	flags.StringVar(&scope.Role, "role", "", "coder or reviewer")
+	flags.BoolVar(&scope.Edit, "edit", false, "host-managed coder edit result")
 	flags.IntVar(&scope.Round, "round", 0, "review round")
 	flags.StringVar(&scope.Base, "base", "", "review base revision")
 	flags.StringVar(&scope.Head, "head", "", "review head revision")
@@ -30,12 +31,12 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	publish, err := store.OpenAttemptPublisher(*dir, *id, scope)
+	endpoint, err := store.OpenSubmissionEndpoint(*dir, *id, scope)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "mcp: invalid or unavailable submission attempt")
 		return exitFailure
 	}
-	if err := mcp.Serve(stdin, stdout, scope.Role, publish); err != nil {
+	if err := mcp.Serve(stdin, stdout, endpoint); err != nil {
 		_, _ = fmt.Fprintln(stderr, "mcp:", err)
 		return exitFailure
 	}

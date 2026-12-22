@@ -24,7 +24,6 @@ const editTools = "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *)
 const deniedEditTools = "Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push *),Bash(git checkout *),Bash(git switch *),Bash(git reset *),Bash(git merge *)"
 
 type CoderResult struct {
-	files      []string
 	Status     string  `json:"status"`
 	PRUrl      *string `json:"prUrl"`
 	Branch     *string `json:"branch"`
@@ -37,6 +36,8 @@ type CoderResult struct {
 	DurationMS int64   `json:"-"`
 	LogFile    string  `json:"-"`
 	Metrics    Metrics `json:"-"`
+
+	Files []string `json:"-"`
 }
 
 type Coder interface {
@@ -193,14 +194,14 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	}
 
 	if commit != nil && resp.Status == "success" {
-		if resp.PRUrl != nil || resp.Branch == nil || *resp.Branch != branch || len(resp.files) == 0 {
+		if resp.PRUrl != nil || resp.Branch == nil || *resp.Branch != branch || len(resp.Files) == 0 {
 			return nil, errors.New("invalid coder edit handoff")
 		}
 		var title string
 		if resp.PRTitle != nil {
 			title = *resp.PRTitle
 		}
-		if err := commit(ctx, resp.files, title); err != nil {
+		if err := commit(ctx, resp.Files, title); err != nil {
 			return nil, fmt.Errorf("commit coder edits: %w", err)
 		}
 	}
@@ -259,7 +260,7 @@ func parseCoderOutput(raw []byte, edits bool) (*CoderResult, error) {
 		return nil, err
 	}
 	if edits && res.Status == "success" {
-		if err := json.Unmarshal(dec.payload["files"], &res.files); err != nil {
+		if err := json.Unmarshal(dec.payload["files"], &res.Files); err != nil {
 			return nil, fmt.Errorf("invalid edit file list: %w", err)
 		}
 	}

@@ -14,3 +14,19 @@ func TestUniqueKeysUnicodeFold(t *testing.T) {
 		}
 	}
 }
+
+func TestUniqueKeysOutsideToolArguments(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want bool
+	}{
+		{`{"params":{"arguments":{"file":1,"file":2}}}`, true},
+		{`{"params":{"arguments":{},"arguments":{}}}`, false},
+		{`{"params":{},"params":{"arguments":{}}}`, false},
+		{`{"params":{"meta":{"name":1,"name":2}}}`, false},
+	} {
+		if got := UniqueKeys(json.NewDecoder(strings.NewReader(tc.raw)), false, "params", "arguments"); got != tc.want {
+			t.Errorf("UniqueKeys(%s) = %t, want %t", tc.raw, got, tc.want)
+		}
+	}
+}

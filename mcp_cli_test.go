@@ -12,10 +12,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 )
@@ -189,4 +191,77 @@ func saturatedPipe(t *testing.T) *os.File {
 		t.Fatalf("expected backpressure: %v", err)
 	}
 	return w
+}
+
+func TestMCPEditEndpoint(t *testing.T) {
+	const params = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
+	const list = `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{` + params + `}}`
+	const callPrefix = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{` + params + `,"name":"submit_result"`
+	const call = callPrefix + `,"arguments":{"status":"success","branch":"work/edit","prUrl":null,"prTitle":null,"prBody":null,"summary":"done","files":["main.go"]}}}`
+	for _, tc := range []struct {
+		name       string
+		calls      []string
+		toolErrors []bool
+	}{
+		{"complete", []string{call}, []bool{false}},
+		{"duplicate key", []string{call, strings.Replace(call, `"status":`, `"status":"failed","status":`, 1)}, []bool{false, true}},
+		{"missing arguments", []string{callPrefix + "}}", call}, []bool{true, true}},
+		{"non-object arguments", []string{callPrefix + `,"arguments":[]}}`, call}, []bool{true, true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(root, store.DirPerm); err != nil {
+				t.Fatal(err)
+			}
+			scope := store.AttemptScope{Repository: "o/r", Issue: 1, Run: "run", Role: "coder", Edit: true}
+			attempt, err := store.NewAttempt(root, scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			args := []string{"--repo", "o/r", "--issue", "1", "--run", "run", "--role", "coder", "--edit",
+				"--attempt", attempt.ID(), "--attempt-dir", attempt.Dir()}
+			frames := append([]string{list}, tc.calls...)
+			var out, diagnostics bytes.Buffer
+			if code := runMCP(args, strings.NewReader(strings.Join(frames, "\n")+"\n"), &out, &diagnostics); code != exitOK {
+				t.Fatalf("mcp exited with %d: %s", code, &diagnostics)
+			}
+			var discovery struct {
+				Result struct {
+					Tools []struct {
+						Name        string
+						InputSchema json.RawMessage
+					}
+				}
+			}
+			decoder := json.NewDecoder(&out)
+			if err := decoder.Decode(&discovery); err != nil {
+				t.Fatal(err)
+			}
+			tools := discovery.Result.Tools
+			if len(tools) != 1 || tools[0].Name != "submit_result" || !bytes.Equal(tools[0].InputSchema, runner.EditSubmissionTool().InputSchema()) {
+				t.Fatal("wrong coder edit tool or schema")
+			}
+			for i, want := range tc.toolErrors {
+				var reply struct {
+					Result struct {
+						IsError *bool
+					}
+				}
+				if err := decoder.Decode(&reply); err != nil || reply.Result.IsError == nil || *reply.Result.IsError != want {
+					t.Fatalf("call %d: expected isError=%v, got %+v, %v", i+1, want, reply, err)
+				}
+			}
+			got, err := attempt.Consume()
+			if slices.Contains(tc.toolErrors, true) {
+				if err == nil || got.Coder != nil {
+					t.Fatal("accepted edits after ambiguous submission")
+				}
+			} else if err != nil || got.Coder == nil || !slices.Equal(got.Coder.Files, []string{"main.go"}) {
+				t.Fatalf("unexpected edit result %+v, %v", got.Coder, err)
+			}
+		})
+	}
 }

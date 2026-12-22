@@ -5,7 +5,7 @@ Each task is one PR. Add focused Go tests using offline peers and run all AGENTS
 ## 1. Runner foundations
 
 - [x] 1.1 Extract bounded ACP session and turn lifetimes. Test handshake, idle behavior, timeout, cancellation, child exit and unchanged read-only review.
-- [ ] 1.2 Bind the coder submit_result endpoint to one attempt. Test schema rejection, missing, duplicate, stale and late submissions independently of the transport.
+- [x] 1.2 Bind the coder submit_result endpoint to one attempt. Test schema rejection, missing, duplicate, stale and late submissions independently of the transport.
 
 ## 2. Coder adapter
 
