@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"dumb-factory/internal/atomicfile"
 	"dumb-factory/internal/runner"
 )
 
@@ -534,15 +535,12 @@ func (r *ReviewRecords) save(rec ReviewRecord, guardedDispatch bool) (ReviewReco
 }
 
 func createReviewRecord(path string, data []byte) error {
-	return writeFileAtomic(path, data, func(temp, target string) error {
-		if err := os.Link(temp, target); err != nil {
-			if errors.Is(err, os.ErrExist) {
-				return ErrReviewRecordStale
-			}
-			return err
+	return atomicfile.Write(path, data, func(temp, target string) error {
+		err := atomicfile.PublishNew(temp, target)
+		if errors.Is(err, os.ErrExist) {
+			return ErrReviewRecordStale
 		}
-		_ = os.Remove(temp)
-		return nil
+		return err
 	})
 }
 

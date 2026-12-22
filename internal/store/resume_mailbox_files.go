@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"dumb-factory/internal/atomicfile"
 )
 
 const maxResumeJSON = 1024
@@ -185,7 +187,7 @@ func (d resumeDir) write(ctx context.Context, name string, value any, replace bo
 	if err := d.check(); err != nil {
 		return err
 	}
-	return writeFileAtomic(filepath.Join(d.path, name), data, func(temp, target string) error {
+	return atomicfile.Write(filepath.Join(d.path, name), data, func(temp, target string) error {
 		if err := d.check(); err != nil {
 			return err
 		}
