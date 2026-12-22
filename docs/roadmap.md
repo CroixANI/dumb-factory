@@ -22,6 +22,7 @@ Only released features are available today. Later targets can move as we validat
 | 0.1.0 | Planned | Define workflows with agent roles, automated steps and human approval gates. |
 | 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. |
 | 0.2.0 | Planned | See available releases in the dashboard and install manually with SHA-256 verification. |
+| 0.2.1 | Planned | Run the factory continuously on Linux with an optional systemd user service. |
 <!-- public-roadmap:end -->
 
 The website can extract the table between the public-roadmap markers at build time from a pinned revision of this file. Keep the three columns stable. Localize by target and link back here. Update the table and technical plan in the same PR when priorities change. Promote a target to Released only after tagging it.
@@ -153,6 +154,12 @@ First aggregate cost and delivery time by issue, feature and release. Separate A
   - Show the running version, eligible version and GitHub release link in the static and live dashboards. Idle checks and `dumb-factory update --check` only report availability.
   - Keep `--version`, same-major release selection and optional stable release soaking (30 days by default, with hotfix detection).
   - Only an explicit `dumb-factory update` downloads and installs a binary after SHA-256 verification. Operators restart manually. No supervisor is required.
+
+### `release/0.2.1` — Optional systemd User Service
+- Provide a ready-to-use `dumb-factory.service` example for Linux operators who want unattended operation. Run as the repository owner with an explicit working directory, configuration path and access to the configured tools.
+- Document opt-in startup at boot, operation after logout, restart on failure, log inspection and removal. Verify that a deliberate stop leaves the service stopped.
+- Keep updates manual. Document how to stop the service, run `dumb-factory update` and start it again.
+- Keep direct CLI startup available on Linux, macOS and Windows. The factory never installs, enables or invokes systemd itself.
 
 ---
 
