@@ -21,9 +21,6 @@ func markerFor(kind ReviewMarkerKind) ReviewMarker {
 	return ReviewMarker{Repo: "Owner/Repo", PR: markerPR, HeadSHA: legacySHA(0), Round: 2, Kind: kind}
 }
 
-// markerPinnedKeys are the keys of markerFor spelled out, so they pin the
-// stored format: a change of the canonical encoding fails here before it
-// orphans markers that were already posted.
 var markerPinnedKeys = map[string]string{
 	"review":     "df:v1:review:22c8925f9f838e19eac55db06af6cd086b40153a91f2a8ac424cdbb750297459",
 	"escalation": "df:v1:escalation:3f73600e25cecb7ffd8ae7cca172fdf582c1ad804776f816511d17e473d148b2",
@@ -31,8 +28,6 @@ var markerPinnedKeys = map[string]string{
 
 func markerKeyFor(kind string) string { return markerPinnedKeys[kind] }
 
-// markerKeyOf is an independent statement of the canonical encoding: the
-// domain line, then every field of the identity as "<length>:<value>" lines.
 func markerKeyOf(kind, repo string, pr int, sha string, round int) string {
 	canonical := "dumb-factory review-effect key v1\n"
 	for _, f := range []string{kind, repo, fmt.Sprint(pr), sha, fmt.Sprint(round)} {
@@ -42,7 +37,6 @@ func markerKeyOf(kind, repo string, pr int, sha string, round int) string {
 	return "df:v1:" + kind + ":" + hex.EncodeToString(sum[:])
 }
 
-// markerBodyAt returns the marked body of one round of the standard marker.
 func markerBodyAt(t *testing.T, kind ReviewMarkerKind, round int) (ReviewMarker, string) {
 	t.Helper()
 	m := markerFor(kind)
@@ -134,9 +128,6 @@ func TestReviewMarkerKeyNormalizesRepositoryAndSHACase(t *testing.T) {
 	}
 }
 
-// TestReviewMarkerKeysNeverContainEachOther guards the substring search of
-// FindReviewMarker: no key may be a prefix, suffix or part of another, so the
-// lookup of round 1 cannot see round 10 and that of round 2 not round 20.
 func TestReviewMarkerKeysNeverContainEachOther(t *testing.T) {
 	var keys []string
 	for _, kind := range []ReviewMarkerKind{ReviewMarkerReview, ReviewMarkerEscalation} {
@@ -213,9 +204,6 @@ func TestReviewMarkerKeyRejectsUnboundContext(t *testing.T) {
 	}
 }
 
-// TestReviewMarkerRepositoryRulesMatchStoreAndGitHub keeps the marker's
-// repository check equal to the intersection of what the store can own and
-// what a GitHub pull request URL accepts.
 func TestReviewMarkerRepositoryRulesMatchStoreAndGitHub(t *testing.T) {
 	for _, repo := range []string{
 		"owner/repo", "o/r", "my-org/my_repo.v2", "a/b", "o_o/r", "owner/repo-", "owner/-repo", "owner/r..o",
@@ -227,8 +215,6 @@ func TestReviewMarkerRepositoryRulesMatchStoreAndGitHub(t *testing.T) {
 		owner, name, _ := strings.Cut(repo, "/")
 		_, storeErr := store.RepoDir("state", owner, name)
 		_, _, urlErr := github.ParsePRURL("https://github.com/" + repo + "/pull/1")
-		// The store lower-cases and trims; the marker lower-cases like it but
-		// never trims, so padded input is refused.
 		want := storeErr == nil && urlErr == nil && strings.TrimSpace(repo) == repo
 		_, err := ReviewMarker{Repo: repo, PR: 1, HeadSHA: legacySHA(0), Round: 1, Kind: ReviewMarkerReview}.Key()
 		if got := err == nil; got != want {
@@ -254,9 +240,6 @@ func TestReviewMarkerAcceptsLongestValidIdentity(t *testing.T) {
 		t.Fatalf("key has %d bytes, store allows %d", len(key), store.MaxReviewKeyBytes)
 	}
 
-	// A name with consecutive hyphens, which would end an HTML comment if it
-	// were written into the marker, is a valid repository and stays hidden in
-	// the hash.
 	hyphens := ReviewMarker{Repo: "owner/a--b--", PR: 1, HeadSHA: legacySHA(0), Round: 1, Kind: ReviewMarkerReview}
 	body, err := MarkReviewBody(markerVisible, hyphens)
 	if err != nil {
@@ -268,7 +251,6 @@ func TestReviewMarkerAcceptsLongestValidIdentity(t *testing.T) {
 }
 
 func TestReviewMarkerKeyFitsStoreEffect(t *testing.T) {
-	// The store accepts the key of the longest valid identity as an effect key.
 	owner, name := strings.Repeat("o", 39), strings.Repeat("a", 100)
 	m := ReviewMarker{
 		Repo: owner + "/" + name, PR: store.MaxReviewPR, HeadSHA: legacySHA(5),
@@ -310,7 +292,6 @@ func TestMarkReviewBodyKeepsVisibleFormat(t *testing.T) {
 			t.Fatal("the visible text is not an untouched prefix")
 		}
 	}
-	// A visible text without its final line feed gets exactly one separator.
 	got, err := MarkReviewBody(strings.TrimSuffix(markerVisible, "\n"), markerFor(ReviewMarkerReview))
 	if err != nil || got != markerVisible+"\n"+markerLine("review")+"\n" {
 		t.Fatalf("unterminated visible = %q, %v", got, err)
@@ -351,9 +332,6 @@ func TestMarkedBodyAppearsAsInvisibleHTMLComment(t *testing.T) {
 }
 
 func TestMarkedBodyIsNotALegacyRecord(t *testing.T) {
-	// A marked comment is a new-format record. The legacy parser compares
-	// bodies byte for byte, so it refuses one instead of guessing from it:
-	// legacy parsing never covers a PR that carries marked comments.
 	in := legacyInput(legacySHA(0), 3,
 		legacyComment(1, legacyFactory, markedBodyFor(t, 1)),
 		legacyComment(2, legacyFactory, legacyEscalationStopped(1, 3, legacyFixFailedText)))
@@ -438,9 +416,6 @@ func TestFindReviewMarkerAbsence(t *testing.T) {
 	}
 }
 
-// TestFindReviewMarkerRoundsDoNotCollide covers the rounds that share a
-// decimal prefix: a lookup for round 1 must neither see nor be disturbed by a
-// marker of round 10, and likewise 2 and 20, in both directions.
 func TestFindReviewMarkerRoundsDoNotCollide(t *testing.T) {
 	for _, pair := range [][2]int{{1, 10}, {1, 19}, {2, 20}, {10, 1}, {20, 2}, {19, 1}} {
 		short, long := pair[0], pair[1]
@@ -483,9 +458,6 @@ func TestFindReviewMarkerRoundsOfEveryNumberStayApart(t *testing.T) {
 }
 
 func TestFindReviewMarkerAbsenceIsOnlyTheCurrentSnapshot(t *testing.T) {
-	// Absence is a statement about the history that was read, not about the
-	// write: the same body reads as absent before it appears and as found
-	// after, so an absent result must never be taken as proof of "not sent".
 	m, body := markerBodyAt(t, ReviewMarkerReview, 2)
 	if _, err := FindReviewMarker(markerHistory(), markerTrusted, m, body); !errors.Is(err, ErrReviewMarkerAbsent) {
 		t.Fatalf("empty snapshot = %v, want absent", err)
@@ -544,8 +516,6 @@ func TestFindReviewMarkerAmbiguity(t *testing.T) {
 }
 
 func TestFindReviewMarkerAmbiguityBeatsAUniqueLookingMatch(t *testing.T) {
-	// One clean exact comment does not hide a later spoofed or edited
-	// copy: the host cannot tell which of them is its own write.
 	body := markedBody(t, ReviewMarkerReview)
 	h := markerHistory(markerComment(1, body), legacyComment(2, github.PRActor{Login: "mallory", Type: "User"}, body))
 	if _, err := FindReviewMarker(h, markerTrusted, markerFor(ReviewMarkerReview), body); !errors.Is(err, ErrReviewMarkerAmbiguous) {
@@ -595,8 +565,6 @@ func TestFindReviewMarkerRejectsWrongContext(t *testing.T) {
 	for name, actor := range trusted {
 		t.Run("trusted/"+name, func(t *testing.T) {
 			id, err := FindReviewMarker(good, actor, want, body)
-			// A viewer of another type simply does not own the comment; the
-			// other cases are refused before any comment is read.
 			switch name {
 			case "the viewer's type":
 				if !errors.Is(err, ErrReviewMarkerAmbiguous) {

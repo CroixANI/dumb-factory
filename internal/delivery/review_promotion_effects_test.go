@@ -34,9 +34,6 @@ func with(effects []store.ReviewEffect, more ...store.ReviewEffect) []store.Revi
 	return append(append([]store.ReviewEffect(nil), effects...), more...)
 }
 
-// promotionLoop is a recorded loop that may confirm its comments, on a fake
-// GitHub the test owns. comments are the confirmed effects of the round's
-// review comment, which only a marked loop records.
 type promotionLoop struct {
 	*recordedLoop
 	gh       *fakeGH
@@ -57,7 +54,6 @@ func newPromotionLoop(t *testing.T, marked bool, maxRounds int, rev *fakeReviewe
 	return p
 }
 
-// race scripts the Ready write and the reads after it.
 func (p *promotionLoop) race(applied bool, err error) *readyRace {
 	r := newReadyRace(p.gh, applied, err)
 	p.ready = r.ready
@@ -74,8 +70,6 @@ func (p *promotionLoop) assertQuiet(t *testing.T) {
 	}
 }
 
-// assertOneFixedWarning checks the single warning of the run: it names the
-// reason and nothing from the review, GitHub or the errors that were returned.
 func (p *promotionLoop) assertOneFixedWarning(t *testing.T, reason string) {
 	t.Helper()
 	text := p.warningText()
@@ -89,11 +83,6 @@ func (p *promotionLoop) assertOneFixedWarning(t *testing.T, reason string) {
 	}
 }
 
-// TestReviewApprovalAndReadyIntentAreSavedBeforePromotion follows an approval
-// to Ready: the approved phase and the pending Ready effect for the approved
-// head are stored right before the one Ready write, after the final head check,
-// the success confirms the effect before the record is retired, and the record
-// stays interim.
 func TestReviewApprovalAndReadyIntentAreSavedBeforePromotion(t *testing.T) {
 	for _, marked := range []bool{false, true} {
 		name := "comments untracked"
@@ -124,7 +113,6 @@ func TestReviewApprovalAndReadyIntentAreSavedBeforePromotion(t *testing.T) {
 				t.Errorf("local head checks before Ready = %d, want the round head and the two review checks", checksAtReady)
 			}
 
-			// Confirmed in the record before anything retires it.
 			final := p.load(t)
 			wantPhase(t, "after Ready", final, store.ReviewPhaseApproved, 1, head, "")
 			wantEffects(t, "after Ready", final, with(p.comments, readyEffect(1, head, store.ReviewEffectConfirmed))...)
@@ -141,10 +129,6 @@ func TestReviewApprovalAndReadyIntentAreSavedBeforePromotion(t *testing.T) {
 	}
 }
 
-// TestReviewReadyLostResponseIsConfirmedByTheExistingReconciliation covers a
-// Ready that GitHub applied while the response was lost: the one existing read
-// proves it, the effect is confirmed from that proof (no new read, no second
-// Ready) and the record is retired only afterwards.
 func TestReviewReadyLostResponseIsConfirmedByTheExistingReconciliation(t *testing.T) {
 	p := newPromotionLoop(t, true, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}})
 	race := p.race(true, errors.New("private-marker: connection reset"))
@@ -165,12 +149,6 @@ func TestReviewReadyLostResponseIsConfirmedByTheExistingReconciliation(t *testin
 	p.assertQuiet(t)
 }
 
-// TestReviewReadyThatStaysUnprovenKeepsTheIntentPending covers a Ready that
-// failed and that the one reconciliation read cannot prove (rejected write,
-// moved head, unreadable PR). The review ends exactly as before, the effect
-// stays pending in a retained record, the escalation comment and label that
-// follow are not recorded (their keys would be a second pending effect) and the
-// first failure warns once with fixed text.
 func TestReviewReadyThatStaysUnprovenKeepsTheIntentPending(t *testing.T) {
 	readErr := errors.New("gh pr view: timeout")
 	for _, tc := range []struct {
@@ -215,9 +193,6 @@ func TestReviewReadyThatStaysUnprovenKeepsTheIntentPending(t *testing.T) {
 	}
 }
 
-// TestReviewReadyEndedPRRetiresTheRecordWithoutWarning: a merge or closure seen
-// while reconciling the Ready write is a confirmed terminal outcome. The
-// pending intent is retired with the record and nothing warns.
 func TestReviewReadyEndedPRRetiresTheRecordWithoutWarning(t *testing.T) {
 	for _, tc := range []struct {
 		state string
@@ -240,9 +215,6 @@ func TestReviewReadyEndedPRRetiresTheRecordWithoutWarning(t *testing.T) {
 	}
 }
 
-// TestReviewReadyCancellationKeepsThePendingIntentQuietly: shutdown during the
-// write or during the reconciliation read leaves the intent pending, reads and
-// writes nothing more and does not warn.
 func TestReviewReadyCancellationKeepsThePendingIntentQuietly(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -275,13 +247,9 @@ func TestReviewReadyCancellationKeepsThePendingIntentQuietly(t *testing.T) {
 	}
 }
 
-// TestReviewApprovalIsNeverSavedForAHeadThatMovedOrWasRepaired: the approval
-// is stored only after the final head check, and an approval of the old head is
-// never carried to a repaired one.
 func TestReviewApprovalIsNeverSavedForAHeadThatMovedOrWasRepaired(t *testing.T) {
 	t.Run("head moved before Ready", func(t *testing.T) {
 		p := newPromotionLoop(t, true, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}})
-		// Checks: round head (1), after the review (2), before Ready (3).
 		p.gh.headFn = func(call int) (string, error) {
 			if call >= 2 {
 				return publishedSHA(5), nil
@@ -328,9 +296,6 @@ func TestReviewApprovalIsNeverSavedForAHeadThatMovedOrWasRepaired(t *testing.T) 
 	})
 }
 
-// TestReviewApprovalWithUnconfirmedCommentRecordsNoReady: a review comment that
-// could not be proven stops recording, so the approval and Ready are not
-// recorded and the promotion runs as before.
 func TestReviewApprovalWithUnconfirmedCommentRecordsNoReady(t *testing.T) {
 	p := newPromotionLoop(t, true, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}})
 	p.world.onPost = func(*commentWorld, int, string) (bool, error) { return false, errors.New("private-marker: lost") }
@@ -353,10 +318,6 @@ func TestReviewApprovalWithUnconfirmedCommentRecordsNoReady(t *testing.T) {
 	p.assertRetired(t)
 }
 
-// TestReviewApprovalStorageFailuresNeverChangeThePromotion injects failures
-// right before the approval intent and right before its confirmation. Ready is
-// still written exactly once, the outcome is unchanged and one fixed-text
-// warning is logged.
 func TestReviewApprovalStorageFailuresNeverChangeThePromotion(t *testing.T) {
 	breakStorage := map[string]func(t *testing.T, p *promotionLoop){
 		"ownership lost": func(t *testing.T, p *promotionLoop) {
@@ -379,7 +340,6 @@ func TestReviewApprovalStorageFailuresNeverChangeThePromotion(t *testing.T) {
 			p := newPromotionLoop(t, true, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}})
 			checkout := p.checkoutHead
 			p.checkoutHead = func(ctx context.Context, repo, workDir, branch string) (string, error) {
-				// The third check is the last one before the intent is saved.
 				if p.gh.verifies == 2 {
 					breakIt(t, p)
 				}
@@ -428,10 +388,6 @@ func TestReviewApprovalStorageFailuresNeverChangeThePromotion(t *testing.T) {
 	})
 }
 
-// TestReviewHandoffLabelIsRecordedAroundTheAttach follows the escalation of an
-// exhausted review: the intent to attach automation-stopped is saved after the
-// escalation guard passed and right before the one attach, and the success is
-// confirmed after it. The confirmation records only that the call succeeded.
 func TestReviewHandoffLabelIsRecordedAroundTheAttach(t *testing.T) {
 	for _, marked := range []bool{false, true} {
 		name := "comments untracked"
@@ -476,9 +432,6 @@ func TestReviewHandoffLabelIsRecordedAroundTheAttach(t *testing.T) {
 	}
 }
 
-// TestReviewHandoffLabelRefusedByTheGuardIsNotRecorded: when the escalation
-// guard refuses the label (a hold appeared), nothing is attached and no label
-// effect is saved.
 func TestReviewHandoffLabelRefusedByTheGuardIsNotRecorded(t *testing.T) {
 	p := newPromotionLoop(t, true, 1, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}})
 	holdAfterNote(p.reviewLoop)
@@ -494,17 +447,11 @@ func TestReviewHandoffLabelRefusedByTheGuardIsNotRecorded(t *testing.T) {
 	if rec.HeadSHA != head || len(p.gh.labels) != 0 || !p.writeFailed {
 		t.Errorf("head = %s, labels = %v, writeFailed = %v", rec.HeadSHA, p.gh.labels, p.writeFailed)
 	}
-	// The factory decided to stop and said why before a person put a hold on
-	// the PR. The record names no label of the factory, so the hold that is on
-	// GitHub is never mistaken for the factory's own handoff.
 	wantEscalation(t, "after the refusal", rec, store.ReviewEscalationHandoff, roundsExhausted)
 	wantCoverage(t, "after the refusal", rec, store.ReviewCoverageIntentsV1)
 	p.assertQuiet(t)
 }
 
-// TestReviewHandoffLabelFailuresKeepTheIntentPending: a failed or unknown attach
-// is never repeated and never proven, so the intent stays pending, the first
-// failure warns once with fixed text and the escalation ends as before.
 func TestReviewHandoffLabelFailuresKeepTheIntentPending(t *testing.T) {
 	p := newPromotionLoop(t, true, 1, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}})
 	p.gh.labelErr = errors.New("gh pr edit: HTTP 502 private-marker")
@@ -524,8 +471,6 @@ func TestReviewHandoffLabelFailuresKeepTheIntentPending(t *testing.T) {
 	p.assertOneFixedWarning(t, labelUnprovenAs)
 }
 
-// TestReviewHandoffLabelCancellationKeepsTheIntentQuietly: shutdown during the
-// attach reports cancellation as before and leaves the intent pending.
 func TestReviewHandoffLabelCancellationKeepsTheIntentQuietly(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -548,17 +493,12 @@ func TestReviewHandoffLabelCancellationKeepsTheIntentQuietly(t *testing.T) {
 	p.assertQuiet(t)
 }
 
-// TestReviewHandoffLabelStorageFailuresNeverChangeTheEscalation breaks storage
-// right before the label intent and right before its confirmation: the label is
-// attached once, the escalation ends as before and one fixed-text warning is
-// logged.
 func TestReviewHandoffLabelStorageFailuresNeverChangeTheEscalation(t *testing.T) {
 	t.Run("before the intent", func(t *testing.T) {
 		p := newPromotionLoop(t, true, 1, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}})
 		read := p.snapshot
 		released := false
 		p.snapshot = func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error) {
-			// The guard read right before the label follows the two posts.
 			if len(p.world.posts) == 2 && !released {
 				released = true
 				if err := p.lock.Release(); err != nil {
@@ -595,10 +535,6 @@ func TestReviewHandoffLabelStorageFailuresNeverChangeTheEscalation(t *testing.T)
 	})
 }
 
-// TestReviewHandoffLabelWithoutAVerifiedCheckpointIsNotRecorded: an escalation
-// before any verified round start, for a round the record has not reached, or
-// for a head a conflict repair superseded attaches the label as before and
-// records nothing about it.
 func TestReviewHandoffLabelWithoutAVerifiedCheckpointIsNotRecorded(t *testing.T) {
 	t.Run("before any round start", func(t *testing.T) {
 		p := newPromotionLoop(t, true, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}})
@@ -635,18 +571,11 @@ func TestReviewHandoffLabelWithoutAVerifiedCheckpointIsNotRecorded(t *testing.T)
 		if rec.Round != 1 || len(p.gh.labels) != 1 {
 			t.Errorf("round = %d, labels = %v", rec.Round, p.gh.labels)
 		}
-		// The plain escalation comment and the label went ahead without a
-		// record: one warning, and the record only lapsed.
 		p.assertOneFixedWarning(t, "a comment is posted without a record")
 		wantCoverage(t, "after the unrecorded handoff", rec, store.ReviewCoverageLapsed)
 	})
 }
 
-// TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow exercises the
-// checkpoint directly: a nil checkpoint does nothing, and neither an approval
-// nor a label is recorded without a verified record of the round at the head the
-// factory holds. A pending write of the record is never joined by another one,
-// a label is never recorded twice and a superseded head records nothing.
 func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 	head := publishedSHA(0)
 	t.Run("nil checkpoint", func(t *testing.T) {
@@ -678,8 +607,6 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 		if p.checkpoint.labelIntent(2, automationStoppedLabel) != nil {
 			t.Error("a label was recorded for a round the record has not reached")
 		}
-		// The label of a round the record has not reached goes ahead without a
-		// record, which the run reports once.
 		if p.warnings() != 1 || !strings.Contains(p.warningText(), "the label is attached without a record") || len(p.load(t).Effects) != 0 {
 			t.Errorf("warnings = %d, effects = %+v, want one warning and nothing recorded", p.warnings(), p.load(t).Effects)
 		}
@@ -703,7 +630,6 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 			if p.warnings() != 1 || !reflectEqualRecord(before, p.load(t)) {
 				t.Errorf("%s: warnings = %d or the record changed", tc.name, p.warnings())
 			}
-			// The Ready write is not tracked afterwards.
 			p.checkpoint.readyConfirmed()
 			if !reflectEqualRecord(before, p.load(t)) {
 				t.Errorf("%s: a Ready confirmation changed the record", tc.name)
@@ -756,7 +682,6 @@ func TestReviewPromotionIntentsRefuseWhatTheRecordDoesNotShow(t *testing.T) {
 		p.checkpoint.verdictReached(1, 3, head, "codex", "m1", approve())
 		p.checkpoint.observeHead(publishedSHA(1))
 		before := p.load(t)
-		// Ready would go ahead without an approval record: one warning, no record.
 		p.checkpoint.approvalIntent(1, head)
 		if p.checkpoint.labelIntent(1, automationStoppedLabel) != nil || p.warnings() != 1 || !reflectEqualRecord(before, p.load(t)) {
 			t.Errorf("a superseded head recorded something: warnings = %d", p.warnings())
@@ -768,8 +693,6 @@ func reflectEqualRecord(a, b store.ReviewRecord) bool {
 	return a.Revision == b.Revision && sameSteps(a, b)
 }
 
-// sameSteps compares what the record says happened, not how often it was saved:
-// a lapse rewrites the record without adding a step.
 func sameSteps(a, b store.ReviewRecord) bool {
 	return a.Phase == b.Phase && len(a.Effects) == len(b.Effects)
 }

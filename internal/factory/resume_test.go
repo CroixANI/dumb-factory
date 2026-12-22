@@ -460,8 +460,6 @@ func TestResumeReleasesSlotAndNeverReplaysRequestAfterLostReply(t *testing.T) {
 	}
 }
 
-// delayedResumeContext lets the parent report cancellation immediately while
-// callbacks used to cancel child contexts remain blocked.
 type delayedResumeContext struct {
 	context.Context
 	propagate <-chan struct{}
@@ -492,11 +490,11 @@ func TestResumeParentCancellationRejectsLateReservationAndDrainsAcceptedWorker(t
 		<-discover
 		return nil, nil
 	}
-	lateChecks := 0 // only used by the mailbox goroutine
+	lateChecks := 0
 	f.p.Resume.Watched = func(req store.ResumeRequest) bool {
 		if req.PR == 117 {
 			lateChecks++
-			if lateChecks == 2 { // Inside Resolve, before reserving the PR.
+			if lateChecks == 2 {
 				close(checkingLate)
 				<-checkWatched
 			}
@@ -535,8 +533,6 @@ func TestResumeParentCancellationRejectsLateReservationAndDrainsAcceptedWorker(t
 	late := f.submit(t, 117)
 	waitDone(t, checkingLate)
 
-	// Leave discovery blocked so it cannot drive shutdown. The mailbox must
-	// observe parent cancellation at the reservation boundary on its own.
 	f.stop()
 	finishWatched()
 	replyCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -548,8 +544,6 @@ func TestResumeParentCancellationRejectsLateReservationAndDrainsAcceptedWorker(t
 	waitDone(t, workerStopping)
 
 	finishDiscovery()
-	// Observe the mailbox withdrawal while the accepted worker still holds
-	// its PR. The pool must continue draining after admission has stopped.
 	ownerFile := filepath.Join(filepath.Dir(f.p.Resume.Owner.Path()), "resume-mailbox", "owner.json")
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()

@@ -23,7 +23,6 @@ const (
 	testSHA2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
-// openRecords acquires owner/repo under root and returns its record handle.
 func openRecords(t *testing.T, root, owner, repo string) (*RepoLock, *ReviewRecords) {
 	t.Helper()
 	l := mustAcquire(t, root, owner, repo)
@@ -182,7 +181,7 @@ func TestReviewRecordLegacyApprovalTransitions(t *testing.T) {
 			review.HeadSHA, review.Round, review.Phase = testSHA2, 2, ReviewPhaseReview
 			review.FixSHA, review.PreservedFixRef, review.Verdict, review.Effects = "", "", nil, nil
 			review.ResumeHandoff.LandedFix = &ReviewResumeLandedFix{ReviewedSHA: testSHA1, FixSHA: testSHA2, Preserved: true}
-			invalid(review) // The preserved push is still absent.
+			invalid(review)
 			push.Effects[0].State = ReviewEffectConfirmed
 			push = mustSave(t, records, push)
 			review.Revision = push.Revision
@@ -212,7 +211,7 @@ func TestReviewRecordLegacyApprovalTransitions(t *testing.T) {
 			verdict = mustSave(t, records, verdict)
 			confirmed := cloneReviewRecord(verdict)
 			confirmed.Effects[0].State, confirmed.Effects[0].CommentID = ReviewEffectConfirmed, "IC_3"
-			invalid(confirmed) // Absent may only advance through Pending.
+			invalid(confirmed)
 			pending, err := records.DispatchReviewComment(context.Background(), verdict, effect.Key, func() error { return nil }, func() {})
 			if err != nil {
 				t.Fatal(err)
@@ -424,8 +423,6 @@ func TestReviewRecordsRoundTripAndLayout(t *testing.T) {
 		t.Errorf("Load = %+v\nwant %+v", got, saved)
 	}
 
-	// The record lives next to the lock, apart from telemetry, with private
-	// permissions where the platform supports them.
 	path := recordFile(l, 7)
 	if want := filepath.Join(root, AppDirName, "o", "r", ReviewRecordsDirName, "pr-7.json"); path != want {
 		t.Fatalf("record path = %q, want %q", path, want)
@@ -442,7 +439,6 @@ func TestReviewRecordsRoundTripAndLayout(t *testing.T) {
 		}
 	}
 
-	// A later save advances the revision from the revision it was based on.
 	got.Phase = ReviewPhaseFix
 	got.Effects[0].State = ReviewEffectConfirmed
 	got.Effects[0].CommentID = "IC_kwDOabc123"
@@ -452,8 +448,6 @@ func TestReviewRecordsRoundTripAndLayout(t *testing.T) {
 	}
 }
 
-// TestReviewRecordJSONFields pins the stored field names. Nothing that could
-// hold raw agent output, a prompt or a credential may appear in a record.
 func TestReviewRecordJSONFields(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	rec := baseRecord(7)
@@ -524,9 +518,6 @@ func TestReviewRecordJSONFields(t *testing.T) {
 	}
 }
 
-// TestReviewRecordCrashBeforeComment follows the design row "valid verdict
-// stored, comment missing": the verdict and the structured findings survive an
-// owner restart together with the identity of the unconfirmed comment.
 func TestReviewRecordCrashBeforeComment(t *testing.T) {
 	root := t.TempDir()
 	l, recs := openRecords(t, root, "o", "r")
@@ -538,7 +529,6 @@ func TestReviewRecordCrashBeforeComment(t *testing.T) {
 	r.Effects = []ReviewEffect{{Key: key, Kind: ReviewEffectComment, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
 	want := mustSave(t, recs, r)
 
-	// The process dies here; the next owner finds the incomplete record.
 	if err := l.Release(); err != nil {
 		t.Fatal(err)
 	}
@@ -557,7 +547,6 @@ func TestReviewRecordCrashBeforeComment(t *testing.T) {
 		t.Fatalf("pending effect = %+v", e)
 	}
 
-	// Confirmation is a separate write.
 	got.Effects[0].State = ReviewEffectConfirmed
 	got.Effects[0].CommentID = "IC_9"
 	got.Phase = ReviewPhaseFix
@@ -714,7 +703,6 @@ func TestReviewRecordBoundsAndText(t *testing.T) {
 		rec := baseRecord(7)
 		rec.Phase = ReviewPhaseVerdict
 		v := &ReviewVerdict{Verdict: ReviewVerdictRequestChanges}
-		// Control characters expand to six bytes each when encoded.
 		for i := 0; i < MaxReviewFindings; i++ {
 			v.Findings = append(v.Findings, ReviewFinding{File: "a.go", Severity: "low", Comment: strings.Repeat("\x01", MaxReviewFindingBytes)})
 		}
@@ -859,7 +847,6 @@ func TestReviewRecordRevisionAndMonotonicity(t *testing.T) {
 		other := first
 		other.PR = 8
 		if _, err := recs.Save(other); !errors.Is(err, ErrReviewRecordStale) {
-			// Revision 1 for a PR that has no record is a stale write.
 			t.Fatalf("Save(other pr) = %v, want ErrReviewRecordStale", err)
 		}
 	})
@@ -929,8 +916,6 @@ func TestReviewRecordCorruptionFailsClosed(t *testing.T) {
 				t.Fatalf("damaged record reported as missing")
 			}
 
-			// A save never replaces what it cannot read, whatever revision it
-			// carries, and never rewrites the file.
 			rec := baseRecord(7)
 			if _, serr := recs.Save(rec); serr == nil {
 				t.Fatal("Save replaced an unreadable record")
@@ -1032,7 +1017,6 @@ func TestReviewRecordInterruptedWrites(t *testing.T) {
 	l, recs := openRecords(t, root, "o", "r")
 	first := mustSave(t, recs, baseRecord(7))
 
-	// A writer that dies after leaving a partial temporary file.
 	recs.write = func(path string, data []byte) error {
 		tmp := filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+".tmp-crash")
 		if err := os.WriteFile(tmp, data[:len(data)/2], FilePerm); err != nil {
@@ -1056,7 +1040,6 @@ func TestReviewRecordInterruptedWrites(t *testing.T) {
 		t.Fatalf("List = %v, %v; want only the record, never the temporary file", ids, err)
 	}
 
-	// The next owner sweeps what the dead one left behind.
 	if err := l.Release(); err != nil {
 		t.Fatal(err)
 	}
@@ -1075,7 +1058,6 @@ func TestReviewRecordInterruptedWrites(t *testing.T) {
 	if got, err := recs2.Load(7); err != nil || !reflect.DeepEqual(got, first) {
 		t.Fatalf("record after restart = %+v, %v", got, err)
 	}
-	// A save after the interruption starts from the stored revision.
 	mustSave(t, recs2, first)
 }
 
@@ -1120,7 +1102,6 @@ func TestReviewRecordRetire(t *testing.T) {
 			if _, err := os.Stat(recordFile(l, 7)); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("record file remains: %v", err)
 			}
-			// A repeated retirement after a crash is not an error.
 			if err := recs.Retire(7, outcome); err != nil {
 				t.Errorf("second Retire: %v", err)
 			}
@@ -1233,11 +1214,9 @@ func TestReviewRecordIsolation(t *testing.T) {
 	if got, err := b.Load(7); err != nil || got.Issue != 9 {
 		t.Fatalf("b: %+v, %v", got, err)
 	}
-	// A record never validates under another repository's handle.
 	if _, err := a.Save(rb); !errors.Is(err, ErrReviewRecordInvalid) {
 		t.Errorf("Save(foreign repository) = %v, want ErrReviewRecordInvalid", err)
 	}
-	// Copying a file between repositories is caught on load.
 	data, err := os.ReadFile(recordFile(lb, 7))
 	if err != nil {
 		t.Fatal(err)
@@ -1313,7 +1292,6 @@ func TestReviewRecordCountIsBounded(t *testing.T) {
 	if _, err := recs.Save(baseRecord(MaxReviewRecords + 1)); !errors.Is(err, ErrReviewRecordLimit) {
 		t.Fatalf("Save beyond the bound = %v, want ErrReviewRecordLimit", err)
 	}
-	// Existing records stay writable and retiring one frees a place.
 	got, err := recs.Load(1)
 	if err != nil {
 		t.Fatal(err)
@@ -1361,8 +1339,6 @@ func TestReviewRecordsRequireOwnership(t *testing.T) {
 	}
 	assertAll("after release")
 
-	// A new owner takes over: the old handle stays dead and cannot touch the
-	// new owner's records, even though the files are right there.
 	_, recs2 := openRecords(t, root, "o", "r")
 	assertAll("while another owner holds the lock")
 	got, err := recs2.Load(7)
@@ -1383,8 +1359,6 @@ func TestReviewRecordsContendedLockGivesNoHandle(t *testing.T) {
 	wantLocked(t, root, "O", "R")
 }
 
-// TestReleaseWaitsForInFlightWrite checks that ownership cannot end while a
-// write is on its way to disk, so no write lands after Release returned.
 func TestReleaseWaitsForInFlightWrite(t *testing.T) {
 	root := t.TempDir()
 	l, recs := openRecords(t, root, "o", "r")
@@ -1419,7 +1393,6 @@ func TestReleaseWaitsForInFlightWrite(t *testing.T) {
 		t.Fatalf("Release: %v", err)
 	}
 
-	// Ownership is really gone and the completed write is intact.
 	l2 := mustAcquire(t, root, "o", "r")
 	recs2, err := l2.ReviewRecords()
 	if err != nil {
@@ -1430,8 +1403,6 @@ func TestReleaseWaitsForInFlightWrite(t *testing.T) {
 	}
 }
 
-// TestRecordsOfDifferentPRsDoNotBlockEachOther checks that a slow write for
-// one PR stalls neither reads nor writes of another.
 func TestRecordsOfDifferentPRsDoNotBlockEachOther(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	mustSave(t, recs, baseRecord(2))
@@ -1566,9 +1537,6 @@ func TestReviewRecordRacingWritersOnePR(t *testing.T) {
 	}
 }
 
-// TestReviewRecordsAreNotTelemetry checks that telemetry recovery neither
-// reads nor disturbs the records, and the records do not live in a run
-// directory.
 func TestReviewRecordsAreNotTelemetry(t *testing.T) {
 	root := t.TempDir()
 	l, recs := openRecords(t, root, "o", "r")
@@ -1590,9 +1558,6 @@ func TestReviewRecordsAreNotTelemetry(t *testing.T) {
 	}
 }
 
-// TestReviewRecordEffectsNeverRegressInARound protects the dedupe evidence:
-// forgetting a confirmed comment or reverting it to pending would let a
-// retry publish it twice.
 func TestReviewRecordEffectsNeverRegressInARound(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	rec := baseRecord(7)
@@ -1625,13 +1590,11 @@ func TestReviewRecordEffectsNeverRegressInARound(t *testing.T) {
 		}
 	}
 
-	// Confirming the pending effect and adding a new one is fine.
 	next := cloneReviewRecord(saved)
 	next.Effects[1].State = ReviewEffectConfirmed
 	next.Effects = append(next.Effects, ReviewEffect{Key: "l", Kind: ReviewEffectLabel, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1, Target: "automation-stopped"})
 	second := mustSave(t, recs, next)
 
-	// A new round starts a new effect list.
 	second.Round = 2
 	second.Effects = nil
 	mustSave(t, recs, second)
@@ -1678,7 +1641,6 @@ func TestReviewRecordEffectRoundMustMatchRecord(t *testing.T) {
 	rec.Effects[0].Round = 2
 	mustSave(t, recs, rec)
 
-	// A stored record that names another round is damaged, not trusted.
 	data, err := os.ReadFile(recordFile(recs.lock, 7))
 	if err != nil {
 		t.Fatal(err)
@@ -1727,16 +1689,12 @@ func TestReviewRecordVerdictKeepsReviewerIdentity(t *testing.T) {
 			t.Errorf("%s: Save = %v, want ErrReviewRecordInvalid", name, err)
 		}
 	}
-	// The reviewer is optional: the comment falls back to "unknown".
 	plain := got
 	plain.Verdict = approval()
 	plain.Phase = ReviewPhaseApproved
 	mustSave(t, again, plain)
 }
 
-// TestReviewRecordsDirectoryReplacedAfterInit swaps the records directory
-// under a cached handle. A removed or replaced directory must never read as
-// "no record", and nothing may be written into or through the replacement.
 func TestReviewRecordsDirectoryReplacedAfterInit(t *testing.T) {
 	swaps := map[string]func(t *testing.T, dir string){
 		"removed": func(t *testing.T, dir string) {
@@ -1817,9 +1775,6 @@ func TestReviewRecordsDirectoryReplacedAfterInit(t *testing.T) {
 	}
 }
 
-// TestReviewRecordRevisionCounterDoesNotWrap stores the largest revision: the
-// record stays readable, but a save would wrap the counter to zero, so it is
-// refused and the file is untouched.
 func TestReviewRecordRevisionCounterDoesNotWrap(t *testing.T) {
 	l, recs := openRecords(t, t.TempDir(), "o", "r")
 	mustSave(t, recs, baseRecord(7))
@@ -1848,9 +1803,6 @@ func TestReviewRecordRevisionCounterDoesNotWrap(t *testing.T) {
 	}
 }
 
-// TestReviewRecordLimitCountsAPRWrittenButStillReserved checks that a PR whose
-// file is already on disk but whose reservation is not yet released is
-// counted once, so it cannot make the last free place look taken.
 func TestReviewRecordLimitCountsAPRWrittenButStillReserved(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	for pr := 1; pr <= MaxReviewRecords-2; pr++ {
@@ -1861,7 +1813,6 @@ func TestReviewRecordLimitCountsAPRWrittenButStillReserved(t *testing.T) {
 	proceed := make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(proceed) }) }
-	// Runs before the lock's own cleanup, so a failing test cannot hang in Release.
 	t.Cleanup(unblock)
 	recs.write = func(path string, data []byte) error {
 		err := WriteFileAtomic(path, data)
@@ -1878,8 +1829,6 @@ func TestReviewRecordLimitCountsAPRWrittenButStillReserved(t *testing.T) {
 	}()
 	<-written
 
-	// MaxReviewRecords-1 records exist, one of them still reserved: one place
-	// is free.
 	if _, err := recs.Save(baseRecord(slow + 1)); err != nil {
 		t.Fatalf("Save into the last free place: %v", err)
 	}
@@ -1896,8 +1845,6 @@ func TestReviewRecordLimitCountsAPRWrittenButStillReserved(t *testing.T) {
 	}
 }
 
-// TestReviewRecordAbsentEffectAllowsRetry follows a rejected push: the intent
-// is proven not applied, the round retries the same key and confirms it.
 func TestReviewRecordAbsentEffectAllowsRetry(t *testing.T) {
 	root := t.TempDir()
 	l, recs := openRecords(t, root, "o", "r")
@@ -1909,11 +1856,9 @@ func TestReviewRecordAbsentEffectAllowsRetry(t *testing.T) {
 	rec.Effects = []ReviewEffect{push}
 	cur := mustSave(t, recs, rec)
 
-	// Definitive evidence: the push was rejected.
 	cur.Effects[0].State = ReviewEffectAbsent
 	cur = mustSave(t, recs, cur)
 
-	// It stays absent across a restart and keeps its identity.
 	if err := l.Release(); err != nil {
 		t.Fatal(err)
 	}
@@ -1926,11 +1871,9 @@ func TestReviewRecordAbsentEffectAllowsRetry(t *testing.T) {
 		t.Fatalf("effect after restart = %+v", e)
 	}
 
-	// An absent effect is not pending, so another intent may start beside it.
 	other := cloneReviewRecord(cur)
 	other.Effects = append(other.Effects, ReviewEffect{Key: "label", Kind: ReviewEffectLabel, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1, Target: "automation-stopped"})
 	other = mustSave(t, recs, other)
-	// Still one pending at most.
 	two := cloneReviewRecord(other)
 	two.Effects[0].State = ReviewEffectPending
 	if _, err := recs.Save(two); !errors.Is(err, ErrReviewRecordInvalid) {
@@ -1939,7 +1882,6 @@ func TestReviewRecordAbsentEffectAllowsRetry(t *testing.T) {
 	other.Effects[1].State = ReviewEffectConfirmed
 	cur = mustSave(t, recs, other)
 
-	// The same key may retry as pending, and then confirm.
 	retry := cloneReviewRecord(cur)
 	retry.Effects[0].State = ReviewEffectPending
 	retry = mustSave(t, recs, retry)
@@ -1972,8 +1914,6 @@ func TestReviewRecordAbsentEffectRules(t *testing.T) {
 		}
 	}
 
-	// Absent comments are valid without a comment ID; a pending effect may
-	// be proven absent; absent never counts toward the pending limit.
 	next := cloneReviewRecord(saved)
 	next.Effects = append(next.Effects,
 		ReviewEffect{Key: "a", Kind: ReviewEffectComment, State: ReviewEffectAbsent, Round: 1, HeadSHA: testSHA1},
@@ -1983,9 +1923,6 @@ func TestReviewRecordAbsentEffectRules(t *testing.T) {
 	mustSave(t, recs, next)
 }
 
-// TestReviewRecordIdentityDamageIsNotForeign checks that a record lacking
-// identity is damage, which a confirmed outcome may retire, while any
-// positive sign of another repository or PR keeps it foreign and untouched.
 func TestReviewRecordIdentityDamageIsNotForeign(t *testing.T) {
 	fixture := func() []byte {
 		_, recs := openRecords(t, t.TempDir(), "o", "r")
@@ -2099,9 +2036,6 @@ func TestReviewRecordInterimRecordsAreNeverComplete(t *testing.T) {
 func TestReviewRecordInterimRules(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 
-	// An interim record may name its label and Ready effects, but a Ready
-	// effect only belongs to the approved phase and a label effect names its
-	// label. They never make the record a candidate: that needs coverage.
 	rec := baseRecord(7)
 	rec.Interim = true
 	rec.Effects = []ReviewEffect{{Key: "k", Kind: ReviewEffectReady, State: ReviewEffectPending, Round: 1, HeadSHA: testSHA1}}
@@ -2131,8 +2065,6 @@ func TestReviewRecordInterimRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The approved phase and a pending Ready effect are valid interim records,
-	// and the approval still needs an approve verdict.
 	rec = baseRecord(7)
 	rec.Interim = true
 	rec.Phase = ReviewPhaseApproved
@@ -2153,8 +2085,6 @@ func TestReviewRecordInterimRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A fix start and a pending push of the fix commit are valid interim
-	// records, and still never a candidate.
 	rec = baseRecord(7)
 	rec.Interim = true
 	rec.Phase = ReviewPhaseFix
@@ -2171,7 +2101,6 @@ func TestReviewRecordInterimRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A review that started with the verdict phase is a valid interim record.
 	rec = baseRecord(7)
 	rec.Interim = true
 	rec = mustSave(t, recs, rec)
@@ -2179,7 +2108,6 @@ func TestReviewRecordInterimRules(t *testing.T) {
 	rec.Verdict = requestChanges()
 	mustSave(t, recs, rec)
 
-	// A stored interim record that names a label effect without a label is damaged.
 	data, err := os.ReadFile(recordFile(recs.lock, 7))
 	if err != nil {
 		t.Fatal(err)

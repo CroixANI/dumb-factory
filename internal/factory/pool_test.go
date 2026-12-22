@@ -17,8 +17,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// fakeGitHub serves a fixed list of open issues honoring exclude and limit,
-// and records every exclude set passed to fetchIssues.
 type fakeGitHub struct {
 	mu        sync.Mutex
 	issues    []int
@@ -64,7 +62,6 @@ func (f *fakeGitHub) fetchIssues(_ context.Context, exclude map[int]bool, limit 
 	return out, nil
 }
 
-// closeIssue removes n from the open issues (as a merged PR would).
 func (f *fakeGitHub) closeIssue(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -117,10 +114,8 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// logText returns the captured log output.
 func logText(b *syncBuffer) string { return strings.Join(b.lines(), "\n") }
 
-// syncBuffer is a goroutine-safe log sink.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -150,7 +145,7 @@ func TestPoolBoundedConcurrentDispatch(t *testing.T) {
 	var (
 		cur, maxSeen atomic.Int32
 		mu           sync.Mutex
-		processed    = map[int]int{} // issue -> slot
+		processed    = map[int]int{}
 	)
 	release := make(chan struct{})
 	started := make(chan int, 3)
@@ -172,7 +167,7 @@ func TestPoolBoundedConcurrentDispatch(t *testing.T) {
 		started <- issue.Number
 		select {
 		case <-release:
-			gh.closeIssue(issue.Number) // PR merged
+			gh.closeIssue(issue.Number)
 		case <-ctx.Done():
 		}
 		cur.Add(-1)
@@ -190,7 +185,6 @@ func TestPoolBoundedConcurrentDispatch(t *testing.T) {
 	case <-time.After(50 * time.Millisecond):
 	}
 
-	// Free one slot: #12 should be dispatched into it.
 	release <- struct{}{}
 	if n := <-started; n != 12 {
 		t.Fatalf("expected #12 next, got #%d", n)
@@ -228,7 +222,7 @@ func TestPoolOnceBatch(t *testing.T) {
 		ran = append(ran, issue.Number)
 		mu.Unlock()
 		if issue.Number == 2 {
-			return WorkFailed // a failure must not trigger a retry
+			return WorkFailed
 		}
 		return WorkMerged
 	})
@@ -248,7 +242,7 @@ func TestPoolOnceNoWorkableIssues(t *testing.T) {
 		t.Error("worker must not run")
 		return WorkMerged
 	})
-	p.Poll = time.Hour // must not sleep
+	p.Poll = time.Hour
 	waitDone(t, runPool(context.Background(), t, p))
 }
 
@@ -273,7 +267,6 @@ func TestPoolFailureCooldownDoesNotDisruptSibling(t *testing.T) {
 		case <-failedDone:
 		case <-ctx.Done():
 		}
-		// Sibling keeps running after #10 fails.
 		time.Sleep(30 * time.Millisecond)
 		siblingCanceled <- ctx.Err() != nil
 		<-ctx.Done()
@@ -286,8 +279,6 @@ func TestPoolFailureCooldownDoesNotDisruptSibling(t *testing.T) {
 	if canceled := <-siblingCanceled; canceled {
 		t.Fatal("sibling slot was canceled by #10's failure")
 	}
-	// After the failure the coordinator refetches immediately with #10 on
-	// cooldown and #11 still active.
 	deadline := time.Now().Add(2 * time.Second)
 	var excl map[int]bool
 	for time.Now().Before(deadline) {
@@ -330,7 +321,6 @@ func TestPoolCooldownExpires(t *testing.T) {
 	p.Now = func() time.Time { return time.Unix(0, nowNanos.Load()) }
 	done := runPool(ctx, t, p)
 
-	// While the fake clock is frozen #10 stays on cooldown.
 	time.Sleep(50 * time.Millisecond)
 	if runs.Load() != 1 {
 		t.Fatalf("#10 ran %d times before cooldown expired", runs.Load())
@@ -411,8 +401,6 @@ func TestPoolGracefulCancellation(t *testing.T) {
 	}
 }
 
-// blockingDiscovery wraps the pool's fetches so that the selected one blocks
-// like a stalled gh query until its context is canceled.
 func blockingDiscovery(p *Pool, blockClaims bool, entered chan<- struct{}) {
 	claims, issues := p.FetchClaims, p.FetchIssues
 	stall := func(ctx context.Context) error {
@@ -437,8 +425,6 @@ func blockingDiscovery(p *Pool, blockClaims bool, entered chan<- struct{}) {
 	}
 }
 
-// TestPoolCancellationDuringDiscovery checks that shutdown during a stalled
-// GitHub query cancels it, dispatches nothing and skips idle reconciliation.
 func TestPoolCancellationDuringDiscovery(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
@@ -481,16 +467,13 @@ func TestPoolCancellationDuringDiscovery(t *testing.T) {
 	}
 }
 
-// TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled checks that shutdown while
-// one worker is active and a refill query is stalled dispatches nothing new
-// and waits for the active worker's cleanup before returning.
 func TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1}}
 	started := make(chan int, 4)
 	var cleaned atomic.Bool
 	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue) WorkResult {
 		started <- issue.Number
-		<-ctx.Done() // a stalled host command honors cancellation
+		<-ctx.Done()
 		cleaned.Store(true)
 		return WorkCanceled
 	})
@@ -501,8 +484,6 @@ func TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled(t *testing.T) {
 		if calls.Add(1) == 1 {
 			return issues(ctx, exclude, limit)
 		}
-		// The refill query for the free slot stalls until shutdown, then
-		// reports more work that must not be dispatched.
 		entered <- struct{}{}
 		<-ctx.Done()
 		return []github.Issue{{Number: 2}}, nil
@@ -528,8 +509,6 @@ func TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled(t *testing.T) {
 	}
 }
 
-// Keep the open list stale across a merge. The second slot stays occupied
-// while the first must advance past both a completed and an unverifiable issue.
 func TestPoolVerifiesDispatchAfterMerge(t *testing.T) {
 	for _, tc := range []struct {
 		name, state string
@@ -617,8 +596,6 @@ esac
 	}
 }
 
-// TestOnceNoFalseBackoff checks that --once never promises a retry: fetch
-// failures do not announce a backoff and failed workers get no cooldown.
 func TestOnceNoFalseBackoff(t *testing.T) {
 	cases := map[string]*fakeGitHub{
 		"claim fetch failure": {issues: []int{1}, claimErr: errors.New("gh down")},
@@ -650,21 +627,17 @@ func TestOnceNoFalseBackoff(t *testing.T) {
 	}
 }
 
-// TestContinuousModeStillAnnouncesBackoff checks that continuous mode keeps
-// announcing the scheduled retry on fetch failure.
 func TestContinuousModeStillAnnouncesBackoff(t *testing.T) {
 	gh := &fakeGitHub{claimErr: errors.New("gh down")}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) WorkResult { return WorkMerged })
 	buf, _ := capturePool(p)
-	// The backoff is logged right after the first failed claim fetch returns,
-	// so a second fetch proves the first failure was already logged.
 	retried := make(chan struct{})
 	var calls int
 	fetch := p.FetchClaims
 	p.FetchClaims = func(ctx context.Context) (map[int]string, error) {
-		calls++ // only the pool goroutine calls fetchClaims
+		calls++
 		if calls == 2 {
 			close(retried)
 		}
@@ -684,15 +657,11 @@ func TestContinuousModeStillAnnouncesBackoff(t *testing.T) {
 	if !strings.Contains(out, "backing off") {
 		t.Errorf("continuous mode lost backoff log:\n%s", out)
 	}
-	// Only a single batch reports; the caller logs the --once exit from it.
 	if res.Report != nil {
 		t.Errorf("continuous mode returned a --once report:\n%s", out)
 	}
 }
 
-// TestContinuousModeRetriesUnchanged checks that continuous mode still cools
-// down failed issues, never cools down escalated ones (their open Draft PR
-// claims them) and never reports a failure exit code on shutdown.
 func TestContinuousModeRetriesUnchanged(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -717,7 +686,7 @@ func TestContinuousModeRetriesUnchanged(t *testing.T) {
 			})
 			p.Poll = 20 * time.Millisecond
 			frozen := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-			p.Now = func() time.Time { return frozen } // a cooldown never expires
+			p.Now = func() time.Time { return frozen }
 
 			var res Result
 			done := make(chan struct{})
@@ -786,7 +755,7 @@ func TestPoolOnIdleChangeReevaluatesImmediately(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) WorkResult { return WorkMerged })
-	p.Poll = time.Hour // a sleep would hang the test
+	p.Poll = time.Hour
 	p.OnIdle = func(context.Context) IdleResult {
 		if calls.Add(1) == 3 {
 			cancel()
@@ -842,7 +811,6 @@ func TestHoldFailedIssuesUntilRestart(t *testing.T) {
 	})
 	p.HoldFailedIssues = true
 	p.OnIdle = func(context.Context) IdleResult { cancel(); return IdleResult{} }
-	// Advance beyond every ordinary cooldown on each discovery.
 	var tick atomic.Int64
 	p.Now = func() time.Time { return time.Unix(tick.Add(60), 0) }
 	waitDone(t, runPool(ctx, t, p))

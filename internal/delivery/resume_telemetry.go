@@ -35,8 +35,6 @@ func (t *Telemetry) beginResume(req store.ResumeRequest, p *PreparedResume, slot
 	return tr, event
 }
 
-// ResumeFailureReason reports a fixed code. Error messages may contain
-// findings, commands or local paths.
 func ResumeFailureReason(err error) string {
 	var refusal *ResumeRefusal
 	switch {

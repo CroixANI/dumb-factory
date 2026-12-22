@@ -1,4 +1,3 @@
-// Package jsonwire checks JSON used in local stdio protocols.
 package jsonwire
 
 import (
@@ -7,8 +6,6 @@ import (
 	"unicode"
 )
 
-// UniqueKeys walks a syntactically valid value before map decoding loses
-// duplicate keys. UseNumber also avoids rounding or limiting integer IDs.
 func UniqueKeys(d *json.Decoder, caseInsensitive bool) bool {
 	t, err := d.Token()
 	if err != nil {
@@ -47,7 +44,6 @@ func UniqueKeys(d *json.Decoder, caseInsensitive bool) bool {
 	return err == nil
 }
 
-// SimpleFold visits each member in increasing order and wraps to the minimum.
 func foldRune(r rune) rune {
 	for {
 		next := unicode.SimpleFold(r)

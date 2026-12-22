@@ -26,8 +26,6 @@ func snap(mergeable, state, head string) github.PRSnapshot {
 	}
 }
 
-// scriptedMonitor returns a monitor reading snapshots in order (the last one
-// repeats) and recording sleeps, reports and conflict calls.
 type scriptedMonitor struct {
 	snaps     []github.PRSnapshot
 	errs      []error
@@ -99,7 +97,6 @@ func TestMonitorRetriesUnknownAndErrorsWithoutRepair(t *testing.T) {
 }
 
 func TestMonitorTerminalStatesFirst(t *testing.T) {
-	// A closed PR that also reports a conflict is closed, not repaired.
 	s := &scriptedMonitor{snaps: []github.PRSnapshot{snap("CONFLICTING", "CLOSED", publishedSHA(0))}}
 	if got := s.monitor("").run(context.Background()); got != monitorClosed || s.conflicts != 0 {
 		t.Fatalf("outcome=%v conflicts=%d", got, s.conflicts)
@@ -277,7 +274,6 @@ func TestMonitorOutcomeMapping(t *testing.T) {
 	}
 }
 
-// TestPROutcomeValues pins the strings that telemetry and logs record.
 func TestPROutcomeValues(t *testing.T) {
 	for got, want := range map[PROutcome]string{PRMerged: "merged", PRClosed: "closed", PRCanceled: "canceled"} {
 		if string(got) != want {
@@ -286,7 +282,6 @@ func TestPROutcomeValues(t *testing.T) {
 	}
 }
 
-// adapterSnapshotJSON is the gh pr view payload of the test PR.
 func adapterSnapshotJSON(state, mergedAt, mergeable string) string {
 	return fmt.Sprintf(`{"number":9,"url":%q,"state":%q,"mergedAt":%q,"isDraft":false,"isCrossRepository":false,
 		"baseRefName":"main","headRefName":"feat/issue-7-x","headRefOid":%q,"headRepository":{"name":"r"},
@@ -294,10 +289,6 @@ func adapterSnapshotJSON(state, mergedAt, mergeable string) string {
 		testPRURL, state, mergedAt, publishedSHA(0), mergeable)
 }
 
-// TestMonitorWaitsThroughRealSnapshotAdapter drives the monitor with the
-// production github adapter over scripted gh output. A failed read and
-// unknown mergeability are retried with backoff, then each terminal
-// response ends the wait; mergedAt alone is enough to report a merge.
 func TestMonitorWaitsThroughRealSnapshotAdapter(t *testing.T) {
 	const mergedAt = "2026-12-16T00:00:00Z"
 	for _, tc := range []struct {
@@ -345,14 +336,11 @@ func TestMonitorWaitsThroughRealSnapshotAdapter(t *testing.T) {
 	}
 }
 
-// TestMonitorCancelsStalledSnapshotFetch checks that shutdown while the
-// production adapter's gh query is stalled cancels the query and stops the
-// wait as canceled instead of blocking.
 func TestMonitorCancelsStalledSnapshotFetch(t *testing.T) {
 	started := make(chan struct{})
 	client := github.NewClient(func(ctx context.Context, _ ...string) (string, error) {
 		close(started)
-		<-ctx.Done() // a stalled gh pr view only returns on cancellation
+		<-ctx.Done()
 		return "", ctx.Err()
 	})
 	s := &scriptedMonitor{}
@@ -422,8 +410,6 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		t.Fatalf("review did not bind the second round to the pushed fix: pushes=%v comments=%q", gh.pushes, gh.comments)
 	}
 
-	// A human removes the hold and promotes the Draft. Idle reconciliation
-	// uses a fresh repairer at the verified fix SHA.
 	published, _ := fakePublished(e, false, nil, "")
 	published.prepare = func(context.Context, int, string) (string, string, func(), error) {
 		return "/repair", e.head, func() {}, nil
@@ -470,8 +456,6 @@ func TestIssueReviewHandsOffRepairBudgetAndHead(t *testing.T) {
 		t.Fatalf("exhausted: result=%+v reports=%v", got, reports)
 	}
 
-	// An unrelated human push must not replace the known head, even if the
-	// next checkout would match the new snapshot.
 	e.head = publishedSHA(5)
 	if got := c.onIdle(ctx); got.Changed || !got.Failed || len(reports) != 2 || reports[1] != conflictUnsafe {
 		t.Fatalf("external head: result=%+v reports=%v", got, reports)
@@ -538,9 +522,6 @@ func TestSkippedRepairDoesNotExhaustBudgetAtReconciliation(t *testing.T) {
 	registry.release(s.URL)
 }
 
-// TestResolvePublishedConflictAfterApproval covers a Ready, approved PR that
-// becomes conflicting: it returns to Draft, the coder repairs, the host
-// pushes and the configured review runs again before Ready.
 func TestResolvePublishedConflictAfterApproval(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	gh := &fakeGH{}
@@ -568,10 +549,6 @@ func TestResolvePublishedConflictAfterApproval(t *testing.T) {
 	}
 }
 
-// TestResolvePublishedConflictReviewStoppedByPause checks how a repeated
-// review that stopped on a provider quota ends monitoring: a PR merged or
-// closed during the pause keeps its terminal state, and a quota stop
-// without waiting is not reported again.
 func TestResolvePublishedConflictReviewStoppedByPause(t *testing.T) {
 	cases := []struct {
 		name string
@@ -641,7 +618,7 @@ func TestResolvePublishedConflictDraftFailure(t *testing.T) {
 }
 
 func TestResolvePublishedConflictStaleGitHubConflict(t *testing.T) {
-	e := newRepairEnv(publishedSHA(0)) // local check is clean
+	e := newRepairEnv(publishedSHA(0))
 	action := resolvePublishedConflict(context.Background(), discardLogger(), e.repairer(testPRURL), true, nil, nil)
 	if action.stop || action.head != "" || len(e.coderPrompts) != 0 {
 		t.Fatalf("action=%+v coder=%d", action, len(e.coderPrompts))
@@ -661,7 +638,6 @@ func TestIssueAndArchiveBranches(t *testing.T) {
 	}
 }
 
-// fakePublished builds a publishedRepair around a repairEnv.
 func fakePublished(e *repairEnv, review bool, prepErr error, fetched string) (*publishedRepair, *[]string) {
 	var calls []string
 	p := &publishedRepair{
@@ -776,7 +752,7 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 		trackedPR(14, publishedSHA(0), needsHumanReviewLabel), trackedPR(15, publishedSHA(0)), trackedPR(16, publishedSHA(0)), trackedPR(17, publishedSHA(0), automationStoppedLabel),
 	}
 	registry := newPRRegistry()
-	registry.acquire(prs[5].URL) // #15 is watched by an active worker
+	registry.acquire(prs[5].URL)
 	var repaired, reported []string
 	c := &conflictReconciler{
 		repo: "o/r", logger: discardLogger(), registry: registry,
@@ -807,7 +783,6 @@ func TestConflictReconcilerResumesReadyPRs(t *testing.T) {
 		t.Fatal("registry not released after repair")
 	}
 
-	// The same head is not attempted twice.
 	repaired = nil
 	if res := c.onIdle(context.Background()); res.Changed || len(repaired) != 0 {
 		t.Fatalf("second pass repaired %v", repaired)
@@ -912,13 +887,10 @@ func TestConflictReconcilerPreservesFailureOnShutdown(t *testing.T) {
 	}
 }
 
-// TestMonitorAdoptsFirstHeadWithoutExpected covers archive monitoring (no
-// known head): the head seen on the first MERGEABLE poll is bound, so a
-// later external push followed by a conflict is escalated, not repaired.
 func TestMonitorAdoptsFirstHeadWithoutExpected(t *testing.T) {
 	s := &scriptedMonitor{snaps: []github.PRSnapshot{
 		snap("MERGEABLE", "OPEN", publishedSHA(0)),
-		snap("MERGEABLE", "OPEN", publishedSHA(7)), // external push
+		snap("MERGEABLE", "OPEN", publishedSHA(7)),
 		snap("CONFLICTING", "OPEN", publishedSHA(7)),
 	}}
 	m := s.monitor("")
@@ -933,9 +905,6 @@ func TestMonitorAdoptsFirstHeadWithoutExpected(t *testing.T) {
 	}
 }
 
-// TestPublishedRepairBudgetSpansConflictCycles covers repeated conflicts on
-// one PR: every pushed repair is followed by a newer conflicting main, and
-// the fourth cycle exhausts the shared budget instead of restarting it.
 func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	p, _ := fakePublished(e, false, nil, "")
@@ -957,7 +926,7 @@ func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 		if want := "attempt " + strconv.Itoa(cycle) + "/"; !strings.Contains(e.coderPrompts[cycle-1], want) {
 			t.Fatalf("cycle %d prompt lacks %q", cycle, want)
 		}
-		e.conflicts[e.head] = true // main advanced again
+		e.conflicts[e.head] = true
 	}
 	action, err := p.repair(context.Background(), archive(), state)
 	if err != nil || !action.stop || action.escalate != conflictRepairsExhausted {
@@ -968,8 +937,6 @@ func TestPublishedRepairBudgetSpansConflictCycles(t *testing.T) {
 	}
 }
 
-// TestResolvePublishedConflictVerifiesHeadBeforeDraft covers an external push
-// detected while main was fetched: the PR is not returned to Draft.
 func TestResolvePublishedConflictVerifiesHeadBeforeDraft(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.remoteHead = publishedSHA(5)
@@ -984,9 +951,6 @@ func TestResolvePublishedConflictVerifiesHeadBeforeDraft(t *testing.T) {
 	}
 }
 
-// TestConflictReconcilerRetriesStaleConflictOnSameHead covers a stale GitHub
-// conflict (clean local check, empty action) followed by a real conflict on
-// the same head: the second pass repairs it.
 func TestConflictReconcilerRetriesStaleConflictOnSameHead(t *testing.T) {
 	prs := []github.PullRequest{trackedPR(10, publishedSHA(0))}
 	calls := 0
@@ -999,7 +963,7 @@ func TestConflictReconcilerRetriesStaleConflictOnSameHead(t *testing.T) {
 		repair: func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error) {
 			calls++
 			if calls == 1 {
-				return conflictAction{}, nil // stale: local check clean
+				return conflictAction{}, nil
 			}
 			return conflictAction{head: publishedSHA(1)}, nil
 		},
@@ -1015,9 +979,6 @@ func TestConflictReconcilerRetriesStaleConflictOnSameHead(t *testing.T) {
 	}
 }
 
-// TestConflictReconcilerRereadsUnknownMergeability covers GitHub computing
-// mergeability lazily: UNKNOWN candidates are re-read with backoff before a
-// conflict is repaired, and stay deferred when the bound is reached.
 func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 	prs := []github.PullRequest{trackedPR(10, publishedSHA(0))}
 	reads := 0
@@ -1051,7 +1012,6 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 		t.Fatalf("sleeps = %v", sleeps)
 	}
 
-	// Mergeability that never settles is deferred without repair.
 	reads, repaired = 0, 0
 	results = []string{"UNKNOWN"}
 	c.attempted = nil
@@ -1059,7 +1019,6 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 		t.Fatalf("res=%+v repaired=%d reads=%d", res, repaired, reads)
 	}
 
-	// A PR that merges while re-reading stops the re-reads.
 	reads = 0
 	merged := idleSnapshot(prs[0], "UNKNOWN")
 	merged.State = "MERGED"

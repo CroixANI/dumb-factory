@@ -122,8 +122,6 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
   var body=document.body;
   if(!window.fetch||!window.DOMParser){return;}
   function pad(n){return n<10?"0"+n:""+n;}
-  // An expired countdown only says the attempt is due. Recovery is shown
-  // solely when the factory reports it in a refreshed snapshot.
   function tick(){
     var cs=document.querySelectorAll("[data-deadline]"),now=Date.now();
     for(var i=0;i<cs.length;i++){

@@ -11,18 +11,13 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// archive reuses an open archive PR for ms or creates one via the archive
-// coder, then waits for it to merge or close.
 func (m *Reconciler) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (delivery.PROutcome, error) {
-	// One run covers the archive coder, its conflict repairs and the merge
-	// wait, correlated through ctx.
 	tr := m.tele.BeginArchive(ms, changes)
 	outcome, err := m.archiveRun(tr.Context(ctx), tr, logger, ms, pr, changes, resume)
 	tr.Finish(outcome, err)
 	return outcome, err
 }
 
-// archiveRun archives changes and waits for the archive PR to merge.
 func (m *Reconciler) archiveRun(ctx context.Context, tr *delivery.ArchiveTrace, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (delivery.PROutcome, error) {
 	if pr.Number != 0 {
 		logger.Info("lifecycle: reusing open archive PR", "pr_url", pr.URL)
@@ -46,11 +41,6 @@ func (m *Reconciler) archiveRun(ctx context.Context, tr *delivery.ArchiveTrace, 
 	return outcome, nil
 }
 
-// archiveResume returns the post-pause recheck for ms. It refreshes the
-// Milestone eligibility, looks for an open archive PR and re-resolves the
-// referenced changes on a refreshed origin/main, adding new references to
-// *referenced so the final closure checks cover them. Transient failures are
-// retried after the poll interval so the retained worktree is not discarded.
 func (m *Reconciler) archiveResume(logger *slog.Logger, ms github.MilestoneInfo, referenced *[]string) delivery.ArchiveResumeFunc {
 	return func(ctx context.Context) (delivery.ArchiveResumePlan, error) {
 		for {
@@ -75,7 +65,6 @@ func (m *Reconciler) archiveResume(logger *slog.Logger, ms github.MilestoneInfo,
 	}
 }
 
-// resumePlan performs one post-pause recheck of ms for archiveResume.
 func (m *Reconciler) resumePlan(ctx context.Context, ms github.MilestoneInfo, referenced *[]string) (delivery.ArchiveResumePlan, error) {
 	fresh, issues, pr, err := m.refreshArchiveMilestone(ctx, ms, false)
 	if err != nil {
@@ -98,7 +87,6 @@ func (m *Reconciler) resumePlan(ctx context.Context, ms github.MilestoneInfo, re
 	return delivery.ArchiveResumePlan{Changes: active}, nil
 }
 
-// sleepCtx waits d or until ctx is done and returns ctx.Err() in that case.
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()

@@ -17,14 +17,10 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// exhaustedNote is the escalation comment of a review that used its last round.
 const exhaustedNote = "## Automated review — automation stopped (round 2/2)\n\n" +
 	"Automated review could not approve this pull request: the reviewer still requests changes after the final round.\n\n" +
 	"The PR remains a **Draft**. Resolve the cause before resuming automation (`automation-stopped`).\n"
 
-// runOrdinary runs a two-round review that ends in an escalation and returns the
-// fake GitHub it wrote to. withRecords adds a checkpoint without any comment
-// reads, which is what every loop had before comments were marked.
 func runOrdinary(t *testing.T, withRecords bool) *fakeGH {
 	t.Helper()
 	gh := &fakeGH{}
@@ -43,10 +39,6 @@ func runOrdinary(t *testing.T, withRecords bool) *fakeGH {
 	return gh
 }
 
-// TestReviewCommentsKeepTheirVisibleFormatWithoutCommentReads pins the
-// comments and the order of writes of an ordinary review. A loop without a
-// checkpoint, and one with a checkpoint but no comment reads, post exactly the
-// visible text and write in the same order.
 func TestReviewCommentsKeepTheirVisibleFormatWithoutCommentReads(t *testing.T) {
 	var want []string
 	for round := 1; round <= 2; round++ {
@@ -66,15 +58,11 @@ func TestReviewCommentsKeepTheirVisibleFormatWithoutCommentReads(t *testing.T) {
 			}
 		}
 	}
-	// A checkpoint reads the local fix commit once before each push.
 	if got := strings.Replace(strings.Join(recorded.actionLog, ","), "verify,push", "push", 1); got != strings.Join(plain.actionLog, ",") {
 		t.Errorf("writes differ:\nno checkpoint: %v\ncheckpoint:    %v", plain.actionLog, recorded.actionLog)
 	}
 }
 
-// TestReviewCheckpointWithoutCommentReadsRecordsNoCommentEffects pins the
-// records of a checkpoint that has no comment reads: no comment effect is ever
-// added, pending or confirmed. Only the label of the escalation is recorded.
 func TestReviewCheckpointWithoutCommentReadsRecordsNoCommentEffects(t *testing.T) {
 	rl := newRecordedLoop(t, 2, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}, successCoder(), &fakeGH{})
 	if got := rl.run(context.Background()); got != reviewEscalated {
@@ -83,16 +71,10 @@ func TestReviewCheckpointWithoutCommentReadsRecordsNoCommentEffects(t *testing.T
 	wantInterim(t, rl.load(t), store.ReviewPhaseVerdict, 2, 2, publishedSHA(1), labelEffect(2, publishedSHA(1), store.ReviewEffectConfirmed))
 }
 
-// commentWorld simulates the comments of pull request 9 and the two reads that
-// confirm them, on top of the fake GitHub of the review loop tests.
 type commentWorld struct {
-	gh     *fakeGH
-	viewer github.PRActor
-	// onPost runs for the n-th post before it is applied. It may add other
-	// comments to the history, and reports whether the post lands and which
-	// error the caller sees.
-	onPost func(w *commentWorld, n int, body string) (apply bool, err error)
-	// evidenceHook and historyHook run at the start of the matching read.
+	gh                        *fakeGH
+	viewer                    github.PRActor
+	onPost                    func(w *commentWorld, n int, body string) (apply bool, err error)
 	evidenceHook, historyHook func(ctx context.Context) error
 
 	posts                       []string
@@ -156,14 +138,11 @@ func (w *commentWorld) history(ctx context.Context, repo string, number int, hea
 	}, nil
 }
 
-// newMarkedLoop is a recorded loop whose checkpoint confirms its comments
-// against a commentWorld.
 func newMarkedLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCoder) (*recordedLoop, *commentWorld) {
 	t.Helper()
 	return newMarkedLoopOn(t, maxRounds, rev, coder, &fakeGH{})
 }
 
-// newMarkedLoopOn is newMarkedLoop on a caller-owned fake GitHub.
 func newMarkedLoopOn(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fakeCoder, gh *fakeGH) (*recordedLoop, *commentWorld) {
 	t.Helper()
 	rl := newRecordedLoop(t, maxRounds, rev, coder, gh)
@@ -209,10 +188,6 @@ func visibleReview(round, maxRounds, headIndex int, res *runner.ReviewResult) st
 	return formatReviewComment(round, maxRounds, "codex", "m1", publishedSHA(headIndex), res.Verdict, res.Summary, res.Comments)
 }
 
-// TestReviewCommentsAreRecordedPendingThenConfirmed follows two rounds that end
-// in an escalation: every comment carries its marker after the unchanged
-// visible text, its intent is stored before the post, its comment ID after one
-// read of the account and one of the history, and a new round starts clean.
 func TestReviewCommentsAreRecordedPendingThenConfirmed(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
 	rl, w := newMarkedLoop(t, 2, rev, successCoder())
@@ -265,9 +240,6 @@ func TestReviewCommentsAreRecordedPendingThenConfirmed(t *testing.T) {
 	}
 }
 
-// TestReviewCommentIsConfirmedBeforeReadyAndRecordRetired checks the approval
-// path: the confirmation exists when the PR is promoted, and Ready still
-// retires the record.
 func TestReviewCommentIsConfirmedBeforeReadyAndRecordRetired(t *testing.T) {
 	rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder())
 	var atReady store.ReviewRecord
@@ -287,11 +259,6 @@ func TestReviewCommentIsConfirmedBeforeReadyAndRecordRetired(t *testing.T) {
 	}
 }
 
-// TestReviewCommentThatCannotBeProvenStaysPendingAndStopsRecording covers
-// duplicate, spoofed, edited and invisible markers. The review continues as it
-// would without records, the comment is posted once, the intent stays pending,
-// no later comment is marked or read, and the first failure warns once without
-// quoting any comment.
 func TestReviewCommentThatCannotBeProvenStaysPendingAndStopsRecording(t *testing.T) {
 	bot := github.PRActor{Login: "factory-bot", Type: "Bot"}
 	for _, tc := range []struct {
@@ -360,9 +327,6 @@ func TestReviewCommentThatCannotBeProvenStaysPendingAndStopsRecording(t *testing
 	}
 }
 
-// TestReviewCommentCancellationKeepsIntentAndReadsNothing covers a shutdown
-// during the post, right after it and during the read: the review is canceled
-// as before, the intent stays pending and no warning reports the shutdown.
 func TestReviewCommentCancellationKeepsIntentAndReadsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -397,10 +361,6 @@ func TestReviewCommentCancellationKeepsIntentAndReadsNothing(t *testing.T) {
 	}
 }
 
-// TestReviewCommentLostResponseIsNeverRetried checks a write that landed while
-// its response was lost and not confirmed by CommentPR: one post, no read, the
-// intent stays pending, the review ends as it did before and later comments are
-// plain.
 func TestReviewCommentLostResponseIsNeverRetried(t *testing.T) {
 	rl, w := newMarkedLoop(t, 1, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder())
 	w.onPost = func(_ *commentWorld, n int, _ string) (bool, error) {
@@ -419,8 +379,6 @@ func TestReviewCommentLostResponseIsNeverRetried(t *testing.T) {
 	}
 }
 
-// TestReviewCommentStorageFailureWarnsOnceAndPostsOnce injects failures at the
-// intent, at the confirmation and before any intent.
 func TestReviewCommentStorageFailureWarnsOnceAndPostsOnce(t *testing.T) {
 	const lockLost = "the repository ownership lock is no longer held"
 	t.Run("intent cannot be saved", func(t *testing.T) {
@@ -428,7 +386,6 @@ func TestReviewCommentStorageFailureWarnsOnceAndPostsOnce(t *testing.T) {
 		snapshot := rl.snapshot
 		released := false
 		rl.snapshot = func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error) {
-			// The escalation check runs right before its intent is saved.
 			if len(w.posts) == 1 && !released {
 				released = true
 				if err := rl.lock.Release(); err != nil {
@@ -491,9 +448,6 @@ func mustKey(t *testing.T, m ReviewMarker) string {
 	return key
 }
 
-// TestReviewCommentWithMarkerTextIsPostedPlain checks that reviewer text that
-// could forge or embed a marker is never marked or tracked: the comment is
-// posted once as before and the checkpoint stops.
 func TestReviewCommentWithMarkerTextIsPostedPlain(t *testing.T) {
 	res := requestChanges()
 	res.Summary = "see <!-- dumb-factory:review-effect df:v1:review:" + strings.Repeat("0", 64) + " -->"
@@ -511,10 +465,6 @@ func TestReviewCommentWithMarkerTextIsPostedPlain(t *testing.T) {
 	}
 }
 
-// TestReviewCommentRepeatedRoundKeepsEffectsAndAddsNewHead checks a conflict
-// repair after approval: the same round restarts on the new head, the
-// confirmed comment of the old head stays in the record and the new head gets
-// its own comment.
 func TestReviewCommentRepeatedRoundKeepsEffectsAndAddsNewHead(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
 	rl, w := newMarkedLoop(t, 3, rev, successCoder())
@@ -559,8 +509,6 @@ func TestReviewCommentRepeatedRoundKeepsEffectsAndAddsNewHead(t *testing.T) {
 	rl.assertRetired(t)
 }
 
-// TestReviewCommentQuotaPauseKeepsOneIntent checks that a provider pause inside
-// a round neither adds nor repeats a comment effect.
 func TestReviewCommentQuotaPauseKeepsOneIntent(t *testing.T) {
 	rev := &fakeReviewer{
 		results: []*runner.ReviewResult{nil, nil, approve()},
@@ -584,10 +532,6 @@ func TestReviewCommentQuotaPauseKeepsOneIntent(t *testing.T) {
 	}
 }
 
-// TestReviewEscalationWithoutVerifiedHeadIsPostedPlain checks escalations for a
-// round whose head was never verified: before the first round start and for a
-// round the record has not reached. Neither is marked, read or recorded, and
-// the earlier confirmation stays untouched.
 func TestReviewEscalationWithoutVerifiedHeadIsPostedPlain(t *testing.T) {
 	t.Run("before any round start", func(t *testing.T) {
 		rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder())
@@ -604,8 +548,6 @@ func TestReviewEscalationWithoutVerifiedHeadIsPostedPlain(t *testing.T) {
 	})
 	t.Run("for a round the record has not reached", func(t *testing.T) {
 		rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}, successCoder())
-		// Round 1 verifies the head twice and reads the fix commit once; the
-		// head of round 2 cannot be read.
 		w.gh.headFn = func(call int) (string, error) {
 			switch {
 			case call >= 3:
@@ -625,7 +567,6 @@ func TestReviewEscalationWithoutVerifiedHeadIsPostedPlain(t *testing.T) {
 		rec := rl.load(t)
 		wantEffects(t, "after the escalation", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"),
 			pushEffect(1, publishedSHA(0), publishedSHA(1), store.ReviewEffectConfirmed))
-		// The escalation is written without a record, so the run says so.
 		if rec.Round != 1 || w.evidenceReads != 1 || w.historyReads != 1 || rl.warnings() != 1 {
 			t.Errorf("round = %d, reads = %d/%d, warnings = %d", rec.Round, w.evidenceReads, w.historyReads, rl.warnings())
 		}
@@ -633,10 +574,6 @@ func TestReviewEscalationWithoutVerifiedHeadIsPostedPlain(t *testing.T) {
 	})
 }
 
-// TestReviewCommentConfirmationRunsUnderOneChildDeadline checks that both
-// reads share one deadline derived from the host gh timeout (or the configured
-// one), that the post and the parent have none, and that exceeding it stops
-// tracking only: the review is not canceled and its result does not change.
 func TestReviewCommentConfirmationRunsUnderOneChildDeadline(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -692,8 +629,6 @@ func TestReviewCommentConfirmationRunsUnderOneChildDeadline(t *testing.T) {
 	})
 }
 
-// TestReviewCheckpointNeverMarksTwiceWithTheSameKey checks the guard against a
-// repeated identity: the second comment is plain and recording stops.
 func TestReviewCheckpointNeverMarksTwiceWithTheSameKey(t *testing.T) {
 	rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder())
 	cp := rl.checkpoint
@@ -716,11 +651,6 @@ func TestReviewCheckpointNeverMarksTwiceWithTheSameKey(t *testing.T) {
 	wantEffects(t, "after the repeat", rl.load(t), commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectConfirmed, "IC_1"))
 }
 
-// TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain follows
-// the loop path where a conflict repair invalidates an approval and the same
-// round escalates before its new verified start. The recorded head is the old,
-// superseded one, so the escalation is posted plain, read and recorded nowhere,
-// while the confirmation of the approval comment stays untouched.
 func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	rl, w := newMarkedLoop(t, 3, rev, successCoder())
@@ -728,7 +658,6 @@ func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testi
 	r := e.repairer(rl.prURL)
 	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
 		sha, err := w.gh.push(ctx, repo, workDir, branch, head, logger)
-		// From here the new head can no longer be verified locally.
 		w.gh.headFn = func(int) (string, error) { return "", errors.New("dirty checkout") }
 		return sha, err
 	}
@@ -759,11 +688,6 @@ func TestReviewEscalationAfterConflictRepairBeforeNewStartIsPostedPlain(t *testi
 	wantCoverage(t, "after the plain escalation", rec, store.ReviewCoverageLapsed)
 }
 
-// TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain covers the path
-// where one conflict gate pushes a repair (sha1) and then fails in the same
-// call, so the loop escalates before it ever repeats the round: the approval of
-// sha0 was confirmed, the factory head is now sha1 and the escalation must be
-// posted plain, without a read, leaving the original confirmation untouched.
 func TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	rl, w := newMarkedLoop(t, 3, rev, successCoder())
@@ -778,7 +702,6 @@ func TestReviewEscalationAfterRepairFailureInSameGateIsPostedPlain(t *testing.T)
 	checks := 0
 	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		checks++
-		// Clean before the review; conflicting after approval and again after the repair.
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks >= 2}, nil
 	}
 	e.draft, r.draft = true, true

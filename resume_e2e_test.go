@@ -73,9 +73,6 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 			t.Fatalf("startup resumed the Draft without operator intent: %v", calls)
 		}
 
-		// Interrupt the foreground process after GitHub has applied Ready but
-		// while gh is still holding the response. A new process must verify
-		// the pending effect and finish from the durable promotion journal.
 		writeResumeCLIFile(t, f.dir, "hold-ready-response", "", 0o600)
 		foreground := f.start("foreground", "resume", "--pr", "116")
 		f.waitForFix()
@@ -112,7 +109,6 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.run(exitFailure, "disposition=refused")
 		f.assertReady()
 		f.assertStopped()
-		// Only the previous continuous owner may run discovery or idle reconciliation.
 		after := f.operations("gh-operations")[ownerCalls:]
 		for _, kind := range []string{"discovery", "open-pulls"} {
 			if slices.Contains(after, kind) {
@@ -146,7 +142,6 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The production prompt builder reads the configured skills in the main checkout.
 	gittest.WriteFile(t, clone, "skill.md", "Use the issue and check the existing branch.\n")
 	gittest.WriteFile(t, clone, "review.md", "Review the checked-out change.\n")
 	f.main = gittest.CommitAll(t, clone, "Configure fixture skills")
@@ -168,8 +163,6 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 	for name, role := range map[string]string{"gh": "gh", "fake-developer": "developer", "fake-reviewer": "reviewer"} {
 		writeResumeCLIFile(t, bin, name, "#!/bin/sh\nexec \"$DF_TEST_BINARY\" -test.run=^TestResumeE2EExecutable$ -- "+role+" \"$@\"\n", 0o700)
 	}
-	// Keep the verified github.com URL while replacing SSH's network hop.
-	// Only these two commands can reach the real local Git server.
 	writeResumeCLIFile(t, dir, "local-ssh", `#!/bin/sh
 set -eu
 test "$#" = 2 && test "$1" = git@github.com
@@ -182,9 +175,6 @@ case "$2" in
 esac
 `, 0o700)
 	writeResumeCLIFile(t, remote, "hooks/post-receive", "#!/bin/sh\nexec /bin/cat >> \"$DF_RESUME_E2E/pushed-refs\"\n", 0o700)
-	// Exercise one discovery pass. Keep the next idle reconciliation outside
-	// the owner's 45s lifetime so it cannot race the independent 1s mailbox
-	// tick and legitimately reject the first resume as busy.
 	writeResumeCLIFile(t, dir, "config.json", `{
   "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":60,
   "coder":{"provider":"claude","binary":"fake-developer"},
@@ -230,7 +220,7 @@ esac
 
 func (f *resumeE2E) command(ctx context.Context, args ...string) *exec.Cmd {
 	args = append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", filepath.Join(f.dir, "config.json"), "--debug"}, args...)
-	cmd := exec.CommandContext(ctx, f.binary, args...) //nolint:gosec // re-executes the test binary
+	cmd := exec.CommandContext(ctx, f.binary, args...)
 	cmd.Dir, cmd.Env = f.checkout, f.env
 	cmd.Cancel = func() error { return cmd.Process.Signal(os.Interrupt) }
 	cmd.WaitDelay = 5 * time.Second
@@ -457,7 +447,7 @@ func (f *resumeE2E) assertTelemetry(request, head string) {
 	var accepted, outcomes []store.ResumeEvent
 	wantRuns := 1
 	if request == "" {
-		wantRuns = 2 // The interrupted run and its successful foreground retry.
+		wantRuns = 2
 	}
 	waitForResumeE2E(f.t, "resume telemetry", func() bool {
 		ids, err := f.store.RunIDs()

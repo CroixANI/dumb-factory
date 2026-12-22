@@ -24,7 +24,6 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 	if err != nil {
 		t.Skip("git not available")
 	}
-	// Simulate Git's environment in a hook with a disposable path.
 	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "inherited.git"))
 
 	const httpsOrigin = "https://github.com/o/r.git"
@@ -60,7 +59,7 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 			env := startupGitEnv(dir)
 			fixtureGit := func(args ...string) {
 				t.Helper()
-				cmd := exec.Command(gitPath, args...) //nolint:gosec // local fixture git
+				cmd := exec.Command(gitPath, args...)
 				cmd.Dir, cmd.Env = checkout, env
 				if out, err := cmd.CombinedOutput(); err != nil {
 					t.Fatalf("fixture git %s: %v\n%s", args[0], err, out)
@@ -112,7 +111,7 @@ esac
 			callsPath := filepath.Join(dir, "calls")
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
-			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$") //nolint:gosec // re-executes the test binary
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$")
 			cmd.Dir = cwd
 			cmd.Env = append(env,
 				"STARTUP_CONFIG="+filepath.Join(dir, "config.json"),
@@ -171,7 +170,6 @@ esac
 	}
 }
 
-// Isolate fixture and child Git commands from caller repositories and config.
 func startupGitEnv(ceiling string) []string {
 	var env []string
 	for _, entry := range os.Environ() {
@@ -189,7 +187,7 @@ func startupGitEnv(ceiling string) []string {
 
 func writeStartupStub(t *testing.T, dir, name, script string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil { //nolint:gosec // test stub must be executable
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -205,7 +203,6 @@ func TestStartupHelperProcess(t *testing.T) {
 	}
 	os.Args = []string{"dumb-factory", "--config", cfgPath, "--once", "--debug"}
 	code := run()
-	// Reacquire before exiting so OS cleanup cannot mask a missing Release.
 	lock, err := store.AcquireRepoLock(os.Getenv("XDG_STATE_HOME"), "o", "r")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "startup did not release ownership:", err)
@@ -244,7 +241,7 @@ exec /bin/sleep 5
 	writeStartupStub(t, dir, "claude", `echo claude >> "$STARTUP_CALLS"; exit 1`)
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$") //nolint:gosec // isolated helper process
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$")
 	cmd.Dir = dir
 	cmd.Env = append(startupGitEnv(dir),
 		"STARTUP_CONFIG="+filepath.Join(dir, "config.json"),

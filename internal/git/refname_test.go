@@ -24,9 +24,6 @@ func TestValidateBranchName(t *testing.T) {
 	}
 }
 
-// TestIsFullCommitSHAAcceptsUpperCase pins the casing distinction between
-// IsFullCommitSHA (GitHub may report upper-case digits) and IsCommitID (the
-// form git prints and the host compares).
 func TestIsFullCommitSHAAcceptsUpperCase(t *testing.T) {
 	for sha, want := range map[string]bool{
 		strings.Repeat("a", 40): true,

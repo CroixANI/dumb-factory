@@ -211,12 +211,10 @@ func TestRunResumeLegacy116RestartsEveryEffect(t *testing.T) {
 	if first.Target.Head != f.work.head || f.record().Effects[0].State != store.ReviewEffectPending || f.work.reviewer.calls != 0 {
 		t.Fatal("unconfirmed push advanced the bound target or dispatched review")
 	}
-	// If GitHub still shows the old head, that cannot settle the attempt.
 	f.gh.head = f.work.head
 	_, err := f.run(context.Background(), f.work.head)
 	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
 	f.gh.head = head
-	// A repeated request for the old head must not follow the remote by itself.
 	_, err = f.run(context.Background(), f.work.head)
 	wantAuthRefusal(t, err, ResumeRefusedHeadChanged)
 

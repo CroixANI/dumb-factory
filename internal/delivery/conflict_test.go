@@ -16,8 +16,6 @@ import (
 
 const testBaseSHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 
-// repairEnv is a scripted host for conflictRepairer: a local head, the
-// heads that conflict with main, failing checks and recorded writes.
 type repairEnv struct {
 	mu              sync.Mutex
 	head            string
@@ -35,13 +33,11 @@ type repairEnv struct {
 	coderStatus     string
 	coderBranch     string
 	coderErr        error
-	// coderErrs are returned by the first coder runs, one per run, before
-	// coderErr applies.
-	coderErrs    []error
-	coderPrompts []string
-	nextHead     func(n int) string
-	onCoder      func(ctx context.Context)
-	actions      []string
+	coderErrs       []error
+	coderPrompts    []string
+	nextHead        func(n int) string
+	onCoder         func(ctx context.Context)
+	actions         []string
 }
 
 func newRepairEnv(head string, conflicting ...string) *repairEnv {
@@ -126,7 +122,6 @@ func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 	return r
 }
 
-// repairCoder simulates the coder integrating main: it moves the local head.
 type repairCoder struct{ e *repairEnv }
 
 func (c repairCoder) Run(ctx context.Context, prompt, _ string) (*runner.CoderResult, error) {
@@ -217,7 +212,6 @@ func TestRepairerBeforePublicationDoesNotPush(t *testing.T) {
 }
 
 func TestRepairerRetryExhaustion(t *testing.T) {
-	// Main keeps conflicting after every resolution.
 	e := newRepairEnv(publishedSHA(0))
 	for i := 0; i <= maxConflictRepairs+1; i++ {
 		e.conflicts[publishedSHA(i)] = true
@@ -229,7 +223,6 @@ func TestRepairerRetryExhaustion(t *testing.T) {
 	if len(e.coderPrompts) != maxConflictRepairs || len(e.pushes) != maxConflictRepairs {
 		t.Fatalf("coder runs=%d pushes=%d, want %d", len(e.coderPrompts), len(e.pushes), maxConflictRepairs)
 	}
-	// The budget spans gates: a later gate cannot repair again.
 	e.head = publishedSHA(9)
 	e.conflicts[publishedSHA(9)] = true
 	if got := r.ensureClean(context.Background(), nil); got != gateFailed || len(e.coderPrompts) != maxConflictRepairs {
@@ -251,7 +244,6 @@ func TestRepairerCheckFailuresAreNotConflicts(t *testing.T) {
 		t.Fatalf("backoff = %v", e.sleeps)
 	}
 
-	// A transient failure is retried and then succeeds.
 	e2 := newRepairEnv(publishedSHA(0))
 	e2.checkErrs = 1
 	if got := e2.repairer("").ensureClean(context.Background(), nil); got != gateClean {
@@ -336,9 +328,6 @@ func TestRepairerBeforeRepairRunsOnce(t *testing.T) {
 	}
 }
 
-// TestReviewLoopConflictAfterApprovalRepeatsReview covers main advancing
-// while the reviewer approves: the approval is invalidated, the conflict is
-// repaired and pushed, and the new head is reviewed before Ready.
 func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
 	gh := &fakeGH{}
@@ -352,7 +341,6 @@ func TestReviewLoopConflictAfterApprovalRepeatsReview(t *testing.T) {
 	checks := 0
 	r.check = func(_ context.Context, _, _, head string) (git.MergeCheck, error) {
 		checks++
-		// Second check (before Ready) sees main advanced with a conflict.
 		return git.MergeCheck{BaseSHA: testBaseSHA, HeadSHA: head, Conflict: checks == 2}, nil
 	}
 	e.draft, r.draft = true, true

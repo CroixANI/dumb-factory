@@ -17,12 +17,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// These tests cross the two publication scenarios (Issue and archive) with a
-// PR supplied by the coder or created by the host, and with a base that is
-// clean or conflicts with the branch. They run the real checkout, merge-check
-// and resolution verification against local git repositories. Only GitHub
-// (gh), the origin URL check and the coder are stubbed.
-
 const (
 	matrixIssue     = 7
 	matrixMilestone = 5
@@ -55,25 +49,21 @@ func (c matrixCell) branch() string {
 	return "feat/issue-7-x"
 }
 
-// matrixEnv is one publication fixture.
 type matrixEnv struct {
 	t        *testing.T
 	cell     matrixCell
-	repo     string // primary checkout
-	remote   string // bare origin
-	dir      string // worktree holding the branch
+	repo     string
+	remote   string
+	dir      string
 	wm       *git.WorktreeManager
 	cfg      *config.Config
 	registry *prRegistry
 	logDir   string
-	gh       string // recorded gh invocations
-	pushes   string // recorded pushes
-	events   string // recorded repair prompts and comments
+	gh       string
+	pushes   string
+	events   string
 }
 
-// newMatrixEnv builds the repositories, stubs and worktree for cell. coder
-// selects the repair stub: "resolve" merges main and fixes the conflict,
-// "fail" exits with an error.
 func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *matrixEnv {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -99,7 +89,6 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 	gitFixture(t, repo, "add", "-A")
 	gitFixture(t, repo, "commit", "-q", "-m", "base")
 
-	// The branch work happens first so main can move past it.
 	gitFixture(t, repo, "checkout", "-q", "-b", "fixture/feature")
 	if cell.conflict {
 		writeFixture(t, repo, "shared.txt", "feature\n")
@@ -152,8 +141,6 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 			t.Fatal(err)
 		}
 	}
-	// The production identity check sees a GitHub origin; every other git
-	// command runs against the local repositories.
 	writeStub("git", `
 case "${3:-} ${4:-}" in
   "remote get-url") echo https://github.com/o/r.git ;;
@@ -200,7 +187,6 @@ printf '{"type":"result","subtype":"success","structured_output":{"status":"succ
 	}
 	gitFixture(t, e.dir, "checkout", "-q", "-b", cell.branch(), "fixture/feature")
 	if cell.supplied {
-		// The coder pushed the branch and opened PR #9 itself.
 		gitFixture(t, e.dir, "push", "-q", "origin", "HEAD:refs/heads/"+cell.branch())
 	}
 	return e
@@ -222,7 +208,6 @@ func (e *matrixEnv) read(path string) string {
 	return string(b)
 }
 
-// created returns the recorded `gh pr create` invocation, or "".
 func (e *matrixEnv) created() string {
 	for _, line := range strings.Split(e.read(e.gh), "\n") {
 		if strings.HasPrefix(line, "pr create ") {
@@ -243,8 +228,6 @@ func (e *matrixEnv) response() *runner.CoderResult {
 	return resp
 }
 
-// wantRepairState checks the repair budget and expected head carried to the
-// PR's next owner.
 func (e *matrixEnv) wantRepairState(pr string, repairs int, head string) {
 	e.t.Helper()
 	if !e.registry.watched(pr) {
@@ -265,7 +248,6 @@ func (e *matrixEnv) issue() *github.Issue {
 	return &github.Issue{Number: matrixIssue, Title: "[Task]: Do X", Milestone: &github.Milestone{Title: "release/1.0.0"}}
 }
 
-// publishIssue runs the Issue publication step.
 func (e *matrixEnv) publishIssue() (issuePublication, Result, bool) {
 	logger := discardLogger()
 	w := &issueWorker{cfg: e.cfg, repoRoot: e.repo, logDir: e.logDir, wm: e.wm, registry: e.registry, logger: logger}
@@ -275,7 +257,6 @@ func (e *matrixEnv) publishIssue() (issuePublication, Result, bool) {
 	return w.publishIssue(ctx, logger, e.issue(), "Workflow prompt", e.dir, coder, e.response())
 }
 
-// publishArchive runs the archive publication step.
 func (e *matrixEnv) publishArchive() (github.ArchivePR, string, error) {
 	logger := discardLogger()
 	a := &archiveRunner{cfg: e.cfg, repoRoot: e.repo, logDir: e.logDir, wm: e.wm, logger: logger, registry: e.registry}
@@ -297,9 +278,6 @@ func matrixCells() []matrixCell {
 	return cells
 }
 
-// TestPublicationMatrix publishes every combination with a coder that
-// resolves conflicts, and checks the PR handed to monitoring, the host writes
-// and the repair state carried with it.
 func TestPublicationMatrix(t *testing.T) {
 	for _, cell := range matrixCells() {
 		t.Run(cell.name(), func(t *testing.T) {
@@ -334,8 +312,6 @@ func TestPublicationMatrix(t *testing.T) {
 				t.Fatalf("PR %q watched %q, want %s", prURL, watched, testPRURL)
 			}
 
-			// A conflict is repaired once and the resolution is the head that
-			// is published; a clean branch is published as it is.
 			repairs := 0
 			if cell.conflict {
 				repairs = 1
@@ -354,8 +330,6 @@ func TestPublicationMatrix(t *testing.T) {
 			}
 			e.wantRepairState(testPRURL, repairs, head)
 
-			// Pushes: a supplied PR is only advanced by a repair; a created PR
-			// is pushed once by the host after the gate.
 			wantPushes := 0
 			switch {
 			case !cell.supplied:
@@ -397,9 +371,6 @@ func TestPublicationMatrix(t *testing.T) {
 	}
 }
 
-// TestPublicationDraftFollowsReview checks the explicit Draft parameter of an
-// Issue: with review configured a created PR is a Draft and is tracked as
-// one, and a supplied PR must itself be a Draft.
 func TestPublicationDraftFollowsReview(t *testing.T) {
 	t.Run("created", func(t *testing.T) {
 		e := newMatrixEnv(t, matrixCell{}, "resolve", true)
@@ -410,7 +381,6 @@ func TestPublicationDraftFollowsReview(t *testing.T) {
 		if !pub.repairer.draft || !strings.Contains(e.created(), "--draft") {
 			t.Fatalf("draft = %v, pr create = %q", pub.repairer.draft, e.created())
 		}
-		// The attribution guard expects the same Draft stage the PR was created in.
 		if !strings.Contains(e.read(e.gh), "--add-label agent:claude") {
 			t.Fatalf("Draft PR was not attributed: %s", e.read(e.gh))
 		}
@@ -432,9 +402,6 @@ func TestPublicationDraftFollowsReview(t *testing.T) {
 	})
 }
 
-// TestPublicationConflictRepairFailure covers a coder that cannot resolve the
-// conflict. A supplied PR is reported to humans; a PR that was never created
-// is withheld without any GitHub write.
 func TestPublicationConflictRepairFailure(t *testing.T) {
 	for _, supplied := range []bool{false, true} {
 		for _, archive := range []bool{false, true} {
@@ -460,8 +427,6 @@ func TestPublicationConflictRepairFailure(t *testing.T) {
 				if !failed {
 					t.Fatalf("publication succeeded although the conflict could not be repaired (%s)", detail)
 				}
-				// A supplied PR stays tracked for its owner to release; a PR that
-				// was never created leaves nothing in the registry.
 				wantWatched := ""
 				if supplied {
 					wantWatched = testPRURL
@@ -469,7 +434,6 @@ func TestPublicationConflictRepairFailure(t *testing.T) {
 				if watched != wantWatched || e.registry.watched(testPRURL) != supplied {
 					t.Fatalf("watched = %q (registry %v), want %q", watched, e.registry.watched(testPRURL), wantWatched)
 				}
-				// The coder fails once: the repair is abandoned, not retried.
 				if got := strings.Count(e.read(e.events), "## Merge conflict repair"); got != 1 {
 					t.Fatalf("repair attempts = %d, want 1", got)
 				}
@@ -485,9 +449,6 @@ func TestPublicationConflictRepairFailure(t *testing.T) {
 	}
 }
 
-// TestPublicationAttributionIsBestEffort checks that the host-created PR is
-// still published and tracked when its state no longer permits the
-// attribution labels, for both scenarios.
 func TestPublicationAttributionIsBestEffort(t *testing.T) {
 	for _, archive := range []bool{false, true} {
 		for _, tc := range []struct{ name, key, value string }{
@@ -523,10 +484,6 @@ func TestPublicationAttributionIsBestEffort(t *testing.T) {
 	}
 }
 
-// TestPublicationRejectsUnusableCreatedPR checks the URL gh printed for a
-// host-created PR before it is tracked: a malformed or foreign URL is an
-// error that is never mistaken for a PR another owner watches, while a PR
-// that is genuinely watched elsewhere is reported as such.
 func TestPublicationRejectsUnusableCreatedPR(t *testing.T) {
 	for _, archive := range []bool{false, true} {
 		for _, tc := range []struct {
@@ -545,7 +502,6 @@ func TestPublicationRejectsUnusableCreatedPR(t *testing.T) {
 				if tc.watched {
 					e.registry.acquire(testPRURL)
 				}
-				// Issue maps every failure to ResultFailed; archive keeps the cause.
 				var watched string
 				if archive {
 					_, w, err := e.publishArchive()
@@ -574,10 +530,6 @@ func TestPublicationRejectsUnusableCreatedPR(t *testing.T) {
 	}
 }
 
-// TestPublicationSuppliedArchiveStageFollowsFreshSnapshot covers a supplied
-// archive PR that was a Draft when verified and is Ready when admitted: the
-// conflict repair must expect Ready, not the stale Draft stage. A PR that is
-// still a Draft is only observed.
 func TestPublicationSuppliedArchiveStageFollowsFreshSnapshot(t *testing.T) {
 	cell := matrixCell{archive: true, supplied: true, conflict: true}
 	t.Run("ready after verification", func(t *testing.T) {

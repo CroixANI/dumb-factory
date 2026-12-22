@@ -18,29 +18,15 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// ArchiveResumePlan tells the archive runner how to continue after a
-// provider quota pause.
 type ArchiveResumePlan struct {
-	// OpenPR is an archive PR for the Milestone opened meanwhile; the runner
-	// returns it instead of running the coder again.
-	OpenPR github.ArchivePR
-	// Changes are the referenced changes still active on refreshed
-	// origin/main; empty means nothing is left to archive.
+	OpenPR  github.ArchivePR
 	Changes []string
 }
 
-// ArchiveResumeFunc rechecks the Milestone after a provider quota pause.
-// Ineligibility stops the archive, and a confirmed PR identity conflict fails
-// the attempt so the Milestone enters the normal failure cooldown.
 type ArchiveResumeFunc func(ctx context.Context) (ArchiveResumePlan, error)
 
-// ErrArchiveNotNeeded reports that no referenced OpenSpec change remained
-// active on origin/main when an archive resumed after a quota pause.
 var ErrArchiveNotNeeded = errors.New("no active OpenSpec changes remain to archive")
 
-// waitForArchiveMerge monitors an archive PR until it is merged or closed.
-// Eligible conflicts can be repaired in a fresh worktree. A PR already
-// watched elsewhere is observed without attempting a second repair.
 func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, poll time.Duration, logger *slog.Logger,
 	registry *prRegistry, repair *publishedRepair,
 ) PROutcome {
@@ -77,7 +63,6 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 		validateSnapshot: func(snap github.PRSnapshot) error {
 			head := state.expectedHead
 			if state.externalHead != "" && !snap.IsMerged() && git.IsFullCommitSHA(snap.HeadSHA) {
-				// Observe the changed branch without adopting its head for repair or merge.
 				head = snap.HeadSHA
 			}
 			return verifyArchiveSnapshot(pr, snap, head)
@@ -118,8 +103,6 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 			if action.escalate == conflictUnsafe {
 				action.escalate = ""
 			}
-			// A repair moves the run to archiving; once merge monitoring
-			// resumes it is waiting for the merge again.
 			if !action.stop && ctx.Err() == nil {
 				traceFrom(ctx).stage(store.StageWaitingMerge)
 			}
@@ -132,21 +115,16 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 	return mon.run(ctx).toPROutcome()
 }
 
-// archiveRepairEligible checks write admission after the PR identity is verified.
 func archiveRepairEligible(pr github.ArchivePR, snap github.PRSnapshot) bool {
 	if snap.State != "OPEN" || snap.IsMerged() || !snap.DraftKnown || snap.IsDraft ||
 		!snap.LabelsComplete || automationHeld(snap) {
 		return false
 	}
 	labels, attributed := idleRepairLabels(snap.Labels)
-	// Host publication proves ownership even if applying the attribution label failed.
 	return labels != nil && (pr.PublishedByHost || attributed)
 }
 
-// reportArchiveConflict rechecks admission separately for each escalation write.
 func reportArchiveConflict(ctx context.Context, logger *slog.Logger, repo string, pr github.ArchivePR, head string, recoveredLabels map[string]struct{}, reason escalationReason) bool {
-	// A recovered PR needs agent attribution on every fresh read; one repaired
-	// earlier also keeps the labels that proved it.
 	publication := publishedPR{repo: repo, url: pr.URL, branch: pr.Branch, recoveredLabels: recoveredLabels}
 	return hostPRWrites().reportConflictWithAdmission(ctx, logger, repo, pr.URL, reason, func(snap github.PRSnapshot) bool {
 		return verifyArchiveSnapshot(pr, snap, head) == nil && publication.admit(snap, head) == nil &&
@@ -170,8 +148,6 @@ func verifyArchiveSnapshot(pr github.ArchivePR, snap github.PRSnapshot, head str
 	return nil
 }
 
-// archiveRunner runs the archive coder in a named worktree and publishes the
-// resulting PR from the host.
 type archiveRunner struct {
 	cfg      *config.Config
 	repoRoot string
@@ -179,21 +155,13 @@ type archiveRunner struct {
 	wm       *git.WorktreeManager
 	logger   *slog.Logger
 	registry *prRegistry
-	// gate applies harness quota pauses; nil disables them.
-	gate *providerGate
+	gate     *providerGate
 }
 
-// archiveWorktreeName returns the named worktree used to archive Milestone n.
 func archiveWorktreeName(milestoneNumber int) string {
 	return "archive-milestone-" + strconv.Itoa(milestoneNumber)
 }
 
-// run prepares worktree archive-milestone-<M>, runs the archive coder,
-// publishes its branch spec/archive-milestone-<M> as a PR attached to the
-// Milestone, and returns the PR identity. A quota pause keeps the worktree until
-// the archive resumes (see archiveCoderLoop); an archive PR found open after
-// the pause is returned without running the coder again. The worktree is
-// always removed when run returns.
 func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, changes []string, resume ArchiveResumeFunc) (github.ArchivePR, error) {
 	logger := a.logger
 	if logger == nil {
@@ -264,21 +232,12 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 	return pr, err
 }
 
-// publishArchive verifies the archive coder's result, gates the branch against
-// main and returns the supplied or host-created archive PR through publish. Archive-specific policy stays here: PR identity and attribution
-// of a supplied PR are admitted before anything is tracked, the PR is never a
-// Draft and is never reviewed, the host-created PR has no closing keyword, and
-// every outcome maps to an error. watched is the PR acquired in the registry;
-// the caller releases it, also when publication stopped after the acquisition.
 func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, dir, prompt string,
 	resp *runner.CoderResult, coder *runner.SubprocessCoder, resume ArchiveResumeFunc,
 ) (_ github.ArchivePR, watched string, _ error) {
 	branch := github.ArchiveBranchName(ms.Number)
 	name := archiveWorktreeName(ms.Number)
 
-	// Verify the actual checkout is the archive branch, origin is the
-	// configured repository and any coder-supplied PR matches before any
-	// GitHub write or wait.
 	if ctx.Err() != nil {
 		return github.ArchivePR{}, "", fmt.Errorf("archive publication: %w", ctx.Err())
 	}
@@ -291,8 +250,6 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 	if err != nil {
 		return github.ArchivePR{}, "", fmt.Errorf("refusing archive publication: %w", err)
 	}
-	// Publish only a head that merges cleanly with refreshed main; a
-	// confirmed conflict goes back to the archive coder first.
 	repairer := newHostRepairer(a.wm, a.cfg.Repo, dir, checkout.Branch, "OpenSpec archive for "+ms.Title, prompt, logger,
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
@@ -313,8 +270,6 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 			return supplied, "", nil
 		}
 		repairer.recoveredLabels, _ = idleRepairLabels(snap.Labels)
-		// The fresh snapshot decides the stage: the PR may have left Draft
-		// since it was verified, and the gate must expect the stage it admitted.
 		suppliedPR.IsDraft = snap.IsDraft
 	}
 
@@ -343,9 +298,6 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 	}, watched, nil
 }
 
-// archiveGateError maps a conflict gate that stopped archive publication to
-// the error that fails the attempt, so the Milestone stays open. A supplied PR
-// with an unresolved conflict is also reported to humans.
 func (a *archiveRunner) archiveGateError(ctx context.Context, logger *slog.Logger, published publication, repairer *conflictRepairer, supplied github.ArchivePR) error {
 	switch published.gate {
 	case gateCanceled:
@@ -355,14 +307,11 @@ func (a *archiveRunner) archiveGateError(ctx context.Context, logger *slog.Logge
 	case gateHeadUnconfirmed:
 		return fmt.Errorf("archive publication: %w", errPreviousPRHead)
 	case gateBlocked:
-		// The PR is not eligible for writes: read and write nothing more.
 		return fmt.Errorf("archive publication: %w", errPRWriteBlocked)
 	case gateEnded:
 		return fmt.Errorf("archive PR %s reached a terminal state: %s", published.url, repairer.ended)
 	}
 	if repairer.failure == conflictIneligible && repairer.staleErr != nil {
-		// The milestone changed while the repair was paused: nothing is
-		// reported and the cause keeps its closure semantics.
 		return fmt.Errorf("archive conflict repair stopped after quota pause: %w", repairer.staleErr)
 	}
 	if published.supplied {
@@ -371,8 +320,6 @@ func (a *archiveRunner) archiveGateError(ctx context.Context, logger *slog.Logge
 	return fmt.Errorf("archive branch does not merge cleanly with main: %s", repairer.failure)
 }
 
-// newCoder returns the archive coder subprocess using the configured coder
-// provider, binary, model and effort.
 func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
 	return runner.NewSubprocessCoder(a.cfg.Coder, runner.SubprocessOptions{
 		LogDir:   a.logDir,
@@ -381,8 +328,6 @@ func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.S
 	})
 }
 
-// archiveResumeNote is appended to the archive prompt when an archive
-// interrupted by a provider quota resumes in the retained worktree.
 const archiveResumeNote = `
 
 ---
@@ -398,28 +343,16 @@ Before editing anything:
 - Archive only the changes listed above, rerun every required check and commit, then return the structured JSON response.
 `
 
-// archiveCoderLoop runs the archive coder in a retained worktree. In
-// continuous mode a quota pause (a verified quota failure, or a call skipped
-// while the provider is paused) keeps the worktree and its partial edits,
-// waits for the shared pause to end and calls resume before running again:
-// an ineligible Milestone or a recheck error stops the archive, an open
-// archive PR is reused instead of resuming, and the prompt is rebuilt for the
-// refreshed active changes. Under --once, without a gate or without resume
-// the first outcome is returned.
 type archiveCoderLoop struct {
 	gate     *providerGate
 	coder    runner.Coder
 	provider string
 	dir      string
 	logger   *slog.Logger
-	// build returns the archive prompt for changes.
-	build  func(changes []string) (string, error)
-	resume ArchiveResumeFunc
+	build    func(changes []string) (string, error)
+	resume   ArchiveResumeFunc
 }
 
-// archiveCoderResult is the outcome of archiveCoderLoop.run: either the
-// final coder response with the prompt it ran on, or an open archive PR to
-// reuse.
 type archiveCoderResult struct {
 	resp   *runner.CoderResult
 	prompt string
@@ -470,8 +403,6 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		if prompt, err = l.build(plan.Changes); err != nil {
 			return archiveCoderResult{}, err
 		}
-		// A call skipped before it started changed nothing, but once any
-		// attempt was interrupted every later one continues its work.
 		resumed = resumed || interrupted
 		attemptPrompt = prompt
 		if resumed {
@@ -481,11 +412,6 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 	}
 }
 
-// archiveRepairRevalidator adapts the post-pause milestone recheck for an
-// archive conflict repair that was interrupted before the archive PR was
-// published. An open archive PR or nothing left to archive means the work is
-// no longer ours to continue; a failed recheck stops it as well, like an
-// interrupted archive coder. A nil resume skips the check.
 func archiveRepairRevalidator(resume ArchiveResumeFunc) func(ctx context.Context) error {
 	if resume == nil {
 		return nil
@@ -506,8 +432,6 @@ func archiveRepairRevalidator(resume ArchiveResumeFunc) func(ctx context.Context
 	}
 }
 
-// buildArchivePrompt reads the archive skill from repoRoot and appends the
-// Milestone details and the active OpenSpec changes to archive.
 func buildArchivePrompt(cfg *config.Config, repoRoot string, ms github.MilestoneInfo, changes []string) (string, error) {
 	if cfg == nil {
 		return "", errors.New("build archive prompt: nil config")

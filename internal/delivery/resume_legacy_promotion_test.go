@@ -146,8 +146,6 @@ func TestPromoteLegacyReconcilesBothSkewedWritesOnRestart(t *testing.T) {
 }
 
 func TestLegacyPromotionTimelineBoundsAttemptsByServerTime(t *testing.T) {
-	// Use independent local intent times with a fractional part. GitHub dates
-	// every event at whole seconds on its own clock.
 	removalIntent := time.Date(2026, 12, 20, 12, 0, 0, 750_000_000, time.UTC)
 	readyIntent := time.Date(2026, 12, 20, 12, 3, 0, 125_000_000, time.UTC)
 	removalFloor := time.Date(2026, 12, 20, 11, 59, 55, 0, time.UTC)
@@ -339,7 +337,7 @@ func TestPromoteLegacyRequiresDurablyConfirmedApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.restart(t)
-	p.authorize(t, ResumeActionPromote) // Exact Pending readback permits confirming the comment only.
+	p.authorize(t, ResumeActionPromote)
 	if err := p.auth.PromoteLegacy(context.Background()); !errors.Is(err, ErrResumeRecordUnsupported) ||
 		p.removals.Load() != 0 || p.ready.Load() != 0 || !reflect.DeepEqual(p.k.record(), rec) {
 		t.Fatalf("promotion from pending approval: %v", err)
@@ -381,8 +379,6 @@ func TestPromoteLegacyRefusesInterventionBeforeRemoval(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			p := newLegacyPromotionFixture(t, true)
 			before := p.k.record()
-			// Introduce the change after initial authorization, under the
-			// pre-write guard's fresh read.
 			p.gh.hook = func(kind string, _ int) {
 				if kind == "eligibility" && p.gh.count("promotion-closing") == 1 {
 					p.gh.set(edit)
@@ -498,8 +494,6 @@ func TestPromoteLegacyRequiresExactRemovalEvidence(t *testing.T) {
 				t.Fatalf("unexpected checkpoint: %+v", rec)
 			}
 			if mode == "no effect" {
-				// Even with the original label still attached, deciding the
-				// ordinary next step cannot offer Promote on this journal.
 				_, err := p.auth.Authorize(context.Background())
 				wantAuthRefusal(t, err, ResumeRefusedUnsettled)
 			}
@@ -577,7 +571,7 @@ func TestPromoteLegacyRequiresExactReadyReadback(t *testing.T) {
 						})
 					})
 				}
-				return nil // Success of the command alone never confirms Ready.
+				return nil
 			}
 			for i := 0; i < 2; i++ {
 				if err := p.auth.PromoteLegacy(context.Background()); err == nil || p.removals.Load() != 1 || p.ready.Load() != 1 {

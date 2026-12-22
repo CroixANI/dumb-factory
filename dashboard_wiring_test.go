@@ -20,8 +20,6 @@ import (
 	"dumb-factory/internal/testnet"
 )
 
-// transcriptSecret marks private harness output that must never reach a
-// dashboard view.
 const transcriptSecret = "TRANSCRIPT-SECRET-7f3a"
 
 func TestValidateUIAddr(t *testing.T) {
@@ -37,7 +35,6 @@ func TestValidateUIAddr(t *testing.T) {
 	}
 }
 
-// uiEnv is telemetry started with a live dashboard on a loopback port.
 type uiEnv struct {
 	*teleEnv
 	addr string
@@ -111,8 +108,6 @@ func listening(addr string) bool {
 	return true
 }
 
-// TestNoDefaultListener checks that without --ui nothing listens and the
-// offline dashboard is still maintained next to state.json.
 func TestNoDefaultListener(t *testing.T) {
 	env := startTeleEnvUI(t, t.TempDir(), 1, "")
 	if env.tele.dash == nil || env.tele.dash.server != nil {
@@ -138,9 +133,6 @@ func TestNoDefaultListener(t *testing.T) {
 	}
 }
 
-// TestLiveAndOfflineViewsAgree runs a published, merged issue behind a shared
-// provider pause and checks that the live page, the status API and the
-// offline file show the same observed data and none of the transcript.
 func TestLiveAndOfflineViewsAgree(t *testing.T) {
 	env := startUIEnv(t, 2)
 	st := env.store()
@@ -151,8 +143,6 @@ func TestLiveAndOfflineViewsAgree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// The issueRun of issue 7 in slot 2: one coder step with a transcript, a
-	// published PR, a shared provider pause that lists the slot, then merged.
 	issueRun := env.beginIssueRun(2, 7)
 	prURL, branch := "https://example.test/o/r/pull/70", "feat/issue-7-x"
 	started := time.Now().UTC().Add(-time.Second)
@@ -223,8 +213,6 @@ func TestLiveAndOfflineViewsAgree(t *testing.T) {
 	}
 }
 
-// TestHeartbeatDoesNotRewriteDashboard documents dashboard freshness: timer
-// ticks refresh state.json only, so the page shows the last transition.
 func TestHeartbeatDoesNotRewriteDashboard(t *testing.T) {
 	env := startUIEnv(t, 1)
 	st := env.store()
@@ -257,9 +245,6 @@ func TestHeartbeatDoesNotRewriteDashboard(t *testing.T) {
 	}
 }
 
-// TestBindFailureIsIsolated checks that an unavailable --ui address only
-// logs an error: telemetry, history and the offline dashboard keep working
-// and no other address is bound instead.
 func TestBindFailureIsIsolated(t *testing.T) {
 	testnet.RequireLoopback(t)
 	busy, err := net.Listen("tcp", "127.0.0.1:0")
@@ -288,9 +273,6 @@ func TestBindFailureIsIsolated(t *testing.T) {
 	}
 }
 
-// TestDashboardWriteFailureIsIsolated blocks dashboard.html with a directory:
-// the static page cannot be replaced, yet runs are recorded and the live view
-// still updates.
 func TestDashboardWriteFailureIsIsolated(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root, "o", "r")
@@ -325,20 +307,15 @@ func waitState(t *testing.T, st *store.Store) store.FactoryState {
 	return state
 }
 
-// TestDashboardPanicIsContained checks that a failure inside the dashboard
-// callback cannot take down the writer goroutine.
 func TestDashboardPanicIsContained(t *testing.T) {
 	logs := &syncBuffer{}
-	feed := &dashboardFeed{logger: textLogger(logs)} // nil static publisher panics
+	feed := &dashboardFeed{logger: textLogger(logs)}
 	feed.publish(&store.Snapshot{})
 	if !strings.Contains(logText(logs), "dashboard update failed") {
 		t.Errorf("panic not reported:\n%s", logText(logs))
 	}
 }
 
-// TestShutdownStopsDashboardBeforeLockRelease follows the shutdown order of
-// run(): after telemetry closes, the port is released, the stopped snapshot
-// and final dashboard are on disk and only then may the repository lock go.
 func TestShutdownStopsDashboardBeforeLockRelease(t *testing.T) {
 	root := t.TempDir()
 	lock, err := store.AcquireRepoLock(root, "o", "r")
@@ -365,7 +342,6 @@ func TestShutdownStopsDashboardBeforeLockRelease(t *testing.T) {
 	if err != nil || !strings.Contains(string(page), "#9") || !strings.Contains(string(page), "interrupted") {
 		t.Errorf("final dashboard does not show the interrupted run (%v):\n%s", err, page)
 	}
-	// The lock was held for the whole shutdown and is released afterwards.
 	if _, err := store.AcquireRepoLock(root, "o", "r"); err == nil {
 		t.Fatal("repository lock was free before release")
 	}
@@ -377,12 +353,9 @@ func TestShutdownStopsDashboardBeforeLockRelease(t *testing.T) {
 		t.Fatalf("lock not reacquirable after release: %v", err)
 	}
 	_ = again.Release()
-	// Closing again is harmless.
 	env.tele.close(time.Second)
 }
 
-// TestUIFlagUsageErrors checks that a malformed --ui exits with the usage
-// code before any configuration, lock or listener.
 func TestUIFlagUsageErrors(t *testing.T) {
 	for name, args := range map[string][]string{
 		"empty":        {"--ui", ""},
@@ -398,14 +371,11 @@ func TestUIFlagUsageErrors(t *testing.T) {
 
 func textLogger(w io.Writer) *slog.Logger { return slog.New(slog.NewTextHandler(w, nil)) }
 
-// runHelperExpectExit runs the test binary as the CLI with args and checks
-// its exit code. The config path lies in an empty directory, so reaching the
-// configuration would create it and fail the test.
 func runHelperExpectExit(t *testing.T, args []string, want int) {
 	t.Helper()
 	cfg := t.TempDir() + "/missing/config.json"
 	cmdArgs := append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", cfg}, args...)
-	cmd := exec.Command(os.Args[0], cmdArgs...) //nolint:gosec // re-executes the test binary
+	cmd := exec.Command(os.Args[0], cmdArgs...)
 	cmd.Env = append(os.Environ(), helperRunEnv+"=1")
 	cmd.Stdin = strings.NewReader("")
 	out, err := cmd.CombinedOutput()

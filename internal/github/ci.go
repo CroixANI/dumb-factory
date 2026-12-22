@@ -8,7 +8,6 @@ import (
 	"strings"
 )
 
-// CIFailure identifies a completed Actions attempt, not a branch protection state.
 type CIFailure struct {
 	RunID          int64
 	Attempt        int
@@ -30,8 +29,6 @@ type workflowRun struct {
 	Event, Status, Conclusion string
 }
 
-// FailedCI waits for the current PR workflows to settle before selecting a
-// failure. Never infer a failure from BLOCKED (which includes missing reviews).
 func (c *Client) FailedCI(ctx context.Context, repo string, s PRSnapshot) (*CIFailure, error) {
 	r, err := c.latestFailure(ctx, repo, s)
 	if err != nil || r == nil {
@@ -40,7 +37,6 @@ func (c *Client) FailedCI(ctx context.Context, repo string, s PRSnapshot) (*CIFa
 	return c.diagnoseCI(ctx, repo, *r)
 }
 
-// StillFailed checks that a delayed repair is still acting on the selected attempt.
 func (c *Client) StillFailed(ctx context.Context, repo string, s PRSnapshot, f *CIFailure) (bool, error) {
 	r, err := c.latestFailure(ctx, repo, s)
 	return r != nil && r.ID == f.RunID && r.Attempt == f.Attempt, err
@@ -132,8 +128,6 @@ func (c *Client) diagnoseCI(ctx context.Context, repo string, r workflowRun) (*C
 		}
 		annotations, err := c.run(ctx, "api", fmt.Sprintf("repos/%s/check-runs/%d/annotations", repo, j.ID))
 		if err != nil {
-			// A token may read Actions jobs but not Checks annotations. With
-			// no executed steps we cannot exclude an account spending block.
 			if len(j.Steps) == 0 {
 				f.Blocked = true
 				return f, nil
@@ -150,7 +144,6 @@ func (c *Client) diagnoseCI(ctx context.Context, repo string, r workflowRun) (*C
 	return f, nil
 }
 
-// RetryCI requests a new attempt of the same workflow without changing code.
 func (c *Client) RetryCI(ctx context.Context, repo string, id int64) error {
 	_, err := c.run(ctx, "api", "--method", "POST", fmt.Sprintf("repos/%s/actions/runs/%d/rerun-failed-jobs", repo, id))
 	return err

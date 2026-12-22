@@ -1,5 +1,3 @@
-// Package gittest builds real, isolated git repositories for tests of the
-// local merge checks and the code that relies on them.
 package gittest
 
 import (
@@ -12,20 +10,12 @@ import (
 )
 
 const (
-	// TasksPath is the active OpenSpec checklist the fixture changes on both
-	// sides of the conflict.
-	TasksPath = "openspec/changes/demo/tasks.md"
-	// UnchangedTasksPath is a checklist neither side of the fixture touches.
+	TasksPath          = "openspec/changes/demo/tasks.md"
 	UnchangedTasksPath = "openspec/changes/stable/tasks.md"
-	// Branch is the feature branch the fixture checks out.
-	Branch = "feat/issue-70-x"
-	// OriginMainRef is the refreshed remote-tracking base every merge check
-	// uses.
-	OriginMainRef = "refs/remotes/origin/main"
+	Branch             = "feat/issue-70-x"
+	OriginMainRef      = "refs/remotes/origin/main"
 )
 
-// Isolate keeps host git commands under test away from the user's global and
-// system configuration. It skips the test when git is not installed.
 func Isolate(t *testing.T) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -39,8 +29,6 @@ func Isolate(t *testing.T) {
 	t.Setenv("GIT_COMMITTER_EMAIL", "test@example.com")
 }
 
-// Git runs git in dir and fails the test on error unless allowFail. It
-// returns trimmed stdout.
 func Git(t *testing.T, dir string, allowFail bool, args ...string) string {
 	t.Helper()
 	cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
@@ -52,7 +40,6 @@ func Git(t *testing.T, dir string, allowFail bool, args ...string) string {
 	return strings.TrimSpace(out.String())
 }
 
-// WriteFile writes content to dir/rel, creating parent directories.
 func WriteFile(t *testing.T, dir, rel, content string) {
 	t.Helper()
 	p := filepath.Join(dir, rel)
@@ -64,7 +51,6 @@ func WriteFile(t *testing.T, dir, rel, content string) {
 	}
 }
 
-// CommitAll stages everything in dir, commits it and returns the new HEAD.
 func CommitAll(t *testing.T, dir, msg string) string {
 	t.Helper()
 	Git(t, dir, false, "add", "-A")
@@ -72,7 +58,6 @@ func CommitAll(t *testing.T, dir, msg string) string {
 	return Git(t, dir, false, "rev-parse", "HEAD")
 }
 
-// Tasks returns a checklist in which the listed task ids are completed.
 func Tasks(done ...string) string {
 	var sb strings.Builder
 	sb.WriteString("# Tasks\n\n## 3. Safeguards\n\n")
@@ -89,20 +74,15 @@ func Tasks(done ...string) string {
 	return sb.String()
 }
 
-// TaskFixture reproduces PRs #68 and #70: a feature branch completes task 3.5
-// while main (after another PR merged) completes the adjacent task 3.6.
 type TaskFixture struct {
 	Dir, Base, Head, Main, Checklist string
 }
 
-// NewTaskFixture builds the fixture with the checklist at TasksPath.
 func NewTaskFixture(t *testing.T) TaskFixture {
 	t.Helper()
 	return NewTaskFixtureAt(t, TasksPath)
 }
 
-// NewTaskFixtureAt builds the fixture with the checklist at the given path.
-// The feature branch is checked out and OriginMainRef points at main.
 func NewTaskFixtureAt(t *testing.T, checklist string) TaskFixture {
 	t.Helper()
 	Isolate(t)
@@ -126,8 +106,6 @@ func NewTaskFixtureAt(t *testing.T, checklist string) TaskFixture {
 	return TaskFixture{Dir: dir, Base: base, Head: head, Main: main, Checklist: checklist}
 }
 
-// Resolve merges origin/main into the branch the way a coder would and
-// commits the given checklist content as the resolution.
 func (f TaskFixture) Resolve(t *testing.T, resolved string) string {
 	t.Helper()
 	Git(t, f.Dir, true, "merge", "--no-ff", "--no-edit", f.Main)
@@ -137,8 +115,6 @@ func (f TaskFixture) Resolve(t *testing.T, resolved string) string {
 	return Git(t, f.Dir, false, "rev-parse", "HEAD")
 }
 
-// NewOriginClone builds a bare "origin" with one commit on main and a clone of
-// it, and returns both paths. The clone's origin/main is up to date.
 func NewOriginClone(t *testing.T) (clone, remote string) {
 	t.Helper()
 	Isolate(t)
@@ -157,9 +133,6 @@ func NewOriginClone(t *testing.T) (clone, remote string) {
 	return clone, remote
 }
 
-// AdvanceOrigin pushes one new commit to main of the bare remote through a
-// separate clone, so clones of remote see it only after a fetch. It returns
-// the new main commit.
 func AdvanceOrigin(t *testing.T, remote string) string {
 	t.Helper()
 	other := filepath.Join(t.TempDir(), "other")

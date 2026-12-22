@@ -184,7 +184,6 @@ func TestObserveContentionUnusableSnapshots(t *testing.T) {
 
 func TestObserveContentionIsReadOnly(t *testing.T) {
 	root := t.TempDir()
-	// Nothing exists yet: observing must not create the repository directory.
 	if rep := ObserveContention(root, "owner", "repo", contentionNow); rep.Status != ContentionUnavailable {
 		t.Fatalf("status = %v", rep.Status)
 	}
@@ -235,7 +234,6 @@ func TestWriteContentionReportSanitizesTerminalOutput(t *testing.T) {
 	st.SlotActivity[1].ArchiveChange = "ch\x00ange\t" + strings.Repeat("x", 500)
 	st.DashboardAddr = "http://127.0.0.1:1\x1b[31m"
 	writeTestState(t, root, st)
-	// Unknown fields such as prompts are never displayed.
 	s, err := Open(root, "owner", "repo")
 	if err != nil {
 		t.Fatal(err)

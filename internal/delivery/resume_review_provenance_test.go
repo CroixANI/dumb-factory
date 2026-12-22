@@ -103,7 +103,6 @@ func TestResumeReviewAfterPreservedFixPublishesAcrossRestarts(t *testing.T) {
 				t.Fatal("duplicate publication succeeded")
 			}
 			if want == ResumeActionFix {
-				// A later Developer and its review keep the entire proven chain.
 				k.authorize()
 				landResumedDeveloperFix(t, k)
 				last := finishResumeReview(t, k, approve())
@@ -231,8 +230,6 @@ func TestResumePushConfirmsWithHistoryThatCannotStartPublicationProof(t *testing
 			gitFixture(t, k.f.clone, "remote", "set-url", "origin", k.f.remote)
 			k.f.head = res.FixSHA
 			if tc.round == 2 {
-				// An inherited later round still lacks provenance even if the
-				// older review stops appearing in GitHub reads.
 				k.e.gh.set(func(g *authGH) { g.comments = g.comments[1:] })
 			}
 			k.authorize()
@@ -304,7 +301,7 @@ func TestResumeReviewAfterPreservedFixRechecksPendingReadback(t *testing.T) {
 	startBudget := k.e.cfg.Reviewer.MaxRounds
 	f.post = func(_ context.Context, body string) error {
 		f.land(body)
-		k.e.cfg.Reviewer.MaxRounds = 2 // Still enough to approve, but not the dispatched budget.
+		k.e.cfg.Reviewer.MaxRounds = 2
 		return errors.New("lost response")
 	}
 	if next, err := f.auth.PublishReview(ctx, az); !errors.Is(err, ErrResumeRecordChanged) || next.Decision.Action != "" {

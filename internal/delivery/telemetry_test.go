@@ -20,7 +20,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// manualTicker is a heartbeat ticker driven by the test.
 type manualTicker struct{ ch chan time.Time }
 
 func newManualTicker() *manualTicker { return &manualTicker{ch: make(chan time.Time, 8)} }
@@ -28,7 +27,6 @@ func newManualTicker() *manualTicker { return &manualTicker{ch: make(chan time.T
 func (m *manualTicker) C() <-chan time.Time { return m.ch }
 func (m *manualTicker) Stop()               {}
 
-// teleEnv is a telemetry front end over a private state root.
 type teleEnv struct {
 	t      *testing.T
 	root   string
@@ -39,8 +37,6 @@ type teleEnv struct {
 	tele   *Telemetry
 }
 
-// startTeleEnv starts telemetry for o/r with slots capacity under a fresh
-// state root. The returned environment closes the writer on cleanup.
 func startTeleEnv(t *testing.T, slots int, now func() time.Time) *teleEnv {
 	t.Helper()
 	return startTeleEnvAt(t, t.TempDir(), slots, now)
@@ -76,8 +72,6 @@ func startTeleEnvAt(t *testing.T, root string, slots int, now func() time.Time) 
 	return env
 }
 
-// close drains pending updates and publishes the stopped snapshot, as the
-// process does when it shuts the writer down. It is safe to call twice.
 func (e *teleEnv) close(timeout time.Duration) {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -96,7 +90,6 @@ func (e *teleEnv) store() *store.Store {
 	return st
 }
 
-// runs closes telemetry and returns every stored run, oldest first.
 func (e *teleEnv) runs() []store.RunSummary {
 	e.t.Helper()
 	e.close(5 * time.Second)
@@ -122,11 +115,6 @@ func stepSummary(s store.Step) string {
 	return fmt.Sprintf("%s#%d %s/%s round=%d status=%s wait=%dms", s.StageID, s.Attempt, s.WorkerID, s.Role, s.Round, s.Status, s.WaitMS)
 }
 
-// TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce runs two slots against a
-// fake claude CLI that hits one shared usage limit. Both runs keep their
-// stage and logical round, every invocation is recorded exactly once with its
-// own attempt, wait time is separate from execution time and the shared pause
-// is stored as one provider history without ending any run.
 func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 	h := newFakeHarness(t)
 	env := startTeleEnv(t, 2, nil)
@@ -177,8 +165,6 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 
 	waitFor(t, "shared pause", func() bool { return pc.Status("claude").Paused })
 	waitFor(t, "both slots asleep", func() bool { return clock.timerCount() == 2 })
-	// The pause event is queued after both runs begin. Wait for the writer to
-	// publish it while the fake clock still holds both slots in the pause.
 	var pauseSnapshot *store.Snapshot
 	waitFor(t, "pause in telemetry snapshot", func() bool {
 		pauseSnapshot = env.w.Snapshot()
@@ -223,8 +209,6 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		t.Errorf("slots = %d, %d, want 1, 2", r1.Slot, r2.Slot)
 	}
 
-	// Slot 1: the implementation is retried once, with the wait before the
-	// retry kept apart from execution.
 	if len(r1.Steps) != 2 {
 		t.Fatalf("slot 1 steps = %d, want 2", len(r1.Steps))
 	}
@@ -237,8 +221,6 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		t.Errorf("retry execution = %s", stepSummary(r1.Steps[1]))
 	}
 
-	// Slot 2: the review of round 1 repeats after the pause under the same
-	// round, then the fix follows.
 	if len(r2.Steps) != 3 {
 		t.Fatalf("slot 2 steps = %d, want 3: %v", len(r2.Steps), r2.Steps)
 	}
@@ -249,7 +231,6 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		t.Errorf("slot 2 waits = %d, %d ms", r2.Steps[1].WaitMS, r2.Steps[2].WaitMS)
 	}
 
-	// Events carry the same correlation identifiers as their steps.
 	evs, err := env.store().ReadEvents(r2.RunID)
 	if err != nil {
 		t.Fatal(err)
@@ -269,8 +250,6 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		t.Errorf("step events = %d, want 3", stepEvents)
 	}
 
-	// Aggregates count each of the five invocations once; restart rebuilds
-	// the same totals.
 	snap := env.tele.w.Snapshot()
 	if snap.Aggregates.Usage.Steps != 5 || snap.Aggregates.Runs.Succeeded != 2 {
 		t.Errorf("aggregates = %d steps, %d succeeded; want 5 and 2", snap.Aggregates.Usage.Steps, snap.Aggregates.Runs.Succeeded)
@@ -279,8 +258,6 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		t.Errorf("restart aggregates = %d steps, %d runs", again.Usage.Steps, again.Runs.Total)
 	}
 
-	// The shared pause is one history naming both slots, and survives a
-	// restart as history only.
 	hist, skipped, err := env.store().ReadProviderEvents(0)
 	if err != nil || skipped != 0 {
 		t.Fatalf("provider history: %v, %d skipped", err, skipped)
@@ -313,11 +290,6 @@ func checkStep(t *testing.T, s store.Step, blueprint, stageID, worker, role stri
 	}
 }
 
-// TestTelemetryRecoversInterruptedHistoryAndContinues starts telemetry over
-// the leftovers of a crashed process: an unfinished run with a torn event, an
-// unreadable summary and a stored pause. The unfinished run becomes
-// interrupted without counting twice, the pause is history only, and a retry
-// of the same issue is a new run.
 func TestTelemetryRecoversInterruptedHistoryAndContinues(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root, "o", "r")
@@ -374,7 +346,6 @@ func TestTelemetryRecoversInterruptedHistoryAndContinues(t *testing.T) {
 		t.Errorf("startup state = %+v; want two idle slots, no restored work", state)
 	}
 
-	// The retry of issue 7 is a new run beside the interrupted one.
 	issue := github.Issue{Number: 7}
 	tr := env.tele.beginIssue(1, &issue)
 	tr.finishIssue(ResultMerged)
@@ -399,9 +370,6 @@ func TestTelemetryRecoversInterruptedHistoryAndContinues(t *testing.T) {
 	}
 }
 
-// TestTelemetryStorageFailuresAreNonFatal breaks storage after startup and
-// checks that workers still finish, failures are warned about once and the
-// in-memory snapshot stays authoritative.
 func TestTelemetryStorageFailuresAreNonFatal(t *testing.T) {
 	h := newFakeHarness(t)
 	h.setMode("ok")
@@ -434,9 +402,6 @@ func TestTelemetryStorageFailuresAreNonFatal(t *testing.T) {
 	}
 }
 
-// TestNilTelemetryAcceptsEveryWorkflowCall checks that the nil recorder of a
-// factory without usable telemetry and the nil trace it returns accept every
-// workflow call.
 func TestNilTelemetryAcceptsEveryWorkflowCall(t *testing.T) {
 	var tele *Telemetry
 	issue := github.Issue{Number: 1}
@@ -480,10 +445,6 @@ func (f staticReviewer) Review(context.Context, string, string) (*runner.ReviewR
 	return f.res, f.err
 }
 
-// TestTelemetryPartialMetricsStayUnknown records invocations whose providers
-// reported different subsets of usage. A measured zero cost stays distinct
-// from missing values, tokens are covered independently, and the host's merge
-// wait neither counts as an invocation nor lowers coverage.
 func TestTelemetryPartialMetricsStayUnknown(t *testing.T) {
 	env := startTeleEnv(t, 1, nil)
 	issue := github.Issue{Number: 9}
@@ -536,9 +497,6 @@ func TestTelemetryPartialMetricsStayUnknown(t *testing.T) {
 	}
 }
 
-// TestTelemetryOnceQuotaIsRecordedAsProviderTransition checks that a --once
-// batch records the exhaustion of a provider once, with its reset time, and
-// that a skipped call afterwards is neither a step nor a second transition.
 func TestTelemetryOnceQuotaIsRecordedAsProviderTransition(t *testing.T) {
 	env := startTeleEnv(t, 1, nil)
 	gate := newProviderGate(nil, nil, true, "claude", discardLogger())
@@ -548,7 +506,6 @@ func TestTelemetryOnceQuotaIsRecordedAsProviderTransition(t *testing.T) {
 	tr := env.tele.beginIssue(1, &issue)
 	ctx := withTrace(context.Background(), tr)
 	limited := staticCoder{err: &runner.QuotaError{Provider: "claude", Role: "coder", Reason: runner.QuotaReasonUsageLimit, ResetAt: reset}}
-	// A quota failure under the gate: the first marks the provider exhausted.
 	err := gate.invoke(ctx, "claude", roleImplementation, func(ctx context.Context) error {
 		_, err := tracedCoderRun(ctx, limited, roleImplementation, "claude", "p", "d")
 		return err
@@ -583,10 +540,6 @@ func TestTelemetryOnceQuotaIsRecordedAsProviderTransition(t *testing.T) {
 	}
 }
 
-// TestTelemetryHeartbeatAndCleanShutdown checks that the first snapshot
-// exists before any worker event, that the heartbeat advances on its own
-// timer, and that shutdown interrupts a canceled run, drains it and leaves a
-// stopped snapshot.
 func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 	var ticks atomic.Int64
 	base := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
@@ -618,7 +571,6 @@ func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 		return err == nil && s.BusySlots == 1 && s.SlotActivity[1].Busy && s.SlotActivity[1].IssueNumber == 11
 	})
 
-	// Shutdown interrupts the worker at its current stage.
 	tr.finishIssue(ResultCanceled)
 	env.close(5 * time.Second)
 	final, err := st.ReadState()
@@ -629,13 +581,10 @@ func TestTelemetryHeartbeatAndCleanShutdown(t *testing.T) {
 	if run.Status != store.StatusInterrupted || run.Stage != store.StageCoding || run.FinishedAt == nil {
 		t.Errorf("canceled run = status %s stage %s, want interrupted at its last stage", run.Status, run.Stage)
 	}
-	// Close is idempotent and later calls are harmless.
 	env.close(time.Second)
 	tr.finishIssue(ResultMerged)
 }
 
-// TestTelemetryResultMapping checks the terminal status of each worker
-// result, including a handoff and an archive.
 func TestTelemetryResultMapping(t *testing.T) {
 	env := startTeleEnv(t, 1, nil)
 	cases := []struct {
@@ -757,17 +706,12 @@ func TestReviewHarnessFailureAtShutdownKeepsTelemetryOutcome(t *testing.T) {
 	}
 }
 
-// TestObservePauseNotifiesBeforeRecording checks the onPause callback of the
-// recorder: it receives the event unchanged together with the slots of active
-// runs that last used the provider, it runs before the transition reaches the
-// writer, and the transitions are then recorded in the same order. A finished
-// run and a run on another provider are not listed.
 func TestObservePauseNotifiesBeforeRecording(t *testing.T) {
 	env := startTeleEnv(t, 3, nil)
 	type notice struct {
 		ev       runner.PauseEvent
 		slots    []int
-		recorded int // provider transitions already in the snapshot
+		recorded int
 	}
 	var notices []notice
 	tele := NewTelemetry(env.w, env.logger, func(ev runner.PauseEvent, slots []int) {

@@ -16,8 +16,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// manualClock is a runner.Clock whose time only moves when set. Its timers
-// never fire, so waits end only on pause changes or cancellation.
 type manualClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -42,7 +40,6 @@ type idleTimer struct{}
 func (idleTimer) C() <-chan time.Time { return nil }
 func (idleTimer) Stop() bool          { return true }
 
-// scriptedCoder records calls and answers each with the next scripted step.
 type scriptedCoder struct {
 	mu      sync.Mutex
 	prompts []string
@@ -71,7 +68,6 @@ func success() (*runner.CoderResult, error) {
 	return &runner.CoderResult{Status: "success", Summary: "done"}, nil
 }
 
-// pauseProvider records a quota failure for claude on pc.
 func pauseProvider(t *testing.T, pc *runner.PauseCoordinator, reset time.Time) {
 	t.Helper()
 	p, err := pc.Acquire(context.Background(), "claude", roleImplementation)
@@ -84,7 +80,6 @@ func pauseProvider(t *testing.T, pc *runner.PauseCoordinator, reset time.Time) {
 	}
 }
 
-// waitFor polls cond until it holds or fails the test.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -96,9 +91,6 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// TestImplementResumesInRetainedWorktree checks that a continuous-mode quota
-// failure keeps partial edits, waits for the pause, revalidates the issue and
-// resumes on the same provider with a continuation instruction.
 func TestImplementResumesInRetainedWorktree(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	var revalidations atomic.Int32
@@ -146,8 +138,6 @@ func TestImplementResumesInRetainedWorktree(t *testing.T) {
 	}
 }
 
-// TestImplementStopsWhenIssueIsNoLongerEligible checks that a closed or
-// claimed issue is not resumed after the pause.
 func TestImplementStopsWhenIssueIsNoLongerEligible(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	w := &issueWorker{
@@ -168,8 +158,6 @@ func TestImplementStopsWhenIssueIsNoLongerEligible(t *testing.T) {
 	}
 }
 
-// TestImplementRetriesTransientRevalidationErrors checks that a failed
-// GitHub query after a pause is retried instead of discarding the worktree.
 func TestImplementRetriesTransientRevalidationErrors(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	var calls atomic.Int32
@@ -197,8 +185,6 @@ func TestImplementRetriesTransientRevalidationErrors(t *testing.T) {
 	}
 }
 
-// TestImplementShutdownDuringPause checks that cancellation ends the wait
-// promptly without another harness call.
 func TestImplementShutdownDuringPause(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	w := &issueWorker{gate: newProviderGate(pc, nil, false, "claude", discardLogger())}
@@ -258,8 +244,6 @@ func TestImplementQuotaAtShutdown(t *testing.T) {
 	}
 }
 
-// TestNonImplementationRolesSkipWhilePaused checks that other roles do not
-// call a paused provider in continuous mode.
 func TestNonImplementationRolesSkipWhilePaused(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	gate := newProviderGate(pc, nil, false, "claude", discardLogger())
@@ -271,9 +255,6 @@ func TestNonImplementationRolesSkipWhilePaused(t *testing.T) {
 	}
 }
 
-// TestNonImplementationRolesSkipDuringProbe checks that a non-waiting call
-// does not block while a recovery probe is in flight and logs the probe
-// instead of a zero or stale next attempt.
 func TestNonImplementationRolesSkipDuringProbe(t *testing.T) {
 	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
@@ -311,8 +292,6 @@ func TestNonImplementationRolesSkipDuringProbe(t *testing.T) {
 	}
 }
 
-// staleAfterWait sets up a worker whose issue becomes stale while it waits
-// for a pause, and returns the worker, its log and the stale switch.
 func staleAfterWait(gate *providerGate) (*issueWorker, *syncBuffer, *atomic.Bool, *atomic.Int32) {
 	var stale atomic.Bool
 	var revalidations atomic.Int32
@@ -329,9 +308,6 @@ func staleAfterWait(gate *providerGate) (*issueWorker, *syncBuffer, *atomic.Bool
 	return w, &syncBuffer{}, &stale, &revalidations
 }
 
-// TestImplementRevalidatesAfterWaitingBeforeFirstAttempt checks that a worker
-// whose first attempt finds the provider paused by a sibling waits outside
-// the harness and revalidates the issue before starting it.
 func TestImplementRevalidatesAfterWaitingBeforeFirstAttempt(t *testing.T) {
 	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
@@ -348,7 +324,6 @@ func TestImplementRevalidatesAfterWaitingBeforeFirstAttempt(t *testing.T) {
 	}()
 	waitFor(t, "worker waiting", func() bool { return strings.Contains(logText(buf), "implementation waiting for provider quota pause") })
 
-	// The issue is claimed elsewhere while paused; a sibling probe recovers.
 	stale.Store(true)
 	clock.set(reset)
 	probe, ok := pc.TryAcquire("claude", roleReview)
@@ -370,10 +345,6 @@ func TestImplementRevalidatesAfterWaitingBeforeFirstAttempt(t *testing.T) {
 	}
 }
 
-// TestImplementRevalidatesAfterWaitingOnExtendedProbe checks that a second
-// paused worker that loses the recovery probe waits across the probe and its
-// deadline extension, revalidates before it would run, and never ends the
-// pause itself when the issue turned stale meanwhile.
 func TestImplementRevalidatesAfterWaitingOnExtendedProbe(t *testing.T) {
 	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
@@ -381,7 +352,6 @@ func TestImplementRevalidatesAfterWaitingOnExtendedProbe(t *testing.T) {
 	reset := clock.Now().Add(time.Hour)
 	pauseProvider(t, pc, reset)
 
-	// A sibling wins the probe at expiry.
 	clock.set(reset)
 	probe, ok := pc.TryAcquire("claude", roleImplementation)
 	if !ok || !probe.Probe() {
@@ -397,7 +367,6 @@ func TestImplementRevalidatesAfterWaitingOnExtendedProbe(t *testing.T) {
 	}()
 	waitFor(t, "worker waiting on probe", func() bool { return strings.Contains(logText(buf), "probing=true") })
 
-	// The probe hits the quota again: the pause is extended.
 	reset2 := reset.Add(time.Hour)
 	probe.Done(quotaErr(reset2))
 	time.Sleep(20 * time.Millisecond)
@@ -405,12 +374,10 @@ func TestImplementRevalidatesAfterWaitingOnExtendedProbe(t *testing.T) {
 		t.Fatalf("worker ran during the extension: calls=%d revalidations=%d", coder.calls(), revalidations.Load())
 	}
 
-	// The issue goes stale; the extended pause expires and the worker wakes
-	// with the probe available.
 	stale.Store(true)
 	clock.set(reset2)
 	if p, ok := pc.TryAcquire("claude", roleReview); ok {
-		p.Release() // wake waiters without changing the pause
+		p.Release()
 	}
 
 	select {
@@ -430,8 +397,6 @@ func TestImplementRevalidatesAfterWaitingOnExtendedProbe(t *testing.T) {
 	}
 }
 
-// TestOnceQuotaNeverWaits checks that --once returns the first quota failure
-// without waiting for the reset or retrying.
 func TestOnceQuotaNeverWaits(t *testing.T) {
 	w := &issueWorker{gate: newProviderGate(nil, nil, true, "claude", discardLogger())}
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {

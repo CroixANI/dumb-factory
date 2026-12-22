@@ -10,34 +10,21 @@ import (
 	"dumb-factory/internal/git"
 )
 
-// PRExpectation describes the pull request identity the host requires before
-// it acts on a PR URL it did not create itself.
 type PRExpectation struct {
-	// Repo is the configured GitHub repository in "owner/repo" format.
-	Repo string
-	// Branch is the verified local branch that must be the PR head.
-	Branch string
-	// HeadSHA is the verified local commit that must be the PR head commit.
-	HeadSHA string
-	// RequireDraft requires the PR to be a Draft (automated review target).
+	Repo         string
+	Branch       string
+	HeadSHA      string
 	RequireDraft bool
 }
 
-// PRInfo is the verified identity of a pull request.
 type PRInfo struct {
-	// URL is the canonical PR URL reported by GitHub.
-	URL string
-	// Number is the PR number.
-	Number int
-	// IsDraft reports whether the PR is a Draft.
+	URL     string
+	Number  int
 	IsDraft bool
 }
 
-// prViewFields are the gh pr view JSON fields needed to verify PR identity.
 const prViewFields = "number,url,state,isDraft,isCrossRepository,baseRefName,headRefName,headRefOid,headRepository,headRepositoryOwner"
 
-// HeadMismatchError identifies a commit mismatch after all other PR identity
-// checks have passed.
 type HeadMismatchError struct {
 	URL, Published, Local string
 }
@@ -46,7 +33,6 @@ func (e *HeadMismatchError) Error() string {
 	return fmt.Sprintf("PR %s head commit %s does not match local %s", e.URL, e.Published, e.Local)
 }
 
-// PRNotOpenError identifies a pull request that can no longer be updated.
 type PRNotOpenError struct {
 	URL, State string
 }
@@ -55,10 +41,6 @@ func (e *PRNotOpenError) Error() string {
 	return fmt.Sprintf("PR %s is %s, not open", e.URL, e.State)
 }
 
-// VerifyPR checks that prURL identifies an open pull request in want.Repo
-// whose source is the same repository and want.Branch at want.HeadSHA, whose
-// base is main, and which is a Draft when want.RequireDraft is set. It only
-// reads from GitHub.
 func (c *Client) VerifyPR(ctx context.Context, prURL string, want PRExpectation) (*PRInfo, error) {
 	repo, number, err := ParsePRURL(prURL)
 	if err != nil {

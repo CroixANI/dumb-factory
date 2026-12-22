@@ -10,7 +10,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// Report contains the measurements collected during one invocation of Review.
 type Report struct {
 	Attempt store.ACPAttempt
 	Metrics runner.Metrics
@@ -26,7 +25,6 @@ func metricLabel(s string) string {
 	return ""
 }
 
-// IDs are opaque provider data. Hash them for correlation without recording paths.
 func correlationID(s string) string {
 	if s == "" {
 		return ""
@@ -49,8 +47,6 @@ func updateCount(dst **int64, raw json.RawMessage) {
 	}
 }
 
-// Provider usage is cumulative within this turn. Replace individual reported
-// counters; never add snapshots or infer spend from context occupancy.
 func (r *Report) usage(u usage) {
 	updateCount(&r.Metrics.InputTokens, u.InputTokens)
 	updateCount(&r.Metrics.OutputTokens, u.OutputTokens)

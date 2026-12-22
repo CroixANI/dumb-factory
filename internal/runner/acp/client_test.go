@@ -123,7 +123,6 @@ func TestFakePeer(t *testing.T) {
 			permission := func(id any, kind string, raw object) {
 				call := object{"toolCallId": fmt.Sprint(id), "kind": kind, "rawInput": raw}
 				if mode == "approved" {
-					// Replay the native Antigravity envelope through the complete verdict gate.
 					name := "run_command"
 					input := object{"CommandLine": strings.Join(args, " "), "WaitMsBeforeAsync": 5000}
 					if kind == "other" {
@@ -233,7 +232,6 @@ func TestFakePeer(t *testing.T) {
 		}
 	}
 	if mode == "trailing" {
-		// Keep writing past pipe capacity until the client closes its reader.
 		signal.Ignore(syscall.SIGPIPE)
 		for {
 			if err := out.Encode(object{"jsonrpc": "2.0", "id": f.ID, "result": object{}}); err != nil {

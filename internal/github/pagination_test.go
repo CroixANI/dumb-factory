@@ -12,7 +12,6 @@ import (
 	"testing"
 )
 
-// routeGH returns a Client whose gh runner is route and records every call.
 func routeGH(t *testing.T, route func(args []string) (string, error)) (*Client, *[][]string) {
 	t.Helper()
 	var calls [][]string
@@ -22,7 +21,6 @@ func routeGH(t *testing.T, route func(args []string) (string, error)) (*Client, 
 	}), &calls
 }
 
-// argValue returns the value of a "name=value" gh field argument, or "".
 func argValue(args []string, name string) string {
 	for _, a := range args {
 		if v, ok := strings.CutPrefix(a, name+"="); ok {
@@ -32,7 +30,6 @@ func argValue(args []string, name string) string {
 	return ""
 }
 
-// restQuery parses the query string of a REST path argument.
 func restQuery(t *testing.T, path string) url.Values {
 	t.Helper()
 	_, q, _ := strings.Cut(path, "?")
@@ -43,7 +40,6 @@ func restQuery(t *testing.T, path string) url.Values {
 	return v
 }
 
-// restPage returns the JSON page of items requested by a REST path argument.
 func restPage(t *testing.T, path string, items []any) string {
 	t.Helper()
 	q := restQuery(t, path)
@@ -69,7 +65,6 @@ func restPage(t *testing.T, path string, items []any) string {
 	return string(raw)
 }
 
-// restIssueItem builds a REST issue item.
 func restIssueItem(n int, state, body string) map[string]any {
 	return map[string]any{
 		"number": n, "title": "t" + strconv.Itoa(n), "body": body,
@@ -77,7 +72,6 @@ func restIssueItem(n int, state, body string) map[string]any {
 	}
 }
 
-// connPage renders a GraphQL connection page of issue nodes.
 func connPage(next string, nodes ...string) string {
 	info := `{"hasNextPage":false,"endCursor":null}`
 	if next != "" {
@@ -86,7 +80,6 @@ func connPage(next string, nodes ...string) string {
 	return fmt.Sprintf(`{"pageInfo":%s,"nodes":[%s]}`, info, strings.Join(nodes, ","))
 }
 
-// node renders a GraphQL issue node.
 func node(repo string, n int, state string) string {
 	return fmt.Sprintf(`{"number":%d,"state":%q,"repository":{"nameWithOwner":%q}}`, n, state, repo)
 }
@@ -324,7 +317,6 @@ func TestFindOpenArchivePRFollowsPages(t *testing.T) {
 		}
 	})
 
-	// A valid first-page candidate cannot hide an ambiguous or incomplete result.
 	items[0] = archivePRFixture(1)
 	t.Run("ambiguous across pages despite incomplete candidate", func(t *testing.T) {
 		original := items[1]
@@ -436,7 +428,6 @@ func TestSubIssuesErrors(t *testing.T) {
 	}
 }
 
-// blockerRoute serves REST open issues and per-issue blockedBy pages.
 func blockerRoute(t *testing.T, issues []any, blockers func(number, cursor string) (string, error)) (*Client, *[][]string) {
 	t.Helper()
 	return routeGH(t, func(args []string) (string, error) {
@@ -451,8 +442,6 @@ func blockedByPage(conn string) string {
 	return `{"data":{"repository":{"issue":{"blockedBy":` + conn + `}}}}`
 }
 
-// blockersOf lists the open issues and returns the blockers of each, or the
-// error that makes selection defer the issue, keyed by issue number.
 func blockersOf(t *testing.T, gh *Client) (map[int][]string, map[int]error) {
 	t.Helper()
 	ctx := context.Background()
@@ -472,8 +461,6 @@ func blockersOf(t *testing.T, gh *Client) (map[int][]string, map[int]error) {
 	return blockers, errs
 }
 
-// TestBlockingIssuesLatePageTextBlocker checks that a textual blocker
-// listed only on a later issue page still blocks a lower-numbered issue.
 func TestBlockingIssuesLatePageTextBlocker(t *testing.T) {
 	items := []any{
 		restIssueItem(1, "open", "Blocked by #150"),
@@ -492,8 +479,6 @@ func TestBlockingIssuesLatePageTextBlocker(t *testing.T) {
 	}
 }
 
-// TestBlockingIssuesLatePageNativeBlocker checks that blockedBy cursors
-// are followed and that blockers in other repositories use their own state.
 func TestBlockingIssuesLatePageNativeBlocker(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", ""), restIssueItem(3, "open", "")}
 	gh, calls := blockerRoute(t, items, func(number, cursor string) (string, error) {
@@ -525,9 +510,6 @@ func TestBlockingIssuesLatePageNativeBlocker(t *testing.T) {
 	}
 }
 
-// TestBlockingIssuesIncompleteData checks that a transient or incomplete
-// blockedBy result is an error (selection defers the issue), while an
-// explicitly unsupported field falls back to body text.
 func TestBlockingIssuesIncompleteData(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", ""), restIssueItem(3, "open", "Blocked by #2")}
 	tests := []struct {
@@ -584,7 +566,6 @@ func TestBlockingIssuesCombinesSources(t *testing.T) {
 	}
 }
 
-// claimsRoute serves open PR pages and per-PR closing reference pages.
 func claimsRoute(t *testing.T, pages map[string]string, refs map[string]string) (*Client, *[][]string) {
 	t.Helper()
 	return routeGH(t, func(args []string) (string, error) {
@@ -617,9 +598,6 @@ func prPage(conn string) string {
 	return `{"data":{"repository":{"pullRequests":` + conn + `}}}`
 }
 
-// TestOpenPRClaimedIssuesLatePages checks that claims on later PR pages and
-// later closing reference pages are discovered, and that closing references
-// to other repositories are ignored.
 func TestOpenPRClaimedIssuesLatePages(t *testing.T) {
 	pages := map[string]string{
 		"": prPage(connPage("pr2",
@@ -652,8 +630,6 @@ func TestOpenPRClaimedIssuesLatePages(t *testing.T) {
 	}
 }
 
-// TestOpenPRClaimedIssuesIncomplete checks that a failed or incomplete page
-// fails the whole claim query so the scheduler dispatches nothing.
 func TestOpenPRClaimedIssuesIncomplete(t *testing.T) {
 	first := prPage(connPage("pr2", prNode(30, "", "x", connPage(""))))
 	tests := map[string]struct {
@@ -684,7 +660,6 @@ func TestOpenPRClaimedIssuesIncomplete(t *testing.T) {
 	}
 }
 
-// fieldObject puts a connection in an object. An empty value omits the field.
 func fieldObject(field, value string) string {
 	if value == "" {
 		return "{}"

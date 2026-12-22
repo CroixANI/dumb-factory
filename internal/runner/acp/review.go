@@ -12,22 +12,17 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// Inventory binds a prepared assignment to its required reads and final checkout check.
 type Inventory interface {
 	RequiredReads() []Read
 	MatchesOutput(context.Context, Read, string) bool
 	Verify(context.Context, store.AttemptScope, Attempt) error
 }
 
-// Review runs one scoped review turn and returns its typed submission. The
-// caller supplies the owning worktree manager's runtime root and the verified
-// assignment. Inventory rechecks the pinned checkout and revisions after shutdown.
 func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, launch Launcher, inventory Inventory) (*runner.ReviewResult, error) {
 	result, _, err := ReviewMeasured(ctx, runtimeRoot, scope, a, launch, inventory)
 	return result, err
 }
 
-// ReviewMeasured preserves the attempt report independently of verdict validation.
 func ReviewMeasured(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, launch Launcher, inventory Inventory) (*runner.ReviewResult, Report, error) {
 	report := Report{Attempt: store.ACPAttempt{FailurePhase: "prepare", PromptBytes: len(a.Assignment), SkillDigest: metricLabel(a.SkillDigest)}}
 	result, err := review(ctx, runtimeRoot, scope, a, launch, inventory, &report)
@@ -85,8 +80,6 @@ func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 		err = ctx.Err()
 	}
 	if err != nil {
-		// Preserve verified provider errors for the quota coordinator. A failed
-		// turn never needs a result, even if the child already submitted one.
 		return nil, errors.Join(err, attempt.Cleanup())
 	}
 	report.Attempt.FailurePhase = "submission"

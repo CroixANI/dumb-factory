@@ -78,8 +78,6 @@ func TestSubprocessHarnessPreservesCompletedFailure(t *testing.T) {
 	}
 }
 
-// harnessStopContext lets the fake subprocess trigger cancellation or a
-// deadline after it has started, without waiting for a timer.
 type harnessStopContext struct {
 	context.Context
 	done  chan struct{}
@@ -160,8 +158,6 @@ exit "$1"
 			cmd := exec.CommandContext(ctx, binary, strconv.Itoa(tc.code))
 			cmd.Stdin = input
 			cmd.Stdout = cancelOnOutput{cancel}
-			// Simulate a kill that reports success as the process exits
-			// normally. The pipe makes this ordering deterministic.
 			cmd.Cancel = func() error {
 				_, err := io.WriteString(release, "\n")
 				return err

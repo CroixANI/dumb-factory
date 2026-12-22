@@ -10,11 +10,8 @@ import (
 	"time"
 )
 
-// createReconcileStart is the clock reading the publisher takes before it runs
-// gh pr create.
 var createReconcileStart = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 
-// lookupNode is one pull request node of the candidate lookup.
 type lookupNode struct {
 	Number            int            `json:"number"`
 	URL               string         `json:"url"`
@@ -42,8 +39,6 @@ type (
 	}
 )
 
-// exactNode is the pull request that the options of createReconcileOpts
-// would have produced.
 func exactNode() lookupNode {
 	return lookupNode{
 		Number: 7, URL: labelTestURL, State: "OPEN", Title: "t", Body: "b\n\nCloses #5",
@@ -64,7 +59,6 @@ func createReconcileOpts() publishOptions {
 
 func boolPtr(b bool) *bool { return &b }
 
-// lookupResponse renders the GraphQL answer for nodes.
 func lookupResponse(viewer string, hasNext bool, nodes ...lookupNode) string {
 	b, _ := json.Marshal(map[string]any{"data": map[string]any{
 		"viewer": map[string]string{"login": viewer},
@@ -76,8 +70,6 @@ func lookupResponse(viewer string, hasNext bool, nodes ...lookupNode) string {
 	return string(b)
 }
 
-// createGH scripts gh for a lost gh pr create response. create is the result
-// of the create call, lookup the GraphQL answer, view the PR read after it.
 type createGH struct {
 	create    func() (string, error)
 	lookup    func() (string, error)
@@ -122,7 +114,6 @@ func (s createGH) fake() *fakeRunner {
 
 var errLostCreate = errors.New("response lost")
 
-// lostCreate is a gh pr create that GitHub may have applied before failing.
 func lostCreate() (string, error) { return "", errLostCreate }
 
 func newReconcilePublisher(t *testing.T, gh *fakeRunner) (*publisher, *fakeRunner) {
@@ -147,8 +138,6 @@ func hasWrite(calls [][]string) bool {
 	return countCalls(calls, "pr", "edit")+countCalls(calls, "label", "create")+countCalls(calls, "pr", "comment") > 0
 }
 
-// A create that fails without any lookup evidence keeps the original error;
-// this is the behavior that the reconciliation must preserve elsewhere.
 func TestPublishPRCreateFailureWithoutEvidenceKeepsError(t *testing.T) {
 	gh := createGH{create: lostCreate, lookup: func() (string, error) {
 		return lookupResponse("me", false), nil
@@ -223,7 +212,6 @@ func TestPublishPRConfirmedCreateContinuesWithLabels(t *testing.T) {
 	if countCalls(gh.calls, "pr", "create") != 1 || countCalls(gh.calls, "api", "graphql") != 1 {
 		t.Errorf("create or lookup repeated: %v", gh.calls)
 	}
-	// One guard read right after the lookup plus one fresh read per label.
 	if n := countCalls(gh.calls, "pr", "view"); n != 4 {
 		t.Errorf("PR reads = %d, want 4; calls %v", n, gh.calls)
 	}
@@ -288,8 +276,6 @@ func TestPublishPRConfirmsDraftAndMilestoneVariants(t *testing.T) {
 	})
 }
 
-// Every unsafe or ambiguous lookup keeps the original error, never creates
-// again and never writes.
 func TestPublishPRDoesNotAdoptUnsafeCandidates(t *testing.T) {
 	mutate := func(f func(*lookupNode)) func() (string, error) {
 		return func() (string, error) {
@@ -371,7 +357,7 @@ func TestPublishPRRequiresFreshGuardAfterCandidate(t *testing.T) {
 	moved.HeadRefOid = strings.Repeat("b", 40)
 	closed := healthyView(false)
 	closed.State = "CLOSED"
-	draft := healthyView(true) // a Draft where a Ready PR was requested
+	draft := healthyView(true)
 	noDraft := healthyView(false)
 	noDraft.IsDraft = nil
 	many := healthyView(false)
@@ -491,7 +477,6 @@ func TestPublishPRCreateReconciliationHonorsCancellation(t *testing.T) {
 }
 
 func TestPublishPRCreateReconciliationFollowsPushOrder(t *testing.T) {
-	// A failed push stops before create, so there is nothing to reconcile.
 	st := cleanState("1")
 	st.status = " M file.go"
 	gh := createGH{create: lostCreate, lookup: func() (string, error) {

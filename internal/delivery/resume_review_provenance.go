@@ -8,10 +8,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// nextResumeReview opts a first preserved fix into publication only when the
-// history proves the entire chain from round one. A landed fix can still be
-// confirmed and reviewed under the ordinary gates without publication proof.
-// Once a review owns a chain, every subsequent round must preserve it.
 func nextResumeReview(in ResumeInput, rec store.ReviewRecord, reviewKey, id string) ([]store.ReviewResumeFix, error) {
 	if rec.PreservedFixRef == "" || rec.Escalation != nil || rec.ResumeHandoff != nil ||
 		rec.PreviousRepairedFix != nil || hasRecordedRepair(rec) ||
@@ -25,8 +21,6 @@ func nextResumeReview(in ResumeInput, rec store.ReviewRecord, reviewKey, id stri
 		return nil, resumeRefuse(ResumeRefusedRecord, "the landed preserved fix needs its exact confirmed request for changes")
 	}
 	push := rec.Effects[1]
-	// recordHops has matched the push to the remote. The checkpoint may
-	// consume this proof only after ResumeFixPush durably confirms the push.
 	push.State = store.ReviewEffectConfirmed
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 	body, err := recordedReviewBody(rec, m)
@@ -43,18 +37,11 @@ func nextResumeReview(in ResumeInput, rec store.ReviewRecord, reviewKey, id stri
 		if extendsChain {
 			return nil, err
 		}
-		// reviewPublished has already checked the actionable comment. Extra
-		// history can prevent opening a new chain without invalidating the
-		// landed push. The caller still checks that its target is unreviewed.
 		return nil, nil
 	}
 	return rec.ResumeFixes, nil
 }
 
-// checkResumeReviewHistory re-proves every predecessor by its exact identity
-// and body. The durable chain establishes which reviews preceded this round,
-// even if two comments share a creation second. Only the exact current
-// review, independently proved by reviewPublished, can join that history.
 func checkResumeReviewHistory(in ResumeInput, rec store.ReviewRecord, currentID string) error {
 	h, viewer := in.History, in.Candidate.Evidence.Viewer
 	allowed := make(map[string]bool, len(rec.ResumeFixes)+1)

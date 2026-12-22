@@ -119,7 +119,6 @@ func TestVerifyConflictResolutionRejectsSymlinkChecklist(t *testing.T) {
 	gittest.Git(t, f.Dir, true, "merge", "--no-ff", "--no-edit", f.Main)
 	gittest.WriteFile(t, f.Dir, gittest.TasksPath, "proposal.md")
 	target := gittest.Git(t, f.Dir, false, "hash-object", "-w", "--", gittest.TasksPath)
-	// Stage the link directly so the fixture works without filesystem symlinks.
 	gittest.Git(t, f.Dir, false, "update-index", "--cacheinfo", "120000,"+target+","+gittest.TasksPath)
 	gittest.Git(t, f.Dir, false, "commit", "-q", "--no-edit")
 	newHead := gittest.Git(t, f.Dir, false, "rev-parse", "HEAD")
@@ -183,9 +182,6 @@ func TestVerifyConflictResolutionRejectsMarkers(t *testing.T) {
 
 func TestVerifyConflictResolutionRejectsRewrittenHistory(t *testing.T) {
 	f := gittest.NewTaskFixture(t)
-	// A rebase-like rewrite: start from main and re-apply the change, so the
-	// previous published head is not an ancestor and only a force push
-	// could publish it.
 	gittest.Git(t, f.Dir, false, "checkout", "-q", "-B", gittest.Branch, f.Main)
 	gittest.WriteFile(t, f.Dir, gittest.TasksPath, gittest.Tasks("3.5", "3.6"))
 	rewritten := gittest.CommitAll(t, f.Dir, "rewritten")

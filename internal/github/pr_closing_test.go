@@ -10,9 +10,6 @@ import (
 	"time"
 )
 
-// closingResponse is a healthy closing read: the eligibility fields of
-// eligResponse, two comments (the first edited), three label events and the
-// version data of the two requested comments.
 func closingResponse() map[string]any {
 	resp := eligResponse()
 	pr := eligPRNode(resp)
@@ -110,8 +107,6 @@ func TestFetchPRPromotionClosingEvidenceUsesFilteredCountAndReviewSubmission(t *
 			if tc.name == "missing edit field" {
 				delete(review, "lastEditedAt")
 			}
-			// The production query aliases the filtered count to totalCount,
-			// which lets the regular single-page bounds check decode it.
 			eligPRNode(resp)["promotionEvents"] = map[string]any{
 				"totalCount": 2, "pageInfo": map[string]any{"hasNextPage": false},
 				"nodes": []any{labelFixture(2, false), review},
@@ -192,7 +187,6 @@ func TestFetchPRClosingEvidenceFailsClosed(t *testing.T) {
 			if !reflect.DeepEqual(ev, PRClosingEvidence{}) {
 				t.Errorf("a failed read returned %+v", ev)
 			}
-			// Only a deleted comment is settled by reading the history again.
 			if got := errors.Is(err, ErrCommentMissing); got != (name == "deleted comment") {
 				t.Errorf("errors.Is(err, ErrCommentMissing) = %v", got)
 			}

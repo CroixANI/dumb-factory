@@ -17,8 +17,6 @@ import (
 
 const runtimePrompt = "Check this project & report the result."
 
-// Copies of the test executable stand in for installed native programs on
-// every OS. Check the literal query argument and the harness stdin contract.
 func runPathFixture() int {
 	switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
 	case "gh":

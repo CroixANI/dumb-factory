@@ -47,7 +47,6 @@ func resumeReviewFromOrdinary(t *testing.T, rl *recordedLoop, w *commentWorld, r
 		target:  ResumeTarget{Repo: "o/r", PR: 9, Head: in.Candidate.Head},
 		body:    markedVisible(t, visibleReview(1, 3, headIndex, res), roundMarker(ReviewMarkerReview, 1, headIndex)),
 	}
-	// The current reviewer settings differ from those in the stored verdict.
 	f.cfg.Reviewer.Model = "replacement-model"
 	f.post = func(_ context.Context, body string) error { f.land(body); return nil }
 	f.reopen(t)
@@ -121,7 +120,6 @@ func TestResumeReviewCommentPublishesStoredVerdict(t *testing.T) {
 			f := newResumeReviewFixture(t, tc.result)
 			az := f.authorize(t, ResumeActionPublishReview)
 			f.post = func(_ context.Context, body string) error {
-				// The actual file is already pending when gh receives the post.
 				path := filepath.Join(filepath.Dir(f.lock.Path()), store.ReviewRecordsDirName, "pr-9.json")
 				data, err := os.ReadFile(path)
 				if err != nil {
@@ -176,7 +174,7 @@ func TestResumeReviewCommentRestartAfterUncertainCall(t *testing.T) {
 			f.reopen(t)
 			_, err = f.auth.Authorize(context.Background())
 			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
-			f.land(f.body) // The original post becomes visible after the restart.
+			f.land(f.body)
 			want := ResumeActionFix
 			if res.Verdict == runner.VerdictApprove {
 				want = ResumeActionPromote

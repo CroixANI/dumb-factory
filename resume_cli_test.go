@@ -204,8 +204,6 @@ func TestResumeCLIMailbox(t *testing.T) {
 				t.Fatalf("resolve = %s, %v", disposition, err)
 			}
 			if tc.name == "lost reply" {
-				// The accepting owner can exit before the client learns the
-				// result. Even with the lock free, the client only waits.
 				if err := mb.Close(); err != nil {
 					t.Fatal(err)
 				}

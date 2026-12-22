@@ -19,7 +19,6 @@ func TestCheckMergeAdjacentTaskCompletionsConflict(t *testing.T) {
 	if !mc.Conflict || mc.BaseSHA != f.Main || mc.HeadSHA != f.Head {
 		t.Fatalf("check = %+v, want conflict of %s into %s", mc, f.Head, f.Main)
 	}
-	// The check is non-mutating: index, worktree and refs are unchanged.
 	if st := gittest.Git(t, f.Dir, false, "status", "--porcelain"); st != "" {
 		t.Fatalf("merge check changed the worktree: %q", st)
 	}
@@ -30,7 +29,6 @@ func TestCheckMergeAdjacentTaskCompletionsConflict(t *testing.T) {
 
 func TestCheckMergeCleanBehindIsNotAConflict(t *testing.T) {
 	f := gittest.NewTaskFixture(t)
-	// Point origin/main at a commit that only touches another file.
 	gittest.Git(t, f.Dir, false, "checkout", "-q", "-b", "other", f.Base)
 	gittest.WriteFile(t, f.Dir, "README.md", "hello again\n")
 	behind := gittest.CommitAll(t, f.Dir, "docs")
@@ -111,8 +109,6 @@ func TestResolveCommitAndIsAncestor(t *testing.T) {
 	}
 }
 
-// TestCheckersAreIndependent runs Checkers with different fake runners at
-// once: nothing is shared, so each sees only its own scripted result.
 func TestCheckersAreIndependent(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	fake := func(mergeTreeErr error) Runner {

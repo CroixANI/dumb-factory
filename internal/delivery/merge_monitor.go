@@ -12,8 +12,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// minMonitorRetry is the first retry delay after a failed or inconclusive
-// mergeability read. It doubles up to the poll interval.
 const minMonitorRetry = 10 * time.Second
 
 var (
@@ -21,37 +19,24 @@ var (
 	errPreviousPRHead       = errors.New("PR still reports the previously published head")
 )
 
-// PROutcome describes how a PR merge wait terminated.
 type PROutcome string
 
 const (
-	// PRMerged indicates the pull request was merged.
-	PRMerged PROutcome = "merged"
-	// PRClosed indicates the pull request was closed without merging.
-	PRClosed PROutcome = "closed"
-	// PRCanceled indicates waiting was canceled via context.
+	PRMerged   PROutcome = "merged"
+	PRClosed   PROutcome = "closed"
 	PRCanceled PROutcome = "canceled"
 )
 
-// monitorOutcome is the terminal state of a mergeMonitor.
 type monitorOutcome int
 
 const (
-	// monitorMerged means the PR was merged.
 	monitorMerged monitorOutcome = iota
-	// monitorClosed means the PR was closed without merge.
 	monitorClosed
-	// monitorCanceled means ctx was canceled.
 	monitorCanceled
-	// monitorEscalated means automated conflict handling stopped and asked
-	// for a human; the PR stays open.
 	monitorEscalated
-	// monitorHandoff means a repeated review reached its round limit and the
-	// Draft was handed off to a human as a normal outcome.
 	monitorHandoff
 )
 
-// String returns a human-readable name for the outcome.
 func (o monitorOutcome) String() string {
 	switch o {
 	case monitorMerged:
@@ -68,8 +53,6 @@ func (o monitorOutcome) String() string {
 	return fmt.Sprintf("monitorOutcome(%d)", int(o))
 }
 
-// toPROutcome maps a monitor outcome to the PROutcome used by callers
-// that only distinguish merged, closed and canceled.
 func (o monitorOutcome) toPROutcome() PROutcome {
 	switch o {
 	case monitorMerged:
@@ -93,52 +76,30 @@ func endedPR(err error) (monitorOutcome, bool) {
 	return 0, false
 }
 
-// conflictAction is a conflict handler's decision.
 type conflictAction struct {
-	// stop ends monitoring with outcome.
-	stop    bool
-	outcome monitorOutcome
-	// escalate, when non-empty with stop, asks the monitor to report the
-	// reason on the PR and label it.
+	stop     bool
+	outcome  monitorOutcome
 	escalate escalationReason
-	// head is the new factory head after a pushed repair ("" = unchanged).
-	head string
+	head     string
 }
 
-// mergeMonitor polls one factory PR until it is merged or closed, checking
-// state, head, base and mergeability together. Merged and closed are
-// handled first; unknown mergeability and failed reads are retried with
-// bounded backoff and never start a repair. A conflict on a PR the factory
-// still owns at the expected head is passed to onConflict; explicit human
-// handoffs pause repair. A recorded external head change can be escalated
-// once a fresh snapshot confirms an eligible conflict.
 type mergeMonitor struct {
-	onCI   ciHandler
-	repo   string
-	prURL  string
-	branch string
-	poll   time.Duration
-	logger *slog.Logger
-	// minRetry is the first retry delay; zero uses minMonitorRetry.
+	onCI     ciHandler
+	repo     string
+	prURL    string
+	branch   string
+	poll     time.Duration
+	logger   *slog.Logger
 	minRetry time.Duration
 
-	// state belongs to this monitor's PR owner for the duration of the wait.
-	state *prRepairState
-	// checkoutHead verifies the retained issue worktree before conflict work.
-	// Archive monitors have no retained worktree.
-	checkoutHead func(ctx context.Context) (string, error)
-	// snapshot reads the PR (github.FetchPRSnapshot).
-	snapshot   func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
-	branchHead func(ctx context.Context, repo, branch string) (string, error)
-	// validateSnapshot checks workflow-specific identity before accepting
-	// a state transition or acting on a snapshot.
+	state            *prRepairState
+	checkoutHead     func(ctx context.Context) (string, error)
+	snapshot         func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
+	branchHead       func(ctx context.Context, repo, branch string) (string, error)
 	validateSnapshot func(snap github.PRSnapshot) error
-	// onConflict handles a GitHub-reported conflict. Nil only logs.
-	onConflict func(ctx context.Context, snap github.PRSnapshot) conflictAction
-	// report attempts escalation at head and reports whether a write was attempted.
-	report func(ctx context.Context, snap github.PRSnapshot, head string, reason escalationReason) bool
-	// sleep waits d or until ctx is done; defaults to sleepCtx.
-	sleep func(ctx context.Context, d time.Duration) error
+	onConflict       func(ctx context.Context, snap github.PRSnapshot) conflictAction
+	report           func(ctx context.Context, snap github.PRSnapshot, head string, reason escalationReason) bool
+	sleep            func(ctx context.Context, d time.Duration) error
 }
 
 func (m *mergeMonitor) log() *slog.Logger {
@@ -148,7 +109,6 @@ func (m *mergeMonitor) log() *slog.Logger {
 	return m.logger
 }
 
-// run monitors the PR until a terminal outcome.
 func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 	logger := m.log().With("pr_url", m.prURL)
 	sleep := m.sleep
@@ -263,8 +223,6 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 		default:
 			if action, done := m.conflict(ctx, logger, snap); done {
 				if m.validateSnapshot != nil && (action.outcome == monitorMerged || action.outcome == monitorClosed) {
-					// The repair may have stopped on a terminal state during
-					// a quota pause. Confirm it through the monitor's validator.
 					confirmTerminal = true
 					continue
 				}
@@ -273,8 +231,6 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 				}
 				return action.outcome
 			}
-			// GitHub recomputes mergeability after a push and may report a
-			// stale conflict meanwhile: re-read with backoff.
 			wait = backoff()
 		}
 		if wait > 0 && sleep(ctx, wait) != nil {
@@ -301,7 +257,6 @@ func (m *mergeMonitor) canEscalateExternalHead(ctx context.Context, snap github.
 	if m.state.isPreviousHead(snap.HeadSHA) || !m.matchesLiveSource(snap) {
 		return false
 	}
-	// An earlier report may have added the operational stop itself.
 	if snap.HasLabel(needsHumanReviewLabel) || (snap.HasLabel(automationStoppedLabel) && !m.state.externalHeadReported) {
 		return false
 	}
@@ -309,9 +264,6 @@ func (m *mergeMonitor) canEscalateExternalHead(ctx context.Context, snap github.
 	return eligible && (!m.state.isExpectedHead(snap.HeadSHA) || confirmsBranchHead(ctx, m.branchHead, m.repo, snap))
 }
 
-// conflict verifies ownership and the expected head, then delegates to
-// onConflict. It reports done=true with the final action when monitoring
-// must stop.
 func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap github.PRSnapshot) (conflictAction, bool) {
 	logger = logger.With("head", snap.HeadSHA)
 	if !m.matchesBranch(snap) {
@@ -348,15 +300,11 @@ func (m *mergeMonitor) conflict(ctx context.Context, logger *slog.Logger, snap g
 	return action, action.stop
 }
 
-// prRepairState follows the PR across worktrees and owners. Only the current
-// owner accesses it. A known expected head advances on a successful factory
-// push. Review rounds and technical retries have their own limits.
 type prRepairState struct {
 	repairs      int
 	expectedHead string
 	previousHead string
 
-	// Idle reconciliation retains the first external head it observed.
 	externalHead         string
 	externalHeadBranch   string
 	externalHeadReported bool
@@ -382,8 +330,6 @@ func (s *prRepairState) isPreviousHead(head string) bool {
 	return s.previousHead != "" && strings.EqualFold(head, s.previousHead)
 }
 
-// readSnapshot retries propagation lag on an eligible previous head. Callers
-// confirm the new head separately once they have verified its source.
 func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, sleep func(context.Context, time.Duration) error,
 	retryPrevious func(github.PRSnapshot) bool, read func(context.Context) (github.PRSnapshot, error),
 ) (github.PRSnapshot, error) {
@@ -404,8 +350,6 @@ func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, s
 	}
 }
 
-// prRegistry transfers exclusive ownership of repair state across workflows.
-// Entries live for the process so a PR can be picked up again after release.
 type prRegistry struct {
 	mu      sync.Mutex
 	entries map[string]*prRegistryEntry
@@ -425,8 +369,6 @@ func registryKey(prURL string) string {
 	return ""
 }
 
-// acquire lends the state to one owner until release. It returns nil for an
-// invalid URL or if the PR is already watched.
 func (r *prRegistry) acquire(prURL string) *prRepairState {
 	key := registryKey(prURL)
 	if key == "" {
@@ -449,7 +391,6 @@ func (r *prRegistry) acquire(prURL string) *prRepairState {
 	return &entry.state
 }
 
-// release relinquishes the PR. The caller must stop accessing its state.
 func (r *prRegistry) release(prURL string) {
 	if r == nil {
 		return
@@ -466,7 +407,6 @@ func (r *prRegistry) release(prURL string) {
 	}
 }
 
-// watched reports whether prURL is currently watched.
 func (r *prRegistry) watched(prURL string) bool {
 	if r == nil {
 		return false

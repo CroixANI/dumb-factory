@@ -263,9 +263,6 @@ func TestPromoteUnheldRejectsInterventionBeforeApprovalPublication(t *testing.T)
 			f := newResumeReviewFixture(t, approve())
 			az := f.authorize(t, ResumeActionPublishReview)
 			f.post = func(_ context.Context, body string) error {
-				// The verdict is already durable. Record the intervention
-				// before publishing the approval and give it an earlier
-				// server timestamp than the posted comment.
 				f.gh.set(func(g *authGH) {
 					at := promotionEventTime()
 					switch kind {
@@ -404,8 +401,6 @@ func TestPromoteUnheldRefusesInterventionAtFinalRead(t *testing.T) {
 			rec := p.current(t)
 			beforeDispatch := p.gh.count("eligibility") + 2
 			p.gh.hook = func(kind string, n int) {
-				// Mutate after the initial proof. Identity and claim
-				// mutations also have to be visible to the second claim read.
 				if kind == "eligibility" && n == beforeDispatch {
 					p.gh.set(change)
 				}

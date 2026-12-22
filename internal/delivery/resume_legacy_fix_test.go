@@ -78,8 +78,6 @@ func TestResumeAdoptsLegacy116AndSavesTheExactFix(t *testing.T) {
 		t.Fatalf("original head decided %+v", d)
 	}
 
-	// Simulate remote heads in fake gh. Only the exact saved fix unlocks the
-	// decision for the next round, and its selection leaves the push proof intact.
 	for _, sha := range []string{decB, res.FixSHA} {
 		k.f.head = sha
 		k.e.gh.set(func(g *authGH) { g.head = sha })
@@ -171,8 +169,6 @@ func TestResumeLegacyAdoptionRevalidatesBeforeCreate(t *testing.T) {
 			k := newCkEnv(t, legacy116Row, 0)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			// Initial authorization and Run's first revalidation both see the
-			// original pair. Change the third read, inside StepStarted.
 			k.e.gh.hook = func(kind string, n int) {
 				if kind == "history" && n == 3 && tc.change != nil {
 					k.e.gh.set(tc.change)
@@ -205,7 +201,6 @@ func TestResumeLegacyAdoptionKeepsRacingRecord(t *testing.T) {
 				if call != "closing" || n != 3 {
 					return
 				}
-				// This is after the authorizer read the missing record.
 				rec := reviewRow(t, k.f.head).Record
 				switch kind {
 				case "ordinary":
@@ -256,7 +251,7 @@ func TestResumeLegacyFixCanceledBeforeStepDoneKeepsTheCommit(t *testing.T) {
 	defer cancel()
 	commitFixOnce(t, k.f)
 	k.e.gh.hook = func(kind string, n int) {
-		if kind == "closing" && n == 6 { // StepDone, after the fix ref is saved
+		if kind == "closing" && n == 6 {
 			cancel()
 		}
 	}

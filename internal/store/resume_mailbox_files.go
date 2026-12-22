@@ -18,12 +18,9 @@ const maxResumeJSON = 1024
 
 var errInvalidResumeJSON = errors.New("invalid resume mailbox JSON")
 
-// Paths below the configured state root must stay real, private directories.
-// The root's ancestors are chosen by the local user (macOS, for example,
-// may supply a temporary root whose ancestor is a system symlink).
 type resumeDir struct {
 	path  string
-	chain []os.FileInfo // root, app, owner, repo, mailbox
+	chain []os.FileInfo
 }
 
 func openResumeDir(repo string, create bool) (resumeDir, error) {
@@ -98,7 +95,6 @@ func (d resumeDir) open() (*os.File, error) {
 }
 
 func resumePrivateMode(info os.FileInfo, perm os.FileMode) bool {
-	// Windows uses the inherited ACL of the user's LocalAppData directory.
 	return runtime.GOOS == "windows" || info.Mode().Perm() == perm
 }
 
@@ -150,8 +146,6 @@ func (d resumeDir) read(name string, value any, fields string) error {
 	return decodeResumeJSON(data, value, fields)
 }
 
-// Each protocol message is one flat JSON object, with exact, unique keys.
-// encoding/json's struct decoder alone accepts duplicate and case-folded keys.
 func decodeResumeJSON(data []byte, value any, fields string) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	if token, err := dec.Token(); err != nil || token != json.Delim('{') {

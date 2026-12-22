@@ -117,7 +117,6 @@ func TestReviewResumeFixValidatesChain(t *testing.T) {
 	push = mustSave(t, records, push)
 	review := mustSave(t, records, reviewAfterPreservedPush(push))
 	push = savedResumeReviewPush(t, records, review, strings.Repeat("c", 40))
-	// Validation examines the candidate shape independently of the transition.
 	review = reviewAfterPreservedPush(push)
 	if err := validateReviewRecord(review, records.Repository()); err != nil {
 		t.Fatal(err)

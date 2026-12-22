@@ -19,13 +19,11 @@ const (
 	attemptConfig    = "attempt.json"
 	attemptStage     = "result.tmp"
 	attemptResult    = "result.json"
-	maxAttemptRecord = 8 << 20 // includes JSON escaping of a 1 MiB MCP frame
+	maxAttemptRecord = 8 << 20
 )
 
 var errUnsafeAttempt = errors.New("unsafe submission attempt path or ownership")
 
-// AttemptScope binds a result to host-selected work. Reviews also identify
-// the round and both immutable revisions.
 type AttemptScope struct {
 	Repository string `json:"repository"`
 	Issue      int    `json:"issue"`
@@ -42,8 +40,6 @@ type attemptIdentity struct {
 	AttemptScope
 }
 
-// Attempt is the host's ownership handle. Only allocation returns a handle
-// that can consume or clean up state.
 type Attempt struct {
 	dir               string
 	rootInfo, dirInfo os.FileInfo
@@ -51,10 +47,8 @@ type Attempt struct {
 	tool              runner.SubmissionTool
 }
 
-// Dir returns the absolute private directory to pass to the child.
 func (a *Attempt) Dir() string { return a.dir }
 
-// ID returns the host-generated attempt identifier.
 func (a *Attempt) ID() string { return strings.TrimPrefix(filepath.Base(a.dir), "attempt-") }
 
 func attemptBinding(scope AttemptScope, id string) ([]byte, runner.SubmissionTool, error) {
@@ -110,8 +104,6 @@ func attemptDirInfo(path string) (os.FileInfo, error) {
 	return info, nil
 }
 
-// NewAttempt allocates a fresh directory directly under the host's
-// WorktreeManager.RuntimeRoot(). The attempt is a sibling of worktrees/.
 func NewAttempt(runtimeRoot string, scope AttemptScope) (*Attempt, error) {
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
@@ -141,8 +133,6 @@ func NewAttempt(runtimeRoot string, scope AttemptScope) (*Attempt, error) {
 	return a, nil
 }
 
-// OpenAttemptPublisher opens only the child side of an existing attempt.
-// dir and the complete expected scope must come from host arguments.
 func OpenAttemptPublisher(dir, id string, scope AttemptScope) (func(runner.Submission) error, error) {
 	if filepath.Base(dir) != "attempt-"+id || len(id) != 32 || strings.ToLower(id) != id {
 		return nil, errUnsafeAttempt
@@ -269,8 +259,6 @@ func (a *Attempt) publish(sub runner.Submission) error {
 	if len(data) > maxAttemptRecord {
 		return errors.New("attempt record too large")
 	}
-	// Keep the exclusive staging name until cleanup. Even a crashed writer
-	// can't expose a partial result. Link fails closed on unsupported volumes.
 	if err := a.writeExclusive(attemptStage, data); err != nil {
 		return err
 	}
@@ -280,8 +268,6 @@ func (a *Attempt) publish(sub runner.Submission) error {
 	return os.Link(filepath.Join(a.dir, attemptStage), filepath.Join(a.dir, attemptResult))
 }
 
-// CheckPublished revalidates the atomic record at the turn boundary, before
-// shutdown. Consume still revalidates and cleans up before releasing the result.
 func (a *Attempt) CheckPublished() (runner.Submission, error) {
 	if err := a.checkBinding(); err != nil {
 		return runner.Submission{}, err
@@ -300,8 +286,6 @@ func (a *Attempt) CheckPublished() (runner.Submission, error) {
 	return a.tool.Parse(a.tool.Name(), record.Result)
 }
 
-// Consume returns the revalidated result only after cleanup succeeds. Call
-// after clean child shutdown. For cancellation or failure use Cleanup alone.
 func (a *Attempt) Consume() (runner.Submission, error) {
 	result, err := a.CheckPublished()
 	if err := errors.Join(err, a.Cleanup()); err != nil {
@@ -310,8 +294,6 @@ func (a *Attempt) Consume() (runner.Submission, error) {
 	return result, nil
 }
 
-// Cleanup removes only the three known private files and the owned empty
-// directory. Unexpected contents block acceptance and are left for inspection.
 func (a *Attempt) Cleanup() error {
 	for _, name := range []string{attemptStage, attemptResult, attemptConfig} {
 		if err := a.checkDir(); err != nil {

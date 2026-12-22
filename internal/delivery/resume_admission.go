@@ -11,8 +11,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// PreparedResume binds a read-only preflight to the exact issue and PR the
-// scheduler may claim. The worker reauthorizes against this same binding.
 type PreparedResume struct {
 	d        *Delivery
 	auth     *ResumeEvidenceAuthorizer
@@ -22,14 +20,10 @@ type PreparedResume struct {
 	PRURL    string
 }
 
-// ResumeWatched checks the same PR registry used by workers, archive merge
-// watches and idle conflict reconciliation. It performs no remote reads.
 func (d *Delivery) ResumeWatched(target ResumeTarget) bool {
 	return d.registry.watched(fmt.Sprintf("https://github.com/%s/pull/%d", target.Repo, target.PR))
 }
 
-// PrepareResume reads GitHub and the repository's private review record
-// without writing or starting a harness. It must precede local admission.
 func (d *Delivery) PrepareResume(ctx context.Context, target ResumeTarget) (*PreparedResume, error) {
 	return d.prepareResume(ctx, github.NewClient(nil), target)
 }
@@ -64,9 +58,6 @@ func (d *Delivery) prepareResume(ctx context.Context, gh *github.Client, target 
 	}, nil
 }
 
-// preflight follows the same routing as runResume. A journal may describe
-// a verified Ready transition or a removed technical hold, so the ordinary
-// Draft decision alone cannot admit it.
 func (a *ResumeEvidenceAuthorizer) preflight(ctx context.Context) (ResumeDecision, error) {
 	if !reviewEnabled(a.cfg) {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedReviewer, "no reviewer is configured")
@@ -108,8 +99,6 @@ func (a *ResumeEvidenceAuthorizer) preflight(ctx context.Context) (ResumeDecisio
 	return decision, err
 }
 
-// Reserve claims the actual PR in delivery's shared registry. The scheduler
-// calls it under its slot lock after checking issue and slot availability.
 func (p *PreparedResume) Reserve() bool {
 	if p.state != nil {
 		return false
@@ -118,8 +107,6 @@ func (p *PreparedResume) Reserve() bool {
 	return p.state != nil
 }
 
-// Release returns the reserved PR to the shared registry after the worker
-// and any merge monitoring have stopped.
 func (p *PreparedResume) Release() {
 	if p.state != nil {
 		p.d.registry.release(p.PRURL)
@@ -127,8 +114,6 @@ func (p *PreparedResume) Release() {
 	}
 }
 
-// RunContinuous records one admitted attempt from the initial resume step
-// through the end of merge monitoring. The scheduler owns its reservations.
 func (p *PreparedResume) RunContinuous(ctx context.Context, slot int, req store.ResumeRequest, replyLost bool) Result {
 	logger := p.d.logger.With("slot", slot, "issue", p.Issue.Number)
 	return p.runContinuous(ctx, slot, req, replyLost, p.d.worker.resumeStep(logger), logger)
@@ -146,7 +131,6 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 		if ctx.Err() != nil {
 			return ResultCanceled
 		}
-		// The open PR keeps its issue claimed after a failed continuation.
 		return ResultEscalated
 	}
 

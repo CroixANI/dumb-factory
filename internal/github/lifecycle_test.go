@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// stubGH returns a Client whose gh runner records the args of every call and
-// returns out/err.
 func stubGH(t *testing.T, out string, err error) (*Client, *[][]string) {
 	t.Helper()
 	var calls [][]string

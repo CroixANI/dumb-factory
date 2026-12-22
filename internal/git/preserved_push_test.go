@@ -185,8 +185,6 @@ func TestPreservedPushKeepsSanitizedStopCauses(t *testing.T) {
 				case "remote head":
 					err = p.VerifyRemote(ctx, p.before)
 				case "ancestry":
-					// The ancestry guard is reached only after the local refs
-					// and object types are proven. Use a fix with real commits.
 					gittest.Git(t, p.dir, false, "commit", "--allow-empty", "-m", "reviewed")
 					p.before = gittest.Git(t, p.dir, false, "rev-parse", "HEAD")
 					gittest.Git(t, p.dir, false, "commit", "--allow-empty", "-m", "fix")

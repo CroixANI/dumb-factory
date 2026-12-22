@@ -10,9 +10,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// TestIssueWorkerRepairerResumesAfterPause checks that the worker's repairer
-// waits for the shared pause in continuous mode, revalidates the issue before
-// publication, and never waits under --once.
 func TestIssueWorkerRepairerResumesAfterPause(t *testing.T) {
 	issue := &github.Issue{Number: 7, Title: "Do X"}
 	var revalidated []int
@@ -49,9 +46,6 @@ func TestIssueWorkerRepairerResumesAfterPause(t *testing.T) {
 	}
 }
 
-// TestPublishedRepairerResumesAfterPause checks the idle and archive repairer
-// built by newPublishedRepair: it waits for the shared pause and revalidates
-// the PR itself, never an issue.
 func TestPublishedRepairerResumesAfterPause(t *testing.T) {
 	cfg := &config.Config{Repo: "o/r"}
 	build := func(once bool) *conflictRepairer {

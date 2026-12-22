@@ -14,8 +14,6 @@ import (
 	"dumb-factory/internal/hostcmd"
 )
 
-// Git launches a private copy of the running executable, which is the
-// package test binary during integration tests.
 func TestMain(m *testing.M) {
 	if code, hook := RunPreservedPushHook(); hook {
 		os.Exit(code)
@@ -55,8 +53,6 @@ func TestNativePreservedPushHook(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		hook += ".exe"
 	}
-	// A shell script with an absolute shebang would still work with a
-	// restricted PATH. Check the actual executable as well.
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)

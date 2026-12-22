@@ -9,9 +9,6 @@ import (
 	"testing"
 )
 
-// TestDependencyDirection keeps runner limited to agent operations: its
-// production files must not import the Git, GitHub or delivery packages.
-// Publication, verification and PR policy live in internal/delivery.
 func TestDependencyDirection(t *testing.T) {
 	forbidden := map[string]bool{
 		"dumb-factory":                   true,

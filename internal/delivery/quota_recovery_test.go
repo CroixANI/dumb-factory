@@ -17,17 +17,12 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// Sentinels planted in the fake harness output and prompts. None of them may
-// reach a pause event or a coordinator or gate log line.
 const (
 	secretPromptToken = "SECRET-PROMPT-TOKEN-7f3a"
 	secretDiagnostic  = "DIAG-SENTINEL-91bc"
 	rawLimitText      = "resets 12:20am (Europe/Warsaw)"
 )
 
-// firingClock is a runner.Clock under test control. Time only moves through
-// advance, which fires every timer that has become due, so waiters wake up
-// exactly when the test lets the pause expire.
 type firingClock struct {
 	mu     sync.Mutex
 	now    time.Time
@@ -38,7 +33,7 @@ type firingTimer struct {
 	clock   *firingClock
 	at      time.Time
 	ch      chan time.Time
-	stopped bool // guarded by clock.mu
+	stopped bool
 }
 
 func (t *firingTimer) C() <-chan time.Time { return t.ch }
@@ -50,7 +45,6 @@ func (t *firingTimer) Stop() bool {
 	return true
 }
 
-// timerCount reports how many timers are armed: neither fired nor stopped.
 func (c *firingClock) timerCount() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -69,7 +63,6 @@ func (c *firingClock) Now() time.Time {
 	return c.now
 }
 
-// NewTimer implements runner.Clock. A timer that is already due fires at once.
 func (c *firingClock) NewTimer(d time.Duration) runner.Timer {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -82,7 +75,6 @@ func (c *firingClock) NewTimer(d time.Duration) runner.Timer {
 	return t
 }
 
-// advance moves the clock to at and fires the timers that are due.
 func (c *firingClock) advance(at time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -100,7 +92,6 @@ func (c *firingClock) advance(at time.Time) {
 	c.timers = live
 }
 
-// pauseEvents collects the events delivered to the coordinator observer.
 type pauseEvents struct {
 	mu  sync.Mutex
 	evs []runner.PauseEvent
@@ -126,15 +117,6 @@ func (p *pauseEvents) kinds() string {
 	return strings.Join(kinds, ",")
 }
 
-// fakeHarness drives a fake `claude` executable through files in a state
-// directory. The mode file selects the behavior of every invocation:
-//
-//	barrier-limit <unix>  wait until two calls run, then report a usage limit
-//	hold-limit <unix>     wait for the release file, then report a usage limit
-//	hold-ok               wait for the release file, then succeed
-//
-// Every invocation appends "<role> <fresh|resume>" to the calls file; the
-// role comes from the ROLE=<name> marker in the prompt.
 type fakeHarness struct {
 	t      *testing.T
 	dir    string
@@ -200,11 +182,8 @@ fi
 	return h
 }
 
-// limitEnvelope is the redacted Claude terminal result of a usage limit: an
-// error flagged result whose subtype is "success".
 const limitEnvelope = `{"type":"result","subtype":"success","is_error":true,"duration_ms":512,"num_turns":1,"result":"You've hit your 5-hour limit · ` + rawLimitText + `","stop_reason":"stop_sequence","session_id":"00000000-0000-0000-0000-000000000000","total_cost_usd":0,"permission_denials":[],"uuid":"REDACTED"}`
 
-// setMode selects the behavior of the following invocations.
 func (h *fakeHarness) setMode(mode string) {
 	h.t.Helper()
 	if err := os.WriteFile(filepath.Join(h.dir, "mode"), []byte(mode), 0o600); err != nil {
@@ -212,7 +191,6 @@ func (h *fakeHarness) setMode(mode string) {
 	}
 }
 
-// release lets held invocations finish; unrelease holds later ones again.
 func (h *fakeHarness) release() {
 	h.t.Helper()
 	if err := os.WriteFile(filepath.Join(h.dir, "release"), nil, 0o600); err != nil {
@@ -227,7 +205,6 @@ func (h *fakeHarness) unrelease() {
 	}
 }
 
-// callLines returns one "<role> <fresh|resume>" entry per invocation so far.
 func (h *fakeHarness) callLines() []string {
 	b, err := os.ReadFile(filepath.Join(h.dir, "calls"))
 	if err != nil {
@@ -240,13 +217,11 @@ func (h *fakeHarness) callLines() []string {
 	return strings.Split(text, "\n")
 }
 
-// held counts invocations that reached the hold step.
 func (h *fakeHarness) held() int {
 	m, _ := filepath.Glob(filepath.Join(h.dir, "held.*"))
 	return len(m)
 }
 
-// clearHeld forgets earlier hold markers so the next phase counts afresh.
 func (h *fakeHarness) clearHeld() {
 	m, _ := filepath.Glob(filepath.Join(h.dir, "held.*"))
 	for _, f := range m {
@@ -256,8 +231,6 @@ func (h *fakeHarness) clearHeld() {
 	}
 }
 
-// whenAvailable repeats call the way the review loop does: it waits for the
-// shared pause, and runs again after a skipped call or a quota failure.
 func whenAvailable[T any](ctx context.Context, gate *providerGate, call func() (T, error)) (T, error) {
 	for {
 		if err := gate.waitAvailable(ctx, "claude"); err != nil {
@@ -272,10 +245,6 @@ func whenAvailable[T any](ctx context.Context, gate *providerGate, call func() (
 	}
 }
 
-// TestTwoSlotQuotaRecoveryAcrossRoles runs two slots against fake claude
-// executables under a controlled clock. Implementation, review, fix, conflict
-// repair and archive calls share one pause: one deadline, one recovery probe
-// at a time and sanitized events, all on the configured provider.
 func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 	h := newFakeHarness(t)
 	decoys := t.TempDir()
@@ -312,8 +281,6 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Slot 1 implements an issue; slot 2 reviews, then fixes, repairs a
-	// conflict and archives.
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	wg.Add(2)
@@ -347,11 +314,9 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		errs <- err
 	}()
 
-	// Both slots hit the same quota window: one shared pause, one deadline.
 	waitFor(t, "shared pause", func() bool { return pc.Status("claude").Paused })
 	waitFor(t, "both harness calls", func() bool { return len(h.callLines()) == 2 })
 	waitFor(t, "pause event", func() bool { return events.kinds() == runner.PauseEventPaused })
-	// Both slots have finished their limited call and sleep in the pause.
 	waitFor(t, "both slots asleep", func() bool { return clock.timerCount() == 2 })
 	if st := pc.Status("claude"); !st.NextAttempt.Equal(first) || !st.ResetAt.Equal(first) || st.Probing {
 		t.Fatalf("pause = %+v, want one deadline %s", st, first)
@@ -360,7 +325,6 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		t.Fatalf("two slots on one window emitted %q, want a single paused event", got)
 	}
 
-	// While paused no role calls the harness, and other providers stay free.
 	for _, role := range []string{roleFix, roleConflict, roleArchive} {
 		_, err := gate.gateCoder(newCoder("paused-"+role), role).Run(ctx, prompt(role), workDir)
 		if !errors.Is(err, errProviderPaused) {
@@ -380,8 +344,6 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		}
 	}
 
-	// At the deadline exactly one waiter probes. The probe is held in flight
-	// and every other waiter stays asleep.
 	h.setMode(fmt.Sprintf("hold-limit %d", second.Unix()))
 	clock.advance(first)
 	waitFor(t, "first probe", func() bool { return h.held() == 1 && pc.Status("claude").Probing })
@@ -390,8 +352,6 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		t.Fatalf("calls=%d held=%d during probe, want exactly one probe", n, held)
 	}
 
-	// The probe fails with a later reset: the pause extends once, and the
-	// waiters go back to sleep until the new deadline.
 	h.release()
 	waitFor(t, "extended pause", func() bool {
 		st := pc.Status("claude")
@@ -405,8 +365,6 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		t.Fatalf("events = %q, want %q", got, want)
 	}
 
-	// The next probe succeeds: recovery releases the waiters, who resume on
-	// the same provider.
 	h.unrelease()
 	h.clearHeld()
 	h.setMode("hold-ok")
@@ -435,9 +393,6 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		t.Fatalf("provider still paused after recovery: %+v", st)
 	}
 
-	// 2 limited calls, a failed probe, a successful probe and the waiter
-	// that did not win it, plus the fix, repair and archive calls. Whichever
-	// waiter probed, the implementation resumed and the review repeated.
 	if got, want := len(h.callLines()), 2+1+1+1+3; got != want {
 		t.Errorf("harness calls = %d, want %d: %v", got, want, h.callLines())
 	}
@@ -485,14 +440,12 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 		}
 	}
 
-	// Recovery stays on the configured provider.
 	for _, name := range []string{"agy", "codex"} {
 		if _, err := os.Stat(filepath.Join(decoys, name+".ran")); err == nil {
 			t.Errorf("provider %s was invoked during claude recovery", name)
 		}
 	}
 
-	// Events and operator logs carry no raw diagnostics, prompts or paths.
 	public := fmt.Sprintf("%+v", evs) + "\n" + logText(gateLog)
 	for _, leak := range []string{secretPromptToken, secretDiagnostic, rawLimitText, "hit your", logDir, workDir, h.dir} {
 		if strings.Contains(public, leak) {
@@ -510,9 +463,6 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 	}
 }
 
-// TestTwoSlotQuotaShutdownDuringPause checks that canceling the process
-// while two slots wait for a shared pause ends both waits without another
-// harness call or a recovery event.
 func TestTwoSlotQuotaShutdownDuringPause(t *testing.T) {
 	h := newFakeHarness(t)
 	start := time.Now().Truncate(time.Second)
@@ -538,8 +488,6 @@ func TestTwoSlotQuotaShutdownDuringPause(t *testing.T) {
 	}
 	waitFor(t, "shared pause", func() bool { return pc.Status("claude").Paused })
 	waitFor(t, "both calls", func() bool { return len(h.callLines()) == 2 })
-	// Cancel only once both workers are asleep in the pause, so the shutdown
-	// interrupts the wait and not the harness call itself.
 	waitFor(t, "both slots paused", func() bool {
 		return strings.Count(logText(workerLog), "implementation paused by provider quota") == 2
 	})

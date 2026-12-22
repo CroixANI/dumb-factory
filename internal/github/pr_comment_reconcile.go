@@ -9,17 +9,10 @@ import (
 	"time"
 )
 
-// PRWriteTimeTolerance bounds clock skew when matching a pull request write
-// against GitHub's timestamps. Callers must also verify the resulting event.
 const PRWriteTimeTolerance = 5 * time.Second
 
-// commentScanLimit is the number of newest comments one read asks for; it
-// must match last: in commentReconcileQuery.
 const commentScanLimit = 50
 
-// commentReconcileQuery reads the authenticated viewer and the newest
-// comments of one pull request. last:50 with totalCount is
-// enough to tell a fully covered window from a truncated one.
 const commentReconcileQuery = `query($owner:String!,$name:String!,$number:Int!){
   viewer{login}
   repository(owner:$owner,name:$name){
@@ -34,15 +27,6 @@ const commentReconcileQuery = `query($owner:String!,$name:String!,$number:Int!){
   }
 }`
 
-// confirmCommentPosted reads once whether the comment body reached the pull
-// request prURL of repo although gh reported an error. started and finished
-// are the host clock before and after the write. It makes one GraphQL read and
-// never writes. It reports true only when the response names exactly this
-// repository, URL and number, the authenticated viewer is known, the read
-// covers every comment that can fall inside the window, and exactly one
-// comment in the widened window has the viewer as author, exactly this body
-// and no edit. Missing fields, truncated or ambiguous results, and stale,
-// future, foreign or edited comments never confirm. It never logs bodies.
 func (c *Client) confirmCommentPosted(ctx context.Context, repo, prURL, body string, started, finished time.Time) (bool, error) {
 	urlRepo, number, err := ParsePRURL(prURL)
 	if err != nil || !strings.EqualFold(urlRepo, repo) || validateRepo(repo) != nil || body == "" {
@@ -97,15 +81,10 @@ func (c *Client) confirmCommentPosted(ctx context.Context, repo, prURL, body str
 		pr.Repository == nil || !strings.EqualFold(pr.Repository.NameWithOwner, repo) {
 		return false, errors.New("pull request identity unverified")
 	}
-	// A page shorter than min(totalCount, limit) is partial: it proves nothing
-	// about the window even when it holds an older comment.
 	if pr.Comments == nil || pr.Comments.TotalCount == nil || len(pr.Comments.Nodes) != min(*pr.Comments.TotalCount, commentScanLimit) {
 		return false, errors.New("comment list incomplete")
 	}
 	from, to := started.Add(-PRWriteTimeTolerance), finished.Add(PRWriteTimeTolerance)
-	// The read covers the window when it holds every comment, or when some
-	// inspected comment predates the window (the newest are read, so nothing
-	// inside the window is missing).
 	covered := *pr.Comments.TotalCount == len(pr.Comments.Nodes)
 	matches := 0
 	for _, n := range pr.Comments.Nodes {

@@ -10,24 +10,16 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// ResumeResult reports the last bound target and, when a harness step ran,
-// its local diagnostics (including any retained work). A nil error from
-// RunResume means Ready was verified and the completed record was retired.
 type ResumeResult struct {
-	Target ResumeTarget
-	PRURL  string
-	Branch string
-	Issue  int
-	// Action and Round identify the last decision attempted, including host
-	// steps that have no LastStep result.
+	Target   ResumeTarget
+	PRURL    string
+	Branch   string
+	Issue    int
 	Action   ResumeAction
 	Round    int
 	LastStep ResumeStepResult
 }
 
-// RunResume continues one explicitly admitted PR through Ready. The caller
-// holds repository ownership and reserves the issue and PR against other
-// workers for the entire call. It uses the same quota policy as RunIssue.
 func (d *Delivery) RunResume(ctx context.Context, slot int, target ResumeTarget) (ResumeResult, error) {
 	if !reviewEnabled(d.cfg) {
 		return ResumeResult{Target: target}, resumeRefuse(ResumeRefusedReviewer, "no reviewer is configured")
@@ -62,10 +54,6 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		return result, err
 	}
 
-	// A promotion journal can outlive the label or the Draft. Select its
-	// reconciler before ordinary authorization, which rightly refuses those
-	// states. This load only routes the request. Promotion reads and proves
-	// the current record and GitHub state again before acting.
 	rec, err := a.records.Load(a.target.PR)
 	switch {
 	case err != nil && !errors.Is(err, store.ErrReviewRecordMissing):
@@ -85,8 +73,6 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 		return result, err
 	}
 	push := ResumeFixPush{Worktrees: step.Worktrees, Git: step.Git}
-	// At most one review, publication, fix and push per remaining round.
-	// Ready is terminal and its executor handles its own journal transitions.
 	for remaining := 4 * (az.Decision.MaxRounds - az.Decision.Round + 1); remaining > 0; remaining-- {
 		if err := ctx.Err(); err != nil {
 			return result, err
@@ -111,8 +97,6 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 			if err != nil {
 				return result, err
 			}
-			// Run has confirmed this exact preserved fix on GitHub and origin
-			// and saved its confirmation. Keep the same identity binding.
 			a = a.atFixHead(az.Decision.HeadSHA)
 			result.Target = a.target
 		}
@@ -169,8 +153,6 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 	return next, local, nil
 }
 
-// checkResumeBudget covers steps that use an existing round, including
-// publishing or confirming an approval without starting another review.
 func checkResumeBudget(d ResumeDecision) error {
 	if d.Round > d.MaxRounds {
 		return resumeRefuse(ResumeRefusedRounds, "round %d exceeds the effective resume budget of %d", d.Round, d.MaxRounds)
@@ -178,8 +160,6 @@ func checkResumeBudget(d ResumeDecision) error {
 	return nil
 }
 
-// A Fix or Promote decision can identify a matching remote comment while
-// its intent is still pending. Confirm it durably before any downstream step.
 func pendingResumeComment(az ResumeAuthorization) bool {
 	rec, d := az.Record, az.Decision
 	if rec.Phase != store.ReviewPhaseVerdict || d.reviewCommentID == "" {

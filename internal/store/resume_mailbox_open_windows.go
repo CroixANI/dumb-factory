@@ -11,8 +11,6 @@ func openResumeFile(path string) (*os.File, error) {
 }
 
 func statResumeDirectory(path string) (os.FileInfo, error) {
-	// Lstat may defer looking up the file ID until SameFile is called. Stat
-	// on a no-follow handle captures the identity now and keeps link modes.
 	f, err := openResumePath(path, 0, syscall.FILE_FLAG_BACKUP_SEMANTICS)
 	if err != nil {
 		return nil, err
@@ -22,8 +20,6 @@ func statResumeDirectory(path string) (os.FileInfo, error) {
 }
 
 func openResumePath(path string, access, flags uint32) (*os.File, error) {
-	// CreateFile needs the extended path form for long state paths on
-	// systems that enforce MAX_PATH. The path has already been cleaned.
 	if len(path) >= 248 && !strings.HasPrefix(path, `\\?\`) {
 		if unc, ok := strings.CutPrefix(path, `\\`); ok {
 			path = `\\?\UNC\` + unc

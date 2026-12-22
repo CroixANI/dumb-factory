@@ -17,9 +17,6 @@ func hasRecordedRepair(rec store.ReviewRecord) bool {
 	})
 }
 
-// repairedReviewIntent projects the record onto the exact landed repair tip.
-// The ordinary writer can leave HeadSHA before the tip, or already at the tip
-// after roundStarted. Both forms carry the prior effects of the same round.
 func repairedReviewIntent(rec store.ReviewRecord, head string) (store.ReviewRecord, error) {
 	moved, later, err := recordHops(rec, head)
 	if err != nil {
@@ -44,15 +41,12 @@ func repairedReviewIntent(rec store.ReviewRecord, head string) (store.ReviewReco
 		}
 		switch {
 		case e.Kind == store.ReviewEffectPush && e.Key == repairKey(e.HeadSHA, e.Target) && e.CommentID == "":
-			// recordHops has already ruled out any pending push other than
-			// the last one landing at the exact observed tip.
 			if e.State == store.ReviewEffectPending && len(moved) == 0 {
 				return store.ReviewRecord{}, resumeRefuse(ResumeRefusedUnsettled, "the recorded start already advanced over an unconfirmed repair")
 			}
 			rec.Effects[i].State = store.ReviewEffectConfirmed
 		case e.Kind == store.ReviewEffectComment && e.State == store.ReviewEffectConfirmed &&
 			e.CommentID != "" && e.Target == "" && e.HeadSHA != head:
-			// The fresh history must establish this as an older review.
 		default:
 			return store.ReviewRecord{}, resumeRefuse(ResumeRefusedUnsettled, "the repaired review holds an unsupported effect")
 		}
@@ -61,8 +55,6 @@ func repairedReviewIntent(rec store.ReviewRecord, head string) (store.ReviewReco
 	return rec, nil
 }
 
-// checkRepairedReviewHistory verifies that the carried comments are the older
-// reviews the repairs replaced. The current head must still be unreviewed.
 func checkRepairedReviewHistory(in ResumeInput, rec store.ReviewRecord, head, reviewKey string) error {
 	next, err := repairedReviewIntent(rec, head)
 	if err != nil {
@@ -84,8 +76,6 @@ func checkRepairedReviewHistory(in ResumeInput, rec store.ReviewRecord, head, re
 	return nil
 }
 
-// carriedRepairReviews checks the ordered effects before the current review.
-// The projected record ends at the reviewed head, before any Developer fix.
 func carriedRepairReviews(in ResumeInput, rec store.ReviewRecord) (github.PRComment, error) {
 	h, viewer := in.History, in.Candidate.Evidence.Viewer
 	older := make(map[string]string)
@@ -113,10 +103,6 @@ func carriedRepairReviews(in ResumeInput, rec store.ReviewRecord) (github.PRComm
 	return last, nil
 }
 
-// repairedFixEffects splits a round at its actionable review. Only confirmed
-// repairs can precede it. For a pushed fix, its Developer push and any
-// following repairs must follow the review in order. The returned effects
-// incorporate only exact readbacks of the comment and the last pending push.
 func repairedFixEffects(rec store.ReviewRecord, head, reviewID string) ([]store.ReviewEffect, int, error) {
 	m := ReviewMarker{Repo: rec.Repository, PR: rec.PR, HeadSHA: rec.HeadSHA, Round: rec.Round, Kind: ReviewMarkerReview}
 	key, err := m.Key()
@@ -179,10 +165,6 @@ func repairPrefix(rec store.ReviewRecord, effects []store.ReviewEffect) store.Re
 	return rec
 }
 
-// repairedHandoffRecord separates the ordinary stop's two confirmed effects
-// from the repair and review evidence. A resumed Developer may add one push,
-// after the stop. The original loop exits at escalation, so no later repair
-// belongs to this shape.
 func repairedHandoffRecord(rec store.ReviewRecord, escalationID string) (store.ReviewRecord, error) {
 	refuse := func() (store.ReviewRecord, error) {
 		return store.ReviewRecord{}, resumeRefuse(ResumeRefusedRecord, "the repaired handoff does not match a verified reviewer or Developer stop")
@@ -206,8 +188,6 @@ func repairedHandoffRecord(rec store.ReviewRecord, escalationID string) (store.R
 		}
 		projected = repairPrefix(projected, rec.Effects[:end-2])
 	case fixFailed, fixIncomplete, wrongFixBranch:
-		// The stop records the original reviewed head and findings. The
-		// reported branch and any work on it are never part of the proof.
 		if rec.Phase != store.ReviewPhaseFix && (rec.Phase != store.ReviewPhasePush || rec.ResumeHandoff == nil) || end < 4 {
 			return refuse()
 		}
@@ -275,9 +255,6 @@ func checkRepairEscalations(in ResumeInput, rec store.ReviewRecord, effects []st
 	return nil
 }
 
-// reproveRepairedFix restores just the previous round's proof for the next
-// review. It checks the stored comment body by digest and still requires its
-// original ID, marker, author and position in the fresh history.
 func reproveRepairedFix(in ResumeInput, rec store.ReviewRecord, escalation string) ([]store.ReviewEffect, error) {
 	p := rec.PreviousRepairedFix
 	tip := rec.HeadSHA

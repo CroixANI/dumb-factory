@@ -11,8 +11,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// ErrResumeReviewCommentUnconfirmed means the attempt needs positive readback
-// or its confirmation could not be saved. It never authorizes another post.
 var ErrResumeReviewCommentUnconfirmed = errors.New("the resumed review comment is unconfirmed")
 
 type resumeReviewCommentStore interface {
@@ -24,11 +22,6 @@ type resumeReviewCommentWriter interface {
 	PostPRCommentOnce(ctx context.Context, repo, prURL, body string) error
 }
 
-// PublishReview resumes one stored review comment under the caller's
-// explicit PR admission. It posts a PublishReview decision with an absent
-// intent, or confirms a pending intent from a fresh Fix or Promote decision.
-// It returns the freshly authorized next step only after saving the exact
-// comment ID. The caller must revalidate before executing that step.
 func (a *ResumeEvidenceAuthorizer) PublishReview(ctx context.Context, az ResumeAuthorization) (ResumeAuthorization, error) {
 	if err := ctx.Err(); err != nil {
 		return ResumeAuthorization{}, err
@@ -91,8 +84,6 @@ func (a *ResumeEvidenceAuthorizer) PublishReview(ctx context.Context, az ResumeA
 	return fresh, nil
 }
 
-// The command result is separate from failure of the guard or pending save.
-// Even a successful command needs positive, independently read evidence.
 func (a *ResumeEvidenceAuthorizer) dispatchReviewComment(ctx context.Context, az ResumeAuthorization,
 	records resumeReviewCommentStore, marker ReviewMarker, key string,
 ) (store.ReviewRecord, error, error) {
@@ -106,8 +97,6 @@ func (a *ResumeEvidenceAuthorizer) dispatchReviewComment(ctx context.Context, az
 	}
 	var postErr error
 	pending, err := records.DispatchReviewComment(ctx, az.Record, key, func() error {
-		// The guard already loaded and compared this record while holding its
-		// lock. Reuse it as input to the usual fresh evidence and decision path.
 		readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
 		defer cancel()
 		fresh, err := a.authorize(readCtx, false, func(int) (store.ReviewRecord, error) { return az.Record, nil })

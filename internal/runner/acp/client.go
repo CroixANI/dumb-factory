@@ -1,4 +1,3 @@
-// Package acp runs one bounded Agent Client Protocol review turn over stdio.
 package acp
 
 import (
@@ -28,7 +27,6 @@ const (
 
 type object = map[string]any
 
-// MCPServer describes the trusted host's single per-attempt stdio submission child.
 type MCPServer struct {
 	Name    string   `json:"name"`
 	Command string   `json:"command"`
@@ -36,14 +34,11 @@ type MCPServer struct {
 	Env     []EnvVar `json:"env"`
 }
 
-// EnvVar is an explicit ACP stdio server environment entry.
 type EnvVar struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
-// Attempt is prepared by the host for one verified checkout. Paths are literal,
-// inventory-verified regular files (including paths deleted since MergeBase).
 type Attempt struct {
 	Dir, MergeBase, Head, Assignment   string
 	Paths                              map[string]bool
@@ -51,11 +46,8 @@ type Attempt struct {
 	Binary, Model, Effort, SkillDigest string
 }
 
-// Launcher prepares a process without starting it. Run owns cancellation so the
-// peer receives session/cancel before the shutdown deadline.
 type Launcher func(context.Context, Attempt, ...string) (*exec.Cmd, error)
 
-// NativeCommand uses the configured Antigravity installation and its own sandbox.
 func NativeCommand(ctx context.Context, a Attempt, args ...string) (*exec.Cmd, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -68,8 +60,6 @@ func NativeCommand(ctx context.Context, a Attempt, args ...string) (*exec.Cmd, e
 	return cmd, nil
 }
 
-// Run completes only the transport turn. A caller must separately validate the
-// submission, inspection and revisions before using any verdict.
 func Run(parent context.Context, a Attempt, launch Launcher) error {
 	return run(parent, a, launch, nil, &Report{})
 }
@@ -116,7 +106,6 @@ func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, r
 		return err
 	}
 	defer func() { _ = output.Close() }()
-	// A nil Stderr connects directly to the null device, independent of stdout.
 	cmd.Stderr = nil
 	if err = cmd.Start(); err != nil {
 		return fmt.Errorf("start ACP: %w", err)
@@ -128,7 +117,6 @@ func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, r
 		defer close(readerDone)
 		readFrames(output, c.frames, stopped)
 	}()
-	// The supervisor also bounds writes if a peer stops consuming its stdin.
 	kill := func() {
 		_ = cmd.Process.Kill()
 		_ = input.Close()
@@ -153,14 +141,11 @@ func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, r
 	if turnErr != nil && c.session != "" {
 		err := c.send(object{"method": "session/cancel", "params": object{"sessionId": c.session}})
 		if err == nil && errors.Is(turnErr, errDenied) {
-			// A concurrent request may already be on the wire. Answer it by ID
-			// while the peer acknowledges cancellation. The denial stays terminal.
 			c.finishPermissions()
 		}
 	}
 	_ = input.Close()
 	if turnErr == nil {
-		// Any frame after the final response makes the turn ambiguous.
 		f := <-c.frames
 		if !errors.Is(f.err, io.EOF) {
 			turnErr = errors.New("unexpected ACP output after end_turn")
@@ -318,8 +303,6 @@ func (c *client) call(method string, params object, result any) error {
 	}
 }
 
-// Require an explicit upstream Google RPC quota violation in the correlated
-// prompt error. Resource exhaustion or a process exit alone is ambiguous.
 func providerQuota(raw json.RawMessage) bool {
 	var rpc struct {
 		Code    *int
@@ -369,7 +352,6 @@ func (c *client) validateUpdate(f frame) error {
 			return errors.New("ACP settings changed during review")
 		}
 	case "available_commands_update", "session_info_update":
-		// UI metadata carries no permission or inspection evidence.
 	case "usage_update":
 		if c.report.Attempt.FailurePhase == "session/prompt" {
 			c.report.usage(p.Update.Usage)
@@ -417,8 +399,6 @@ func (s settings) value(id string) string {
 	return value
 }
 
-// Antigravity 1.6.1 advertises a model family and a separate thought_level.
-// Accept a combined CLI name only when both advertised values agree.
 func (s settings) targets(model, effort string) ([]configOption, error) {
 	level := "effort"
 	seen := make(map[string]bool)

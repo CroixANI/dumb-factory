@@ -9,11 +9,6 @@ import (
 	"testing"
 )
 
-// TestDependencyDirection checks that delivery stays below the scheduler and
-// the release code: neither its production files nor its internal tests may
-// import internal/factory, internal/release or the main package. Tests that
-// cross those packages belong to the root or to the external test package
-// delivery_test.
 func TestDependencyDirection(t *testing.T) {
 	forbidden := map[string]bool{
 		"dumb-factory":                  true,
@@ -31,7 +26,7 @@ func TestDependencyDirection(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.HasSuffix(f.Name.Name, "_test") {
-			continue // external test package: may import factory
+			continue
 		}
 		for _, imp := range f.Imports {
 			path, err := strconv.Unquote(imp.Path.Value)

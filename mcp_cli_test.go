@@ -116,7 +116,7 @@ func TestMCPChild(t *testing.T) {
 				}
 				return reply.Result
 			}
-			exchange(ping, 1) // Child has bound the attempt, and stdin stays open.
+			exchange(ping, 1)
 			switch mode {
 			case "submit":
 				if string(exchange(call, 2)["isError"]) != "false" ||
@@ -170,7 +170,6 @@ func assertMissingSubmission(t *testing.T, a *store.Attempt) {
 	}
 }
 
-// Leave stderr full and unread while the client exchanges protocol messages.
 func saturatedPipe(t *testing.T) *os.File {
 	t.Helper()
 	r, w, err := os.Pipe()

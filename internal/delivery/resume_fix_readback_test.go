@@ -13,8 +13,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// ordinaryFixReadback runs the ordinary writer through the actual comment
-// boundary. The fake post can land before the interrupted call returns.
 func ordinaryFixReadback(t *testing.T, failIntent, landed, shutdown bool) *ckEnv {
 	t.Helper()
 	f := newResumeStepFixture(t)
@@ -47,7 +45,7 @@ func ordinaryFixReadback(t *testing.T, failIntent, landed, shutdown bool) *ckEnv
 	body := formatReviewComment(1, 3, "codex", "m1", f.head, v.Verdict, v.Summary, v.Comments)
 	restore := func() {}
 	if failIntent {
-		restore = breakRecordDir(t, e) // both the intent and the coverage lapse fail
+		restore = breakRecordDir(t, e)
 	}
 	err := rl.postComment(ctx, ReviewMarkerReview, 1, body)
 	restore()
@@ -100,8 +98,6 @@ func TestResumeFixConfirmsOrdinaryReviewByReadback(t *testing.T) {
 			})
 			wantOutcome(t, k.f.run(context.Background()), ResumeStepPaused, ResumeStepQuota)
 
-			// A new authorizer reloads the strict fix phase and still pins the
-			// exact same comment. A replacement must also fail after restart.
 			comment := k.e.gh.comments[0]
 			k.e.gh.set(substituteFixReview)
 			_, err := k.tryDecide()
@@ -139,7 +135,7 @@ func substituteFixReview(g *authGH) { g.comments[0].ID = "IC_2" }
 func TestResumeFixReadbackRevalidatesEvidence(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
-		read        int // history reads after initial authorization
+		read        int
 		change      func(*authGH)
 		outcome     ResumeStepOutcome
 		reason      ResumeStepReason

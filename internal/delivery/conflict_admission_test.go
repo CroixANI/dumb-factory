@@ -237,7 +237,6 @@ func TestConflictReconcilerRemembersExternalHeadAcrossPasses(t *testing.T) {
 				}
 			}
 
-			// The listing and live snapshot now agree with the branch ref.
 			pr.HeadSHA = current.HeadSHA
 			current.Mergeable = "CONFLICTING"
 			if res := c.onIdle(context.Background()); res.Changed || res.Failed != (wantReports == 0) {
@@ -275,8 +274,6 @@ func TestConflictReconcilerRemembersExternalHeadWhenLabelsChange(t *testing.T) {
 		t.Fatalf("mismatched labels: result = %+v, reports = %v", res, reports)
 	}
 
-	// Once the listing catches up on both fields, the recorded external
-	// head still blocks the repair and can be reported.
 	pr.HeadSHA, pr.Labels = current.HeadSHA, current.Labels
 	if res := c.onIdle(context.Background()); res.Changed || !res.Failed ||
 		len(reports) != 1 || reports[0] != conflictUnsafe {
@@ -313,8 +310,6 @@ func TestConflictReconcilerRetainsFirstEligibleHeadBeforeConflict(t *testing.T) 
 				t.Fatalf("first pass = %+v, reports = %v", res, reports)
 			}
 
-			// A human pushes between passes, so the listing and snapshot
-			// agree on a different head the next time we read them.
 			pr.HeadSHA, mergeable = publishedSHA(1), "CONFLICTING"
 			if res := c.onIdle(context.Background()); res.Changed || !res.Failed ||
 				len(reports) != 1 || reports[0] != conflictUnsafe {
@@ -368,7 +363,6 @@ func TestArchiveMonitorHonorsExternalHeadFromIdleReconciliation(t *testing.T) {
 				t.Fatalf("idle result = %+v, want deferral", res)
 			}
 
-			// The milestone monitor acquires the same registry entry.
 			state := registry.acquire(pr.URL)
 			if state == nil {
 				t.Fatal("idle reconciliation did not release the archive PR")
@@ -612,7 +606,6 @@ func TestConflictReconcilerDistinguishesPushLagFromRevertedHead(t *testing.T) {
 
 	freshHead = expected
 	for pass := 0; pass < 2; pass++ {
-		// The listing can still lag after the snapshot confirms the push.
 		if res := c.onIdle(context.Background()); res.Changed || res.Failed || repairs != 0 || len(reports) != 0 {
 			t.Fatalf("listing lag = %+v, repairs = %d, reports = %v", res, repairs, reports)
 		}

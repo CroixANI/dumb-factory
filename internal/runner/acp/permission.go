@@ -12,7 +12,6 @@ import (
 	"strings"
 )
 
-// Display titles, locations and model-generated descriptions are never grants.
 type toolCall struct {
 	ToolCallID, Kind, Name string
 	Args                   json.RawMessage
@@ -73,7 +72,6 @@ func (c *client) permission(f frame) error {
 	return nil
 }
 
-// Decode only known argument shapes. Never ignore additional execution fields.
 func exactInput(raw json.RawMessage, dst any) bool {
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
@@ -122,7 +120,6 @@ func (c *client) literalPath(path string) bool {
 
 var gitReadPrefix = []string{"git", "--no-pager", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "-c", "core.fsmonitor=false"}
 
-// ListChangesCommand discovers paths when the inventory exceeds the prompt budget.
 func ListChangesCommand(base, head string) string {
 	return strings.Join(gitReadPrefix, " ") + " diff --name-only --no-ext-diff --no-textconv --no-renames --ignore-submodules=all " + base + " " + head + " --"
 }
@@ -155,8 +152,6 @@ func (c *client) gitRead(argv []string) bool {
 	return false
 }
 
-// Native Antigravity sends a command string twice. Accept only identical
-// inputs in the exact literal Git grammar. Never evaluate shell syntax.
 func (c *client) normalize(t toolCall) toolCall {
 	if t.Name == "" && t.Args == nil {
 		return t

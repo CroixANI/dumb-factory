@@ -1,11 +1,3 @@
-// dumb-factory: a terminal agent that finds unblocked GitHub issues,
-// runs a coder (e.g. claude) on each one, then waits for the PR to merge.
-//
-// Wiring, signal handling, telemetry startup, final output and exit codes
-// live here. The scheduler is internal/factory, issue delivery is
-// internal/delivery and idle-time Feature and Milestone closure is
-// internal/release; other domain logic is in internal/: config, git, github,
-// runner.
 package main
 
 import (
@@ -42,9 +34,6 @@ func verificationCanceled(err, parentErr error) bool {
 	return errors.Is(err, context.Canceled) && errors.Is(parentErr, context.Canceled)
 }
 
-// run wires configuration, the worktree manager and the worker pool, and
-// returns the process exit code. Keeping it separate from main lets deferred
-// cleanup (worktree manager Close, signal stop) run before os.Exit.
 func run() int {
 	if len(os.Args) > 1 && os.Args[1] == "mcp" {
 		return runMCP(os.Args[2:], os.Stdin, os.Stdout, os.Stderr)
@@ -128,7 +117,6 @@ func run() int {
 		return exitFailure
 	}
 
-	// Register before resource cleanup so the batch summary is the last line.
 	var res factory.Result
 	defer func() {
 		if res.Report != nil {
@@ -136,9 +124,6 @@ func run() int {
 		}
 	}()
 
-	// Release ownership after telemetry and worktree cleanup. A telemetry
-	// writer that did not stop within its close timeout keeps the lock until
-	// it has (see releaseOwnership).
 	var pending *store.Writer
 	ownership, code := acquireOwnership(logger, os.Stderr, time.Now, store.StateRoot, owner, repo)
 	if ownership == nil {
@@ -175,12 +160,6 @@ func run() int {
 		logger.Warn("startup git worktree prune failed", "repo_root", repoRoot, "err", err)
 	}
 
-	// The single telemetry writer starts before any dispatch and stops
-	// before the runtime directory is removed and ownership is released.
-	// The optional live dashboard binds only after the repository lock is
-	// held and stops, with the writer drained, before it is released.
-	// Storage and dashboard problems only produce warnings: the factory runs
-	// without them.
 	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, *uiFlag, time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	if tele == nil && *uiFlag != "" {
@@ -222,8 +201,6 @@ func run() int {
 		)
 	}
 
-	// Interim review records live under the repository lock held here, so
-	// they are opened only while the review is enabled and never outlive it.
 	var reviewRecords *store.ReviewRecords
 	if cfg.Reviewer.Enabled() {
 		reviewRecords = openReviewRecords(logger, ownership)
@@ -309,27 +286,12 @@ func run() int {
 	return exitCode(res)
 }
 
-// Process exit codes. See README.md ("Exit codes").
 const (
-	// exitOK: a run shut down on a signal without an earlier --once failure,
-	// or a --once batch was empty, merged or handed off to a human without an
-	// operational failure, or a resume completed or was accepted by the owner.
-	exitOK = 0
-	// exitFailure: startup failed (config, setup, repository format, repository
-	// lock, checkout identity, runtime directory) or a --once batch had an
-	// operational failure, or a resume failed, was refused or was unconfirmed.
+	exitOK      = 0
 	exitFailure = 1
-	// exitUsage: invalid command-line arguments (including --slots < 1).
-	exitUsage = 2
+	exitUsage   = 2
 )
 
-// acquireOwnership takes the exclusive local lock for owner/repo under the
-// user state root. On failure it logs a repository-specific diagnostic and
-// returns a nil lock with the exit code: contention and other lock errors
-// (state directory, permissions) both stop startup with exitFailure, but only
-// contention claims that another factory owns the repository. On contention
-// only, it reads the owner's last local state.json once and prints a
-// sanitized status to stderr; the snapshot never overrides the OS lock.
 func acquireOwnership(logger *slog.Logger, stderr io.Writer, now func() time.Time, stateRoot func() (string, error), owner, repo string) (*store.RepoLock, int) {
 	root, err := stateRoot()
 	if err != nil {
@@ -355,8 +317,6 @@ func acquireOwnership(logger *slog.Logger, stderr io.Writer, now func() time.Tim
 	}
 }
 
-// resolveSlots returns the effective slot count: the --slots flag when it was
-// explicitly set (it must be >= 1), otherwise cfg.EffectiveSlots().
 func resolveSlots(flagValue int, flagSet bool, cfg *config.Config) (int, error) {
 	if flagSet {
 		if flagValue <= 0 {
@@ -370,11 +330,8 @@ func resolveSlots(flagValue int, flagSet bool, cfg *config.Config) (int, error) 
 	return cfg.EffectiveSlots(), nil
 }
 
-// onceExitMessage is logged exactly once when a --once run finishes, after
-// all workers drained and idle reconciliation completed.
 const onceExitMessage = "completed single-batch run (--once); exiting"
 
-// exitCode maps the scheduler outcome to the process exit code.
 func exitCode(r factory.Result) int {
 	if r.Failed {
 		return exitFailure
@@ -382,7 +339,6 @@ func exitCode(r factory.Result) int {
 	return exitOK
 }
 
-// logOnceReport logs the final --once batch line.
 func logOnceReport(logger *slog.Logger, r *factory.Report) {
 	level, code := slog.LevelInfo, exitOK
 	if r.AnyFailed() {
@@ -399,20 +355,8 @@ func logOnceReport(logger *slog.Logger, r *factory.Report) {
 	)
 }
 
-// telemetryCloseTimeout bounds how long shutdown waits for the telemetry
-// writer to drain and publish the stopped snapshot. Past it, shutdown goes on
-// and a background waiter keeps the repository lock until the writer ends.
 const telemetryCloseTimeout = 10 * time.Second
 
-// startTelemetry opens the repository's telemetry history, flags runs left
-// unfinished by a previous process as interrupted and starts the single
-// writer, which publishes its first snapshot before returning and refreshes
-// state.json on its own timer. Any failure is logged and returns nil: the
-// factory then runs without telemetry. The writer keeps the offline
-// dashboard.html current; a non-empty uiAddr also serves the live dashboard
-// on exactly that address, and no port is opened otherwise. A failed bind
-// only logs an error. newTicker, when set, replaces the real heartbeat
-// ticker.
 func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo string, slots int, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
 	if err != nil {
@@ -464,19 +408,13 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 	}
 }
 
-// telemetry is the process-wide telemetry started by startTelemetry: the
-// single writer, the dashboard feed and the run recorder handed to delivery.
-// Every method is safe on a nil *telemetry, which stands for a factory
-// running without telemetry.
 type telemetry struct {
 	rec    *delivery.Telemetry
 	w      *store.Writer
 	logger *slog.Logger
-	// dash feeds the offline and live dashboards.
-	dash *dashboardFeed
+	dash   *dashboardFeed
 }
 
-// recorder returns the run recorder for delivery; nil disables recording.
 func (t *telemetry) recorder() *delivery.Telemetry {
 	if t == nil {
 		return nil
@@ -484,14 +422,6 @@ func (t *telemetry) recorder() *delivery.Telemetry {
 	return t.rec
 }
 
-// close stops the live dashboard server, then drains pending updates and
-// publishes the stopped snapshot, which also becomes the final offline
-// dashboard. It waits at most timeout for the writer, so shutdown stays
-// bounded. When the writer has not finished by then, close logs a warning and
-// returns it still draining; the caller must pass it to releaseOwnership,
-// because releasing the repository lock now would let another factory write
-// the same history. It returns nil when the writer stopped or there is no
-// telemetry.
 func (t *telemetry) close(timeout time.Duration) *store.Writer {
 	if t == nil {
 		return nil
@@ -506,13 +436,6 @@ func (t *telemetry) close(timeout time.Duration) *store.Writer {
 	return nil
 }
 
-// releaseOwnership gives up the repository lock only once the telemetry writer
-// has stopped. Callers run it after the worktree cleanup. Normally pending is
-// nil and the lock is released synchronously. Otherwise telemetry.close timed
-// out and writes continue, so a single waiter repeats the idempotent Close
-// without a deadline and holds the lock until it returns. Shutdown stays
-// bounded, and a long-lived process cannot unlock early. When the process
-// exits instead, the OS releases the lock.
 func releaseOwnership(logger *slog.Logger, lock *store.RepoLock, pending *store.Writer) {
 	if pending == nil {
 		releaseLock(logger, lock)
@@ -520,13 +443,11 @@ func releaseOwnership(logger *slog.Logger, lock *store.RepoLock, pending *store.
 	}
 	logger.Warn("repository lock stays held until the telemetry writer finishes", "lock", lock.Path())
 	go func() {
-		// Close with a background context returns only after the writer ends.
 		_ = pending.Close(context.Background())
 		releaseLock(logger, lock)
 	}()
 }
 
-// releaseLock releases lock and logs a failure.
 func releaseLock(logger *slog.Logger, lock *store.RepoLock) {
 	if err := lock.Release(); err != nil {
 		logger.Warn("failed to release repository lock", "lock", lock.Path(), "err", err)

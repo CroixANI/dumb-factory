@@ -155,8 +155,6 @@ func TestResumeMailboxExpiresAtReservationAndReapsAfterGrace(t *testing.T) {
 		}
 	}
 
-	// Restoring the old request after cleanup and rewinding the clock cannot
-	// make it live again. Changing its deadline cannot renew this ID.
 	r.now = originalTime
 	req := accepted.Request()
 	writeResumeTestJSON(t, accepted.testPath("request"), req)
@@ -198,8 +196,6 @@ func TestResumeMailboxAcceptsRequestPublishedDuringScan(t *testing.T) {
 	var ticket *ResumeTicket
 	r.owner.now = func() time.Time {
 		if ticket == nil {
-			// Publish after capturing the scan's initial time, before it
-			// enumerates the directory.
 			scanStart := r.now
 			r.now = r.now.Add(time.Second)
 			ticket = r.submit(t, 116)
@@ -236,8 +232,6 @@ func TestResumeMailboxExpiredAdmissionAfterRescan(t *testing.T) {
 		t.Fatalf("reservation after pruning the receipt: %v", err)
 	}
 
-	// Exercise a recycled map entry directly. The wire ID binds its deadline,
-	// so a second request cannot legitimately renew this ID.
 	replacement := &resumeReceipt{deadline: r.now.Add(ResumeRequestTimeout)}
 	r.owner.seen[req.ID] = replacement
 	if _, err := admission.Resolve(ctx, unexpectedReserve(t)); !errors.Is(err, ErrResumeExpired) {
@@ -259,7 +253,6 @@ func TestResumeMailboxOwnerTurnover(t *testing.T) {
 	unscanned := r.submit(t, 117)
 	old := r.owner
 
-	// Simulate process death: release the OS lock without withdrawing the marker.
 	if err := r.lock.Release(); err != nil {
 		t.Fatal(err)
 	}
@@ -366,7 +359,6 @@ func TestResumeMailboxShutdownDuringResolution(t *testing.T) {
 			name: "release",
 			stop: func(r *resumeTest) error { return r.lock.Release() },
 			stopping: func(r *resumeTest) bool {
-				// A pending writer prevents new readers from taking the lock.
 				if r.lock.mu.TryRLock() {
 					r.lock.mu.RUnlock()
 					return false

@@ -13,14 +13,8 @@ import (
 	"dumb-factory/internal/git"
 )
 
-// ErrUnverifiedClaim reports that a pull request does not hold exactly one
-// exclusive claim on one open local issue: it links none, several, an issue
-// of another repository or hints that disagree, the issue is not open, or
-// another open pull request claims the same issue.
 var ErrUnverifiedClaim = errors.New("unverified pull request issue claim")
 
-// ClaimContendedError reports that other open pull requests also claim the
-// issue. Numbers holds every one of them, never only the lowest-numbered.
 type ClaimContendedError struct {
 	Issue   int
 	Numbers []int
@@ -32,28 +26,17 @@ func (e *ClaimContendedError) Error() string {
 
 func (e *ClaimContendedError) Unwrap() error { return ErrUnverifiedClaim }
 
-// PRIssueClaim is a verified exclusive claim of one open local issue by one
-// open pull request at one head commit.
 type PRIssueClaim struct {
-	// Repo is the repository name as GitHub reports it.
-	Repo string
-	// PRNumber, PRURL, HeadRef and HeadSHA identify the pull request and the
-	// head commit that was verified.
-	PRNumber int
-	PRURL    string
-	HeadRef  string
-	HeadSHA  string
-	// IssueNumber is the open issue of Repo that only this PR claims.
+	Repo        string
+	PRNumber    int
+	PRURL       string
+	HeadRef     string
+	HeadSHA     string
 	IssueNumber int
 }
 
-// claimMaxReads bounds the gh calls of one claim verification: the open PR
-// pages, further closing reference pages and the issue read. A repository
-// beyond it is refused instead of read without limit.
 const claimMaxReads = 50
 
-// claimPRsQuery is openPRsQuery plus the repository name, each head and the
-// totalCount of both connections, which discovery does not need.
 const claimPRsQuery = `query($owner: String!, $repo: String!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     nameWithOwner
@@ -72,8 +55,6 @@ const claimPRsQuery = `query($owner: String!, $repo: String!, $endCursor: String
   }
 }`
 
-// claimRefsQuery reads further closing references of one PR together with
-// the identity that must match the PR they were first read for.
 const claimRefsQuery = `query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     nameWithOwner
@@ -94,13 +75,11 @@ const claimIssueQuery = `query($owner: String!, $repo: String!, $number: Int!) {
   }
 }`
 
-// claimConn is a GraphQL connection that also reports its totalCount.
 type claimConn[T any] struct {
 	connection[T]
 	TotalCount *int `json:"totalCount"`
 }
 
-// claimNode is one open pull request of claimPRsQuery.
 type claimNode struct {
 	Number                  int                     `json:"number"`
 	URL                     string                  `json:"url"`
@@ -110,14 +89,11 @@ type claimNode struct {
 	ClosingIssuesReferences *claimConn[relatedNode] `json:"closingIssuesReferences"`
 }
 
-// claimPR is a validated open pull request: its head is a commit and its
-// closing references are complete.
 type claimPR struct {
 	openPR
 	head string
 }
 
-// total returns the validated totalCount of a connection page.
 func (c *claimConn[T]) total(what string) (int, error) {
 	if c == nil || c.TotalCount == nil || *c.TotalCount < 0 {
 		return 0, fmt.Errorf("%s: totalCount missing: %w", what, ErrIncomplete)
@@ -125,10 +101,6 @@ func (c *claimConn[T]) total(what string) (int, error) {
 	return *c.TotalCount, nil
 }
 
-// claimPRPages reads every open pull request of owner/name. The listing must
-// keep one repository and one totalCount on every page, make progress, and
-// end with exactly totalCount distinct pull requests, so a page that silently
-// dropped a competitor is an error, not a shorter list.
 func (c *Client) claimPRPages(ctx context.Context, owner, name string) (string, []claimPR, error) {
 	repo := owner + "/" + name
 	vars := map[string]string{"owner": owner, "repo": name}
@@ -154,7 +126,7 @@ func (c *Client) claimPRPages(ctx context.Context, owner, name string) (string, 
 			return "", nil, fmt.Errorf("list open PRs: repository missing: %w", ErrIncomplete)
 		}
 		conn := data.Repository.PullRequests
-		pageTotal, err := conn.total("list open PRs") // nil-safe, so it precedes nextCursor
+		pageTotal, err := conn.total("list open PRs")
 		if err != nil {
 			return "", nil, err
 		}
@@ -201,8 +173,6 @@ func (c *Client) claimPRPages(ctx context.Context, owner, name string) (string, 
 	}
 }
 
-// claimPRNode validates one listed pull request and completes its closing
-// references.
 func (c *Client) claimPRNode(ctx context.Context, owner, name, fullName string, n claimNode) (claimPR, error) {
 	if n.Number <= 0 || strings.TrimSpace(n.URL) == "" || n.Body == nil || n.HeadRefName == nil ||
 		strings.TrimSpace(*n.HeadRefName) == "" || n.HeadRefOid == nil || n.ClosingIssuesReferences == nil {
@@ -226,9 +196,6 @@ func (c *Client) claimPRNode(ctx context.Context, owner, name, fullName string, 
 	}}, nil
 }
 
-// claimClosingRefs returns every closing reference of n. Each later page must
-// repeat the repository, number, URL and head of n and a stable totalCount,
-// and the pages must add up to exactly that count.
 func (c *Client) claimClosingRefs(ctx context.Context, owner, name, fullName string, n claimNode, head string) ([]relatedNode, error) {
 	where := fmt.Sprintf("closing references of PR #%d", n.Number)
 	vars := map[string]string{"owner": owner, "repo": name, "number": strconv.Itoa(n.Number)}
@@ -240,7 +207,7 @@ func (c *Client) claimClosingRefs(ctx context.Context, owner, name, fullName str
 		cursors    = map[string]bool{}
 	)
 	for page := 1; ; page++ {
-		pageTotal, err := conn.total(where) // nil-safe, so it precedes nextCursor
+		pageTotal, err := conn.total(where)
 		if err != nil {
 			return nil, err
 		}
@@ -258,7 +225,6 @@ func (c *Client) claimClosingRefs(ctx context.Context, owner, name, fullName str
 			if !r.hasIdentity() {
 				return nil, fmt.Errorf("%s: invalid issue node: %w", where, ErrIncomplete)
 			}
-			// A repeated reference could pad the count and hide another one.
 			key := strings.ToLower(r.Repo) + "#" + strconv.Itoa(r.Number)
 			if identities[key] {
 				return nil, fmt.Errorf("%s: %s appears twice: %w", where, key, ErrInconsistent)
@@ -305,8 +271,6 @@ func (c *Client) claimClosingRefs(ctx context.Context, owner, name, fullName str
 	}
 }
 
-// limitedReads returns a Client that runs at most limit gh calls, stops at once
-// on cancellation and shares nothing with c.
 func (c *Client) limitedReads(limit int) *Client {
 	reads := 0
 	return &Client{run: func(ctx context.Context, args ...string) (string, error) {
@@ -320,12 +284,8 @@ func (c *Client) limitedReads(limit int) *Client {
 	}}
 }
 
-// issueBranchRe finds every "issue-<N>" without consuming its boundaries.
 var issueBranchRe = regexp.MustCompile(`(?i)issue-(\d+)`)
 
-// claimHints are the hints of pr with an overlap-safe branch scan. Discovery
-// consumes the separator after a number, so "issue-7-issue-8" names only #7
-// there; recovery must see both, or a competitor for #8 would be hidden.
 func claimHints(pr openPR, owner, repo string) prHints {
 	h := pr.hints(owner, repo)
 	branch := *pr.HeadRefName
@@ -345,9 +305,6 @@ func isASCIIAlnum(b byte) bool {
 	return b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
 }
 
-// single returns the one issue h links, or an error wrapping
-// ErrUnverifiedClaim when it links none, several, a foreign issue or hints
-// that name different issues.
 func (h prHints) single() (int, error) {
 	if len(h.external) > 0 {
 		return 0, fmt.Errorf("%w: closes issues of other repositories %v", ErrUnverifiedClaim, h.external)
@@ -369,31 +326,10 @@ func (h prHints) single() (int, error) {
 	return 0, fmt.Errorf("%w: conflicting hints name issues %v", ErrUnverifiedClaim, all)
 }
 
-// claims reports whether h claims issue by any source.
 func (h prHints) claims(issue int) bool {
 	return slices.Contains(h.closing, issue) || slices.Contains(h.body, issue) || slices.Contains(h.branch, issue)
 }
 
-// VerifyPRIssueClaim verifies, by reads only, that open pull request number of
-// repo ("owner/repo") at the full lowercase head commit wantHead links exactly
-// one issue, that this issue belongs to repo and is open, and that no other
-// open pull request claims it.
-//
-// It uses the claim rules of ordinary discovery: closing references, closing
-// keywords in the body and "issue-<N>" in the branch name. Unlike discovery
-// it keeps every claimant, so a lower-numbered contender never hides another,
-// and it rejects what discovery ignores: a closing reference to another
-// repository, hints naming different issues, or several issues from one hint.
-//
-// The result is all or nothing. A failure returns a zero PRIssueClaim: a
-// failed, missing, truncated or inconsistent page or issue read, a node whose
-// URL contradicts its number, a repeated pull request, another repository, a
-// target that is not open (*PRNotOpenError) or has another head
-// (*HeadMismatchError), a closed issue, contenders (*ClaimContendedError),
-// more than claimMaxReads gh calls and cancellation. Failures wrap
-// ErrUnverifiedClaim, ErrIncomplete, ErrInconsistent or the cause. It does
-// not check authorship, Draft state, holds or mergeability, and the claims can
-// still change after the read, so a caller must revalidate before it writes.
 func (c *Client) VerifyPRIssueClaim(ctx context.Context, repo string, number int, wantHead string) (PRIssueClaim, error) {
 	if err := validateRepo(repo); err != nil {
 		return PRIssueClaim{}, fmt.Errorf("verify PR issue claim: %w", err)
@@ -456,7 +392,6 @@ func (c *Client) verifyClaim(ctx context.Context, repo string, number int, wantH
 	}, nil
 }
 
-// requireOpenIssue checks that issue is an open issue of repo.
 func (c *Client) requireOpenIssue(ctx context.Context, owner, name, repo string, issue int) error {
 	var data struct {
 		Repository *struct {

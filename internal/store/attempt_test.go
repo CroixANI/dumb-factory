@@ -81,7 +81,6 @@ func TestAttemptParallelPublishers(t *testing.T) {
 	if winner == "" {
 		t.Fatal("no successful submission")
 	}
-	// Even without the staging name, Link must refuse to replace the winner.
 	if err := os.Remove(filepath.Join(a.Dir(), attemptStage)); err != nil {
 		t.Fatal(err)
 	}

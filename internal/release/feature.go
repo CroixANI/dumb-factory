@@ -10,8 +10,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// closeCompletedFeatures closes open type:feature issues whose discovered
-// child tasks are all CLOSED. Features without any child task are skipped.
 func (m *Reconciler) closeCompletedFeatures(ctx context.Context) IdleResult {
 	logger := m.log()
 	issues, err := m.ops.listAllIssues(ctx)
@@ -88,7 +86,7 @@ func (m *Reconciler) closeCompletedFeatures(ctx context.Context) IdleResult {
 }
 
 type featureClosure struct {
-	children    []string // child references to report when closure is allowed
+	children    []string
 	localOpen   []int
 	foreignOpen []string
 }
@@ -137,14 +135,12 @@ func evaluateFeatureClosure(feature github.Issue, issues []github.Issue, byNumbe
 	return featureClosure{children: append(children, foreignRefs...)}
 }
 
-// featureCloseComment builds the summary comment posted on a closed Feature.
 func featureCloseComment(children []string) string {
 	return "All child tasks of this Feature are closed:\n\n" +
 		"- " + strings.Join(children, "\n- ") +
 		"\n\nClosed automatically by dumb-factory."
 }
 
-// isOpen reports whether issue state is OPEN.
 func isOpen(iss github.Issue) bool {
 	return strings.EqualFold(iss.State, "OPEN")
 }

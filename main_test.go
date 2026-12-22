@@ -20,10 +20,8 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// logText returns the captured log output.
 func logText(b *syncBuffer) string { return strings.Join(b.lines(), "\n") }
 
-// waitFor polls cond until it holds or fails the test.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -64,8 +62,6 @@ func TestResolveSlots(t *testing.T) {
 	}
 }
 
-// fakeGitHub serves a fixed list of open issues honoring exclude and limit,
-// and records every exclude set passed to fetchIssues.
 type fakeGitHub struct {
 	mu        sync.Mutex
 	issues    []int

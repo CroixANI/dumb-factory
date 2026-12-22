@@ -23,8 +23,6 @@ import (
 
 const checkpointWarning = "review checkpointing disabled"
 
-// recordedLoop is a review loop checkpointing into a real record store on a
-// temporary state directory, with the existing fake reviewer, coder and GitHub.
 type recordedLoop struct {
 	*reviewLoop
 	lock *store.RepoLock
@@ -48,8 +46,6 @@ func newRecordedLoop(t *testing.T, maxRounds int, rev *fakeReviewer, coder *fake
 }
 
 func withCheckpoint(l *reviewLoop, lock *store.RepoLock, recs *store.ReviewRecords) *recordedLoop {
-	// The checkpoint logs to its own sink: the review loop's lines name heads
-	// and verdicts, which the checkpoint warnings must never repeat.
 	logs := &syncBuffer{}
 	_, pr, err := github.ParsePRURL(l.prURL)
 	if err != nil {
@@ -62,8 +58,6 @@ func withCheckpoint(l *reviewLoop, lock *store.RepoLock, recs *store.ReviewRecor
 	return &recordedLoop{reviewLoop: l, lock: lock, recs: recs, logs: logs}
 }
 
-// followPR makes the fake snapshots describe l's own pull request instead of
-// the default one, for loops that review another PR number or repository.
 func followPR(t *testing.T, l *reviewLoop) {
 	t.Helper()
 	_, number, err := github.ParsePRURL(l.prURL)
@@ -123,8 +117,6 @@ func wantInterim(t *testing.T, rec store.ReviewRecord, phase store.ReviewPhase, 
 	}
 }
 
-// TestReviewCheckpointRecordsVerifiedRoundStartBeforeReviewer checks the
-// record the reviewer already sees: identity, head, round and budget.
 func TestReviewCheckpointRecordsVerifiedRoundStartBeforeReviewer(t *testing.T) {
 	gh := &fakeGH{}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
@@ -141,9 +133,6 @@ func TestReviewCheckpointRecordsVerifiedRoundStartBeforeReviewer(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointRecordsValidatedVerdictBeforeComment checks the verdict
-// with reviewer identity and findings, and that it already exists when the
-// round comment is posted.
 func TestReviewCheckpointRecordsValidatedVerdictBeforeComment(t *testing.T) {
 	gh := &fakeGH{}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
@@ -161,7 +150,6 @@ func TestReviewCheckpointRecordsValidatedVerdictBeforeComment(t *testing.T) {
 	if got := rl.run(context.Background()); got != reviewApproved {
 		t.Fatalf("outcome = %v, want approved", got)
 	}
-	// The fix start is recorded before the coder runs, one revision later.
 	for name, rec := range map[string]store.ReviewRecord{"comment": atComment, "fix": atFix} {
 		phase, revision := store.ReviewPhaseVerdict, uint64(2)
 		if name == "fix" {
@@ -178,9 +166,6 @@ func TestReviewCheckpointRecordsValidatedVerdictBeforeComment(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointKeepsBudgetAcrossRoundsAndRetiresOnReady follows two
-// rounds: the second starts on the pushed head with the same budget and no
-// verdict, and the confirmed Ready retires the record.
 func TestReviewCheckpointKeepsBudgetAcrossRoundsAndRetiresOnReady(t *testing.T) {
 	gh := &fakeGH{}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
@@ -200,7 +185,6 @@ func TestReviewCheckpointKeepsBudgetAcrossRoundsAndRetiresOnReady(t *testing.T) 
 		t.Fatalf("outcome = %v, want approved", got)
 	}
 	wantInterim(t, second, store.ReviewPhaseReview, 2, 3, publishedSHA(1))
-	// Round 1 saves its start, verdict, fix start, push intent and confirmation.
 	if second.Verdict != nil || second.Revision != 6 {
 		t.Errorf("round 2 start: verdict %v revision %d", second.Verdict, second.Revision)
 	}
@@ -211,8 +195,6 @@ func TestReviewCheckpointKeepsBudgetAcrossRoundsAndRetiresOnReady(t *testing.T) 
 	rl.assertRetired(t)
 }
 
-// TestReviewCheckpointKeepsRecordWhenReviewEndsWithoutTerminalOutcome covers
-// every outcome that is not a confirmed Ready, merge or closure.
 func TestReviewCheckpointKeepsRecordWhenReviewEndsWithoutTerminalOutcome(t *testing.T) {
 	t.Run("rounds exhausted", func(t *testing.T) {
 		gh := &fakeGH{}
@@ -240,13 +222,10 @@ func TestReviewCheckpointKeepsRecordWhenReviewEndsWithoutTerminalOutcome(t *test
 		if got := rl.run(context.Background()); got != reviewEscalated {
 			t.Fatalf("outcome = %v, want escalated", got)
 		}
-		// The fix started and never produced a commit: the start stays recorded.
 		wantInterim(t, rl.load(t), store.ReviewPhaseFix, 1, 3, publishedSHA(0), labelEffect(1, publishedSHA(0), store.ReviewEffectConfirmed))
 	})
 }
 
-// TestReviewCheckpointRetiresOnObservedMergeOrClosure checks that a merge or
-// closure seen by the loop retires the record.
 func TestReviewCheckpointRetiresOnObservedMergeOrClosure(t *testing.T) {
 	for _, tc := range []struct {
 		state string
@@ -279,9 +258,6 @@ func TestReviewCheckpointRetiresOnObservedMergeOrClosure(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointStaleHeadStoresNoVerdict checks that a head that moved
-// during the review is never recorded as a verdict, and that a head that cannot
-// be verified before the round starts creates no record at all.
 func TestReviewCheckpointStaleHeadStoresNoVerdict(t *testing.T) {
 	t.Run("moved during the review", func(t *testing.T) {
 		gh := &fakeGH{}
@@ -320,9 +296,6 @@ func TestReviewCheckpointStaleHeadStoresNoVerdict(t *testing.T) {
 	})
 }
 
-// TestReviewCheckpointRepeatsSameRoundAfterConflictRepair checks that a
-// conflict repair after approval restarts the same round on the new head and
-// drops the invalidated approval from the record.
 func TestReviewCheckpointRepeatsSameRoundAfterConflictRepair(t *testing.T) {
 	gh := &fakeGH{}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
@@ -350,7 +323,6 @@ func TestReviewCheckpointRepeatsSameRoundAfterConflictRepair(t *testing.T) {
 	}
 	wantInterim(t, starts[0], store.ReviewPhaseReview, 1, 3, publishedSHA(0))
 	wantPhase(t, "repeated round start", starts[1], store.ReviewPhaseReview, 1, publishedSHA(1), "")
-	// Verdict save, repair intent, its confirmation and the new start follow the first start.
 	if starts[1].Verdict != nil || starts[1].Revision != 5 {
 		t.Errorf("repeated round start: verdict %v revision %d, want none at revision 5", starts[1].Verdict, starts[1].Revision)
 	}
@@ -358,8 +330,6 @@ func TestReviewCheckpointRepeatsSameRoundAfterConflictRepair(t *testing.T) {
 	rl.assertRetired(t)
 }
 
-// TestReviewCheckpointQuotaPauseKeepsRoundAndRecord checks that a pause never
-// advances or rewrites the record, and that a stop on a pause keeps it.
 func TestReviewCheckpointQuotaPauseKeepsRoundAndRecord(t *testing.T) {
 	t.Run("review resumed", func(t *testing.T) {
 		rev := &fakeReviewer{
@@ -448,8 +418,6 @@ func (f coderFunc) Run(ctx context.Context, prompt, dir string) (*runner.CoderRe
 	return f(ctx, prompt, dir)
 }
 
-// TestReviewCheckpointCancellationKeepsRecord checks that shutdown stops the
-// loop with its record in place, at the step it reached.
 func TestReviewCheckpointCancellationKeepsRecord(t *testing.T) {
 	t.Run("during the review", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -481,9 +449,6 @@ func TestReviewCheckpointCancellationKeepsRecord(t *testing.T) {
 	})
 }
 
-// TestReviewCheckpointNeverTouchesAnExistingRecord checks that an earlier
-// record of the PR, whatever its state, is neither overwritten, retired nor
-// replaced by a fresh start, and that the review ends as it would without it.
 func TestReviewCheckpointNeverTouchesAnExistingRecord(t *testing.T) {
 	foreign := store.ReviewRecord{
 		Repository: "o/r", Issue: 99, PR: 9, Branch: "other-branch", HeadSHA: publishedSHA(3),
@@ -552,20 +517,12 @@ func writeRecordFile(t *testing.T, rl *recordedLoop, data []byte) {
 	}
 }
 
-// TestReviewCheckpointPersistenceFailureWarnsOnceAndDisables injects failures
-// after the round start and checks that the review ends as it would without
-// records, that nothing is written afterwards and that the warning never
-// quotes review content.
 func TestReviewCheckpointPersistenceFailureWarnsOnceAndDisables(t *testing.T) {
 	const secret = "SECRET-FINDING-TEXT"
 	for _, tc := range []struct {
-		name string
-		// result is the reviewer's first result; nil uses a normal one.
+		name   string
 		result func() *runner.ReviewResult
-		// inject breaks storage when the first review starts.
 		inject func(t *testing.T, rl *recordedLoop)
-		// frozen: the record of the failed verdict must stay as the round
-		// start left it, and the confirmed Ready retires it.
 		frozen bool
 	}{
 		{
@@ -632,7 +589,6 @@ func TestReviewCheckpointPersistenceFailureWarnsOnceAndDisables(t *testing.T) {
 				}
 			}
 			if tc.frozen {
-				// Round 2 started after the failure and left no trace.
 				wantInterim(t, secondRound, store.ReviewPhaseReview, 1, 3, publishedSHA(0))
 				rl.assertRetired(t)
 			}
@@ -640,8 +596,6 @@ func TestReviewCheckpointPersistenceFailureWarnsOnceAndDisables(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointRejectsBudgetBeyondRecordBound checks that a configured
-// budget a record cannot hold disables checkpoints without changing rounds.
 func TestReviewCheckpointRejectsBudgetBeyondRecordBound(t *testing.T) {
 	gh := &fakeGH{}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
@@ -659,8 +613,6 @@ func TestReviewCheckpointRejectsBudgetBeyondRecordBound(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointIsolatesConcurrentReviews runs reviews of different
-// pull requests over one store: each keeps only its own record.
 func TestReviewCheckpointIsolatesConcurrentReviews(t *testing.T) {
 	lock, err := store.AcquireRepoLock(t.TempDir(), "o", "r")
 	if err != nil {
@@ -723,8 +675,6 @@ func TestReviewCheckpointIsolatesConcurrentReviews(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointWiring checks what the worker passes to the loop: only
-// the ordinary issue review checkpoints, and only with a store and a valid PR.
 func TestReviewCheckpointWiring(t *testing.T) {
 	lock, err := store.AcquireRepoLock(t.TempDir(), "o", "r")
 	if err != nil {
@@ -773,9 +723,6 @@ func TestReviewCheckpointWiring(t *testing.T) {
 	})
 }
 
-// TestReviewCheckpointBindsRepositoryToRecords checks that a pull request of
-// another repository never writes into these records, whatever its number, and
-// that the owner and name match without regard to case.
 func TestReviewCheckpointBindsRepositoryToRecords(t *testing.T) {
 	lock, err := store.AcquireRepoLock(t.TempDir(), "o", "r")
 	if err != nil {
@@ -811,7 +758,6 @@ func TestReviewCheckpointBindsRepositoryToRecords(t *testing.T) {
 		}
 	}
 
-	// A whole review of another repository's PR 9 leaves no record behind.
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{approve()}}, successCoder(), gh)
 	l.repo, l.prURL = "other/r", "https://github.com/other/r/pull/9"
@@ -825,9 +771,6 @@ func TestReviewCheckpointBindsRepositoryToRecords(t *testing.T) {
 	}
 }
 
-// TestReviewCheckpointNeverRetiresAChangedRecord checks that a record another
-// writer replaced, or that is no longer the revision this run saved, stays
-// after Ready, merge or closure.
 func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 	takeOver := func(t *testing.T, rl *recordedLoop) store.ReviewRecord {
 		t.Helper()
@@ -875,8 +818,6 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 			t.Fatalf("warnings = %d, readies = %d, want one each\n%s", n, gh.readies, logText(rl.logs))
 		}
 	})
-	// The cases below change the record after the last save of the run, the
-	// Ready confirmation, and before the record would be retired.
 	afterLastSave := func(t *testing.T, change func(t *testing.T, rl *recordedLoop, gh *fakeGH)) *recordedLoop {
 		t.Helper()
 		gh := &fakeGH{}
@@ -937,9 +878,6 @@ func TestReviewCheckpointNeverRetiresAChangedRecord(t *testing.T) {
 	})
 }
 
-// TestReviewCheckpointReasonsNeverQuoteErrors checks that warnings carry fixed
-// text for every kind of error, including unclassified ones that name paths
-// or content.
 func TestReviewCheckpointReasonsNeverQuoteErrors(t *testing.T) {
 	c := &reviewCheckpoint{}
 	for _, err := range []error{

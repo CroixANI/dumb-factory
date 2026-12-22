@@ -8,31 +8,18 @@ import (
 )
 
 const (
-	// StateFileName is the factory heartbeat file in the repository
-	// telemetry directory.
-	StateFileName = "state.json"
-	// StateSchemaVersion is the state.json format written by this build.
-	StateSchemaVersion = 1
-	// DefaultHeartbeatInterval is how often the writer refreshes state.json
-	// while the factory runs.
+	StateFileName            = "state.json"
+	StateSchemaVersion       = 1
 	DefaultHeartbeatInterval = 10 * time.Second
 )
 
-// ProcessStatus is the lifecycle status of the factory process recorded in
-// state.json.
 type ProcessStatus string
 
-// Process statuses published in state.json.
 const (
-	// ProcessRunning marks a factory that is running and refreshing its
-	// heartbeat.
 	ProcessRunning ProcessStatus = "running"
-	// ProcessStopped marks a factory that shut down in an orderly way.
 	ProcessStopped ProcessStatus = "stopped"
 )
 
-// SlotState describes the activity of one worker slot. Idle slots carry only
-// the slot number.
 type SlotState struct {
 	Slot          int        `json:"slot"`
 	Busy          bool       `json:"busy"`
@@ -46,8 +33,6 @@ type SlotState struct {
 	StageSince    *time.Time `json:"stage_since,omitempty"`
 }
 
-// FactoryState is the versioned content of state.json: the last observation
-// of a factory process published by its telemetry writer.
 type FactoryState struct {
 	SchemaVersion int           `json:"schema_version"`
 	Repository    string        `json:"repository"`
@@ -61,11 +46,8 @@ type FactoryState struct {
 	DashboardAddr string        `json:"dashboard_addr,omitempty"`
 }
 
-// StatePath returns the path of state.json.
 func (s *Store) StatePath() string { return filepath.Join(s.dir, StateFileName) }
 
-// WriteState atomically replaces state.json with st, so readers always see a
-// complete snapshot.
 func (s *Store) WriteState(st FactoryState) error {
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
@@ -74,15 +56,10 @@ func (s *Store) WriteState(st FactoryState) error {
 	return WriteFileAtomic(s.StatePath(), append(data, '\n'))
 }
 
-// ReadState reads and decodes state.json. A state without a schema version
-// or written by a newer, unsupported schema version is rejected.
 func (s *Store) ReadState() (FactoryState, error) {
 	return readStateFile(s.StatePath())
 }
 
-// buildState derives the factory state from the active runs of a snapshot.
-// Every slot in 1..slots is listed; active runs on other slot numbers extend
-// the list so no busy run is hidden. On a shared slot the oldest run wins.
 func buildState(info FactoryState, active []RunSummary, stageSince map[string]time.Time) FactoryState {
 	st := info
 	st.SchemaVersion = StateSchemaVersion
@@ -123,7 +100,6 @@ func buildState(info FactoryState, active []RunSummary, stageSince map[string]ti
 	}
 	st.SlotActivity = make([]SlotState, 0, maxSlot)
 	if s, ok := bySlot[0]; ok {
-		// Runs without a slot number are still busy work worth showing.
 		st.SlotActivity = append(st.SlotActivity, s)
 	}
 	for i := 1; i <= maxSlot; i++ {

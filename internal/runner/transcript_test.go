@@ -30,7 +30,6 @@ func TestReserveTranscriptSameLabelAndSecond(t *testing.T) {
 	logDir := filepath.Join(t.TempDir(), "logs")
 	startedAt := time.Date(2026, 12, 18, 2, 7, 2, 0, time.UTC)
 
-	// Two repositories working on the same issue round share a log dir.
 	a, err := reserveTranscript(logDir, "review-issue-5-round-1", startedAt)
 	if err != nil {
 		t.Fatalf("reserve a: %v", err)
@@ -92,8 +91,6 @@ func TestConcurrentCodersSameLabelKeepSeparateTranscripts(t *testing.T) {
 	var wg sync.WaitGroup
 	results := make([]*CoderResult, n)
 	errs := make([]error, n)
-	// Finish writing all executables before any fork can inherit an open
-	// writer for another coder's script and cause ETXTBSY on Linux.
 	scripts := make([]string, n)
 	for i := range scripts {
 		scripts[i] = writeFakeBinary(t, t.TempDir(), "fake-claude.sh", fmt.Sprintf(`#!/bin/sh
@@ -113,8 +110,6 @@ echo '%s'
 	}
 	wg.Wait()
 
-	// Skip only when Linux could not execute a fixture. A different
-	// failure in a sibling must still fail the test.
 	busy := false
 	for i, err := range errs {
 		if runtime.GOOS == "linux" && IsNotStarted(err) && errors.Is(err, syscall.ETXTBSY) {
@@ -159,7 +154,6 @@ func TestRunHarnessLargeOutputStaysBounded(t *testing.T) {
 	logDir := filepath.Join(dir, "logs")
 
 	t.Run("large stderr with valid stdout", func(t *testing.T) {
-		// ~200 KiB of stderr followed by a small valid payload.
 		script := writeFakeBinary(t, dir, "noisy-stderr.sh", `#!/bin/sh
 cat >/dev/null
 i=0
@@ -244,8 +238,6 @@ head -c 10000 /dev/zero | tr '\0' 'x' > "$1"
 	})
 }
 
-// partialWriter accepts the first limit bytes and then fails, reporting a
-// partial write for the call that crosses the limit.
 type partialWriter struct {
 	mu     sync.Mutex
 	buf    bytes.Buffer
@@ -280,8 +272,6 @@ func (w *partialWriter) Close() error {
 func TestRunHarnessKeepsDrainingAfterTranscriptFailure(t *testing.T) {
 	skipWithoutShell(t)
 	dir := t.TempDir()
-	// Enough output to fill OS pipe buffers many times over: a sink that
-	// stopped draining would deadlock the child.
 	script := writeFakeBinary(t, dir, "chatty.sh", `#!/bin/sh
 cat >/dev/null
 i=0
@@ -344,7 +334,6 @@ func TestTranscriptShortWriteIsFailure(t *testing.T) {
 	if err := tr.finish(0, nil, nil, nil); !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("finish() = %v, want io.ErrShortWrite", err)
 	}
-	// finish is idempotent.
 	if err := tr.finish(0, nil, nil, nil); !errors.Is(err, io.ErrShortWrite) {
 		t.Fatalf("second finish() = %v", err)
 	}
@@ -431,7 +420,6 @@ exec sleep 60
 			t.Errorf("transcript missing %q:\n%s", want, data)
 		}
 	}
-	// The transcript is closed: the directory can be removed cleanly.
 	if err := os.RemoveAll(logDir); err != nil {
 		t.Errorf("cleanup log dir: %v", err)
 	}

@@ -14,17 +14,12 @@ const (
 	maxResumePreflights = 32
 )
 
-// ResumeOptions wires the continuous owner's mailbox to read-only eligibility
-// checks and to the delivery registry. All hooks are set before Run.
 type ResumeOptions struct {
 	Owner   *store.RepoLock
 	Watched func(store.ResumeRequest) bool
 	Prepare func(context.Context, store.ResumeRequest) (ResumeWork, error)
 }
 
-// ResumeWork describes a verified candidate. Reserve claims its PR in the
-// same registry used by merge monitors. Release relinquishes that claim on
-// canceled admission or after Run returns.
 type ResumeWork struct {
 	Issue       int
 	ReopenCount int
@@ -39,9 +34,6 @@ type resumePreflight struct {
 	err       error
 }
 
-// startResume returns a channel closed after admission has stopped and all
-// preflights have returned. It uses the pool context directly for reservation
-// and worker lifetime, so parent cancellation is visible at admission.
 func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- workerDone) <-chan struct{} {
 	if p.Once || p.Resume == nil || ctx.Err() != nil {
 		return nil
@@ -61,9 +53,6 @@ func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slot
 	return done
 }
 
-// pollResume stays responsive to new requests while preflights read GitHub.
-// Pending reads own neither a slot nor a delivery claim. Cancellation
-// withdraws the generation before waiting for those reads to stop.
 func (p *Pool) pollResume(ctx context.Context, logger *slog.Logger, mailbox *store.ResumeMailbox, ticks <-chan time.Time,
 	slots *slotClaims, doneCh chan<- workerDone,
 ) {
@@ -134,8 +123,6 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 		case !w.Reserve():
 			return store.ResumeBusy
 		}
-		// The PR acquisition may itself have contended on the registry.
-		// Recheck before committing the slot and acknowledging the request.
 		if ctx.Err() != nil || !time.Now().Before(req.Deadline) {
 			w.Release()
 			return store.ResumeRefused
@@ -146,8 +133,6 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 	})
 	slots.mu.Unlock()
 	if disposition == store.ResumeAccepted {
-		// Resolve may have reserved the slot even when the acknowledgement
-		// could not be written. Run the reserved worker exactly once.
 		go func() {
 			result := w.Run(ctx, slot, err != nil)
 			w.Release()

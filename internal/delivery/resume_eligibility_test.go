@@ -17,8 +17,6 @@ const (
 	resumeHead = "0123456789abcdef0123456789abcdef01234567"
 )
 
-// resumeCandidate is a healthy Draft factory PR: same repository, main base,
-// authored by the authenticated account, attributed, clean, no pending review.
 func resumeCandidate() ResumeCandidate {
 	factory := github.PRActor{Login: "factory-bot", Type: "User"}
 	return ResumeCandidate{
@@ -49,14 +47,12 @@ func TestCheckResumeEligibilityAcceptsHealthyDraft(t *testing.T) {
 	if !got.Eligible() || len(got.Refusals) != 0 {
 		t.Fatalf("healthy Draft refused: %+v", got.Refusals)
 	}
-	// The head comparison ignores case, as GitHub may report upper-case digits.
 	c := resumeCandidate()
 	c.Head = strings.ToUpper(resumeHead)
 	c.Evidence.Labels = []string{"AGENT:Claude", "enhancement"}
 	if got := CheckResumeEligibility(c); !got.Eligible() {
 		t.Fatalf("case-insensitive head or label refused: %+v", got.Refusals)
 	}
-	// Human approval or comments by other people do not block a resume.
 	c = resumeCandidate()
 	c.Evidence.Reviews = []github.PRReview{
 		{State: "APPROVED", Author: github.PRActor{Login: "alice", Type: "User"}},
@@ -68,8 +64,6 @@ func TestCheckResumeEligibilityAcceptsHealthyDraft(t *testing.T) {
 	}
 }
 
-// TestCheckResumeEligibilityRefusals checks that every unsafe or unknown fact
-// is refused alone with its own specific reason and detail.
 func TestCheckResumeEligibilityRefusals(t *testing.T) {
 	other := github.PRActor{Login: "alice", Type: "User"}
 	for _, tc := range []struct {
@@ -164,9 +158,6 @@ func TestCheckResumeEligibilityRefusals(t *testing.T) {
 	}
 }
 
-// TestResumeConflictAndUnknownMergeabilityAreDistinct pins that confirmed
-// conflicts and an unknown (not yet computed) mergeability are different
-// reasons, so a caller can retry only the latter later.
 func TestResumeConflictAndUnknownMergeabilityAreDistinct(t *testing.T) {
 	c := resumeCandidate()
 	c.Evidence.Mergeable = github.MergeableConflicting
@@ -179,8 +170,6 @@ func TestResumeConflictAndUnknownMergeabilityAreDistinct(t *testing.T) {
 	}
 }
 
-// TestResumeHumanHoldAlwaysBlocks pins that needs-human-review is never
-// neutralized by any other evidence, including a proven-looking handoff.
 func TestResumeHumanHoldAlwaysBlocks(t *testing.T) {
 	for _, labels := range [][]string{
 		{"agent:claude", "needs-human-review"},
@@ -197,9 +186,6 @@ func TestResumeHumanHoldAlwaysBlocks(t *testing.T) {
 	}
 }
 
-// TestResumeAutomationStoppedIsNeverAuthorizedHere pins that this evidence
-// cannot authorize a stopped PR, however clean it otherwise is: only later
-// proof of a technical handoff may, and it needs the refusal to stay visible.
 func TestResumeAutomationStoppedIsNeverAuthorizedHere(t *testing.T) {
 	c := resumeCandidate()
 	c.Evidence.Labels = []string{"agent:claude", "automation-stopped"}
@@ -210,39 +196,34 @@ func TestResumeAutomationStoppedIsNeverAuthorizedHere(t *testing.T) {
 	if !strings.Contains(got.Refusals[0].Detail, "technical handoff") {
 		t.Fatalf("detail %q does not say what proof is missing", got.Refusals[0].Detail)
 	}
-	// A comment, a reviewer or the same author cannot turn it into consent.
 	c.Evidence.Reviews = []github.PRReview{{State: "APPROVED", Author: github.PRActor{Login: "alice", Type: "User"}}}
 	if got := CheckResumeEligibility(c); got.Eligible() {
 		t.Fatal("approval authorized an automation-stopped PR")
 	}
 }
 
-// TestResumeOwnershipNeedsMoreThanBranchOrLabel pins that a factory-looking
-// branch, an attribution label or an issue claim alone never prove ownership.
 func TestResumeOwnershipNeedsMoreThanBranchOrLabel(t *testing.T) {
 	stranger := github.PRActor{Login: "mallory", Type: "User"}
 
-	c := resumeCandidate() // branch, label and claim all look like the factory's
+	c := resumeCandidate()
 	c.Evidence.Author = stranger
 	if got := CheckResumeEligibility(c); got.Eligible() || !got.Has(ResumeRefusedAuthor) {
 		t.Fatalf("branch, label and claim alone made a stranger's PR eligible: %+v", got.Refusals)
 	}
 
-	c = resumeCandidate() // the right author without any attribution
+	c = resumeCandidate()
 	c.Evidence.Labels = nil
 	if got := CheckResumeEligibility(c); got.Eligible() || !got.Has(ResumeRefusedAttribution) {
 		t.Fatalf("author alone made an unattributed PR eligible: %+v", got.Refusals)
 	}
 
-	c = resumeCandidate() // a different viewer than the PR author
+	c = resumeCandidate()
 	c.Evidence.Viewer = stranger
 	if got := CheckResumeEligibility(c); got.Eligible() || !got.Has(ResumeRefusedAuthor) {
 		t.Fatalf("another authenticated account resumed the PR: %+v", got.Refusals)
 	}
 }
 
-// TestResumeRefusalsAreDeterministicAndComplete pins that several problems are
-// all reported, in a fixed order, so an operator fixes them in one pass.
 func TestResumeRefusalsAreDeterministicAndComplete(t *testing.T) {
 	c := resumeCandidate()
 	c.Evidence.Draft = false
@@ -257,8 +238,6 @@ func TestResumeRefusalsAreDeterministicAndComplete(t *testing.T) {
 	}
 }
 
-// ghEvidence builds the response of a fake gh for the GraphQL eligibility
-// read, with tweak applied to the healthy baseline.
 func ghEvidence(t *testing.T, tweak func(pr map[string]any)) func(context.Context, ...string) (string, error) {
 	t.Helper()
 	conn := func(nodes ...any) map[string]any {
@@ -290,9 +269,6 @@ func ghEvidence(t *testing.T, tweak func(pr map[string]any)) func(context.Contex
 	return func(context.Context, ...string) (string, error) { return string(out), nil }
 }
 
-// TestResumeEligibilityFromFakeGH runs the real GitHub read against a fake gh
-// and feeds it to the policy: forks, holds, conflicts, unknown mergeability and
-// pending human review are refused, and missing data never reaches the policy.
 func TestResumeEligibilityFromFakeGH(t *testing.T) {
 	label := func(names ...string) map[string]any {
 		var nodes []any
@@ -343,7 +319,6 @@ func TestResumeEligibilityFromFakeGH(t *testing.T) {
 		})
 	}
 
-	// Missing data is a read error: the consumer never sees evidence to judge.
 	_, err := github.NewClient(ghEvidence(t, func(pr map[string]any) { pr["mergeable"] = nil })).
 		FetchPREligibilityEvidence(context.Background(), resumeRepo, resumePR)
 	if !errors.Is(err, github.ErrIncomplete) {
@@ -351,8 +326,6 @@ func TestResumeEligibilityFromFakeGH(t *testing.T) {
 	}
 }
 
-// TestResumeEligibilityDoesNotChangeOrdinaryHolds characterizes the existing
-// ordinary hold rule that resume must not weaken: either label holds repair.
 func TestResumeEligibilityDoesNotChangeOrdinaryHolds(t *testing.T) {
 	for _, label := range []string{needsHumanReviewLabel, automationStoppedLabel} {
 		ev := github.PREligibilityEvidence{Labels: []string{strings.ToUpper(label)}}
@@ -365,9 +338,6 @@ func TestResumeEligibilityDoesNotChangeOrdinaryHolds(t *testing.T) {
 	}
 }
 
-// TestResumeClaimMustBeCompleteAndMatchTheObservedHead pins that a partial
-// nonzero claim is never eligible, and that only a zero claim reads as
-// "not verified".
 func TestResumeClaimMustBeCompleteAndMatchTheObservedHead(t *testing.T) {
 	good := resumeCandidate().Claim
 	for name, claim := range map[string]github.PRIssueClaim{
@@ -394,7 +364,6 @@ func TestResumeClaimMustBeCompleteAndMatchTheObservedHead(t *testing.T) {
 		got.Refusals[0].Detail != "issue claim is not verified" {
 		t.Fatalf("zero claim refusals = %+v", got.Refusals)
 	}
-	// The claim head is compared with the observed head ignoring case.
 	c = resumeCandidate()
 	c.Claim.HeadSHA = strings.ToUpper(resumeHead)
 	if got := CheckResumeEligibility(c); !got.Eligible() {

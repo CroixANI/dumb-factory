@@ -13,8 +13,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// newMarkedLoopAt is newMarkedLoopOn for a state directory the test owns, so
-// that it can release the lock and open the records again like a restart.
 func newMarkedLoopAt(t *testing.T, root string, maxRounds int, rev *fakeReviewer, coder *fakeCoder, gh *fakeGH) (*recordedLoop, *commentWorld) {
 	t.Helper()
 	lock, err := store.AcquireRepoLock(root, "o", "r")
@@ -33,8 +31,6 @@ func newMarkedLoopAt(t *testing.T, root string, maxRounds int, rev *fakeReviewer
 	return rl, w
 }
 
-// restart ends the owner of rl and returns the records the next owner of the
-// same state directory sees.
 func restart(t *testing.T, rl *recordedLoop, root string) *store.ReviewRecords {
 	t.Helper()
 	if err := rl.lock.Release(); err != nil {
@@ -66,10 +62,6 @@ func wantEscalation(t *testing.T, when string, rec store.ReviewRecord, kind stor
 	}
 }
 
-// TestReviewCoverageOnlyAFullyInstrumentedRunIsACandidate follows a two-round
-// review that ends in a handoff. With comment reads every record of the run
-// names the positive coverage; without them the run records pushes and labels
-// but cannot track its comments, so none of its records may claim coverage.
 func TestReviewCoverageOnlyAFullyInstrumentedRunIsACandidate(t *testing.T) {
 	t.Run("comments tracked", func(t *testing.T) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
@@ -112,10 +104,6 @@ func TestProductionCheckpointTracksItsComments(t *testing.T) {
 	}
 }
 
-// TestReviewEscalationRecordKeepsWhyTheFactoryStopped checks the facts that
-// tell a technical stop from a handoff. The reason is saved before the
-// escalation comment is posted, and the label effect is the same either way: a
-// label alone never says which one it was.
 func TestReviewEscalationRecordKeepsWhyTheFactoryStopped(t *testing.T) {
 	boom := errors.New("boom")
 	for _, tc := range []struct {
@@ -189,9 +177,6 @@ func TestReviewEscalationRecordKeepsWhyTheFactoryStopped(t *testing.T) {
 	}
 }
 
-// TestReviewEscalationReasonIsRecordedWithoutCommentReads checks the run that
-// cannot track its comments: the reason is saved by itself before the plain
-// comment, and the record claims no coverage.
 func TestReviewEscalationReasonIsRecordedWithoutCommentReads(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{errors.New("boom")}}
 	rl := newRecordedLoop(t, 3, rev, successCoder(), &fakeGH{})
@@ -209,8 +194,6 @@ func TestReviewEscalationReasonIsRecordedWithoutCommentReads(t *testing.T) {
 	wantCoverage(t, "at the end", final, store.ReviewCoverageNone)
 }
 
-// TestReviewEscalationClassesFailClosed pins which reasons are technical. The
-// default is a handoff, so a reason added later is never retried by mistake.
 func TestReviewEscalationClassesFailClosed(t *testing.T) {
 	for reason, want := range map[escalationReason]store.ReviewEscalationKind{
 		promptFailed: store.ReviewEscalationTechnical, reviewerFailed: store.ReviewEscalationTechnical,
@@ -220,7 +203,6 @@ func TestReviewEscalationClassesFailClosed(t *testing.T) {
 		conflictCheckFailed: store.ReviewEscalationTechnical, conflictRepairFailed: store.ReviewEscalationTechnical,
 		conflictDraftFailed: store.ReviewEscalationTechnical, conflictPushFailed: store.ReviewEscalationTechnical,
 
-		// A blocked write or lost eligibility can mean a human hold.
 		prWriteBlocked: store.ReviewEscalationHandoff, conflictIneligible: store.ReviewEscalationHandoff,
 
 		roundsExhausted: store.ReviewEscalationHandoff, headChanged: store.ReviewEscalationHandoff,
@@ -234,10 +216,6 @@ func TestReviewEscalationClassesFailClosed(t *testing.T) {
 	}
 }
 
-// TestReviewRecordsOfInterruptedAndApprovedRunsSurviveARestart checks what the
-// next owner sees. An interrupted review is a candidate with no escalation, a
-// pending Ready of the approved head too, and an older record without coverage
-// is not one.
 func TestReviewRecordsOfInterruptedAndApprovedRunsSurviveARestart(t *testing.T) {
 	t.Run("interrupted before a verdict", func(t *testing.T) {
 		root := t.TempDir()
@@ -301,19 +279,14 @@ func TestReviewRecordsOfInterruptedAndApprovedRunsSurviveARestart(t *testing.T) 
 	})
 }
 
-// TestReviewCoverageLapsesWhenTheRunCannotRecordAWrite follows runs that go on
-// with a write the record does not show. The record keeps its facts but lapses,
-// so what it does not show is unknown, never absent.
 func TestReviewCoverageLapsesWhenTheRunCannotRecordAWrite(t *testing.T) {
 	t.Run("comment that cannot be proven", func(t *testing.T) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
 		rl, w := newMarkedLoop(t, 2, rev, successCoder())
-		// The first comment is accepted but never shows up in the history.
 		w.onPost = func(_ *commentWorld, n int, _ string) (bool, error) { return n != 1, nil }
 		if got := rl.run(context.Background()); got != reviewEscalated {
 			t.Fatalf("outcome = %v, want escalated", got)
 		}
-		// The review went on: a fix was pushed and the handoff written.
 		if len(w.gh.pushes) != 1 || len(w.gh.labels) != 1 || len(w.posts) != 3 {
 			t.Fatalf("pushes = %v, labels = %v, posts = %d; the run must go on unchanged", w.gh.pushes, w.gh.labels, len(w.posts))
 		}
@@ -354,7 +327,6 @@ func TestReviewCoverageLapsesWhenTheRunCannotRecordAWrite(t *testing.T) {
 		if len(w.gh.pushes) != 1 || len(w.gh.labels) != 1 {
 			t.Fatalf("pushes = %v, labels = %v; the run must go on unchanged", w.gh.pushes, w.gh.labels)
 		}
-		// The failed save left the round start; it only lapsed.
 		rec := rl.load(t)
 		wantInterim(t, rec, store.ReviewPhaseReview, 1, 2, publishedSHA(0))
 		wantCoverage(t, "after the failed save", rec, store.ReviewCoverageLapsed)
@@ -383,9 +355,6 @@ func TestReviewCoverageLapsesWhenTheRunCannotRecordAWrite(t *testing.T) {
 	})
 }
 
-// TestReviewCheckpointNamesAWriteItCannotRecord drives the checkpoint directly
-// to the places where a write would go ahead without an intent. Each of them
-// lapses the record, once, and stops further records of the run.
 func TestReviewCheckpointNamesAWriteItCannotRecord(t *testing.T) {
 	head := publishedSHA(0)
 	for _, tc := range []struct {
@@ -424,7 +393,6 @@ func TestReviewCheckpointNamesAWriteItCannotRecord(t *testing.T) {
 			if rec.Phase != store.ReviewPhaseReview || len(rec.Effects) != 0 || rl.warnings() != 1 {
 				t.Errorf("phase = %s, effects = %+v, warnings = %d; want the round start, no effect, one warning", rec.Phase, rec.Effects, rl.warnings())
 			}
-			// Nothing more is recorded, so a later record cannot claim more.
 			rl.checkpoint.verdictReached(1, 3, head, "codex", "m1", approve())
 			if got := rl.load(t); got.Revision != rec.Revision || got.Phase != store.ReviewPhaseReview {
 				t.Errorf("a lapsed run kept recording: %+v", got)
@@ -453,9 +421,6 @@ func TestReviewCheckpointNamesAWriteItCannotRecord(t *testing.T) {
 	})
 }
 
-// TestReviewEscalationIntentRecordsOnlyWhatTheRecordShows checks the guards of
-// the escalation reason: it needs this run's record of the round at the head
-// the factory holds with nothing pending, and nothing else is written.
 func TestReviewEscalationIntentRecordsOnlyWhatTheRecordShows(t *testing.T) {
 	head := publishedSHA(0)
 	t.Run("nil checkpoint", func(*testing.T) {
@@ -506,11 +471,6 @@ func TestReviewEscalationIntentRecordsOnlyWhatTheRecordShows(t *testing.T) {
 	})
 }
 
-// TestReviewCoverageSurvivesPauseAndCancellation checks that a run that is
-// stopped, and not one that went on writing, keeps its claim: a provider pause
-// or a shutdown leaves the record a candidate with the intent it had saved, and
-// nothing is lapsed or warned about, because no write followed that the record
-// does not show.
 func TestReviewCoverageSurvivesPauseAndCancellation(t *testing.T) {
 	t.Run("review paused", func(t *testing.T) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
@@ -600,12 +560,6 @@ func TestReviewCoverageSurvivesPauseAndCancellation(t *testing.T) {
 	})
 }
 
-// TestReviewCoverageStaysConservativeWhenTheLapseCannotBeSaved breaks the store
-// for good after the round start. The review is not affected and logs one
-// warning, and the record is exactly the last one that was saved: still a
-// candidate by its own claim, although the run went on to push, approve and
-// promote. That is the stale case: the record alone proves nothing about what
-// it does not show, and a reader must reconcile it with GitHub.
 func TestReviewCoverageStaysConservativeWhenTheLapseCannotBeSaved(t *testing.T) {
 	root := t.TempDir()
 	gh := &fakeGH{}
@@ -631,14 +585,11 @@ func TestReviewCoverageStaysConservativeWhenTheLapseCannotBeSaved(t *testing.T) 
 		t.Fatalf("warnings = %d, want exactly one\n%s", n, logText(rl.logs))
 	}
 
-	// The next owner finds the record as it was before the break.
 	rec := loadRecord(t, restart(t, rl, root), 9)
 	if rec.Revision != atBreak.Revision || rec.Phase != store.ReviewPhaseReview || len(rec.Effects) != 0 {
 		t.Fatalf("record = %+v, want the unchanged round start", rec)
 	}
 	wantCoverage(t, "stale record", rec, store.ReviewCoverageIntentsV1)
-	// What the record does not show did happen: a fix was pushed and the PR was
-	// marked ready. A reader must never read the empty effect list as absence.
 	if rec.Verdict != nil || len(gh.pushes) == 0 || gh.readies == 0 {
 		t.Errorf("the scenario no longer shows writes behind the record: %+v", rec)
 	}

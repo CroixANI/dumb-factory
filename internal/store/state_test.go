@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// fakeClock is a manually advanced clock.
 type fakeClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -29,7 +28,6 @@ func (c *fakeClock) Advance(d time.Duration) time.Time {
 	return c.now
 }
 
-// fakeTicker delivers ticks only when the test calls tick.
 type fakeTicker struct {
 	c        chan time.Time
 	interval time.Duration
@@ -55,8 +53,6 @@ func (f *fakeTicker) isStopped() bool {
 	return f.stopped
 }
 
-// tick delivers one tick; the unbuffered channel returns once the writer
-// received it.
 func (f *fakeTicker) tick(t *testing.T, at time.Time) {
 	t.Helper()
 	select {
@@ -121,7 +117,6 @@ func (h *heartbeatHarness) ops() []string {
 	return append([]string(nil), h.be.ops...)
 }
 
-// waitState waits until at least n states were written and returns the last.
 func (h *heartbeatHarness) waitState(t *testing.T, n int, cond func(FactoryState) bool) FactoryState {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -159,7 +154,6 @@ func TestHeartbeatStartupPublishesImmediately(t *testing.T) {
 func TestHeartbeatIdleTicksOnlyRefreshState(t *testing.T) {
 	h := newHeartbeatWriter(t, 1)
 	h.waitState(t, 1, nil)
-	// No worker events and no polling: only the timer drives the heartbeat.
 	for i := 2; i <= 4; i++ {
 		at := h.clock.Advance(DefaultHeartbeatInterval)
 		h.ticker.tick(t, at)
@@ -184,7 +178,6 @@ func TestHeartbeatBusySlots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The state transition is published without waiting for a tick.
 	st := h.waitState(t, 2, func(s FactoryState) bool { return s.BusySlots == 1 })
 	slot := st.SlotActivity[1]
 	if !slot.Busy || slot.RunID != r.RunID || slot.IssueNumber != 99 || slot.Stage != StageCoding ||
@@ -195,7 +188,6 @@ func TestHeartbeatBusySlots(t *testing.T) {
 		t.Errorf("idle slots reported busy: %+v", st.SlotActivity)
 	}
 
-	// Waiting for merge on another slot with a known provider.
 	h.clock.Advance(time.Second)
 	a, err := h.w.Begin(RunSummary{Kind: KindArchive, ArchiveChange: "chg", Slot: 3, Stage: StageArchiving})
 	if err != nil {
@@ -255,7 +247,6 @@ func TestHeartbeatWriteFailures(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		h.ticker.tick(t, h.clock.Advance(DefaultHeartbeatInterval))
 	}
-	// Run telemetry keeps working while state.json writes fail.
 	r, err := h.w.Begin(RunSummary{Slot: 1, Stage: StageCoding})
 	if err != nil {
 		t.Fatal(err)
@@ -266,8 +257,6 @@ func TestHeartbeatWriteFailures(t *testing.T) {
 	if n := h.ws.matching("state.json write failed"); n != 1 {
 		t.Errorf("failure warnings = %d, want 1 per streak: %v", n, h.ws.list)
 	}
-	// The snapshot is published before state.json is rebuilt, so poll the
-	// in-memory state until it reflects Begin before clearing the failure.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		st, ok := h.w.State()
@@ -301,8 +290,6 @@ func TestHeartbeatIdleWriteFailureUpdatesHealth(t *testing.T) {
 	h.waitState(t, 1, nil)
 	h.be.set(func(f *fakeBackend) { f.failState = errors.New("disk full") })
 	h.ticker.tick(t, h.clock.Advance(DefaultHeartbeatInterval))
-	// An idle heartbeat failure is visible in the snapshot health without a
-	// snapshot callback.
 	waitFor(t, h.w, "idle state failure in health", func(s *Snapshot) bool {
 		return s.Health.StorageErrors == 1 && s.Health.LastError == "disk full"
 	})
@@ -315,7 +302,6 @@ func TestHeartbeatShutdownOrder(t *testing.T) {
 	h := newHeartbeatWriter(t, 2)
 	h.waitState(t, 1, nil)
 
-	// Hold the backend so updates stay pending when Close starts.
 	gate := make(chan struct{})
 	h.be.set(func(f *fakeBackend) { f.gate = gate })
 	r, err := h.w.Begin(RunSummary{Slot: 1, Stage: StageCoding})
@@ -359,11 +345,9 @@ func TestHeartbeatShutdownOrder(t *testing.T) {
 	if stopAt < 0 || lastSummary < 0 || ops[lastSummary] != "summary:succeeded" {
 		t.Fatalf("want ticker stop and drained run updates; ops %v", ops)
 	}
-	// Close stops the timer before the writer drains pending updates.
 	if stopAt > lastSummary {
 		t.Errorf("ticker stopped after draining updates: %v", ops)
 	}
-	// No running state follows the stop; the stopped state comes last.
 	for _, op := range ops[stopAt+1 : len(ops)-1] {
 		if op == "state:running" {
 			t.Errorf("running state written after ticker stop: %v", ops)
@@ -376,7 +360,6 @@ func TestHeartbeatShutdownOrder(t *testing.T) {
 	if strings.Count(strings.Join(ops, ","), "state:stopped") != 1 {
 		t.Errorf("stopped state written more than once: %v", ops)
 	}
-	// Close is idempotent and publishes nothing further.
 	n := len(ops)
 	closeWriter(t, h.w)
 	if len(h.ops()) != n {

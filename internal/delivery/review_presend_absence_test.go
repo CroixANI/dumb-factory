@@ -11,9 +11,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// triggerCtx is a context that is canceled, after act ran, the first time its
-// error is read while cond holds. It models a shutdown that arrives at one exact
-// point of the review: the loop reads the error right before each external call.
 type triggerCtx struct {
 	context.Context
 	cancel context.CancelFunc
@@ -39,11 +36,8 @@ func (c *triggerCtx) Err() error {
 	return c.Context.Err()
 }
 
-// commentIntentSaved reports whether the stored record holds the intent of the
-// review comment of round 1 as a pending effect.
 func commentIntentSaved(rl *recordedLoop) func() bool { return commentIntentSavedAt(rl, 1) }
 
-// commentIntentSavedAt is commentIntentSaved for the review comment of round.
 func commentIntentSavedAt(rl *recordedLoop, round int) func() bool {
 	return func() bool {
 		rec, err := rl.recs.Load(9)
@@ -59,11 +53,6 @@ func commentIntentSavedAt(rl *recordedLoop, round int) func() bool {
 	}
 }
 
-// TestDecideResumeAfterAShutdownBeforeTheCommentCall: the run saved the
-// validated verdict and the intent of its review comment and was told to stop
-// before it called the external write. The writer then proves the comment
-// absent, so a later owner publishes the stored review once. This is the only
-// path that saves an absent comment effect.
 func TestDecideResumeAfterAShutdownBeforeTheCommentCall(t *testing.T) {
 	a := publishedSHA(0)
 	for _, tc := range []struct {
@@ -93,9 +82,6 @@ func TestDecideResumeAfterAShutdownBeforeTheCommentCall(t *testing.T) {
 	}
 }
 
-// TestAbsentCommentOfTheLastRound: publishing needs no round after it, but
-// findings that no fix can follow are not published, so the exhausted request
-// for changes refuses with the rounds code and an approval still publishes.
 func TestAbsentCommentOfTheLastRound(t *testing.T) {
 	for _, tc := range []struct {
 		res  *runner.ReviewResult
@@ -119,8 +105,6 @@ func TestAbsentCommentOfTheLastRound(t *testing.T) {
 	}
 }
 
-// TestShutdownBeforeTheCommentCallProvesNothingElse: the proof of absence needs
-// the empty history of a comment and holds only for the review comment.
 func TestShutdownBeforeTheCommentCallProvesNothingElse(t *testing.T) {
 	t.Run("a copy of the review without its marker refuses", func(t *testing.T) {
 		rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder())
@@ -177,12 +161,6 @@ func TestShutdownBeforeTheCommentCallProvesNothingElse(t *testing.T) {
 	})
 }
 
-// TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount: the intent
-// is proven absent for head A, but the pull request went to head B, was
-// reviewed by the account there and came back to A. The history holds no
-// creation time of the absent comment to order the two, and clocks and round
-// numbers are no order either, so any review of the account for another head
-// that the record does not prove older refuses, whatever its time or round.
 func TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount(t *testing.T) {
 	a := publishedSHA(0)
 	atA := func(t *testing.T, res *runner.ReviewResult) (*recordedLoop, *commentWorld) {
@@ -241,12 +219,6 @@ func TestAbsentCommentIsNotPublishedBesideAnotherReviewOfTheAccount(t *testing.T
 	})
 }
 
-// TestAbsentCommentRefusesReviewsOfEarlierRounds: the record is at round 2, so
-// the reviews of round 1 are in the history. A marker names a round but binds
-// nothing to this record, and the store drops the effects of earlier rounds, so
-// a lower round proves nothing: a new marked review of round 1 for another head
-// (A at round 2, then B reviewed anew, then back to A) looks the same as the
-// genuine one. Both refuse; the genuine one is a conservative refusal.
 func TestAbsentCommentRefusesReviewsOfEarlierRounds(t *testing.T) {
 	run := func(t *testing.T) (*recordedLoop, *commentWorld) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
@@ -279,12 +251,6 @@ func TestAbsentCommentRefusesReviewsOfEarlierRounds(t *testing.T) {
 	})
 }
 
-// ordinaryRepairedApprovalBeforeComment produces the proven earlier
-// review: the approval of the old head was posted and confirmed, a conflict
-// repair pushed a new head, the round was repeated on it and a shutdown came
-// before its comment. The record holds the confirmed comment and the confirmed
-// repair chain to the current head, so the old review is older and the new one
-// publishes. Anything the record does not prove still refuses.
 func ordinaryRepairedApprovalBeforeComment(t *testing.T, summary string) (*recordedLoop, *commentWorld) {
 	t.Helper()
 	repaired := publishedSHA(1)
@@ -319,8 +285,6 @@ func TestAbsentCommentAfterAConflictRepairOfTheSameRound(t *testing.T) {
 		wantDecision(t, loopResume(t, rl, w, ""), step(ResumeActionPublishReview, 1, 3, repaired, ""))
 	})
 	t.Run("the old review's summary quotes the host title", func(t *testing.T) {
-		// Reviewer text of any content is data: it must neither break the proof
-		// of a genuine confirmed review nor be parsed as host structure.
 		rl, w := ordinaryRepairedApprovalBeforeComment(t, "As in the ## Automated review — round 1/3 of an earlier pull request, the loop is unbounded.")
 		if !strings.Contains(w.comments[0].Body, "## Automated review — round 1/3 of an earlier") {
 			t.Fatalf("the old review does not hold the quoted title: %q", w.comments[0].Body)
@@ -368,10 +332,6 @@ func TestAbsentCommentAfterAConflictRepairOfTheSameRound(t *testing.T) {
 	}
 }
 
-// TestAmbiguousCommentWritesNeverProveAbsence: once the call was made, no outcome
-// is a proof of absence. A canceled call that did not land, a failed call and a
-// call whose response was lost all leave the intent pending, and the decision
-// refuses to post again or follows the comment that the history shows.
 func TestAmbiguousCommentWritesNeverProveAbsence(t *testing.T) {
 	a := publishedSHA(0)
 	t.Run("canceled during the call, not landed", func(t *testing.T) {
@@ -408,8 +368,6 @@ func TestAmbiguousCommentWritesNeverProveAbsence(t *testing.T) {
 	})
 }
 
-// TestShutdownBeforeTheCommentCallSurvivesStoreFailures: a record that cannot be
-// saved never reads as proof, and a failing store never changes the review.
 func TestShutdownBeforeTheCommentCallSurvivesStoreFailures(t *testing.T) {
 	t.Run("the absent mark and the lapse cannot be saved", func(t *testing.T) {
 		root := t.TempDir()
@@ -430,8 +388,6 @@ func TestShutdownBeforeTheCommentCallSurvivesStoreFailures(t *testing.T) {
 		if rl.warnings() != 1 || !strings.Contains(logText(rl.logs), "the repository ownership lock is no longer held") {
 			t.Errorf("warnings = %d:\n%s", rl.warnings(), logText(rl.logs))
 		}
-		// The store refused both saves, so the next owner reads the intent as it
-		// was saved: pending, with the claim intact. That is no proof.
 		rec := loadRecord(t, restart(t, rl, root), 9)
 		wantEffects(t, "after the failed saves", rec, commentEffect(t, roundMarker(ReviewMarkerReview, 1, 0), store.ReviewEffectPending, ""))
 		wantCoverage(t, "after the failed saves", rec, store.ReviewCoverageIntentsV1)
@@ -447,9 +403,6 @@ func TestShutdownBeforeTheCommentCallSurvivesStoreFailures(t *testing.T) {
 		if err := rl.lock.Release(); err != nil {
 			t.Fatal(err)
 		}
-		// The shutdown has already arrived. The intent cannot be saved, so
-		// nothing can mark the comment absent, and the post that the caller still
-		// makes is unrecorded.
 		w.onPost = func(*commentWorld, int, string) (bool, error) { return false, context.Canceled }
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()

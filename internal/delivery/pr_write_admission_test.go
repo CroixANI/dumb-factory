@@ -449,7 +449,6 @@ func TestConflictPushRetriesTransientReadWithoutRerunningCoder(t *testing.T) {
 				return nil
 			}
 			r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
-				// Only the read right before the push fails.
 				if e.head != head && failures > 0 {
 					failures--
 					return github.PRSnapshot{}, errors.New("temporary GitHub failure")
@@ -525,7 +524,7 @@ func TestReviewEscalationRevalidatesAfterLabelPreparation(t *testing.T) {
 		return s, nil
 	}
 	l.addLabel = func(ctx context.Context, repo, url, label string, guard func(context.Context) error) error {
-		held = true // a human adds the hold while the label is looked up or created
+		held = true
 		return gh.addLabelIf(ctx, repo, url, label, guard)
 	}
 	if got := l.run(context.Background()); got != reviewEscalated {
@@ -577,8 +576,8 @@ func TestConflictReportRevalidatesAfterLabelPreparation(t *testing.T) {
 func TestReviewFixPushRetriesOnlyFailedReads(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
-		failures int  // failed reads between the fix and its push
-		hold     bool // a manual hold appears after the fix
+		failures int
+		hold     bool
 		cancel   bool
 		want     reviewOutcome
 		pushes   int

@@ -14,19 +14,11 @@ import (
 )
 
 const (
-	// maxConflictRepairs bounds logical conflict repairs before publication
-	// and across owners of the resulting PR in this process.
-	maxConflictRepairs = 3
-	// mergeCheckAttempts bounds consecutive failed merge checks (fetch or
-	// merge-tree errors) before the gate gives up.
-	mergeCheckAttempts = 3
-	// mergeCheckRetryDelay is the first delay between failed merge checks; it
-	// grows linearly with the attempt.
+	maxConflictRepairs   = 3
+	mergeCheckAttempts   = 3
 	mergeCheckRetryDelay = 5 * time.Second
 )
 
-// Public escalation reasons for conflict handling. Like the review reasons
-// they are fixed strings; command output stays in local logs.
 const (
 	conflictCheckFailed      escalationReason = "mergeability against main could not be verified"
 	conflictRepairsExhausted escalationReason = "merge conflicts with main remain after the automated repair limit"
@@ -36,43 +28,22 @@ const (
 	conflictDraftFailed      escalationReason = "returning the conflicting PR to Draft failed"
 	conflictPushFailed       escalationReason = "pushing the conflict resolution failed"
 	prWriteBlocked           escalationReason = "the published pull request is not eligible for automated writes"
-	// conflictIneligible is never posted: it only labels a repair that stopped
-	// before publication because the work was no longer eligible after a
-	// provider quota pause.
-	conflictIneligible escalationReason = "the work is no longer eligible after a provider quota pause"
+	conflictIneligible       escalationReason = "the work is no longer eligible after a provider quota pause"
 )
 
-// gateResult is the outcome of conflictRepairer.ensureClean.
 type gateResult int
 
 const (
-	// gateClean means the current head merges cleanly with refreshed main
-	// and nothing was changed.
 	gateClean gateResult = iota
-	// gateRepaired means one or more conflicts were resolved by the coder and
-	// the resulting head merges cleanly. When prURL is set the new head was
-	// pushed, which invalidates any earlier review approval.
 	gateRepaired
-	// gateCanceled means ctx was canceled.
 	gateCanceled
-	// gateFailed means the gate could not reach a clean head; failure holds
-	// the public reason.
 	gateFailed
-	// gatePaused means a provider quota stopped the repair in a mode that does
-	// not wait for recovery (--once or no pause gate). Nothing was reported
-	// and the branch is left as it is.
 	gatePaused
-	// gateHeadUnconfirmed means GitHub kept reporting the previous head
-	// after a push and the gate stopped without reporting an escalation.
 	gateHeadUnconfirmed
-	// gateEnded means the published PR was merged or closed; ended holds
-	// which. Nothing was written after observing the terminal state.
 	gateEnded
-	// gateBlocked means the current PR facts do not authorize any writes.
 	gateBlocked
 )
 
-// String returns a human-readable name for the result.
 func (g gateResult) String() string {
 	switch g {
 	case gateClean:
@@ -95,102 +66,45 @@ func (g gateResult) String() string {
 	return fmt.Sprintf("gateResult(%d)", int(g))
 }
 
-// conflictRepairer verifies that the branch checked out in workDir merges
-// cleanly with refreshed origin/main and routes confirmed conflicts back to
-// the coder, which integrates main locally on the same branch. The host
-// verifies the resolution and pushes it normally (never forced) when the
-// branch is already published. The current PR owner lends its repair state
-// to each repairer. A repairer is used by only one goroutine.
 type conflictRepairer struct {
 	newCICoder func(int) runner.Coder
 	*prRepairState
 
-	// repo is the configured GitHub repository ("owner/repo").
-	repo string
-	// workDir is the worktree with branch checked out.
-	workDir string
-	// branch is the verified feature branch.
-	branch string
-	// prURL is the published PR; empty before publication (no push then).
-	prURL string
-	// draft is the expected stage of the published PR.
-	draft bool
-	// recoveredLabels pins attribution for a recovered PR.
+	repo            string
+	workDir         string
+	branch          string
+	prURL           string
+	draft           bool
 	recoveredLabels map[string]struct{}
-	// subject describes the work in the coder prompt.
-	subject string
-	// workflowPrompt is the original workflow prompt prepended for context.
-	workflowPrompt string
-	// maxRepairs bounds coder runs; zero uses maxConflictRepairs.
-	maxRepairs int
-	// retryDelay is the base delay between failed checks; zero uses
-	// mergeCheckRetryDelay.
-	retryDelay time.Duration
-	// logger receives structured logs. Uses slog.Default() when nil.
-	logger *slog.Logger
+	subject         string
+	workflowPrompt  string
+	maxRepairs      int
+	retryDelay      time.Duration
+	logger          *slog.Logger
 
-	// head is the local head accepted by the most recent merge check.
-	head string
-	// verifiedRepairHead is the local resolution that must survive the next
-	// merge check. A deferred push still expects the original head on the PR.
+	head               string
 	verifiedRepairHead string
-	// failure is the public reason of the last gateFailed result.
-	failure escalationReason
-	// ended is monitorMerged or monitorClosed after a gateEnded result.
-	ended monitorOutcome
-	// staleErr is the revalidate error behind a conflictIneligible failure, so
-	// callers can tell why the work stopped.
-	staleErr error
-	// pendingPush reports that a resumed repair was resolved locally but not
-	// pushed yet: the push waits for a merge check against refreshed main.
-	pendingPush bool
-	// published is the PR head that pendingPush will fast-forward.
-	published string
-	// deferPush makes the next repair of a published branch wait for that
-	// recheck before pushing. It is set once a repair resumed after a pause.
-	deferPush bool
-	// onPush, when non-nil, brackets each push of a verified resolution; see
-	// repairPushHook. Only a review gate sets it, for the length of that gate.
-	onPush repairPushHook
+	failure            escalationReason
+	ended              monitorOutcome
+	staleErr           error
+	pendingPush        bool
+	published          string
+	deferPush          bool
+	onPush             repairPushHook
 
-	// refreshMain returns the verified origin/main commit.
-	refreshMain func(ctx context.Context) (string, error)
-	// check runs the merge check of headRef against the refreshed base.
-	check func(ctx context.Context, workDir, base, headRef string) (git.MergeCheck, error)
-	// verifyCheckout verifies the clean branch checkout (git.VerifyCheckout).
-	verifyCheckout func(ctx context.Context, workDir, repo, branch string) (git.VerifiedCheckout, error)
-	// verifyResolution checks the coder's resolution
-	// (git.VerifyConflictResolution).
+	refreshMain      func(ctx context.Context) (string, error)
+	check            func(ctx context.Context, workDir, base, headRef string) (git.MergeCheck, error)
+	verifyCheckout   func(ctx context.Context, workDir, repo, branch string) (git.VerifiedCheckout, error)
 	verifyResolution func(ctx context.Context, workDir, oldHead, base, newHead string) error
-	// push publishes the resolution without force (git.PushBranch).
-	push func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
-	// newCoder returns the coder for the given repair attempt.
-	newCoder func(attempt int) runner.Coder
+	push             func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
+	newCoder         func(attempt int) runner.Coder
 
-	// provider is the canonical coder provider waited on after a quota pause.
-	provider string
-	// waitProvider, when non-nil, enables resuming an interrupted repair after
-	// a provider quota pause (continuous mode): it blocks until a call to
-	// provider could be admitted again or ctx is done
-	// (providerGate.waitAvailable). When nil, a quota failure stops the repair
-	// with gatePaused instead.
+	provider     string
 	waitProvider func(ctx context.Context, provider string) error
-	// verifyRepair verifies that the retained worktree still holds the repair:
-	// the branch, origin and a tip that contains the head the repair started
-	// from, with any merge in progress tolerated (git.VerifyRepairCheckout).
-	// Nil skips the check.
 	verifyRepair func(ctx context.Context, workDir, repo, branch, head string) error
-	// snapshot reads the published PR just before writes and after pauses
-	// (github.FetchPRSnapshot).
-	snapshot func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
-	// revalidate rechecks after a pause that an unpublished repair may
-	// continue (issue or milestone ownership and eligibility). An error
-	// wrapping errImplementationStale stops the repair; other errors are
-	// retried. It is only used while prURL is empty; a published repair
-	// revalidates through snapshot. Nil skips the check.
-	revalidate func(ctx context.Context) error
-	// sleep waits d or until ctx is done; defaults to sleepCtx.
-	sleep func(ctx context.Context, d time.Duration) error
+	snapshot     func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
+	revalidate   func(ctx context.Context) error
+	sleep        func(ctx context.Context, d time.Duration) error
 }
 
 func (r *conflictRepairer) log() *slog.Logger {
@@ -207,8 +121,6 @@ func (r *conflictRepairer) budget() int {
 	return maxConflictRepairs
 }
 
-// trackPR binds the publication gate to its PR, carrying over the repairs
-// spent before the PR existed. A supplied PR is tracked before its first gate.
 func (r *conflictRepairer) trackPR(registry *prRegistry, prURL, head string) bool {
 	state := registry.acquire(prURL)
 	if state == nil {
@@ -227,17 +139,9 @@ func (r *conflictRepairer) fail(reason escalationReason) gateResult {
 	return gateFailed
 }
 
-// ensureClean checks the current head against refreshed main and repairs
-// confirmed conflicts until the head merges cleanly, the repair budget is
-// exhausted, a step fails or ctx is canceled. A clean branch that is merely
-// behind main needs no repair. beforeRepair, when non-nil, runs once before
-// the first repair of this call (for example to return a Ready PR to Draft);
-// its error stops the gate with the returned reason.
 func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ctx context.Context) escalationReason) (result gateResult) {
 	defer func() {
 		if result == gateFailed && r.prURL != "" && ctx.Err() == nil {
-			// A local or provider failure can occur after admission. Check
-			// again before callers post a failure comment and stop label.
 			if res := r.verifyPublishedHead(ctx, r.expectedHead); res != gateClean {
 				result = res
 			}
@@ -260,8 +164,6 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 		r.head = mc.HeadSHA
 		if !mc.Conflict {
 			if r.pendingPush {
-				// A resumed repair is published only after this check against
-				// refreshed main found its head clean.
 				if res := r.publish(ctx, r.verifiedRepairHead); res != gateRepaired {
 					return res
 				}
@@ -280,8 +182,6 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 			logger.Error("conflict repair budget exhausted", "repairs", r.repairs)
 			return r.fail(conflictRepairsExhausted)
 		}
-		// Guard against concurrent edits before any write (including the
-		// Draft conversion): only repair the head the factory published.
 		if res := r.verifyPublishedHead(ctx, r.remoteHead(mc)); res != gateClean {
 			return res
 		}
@@ -300,9 +200,6 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 	}
 }
 
-// checkWithRetry verifies the local checkout, refreshes origin/main and runs
-// the merge check for the exact local head, retrying failures with a
-// bounded, growing delay. It returns gateClean with the check on success.
 func (r *conflictRepairer) checkWithRetry(ctx context.Context) (git.MergeCheck, gateResult) {
 	logger := r.log()
 	delay := r.retryDelay
@@ -332,7 +229,6 @@ func (r *conflictRepairer) checkWithRetry(ctx context.Context) (git.MergeCheck, 
 	}
 }
 
-// checkOnce performs one verified merge check of the local branch head.
 func (r *conflictRepairer) checkOnce(ctx context.Context) (git.MergeCheck, error) {
 	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
 	if err != nil {
@@ -352,8 +248,6 @@ func (r *conflictRepairer) checkOnce(ctx context.Context) (git.MergeCheck, error
 	return mc, nil
 }
 
-// verifyPublishedHead checks that the published PR (if any) is still the
-// factory PR at head. It returns gateClean when the branch may be changed.
 func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string) gateResult {
 	if ctx.Err() != nil {
 		return gateCanceled
@@ -376,10 +270,6 @@ func (r *conflictRepairer) verifyPublishedHead(ctx context.Context, head string)
 	return r.publishedCheckResult(ctx, head, err)
 }
 
-// readPRBeforeWrite rereads the PR for admission. A failed read is retried a
-// bounded number of times so that a transient GitHub error does not strand a
-// verified local commit. A successful read is never repeated, so an admission
-// denial is final.
 func readPRBeforeWrite(ctx context.Context, logger *slog.Logger, pr publishedPR,
 	read func(context.Context, string, string) (github.PRSnapshot, error), sleep func(context.Context, time.Duration) error,
 ) (github.PRSnapshot, error) {
@@ -424,9 +314,6 @@ func (r *conflictRepairer) publishedCheckResult(ctx context.Context, head string
 	return gateClean
 }
 
-// repair runs the coder to integrate mc.BaseSHA into the branch, verifies the
-// resolution and pushes it when the branch is published. The caller verifies
-// the published head first (verifyPublishedHead).
 func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateResult {
 	attempt := r.repairs + 1
 	logger := r.log().With("repair_attempt", attempt, "max_repairs", r.budget())
@@ -483,14 +370,8 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	return r.pushResolution(ctx, logger, mc.HeadSHA, co.HeadSHA)
 }
 
-// repairPushHook observes the push of a conflict resolution. It is called after
-// the published head was admitted and right before the push, with the head the
-// PR holds and the verified local head the push is pinned to, and returns the
-// function that receives the result of that one push, or nil. It must not read
-// or write anything but its own records and never changes the push.
 type repairPushHook func(ctx context.Context, previous, head string) func(ctx context.Context, pushed string, err error)
 
-// pushResolution pushes the verified local head without force.
 func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logger, previous, head string) gateResult {
 	if res := r.verifyPublishedHead(ctx, previous); res != gateClean {
 		return res
@@ -515,9 +396,6 @@ func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logg
 	return gateRepaired
 }
 
-// remoteHead returns the head the published PR is expected to have while the
-// repair of mc runs: the last pushed head, or the published head that a
-// resumed repair has not fast-forwarded yet.
 func (r *conflictRepairer) remoteHead(mc git.MergeCheck) string {
 	if r.pendingPush {
 		return r.published
@@ -525,9 +403,6 @@ func (r *conflictRepairer) remoteHead(mc git.MergeCheck) string {
 	return mc.HeadSHA
 }
 
-// publish pushes a resolution that a resumed repair kept local. It re-verifies
-// that the PR is still at the head the repair started from, so an external
-// push or a terminal PR is never overwritten, and pushes exactly once.
 func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult {
 	if res := r.pushResolution(ctx, r.log(), r.published, head); res != gateRepaired {
 		return res
@@ -536,12 +411,6 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 	return gateRepaired
 }
 
-// runCoder runs the repair coder. A provider quota pause keeps the worktree,
-// any merge in progress and the repair attempt: in continuous mode it waits
-// for the provider, revalidates the work and repeats only the interrupted
-// call with a continuation instruction, so the budget is not spent twice.
-// Without waitProvider (--once) it stops with gatePaused and writes nothing.
-// It returns gateRepaired with the response when the coder finished.
 func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, gateResult) {
 	attemptPrompt := prompt
 	resumed := false
@@ -552,8 +421,6 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		resp, err := r.newCoder(repairAttempt).Run(ctx, attemptPrompt, r.workDir)
 		skipped := errors.Is(err, errProviderPaused)
 		if !skipped {
-			// A quota error from an admitted call spends this logical
-			// attempt. A later retry keeps the same attempt number.
 			r.repairs = repairAttempt
 		}
 		if err == nil {
@@ -579,8 +446,6 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		if res := r.revalidateAfterPause(ctx, logger, mc); res != gateClean {
 			return nil, res
 		}
-		// A call skipped before it started changed nothing, but once any
-		// attempt was interrupted every later one continues its work.
 		resumed = resumed || interrupted
 		r.deferPush = true
 		attemptPrompt = prompt
@@ -591,13 +456,6 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 	}
 }
 
-// revalidateAfterPause checks, before an interrupted repair of mc resumes,
-// that the retained work is still ours to continue. A published repair needs
-// its PR open at the expected head (merged or closed ends it without writes,
-// an unexpected head is unsafe); an unpublished one needs its issue or
-// milestone to be eligible. Both need the retained branch and origin. A failed
-// read is retried after the retry delay so a transient error never discards
-// the partial merge. It returns gateClean when the repair may continue.
 func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slog.Logger, mc git.MergeCheck) gateResult {
 	delay := r.retryDelay
 	if delay <= 0 {
@@ -665,8 +523,6 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 	}
 }
 
-// conflictResumeNote returns the continuation appended to the conflict prompt
-// when a repair interrupted by a provider quota resumes in the same worktree.
 func conflictResumeNote(mc git.MergeCheck) string {
 	return "\n\n---\n\n## Resuming after a provider quota pause\n\n" +
 		"A previous run of this conflict repair was interrupted because the coding harness reached its usage limit. " +
@@ -680,8 +536,6 @@ func conflictResumeNote(mc git.MergeCheck) string {
 
 const repairCheckInstruction = "- Re-run every check required by the target repository's `AGENTS.md` and workflow. Fix failures caused by your changes and re-run the checks. If a required check still cannot run or pass, return failed and identify the check.\n"
 
-// buildConflictPrompt asks the coder to merge the checked base commit into the
-// current branch, preserving both sides' independent edits.
 func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.MergeCheck, attempt, maxAttempts int) string {
 	var sb strings.Builder
 	if strings.TrimSpace(workflowPrompt) != "" {
@@ -707,7 +561,6 @@ func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.M
 	return sb.String()
 }
 
-// sleepCtx waits d or until ctx is done and returns ctx.Err() in that case.
 func sleepCtx(ctx context.Context, d time.Duration) error {
 	if d <= 0 {
 		return ctx.Err()
@@ -722,7 +575,6 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// newHostRepairer wires a conflictRepairer to host git, gh and coder runs.
 func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, workflowPrompt string, logger *slog.Logger, newCoder func(attempt int) runner.Coder) *conflictRepairer {
 	return &conflictRepairer{
 		prRepairState:  &prRepairState{},
@@ -745,10 +597,6 @@ func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, wo
 	}
 }
 
-// resumeAfterPause lets a repair interrupted by a provider quota wait for g in
-// continuous mode and continue in its retained worktree. revalidate, when
-// non-nil, rechecks an unpublished repair's ownership and eligibility. Under
-// --once or without a gate the repair never waits and stops with gatePaused.
 func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx context.Context) error) *conflictRepairer {
 	if g == nil || g.once {
 		return r
@@ -759,13 +607,9 @@ func (r *conflictRepairer) resumeAfterPause(g *providerGate, revalidate func(ctx
 	return r
 }
 
-// prWrites are the GitHub operations behind an escalation; tests substitute
-// fakes.
 type prWrites struct {
 	snapshot func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
 	comment  func(ctx context.Context, repo, prURL, body string) error
-	// addLabel runs guard after the label exists and right before it is
-	// attached (github.AddPRLabelIf).
 	addLabel func(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error
 }
 
@@ -773,10 +617,6 @@ func hostPRWrites() prWrites {
 	return prWrites{snapshot: github.FetchPRSnapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf}
 }
 
-// escalate reports reason on prURL only while check admits the PR: before the
-// comment and, separately, right before the label is attached. It returns
-// whether the comment was attempted, even if a write failed. Retrying an
-// uncertain write can duplicate it.
 func (w prWrites) escalate(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
 	check func(context.Context) error,
 ) bool {
@@ -798,7 +638,6 @@ func (w prWrites) escalate(ctx context.Context, logger *slog.Logger, repo, prURL
 	return attempted
 }
 
-// admission rereads the PR on every call and requires admit to accept it.
 func (w prWrites) admission(repo, prURL string, admit func(github.PRSnapshot) bool) func(context.Context) error {
 	return func(ctx context.Context) error {
 		snap, err := w.snapshot(ctx, repo, prURL)
@@ -812,8 +651,6 @@ func (w prWrites) admission(repo, prURL string, admit func(github.PRSnapshot) bo
 	}
 }
 
-// reportConflictWithAdmission escalates a confirmed conflict that admit still
-// accepts on a fresh snapshot before each write.
 func (w prWrites) reportConflictWithAdmission(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
 	admit func(github.PRSnapshot) bool,
 ) bool {
@@ -823,8 +660,6 @@ func (w prWrites) reportConflictWithAdmission(ctx context.Context, logger *slog.
 	return w.escalate(ctx, logger, repo, prURL, reason, check)
 }
 
-// conflictReporter reports whether an escalation was attempted. A skipped
-// report can be reconsidered on a later idle pass.
 type conflictReporter func(ctx context.Context, pr publishedPR, head string, reason escalationReason) bool
 
 func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
@@ -837,8 +672,6 @@ func newConflictReporter(logger *slog.Logger, w prWrites) conflictReporter {
 	}
 }
 
-// escalateConflict reports on prURL that automated conflict handling stopped
-// and labels it automation-stopped. It reports whether both writes succeeded.
 func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL string, reason escalationReason,
 	comment func(ctx context.Context, repo, prURL, body string) error,
 	addLabel func(ctx context.Context, repo, prURL, label string) error,

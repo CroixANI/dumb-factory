@@ -8,11 +8,6 @@ import (
 	"dumb-factory/internal/git/gittest"
 )
 
-// TestCheckerUncommittedWorkSeesWhatStatusHides checks the cleanliness check
-// that Release and ResumeStep share, on a real repository: it reports work
-// whatever the user's configuration says about untracked files, and every
-// tracked edit that status is told to skip, and it never reports a failed read
-// as clean.
 func TestCheckerUncommittedWorkSeesWhatStatusHides(t *testing.T) {
 	for name, tc := range map[string]struct {
 		change func(t *testing.T, dir string)

@@ -75,7 +75,6 @@ func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
 	}
 }
 
-// Exercise the actual shutdown defers with offline executables in a private PATH.
 func TestOnceCLIFinalLine(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux shell and XDG paths")
@@ -156,9 +155,6 @@ func TestOnceCLIFinalLine(t *testing.T) {
 	}
 }
 
-// writeOnceFixtures writes the offline config and the fake git, gh and
-// claude executables of the single-batch CLI tests into dir, which is also
-// their PATH. BATCH selects how the fake claude behaves.
 func writeOnceFixtures(t *testing.T, dir string, slots int) {
 	t.Helper()
 	write := func(name, content string, mode os.FileMode) {
@@ -204,11 +200,8 @@ esac
 `, 0700)
 }
 
-// onceCLICommand re-executes the test binary as the CLI against the fixtures
-// in dir with batch as the fake claude's behavior. Every state and cache
-// directory is private to dir.
 func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", filepath.Join(dir, "config.json")}, args...)...) //nolint:gosec // test binary
+	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", filepath.Join(dir, "config.json")}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = []string{
 		helperRunEnv + "=1",
@@ -221,21 +214,13 @@ func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exe
 		"XDG_CACHE_HOME=" + dir,
 		"XDG_STATE_HOME=" + dir,
 		"XDG_DATA_HOME=" + dir,
-		// The instrumented helper emits coverage when it exits via os.Exit.
 		"GOCOVERDIR=" + dir,
 	}
 	return cmd
 }
 
-// onceCLIStopGrace bounds how long runUntilCoderReady waits for the CLI to
-// shut down after SIGINT before it kills it.
 const onceCLIStopGrace = 10 * time.Second
 
-// runUntilCoderReady interrupts the CLI only after its coder has started in a
-// worktree. onReady, when set, runs first, while the coder is still blocked.
-// However the helper or onReady ends, including a t.Fatal in onReady, the CLI
-// is stopped and reaped exactly once before it returns, so no process outlives
-// the test's temporary directory.
 func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string, onReady func()) ([]byte, error) {
 	t.Helper()
 	ready := filepath.Join(dir, "ready")
@@ -259,8 +244,6 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	defer func() { _ = os.Remove(block); _ = blockFifo.Close() }()
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
-	// The coder's cat holds the output pipes until the block FIFO closes, so a
-	// killed CLI must not make Wait hang on them.
 	if cmd.WaitDelay == 0 {
 		cmd.WaitDelay = 2 * time.Second
 	}
@@ -276,8 +259,6 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
 
-	// stop ends the CLI once and records its result. A graceful stop sends
-	// SIGINT and falls back to a kill after the grace period.
 	var (
 		waitErr   error
 		reaped    bool
@@ -300,13 +281,11 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 		waitErr = <-waitCh
 		reaped = true
 	}
-	// This also runs when onReady or the checks below end the test with
-	// t.Fatal (runtime.Goexit).
 	defer func() {
 		stop(true)
 		if !readyDone {
 			_, _ = fifo.Write([]byte{0})
-			<-readyCh //nolint:errcheck // only wait for the reader to stop
+			<-readyCh
 		}
 	}()
 

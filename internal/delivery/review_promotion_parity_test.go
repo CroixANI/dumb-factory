@@ -11,21 +11,13 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// promotionCase scripts one ordinary review that reaches promotion (Ready) or
-// the technical handoff (note and automation-stopped label). The same script
-// runs without a checkpoint, with one that has no comment reads and with one
-// that marks and confirms its comments, so the writes and reads of the three
-// can be compared one by one.
 type promotionCase struct {
-	name      string
-	maxRounds int
-	results   func() []*runner.ReviewResult
-	want      reviewOutcome
-	// labels and readies are the label and Ready writes the review attempts.
+	name            string
+	maxRounds       int
+	results         func() []*runner.ReviewResult
+	want            reviewOutcome
 	labels, readies int
-	// setup customizes the loop on top of the shared fake GitHub and returns
-	// the context the review runs in.
-	setup func(t *testing.T, gh *fakeGH, l *reviewLoop) (context.Context, context.CancelFunc)
+	setup           func(t *testing.T, gh *fakeGH, l *reviewLoop) (context.Context, context.CancelFunc)
 }
 
 func approveOnce() []*runner.ReviewResult { return []*runner.ReviewResult{approve()} }
@@ -109,8 +101,6 @@ func promotionCases() []promotionCase {
 	}
 }
 
-// holdAfterNote makes a human hold appear on the PR once the escalation note
-// was posted, so the escalation guard refuses the label.
 func holdAfterNote(l *reviewLoop) {
 	post := l.comment
 	held := false
@@ -131,8 +121,6 @@ func holdAfterNote(l *reviewLoop) {
 	}
 }
 
-// promotionTrace is everything a review did to the fake GitHub and the fake
-// checkout, in order, and how it ended.
 type promotionTrace struct {
 	outcome  reviewOutcome
 	actions  []string
@@ -155,9 +143,6 @@ func tracePromotion(outcome reviewOutcome, gh *fakeGH, failed bool) promotionTra
 	}
 }
 
-// runPromotion runs tc without a checkpoint ("plain"), with one that has no
-// comment reads ("records") or with one that marks and confirms comments
-// ("marked").
 func runPromotion(t *testing.T, tc promotionCase, mode string) promotionTrace {
 	t.Helper()
 	gh := &fakeGH{}
@@ -186,11 +171,6 @@ func runPromotion(t *testing.T, tc promotionCase, mode string) promotionTrace {
 	return tracePromotion(got, gh, l.writeFailed)
 }
 
-// TestReviewPromotionWritesAndReadsAreTheSameWithAndWithoutRecords
-// characterizes the ordinary review around Ready and the handoff label: the
-// outcome, the failure flag and the exact order of every host and GitHub
-// action (reads of the checkout and the PR included) are identical with and
-// without a checkpoint, so recording adds no read, write or retry.
 func TestReviewPromotionWritesAndReadsAreTheSameWithAndWithoutRecords(t *testing.T) {
 	for _, tc := range promotionCases() {
 		t.Run(tc.name, func(t *testing.T) {

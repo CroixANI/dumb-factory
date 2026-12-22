@@ -15,16 +15,12 @@ import (
 	"dumb-factory/internal/testnet"
 )
 
-// onceRun is the terminal run a CLI case must leave in the telemetry history.
 type onceRun struct {
 	issue  int
 	status store.Status
 	stage  store.Stage
 }
 
-// onceCLIRuns maps each TestOnceCLIFinalLine case to the runs its process must
-// have persisted before exiting. A canceled batch is interrupted at the stage
-// the coder was in, not left running.
 var onceCLIRuns = map[string][]onceRun{
 	"empty":    nil,
 	"merged":   {{1, store.StatusSucceeded, store.StageCompleted}},
@@ -34,12 +30,6 @@ var onceCLIRuns = map[string][]onceRun{
 	"canceled": {{1, store.StatusInterrupted, store.StageCoding}},
 }
 
-// assertOnceTelemetry inspects what an exited CLI left on disk under its
-// state root dir: every run is terminal and stored outside the removed
-// worktree and runtime directory, state.json says stopped with no busy slot,
-// the offline dashboard shows the same outcome and the repository lock is
-// free. It only reads the history, so it cannot hide a run the process left
-// unfinished by recovering it.
 func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live bool) {
 	t.Helper()
 	st, err := store.Open(dir, "o", "r")
@@ -80,7 +70,6 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 		if !sum.Finished() || sum.FinishedAt == nil || sum.Repository != "" && sum.Repository != "o/r" {
 			t.Errorf("run %s is not a finished o/r run: %+v", id, sum)
 		}
-		// The last event is the terminal transition stored with the summary.
 		log, err := st.ReadEvents(id)
 		if err != nil || log.Malformed != 0 || log.TornTail || len(log.Events) == 0 {
 			t.Fatalf("events of %s = %+v, %v", id, log, err)
@@ -96,8 +85,6 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 		}
 	}
 
-	// History lives under the state root, not in the worktree or the
-	// runtime directory that shutdown removed.
 	if raw, err := os.ReadFile(filepath.Join(dir, "worktree")); err == nil {
 		worktree := strings.TrimSpace(string(raw))
 		runtimeRoot, _, found := strings.Cut(worktree, string(filepath.Separator)+"worktrees"+string(filepath.Separator))
@@ -152,7 +139,6 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 		t.Errorf("unexpected provider pause: %+v", events)
 	}
 
-	// Nothing keeps writing: the lock is free for the next factory.
 	lock, err := store.AcquireRepoLock(dir, "o", "r")
 	if err != nil {
 		t.Fatalf("repository lock still held after exit: %v", err)
@@ -162,11 +148,6 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 
 func itoa(n int) string { return strconv.Itoa(n) }
 
-// TestOnceCLILiveDashboardStopsWithProcess runs the CLI with --ui while a coder
-// works, interrupts it and checks that the live view showed the running issue,
-// then that the interrupted run and the stopped state are stored and the
-// offline dashboard keeps the final outcome. Closing the port before the
-// repository lock is released is covered by TestShutdownStopsDashboardBeforeLockRelease.
 func TestOnceCLILiveDashboardStopsWithProcess(t *testing.T) {
 	testnet.RequireLoopback(t)
 	if runtime.GOOS != "linux" {

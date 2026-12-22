@@ -20,7 +20,6 @@ func landedLegacy116(t *testing.T) *ckEnv {
 	fix := k.f.run(context.Background())
 	wantOutcome(t, fix, ResumeStepDone, "")
 	k.f.assertNothingPublished()
-	// The fixture lands the exact preserved commit on its local bare origin.
 	gitFixture(t, k.f.clone, "push", "-q", "origin", rsBranch)
 	k.f.head = fix.FixSHA
 	k.e.gh.set(func(g *authGH) { g.head = fix.FixSHA })
@@ -138,7 +137,7 @@ func TestResumeLegacyNextReviewRevalidatesBeforeCAS(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			closing := k.e.gh.count("closing") + 2 // the read inside StepStarted
+			closing := k.e.gh.count("closing") + 2
 			k.e.gh.hook = func(kind string, n int) {
 				if kind == "closing" && n == closing && name == "stale revision" {
 					if err := other.StepStarted(ctx, k.az.Decision); err != nil {

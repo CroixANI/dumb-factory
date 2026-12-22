@@ -14,8 +14,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// hideEdit edits the tracked README.md in dir and hides the edit from
-// `git status` the way a tool can: assume-unchanged or skip-worktree.
 func hideEdit(t *testing.T, dir, flag string) {
 	t.Helper()
 	gitFixture(t, dir, "update-index", flag, "README.md")
@@ -25,12 +23,6 @@ func hideEdit(t *testing.T, dir, flag string) {
 	}
 }
 
-// TestResumeStepReauthorizesRightBeforeTheFirstDispatch checks that the
-// authorization read before the intent, the fetch and the worktree is read
-// again before the first harness call, for the fix and the review: a hold, a
-// changed decision or an unreadable state that appears while the step prepares
-// its checkout stops it before any harness runs, and the clean checkout is
-// released.
 func TestResumeStepReauthorizesRightBeforeTheFirstDispatch(t *testing.T) {
 	for _, action := range []ResumeAction{ResumeActionFix, ResumeActionReview} {
 		for name, tc := range map[string]struct {
@@ -86,10 +78,6 @@ func TestResumeStepReauthorizesRightBeforeTheFirstDispatch(t *testing.T) {
 	}
 }
 
-// TestResumeStepSeesHiddenTrackedEdits checks that an edit made invisible to
-// `git status` by assume-unchanged or skip-worktree counts as work: before a
-// review is repeated after a quota, in the verdict of a review and in the fix
-// commit, as it does for Release. The checkout is kept with the edit in it.
 func TestResumeStepSeesHiddenTrackedEdits(t *testing.T) {
 	for _, flag := range []string{"--assume-unchanged", "--skip-worktree"} {
 		t.Run("review retry"+flag, func(t *testing.T) {
@@ -142,7 +130,6 @@ func TestResumeStepSeesHiddenTrackedEdits(t *testing.T) {
 		})
 	}
 
-	// A fix that was interrupted may still continue from its partial work.
 	t.Run("a partial fix still continues", func(t *testing.T) {
 		f := newResumeStepFixture(t)
 		f.coderDoes(func(n int, _, dir string) (*runner.CoderResult, error) {
@@ -162,8 +149,6 @@ func TestResumeStepSeesHiddenTrackedEdits(t *testing.T) {
 	})
 }
 
-// missingCoder is the real gated-free coder adapter for an executable that
-// does not exist.
 func missingCoder(t *testing.T) runner.Coder {
 	t.Helper()
 	return &runner.SubprocessCoder{
@@ -172,11 +157,6 @@ func missingCoder(t *testing.T) runner.Coder {
 	}
 }
 
-// TestResumeStepProvenStartFailureReleasesTheCleanCheckout checks the real
-// coder and reviewer adapters on an executable that cannot be started. The
-// runner proves that no process existed, so nothing can write in the checkout:
-// the step fails without a retry or a wait, the clean checkout is released and
-// a later attempt starts afresh. Every other failure keeps it.
 func TestResumeStepProvenStartFailureReleasesTheCleanCheckout(t *testing.T) {
 	t.Run("fix", func(t *testing.T) {
 		f := newResumeStepFixture(t)
@@ -191,7 +171,6 @@ func TestResumeStepProvenStartFailureReleasesTheCleanCheckout(t *testing.T) {
 			t.Errorf("Close = %v, want nothing kept", err)
 		}
 
-		// The same pull request can be resumed again.
 		f.step.NewCoder = func(int) runner.Coder { return f.coder }
 		f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
 			commitFix(t, dir, "fix.txt")

@@ -231,8 +231,6 @@ func (r *resumeReport) finishStandalone(result delivery.ResumeResult, err, clean
 	return err
 }
 
-// An uncertain write can join a policy refusal with an operational failure.
-// The whole error must describe refusal before reporting it as such.
 func resumeRefusalOnly(err error) bool {
 	var joined interface{ Unwrap() []error }
 	if errors.As(err, &joined) {

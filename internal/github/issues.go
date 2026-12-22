@@ -1,5 +1,3 @@
-// Package github provides functions for fetching and filtering GitHub issues
-// via the gh CLI (GraphQL and REST endpoints).
 package github
 
 import (
@@ -15,17 +13,14 @@ import (
 	"strings"
 )
 
-// Label represents a GitHub issue label returned by the gh CLI.
 type Label struct {
 	Name string `json:"name"`
 }
 
-// Milestone represents the GitHub Milestone an issue is assigned to.
 type Milestone struct {
 	Title string `json:"title"`
 }
 
-// Issue holds the fields we care about from gh issue list / view.
 type Issue struct {
 	PublicApprovalRequired bool       `json:"-"`
 	ReopenCount            int        `json:"-"`
@@ -37,8 +32,6 @@ type Issue struct {
 	Milestone              *Milestone `json:"milestone"`
 }
 
-// MilestoneTitle returns the issue's Milestone title, or "" when the issue
-// has no Milestone assigned.
 func (i Issue) MilestoneTitle() string {
 	if i.Milestone == nil {
 		return ""
@@ -46,7 +39,6 @@ func (i Issue) MilestoneTitle() string {
 	return strings.TrimSpace(i.Milestone.Title)
 }
 
-// HasLabel reports whether the issue has a label matching name (case-insensitive).
 func (i Issue) HasLabel(name string) bool {
 	for _, l := range i.Labels {
 		if strings.EqualFold(l.Name, name) {
@@ -56,7 +48,6 @@ func (i Issue) HasLabel(name string) bool {
 	return false
 }
 
-// LabelNames returns the slice of label names attached to the issue.
 func (i Issue) LabelNames() []string {
 	names := make([]string, 0, len(i.Labels))
 	for _, l := range i.Labels {
@@ -65,27 +56,16 @@ func (i Issue) LabelNames() []string {
 	return names
 }
 
-// blockedByPattern matches lines like "Blocked by #42" or "blocked by #42".
 var blockedByPattern = regexp.MustCompile(`(?i)blocked\s+by\s+#(\d+)`)
 
-// closingKeywordPattern matches GitHub closing keywords in PR bodies, such as
-// "Closes #10", "fixed #10" or "Resolves: #10".
 var closingKeywordPattern = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::\s*|\s+)#(\d+)\b`)
 
-// issueBranchPattern matches "issue-<N>" in a branch name, bounded by a
-// non-alphanumeric on the left and a non-digit on the right.
 var issueBranchPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])issue-(\d+)(?:[^0-9]|$)`)
 
-// OpenIssues returns every page of open issues of owner/repo in API order,
-// excluding pull requests. A partial listing could hide a lower eligible
-// issue or an open textual blocker, so a failure on any page fails the whole
-// listing. Selection orchestration lives in internal/factory.
 func (c *Client) OpenIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
 	return c.listRepoIssues(ctx, owner, repo, "state=open")
 }
 
-// openPRsQuery lists open pull requests with their closing issue references,
-// following both cursors to exhaustion.
 const openPRsQuery = `query($owner: String!, $repo: String!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequests(states: OPEN, first: 50, after: $endCursor) {
@@ -101,7 +81,6 @@ const openPRsQuery = `query($owner: String!, $repo: String!, $endCursor: String)
   }
 }`
 
-// prClosingRefsQuery fetches further pages of one PR's closing references.
 const prClosingRefsQuery = `query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
@@ -113,7 +92,6 @@ const prClosingRefsQuery = `query($owner: String!, $repo: String!, $number: Int!
   }
 }`
 
-// openPR is one open pull request considered for claims.
 type openPR struct {
 	Number                  int                      `json:"number"`
 	URL                     string                   `json:"url"`
@@ -122,11 +100,6 @@ type openPR struct {
 	ClosingIssuesReferences *connection[relatedNode] `json:"closingIssuesReferences"`
 }
 
-// OpenPRClaimedIssues returns a map of issue number to PR URL for every issue
-// of owner/repo already linked to an open pull request. It follows every page
-// of open PRs and of their closing references and fails instead of returning
-// a partial claim set, so callers never dispatch work an open PR already
-// covers.
 func (c *Client) OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
 	vars := map[string]string{"owner": owner, "repo": repo}
 	var prs []openPR
@@ -165,8 +138,6 @@ func (c *Client) OpenPRClaimedIssues(ctx context.Context, owner, repo string) (m
 	return claimsFromPRs(prs, owner, repo), nil
 }
 
-// completeClosingRefs validates the first closing reference page of pr and
-// fetches and validates the remaining pages.
 func (c *Client) completeClosingRefs(ctx context.Context, owner, repo string, pr *openPR) error {
 	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(pr.Number)}
 	refs := pr.ClosingIssuesReferences
@@ -203,9 +174,6 @@ func (c *Client) completeClosingRefs(ctx context.Context, owner, repo string, pr
 	}
 }
 
-// claimsFromPRs maps claimed issue numbers of owner/repo to the URL of the
-// lowest-numbered open PR claiming them. Closing references to other
-// repositories are ignored. An empty owner and repo accept every reference.
 func claimsFromPRs(prs []openPR, owner, repo string) map[int]string {
 	claims := make(map[int]string)
 	sort.SliceStable(prs, func(i, j int) bool { return prs[i].Number < prs[j].Number })
@@ -230,15 +198,11 @@ func claimsFromPRs(prs []openPR, owner, repo string) map[int]string {
 	return claims
 }
 
-// prHints are the positive issue numbers one open PR names, by source, and
-// the closing references to other repositories, which discovery ignores.
 type prHints struct {
 	closing, body, branch []int
 	external              []string
 }
 
-// hints extracts the claim hints of pr. An empty owner and repo accept every
-// closing reference. It is the single definition of what claims an issue.
 func (pr openPR) hints(owner, repo string) prHints {
 	var h prHints
 	for _, ref := range pr.ClosingIssuesReferences.Nodes {
@@ -255,7 +219,6 @@ func (pr openPR) hints(owner, repo string) prHints {
 	return h
 }
 
-// patternNumbers returns the positive numbers captured by re in s.
 func patternNumbers(re *regexp.Regexp, s string) []int {
 	var nums []int
 	for _, m := range re.FindAllStringSubmatch(s, -1) {
@@ -266,15 +229,6 @@ func patternNumbers(re *regexp.Regexp, s string) []int {
 	return nums
 }
 
-// ParseOpenPRClaims parses the JSON output of
-// `gh pr list --json number,url,body,headRefName,closingIssuesReferences`
-// and returns a map of claimed issue number to PR URL.
-//
-// An issue is claimed by a PR when it appears in closingIssuesReferences, is
-// referenced by a closing keyword ("Closes/Fixes/Resolves #N",
-// case-insensitive) in the PR body, or appears as "issue-<N>" (bounded by
-// non-digits) in the head branch name. When several PRs claim the same
-// issue, the lowest-numbered PR wins.
 func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 	if len(bytes.TrimSpace(raw)) == 0 {
 		return make(map[int]string), nil
@@ -304,18 +258,6 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 	return claimsFromPRs(prs, "", ""), nil
 }
 
-// BlockingIssues returns the sorted references of open issues blocking iss
-// ("#N" for owner/repo, "other/repo#N" for other repositories), along with
-// the detection source ("body", "graphql", or "body+graphql").
-//
-// Body-text ("Blocked by #NNN") blockers are checked against openNums, which
-// must hold every open issue of owner/repo. Every page of GitHub's native
-// `blockedBy` relationship is evaluated with its authoritative state and
-// repository. Both sources are combined so neither is silently bypassed.
-//
-// Only when GitHub reports the native relationship as unsupported are body
-// blockers used alone. Any other failure is returned so the caller defers the
-// issue instead of selecting it on incomplete data.
 func (c *Client) BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]string, string, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -357,8 +299,6 @@ func (c *Client) BlockingIssues(ctx context.Context, owner, repo string, iss Iss
 	}
 }
 
-// mergeRefs returns the unique references of the given issues, issues of
-// owner/repo first by number, then other repositories by name and number.
 func mergeRefs(owner, repo string, lists ...[]RelatedIssue) []string {
 	type key struct {
 		repo string
@@ -395,8 +335,6 @@ func mergeRefs(owner, repo string, lists ...[]RelatedIssue) []string {
 	return out
 }
 
-// BlockedByInBody scans body for "Blocked by #NNN" references and returns
-// sorted unique issue numbers that are present in openNums.
 func BlockedByInBody(body string, openNums map[int]bool) []int {
 	var blockers []int
 	seen := make(map[int]bool)
@@ -436,16 +374,11 @@ func mergeUniqueInts(a, b []int) []int {
 	return out
 }
 
-// restIssue is an item of the REST issues endpoint, which also lists pull
-// requests (marked by a non-null pull_request field).
 type restIssue struct {
 	Issue
 	PullRequest json.RawMessage `json:"pull_request"`
 }
 
-// listRepoIssues returns every page of issues of owner/repo matching the
-// REST query filter in API order, excluding pull requests and normalizing
-// states to upper case. A failure on any page fails the whole listing.
 func (c *Client) listRepoIssues(ctx context.Context, owner, repo, filter string) ([]Issue, error) {
 	path := fmt.Sprintf("repos/%s/%s/issues?%s&sort=created&direction=asc", owner, repo, filter)
 	items, err := restList[restIssue](ctx, c, path)
@@ -464,10 +397,6 @@ func (c *Client) listRepoIssues(ctx context.Context, owner, repo, filter string)
 	return issues, nil
 }
 
-// DispatchState reads the fresh state of issue number and returns its reopen
-// event count and whether it is open. A fresh state alone can still be OPEN
-// between merge and issue closure, so the count lets a close and reopen
-// between polls also be detected. Incomplete data fails with ErrIncomplete.
 func (c *Client) DispatchState(ctx context.Context, owner, repo string, number int) (int, bool, error) {
 	const query = `query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) {

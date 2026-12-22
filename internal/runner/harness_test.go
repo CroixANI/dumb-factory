@@ -97,7 +97,6 @@ func TestCoderBuildInvocationClaude(t *testing.T) {
 		t.Errorf("args = %v\nwant   %v", inv.args, want)
 	}
 
-	// Custom binary override is preserved for legacy configs.
 	inv, err = (&SubprocessCoder{Binary: "/opt/my-claude"}).buildInvocation("/work")
 	if err != nil {
 		t.Fatalf("buildInvocation: %v", err)
@@ -261,9 +260,6 @@ EOF
 	}
 }
 
-// strictAgyScript is a fake agy that exits 2 unless stdin is empty and it
-// receives exactly one -p=<prompt> argument (a bare -p fails like the real
-// CLI). It saves the prompt to "received" and prints payload.
 func strictAgyScript(payload string) string {
 	return `#!/bin/sh
 set -eu
@@ -373,8 +369,6 @@ echo '{"type":"result","is_error":false,"structured_output":{"status":"success",
 	}
 }
 
-// fakeCodexScript records the schema path and writes payload to the -o file
-// (or stdout when toStdout is set).
 func fakeCodexScript(recordPath, payload string, toStdout bool) string {
 	write := `printf '%s' '` + payload + `' > "$out"`
 	if toStdout {

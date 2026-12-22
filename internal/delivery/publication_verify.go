@@ -10,27 +10,14 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// publicationRequest describes a coder result the host is about to publish or
-// act on.
 type publicationRequest struct {
-	// Repo is the configured GitHub repository in "owner/repo" format.
-	Repo string
-	// WorkDir is the worktree containing the coder's commit.
-	WorkDir string
-	// Branch is the branch reported by the coder or required by the workflow.
-	// Empty means "use the verified checked-out branch".
-	Branch string
-	// PRURL is an optional PR URL reported by the coder. It is only a hint and
-	// is verified against GitHub before use.
-	PRURL string
-	// RequireDraft requires a supplied PR to be a Draft (automated review).
+	Repo         string
+	WorkDir      string
+	Branch       string
+	PRURL        string
 	RequireDraft bool
 }
 
-// verifyPublication verifies the checkout in req.WorkDir and, when the coder
-// supplied a PR URL, the identity of that PR. It returns the verified checkout
-// and, for a supplied PR, its verified identity (nil when the host still has
-// to publish). It performs no writes.
 func (p *publisher) verifyPublication(ctx context.Context, req publicationRequest) (git.VerifiedCheckout, *github.PRInfo, error) {
 	checkout, err := p.git.VerifyCheckout(ctx, req.WorkDir, req.Repo, req.Branch)
 	if err != nil {
@@ -52,10 +39,6 @@ func (p *publisher) verifyPublication(ctx context.Context, req publicationReques
 	return checkout, pr, nil
 }
 
-// verifyReviewHead binds an automated review round to a published commit. It
-// verifies that workDir has a clean checkout of branch whose origin is repo,
-// and that prURL is the open Draft PR in repo whose head is that branch at the
-// same commit. It returns the commit both agree on and performs no writes.
 func (p *publisher) verifyReviewHead(ctx context.Context, repo, workDir, branch, prURL string) (string, error) {
 	if strings.TrimSpace(branch) == "" {
 		return "", errors.New("verify review head: branch is empty")

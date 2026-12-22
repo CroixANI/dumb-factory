@@ -15,21 +15,17 @@ import (
 
 const (
 	handoffPR   = 116
-	handoffHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" // legacySHA(0)
+	handoffHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	handoffAuto = automationStoppedLabel
 	handoffHold = needsHumanReviewLabel
 )
 
 var (
-	// handoffAt is when the escalation comment of every fixture was posted
-	// (legacyComment(2)); the label event follows one second later.
 	handoffAt = time.Date(2026, 12, 1, 10, 0, 2, 0, time.UTC)
 	handoffBy = legacyFactory
 	handoffMe = github.PRActor{Login: "alice", Type: "User"}
 )
 
-// handoffCandidate is the resume evidence of the #116 pull request: a healthy
-// Draft of the factory account that carries label next to its attribution.
 func handoffCandidate(label string) ResumeCandidate {
 	c := resumeCandidate()
 	c.Number, c.Head = handoffPR, handoffHead
@@ -49,8 +45,6 @@ func labelEvent(id, label string, actor github.PRActor, at time.Time) github.PRL
 	return github.PRLabelEvent{ID: id, Label: label, Actor: actor, CreatedAt: at}
 }
 
-// commentHandoff is a pull request that stopped with the review and escalation
-// comment given, followed one second later by one label event of the factory.
 func commentHandoff(label, review, escalation string) HandoffInput {
 	h := legacyInput(handoffHead, 3, legacyComment(1, handoffBy, review), legacyComment(2, handoffBy, escalation)).History
 	h.LabelEvents = []github.PRLabelEvent{labelEvent("LE_1", label, handoffBy, handoffAt.Add(time.Second))}
@@ -69,7 +63,6 @@ func handoffReady() HandoffInput {
 	return commentHandoff(handoffAuto, legacyReviewBody(1, 3, handoffHead, runner.VerdictApprove), legacyEscalationStopped(1, 3, legacyReadyFailedText))
 }
 
-// markedEscalation is the body the review loop posts for a recorded escalation.
 func markedEscalation(t *testing.T, round, budget int, reason escalationReason) string {
 	t.Helper()
 	m := ReviewMarker{Repo: "o/r", PR: handoffPR, HeadSHA: handoffHead, Round: round, Kind: ReviewMarkerEscalation}
@@ -80,9 +73,6 @@ func markedEscalation(t *testing.T, round, budget int, reason escalationReason) 
 	return body
 }
 
-// recordHandoff is a pull request of this build: a covered record of a
-// technical escalation with the confirmed ID of its marked comment and the
-// confirmed intent of the label, then the label event.
 func recordHandoff(t *testing.T, reason escalationReason) HandoffInput {
 	t.Helper()
 	in := commentHandoff(handoffAuto, legacyReviewBody(1, 3, handoffHead, runner.VerdictRequestChanges), markedEscalation(t, 1, 3, reason))
@@ -103,9 +93,6 @@ func recordHandoff(t *testing.T, reason escalationReason) HandoffInput {
 	return in
 }
 
-// TestHandoffCharacterization pins what the proof builds on: the legacy parse
-// of the sanitized #116 pair, and the refusal of every hold label by the
-// default eligibility policy.
 func TestHandoffCharacterization(t *testing.T) {
 	in := handoff116()
 	got, err := ParseLegacyReviewPair(LegacyReviewInput{History: in.History, Trusted: handoffBy, ConfiguredMaxRounds: 3})
@@ -152,7 +139,6 @@ func TestProveTechnicalHandoffAccepts(t *testing.T) {
 			if !reflect.DeepEqual(in, before) {
 				t.Error("the proof changed its input")
 			}
-			// The default policy is untouched: the label is still refused there.
 			if e := CheckResumeEligibility(in.Candidate); e.Eligible() {
 				t.Error("CheckResumeEligibility accepts a held pull request")
 			}
@@ -196,7 +182,6 @@ func TestProveTechnicalHandoffAccepts(t *testing.T) {
 	}
 }
 
-// editedOlder adds an edited person's comment from before the escalation.
 func editedOlder(edit func(*github.PRComment)) func(*HandoffInput) {
 	return func(in *HandoffInput) {
 		old := legacyComment(0, handoffMe, "looks fine so far")
@@ -214,9 +199,8 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		mutate func(*HandoffInput)
 		code   HandoffRefusalCode
 		detail string
-		cause  error // wanted by errors.Is
+		cause  error
 	}{
-		// The pieces of evidence must be one coherent snapshot.
 		{"viewer type missing", nil, func(in *HandoffInput) { in.Candidate.Evidence.Viewer.Type = "" }, HandoffRefusedInput, "not identified", nil},
 		{"history read by another account", nil, func(in *HandoffInput) { in.History.Viewer = "other-bot" }, HandoffRefusedInput, "another account", nil},
 		{"history without a viewer", nil, func(in *HandoffInput) { in.History.Viewer = "" }, HandoffRefusedInput, "another account", nil},
@@ -229,7 +213,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		{"evidence head moved", nil, func(in *HandoffInput) { in.Candidate.Evidence.HeadSHA = legacySHA(1) }, HandoffRefusedInput, "expected head", nil},
 		{"viewer is a bot with the factory login", nil, func(in *HandoffInput) { in.Candidate.Evidence.Viewer.Type = "Bot" }, HandoffRefusedEvidence, "legacy", nil},
 
-		// The label must be one hold label that the escalation announces.
 		{"not a hold label", nil, func(in *HandoffInput) { in.Label = "agent:claude" }, HandoffRefusedLabel, "not a hold label", nil},
 		{"label not on the pull request", nil, func(in *HandoffInput) { in.Candidate.Evidence.Labels = []string{"agent:claude"} }, HandoffRefusedLabel, "not on", nil},
 		{"both hold labels", nil, func(in *HandoffInput) {
@@ -248,7 +231,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 			in.History.LabelEvents[0].Label = handoffHold
 		}, HandoffRefusedLabel, "announces automation-stopped", nil},
 
-		// Legacy comments must prove a technical escalation.
 		{"label by hand, no escalation at all", nil, func(in *HandoffInput) {
 			in.History.Comments = []github.PRComment{legacyComment(1, handoffMe, "please look")}
 		}, HandoffRefusedEvidence, "legacy", nil},
@@ -270,7 +252,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		}, HandoffRefusedEvidence, "legacy", nil},
 		{"marked comments are no legacy pair, a missing record never downgrades", record, func(in *HandoffInput) { in.Record = nil }, HandoffRefusedEvidence, "legacy", nil},
 
-		// A record must be a current claim, and its marker exact.
 		{"record of another pull request", record, func(in *HandoffInput) { in.Record.PR = 117 }, HandoffRefusedRecord, "another pull request", nil},
 		{"record of another repository", record, func(in *HandoffInput) { in.Record.Repository = "x/y" }, HandoffRefusedRecord, "another pull request", nil},
 		{"record of another branch", record, func(in *HandoffInput) { in.Record.Branch = "feat/issue-4-y" }, HandoffRefusedRecord, "branch", nil},
@@ -305,8 +286,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		}, HandoffRefusedRecord, "another label of this round", nil},
 		{"label intent of another round", record, func(in *HandoffInput) { in.Record.Effects[1].Round = 2 }, HandoffRefusedRecord, "another label, round or head", nil},
 		{"label intent for another label", record, func(in *HandoffInput) { in.Record.Effects[1].Target = handoffHold }, HandoffRefusedRecord, "another label, round or head", nil},
-		// A pending attach cannot be told from a crash before the attach followed
-		// by a person's label from the same account, so only a confirmed one passes.
 		{"label effect still pending (crash before the attach, then a manual label)", record, func(in *HandoffInput) { in.Record.Effects[1].State = store.ReviewEffectPending }, HandoffRefusedRecord, "did not confirm the label", nil},
 		{"label effect proven absent", record, func(in *HandoffInput) { in.Record.Effects[1].State = store.ReviewEffectAbsent }, HandoffRefusedRecord, "did not confirm the label", nil},
 		{"label effect in an unknown state", record, func(in *HandoffInput) { in.Record.Effects[1].State = "unknown" }, HandoffRefusedRecord, "did not confirm the label", nil},
@@ -333,7 +312,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		}, HandoffRefusedEvidence, "marker", ErrReviewMarkerAmbiguous},
 		{"record with another budget", record, func(in *HandoffInput) { in.Record.MaxRounds = 2 }, HandoffRefusedEvidence, "marker", ErrReviewMarkerAmbiguous},
 
-		// Exactly one addition of the label by the authenticated account.
 		{"no label event", nil, func(in *HandoffInput) { in.History.LabelEvents = nil }, HandoffRefusedEvent, "no event", nil},
 		{"only an unrelated label event", nil, func(in *HandoffInput) { in.History.LabelEvents[0].Label = "bug" }, HandoffRefusedEvent, "no event", nil},
 		{"label added by a person", nil, func(in *HandoffInput) { in.History.LabelEvents[0].Actor = handoffMe }, HandoffRefusedEvent, "authenticated", nil},
@@ -352,7 +330,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 			in.History.LabelEvents = append([]github.PRLabelEvent{labelEvent("LE_0", handoffHold, handoffMe, handoffAt.Add(-time.Second))}, in.History.LabelEvents...)
 		}, HandoffRefusedEvent, "2 hold", nil},
 
-		// The order of comments and events must be certain.
 		{"label in the same second as the comment", nil, func(in *HandoffInput) { in.History.LabelEvents[0].CreatedAt = handoffAt }, HandoffRefusedChronology, "share a second", nil},
 		{"label before the comment", nil, func(in *HandoffInput) { in.History.LabelEvents[0].CreatedAt = handoffAt.Add(-time.Second) }, HandoffRefusedChronology, "precedes", nil},
 		{"label long after the comment", nil, func(in *HandoffInput) {
@@ -362,7 +339,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 			in.History.Comments = append(in.History.Comments, withID(legacyComment(2, handoffMe, "wait"), "IC_wait"))
 		}, HandoffRefusedChronology, "shares the second", nil},
 
-		// Comments and events need identities and times; the order rests on them.
 		{"comment without an ID", nil, func(in *HandoffInput) { in.History.Comments[0].ID = "" }, HandoffRefusedInput, "no ID", nil},
 		{"comment without an ID, record", record, func(in *HandoffInput) { in.History.Comments[0].ID = "" }, HandoffRefusedInput, "no ID", nil},
 		{"two comments with one ID", nil, func(in *HandoffInput) { in.History.Comments[0].ID = in.History.Comments[1].ID }, HandoffRefusedInput, "share an ID", nil},
@@ -373,15 +349,12 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 		{"label event without a creation time", nil, func(in *HandoffInput) { in.History.LabelEvents[0].CreatedAt = time.Time{} }, HandoffRefusedChronology, "no creation time", nil},
 		{"label event without a creation time, record", record, func(in *HandoffInput) { in.History.LabelEvents[0].CreatedAt = time.Time{} }, HandoffRefusedChronology, "no creation time", nil},
 
-		// An older comment edited at or after the escalation, or at an unknown
-		// time, may be a later intervention in old text.
 		{"older comment edited in the second of the escalation", nil, editedOlder(func(c *github.PRComment) { c.LastEditedAt = handoffAt }), HandoffRefusedChronology, "edited in the second", nil},
 		{"older comment edited after the escalation", nil, editedOlder(func(c *github.PRComment) { c.LastEditedAt = handoffAt.Add(time.Second) }), HandoffRefusedSuperseded, "edited after", nil},
 		{"older comment edited at an unknown time", nil, editedOlder(func(c *github.PRComment) { c.LastEditedAt = time.Time{} }), HandoffRefusedChronology, "unknown time", nil},
 		{"older comment edited after the escalation, record", record, editedOlder(func(c *github.PRComment) { c.LastEditedAt = handoffAt.Add(time.Hour) }), HandoffRefusedSuperseded, "edited after", nil},
 		{"older comment edited at an unknown time, record", record, editedOlder(func(c *github.PRComment) { c.LastEditedAt = time.Time{} }), HandoffRefusedChronology, "unknown time", nil},
 
-		// Nothing may follow the handoff.
 		{"person's comment after the escalation", nil, func(in *HandoffInput) {
 			in.History.Comments = append(in.History.Comments, legacyComment(30, handoffMe, "I will take it from here"))
 		}, HandoffRefusedSuperseded, "follows", nil},
@@ -423,8 +396,6 @@ func TestProveTechnicalHandoffRefuses(t *testing.T) {
 	}
 }
 
-// TestProveTechnicalHandoffCauses checks that an evidence refusal keeps the
-// precise cause for a caller that has to tell them apart.
 func TestProveTechnicalHandoffCauses(t *testing.T) {
 	in := handoffStopped()
 	in.History.Comments[1].Edited = true
@@ -434,10 +405,6 @@ func TestProveTechnicalHandoffCauses(t *testing.T) {
 	}
 }
 
-// hostHandoff runs the real review loop to a technical escalation and returns
-// what it wrote: the record, and the history and evidence a later reader sees
-// once the label stands. A change of the key, the comment ID, the label target
-// or the escalation text breaks the proof of real output here.
 func hostHandoff(t *testing.T) HandoffInput {
 	t.Helper()
 	gh := &fakeGH{}
@@ -471,14 +438,11 @@ func TestProveTechnicalHandoffOfRealLoopOutput(t *testing.T) {
 		t.Errorf("proof = %+v", got)
 	}
 
-	// The same pull request after a crash before the label intent was saved,
-	// and a person's later label from the same account.
 	crashed := hostHandoff(t)
 	crashed.Record.Effects = crashed.Record.Effects[:len(crashed.Record.Effects)-1]
 	if _, err := ProveTechnicalHandoff(crashed); !hasHandoffCode(err, HandoffRefusedRecord) {
 		t.Errorf("missing label intent: error = %v", err)
 	}
-	// The original escalation was deleted and posted again byte for byte.
 	reposted := hostHandoff(t)
 	reposted.History.Comments[len(reposted.History.Comments)-1].ID = "IC_9"
 	if _, err := ProveTechnicalHandoff(reposted); !hasHandoffCode(err, HandoffRefusedRecord) {

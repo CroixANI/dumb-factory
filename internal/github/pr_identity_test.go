@@ -14,7 +14,6 @@ import (
 
 const identityPRURL = "https://github.com/o/r/pull/7"
 
-// identityPR describes a gh pr view response for VerifyPR.
 type identityPR struct {
 	Number            int    `json:"number"`
 	URL               string `json:"url"`
@@ -46,8 +45,6 @@ func goodExpectation() PRExpectation {
 	return PRExpectation{Repo: "o/r", Branch: "feat/x", HeadSHA: testSHA, RequireDraft: true}
 }
 
-// identityGH returns a client whose gh answers every command with pr and
-// records the arguments of each call.
 func identityGH(t *testing.T, pr identityPR) (*Client, *[][]string) {
 	t.Helper()
 	raw, err := json.Marshal(pr)
@@ -88,16 +85,13 @@ func TestVerifyPRCaseHandling(t *testing.T) {
 	if err != nil {
 		t.Fatalf("VerifyPR: %v", err)
 	}
-	// GitHub's URL names the same repository and number, so it is canonical.
 	if pr.URL != identityPRURL {
 		t.Errorf("URL = %q, want GitHub's URL %q", pr.URL, identityPRURL)
 	}
-	// The configured repository, not the URL spelling, is passed to gh.
 	if len(*calls) != 1 || !hasArgs((*calls)[0], "--repo", "o/r") {
 		t.Errorf("gh calls = %v", *calls)
 	}
 
-	// The head branch comparison is case-sensitive.
 	p = goodIdentityPR()
 	p.HeadRefName = "Feat/x"
 	gh, _ = identityGH(t, p)
@@ -150,8 +144,6 @@ func TestVerifyPRDraftRequirement(t *testing.T) {
 		t.Fatalf("error = %v, want %q", err, want)
 	}
 
-	// The Draft check precedes the commit check, so a Ready PR with a moved
-	// head is not reported as a retryable head mismatch.
 	p.HeadRefOid = strings.Repeat("f", 40)
 	gh, _ = identityGH(t, p)
 	_, err = gh.VerifyPR(context.Background(), identityPRURL, goodExpectation())
@@ -220,15 +212,12 @@ func TestVerifyPRTypedErrors(t *testing.T) {
 		mismatch.Published != p.HeadRefOid || mismatch.Local != testSHA {
 		t.Fatalf("error = %#v, want HeadMismatchError", err)
 	}
-	// Wrapping keeps the typed error reachable for errors.As consumers.
 	wrapped := fmt.Errorf("verify review head: %w", err)
 	if !errors.As(wrapped, &mismatch) {
 		t.Fatal("wrapped HeadMismatchError is not reachable")
 	}
 }
 
-// TestVerifyPRValidatesBeforeCalling checks the validation order: URL, then
-// repository, branch and expected commit, all before any gh call.
 func TestVerifyPRValidatesBeforeCalling(t *testing.T) {
 	cases := []struct {
 		name string
@@ -316,7 +305,6 @@ func TestVerifyPRCancellation(t *testing.T) {
 		t.Error("VerifyPR did not pass its context to gh")
 	}
 
-	// A canceled context still fails validation without reaching gh.
 	called := false
 	gh = NewClient(func(context.Context, ...string) (string, error) { called = true; return "", nil })
 	if _, err := gh.VerifyPR(ctx, "not a url", goodExpectation()); err == nil || called {
@@ -324,9 +312,6 @@ func TestVerifyPRCancellation(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIndependentConcurrentClients runs clients with different fake
-// gh runners in parallel: each verifies its own PR and never sees another
-// client's calls or responses.
 func TestVerifyPRIndependentConcurrentClients(t *testing.T) {
 	const clients = 8
 	type result struct {
@@ -384,8 +369,6 @@ func TestVerifyPRIndependentConcurrentClients(t *testing.T) {
 	}
 }
 
-// TestVerifyPRSharedClientConcurrentUse checks that one Client, which holds
-// no mutable state, verifies different PRs from several goroutines.
 func TestVerifyPRSharedClientConcurrentUse(t *testing.T) {
 	gh := NewClient(func(_ context.Context, args ...string) (string, error) {
 		p := goodIdentityPR()

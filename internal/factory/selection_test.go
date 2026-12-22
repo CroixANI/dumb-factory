@@ -18,7 +18,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// fakeSource is an offline IssueSource that records every read in order.
 type fakeSource struct {
 	issues   []github.Issue
 	listErr  error
@@ -71,8 +70,6 @@ func labeled(number int, body string, labels ...string) github.Issue {
 	return iss
 }
 
-// bodyBlockers fakes the adapter's textual blockers: "Blocked by #N" of an
-// open issue.
 func bodyBlockers(_ context.Context, issue github.Issue, openNums map[int]bool) ([]string, string, error) {
 	var refs []string
 	for _, n := range github.BlockedByInBody(issue.Body, openNums) {
@@ -85,7 +82,6 @@ func bodyBlockers(_ context.Context, issue github.Issue, openNums map[int]bool) 
 }
 
 func TestSelectIssues(t *testing.T) {
-	// Listed out of order on purpose: selection ranks by issue number.
 	list := []github.Issue{
 		labeled(5, ""),
 		labeled(1, "", "type:feature"),
@@ -127,16 +123,13 @@ func TestSelectIssues(t *testing.T) {
 	}
 }
 
-// TestSelectIssuesStopsOnCancellation checks that shutdown during a blocker
-// query returns the cancellation instead of a partial selection that could be
-// dispatched.
 func TestSelectIssuesStopsOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	src := &fakeSource{
 		issues: []github.Issue{labeled(1, ""), labeled(2, ""), labeled(3, "")},
 		blockers: func(ctx context.Context, _ github.Issue, _ map[int]bool) ([]string, string, error) {
-			cancel() // shutdown arrives while the first blocker query runs
+			cancel()
 			return nil, "", ctx.Err()
 		},
 	}
@@ -152,9 +145,6 @@ func TestSelectIssuesStopsOnCancellation(t *testing.T) {
 	}
 }
 
-// TestSelectIssuesStopsOnCancellationDuringVerification checks that a
-// cancellation during fresh-state verification is returned, not treated as an
-// unverified issue.
 func TestSelectIssuesStopsOnCancellationDuringVerification(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -186,8 +176,6 @@ func TestSelectIssuesListErrorPropagates(t *testing.T) {
 	}
 }
 
-// TestSelectIssuesDefersOnIncompleteBlockers checks that a failed blocker
-// read defers only that issue and selection continues with the next one.
 func TestSelectIssuesDefersOnIncompleteBlockers(t *testing.T) {
 	src := &fakeSource{
 		issues: []github.Issue{labeled(1, ""), labeled(2, "")},
@@ -204,8 +192,6 @@ func TestSelectIssuesDefersOnIncompleteBlockers(t *testing.T) {
 	}
 }
 
-// TestSelectIssuesCallOrder checks lazy reads, verification after merges,
-// reopen counts, exclusions, the label requirement and the decision logs.
 func TestSelectIssuesCallOrder(t *testing.T) {
 	list := []github.Issue{
 		labeled(11, "", "agent:ready"),
@@ -325,8 +311,6 @@ func TestSelectIssuesCallOrder(t *testing.T) {
 	}
 }
 
-// TestGitHubIssuesSelection runs selection through the production adapter
-// against a fake gh executable, so no network or credentials are involved.
 func TestGitHubIssuesSelection(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh is a shell script")
@@ -354,7 +338,6 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	// #1 is blocked by #2, and #3 was merged at reopen count 4 with no new reopen.
 	if nums := issueNumbers(got); !slices.Equal(nums, []int{2}) {
 		t.Errorf("selected %v, want [2]", nums)
 	}

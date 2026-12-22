@@ -13,8 +13,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// closeCompletedMilestones closes eligible release/* Milestones, archiving
-// their active OpenSpec changes via a PR first when enabled.
 func (m *Reconciler) closeCompletedMilestones(ctx context.Context) IdleResult {
 	logger := m.log()
 	milestones, err := m.ops.listMilestones(ctx)
@@ -49,8 +47,6 @@ func (m *Reconciler) closeCompletedMilestones(ctx context.Context) IdleResult {
 			delete(m.cooldowns, ms.Number)
 		}
 		if reuseOnly {
-			// Share one listing across incomplete Milestones. Only a branch
-			// match warrants a fresh Milestone read and targeted PR lookup.
 			if openPRBranches == nil {
 				openPRBranches = make(map[string]bool)
 				prs, err := m.ops.listOpenPRs(ctx)
@@ -75,12 +71,8 @@ func (m *Reconciler) closeCompletedMilestones(ctx context.Context) IdleResult {
 	return result
 }
 
-// errMilestoneIneligible marks a Milestone that must be skipped in this pass.
 var errMilestoneIneligible = errors.New("milestone no longer eligible for closure")
 
-// reconcileMilestone refreshes the Milestone and its issues before resolving
-// archive work. Before closure it rechecks eligibility and, when archiving is
-// enabled, verifies that every previously and newly referenced change is archived.
 func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.MilestoneInfo, reuseOnly bool) IdleResult {
 	logger := m.log().With("milestone", ms.Title, "milestone_number", ms.Number)
 
@@ -128,9 +120,6 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				logger.Info("lifecycle: milestone changed during archive quota pause; leaving it open", "reason", err)
 				return IdleResult{}
 			case errors.Is(err, delivery.ErrArchiveNotNeeded):
-				// Every referenced change left origin/main during the
-				// pause. Verify that on a refreshed origin/main below
-				// exactly as after an archive merge.
 				logger.Info("lifecycle: no active OpenSpec changes remain after quota pause; verifying before closure")
 				outcome = delivery.PRMerged
 			default:
@@ -160,8 +149,6 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 	}
 	if m.autoArchiveOpenSpec {
 		current := milestoneChangeReferences(fresh, issues)
-		// Verify on a refreshed origin/main after an archive merge or when
-		// new changes became referenced since the first resolution.
 		if names, verify := changesToVerify(referenced, current, archived); verify {
 			remaining, err := m.existingChanges(ctx, names)
 			if err != nil {
@@ -174,8 +161,6 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				return m.failMilestone(logger, "lifecycle: OpenSpec changes remain after archive; leaving milestone open",
 					fmt.Errorf("active changes on origin/main: %s", strings.Join(remaining, ", ")), ms.Number)
 			}
-			// The verification refreshed origin/main; recheck the
-			// Milestone so the eligibility check stays adjacent to closure.
 			if ctx.Err() != nil {
 				return IdleResult{}
 			}
@@ -183,8 +168,6 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 			if err != nil {
 				return m.recheckFailure(ctx, logger, ms, err)
 			}
-			// A new reference needs its own archive check. Defer to the
-			// next pass so concurrent edits cannot cause an unbounded loop.
 			latest := milestoneChangeReferences(final, finalIssues)
 			if _, verify := changesToVerify(names, latest, false); verify {
 				logger.Info("lifecycle: OpenSpec references changed during verification; leaving milestone open")
@@ -200,8 +183,6 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 		if ctx.Err() != nil {
 			return IdleResult{}
 		}
-		// The PATCH may have been applied before its response was lost.
-		// One fresh read decides; the write itself is never repeated.
 		confirmed := m.milestoneClosed(ctx, logger, ms)
 		if ctx.Err() != nil {
 			return IdleResult{}
@@ -216,10 +197,6 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 	return IdleResult{Changed: true}
 }
 
-// milestoneClosed reads ms once and reports whether GitHub shows exactly this
-// Milestone as closed. A failed read, another number or title (the Milestone
-// was replaced or renamed) and any state other than closed are not
-// confirmation, so the caller keeps its failure.
 func (m *Reconciler) milestoneClosed(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo) bool {
 	fresh, err := m.readMilestone(ctx, ms.Number)
 	switch {
@@ -235,8 +212,6 @@ func (m *Reconciler) milestoneClosed(ctx context.Context, logger *slog.Logger, m
 	return false
 }
 
-// recheckFailure reports operational refresh errors and skips Milestones
-// whose eligibility changed during the pass.
 func (m *Reconciler) recheckFailure(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, err error) IdleResult {
 	if ctx.Err() != nil {
 		return IdleResult{}
@@ -248,9 +223,6 @@ func (m *Reconciler) recheckFailure(ctx context.Context, logger *slog.Logger, ms
 	return m.failMilestone(logger, "lifecycle: failed to refresh milestone before closure; leaving it open", err, ms.Number)
 }
 
-// refreshMilestone fetches the current state of ms and its issues. It returns
-// an error wrapping errMilestoneIneligible when ms was closed, renamed, lost
-// its release title, gained open issues or has no closed issue.
 func (m *Reconciler) refreshMilestone(ctx context.Context, ms github.MilestoneInfo) (github.MilestoneInfo, []github.Issue, error) {
 	fresh, err := m.readMilestone(ctx, ms.Number)
 	if err != nil {
@@ -274,10 +246,6 @@ func (m *Reconciler) readMilestone(ctx context.Context, number int) (github.Mile
 	return fresh, nil
 }
 
-// refreshArchiveMilestone admits a new archive only with zero open issues.
-// A single open item can be the attached archive PR. In that case require a
-// verified PR and separately check that all actual issues are closed. For an
-// eligible Milestone the caller looks for an existing PR before starting work.
 func (m *Reconciler) refreshArchiveMilestone(ctx context.Context, ms github.MilestoneInfo, reuseOnly bool) (github.MilestoneInfo, []github.Issue, github.ArchivePR, error) {
 	var pr github.ArchivePR
 	fresh, err := m.readMilestone(ctx, ms.Number)
@@ -354,8 +322,6 @@ func milestoneIssueEligibility(issues []github.Issue) error {
 	return nil
 }
 
-// existingChanges refreshes origin/main and returns the names whose
-// openspec/changes/<name> directory still exists there.
 func (m *Reconciler) existingChanges(ctx context.Context, names []string) ([]string, error) {
 	base, err := m.ops.refreshMain(ctx)
 	if err != nil {
@@ -374,8 +340,6 @@ func (m *Reconciler) existingChanges(ctx context.Context, names []string) ([]str
 	return active, nil
 }
 
-// milestoneChangeReferences discovers references in the Milestone description
-// and the bodies of its Feature issues.
 func milestoneChangeReferences(ms github.MilestoneInfo, issues []github.Issue) []string {
 	texts := []string{ms.Description}
 	for _, iss := range issues {
@@ -386,14 +350,11 @@ func milestoneChangeReferences(ms github.MilestoneInfo, issues []github.Issue) [
 	return github.ExtractOpenSpecChanges(texts...)
 }
 
-// changesToVerify retains earlier references even if they were removed from
-// the Milestone. New references and completed archives require verification.
 func changesToVerify(referenced, current []string, archived bool) (names []string, verify bool) {
 	names = unionStrings(referenced, current)
 	return names, archived || len(names) > len(referenced)
 }
 
-// unionStrings returns the sorted unique union of a and b.
 func unionStrings(a, b []string) []string {
 	seen := make(map[string]bool, len(a)+len(b))
 	var out []string
@@ -409,7 +370,6 @@ func unionStrings(a, b []string) []string {
 	return out
 }
 
-// failMilestone logs err, puts the Milestone on cooldown and returns a failed result.
 func (m *Reconciler) failMilestone(logger *slog.Logger, msg string, err error, number int) IdleResult {
 	until := m.clock().Add(m.poll)
 	m.cooldowns[number] = until

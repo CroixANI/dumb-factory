@@ -6,7 +6,6 @@ import (
 	"dumb-factory/internal/config"
 )
 
-// SubprocessOptions configures logging for one agent invocation.
 type SubprocessOptions struct {
 	LogDir         string
 	RunLabel       string
@@ -14,7 +13,6 @@ type SubprocessOptions struct {
 	SuppressStderr bool
 }
 
-// NewSubprocessCoder builds a write-capable subprocess with the configured settings.
 func NewSubprocessCoder(agent config.AgentConfig, opts SubprocessOptions) *SubprocessCoder {
 	agent = agent.ResolvedCoder()
 	return &SubprocessCoder{
@@ -29,12 +27,9 @@ func NewSubprocessCoder(agent config.AgentConfig, opts SubprocessOptions) *Subpr
 	}
 }
 
-// NewSubprocessReviewer builds a read-only subprocess with the configured settings.
 func NewSubprocessReviewer(agent config.AgentConfig, opts SubprocessOptions) *SubprocessReviewer {
 	settings := agent.ResolvedReviewer()
 	return &SubprocessReviewer{
-		// Keep unknown inferred names implicit so the adapter can reject
-		// them without applying explicit-provider normalization.
 		Provider:       agent.EffectiveProvider(),
 		Binary:         settings.Binary,
 		Model:          settings.Model,

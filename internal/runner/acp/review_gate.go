@@ -13,7 +13,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// Read identifies a complete pinned blob (empty From) or a complete per-file diff.
 type Read struct{ From, To, Path string }
 
 type reviewGate struct {
@@ -27,7 +26,6 @@ type reviewGate struct {
 	calls        map[string]Read
 }
 
-// record receives only operations whose identity and arguments passed permission checks.
 func (g *reviewGate) record(a Attempt, call toolCall) bool {
 	id := call.ToolCallID
 	if _, reused := g.calls[id]; reused || len(g.calls) >= 4096 || len(id) > 256 {
@@ -93,7 +91,7 @@ func (g *reviewGate) update(ctx context.Context, u toolUpdate) error {
 	if read.Path == "" {
 		return nil
 	}
-	g.calls[u.ToolCallID] = Read{} // A terminal update can only be used once.
+	g.calls[u.ToolCallID] = Read{}
 	if u.Status != "completed" || g.expected != nil || !g.missing[read] {
 		return nil
 	}
@@ -113,9 +111,6 @@ func (g *reviewGate) update(ctx context.Context, u toolUpdate) error {
 	return nil
 }
 
-// Antigravity 1.6.1 wraps Git output in a terminal transcript. Strip only
-// the known success envelope and one level of terminal newline conversion.
-// The inventory must still match every byte of the pinned output.
 func (u toolUpdate) inspectionOutput(text string) (string, bool) {
 	if u.Name == "" && u.RawOutput == nil {
 		return text, true
@@ -144,7 +139,6 @@ func (g *reviewGate) authorize(call toolCall) bool {
 	if err != nil {
 		return false
 	}
-	// A matching result must originate after this one-time grant.
 	if _, err := g.attempt.CheckPublished(); !errors.Is(err, os.ErrNotExist) {
 		return false
 	}

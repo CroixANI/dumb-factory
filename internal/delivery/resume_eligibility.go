@@ -8,55 +8,28 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// ResumeRefusalCode names why a pull request is not safe for an explicit
-// resume. The codes are stable so a caller can react to one of them (for
-// example retry later on ResumeRefusedMergeabilityUnknown only).
 type ResumeRefusalCode string
 
 const (
-	// ResumeRefusedIdentity means the evidence is for another repository or PR.
-	ResumeRefusedIdentity ResumeRefusalCode = "identity"
-	// ResumeRefusedNotOpen means the pull request is closed, merged or in a state
-	// this host does not know.
-	ResumeRefusedNotOpen ResumeRefusalCode = "not-open"
-	// ResumeRefusedNotDraft means the pull request is already Ready.
-	ResumeRefusedNotDraft ResumeRefusalCode = "not-draft"
-	// ResumeRefusedBase means the pull request does not target main.
-	ResumeRefusedBase ResumeRefusalCode = "base"
-	// ResumeRefusedFork means the head is a fork or its repository is unknown.
-	ResumeRefusedFork ResumeRefusalCode = "fork"
-	// ResumeRefusedBranch means the head branch is not a plain publishable name.
-	ResumeRefusedBranch ResumeRefusalCode = "branch"
-	// ResumeRefusedHeadChanged means the head is not the observed commit.
-	ResumeRefusedHeadChanged ResumeRefusalCode = "head-changed"
-	// ResumeRefusedAuthor means the author is not the authenticated account.
-	ResumeRefusedAuthor ResumeRefusalCode = "author"
-	// ResumeRefusedAttribution means there is not exactly one agent label.
-	ResumeRefusedAttribution ResumeRefusalCode = "attribution"
-	// ResumeRefusedClaim means the verified issue claim is missing or belongs to
-	// another pull request, repository or branch.
-	ResumeRefusedClaim ResumeRefusalCode = "claim"
-	// ResumeRefusedHumanHold means needs-human-review is present. It always blocks.
-	ResumeRefusedHumanHold ResumeRefusalCode = "human-hold"
-	// ResumeRefusedAutomationStopped means automation-stopped is present. Only a
-	// later proof of a technical handoff may clear it; this evidence cannot.
-	ResumeRefusedAutomationStopped ResumeRefusalCode = "automation-stopped"
-	// ResumeRefusedConflict means GitHub confirmed merge conflicts.
-	ResumeRefusedConflict ResumeRefusalCode = "conflict"
-	// ResumeRefusedMergeabilityUnknown means GitHub has not computed mergeability.
+	ResumeRefusedIdentity            ResumeRefusalCode = "identity"
+	ResumeRefusedNotOpen             ResumeRefusalCode = "not-open"
+	ResumeRefusedNotDraft            ResumeRefusalCode = "not-draft"
+	ResumeRefusedBase                ResumeRefusalCode = "base"
+	ResumeRefusedFork                ResumeRefusalCode = "fork"
+	ResumeRefusedBranch              ResumeRefusalCode = "branch"
+	ResumeRefusedHeadChanged         ResumeRefusalCode = "head-changed"
+	ResumeRefusedAuthor              ResumeRefusalCode = "author"
+	ResumeRefusedAttribution         ResumeRefusalCode = "attribution"
+	ResumeRefusedClaim               ResumeRefusalCode = "claim"
+	ResumeRefusedHumanHold           ResumeRefusalCode = "human-hold"
+	ResumeRefusedAutomationStopped   ResumeRefusalCode = "automation-stopped"
+	ResumeRefusedConflict            ResumeRefusalCode = "conflict"
 	ResumeRefusedMergeabilityUnknown ResumeRefusalCode = "mergeability-unknown"
-	// ResumeRefusedReviewRequested means a review request is pending.
-	ResumeRefusedReviewRequested ResumeRefusalCode = "review-requested"
-	// ResumeRefusedChangesRequested means a reviewer's latest review requests
-	// changes.
-	ResumeRefusedChangesRequested ResumeRefusalCode = "changes-requested"
-	// ResumeRefusedReviewUnrecognized means a latest review has an unknown state.
-	ResumeRefusedReviewUnrecognized ResumeRefusalCode = "review-unrecognized"
+	ResumeRefusedReviewRequested     ResumeRefusalCode = "review-requested"
+	ResumeRefusedChangesRequested    ResumeRefusalCode = "changes-requested"
+	ResumeRefusedReviewUnrecognized  ResumeRefusalCode = "review-unrecognized"
 )
 
-// ResumeRefusal is one specific reason. Detail is for operators and holds no
-// text taken from the pull request, only logins, counts and fixed wording. Err
-// is the sanitized cause of a refusal of DecideResume that wraps another proof.
 type ResumeRefusal struct {
 	Code   ResumeRefusalCode
 	Detail string
@@ -73,16 +46,12 @@ func (r ResumeRefusal) Error() string {
 
 func (r ResumeRefusal) Unwrap() error { return r.Err }
 
-// ResumeEligibility is the verdict of CheckResumeEligibility. It lists every
-// refusal in a fixed order; it never authorizes an automation-stopped PR.
 type ResumeEligibility struct {
 	Refusals []ResumeRefusal
 }
 
-// Eligible reports that nothing in the evidence blocks a resume.
 func (e ResumeEligibility) Eligible() bool { return len(e.Refusals) == 0 }
 
-// Has reports whether code is among the refusals.
 func (e ResumeEligibility) Has(code ResumeRefusalCode) bool {
 	for _, r := range e.Refusals {
 		if r.Code == code {
@@ -92,41 +61,16 @@ func (e ResumeEligibility) Has(code ResumeRefusalCode) bool {
 	return false
 }
 
-// ResumeCandidate is the evidence one resume decision rests on. The issue
-// claim is the verified result of Client.VerifyPRIssueClaim, so the policy
-// never reads issue linkage a second time.
 type ResumeCandidate struct {
-	// Repo, Number and Head are what the operator asked to resume and the full
-	// head commit the caller observed.
-	Repo   string
-	Number int
-	Head   string
-	// Evidence is Client.FetchPREligibilityEvidence and Claim is
-	// Client.VerifyPRIssueClaim for the same pull request.
+	Repo     string
+	Number   int
+	Head     string
 	Evidence github.PREligibilityEvidence
 	Claim    github.PRIssueClaim
 }
 
-// reviewStates are the latest-review states GitHub documents.
 var reviewStates = map[string]bool{"APPROVED": true, "CHANGES_REQUESTED": true, "COMMENTED": true, "DISMISSED": true, "PENDING": true}
 
-// CheckResumeEligibility judges the evidence of one pull request and returns
-// every reason it must not be resumed, in a fixed order. It only reads values
-// and never writes. It is the policy of the read-only evidence in
-// internal/github; the caller still revalidates before any write.
-//
-// Ownership needs all of: the pull request author is exactly the authenticated
-// account (login and account type), exactly one agent attribution label, and
-// a verified exclusive claim on the same repository, pull request and branch.
-// A factory-looking branch, a label or a claim alone proves nothing. Comment
-// authorship is a separate, later proof.
-//
-// needs-human-review always refuses. automation-stopped always refuses here
-// too: resuming it needs proof of a technical handoff that this evidence
-// cannot give, so the refusal stays for the caller that has that proof. A
-// confirmed conflict and an unknown mergeability are separate reasons. Any
-// pending review request or changes-requested review refuses, whoever it
-// comes from, because the policy cannot tell a human from a bot reliably.
 func CheckResumeEligibility(c ResumeCandidate) ResumeEligibility {
 	var out ResumeEligibility
 	refuse := func(code ResumeRefusalCode, format string, args ...any) {
@@ -170,8 +114,6 @@ func CheckResumeEligibility(c ResumeCandidate) ResumeEligibility {
 		refuse(ResumeRefusedBranch, "head branch is not a plain publishable branch name")
 	}
 
-	// A zero claim is refused below as unverified. Any other claim must carry
-	// a full head of its own, so a partial claim cannot pass unchecked.
 	cl := c.Claim
 	claimed := cl != (github.PRIssueClaim{})
 	want := strings.ToLower(c.Head)
@@ -254,8 +196,6 @@ func CheckResumeEligibility(c ResumeCandidate) ResumeEligibility {
 	return out
 }
 
-// agentProviders returns the distinct providers of the agent:<provider> labels
-// that name a usable provider.
 func agentProviders(labels []string) map[string]bool {
 	providers := map[string]bool{}
 	for _, l := range labels {

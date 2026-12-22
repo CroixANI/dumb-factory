@@ -15,10 +15,6 @@ const (
 	labelTestURL  = "https://github.com/o/r/pull/7"
 )
 
-// labelGH scripts gh responses for label tests. existing is the JSON returned
-// by "gh label list"; listErr, createErr and editErr fail the matching calls.
-// view scripts the n-th (1-based) "gh pr view" read; nil serves a healthy
-// snapshot of the PR created by publishPR.
 type labelGH struct {
 	existing  string
 	listErr   error
@@ -27,8 +23,6 @@ type labelGH struct {
 	view      func(n int) (string, error)
 }
 
-// prView is the "gh pr view" payload of a healthy published PR; tests mutate
-// the fields they want to break.
 type prView struct {
 	Number            int            `json:"number"`
 	URL               string         `json:"url"`
@@ -72,7 +66,6 @@ func (v prView) json() (string, error) {
 	return string(b), err
 }
 
-// viewSeq serves each prView in order and the last one for later reads.
 func viewSeq(views ...prView) func(int) (string, error) {
 	return func(n int) (string, error) {
 		return views[min(n, len(views))-1].json()
@@ -118,8 +111,6 @@ func countCalls(calls [][]string, want ...string) int {
 	return n
 }
 
-// assertNoMetadataOverwrite fails when any gh call could modify an existing
-// label's name, color or description.
 func assertNoMetadataOverwrite(t *testing.T, calls [][]string) {
 	t.Helper()
 	for _, c := range calls {

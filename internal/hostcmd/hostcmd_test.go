@@ -12,7 +12,6 @@ import (
 	"time"
 )
 
-// helperEnv selects a helper mode when the test binary re-executes itself.
 const helperEnv = "HOSTCMD_TEST_HELPER"
 
 func TestMain(m *testing.M) {
@@ -29,7 +28,6 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	case "orphan":
-		// Briefly outlive the parent while holding its stdout and stderr.
 		time.Sleep(3 * time.Second)
 		os.Exit(0)
 	case "stall-with-child":
@@ -108,9 +106,6 @@ func TestRunStalledCommandHonorsCancellation(t *testing.T) {
 	}
 }
 
-// TestRunBoundsPipeWaitAfterKill checks that a child process holding the
-// output pipes after the command is killed cannot extend the wait beyond
-// WaitDelay.
 func TestRunBoundsPipeWaitAfterKill(t *testing.T) {
 	start := time.Now()
 	_, err := Run(context.Background(), helperOpts("stall-with-child", 300*time.Millisecond), os.Args[0])
@@ -193,7 +188,7 @@ func TestProcessStopCauseKeepsNormalExit(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows does not distinguish killed processes with Exited")
 	}
-	cmd := exec.Command(os.Args[0]) //nolint:gosec // re-executes the test binary
+	cmd := exec.Command(os.Args[0])
 	cmd.Env = append(os.Environ(), helperEnv+"=fail")
 	if err := cmd.Run(); err == nil {
 		t.Fatal("expected a failed process")

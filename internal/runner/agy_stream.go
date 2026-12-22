@@ -9,17 +9,12 @@ import (
 )
 
 func agyInlineLimit() int {
-	// Leave space for quoting and other flags on Windows.
 	if runtime.GOOS == "windows" {
 		return 12 << 10
 	}
 	return 120 << 10
 }
 
-// prepareAgyInput keeps prompts up to agyInlineLimit as one -p=<prompt>
-// argument. Larger prompts are sent as one complete stream-json user turn on
-// stdin; in that mode -p= selects noninteractive input without consuming the
-// next flag as a prompt. It returns the stdin content to send.
 func prepareAgyInput(inv *harnessInvocation, prompt string) (string, error) {
 	if len(prompt) <= agyInlineLimit() {
 		return prompt, nil
@@ -36,15 +31,8 @@ func prepareAgyInput(inv *harnessInvocation, prompt string) (string, error) {
 	return input.String(), nil
 }
 
-// agyDecoder reads `agy --output-format stream-json` output. Intermediate
-// events only report progress, including plausible verdicts in model text.
-// It requires exactly one terminal `event=result` record for our single
-// user turn and returns its nested result after the status and
-// denied-action checks.
 type agyDecoder struct {
-	progress *progressEmitter
-	// allowLegacy accepts output without any stream event as a whole JSON
-	// envelope (inline prompts with older or custom binaries).
+	progress      *progressEmitter
 	allowLegacy   bool
 	final         json.RawMessage
 	sawEvent      bool
@@ -94,9 +82,6 @@ func (d *agyDecoder) line(b []byte) {
 	}
 }
 
-// firstJSONString returns the first value that decodes as a non-empty JSON
-// string. Values of any other shape are ignored so unknown progress event
-// layouts never fail the stream.
 func firstJSONString(values ...json.RawMessage) string {
 	for _, v := range values {
 		var s string

@@ -1,5 +1,3 @@
-// Package config loads, saves, and interactively creates the dumb-factory
-// configuration file (~/.config/dumb-factory/config.json).
 package config
 
 import (
@@ -15,51 +13,34 @@ import (
 	"strings"
 )
 
-// DefaultConfigPath is the canonical location of the config file.
 const DefaultConfigPath = "~/.config/dumb-factory/config.json"
 
-// DefaultLogDir is the default directory where per-run coder logs are saved.
 const DefaultLogDir = "~/.local/state/dumb-factory/logs"
 
-// DefaultPollInterval is the default number of seconds between polling cycles.
 const DefaultPollInterval = 30
 
-// DefaultSlots is the default number of parallel worker slots.
 const DefaultSlots = 1
 
-// DefaultArchiveSkill is the default relative path inside the repo to the
-// skill file used to archive OpenSpec changes for a completed Milestone.
 const DefaultArchiveSkill = ".agents/skills/archive-milestone/SKILL.md"
 
-// DefaultReviewSkill is the default relative path inside the repo to the
-// skill file used by the automated PR reviewer.
 const DefaultReviewSkill = ".agents/skills/review-pr/SKILL.md"
 
-// DefaultMaxReviewRounds is the default maximum number of review/fix rounds.
 const DefaultMaxReviewRounds = 3
 
-// Canonical harness provider names returned by AgentConfig.EffectiveProvider.
 const (
 	ProviderClaude      = "claude"
 	ProviderAntigravity = "antigravity"
 	ProviderCodex       = "codex"
 )
 
-// AgentConfig describes a headless coding-agent harness (coder or reviewer).
-//
-// In config.json it may be written either as a legacy JSON string holding the
-// executable name (e.g. "claude") or as a JSON object with the fields below.
 type AgentConfig struct {
-	Provider string `json:"provider,omitempty"` // "claude" | "antigravity" | "agy" | "codex"
-	Binary   string `json:"binary,omitempty"`   // optional executable name or path override
-	Model    string `json:"model,omitempty"`    // optional model passed to the harness
-	Effort   string `json:"effort,omitempty"`   // optional reasoning effort passed to the harness
-	Skill    string `json:"skill,omitempty"`    // optional relative path inside repo to a skill file
+	Provider string `json:"provider,omitempty"`
+	Binary   string `json:"binary,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Skill    string `json:"skill,omitempty"`
 }
 
-// agentConfigFromString builds an AgentConfig from a legacy string value such
-// as "claude" or "/usr/local/bin/claude". The value becomes Binary, and
-// Provider is set when the executable name matches a known provider.
 func agentConfigFromString(s string) AgentConfig {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -81,7 +62,6 @@ func canonicalProvider(name string) string {
 	return name
 }
 
-// IsSupportedProvider reports whether provider is a canonical harness name.
 func IsSupportedProvider(provider string) bool {
 	switch provider {
 	case ProviderClaude, ProviderAntigravity, ProviderCodex:
@@ -90,13 +70,11 @@ func IsSupportedProvider(provider string) bool {
 	return false
 }
 
-// isJSONString reports whether the raw JSON value is a string literal.
 func isJSONString(data []byte) bool {
 	trimmed := bytes.TrimSpace(data)
 	return len(trimmed) > 0 && trimmed[0] == '"'
 }
 
-// UnmarshalJSON decodes either a legacy JSON string ("claude") or a JSON object.
 func (a *AgentConfig) UnmarshalJSON(data []byte) error {
 	if isJSONString(data) {
 		var s string
@@ -106,7 +84,7 @@ func (a *AgentConfig) UnmarshalJSON(data []byte) error {
 		*a = agentConfigFromString(s)
 		return nil
 	}
-	type plain AgentConfig // drops methods to avoid recursion
+	type plain AgentConfig
 	var p struct {
 		plain
 		Transport string `json:"transport"`
@@ -121,15 +99,10 @@ func (a *AgentConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// IsZero reports whether neither Provider nor Binary is configured.
 func (a AgentConfig) IsZero() bool {
 	return strings.TrimSpace(a.Provider) == "" && strings.TrimSpace(a.Binary) == ""
 }
 
-// EffectiveProvider returns the canonical provider name. "agy" is normalized
-// to "antigravity". When Provider is empty, the provider is inferred from the
-// base name of Binary (empty if it is not a known harness). Unknown explicit
-// providers are returned lower-cased.
 func (a AgentConfig) EffectiveProvider() string {
 	if p := normalizeProvider(a.Provider); p != "" {
 		return p
@@ -148,17 +121,12 @@ func providerFromBinary(binary string) string {
 	if stem, ok := strings.CutSuffix(name, ".exe"); ok {
 		return canonicalProvider(stem)
 	}
-	// Legacy configurations allowed padding around known names without .exe.
 	if provider := canonicalProvider(strings.TrimSpace(name)); IsSupportedProvider(provider) {
 		return provider
 	}
 	return name
 }
 
-// EffectiveBinary returns the explicit Binary override when set, otherwise the
-// default executable for the provider: claude -> "claude",
-// antigravity/agy -> "agy", codex -> "codex". Unknown provider names retain
-// their original spelling.
 func (a AgentConfig) EffectiveBinary() string {
 	return a.binaryFor(a.EffectiveProvider())
 }
@@ -176,13 +144,10 @@ func (a AgentConfig) binaryFor(provider string) string {
 	return strings.TrimSpace(a.Provider)
 }
 
-// ResolvedCoder applies the Claude fallback for legacy custom coder binaries.
 func (a AgentConfig) ResolvedCoder() AgentConfig {
 	return a.resolved(a.EffectiveProvider())
 }
 
-// ResolvedReviewer retains unknown executable names for the reviewer to
-// reject. Custom reviewer binaries require an explicit supported provider.
 func (a AgentConfig) ResolvedReviewer() AgentConfig {
 	p := normalizeProvider(a.Provider)
 	if p == "" {
@@ -200,16 +165,12 @@ func (a AgentConfig) resolved(provider string) AgentConfig {
 	return a
 }
 
-// ReviewerConfig configures the optional automated PR reviewer agent.
 type ReviewerConfig struct {
 	AgentConfig
 	Transport string `json:"transport,omitempty"`
-	MaxRounds int    `json:"max_rounds,omitempty"` // maximum review/fix rounds (default 3)
+	MaxRounds int    `json:"max_rounds,omitempty"`
 }
 
-// UnmarshalJSON decodes either a legacy JSON string or a JSON object. It is
-// required because the embedded AgentConfig.UnmarshalJSON would otherwise be
-// promoted and silently drop max_rounds.
 func (r *ReviewerConfig) UnmarshalJSON(data []byte) error {
 	if isJSONString(data) {
 		var a AgentConfig
@@ -253,7 +214,6 @@ func (r *ReviewerConfig) UnmarshalJSON(data []byte) error {
 	return fmt.Errorf("unsupported reviewer transport %q for provider %q", r.Transport, r.EffectiveProvider())
 }
 
-// EffectiveTransport selects headless review unless explicitly configured.
 func (r *ReviewerConfig) EffectiveTransport() string {
 	if r == nil || r.Transport == "" {
 		return "headless"
@@ -261,13 +221,10 @@ func (r *ReviewerConfig) EffectiveTransport() string {
 	return r.Transport
 }
 
-// Enabled reports whether automated review is configured: r is non-nil and
-// has a non-empty provider or binary.
 func (r *ReviewerConfig) Enabled() bool {
 	return r != nil && !r.IsZero()
 }
 
-// EffectiveSkill returns the trimmed Skill, or DefaultReviewSkill when empty.
 func (r *ReviewerConfig) EffectiveSkill() string {
 	if r != nil {
 		if s := strings.TrimSpace(r.Skill); s != "" {
@@ -277,7 +234,6 @@ func (r *ReviewerConfig) EffectiveSkill() string {
 	return DefaultReviewSkill
 }
 
-// EffectiveMaxRounds returns MaxRounds if positive, or DefaultMaxReviewRounds.
 func (r *ReviewerConfig) EffectiveMaxRounds() int {
 	if r == nil || r.MaxRounds <= 0 {
 		return DefaultMaxReviewRounds
@@ -285,29 +241,25 @@ func (r *ReviewerConfig) EffectiveMaxRounds() int {
 	return r.MaxRounds
 }
 
-// Config holds all persistent settings for dumb-factory.
 type Config struct {
-	Repo          string          `json:"repo"`                  // "owner/repo"
-	Coder         AgentConfig     `json:"coder"`                 // e.g. "claude" or {"provider": "claude", ...}
-	Reviewer      *ReviewerConfig `json:"reviewer,omitempty"`    // optional automated PR reviewer
-	WorkflowSkill string          `json:"workflow_skill"`        // relative path inside repo to skill/prompt file
-	PollInterval  int             `json:"poll_interval"`         // seconds between issue polls
-	IssueLabel    string          `json:"issue_label,omitempty"` // optional label filter (e.g. "agent:ready")
-	LogDir        string          `json:"log_dir,omitempty"`     // directory for per-run coder transcripts
-	Slots         int             `json:"slots,omitempty"`       // number of parallel worker slots (default 1)
+	Repo          string          `json:"repo"`
+	Coder         AgentConfig     `json:"coder"`
+	Reviewer      *ReviewerConfig `json:"reviewer,omitempty"`
+	WorkflowSkill string          `json:"workflow_skill"`
+	PollInterval  int             `json:"poll_interval"`
+	IssueLabel    string          `json:"issue_label,omitempty"`
+	LogDir        string          `json:"log_dir,omitempty"`
+	Slots         int             `json:"slots,omitempty"`
 
-	// Opt-in sandboxed delivery.
 	CodexHostCommit  bool `json:"codex_host_commit,omitempty"`
 	HoldFailedIssues bool `json:"hold_failed_issues,omitempty"`
 
-	// Opt-in lifecycle automation (all disabled by default).
-	AutoCloseFeatures   bool   `json:"auto_close_features,omitempty"`   // close type:feature issues once all child tasks are closed
-	AutoCloseMilestone  bool   `json:"auto_close_milestone,omitempty"`  // close completed release/* Milestones
-	AutoArchiveOpenSpec bool   `json:"auto_archive_openspec,omitempty"` // archive active OpenSpec changes via PR before closing a Milestone
-	ArchiveSkill        string `json:"archive_skill,omitempty"`         // relative path inside repo to the archive skill file
+	AutoCloseFeatures   bool   `json:"auto_close_features,omitempty"`
+	AutoCloseMilestone  bool   `json:"auto_close_milestone,omitempty"`
+	AutoArchiveOpenSpec bool   `json:"auto_archive_openspec,omitempty"`
+	ArchiveSkill        string `json:"archive_skill,omitempty"`
 }
 
-// EffectiveArchiveSkill returns the trimmed ArchiveSkill, or DefaultArchiveSkill when empty.
 func (c *Config) EffectiveArchiveSkill() string {
 	if s := strings.TrimSpace(c.ArchiveSkill); s != "" {
 		return s
@@ -315,7 +267,6 @@ func (c *Config) EffectiveArchiveSkill() string {
 	return DefaultArchiveSkill
 }
 
-// EffectivePollInterval returns PollInterval if positive, or DefaultPollInterval.
 func (c *Config) EffectivePollInterval() int {
 	if c.PollInterval <= 0 {
 		return DefaultPollInterval
@@ -323,7 +274,6 @@ func (c *Config) EffectivePollInterval() int {
 	return c.PollInterval
 }
 
-// EffectiveSlots returns Slots if positive, or DefaultSlots.
 func (c *Config) EffectiveSlots() int {
 	if c.Slots <= 0 {
 		return DefaultSlots
@@ -331,7 +281,6 @@ func (c *Config) EffectiveSlots() int {
 	return c.Slots
 }
 
-// EffectiveLogDir returns the expanded log directory path, falling back to DefaultLogDir.
 func (c *Config) EffectiveLogDir() string {
 	dir := strings.TrimSpace(c.LogDir)
 	if dir == "" {
@@ -340,9 +289,6 @@ func (c *Config) EffectiveLogDir() string {
 	return ExpandHome(dir)
 }
 
-// Load reads and parses the config file at the given expanded path.
-// Returns (nil, nil) when the file does not exist; the caller should
-// then call RunSetup to create one.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -358,8 +304,6 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// Save writes cfg as indented JSON to path, creating parent directories as needed.
-// The file is written with 0600 permissions (owner-read/write only).
 func Save(path string, cfg *Config) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -371,8 +315,6 @@ func Save(path string, cfg *Config) error {
 	return os.WriteFile(path, data, 0o600)
 }
 
-// RunSetup walks the user through an interactive first-run configuration and
-// saves the result to path.
 func RunSetup(path string) (*Config, error) {
 	fmt.Println("No config found. Let's set up dumb-factory.")
 	r := bufio.NewReader(os.Stdin)
@@ -413,7 +355,6 @@ func RunSetup(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// ExpandHome replaces a leading "~/" with the user's home directory.
 func ExpandHome(path string) string {
 	if !strings.HasPrefix(path, "~/") {
 		return path
@@ -425,7 +366,6 @@ func ExpandHome(path string) string {
 	return filepath.Join(home, path[2:])
 }
 
-// readLine prints question, reads one line from r, and returns the trimmed text.
 func readLine(r *bufio.Reader, question string) string {
 	fmt.Print(question)
 	line, _ := r.ReadString('\n')

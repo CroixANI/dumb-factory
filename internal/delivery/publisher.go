@@ -16,72 +16,38 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// publisher performs the host-side publication, verification and label-guard
-// operations through the git and GitHub adapters it was built with. It keeps
-// no per-call state in the publisher itself (each publication builds its own
-// label guard), so publishers built with different runners never share
-// runners, fakes or results. Goroutines that use one publisher do share its
-// runners: concurrent use requires runners that are safe for concurrent use.
-// Delivery builds a production publisher where it publishes.
 type publisher struct {
 	git git.Checker
 	gh  *github.Client
-	// now is the clock that dates a pull request create call.
 	now func() time.Time
 }
 
-// newPublisher returns a publisher that runs git with gitRun and gh with
-// ghRun. A nil runner selects the bounded, cancellable production runner of
-// the matching adapter.
 func newPublisher(gitRun git.Runner, ghRun func(ctx context.Context, args ...string) (string, error)) *publisher {
 	return &publisher{git: git.NewChecker(gitRun), gh: github.NewClient(ghRun), now: time.Now}
 }
 
-// productionPublisher returns a publisher backed by hostcmd.Git and hostcmd.GH.
 func productionPublisher() *publisher {
 	return newPublisher(hostcmd.Git, hostcmd.GH)
 }
 
-// publishOptions configures host-side git push and pull request creation after
-// a sandboxed coder finishes committing locally.
 type publishOptions struct {
-	// Repo is the GitHub repository in "owner/repo" format.
-	Repo string
-	// WorkDir is the git working directory containing the committed branch.
-	WorkDir string
-	// Branch is the git branch name to push. If empty, HEAD's branch name is used.
-	Branch string
-	// ExpectedHead is the commit verified by the publication gate, if set.
-	ExpectedHead string
-	// IssueNumber is the GitHub issue number being implemented.
-	IssueNumber int
-	// IssueTitle is the fallback source for the PR title when Title is empty.
-	IssueTitle string
-	// Milestone is the optional GitHub milestone title to attach to the PR.
-	// When empty, publishPR looks up the issue's milestone via gh.
-	Milestone string
-	// Title is the preferred pull request title from the coder.
-	Title string
-	// Body is the preferred pull request body from the coder.
-	Body string
-	// Summary is used as the PR body fallback when Body is empty.
-	Summary string
-	// Draft opens the pull request as a Draft (appends --draft to gh pr create).
-	Draft bool
-	// CoderProvider is the effective provider of the coding agent (e.g.
-	// "claude", "antigravity", "codex"). When non-empty, publishPR applies the
-	// agent:<provider> label to the created PR on a best-effort basis.
+	Repo          string
+	WorkDir       string
+	Branch        string
+	ExpectedHead  string
+	IssueNumber   int
+	IssueTitle    string
+	Milestone     string
+	Title         string
+	Body          string
+	Summary       string
+	Draft         bool
 	CoderProvider string
-	// CoderModel and CoderEffort are the publishing coder's settings.
-	CoderModel  string
-	CoderEffort string
-	// Logger receives structured logs. Uses slog.Default() when nil.
-	Logger *slog.Logger
+	CoderModel    string
+	CoderEffort   string
+	Logger        *slog.Logger
 }
 
-// publishPR validates the local branch committed by the coder, pushes it to
-// origin (git.Checker.PushNewBranch), and creates a pull request via gh (attaching Milestone and ensuring
-// a "Closes #<N>" Development link).
 func (p *publisher) publishPR(ctx context.Context, opts publishOptions) (string, error) {
 	logger := opts.Logger
 	if logger == nil {
@@ -142,14 +108,6 @@ func (p *publisher) publishPR(ctx context.Context, opts publishOptions) (string,
 	return prURL, nil
 }
 
-// confirmCreatedPR decides whether a gh pr create that reported an error or
-// printed no URL still created the pull request. While ctx is live it makes
-// one candidate lookup (github.Client.ConfirmCreatedPR) and then reads the
-// candidate once through the label guard, so holds, labels, head, Draft stage
-// and an archive milestone are judged exactly as before every label write.
-// The create is never repeated and nothing is written. Any doubt, including a
-// canceled ctx at any boundary, returns false so the caller keeps the original
-// create error. Neither that error nor GitHub's output is logged.
 func (p *publisher) confirmCreatedPR(ctx context.Context, req github.CreatePRRequest, head string, started, finished time.Time, logger *slog.Logger) (string, bool) {
 	if ctx.Err() != nil {
 		return "", false
@@ -171,10 +129,6 @@ func (p *publisher) confirmCreatedPR(ctx context.Context, req github.CreatePRReq
 	return prURL, true
 }
 
-// labelPublishedPR attaches the attribution labels to a PR this host just
-// created. Labeling is best-effort: a failed write never fails publication.
-// Every write is preceded by a fresh read through guard, and the first
-// denied or unreadable check stops all remaining label writes.
 func (p *publisher) labelPublishedPR(ctx context.Context, opts publishOptions, prURL string, guard *publishedLabelGuard, logger *slog.Logger) {
 	if err := p.addAgentLabel(ctx, opts.Repo, prURL, opts.CoderProvider, logger, guard.check); err != nil {
 		logger.Warn("failed to apply agent label to published PR",
@@ -197,14 +151,6 @@ func (p *publisher) labelPublishedPR(ctx context.Context, opts publishOptions, p
 	}
 }
 
-// publishedLabelGuard authorizes each attribution label write on a PR that
-// publishPR has just created. Before every write it reads a fresh snapshot
-// and requires the PR to still be the one that was published: same
-// repository, branch and pushed head, targeting main, in the expected Draft
-// stage, with a complete label set and no hold. The first failure, including
-// an unreadable PR or a canceled context, is kept in err and denies every
-// later check without another read. Every read goes through gh, the client of
-// the publisher that created the PR.
 type publishedLabelGuard struct {
 	gh                        *github.Client
 	repo, prURL, branch, head string
@@ -212,7 +158,6 @@ type publishedLabelGuard struct {
 	err                       error
 }
 
-// check is the final pre-edit guard passed to github.Client.AddPRLabel.
 func (g *publishedLabelGuard) check(ctx context.Context) error {
 	if g.err == nil {
 		g.err = g.verify(ctx)
@@ -269,7 +214,6 @@ func (g *publishedLabelGuard) verify(ctx context.Context) error {
 	return nil
 }
 
-// Keep each public label a single CLI argument and within GitHub's 50-character limit.
 var coderSettingRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._:/+-]*$`)
 
 func (p *publisher) addCoderSettingLabel(ctx context.Context, repo, prURL, key, value, color string, logger *slog.Logger, guard func(context.Context) error) {
@@ -290,8 +234,6 @@ func (p *publisher) addCoderSettingLabel(ctx context.Context, repo, prURL, key, 
 	}
 }
 
-// ensurePRTitle returns a clean PR title, preferring coderTitle, then stripping
-// issue-template prefixes ("[Task]: ", "[Bug]: ") from issueTitle.
 func ensurePRTitle(coderTitle, issueTitle string, issueNumber int) string {
 	if t := strings.TrimSpace(coderTitle); t != "" {
 		return t
@@ -309,9 +251,6 @@ func ensurePRTitle(coderTitle, issueTitle string, issueNumber int) string {
 	return fmt.Sprintf("Implement issue #%d", issueNumber)
 }
 
-// ensurePRBody returns the PR body guaranteed to contain a "Closes #<N>"
-// closing keyword for issueNumber so GitHub links Development and auto-closes
-// the issue on merge.
 func ensurePRBody(coderBody, summary string, issueNumber int) string {
 	body := strings.TrimSpace(coderBody)
 	if body == "" {
@@ -331,13 +270,8 @@ func ensurePRBody(coderBody, summary string, issueNumber int) string {
 	return fmt.Sprintf("%s\n\nCloses #%d", body, issueNumber)
 }
 
-// agentProviderRe restricts provider names usable in an agent label. Commas
-// and whitespace are rejected because gh treats --add-label as a list.
 var agentProviderRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,42}$`)
 
-// agentLabel returns the canonical attribution label for provider, such as
-// "agent:claude", "agent:antigravity" (also for "agy") or "agent:codex". It
-// returns "" when provider is empty or not usable as a label name.
 func agentLabel(provider string) string {
 	if strings.TrimSpace(provider) == "" {
 		return ""
@@ -349,8 +283,6 @@ func agentLabel(provider string) string {
 	return agentLabelPrefix + canonical
 }
 
-// agentLabelColor returns the color used when creating an agent label. Each
-// known provider has its own color and none of them is the escalation red.
 func agentLabelColor(label string) string {
 	switch strings.TrimPrefix(label, agentLabelPrefix) {
 	case config.ProviderClaude:
@@ -363,10 +295,6 @@ func agentLabelColor(label string) string {
 	return "5319e7"
 }
 
-// addAgentLabel applies the canonical agent:<provider> attribution label to
-// the pull request prURL, creating the label only when it is absent. It does
-// nothing when provider is empty and returns an error for providers that
-// cannot form a valid label or when attaching the label fails.
 func (p *publisher) addAgentLabel(ctx context.Context, repo, prURL, provider string, logger *slog.Logger, guard func(context.Context) error) error {
 	if strings.TrimSpace(provider) == "" {
 		return nil
@@ -385,10 +313,6 @@ func (p *publisher) addAgentLabel(ctx context.Context, repo, prURL, provider str
 	}, logger, guard)
 }
 
-// formatReviewComment renders a markdown PR comment describing a single review
-// round: a header with round/maxRounds, the reviewer identity, the reviewed
-// commit (when headSHA is a full object name), the verdict, the summary, and
-// one bullet per finding as "**severity** `file:line` — comment".
 func formatReviewComment(round, maxRounds int, provider, model, headSHA, verdict, summary string, findings []runner.ReviewComment) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Automated review — round %d/%d\n\n", round, maxRounds)

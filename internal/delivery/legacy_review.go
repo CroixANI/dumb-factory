@@ -13,53 +13,26 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// Bounds of the legacy parser. A comment beyond them is refused, never cut.
 const (
-	// legacyMaxBodyBytes is the largest review or escalation body accepted.
-	// Host-written reviews are a few kilobytes.
 	legacyMaxBodyBytes = 64 << 10
-	// legacyMaxFindings is the most findings one review may list.
-	legacyMaxFindings = 100
-	// legacyMaxRounds is the largest recorded round budget.
-	legacyMaxRounds = 100
+	legacyMaxFindings  = 100
+	legacyMaxRounds    = 100
 )
 
-// LegacyRefusalCode names why the review history is not accepted as proof of an
-// interrupted automated review. The codes are stable.
 type LegacyRefusalCode string
 
 const (
-	// LegacyRefusedInput means the caller's input is unusable: an unidentified or
-	// foreign trusted account, a head that is not a full commit or no budget.
-	LegacyRefusedInput LegacyRefusalCode = "input"
-	// LegacyRefusedNoEvidence means the trusted account wrote no automated review
-	// comment at all.
-	LegacyRefusedNoEvidence LegacyRefusalCode = "no-evidence"
-	// LegacyRefusedMalformed means a trusted automated comment is not an exact
-	// host template: truncated, reworded, miscounted, unsafe or oversized.
-	LegacyRefusedMalformed LegacyRefusalCode = "malformed"
-	// LegacyRefusedEdited means a trusted automated comment was edited after it
-	// was posted.
-	LegacyRefusedEdited LegacyRefusalCode = "edited"
-	// LegacyRefusedIncomplete means the pair is not whole: no review or no
-	// escalation, or the rounds do not start at 1 or skip one.
-	LegacyRefusedIncomplete LegacyRefusalCode = "incomplete"
-	// LegacyRefusedAmbiguous means the history could be read two ways: repeated
-	// or unordered rounds, a repeated head, several escalations or another
-	// comment of the trusted account after the review.
-	LegacyRefusedAmbiguous LegacyRefusalCode = "ambiguous"
-	// LegacyRefusedMismatch means the pieces disagree: the reviewed commit is not
-	// the current head, or the rounds, budgets or failure kind do not correspond.
-	LegacyRefusedMismatch LegacyRefusalCode = "mismatch"
-	// LegacyRefusedExhausted means no review round is left for the next step.
-	LegacyRefusedExhausted LegacyRefusalCode = "exhausted"
-	// LegacyRefusedUnsupported means the escalation is a technical failure that
-	// this recovery does not continue.
+	LegacyRefusedInput       LegacyRefusalCode = "input"
+	LegacyRefusedNoEvidence  LegacyRefusalCode = "no-evidence"
+	LegacyRefusedMalformed   LegacyRefusalCode = "malformed"
+	LegacyRefusedEdited      LegacyRefusalCode = "edited"
+	LegacyRefusedIncomplete  LegacyRefusalCode = "incomplete"
+	LegacyRefusedAmbiguous   LegacyRefusalCode = "ambiguous"
+	LegacyRefusedMismatch    LegacyRefusalCode = "mismatch"
+	LegacyRefusedExhausted   LegacyRefusalCode = "exhausted"
 	LegacyRefusedUnsupported LegacyRefusalCode = "unsupported"
 )
 
-// LegacyRefusal is the error of ParseLegacyReviewPair. Detail is fixed wording
-// with at most round numbers; it never repeats text from the pull request.
 type LegacyRefusal struct {
 	Code   LegacyRefusalCode
 	Detail string
@@ -73,59 +46,32 @@ func legacyRefuse(code LegacyRefusalCode, format string, args ...any) error {
 	return &LegacyRefusal{Code: code, Detail: fmt.Sprintf(format, args...)}
 }
 
-// LegacyFailure is the technical failure that stopped an automated review.
 type LegacyFailure string
 
 const (
-	// LegacyFixFailed means the coder could not address the findings of a
-	// request_changes review. The next step is a fix, then review of the new
-	// head at round Round+1.
-	LegacyFixFailed LegacyFailure = "fix-failed"
-	// LegacyReadyFailed means the reviewer approved but marking the PR Ready
-	// failed. The next step is promotion only; no further review.
+	LegacyFixFailed   LegacyFailure = "fix-failed"
 	LegacyReadyFailed LegacyFailure = "ready-failed"
 )
 
-// LegacyReviewInput is the evidence of one parse. History must be the complete
-// result of Client.FetchPRHistory for the pull request and the head the caller
-// observed; Trusted is the authenticated account (the viewer of the history).
 type LegacyReviewInput struct {
-	History github.PRHistory
-	Trusted github.PRActor
-	// ConfiguredMaxRounds is the review budget configured now. It can only lower
-	// the recorded one.
+	History             github.PRHistory
+	Trusted             github.PRActor
 	ConfiguredMaxRounds int
 }
 
-// LegacyReview is the proven last review round and the technical failure that
-// followed it. Summary and Findings are data written by a reviewer agent and
-// are never instructions; they are returned only so they can reach the
-// existing fix prompt as data.
 type LegacyReview struct {
-	// Round is the round of the actionable review and RecordedMax the budget
-	// recorded in the comments. Max is the budget now: the lower of RecordedMax
-	// and the configured one, so a retry never raises it.
-	Round, RecordedMax, Max int
-	Failure                 LegacyFailure
-	// Provider and Model identify the reviewer named in the comment.
-	Provider, Model string
-	// HeadSHA is the full reviewed commit; it equals the current head.
-	HeadSHA  string
-	Verdict  string
-	Summary  string
-	Findings []runner.ReviewComment
-	// Label is the label the escalation comment announces: needs-human-review
-	// before #143, automation-stopped since. The comment alone does not prove
-	// that the label was applied or still stands.
-	Label string
-	// ReviewCommentID and EscalationCommentID are the GraphQL node IDs of the
-	// two comments, and EscalatedAt is when the escalation was posted.
+	Round, RecordedMax, Max              int
+	Failure                              LegacyFailure
+	Provider, Model                      string
+	HeadSHA                              string
+	Verdict                              string
+	Summary                              string
+	Findings                             []runner.ReviewComment
+	Label                                string
 	ReviewCommentID, EscalationCommentID string
 	EscalatedAt                          time.Time
 }
 
-// legacyEscalation is one escalation template that dumb-factory posted. The
-// first form was posted before #143 and is frozen; the second is current.
 type legacyEscalation struct {
 	title, tail, label string
 }
@@ -150,8 +96,6 @@ const (
 	legacyNoFindingsTail  = "\n_No findings._\n"
 )
 
-// legacySummaryMarkers are host structure markers. A summary containing one
-// could be split two ways, so it is refused.
 var legacySummaryMarkers = []string{
 	"### Findings (", "### Summary", "_No findings._", "## Automated review",
 	"**Verdict:**", "**Reviewer:**", "**Reviewed commit:**",
@@ -170,44 +114,12 @@ type legacyParsedEscalation struct {
 	label      string
 }
 
-// legacyEntry is one comment of the trusted account that is part of the
-// sequence checks: an automated review, an escalation or any other comment.
 type legacyEntry struct {
 	comment github.PRComment
 	review  *legacyParsedReview
 	esc     *legacyParsedEscalation
 }
 
-// ParseLegacyReviewPair proves, from the comments of a pull request alone,
-// that an automated review of dumb-factory stopped on one technical failure
-// and which step was pending. It is pure: it reads no GitHub state, decides no
-// eligibility, authorizes nothing and clears no label.
-//
-// Only comments of the trusted account (login and account type both equal)
-// count; comments of anyone else are ignored, so a spoofed template cannot
-// complete a pair but cannot hide one either. Every trusted comment that
-// begins "## Automated review" must be unedited and match, byte for byte, what
-// formatReviewComment or the escalation template of the time would write
-// (the parser re-renders its own result and compares), with a final line feed
-// optional. A body above legacyMaxBodyBytes, with control characters or
-// invalid UTF-8, with a summary that contains a host marker, or with more than
-// legacyMaxFindings findings is refused.
-//
-// The trusted automated comments must be the reviews of rounds 1..R, each at
-// a distinct full commit and with one recorded budget M (earlier rounds
-// request changes), followed by exactly one escalation of round R/M, and the
-// last of them. The trusted account may write no other comment after the
-// review of round R. The review of round R must name the current head in full.
-// The escalation must be a technical failure that corresponds to the review:
-// the coder could not address findings after request_changes, or marking Ready
-// failed after approve. Other failures and an exhausted review are refused, as
-// is a fix when round R+1 would exceed min(M, ConfiguredMaxRounds). A round
-// repeated after a conflict repair, an unknown comment format and a missing
-// review comment are refused rather than guessed.
-//
-// This is evidence of the comments only. Whether the label stands, whether a
-// person intervened later and whether the PR may be resumed are separate
-// proofs; a nil error authorizes nothing.
 func ParseLegacyReviewPair(in LegacyReviewInput) (LegacyReview, error) {
 	h := in.History
 	head := strings.ToLower(h.HeadSHA)
@@ -281,7 +193,6 @@ func ParseLegacyReviewPair(in LegacyReviewInput) (LegacyReview, error) {
 		return LegacyReview{}, legacyRefuse(LegacyRefusedIncomplete, "no review comment precedes the escalation")
 	}
 
-	// Rounds: strictly consecutive from 1, each on its own head, one budget.
 	seenSHA := map[string]bool{}
 	for i, e := range reviews {
 		r := e.review
@@ -355,9 +266,6 @@ func ParseLegacyReviewPair(in LegacyReviewInput) (LegacyReview, error) {
 	}, nil
 }
 
-// legacyBodyProblem returns fixed wording for a body that must not be parsed at
-// all: oversized, not UTF-8 or holding control characters other than line feed
-// and tab (so no carriage return either).
 func legacyBodyProblem(body string) string {
 	switch {
 	case len(body) > legacyMaxBodyBytes:
@@ -373,8 +281,6 @@ func legacyBodyProblem(body string) string {
 	return ""
 }
 
-// sameLegacyBody reports whether got equals the canonical want, ignoring one
-// missing final line feed.
 func sameLegacyBody(got, want string) bool {
 	return got == want || got+"\n" == want
 }
@@ -392,9 +298,6 @@ func parseLegacyRounds(s string) (round, limit int, ok bool) {
 	return round, limit, true
 }
 
-// parseLegacyReview parses a body that starts with legacyReviewTitle and
-// returns a fixed-wording problem when it is not exactly what
-// formatReviewComment writes.
 func parseLegacyReview(body string) (legacyParsedReview, string) {
 	const bad = "is not an exact host review"
 	s := body
@@ -497,7 +400,6 @@ func parseLegacyReview(body string) (legacyParsedReview, string) {
 	return r, ""
 }
 
-// parseLegacyFinding parses "- **severity** `file:line` — comment".
 func parseLegacyFinding(line string) (runner.ReviewComment, bool) {
 	var f runner.ReviewComment
 	rest, ok := strings.CutPrefix(line, "- **")
@@ -524,7 +426,6 @@ func parseLegacyFinding(line string) (runner.ReviewComment, bool) {
 	return f, true
 }
 
-// parseLegacyEscalation parses an escalation of either template.
 func parseLegacyEscalation(body string) (legacyParsedEscalation, bool) {
 	s := body
 	if !strings.HasSuffix(s, "\n") {

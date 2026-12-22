@@ -16,16 +16,11 @@ import (
 
 const pushWarningReasonLeak = "git push origin"
 
-// pushProbe stands in for git.PushBranch on the fake GitHub: like the real one
-// it refuses a pinned head that is not the local one, and it reports what it
-// was asked to push.
 type pushProbe struct {
 	gh       *fakeGH
 	expected []string
-	// before runs first, with the 1-based call number.
-	before func(call int)
-	// after may replace the result of a push that was applied or refused.
-	after func(call int, head string, err error) (string, error)
+	before   func(call int)
+	after    func(call int, head string, err error) (string, error)
 }
 
 func (p *pushProbe) push(ctx context.Context, repo, workDir, branch, expected string, l *slog.Logger) (string, error) {
@@ -71,11 +66,6 @@ func wantPhase(t *testing.T, when string, rec store.ReviewRecord, phase store.Re
 	}
 }
 
-// TestReviewFixIsRecordedAroundDeveloperAndPush follows one fix: its start is
-// stored before the Developer runs, the verified local commit and the pending
-// push before git push, the confirmation after the exact success, and the next
-// round starts clean. The round's confirmed review comment stays in every
-// record, and the push is pinned to the recorded commit.
 func TestReviewFixIsRecordedAroundDeveloperAndPush(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	coder := successCoder()
@@ -120,10 +110,6 @@ func TestReviewFixIsRecordedAroundDeveloperAndPush(t *testing.T) {
 	rl.assertRetired(t)
 }
 
-// TestReviewFixTracksNothingAndReadsNothingExtraWithoutCheckpoint compares a
-// loop without a checkpoint with one that has it: the plain loop makes no extra
-// local read and pushes unpinned, as before; the recorded one adds exactly one
-// local read of the fix commit and pins the push to it.
 func TestReviewFixTracksNothingAndReadsNothingExtraWithoutCheckpoint(t *testing.T) {
 	results := func() []*runner.ReviewResult { return []*runner.ReviewResult{requestChanges(), approve()} }
 
@@ -157,15 +143,12 @@ func TestReviewFixTracksNothingAndReadsNothingExtraWithoutCheckpoint(t *testing.
 	}
 }
 
-// TestReviewFixPushRefusedWhenLocalHeadChanged moves the checkout between the
-// stored intent and the push. The pinned push refuses, is not repeated, and the
-// pending intent stays as evidence; the escalation is posted plain.
 func TestReviewFixPushRefusedWhenLocalHeadChanged(t *testing.T) {
 	rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder())
 	probe := probePushes(rl, w.gh)
 	probe.before = func(int) {
 		w.gh.mu.Lock()
-		w.gh.fixHead = publishedSHA(7) // a person committed on top of the fix
+		w.gh.fixHead = publishedSHA(7)
 		w.gh.mu.Unlock()
 	}
 
@@ -191,11 +174,6 @@ func TestReviewFixPushRefusedWhenLocalHeadChanged(t *testing.T) {
 	}
 }
 
-// TestReviewFixUnresolvedPushErrorStaysPendingAndIsNeverRepeated lets the push
-// land and then return an error that PushBranch did not resolve (a push it
-// reconciles itself returns the commit and confirms instead). The outcome is
-// ambiguous: the push is not repeated, the intent stays pending, and nothing
-// after it is recorded.
 func TestReviewFixUnresolvedPushErrorStaysPendingAndIsNeverRepeated(t *testing.T) {
 	rl, w := newMarkedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}, successCoder())
 	probe := probePushes(rl, w.gh)
@@ -222,10 +200,6 @@ func TestReviewFixUnresolvedPushErrorStaysPendingAndIsNeverRepeated(t *testing.T
 	}
 }
 
-// TestReviewFixPushThatNamesAnotherCommitStaysPending accepts a push result
-// only when it names the recorded commit: anything else is not a verified
-// success, so the effect stays pending and recording stops. The review itself
-// continues as it did before.
 func TestReviewFixPushThatNamesAnotherCommitStaysPending(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	rl, w := newMarkedLoop(t, 3, rev, successCoder())
@@ -257,13 +231,10 @@ func TestReviewFixPushThatNamesAnotherCommitStaysPending(t *testing.T) {
 	}
 }
 
-// TestReviewFixWithoutNewCommitRecordsNoPush covers a Developer that reports
-// success without committing: nothing can be pending, the push refuses as it
-// always did, and the fix start stays as the last record.
 func TestReviewFixWithoutNewCommitRecordsNoPush(t *testing.T) {
 	gh := &fakeGH{}
 	rl := newRecordedLoop(t, 3, &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}, successCoder(), gh)
-	rl.newCoder = func(int) runner.Coder { return successCoder() } // no local commit
+	rl.newCoder = func(int) runner.Coder { return successCoder() }
 	probe := probePushes(rl, gh)
 	probe.after = func(int, string, error) (string, error) {
 		return "", errors.New("branch has no new commits ahead of origin")
@@ -283,17 +254,13 @@ func TestReviewFixWithoutNewCommitRecordsNoPush(t *testing.T) {
 	}
 }
 
-// TestReviewFixPushStorageFailuresNeverChangeTheReview injects a lost record
-// store at the fix start, at the push intent and at the confirmation. The
-// review ends as without records, every failure warns once, the push is made at
-// most once and no later record is written.
 func TestReviewFixPushStorageFailuresNeverChangeTheReview(t *testing.T) {
 	const lockLost = "the repository ownership lock is no longer held"
 	for _, tc := range []struct {
 		name       string
 		inject     func(t *testing.T, rl *recordedLoop, coder *fakeCoder, probe *pushProbe)
-		wantPinned string // expected head of the push
-		wantReads  int    // extra local reads of the fix commit
+		wantPinned string
+		wantReads  int
 	}{
 		{
 			name: "fix start cannot be saved",
@@ -365,9 +332,6 @@ func TestReviewFixPushStorageFailuresNeverChangeTheReview(t *testing.T) {
 	}
 }
 
-// TestReviewFixCancellationKeepsEvidenceAndStaysQuiet cancels during the
-// Developer and during the push. Both end as canceled, make no further push, and
-// report no warning; the push canceled in flight leaves its intent pending.
 func TestReviewFixCancellationKeepsEvidenceAndStaysQuiet(t *testing.T) {
 	t.Run("during the Developer", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
@@ -409,9 +373,6 @@ func TestReviewFixCancellationKeepsEvidenceAndStaysQuiet(t *testing.T) {
 	})
 }
 
-// TestReviewFixQuotaPauseRecordsTheFixStartOnce interrupts the Developer by a
-// provider quota: the fix start stored before the first call is the only one,
-// and the resumed call and the push continue from it.
 func TestReviewFixQuotaPauseRecordsTheFixStartOnce(t *testing.T) {
 	gh := &fakeGH{}
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}

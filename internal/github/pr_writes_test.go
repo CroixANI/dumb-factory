@@ -11,8 +11,6 @@ import (
 	"testing"
 )
 
-// okGH answers every command successfully: gh label list returns a valid
-// empty JSON list and all other commands return no output.
 func okGH(args []string) (string, error) {
 	if hasSeq(args, "label", "list") {
 		return "[]", nil
@@ -339,8 +337,6 @@ func TestAddPRLabelPreparation(t *testing.T) {
 	})
 }
 
-// labelOwnerGH serves one client's labels only. A command naming another
-// client's repo, PR or label means state leaked between Clients.
 type labelOwnerGH struct {
 	repo string
 

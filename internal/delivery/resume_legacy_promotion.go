@@ -34,16 +34,10 @@ type heldPromotionGitHub interface {
 	RemovePRLabelOnce(context.Context, string, int, string) error
 }
 
-// PromoteLegacy completes the approved legacy-fix handoff under the caller's
-// explicit PR admission. It can also be the first call after a restart. It
-// requires durable approval confirmation by PublishReview and only retries
-// reads and local confirmation of an uncertain external write.
 func (a *ResumeEvidenceAuthorizer) PromoteLegacy(ctx context.Context) error {
 	return a.promoteHeld(ctx, true)
 }
 
-// PromoteRecordedHandoff completes the technical stop after PublishReview
-// durably confirms the fresh approval of the exact preserved fix.
 func (a *ResumeEvidenceAuthorizer) PromoteRecordedHandoff(ctx context.Context) error {
 	return a.promoteHeld(ctx, false)
 }
@@ -68,8 +62,6 @@ func (a *ResumeEvidenceAuthorizer) promoteHeld(ctx context.Context, legacy bool)
 	for {
 		rec := proof.record
 		revalidate := func() (heldPromotionProof, error) {
-			// The store holds ownership and this PR's revision during dispatch
-			// or retirement. The remote proof must not open the store.
 			return read(func(int) (store.ReviewRecord, error) { return rec, nil })
 		}
 		if p := rec.LegacyPromotion; p != nil && p.ReadyAt != nil {
@@ -163,10 +155,6 @@ func (a *ResumeEvidenceAuthorizer) readHeldPromotion(ctx context.Context, load f
 	return proof, nil
 }
 
-// Only an exact, durably journaled removal can explain a missing technical
-// label here. Reprove the original held decision on a copy reconstructed
-// from that evidence. DecideResume and the ordinary missing-hold gate keep
-// requiring the active label everywhere else.
 func proveHeldPromotion(in ResumeInput, events []github.PRPromotionEvent, legacy bool) (string, error) {
 	rec, ev := in.Record, in.Candidate.Evidence
 	if errors.Is(in.RecordErr, store.ErrReviewRecordMissing) {
@@ -191,8 +179,6 @@ func proveHeldPromotion(in ResumeInput, events []github.PRPromotionEvent, legacy
 	}
 	if timeline.removalID != "" {
 		if timeline.ready {
-			// Only read-only completion can accept a Ready PR and review
-			// requests GitHub issued after the proven transition.
 			if err := checkPromotedEligibility(in.Candidate, timeline.reviewRequestedAfterReady); err != nil {
 				return "", err
 			}
@@ -200,8 +186,6 @@ func proveHeldPromotion(in ResumeInput, events []github.PRPromotionEvent, legacy
 		} else if err := resumeGates(in.Candidate, ""); err != nil {
 			return "", err
 		}
-		// Reprove the original approval using a local copy. The real journal
-		// and current PR state are used to choose and guard the next effect.
 		in.Record.LegacyPromotion = nil
 		in.Candidate.Evidence.Draft = true
 		in.Candidate.Evidence.Labels = append(slices.Clone(ev.Labels), handoffPromotionLabel(rec))
@@ -223,8 +207,6 @@ func proveHeldPromotion(in ResumeInput, events []github.PRPromotionEvent, legacy
 	return timeline.removalID, nil
 }
 
-// The timeline proof has already required the current Ready state. Every
-// other gate still applies, except requests explained by the later timeline.
 func checkPromotedEligibility(c ResumeCandidate, requestedAfterReady bool) error {
 	for _, refusal := range CheckResumeEligibility(c).Refusals {
 		if refusal.Code != ResumeRefusedNotDraft && (refusal.Code != ResumeRefusedReviewRequested || !requestedAfterReady) {
@@ -298,7 +280,7 @@ func heldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, appro
 		}
 		switch {
 		case e.Type == "LabeledEvent" && e.ID == b.LabelEventID:
-			added = true // The original proof checks the ID, label, actor and timing.
+			added = true
 		case e.Type == "UnlabeledEvent" && p != nil && added && timeline.removalID == "" &&
 			strings.EqualFold(e.Label, handoffPromotionLabel(rec)) && e.Actor == ev.Viewer &&
 			!e.At.Before(approvalAt) && promotionWriteWindow(e.At, p.RemoveAt):
@@ -307,7 +289,6 @@ func heldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, appro
 			timeline.removalID != "" && !timeline.ready && e.Actor == ev.Viewer && promotionWriteWindow(e.At, *p.ReadyAt):
 			timeline.ready = true
 		case timeline.ready && e.Type == "ReviewRequestedEvent":
-			// CODEOWNERS requests can follow Ready in the same second.
 			timeline.reviewRequestedAfterReady = true
 		default:
 			return heldPromotionTimeline{}, resumeRefuse(ResumeRefusedHandoff, "the pull request timeline shows an intervening label, review or state change")
@@ -326,9 +307,6 @@ func heldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, appro
 	return timeline, nil
 }
 
-// Allow the same clock skew as comment reconciliation at both endpoints.
-// GitHub reports whole seconds, so include the second containing the lower
-// bound. The approval floor and server timeline order are checked separately.
 func promotionWriteWindow(at, started time.Time) bool {
 	from := started.Add(-github.PRWriteTimeTolerance).Truncate(time.Second)
 	to := started.Add(hostcmd.DefaultTimeout + github.PRWriteTimeTolerance)

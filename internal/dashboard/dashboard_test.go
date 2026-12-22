@@ -78,7 +78,6 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 	if strings.Contains(out, `href="javascript:`) {
 		t.Fatalf("unsafe PR URL rendered as a link")
 	}
-	// The page's own inline script is the only script element.
 	if n := strings.Count(out, "<script"); n != 1 {
 		t.Fatalf("script elements = %d, want 1", n)
 	}
@@ -124,7 +123,6 @@ func TestRenderIsOfflineAndSelfContained(t *testing.T) {
 			t.Fatalf("page references external assets (%s)", bad)
 		}
 	}
-	// The only remote URL is the PR link itself.
 	for _, m := range regexp.MustCompile(`https?://[^"<\s]+`).FindAllString(out, -1) {
 		if m != "https://github.com/o/r/pull/9" {
 			t.Fatalf("unexpected remote URL %q", m)
@@ -158,7 +156,6 @@ func TestRenderShowsTimesAsObserved(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	// One shared notice per provider, and no live countdown offline.
 	if n := strings.Count(out, `class="notice"`); n != 1 {
 		t.Errorf("notices = %d, want 1", n)
 	}
@@ -356,8 +353,6 @@ func TestStaticRendersProvidersAndCopiesInput(t *testing.T) {
 	}
 }
 
-// TestStaticWithWriter regenerates the page through the telemetry writer's
-// snapshot callback on transitions only.
 func TestStaticWithWriter(t *testing.T) {
 	st, err := store.Open(t.TempDir(), "owner", "repo")
 	if err != nil {

@@ -12,8 +12,6 @@ import (
 	"time"
 )
 
-// parseStream feeds raw through a lineSplitter into dec in small chunks and
-// validates the selected payload with parse, like runHarnessWith does.
 func parseStream[T any](dec streamDecoder, raw string, parse func([]byte) (T, error)) (T, error) {
 	return parseStreamWithLimit(dec, raw, parse, harnessLineLimit)
 }
@@ -36,7 +34,6 @@ func parseStreamWithLimit[T any](dec streamDecoder, raw string, parse func([]byt
 	return parse(payload)
 }
 
-// progressRecorder collects progress updates safely.
 type progressRecorder struct {
 	mu      sync.Mutex
 	updates []Progress
@@ -302,7 +299,7 @@ func TestProgressEmitterDeduplicates(t *testing.T) {
 		t.Fatalf("updates = %+v", rec.updates)
 	}
 	var nilEmitter *progressEmitter
-	nilEmitter.emit("x", 1) // must not panic
+	nilEmitter.emit("x", 1)
 }
 
 func TestSubprocessClaudeStreamProgressAndTranscript(t *testing.T) {
@@ -575,8 +572,6 @@ func TestOversizedReviewRecordAcrossWrites(t *testing.T) {
 			body = `"result":{"status":"SUCCESS",` + body + `}`
 		}
 		result := fmt.Sprintf(`{"%s":"result",%s}`, key, body)
-		// Nested and quoted discriminators are data. The real discriminator
-		// follows the oversized field and can straddle two writes.
 		prefix := `{"data":[{"type":"result","event":"result","text":"` + strings.Repeat(`x\",}`, 80) + `"}],`
 		big := prefix + strings.TrimPrefix(strings.Replace(result, "approve", "request_changes", 1), "{")
 		progress := prefix + fmt.Sprintf(`"%s":"message"}`, key)

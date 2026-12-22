@@ -25,8 +25,6 @@ type ordinaryRepairFixture struct {
 	dir  string
 }
 
-// newOrdinaryRepairFixture runs the real writer and gate on scripted merge
-// checks. Pushes land on the same local origin that ResumeStep will fetch.
 func newOrdinaryRepairFixture(t *testing.T, reviewer *fakeReviewer, developer *fakeCoder) *ordinaryRepairFixture {
 	t.Helper()
 	f := newResumeStepFixture(t)
@@ -151,7 +149,6 @@ func TestResumeReviewAfterOrdinaryRepair(t *testing.T) {
 				t.Fatalf("unexpected ordinary record %+v", before)
 			}
 
-			// Stop on quota after dispatch and authorize again from the store.
 			k.f.step.WaitProvider = nil
 			k.f.reviewer.errs = []error{quotaErr(time.Time{})}
 			k.f.reviewer.results = []*runner.ReviewResult{nil, requestChanges()}

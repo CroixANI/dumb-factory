@@ -40,8 +40,6 @@ func (w *issueWorker) ciCoder(logger *slog.Logger) func(int) runner.Coder {
 	}
 }
 
-// The existing PR registry serializes all owners, including idle reconciliation.
-// Reserve before a paid call or rerun. A crash can consume but never refund a slot.
 type ciBudget struct {
 	PR       string
 	Head     string

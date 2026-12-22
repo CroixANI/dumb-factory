@@ -126,8 +126,6 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 	if f.coder.calls() != 2 || f.reviewer.calls != 0 {
 		t.Fatalf("coder calls = %d, reviewer calls = %d", f.coder.calls(), f.reviewer.calls)
 	}
-	// A pending push remains unsettled to the standalone proof, and an
-	// otherwise identical ordinary intent cannot borrow the resume binding.
 	_, err = ProveTechnicalHandoff(HandoffInput{Candidate: in.Candidate, History: in.History, Record: &after, Label: automationStoppedLabel})
 	if !hasHandoffCode(err, HandoffRefusedRecord) {
 		t.Fatalf("standalone proof accepted a pending push: %v", err)
@@ -138,8 +136,6 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 	_, err = DecideResume(unbound)
 	wantAuthRefusal(t, err, ResumeRefusedHandoff)
 
-	// Only the fake GitHub read changes. A different head, even a plausible
-	// descendant, has no recorded intent.
 	gh.set(func(g *authGH) { g.head = decF })
 	_, _, err = authorize(decF)
 	wantAuthRefusal(t, err, ResumeRefusedForeign)
@@ -226,8 +222,6 @@ func TestResumeTechnicalFixFromOrdinaryWriter(t *testing.T) {
 		t.Fatal("a read changed the push intent")
 	}
 
-	// Simulate the recorded push landing, then stop after the checkpoint
-	// commits the next round and before the reviewer can be dispatched.
 	gitFixture(t, f.clone, "push", "-q", "origin", rsBranch)
 	f.head = res.FixSHA
 	next = confirmFixtureResumePush(t, f, a, next)

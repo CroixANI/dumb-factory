@@ -13,7 +13,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// prJSON describes a gh pr view response.
 type prJSON struct {
 	Number            int    `json:"number"`
 	URL               string `json:"url"`
@@ -41,8 +40,6 @@ func goodPR() prJSON {
 	return p
 }
 
-// prGH returns a fake gh that answers pr view with pr and fails on any
-// other command, so unexpected writes are visible.
 func prGH(t *testing.T, pr prJSON) *fakeRunner {
 	t.Helper()
 	raw, err := json.Marshal(pr)
@@ -57,7 +54,6 @@ func prGH(t *testing.T, pr prJSON) *fakeRunner {
 	}}
 }
 
-// assertNoWrites fails when git pushed or gh ran anything but pr view.
 func assertNoWrites(t *testing.T, gh, git *fakeRunner) {
 	t.Helper()
 	if p := pushCalls(git); len(p) != 0 {
@@ -166,8 +162,6 @@ func TestVerifyPublicationSuppliedPR(t *testing.T) {
 		}
 	})
 
-	// The full PR identity matrix is tested on github.Client.VerifyPR; these
-	// cases check that the runner refuses on that result and never writes.
 	mutate := map[string]func(*prJSON){
 		"non-draft review target": func(p *prJSON) { p.IsDraft = false },
 		"closed":                  func(p *prJSON) { p.State = "CLOSED" },
@@ -269,8 +263,6 @@ func TestPublishPRVerifiesCheckout(t *testing.T) {
 	}
 }
 
-// publicationGitFixture creates a real repository with one commit on feat/x and an
-// origin pointing at github.com/o/r (never contacted).
 func publicationGitFixture(t *testing.T) string {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {

@@ -101,8 +101,6 @@ func TestSubprocessCoderWritesRunLog(t *testing.T) {
 	t.Run("SuppressStderr=true", func(t *testing.T) { testSubprocessCoderRunLog(t, true) })
 }
 
-// testSubprocessCoderRunLog verifies that coder stderr and stdout land in the
-// run log file regardless of whether stderr is also streamed to the terminal.
 func testSubprocessCoderRunLog(t *testing.T, suppressStderr bool) {
 	t.Helper()
 	dir := t.TempDir()
@@ -190,7 +188,6 @@ func TestSubprocessCoderBuildArgsModelEffort(t *testing.T) {
 	})
 }
 
-// containsPair reports whether args contains flag immediately followed by value.
 func containsPair(args []string, flag, value string) bool {
 	for i := 0; i+1 < len(args); i++ {
 		if args[i] == flag && args[i+1] == value {
@@ -200,7 +197,6 @@ func containsPair(args []string, flag, value string) bool {
 	return false
 }
 
-// hasFlag reports whether args contains flag as a standalone argument.
 func hasFlag(args []string, flag string) bool {
 	for _, a := range args {
 		if a == flag {

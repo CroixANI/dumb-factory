@@ -119,7 +119,6 @@ func TestPreparedResumeSharesMergeMonitorRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The ordinary merge monitor holds this very entry, regardless of URL case.
 	watchedURL := strings.Replace(prepared.PRURL, "/o/r/", "/O/R/", 1)
 	if d.registry.acquire(watchedURL) == nil || !d.ResumeWatched(e.auth.target) || prepared.Reserve() {
 		t.Fatal("resume did not observe the ordinary monitor's PR claim")

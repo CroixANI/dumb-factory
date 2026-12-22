@@ -9,70 +9,38 @@ import (
 	"dumb-factory/internal/git"
 )
 
-// eligibilityPageSize bounds each connection of the eligibility read. A pull
-// request with more labels, pending review requests or latest reviews is
-// refused instead of truncated, so the caller never judges a prefix.
 const eligibilityPageSize = 100
 
-// PRReviewer is one pending review request: a user, bot, mannequin or team.
 type PRReviewer struct {
-	// Type is GitHub's account type (User, Bot, Mannequin or Team).
 	Type string
-	// Name is the login, or the slug of a team.
 	Name string
 }
 
-// PRReview is the latest review of one reviewer that holds an opinion.
 type PRReview struct {
-	// State is the upper-case review state as GitHub reports it, such as
-	// APPROVED, CHANGES_REQUESTED or DISMISSED.
 	State  string
 	Author PRActor
 }
 
-// PREligibilityEvidence is one complete read of everything about a pull
-// request that decides whether an explicit resume may touch it, except the
-// comment and label history (FetchPRHistory) and the issue claim
-// (VerifyPRIssueClaim). It states facts only. Unsafe values (a fork, a closed
-// pull request, a hold label, a conflict, unknown mergeability) are kept, so
-// the consumer can name them; a field GitHub did not supply is an error.
 type PREligibilityEvidence struct {
-	// Repo is the requested repository and URL the canonical pull request
-	// URL, which names Repo and Number.
-	Repo   string
-	URL    string
-	Number int
-	// Viewer is the authenticated gh account and Author the pull request
-	// author. Both carry GitHub's account type, because a bot and a user may
-	// share a login.
-	Viewer PRActor
-	Author PRActor
-	// State is OPEN, CLOSED or MERGED. Draft reports a Draft pull request.
-	State string
-	Draft bool
-	// BaseRef and HeadRef are the target and source branches and HeadSHA is
-	// the full lowercase head commit.
-	BaseSHA string
-	BaseRef string
-	HeadRef string
-	HeadSHA string
-	// CrossRepository is GitHub's fork flag. HeadRepo is the repository that
-	// holds HeadRef and is empty when GitHub no longer reports it, for
-	// example after the fork was deleted.
+	Repo            string
+	URL             string
+	Number          int
+	Viewer          PRActor
+	Author          PRActor
+	State           string
+	Draft           bool
+	BaseSHA         string
+	BaseRef         string
+	HeadRef         string
+	HeadSHA         string
 	CrossRepository bool
 	HeadRepo        string
-	// Mergeable is MergeableClean, MergeableConflicting or MergeableUnknown,
-	// upper-case; an unrecognized value is kept as reported.
-	Mergeable string
-	// Labels is every label name of the pull request, as reported.
-	Labels []string
-	// ReviewRequests are the pending review requests and Reviews the latest
-	// opinionated review (not a plain comment) of every reviewer.
-	ReviewRequests []PRReviewer
-	Reviews        []PRReview
+	Mergeable       string
+	Labels          []string
+	ReviewRequests  []PRReviewer
+	Reviews         []PRReview
 }
 
-// HasLabel reports whether the pull request carries label (case-insensitive).
 func (e PREligibilityEvidence) HasLabel(label string) bool {
 	for _, l := range e.Labels {
 		if strings.EqualFold(l, label) {
@@ -82,9 +50,6 @@ func (e PREligibilityEvidence) HasLabel(label string) bool {
 	return false
 }
 
-// eligibilityPRFields is the selection of one pull request that
-// FetchPREligibilityEvidence reads; the closing read of FetchPRClosingEvidence
-// selects the same fields, so both decode through decodeEligibility.
 const eligibilityPRFields = `number url state isDraft baseRefName baseRefOid headRefName headRefOid isCrossRepository
       headRepository { nameWithOwner }
       author { __typename login }
@@ -145,10 +110,8 @@ type eligibilityNode struct {
 	}] `json:"latestOpinionatedReviews"`
 }
 
-// eligibilityNodes returns every node of a single-page connection. The page
-// must say it is the last one and hold exactly totalCount nodes.
 func eligibilityNodes[T any](c *claimConn[T], what string) ([]T, error) {
-	total, err := c.total(what) // nil-safe, so it precedes the page checks
+	total, err := c.total(what)
 	if err != nil {
 		return nil, err
 	}
@@ -167,21 +130,6 @@ func eligibilityNodes[T any](c *claimConn[T], what string) ([]T, error) {
 	return c.Nodes, nil
 }
 
-// FetchPREligibilityEvidence reads, with one bounded gh call, the identity,
-// authorship, source, target, state, Draft flag, head, labels, mergeability,
-// pending review requests and latest reviews of pull request number in repo
-// ("owner/repo"), for the policy of a later explicit PR resume. It only reads
-// and decides nothing: it does not compare the head with an observed one,
-// parse comment text or judge any value.
-//
-// The result is all or nothing. A failed or undecodable read, a missing pull
-// request, viewer, author or required field, a pull request whose number or
-// URL names another one, a head that is not a commit, a connection that is
-// not a complete single page of at most 100 items (labels, review requests
-// and latest reviews), blank or repeated labels and cancellation return an
-// error wrapping ErrIncomplete, ErrInconsistent or the cause, and a zero
-// PREligibilityEvidence. Review and label state can still change after the
-// read, so a caller must revalidate before it writes.
 func (c *Client) FetchPREligibilityEvidence(ctx context.Context, repo string, number int) (PREligibilityEvidence, error) {
 	if err := validateRepo(repo); err != nil {
 		return PREligibilityEvidence{}, fmt.Errorf("fetch PR eligibility evidence: %w", err)

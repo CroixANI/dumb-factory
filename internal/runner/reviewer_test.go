@@ -79,7 +79,6 @@ func TestReviewerBuildInvocationClaude(t *testing.T) {
 		t.Errorf("ReadOnlyReviewerTools must not include write tools: %s", ReadOnlyReviewerTools)
 	}
 
-	// Without model/effort the flags are omitted.
 	inv, err = (&SubprocessReviewer{Provider: "claude", Binary: "/bin/my-claude"}).buildInvocation("/work")
 	if err != nil {
 		t.Fatalf("buildInvocation: %v", err)
@@ -162,7 +161,6 @@ func TestReviewerBuildInvocationCodex(t *testing.T) {
 		t.Errorf("schema is not valid JSON")
 	}
 
-	// Without model, --model is omitted and "-" stays last.
 	inv2, err := (&SubprocessReviewer{Provider: "codex"}).buildInvocation("/w")
 	if err != nil {
 		t.Fatalf("buildInvocation: %v", err)
@@ -315,8 +313,6 @@ func TestSubprocessReviewerCodexOutputFile(t *testing.T) {
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 	recordPath := filepath.Join(dir, "record.txt")
-	// The fake codex records its schema/output paths, verifies the schema file
-	// exists, consumes stdin, and writes the final review to the -o file.
 	script := writeFakeBinary(t, dir, "fake-codex.sh", `#!/bin/sh
 out=""
 schema=""

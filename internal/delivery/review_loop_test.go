@@ -17,7 +17,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// fakeReviewer returns scripted results per call.
 type fakeReviewer struct {
 	results []*runner.ReviewResult
 	errs    []error
@@ -43,7 +42,6 @@ func (f *fakeReviewer) Review(_ context.Context, prompt, _ string) (*runner.Revi
 	return f.results[i], nil
 }
 
-// fakeCoder returns a scripted result.
 type fakeCoder struct {
 	result  *runner.CoderResult
 	err     error
@@ -61,38 +59,30 @@ func (f *fakeCoder) Run(_ context.Context, prompt, _ string) (*runner.CoderResul
 	return f.result, f.err
 }
 
-// fakeGH records host-side PR actions.
 type fakeGH struct {
-	mu        sync.Mutex
-	comments  []string
-	readies   int
-	labels    []string
-	pushes    []string
-	pushRepos []string
-	readyErr  error
-	pushErr   error
-	pushHead  string
-	labelErr  error
-	actionLog []string
-	// verifies counts local checkout checks; headFn overrides the local
-	// head for a given call (0-based).
+	mu                      sync.Mutex
+	comments                []string
+	readies                 int
+	labels                  []string
+	pushes                  []string
+	pushRepos               []string
+	readyErr                error
+	pushErr                 error
+	pushHead                string
+	labelErr                error
+	actionLog               []string
 	verifies                int
 	headFn                  func(call int) (string, error)
 	initialHead, remoteHead string
-	// fixHead is the local commit the coder made and push has not published
-	// yet; the local checkout reports it as its head until a push succeeds.
-	fixHead string
+	fixHead                 string
 }
 
-// commitFix models the coder's local fix commit: the commit the next
-// successful push publishes.
 func (g *fakeGH) commitFix() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.fixHead = publishedSHA(len(g.pushes) + 1)
 }
 
-// fixCoder commits a fix locally after each successful run of the inner coder.
 type fixCoder struct {
 	inner runner.Coder
 	gh    *fakeGH
@@ -106,8 +96,6 @@ func (c fixCoder) Run(ctx context.Context, prompt, workDir string) (*runner.Code
 	return res, err
 }
 
-// publishedSHA returns a deterministic full commit id for the n-th published
-// head (0 = initial publication, 1 = first fix push, ...).
 func publishedSHA(n int) string {
 	return strings.Repeat(string(rune('a'+n)), 40)
 }
@@ -174,7 +162,6 @@ func (g *fakeGH) addLabel(_ context.Context, _, _, label string) error {
 	return g.labelErr
 }
 
-// addLabelIf attaches the label only if guard still passes, like github.AddPRLabelIf.
 func (g *fakeGH) addLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
 	if guard != nil {
 		if err := guard(ctx); err != nil {
@@ -281,8 +268,6 @@ func TestReviewLoopApproveFirstRound(t *testing.T) {
 	}
 }
 
-// TestReviewLoopCanceledDuringPush checks that shutdown while the fix push is
-// stalled reports cancellation and posts no escalation or label.
 func TestReviewLoopCanceledDuringPush(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	gh := &fakeGH{}
@@ -290,7 +275,7 @@ func TestReviewLoopCanceledDuringPush(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	l.push = func(ctx context.Context, _, _, _, _ string, _ *slog.Logger) (string, error) {
-		cancel() // shutdown arrives while git push is stalled
+		cancel()
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
@@ -383,7 +368,7 @@ func TestReviewLoopRequestChangesThenApprove(t *testing.T) {
 func TestReviewLoopMaxRoundsExhausted(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), requestChanges()}}
 	coder := successCoder()
-	gh := &fakeGH{labelErr: errors.New("label failed")} // best-effort: ignored
+	gh := &fakeGH{labelErr: errors.New("label failed")}
 	l := newTestLoop(t, 2, rev, coder, gh)
 
 	if got := l.run(context.Background()); got != reviewEscalated {
@@ -455,7 +440,6 @@ func TestReviewLoopOversizedConflictingVerdictKeepsDraft(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, nil, successCoder(), gh)
 	l.reviewerCfg.Provider = runner.ProviderClaude
-	// Pad a real request_changes record past the production 16 MiB bound.
 	script := `#!/bin/sh
 cat >/dev/null
 printf '{"type":"result","structured_output":{"verdict":"request_changes","summary":"%16777216s","comments":[]}}\n' changes
@@ -607,9 +591,6 @@ func TestEnabledReviewerBuildsLoop(t *testing.T) {
 	}
 }
 
-// TestReviewLoopFixOmittedBranchPushesVerifiedBranch checks that a fix coder
-// omitting the branch still pushes the verified branch to the configured
-// repository, and that a refused push escalates without readying the PR.
 func TestReviewLoopFixOmittedBranchPushesVerifiedBranch(t *testing.T) {
 	t.Run("omitted branch", func(t *testing.T) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
@@ -643,8 +624,6 @@ func TestReviewLoopFixOmittedBranchPushesVerifiedBranch(t *testing.T) {
 	})
 }
 
-// headSequence returns a headFn that answers the given results in order and
-// repeats the last one.
 func headSequence(results ...func() (string, error)) func(int) (string, error) {
 	return func(call int) (string, error) {
 		if call >= len(results) {
@@ -662,9 +641,6 @@ func headErr(msg string) func() (string, error) {
 	return func() (string, error) { return "", errors.New(msg) }
 }
 
-// TestReviewLoopBindsRoundsToPublishedSHA checks that each round comment
-// names the reviewed commit and that the second round reviews and promotes
-// the newly pushed SHA.
 func TestReviewLoopBindsRoundsToPublishedSHA(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	gh := &fakeGH{}
@@ -689,10 +665,6 @@ func TestReviewLoopBindsRoundsToPublishedSHA(t *testing.T) {
 	}
 }
 
-// TestReviewLoopWithholdsPromotionOnHeadChange covers external pushes, local
-// edits and failed head lookups before, during and after review. Each case
-// must leave the Draft unpromoted, escalate with a fixed public message and
-// keep the diagnostic in local logs only.
 func TestReviewLoopWithholdsPromotionOnHeadChange(t *testing.T) {
 	a, f := publishedSHA(0), strings.Repeat("f", 40)
 	tests := []struct {
@@ -856,7 +828,6 @@ func TestVerifyHeadRetryCancellation(t *testing.T) {
 	}
 }
 
-// pausedPR is a fake PR reader for revalidation after a quota pause.
 type pausedPR struct {
 	mu    sync.Mutex
 	reads int
@@ -870,15 +841,12 @@ func (p *pausedPR) read(_ context.Context, _, _ string) (github.PRSnapshot, erro
 	return p.snap(p.reads)
 }
 
-// openDraftAt returns a reader reporting the open Draft at sha.
 func openDraftAt(sha string) *pausedPR {
 	return &pausedPR{snap: func(int) (github.PRSnapshot, error) {
 		return draftSnapshot(sha), nil
 	}}
 }
 
-// enablePause makes l resume after quota pauses, recording the providers it
-// waited for.
 func enablePause(l *reviewLoop, pr *pausedPR) *[]string {
 	var waits []string
 	l.coderProvider = "claude"
@@ -895,10 +863,6 @@ func reviewQuota() error {
 	return &runner.QuotaError{Provider: "codex", Role: "reviewer", Reason: runner.QuotaReasonUsageLimit}
 }
 
-// TestReviewLoopResumesReviewWithoutConsumingRound checks that a quota
-// failure and a call skipped during the pause repeat only the review call in
-// the same round, after waiting and revalidating the published head, and
-// post exactly one review comment.
 func TestReviewLoopResumesReviewWithoutConsumingRound(t *testing.T) {
 	rev := &fakeReviewer{
 		results: []*runner.ReviewResult{nil, nil, approve()},
@@ -933,9 +897,6 @@ func TestReviewLoopResumesReviewWithoutConsumingRound(t *testing.T) {
 	}
 }
 
-// TestReviewLoopResumesFixKeepingFindingsAndRound checks that a fix coder
-// interrupted by a quota resumes with the same findings and a continuation
-// instruction, without consuming a round or repeating the review comment.
 func TestReviewLoopResumesFixKeepingFindingsAndRound(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	coder := &scriptedCoder{step: func(n int, _, _ string) (*runner.CoderResult, error) {
@@ -976,9 +937,6 @@ func TestReviewLoopResumesFixKeepingFindingsAndRound(t *testing.T) {
 	}
 }
 
-// TestReviewLoopQuotaWithoutWaitingNeverEscalates checks that without a
-// pause hook (--once) a quota failure stops the loop without any comment,
-// escalation or label.
 func TestReviewLoopQuotaWithoutWaitingNeverEscalates(t *testing.T) {
 	t.Run("review", func(t *testing.T) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
@@ -1005,14 +963,12 @@ func TestReviewLoopQuotaWithoutWaitingNeverEscalates(t *testing.T) {
 	})
 }
 
-// TestReviewLoopCanceledDuringQuotaPause checks that shutdown during the
-// pause ends the loop without another harness call or GitHub write.
 func TestReviewLoopCanceledDuringQuotaPause(t *testing.T) {
 	for _, step := range []string{"review", "fix"} {
 		t.Run(step, func(t *testing.T) {
 			rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
 			coder := &fakeCoder{err: quotaErr(time.Time{})}
-			wantComments := 1 // the round 1 review comment precedes the fix
+			wantComments := 1
 			if step == "review" {
 				rev = &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
 				wantComments = 0
@@ -1041,10 +997,6 @@ func TestReviewLoopCanceledDuringQuotaPause(t *testing.T) {
 	}
 }
 
-// TestReviewLoopRevalidatesPRAfterQuotaPause checks that an external head
-// change escalates to a human while merged and closed PRs stop silently, for
-// both an interrupted review and an interrupted fix, without repeating the
-// interrupted call.
 func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -1061,7 +1013,7 @@ func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 			t.Run(step+"/"+tc.name, func(t *testing.T) {
 				rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
 				coder := &fakeCoder{err: quotaErr(time.Time{})}
-				before := 1 // the round 1 review comment precedes the fix
+				before := 1
 				if step == "review" {
 					rev = &fakeReviewer{results: []*runner.ReviewResult{nil}, errs: []error{reviewQuota()}}
 					before = 0
@@ -1103,8 +1055,6 @@ func TestReviewLoopRevalidatesPRAfterQuotaPause(t *testing.T) {
 	}
 }
 
-// TestReviewLoopRetriesFailedRevalidation checks that a failed PR read after
-// the pause is retried instead of escalating or abandoning the round.
 func TestReviewLoopRetriesFailedRevalidation(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{nil, approve()}, errs: []error{reviewQuota()}}
 	gh := &fakeGH{}
@@ -1143,9 +1093,6 @@ func TestReviewLoopStopsWhenHeldDuringQuotaPause(t *testing.T) {
 	}
 }
 
-// resetClock is a runner.Clock whose time moves only through advance. Its
-// timers fire once the clock has been advanced (also timers created after
-// that), so a wait for the reset ends deterministically.
 type resetClock struct {
 	mu      sync.Mutex
 	now     time.Time
@@ -1159,7 +1106,6 @@ func (c *resetClock) Now() time.Time {
 	return c.now
 }
 
-// advance moves the clock to t and fires every pending and future timer.
 func (c *resetClock) advance(t time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1188,10 +1134,6 @@ type chanTimer chan time.Time
 func (t chanTimer) C() <-chan time.Time { return t }
 func (chanTimer) Stop() bool            { return true }
 
-// TestReviewLoopResumesThroughSharedPause runs the loop with the real gate
-// and coordinator: the reviewer's quota failure pauses the provider, the loop
-// waits for the reset, and the repeated review is the recovery probe that
-// lifts the pause.
 func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
 	clock := &resetClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
@@ -1213,8 +1155,6 @@ func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
 	done := make(chan reviewOutcome, 1)
 	go func() { done <- l.run(ctx) }()
 
-	// The quota failure pauses the provider until the reported reset; the
-	// loop waits without retrying until the controlled clock reaches it.
 	waitFor(t, "provider pause", func() bool { return pc.Status("claude").Paused })
 	select {
 	case got := <-done:
@@ -1234,9 +1174,6 @@ func TestReviewLoopResumesThroughSharedPause(t *testing.T) {
 	}
 }
 
-// TestReviewWorkResult checks how issueWorker.run maps every review outcome:
-// only an approval continues to the merge wait, and each pause outcome has
-// an explicit worker result.
 func TestReviewWorkResult(t *testing.T) {
 	cases := []struct {
 		name       string

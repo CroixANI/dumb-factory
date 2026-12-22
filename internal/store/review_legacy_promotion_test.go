@@ -42,7 +42,6 @@ func mustDispatchLegacyPromotion(t *testing.T, records *ReviewRecords, rec Revie
 	t.Helper()
 	var observed ReviewRecord
 	got, err := records.DispatchLegacyPromotion(context.Background(), rec, func() error { return nil }, func() {
-		// Read the file while the dispatch owns the same-PR lock.
 		var err error
 		observed, err = records.load(rec.PR)
 		if err != nil {
@@ -64,8 +63,6 @@ func TestLegacyPromotionJournalSurvivesBackwardClockCorrections(t *testing.T) {
 	owner, records := openRecords(t, root, "o", "r")
 	approval := savedLegacyPromotionApproval(t, records)
 
-	// Each intent samples the clock, then the store samples it again for
-	// UpdatedAt. A rollback between samples must preserve both real readings.
 	clock := time.Date(2026, 12, 20, 12, 0, 0, 750_000_000, time.UTC)
 	records.now = func() time.Time {
 		at := clock
@@ -92,8 +89,6 @@ func TestLegacyPromotionJournalSurvivesBackwardClockCorrections(t *testing.T) {
 	expectUnsent(approval)
 	expectUnsent(pending)
 
-	// A correction between effects may make the actual Ready time earlier
-	// than the removal time. Confirmation and revision still order the writes.
 	clock = removeAt.Add(-time.Minute)
 	removed := cloneReviewRecord(pending)
 	removed.LegacyPromotion.RemovalEventID = "LE_removed"
