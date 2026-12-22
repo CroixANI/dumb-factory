@@ -193,6 +193,7 @@ func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 }
 
 func TestResumePushReconcilesUncertainDispatch(t *testing.T) {
+	requireFullSuite(t)
 	for _, name := range []string{"failed before send", "lost reply", "canceled after send", "GitHub lag", "post-push hold", "confirm save failed"} {
 		t.Run(name, func(t *testing.T) {
 			k := newResumePushFixture(t, fixRow)
@@ -405,6 +406,7 @@ func TestRecordedHandoffPushCanRestartAfterFinalReadFails(t *testing.T) {
 }
 
 func TestResumePushRefusesChangedEvidenceBeforeDispatch(t *testing.T) {
+	requireFullSuite(t)
 	for _, name := range []string{"foreign fetch URL", "foreign push URL", "multiple push URLs", "wrong ref", "symbolic ref",
 		"diverged branch", "checked out branch", "non-fast-forward", "ignored hook", "unsupported hooks", "disabled hook", "new hold", "claim changed",
 		"branch changed", "mergeability unknown", "changed revision", "canceled"} {

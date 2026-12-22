@@ -40,3 +40,30 @@ Opening an issue or PR does not authorize an agent run. Maintainers reserve
 `agent:ready` for reviewed work. Follow the [code of conduct](CODE_OF_CONDUCT.md).
 Contributions are covered by [Apache-2.0](LICENSE) unless explicitly identified
 as third-party material with compatible terms.
+
+## CI and nightly tests
+
+Pull requests and pushes to `main` run `go test -short -race ./...`. New tests
+run by default. Keep the publication matrix, preserved push checks, recovery
+smoke tests and CI retry budget in this path. Use `requireFullSuite(t)` in
+individual delivery tests only for expensive integration scenarios. Avoid
+skipping shared fixtures. The full suite includes the legacy CLI recovery
+flow, extended restart and intervention cases, and real process delays.
+
+The two required checks remain `lint` and `test`. Formatting, lint, five
+cross-builds and cross-platform vet run alongside Linux vet and race tests.
+Windows and macOS also run the restricted PATH test on native runners.
+Trigger **CI** manually for all checks with the full suite. Tag and milestone
+releases require that same full workflow before publishing.
+
+**Nightly integration** runs `go test -race -count=1 ./...` on Linux at
+02:17 UTC daily. A scheduled test failure opens a `type:bug` issue with the
+commit, run link and up to 20 failing test names. Further failures are
+comments on the same open bot issue. Close it once the fix is verified.
+Manual runs, cancellations and setup failures do not open issues.
+
+For this repository's private queue the scheduled reporter applies
+`agent:ready` to a new incident. On public or internal repositories the
+maintainer must review the issue and apply the label personally. The reporter
+never restores a removed label. Only the reporting job can write issues.
+It does not check out the repository or run project code.

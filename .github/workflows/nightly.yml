@@ -1,0 +1,75 @@
+name: Nightly integration
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-integration-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    outputs:
+      failed_tests: ${{ steps.suite.outputs.failed_tests }}
+      test_outcome: ${{ steps.suite.outcome }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.27'
+          cache-dependency-path: |
+            go.mod
+            .github/workflows/ci.yml
+      - name: Full race and E2E suite
+        id: suite
+        shell: bash
+        run: |
+          log="$RUNNER_TEMP/nightly.log"
+          if ! go test -race -count=1 ./... 2>&1 | tee "$log"; then
+            names=$(sed -nE 's/^--- FAIL: (Test[A-Za-z0-9_]+) .*/\1/p' "$log" | sort -u | sed -n '1,20p' | paste -sd, -)
+            echo "failed_tests=${names:0:1024}" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+
+  report:
+    needs: integration
+    if: failure() && github.event_name == 'schedule' && needs.integration.outputs.test_outcome == 'failure'
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      # No checkout or raw test logs in the job with write access.
+      - name: Report one open incident
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_TESTS: ${{ needs.integration.outputs.failed_tests }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker='<!-- dumb-factory:nightly-integration -->'
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          failure="Full suite failed on $GITHUB_SHA. [View run]($run)"
+          failure+=" Failing tests: ${FAILED_TESTS:-see run log}."
+          issues="repos/$GITHUB_REPOSITORY/issues"
+          number=$(gh api --paginate --slurp "$issues?state=open&per_page=100" |
+            jq -r --arg marker "$marker" 'first(.[][] | select(.pull_request == null and .user.login == "github-actions[bot]" and ((.body // "") | startswith($marker))) | .number) // empty')
+          if [[ -n "$number" ]]; then
+            gh api "$issues/$number/comments" -f body="$failure" --silent
+            exit 0
+          fi
+          labels=(-F 'labels[]=type:bug')
+          if [[ "$VISIBILITY" == private ]]; then
+            labels+=(-F 'labels[]=agent:ready')
+          fi
+          body=$(printf '%s\n\n%s\n\n%s' "$marker" "$failure" \
+            'Reproduce with `go test -race -count=1 ./...`. Fix the cause, preserve coverage and verify the full suite. Report infrastructure blockers without weakening checks.')
+          gh api "$issues" -f title='Nightly integration tests failed' -f body="$body" "${labels[@]}" --silent

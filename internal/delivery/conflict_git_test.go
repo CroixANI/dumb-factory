@@ -204,6 +204,7 @@ func TestAdjacentTaskConflictArchiveBeforePublication(t *testing.T) {
 }
 
 func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
+	requireFullSuite(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("uses shell stubs")
 	}

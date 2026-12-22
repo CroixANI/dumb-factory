@@ -347,6 +347,7 @@ func TestPromoteLegacyRequiresDurablyConfirmedApproval(t *testing.T) {
 }
 
 func TestPromoteLegacyRefusesInterventionBeforeRemoval(t *testing.T) {
+	requireFullSuite(t)
 	for name, edit := range map[string]func(*authGH){
 		"hold replaced": func(g *authGH) { g.events[0].ID = "LE_replaced" },
 		"same label reapplied": func(g *authGH) {
@@ -453,6 +454,7 @@ func TestPromoteLegacyPreservesRecordReadErrors(t *testing.T) {
 }
 
 func TestPromoteLegacyRequiresExactRemovalEvidence(t *testing.T) {
+	requireFullSuite(t)
 	for _, mode := range []string{"no effect", "bare absence", "human removal", "stale removal", "reapplied", "replaced after confirmation"} {
 		t.Run(mode, func(t *testing.T) {
 			p := newLegacyPromotionFixture(t, true)
@@ -506,6 +508,7 @@ func TestPromoteLegacyRequiresExactRemovalEvidence(t *testing.T) {
 }
 
 func TestPromoteLegacyRefusesChangedStateAfterRemoval(t *testing.T) {
+	requireFullSuite(t)
 	for name, change := range map[string]func(*authGH){
 		"new human hold": func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) },
 		"late intervention": func(g *authGH) {
@@ -536,6 +539,7 @@ func TestPromoteLegacyRefusesChangedStateAfterRemoval(t *testing.T) {
 }
 
 func TestPromoteLegacyRequiresExactReadyReadback(t *testing.T) {
+	requireFullSuite(t)
 	for _, mode := range []string{"still Draft", "Ready without event", "human Ready", "returned to Draft",
 		"request before Ready in the same second", "request without an event", "new hold with subsequent request"} {
 		t.Run(mode, func(t *testing.T) {

@@ -395,6 +395,7 @@ func pushedReview(t *testing.T, state store.ReviewEffectState, budget int) *ckEn
 }
 
 func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
+	requireFullSuite(t)
 	for _, state := range []store.ReviewEffectState{store.ReviewEffectConfirmed, store.ReviewEffectPending} {
 		t.Run(string(state), func(t *testing.T) {
 			const budget = 2
@@ -459,6 +460,7 @@ func TestResumeCheckpointStartsAndFinishesTheNextReview(t *testing.T) {
 }
 
 func TestResumeCheckpointNextReviewStartFailureKeepsPushEvidence(t *testing.T) {
+	requireFullSuite(t)
 	boom := errors.New("save failed")
 	for _, name := range []string{"save failure", "stale revision", "canceled", "prior review edited", "next round escalated", "budget reduced"} {
 		t.Run(name, func(t *testing.T) {
@@ -518,6 +520,7 @@ func TestResumeCheckpointNextReviewStartFailureKeepsPushEvidence(t *testing.T) {
 }
 
 func TestResumeCheckpointNextReviewKeepsStartedRoundOnInterruption(t *testing.T) {
+	requireFullSuite(t)
 	for _, name := range []string{"result save fails", "head moves at result save", "canceled while waiting for quota"} {
 		t.Run(name, func(t *testing.T) {
 			k := pushedReview(t, store.ReviewEffectPending, 2)
@@ -703,6 +706,7 @@ func TestResumeCheckpointRowGuards(t *testing.T) {
 }
 
 func TestResumeCheckpointNeverOverwritesConcurrentChanges(t *testing.T) {
+	requireFullSuite(t)
 	touch := func(k *ckEnv) store.ReviewRecord {
 		rec := k.record()
 		saved, err := k.e.recs.Save(rec)
@@ -818,6 +822,7 @@ func (r *flakyRecords) Save(rec store.ReviewRecord) (store.ReviewRecord, error) 
 }
 
 func TestResumeCheckpointFailsClosedOnStoreErrors(t *testing.T) {
+	requireFullSuite(t)
 	boom := errors.New("disk on fire")
 	for name, tc := range map[string]struct {
 		row    func(*testing.T, string) ResumeInput
