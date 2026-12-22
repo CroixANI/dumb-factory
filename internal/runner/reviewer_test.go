@@ -6,9 +6,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/testcmd"
 )
 
 func TestReviewerEffectiveProvider(t *testing.T) {
@@ -251,32 +252,19 @@ func TestParseReviewOutput(t *testing.T) {
 	})
 }
 
-func writeFakeBinary(t *testing.T, dir, name, body string) string {
+func writeFakeBinary(t *testing.T, dir, name, mode string, data ...string) string {
 	t.Helper()
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
-		t.Fatalf("write fake binary: %v", err)
-	}
-	return path
+	return testcmd.Install(t, filepath.Join(dir, name), mode, data...)
 }
 
 func TestSubprocessReviewerEnvelopeAndRunLog(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := writeFakeBinary(t, dir, "fake-claude.sh", `#!/bin/sh
-prompt=$(cat)
-echo "reviewer stderr: $prompt" >&2
-cat <<'EOF'
-{"type":"result","subtype":"success","is_error":false,"duration_ms":70,"num_turns":3,"total_cost_usd":0.02,"session_id":"r1","structured_output":{"verdict":"approve","summary":"looks good","comments":[{"file":"main.go","line":1,"severity":"suggestion","comment":"nit"}]}}
-EOF
-`)
+	binaryPath := writeFakeBinary(t, dir, "fake-claude", "reviewer-log")
 
 	r := &SubprocessReviewer{
 		Provider:       "claude",
-		Binary:         script,
+		Binary:         binaryPath,
 		LogDir:         logDir,
 		RunLabel:       "review-issue-42-round-1",
 		SuppressStderr: true,
@@ -307,34 +295,14 @@ EOF
 }
 
 func TestSubprocessReviewerCodexOutputFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 	recordPath := filepath.Join(dir, "record.txt")
-	script := writeFakeBinary(t, dir, "fake-codex.sh", `#!/bin/sh
-out=""
-schema=""
-workdir=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift ;;
-    --output-schema) schema="$2"; shift ;;
-    -C) workdir="$2"; shift ;;
-  esac
-  shift
-done
-[ -s "$schema" ] || { echo "schema missing" >&2; exit 3; }
-cat >/dev/null
-printf '%s\n%s\n%s\n' "$schema" "$out" "$workdir" > "`+recordPath+`"
-echo "codex progress chatter"
-printf '%s' '{"verdict":"request_changes","summary":"fix bug","comments":[{"file":"x.go","line":5,"severity":"blocker","comment":"nil deref"}]}' > "$out"
-`)
+	binaryPath := writeFakeBinary(t, dir, "fake-codex", "codex-reviewer")
 
 	r := &SubprocessReviewer{
 		Provider:       "codex",
-		Binary:         script,
+		Binary:         binaryPath,
 		LogDir:         logDir,
 		RunLabel:       "review-issue-9-round-2",
 		SuppressStderr: true,
@@ -373,15 +341,10 @@ printf '%s' '{"verdict":"request_changes","summary":"fix bug","comments":[{"file
 }
 
 func TestSubprocessReviewerCodexRequiresOutputFile(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "fake-codex.sh", `#!/bin/sh
-cat >/dev/null
-echo '{"verdict":"approve","summary":"stdout only","comments":[]}'
-`)
-	r := &SubprocessReviewer{Provider: "codex", Binary: script, SuppressStderr: true}
+	binaryPath := writeFakeBinary(t, dir, "fake-codex", "stdout-only")
+
+	r := &SubprocessReviewer{Provider: "codex", Binary: binaryPath, SuppressStderr: true}
 	res, err := r.Review(context.Background(), "review", dir)
 	if err == nil || !strings.Contains(err.Error(), "missing final output file") {
 		t.Fatalf("stdout must not stand in for the output file: res=%+v err=%v", res, err)
@@ -389,17 +352,11 @@ echo '{"verdict":"approve","summary":"stdout only","comments":[]}'
 }
 
 func TestSubprocessReviewerNonZeroExit(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := writeFakeBinary(t, dir, "fake-agy.sh", `#!/bin/sh
-cat >/dev/null
-echo "unknown flag --mode" >&2
-exit 2
-`)
-	r := &SubprocessReviewer{Provider: "agy", Binary: script, LogDir: logDir, RunLabel: "review", SuppressStderr: true}
+	binaryPath := writeFakeBinary(t, dir, "fake-agy", "diagnostic", "unknown flag --mode", "2")
+
+	r := &SubprocessReviewer{Provider: "agy", Binary: binaryPath, LogDir: logDir, RunLabel: "review", SuppressStderr: true}
 	if _, err := r.Review(context.Background(), "review", dir); err == nil {
 		t.Fatal("expected error on non-zero exit")
 	}
@@ -417,26 +374,12 @@ exit 2
 }
 
 func TestAgyReviewPromptArgument(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires POSIX shell")
-	}
 	dir := t.TempDir()
 	const prompt = "--private-marker 'quoted' $HOME\nsecond line"
-	script := writeFakeBinary(t, dir, "agy", `#!/bin/sh
-set -eu
-[ -z "$(cat)" ] || exit 2
-count=0
-for arg do
- case "$arg" in
- -p) exit 2 ;;
- -p=*) count=$((count+1)); printf '%s' "${arg#-p=}" > received ;;
- esac
-done
-[ "$count" = 1 ] || exit 2
-echo '{"status":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}'
-`)
+	t.Setenv("FIXTURE_PAYLOAD", `{"status":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
+	binaryPath := writeFakeBinary(t, dir, "agy", "agy-prompt")
 	var debug strings.Builder
-	r := &SubprocessReviewer{Binary: script, LogDir: dir, Model: "model", Effort: "high", Logger: slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug}))}
+	r := &SubprocessReviewer{Binary: binaryPath, LogDir: dir, Model: "model", Effort: "high", Logger: slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	res, err := r.Review(context.Background(), prompt, dir)
 	if err != nil {
 		t.Fatal(err)

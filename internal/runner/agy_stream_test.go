@@ -16,20 +16,10 @@ import (
 )
 
 func TestLargeAgyReview(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires POSIX shell")
-	}
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "agy", `#!/bin/sh
-set -eu
-printf '%s\n' "$@" > args
-cat > input
-echo '{"event":"init"}'
-echo '{"event":"message","verdict":"request_changes"}'
-echo '{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}'
-`)
+	binaryPath := writeFakeBinary(t, dir, "agy", "agy-stream-review")
 	prompt := "marker-secret\n" + strings.Repeat("diff + строка\n", 12000) + "end-marker"
-	r := SubprocessReviewer{Provider: "antigravity", Binary: script, Model: "model", Effort: "high", LogDir: dir, SuppressStderr: true}
+	r := SubprocessReviewer{Provider: "antigravity", Binary: binaryPath, Model: "model", Effort: "high", LogDir: dir, SuppressStderr: true}
 	res, err := r.Review(context.Background(), prompt, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -125,9 +115,6 @@ func TestAgyHeadlessArgvBoundary(t *testing.T) {
 }
 
 func TestAgyHeadlessFailureBaseline(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake CLI requires POSIX shell")
-	}
 	dir := t.TempDir()
 	prompt := strings.Repeat("x", agyInlineLimit()+1)
 	r := SubprocessReviewer{Provider: "agy", Binary: filepath.Join(dir, "absent"), LogDir: dir, SuppressStderr: true}
@@ -137,7 +124,7 @@ func TestAgyHeadlessFailureBaseline(t *testing.T) {
 		t.Fatalf("expected spawn failure, got %v", err)
 	}
 
-	r.Binary = writeFakeBinary(t, dir, "stdin", "#!/bin/sh\ncat >/dev/null\n")
+	r.Binary = writeFakeBinary(t, dir, "stdin", "drain")
 	readErr := errors.New("fixture stdin read failed")
 	r.execution.command = func(ctx context.Context, inv *harnessInvocation, input, dir string) *exec.Cmd {
 		cmd := harnessCommand(ctx, inv, input, dir)
@@ -158,7 +145,7 @@ func TestAgyHeadlessFailureBaseline(t *testing.T) {
 		{"context", "model context window exceeded", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r.Binary = writeFakeBinary(t, dir, tc.name, fmt.Sprintf("#!/bin/sh\ncat >/dev/null\necho '%s' >&2\nexit %d\n", tc.diagnostic, tc.code))
+			r.Binary = writeFakeBinary(t, dir, tc.name, "diagnostic", tc.diagnostic, fmt.Sprint(tc.code))
 			r.RunLabel = tc.name
 			_, err := r.Review(context.Background(), prompt, dir)
 			var exit *exec.ExitError

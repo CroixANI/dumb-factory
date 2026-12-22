@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,7 +21,7 @@ func TestCoderProviderResolution(t *testing.T) {
 	}{
 		{"empty defaults to claude", "", "", ProviderClaude},
 		{"legacy custom binary keeps claude", "", "/usr/local/bin/my-coder", ProviderClaude},
-		{"legacy fake script keeps claude", "", "/tmp/fake-coder.sh", ProviderClaude},
+		{"custom executable keeps claude", "", "/tmp/fake-coder.custom", ProviderClaude},
 		{"inferred agy binary", "", "/opt/bin/agy", ProviderAntigravity},
 		{"inferred codex binary", "", "codex.exe", ProviderCodex},
 		{"explicit agy alias", "agy", "", ProviderAntigravity},
@@ -201,13 +201,10 @@ func TestCoderStrictSchemaRequiresAllKeys(t *testing.T) {
 }
 
 func TestSubprocessCoderUnsupportedProviderDoesNotSpawn(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	marker := filepath.Join(dir, "spawned")
-	script := writeFakeBinary(t, dir, "fake.sh", "#!/bin/sh\ntouch \""+marker+"\"\n")
-	_, err := (&SubprocessCoder{Provider: "gpt-cli", Binary: script, SuppressStderr: true}).Run(context.Background(), "p", dir)
+	binaryPath := writeFakeBinary(t, dir, "fake", "touch", marker)
+	_, err := (&SubprocessCoder{Provider: "gpt-cli", Binary: binaryPath, SuppressStderr: true}).Run(context.Background(), "p", dir)
 	if err == nil || !strings.Contains(err.Error(), `unsupported coder provider "gpt-cli"`) {
 		t.Fatalf("expected unsupported provider error, got %v", err)
 	}
@@ -217,24 +214,10 @@ func TestSubprocessCoderUnsupportedProviderDoesNotSpawn(t *testing.T) {
 }
 
 func TestSubprocessCoderAntigravityFakeBinary(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args.txt")
-	script := writeFakeBinary(t, dir, "fake-agy.sh", `#!/bin/sh
-for arg do
- case "$arg" in
- -p=*) ;;
- *) printf '%s\n' "$arg" >> "`+argsFile+`" ;;
- esac
-done
-echo "agy stderr chatter" >&2
-cat <<'EOF'
-{"status":"success","type":"result","subtype":"success","is_error":false,"num_turns":4,"structured_output":{"status":"success","prUrl":null,"branch":"feat/issue-7-x","summary":"implemented"}}
-EOF
-`)
-	c := &SubprocessCoder{Provider: "agy", Binary: script, Model: "gem", Effort: "high", LogDir: filepath.Join(dir, "logs"), RunLabel: "issue-7", SuppressStderr: true}
+	binaryPath := writeFakeBinary(t, dir, "fake-agy", "agy-coder")
+	c := &SubprocessCoder{Provider: "agy", Binary: binaryPath, Model: "gem", Effort: "high", LogDir: filepath.Join(dir, "logs"), RunLabel: "issue-7", SuppressStderr: true}
 	res, err := c.Run(context.Background(), "implement #7", dir)
 	if err != nil {
 		t.Fatalf("Run: %v", err)
@@ -260,28 +243,7 @@ EOF
 	}
 }
 
-func strictAgyScript(payload string) string {
-	return `#!/bin/sh
-set -eu
-[ -z "$(cat)" ] || exit 2
-count=0
-for arg do
- case "$arg" in
- -p) exit 2 ;;
- -p=*) count=$((count+1)); printf '%s' "${arg#-p=}" > received ;;
- esac
-done
-[ "$count" = 1 ] || exit 2
-cat <<'EOF'
-` + payload + `
-EOF
-`
-}
-
 func TestAgyPromptArgumentBothRoles(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires POSIX shell")
-	}
 	const prompt = "--private-marker 'single' \"double\" $HOME `id` ; | & -p=x\nsecond line\n\tthird -- line ü"
 	roles := []struct {
 		name    string
@@ -316,7 +278,8 @@ func TestAgyPromptArgumentBothRoles(t *testing.T) {
 	for _, role := range roles {
 		t.Run(role.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin := writeFakeBinary(t, dir, "agy", strictAgyScript(role.payload))
+			t.Setenv("FIXTURE_PAYLOAD", role.payload)
+			bin := writeFakeBinary(t, dir, "agy", "agy-prompt")
 			var debug strings.Builder
 			logger := slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			logFile, err := role.run(bin, dir, logger)
@@ -342,18 +305,10 @@ func TestAgyPromptArgumentBothRoles(t *testing.T) {
 }
 
 func TestClaudeAndCodexKeepPromptOnStdin(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires POSIX shell")
-	}
 	const prompt = "line one\n-p=not-an-arg 'q'"
 	dir := t.TempDir()
-	bin := writeFakeBinary(t, dir, "claude", `#!/bin/sh
-for arg do
- case "$arg" in -p=*) exit 2 ;; esac
-done
-cat > received
-echo '{"type":"result","is_error":false,"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}'
-`)
+	bin := writeFakeBinary(t, dir, "claude", "receive")
+
 	if _, err := (&SubprocessCoder{Binary: bin, SuppressStderr: true}).Run(context.Background(), prompt, dir); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -369,34 +324,7 @@ echo '{"type":"result","is_error":false,"structured_output":{"status":"success",
 	}
 }
 
-func fakeCodexScript(recordPath, payload string, toStdout bool) string {
-	write := `printf '%s' '` + payload + `' > "$out"`
-	if toStdout {
-		write = `echo '` + payload + `'`
-	}
-	return `#!/bin/sh
-out=""
-schema=""
-sandbox=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift ;;
-    --output-schema) schema="$2"; shift ;;
-    -s) sandbox="$2"; shift ;;
-  esac
-  shift
-done
-[ -s "$schema" ] || { echo "schema missing" >&2; exit 3; }
-cat >/dev/null
-printf '%s\n%s\n' "$schema" "$sandbox" > "` + recordPath + `"
-echo "codex chatter"
-` + write + "\n"
-}
-
 func TestSubprocessCoderCodexOutputFileAndCleanup(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	cases := []struct {
 		name     string
 		payload  string
@@ -411,8 +339,10 @@ func TestSubprocessCoderCodexOutputFileAndCleanup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			record := filepath.Join(dir, "record.txt")
-			script := writeFakeBinary(t, dir, "fake-codex.sh", fakeCodexScript(record, tc.payload, tc.toStdout))
-			c := &SubprocessCoder{Provider: "codex", Binary: script, SuppressStderr: true}
+			t.Setenv("FIXTURE_PAYLOAD", tc.payload)
+			t.Setenv("FIXTURE_STDOUT", strconv.FormatBool(tc.toStdout))
+			binaryPath := writeFakeBinary(t, dir, "fake-codex", "codex-coder")
+			c := &SubprocessCoder{Provider: "codex", Binary: binaryPath, SuppressStderr: true}
 			res, err := c.Run(context.Background(), "implement", dir)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -614,9 +544,6 @@ func TestCodexOptionalSettings(t *testing.T) {
 }
 
 func TestCodexHostCommitRequiresExplicitSuccess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("uses POSIX shell")
-	}
 	for _, tc := range []struct {
 		name, payload         string
 		wantCommit, wantError bool
@@ -628,9 +555,11 @@ func TestCodexHostCommitRequiresExplicitSuccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			script := writeFakeBinary(t, dir, "codex", fakeCodexScript(filepath.Join(dir, "record"), tc.payload, false))
+			t.Setenv("FIXTURE_PAYLOAD", tc.payload)
+			t.Setenv("FIXTURE_STDOUT", "false")
+			binaryPath := writeFakeBinary(t, dir, "codex", "codex-coder")
 			calls := 0
-			c := &SubprocessCoder{Provider: "codex", Binary: script, BeginEdits: func(context.Context, string) (string, func(context.Context, []string) error, error) {
+			c := &SubprocessCoder{Provider: "codex", Binary: binaryPath, BeginEdits: func(context.Context, string) (string, func(context.Context, []string) error, error) {
 				return "work/1", func(_ context.Context, files []string) error {
 					calls++
 					if len(files) != 1 || files[0] != "a.go" {

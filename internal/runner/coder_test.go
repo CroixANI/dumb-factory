@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
@@ -94,9 +93,6 @@ func TestParseCoderOutput(t *testing.T) {
 }
 
 func TestSubprocessCoderWritesRunLog(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	t.Run("SuppressStderr=false", func(t *testing.T) { testSubprocessCoderRunLog(t, false) })
 	t.Run("SuppressStderr=true", func(t *testing.T) { testSubprocessCoderRunLog(t, true) })
 }
@@ -105,19 +101,10 @@ func testSubprocessCoderRunLog(t *testing.T, suppressStderr bool) {
 	t.Helper()
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := filepath.Join(dir, "fake-coder.sh")
-	body := `#!/bin/sh
-echo "stderr diagnostic line" >&2
-cat <<'EOF'
-{"type":"result","subtype":"success","is_error":false,"duration_ms":50,"num_turns":2,"total_cost_usd":0.01,"session_id":"s1","structured_output":{"status":"success","prUrl":"https://github.com/o/r/pull/42","branch":"feat/test","summary":"all good"}}
-EOF
-`
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
-		t.Fatalf("write fake coder script: %v", err)
-	}
+	binaryPath := writeFakeBinary(t, dir, "fake-coder", "coder-log")
 
 	coder := &SubprocessCoder{
-		Binary:         script,
+		Binary:         binaryPath,
 		LogDir:         logDir,
 		RunLabel:       "issue-42",
 		SuppressStderr: suppressStderr,

@@ -16,22 +16,6 @@ import (
 
 const reviewApproveJSON = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`
 
-func raceScript(payload, goFile, pidFile string, child bool) string {
-	spawn := ""
-	if child {
-		spawn = fmt.Sprintf("sleep 30 &\necho $! > '%s'\n", pidFile)
-	}
-	return fmt.Sprintf(`#!/bin/sh
-cat >/dev/null
-echo '{"type":"system","subtype":"init"}'
-%swhile [ ! -e '%s' ]; do sleep 0.02; done
-cat <<'EOF'
-%s
-EOF
-exit 0
-`, spawn, goFile, payload)
-}
-
 func harnessCommandWithShortWait(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
 	cmd := harnessCommand(ctx, inv, prompt, workDir)
 	cmd.WaitDelay = 200 * time.Millisecond
@@ -47,7 +31,6 @@ func successfulCancelCommand(goFile string) harnessCommandFactory {
 }
 
 func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testing.T) {
-	skipWithoutShell(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
 	for _, role := range []string{"coder", "reviewer"} {
@@ -66,10 +49,14 @@ func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testin
 					case role == "reviewer":
 						payload = reviewApproveJSON
 					}
-					binary := writeFakeBinary(t, dir, "fake.sh", raceScript(payload, goFile, pidFile, child))
+					writeHarnessData(t, dir, "result", payload+"\n")
+					if child {
+						writeHarnessData(t, dir, "with-child", "")
+					}
+					binary := writeFakeBinary(t, dir, "fake", "cancel-drain")
 					t.Cleanup(func() {
 						if pid, err := os.ReadFile(pidFile); err == nil {
-							_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()
+							killFixtureChild(pid)
 						}
 					})
 
@@ -99,15 +86,12 @@ func TestSubprocessHarnessProvesAProcessThatNeverStarted(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()
 	notExecutable := filepath.Join(dir, "not-executable")
-	if err := os.WriteFile(notExecutable, []byte("#!/bin/sh\n"), 0o600); err != nil {
+	if err := os.WriteFile(notExecutable, []byte("not executable"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	canceled, cancel := context.WithCancel(context.Background())
 	cancel()
-	crash := ""
-	if _, err := exec.LookPath("sh"); err == nil {
-		crash = writeFakeBinary(t, dir, "crash.sh", "#!/bin/sh\nexit 7\n")
-	}
+	crash := writeFakeBinary(t, dir, "crash", "fail")
 
 	for _, role := range []string{"coder", "reviewer"} {
 		for _, tc := range []struct {
@@ -122,9 +106,7 @@ func TestSubprocessHarnessProvesAProcessThatNeverStarted(t *testing.T) {
 			{"a context that ended first", filepath.Join(dir, "missing"), canceled, false},
 		} {
 			t.Run(role+"/"+tc.name, func(t *testing.T) {
-				if tc.binary == "" {
-					t.Skip("needs a shell")
-				}
+
 				var err error
 				if role == "coder" {
 					_, err = (&SubprocessCoder{Provider: ProviderClaude, Binary: tc.binary, Logger: logger, SuppressStderr: true}).Run(tc.ctx, "prompt", dir)

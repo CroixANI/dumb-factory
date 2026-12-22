@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 const resumeCLIHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -125,7 +126,7 @@ func TestResumeCLIOwnershipAndObservationFailures(t *testing.T) {
 			dir := writeResumeCLIFixtures(t)
 			switch tc.name {
 			case "lock error":
-				writeResumeCLIFile(t, dir, "dumb-factory", "", 0600)
+				writeCLIFile(t, dir, "dumb-factory", "", 0600)
 			case "no mailbox":
 				holdResumeCLILock(t, dir)
 			}
@@ -164,7 +165,7 @@ func TestResumeCLIMailbox(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := writeResumeCLIFixtures(t)
-			writeResumeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
+			writeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
 			lock := holdResumeCLILock(t, dir)
 			mb, err := lock.StartResumeMailbox()
 			if err != nil {
@@ -234,7 +235,7 @@ func TestResumeCLIMailbox(t *testing.T) {
 
 func TestResumeCLIStandaloneRequiresReviewerBeforeResources(t *testing.T) {
 	dir := writeResumeCLIFixtures(t)
-	writeResumeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
+	writeCLIFile(t, dir, "config.json", `{"repo":"o/r","coder":"claude"}`, 0600)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	cmd := onceCLICommand(ctx, dir, "", "resume", "--pr=42")
@@ -295,47 +296,17 @@ func TestResumeCLIStandaloneCancellation(t *testing.T) {
 func writeResumeCLIFixtures(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and XDG paths")
+		t.Skip("requires Linux XDG paths")
 	}
 	dir := t.TempDir()
-	writeResumeCLIFile(t, dir, "config.json", `{"repo":"o/r","workflow_skill":"skill.md","coder":"claude","reviewer":"claude","slots":3,"auto_close_features":true,"auto_close_milestone":true,"auto_archive_openspec":true}`, 0600)
-	writeResumeCLIFile(t, dir, "git", `#!/bin/sh
-if [ "$1" = -C ]; then shift 2; fi
-printf 'git %s\n' "$*" >> "$EVENTS"
-case "$*" in
- "rev-parse --show-toplevel") pwd ;;
- "remote get-url --all origin")
-   if [ "$BATCH" = "wrong checkout" ]; then echo https://github.com/o/other.git; else echo https://github.com/o/r.git; fi ;;
- "remote get-url --push --all origin") echo https://github.com/o/r.git ;;
- *) exit 99 ;;
-esac
-`, 0700)
-	writeResumeCLIFile(t, dir, "gh", `#!/bin/sh
-case "$1 $2 $3 $4 $5 $6" in
- "pr view 42 --repo o/r --json")
-   printf 'gh observe 42\n' >> "$EVENTS"
-   url=https://github.com/o/r/pull/42
-   head=`+resumeCLIHead+`
-   case "$BATCH" in
-    "foreign PR") url=https://github.com/o/other/pull/42 ;;
-    "short SHA") head=aaaaaaaa ;;
-   esac
-   printf '{"number":42,"url":"%s","state":"OPEN","headRefOid":"%s"}\n' "$url" "$head" ;;
- "api graphql "*)
-   if [ "$BATCH" = "block eligibility" ]; then
-     printf 'gh eligibility\n' >> "$EVENTS"
-     printf 'ready\n' > "$READY"
-     exec /bin/cat "$BLOCK"
-   fi
-   exit 99 ;;
- *) printf 'unexpected gh %s\n' "$*" >> "$EVENTS"; exit 99 ;;
-esac
-`, 0700)
-	writeResumeCLIFile(t, dir, "claude", "#!/bin/sh\nprintf 'harness\\n' >> \"$EVENTS\"\nexit 99\n", 0700)
+	writeCLIFile(t, dir, "config.json", `{"repo":"o/r","workflow_skill":"skill.md","coder":"claude","reviewer":"claude","slots":3,"auto_close_features":true,"auto_close_milestone":true,"auto_archive_openspec":true}`, 0600)
+	testcmd.Install(t, filepath.Join(dir, "git"), "resume-git")
+	testcmd.Install(t, filepath.Join(dir, "gh"), "resume-gh")
+	testcmd.Install(t, filepath.Join(dir, "claude"), "resume-claude")
 	return dir
 }
 
-func writeResumeCLIFile(t *testing.T, dir, name, body string, perm os.FileMode) {
+func writeCLIFile(t *testing.T, dir, name, body string, perm os.FileMode) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, name), []byte(body), perm); err != nil {
 		t.Fatal(err)

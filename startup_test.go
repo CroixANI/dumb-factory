@@ -14,11 +14,12 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestStartupRepositoryIdentity(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("uses Linux state/cache paths and shell stubs")
+		t.Skip("uses Linux state/cache paths")
 	}
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -84,29 +85,9 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 			}
 
 			writeFixture(t, dir, "config.json", `{"repo":"o/r","coder":"claude","log_dir":"logs","auto_close_milestone":true}`)
-			writeStartupStub(t, dir, "git", `
-if [ "$1" = -C ]; then dir=$2; shift 2; else dir=$PWD; fi
-printf '%s\n' "git $*" >> "$STARTUP_CALLS"
-case "$*" in
-  "rev-parse --show-toplevel") ;;
-  "remote get-url --all origin"|"remote get-url --push --all origin"|"worktree prune")
-    if [ ! "$dir" -ef "$STARTUP_ROOT" ]; then
-      echo "unexpected git directory: $dir" >> "$STARTUP_CALLS"
-      exit 1
-    fi ;;
-  *) exit 1 ;;
-esac
-exec "$STARTUP_GIT" -C "$dir" "$@"
-`)
-			writeStartupStub(t, dir, "gh", `
-printf '%s\n' "gh $1 $2" >> "$STARTUP_CALLS"
-case "$1 $2" in
-  "api graphql") echo '{"data":{"repository":{"visibility":"PRIVATE","nameWithOwner":"o/r","pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}' ;;
-  "api repos/o/r/"*) echo '[]' ;;
-  *) exit 1 ;;
-esac
-`)
-			writeStartupStub(t, dir, "claude", `echo claude >> "$STARTUP_CALLS"; exit 1`)
+			testcmd.Install(t, filepath.Join(dir, "git"), "startup-git")
+			testcmd.Install(t, filepath.Join(dir, "gh"), "startup-gh")
+			testcmd.Install(t, filepath.Join(dir, "claude"), "startup-claude")
 			state, cache := t.TempDir(), t.TempDir()
 			callsPath := filepath.Join(dir, "calls")
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -185,13 +166,6 @@ func startupGitEnv(ceiling string) []string {
 	)
 }
 
-func writeStartupStub(t *testing.T, dir, name, script string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestStartupHelperProcess(t *testing.T) {
 	cfgPath := os.Getenv("STARTUP_CONFIG")
 	if cfgPath == "" {
@@ -225,20 +199,15 @@ func TestStartupRepositoryCheckCanceled(t *testing.T) {
 
 func TestStartupSignalDuringRepositoryVerification(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("uses Linux signals and shell stubs")
+		t.Skip("uses Linux signals")
 	}
 	dir := t.TempDir()
 	state, cache := t.TempDir(), t.TempDir()
 	callsPath := filepath.Join(dir, "calls")
 	writeFixture(t, dir, "config.json", `{"repo":"o/r","coder":"claude","log_dir":"logs"}`)
-	writeStartupStub(t, dir, "git", `
-echo "git $*" >> "$STARTUP_CALLS"
-[ "$PPID" = "$STARTUP_HELPER_PID" ] || exit 1
-kill -TERM "$PPID" || exit 1
-exec /bin/sleep 5
-`)
-	writeStartupStub(t, dir, "gh", `echo gh >> "$STARTUP_CALLS"; exit 1`)
-	writeStartupStub(t, dir, "claude", `echo claude >> "$STARTUP_CALLS"; exit 1`)
+	testcmd.Install(t, filepath.Join(dir, "git"), "startup-term")
+	testcmd.Install(t, filepath.Join(dir, "gh"), "startup-unexpected")
+	testcmd.Install(t, filepath.Join(dir, "claude"), "startup-claude")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$")

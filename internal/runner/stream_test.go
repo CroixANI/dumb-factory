@@ -303,12 +303,11 @@ func TestProgressEmitterDeduplicates(t *testing.T) {
 }
 
 func TestSubprocessClaudeStreamProgressAndTranscript(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := writeFakeBinary(t, dir, "claude", "#!/bin/sh\nprintf '%s\\n' \"$@\" > args\ncat >/dev/null\ncat <<'EOF'\n"+claudeStream+"EOF\n")
+	binaryPath := writeFakeBinary(t, dir, "claude", "claude-stream", claudeStream)
 	rec := &progressRecorder{}
-	c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "issue-1", SuppressStderr: true, OnProgress: rec.record}
+	c := &SubprocessCoder{Binary: binaryPath, LogDir: logDir, RunLabel: "issue-1", SuppressStderr: true, OnProgress: rec.record}
 	res, err := c.Run(context.Background(), "prompt", dir)
 	if err != nil {
 		t.Fatal(err)
@@ -332,15 +331,10 @@ func TestSubprocessClaudeStreamProgressAndTranscript(t *testing.T) {
 }
 
 func TestSubprocessReviewerClaudeMalformedTerminalKeepsTranscript(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := writeFakeBinary(t, dir, "claude", `#!/bin/sh
-cat >/dev/null
-echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"marker-progress"}]}}'
-echo '{"type":"result","is_error":false,"structured_output":{"verdict":"approve"'
-`)
-	r := &SubprocessReviewer{Binary: script, LogDir: logDir, SuppressStderr: true}
+	binaryPath := writeFakeBinary(t, dir, "claude", "malformed-review")
+	r := &SubprocessReviewer{Binary: binaryPath, LogDir: logDir, SuppressStderr: true}
 	if _, err := r.Review(context.Background(), "p", dir); err == nil {
 		t.Fatal("malformed terminal result must fail")
 	}
@@ -355,18 +349,11 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"approve"
 }
 
 func TestSubprocessAgyCoderLargeStdinStream(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "agy", `#!/bin/sh
-set -eu
-printf '%s\n' "$@" > args
-cat > input
-echo '{"event":"init"}'
-echo '{"event":"result","result":{"status":"SUCCESS","usage":{"output_tokens":5},"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}}'
-`)
+	binaryPath := writeFakeBinary(t, dir, "agy", "agy-stream-coder")
 	prompt := "marker-secret\n" + strings.Repeat("issue body line\n", 10000)
 	rec := &progressRecorder{}
-	c := &SubprocessCoder{Provider: "agy", Binary: script, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
+	c := &SubprocessCoder{Provider: "agy", Binary: binaryPath, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
 	res, err := c.Run(context.Background(), prompt, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -393,7 +380,6 @@ echo '{"event":"result","result":{"status":"SUCCESS","usage":{"output_tokens":5}
 }
 
 func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
-	skipWithoutShell(t)
 	cases := []struct {
 		name, events, file, wantErr string
 	}{
@@ -406,28 +392,11 @@ func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			write := ""
-			if tc.file != "" {
-				write = "printf '%s' '" + tc.file + "' > \"$out\"\n"
-			}
-			script := writeFakeBinary(t, dir, "codex", `#!/bin/sh
-out=""
-json=no
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift ;;
-    --json) json=yes ;;
-  esac
-  shift
-done
-[ "$json" = yes ] || exit 4
-cat >/dev/null
-cat <<'EOF'
-`+tc.events+`
-EOF
-`+write)
+			t.Setenv("FIXTURE_EVENTS", tc.events)
+			t.Setenv("FIXTURE_OUTPUT", tc.file)
+			binaryPath := writeFakeBinary(t, dir, "codex", "codex-stream")
 			rec := &progressRecorder{}
-			r := &SubprocessReviewer{Provider: "codex", Binary: script, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
+			r := &SubprocessReviewer{Provider: "codex", Binary: binaryPath, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
 			res, err := r.Review(context.Background(), "p", dir)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -454,21 +423,9 @@ EOF
 }
 
 func TestRunHarnessLargeStreamsUseIndependentLimits(t *testing.T) {
-	skipWithoutShell(t)
-
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "claude", `#!/bin/sh
-cat >/dev/null
-head -c 2000 /dev/zero | tr '\0' 'x'
-echo
-i=0
-while [ $i -lt 500 ]; do
-  echo '{"type":"assistant","message":{"id":"m'$i'","content":[{"type":"tool_use","name":"Read"}]}}'
-  i=$((i+1))
-done
-echo 'first stderr line, followed by final diagnostics' >&2
-echo '`+coderSuccessJSON+`'
-`)
+	writeHarnessData(t, dir, "success.json", coderSuccessJSON+"\n")
+	binaryPath := writeFakeBinary(t, dir, "claude", "large-streams")
 	for _, tc := range []struct {
 		name        string
 		limits      harnessLimits
@@ -480,7 +437,7 @@ echo '`+coderSuccessJSON+`'
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &progressRecorder{}
-			inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+			inv := &harnessInvocation{provider: ProviderClaude, binary: binaryPath}
 			opts := harnessOptions{role: "coder", logDir: t.TempDir(), suppressStderr: true, progress: rec.record,
 				execution: harnessExecution{limits: tc.limits}}
 			t.Parallel()
@@ -518,17 +475,12 @@ echo '`+coderSuccessJSON+`'
 }
 
 func TestRunHarnessPartialLimitsPreserveStreamDecoding(t *testing.T) {
-	skipWithoutShell(t)
-
 	const progress = `{"type":"system","subtype":"init"}` + "\n"
 	const stdout = progress + coderSuccessJSON + "\n"
 	const stderr = "first diagnostic\nlast diagnostic\n"
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "claude", `#!/bin/sh
-cat >/dev/null
-printf '%s' '`+stdout+`'
-printf '%s' '`+stderr+`' >&2
-`)
+	binaryPath := writeFakeBinary(t, dir, "claude", "streams", stdout, stderr)
+
 	for _, tc := range []struct {
 		name   string
 		limits harnessLimits
@@ -543,7 +495,7 @@ printf '%s' '`+stderr+`' >&2
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rec := &progressRecorder{}
-			inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+			inv := &harnessInvocation{provider: ProviderClaude, binary: binaryPath}
 			opts := harnessOptions{role: "coder", suppressStderr: true, progress: rec.record,
 				execution: harnessExecution{limits: tc.limits}}
 			run := runHarness(context.Background(), inv, "p", dir, opts)

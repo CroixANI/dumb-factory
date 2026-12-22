@@ -17,13 +17,6 @@ import (
 	"time"
 )
 
-func skipWithoutShell(t *testing.T) {
-	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
-}
-
 const coderSuccessJSON = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/x","summary":"done"}}`
 
 func TestReserveTranscriptSameLabelAndSecond(t *testing.T) {
@@ -84,24 +77,20 @@ func TestReserveTranscriptSameLabelAndSecond(t *testing.T) {
 }
 
 func TestConcurrentCodersSameLabelKeepSeparateTranscripts(t *testing.T) {
-	skipWithoutShell(t)
 	logDir := filepath.Join(t.TempDir(), "logs")
 
 	const n = 4
 	var wg sync.WaitGroup
 	results := make([]*CoderResult, n)
 	errs := make([]error, n)
-	scripts := make([]string, n)
-	for i := range scripts {
-		scripts[i] = writeFakeBinary(t, t.TempDir(), "fake-claude.sh", fmt.Sprintf(`#!/bin/sh
-cat >/dev/null
-echo "marker-repo-%d" >&2
-echo '%s'
-`, i, coderSuccessJSON))
+	binaries := make([]string, n)
+	for i := range binaries {
+		binaries[i] = writeFakeBinary(t, t.TempDir(), "fake-claude", "marker", fmt.Sprint(i))
+
 	}
-	for i, script := range scripts {
-		repo := filepath.Dir(script)
-		c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "issue-5", SuppressStderr: true}
+	for i, binaryPath := range binaries {
+		repo := filepath.Dir(binaryPath)
+		c := &SubprocessCoder{Binary: binaryPath, LogDir: logDir, RunLabel: "issue-5", SuppressStderr: true}
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
@@ -147,24 +136,15 @@ echo '%s'
 }
 
 func TestRunHarnessLargeOutputStaysBounded(t *testing.T) {
-	skipWithoutShell(t)
 	limits := harnessLimits{output: 4096, diagnostic: 512, line: harnessLineLimit}
 	execution := harnessExecution{limits: limits}
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 
 	t.Run("large stderr with valid stdout", func(t *testing.T) {
-		script := writeFakeBinary(t, dir, "noisy-stderr.sh", `#!/bin/sh
-cat >/dev/null
-i=0
-while [ $i -lt 2000 ]; do
-  echo "stderr line $i padded with text to make the stream large enough........" >&2
-  i=$((i+1))
-done
-echo "final stderr marker" >&2
-echo '`+coderSuccessJSON+`'
-`)
-		c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "big-stderr", SuppressStderr: true, execution: execution}
+		writeHarnessData(t, dir, "success.json", coderSuccessJSON+"\n")
+		binaryPath := writeFakeBinary(t, dir, "noisy-stderr", "noisy-stderr")
+		c := &SubprocessCoder{Binary: binaryPath, LogDir: logDir, RunLabel: "big-stderr", SuppressStderr: true, execution: execution}
 		res, err := c.Run(context.Background(), "p", dir)
 		if err != nil {
 			t.Fatalf("Run: %v", err)
@@ -180,17 +160,8 @@ echo '`+coderSuccessJSON+`'
 	})
 
 	t.Run("stderr tail and stdout prefix are capped", func(t *testing.T) {
-		script := writeFakeBinary(t, dir, "noisy-both.sh", `#!/bin/sh
-cat >/dev/null
-i=0
-while [ $i -lt 2000 ]; do
-  echo "stdout record $i ........................................................"
-  echo "stderr record $i" >&2
-  i=$((i+1))
-done
-echo "last stderr" >&2
-`)
-		inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+		binaryPath := writeFakeBinary(t, dir, "noisy-both", "noisy-both")
+		inv := &harnessInvocation{provider: ProviderClaude, binary: binaryPath}
 		run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "coder", label: "big-both", logDir: logDir, suppressStderr: true, execution: execution})
 		_, parseErr := parseHarnessOutput(run, ParseCoderOutput)
 		path := run.finish(parseErr)
@@ -221,11 +192,9 @@ echo "last stderr" >&2
 
 	t.Run("oversized codex output file", func(t *testing.T) {
 		outPath := filepath.Join(dir, "codex-out.json")
-		script := writeFakeBinary(t, dir, "big-out.sh", `#!/bin/sh
-cat >/dev/null
-head -c 10000 /dev/zero | tr '\0' 'x' > "$1"
-`)
-		inv := &harnessInvocation{provider: ProviderCodex, binary: script, args: []string{outPath}, outPath: outPath}
+		binaryPath := writeFakeBinary(t, dir, "big-out", "big-out")
+
+		inv := &harnessInvocation{provider: ProviderCodex, binary: binaryPath, args: []string{outPath}, outPath: outPath}
 		run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "reviewer", suppressStderr: true, execution: execution})
 		_, parseErr := parseHarnessOutput(run, ParseReviewOutput)
 		run.finish(parseErr)
@@ -270,17 +239,9 @@ func (w *partialWriter) Close() error {
 }
 
 func TestRunHarnessKeepsDrainingAfterTranscriptFailure(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "chatty.sh", `#!/bin/sh
-cat >/dev/null
-i=0
-while [ $i -lt 5000 ]; do
-  echo "progress $i ................................................................" >&2
-  i=$((i+1))
-done
-echo '`+coderSuccessJSON+`'
-`)
+	binaryPath := writeFakeBinary(t, dir, "chatty", "chatty")
+
 	w := &partialWriter{limit: 1000}
 	tr := &transcript{path: filepath.Join(dir, "fake.log"), w: w, closer: w, atLineStart: true}
 	var logs bytes.Buffer
@@ -288,7 +249,7 @@ echo '`+coderSuccessJSON+`'
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+	inv := &harnessInvocation{provider: ProviderClaude, binary: binaryPath}
 	run := runHarnessWith(ctx, inv, "p", dir, harnessOptions{role: "coder", suppressStderr: true, logger: logger}, tr)
 	res, parseErr := parseHarnessOutput(run, ParseCoderOutput)
 	path := run.finish(parseErr)
@@ -374,17 +335,11 @@ func TestTranscriptSectionMarkers(t *testing.T) {
 }
 
 func TestRunHarnessCancellationReleasesResources(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 	started := filepath.Join(dir, "started")
-	script := writeFakeBinary(t, dir, "slow.sh", `#!/bin/sh
-cat >/dev/null
-echo "before cancel"
-echo "stderr before cancel" >&2
-touch "`+started+`"
-exec sleep 60
-`)
+	binaryPath := writeFakeBinary(t, dir, "slow", "slow")
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go func() {
@@ -400,7 +355,7 @@ exec sleep 60
 	}()
 
 	begin := time.Now()
-	inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+	inv := &harnessInvocation{provider: ProviderClaude, binary: binaryPath}
 	run := runHarness(ctx, inv, "p", dir, harnessOptions{role: "coder", label: "cancel", logDir: logDir, suppressStderr: true})
 	_, parseErr := parseHarnessOutput(run, ParseCoderOutput)
 	path := run.finish(parseErr)
@@ -426,18 +381,15 @@ exec sleep 60
 }
 
 func TestSubprocessCoderLogDirFailureIsNonFatal(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
 	blocked := filepath.Join(dir, "not-a-dir")
 	if err := os.WriteFile(blocked, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	script := writeFakeBinary(t, dir, "fake.sh", `#!/bin/sh
-cat >/dev/null
-echo '`+coderSuccessJSON+`'
-`)
+	binaryPath := writeFakeBinary(t, dir, "fake", "success")
+
 	var logs bytes.Buffer
-	c := &SubprocessCoder{Binary: script, LogDir: filepath.Join(blocked, "logs"), SuppressStderr: true,
+	c := &SubprocessCoder{Binary: binaryPath, LogDir: filepath.Join(blocked, "logs"), SuppressStderr: true,
 		Logger: slog.New(slog.NewTextHandler(&logs, nil))}
 	res, err := c.Run(context.Background(), "p", dir)
 	if err != nil {

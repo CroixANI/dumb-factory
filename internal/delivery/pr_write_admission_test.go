@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestPublishedPRAdmission(t *testing.T) {
@@ -113,19 +113,6 @@ func TestRecoveredConflictRevalidatesAfterPreparingWorkspace(t *testing.T) {
 }
 
 func TestIssueMonitorRevalidatesConflictReports(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh requires /bin/sh")
-	}
-	const script = `#!/bin/sh
-set -eu
-case "$1 $2" in
-  "pr comment") printf 'comment\n' >> "$FACTORY_REPORT_WRITES" ;;
-  "label list") printf '[]\n' ;;
-  "label create") ;;
-  "pr edit") printf 'label\n' >> "$FACTORY_REPORT_WRITES" ;;
-  *) exit 1 ;;
-esac
-`
 	for _, tc := range []struct {
 		name           string
 		incomplete     bool
@@ -140,9 +127,7 @@ esac
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			testcmd.Install(t, filepath.Join(dir, "gh"), "conflict-report-gh")
 			writes := filepath.Join(dir, "writes")
 			t.Setenv("PATH", dir)
 			t.Setenv("FACTORY_REPORT_WRITES", writes)

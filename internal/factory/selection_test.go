@@ -7,15 +7,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/testcmd"
 )
 
 type fakeSource struct {
@@ -312,26 +311,9 @@ func TestSelectIssuesCallOrder(t *testing.T) {
 }
 
 func TestGitHubIssuesSelection(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh is a shell script")
-	}
 	dir := t.TempDir()
-	const script = `#!/bin/sh
-case "$*" in
- "api repos/o/r/issues?"*) echo '[{"number":3,"state":"open"},{"number":2,"state":"open"},{"number":1,"state":"open","body":"Blocked by #2"}]' ;;
- *blockedBy*) echo '{"data":{"repository":{"issue":{"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}' ;;
- *timelineItems*)
-  case "$*" in
-   *number=2*) echo '{"data":{"repository":{"issue":{"number":2,"state":"OPEN","timelineItems":{"totalCount":0}}}}}' ;;
-   *number=3*) echo '{"data":{"repository":{"issue":{"number":3,"state":"OPEN","timelineItems":{"totalCount":4}}}}}' ;;
-   *) exit 1 ;;
-  esac ;;
- *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+
+	testcmd.Install(t, filepath.Join(dir, "gh"), "selection-gh")
 	t.Setenv("PATH", dir)
 	got, err := SelectIssues(context.Background(), GitHubIssues{Owner: "o", Repo: "r"},
 		SelectOptions{Repo: "o/r", Logger: quietLogger(), Merged: map[int]int{3: 4}}, 3)

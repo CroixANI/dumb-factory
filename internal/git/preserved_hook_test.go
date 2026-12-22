@@ -12,9 +12,11 @@ import (
 
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestMain(m *testing.M) {
+	testcmd.Dispatch(runGitFixture)
 	if code, hook := RunPreservedPushHook(); hook {
 		os.Exit(code)
 	}

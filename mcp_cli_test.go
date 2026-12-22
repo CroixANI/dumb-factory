@@ -16,11 +16,12 @@ import (
 	"time"
 
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestMCPChild(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("uses Linux state paths and shell stubs")
+		t.Skip("uses Linux state paths")
 	}
 	bin := filepath.Join(t.TempDir(), "dumb-factory")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
@@ -35,7 +36,7 @@ func TestMCPChild(t *testing.T) {
 	}
 	defer func() { _ = lock.Release() }()
 	for _, name := range []string{"git", "gh", "claude"} {
-		writeStartupStub(t, cwd, name, "echo called >> calls; exit 1")
+		testcmd.Install(t, filepath.Join(cwd, name), "record", "calls", "called")
 	}
 	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
 	const call = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"submit_review","arguments":{"verdict":"approve","summary":"first","comments":[]}}}`

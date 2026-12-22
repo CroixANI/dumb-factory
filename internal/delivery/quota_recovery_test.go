@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +14,7 @@ import (
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
 
 const (
@@ -125,60 +125,10 @@ type fakeHarness struct {
 
 func newFakeHarness(t *testing.T) *fakeHarness {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("fake harness requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	h := &fakeHarness{t: t, dir: dir, binary: filepath.Join(dir, "claude")}
-	script := fmt.Sprintf(`#!/bin/sh
-S=%q
-prompt=$(cat)
-role=$(printf '%%s' "$prompt" | sed -n 's/.*ROLE=\([a-z]*\).*/\1/p' | head -n 1)
-case "$prompt" in
-*"Resuming after a provider quota pause"*) kind=resume ;;
-*) kind=fresh ;;
-esac
-echo "$role $kind" >> "$S/calls"
-echo "stderr: %s" >&2
-set -- $(cat "$S/mode")
-mode=$1
-reset=$2
-case "$mode" in
-barrier-limit)
-  touch "$S/started.$$"
-  n=0
-  while [ "$(ls "$S" | grep -c '^started\.')" -lt 2 ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done
-  ;;
-hold-limit|hold-ok)
-  touch "$S/held.$$"
-  n=0
-  while [ ! -f "$S/release" ] && [ $n -lt 200 ]; do sleep 0.05; n=$((n+1)); done
-  ;;
-esac
-case "$mode" in
-barrier-limit|hold-limit)
-  cat <<EOF
-{"type":"system","subtype":"init","session_id":"REDACTED"}
-{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"internal note %s"}]}}
-{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":$reset,"rateLimitType":"five_hour"}}
-%s
-EOF
-  exit 1
-  ;;
-esac
-if [ "$role" = review ]; then
-  cat <<'EOF'
-{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"r1","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}
-EOF
-else
-  cat <<'EOF'
-{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"c1","structured_output":{"status":"success","prUrl":null,"branch":"feat/x","summary":"done"}}
-EOF
-fi
-`, dir, secretDiagnostic, secretDiagnostic, limitEnvelope)
-	if err := os.WriteFile(h.binary, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+
+	h.binary = testcmd.Install(t, h.binary, "quota-recovery")
 	return h
 }
 
@@ -249,10 +199,7 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 	h := newFakeHarness(t)
 	decoys := t.TempDir()
 	for _, name := range []string{"agy", "codex"} {
-		body := "#!/bin/sh\ntouch " + filepath.Join(decoys, name+".ran") + "\n"
-		if err := os.WriteFile(filepath.Join(decoys, name), []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		testcmd.Install(t, filepath.Join(decoys, name), "touch", filepath.Join(decoys, name+".ran"))
 	}
 	t.Setenv("PATH", decoys+string(os.PathListSeparator)+os.Getenv("PATH"))
 

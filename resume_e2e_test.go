@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
@@ -24,7 +25,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		t.Skip("full CLI recovery runs nightly and before release")
 	}
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and isolated XDG state")
+		t.Skip("requires Linux isolated XDG state")
 	}
 	t.Run("running owner", func(t *testing.T) {
 		f := newResumeE2E(t)
@@ -73,7 +74,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 			t.Fatalf("startup resumed the Draft without operator intent: %v", calls)
 		}
 
-		writeResumeCLIFile(t, f.dir, "hold-ready-response", "", 0o600)
+		writeCLIFile(t, f.dir, "hold-ready-response", "", 0o600)
 		foreground := f.start("foreground", "resume", "--pr", "116")
 		f.waitForFix()
 		f.assertLockHeld()
@@ -161,21 +162,11 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 		t.Fatal(err)
 	}
 	for name, role := range map[string]string{"gh": "gh", "fake-developer": "developer", "fake-reviewer": "reviewer"} {
-		writeResumeCLIFile(t, bin, name, "#!/bin/sh\nexec \"$DF_TEST_BINARY\" -test.run=^TestResumeE2EExecutable$ -- "+role+" \"$@\"\n", 0o700)
+		testcmd.Install(t, filepath.Join(bin, name), "resume-peer", role)
 	}
-	writeResumeCLIFile(t, dir, "local-ssh", `#!/bin/sh
-set -eu
-test "$#" = 2 && test "$1" = git@github.com
-case "$2" in
- "git-upload-pack 'o/r.git'") exec git upload-pack "$DF_RESUME_E2E/remote.git" ;;
- "git-receive-pack 'o/r.git'")
-    printf 'push\n' >> "$DF_RESUME_E2E/push-attempts"
-    exec git receive-pack "$DF_RESUME_E2E/remote.git" ;;
- *) exit 99 ;;
-esac
-`, 0o700)
-	writeResumeCLIFile(t, remote, "hooks/post-receive", "#!/bin/sh\nexec /bin/cat >> \"$DF_RESUME_E2E/pushed-refs\"\n", 0o700)
-	writeResumeCLIFile(t, dir, "config.json", `{
+	testcmd.Install(t, filepath.Join(dir, "local-ssh"), "local-ssh")
+	testcmd.Install(t, filepath.Join(remote, "hooks", "post-receive"), "post-receive")
+	writeCLIFile(t, dir, "config.json", `{
   "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":60,
   "coder":{"provider":"claude","binary":"fake-developer"},
   "reviewer":{"provider":"claude","binary":"fake-reviewer","skill":"review.md","max_rounds":3}
@@ -186,7 +177,7 @@ esac
 	}
 	f.binary = testBinary
 	f.env = []string{
-		helperRunEnv + "=1", resumeE2EEnv + "=" + dir, "DF_TEST_BINARY=" + testBinary,
+		helperRunEnv + "=1", resumeE2EEnv + "=" + dir,
 		"PATH=" + bin, "XDG_STATE_HOME=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_DATA_HOME=" + dir,
 		"TMPDIR=" + dir,
 		"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_COUNT=0",
@@ -364,7 +355,7 @@ func (f *resumeE2E) waitForFix() {
 
 func (f *resumeE2E) releaseFix() {
 	f.t.Helper()
-	writeResumeCLIFile(f.t, f.dir, "release-fix", "", 0o600)
+	writeCLIFile(f.t, f.dir, "release-fix", "", 0o600)
 }
 
 func (f *resumeE2E) assertHarnessHead(call resumeE2EHarnessCall, head string, phase store.ReviewPhase, round int) {

@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +14,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
 
 const (
@@ -66,9 +66,6 @@ type matrixEnv struct {
 
 func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *matrixEnv {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("uses shell stubs")
-	}
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git binary not available")
@@ -135,42 +132,9 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 	t.Setenv("FIXTURE_MILESTONE", milestone)
 	t.Setenv("FIXTURE_CREATE_URL", testPRURL)
 	t.Setenv("FIXTURE_LABELS", `[{"name":"agent:claude"}]`)
-	writeStub := func(name, script string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nset -eu\n"+script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeStub("git", `
-case "${3:-} ${4:-}" in
-  "remote get-url") echo https://github.com/o/r.git ;;
-  "push origin") echo "$5" >> "$FIXTURE_PUSHES"; "$REAL_GIT" "$@" ;;
-  *) exec "$REAL_GIT" "$@" ;;
-esac
-`)
-	writeStub("gh", `
-printf '%s\n' "$*" | tr '\n' ' ' >> "$FIXTURE_GH"; echo >> "$FIXTURE_GH"
-case "$1 $2" in
-  "pr create") echo "$FIXTURE_CREATE_URL" ;;
-  "pr view")
-    head=$("$REAL_GIT" --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
-    draft=$FIXTURE_DRAFT
-    if [ "${FIXTURE_DRAFT_ONCE:-}" = 1 ] && [ ! -e "$FIXTURE_GH.drafted" ]; then touch "$FIXTURE_GH.drafted"; draft=true; fi
-    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":%s,"labels":%s,"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$draft" "$FIXTURE_LABELS" "$FIXTURE_MILESTONE" "$FIXTURE_BRANCH" "$head" ;;
-  "pr comment") printf 'comment\n' >> "$FIXTURE_EVENTS" ;;
-  "pr edit"|"label create") exit 0 ;;
-  *) exit 1 ;;
-esac
-`)
-	writeStub("claude", `
-sed -n '/^## Merge conflict repair /p' >> "$FIXTURE_EVENTS"
-[ "$FIXTURE_CODER" = resolve ] || exit 1
-if "$REAL_GIT" merge --no-ff --no-edit origin/main >/dev/null 2>&1; then exit 1; fi
-printf 'resolved\n' > shared.txt
-"$REAL_GIT" add shared.txt
-"$REAL_GIT" commit -q --no-edit
-printf '{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":"%s","summary":"ok"}}\n' "$FIXTURE_BRANCH"
-`)
+	testcmd.Install(t, filepath.Join(bin, "git"), "publication-git")
+	testcmd.Install(t, filepath.Join(bin, "gh"), "publication-gh")
+	testcmd.Install(t, filepath.Join(bin, "claude"), "publication-claude")
 
 	e.wm, err = git.NewWorktreeManager(repo, "o", "r")
 	if err != nil {
