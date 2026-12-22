@@ -188,6 +188,23 @@ func TestRepairerRoutesConflictToCoderAndPushes(t *testing.T) {
 	}
 }
 
+func TestRepairPromptsRespectProjectToolchain(t *testing.T) {
+	const workflow = "Run the project's acceptance checks."
+	for _, prompt := range []string{
+		buildConflictPrompt(workflow, "", "feature", "", git.MergeCheck{}, 1, 1),
+		buildReviewFixPrompt(workflow, "feature", "", 1, 1, nil),
+	} {
+		if !strings.Contains(prompt, workflow) || !strings.Contains(prompt, "return failed") {
+			t.Fatal("repair prompt must preserve required checks and report a failure")
+		}
+		for _, command := range []string{"go test", "go vet", "go build", "gofmt", "golangci-lint"} {
+			if strings.Contains(prompt, command) {
+				t.Errorf("repair prompt added project-specific command %q", command)
+			}
+		}
+	}
+}
+
 func TestRepairerBeforePublicationDoesNotPush(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	r := e.repairer("")

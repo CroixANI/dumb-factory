@@ -817,7 +817,7 @@ func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds
 	sb.WriteString("**Instructions (override the branch-creation step of the workflow above):**\n\n")
 	fmt.Fprintf(&sb, "- Stay on the current branch `%s`. Do NOT create, switch, or reset branches, and do NOT branch from `origin/main`.\n", branch)
 	sb.WriteString("- Address every blocker listed below (and any other `request_changes` finding).\n")
-	sb.WriteString("- Re-run all `AGENTS.md` checks (`gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -race ./...`, `go build ./...`).\n")
+	sb.WriteString(repairCheckInstruction)
 	sb.WriteString("- Commit the fixes locally on the same branch with a clean working tree. Do NOT push or open a PR; the host pushes your commits.\n")
 	fmt.Fprintf(&sb, "- Return the structured JSON response with `\"branch\": \"%s\"` and `\"prUrl\": null`.\n\n", branch)
 
