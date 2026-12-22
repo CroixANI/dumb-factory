@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -18,6 +19,9 @@ import (
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/store"
 )
+
+//go:embed testdata/scripts/local-ssh.sh
+var localSSHScript string
 
 func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 	if testing.Short() {
@@ -73,7 +77,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 			t.Fatalf("startup resumed the Draft without operator intent: %v", calls)
 		}
 
-		writeResumeCLIFile(t, f.dir, "hold-ready-response", "", 0o600)
+		writeCLIFile(t, f.dir, "hold-ready-response", "", 0o600)
 		foreground := f.start("foreground", "resume", "--pr", "116")
 		f.waitForFix()
 		f.assertLockHeld()
@@ -161,21 +165,11 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 		t.Fatal(err)
 	}
 	for name, role := range map[string]string{"gh": "gh", "fake-developer": "developer", "fake-reviewer": "reviewer"} {
-		writeResumeCLIFile(t, bin, name, "#!/bin/sh\nexec \"$DF_TEST_BINARY\" -test.run=^TestResumeE2EExecutable$ -- "+role+" \"$@\"\n", 0o700)
+		writeCLIFile(t, bin, name, "#!/bin/sh\nexec \"$DF_TEST_BINARY\" -test.run=^TestResumeE2EExecutable$ -- "+role+" \"$@\"\n", 0o700)
 	}
-	writeResumeCLIFile(t, dir, "local-ssh", `#!/bin/sh
-set -eu
-test "$#" = 2 && test "$1" = git@github.com
-case "$2" in
- "git-upload-pack 'o/r.git'") exec git upload-pack "$DF_RESUME_E2E/remote.git" ;;
- "git-receive-pack 'o/r.git'")
-    printf 'push\n' >> "$DF_RESUME_E2E/push-attempts"
-    exec git receive-pack "$DF_RESUME_E2E/remote.git" ;;
- *) exit 99 ;;
-esac
-`, 0o700)
-	writeResumeCLIFile(t, remote, "hooks/post-receive", "#!/bin/sh\nexec /bin/cat >> \"$DF_RESUME_E2E/pushed-refs\"\n", 0o700)
-	writeResumeCLIFile(t, dir, "config.json", `{
+	writeCLIFile(t, dir, "local-ssh", localSSHScript, 0o700)
+	writeCLIFile(t, remote, "hooks/post-receive", "#!/bin/sh\nexec /bin/cat >> \"$DF_RESUME_E2E/pushed-refs\"\n", 0o700)
+	writeCLIFile(t, dir, "config.json", `{
   "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":60,
   "coder":{"provider":"claude","binary":"fake-developer"},
   "reviewer":{"provider":"claude","binary":"fake-reviewer","skill":"review.md","max_rounds":3}
@@ -364,7 +358,7 @@ func (f *resumeE2E) waitForFix() {
 
 func (f *resumeE2E) releaseFix() {
 	f.t.Helper()
-	writeResumeCLIFile(f.t, f.dir, "release-fix", "", 0o600)
+	writeCLIFile(f.t, f.dir, "release-fix", "", 0o600)
 }
 
 func (f *resumeE2E) assertHarnessHead(call resumeE2EHarnessCall, head string, phase store.ReviewPhase, round int) {

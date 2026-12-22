@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -9,11 +10,21 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
 	"dumb-factory/internal/config"
 )
+
+//go:embed testdata/scripts/agy-coder.sh
+var agyCoderScript string
+
+//go:embed testdata/scripts/agy-prompt.sh
+var agyPromptScript string
+
+//go:embed testdata/scripts/codex-coder.sh
+var codexCoderScript string
 
 func TestCoderProviderResolution(t *testing.T) {
 	cases := []struct {
@@ -222,18 +233,7 @@ func TestSubprocessCoderAntigravityFakeBinary(t *testing.T) {
 	}
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args.txt")
-	script := writeFakeBinary(t, dir, "fake-agy.sh", `#!/bin/sh
-for arg do
- case "$arg" in
- -p=*) ;;
- *) printf '%s\n' "$arg" >> "`+argsFile+`" ;;
- esac
-done
-echo "agy stderr chatter" >&2
-cat <<'EOF'
-{"status":"success","type":"result","subtype":"success","is_error":false,"num_turns":4,"structured_output":{"status":"success","prUrl":null,"branch":"feat/issue-7-x","summary":"implemented"}}
-EOF
-`)
+	script := writeFakeBinary(t, dir, "fake-agy.sh", agyCoderScript)
 	c := &SubprocessCoder{Provider: "agy", Binary: script, Model: "gem", Effort: "high", LogDir: filepath.Join(dir, "logs"), RunLabel: "issue-7", SuppressStderr: true}
 	res, err := c.Run(context.Background(), "implement #7", dir)
 	if err != nil {
@@ -258,24 +258,6 @@ EOF
 	if !strings.Contains(string(logText), "agy stderr chatter") {
 		t.Errorf("log missing stderr:\n%s", logText)
 	}
-}
-
-func strictAgyScript(payload string) string {
-	return `#!/bin/sh
-set -eu
-[ -z "$(cat)" ] || exit 2
-count=0
-for arg do
- case "$arg" in
- -p) exit 2 ;;
- -p=*) count=$((count+1)); printf '%s' "${arg#-p=}" > received ;;
- esac
-done
-[ "$count" = 1 ] || exit 2
-cat <<'EOF'
-` + payload + `
-EOF
-`
 }
 
 func TestAgyPromptArgumentBothRoles(t *testing.T) {
@@ -316,7 +298,8 @@ func TestAgyPromptArgumentBothRoles(t *testing.T) {
 	for _, role := range roles {
 		t.Run(role.name, func(t *testing.T) {
 			dir := t.TempDir()
-			bin := writeFakeBinary(t, dir, "agy", strictAgyScript(role.payload))
+			t.Setenv("FIXTURE_PAYLOAD", role.payload)
+			bin := writeFakeBinary(t, dir, "agy", agyPromptScript)
 			var debug strings.Builder
 			logger := slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug}))
 			logFile, err := role.run(bin, dir, logger)
@@ -369,30 +352,6 @@ echo '{"type":"result","is_error":false,"structured_output":{"status":"success",
 	}
 }
 
-func fakeCodexScript(recordPath, payload string, toStdout bool) string {
-	write := `printf '%s' '` + payload + `' > "$out"`
-	if toStdout {
-		write = `echo '` + payload + `'`
-	}
-	return `#!/bin/sh
-out=""
-schema=""
-sandbox=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift ;;
-    --output-schema) schema="$2"; shift ;;
-    -s) sandbox="$2"; shift ;;
-  esac
-  shift
-done
-[ -s "$schema" ] || { echo "schema missing" >&2; exit 3; }
-cat >/dev/null
-printf '%s\n%s\n' "$schema" "$sandbox" > "` + recordPath + `"
-echo "codex chatter"
-` + write + "\n"
-}
-
 func TestSubprocessCoderCodexOutputFileAndCleanup(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test requires POSIX /bin/sh")
@@ -411,7 +370,9 @@ func TestSubprocessCoderCodexOutputFileAndCleanup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			record := filepath.Join(dir, "record.txt")
-			script := writeFakeBinary(t, dir, "fake-codex.sh", fakeCodexScript(record, tc.payload, tc.toStdout))
+			t.Setenv("FIXTURE_PAYLOAD", tc.payload)
+			t.Setenv("FIXTURE_STDOUT", strconv.FormatBool(tc.toStdout))
+			script := writeFakeBinary(t, dir, "fake-codex.sh", codexCoderScript)
 			c := &SubprocessCoder{Provider: "codex", Binary: script, SuppressStderr: true}
 			res, err := c.Run(context.Background(), "implement", dir)
 			if tc.wantErr != "" {
@@ -628,7 +589,9 @@ func TestCodexHostCommitRequiresExplicitSuccess(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			script := writeFakeBinary(t, dir, "codex", fakeCodexScript(filepath.Join(dir, "record"), tc.payload, false))
+			t.Setenv("FIXTURE_PAYLOAD", tc.payload)
+			t.Setenv("FIXTURE_STDOUT", "false")
+			script := writeFakeBinary(t, dir, "codex", codexCoderScript)
 			calls := 0
 			c := &SubprocessCoder{Provider: "codex", Binary: script, BeginEdits: func(context.Context, string) (string, func(context.Context, []string) error, error) {
 				return "work/1", func(_ context.Context, files []string) error {

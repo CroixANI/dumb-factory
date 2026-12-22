@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -10,6 +11,12 @@ import (
 	"strings"
 	"testing"
 )
+
+//go:embed testdata/scripts/reviewer-log.sh
+var reviewerLogScript string
+
+//go:embed testdata/scripts/codex-reviewer.sh
+var codexReviewerScript string
 
 func TestReviewerEffectiveProvider(t *testing.T) {
 	cases := []struct {
@@ -266,13 +273,7 @@ func TestSubprocessReviewerEnvelopeAndRunLog(t *testing.T) {
 	}
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := writeFakeBinary(t, dir, "fake-claude.sh", `#!/bin/sh
-prompt=$(cat)
-echo "reviewer stderr: $prompt" >&2
-cat <<'EOF'
-{"type":"result","subtype":"success","is_error":false,"duration_ms":70,"num_turns":3,"total_cost_usd":0.02,"session_id":"r1","structured_output":{"verdict":"approve","summary":"looks good","comments":[{"file":"main.go","line":1,"severity":"suggestion","comment":"nit"}]}}
-EOF
-`)
+	script := writeFakeBinary(t, dir, "fake-claude.sh", reviewerLogScript)
 
 	r := &SubprocessReviewer{
 		Provider:       "claude",
@@ -313,24 +314,7 @@ func TestSubprocessReviewerCodexOutputFile(t *testing.T) {
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 	recordPath := filepath.Join(dir, "record.txt")
-	script := writeFakeBinary(t, dir, "fake-codex.sh", `#!/bin/sh
-out=""
-schema=""
-workdir=""
-while [ $# -gt 0 ]; do
-  case "$1" in
-    -o) out="$2"; shift ;;
-    --output-schema) schema="$2"; shift ;;
-    -C) workdir="$2"; shift ;;
-  esac
-  shift
-done
-[ -s "$schema" ] || { echo "schema missing" >&2; exit 3; }
-cat >/dev/null
-printf '%s\n%s\n%s\n' "$schema" "$out" "$workdir" > "`+recordPath+`"
-echo "codex progress chatter"
-printf '%s' '{"verdict":"request_changes","summary":"fix bug","comments":[{"file":"x.go","line":5,"severity":"blocker","comment":"nil deref"}]}' > "$out"
-`)
+	script := writeFakeBinary(t, dir, "fake-codex.sh", codexReviewerScript)
 
 	r := &SubprocessReviewer{
 		Provider:       "codex",
@@ -422,19 +406,8 @@ func TestAgyReviewPromptArgument(t *testing.T) {
 	}
 	dir := t.TempDir()
 	const prompt = "--private-marker 'quoted' $HOME\nsecond line"
-	script := writeFakeBinary(t, dir, "agy", `#!/bin/sh
-set -eu
-[ -z "$(cat)" ] || exit 2
-count=0
-for arg do
- case "$arg" in
- -p) exit 2 ;;
- -p=*) count=$((count+1)); printf '%s' "${arg#-p=}" > received ;;
- esac
-done
-[ "$count" = 1 ] || exit 2
-echo '{"status":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}'
-`)
+	t.Setenv("FIXTURE_PAYLOAD", `{"status":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
+	script := writeFakeBinary(t, dir, "agy", agyPromptScript)
 	var debug strings.Builder
 	r := &SubprocessReviewer{Binary: script, LogDir: dir, Model: "model", Effort: "high", Logger: slog.New(slog.NewTextHandler(&debug, &slog.HandlerOptions{Level: slog.LevelDebug}))}
 	res, err := r.Review(context.Background(), prompt, dir)

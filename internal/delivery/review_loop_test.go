@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"log/slog"
 	"os"
@@ -16,6 +17,9 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
+
+//go:embed testdata/scripts/conflicting-verdict.sh
+var conflictingVerdictScript string
 
 type fakeReviewer struct {
 	results []*runner.ReviewResult
@@ -440,13 +444,9 @@ func TestReviewLoopOversizedConflictingVerdictKeepsDraft(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, nil, successCoder(), gh)
 	l.reviewerCfg.Provider = runner.ProviderClaude
-	script := `#!/bin/sh
-cat >/dev/null
-printf '{"type":"result","structured_output":{"verdict":"request_changes","summary":"%16777216s","comments":[]}}\n' changes
-printf '%s' '{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}'
-`
+
 	binary := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(binary, []byte(script), 0o700); err != nil {
+	if err := os.WriteFile(binary, []byte(conflictingVerdictScript), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	l.newReviewer = func(int) runner.Reviewer {

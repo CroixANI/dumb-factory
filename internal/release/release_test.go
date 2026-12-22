@@ -3,6 +3,7 @@ package release
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +24,9 @@ import (
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
+
+//go:embed testdata/scripts/archive-restart-gh.sh
+var archiveRestartGhScript string
 
 type fakeLifecycle struct {
 	issues             []github.Issue
@@ -524,20 +528,7 @@ func TestLifecycleArchiveRestart(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh requires /bin/sh")
 	}
-	const script = `#!/bin/sh
-set -eu
-printf '%s\n' "$*" >> "$ARCHIVE_CALLS"
-case "$1 $2" in
-  "api repos/o/r/milestones?state=open&"*) printf '[%s]\n' "$ARCHIVE_MILESTONE" ;;
-  "api repos/o/r/milestones/2")
-    if [ "$#" -eq 2 ]; then printf '%s\n' "$ARCHIVE_MILESTONE"
-    else [ "$*" = "api repos/o/r/milestones/2 -X PATCH -f state=closed" ]; fi ;;
-  "api repos/o/r/pulls?state=open&"*) printf '%s\n' "$ARCHIVE_PULLS" ;;
-  "api repos/o/r/issues?state=all&milestone=2&"*) printf '%s\n' "$ARCHIVE_ISSUES" ;;
-  "pr view") printf '%s\n' "$ARCHIVE_SNAPSHOT" ;;
-  *) exit 1 ;;
-esac
-`
+
 	const issue = `{"number":10,"state":"closed","title":"Complete release work","labels":[]}`
 	const openIssue = `,{"number":11,"state":"open","title":"Finish release work","labels":[]}`
 	const prIssue = `,{"number":42,"state":%q,"title":"Archive OpenSpec","pull_request":{"url":"https://api.github.com/repos/o/r/pulls/42"}}`
@@ -581,7 +572,7 @@ esac
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(archiveRestartGhScript), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			t.Setenv("PATH", dir)

@@ -2,6 +2,7 @@ package acp
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"os"
@@ -15,6 +16,9 @@ import (
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
+
+//go:embed testdata/scripts/headless-coder.sh
+var headlessCoderScript string
 
 func peerReview(mode string) *runner.ReviewResult {
 	if mode == "uninspected" || mode == "approved" {
@@ -148,12 +152,7 @@ func TestScopedReview(t *testing.T) {
 						t.Skip("uses a POSIX shell stub")
 					}
 					bin := filepath.Join(t.TempDir(), "claude")
-					const stub = `#!/bin/sh
-case "$*" in *submit_review*|*--attempt-dir*|*--mcp*) exit 1 ;; esac
-case "$*" in *--json-schema*) ;; *) exit 2 ;; esac
-printf '%s\n' '{"type":"result","structured_output":{"status":"success","prUrl":null,"summary":"fixed"}}'
-`
-					if err := os.WriteFile(bin, []byte(stub), 0700); err != nil {
+					if err := os.WriteFile(bin, []byte(headlessCoderScript), 0700); err != nil {
 						t.Fatal(err)
 					}
 					coder := runner.SubprocessCoder{Binary: bin}

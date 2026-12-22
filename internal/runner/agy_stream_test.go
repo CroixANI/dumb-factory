@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,19 +16,15 @@ import (
 	"testing/iotest"
 )
 
+//go:embed testdata/scripts/agy-stream-review.sh
+var agyStreamReviewScript string
+
 func TestLargeAgyReview(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("requires POSIX shell")
 	}
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "agy", `#!/bin/sh
-set -eu
-printf '%s\n' "$@" > args
-cat > input
-echo '{"event":"init"}'
-echo '{"event":"message","verdict":"request_changes"}'
-echo '{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}'
-`)
+	script := writeFakeBinary(t, dir, "agy", agyStreamReviewScript)
 	prompt := "marker-secret\n" + strings.Repeat("diff + строка\n", 12000) + "end-marker"
 	r := SubprocessReviewer{Provider: "antigravity", Binary: script, Model: "model", Effort: "high", LogDir: dir, SuppressStderr: true}
 	res, err := r.Review(context.Background(), prompt, dir)

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -15,6 +16,12 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
 )
+
+//go:embed testdata/scripts/startup-git.sh
+var startupGitScript string
+
+//go:embed testdata/scripts/startup-gh.sh
+var startupGhScript string
 
 func TestStartupRepositoryIdentity(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -84,28 +91,8 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 			}
 
 			writeFixture(t, dir, "config.json", `{"repo":"o/r","coder":"claude","log_dir":"logs","auto_close_milestone":true}`)
-			writeStartupStub(t, dir, "git", `
-if [ "$1" = -C ]; then dir=$2; shift 2; else dir=$PWD; fi
-printf '%s\n' "git $*" >> "$STARTUP_CALLS"
-case "$*" in
-  "rev-parse --show-toplevel") ;;
-  "remote get-url --all origin"|"remote get-url --push --all origin"|"worktree prune")
-    if [ ! "$dir" -ef "$STARTUP_ROOT" ]; then
-      echo "unexpected git directory: $dir" >> "$STARTUP_CALLS"
-      exit 1
-    fi ;;
-  *) exit 1 ;;
-esac
-exec "$STARTUP_GIT" -C "$dir" "$@"
-`)
-			writeStartupStub(t, dir, "gh", `
-printf '%s\n' "gh $1 $2" >> "$STARTUP_CALLS"
-case "$1 $2" in
-  "api graphql") echo '{"data":{"repository":{"visibility":"PRIVATE","nameWithOwner":"o/r","pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}' ;;
-  "api repos/o/r/"*) echo '[]' ;;
-  *) exit 1 ;;
-esac
-`)
+			writeCLIFile(t, dir, "git", startupGitScript, 0o700)
+			writeCLIFile(t, dir, "gh", startupGhScript, 0o700)
 			writeStartupStub(t, dir, "claude", `echo claude >> "$STARTUP_CALLS"; exit 1`)
 			state, cache := t.TempDir(), t.TempDir()
 			callsPath := filepath.Join(dir, "calls")

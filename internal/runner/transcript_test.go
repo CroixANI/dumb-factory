@@ -3,6 +3,7 @@ package runner
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,12 @@ import (
 	"testing"
 	"time"
 )
+
+//go:embed testdata/scripts/noisy-stderr.sh
+var noisyStderrScript string
+
+//go:embed testdata/scripts/noisy-both.sh
+var noisyBothScript string
 
 func skipWithoutShell(t *testing.T) {
 	t.Helper()
@@ -154,16 +161,8 @@ func TestRunHarnessLargeOutputStaysBounded(t *testing.T) {
 	logDir := filepath.Join(dir, "logs")
 
 	t.Run("large stderr with valid stdout", func(t *testing.T) {
-		script := writeFakeBinary(t, dir, "noisy-stderr.sh", `#!/bin/sh
-cat >/dev/null
-i=0
-while [ $i -lt 2000 ]; do
-  echo "stderr line $i padded with text to make the stream large enough........" >&2
-  i=$((i+1))
-done
-echo "final stderr marker" >&2
-echo '`+coderSuccessJSON+`'
-`)
+		writeHarnessData(t, dir, "success.json", coderSuccessJSON+"\n")
+		script := writeFakeBinary(t, dir, "noisy-stderr.sh", noisyStderrScript)
 		c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "big-stderr", SuppressStderr: true, execution: execution}
 		res, err := c.Run(context.Background(), "p", dir)
 		if err != nil {
@@ -180,16 +179,7 @@ echo '`+coderSuccessJSON+`'
 	})
 
 	t.Run("stderr tail and stdout prefix are capped", func(t *testing.T) {
-		script := writeFakeBinary(t, dir, "noisy-both.sh", `#!/bin/sh
-cat >/dev/null
-i=0
-while [ $i -lt 2000 ]; do
-  echo "stdout record $i ........................................................"
-  echo "stderr record $i" >&2
-  i=$((i+1))
-done
-echo "last stderr" >&2
-`)
+		script := writeFakeBinary(t, dir, "noisy-both.sh", noisyBothScript)
 		inv := &harnessInvocation{provider: ProviderClaude, binary: script}
 		run := runHarness(context.Background(), inv, "p", dir, harnessOptions{role: "coder", label: "big-both", logDir: logDir, suppressStderr: true, execution: execution})
 		_, parseErr := parseHarnessOutput(run, ParseCoderOutput)

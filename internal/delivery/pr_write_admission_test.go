@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"log/slog"
 	"os"
@@ -14,6 +15,9 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
+
+//go:embed testdata/scripts/conflict-report-gh.sh
+var conflictReportGhScript string
 
 func TestPublishedPRAdmission(t *testing.T) {
 	head := publishedSHA(0)
@@ -116,16 +120,7 @@ func TestIssueMonitorRevalidatesConflictReports(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh requires /bin/sh")
 	}
-	const script = `#!/bin/sh
-set -eu
-case "$1 $2" in
-  "pr comment") printf 'comment\n' >> "$FACTORY_REPORT_WRITES" ;;
-  "label list") printf '[]\n' ;;
-  "label create") ;;
-  "pr edit") printf 'label\n' >> "$FACTORY_REPORT_WRITES" ;;
-  *) exit 1 ;;
-esac
-`
+
 	for _, tc := range []struct {
 		name           string
 		incomplete     bool
@@ -140,7 +135,7 @@ esac
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(conflictReportGhScript), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			writes := filepath.Join(dir, "writes")

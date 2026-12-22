@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,12 @@ import (
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
+
+//go:embed testdata/scripts/archive-escalation-gh.sh
+var archiveEscalationGhScript string
+
+//go:embed testdata/scripts/archive-external-head-gh.sh
+var archiveExternalHeadGhScript string
 
 func TestArchiveRepairEligibility(t *testing.T) {
 	for _, tt := range []struct {
@@ -60,25 +67,7 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh requires /bin/sh")
 	}
-	const script = `#!/bin/sh
-set -eu
-printf '%s %s\n' "$1" "$2" >> "$ARCHIVE_CALLS"
-case "$1 $2" in
-  "pr view")
-    if [ -n "$ARCHIVE_TERMINAL" ] && [ -f "$ARCHIVE_VIEWED" ]; then
-      printf '%s\n' "$ARCHIVE_TERMINAL"
-    elif [ -f "$ARCHIVE_COMMENTED" ] && [ -n "$ARCHIVE_AFTER_COMMENT" ]; then
-      printf '%s\n' "$ARCHIVE_AFTER_COMMENT"
-    else
-      printf '%s\n' "$ARCHIVE_SNAPSHOT"
-    fi
-    : > "$ARCHIVE_VIEWED" ;;
-  "pr comment") : > "$ARCHIVE_COMMENTED" ;;
-  "label list") printf '[]\n' ;;
-  "label create"|"pr edit") ;;
-  *) exit 1 ;;
-esac
-`
+
 	pr := testArchivePR(testPRURL, 2)
 	const attributed = `[{"name":"agent:claude"}]`
 	const held = `[{"name":"agent:claude"},{"name":"needs-human-review"}]`
@@ -107,7 +96,7 @@ esac
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(archiveEscalationGhScript), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			calls := filepath.Join(dir, "calls")
@@ -173,26 +162,7 @@ func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh requires /bin/sh")
 	}
-	const script = `#!/bin/sh
-set -eu
-printf '%s %s\n' "$1" "$2" >> "$ARCHIVE_CALLS"
-case "$1 $2" in
-  "pr view")
-    if [ -f "$ARCHIVE_COMMENTED" ]; then
-      printf '%s\n' "$ARCHIVE_AFTER_COMMENT"
-    elif [ -f "$ARCHIVE_VIEWED" ]; then
-      printf '%s\n' "$ARCHIVE_BEFORE_COMMENT"
-    else
-      : > "$ARCHIVE_VIEWED"
-      printf '%s\n' "$ARCHIVE_SNAPSHOT"
-    fi ;;
-  "pr comment") : > "$ARCHIVE_COMMENTED" ;;
-  "label list") printf '[]\n' ;;
-  "label create"|"pr edit") ;;
-  "api repos/o/r/git/ref/heads/spec%2Farchive-milestone-2") printf '%s\n' "$ARCHIVE_BRANCH_HEAD" ;;
-  *) exit 1 ;;
-esac
-`
+
 	pr := testArchivePR(testPRURL, 2)
 	expected, external := pr.HeadSHA, publishedSHA(1)
 	const attributed = `[{"name":"agent:claude"}]`
@@ -237,7 +207,7 @@ esac
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(archiveExternalHeadGhScript), 0o700); err != nil {
 				t.Fatal(err)
 			}
 			calls := filepath.Join(dir, "calls")

@@ -3,6 +3,7 @@ package delivery
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"log/slog"
 	"os"
@@ -20,6 +21,15 @@ import (
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 )
+
+//go:embed testdata/scripts/conflict-git.sh
+var conflictGitScript string
+
+//go:embed testdata/scripts/conflict-gh.sh
+var conflictGhScript string
+
+//go:embed testdata/scripts/conflict-claude.sh
+var conflictClaudeScript string
 
 const fixtureTasks = "openspec/changes/demo/tasks.md"
 
@@ -283,55 +293,15 @@ func newRepairHandoffRepo(t *testing.T, branch string) (string, *git.WorktreeMan
 	t.Setenv("FIXTURE_EVENTS", events)
 	writeStub := func(name, script string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nset -eu\n"+script), 0o700); err != nil {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeStub("git", `
-case "${3:-} ${4:-}" in
-  "remote get-url") echo https://github.com/o/r.git ;;
-  "push origin")
-    "$REAL_GIT" "$@"
-    case "${5:-}" in *":refs/heads/$FIXTURE_BRANCH")
-      # Another PR lands just after each feature push, racing the
-      # post-repair merge check and making the published head conflict.
-      printf 'main after %s\n' "$5" > "$FIXTURE_ROOT/shared.txt"
-      "$REAL_GIT" -C "$FIXTURE_ROOT" commit -qam 'advance main'
-      "$REAL_GIT" -C "$FIXTURE_ROOT" push origin main ;;
-    esac ;;
-  *) exec "$REAL_GIT" "$@" ;;
-esac
-`)
-	writeStub("gh", `
-case "$1 $2" in
-  "issue view") echo '{"number":7,"title":"Do X","state":"OPEN"}' ;;
-  "pr create") echo https://github.com/o/r/pull/9 ;;
-  "pr view")
-    head=$(git --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
-    milestone=null
-    case "$FIXTURE_BRANCH" in
-      spec/archive-milestone-5) milestone='{"number":5}' ;;
-    esac
-    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":false,"labels":[],"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$milestone" "$FIXTURE_BRANCH" "$head" ;;
-  "pr comment") printf '%s\n' "$7" >> "$FIXTURE_EVENTS" ;;
-  "pr edit"|"label create") exit 0 ;;
-  *) exit 1 ;;
-esac
-`)
-	writeStub("claude", `
-sed -n '/^## Merge conflict repair /p' >> "$FIXTURE_EVENTS"
-if git symbolic-ref -q HEAD >/dev/null; then
-  if git merge --no-ff --no-edit origin/main >/dev/null 2>&1; then exit 1; fi
-  printf 'feature\n' > shared.txt
-  cat >`+fixtureTasks+` <<'EOF'
-`+fixtureTaskList("3.5", "3.6")+`EOF
-  git add shared.txt `+fixtureTasks+`
-  git commit -q --no-edit
-else
-  git checkout -q -b "$FIXTURE_BRANCH" fixture/feature
-fi
-printf '{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":"%s","summary":"ok"}}\n' "$FIXTURE_BRANCH"
-`)
+	writeStub("git", conflictGitScript)
+	writeStub("gh", conflictGhScript)
+	t.Setenv("FIXTURE_TASKS", fixtureTasks)
+	t.Setenv("FIXTURE_COMPLETED", fixtureTaskList("3.5", "3.6"))
+	writeStub("claude", conflictClaudeScript)
 	wm, err := git.NewWorktreeManager(dir, "o", "r")
 	if err != nil {
 		t.Fatal(err)

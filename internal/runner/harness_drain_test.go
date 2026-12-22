@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -16,21 +17,8 @@ import (
 
 const reviewApproveJSON = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`
 
-func raceScript(payload, goFile, pidFile string, child bool) string {
-	spawn := ""
-	if child {
-		spawn = fmt.Sprintf("sleep 30 &\necho $! > '%s'\n", pidFile)
-	}
-	return fmt.Sprintf(`#!/bin/sh
-cat >/dev/null
-echo '{"type":"system","subtype":"init"}'
-%swhile [ ! -e '%s' ]; do sleep 0.02; done
-cat <<'EOF'
-%s
-EOF
-exit 0
-`, spawn, goFile, payload)
-}
+//go:embed testdata/scripts/cancel-drain.sh
+var cancelDrainScript string
 
 func harnessCommandWithShortWait(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
 	cmd := harnessCommand(ctx, inv, prompt, workDir)
@@ -66,7 +54,11 @@ func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testin
 					case role == "reviewer":
 						payload = reviewApproveJSON
 					}
-					binary := writeFakeBinary(t, dir, "fake.sh", raceScript(payload, goFile, pidFile, child))
+					writeHarnessData(t, dir, "result", payload+"\n")
+					if child {
+						writeHarnessData(t, dir, "with-child", "")
+					}
+					binary := writeFakeBinary(t, dir, "fake.sh", cancelDrainScript)
 					t.Cleanup(func() {
 						if pid, err := os.ReadFile(pidFile); err == nil {
 							_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()

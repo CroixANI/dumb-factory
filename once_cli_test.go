@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,21 @@ import (
 	"testing"
 	"time"
 )
+
+//go:embed testdata/scripts/once-git.sh
+var onceGitScript string
+
+//go:embed testdata/scripts/once-gh.sh
+var onceGhScript string
+
+//go:embed testdata/scripts/once-claude.sh
+var onceClaudeScript string
+
+//go:embed testdata/scripts/approval-gh.sh
+var approvalGhScript string
+
+//go:embed testdata/scripts/approval-claude.sh
+var approvalClaudeScript string
 
 func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -165,39 +181,9 @@ func writeOnceFixtures(t *testing.T, dir string, slots int) {
 	}
 	write("config.json", `{"repo":"o/r","log_dir":"logs","workflow_skill":"skill.md","coder":"claude","slots":`+strconv.Itoa(slots)+`,"poll_interval":1}`, 0600)
 	write("skill.md", "offline test", 0600)
-	write("git", `#!/bin/sh
-if [ "$1" = -C ]; then shift 2; fi
-case "$1 $2" in
- "rev-parse --show-toplevel") pwd ;;
- "worktree add") /bin/mkdir -p "$4"; printf "%s\n" "$4" > "$WORKTREE" ;;
- "worktree remove") /bin/rm -rf "$4"; printf "cleanup %s\n" "$4" >> "$EVENTS" ;;
- "symbolic-ref "*) echo refs/heads/feat/test ;;
- "remote get-url") echo https://github.com/o/r.git ;;
- "rev-parse "*) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
- "rev-list "*) echo 1 ;;
-esac
-`, 0700)
-	write("gh", `#!/bin/sh
-case "$1 $2" in
- "api graphql") number=1; for arg do case "$arg" in number=*) number=${arg#number=} ;; esac; done; printf '{"data":{"repository":{"visibility":"PRIVATE","nameWithOwner":"o/r","issue":{"number":%s,"state":"OPEN","timelineItems":{"totalCount":0},"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}\n' "$number" ;;
- "api repos/o/r/pulls?"*) if [ -f "$WORKTREE" ]; then IFS= read -r worktree < "$WORKTREE"; fi; if [ -d "${worktree%/worktrees/*}" ]; then printf "pulls-live\n" >> "$EVENTS"; else printf "pulls-dead\n" >> "$EVENTS"; fi; echo '[]' ;;
- "api repos/o/r/issues?"*) printf "discovery\n" >> "$EVENTS"; if [ "$BATCH" = empty ]; then echo '[]'; elif [ "$BATCH" = mixed ]; then echo '[{"number":1,"title":"task","state":"open"},{"number":2,"title":"task","state":"open"},{"number":3,"title":"task","state":"open"}]'; else echo '[{"number":1,"title":"task","state":"open"}]'; fi ;;
- "issue view") printf '{"number":%s,"state":"OPEN","title":"task"}\n' "$3" ;;
- "pr create") echo https://github.com/o/r/pull/42 ;;
- "pr view") echo '{"number":42,"state":"MERGED","mergedAt":"2026-01-01T00:00:00Z"}' ;;
- *) echo '[]' ;;
-esac
-`, 0700)
-	write("claude", `#!/bin/sh
-/bin/cat >/dev/null
-case "$BATCH" in
- quota) echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1997440400,"rateLimitType":"five_hour"}}'; echo '{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}'; exit 1 ;;
- canceled) printf "ready\n" > "$READY"; exec /bin/cat "$BLOCK" ;;
- failed) exit 1 ;;
- mixed) case "$PWD" in */issue-2) exit 1 ;; esac; echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
- merged) echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}' ;;
-esac
-`, 0700)
+	write("git", onceGitScript, 0700)
+	write("gh", onceGhScript, 0700)
+	write("claude", onceClaudeScript, 0700)
 }
 
 func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exec.Cmd {
@@ -206,6 +192,7 @@ func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exe
 	cmd.Env = []string{
 		helperRunEnv + "=1",
 		"BATCH=" + batch,
+		"DF_RESUME_HEAD=" + resumeCLIHead,
 		"EVENTS=" + filepath.Join(dir, "events"),
 		"WORKTREE=" + filepath.Join(dir, "worktree"),
 		"READY=" + filepath.Join(dir, "ready"),
@@ -328,27 +315,11 @@ func TestOncePublicApproval(t *testing.T) {
 			if err := os.Rename(path, path+"-base"); err != nil {
 				t.Fatal(err)
 			}
-			const script = `#!/bin/sh
-case "$*" in
- *LaunchVisibility*) echo '{"data":{"repository":{"visibility":"PUBLIC","nameWithOwner":"o/r"}}}' ;;
- *LaunchApproval*)
-   actor=owner
-   if [ "$BATCH" = forged ] || { [ "$BATCH" = revoked ] && [ -f "$EVENTS.grant" ]; }; then actor=other; fi
-   echo checked >> "$EVENTS.grant"
-   printf '{"data":{"viewer":{"login":"owner"},"repository":{"nameWithOwner":"o/r","visibility":"PUBLIC","viewerPermission":"ADMIN","issue":{"number":1,"title":"task","body":"","state":"OPEN","lastEditedAt":null,"labels":{"nodes":[{"name":"agent:ready"}],"pageInfo":{"hasNextPage":false}},"timelineItems":{"nodes":[{"__typename":"LabeledEvent","actor":{"login":"%s"},"label":{"name":"agent:ready"},"createdAt":"2026-01-02T00:00:00Z"}]}}}}}\n' "$actor" ;;
- "api repos/o/r/issues?"*)
-   if [ "$BATCH" = unlabelled ]; then echo '[{"number":1,"title":"task","state":"open"}]'
-   else echo '[{"number":1,"title":"task","state":"open","labels":[{"name":"agent:ready"}]}]'; fi ;;
- *) exec gh-base "$@" ;;
-esac
-`
-			if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+
+			if err := os.WriteFile(path, []byte(approvalGhScript), 0700); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(`#!/bin/sh
-echo launched >> "$EVENTS"
-echo '{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}'
-`), 0700); err != nil {
+			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(approvalClaudeScript), 0700); err != nil {
 				t.Fatal(err)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)

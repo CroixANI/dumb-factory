@@ -3,6 +3,7 @@ package factory
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -17,6 +18,9 @@ import (
 
 	"dumb-factory/internal/github"
 )
+
+//go:embed testdata/scripts/selection-gh.sh
+var selectionGhScript string
 
 type fakeSource struct {
 	issues   []github.Issue
@@ -316,20 +320,8 @@ func TestGitHubIssuesSelection(t *testing.T) {
 		t.Skip("fake gh is a shell script")
 	}
 	dir := t.TempDir()
-	const script = `#!/bin/sh
-case "$*" in
- "api repos/o/r/issues?"*) echo '[{"number":3,"state":"open"},{"number":2,"state":"open"},{"number":1,"state":"open","body":"Blocked by #2"}]' ;;
- *blockedBy*) echo '{"data":{"repository":{"issue":{"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}}' ;;
- *timelineItems*)
-  case "$*" in
-   *number=2*) echo '{"data":{"repository":{"issue":{"number":2,"state":"OPEN","timelineItems":{"totalCount":0}}}}}' ;;
-   *number=3*) echo '{"data":{"repository":{"issue":{"number":3,"state":"OPEN","timelineItems":{"totalCount":4}}}}}' ;;
-   *) exit 1 ;;
-  esac ;;
- *) exit 1 ;;
-esac
-`
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0700); err != nil {
+
+	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(selectionGhScript), 0700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)

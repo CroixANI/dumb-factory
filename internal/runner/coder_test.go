@@ -2,12 +2,16 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 )
+
+//go:embed testdata/scripts/coder-log.sh
+var coderLogScript string
 
 func TestParseCoderOutput(t *testing.T) {
 	t.Run("claude json envelope with structured_output", func(t *testing.T) {
@@ -106,13 +110,8 @@ func testSubprocessCoderRunLog(t *testing.T, suppressStderr bool) {
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
 	script := filepath.Join(dir, "fake-coder.sh")
-	body := `#!/bin/sh
-echo "stderr diagnostic line" >&2
-cat <<'EOF'
-{"type":"result","subtype":"success","is_error":false,"duration_ms":50,"num_turns":2,"total_cost_usd":0.01,"session_id":"s1","structured_output":{"status":"success","prUrl":"https://github.com/o/r/pull/42","branch":"feat/test","summary":"all good"}}
-EOF
-`
-	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
+
+	if err := os.WriteFile(script, []byte(coderLogScript), 0o700); err != nil {
 		t.Fatalf("write fake coder script: %v", err)
 	}
 

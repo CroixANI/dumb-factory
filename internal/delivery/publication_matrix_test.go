@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -16,6 +17,15 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
+
+//go:embed testdata/scripts/publication-git.sh
+var publicationGitScript string
+
+//go:embed testdata/scripts/publication-gh.sh
+var publicationGhScript string
+
+//go:embed testdata/scripts/publication-claude.sh
+var publicationClaudeScript string
 
 const (
 	matrixIssue     = 7
@@ -137,40 +147,13 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 	t.Setenv("FIXTURE_LABELS", `[{"name":"agent:claude"}]`)
 	writeStub := func(name, script string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\nset -eu\n"+script), 0o700); err != nil {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
-	writeStub("git", `
-case "${3:-} ${4:-}" in
-  "remote get-url") echo https://github.com/o/r.git ;;
-  "push origin") echo "$5" >> "$FIXTURE_PUSHES"; "$REAL_GIT" "$@" ;;
-  *) exec "$REAL_GIT" "$@" ;;
-esac
-`)
-	writeStub("gh", `
-printf '%s\n' "$*" | tr '\n' ' ' >> "$FIXTURE_GH"; echo >> "$FIXTURE_GH"
-case "$1 $2" in
-  "pr create") echo "$FIXTURE_CREATE_URL" ;;
-  "pr view")
-    head=$("$REAL_GIT" --git-dir "$FIXTURE_REMOTE" rev-parse "refs/heads/$FIXTURE_BRANCH")
-    draft=$FIXTURE_DRAFT
-    if [ "${FIXTURE_DRAFT_ONCE:-}" = 1 ] && [ ! -e "$FIXTURE_GH.drafted" ]; then touch "$FIXTURE_GH.drafted"; draft=true; fi
-    printf '{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":%s,"labels":%s,"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":"%s","headRefOid":"%s","headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}\n' "$draft" "$FIXTURE_LABELS" "$FIXTURE_MILESTONE" "$FIXTURE_BRANCH" "$head" ;;
-  "pr comment") printf 'comment\n' >> "$FIXTURE_EVENTS" ;;
-  "pr edit"|"label create") exit 0 ;;
-  *) exit 1 ;;
-esac
-`)
-	writeStub("claude", `
-sed -n '/^## Merge conflict repair /p' >> "$FIXTURE_EVENTS"
-[ "$FIXTURE_CODER" = resolve ] || exit 1
-if "$REAL_GIT" merge --no-ff --no-edit origin/main >/dev/null 2>&1; then exit 1; fi
-printf 'resolved\n' > shared.txt
-"$REAL_GIT" add shared.txt
-"$REAL_GIT" commit -q --no-edit
-printf '{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":"%s","summary":"ok"}}\n' "$FIXTURE_BRANCH"
-`)
+	writeStub("git", publicationGitScript)
+	writeStub("gh", publicationGhScript)
+	writeStub("claude", publicationClaudeScript)
 
 	e.wm, err = git.NewWorktreeManager(repo, "o", "r")
 	if err != nil {

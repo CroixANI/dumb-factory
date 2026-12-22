@@ -52,7 +52,7 @@ func TestSubprocessHarnessPreservesCompletedFailure(t *testing.T) {
 				quota        bool
 			}{
 				{"exit", "#!/bin/sh\nexit 7\n", false},
-				{"quota", fakeClaudeLimitScript(reset), true},
+				{"quota", fakeClaudeLimitScript(t, dir, reset), true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					ctx, cancel := context.WithCancel(context.Background())
