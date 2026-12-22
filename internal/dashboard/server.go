@@ -3,6 +3,8 @@ package dashboard
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -43,6 +45,7 @@ type ProviderStatus struct {
 }
 
 type Status struct {
+	InstanceID  string                `json:"instance_id"`
 	Repository  string                `json:"repository"`
 	Version     uint64                `json:"version"`
 	GeneratedAt *time.Time            `json:"generated_at,omitempty"`
@@ -61,7 +64,8 @@ type liveState struct {
 }
 
 type Server struct {
-	opts ServerOptions
+	opts       ServerOptions
+	instanceID string
 
 	mu        sync.Mutex
 	snap      *store.Snapshot
@@ -85,11 +89,19 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.RefreshInterval <= 0 {
 		opts.RefreshInterval = DefaultRefreshInterval
 	}
-	s := &Server{opts: opts}
+	s := &Server{opts: opts, instanceID: newInstanceID()}
 	s.mu.Lock()
 	s.rebuildLocked()
 	s.mu.Unlock()
 	return s
+}
+
+func newInstanceID() string {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 10)
+	}
+	return hex.EncodeToString(id[:])
 }
 
 func (s *Server) Publish(snap *store.Snapshot) {
@@ -129,21 +141,23 @@ func (s *Server) render(version uint64) (*liveState, error) {
 	}
 	p := buildPage(in)
 	p.Live = true
+	p.InstanceID = s.instanceID
 	p.Version = version
 	p.RefreshMS = s.opts.RefreshInterval.Milliseconds()
 	var html bytes.Buffer
 	if err := pageTemplate.Execute(&html, p); err != nil {
 		return nil, fmt.Errorf("render live dashboard: %w", err)
 	}
-	status, err := json.Marshal(newStatus(in, version))
+	status, err := json.Marshal(newStatus(in, s.instanceID, version))
 	if err != nil {
 		return nil, fmt.Errorf("encode dashboard status: %w", err)
 	}
 	return &liveState{version: version, html: html.Bytes(), status: append(status, '\n')}, nil
 }
 
-func newStatus(in Input, version uint64) Status {
+func newStatus(in Input, instanceID string, version uint64) Status {
 	st := Status{
+		InstanceID: instanceID,
 		Repository: in.Repository,
 		Version:    version,
 		Slots:      in.Slots,

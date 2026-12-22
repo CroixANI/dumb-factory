@@ -290,6 +290,7 @@ type page struct {
 	Recovered   []pauseView
 	Health      store.TelemetryHealth
 	Live        bool
+	InstanceID  string
 	Version     uint64
 	RefreshMS   int64
 }
