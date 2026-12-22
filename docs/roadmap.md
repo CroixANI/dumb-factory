@@ -10,8 +10,8 @@ Only released features are available today. Later targets can move as we validat
 | Target | Status | What users gain |
 | --- | --- | --- |
 | 0.0.6 | Released | Follow live progress, token usage, costs and provider pauses in a local dashboard. |
-| 0.0.7 | Next | Review large pull requests with Antigravity and keep incomplete reviews in Draft. |
-| 0.0.8 | Planned | Let Antigravity continue coding through review fixes in a managed session. |
+| 0.0.7 | Released | Review large pull requests with Antigravity and keep incomplete reviews in Draft. |
+| 0.0.8 | Next | Let Antigravity continue coding through review fixes in a managed session. |
 | 0.0.9 | Planned | Start independent work while completed PRs wait for human review. |
 | 0.0.10 | Planned | See active slots, provider pauses and usage in a redesigned dashboard with light and dark themes. |
 | 0.0.11 | Planned | Run Codex sessions with structured progress and token accounting. |
@@ -55,6 +55,12 @@ Released at tag `release/0.0.6` (commit `14b8043`).
 
 ---
 
+### `0.0.7` — Antigravity review and recovery
+
+Released opt-in [Antigravity ACP review](../openspec/changes/archive/2026-12-22-antigravity-acp/proposal.md) and [ephemeral stdio MCP](../openspec/changes/archive/2026-12-22-ephemeral-stdio-mcp/proposal.md). Incomplete inspection keeps a PR in Draft. See the [native qualification results](agy-acp-native-review.md) and [review recovery procedure](operations.md#resume-an-interrupted-review).
+
+The [review resume specification](../openspec/specs/pr-review-resume/spec.md) covers foreground restart and admission by a running factory. The [offline regression for #116](../openspec/changes/archive/2026-12-21-resume-pr-review/tasks.md) verified Ready readback after an interrupted response.
+
 ## Planned Release Order
 
 All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
@@ -63,29 +69,9 @@ All releases follow the [architecture principles](./architecture.md#architecture
 
 Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
 
-### 0.0.7 — Large Antigravity reviews and reliable results
-
-- Start with the [local review experiment](agy-acp-review-experiment.md). Distinguish the argument threshold, the factory's 1 MiB review limit and provider rejection. Test a defect after the first MiB and a cross-file defect.
-- [Antigravity ACP review](../openspec/changes/antigravity-acp/proposal.md) uses a short assignment and local Git and file reads. Verify permissions, inspection coverage and one verdict per pinned revision, including resume.
-- [Ephemeral stdio MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) returns typed results outside the checkout. Land the child before integrating ACP verdicts. Keep existing transports as defaults.
-- Qualify the opt-in reviewer with an actual model call on disposable fixtures before recommending it. Keep the PR in Draft if the agent skips required changes or ends without submitting.
-
-- [ ] Document the [MCP child and result lifecycle](../openspec/changes/ephemeral-stdio-mcp/tasks.md) and [ACP reviewer](../openspec/changes/antigravity-acp/tasks.md), including inspection limits, permission decisions and recovery.
-
-#### Review reliability and recovery
-
-- Reject headless approvals with unknown finding severities. Only suggestions can accompany approval.
-- Keep the PR in Draft when an oversized stream record could hide a conflicting verdict. Preserve bounded memory and support for large progress messages.
-
-The `resume --pr <number>` command can request a slot from the running factory or continue one interrupted review in the foreground. The [PR review resume specification](../openspec/specs/pr-review-resume/spec.md) describes the supported behavior. Task 4.1 verified the legacy #116 recovery and foreground restart offline, including Ready readback after an interrupted response. It also verified CGO-disabled builds for Linux and macOS on amd64 and arm64 and for Windows on amd64. See the [archived OpenSpec tasks](../openspec/changes/archive/2026-12-21-resume-pr-review/tasks.md).
-
-#### Running the release
-
-Build the release with Codex (`gpt-6.2-astra`, medium) as coder and headless Antigravity (`gemini-4-neon-high`, high, three rounds) as reviewer. Verify binary paths and effective startup settings before marking tasks ready. Qualify the opt-in ACP reviewer separately on disposable fixtures. Compare duration, review rounds, tokens by provider and interventions against comparable 0.0.6 tasks. Report missing data explicitly.
-
 ### 0.0.8 — Antigravity ACP coding
 
-Enable the coder role separately. Qualify submit_result, edit permissions, cancellation, quota recovery, fixes and same-session continuation. Verify mixed transports with an independent reviewer. Keep archive behavior unchanged.
+Enable [Antigravity ACP coding](../openspec/changes/antigravity-acp-coder/proposal.md) separately from review. Qualify submit_result, edit permissions, cancellation, quota recovery, fixes and same-session continuation. Verify mixed transports with an independent reviewer. Keep archive behavior unchanged.
 
 - [ ] Document coder session continuation, edit permissions, submit_result and mixed reviewer transports. Show how to recover from an interrupted fix.
 

@@ -27,7 +27,7 @@ For approval the host matches completed tool output against each full per-file t
 
 ## Migration
 
-1. **Review first.** [Antigravity ACP](../openspec/changes/antigravity-acp/proposal.md) lets the agent inspect a pinned checkout on demand. [Per-attempt MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) delivers the verdict. A larger pipe alone cannot guarantee complete review.
+1. **Review first.** [Antigravity ACP](../openspec/changes/archive/2026-12-22-antigravity-acp/proposal.md) lets the agent inspect a pinned checkout on demand. [Per-attempt MCP](../openspec/changes/archive/2026-12-22-ephemeral-stdio-mcp/proposal.md) delivers the verdict. A larger pipe alone cannot guarantee complete review.
 2. **Coding next.** Exercise the same client with explicit edit permissions and submit_result. Compare fresh and continued sessions for fixes. Keep reviewer context independent. Do not offer a reviewer the coder's tools.
 3. **Second protocol.** Use Codex App Server over stdio. Compare its turn, item, interrupt and usage semantics with ACP before extracting a common interface. Require an adapter compatibility test for each supported version.
 4. **Claude.** Test session hooks and scoped MCP in trusted worktrees. Require reliable unattended prompts, cancellation, permissions and completion without terminal scraping or a required shared daemon. Keep the existing transport if these conditions fail.
