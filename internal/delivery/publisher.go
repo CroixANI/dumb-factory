@@ -13,7 +13,6 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
-	"dumb-factory/internal/runner"
 )
 
 type publisher struct {
@@ -311,58 +310,4 @@ func (p *publisher) addAgentLabel(ctx context.Context, repo, prURL, provider str
 		Color:       agentLabelColor(label),
 		Description: "Pull request authored by the " + strings.TrimPrefix(label, agentLabelPrefix) + " coding agent",
 	}, logger, guard)
-}
-
-func formatReviewComment(round, maxRounds int, provider, model, headSHA, verdict, summary string, findings []runner.ReviewComment) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "## Automated review — round %d/%d\n\n", round, maxRounds)
-
-	reviewer := strings.TrimSpace(provider)
-	if reviewer == "" {
-		reviewer = "unknown"
-	}
-	if m := strings.TrimSpace(model); m != "" {
-		reviewer += " (" + m + ")"
-	}
-	fmt.Fprintf(&b, "**Reviewer:** %s\n", reviewer)
-	if sha := strings.TrimSpace(headSHA); git.IsCommitID(sha) {
-		fmt.Fprintf(&b, "**Reviewed commit:** `%s`\n", sha)
-	}
-
-	verdictText := strings.TrimSpace(verdict)
-	switch verdictText {
-	case "approve":
-		verdictText = "✅ approve"
-	case "request_changes":
-		verdictText = "❌ request_changes"
-	case "":
-		verdictText = "unknown"
-	}
-	fmt.Fprintf(&b, "**Verdict:** %s\n", verdictText)
-
-	if s := strings.TrimSpace(summary); s != "" {
-		fmt.Fprintf(&b, "\n### Summary\n\n%s\n", s)
-	}
-
-	if len(findings) == 0 {
-		b.WriteString("\n_No findings._\n")
-		return b.String()
-	}
-
-	fmt.Fprintf(&b, "\n### Findings (%d)\n\n", len(findings))
-	for _, f := range findings {
-		sev := strings.TrimSpace(f.Severity)
-		if sev == "" {
-			sev = "info"
-		}
-		loc := strings.TrimSpace(f.File)
-		if loc == "" {
-			loc = "general"
-		} else if f.Line > 0 {
-			loc = fmt.Sprintf("%s:%d", loc, f.Line)
-		}
-		comment := strings.Join(strings.Fields(f.Comment), " ")
-		fmt.Fprintf(&b, "- **%s** `%s` — %s\n", sev, loc, comment)
-	}
-	return b.String()
 }

@@ -543,13 +543,6 @@ func (l *reviewLoop) postComment(ctx context.Context, kind ReviewMarkerKind, rou
 	return err
 }
 
-func escalationNote(round, maxRounds int, reason escalationReason) string {
-	return fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
-		"Automated review could not approve this pull request: %s.\n\n"+
-		"The PR remains a **Draft**. Resolve the cause before resuming automation (`%s`).\n",
-		round, maxRounds, reason, automationStoppedLabel)
-}
-
 func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
 	l.escalation = reason
 	pr := l.publication()

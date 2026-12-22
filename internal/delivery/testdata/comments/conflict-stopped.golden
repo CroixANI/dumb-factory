@@ -1,0 +1,5 @@
+## Merge conflict — automation stopped
+
+dumb-factory stopped automated conflict handling: blocked.
+
+No further automated writes will be attempted on this branch (`automation-stopped`).

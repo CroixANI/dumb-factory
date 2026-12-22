@@ -654,13 +654,7 @@ func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL stri
 	if ctx.Err() != nil || reason == prWriteBlocked {
 		return false
 	}
-	note := fmt.Sprintf("## Merge conflict — automation stopped\n\n"+
-		"dumb-factory stopped automated conflict handling: %s.\n\n"+
-		"No further automated writes will be attempted on this branch (`%s`).\n",
-		reason, automationStoppedLabel)
-	if reason == ciUnsafe || reason == ciBlocked || reason == ciExhausted {
-		note = fmt.Sprintf("## CI recovery stopped\n\nManaging session intervention required. %s. Check the Actions run and the factory CI recovery record before resuming.", reason)
-	}
+	note := conflictNote(reason)
 	ok := true
 	if err := comment(ctx, repo, prURL, note); err != nil {
 		logger.Warn("failed to post conflict escalation comment", "err", err)

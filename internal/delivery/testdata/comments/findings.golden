@@ -1,0 +1,9 @@
+## Automated review — round 2/3
+
+**Reviewer:** codex
+**Verdict:** ❌ request_changes
+
+### Findings (2)
+
+- **error** `a.go:4` — a b {{.Reviewer}}
+- **info** `general` — more
