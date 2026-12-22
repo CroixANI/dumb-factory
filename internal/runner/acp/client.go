@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -69,7 +70,7 @@ func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, r
 	}
 	ctx, cancel := context.WithTimeout(parent, operationTimeout)
 	defer cancel()
-	s, err := openSession(ctx, a, launch, report)
+	s, err := openSession(ctx, a, reviewPolicy, launch, report)
 	if err != nil {
 		return err
 	}
@@ -132,12 +133,15 @@ type client struct {
 	report *Report
 	gate   *reviewGate
 	Attempt
-	ctx      context.Context
-	input    io.Writer
-	frames   chan frame
-	next     int
-	session  string
-	expected []configOption
+	ctx         context.Context
+	input       io.Writer
+	frames      chan frame
+	next        int
+	session     string
+	expected    []configOption
+	policy      sessionPolicy
+	checkout    os.FileInfo
+	editsActive bool
 }
 
 func (c *client) finishPermissions() {
@@ -269,12 +273,12 @@ func (c *client) validateUpdate(f frame) error {
 	}
 	switch p.Update.SessionUpdate {
 	case "current_mode_update":
-		if p.Update.CurrentModeID != "plan" {
-			return errors.New("ACP left plan mode")
+		if p.Update.CurrentModeID != c.policy.modeID() {
+			return errors.New("ACP session mode changed")
 		}
 	case "config_option_update":
-		if len(c.expected) > 0 && !p.Update.matches(c.expected) {
-			return errors.New("ACP settings changed during review")
+		if len(c.expected) > 0 && !c.effectiveSettings(p.Update.settings) {
+			return errors.New("ACP effective settings changed")
 		}
 	case "available_commands_update", "session_info_update":
 	case "usage_update":
@@ -324,43 +328,54 @@ func (s settings) value(id string) string {
 	return value
 }
 
-func (s settings) targets(model, effort string) ([]configOption, error) {
-	level := "effort"
-	seen := make(map[string]bool)
-	var models, levels map[string]bool
+func (o configOption) offers(value string) bool {
+	for _, opt := range o.Options {
+		if opt.Value == value {
+			return true
+		}
+	}
+	return false
+}
+
+func (s settings) targets(policy sessionPolicy, model, effort string) ([]configOption, error) {
+	options := make(map[string]configOption)
 	for _, o := range s.ConfigOptions {
-		if o.ID != "effort" && o.ID != "thought_level" && o.ID != "model" && o.ID != "mode" {
-			continue
-		}
-		if seen[o.ID] {
-			return nil, errors.New("duplicate ACP setting")
-		}
-		seen[o.ID] = true
-		values := make(map[string]bool)
-		for _, opt := range o.Options {
-			values[opt.Value] = true
-		}
 		switch o.ID {
-		case "model":
-			models = values
-		case "thought_level":
-			level, levels = o.ID, values
+		case "mode", "model", "effort", "thought_level":
+			if _, seen := options[o.ID]; seen {
+				return nil, errors.New("duplicate ACP setting")
+			}
+			options[o.ID] = o
 		}
 	}
-	if seen["effort"] && seen["thought_level"] {
-		return nil, errors.New("ambiguous ACP effort")
+	level := "effort"
+	if _, ok := options["thought_level"]; ok {
+		if _, ambiguous := options["effort"]; ambiguous {
+			return nil, errors.New("ambiguous ACP effort")
+		}
+		level = "thought_level"
 	}
-	if model != "" && len(models) > 0 && !models[model] && level == "thought_level" {
+	models := options["model"]
+	if model != "" && len(models.Options) > 0 && !models.offers(model) && level == "thought_level" {
 		var family, suffix string
 		if i := strings.LastIndexByte(model, '-'); i > 0 {
 			family, suffix = model[:i], model[i+1:]
 		}
-		if !models[family] || !levels[suffix] || (effort != "" && effort != suffix) {
+		if !models.offers(family) || !options[level].offers(suffix) || (effort != "" && effort != suffix) {
 			return nil, errors.New("unsupported ACP model or effort")
 		}
 		model, effort = family, suffix
 	}
-	return []configOption{{ID: "mode", CurrentValue: "plan"}, {ID: "model", CurrentValue: model}, {ID: level, CurrentValue: effort}}, nil
+	want := []configOption{{ID: "mode", CurrentValue: policy.modeID()}, {ID: "model", CurrentValue: model}, {ID: level, CurrentValue: effort}}
+	if policy == coderPolicy {
+		for _, target := range want {
+			option, ok := options[target.ID]
+			if !ok || (target.CurrentValue != "" && len(option.Options) > 0 && !option.offers(target.CurrentValue)) {
+				return nil, errors.New("unsupported ACP coder setting")
+			}
+		}
+	}
+	return want, nil
 }
 
 func (s settings) matches(want []configOption) bool {
@@ -370,6 +385,15 @@ func (s settings) matches(want []configOption) bool {
 		}
 	}
 	return true
+}
+
+func (c *client) effectiveSettings(s settings) bool {
+	if c.policy == coderPolicy {
+		if _, err := s.targets(coderPolicy, s.value("model"), s.value(c.expected[2].ID)); err != nil {
+			return false
+		}
+	}
+	return s.matches(c.expected)
 }
 
 func (c *client) handshake() error {
@@ -396,7 +420,7 @@ func (c *client) handshake() error {
 	}
 	c.session = session.SessionID
 	c.report.Attempt.SessionID = correlationID(c.session)
-	want, err := session.targets(c.Model, c.Effort)
+	want, err := session.targets(c.policy, c.Model, c.Effort)
 	if err != nil {
 		return err
 	}
@@ -410,10 +434,20 @@ func (c *client) handshake() error {
 			return err
 		}
 	}
-	if !effective.matches(want) {
-		return errors.New("ACP effective settings mismatch")
+	if c.policy == coderPolicy {
+		for i, o := range want {
+			if o.CurrentValue == "" {
+				want[i].CurrentValue = effective.value(o.ID)
+				if want[i].CurrentValue == "" {
+					return errors.New("missing effective ACP coder setting")
+				}
+			}
+		}
 	}
 	c.expected = want
+	if !c.effectiveSettings(effective) {
+		return errors.New("ACP effective settings mismatch")
+	}
 	c.report.Model = metricLabel(effective.value("model"))
 	c.report.Attempt.Effort = metricLabel(effective.value(want[2].ID))
 	return nil
@@ -424,6 +458,13 @@ func (c *client) turn(assignment string) error {
 		StopReason, TurnID string
 		Usage              usage
 		Cost               cost
+	}
+	if c.policy == coderPolicy {
+		if !c.sameCheckout() {
+			return errors.New("ACP coder checkout changed")
+		}
+		c.editsActive = true
+		defer func() { c.editsActive = false }()
 	}
 	if err := c.call("session/prompt", object{"sessionId": c.session, "prompt": []object{{"type": "text", "text": assignment}}}, &result); err != nil {
 		return err

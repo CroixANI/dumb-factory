@@ -92,7 +92,7 @@ func openTestSession(ctx context.Context, t *testing.T, mode string, report *Rep
 	a := fixture(t.TempDir())
 	a.Binary = testcmd.Install(t, filepath.Join(a.Dir, "agy"), "session", mode)
 	var cmd *exec.Cmd
-	s, err := openSession(ctx, a, func(ctx context.Context, a Attempt, args ...string) (*exec.Cmd, error) {
+	s, err := openSession(ctx, a, reviewPolicy, func(ctx context.Context, a Attempt, args ...string) (*exec.Cmd, error) {
 		var err error
 		cmd, err = NativeCommand(ctx, a, args...)
 		return cmd, err

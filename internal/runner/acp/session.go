@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"time"
@@ -37,12 +38,20 @@ type turnRequest struct {
 	result     chan error
 }
 
-func openSession(ctx context.Context, a Attempt, launch Launcher, report *Report) (*session, error) {
+func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch Launcher, report *Report) (*session, error) {
 	if launch == nil {
 		return nil, errors.New("missing ACP launcher")
 	}
 	if !filepath.IsAbs(a.Dir) || !git.IsCommitID(a.Head) || !git.IsCommitID(a.MergeBase) {
 		return nil, errors.New("invalid ACP checkout")
+	}
+	var checkout os.FileInfo
+	if policy == coderPolicy {
+		var err error
+		a.Dir, checkout, err = coderCheckout(a.Dir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if a.Server.Name == "" || !filepath.IsAbs(a.Server.Command) {
 		return nil, errors.New("invalid ACP submission server")
@@ -82,7 +91,7 @@ func openSession(ctx context.Context, a Attempt, launch Launcher, report *Report
 	a.Assignment = ""
 	s := &session{
 		cmd: cmd, input: input, output: output,
-		client:     client{Attempt: a, report: report, input: input, frames: make(chan frame)},
+		client:     client{Attempt: a, policy: policy, checkout: checkout, report: report, input: input, frames: make(chan frame)},
 		readerDone: make(chan struct{}), stopReader: make(chan struct{}),
 		turns: make(chan turnRequest), done: make(chan struct{}),
 	}

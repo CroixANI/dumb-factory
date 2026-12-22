@@ -17,7 +17,7 @@ func TestAntigravitySettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, model := range []string{"gemini-4-neon", "gemini-4-neon-high"} {
-		want, err := s.targets(model, "high")
+		want, err := s.targets(reviewPolicy, model, "high")
 		if err != nil || !s.matches(want) {
 			t.Fatalf("targets %v: %v", want, err)
 		}
@@ -39,14 +39,14 @@ func TestAntigravitySettings(t *testing.T) {
 			}
 		}
 	}
-	if _, err := s.targets("gemini-4-neon-high", "medium"); err == nil {
+	if _, err := s.targets(reviewPolicy, "gemini-4-neon-high", "medium"); err == nil {
 		t.Error("accepted conflicting effort")
 	}
-	if _, err := s.targets("other-high", "high"); err == nil {
+	if _, err := s.targets(reviewPolicy, "other-high", "high"); err == nil {
 		t.Error("accepted unknown family")
 	}
 	s.ConfigOptions = append(s.ConfigOptions, configOption{ID: "effort"})
-	if _, err := s.targets("", ""); err == nil {
+	if _, err := s.targets(reviewPolicy, "", ""); err == nil {
 		t.Error("ambiguous reasoning level")
 	}
 }
