@@ -10,16 +10,11 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// pausingMergeCoder integrates main like a real coder but is interrupted by a
-// provider quota in the middle of the merge: the first run leaves the merge in
-// progress with conflicts in tasks.md, the second finishes it.
 type pausingMergeCoder struct {
-	t        *testing.T
-	branch   string
-	resolved string
-	prompts  []string
-	// mergeInProgress and conflictKept report the retained state the second
-	// run started from.
+	t               *testing.T
+	branch          string
+	resolved        string
+	prompts         []string
 	mergeInProgress bool
 	conflictKept    bool
 }
@@ -41,19 +36,12 @@ func (c *pausingMergeCoder) Run(_ context.Context, prompt, dir string) (*runner.
 	return &runner.CoderResult{Status: "success", Branch: strPtr(c.branch), Summary: "merged main"}, nil
 }
 
-// pausedRealRepairer is realRepairer set up to resume after a quota pause
-// with the PR open at head.
 func pausedRealRepairer(t *testing.T, dir, branch string, coder runner.Coder, pushes *[]string) *conflictRepairer {
 	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, pushes)
 	r.provider = "claude"
 	return r
 }
 
-// TestPartialMergeRetainedAcrossQuotaPause reproduces an interrupted repair
-// with real git: the merge is still in progress when the provider recovers,
-// the host verifies the retained state without requiring a clean tree, the
-// coder finishes the same merge, and the resolution is verified and pushed
-// once on top of the published head.
 func TestPartialMergeRetainedAcrossQuotaPause(t *testing.T) {
 	branch := "feat/issue-70-x"
 	dir, head, _ := newAdjacentTaskRepo(t, branch)
@@ -62,8 +50,6 @@ func TestPartialMergeRetainedAcrossQuotaPause(t *testing.T) {
 	r := pausedRealRepairer(t, dir, branch, coder, &pushes)
 	paused := false
 	r.waitProvider = func(ctx context.Context, _ string) error {
-		// While paused the worktree holds a merge in progress: the strict
-		// clean-tree check refuses it, the retained-repair check accepts it.
 		if _, err := git.VerifyCheckout(ctx, dir, "o/r", branch); err == nil {
 			t.Error("a worktree with a merge in progress passed the clean checkout check")
 		}
@@ -93,8 +79,6 @@ func TestPartialMergeRetainedAcrossQuotaPause(t *testing.T) {
 	}
 }
 
-// TestRetainedRepairRefusesDivergedBranch checks that a branch reset while the
-// repair was paused is unsafe: nothing is pushed and the coder does not rerun.
 func TestRetainedRepairRefusesDivergedBranch(t *testing.T) {
 	branch := "feat/issue-70-x"
 	dir, _, main := newAdjacentTaskRepo(t, branch)
@@ -102,7 +86,6 @@ func TestRetainedRepairRefusesDivergedBranch(t *testing.T) {
 	var pushes []string
 	r := pausedRealRepairer(t, dir, branch, coder, &pushes)
 	r.waitProvider = func(context.Context, string) error {
-		// Someone abandons the merge and moves the branch onto main.
 		gitFixture(t, dir, "merge", "--abort")
 		gitFixture(t, dir, "reset", "-q", "--hard", main)
 		return nil

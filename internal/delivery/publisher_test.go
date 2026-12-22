@@ -12,7 +12,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// fakeRunner records command invocations and returns scripted responses.
 type fakeRunner struct {
 	calls   [][]string
 	respond func(args []string) (string, error)
@@ -30,9 +29,6 @@ func (f *fakeRunner) runDir(ctx context.Context, dir string, args ...string) (st
 	return f.run(ctx, append([]string{"-C", dir}, args...)...)
 }
 
-// newTestPublisher returns a publisher wired to the given fakes. A nil fake
-// stands for a command the test does not expect: running it fails the test
-// instead of reaching the real gh or git.
 func newTestPublisher(t *testing.T, gh, git *fakeRunner) *publisher {
 	t.Helper()
 	ghRun := func(_ context.Context, args ...string) (string, error) {
@@ -61,26 +57,17 @@ func hasArgs(args []string, want ...string) bool {
 	return false
 }
 
-// testSHA is a well-formed commit id returned by fake git.
 const testSHA = "0123456789abcdef0123456789abcdef01234567"
 
-// gitState scripts the repository state reported by fake git.
 type gitState struct {
-	// ref is the output of symbolic-ref HEAD; "" means detached.
-	ref string
-	// status is the output of status --porcelain.
-	status string
-	// origin is every fetch and push URL of origin.
-	origin string
-	// pushOrigin overrides the push URL when non-empty.
+	ref        string
+	status     string
+	origin     string
 	pushOrigin string
-	// ahead is the output of rev-list --count.
-	ahead string
-	// sha is the output of rev-parse.
-	sha string
+	ahead      string
+	sha        string
 }
 
-// fakeGit returns a fake git runner reporting st.
 func fakeGit(st gitState) *fakeRunner {
 	return &fakeRunner{respond: func(args []string) (string, error) {
 		switch {
@@ -107,7 +94,6 @@ func fakeGit(st gitState) *fakeRunner {
 	}}
 }
 
-// cleanState is a clean checkout of feat/x whose origin is o/r.
 func cleanState(ahead string) gitState {
 	return gitState{
 		ref:    "refs/heads/feat/x",
@@ -119,7 +105,6 @@ func cleanState(ahead string) gitState {
 
 func cleanGit(ahead string) *fakeRunner { return fakeGit(cleanState(ahead)) }
 
-// pushCalls returns the git push invocations recorded by git.
 func pushCalls(git *fakeRunner) [][]string {
 	var out [][]string
 	for _, c := range git.calls {
@@ -156,9 +141,6 @@ func TestPublishPRDraftFlag(t *testing.T) {
 	}
 }
 
-// TestPublishPRCreateCommands checks the policy publishPR keeps while the gh
-// commands are built in internal/github: when the issue's milestone is looked
-// up, the exact command order, and best-effort lookup failures.
 func TestPublishPRCreateCommands(t *testing.T) {
 	const prURL = "https://github.com/o/r/pull/7"
 	createArgs := func(extra ...string) []string {
@@ -278,10 +260,6 @@ func TestPublishPRTruncatesUnexpectedOutput(t *testing.T) {
 	}
 }
 
-// TestPublishPRPushPolicy checks that publishPR delegates the local checks and
-// the push to internal/git on its injected git runner and creates the PR only
-// after a successful push: the exact command order, and that every refusal or
-// push failure stops before gh is called.
 func TestPublishPRPushPolicy(t *testing.T) {
 	opts := publishOptions{
 		Repo: "o/r", WorkDir: "/w", Branch: "feat/x", IssueNumber: 5,

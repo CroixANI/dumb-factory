@@ -21,11 +21,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// These tests reproduce the adjacent task checkbox conflict of PRs #68 and
-// #70 with local git fixtures and run the real host-side merge check,
-// checkout verification and resolution verification. Only the coder, the
-// origin/main refresh and the push are simulated.
-
 const fixtureTasks = "openspec/changes/demo/tasks.md"
 
 func fixtureTaskList(done ...string) string {
@@ -81,8 +76,6 @@ func writeFixture(t *testing.T, dir, rel, content string) {
 	}
 }
 
-// newAdjacentTaskRepo creates a repository whose branch completes task 3.5
-// while origin/main (after the sibling PR merged) completes task 3.6.
 func newAdjacentTaskRepo(t *testing.T, branch string) (dir, head, main string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
@@ -119,8 +112,6 @@ func newAdjacentTaskRepo(t *testing.T, branch string) (dir, head, main string) {
 	return dir, head, main
 }
 
-// mergingCoder integrates main like a real coder: git merge, then writes the
-// given resolution of tasks.md and commits.
 type mergingCoder struct {
 	t        *testing.T
 	branch   string
@@ -183,7 +174,6 @@ func TestAdjacentTaskConflictIssuePRRepaired(t *testing.T) {
 	if !strings.Contains(got, "- [x] 3.5") || !strings.Contains(got, "- [x] 3.6") {
 		t.Fatalf("resolution lost a completion:\n%s", got)
 	}
-	// The resolution is a fast-forward of the published head: no force push.
 	if _, err := gitFixtureErr(dir, "merge-base", "--is-ancestor", head, newHead); err != nil {
 		t.Fatal("published head is not an ancestor of the resolution")
 	}
@@ -297,8 +287,6 @@ func newRepairHandoffRepo(t *testing.T, branch string) (string, *git.WorktreeMan
 			t.Fatal(err)
 		}
 	}
-	// The production identity check sees a GitHub origin. Fetch, push and
-	// worktree operations still run against the real local repositories.
 	writeStub("git", `
 case "${3:-} ${4:-}" in
   "remote get-url") echo https://github.com/o/r.git ;;
@@ -354,7 +342,6 @@ printf '{"type":"result","subtype":"success","structured_output":{"status":"succ
 func TestAdjacentTaskConflictLostCompletionWithheld(t *testing.T) {
 	branch := "feat/issue-70-x"
 	dir, _, _ := newAdjacentTaskRepo(t, branch)
-	// A careless "ours" resolution drops main's completion of 3.6.
 	coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5")}
 	var pushes []string
 	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
@@ -369,7 +356,6 @@ func TestAdjacentTaskConflictLostCompletionWithheld(t *testing.T) {
 func TestCleanBehindBranchNeedsNoRepair(t *testing.T) {
 	branch := "feat/issue-70-x"
 	dir, _, main := newAdjacentTaskRepo(t, branch)
-	// Rewind origin/main to a commit that only adds an unrelated file.
 	gitFixture(t, dir, "checkout", "-q", "-b", "docs", main+"~1")
 	writeFixture(t, dir, "docs.txt", "docs\n")
 	gitFixture(t, dir, "add", "-A")
@@ -420,7 +406,6 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 		t.Fatal(err)
 	}
 	gitFixture(t, dir, "checkout", gittest.Branch)
-	// Verify and fetch in the same checkout even with worktree-local config.
 	gitFixture(t, f.Dir, "config", "extensions.worktreeConfig", "true")
 	gitFixture(t, f.Dir, "config", "--unset", "remote.origin.url")
 	gitFixture(t, f.Dir, "config", "--worktree", "remote.origin.url", filepath.Join(t.TempDir(), "missing.git"))
@@ -428,7 +413,6 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 	gitFixture(t, f.Dir, "update-ref", gittest.OriginMainRef, f.Base)
 
 	r := newHostRepairer(wm, "o/r", dir, gittest.Branch, "test", "", discardLogger(), nil)
-	// The transport is local. Let the real identity check see a GitHub URL.
 	r.verifyCheckout = git.NewChecker(func(ctx context.Context, dir string, args ...string) (string, error) {
 		if args[0] == "remote" && args[1] == "get-url" {
 			return "https://github.com/o/r.git", nil
@@ -440,8 +424,6 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 		if got := gitFixture(t, dir, "rev-parse", gittest.OriginMainRef); got != f.Main {
 			t.Fatalf("origin/main = %s, want refreshed %s", got, f.Main)
 		}
-		// The older base merges cleanly. The check must still find the
-		// conflict against the commit returned by the refresh.
 		gitFixture(t, f.Dir, "update-ref", gittest.OriginMainRef, f.Base)
 		return check(ctx, dir, base, head)
 	}

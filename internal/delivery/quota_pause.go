@@ -16,7 +16,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// Harness roles reported to the pause coordinator.
 const (
 	roleImplementation = "implementation"
 	roleFix            = "fix"
@@ -25,43 +24,21 @@ const (
 	roleReview         = "review"
 )
 
-// errProviderPaused is returned instead of invoking a harness whose provider
-// is paused (continuous mode) or exhausted for the --once batch. The error
-// chain also carries the QuotaError that exhausted the provider, when known.
 var errProviderPaused = errors.New("harness provider quota pause; call skipped")
 
-// providerGate applies harness quota pauses to the workflow.
-//
-// In continuous mode it wraps the shared runner.PauseCoordinator: the
-// implementation role waits for the pause to end outside any subprocess
-// deadline, while the other roles skip the call during a pause and their
-// callers decide whether to wait (the review loop waits with waitAvailable
-// and repeats only the interrupted review or fix). Under --once it never waits: the
-// first verified quota failure marks the provider exhausted for the rest
-// of the batch and every later call to it is skipped, including idle
-// reconciliation.
-//
-// A nil *providerGate disables quota handling and calls through.
 type providerGate struct {
 	authorize func(context.Context, github.Issue) error
 	pauses    *runner.PauseCoordinator
 	once      bool
-	// provider is the canonical coder provider gating dispatch.
-	provider string
-	logger   *slog.Logger
-	// clock times waits; it must match the coordinator's clock.
-	clock runner.Clock
-	// observe, when set, receives the --once exhaustion of a provider as a
-	// sanitized transition. Continuous mode reports through the pause
-	// coordinator's own observer instead. It must not block.
-	observe runner.PauseObserver
+	provider  string
+	logger    *slog.Logger
+	clock     runner.Clock
+	observe   runner.PauseObserver
 
 	mu        sync.Mutex
-	exhausted map[string]*runner.QuotaError // --once only
+	exhausted map[string]*runner.QuotaError
 }
 
-// newConfiguredProviderGate binds dispatch to the configured coder and
-// shares pause observations across roles.
 func newConfiguredProviderGate(coder config.AgentConfig, once bool, logger *slog.Logger, observe runner.PauseObserver) *providerGate {
 	var pauses *runner.PauseCoordinator
 	if !once {
@@ -72,8 +49,6 @@ func newConfiguredProviderGate(coder config.AgentConfig, once bool, logger *slog
 	return g
 }
 
-// newProviderGate returns a gate for the coder provider. pauses may be nil
-// under once; it is required in continuous mode.
 func newProviderGate(pauses *runner.PauseCoordinator, clock runner.Clock, once bool, coderProvider string, logger *slog.Logger) *providerGate {
 	if clock == nil {
 		clock = runner.SystemClock{}
@@ -94,20 +69,16 @@ func newProviderGate(pauses *runner.PauseCoordinator, clock runner.Clock, once b
 	}
 }
 
-// canonicalProvider maps a configured provider to the coordinator key.
 func canonicalProvider(p string) string {
 	return config.AgentConfig{Provider: p}.ResolvedCoder().Provider
 }
 
-// exhaustedErr returns the sticky --once quota error of provider, if any.
 func (g *providerGate) exhaustedErr(provider string) *runner.QuotaError {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.exhausted[provider]
 }
 
-// markExhausted records a --once quota failure; the first one per provider
-// is kept and logged.
 func (g *providerGate) markExhausted(provider, role string, qe *runner.QuotaError) {
 	g.mu.Lock()
 	_, seen := g.exhausted[provider]
@@ -134,8 +105,6 @@ func (g *providerGate) markExhausted(provider, role string, qe *runner.QuotaErro
 	g.logger.Error("harness quota reached (--once); not waiting for reset and skipping further calls to this provider", attrs...)
 }
 
-// ExhaustedProviders lists the providers exhausted in this --once batch with
-// their reset times, sorted for stable logs. It is empty in continuous mode.
 func (g *providerGate) ExhaustedProviders() []string {
 	if g == nil {
 		return nil
@@ -154,7 +123,6 @@ func (g *providerGate) ExhaustedProviders() []string {
 	return out
 }
 
-// skipped returns the error reported for a call that was not invoked.
 func skipped(provider string, qe *runner.QuotaError) error {
 	if qe != nil {
 		return fmt.Errorf("%w (%s): %w", errProviderPaused, provider, qe)
@@ -162,9 +130,6 @@ func skipped(provider string, qe *runner.QuotaError) error {
 	return fmt.Errorf("%w (%s)", errProviderPaused, provider)
 }
 
-// invoke runs call under the gate without ever waiting: when the provider is
-// paused (continuous mode) or exhausted (--once) the call is skipped and an
-// errProviderPaused error is returned.
 func (g *providerGate) invoke(ctx context.Context, provider, role string, call func(context.Context) error) error {
 	if g == nil {
 		return call(ctx)
@@ -197,9 +162,6 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 	return err
 }
 
-// pauseAttrs returns log attributes describing the pause of provider. The
-// next attempt is only reported when known: while a recovery probe is in
-// flight it is logged as probing instead.
 func (g *providerGate) pauseAttrs(provider, role string) []any {
 	attrs := []any{"provider", provider, "role", role}
 	st := g.pauses.Status(provider)
@@ -212,11 +174,6 @@ func (g *providerGate) pauseAttrs(provider, role string) []any {
 	return attrs
 }
 
-// DispatchReady reports whether new issues may be dispatched. When the coder
-// provider is paused it returns a channel closed on the next pause change
-// and the next attempt time (zero while a recovery probe is in flight), so
-// the scheduler sleeps instead of polling GitHub. Under once it always
-// reports ready: a single batch is dispatched before any quota failure.
 func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	if g == nil || g.once {
 		return true, nil, time.Time{}
@@ -232,8 +189,6 @@ func (g *providerGate) DispatchReady() (bool, <-chan struct{}, time.Time) {
 	return false, changes, st.NextAttempt
 }
 
-// waitAvailable blocks until a call to provider could be admitted or ctx is
-// done. It never reserves a probe: the following Acquire does.
 func (g *providerGate) waitAvailable(ctx context.Context, provider string) error {
 	provider = canonicalProvider(provider)
 	if g.once {
@@ -245,8 +200,6 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 		}
 		return nil
 	}
-	// Time spent here is wait time of the run, kept apart from the
-	// execution time of the invocation that follows.
 	tr := traceFrom(ctx)
 	var waitStart time.Time
 	for {
@@ -292,7 +245,6 @@ func (g *providerGate) authorizeLaunch(ctx context.Context) error {
 	return g.authorize(ctx, issue)
 }
 
-// gatedCoder runs a coder under the provider gate.
 type gatedCoder struct {
 	gate     *providerGate
 	inner    runner.Coder
@@ -300,7 +252,6 @@ type gatedCoder struct {
 	role     string
 }
 
-// Run implements runner.Coder. It never waits for a paused provider.
 func (c gatedCoder) Run(ctx context.Context, prompt, workDir string) (*runner.CoderResult, error) {
 	var resp *runner.CoderResult
 	err := c.gate.invoke(ctx, c.provider, c.role, func(ctx context.Context) error {
@@ -311,14 +262,12 @@ func (c gatedCoder) Run(ctx context.Context, prompt, workDir string) (*runner.Co
 	return resp, err
 }
 
-// gatedReviewer runs a reviewer under the provider gate.
 type gatedReviewer struct {
 	gate     *providerGate
 	inner    runner.Reviewer
 	provider string
 }
 
-// Review implements runner.Reviewer. It never waits for a paused provider.
 func (r gatedReviewer) Review(ctx context.Context, prompt, workDir string) (*runner.ReviewResult, error) {
 	var resp *runner.ReviewResult
 	err := r.gate.invoke(ctx, r.provider, roleReview, func(ctx context.Context) error {
@@ -329,7 +278,6 @@ func (r gatedReviewer) Review(ctx context.Context, prompt, workDir string) (*run
 	return resp, err
 }
 
-// gateCoder wraps c for role, or returns it unchanged when g is nil.
 func (g *providerGate) gateCoder(c *runner.SubprocessCoder, role string) runner.Coder {
 	if g == nil {
 		return c
@@ -337,7 +285,6 @@ func (g *providerGate) gateCoder(c *runner.SubprocessCoder, role string) runner.
 	return gatedCoder{gate: g, inner: c, provider: c.EffectiveProvider(), role: role}
 }
 
-// gateReviewer wraps r, or returns it unchanged when g is nil.
 func (g *providerGate) gateReviewer(r *runner.SubprocessReviewer) runner.Reviewer {
 	if g == nil {
 		return r
@@ -345,9 +292,6 @@ func (g *providerGate) gateReviewer(r *runner.SubprocessReviewer) runner.Reviewe
 	return gatedReviewer{gate: g, inner: r, provider: r.EffectiveProvider()}
 }
 
-// implementationResume is appended to the workflow prompt when an
-// implementation interrupted by a provider quota resumes in the retained
-// worktree.
 const implementationResume = `
 
 ---
@@ -363,20 +307,8 @@ Before editing anything:
 - Finish the remaining work, rerun every required check and commit, then return the structured JSON response.
 `
 
-// errImplementationStale reports that the issue may no longer be worked on
-// after a pause: it was closed, claimed by an open PR or lost its worktree.
 var errImplementationStale = errors.New("issue no longer eligible after quota pause")
 
-// implement runs the implementation coder. In continuous mode availability
-// is checked before every invocation, including the first: whenever the
-// provider is paused, or an attempt hits a verified quota failure, the worker
-// keeps its worktree and partial edits, waits for the shared pause to end
-// (outside the subprocess timeout), and revalidates the worktree and the
-// issue before trying again. The admission itself never blocks, so the
-// harness only starts right after a successful revalidation. A resume after
-// a quota failure stays on the same provider with a continuation
-// instruction. Under --once or without a gate the first outcome is returned
-// unchanged.
 func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string) (*runner.CoderResult, error) {
 	g := w.gate
 	if g == nil {
@@ -407,8 +339,6 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 				return nil, err
 			}
 		}
-		// Admission must not block: a wait here would skip the
-		// revalidation above, so a lost race goes back to waiting.
 		permit, ok := g.pauses.TryAcquire(provider, roleImplementation)
 		if !ok {
 			logger.Info("implementation waiting for provider quota pause; keeping slot, claim and worktree",
@@ -440,10 +370,6 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 	}
 }
 
-// revalidateAfterPause checks that the worktree still exists and that the
-// issue is still open and unclaimed before resuming. A failed GitHub query
-// is retried after the poll interval so a transient error never discards the
-// retained edits. It never resets edits itself.
 func (w *issueWorker) revalidateAfterPause(ctx context.Context, logger *slog.Logger, issue *github.Issue, dir string) error {
 	for {
 		if _, err := os.Stat(dir); err != nil {
@@ -476,8 +402,6 @@ func (w *issueWorker) revalidateAfterPause(ctx context.Context, logger *slog.Log
 	}
 }
 
-// githubIssueRevalidator returns the post-pause ownership check: the issue
-// must still be open and must not be claimed by an open PR.
 func githubIssueRevalidator(owner, repo string) func(ctx context.Context, n int) error {
 	return func(ctx context.Context, n int) error {
 		iss, err := github.GetIssue(ctx, owner, repo, n)

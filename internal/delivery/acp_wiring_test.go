@@ -118,8 +118,6 @@ func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(t.TempDir(), "custom-agy")
-	// Consume initialize before exiting so the client sees EOF, not a race
-	// between its first write and the peer closing stdin.
 	const peer = `#!/bin/sh
 printf '%s\n' "$PWD" "$@" > "$0.args"
 IFS= read -r request

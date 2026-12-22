@@ -81,8 +81,6 @@ func TestAggregateKnownZeroPartialAndMissing(t *testing.T) {
 	if u.Steps != 3 || u.DurationMS != 6000 || u.AvgDurationMS != 2000 {
 		t.Errorf("usage steps/duration = %d/%d/%d", u.Steps, u.DurationMS, u.AvgDurationMS)
 	}
-	// One step measured zero cost and two omitted it: a known zero with
-	// partial coverage.
 	checkMetric(t, "cost", u.CostUSD, ptr(0.0), 1, 3)
 	if !u.CostUSD.Known() || !u.CostUSD.Partial() {
 		t.Error("cost should be known and partial")
@@ -90,7 +88,6 @@ func TestAggregateKnownZeroPartialAndMissing(t *testing.T) {
 	checkMetric(t, "input", u.InputTokens, ptr(int64(150)), 2, 3)
 	checkMetric(t, "output", u.OutputTokens, ptr(int64(10)), 1, 3)
 
-	// Codex never reported cost: the total stays unknown, not zero.
 	codex := findKey(t, agg.ByProvider, "codex")
 	checkMetric(t, "codex cost", codex.CostUSD, nil, 0, 1)
 	if codex.CostUSD.Known() || codex.CostUSD.Partial() {
@@ -124,7 +121,6 @@ func TestAggregateKnownZeroPartialAndMissing(t *testing.T) {
 	if d1.Runs.Total != 2 || d1.Usage.Steps != 2 {
 		t.Errorf("day1 = %+v", d1)
 	}
-	// r2 started on day 1 but its step finished on day 2.
 	if d2.Runs.Total != 3 || d2.Usage.Steps != 1 {
 		t.Errorf("day2 = %+v", d2)
 	}
@@ -138,7 +134,6 @@ func TestAggregateUnknownValuesAndDuplicates(t *testing.T) {
 			{Provider: "p", CostUSD: ptr(math.Inf(1))},
 			{Provider: "p", CostUSD: ptr(-2.0)},
 		}},
-		// A later copy of run a replaces the earlier one.
 		{RunID: "a", Status: StatusSucceeded, StartedAt: t0, Steps: []Step{{DurationMS: 5}, {DurationMS: 7}}},
 	}
 	agg := Aggregate(runs)
@@ -150,7 +145,6 @@ func TestAggregateUnknownValuesAndDuplicates(t *testing.T) {
 	}
 	checkMetric(t, "cost", agg.Usage.CostUSD, nil, 0, 5)
 	checkMetric(t, "input", agg.Usage.InputTokens, nil, 0, 5)
-	// Steps without provider, model or role are grouped under empty keys.
 	if u := findKey(t, agg.ByProvider, ""); u.Steps != 2 {
 		t.Errorf("unknown provider steps = %d", u.Steps)
 	}

@@ -138,8 +138,6 @@ func TestAgentSubprocessWiring(t *testing.T) {
 	}
 }
 
-// TestUnknownCoderProviderFailsFast checks that an unknown configured coder
-// provider reaches SubprocessCoder unchanged and is rejected before spawning.
 func TestUnknownCoderProviderFailsFast(t *testing.T) {
 	cfg := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "mystery", Binary: os.Args[0]}}
 	w := &issueWorker{cfg: cfg, logger: discardLogger()}
@@ -149,8 +147,6 @@ func TestUnknownCoderProviderFailsFast(t *testing.T) {
 	}
 }
 
-// TestIssueCoderRunsConfiguredAgyHarness runs the issue coder against a fake
-// agy binary and checks the agy-specific write-capable flags are used.
 func TestIssueCoderRunsConfiguredAgyHarness(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script test requires POSIX /bin/sh")

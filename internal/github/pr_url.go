@@ -14,7 +14,6 @@ func validRepoPart(s string) bool {
 	return repoPartRe.MatchString(s) && s != "." && s != ".."
 }
 
-// validateRepo checks that repo is an "owner/repo" string.
 func validateRepo(repo string) error {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || !validRepoPart(owner) || !validRepoPart(name) {
@@ -23,8 +22,6 @@ func validateRepo(repo string) error {
 	return nil
 }
 
-// ParsePRURL returns the repository ("owner/repo") and number of a github.com
-// pull request URL.
 func ParsePRURL(prURL string) (string, int, error) {
 	u, err := url.Parse(strings.TrimSpace(prURL))
 	if err != nil {

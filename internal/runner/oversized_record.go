@@ -5,13 +5,10 @@ import (
 	"strings"
 )
 
-// oversizedRecord inspects the outer fields of a discarded JSON object. Keep
-// only a short prefix of each field, even when a value spans many writes.
-// An unrecognizable or repeated discriminator cannot establish progress.
 type oversizedRecord struct {
 	field     [256]byte
 	size      int
-	colon     int // index after the first top-level colon, or zero
+	colon     int
 	long      bool
 	depth     int
 	quoted    bool
@@ -25,7 +22,7 @@ type oversizedRecord struct {
 
 func (r *oversizedRecord) write(chunk []byte, key string) {
 	if key == "" {
-		return // Codex reads its verdict from a separate file.
+		return
 	}
 	for _, c := range chunk {
 		if r.invalid || r.plainText {
@@ -39,8 +36,6 @@ func (r *oversizedRecord) write(chunk []byte, key string) {
 			if !r.started {
 				r.started = true
 				if c != '{' {
-					// Claude can interleave plain diagnostic lines. Treat
-					// ambiguous prefixes (including non-ASCII space) as unknown.
 					r.plainText = c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
 					r.invalid = !r.plainText
 					return
@@ -89,7 +84,6 @@ func (r *oversizedRecord) finishField(key string) {
 	case r.colon == 0:
 		r.invalid = true
 	case r.colon > len(r.field):
-		// Even fully Unicode-escaped, "event" and "type" fit in field.
 	case json.Unmarshal(r.field[:r.colon-1], &name) != nil:
 		r.invalid = true
 	case strings.EqualFold(name, key):

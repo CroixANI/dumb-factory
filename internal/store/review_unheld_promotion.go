@@ -7,9 +7,6 @@ import (
 	"slices"
 )
 
-// HasConfirmedUnheldApproval requires positive provenance that the approval
-// could only go through resume. An ordinary verdict may omit a Ready attempt
-// even if it claims coverage, because both the intent and lapse saves can fail.
 func (rec ReviewRecord) HasConfirmedUnheldApproval() bool {
 	e := unheldApprovalEffect(rec)
 	return e != nil && e.State == ReviewEffectConfirmed && (rec.ResumedApproval || len(rec.ResumeFixes) > 0)
@@ -79,14 +76,10 @@ func checkUnheldPromotionTransition(prev, next ReviewRecord, dispatch bool) erro
 	return nil
 }
 
-// DispatchUnheldReady revalidates the exact record under repository ownership
-// and the PR record lock, saves the intent, then dispatches one Ready call.
-// Callbacks must be bounded and must not call the record store.
 func (r *ReviewRecords) DispatchUnheldReady(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func()) (ReviewRecord, error) {
 	return r.dispatchPromotion(ctx, want, revalidate, dispatch, true)
 }
 
-// RetireUnheldReady re-proves Ready and removes only the guarded revision.
 func (r *ReviewRecords) RetireUnheldReady(ctx context.Context, want ReviewRecord, revalidate func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err

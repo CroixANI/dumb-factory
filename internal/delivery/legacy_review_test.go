@@ -23,12 +23,8 @@ const (
 	legacyPushFailedText  = "pushing review fixes failed"
 )
 
-// legacySHA returns a deterministic full commit id.
 func legacySHA(n int) string { return strings.Repeat(string(rune('a'+n)), 40) }
 
-// legacyEscalationHumanReview is the escalation template that dumb-factory
-// posted before #143, written out here so a change of the parser's own
-// constants cannot silently change what is accepted.
 func legacyEscalationHumanReview(round, budget int, reason string) string {
 	return fmt.Sprintf("## Automated review — escalated to human review (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
@@ -36,7 +32,6 @@ func legacyEscalationHumanReview(round, budget int, reason string) string {
 		round, budget, reason)
 }
 
-// legacyEscalationStopped is the current escalation template.
 func legacyEscalationStopped(round, budget int, reason string) string {
 	return fmt.Sprintf("## Automated review — automation stopped (round %d/%d)\n\n"+
 		"Automated review could not approve this pull request: %s.\n\n"+
@@ -44,12 +39,6 @@ func legacyEscalationStopped(round, budget int, reason string) string {
 		round, budget, reason)
 }
 
-// legacy116Review is a sanitized copy of the shape of the real #116 review:
-// antigravity, round 1/3, request_changes, a multi-line summary, a full
-// reviewed commit and five findings (three minor, two suggestions). Both
-// bodies of #116 end with one line feed. The bytes are spelled out so they pin
-// the format that was posted, independently of formatReviewComment.
-//
 //go:embed testdata/legacy-116-review.md
 var legacy116Review string
 
@@ -70,7 +59,6 @@ func legacyInput(head string, configured int, comments ...github.PRComment) Lega
 	}
 }
 
-// legacyReviewBody renders a review comment with the host formatter.
 func legacyReviewBody(round, budget int, sha, verdict string) string {
 	findings := []runner.ReviewComment{{File: "internal/a.go", Line: 3, Severity: "minor", Comment: "fix it"}}
 	if verdict == runner.VerdictApprove {
@@ -79,8 +67,6 @@ func legacyReviewBody(round, budget int, sha, verdict string) string {
 	return formatReviewComment(round, budget, "antigravity", "", sha, verdict, "A summary.", findings)
 }
 
-// legacyPair is the minimal accepted history: round 1/3 request_changes at
-// legacySHA(0) followed by the fixFailed escalation of the given template.
 func legacyPair(escalation string) []github.PRComment {
 	return []github.PRComment{
 		legacyComment(1, legacyFactory, legacyReviewBody(1, 3, legacySHA(0), runner.VerdictRequestChanges)),
@@ -146,8 +132,6 @@ func TestParseLegacyReview116(t *testing.T) {
 	}
 }
 
-// TestParseLegacyReviewHostOutput drives the real review loop and parses what
-// it publishes, so a change of either template breaks this test.
 func TestParseLegacyReviewHostOutput(t *testing.T) {
 	t.Run("fix failure", func(t *testing.T) {
 		gh := &fakeGH{}
@@ -205,7 +189,6 @@ func TestParseLegacyReviewHostOutput(t *testing.T) {
 		if err != nil || got.Round != 2 || got.Max != 3 || got.HeadSHA != publishedSHA(1) {
 			t.Fatalf("got %+v, %v", got, err)
 		}
-		// Lowering the configured budget to the finished rounds leaves no round to run.
 		_, err = ParseLegacyReviewPair(legacyInput(publishedSHA(1), 2, comments...))
 		if err == nil || legacyCode(t, err) != LegacyRefusedExhausted {
 			t.Fatalf("err = %v", err)
@@ -229,7 +212,6 @@ func TestParseLegacyReviewHostOutput(t *testing.T) {
 	})
 }
 
-// fixThenFailCoder fixes successfully once and then fails.
 type fixThenFailCoder struct{ calls int }
 
 func (c *fixThenFailCoder) Run(context.Context, string, string) (*runner.CoderResult, error) {
@@ -343,7 +325,6 @@ func TestParseLegacyReviewKeepsFindingsAsData(t *testing.T) {
 	if got.Model != "m (high)" || len(got.Findings) != 2 || got.Findings[0].Comment != hostile || got.Findings[1].File != "b:c.go" || got.Findings[1].Line != 0 {
 		t.Fatalf("unexpected result: %+v", got)
 	}
-	// The result plugs into the existing fix prompt as plain data.
 	prompt := buildReviewFixPrompt("WORKFLOW", "feat/issue-7-x", "https://github.com/o/r/pull/116", got.Round, got.Max,
 		&runner.ReviewResult{Verdict: got.Verdict, Summary: got.Summary, Comments: got.Findings})
 	if !strings.Contains(prompt, hostile) || !strings.Contains(prompt, "round 1/3") {
@@ -379,7 +360,6 @@ func TestParseLegacyReviewRefusals(t *testing.T) {
 		comments   []github.PRComment
 		code       LegacyRefusalCode
 	}{
-		// Trust and evidence.
 		{"no comments", legacySHA(0), 3, nil, LegacyRefusedNoEvidence},
 		{"only another login's pair", legacySHA(0), 3, []github.PRComment{legacyComment(1, human, round1), legacyComment(2, human, fix1)}, LegacyRefusedNoEvidence},
 		{"only a same-login bot's pair", legacySHA(0), 3, []github.PRComment{
@@ -391,7 +371,6 @@ func TestParseLegacyReviewRefusals(t *testing.T) {
 		{"edited escalation", legacySHA(0), 3, []github.PRComment{trusted(1, round1), edited(trusted(2, fix1))}, LegacyRefusedEdited},
 		{"edited earlier round", legacySHA(1), 3, []github.PRComment{edited(trusted(1, round1)), trusted(2, round2), trusted(3, legacyEscalationStopped(2, 3, legacyFixFailedText))}, LegacyRefusedEdited},
 
-		// Exact host templates.
 		{"truncated review", legacySHA(0), 3, pair(round1[:len(round1)/2], fix1), LegacyRefusedMalformed},
 		{"truncated findings list", legacySHA(0), 3, pair(strings.TrimSuffix(strings.Join(strings.SplitAfter(legacy116Review, "\n")[:18], ""), "\n"), fix1), LegacyRefusedMalformed},
 		{"review without reviewed commit", legacySHA(0), 3, pair(mut(round1, "**Reviewed commit:** `"+legacySHA(0)+"`\n", ""), fix1), LegacyRefusedMalformed},
@@ -428,7 +407,6 @@ func TestParseLegacyReviewRefusals(t *testing.T) {
 		{"label of the other template", legacySHA(0), 3, pair(round1, mut(legacyEscalationHumanReview(1, 3, legacyFixFailedText), "`needs-human-review`", "`automation-stopped`")), LegacyRefusedMalformed},
 		{"unknown automated comment", legacySHA(0), 3, []github.PRComment{trusted(1, round1), trusted(2, "## Automated review — paused (round 1/3)\n\nx\n")}, LegacyRefusedMalformed},
 
-		// Pair structure.
 		{"review without escalation", legacySHA(0), 3, []github.PRComment{trusted(1, round1)}, LegacyRefusedIncomplete},
 		{"escalation without review", legacySHA(0), 3, []github.PRComment{trusted(1, fix1)}, LegacyRefusedIncomplete},
 		{"history starts at round 2", legacySHA(1), 3, []github.PRComment{trusted(1, round2), trusted(2, legacyEscalationStopped(2, 3, legacyFixFailedText))}, LegacyRefusedIncomplete},
@@ -445,7 +423,6 @@ func TestParseLegacyReviewRefusals(t *testing.T) {
 		{"two rounds on one head", legacySHA(0), 3, []github.PRComment{
 			trusted(1, round1), trusted(2, legacyReviewBody(2, 3, legacySHA(0), runner.VerdictRequestChanges)), trusted(3, legacyEscalationStopped(2, 3, legacyFixFailedText))}, LegacyRefusedAmbiguous},
 
-		// Consistency of the pair.
 		{"head moved after the review", legacySHA(5), 3, pair(round1, fix1), LegacyRefusedMismatch},
 		{"review of another commit", legacySHA(0), 3, pair(legacyReviewBody(1, 3, legacySHA(3), runner.VerdictRequestChanges), fix1), LegacyRefusedMismatch},
 		{"escalation round differs", legacySHA(0), 3, pair(round1, legacyEscalationStopped(2, 3, legacyFixFailedText)), LegacyRefusedMismatch},
@@ -455,7 +432,6 @@ func TestParseLegacyReviewRefusals(t *testing.T) {
 		{"budget changed between rounds", legacySHA(1), 3, []github.PRComment{trusted(1, legacyReviewBody(1, 5, legacySHA(0), runner.VerdictRequestChanges)), trusted(2, round2), trusted(3, legacyEscalationStopped(2, 3, legacyFixFailedText))}, LegacyRefusedMismatch},
 		{"earlier round was an approval", legacySHA(1), 3, []github.PRComment{trusted(1, approval), trusted(2, round2), trusted(3, legacyEscalationStopped(2, 3, legacyFixFailedText))}, LegacyRefusedMismatch},
 
-		// Budget and failure kinds.
 		{"rounds exhausted escalation", legacySHA(2), 3, []github.PRComment{
 			trusted(1, round1), trusted(2, round2), trusted(3, legacyReviewBody(3, 3, legacySHA(2), runner.VerdictRequestChanges)),
 			trusted(4, legacyEscalationStopped(3, 3, legacyExhaustedText))}, LegacyRefusedExhausted},
@@ -478,7 +454,6 @@ func TestParseLegacyReviewRefusals(t *testing.T) {
 			if !reflect.DeepEqual(got, LegacyReview{}) {
 				t.Errorf("refusal returned a value: %+v", got)
 			}
-			// A refusal never repeats text taken from the pull request.
 			for _, c := range tc.comments {
 				for _, line := range strings.Split(c.Body, "\n") {
 					if len(line) > 12 && strings.Contains(err.Error(), line) {
@@ -513,7 +488,6 @@ func TestParseLegacyReviewInput(t *testing.T) {
 			}
 		})
 	}
-	// The viewer login matches case-insensitively, as GitHub logins do.
 	in := legacyInput(legacySHA(0), 3, pair...)
 	in.History.Viewer = "Factory-Bot"
 	if _, err := ParseLegacyReviewPair(in); err != nil {
@@ -521,8 +495,6 @@ func TestParseLegacyReviewInput(t *testing.T) {
 	}
 }
 
-// TestParseLegacyReviewIsBounded checks that a long history is scanned once and
-// that unrelated comments neither hide the pair nor change the result.
 func TestParseLegacyReviewIsBounded(t *testing.T) {
 	var comments []github.PRComment
 	for i := 0; i < 900; i++ {

@@ -6,19 +6,13 @@ import (
 	"time"
 )
 
-// PRPromotionEvent records a label change, a Draft transition or another
-// intervention relevant to promoting a verified approval.
 type PRPromotionEvent struct {
 	ID, Type, Label string
 	Actor           PRActor
-	// At is the event time, or the submission time of a pull request review.
-	At time.Time
-	// LastEditedAt is the review's most recent edit, when GitHub reports one.
-	LastEditedAt time.Time
+	At              time.Time
+	LastEditedAt    time.Time
 }
 
-// Keep label and Draft events in one ordered connection so two events in the
-// same second are ordered by the timeline itself.
 const promotionTimelineFields = `
       promotionEvents: timelineItems(first: 100, itemTypes: [
         LABELED_EVENT, UNLABELED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT,
@@ -71,8 +65,6 @@ func decodePromotionEvents(conn *claimConn[promotionEventNode]) ([]PRPromotionEv
 	for _, n := range nodes {
 		at := n.CreatedAt
 		if n.Type == "PullRequestReview" {
-			// A review draft can predate the escalation even though its
-			// eventual submission intervened in the handoff.
 			if n.State == "" || n.State == "PENDING" || n.SubmittedAt == "" {
 				return nil, fmt.Errorf("promotion timeline review lacks a submission: %w", ErrIncomplete)
 			}

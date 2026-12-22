@@ -13,12 +13,10 @@ import (
 
 var errPRWriteBlocked = errors.New("published PR is not eligible for automated writes")
 
-// publishedPR is the identity and stage owned by the current worker.
-// Recovered PRs also pin the complete label set that proved attribution.
 type publishedPR struct {
 	repo, url, branch string
 	draft             bool
-	reviewedBase      string // populated for writes bound to an ACP verdict
+	reviewedBase      string
 	recoveredLabels   map[string]struct{}
 }
 
@@ -63,17 +61,11 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 		}
 	}
 	if !strings.EqualFold(s.HeadSHA, head) {
-		// All other evidence must pass before a changed head can trigger
-		// a human handoff or a retry for the previous published head.
 		return &github.HeadMismatchError{URL: p.url, Published: s.HeadSHA, Local: head}
 	}
 	return nil
 }
 
-// escalationCheck returns a check that rereads the PR and admits one write of
-// an escalation. A changed head is itself a reason to escalate when
-// allowExternal is set, but only on the first admission: later writes
-// require the head that admission saw. An empty head adopts the first read.
 func (p publishedPR) escalationCheck(read func(context.Context, string, string) (github.PRSnapshot, error), head string, allowExternal bool) func(context.Context) error {
 	pinned := ""
 	return func(ctx context.Context) error {
@@ -100,7 +92,6 @@ func (p publishedPR) escalationCheck(read func(context.Context, string, string) 
 	}
 }
 
-// readPRSnapshot honors cancellation even if the snapshot reader succeeds.
 func readPRSnapshot(ctx context.Context, p publishedPR, read func(context.Context, string, string) (github.PRSnapshot, error)) (github.PRSnapshot, error) {
 	if err := ctx.Err(); err != nil {
 		return github.PRSnapshot{}, err

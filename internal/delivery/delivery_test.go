@@ -7,9 +7,6 @@ import (
 	"dumb-factory/internal/config"
 )
 
-// TestNewDefaultsAndSharesDependencies checks that New works without a
-// logger, worktree manager or telemetry and hands one PR registry and one
-// provider gate to every scenario.
 func TestNewDefaultsAndSharesDependencies(t *testing.T) {
 	d := New(Options{Config: &config.Config{Repo: "o/r"}, Owner: "o", Repo: "r"})
 	if d.logger == nil || d.worker.logger == nil || d.archive.logger == nil || d.reconciler.logger == nil {
@@ -27,8 +24,6 @@ func TestNewDefaultsAndSharesDependencies(t *testing.T) {
 	if got := d.ExhaustedProviders(); len(got) != 0 {
 		t.Errorf("ExhaustedProviders = %v, want none", got)
 	}
-	// Without telemetry an idle pass over no PRs and a canceled run are
-	// harmless.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if got := d.ReconcileIdle(ctx); got != (IdleResult{}) {

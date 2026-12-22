@@ -62,7 +62,6 @@ func TestOpenReviewRecordsUsesTheHeldLock(t *testing.T) {
 	if logs.Len() != 0 {
 		t.Errorf("unexpected log output: %s", logs.String())
 	}
-	// The same handle backs every caller of the lock.
 	if again, err := lock.ReviewRecords(); err != nil || again != records {
 		t.Errorf("ReviewRecords = %p, %v; want the handle that was passed to delivery (%p)", again, err, records)
 	}

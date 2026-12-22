@@ -18,10 +18,6 @@ const (
 
 func claimPRURL(n int) string { return "https://github.com/o/r/pull/" + strconv.Itoa(n) }
 
-// TestClaimsFromPRsCharacterization pins the discovery semantics that PR
-// resume claim verification reuses: closing references, body keywords and
-// branch names all claim, other repositories do not, and the lowest-numbered
-// PR wins each issue.
 func TestClaimsFromPRsCharacterization(t *testing.T) {
 	pr := func(n int, body, branch string, refs ...relatedNode) openPR {
 		return openPR{
@@ -47,13 +43,12 @@ func TestClaimsFromPRsCharacterization(t *testing.T) {
 	}
 }
 
-// claimSpec describes one open PR of the fake listing.
 type claimSpec struct {
 	n            int
 	body, branch string
-	head         string // default claimHead; "-" omits the field
-	refs         string // closing connection JSON; default empty
-	url          string // default claimPRURL(n)
+	head         string
+	refs         string
+	url          string
 }
 
 func (s claimSpec) json() string {
@@ -75,12 +70,10 @@ func (s claimSpec) json() string {
 		s.n, url, s.body, s.branch, headField, refs)
 }
 
-// withTotal adds a totalCount to a connPage.
 func withTotal(total int, conn string) string {
 	return strings.Replace(conn, "{", fmt.Sprintf(`{"totalCount":%d,`, total), 1)
 }
 
-// claimListing is one listing page: total is the reported totalCount.
 func claimListing(repo string, total int, next string, specs ...claimSpec) string {
 	var nodes []string
 	for _, s := range specs {
@@ -89,7 +82,6 @@ func claimListing(repo string, total int, next string, specs ...claimSpec) strin
 	return fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":%q,"pullRequests":%s}}}`, repo, withTotal(total, connPage(next, nodes...)))
 }
 
-// claimRefs is a complete closing reference connection.
 func claimRefs(repo string, nums ...int) string { return claimRefsPage(repo, len(nums), "", nums...) }
 
 func claimRefsPage(repo string, total int, next string, nums ...int) string {
@@ -100,7 +92,6 @@ func claimRefsPage(repo string, total int, next string, nums ...int) string {
 	return withTotal(total, connPage(next, nodes...))
 }
 
-// laterRefs is a later closing reference page of a PR, with its identity.
 func laterRefs(repo string, number int, url, head, refs string) string {
 	return fmt.Sprintf(`{"data":{"repository":{"nameWithOwner":%q,"pullRequest":{"number":%d,"url":%q,"headRefOid":%q,"closingIssuesReferences":%s}}}}`,
 		repo, number, url, head, refs)
@@ -112,8 +103,6 @@ func claimIssueReply(n int, state, repo string) string {
 
 var openIssueReply = claimIssueReply(claimIssue, "OPEN", "o/r")
 
-// claimGH routes the three query kinds: listing pages by cursor, closing
-// reference pages by "number@cursor" and the issue read.
 type claimGH struct {
 	pages map[string]string
 	refs  map[string]string
@@ -140,7 +129,6 @@ func (g claimGH) client(t *testing.T) (*Client, *[][]string) {
 	})
 }
 
-// singlePage lists specs on one complete page of o/r with an open issue #7.
 func singlePage(specs ...claimSpec) claimGH {
 	return claimGH{pages: map[string]string{"": claimListing("o/r", len(specs), "", specs...)}, issue: openIssueReply}
 }
@@ -149,8 +137,6 @@ func verify(gh *Client) (PRIssueClaim, error) {
 	return gh.VerifyPRIssueClaim(context.Background(), "o/r", claimTarget, claimHead)
 }
 
-// unrelatedPRs claim other issues, including look-alikes that must not
-// contend for #7: a longer number, another repository and plain mentions.
 func unrelatedPRs() []claimSpec {
 	return []claimSpec{
 		{n: 1, body: "Closes #9", branch: "x"},
@@ -183,8 +169,6 @@ func TestVerifyPRIssueClaimAcceptsEachHint(t *testing.T) {
 	}
 }
 
-// pagedClaimGH lists PRs 1, 2, 5 and 9 on three pages. PR 1 has closing
-// references on two pages; refs is the second page's reference list.
 func pagedClaimGH(laterRef int) claimGH {
 	return claimGH{
 		pages: map[string]string{
@@ -197,9 +181,6 @@ func pagedClaimGH(laterRef int) claimGH {
 	}
 }
 
-// TestVerifyPRIssueClaimReadsEveryPage checks that every listing page and
-// every closing reference page is read, so a contender found only on the
-// last closing page is not missed.
 func TestVerifyPRIssueClaimReadsEveryPage(t *testing.T) {
 	gh, calls := pagedClaimGH(4).client(t)
 	if got, err := verify(gh); err != nil || got.IssueNumber != claimIssue {
@@ -216,8 +197,6 @@ func TestVerifyPRIssueClaimReadsEveryPage(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIssueClaimKeepsEveryContender checks contenders below and above
-// the target, by each hint, are all reported, never only the first.
 func TestVerifyPRIssueClaimKeepsEveryContender(t *testing.T) {
 	gh, _ := singlePage(
 		claimSpec{n: 12, branch: "issue-7"},
@@ -234,8 +213,6 @@ func TestVerifyPRIssueClaimKeepsEveryContender(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIssueClaimSeesAdjacentBranchHints checks that a competitor
-// whose branch names several issues back to back is found for each of them.
 func TestVerifyPRIssueClaimSeesAdjacentBranchHints(t *testing.T) {
 	gh, _ := singlePage(
 		claimSpec{n: claimTarget, branch: "issue-7"},
@@ -348,10 +325,6 @@ func TestVerifyPRIssueClaimRejectsTargetAndIssue(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIssueClaimRejectsBrokenListings checks that a listing that
-// could hide a competitor is refused: wrong or unstable identity, a repeated
-// PR, a totalCount that is missing, unstable or not met by the distinct PRs
-// read, and a node that is not a complete pull request.
 func TestVerifyPRIssueClaimRejectsBrokenListings(t *testing.T) {
 	target := claimSpec{n: claimTarget, branch: "issue-7"}
 	other := claimSpec{n: 6, branch: "z"}
@@ -403,9 +376,6 @@ func TestVerifyPRIssueClaimRejectsBrokenListings(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIssueClaimRejectsBrokenClosingPages checks closing reference
-// pages: counts must match, and every later page must repeat the identity of
-// the PR it continues, so references of another PR or head are never merged.
 func TestVerifyPRIssueClaimRejectsBrokenClosingPages(t *testing.T) {
 	first := func(refs string) claimGH {
 		return claimGH{
@@ -455,7 +425,6 @@ func TestVerifyPRIssueClaimRejectsBrokenClosingPages(t *testing.T) {
 		})
 	}
 
-	// A complete later page that repeats the identity in another case is accepted.
 	g := pagedClaimGH(4)
 	g.refs["1@r2"] = laterRefs("O/R", 1, claimPRURL(1), strings.ToUpper(claimHead), claimRefsPage("o/r", 2, "", 4))
 	gh, _ := g.client(t)
@@ -464,8 +433,6 @@ func TestVerifyPRIssueClaimRejectsBrokenClosingPages(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIssueClaimBoundsReads checks that endless pagination, which
-// reports an ever larger totalCount, stops at claimMaxReads.
 func TestVerifyPRIssueClaimBoundsReads(t *testing.T) {
 	endless := map[string]func(call int, args []string) string{
 		"listing pages": func(call int, _ []string) string {
@@ -493,8 +460,6 @@ func TestVerifyPRIssueClaimBoundsReads(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIssueClaimRejectsRepeatedListingCursor checks that a cursor
-// that comes back is refused at once, although every page has new PRs.
 func TestVerifyPRIssueClaimRejectsRepeatedListingCursor(t *testing.T) {
 	n := 0
 	gh, calls := routeGH(t, func([]string) (string, error) {
@@ -506,8 +471,6 @@ func TestVerifyPRIssueClaimRejectsRepeatedListingCursor(t *testing.T) {
 	}
 }
 
-// TestVerifyPRIssueClaimStopsOnCancellation cancels after every possible
-// call, including the last, and expects no claim and no later call.
 func TestVerifyPRIssueClaimStopsOnCancellation(t *testing.T) {
 	g := pagedClaimGH(4)
 	inner, calls := g.client(t)

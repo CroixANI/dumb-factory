@@ -12,38 +12,21 @@ import (
 	"time"
 )
 
-// ProviderEventsFileName is the append-only provider pause history in the
-// repository telemetry directory. It is separate from run history: a pause
-// is shared by every affected slot and never finishes a run.
 const ProviderEventsFileName = "provider-events.jsonl"
 
-// MaxProviderEventLineBytes bounds one provider-events.jsonl line.
 const MaxProviderEventLineBytes = 16 << 10
 
-// DefaultProviderHistoryLimit is the default number of provider transitions
-// kept in a snapshot.
 const DefaultProviderHistoryLimit = 100
 
-// ProviderEvent is one sanitized provider pause transition. It never carries
-// harness output, prompts or transcript paths.
 type ProviderEvent struct {
-	// Time is the UTC observation time.
-	Time time.Time `json:"ts"`
-	// Kind is the transition: "paused", "deadline_extended", "probe" or
-	// "recovered".
-	Kind string `json:"kind"`
-	// Provider is the canonical provider name.
-	Provider string `json:"provider"`
-	// Role is the role of the call that caused the transition.
-	Role string `json:"role,omitempty"`
-	// Reason is the quota reason category.
-	Reason string `json:"reason,omitempty"`
-	// NextAttempt is the time of the next admitted attempt, if known.
+	Time        time.Time  `json:"ts"`
+	Kind        string     `json:"kind"`
+	Provider    string     `json:"provider"`
+	Role        string     `json:"role,omitempty"`
+	Reason      string     `json:"reason,omitempty"`
 	NextAttempt *time.Time `json:"next_attempt,omitempty"`
-	// ResetAt is the provider-reported reset time, if known.
-	ResetAt *time.Time `json:"reset_at,omitempty"`
-	// Slots lists the slots affected when the transition was observed.
-	Slots []int `json:"slots,omitempty"`
+	ResetAt     *time.Time `json:"reset_at,omitempty"`
+	Slots       []int      `json:"slots,omitempty"`
 }
 
 func cloneProviderEvent(e ProviderEvent) ProviderEvent {
@@ -56,8 +39,6 @@ func cloneProviderEvent(e ProviderEvent) ProviderEvent {
 	return e
 }
 
-// AppendProviderEvent appends e as one complete JSON line. An incomplete
-// previous line, left by a crash, is terminated first so e stays readable.
 func (s *Store) AppendProviderEvent(e ProviderEvent) error {
 	e = cloneProviderEvent(e)
 	line, err := json.Marshal(e)
@@ -86,10 +67,6 @@ func (s *Store) AppendProviderEvent(e ProviderEvent) error {
 	return nil
 }
 
-// ReadProviderEvents returns up to limit of the most recent complete
-// transitions in file order. A missing file yields none. Malformed,
-// oversized and torn lines are skipped and counted in skipped. History
-// only informs the dashboard: it never restores an active pause.
 func (s *Store) ReadProviderEvents(limit int) (events []ProviderEvent, skipped int, err error) {
 	f, err := os.Open(filepath.Join(s.dir, ProviderEventsFileName))
 	if errors.Is(err, os.ErrNotExist) {
@@ -126,7 +103,6 @@ func (s *Store) ReadProviderEvents(limit int) (events []ProviderEvent, skipped i
 		case errors.Is(rerr, bufio.ErrBufferFull):
 			continue
 		case errors.Is(rerr, io.EOF):
-			// A torn final line is ignored.
 			if oversized || len(line) > 0 {
 				skipped++
 			}

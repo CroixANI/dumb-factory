@@ -1,4 +1,3 @@
-// Package testnet checks whether integration tests can open loopback sockets.
 package testnet
 
 import (
@@ -9,8 +8,6 @@ import (
 	"testing"
 )
 
-// RequireLoopback skips live socket tests only when the OS denies a separate
-// probe outside CI. Application failures must never trigger this skip.
 func RequireLoopback(t *testing.T) {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

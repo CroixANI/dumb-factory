@@ -1,9 +1,5 @@
 package delivery_test
 
-// Integration of the worker pool with the provider gate. These tests cross
-// the factory and delivery packages, so they live in the external test
-// package: delivery's own tests must not import factory.
-
 import (
 	"bytes"
 	"context"
@@ -28,7 +24,6 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// syncBuffer is a goroutine-safe log sink.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -46,7 +41,6 @@ func (b *syncBuffer) lines() []string {
 	return strings.Split(strings.TrimSpace(b.buf.String()), "\n")
 }
 
-// logText returns the captured log output.
 func logText(b *syncBuffer) string { return strings.Join(b.lines(), "\n") }
 
 func capturePool(p *factory.Pool) (*syncBuffer, *slog.Logger) {
@@ -56,7 +50,6 @@ func capturePool(p *factory.Pool) (*syncBuffer, *slog.Logger) {
 	return buf, logger
 }
 
-// fakeGitHub serves a fixed list of open issues honoring exclude and limit.
 type fakeGitHub struct {
 	mu        sync.Mutex
 	issues    []int
@@ -87,7 +80,6 @@ func (f *fakeGitHub) fetchIssues(_ context.Context, exclude map[int]bool, limit 
 	return out, nil
 }
 
-// closeIssue removes n from the open issues (as a merged PR would).
 func (f *fakeGitHub) closeIssue(n int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -136,7 +128,6 @@ func waitDone(t *testing.T, done <-chan struct{}) {
 	}
 }
 
-// waitFor polls cond until it holds or fails the test.
 func waitFor(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -148,8 +139,6 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// manualClock is a runner.Clock whose time only moves when set. Its timers
-// never fire, so waits end only on pause changes or cancellation.
 type manualClock struct {
 	mu  sync.Mutex
 	now time.Time
@@ -174,7 +163,6 @@ type idleTimer struct{}
 func (idleTimer) C() <-chan time.Time { return nil }
 func (idleTimer) Stop() bool          { return true }
 
-// scriptedCoder records calls and answers each with the next scripted step.
 type scriptedCoder struct {
 	mu      sync.Mutex
 	prompts []string
@@ -203,7 +191,6 @@ func success() (*runner.CoderResult, error) {
 	return &runner.CoderResult{Status: "success", Summary: "done"}, nil
 }
 
-// pauseProvider records a quota failure for claude on pc.
 func pauseProvider(t *testing.T, pc *runner.PauseCoordinator, reset time.Time) {
 	t.Helper()
 	p, err := pc.Acquire(context.Background(), "claude", delivery.RoleImplementation)
@@ -271,9 +258,6 @@ func TestConfiguredCoderQuotaGatesPoolDispatch(t *testing.T) {
 	}
 }
 
-// TestPoolNoPollingWhileFullyPaused checks that a paused coder provider stops
-// discovery and idle reconciliation entirely, and that recovery resumes
-// dispatch without waiting for a poll tick.
 func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 	clock := &manualClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
@@ -301,7 +285,7 @@ func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 	defer cancel()
 	done := runPool(ctx, t, p)
 
-	time.Sleep(100 * time.Millisecond) // twenty poll intervals
+	time.Sleep(100 * time.Millisecond)
 	if fetches, claims, _ := gh.snapshot(); fetches != 0 || claims != 0 {
 		t.Fatalf("paused pool polled GitHub: issues=%d claims=%d", fetches, claims)
 	}
@@ -312,7 +296,6 @@ func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 		t.Errorf("pause not logged:\n%s", logText(buf))
 	}
 
-	// The recovery probe succeeds: the coordinator change wakes the pool.
 	clock.set(reset)
 	probe, err := pc.Acquire(context.Background(), "claude", delivery.RoleImplementation)
 	if err != nil || !probe.Probe() {
@@ -334,9 +317,6 @@ func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 	}
 }
 
-// TestPoolPauseKeepsMonitoringActiveWorkers checks that a pause raised by one
-// worker keeps its slot, stops new dispatch and still lets a sibling that is
-// observing its PR finish and release its slot.
 func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	gate := delivery.NewProviderGate(pc, nil, false, "claude", discardLogger())
@@ -346,7 +326,7 @@ func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	p := newTestPool(gh, 3, false, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
 		started.Store(issue.Number, true)
 		switch issue.Number {
-		case 1: // waiting for merge
+		case 1:
 			select {
 			case <-releaseMonitor:
 				gh.closeIssue(1)
@@ -354,7 +334,7 @@ func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 			case <-ctx.Done():
 				return factory.WorkFailed
 			}
-		case 2: // implementation hits the quota and stays paused
+		case 2:
 			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
 				return nil, quotaErr(time.Now().Add(time.Hour))
 			}}
@@ -376,7 +356,6 @@ func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	done := runPool(ctx, t, p)
 
 	waitFor(t, "pause", func() bool { return pc.Status("claude").Paused })
-	// Issue #1 finishes while paused: its slot frees but #3 is not dispatched.
 	close(releaseMonitor)
 	waitFor(t, "slot release of #1", func() bool { return strings.Contains(logText(buf), "issue=1 result=merged") })
 	waitFor(t, "dispatch paused", func() bool { return strings.Contains(logText(buf), "dispatch paused") })
@@ -392,9 +371,6 @@ func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	waitDone(t, done)
 }
 
-// TestOnceQuotaIsStickyAcrossBatchAndIdle checks that one quota failure under
-// --once skips every later call to the provider, including idle
-// reconciliation, and fails the batch even when every worker succeeds.
 func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 	gate := delivery.NewProviderGate(nil, nil, true, "claude", discardLogger())
 	reset := time.Date(2026, 12, 17, 0, 20, 0, 0, time.UTC).Add(24 * 365 * time.Hour)
@@ -422,7 +398,7 @@ func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 		}
 		return factory.WorkMerged
 	})
-	p.Poll = time.Hour // a retry or wait would hang the test
+	p.Poll = time.Hour
 	p.Gate = gate
 	capturePool(p)
 	p.OnIdle = func(ctx context.Context) factory.IdleResult {

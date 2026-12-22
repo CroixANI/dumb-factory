@@ -68,8 +68,6 @@ func validateLandedRepairedHandoff(rec ReviewRecord, p *ReviewPreviousRepairedFi
 	return validateHandoffRepairPrefix(p.Effects[:n-2], p.ReviewedSHA, p.FixSHA)
 }
 
-// Each repair starts from the previous tip, optionally after a review of
-// that tip. The caller has already checked effect rounds and size bounds.
 func validateHandoffRepairPrefix(effects []ReviewEffect, head, fix string) error {
 	if len(effects) == 0 {
 		return nil

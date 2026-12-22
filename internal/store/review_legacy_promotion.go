@@ -8,19 +8,12 @@ import (
 	"time"
 )
 
-// ReviewLegacyPromotion belongs to the confirmed approval in the same record.
-// Each timestamp starts a single attempt. An attempt can only be settled with
-// positive evidence, even when the process stopped before its command ran.
-// The timestamps are wall-clock samples for GitHub readback. The journal's
-// revision and state transitions establish write order even if the clock jumps.
 type ReviewLegacyPromotion struct {
 	RemoveAt       time.Time  `json:"remove_at"`
 	RemovalEventID string     `json:"removal_event_id,omitempty"`
 	ReadyAt        *time.Time `json:"ready_at,omitempty"`
 }
 
-// HasConfirmedLegacyApproval requires the #116-style resumed verdict and its
-// durably confirmed comment. Finding a Pending comment on GitHub is insufficient.
 func (rec ReviewRecord) HasConfirmedLegacyApproval() bool {
 	return rec.HasLegacyApprovalIntent() && rec.Effects[0].State == ReviewEffectConfirmed
 }
@@ -72,8 +65,6 @@ func checkLegacyPromotionTransition(prev, next ReviewRecord) error {
 	return errors.New("invalid change to the legacy promotion evidence")
 }
 
-// Ordinary saves can confirm readback. The guarded writers alone can start
-// an external attempt for a record-backed handoff.
 func checkRecordedHandoffDispatch(prev, next ReviewRecord, dispatch bool) error {
 	if dispatch || !prev.HasRecordedHandoffApprovalIntent() {
 		return nil
@@ -87,9 +78,6 @@ func checkRecordedHandoffDispatch(prev, next ReviewRecord, dispatch bool) error 
 	return nil
 }
 
-// DispatchLegacyPromotion guards one removal or Ready call under repository
-// ownership and the exact record revision. The caller supplies the bounded
-// revalidation and write for that phase. Callbacks must not use the store.
 func (r *ReviewRecords) DispatchLegacyPromotion(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func()) (ReviewRecord, error) {
 	if !want.HasConfirmedLegacyApproval() {
 		return ReviewRecord{}, ErrReviewRecordStale
@@ -97,13 +85,10 @@ func (r *ReviewRecords) DispatchLegacyPromotion(ctx context.Context, want Review
 	return r.DispatchHeldPromotion(ctx, want, revalidate, dispatch)
 }
 
-// DispatchHeldPromotion guards the shared label removal and Ready writes.
 func (r *ReviewRecords) DispatchHeldPromotion(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func()) (ReviewRecord, error) {
 	return r.dispatchPromotion(ctx, want, revalidate, dispatch, false)
 }
 
-// Both promotion paths share the ownership, revision and pre-send checks.
-// The journal transition depends on whether there is a hold to clean up.
 func (r *ReviewRecords) dispatchPromotion(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func(), unheld bool) (ReviewRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return ReviewRecord{}, err
@@ -157,8 +142,6 @@ func (r *ReviewRecords) dispatchPromotion(ctx context.Context, want ReviewRecord
 	return pending, nil
 }
 
-// RetireLegacyPromotion records completion by retiring only the revision
-// whose Ready intent the caller just confirmed from GitHub.
 func (r *ReviewRecords) RetireLegacyPromotion(ctx context.Context, want ReviewRecord) error {
 	if !want.HasConfirmedLegacyApproval() {
 		return ErrReviewRecordStale
@@ -166,7 +149,6 @@ func (r *ReviewRecords) RetireLegacyPromotion(ctx context.Context, want ReviewRe
 	return r.RetireHeldPromotion(ctx, want, func() error { return nil })
 }
 
-// RetireHeldPromotion removes only the guarded revision after proving Ready.
 func (r *ReviewRecords) RetireHeldPromotion(ctx context.Context, want ReviewRecord, revalidate func() error) error {
 	end, err := r.begin(want.PR)
 	if err != nil {

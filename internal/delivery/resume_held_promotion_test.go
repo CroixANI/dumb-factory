@@ -297,8 +297,6 @@ func TestRecordedHandoffInheritedApprovalRemainsLocal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The prior checkpoint format carried the fix and comments into the
-	// next round without reserving any external approval effect.
 	start := push
 	start.ResumeHandoff.LandedFix = &store.ReviewResumeLandedFix{
 		ReviewedSHA: push.HeadSHA, FixSHA: push.FixSHA, ReviewCommentID: push.Effects[0].CommentID,

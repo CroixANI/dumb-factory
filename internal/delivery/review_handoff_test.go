@@ -8,8 +8,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// TestReviewLoopHandoffClassification checks that only a round-limit
-// escalation with every GitHub write succeeding is a normal handoff.
 func TestReviewLoopHandoffClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name string

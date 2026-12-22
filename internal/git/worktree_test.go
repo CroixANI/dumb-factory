@@ -15,7 +15,6 @@ import (
 	"time"
 )
 
-// testGitEnv isolates test git commands from the user's global/system config.
 func testGitEnv() []string {
 	return append(os.Environ(),
 		"GIT_CONFIG_GLOBAL="+os.DevNull,
@@ -47,7 +46,6 @@ func requireGit(t *testing.T) {
 	}
 }
 
-// newLocalRepo creates a repository on branch main with a single commit.
 func newLocalRepo(t *testing.T, dir string) {
 	t.Helper()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -62,8 +60,6 @@ func newLocalRepo(t *testing.T, dir string) {
 	runGit(t, dir, "commit", "-q", "-m", "initial")
 }
 
-// newRepoWithRemote creates a bare "origin" plus a clone; returns the clone
-// path and the bare remote path.
 func newRepoWithRemote(t *testing.T) (clone, remote string) {
 	t.Helper()
 	root := t.TempDir()
@@ -76,7 +72,6 @@ func newRepoWithRemote(t *testing.T) (clone, remote string) {
 	return clone, remote
 }
 
-// pushNewCommitToRemote advances origin/main without updating clone.
 func pushNewCommitToRemote(t *testing.T, remote string) string {
 	t.Helper()
 	other := filepath.Join(t.TempDir(), "other")
@@ -266,11 +261,9 @@ func TestPrepareUsesLatestOriginMain(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(path, "new.txt")); err != nil {
 		t.Errorf("expected fetched file in worktree: %v", err)
 	}
-	// The primary checkout must be untouched.
 	if branch := runGit(t, clone, "rev-parse", "--abbrev-ref", "HEAD"); branch != "main" {
 		t.Errorf("primary checkout branch = %q, want main", branch)
 	}
-	// The coder can create a feature branch inside the detached worktree.
 	runGit(t, path, "checkout", "-q", "-b", "feat/issue-11-x")
 }
 
@@ -329,17 +322,12 @@ func TestPrepareCanceledContext(t *testing.T) {
 	}
 }
 
-// TestPrepareCancelsStalledFetch checks that shutdown during a stalled
-// `git fetch origin main` stops the fetch promptly, creates no worktree and
-// leaves cleanup usable.
 func TestPrepareCancelsStalledFetch(t *testing.T) {
 	requireGit(t)
 	if _, err := exec.LookPath("sleep"); err != nil {
 		t.Skip("sleep binary not available")
 	}
 	clone, _ := newRepoWithRemote(t)
-	// Local transports start upload-pack through the shell: make it stall
-	// without holding the stderr pipe of the fetch.
 	runGit(t, clone, "config", "remote.origin.uploadpack", "exec 2>/dev/null; sleep 20; :")
 	m := newTestManager(t, clone)
 
@@ -361,8 +349,6 @@ func TestPrepareCancelsStalledFetch(t *testing.T) {
 	}
 }
 
-// TestCleanupRunsAfterCancellation checks that cleanup does not depend on the
-// (canceled) work context.
 func TestCleanupRunsAfterCancellation(t *testing.T) {
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
@@ -437,7 +423,6 @@ func TestPrepareConcurrent(t *testing.T) {
 		t.Errorf("git worktree list has %d detached entries, want %d:\n%s", got, len(issues), list)
 	}
 
-	// Concurrent cleanup must also be safe.
 	cleanupErrs := make([]error, len(issues))
 	for i, n := range issues {
 		wg.Add(1)
@@ -467,7 +452,6 @@ func TestCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	// Uncommitted changes must not block forced removal.
 	if err := os.WriteFile(filepath.Join(path, "README.md"), []byte("changed\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -480,7 +464,6 @@ func TestCleanup(t *testing.T) {
 	if list := runGit(t, clone, "worktree", "list", "--porcelain"); strings.Contains(list, "issue-8") {
 		t.Errorf("worktree metadata not removed:\n%s", list)
 	}
-	// Cleaning up a missing worktree is a no-op.
 	if err := m.Cleanup(8); err != nil {
 		t.Errorf("second Cleanup: %v", err)
 	}
@@ -495,7 +478,6 @@ func TestCleanupFallbackRemovesBrokenWorktree(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Prepare: %v", err)
 	}
-	// Corrupt the worktree's .git link so `git worktree remove` fails.
 	if err := os.WriteFile(filepath.Join(path, ".git"), []byte("gitdir: /nonexistent\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +555,6 @@ func TestPrepareNamedAndCleanupNamed(t *testing.T) {
 		t.Errorf("worktree is on branch %q, want detached HEAD", branch)
 	}
 
-	// Re-preparing replaces a dirty leftover worktree.
 	if err := os.WriteFile(filepath.Join(path, "dirty.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -693,8 +674,6 @@ func TestPrune(t *testing.T) {
 	requireGit(t)
 	clone, _ := newRepoWithRemote(t)
 
-	// Simulate a crashed prior run leaving a worktree directory deleted on disk
-	// but registered in .git/worktrees.
 	stale := filepath.Join(t.TempDir(), "stale")
 	runGit(t, clone, "worktree", "add", "-q", "--detach", stale, "HEAD")
 	if err := os.RemoveAll(stale); err != nil {
@@ -730,7 +709,6 @@ func TestClose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newWorktreeManager: %v", err)
 	}
-	// A sibling run directory from another process must survive Close.
 	sibling, err := newWorktreeManager(clone, base, "acme", "widgets", time.Now().Add(-time.Hour), 200)
 	if err != nil {
 		t.Fatalf("newWorktreeManager sibling: %v", err)

@@ -1,12 +1,8 @@
-// Package dashboard renders the self-contained progress and cost dashboard
-// from immutable telemetry snapshots. The page embeds its HTML, CSS and
-// vanilla JavaScript, needs no network access and never includes transcript
-// content: runs link to their log files by path only.
 package dashboard
 
 import (
 	"bytes"
-	_ "embed" // for the embedded template and icon
+	_ "embed"
 	"encoding/base64"
 	"fmt"
 	"html/template"
@@ -20,12 +16,8 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// FileName is the static dashboard file in the repository telemetry
-// directory.
 const FileName = "dashboard.html"
 
-// DefaultHistoryLimit bounds the finished runs shown on the page. The full
-// history stays on disk.
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
 //go:embed template.html
@@ -34,56 +26,31 @@ var templateHTML string
 //go:embed favicon.svg
 var faviconSVG []byte
 
-// Only the embedded asset is trusted as a data URL.
 var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(faviconSVG))
 
 var pageTemplate = template.Must(template.New("dashboard").Parse(templateHTML))
 
-// Path returns the path of dashboard.html inside a repository telemetry
-// directory.
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 
-// ProviderPause is a sanitized provider availability notice. One notice
-// describes a provider shared by every affected slot. It carries no harness
-// output, prompts or transcript paths.
 type ProviderPause struct {
-	// Provider is the canonical provider name.
-	Provider string
-	// Paused reports whether new calls are suspended. A notice with Paused
-	// false records an observed recovery.
-	Paused bool
-	// Probing reports whether a recovery probe was in flight.
-	Probing bool
-	// Reason is the sanitized quota reason category.
-	Reason string
-	// ObservedAt is when this provider state was last observed.
-	ObservedAt time.Time
-	// NextAttempt is the absolute time of the next admitted attempt, zero
-	// when unknown or after recovery.
+	Provider    string
+	Paused      bool
+	Probing     bool
+	Reason      string
+	ObservedAt  time.Time
 	NextAttempt time.Time
-	// ResetAt is the provider-reported reset time, zero when unknown.
-	ResetAt time.Time
-	// Slots lists the affected slots.
-	Slots []int
+	ResetAt     time.Time
+	Slots       []int
 }
 
-// Input is everything rendered on one page.
 type Input struct {
-	// Repository is the normalized owner/repo.
-	Repository string
-	// Slots is the configured slot capacity; zero hides idle capacity.
-	Slots int
-	// Snapshot is the telemetry snapshot to render. Nil renders an empty
-	// page.
-	Snapshot *store.Snapshot
-	// Providers lists provider availability notices.
-	Providers []ProviderPause
-	// HistoryLimit bounds the finished runs shown (DefaultHistoryLimit when
-	// zero or negative).
+	Repository   string
+	Slots        int
+	Snapshot     *store.Snapshot
+	Providers    []ProviderPause
 	HistoryLimit int
 }
 
-// Render writes the dashboard page for in to w.
 func Render(w io.Writer, in Input) error {
 	if err := pageTemplate.Execute(w, buildPage(in)); err != nil {
 		return fmt.Errorf("render dashboard: %w", err)
@@ -91,8 +58,6 @@ func Render(w io.Writer, in Input) error {
 	return nil
 }
 
-// WriteFile renders in and atomically replaces path, so browsers never see a
-// partial page.
 func WriteFile(path string, in Input) error {
 	var buf bytes.Buffer
 	if err := Render(&buf, in); err != nil {
@@ -104,8 +69,6 @@ func WriteFile(path string, in Input) error {
 	return nil
 }
 
-// timeView is a timestamp rendered as observed: an absolute UTC value that
-// the page may reformat in the viewer's local zone.
 type timeView struct {
 	ISO  string
 	Text string
@@ -126,12 +89,10 @@ func newTimePtr(t *time.Time) timeView {
 	return newTime(*t)
 }
 
-// metricView is one usage metric with its sample coverage.
 type metricView struct {
 	Text     string
 	Coverage string
-	// State is "unknown", "partial" or "complete".
-	State string
+	State    string
 }
 
 func costMetric(m store.Metric[float64]) metricView {
@@ -246,7 +207,6 @@ func newRun(r store.RunSummary) runView {
 		if st.Provider != "" {
 			v.Provider = st.Provider
 		}
-		// Only the path of a transcript is shown; its content never is.
 		if st.LogFile != "" && !seen[st.LogFile] {
 			seen[st.LogFile] = true
 			v.Logs = append(v.Logs, st.LogFile)
@@ -329,11 +289,9 @@ type page struct {
 	Paused      []pauseView
 	Recovered   []pauseView
 	Health      store.TelemetryHealth
-	// Live marks a page served by a running factory; it refreshes itself
-	// and counts down to provider deadlines.
-	Live      bool
-	Version   uint64
-	RefreshMS int64
+	Live        bool
+	Version     uint64
+	RefreshMS   int64
 }
 
 func buildPage(in Input) page {
@@ -394,15 +352,12 @@ func buildPage(in Input) page {
 	return p
 }
 
-// sortedProviders returns the notices ordered by provider name without
-// modifying the input.
 func sortedProviders(in []ProviderPause) []ProviderPause {
 	out := append([]ProviderPause(nil), in...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
 	return out
 }
 
-// copyProviders deep-copies notices so callers may reuse their slices.
 func copyProviders(p []ProviderPause) []ProviderPause {
 	cp := make([]ProviderPause, len(p))
 	for i := range p {
@@ -412,7 +367,6 @@ func copyProviders(p []ProviderPause) []ProviderPause {
 	return cp
 }
 
-// formatDuration renders milliseconds as a compact duration.
 func formatDuration(ms int64) string {
 	if ms <= 0 {
 		return "0s"

@@ -7,23 +7,13 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// StaticOptions configures a Static publisher.
 type StaticOptions struct {
-	// Repository is the normalized owner/repo shown on the page.
-	Repository string
-	// Slots is the configured slot capacity.
-	Slots int
-	// HistoryLimit bounds the finished runs shown (DefaultHistoryLimit by
-	// default).
+	Repository   string
+	Slots        int
 	HistoryLimit int
-	// Warn receives write failures. Nil discards them.
-	Warn func(error)
+	Warn         func(error)
 }
 
-// Static keeps the offline dashboard.html in sync with telemetry snapshots.
-// Publish matches store.WriterOptions.OnSnapshot, so the single telemetry
-// writer regenerates the page on transitions but never on heartbeats alone.
-// Failures are reported as warnings and never stop the factory.
 type Static struct {
 	path string
 	opts StaticOptions
@@ -33,13 +23,10 @@ type Static struct {
 	failing   int
 }
 
-// NewStatic returns a publisher that writes the dashboard to path.
 func NewStatic(path string, opts StaticOptions) *Static {
 	return &Static{path: path, opts: opts}
 }
 
-// SetProviders replaces the provider availability notices rendered by later
-// Publish calls.
 func (s *Static) SetProviders(p []ProviderPause) {
 	cp := copyProviders(p)
 	s.mu.Lock()
@@ -47,13 +34,10 @@ func (s *Static) SetProviders(p []ProviderPause) {
 	s.mu.Unlock()
 }
 
-// Publish renders snap and atomically replaces the dashboard file. A failure
-// is passed to Warn on the first failure of a streak only.
 func (s *Static) Publish(snap *store.Snapshot) {
 	_ = s.Write(snap)
 }
 
-// Write is Publish with the error returned.
 func (s *Static) Write(snap *store.Snapshot) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

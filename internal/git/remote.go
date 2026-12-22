@@ -8,7 +8,6 @@ import (
 	"unicode"
 )
 
-// splitRepo validates an "owner/repo" string and returns its two parts.
 func splitRepo(repo string) ([2]string, error) {
 	owner, name, ok := strings.Cut(repo, "/")
 	if !ok || !validRepoPart(owner) || !validRepoPart(name) {
@@ -19,15 +18,12 @@ func splitRepo(repo string) ([2]string, error) {
 
 var repoPartRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 
-// scpUserRe matches the user part of an scp-like remote (e.g. "git").
 var scpUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
 
 func validRepoPart(s string) bool {
 	return repoPartRe.MatchString(s) && s != "." && s != ".."
 }
 
-// ParseGitHubRemote returns the "owner/repo" identified by a github.com remote
-// URL in HTTPS, ssh:// or scp-like (git@github.com:owner/repo.git) form.
 func ParseGitHubRemote(remote string) (string, error) {
 	remote = strings.TrimSpace(remote)
 	var host, path string
@@ -48,9 +44,6 @@ func ParseGitHubRemote(remote string) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("unsupported remote %q", remote)
 		}
-		// Git treats anything with a path separator before the first colon as
-		// a local path, and an option-like or whitespace-bearing prefix could
-		// be interpreted by ssh, so only plain [user@]host prefixes qualify.
 		if userHost == "" || strings.HasPrefix(userHost, "-") ||
 			strings.ContainsAny(userHost, "/\\") || strings.IndexFunc(userHost, unicode.IsSpace) >= 0 {
 			return "", fmt.Errorf("unsupported remote %q", remote)

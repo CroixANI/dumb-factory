@@ -21,9 +21,6 @@ import (
 
 const resumeFixtureURL = "git@github.com:o/r.git"
 
-// Use Git's real SSH transport with a local receiver. The fixture never opens
-// a network connection, and Git and its hooks see the real configured URL.
-// The original URL is restored for existing local worktree fixtures.
 func useResumePushTransport(t *testing.T, f *resumeStepFixture) {
 	t.Helper()
 	if runtime.GOOS == "windows" {
@@ -151,7 +148,6 @@ func TestResumePushPublishesOnePreservedFix(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			k := newResumePushFixture(t, row)
 			ctx := context.Background()
-			// A tempting reachable tag and another local ref must stay local.
 			gitFixture(t, k.f.clone, "tag", "-a", "fixture-tag", "-m", "tag", k.result.FixSHA)
 			gitFixture(t, k.f.clone, "config", "push.followTags", "true")
 			gitFixture(t, k.f.clone, "config", "remote.origin.mirror", "true")
@@ -441,8 +437,6 @@ func TestResumePushRefusesChangedEvidenceBeforeDispatch(t *testing.T) {
 					}
 				})
 			case "non-fast-forward":
-				// Model an attempt to move the published branch backwards
-				// without changing the user refs that actually hold the fix.
 				k.az.Record.HeadSHA = k.result.FixSHA
 				k.az.Record.FixSHA = k.f.head
 				k.az.Record.PreservedFixRef = preservedRefPrefix + "resume-fix-" + k.f.head
@@ -515,8 +509,6 @@ func TestResumePushRefusesLateDestinationChange(t *testing.T) {
 			return hostcmd.Git(ctx, dir, args...)
 		}
 		calls++
-		// The command's effective transport changes even though the origin
-		// reported to the authorizer stayed the same.
 		remote := args[len(args)-2]
 		changed := slices.Clone(args)
 		at := slices.Index(changed, "remote."+remote+".pushurl="+resumeFixtureURL)
@@ -539,8 +531,6 @@ func TestResumePushRefusesLateDestinationChange(t *testing.T) {
 
 func TestResumePushRequiresGitReadbackAfterRestart(t *testing.T) {
 	k := newResumePushFixture(t, fixRow)
-	// GitHub reports the target, but the verified branch on origin stayed
-	// put. The stale or inconsistent report cannot confirm anything.
 	k.reportLanded()
 	a, az := resumePushAuthorization(t, k.e, handoffPR, k.result.FixSHA)
 	before := k.record()

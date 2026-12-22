@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// fakeClock is a manually advanced Clock.
 type fakeClock struct {
 	mu     sync.Mutex
 	now    time.Time
@@ -50,7 +49,6 @@ func (t *fakeTimer) Stop() bool {
 	return was
 }
 
-// Advance moves the clock and fires due timers.
 func (f *fakeClock) Advance(d time.Duration) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -63,7 +61,6 @@ func (f *fakeClock) Advance(d time.Duration) {
 	}
 }
 
-// pending returns the number of armed timers.
 func (f *fakeClock) pending() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -76,7 +73,6 @@ func (f *fakeClock) pending() int {
 	return n
 }
 
-// armedAt returns the number of armed timers due at t.
 func (f *fakeClock) armedAt(t time.Time) int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -89,7 +85,6 @@ func (f *fakeClock) armedAt(t time.Time) int {
 	return n
 }
 
-// eventually polls cond until it holds or the test times out.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -155,7 +150,6 @@ func mustAcquire(t *testing.T, c *PauseCoordinator, provider, role string) *Perm
 	return p
 }
 
-// pause puts provider into a pause with an unknown reset.
 func pause(t *testing.T, c *PauseCoordinator, reset time.Time) {
 	t.Helper()
 	mustAcquire(t, c, ProviderClaude, "coder").Done(quotaErr(reset))
@@ -257,13 +251,11 @@ func TestPauseDeadlineExtension(t *testing.T) {
 
 	a.Done(quotaErr(early))
 
-	// A waiter blocked on the early deadline wakes on the extension and
-	// re-arms on the later deadline.
 	results := startWaiters(context.Background(), c, 1)
 	eventually(t, "waiter armed on early deadline", func() bool { return clk.armedAt(early) == 1 })
 
 	b.Done(quotaErr(late))
-	d.Done(quotaErr(early)) // earlier deadline never shortens the pause
+	d.Done(quotaErr(early))
 	eventually(t, "waiter re-armed on late deadline", func() bool {
 		return clk.armedAt(early) == 0 && clk.armedAt(late) == 1
 	})
@@ -281,7 +273,6 @@ func TestPauseDeadlineExtension(t *testing.T) {
 		t.Fatalf("extension event = %+v", ev)
 	}
 
-	// The waiter respects the later deadline.
 	clk.Advance(time.Hour)
 	noResult(t, results)
 	clk.Advance(2 * time.Hour)
@@ -323,7 +314,6 @@ func TestPauseUnknownResetKeepsShorterKnownReset(t *testing.T) {
 		t.Fatalf("events = %v, want one pause", got)
 	}
 
-	// The first probe failing without a reset starts the initial backoff.
 	clk.Advance(time.Minute)
 	mustAcquire(t, c, ProviderClaude, "coder").Done(quotaErr(time.Time{}))
 	if got := c.Status(ProviderClaude).NextAttempt.Sub(clk.Now()); got != PauseInitialBackoff {
@@ -406,7 +396,6 @@ func TestPauseProbeFailureCappedBackoff(t *testing.T) {
 		t.Fatalf("events = %v", rec.kinds())
 	}
 
-	// Recovery resets the backoff for the next pause.
 	clk.Advance(delay)
 	mustAcquire(t, c, ProviderClaude, "coder").Done(nil)
 	pause(t, c, time.Time{})
@@ -432,14 +421,11 @@ func TestPauseStaleResults(t *testing.T) {
 	older := mustAcquire(t, c, ProviderClaude, "fix")
 	pause(t, c, time.Time{})
 
-	// A call admitted before the pause cannot lift it.
 	old.Done(nil)
 	if !c.Status(ProviderClaude).Paused {
 		t.Fatal("stale success lifted the pause")
 	}
 
-	// A probe whose pause is extended meanwhile cannot lift the newer pause,
-	// but still frees its reservation.
 	clk.Advance(PauseInitialBackoff)
 	probe := mustAcquire(t, c, ProviderClaude, "reviewer")
 	if !probe.Probe() {
@@ -535,7 +521,6 @@ func TestPauseObserverOutsideLock(t *testing.T) {
 		Clock:  clk,
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Observer: func(ev PauseEvent) {
-			// Re-entering the coordinator would deadlock if the lock were held.
 			seen = append(seen, c.Status(ev.Provider))
 		},
 	})
@@ -569,15 +554,12 @@ func TestPauseChangesAndAvailability(t *testing.T) {
 		t.Fatal("available while a probe is in flight")
 	}
 	p.Done(nil)
-	p.Done(quotaErr(time.Time{})) // second outcome is ignored
+	p.Done(quotaErr(time.Time{}))
 	if c.Status(ProviderClaude).Paused {
 		t.Fatal("repeated Done changed state")
 	}
 }
 
-// TestPauseTryAcquireNeverBlocks checks that TryAcquire admits ordinary calls
-// and the single due probe, and refuses without blocking or arming timers
-// during a pause or while a probe is in flight.
 func TestPauseTryAcquireNeverBlocks(t *testing.T) {
 	c, clk, rec := newTestCoordinator(t)
 	p, ok := c.TryAcquire("agy", "review")

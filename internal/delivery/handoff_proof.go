@@ -10,48 +10,20 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// handoffLabelWindow bounds how long after the escalation comment the label
-// event may stand. It is a deliberately conservative guard, not proof. The
-// factory attaches the label right after the comment, and the calls in between
-// (post, confirming read, attach) are each bounded by hostcmd.DefaultTimeout,
-// so ten minutes covers a slow but ordinary handoff. A label that comes later
-// is more likely a person's. Without a record the window, the order, the single
-// event and the actor are all that link the label to the comment; with a
-// covered record the confirmed label attach is the link and the window only
-// adds to it. Refusing a slow legitimate handoff costs a manual step; accepting
-// a person's label as the factory's would let automation override a human hold.
 const handoffLabelWindow = 10 * time.Minute
 
-// HandoffRefusalCode names why an active hold label is not proven to be the
-// automatic technical handoff of the factory. The codes are stable.
 type HandoffRefusalCode string
 
 const (
-	// HandoffRefusedInput means the pieces of evidence are unusable or describe
-	// different repositories, pull requests, heads or accounts.
-	HandoffRefusedInput HandoffRefusalCode = "input"
-	// HandoffRefusedLabel means the label is not a hold label that stands alone
-	// and that the proven escalation announces.
-	HandoffRefusedLabel HandoffRefusalCode = "label"
-	// HandoffRefusedEvidence means the comments (or the marker of a record) do not
-	// prove a technical escalation; the cause is wrapped.
-	HandoffRefusedEvidence HandoffRefusalCode = "evidence"
-	// HandoffRefusedRecord means the review record is no usable, current claim of
-	// a technical escalation.
-	HandoffRefusedRecord HandoffRefusalCode = "record"
-	// HandoffRefusedEvent means the label events are not exactly one addition of
-	// the label by the authenticated account.
-	HandoffRefusedEvent HandoffRefusalCode = "event"
-	// HandoffRefusedChronology means the order of the escalation and the label
-	// cannot be established from the timestamps.
+	HandoffRefusedInput      HandoffRefusalCode = "input"
+	HandoffRefusedLabel      HandoffRefusalCode = "label"
+	HandoffRefusedEvidence   HandoffRefusalCode = "evidence"
+	HandoffRefusedRecord     HandoffRefusalCode = "record"
+	HandoffRefusedEvent      HandoffRefusalCode = "event"
 	HandoffRefusedChronology HandoffRefusalCode = "chronology"
-	// HandoffRefusedSuperseded means a later comment follows the escalation.
 	HandoffRefusedSuperseded HandoffRefusalCode = "superseded"
 )
 
-// HandoffRefusal is the error of ProveTechnicalHandoff. Detail is fixed wording
-// with counts and never repeats pull request text. Err is the cause of an
-// evidence refusal (a *LegacyRefusal or an ErrReviewMarker error).
 type HandoffRefusal struct {
 	Code   HandoffRefusalCode
 	Detail string
@@ -72,112 +44,32 @@ func handoffRefuse(code HandoffRefusalCode, format string, args ...any) error {
 	return &HandoffRefusal{Code: code, Detail: fmt.Sprintf(format, args...)}
 }
 
-// HandoffSource names which evidence proved the escalation.
 type HandoffSource string
 
 const (
-	// HandoffFromComments is a legacy or current escalation pair of exact host
-	// comments (ParseLegacyReviewPair).
 	HandoffFromComments HandoffSource = "comments"
-	// HandoffFromRecord is a covered review record whose escalation comment is
-	// found by its exact marker (FindReviewMarker).
-	HandoffFromRecord HandoffSource = "record"
+	HandoffFromRecord   HandoffSource = "record"
 )
 
-// HandoffInput is the evidence of one proof. History must be the complete
-// result of Client.FetchPRHistory and Candidate the evidence of the same pull
-// request, read for the same head; the authenticated account is the viewer of
-// Candidate.Evidence.
 type HandoffInput struct {
-	Candidate ResumeCandidate
-	History   github.PRHistory
-	// Label is the active hold label to prove: needs-human-review or
-	// automation-stopped.
-	Label string
-	// ConfiguredMaxRounds is the review budget configured now. Only the comment
-	// source uses it.
+	Candidate           ResumeCandidate
+	History             github.PRHistory
+	Label               string
 	ConfiguredMaxRounds int
-	// Record is the readable review record of the pull request, or nil when
-	// none exists. A record is never skipped: with one, only the record source is
-	// tried, so a record that does not prove the handoff never falls back to
-	// comments. The caller must not pass nil for an unreadable record.
-	Record *store.ReviewRecord
+	Record              *store.ReviewRecord
 }
 
-// HandoffProof says which escalation the label belongs to. It authorizes
-// nothing: the caller still needs an eligibility check that refuses nothing
-// but this label, a person's request and fresh reads before any write.
 type HandoffProof struct {
-	Source HandoffSource
-	// Label is the proven label in its canonical spelling.
-	Label string
-	// Round and HeadSHA are the round and the full head of the escalation.
-	Round   int
-	HeadSHA string
-	// EscalationCommentID and LabelEventID are the GraphQL IDs of the comment and
-	// of the timeline event.
+	Source              HandoffSource
+	Label               string
+	Round               int
+	HeadSHA             string
 	EscalationCommentID string
 	LabelEventID        string
-	// Legacy is the parsed review pair of the comment source.
-	Legacy *LegacyReview
-	// legacyFix binds the unmarked pair byte for byte, including the optional
-	// final line feed that the parser accepts.
-	legacyFix store.ReviewResumeLegacyFix
+	Legacy              *LegacyReview
+	legacyFix           store.ReviewResumeLegacyFix
 }
 
-// ProveTechnicalHandoff proves that an active hold label on a pull request is
-// the label the factory attached automatically when a technical failure
-// stopped its review. It is pure: it reads no GitHub state, writes nothing,
-// removes no label, selects no next action and changes no eligibility result.
-// CheckResumeEligibility keeps refusing both labels; this proof is the later
-// evidence that refusal asks for.
-//
-// All of the following must hold, otherwise the refusal says which one:
-//   - The history, the eligibility evidence and the caller name the same
-//     repository, pull request and full head, and the history was read by the
-//     authenticated account (login and type of the evidence).
-//   - The label is a hold label, is on the pull request alone (the other hold
-//     label is absent) and is the label the escalation announces: the legacy
-//     pre-#143 template announces needs-human-review, the current one and every
-//     record announce automation-stopped. A person's or risk gate's
-//     needs-human-review therefore never matches a current escalation.
-//   - The escalation is a technical failure, proven by one of two separate
-//     sources. With no record it is the exact legacy pair of
-//     ParseLegacyReviewPair. With a record it is a covered one
-//     (ReconciliationCandidate) for this repository, pull request, branch and
-//     head (and, when the verified claim is present, its issue), holding a
-//     technical escalation of a known reason and no pending push or Ready. The
-//     escalation comment is found by its exact marker, unedited and unique, and
-//     the record confirmed that very comment ID (a deleted comment that was
-//     reposted identically has another ID and proves nothing). The record also
-//     holds the label effect of automation-stopped for the same round and head,
-//     saved as an intent before the attach and CONFIRMED after it succeeded.
-//     Anything else (missing, pending, absent, unknown state, another label,
-//     round or head) is refused: a missing intent means a person's later label
-//     from the same account was not attached by a covered run, and a pending
-//     one cannot be told from a crash before the attach followed by such a
-//     label. A record that fails never falls back to the comments.
-//   - Every comment of the history has a unique ID and a creation time.
-//   - The history holds exactly one label event of either hold label: the
-//     addition of that label by the authenticated account. It comes strictly
-//     after the escalation comment and within handoffLabelWindow. The lists of
-//     comments and events are separate, so equal seconds are refused.
-//   - No other comment, by anyone, is created at or after the escalation
-//     comment, and no earlier comment was edited at, after or at an unknown time
-//     relative to it (an edit can turn old text into a later intervention).
-//   - The label event has a creation time.
-//
-// Evidence limits. The authenticated account is usually the operator's own, so
-// a label that person attaches in the same position (for example right after
-// posting the same escalation text) is indistinguishable. Edits of labels that
-// are not hold labels, commits, reviews, the PR body and the Draft state are
-// not in the history; the head equality and the eligibility check cover them.
-// Timestamps have one-second resolution, a record is only a claim of its
-// writer, and refusing every extra comment or hold event costs coverage on
-// purpose. That includes a lost attach response: its pending effect is
-// refused because it cannot be told from a crash before the attach followed by
-// a person's label from the same account. The comment source has no record at
-// all and rests on the order, the window and the actor alone.
 func ProveTechnicalHandoff(in HandoffInput) (HandoffProof, error) {
 	if err := handoffContext(in); err != nil {
 		return HandoffProof{}, err
@@ -222,8 +114,6 @@ func ProveTechnicalHandoff(in HandoffInput) (HandoffProof, error) {
 	return proof, nil
 }
 
-// handoffContext checks that the history and the evidence are one coherent
-// snapshot of the requested pull request.
 func handoffContext(in HandoffInput) error {
 	c, h, ev := in.Candidate, in.History, in.Candidate.Evidence
 	named := func(repo, url string, number int) bool {
@@ -244,8 +134,6 @@ func handoffContext(in HandoffInput) error {
 	case !strings.EqualFold(h.HeadSHA, c.Head) || !strings.EqualFold(ev.HeadSHA, c.Head):
 		return handoffRefuse(HandoffRefusedInput, "history and evidence do not both name the expected head")
 	}
-	// Every comment needs an identity and a creation time, whichever source
-	// proves the escalation: the order below rests on them.
 	ids := map[string]bool{}
 	for _, cm := range h.Comments {
 		switch {
@@ -261,9 +149,6 @@ func handoffContext(in HandoffInput) error {
 	return nil
 }
 
-// proveFromComments is the source without a record: the exact legacy or
-// current escalation pair, nothing else. It sees no intent of the factory, so
-// only order, uniqueness, actor and the time window link the label to it.
 func proveFromComments(in HandoffInput) (HandoffProof, time.Time, error) {
 	lr, err := ParseLegacyReviewPair(LegacyReviewInput{History: in.History, Trusted: in.Candidate.Evidence.Viewer, ConfiguredMaxRounds: in.ConfiguredMaxRounds})
 	if err != nil {
@@ -285,9 +170,6 @@ func proveFromComments(in HandoffInput) (HandoffProof, time.Time, error) {
 	return p, lr.EscalatedAt, nil
 }
 
-// proveFromRecord is the source of a covered record. Beyond the record's own
-// claim it needs the escalation comment, found by its exact marker, to be the
-// comment the record confirmed, and the record to confirm the label attach.
 func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 	rec, c, h := in.Record, in.Candidate, in.History
 	refuse := func(detail string) (HandoffProof, time.Time, error) {
@@ -334,10 +216,6 @@ func proveFromRecord(in HandoffInput) (HandoffProof, time.Time, error) {
 	return refuse("escalation comment is not in the history")
 }
 
-// recordIdentityProblem returns fixed wording when rec is no covered record of
-// the candidate's repository, pull request, branch and, when the verified
-// claim is present, issue, or "" when it is one. Coverage is only a claim of
-// the writer: it makes the record worth reconciling and proves nothing.
 func recordIdentityProblem(rec *store.ReviewRecord, c ResumeCandidate) string {
 	if problem := recordBindingProblem(rec, c); problem != "" {
 		return problem
@@ -360,16 +238,6 @@ func recordBindingProblem(rec *store.ReviewRecord, c ResumeCandidate) string {
 	return ""
 }
 
-// recordedEffectsProblem checks that the record names exactly the writes of
-// this handoff: the escalation comment confirmed with the opaque ID that the
-// marker lookup found (a comment deleted and reposted gets another ID, so an
-// identical repost proves nothing), and the confirmed automation-stopped label
-// effect for the same round and head. A covered run saves its intent before
-// the attach and confirms it after, so a label the record lacks was not
-// attached by a covered run, even right after the comment; a pending effect is
-// refused too, since a crash before the attach followed by a person's label
-// from the same account looks the same as a lost success. It returns fixed
-// wording, or "" when the effects fit.
 func recordedEffectsProblem(rec *store.ReviewRecord, commentKey, commentID string) string {
 	wantLabel := labelKey(rec.HeadSHA, automationStoppedLabel)
 	var comment, label *store.ReviewEffect
@@ -405,11 +273,6 @@ func recordedEffectsProblem(rec *store.ReviewRecord, commentKey, commentID strin
 	return ""
 }
 
-// handoffLabelEvent returns the ID of the one event that added label, after
-// checking its actor, its place in time and that nothing follows the escalation
-// comment id posted at at: no other comment is created at or after it, and no
-// earlier comment was edited at, after or at an unknown time relative to it, as
-// an edit can turn old text into a later intervention.
 func handoffLabelEvent(h github.PRHistory, trusted github.PRActor, label, id string, at time.Time) (string, error) {
 	var holds []github.PRLabelEvent
 	for _, e := range h.LabelEvents {

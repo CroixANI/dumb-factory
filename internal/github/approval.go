@@ -10,7 +10,6 @@ import (
 	"time"
 )
 
-// ApprovalLabel is reserved for explicit public issue approval.
 const ApprovalLabel = "agent:ready"
 
 const visibilityQuery = `query LaunchVisibility($owner:String!, $repo:String!) {
@@ -72,7 +71,6 @@ func (r repositoryAccess) public(owner, repo string) (bool, error) {
 	}
 }
 
-// PublicApprovalRequired rejects incomplete visibility reads.
 func (c *Client) PublicApprovalRequired(ctx context.Context, owner, repo string) (bool, error) {
 	var data struct{ Repository repositoryAccess }
 	if err := c.graphQLPage(ctx, visibilityQuery, map[string]string{"owner": owner, "repo": repo}, "", "visibility", &data); err != nil {
@@ -81,9 +79,6 @@ func (c *Client) PublicApprovalRequired(ctx context.Context, owner, repo string)
 	return data.Repository.public(owner, repo)
 }
 
-// AuthorizeLaunch rechecks the exact issue supplied to the agent. Only the
-// authenticated maintainer can approve it. A missing issue denotes an
-// unattended archive or recovered PR with no approved issue snapshot.
 func (c *Client) AuthorizeLaunch(ctx context.Context, owner, repo string, issue Issue) error {
 	if issue.Number <= 0 {
 		required, err := c.PublicApprovalRequired(ctx, owner, repo)
@@ -129,8 +124,6 @@ func (i *approvalIssue) approved(expected Issue, login string) bool {
 	if json.Unmarshal(i.LastEditedAt, &edited) != nil {
 		return false
 	}
-	// Walk backwards so unrelated labels do not invalidate an approval.
-	// If history is truncated before the grant, refuse the launch.
 	for n := len(i.TimelineItems.Nodes) - 1; n >= 0; n-- {
 		e := i.TimelineItems.Nodes[n]
 		if (e.Type != "LabeledEvent" && e.Type != "UnlabeledEvent") || e.Label.Name == "" {

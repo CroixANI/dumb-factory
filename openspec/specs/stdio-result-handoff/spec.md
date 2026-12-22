@@ -4,6 +4,10 @@
 
 Return one typed outcome from a role-specific harness invocation while keeping the result independent of progress output.
 
+## Design rationale
+
+Validate the role-specific result before decoding it into a map. A map can silently replace an earlier value when a key repeats, hiding contradictory instructions. Progress events can arrive before failure or cancellation and cannot establish the final outcome.
+
 ## Requirements
 
 ### Requirement: Protocol-only child mode

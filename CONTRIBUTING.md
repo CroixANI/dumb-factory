@@ -20,6 +20,9 @@ personal paths, private URLs and agent transcripts before sharing examples.
 3. Use the Go standard library only. Keep the dashboard embedded and offline.
    Tests must use fake agents and disposable repositories. Never require paid
    calls, live credentials or a developer's personal configuration.
+   Keep Go, JavaScript, HTML and CSS free of comments, including tests.
+   Only required `//go:build` and `//go:embed` directives are allowed.
+   Record design rationale in OpenSpec and cover behavior with tests.
 4. Run the checks below with Go 1.27 and golangci-lint 2.16.0.
 5. Open a PR with the motivation, validation results and any remaining risk.
    Link an issue when applicable. Maintainers review and merge changes.

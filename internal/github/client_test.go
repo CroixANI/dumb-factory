@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// ownerGH is a fake gh runner serving one owner's data only. Any request for
-// another owner means a client leaked into this one.
 type ownerGH struct {
 	owner string
 	id    int
@@ -38,9 +36,6 @@ func (g *ownerGH) run(_ context.Context, args ...string) (string, error) {
 	return "", fmt.Errorf("unexpected gh call: %s", joined)
 }
 
-// TestClientsAreIndependentUnderConcurrency checks that Clients built with
-// different fake runners never see each other's commands or results while
-// they run concurrently.
 func TestClientsAreIndependentUnderConcurrency(t *testing.T) {
 	const clients, rounds = 8, 20
 	fakes := make([]*ownerGH, clients)
@@ -81,8 +76,6 @@ func TestClientsAreIndependentUnderConcurrency(t *testing.T) {
 	}
 }
 
-// TestClientsFailIndependently checks that a failing fake runner affects only
-// its own Client.
 func TestClientsFailIndependently(t *testing.T) {
 	good := &ownerGH{owner: "good", id: 1}
 	bad := &ownerGH{owner: "bad", id: 2}
@@ -98,7 +91,6 @@ func TestClientsFailIndependently(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		// bad's fake serves only the owner "bad".
 		_, badErr = badClient.OpenIssues(context.Background(), "good", "r")
 	}()
 	wg.Wait()

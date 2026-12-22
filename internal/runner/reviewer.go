@@ -12,35 +12,26 @@ import (
 	"dumb-factory/internal/config"
 )
 
-// ReviewerTimeout is the maximum wall-clock time a single review round may take.
 const ReviewerTimeout = 15 * time.Minute
 
-// ReadOnlyReviewerTools lists the file and git inspection tools passed to
-// the Claude reviewer via --allowedTools.
 const ReadOnlyReviewerTools = "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)"
 
-// Supported reviewer providers (normalized names).
 const (
 	ReviewerProviderClaude      = ProviderClaude
 	ReviewerProviderAntigravity = ProviderAntigravity
 	ReviewerProviderCodex       = ProviderCodex
 )
 
-// Review verdicts accepted by ParseReviewOutput.
 const (
 	VerdictApprove        = "approve"
 	VerdictRequestChanges = "request_changes"
 )
 
-// reviewJSONSchema is the structured output contract for every reviewer
-// harness. It is strict-mode compatible (all properties required, no
-// additional properties) so codex --output-schema accepts it as well.
 const reviewJSONSchema = reviewSchemaStart + `{"type":"string"}` + reviewSchemaEnd
 
 const reviewSchemaStart = `{"type":"object","additionalProperties":false,"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"comments":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"file":{"type":"string"},"line":{"type":"integer"},"severity":`
 const reviewSchemaEnd = `,"comment":{"type":"string"}},"required":["file","line","severity","comment"]}}},"required":["verdict","summary","comments"]}`
 
-// ReviewComment is a single finding reported by the reviewer.
 type ReviewComment struct {
 	File     string `json:"file"`
 	Line     int    `json:"line"`
@@ -48,12 +39,9 @@ type ReviewComment struct {
 	Comment  string `json:"comment"`
 }
 
-// ReviewResult is the structured verdict returned by a reviewer, enriched with
-// run metadata when available.
 type ReviewResult struct {
-	// BaseSHA pins the published base verified by the ACP host.
 	BaseSHA    string          `json:"-"`
-	Verdict    string          `json:"verdict"` // "approve" | "request_changes"
+	Verdict    string          `json:"verdict"`
 	Summary    string          `json:"summary"`
 	Comments   []ReviewComment `json:"comments"`
 	NumTurns   int             `json:"-"`
@@ -61,42 +49,23 @@ type ReviewResult struct {
 	SessionID  string          `json:"-"`
 	DurationMS int64           `json:"-"`
 	LogFile    string          `json:"-"`
-	// Metrics holds presence-aware usage; nil fields were not reported.
-	Metrics Metrics `json:"-"`
+	Metrics    Metrics         `json:"-"`
 }
 
-// Reviewer performs a read-only review of the work in workDir and returns a
-// structured verdict.
 type Reviewer interface {
 	Review(ctx context.Context, prompt, workDir string) (*ReviewResult, error)
 }
 
-// SubprocessReviewer invokes a headless coding-agent CLI (claude, agy or codex)
-// in read-only mode to review a pull request. It satisfies the Reviewer interface.
 type SubprocessReviewer struct {
-	// Provider selects the harness: "claude", "antigravity"/"agy" or "codex".
-	// When empty it is inferred from Binary, defaulting to "claude".
-	Provider string
-	// Binary is the path or name of the reviewer executable. When empty the
-	// provider's default binary is used ("claude", "agy" or "codex").
-	Binary string
-	// Model, when non-empty, is forwarded as --model.
-	Model string
-	// Effort, when non-empty, is forwarded as --effort or a Codex config override.
-	Effort string
-	// LogDir, when non-empty, receives a timestamped transcript file per round.
-	LogDir string
-	// RunLabel is an optional tag included in log filenames
-	// (e.g. "review-issue-5-round-1").
-	RunLabel string
-	// Logger receives structured run logs. Uses slog.Default() when nil.
-	Logger *slog.Logger
-	// SuppressStderr, when true, captures reviewer stderr only into the run
-	// log instead of also streaming it to os.Stderr.
+	Provider       string
+	Binary         string
+	Model          string
+	Effort         string
+	LogDir         string
+	RunLabel       string
+	Logger         *slog.Logger
 	SuppressStderr bool
-	// OnProgress, when set, receives bounded live progress updates decoded
-	// from the harness stream. It must return quickly.
-	OnProgress ProgressFunc
+	OnProgress     ProgressFunc
 
 	execution harnessExecution
 }
@@ -105,14 +74,10 @@ func (r *SubprocessReviewer) settings() config.AgentConfig {
 	return config.AgentConfig{Provider: r.Provider, Binary: r.Binary}.ResolvedReviewer()
 }
 
-// EffectiveProvider returns the canonical provider, resolved as Review does.
 func (r *SubprocessReviewer) EffectiveProvider() string {
 	return r.settings().Provider
 }
 
-// buildInvocation prepares the command for the configured provider. For codex
-// it creates a temporary directory containing the schema file; the caller must
-// call inv.cleanup().
 func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation, error) {
 	settings := r.settings()
 	provider := settings.Provider
@@ -132,7 +97,6 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 			"--max-turns", "50",
 		}, r.Model, r.Effort)
 	case ProviderAntigravity:
-		// Large reviews switch to stream-json input before execution.
 		inv.args = appendModelEffort([]string{
 			"--output-format", "stream-json",
 			"--json-schema", reviewJSONSchema,
@@ -151,8 +115,6 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 	return inv, nil
 }
 
-// Review runs the reviewer harness with the supplied prompt and returns its
-// parsed verdict. It enforces ReviewerTimeout via a context deadline.
 func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string) (*ReviewResult, error) {
 	logger := r.Logger
 	if logger == nil {
@@ -205,8 +167,6 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		return nil, fmt.Errorf("reviewer %s timed out after %s (log=%s): %w", inv.binary, ReviewerTimeout, logPath, run.runErr)
 	}
 
-	// Verified quota failures take precedence over generic exit and parse
-	// errors so callers can pause the provider instead of retrying.
 	if qe := detectQuota(inv.provider, "reviewer", run, time.Now()); qe != nil {
 		qe.LogFile = logPath
 		logger.Warn("reviewer quota reached", "provider", qe.Provider, "reason", qe.Reason,
@@ -233,9 +193,6 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	return res, nil
 }
 
-// Review comment severities. Every severity except SeveritySuggestion
-// blocks approval (see .agents/skills/review-pr/SKILL.md); SeverityBlocker is
-// accepted as a legacy alias.
 const (
 	SeverityBlocker    = "blocker"
 	SeverityCritical   = "critical"
@@ -244,12 +201,10 @@ const (
 	SeveritySuggestion = "suggestion"
 )
 
-// IsSuggestionSeverity reports whether a finding may accompany approval.
 func IsSuggestionSeverity(severity string) bool {
 	return strings.ToLower(strings.TrimSpace(severity)) == SeveritySuggestion
 }
 
-// ValidateVerdict checks that the verdict is recognized and agrees with its findings.
 func (r *ReviewResult) ValidateVerdict() error {
 	if r == nil {
 		return errors.New("missing review result")
@@ -268,11 +223,6 @@ func (r *ReviewResult) ValidateVerdict() error {
 	return nil
 }
 
-// ParseReviewOutput parses raw reviewer output into a ReviewResult. It
-// supports CLI JSON envelopes (extracting `structured_output` or JSON inside
-// `result`) and a direct ReviewResult object. Error envelopes are rejected
-// before any verdict is read; the verdict, a non-empty summary and a comments
-// array of well-formed findings are required, and only suggestions may accompany approval.
 func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
 	dec, err := decodeAgentOutput(raw, "reviewer", "verdict")
 	if err != nil {
@@ -288,15 +238,11 @@ func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
 	return res, nil
 }
 
-// setMetrics stores m and mirrors known turn and cost values into the legacy
-// NumTurns and CostUSD fields.
 func (r *ReviewResult) setMetrics(m Metrics) {
 	r.Metrics = m
 	r.NumTurns, r.CostUSD = legacyMetrics(m)
 }
 
-// validateReviewPayload checks presence, types and allowed values of review
-// fields and builds the ReviewResult.
 func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error) {
 	verdict, err := requireString(obj, "verdict")
 	if err != nil {
@@ -333,7 +279,6 @@ func validateReviewPayload(obj map[string]json.RawMessage) (*ReviewResult, error
 	return res, nil
 }
 
-// validateReviewComment checks one review finding object.
 func validateReviewComment(item map[string]json.RawMessage) (ReviewComment, error) {
 	var c ReviewComment
 	if item == nil {

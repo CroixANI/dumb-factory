@@ -17,8 +17,6 @@ import (
 
 const checkoutSHA = "0123456789abcdef0123456789abcdef01234567"
 
-// scriptedGit is a Runner that records every command and answers it from
-// respond. It is safe for concurrent use.
 type scriptedGit struct {
 	mu      sync.Mutex
 	calls   []string
@@ -39,18 +37,12 @@ func (s *scriptedGit) recorded() []string {
 	return append([]string(nil), s.calls...)
 }
 
-// checkoutState scripts the repository state reported by scriptedGit.
 type checkoutState struct {
-	// ref is the output of symbolic-ref HEAD; "" means detached.
-	ref string
-	// status is the output of status --porcelain.
-	status string
-	// origin is every fetch and push URL of origin.
-	origin string
-	// pushOrigin overrides the push URL when non-empty.
+	ref        string
+	status     string
+	origin     string
 	pushOrigin string
-	// sha is the output of rev-parse.
-	sha string
+	sha        string
 }
 
 func cleanCheckout() checkoutState {
@@ -160,8 +152,6 @@ func TestVerifyCheckoutRefusals(t *testing.T) {
 	}
 }
 
-// TestVerifyCheckoutDoesNotLeakOriginCredentials checks that a mismatched
-// origin never echoes its URL, which can carry credentials.
 func TestVerifyCheckoutDoesNotLeakOriginCredentials(t *testing.T) {
 	st := cleanCheckout()
 	st.origin = "https://user:s3cret-token@github.com/evil/r.git"
@@ -230,8 +220,6 @@ func TestVerifyRepositoryDiagnostics(t *testing.T) {
 	}
 }
 
-// TestVerifyRepositoryCanceledContext uses the production wrapper so the real
-// runner observes a context canceled before the command starts.
 func TestVerifyRepositoryCanceledContext(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -240,8 +228,6 @@ func TestVerifyRepositoryCanceledContext(t *testing.T) {
 	}
 }
 
-// TestVerifyRepositoryReportsCancellationAfterOriginChecks checks that a
-// context canceled while the origin URLs are read is not reported as success.
 func TestVerifyRepositoryReportsCancellationAfterOriginChecks(t *testing.T) {
 	root := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -298,9 +284,6 @@ func TestVerifyRepairCheckoutRunsExactCommandsInOrder(t *testing.T) {
 	}
 }
 
-// TestCheckoutVerifiersAreIndependent runs Checkers with different fake
-// runners at once, and one Checker from several goroutines, under the race
-// detector: nothing is shared between them.
 func TestCheckoutVerifiersAreIndependent(t *testing.T) {
 	branches := []string{"feat/a", "feat/b", "feat/c", "feat/d"}
 	shas := map[string]string{}
@@ -328,7 +311,6 @@ func TestCheckoutVerifiersAreIndependent(t *testing.T) {
 			}(b)
 		}
 	}
-	// A refusal from one Checker never reaches another.
 	dirty := cleanCheckout()
 	dirty.status = " M f.go"
 	for i := 0; i < 4; i++ {
@@ -349,8 +331,6 @@ func TestCheckoutVerifiersAreIndependent(t *testing.T) {
 	wg.Wait()
 }
 
-// checkoutFixture creates a real repository with one commit on feat/x and an
-// origin pointing at github.com/o/r (never contacted).
 func checkoutFixture(t *testing.T) string {
 	t.Helper()
 	gittest.Isolate(t)
@@ -433,9 +413,6 @@ func TestVerifyRepositoryRealGit(t *testing.T) {
 	}
 }
 
-// TestVerifyRepairCheckout checks the retained-repair verification that a
-// provider quota pause relies on: a merge in progress or a committed merge on
-// the expected branch is accepted, anything else is refused.
 func TestVerifyRepairCheckout(t *testing.T) {
 	const branch = "feat/issue-70-x"
 	ctx := context.Background()

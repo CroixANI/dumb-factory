@@ -19,8 +19,6 @@ const (
 	reconcileSecret   = "ghp_topsecrettoken"
 )
 
-// pushPath runs one of the two publishing paths on a Checker and reports the
-// error and the SHA the path says it pushed.
 type pushPath struct {
 	name string
 	run  func(ctx context.Context, c Checker, logger *bytes.Buffer) (string, error)
@@ -43,9 +41,6 @@ func pushPaths() []pushPath {
 	}
 }
 
-// gitAfterPush wraps the scripted git so a test can change the answers to
-// commands issued after the push ran. hook sees every command together with
-// whether the push has executed and returns handled=true to answer itself.
 func (p pushScript) gitAfterPush(hook func(command string, pushed bool) (out string, err error, handled bool)) *scriptedGit {
 	g := p.git()
 	inner := g.respond
@@ -87,8 +82,6 @@ func countPrefix(calls []string, prefix string) int {
 	return n
 }
 
-// A push that git reports as failed but that reached origin is confirmed by
-// exactly one bounded read of the exact branch ref; nothing is pushed twice.
 func TestPushLostResponseConfirmedByOneRemoteRead(t *testing.T) {
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
@@ -121,8 +114,6 @@ func TestPushLostResponseConfirmedByOneRemoteRead(t *testing.T) {
 	}
 }
 
-// Anything short of one exact, valid, pinned match keeps the original push
-// error and never pushes again.
 func TestPushLostResponseUnconfirmedKeepsOriginalError(t *testing.T) {
 	wrongRef := lsRemoteLine(checkoutSHA, "refs/heads/feat/x2")
 	tailDecoy := lsRemoteLine(checkoutSHA, "refs/heads/other/refs/heads/feat/x")
@@ -183,7 +174,6 @@ func TestPushLostResponseUnconfirmedKeepsOriginalError(t *testing.T) {
 	}
 }
 
-// A successful push never reads the remote.
 func TestPushSuccessMakesNoRemoteRead(t *testing.T) {
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
@@ -206,7 +196,6 @@ func TestPushSuccessMakesNoRemoteRead(t *testing.T) {
 	}
 }
 
-// A pre-push refusal never reaches the reconciliation.
 func TestPushRefusalsDoNotReconcile(t *testing.T) {
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
@@ -225,8 +214,6 @@ func TestPushRefusalsDoNotReconcile(t *testing.T) {
 	}
 }
 
-// The origin identity is verified again after the failed push, and any
-// change or unreadable origin stops the reconciliation before ls-remote.
 func TestPushLostResponseRequiresOriginIdentity(t *testing.T) {
 	foreign := "https://github.com/evil/r.git"
 	tests := []struct {
@@ -299,9 +286,6 @@ func TestPushLostResponseRequiresOriginIdentity(t *testing.T) {
 	}
 }
 
-// Fetch and push URLs may differ in form and the remote may have several push
-// URLs; the reconciliation accepts them only when every one identifies the
-// repository, the same rule that gates the push.
 func TestPushLostResponseMultipleOriginURLs(t *testing.T) {
 	for _, path := range pushPaths() {
 		t.Run(path.name, func(t *testing.T) {
@@ -323,8 +307,6 @@ func TestPushLostResponseMultipleOriginURLs(t *testing.T) {
 	}
 }
 
-// Cancellation is honored at every boundary: a canceled caller never starts a
-// read, a read it cancels is not trusted, and the original error survives.
 func TestPushLostResponseCancellation(t *testing.T) {
 	type scenario struct {
 		name     string
@@ -406,8 +388,6 @@ func TestPushLostResponseCancellation(t *testing.T) {
 	}
 }
 
-// Git errors and ls-remote output may carry URLs or credentials; neither is
-// logged, and the caller still gets the original push error.
 func TestPushLostResponseLogsNoUntrustedOutput(t *testing.T) {
 	leak := "https://user:" + reconcileSecret + "@github.com/o/r.git"
 	for _, path := range pushPaths() {
@@ -428,8 +408,6 @@ func TestPushLostResponseLogsNoUntrustedOutput(t *testing.T) {
 	}
 }
 
-// applyThenFail runs the real push and then reports a transport failure, like
-// a connection that dies after GitHub accepted the update.
 func (f publishFixture) applyThenFail() Runner {
 	return func(ctx context.Context, workDir string, args ...string) (string, error) {
 		out, err := f.run(ctx, workDir, args...)
@@ -476,7 +454,6 @@ func TestPushBranchLostResponseRealGit(t *testing.T) {
 	}
 }
 
-// failBeforeApplying fails the push without reaching the remote.
 func (f publishFixture) failBeforeApplying() Runner {
 	return func(ctx context.Context, workDir string, args ...string) (string, error) {
 		if len(args) > 0 && args[0] == "push" {
@@ -499,8 +476,6 @@ func TestPushLostResponseNotAppliedRealGit(t *testing.T) {
 		t.Fatalf("remote received %s", got)
 	}
 
-	// Publish for real, then fail an update before it reaches the remote:
-	// the remote still has the old commit, which is not confirmation.
 	if _, err := NewChecker(f.run).PushNewBranch(ctx, "o/r", f.dir, "feat/x", head, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -514,9 +489,6 @@ func TestPushLostResponseNotAppliedRealGit(t *testing.T) {
 	}
 }
 
-// ls-remote patterns match the tail of a ref name, so a decoy ref ending in
-// the branch's full name is listed too. It is not the branch and must not
-// confirm a push that never arrived.
 func TestPushLostResponseIgnoresTailMatchingRefRealGit(t *testing.T) {
 	f := newPublishFixture(t, nil)
 	head := f.commit(t, "a.txt")

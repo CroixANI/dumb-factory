@@ -15,8 +15,6 @@ import (
 	"time"
 )
 
-// redactedClaudeLimitEnvelope is a redacted Claude terminal result observed
-// when the 5-hour limit was exhausted: subtype "success" with is_error=true.
 const redactedClaudeLimitEnvelope = `{"type":"result","subtype":"success","is_error":true,"duration_ms":512,"duration_api_ms":0,"num_turns":1,"result":"You've hit your 5-hour limit · resets 12:20am (Europe/Warsaw)","stop_reason":"stop_sequence","session_id":"00000000-0000-0000-0000-000000000000","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0,"server_tool_use":{"web_search_requests":0},"service_tier":"standard"},"permission_denials":[],"uuid":"REDACTED"}`
 
 func mustLoc(t *testing.T, name string) *time.Location {
@@ -73,14 +71,12 @@ func TestDetectQuotaPrefersMachineReadableReset(t *testing.T) {
 		t.Fatalf("expected machine reset %v, got %+v", machine, qe)
 	}
 
-	// A stale machine-readable reset falls back to the message.
 	stale := quotaSignal{rejected: true, resetAt: now.Add(-time.Hour)}
 	qe = detectQuota(ProviderClaude, "coder", claudeRun(redactedClaudeLimitEnvelope, stale), now)
 	if want := time.Date(2026, time.December, 17, 0, 20, 0, 0, warsaw); qe == nil || !qe.ResetAt.Equal(want) {
 		t.Fatalf("expected message reset %v, got %+v", want, qe)
 	}
 
-	// A rejected rate limit event confirms an error envelope with unfamiliar text.
 	payload := `{"type":"result","subtype":"success","is_error":true,"result":"Request rejected"}`
 	qe = detectQuota(ProviderClaude, "coder", claudeRun(payload, quotaSignal{rejected: true, resetAt: machine}), now)
 	if qe == nil || !qe.ResetAt.Equal(machine) {
@@ -142,7 +138,7 @@ func TestParseClaudeLimitMessage(t *testing.T) {
 		name    string
 		text    string
 		now     time.Time
-		want    time.Time // zero = unknown reset
+		want    time.Time
 		matched bool
 	}{
 		{"later same day", "You've hit your 5-hour limit · resets 11pm (Europe/Warsaw)",
@@ -334,9 +330,6 @@ EOF
 	}
 }
 
-// TestDetectQuotaReportsUnreapedChildren checks that a quota failure whose
-// harness left a child holding the output pipes says so: something may still
-// write in the working directory.
 func TestDetectQuotaReportsUnreapedChildren(t *testing.T) {
 	now := time.Date(2026, time.December, 16, 21, 37, 0, 0, time.UTC)
 	run := claudeRun(redactedClaudeLimitEnvelope, quotaSignal{})
@@ -349,18 +342,11 @@ func TestDetectQuotaReportsUnreapedChildren(t *testing.T) {
 	}
 }
 
-// fakeClaudeLimitScriptWithChild is fakeClaudeLimitScript whose harness leaves a
-// background child that inherited stdout and stderr, then exits 1 like the real
-// CLI does on a quota failure. The child's pid is written to pidFile.
 func fakeClaudeLimitScriptWithChild(resetAt time.Time, pidFile string) string {
 	script := fakeClaudeLimitScript(resetAt)
 	return strings.Replace(script, "cat >/dev/null\n", "cat >/dev/null\nsleep 30 &\necho $! > '"+pidFile+"'\n", 1)
 }
 
-// TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes checks the real
-// harness: a quota failure that exits non-zero while a child still holds the
-// output pipes past the wait delay reports Unreaped (exec reports only a
-// successful exit as ErrWaitDelay), and an ordinary quota exit does not.
 func TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes(t *testing.T) {
 	skipWithoutShell(t)
 	execution := harnessExecution{command: harnessCommandWithShortWait}

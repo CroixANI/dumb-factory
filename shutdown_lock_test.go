@@ -12,9 +12,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// snapshotGate holds the real telemetry writer inside its OnSnapshot callback,
-// the way a stuck dashboard or storage write would. The callback blocks only
-// once the test arms the gate, so startup is not affected.
 type snapshotGate struct {
 	started chan struct{}
 	armed   atomic.Bool
@@ -37,9 +34,6 @@ func (g *snapshotGate) onSnapshot(*store.Snapshot) {
 func (g *snapshotGate) arm()  { g.armed.Store(true) }
 func (g *snapshotGate) open() { g.opened.Do(func() { close(g.release) }) }
 
-// gatedTelemetry starts a real writer over root whose snapshot callback the
-// returned gate can block, wrapped as the process telemetry. It is closed on
-// cleanup after the gate is opened, so a failing test cannot hang.
 func gatedTelemetry(t *testing.T, root string, logs *syncBuffer) (*telemetry, *snapshotGate) {
 	t.Helper()
 	st, err := store.Open(root, "o", "r")
@@ -73,7 +67,6 @@ func gatedTelemetry(t *testing.T, root string, logs *syncBuffer) (*telemetry, *s
 	return tele, gate
 }
 
-// ownRepo takes the real repository lock for o/r under root.
 func ownRepo(t *testing.T, root string) *store.RepoLock {
 	t.Helper()
 	lock, code := acquireOwnership(discardLogger(), io.Discard, time.Now, stateRootFunc(root), "o", "r")
@@ -83,8 +76,6 @@ func ownRepo(t *testing.T, root string) *store.RepoLock {
 	return lock
 }
 
-// tryOwnRepo reports whether another invocation could take the lock now, and
-// checks that a refusal is a contention failure.
 func tryOwnRepo(t *testing.T, root string) bool {
 	t.Helper()
 	logs := &syncBuffer{}
@@ -99,11 +90,6 @@ func tryOwnRepo(t *testing.T, root string) bool {
 	return true
 }
 
-// TestShutdownKeepsLockWhileWriterDrainBlocked checks that a telemetry close
-// that times out (or is already canceled) stays bounded but does not unlock
-// the repository while the writer is still writing, that the lock is released
-// once the writer finishes, and that a restart then recovers the run the first
-// process left unfinished.
 func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 	for name, timeout := range map[string]time.Duration{"timeout": 20 * time.Millisecond, "canceled": 0} {
 		t.Run(name, func(t *testing.T) {
@@ -112,7 +98,6 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 			logs := &syncBuffer{}
 			tele, gate := gatedTelemetry(t, root, logs)
 
-			// The writer blocks in its snapshot callback while it applies the run.
 			gate.arm()
 			if _, err := tele.w.Begin(store.RunSummary{
 				BlueprintID: store.BlueprintIssue, Kind: store.KindIssue, IssueNumber: 7, Slot: 1,
@@ -129,7 +114,6 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 				t.Fatalf("close timeout not reported:\n%s", out)
 			}
 
-			// The shutdown path returns promptly and hands the lock to a waiter.
 			returned := make(chan struct{})
 			go func() {
 				releaseOwnership(tele.logger, lock, pending)
@@ -147,7 +131,6 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 				t.Fatal("repository lock was released while the telemetry writer was still draining")
 			}
 
-			// Once the writer finishes, the waiter releases the lock.
 			gate.open()
 			waitFor(t, "lock released after the writer finished", func() bool { return tryOwnRepo(t, root) })
 			if st, ok := tele.w.State(); !ok || st.Status != store.ProcessStopped {
@@ -157,7 +140,6 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 				t.Errorf("release failed:\n%s", logText(logs))
 			}
 
-			// A restart recovers the run the first process never finished.
 			logs = &syncBuffer{}
 			again := startTelemetry(slog.New(slog.NewTextHandler(logs, nil)), stateRootFunc(root), "o", "r", 1, "", time.Now, nil)
 			if again == nil {
@@ -174,9 +156,6 @@ func TestShutdownKeepsLockWhileWriterDrainBlocked(t *testing.T) {
 	}
 }
 
-// TestShutdownReleasesLockSynchronouslyAfterDrain checks the graceful path:
-// when the writer drained within its timeout, close returns no pending writer
-// and the lock is free as soon as releaseOwnership returns.
 func TestShutdownReleasesLockSynchronouslyAfterDrain(t *testing.T) {
 	root := t.TempDir()
 	lock := ownRepo(t, root)
@@ -199,8 +178,6 @@ func TestShutdownReleasesLockSynchronouslyAfterDrain(t *testing.T) {
 	}
 }
 
-// TestShutdownWithoutTelemetryReleasesLock checks that a factory running
-// without telemetry releases the lock at once, and that a nil lock is safe.
 func TestShutdownWithoutTelemetryReleasesLock(t *testing.T) {
 	root := t.TempDir()
 	lock := ownRepo(t, root)

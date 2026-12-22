@@ -12,81 +12,43 @@ import (
 	"dumb-factory/internal/git"
 )
 
-// ErrInconsistent reports that a GitHub history read contradicted itself
-// (a changed viewer, repository, pull request, head or count, a repeated
-// cursor or item, or out-of-order data). The history may have been rewritten
-// while it was read; callers must not act on any of it.
 var ErrInconsistent = errors.New("inconsistent GitHub result")
 
-// Bounds of one history read. A history beyond them is refused instead of
-// truncated, so a caller never mistakes a prefix for the whole record.
 const (
-	// historyPageSize is the GraphQL page size of every history connection.
-	historyPageSize = 100
-	// historyMaxComments is the most comments one history may hold.
-	historyMaxComments = 1000
-	// historyMaxLabelEvents is the most label events one history may hold.
-	historyMaxLabelEvents = 1000
-	// historyMaxCommentBytes is the largest accepted comment body. GitHub
-	// caps a body at 65,536 characters, which is at most 4 bytes each.
+	historyPageSize        = 100
+	historyMaxComments     = 1000
+	historyMaxLabelEvents  = 1000
 	historyMaxCommentBytes = 256 << 10
-	// historyMaxTotalBytes is the most raw JSON node text one connection may
-	// deliver. It is counted page by page, so reading stops at the first page
-	// that crosses it instead of after the whole history is held.
-	historyMaxTotalBytes = 8 << 20
+	historyMaxTotalBytes   = 8 << 20
 )
 
-// PRActor identifies the account behind a comment or label event. Type is
-// GitHub's account type (for example User or Bot); a bot and a user may share
-// a login, so callers that trust an author must compare both.
 type PRActor struct {
 	Login string
 	Type  string
 }
 
-// PRComment is one issue comment of a pull request, as GitHub stores it now.
 type PRComment struct {
-	// ID is the opaque GraphQL node ID. GraphQL databaseId is a nullable
-	// 32-bit Int that current comment IDs exceed, so it is neither read nor
-	// required.
-	ID     string
-	Author PRActor
-	// Body is the current text, which an edit may have replaced.
-	Body      string
-	CreatedAt time.Time
-	// Edited reports that the body was changed after creation; LastEditedAt
-	// is then the time of the last change and is otherwise zero. The earlier
-	// revisions are not read.
+	ID           string
+	Author       PRActor
+	Body         string
+	CreatedAt    time.Time
 	Edited       bool
 	LastEditedAt time.Time
 }
 
-// PRLabelEvent is one addition or removal of a label on a pull request.
 type PRLabelEvent struct {
-	// ID is the GraphQL node ID of the timeline event.
-	ID string
-	// Label is the label name at the time of the read.
-	Label string
-	// Removed is true for an unlabeled event and false for a labeled one.
+	ID        string
+	Label     string
 	Removed   bool
 	Actor     PRActor
 	CreatedAt time.Time
 }
 
-// PRHistory is one verified, complete read of the comments and label events
-// of a pull request, each in the order GitHub reports them (oldest first,
-// never decreasing in time). Comments and label events are separate lists:
-// events at the same second have no defined order between the lists.
 type PRHistory struct {
-	// Repo is the requested repository, URL the canonical pull request URL
-	// and Number the pull request number.
-	Repo   string
-	URL    string
-	Number int
-	// HeadSHA is the head commit that was stable during the whole read.
-	HeadSHA string
-	// Viewer is the login of the authenticated gh account, the same on every
-	// page of the read.
+	Repo        string
+	URL         string
+	Number      int
+	HeadSHA     string
 	Viewer      string
 	Comments    []PRComment
 	LabelEvents []PRLabelEvent
@@ -95,8 +57,6 @@ type PRHistory struct {
 const historyIdentityFields = `number url headRefOid
       repository{nameWithOwner}`
 
-// historyCommentsQuery reads one page of comments with the identity fields
-// that every page must repeat.
 const historyCommentsQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
   viewer{login}
   repository(owner:$owner,name:$name){
@@ -111,7 +71,6 @@ const historyCommentsQuery = `query($owner:String!,$name:String!,$number:Int!,$e
   }
 }`
 
-// historyLabelsQuery reads one page of label additions and removals.
 const historyLabelsQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
   viewer{login}
   repository(owner:$owner,name:$name){
@@ -130,8 +89,6 @@ const historyLabelsQuery = `query($owner:String!,$name:String!,$number:Int!,$end
   }
 }`
 
-// historyFinalQuery repeats the identity fields and both counts after the
-// last page, so an edit made while the pages were read is noticed.
 const historyFinalQuery = `query($owner:String!,$name:String!,$number:Int!){
   viewer{login}
   repository(owner:$owner,name:$name){
@@ -173,8 +130,6 @@ func (a *historyActor) actor() (PRActor, bool) {
 	return PRActor{Login: a.Login, Type: a.Type}, true
 }
 
-// historyRead is one GraphQL read of the history of the requested pull
-// request. It verifies the identity of every response against the first one.
 type historyRead struct {
 	c      *Client
 	owner  string
@@ -183,14 +138,12 @@ type historyRead struct {
 	number int
 	want   string
 
-	// seen is set once the first response fixed the identity below.
 	seen      bool
 	viewer    string
 	repoName  string
 	url, head string
 }
 
-// fetch runs one query and returns the verified pull request node.
 func (r *historyRead) fetch(ctx context.Context, query, cursor string) (*historyPRNode, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -234,8 +187,6 @@ func (r *historyRead) fetch(ctx context.Context, query, cursor string) (*history
 	return pr, nil
 }
 
-// verify checks that the response is for the requested repository, pull
-// request and head, and that it agrees with every earlier response.
 func (r *historyRead) verify(viewer string, pr *historyPRNode) error {
 	where := fmt.Sprintf("history of %s#%d", r.repo, r.number)
 	if pr.Number == nil || pr.URL == nil || pr.HeadRefOid == nil || pr.Repository == nil || pr.Repository.NameWithOwner == "" {
@@ -263,9 +214,6 @@ func (r *historyRead) verify(viewer string, pr *historyPRNode) error {
 	return nil
 }
 
-// pages follows one connection to exhaustion and returns its raw nodes. The
-// connection must report a stable count within limit, make progress on every
-// page, never repeat a cursor and end with exactly the count of nodes promised.
 func (r *historyRead) pages(ctx context.Context, query, field string, conn func(*historyPRNode) *historyConn, limit int) ([]json.RawMessage, error) {
 	var (
 		nodes   []json.RawMessage
@@ -286,8 +234,6 @@ func (r *historyRead) pages(ctx context.Context, query, field string, conn func(
 		}
 		count, read := cn.TotalCount, 0
 		if field == "timelineItems" {
-			// GitHub counts all timeline types in totalCount. filteredCount
-			// counts the requested types remaining after the page cursor.
 			count, read = cn.FilteredCount, len(nodes)
 		}
 		if count == nil || *count < 0 {
@@ -402,7 +348,6 @@ func decodeLabelEvent(raw json.RawMessage) (PRLabelEvent, error) {
 	return PRLabelEvent{ID: n.ID, Label: n.Label.Name, Removed: n.Type == "UnlabeledEvent", Actor: actor, CreatedAt: created}, nil
 }
 
-// checkHistoryOrder rejects a repeated key and a time that decreases.
 func checkHistoryOrder[T any](items []T, what string, key func(T) []string, created func(T) time.Time) error {
 	seen := map[string]bool{}
 	for i, it := range items {
@@ -419,24 +364,6 @@ func checkHistoryOrder[T any](items []T, what string, key func(T) []string, crea
 	return nil
 }
 
-// FetchPRHistory reads every issue comment and every label addition and
-// removal of pull request number in repo ("owner/repo"), for evidence that
-// outlived the worker that produced it. wantHead is the full lowercase head
-// commit the caller observed. It only reads, with bounded GraphQL queries of
-// historyPageSize items per page.
-//
-// The result is all or nothing. Every page must name the same authenticated
-// viewer, the requested repository and pull request, and a head equal to
-// wantHead (otherwise a *HeadMismatchError); the counts must agree with the
-// number of nodes read; a closing read repeats the identity and both
-// counts after the last page. Missing fields, truncation, a repeated cursor
-// or item, out-of-order timestamps, more than historyMaxComments comments or
-// historyMaxLabelEvents label events, oversized bodies, a failed page and
-// cancellation all return an error and a zero PRHistory, wrapping
-// ErrIncomplete, ErrInconsistent, HeadMismatchError or the cause. Body text
-// is returned as data and never interpreted. The edit and label history can
-// still change between the closing read and the caller's next action, so a
-// caller must revalidate before it writes.
 func (c *Client) FetchPRHistory(ctx context.Context, repo string, number int, wantHead string) (PRHistory, error) {
 	if err := validateRepo(repo); err != nil {
 		return PRHistory{}, fmt.Errorf("fetch PR history: %w", err)

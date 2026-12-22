@@ -32,7 +32,7 @@ func TestParseOpenPRClaims(t *testing.T) {
 		t.Fatalf("ParseOpenPRClaims() error = %v", err)
 	}
 	want := map[int]string{
-		7:   "https://github.com/o/r/pull/20", // lowest-numbered PR wins
+		7:   "https://github.com/o/r/pull/20",
 		8:   "https://github.com/o/r/pull/21",
 		10:  "https://github.com/o/r/pull/22",
 		11:  "https://github.com/o/r/pull/22",
@@ -122,18 +122,12 @@ func TestIssueMilestoneUnmarshal(t *testing.T) {
 	}
 }
 
-// errUnsupportedBlockedBy is gh's failure when the GraphQL schema lacks
-// Issue.blockedBy.
 var errUnsupportedBlockedBy = errors.New("exit status 1: gh: Field 'blockedBy' doesn't exist on type 'Issue'")
 
-// isIssueList reports whether args request the REST issue listing.
 func isIssueList(args []string) bool {
 	return len(args) >= 2 && args[0] == "api" && strings.HasPrefix(args[1], "repos/o/r/issues?")
 }
 
-// fakeGH returns a Client with a fake gh runner. The issue listing
-// returns issueJSON as a single page; GraphQL reports blockedBy as
-// unsupported so body-text blockers are used.
 func fakeGH(t *testing.T, issueJSON string) (*Client, *[][]string) {
 	t.Helper()
 	var calls [][]string
@@ -166,8 +160,6 @@ func issueNumbers(issues []Issue) []int {
 	return nums
 }
 
-// TestOpenIssues checks that the open issue listing starts at the first page
-// of the open state and decodes Milestones.
 func TestOpenIssues(t *testing.T) {
 	gh, calls := fakeGH(t, testIssueList)
 	got, err := gh.OpenIssues(context.Background(), "o", "r")
@@ -188,8 +180,6 @@ func TestOpenIssues(t *testing.T) {
 	}
 }
 
-// TestDiscoveryPassesContextToGH checks that every discovery query receives
-// the caller's context so cancellation reaches the gh process.
 func TestDiscoveryPassesContextToGH(t *testing.T) {
 	type key struct{}
 	ctx := context.WithValue(context.Background(), key{}, "discovery")
@@ -228,8 +218,6 @@ func TestGHErrorsPropagate(t *testing.T) {
 	}
 }
 
-// emptyConnections is a GraphQL response with empty blockedBy and
-// pullRequests connections.
 const emptyConnections = `{"data":{"repository":{
   "issue":{"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},
   "pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`

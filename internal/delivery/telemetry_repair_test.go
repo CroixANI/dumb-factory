@@ -13,10 +13,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// TestRepairRunTerminalStatus checks the terminal record of a conflict repair
-// run started by idle reconciliation: only a repair that left the PR to its
-// monitor succeeds, escalations and hand-offs escalate, a closed PR or an
-// error fails and a shutdown interrupts the run.
 func TestRepairRunTerminalStatus(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -59,8 +55,6 @@ func TestRepairRunTerminalStatus(t *testing.T) {
 	}
 }
 
-// TestProviderTransitionListsOnlyWorkerSlots checks that archive and idle
-// repair runs, which have no worker slot, are not reported as affected slots.
 func TestProviderTransitionListsOnlyWorkerSlots(t *testing.T) {
 	env := startTeleEnv(t, 2, nil)
 	ctx := context.Background()
@@ -82,7 +76,6 @@ func TestProviderTransitionListsOnlyWorkerSlots(t *testing.T) {
 	}
 }
 
-// advancingCoder moves a test clock while it runs.
 type advancingCoder struct {
 	now *atomic.Int64
 	d   time.Duration
@@ -93,8 +86,6 @@ func (c advancingCoder) Run(context.Context, string, string) (*runner.CoderResul
 	return &runner.CoderResult{Status: "success"}, nil
 }
 
-// TestMergeWaitExcludesConflictRepairTime checks that a repair during a merge
-// wait is recorded as its own step and its time is not counted as waiting.
 func TestMergeWaitExcludesConflictRepairTime(t *testing.T) {
 	start := time.Date(2026, 12, 18, 10, 0, 0, 0, time.UTC)
 	var now atomic.Int64
@@ -127,9 +118,6 @@ func TestMergeWaitExcludesConflictRepairTime(t *testing.T) {
 	}
 }
 
-// TestImplementBehindActivePauseRecordsWait starts an implementation while
-// another slot already paused the provider: the run reports the pause as its
-// progress and the time until admission as wait time of its first attempt.
 func TestImplementBehindActivePauseRecordsWait(t *testing.T) {
 	env := startTeleEnv(t, 2, nil)
 	start := time.Now().Truncate(time.Second)
@@ -179,10 +167,6 @@ func TestImplementBehindActivePauseRecordsWait(t *testing.T) {
 	}
 }
 
-// TestSlotWaitingBehindPauseIsListed checks a slot that waits for an already
-// paused provider before its first invocation: it counts as affected by the
-// provider's later transitions, and its whole wait is recorded as wait time
-// apart from execution.
 func TestSlotWaitingBehindPauseIsListed(t *testing.T) {
 	env := startTeleEnv(t, 2, nil)
 	start := time.Now().Truncate(time.Second)

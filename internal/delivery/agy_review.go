@@ -11,10 +11,8 @@ import (
 	"unicode/utf8"
 )
 
-// Bound host memory independently of the OS argument limit.
 const maxAgyReviewBytes = 1 << 20
 
-// Only read tracked OpenSpec documents, never arbitrary paths from issue text.
 var reviewSpecPath = regexp.MustCompile(`\bopenspec/(?:changes/[a-zA-Z0-9_-]+/(?:proposal|design|tasks|specs/[a-zA-Z0-9_-]+/spec)|specs/[a-zA-Z0-9_-]+/spec)\.md\b`)
 
 type reviewEvidence struct {
@@ -30,8 +28,6 @@ func (b *reviewEvidence) Write(p []byte) (int, error) {
 	return b.Builder.Write(p)
 }
 
-// agyReviewPrompt collects fresh evidence in the worker checkout each round.
-// Headless agy cannot approve a shell permission prompt to run git itself.
 func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -43,11 +39,10 @@ func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, err
 		before := b.Len()
 		cmd := exec.CommandContext(ctx, "git", args...)
 		cmd.Dir = dir
-		cmd.Env = append(cmd.Environ(), "LC_ALL=C") // Stable binary patch marker.
+		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 		cmd.Stdout = &b
 		cmd.WaitDelay = 2 * time.Second
 		if err := cmd.Run(); err != nil {
-			// A closed stdout pipe can mask the writer error with SIGPIPE.
 			if b.overflow {
 				return fmt.Errorf("agy review context exceeds %d bytes", maxAgyReviewBytes)
 			}

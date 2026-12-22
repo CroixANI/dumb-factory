@@ -15,18 +15,12 @@ import (
 	"dumb-factory/internal/hostcmd"
 )
 
-// pushScript scripts the repository state and the answers to the commands
-// push.go adds on top of the checkout verification.
 type pushScript struct {
-	checkout checkoutState
-	// ahead is the output of rev-list --count; aheadErr makes it fail.
-	ahead    string
-	aheadErr error
-	// pushErr and upstreamErr make the push and the tracking setup fail.
+	checkout    checkoutState
+	ahead       string
+	aheadErr    error
 	pushErr     error
 	upstreamErr error
-	// lsRemote and lsRemoteErr answer the single read that confirms an
-	// uncertain push; the default is an empty listing.
 	lsRemote    string
 	lsRemoteErr error
 }
@@ -347,9 +341,6 @@ func TestPushRefspecPinsCommit(t *testing.T) {
 	}
 }
 
-// TestPushPathsAreIndependent runs both push paths on Checkers with different
-// fake runners at once under the race detector: scripts, calls and results
-// are never shared.
 func TestPushPathsAreIndependent(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < 6; i++ {
@@ -396,9 +387,6 @@ func TestPushPathsAreIndependent(t *testing.T) {
 	wg.Wait()
 }
 
-// publishFixture is a real clone whose origin is a bare repository on disk.
-// Checker runners built by runner report the GitHub URL for origin so that
-// the identity checks pass while pushes still reach the bare repository.
 type publishFixture struct {
 	dir, remote string
 	run         Runner
@@ -436,7 +424,6 @@ func TestPushNewBranchRealGit(t *testing.T) {
 	ctx := context.Background()
 	c := NewChecker(f.run)
 
-	// No commit ahead of origin/main yet.
 	if _, err := c.PushNewBranch(ctx, "o/r", f.dir, "feat/x", "", nil); err == nil ||
 		!strings.Contains(err.Error(), `branch "feat/x" has no commits ahead of origin/main`) {
 		t.Fatalf("no-commit publication: %v", err)
@@ -464,9 +451,6 @@ func TestPushNewBranchRealGit(t *testing.T) {
 	}
 }
 
-// TestPushNewBranchPinsVerifiedCommitRealGit moves the branch and plants a ref
-// named after the verified SHA between verification and push: the remote must
-// still receive exactly the verified commit.
 func TestPushNewBranchPinsVerifiedCommitRealGit(t *testing.T) {
 	var f publishFixture
 	moved := false
@@ -521,7 +505,6 @@ func TestPushBranchRealGit(t *testing.T) {
 	var f publishFixture
 	moved := false
 	f = newPublishFixture(t, func(workDir string) {
-		// The first update push finds the branch moved after verification.
 		if !moved {
 			return
 		}
@@ -538,7 +521,6 @@ func TestPushBranchRealGit(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Nothing new since the publication: refused, no push.
 	pushesBefore := *f.pushes
 	if got, err := c.PushBranch(ctx, "o/r", f.dir, "feat/x", "", nil); err == nil || got != "" || *f.pushes != pushesBefore {
 		t.Fatalf("no-op push: %q, %v, pushes=%d", got, err, *f.pushes)
@@ -557,7 +539,6 @@ func TestPushBranchRealGit(t *testing.T) {
 		t.Fatalf("remote head %s, want verified %s", remote, fix)
 	}
 
-	// A diverged remote is never overwritten.
 	gittest.Git(t, f.dir, false, "checkout", "-q", "-b", "external", fix+"^{commit}")
 	external := f.commit(t, "external.txt")
 	gittest.Git(t, f.dir, false, "push", "-q", "origin", "refs/heads/external:refs/heads/feat/x")
@@ -571,9 +552,6 @@ func TestPushBranchRealGit(t *testing.T) {
 	}
 }
 
-// TestPushBranchUnknownRemoteBranchRealGit covers the one tolerated failure:
-// the ahead count cannot be computed because origin/<branch> is unknown
-// locally, so git push decides.
 func TestPushBranchUnknownRemoteBranchRealGit(t *testing.T) {
 	f := newPublishFixture(t, nil)
 	head := f.commit(t, "a.txt")

@@ -24,9 +24,6 @@ func TestSubIssuesLaterPageFailureDiscardsPartialResults(t *testing.T) {
 	}
 }
 
-// TestBlockingIssuesLaterPageFailureIsIncomplete checks that a failed later
-// blockedBy page is returned as an error, not as a partial blocker list, so
-// selection defers the issue.
 func TestBlockingIssuesLaterPageFailureIsIncomplete(t *testing.T) {
 	items := []any{restIssueItem(1, "open", ""), restIssueItem(2, "open", "")}
 	gh, calls := blockerRoute(t, items, func(number, cursor string) (string, error) {

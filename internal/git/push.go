@@ -8,27 +8,10 @@ import (
 	"strings"
 )
 
-// PushBranch is Checker.PushBranch on the production git runner.
 func PushBranch(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error) {
 	return NewChecker(nil).PushBranch(ctx, repo, workDir, branch, expectedHead, logger)
 }
 
-// PushNewBranch publishes a branch the coder committed locally and that does
-// not exist on origin yet. It is the initial push of the delivery publisher.
-// wantBranch may be empty, in which case the checked-out branch is used;
-// otherwise it must match the checkout. The checkout is verified first
-// (VerifyCheckout: repo, clean tree, attached non-protected branch, origin
-// identity). If expectedHead is set (compared without regard to case) the
-// verified head must equal it. The branch must be strictly ahead of
-// origin/main: a failing or unparsable count, or fewer than one commit,
-// refuses the push. The
-// verified commit is then pushed without force, pinned in an explicit
-// refspec, and tracking is set up on a best-effort basis. A push that reports
-// an error is reconciled once (see pushPinned). A nil logger selects
-// slog.Default().
-//
-// It returns the verified checkout, whose HeadSHA is the commit that was
-// pushed.
 func (c Checker) PushNewBranch(ctx context.Context, repo, workDir, wantBranch, expectedHead string, logger *slog.Logger) (VerifiedCheckout, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -56,25 +39,12 @@ func (c Checker) PushNewBranch(ctx context.Context, repo, workDir, wantBranch, e
 	if err := c.pushPinned(ctx, workDir, repo, head, branch, logger); err != nil {
 		return VerifiedCheckout{}, err
 	}
-	// Git push -u only sets tracking for a local branch source. The pinned
-	// commit push updates the tracking ref, so associate the branch afterwards.
 	if _, err := c.run(ctx, workDir, "branch", "--set-upstream-to=refs/remotes/origin/"+branch, branch); err != nil {
 		logger.Warn("could not set upstream for published branch", "branch", branch, "err", err)
 	}
 	return checkout, nil
 }
 
-// PushBranch pushes new commits on an existing feature branch (for example,
-// review fixes committed by the coder) to origin. branch is required: it must
-// be the branch actually checked out in workDir, and origin must identify
-// repo. It refuses protected, detached, invalid or mismatched branches, a
-// dirty working tree and branches with no commits ahead of origin/<branch>.
-// If the ahead count command itself fails (origin/<branch> may be unknown
-// locally) the push is still attempted and git decides; a count that is
-// unparsable or below one refuses it. If expectedHead is set, the checkout
-// must match it. The returned SHA is the verified commit sent in the explicit
-// refspec. A push that reports an error is reconciled once (see pushPinned).
-// A nil logger selects slog.Default().
 func (c Checker) PushBranch(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -94,7 +64,6 @@ func (c Checker) PushBranch(ctx context.Context, repo, workDir, branch, expected
 
 	aheadRaw, err := c.run(ctx, workDir, "rev-list", "--count", "refs/remotes/origin/"+branch+".."+head)
 	if err != nil {
-		// origin/<branch> may be unknown locally; let git push decide.
 		logger.Debug("could not count commits ahead of remote branch; pushing anyway",
 			"branch", branch, "err", err)
 	} else if ahead, convErr := strconv.Atoi(strings.TrimSpace(aheadRaw)); convErr != nil || ahead < 1 {
@@ -108,18 +77,6 @@ func (c Checker) PushBranch(ctx context.Context, repo, workDir, branch, expected
 	return head, nil
 }
 
-// pushPinned is the single push command: it sends the already verified
-// commit headSHA to origin's branch without force. It is deliberately
-// unexported so every push goes through a verifying path above.
-//
-// A failed push may still have been applied (the response was lost after the
-// remote accepted the update). The push is never repeated; instead, while ctx
-// is live, the origin identity is verified again and one bounded
-// "git ls-remote --refs" reads the exact branch ref from the remote itself,
-// never from local tracking refs. Only a unique, exact, valid listing of
-// headSHA confirms the push. In every other case, including cancellation at
-// any boundary, the original push error is returned unchanged. Neither that
-// error nor the remote's output is logged, because both can carry URLs.
 func (c Checker) pushPinned(ctx context.Context, workDir, repo, headSHA, branch string, logger *slog.Logger) error {
 	_, err := c.run(ctx, workDir, "push", "origin", pushRefspec(headSHA, branch))
 	if err == nil {
@@ -134,16 +91,10 @@ func (c Checker) pushPinned(ctx context.Context, workDir, repo, headSHA, branch 
 	return pushErr
 }
 
-// pushLanded reports whether origin itself lists branch at exactly headSHA.
-// Any doubt (canceled caller, changed or unreadable origin, failed or
-// unparsable read, missing, moved or ambiguous ref) is "no".
 func (c Checker) pushLanded(ctx context.Context, workDir, repo, headSHA, branch string) bool {
 	if ctx.Err() != nil || !IsCommitID(headSHA) {
 		return false
 	}
-	// Every fetch and push URL must still identify the configured
-	// repository; ls-remote reads the fetch URL and push writes to the push
-	// URLs, so all of them have to agree before the read means anything.
 	if err := c.verifyOrigin(ctx, workDir, repo); err != nil {
 		return false
 	}
@@ -155,10 +106,6 @@ func (c Checker) pushLanded(ctx context.Context, workDir, repo, headSHA, branch 
 	return listsExactlyOnce(out, ref, headSHA)
 }
 
-// listsExactlyOnce parses "git ls-remote" output and reports whether ref
-// appears exactly once, at sha. ls-remote matches patterns against the tail
-// of a ref name, so other well-formed lines (for example refs/heads/x/<ref>)
-// are ignored, but any malformed line makes the whole listing untrustworthy.
 func listsExactlyOnce(out, ref, sha string) bool {
 	matches := 0
 	for _, line := range strings.Split(out, "\n") {
@@ -177,8 +124,6 @@ func listsExactlyOnce(out, ref, sha string) bool {
 	return matches == 1
 }
 
-// pushRefspec uses a commit expression so Git cannot resolve the source as a
-// ref named after the SHA. The destination is updated without force.
 func pushRefspec(headSHA, branch string) string {
 	return headSHA + "^{commit}:" + BranchRef(branch)
 }

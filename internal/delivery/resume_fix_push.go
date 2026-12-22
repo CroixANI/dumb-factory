@@ -11,13 +11,8 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// ErrResumeFixPushUnconfirmed means dispatch may have occurred. A later
-// request needs positive evidence of the exact fix on the remote.
 var ErrResumeFixPushUnconfirmed = errors.New("the preserved fix push is unconfirmed")
 
-// ResumeFixPush publishes one verified result of ResumeStep, or reconciles
-// that result at its exact landed head on an explicit restart. It runs under
-// the caller's repository ownership and PR admission. It starts no review.
 type ResumeFixPush struct {
 	Worktrees *git.WorktreeManager
 	Git       git.Runner
@@ -28,9 +23,6 @@ type resumeFixPushStore interface {
 	DispatchPreservedFix(context.Context, store.ReviewRecord, func() error, func()) (store.ReviewRecord, error)
 }
 
-// Run returns the authorized next review only after exact Git and GitHub
-// readback and durable confirmation. Further steps require authorization for
-// that new head. An error yields no usable decision.
 func (p ResumeFixPush) Run(ctx context.Context, a *ResumeEvidenceAuthorizer, az ResumeAuthorization) (ResumeAuthorization, error) {
 	if p.Worktrees == nil || a == nil {
 		return ResumeAuthorization{}, errors.New("the resume push requires a repository and authorizer")
@@ -72,8 +64,6 @@ func (p ResumeFixPush) Run(ctx context.Context, a *ResumeEvidenceAuthorizer, az 
 	return next, nil
 }
 
-// The first error is the command result, which requires readback in either
-// direction. The second stops the operation at the checkpoint boundary.
 func dispatchResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az ResumeAuthorization,
 	records resumeFixPushStore, plan *git.PreservedFixPush,
 ) (store.ReviewRecord, error, error) {
@@ -90,8 +80,6 @@ func dispatchResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resu
 	pending, err := records.DispatchPreservedFix(ctx, rec, func() error {
 		readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
 		defer cancel()
-		// The store has already matched and locked this absent revision.
-		// Revalidate the external evidence without reopening the store.
 		current, err := a.authorize(readCtx, false, func(int) (store.ReviewRecord, error) { return rec, nil })
 		if err != nil {
 			return err
@@ -112,8 +100,6 @@ func dispatchResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resu
 func confirmResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az ResumeAuthorization, rec store.ReviewRecord,
 	records resumeFixPushStore, plan *git.PreservedFixPush,
 ) (ResumeAuthorization, error) {
-	// Reuse the original binding at exactly one other head: the preserved
-	// target. The usual gates still check the claim, holds and mergeability.
 	post := a.atFixHead(rec.FixSHA)
 	next, err := post.Authorize(ctx)
 	if err != nil {
@@ -157,8 +143,6 @@ func confirmResumeFix(ctx context.Context, a *ResumeEvidenceAuthorizer, az Resum
 	return next, nil
 }
 
-// atFixHead keeps the authorization's identity for preserved push readback
-// and, once the push is confirmed, the following review.
 func (a *ResumeEvidenceAuthorizer) atFixHead(head string) *ResumeEvidenceAuthorizer {
 	target := a.target
 	target.Head = head

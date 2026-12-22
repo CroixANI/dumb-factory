@@ -13,9 +13,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// pausedRepair wires a repairEnv repairer for resuming after provider quota
-// pauses: it records the waits and PR reads in the environment's action log
-// and answers PR reads from snapFn.
 type pausedRepair struct {
 	*conflictRepairer
 	env     *repairEnv
@@ -52,10 +49,6 @@ func newPausedRepair(e *repairEnv, prURL string) *pausedRepair {
 
 func (p *pausedRepair) actions() string { return strings.Join(p.env.actions, ",") }
 
-// TestRepairerResumesAfterQuotaWithoutSpendingBudget checks that repeated
-// quota interruptions of one repair keep the single repair attempt, repeat
-// only the interrupted coder call, and publish exactly once after the merge
-// check against refreshed main.
 func TestRepairerResumesAfterQuotaWithoutSpendingBudget(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{}), quotaErr(time.Time{}), skipped("claude", nil)}
@@ -94,9 +87,6 @@ func TestRepairerResumesAfterQuotaWithoutSpendingBudget(t *testing.T) {
 	}
 }
 
-// TestRepairerSkippedCallResumesWithoutContinuationNote checks that a call
-// skipped before it started (provider already paused) changed nothing, so its
-// retry uses the plain prompt.
 func TestRepairerSkippedCallResumesWithoutContinuationNote(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{skipped("claude", quotaErr(time.Time{}))}
@@ -109,14 +99,7 @@ func TestRepairerSkippedCallResumesWithoutContinuationNote(t *testing.T) {
 	}
 }
 
-// TestRepairerRecheckBeforePublishingFollowsRefreshedMain covers main
-// advancing during the pause: the resumed resolution still conflicts with
-// refreshed main, so it is not pushed; a second repair integrates the new main
-// and only the final clean head is pushed, once, on top of the original
-// published head.
 func TestRepairerRecheckBeforePublishingFollowsRefreshedMain(t *testing.T) {
-	// Heads: 0 published, 1 interrupted run, 2 resumed run (main advanced, so
-	// it still conflicts), 3 second repair.
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0), publishedSHA(2))
 	e.coderErrs = []error{quotaErr(time.Time{})}
 	p := newPausedRepair(e, testPRURL)
@@ -137,9 +120,6 @@ func TestRepairerRecheckBeforePublishingFollowsRefreshedMain(t *testing.T) {
 
 }
 
-// TestRepairerResumedRepairHonorsBudget checks that the repair budget still
-// bounds a resumed repair: attempts after the pause count, the pause itself
-// does not.
 func TestRepairerResumedRepairHonorsBudget(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0))
 	for i := 0; i <= maxConflictRepairs+1; i++ {
@@ -155,14 +135,11 @@ func TestRepairerResumedRepairHonorsBudget(t *testing.T) {
 	if p.repairs != maxConflictRepairs || len(e.pushes) != 0 {
 		t.Fatalf("repairs=%d pushes=%v, want %d repairs and nothing pushed", p.repairs, e.pushes, maxConflictRepairs)
 	}
-	// Runs: the interrupted one, its resumption and one per later attempt.
 	if want := maxConflictRepairs + 1; len(e.coderPrompts) != want {
 		t.Fatalf("coder runs = %d, want %d", len(e.coderPrompts), want)
 	}
 }
 
-// TestRepairerStopsOnUnexpectedStateAfterPause covers every revalidation that
-// must stop a paused repair without another coder run or any push.
 func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -226,9 +203,6 @@ func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 	}
 }
 
-// TestRepairerHeadChangesBeforePublishing checks the guard right before the
-// deferred push: a head published outside the factory while the resumed
-// repair finished is neither overwritten nor pushed over.
 func TestRepairerHeadChangesBeforePublishing(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{})}
@@ -279,8 +253,6 @@ func TestRepairerRejectsLocalHeadChangeAfterResolution(t *testing.T) {
 	}
 }
 
-// TestRepairerRetriesFailedRevalidation checks that a failed PR read after
-// the pause is retried instead of abandoning the retained repair.
 func TestRepairerRetriesFailedRevalidation(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{})}
@@ -299,9 +271,6 @@ func TestRepairerRetriesFailedRevalidation(t *testing.T) {
 	}
 }
 
-// TestRepairerUnpublishedRevalidatesEligibility covers a repair before
-// publication: the issue or milestone must stay eligible, a transient recheck
-// error is retried and nothing is pushed or read from a PR.
 func TestRepairerUnpublishedRevalidatesEligibility(t *testing.T) {
 	t.Run("continues when still eligible", func(t *testing.T) {
 		e := newRepairEnv(publishedSHA(0), publishedSHA(0))
@@ -340,8 +309,6 @@ func TestRepairerUnpublishedRevalidatesEligibility(t *testing.T) {
 	})
 }
 
-// TestRepairerWithoutWaitingNeverEscalates checks --once semantics: a quota
-// failure stops the repair without waiting, escalating or pushing.
 func TestRepairerWithoutWaitingNeverEscalates(t *testing.T) {
 	for _, tc := range []struct {
 		err     error
@@ -363,8 +330,6 @@ func TestRepairerWithoutWaitingNeverEscalates(t *testing.T) {
 	}
 }
 
-// TestRepairerCanceledDuringQuotaPause checks that shutdown during the wait
-// stops the repair without a coder run, revalidation or write.
 func TestRepairerCanceledDuringQuotaPause(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{})}
@@ -383,9 +348,6 @@ func TestRepairerCanceledDuringQuotaPause(t *testing.T) {
 	}
 }
 
-// TestRepairerResumesThroughSharedPause runs the repair with the real gate
-// and coordinator: the coder's quota failure pauses the provider, the repair
-// waits for the reset and the repeated coder call is the recovery probe.
 func TestRepairerResumesThroughSharedPause(t *testing.T) {
 	clock := &resetClock{now: time.Date(2026, 12, 16, 21, 37, 0, 0, time.UTC)}
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger()})
@@ -430,8 +392,6 @@ func TestRepairerResumesThroughSharedPause(t *testing.T) {
 	}
 }
 
-// TestResumeAfterPauseModes checks the repairer wiring: only a continuous
-// gate enables waiting.
 func TestResumeAfterPauseModes(t *testing.T) {
 	if r := (&conflictRepairer{}).resumeAfterPause(nil, nil); r.waitProvider != nil {
 		t.Error("a nil gate enabled waiting")
@@ -451,10 +411,6 @@ func TestResumeAfterPauseModes(t *testing.T) {
 	}
 }
 
-// TestResolvePublishedConflictAcrossPause checks the Draft handling around a
-// paused repair of a published PR: the PR returns to Draft once, the paused
-// repair is not restarted and pushes once, and a PR that ends during the pause
-// is left untouched.
 func TestResolvePublishedConflictAcrossPause(t *testing.T) {
 	t.Run("resumes with one Draft transition and one push", func(t *testing.T) {
 		e := newRepairEnv(publishedSHA(0), publishedSHA(0))
@@ -599,10 +555,6 @@ func TestArchiveMonitorVerifiesMergeDuringRepairPause(t *testing.T) {
 	}
 }
 
-// TestReviewLoopConflictRepairAcrossPause checks the repair inside the review
-// loop: a quota pause during the conflict repair keeps the round, posts no
-// extra comment, leaves the repair budget alone and then reviews the pushed
-// head.
 func TestReviewLoopConflictRepairAcrossPause(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	gh := &fakeGH{}
@@ -629,8 +581,6 @@ func TestReviewLoopConflictRepairAcrossPause(t *testing.T) {
 	}
 }
 
-// TestReviewLoopConflictGateOutcomes maps the quota outcomes of the conflict
-// gate to review outcomes without writing to the PR.
 func TestReviewLoopConflictGateOutcomes(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -668,10 +618,6 @@ func TestReviewLoopConflictGateOutcomes(t *testing.T) {
 	}
 }
 
-// TestPublishedRepairResumesInRetainedWorktree covers the idle and archive
-// path: the repair of a PR without a worker waits inside publishedRepair, so
-// the worktree is kept for the whole pause and released once, the repair
-// budget is recorded without the pause and the push happens once.
 func TestPublishedRepairResumesInRetainedWorktree(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
 	e.coderErrs = []error{quotaErr(time.Time{})}
@@ -706,8 +652,6 @@ func TestPublishedRepairResumesInRetainedWorktree(t *testing.T) {
 	}
 }
 
-// TestArchiveRepairRevalidator maps the archive recheck after a pause to the
-// repairer's revalidation.
 func TestArchiveRepairRevalidator(t *testing.T) {
 	if archiveRepairRevalidator(nil) != nil {
 		t.Fatal("a nil recheck must skip revalidation")

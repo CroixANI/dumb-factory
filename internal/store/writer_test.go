@@ -12,16 +12,15 @@ import (
 	"time"
 )
 
-// fakeBackend records writes in memory and can block or fail them.
 type fakeBackend struct {
 	mu         sync.Mutex
-	gate       chan struct{} // when non-nil, every operation waits on it
+	gate       chan struct{}
 	failCreate error
 	failWrite  error
 	failAppend error
 	failState  error
 	states     []FactoryState
-	ops        []string // ordered log of successful operations
+	ops        []string
 	created    map[string]int
 	summaries  map[string]RunSummary
 	events     map[string][]Event
@@ -83,7 +82,6 @@ func (f *fakeBackend) AppendEvent(id string, e Event) error {
 	return nil
 }
 
-// WriteState ignores the gate so blocked run writes stay the only stall.
 func (f *fakeBackend) WriteState(st FactoryState) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -111,8 +109,6 @@ func (f *fakeBackend) set(fn func(f *fakeBackend)) {
 	fn(f)
 }
 
-// release unblocks every gated operation. It is safe to call repeatedly and
-// after the gate was closed directly.
 func (f *fakeBackend) release() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -143,7 +139,6 @@ func (f *fakeBackend) eventTypes(id string) []string {
 	return out
 }
 
-// warnings collects writer warnings safely.
 type warnings struct {
 	mu   sync.Mutex
 	list []string
@@ -188,7 +183,6 @@ func newFakeWriter(t *testing.T, be *fakeBackend, opts WriterOptions) (*Writer, 
 	}
 	w := newWriter(s, be, nil, nil, opts)
 	t.Cleanup(func() {
-		// Always unblock storage so a failed test cannot hang Close.
 		be.release()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -199,10 +193,6 @@ func newFakeWriter(t *testing.T, be *fakeBackend, opts WriterOptions) (*Writer, 
 	return w, ws
 }
 
-// waitDequeued waits until the writer has taken every accepted update off the
-// queue, so a gated backend holds the only in-flight update and the queue shares
-// are empty. len(w.ch) alone is not enough: the share is released just after
-// the receive.
 func waitDequeued(t *testing.T, w *Writer) {
 	t.Helper()
 	waitFor(t, w, "queue shares released", func(*Snapshot) bool {
@@ -267,7 +257,6 @@ func TestWriterPersistsRunAndPublishesSnapshots(t *testing.T) {
 	if !w.Update(r, &Event{Type: EventStep, Step: &st}) {
 		t.Fatal("Update dropped")
 	}
-	// The progress note survives a summary update in the same stage.
 	snap := waitFor(t, w, "step", func(s *Snapshot) bool { return s.Aggregates.Usage.Steps == 1 })
 	if snap.Active[0].ProgressNote != "editing writer.go" {
 		t.Errorf("progress note lost: %+v", snap.Active[0])
@@ -309,7 +298,6 @@ func TestWriterPersistsRunAndPublishesSnapshots(t *testing.T) {
 	}
 	checkPerm(t, filepath.Join(s.Dir(), RunsDirName, r.RunID), DirPerm)
 
-	// Updates after Close are rejected without blocking.
 	if w.Update(r, nil) {
 		t.Error("Update after Close accepted")
 	}
@@ -405,8 +393,6 @@ func TestWriterOverloadNeverBlocksWorkers(t *testing.T) {
 
 	be.set(func(f *fakeBackend) { close(f.gate); f.gate = nil })
 	r.Summary = "final"
-	// The queue may still be draining; retry until the final state is
-	// accepted, as a worker's next update would.
 	waitFor(t, w, "final update accepted", func(*Snapshot) bool { return w.Update(r, nil) })
 	closeWriter(t, w)
 
@@ -428,7 +414,6 @@ func TestWriterRecoversFromDroppedBegin(t *testing.T) {
 	be.gate = make(chan struct{})
 	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 1})
 
-	// The gate holds the first write. The second fills the only queue slot.
 	if _, err := w.Begin(RunSummary{Slot: 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -503,7 +488,6 @@ func TestWriterStorageFailuresAreNonFatal(t *testing.T) {
 		t.Errorf("snapshot after failure = %+v", snap)
 	}
 
-	// A failing streak warns once.
 	be.set(func(f *fakeBackend) { f.failCreate = nil; f.failWrite = errors.New("read-only") })
 	for i := 0; i < 3; i++ {
 		r.Summary = fmt.Sprint(i)
@@ -567,8 +551,6 @@ func TestWriterSnapshotsAreImmutable(t *testing.T) {
 	w.Update(r, nil)
 	snap := waitFor(t, w, "step", func(s *Snapshot) bool { return s.Aggregates.Usage.Steps == 1 })
 
-	// Mutating the caller's copy or a published snapshot affects neither
-	// the writer nor later snapshots.
 	*r.Steps[0].CostUSD = 99
 	r.Steps[0].Role = "mutated"
 	snap.Active[0].Steps[0].Role = "mutated"
@@ -640,7 +622,6 @@ func TestWriterRestartWithoutDoubleCounting(t *testing.T) {
 	}
 	checkMetric(t, "cost", agg.Usage.CostUSD, ptr(0.0), 1, 2)
 
-	// A new attempt gets a fresh ID and adds exactly one run.
 	next, err := w2.Begin(RunSummary{Slot: 2, Stage: StageCoding})
 	if err != nil {
 		t.Fatal(err)
@@ -652,7 +633,6 @@ func TestWriterRestartWithoutDoubleCounting(t *testing.T) {
 	if n := w2.Snapshot().Aggregates.Runs.Total; n != 3 {
 		t.Errorf("runs after new attempt = %d", n)
 	}
-	// Recovering again does not add the runs twice either.
 	rec2, err := s.Recover(t0.Add(2 * time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -737,8 +717,6 @@ func TestWriterPublishesDuringRefill(t *testing.T) {
 	var w *Writer
 	var initial *Snapshot
 	var calls int
-	// An unknown run triggers a warning synchronously on the writer.
-	// Refill the channel on every warning until a snapshot is published.
 	published := make(chan int, 1)
 	w = newWriter(s, newFakeBackend(), nil, nil, WriterOptions{QueueSize: 1, Warn: func(error) {
 		calls++
@@ -859,9 +837,6 @@ func TestWriterProgressKeepsRecentHistoryIndependent(t *testing.T) {
 	}
 }
 
-// blockedFullQueue Begins a run, holds the writer inside its first write and
-// fills the ordinary queue with running updates of the same run. The returned
-// run is still running and every further ordinary update is rejected.
 func blockedFullQueue(t *testing.T, w *Writer, size int) RunSummary {
 	t.Helper()
 	r, err := w.Begin(RunSummary{Slot: 1, Stage: StageCoding})
@@ -891,8 +866,6 @@ func releaseGate(be *fakeBackend) {
 	})
 }
 
-// TestWriterTerminalSummarySurvivesFullQueue characterizes A19: a worker sends
-// its final summary exactly once, so a full queue must not lose it.
 func TestWriterTerminalSummarySurvivesFullQueue(t *testing.T) {
 	be := newFakeBackend()
 	be.gate = make(chan struct{})
@@ -949,9 +922,9 @@ func TestWriterFullTerminalReserveIsObservable(t *testing.T) {
 
 	r1, _ := w.Begin(RunSummary{Slot: 1})
 	waitDequeued(t, w)
-	r2, _ := w.Begin(RunSummary{Slot: 2}) // fills the ordinary queue
+	r2, _ := w.Begin(RunSummary{Slot: 2})
 	if _, err := w.Begin(RunSummary{Slot: 3}); err != nil {
-		t.Fatal(err) // dropped, not an error
+		t.Fatal(err)
 	}
 	if !w.Update(finish(r1, StatusFailed, "one"), stageEvent(StatusFailed)) {
 		t.Fatal("terminal update rejected while the reserve had room")
@@ -980,7 +953,6 @@ func TestWriterFullTerminalReserveIsObservable(t *testing.T) {
 	if got, _ := be.summary(r1.RunID); got.Status != StatusFailed {
 		t.Errorf("accepted terminal not persisted: %+v", got)
 	}
-	// The rejected completion leaves r2 as its Begin recorded it.
 	if got, _ := be.summary(r2.RunID); got.Status != StatusRunning {
 		t.Errorf("rejected terminal changed the run: %+v", got)
 	}
@@ -1034,8 +1006,6 @@ func TestWriterStaleUpdatesCannotResurrectFinishedRun(t *testing.T) {
 	releaseGate(be)
 	waitFor(t, w, "run finished", func(s *Snapshot) bool { return s.Aggregates.Runs.Succeeded == 1 })
 
-	// Late callers still hold the running summary. The queue has room again,
-	// so these are accepted but must not change the finished run.
 	stale := r
 	stale.Summary = "stale"
 	w.Update(stale, &Event{Type: EventStage, Stage: StageCoding, Status: StatusRunning})
@@ -1056,7 +1026,6 @@ func TestWriterStaleUpdatesCannotResurrectFinishedRun(t *testing.T) {
 	if ws.matching("ignore running update for finished run") != 1 {
 		t.Errorf("no stale update warning: %v", ws.list)
 	}
-	// Begin, the two queued running updates and the terminal update, in order.
 	if types := strings.Join(be.eventTypes(r.RunID), ","); types != "stage,stage,stage,stage" {
 		t.Errorf("events = %s", types)
 	}

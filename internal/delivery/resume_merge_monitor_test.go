@@ -66,7 +66,6 @@ func TestResumedConflictClaimCheckWaitsForVerifiedTerminalState(t *testing.T) {
 				case "exclusive claim lost":
 					e.gh.contenders = []int{118}
 				case "issue closed after open PR listing":
-					// The first query still sees the open PR.
 				default:
 					e.gh.state = tc.terminal
 				}

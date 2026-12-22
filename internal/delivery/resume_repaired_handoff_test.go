@@ -81,7 +81,7 @@ func TestResumeReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 		t.Fatalf("same-round verdict = %+v", after)
 	}
 	_, err := k.tryDecide()
-	wantAuthRefusal(t, err, ResumeRefusedUnsettled) // No evidence of a published verdict.
+	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
 	k.e.gh.set(func(g *authGH) { g.events[0].ID = "LE_replaced" })
 	_, err = k.tryDecide()
 	wantAuthRefusal(t, err, ResumeRefusedHandoff)
@@ -146,7 +146,6 @@ func TestResumeFixAndNextReviewAfterOrdinaryRepairedHandoff(t *testing.T) {
 	k.e.gh.set(func(g *authGH) { g.comments = g.comments[1:] })
 	k.f.assertNothingPublished()
 
-	// Advance only the test's bare origin and fake gh to simulate readback.
 	gitFixture(t, k.f.clone, "push", "-q", "origin", res.PreservedRef+":refs/heads/"+rsBranch)
 	k.f.head = res.FixSHA
 	k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
@@ -220,9 +219,6 @@ func TestResumeRepairedFixRefusesAheadLocalPRBranch(t *testing.T) {
 	if local == k.f.head || gitFixture(t, writer.dir, "rev-parse", ref+"^") != k.f.head {
 		t.Fatal("the stopped Developer did not leave an unpublished commit on the PR branch")
 	}
-	// Import the ahead local ref into the resume clone to model the ordinary
-	// and resumed worktrees sharing one repository. Origin stays at the
-	// reviewed SHA, and no worktree holds the PR branch when resume starts.
 	gitFixture(t, k.f.clone, "fetch", "-q", writer.dir, ref+":"+ref)
 
 	k.authorize()
@@ -261,8 +257,6 @@ func TestResumeRepairedRoundTwoFixAfterWrongBranchReport(t *testing.T) {
 	}
 	wrongRef := "refs/heads/" + unexpectedFixBranch
 	wrongSHA := gitFixture(t, writer.dir, "rev-parse", wrongRef)
-	// Make the stopped coder's branch visible locally, as it would be in a
-	// repo shared by the ordinary and resumed worktrees.
 	gitFixture(t, k.f.clone, "fetch", "-q", writer.dir, wrongRef+":"+wrongRef)
 	k.authorize()
 	d := k.az.Decision
@@ -318,7 +312,6 @@ func TestResumeRepairedRoundTwoFixAfterWrongBranchReport(t *testing.T) {
 		t.Fatalf("pending fix after restart = %+v", push)
 	}
 
-	// Simulate the exact fix landing on the test origin and in fake gh.
 	gitFixture(t, k.f.clone, "push", "-q", "origin", res.PreservedRef+":refs/heads/"+rsBranch)
 	k.f.head = res.FixSHA
 	k.e.gh.set(func(g *authGH) { g.head = res.FixSHA })
@@ -409,7 +402,6 @@ func TestRepairedHandoffRevalidatesBeforeDispatchAndVerdictSave(t *testing.T) {
 	k.authorize()
 	k.f.reviewer.results = []*runner.ReviewResult{approve()}
 	k.f.reviewer.onCall = func() {
-		// Leave the SHA, label set and comment count intact.
 		k.e.gh.set(func(g *authGH) { g.events[0].ID = "LE_replaced" })
 	}
 	res = k.f.run(context.Background())
@@ -439,8 +431,6 @@ func TestRepairedHandoffRefusesUnsupportedEvidence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			k := ordinaryRepairedFix(t, 1, 0, stopAtHeldFix)
 			before := k.record()
-			// Inject the input to the pure decision without mutating the
-			// immutable effects that the ordinary writer already confirmed.
 			k.authorize()
 			snap, err := k.e.auth.snapshot(context.Background(), k.e.recs.Load, k.e.gh.client().FetchPRClosingEvidence)
 			if err != nil {

@@ -51,8 +51,6 @@ func TestBlockedByInBody(t *testing.T) {
 	}
 }
 
-// TestDispatchState checks that fresh dispatch state is returned only when
-// GitHub reports a complete, matching issue.
 func TestDispatchState(t *testing.T) {
 	tests := []struct {
 		name      string

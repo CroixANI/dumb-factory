@@ -41,8 +41,6 @@ type resumeE2EHarnessCall struct {
 	Record                    store.ReviewRecord
 }
 
-// TestResumeE2EExecutable is launched by the fake gh and harness executables.
-// Each invocation has its own process, just as on the host.
 func TestResumeE2EExecutable(t *testing.T) {
 	dir := os.Getenv(resumeE2EEnv)
 	if dir == "" {
@@ -150,7 +148,6 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 	case "comment", "remove-hold", "ready":
 		writeResumeE2EJSON(t, filepath.Join(dir, "github.json"), gh)
 		if kind == "ready" {
-			// A persisted write with no response models an interrupted host call.
 			gate := filepath.Join(dir, "hold-ready-response")
 			waitForResumeE2E(t, "release of Ready response", func() bool {
 				_, err := os.Stat(gate)

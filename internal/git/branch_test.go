@@ -14,8 +14,6 @@ import (
 
 const repairBranch = "feat/issue-7-x"
 
-// pushRemoteBranch commits on repairBranch in a separate clone of remote and
-// pushes it, returning the pushed commit.
 func pushRemoteBranch(t *testing.T, remote, file string) string {
 	t.Helper()
 	other := filepath.Join(t.TempDir(), "other")
@@ -54,7 +52,6 @@ func TestPrepareBranchChecksOutPublishedHead(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// A later push fast-forwards the stale local branch.
 	newer := pushRemoteBranch(t, remote, "b.txt")
 	_, head, err = m.PrepareBranch(context.Background(), "repair-pr-9", repairBranch)
 	if err != nil {
@@ -73,7 +70,6 @@ func TestPrepareBranchRefusesBusyBranch(t *testing.T) {
 	if _, _, err := m.PrepareBranch(context.Background(), "first", repairBranch); err != nil {
 		t.Fatal(err)
 	}
-	// A second writer on the same branch is a duplicate worker.
 	if _, _, err := m.PrepareBranch(context.Background(), "second", repairBranch); !errors.Is(err, ErrBranchBusy) {
 		t.Fatalf("err = %v, want ErrBranchBusy", err)
 	}

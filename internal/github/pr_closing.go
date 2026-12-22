@@ -11,23 +11,12 @@ import (
 	"time"
 )
 
-// ClosingMaxComments is the most comments one closing read binds by version
-// (the limit of one nodes(ids:) selection).
 const ClosingMaxComments = 100
 
-// ErrCommentMissing reports that a requested comment no longer exists, which a
-// deleted comment looks like. The error also wraps ErrIncomplete. It is the one
-// closing failure a caller can settle by reading the history again, so it is
-// distinct from any other incomplete or inconsistent evidence.
 var ErrCommentMissing = errors.New("requested comment is missing or deleted")
 
-// closingIDRe is the shape of a GraphQL node ID, which is spliced into the
-// query text and so must never carry a quote or a space.
 var closingIDRe = regexp.MustCompile(`^[A-Za-z0-9_=+/-]{1,200}$`)
 
-// PRCommentVersion identifies one version of an issue comment: who wrote it,
-// when, and when it was last edited (zero when it never was). An edit changes
-// LastEditedAt but not the comment count.
 type PRCommentVersion struct {
 	ID           string
 	Author       PRActor
@@ -36,28 +25,16 @@ type PRCommentVersion struct {
 	LastEditedAt time.Time
 }
 
-// PRClosingEvidence is the compact closing read of a pull request: its complete
-// eligibility evidence together with the identities that bind the history read
-// earlier to the same moment, taken by one request. It reads no bodies and no
-// pages.
 type PRClosingEvidence struct {
-	Evidence PREligibilityEvidence
-	// CommentCount and LastCommentID are the number of issue comments and the
-	// ID of the newest one ("" without comments); LabelEventCount and
-	// LastLabelEventID are the same for label additions and removals. A person
-	// who removes and adds a label again changes both of the latter.
+	Evidence         PREligibilityEvidence
 	CommentCount     int
 	LastCommentID    string
 	LabelEventCount  int
 	LastLabelEventID string
-	// Comments are the versions of the requested comments, in request order.
-	Comments []PRCommentVersion
-	// PromotionEvents is populated only by FetchPRPromotionClosingEvidence.
-	PromotionEvents []PRPromotionEvent
+	Comments         []PRCommentVersion
+	PromotionEvents  []PRPromotionEvent
 }
 
-// closingQuery selects the eligibility fields, the newest comment and label
-// event with their counts and, for ids, the version data of each comment.
 func closingQuery(ids []string, promotion bool) string {
 	nodes := ""
 	if len(ids) > 0 {
@@ -109,7 +86,6 @@ type closingNode struct {
 	} `json:"timelineItems"`
 }
 
-// closingNewest validates a count and its single newest node.
 func closingNewest(what string, total *int, ids []string) (int, string, error) {
 	if total == nil || *total < 0 {
 		return 0, "", fmt.Errorf("%s: totalCount missing: %w", what, ErrIncomplete)
@@ -127,29 +103,10 @@ func closingNewest(what string, total *int, ids []string) (int, string, error) {
 	return *total, ids[0], nil
 }
 
-// FetchPRClosingEvidence reads, with one bounded gh call, the eligibility
-// evidence of pull request number in repo ("owner/repo") together with the
-// comment count and newest comment, the label event count and newest label
-// event, and the version data (author, creation and last edit) of the comments
-// commentIDs, which the caller relied on in an earlier FetchPRHistory. Comparing
-// them with that history tells whether a comment was added, deleted or edited
-// or a label was added or removed again since, which counts alone do not.
-//
-// The result is all or nothing. Every rule of FetchPREligibilityEvidence
-// applies; at most ClosingMaxComments distinct, well-formed IDs are accepted;
-// and a missing or deleted comment, a node that is not an issue comment or is
-// another one than requested, a missing count, newest node or edit field and
-// cancellation return an error wrapping ErrIncomplete, ErrInconsistent or the
-// cause, and a zero PRClosingEvidence. A deleted comment is an ErrCommentMissing
-// (also an ErrIncomplete); every other failure is not. It is no snapshot of the earlier read: a
-// caller must still revalidate before it writes.
 func (c *Client) FetchPRClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string) (PRClosingEvidence, error) {
 	return c.fetchPRClosingEvidence(ctx, repo, number, commentIDs, false)
 }
 
-// FetchPRPromotionClosingEvidence adds the bounded promotion timeline to the
-// same closing read, so Draft state and the transition events can be checked
-// together. A partial timeline fails the entire read.
 func (c *Client) FetchPRPromotionClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string) (PRClosingEvidence, error) {
 	return c.fetchPRClosingEvidence(ctx, repo, number, commentIDs, true)
 }

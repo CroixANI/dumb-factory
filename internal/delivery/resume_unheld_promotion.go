@@ -18,9 +18,6 @@ type unheldPromotionStore interface {
 	RetireUnheldReady(context.Context, store.ReviewRecord, func() error) error
 }
 
-// PromoteUnheld completes one explicit promotion with a durably confirmed
-// resume-owned approval. With an existing Ready intent, it only reads and can
-// retire the record. The caller must exclusively admit this PR for resume.
 func (a *ResumeEvidenceAuthorizer) PromoteUnheld(ctx context.Context) error {
 	records, ok := a.records.(unheldPromotionStore)
 	if !ok {
@@ -41,7 +38,6 @@ func (a *ResumeEvidenceAuthorizer) PromoteUnheld(ctx context.Context) error {
 	var current resumeSnapshot
 	var writeErr error
 	revalidate := func() error {
-		// During either guard the store already holds and has compared rec.
 		fresh, readErr := read(func(int) (store.ReviewRecord, error) { return rec, nil })
 		current = fresh
 		return readErr
@@ -126,8 +122,6 @@ func proveUnheldPromotion(in ResumeInput, events []github.PRPromotionEvent) erro
 		if err := checkPromotedEligibility(in.Candidate, requested); err != nil {
 			return err
 		}
-		// For read-only completion, re-run the original approval proof on
-		// a copy after separately proving the real Ready state and timeline.
 		in.Candidate.Evidence.Draft = true
 		in.Candidate.Evidence.ReviewRequests = nil
 		in.Record.UnheldReadyAt = nil
@@ -145,9 +139,6 @@ func proveUnheldPromotion(in ResumeInput, events []github.PRPromotionEvent) erro
 	return nil
 }
 
-// The verdict may have been stored before any recorded comment was posted.
-// Only known comments can be explained, regardless of their creation times.
-// DecideResume still checks the exact authors, bodies and repair or fix chain.
 func unheldApprovalComments(history github.PRHistory, allowed map[string]bool, approvalID string) (time.Time, time.Time, error) {
 	var first, approval time.Time
 	for _, c := range history.Comments {
@@ -183,9 +174,6 @@ func unheldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, fir
 			}
 			ready = true
 		case "LabeledEvent":
-			// The publisher may attach metadata when it creates the Draft.
-			// Only allow one surviving addition per known kind by the factory.
-			// A timestamp before a comment alone would not explain a label.
 			key := promotionAttributionKey(e.Label)
 			if ready || key == "" || attribution[key] || e.Actor != ev.Viewer ||
 				!ev.HasLabel(e.Label) || e.At.After(firstCommentAt) {
@@ -193,8 +181,6 @@ func unheldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, fir
 			}
 			attribution[key] = true
 		case "ReviewRequestedEvent":
-			// GitHub can issue CODEOWNERS requests in the same second as
-			// Ready. The shared timeline establishes their order.
 			if !ready {
 				return false, intervened()
 			}
@@ -209,7 +195,6 @@ func unheldPromotionEvents(in ResumeInput, events []github.PRPromotionEvent, fir
 	return requested, nil
 }
 
-// Use the label formats the publisher can attach when it creates a Draft.
 func promotionAttributionKey(label string) string {
 	key, value, ok := strings.Cut(strings.ToLower(label), ":")
 	if !ok || len(label) > 50 {

@@ -10,25 +10,14 @@ import (
 	"time"
 )
 
-// EscalationLabelColor is the color used when creating labels through
-// AddPRLabelIf (such as automation-stopped). Red is reserved for escalation;
-// agent attribution labels use distinct colors.
 const EscalationLabelColor = "d93f0b"
 
-// PRLabel describes a label to attach to a pull request. Color and Description
-// are used only when the label has to be created.
 type PRLabel struct {
 	Name        string
 	Color       string
 	Description string
 }
 
-// CommentPR posts body as a comment on the pull request prURL. The post is
-// never retried. When gh reports an error while ctx is still active, one
-// bounded read (confirmCommentPosted) decides whether the comment landed
-// anyway; only unique, exact, unedited evidence by the authenticated viewer
-// inside the attempt window turns the error into success. Anything else,
-// including an unreadable result and cancellation, returns the original error.
 func (c *Client) CommentPR(ctx context.Context, repo, prURL, body string) error {
 	started := time.Now()
 	err := c.PostPRCommentOnce(ctx, repo, prURL, body)
@@ -43,9 +32,6 @@ func (c *Client) CommentPR(ctx context.Context, repo, prURL, body string) error 
 	return err
 }
 
-// PostPRCommentOnce dispatches one comment. Callers that checkpoint the
-// effect must confirm it from their own fresh evidence, regardless of the
-// command result.
 func (c *Client) PostPRCommentOnce(ctx context.Context, repo, prURL, body string) error {
 	if _, err := c.run(ctx, "pr", "comment", prURL, "--repo", repo, "--body", body); err != nil {
 		return fmt.Errorf("gh pr comment %s: %w", prURL, err)
@@ -53,7 +39,6 @@ func (c *Client) PostPRCommentOnce(ctx context.Context, repo, prURL, body string
 	return nil
 }
 
-// ReadyPR promotes the Draft pull request prURL to Ready for Review.
 func (c *Client) ReadyPR(ctx context.Context, repo, prURL string) error {
 	if _, err := c.run(ctx, "pr", "ready", prURL, "--repo", repo); err != nil {
 		return fmt.Errorf("gh pr ready %s: %w", prURL, err)
@@ -61,9 +46,6 @@ func (c *Client) ReadyPR(ctx context.Context, repo, prURL string) error {
 	return nil
 }
 
-// RemovePRLabelOnce removes one named label from the pull request. It uses
-// the single-label endpoint so unrelated labels are never replaced. The
-// caller must authorize the removal and independently confirm its outcome.
 func (c *Client) RemovePRLabelOnce(ctx context.Context, repo string, number int, label string) error {
 	if err := validateRepo(repo); err != nil {
 		return err
@@ -78,22 +60,10 @@ func (c *Client) RemovePRLabelOnce(ctx context.Context, repo string, number int,
 	return nil
 }
 
-// AddPRLabelIf applies label to the pull request prURL with the escalation
-// color. When the label does not exist in repo yet, it is created on a
-// best-effort basis without --force, so existing or concurrently created
-// labels keep their name, color and description. guard runs after label
-// preparation, immediately before the label is attached, so that a PR state
-// change during preparation stops the write. It runs even when preparation
-// failed, because the label may exist anyway. A guard error is returned
-// unchanged and nothing is attached. A nil guard attaches without a check.
-// Only the guard or attachment failure is returned.
 func (c *Client) AddPRLabelIf(ctx context.Context, repo, prURL, label string, guard func(context.Context) error) error {
 	return c.AddPRLabel(ctx, repo, prURL, PRLabel{Name: label, Color: EscalationLabelColor}, slog.Default(), guard)
 }
 
-// AddPRLabel is AddPRLabelIf for an arbitrary label color and description.
-// logger receives the best-effort label preparation failure; nil selects
-// slog.Default().
 func (c *Client) AddPRLabel(ctx context.Context, repo, prURL string, label PRLabel, logger *slog.Logger, guard func(context.Context) error) error {
 	if logger == nil {
 		logger = slog.Default()
@@ -113,10 +83,6 @@ func (c *Client) AddPRLabel(ctx context.Context, repo, prURL string, label PRLab
 	return nil
 }
 
-// ensureLabel creates label in repo only when it is absent. It never passes
-// --force, so an existing label (including one created concurrently between
-// the lookup and the create call) is left untouched. When the lookup fails,
-// a non-forced create is still attempted because it cannot modify metadata.
 func (c *Client) ensureLabel(ctx context.Context, repo string, label PRLabel) error {
 	exists, lookupErr := c.labelExists(ctx, repo, label.Name)
 	if lookupErr == nil && exists {
@@ -135,8 +101,6 @@ func (c *Client) ensureLabel(ctx context.Context, repo string, label PRLabel) er
 	return nil
 }
 
-// labelExists reports whether repo already has a label named label (GitHub
-// label names are case-insensitive).
 func (c *Client) labelExists(ctx context.Context, repo, label string) (bool, error) {
 	out, err := c.run(ctx, "label", "list", "--repo", repo,
 		"--search", label, "--json", "name", "--limit", "1000")

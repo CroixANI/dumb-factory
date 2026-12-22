@@ -13,8 +13,6 @@ import (
 const baselineAssignment = "Review the local changes."
 const baselineTail = "func InWindow(n, end int) bool { return n <= end }"
 
-// generateHeadlessFixture seeds the same two defects at each size. Measuring
-// the small version accounts for Git headers, rules and assignment overhead.
 func generateHeadlessFixture(t *testing.T, size int) string {
 	t.Helper()
 	dir := t.TempDir()

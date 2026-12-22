@@ -10,48 +10,28 @@ import (
 	"strings"
 )
 
-// restPerPage is the page size requested from GitHub REST list endpoints.
 const restPerPage = 100
 
-// maxPages bounds every paginated query. Reaching it means the result set is
-// larger than the host is prepared to reconcile, so the query reports
-// ErrIncomplete instead of returning a partial list.
 const maxPages = 100
 
-// ErrIncomplete reports that a paginated GitHub query could not be followed
-// to exhaustion (missing cursor, page limit, absent data). Callers must defer
-// decisions that depend on the result instead of acting on partial data.
 var ErrIncomplete = errors.New("incomplete GitHub result")
 
-// ErrUnsupported reports that GitHub explicitly does not support a native
-// relationship field (such as Issue.blockedBy or Issue.subIssues). Callers may
-// fall back to textual relationships only for this error.
 var ErrUnsupported = errors.New("native relationship unsupported")
 
-// RelatedIssue identifies an issue returned by a native GitHub relationship,
-// keeping its repository so cross-repository references are not confused
-// with same-numbered issues of the configured repository.
 type RelatedIssue struct {
-	// Repo is the "owner/name" of the issue's repository.
-	Repo string
-	// Number is the issue number within Repo.
+	Repo   string
 	Number int
-	// State is the authoritative issue state reported by GitHub (OPEN/CLOSED).
-	State string
+	State  string
 }
 
-// IsOpen reports whether r is OPEN.
 func (r RelatedIssue) IsOpen() bool {
 	return strings.EqualFold(r.State, "OPEN")
 }
 
-// InRepo reports whether r belongs to owner/repo (case-insensitive). An empty
-// Repo is treated as belonging to the configured repository.
 func (r RelatedIssue) InRepo(owner, repo string) bool {
 	return r.Repo == "" || strings.EqualFold(r.Repo, owner+"/"+repo)
 }
 
-// Ref returns "#N" for issues of owner/repo and "other/repo#N" otherwise.
 func (r RelatedIssue) Ref(owner, repo string) string {
 	if r.InRepo(owner, repo) {
 		return "#" + strconv.Itoa(r.Number)
@@ -59,10 +39,6 @@ func (r RelatedIssue) Ref(owner, repo string) string {
 	return r.Repo + "#" + strconv.Itoa(r.Number)
 }
 
-// restList fetches every page of the REST list endpoint path (which may
-// already carry a query string) and decodes the concatenated items. It stops
-// after the first page shorter than restPerPage. Any failed or malformed page
-// aborts the whole listing so callers never see a partial result.
 func restList[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 	sep := "?"
 	if strings.Contains(path, "?") {
@@ -93,22 +69,16 @@ func restList[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 	return nil, fmt.Errorf("%s: more than %d pages: %w", path, maxPages, ErrIncomplete)
 }
 
-// pageInfo is the GraphQL connection cursor block.
 type pageInfo struct {
 	HasNextPage *bool  `json:"hasNextPage"`
 	EndCursor   string `json:"endCursor"`
 }
 
-// connection holds one page of a GraphQL relationship.
 type connection[T any] struct {
 	PageInfo pageInfo `json:"pageInfo"`
 	Nodes    []T      `json:"nodes"`
 }
 
-// graphQLPage runs query with vars and an optional endCursor variable, then
-// decodes the response "data" into data. GraphQL errors become Go errors;
-// a schema error for a native Issue relationship on its first page becomes
-// ErrUnsupported.
 func (c *Client) graphQLPage(ctx context.Context, query string, vars map[string]string, cursor, field string, data any) error {
 	args := []string{"api", "graphql", "-f", "query=" + query}
 	for _, k := range sortedKeys(vars) {
@@ -122,7 +92,6 @@ func (c *Client) graphQLPage(ctx context.Context, query string, vars map[string]
 	if err != nil {
 		msg := strings.TrimSpace(err.Error())
 		if schemaError != "" && strings.Contains(msg, schemaError) {
-			// hostcmd wraps gh's stderr with the process exit status.
 			detail := strings.TrimPrefix(msg, "exit status 1: ")
 			detail = strings.TrimPrefix(detail, "gh: ")
 			if cursor == "" && detail == schemaError &&
@@ -158,8 +127,6 @@ func (c *Client) graphQLPage(ctx context.Context, query string, vars map[string]
 	return nil
 }
 
-// unsupportedFieldMessage returns GitHub's schema error for a native Issue
-// relationship that can use textual fallback.
 func unsupportedFieldMessage(field string) string {
 	if field == "blockedBy" || field == "subIssues" {
 		return "Field '" + field + "' doesn't exist on type 'Issue'"
@@ -167,8 +134,6 @@ func unsupportedFieldMessage(field string) string {
 	return ""
 }
 
-// nextCursor validates the connection and returns the cursor of the next page, or ""
-// when the connection is exhausted.
 func (c *connection[T]) nextCursor(field string, page int) (string, error) {
 	if c == nil {
 		return "", fmt.Errorf("graphql %s: connection missing: %w", field, ErrIncomplete)
@@ -191,7 +156,6 @@ func (c *connection[T]) nextCursor(field string, page int) (string, error) {
 	return c.PageInfo.EndCursor, nil
 }
 
-// relatedNode is a GraphQL issue node carrying its repository.
 type relatedNode struct {
 	Number     int    `json:"number"`
 	State      string `json:"state"`
@@ -212,8 +176,6 @@ func (r RelatedIssue) hasIdentity() bool {
 	return r.Number > 0 && strings.TrimSpace(r.Repo) != ""
 }
 
-// issueConnection fetches every page of the Issue connection field (for
-// example "blockedBy" or "subIssues") of issue number in owner/repo.
 func (c *Client) issueConnection(ctx context.Context, owner, repo string, number int, field string) ([]RelatedIssue, error) {
 	query := fmt.Sprintf(`query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
   repository(owner: $owner, name: $repo) {
@@ -230,7 +192,6 @@ func (c *Client) issueConnection(ctx context.Context, owner, repo string, number
 	var out []RelatedIssue
 	cursor := ""
 	for page := 1; ; page++ {
-		// The connection field name is dynamic, so decode it in two steps.
 		var raw struct {
 			Repository *struct {
 				Issue map[string]json.RawMessage `json:"issue"`

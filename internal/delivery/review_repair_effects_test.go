@@ -14,19 +14,15 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// repairHarness is a recorded review loop whose conflict gate pushes through the
-// fake GitHub. The record found right before each repair push and the head
-// that push was pinned to are kept for the assertions.
 type repairHarness struct {
-	t      *testing.T
-	rl     *recordedLoop
-	w      *commentWorld
-	e      *repairEnv
-	r      *conflictRepairer
-	rev    *fakeReviewer
-	pinned []string
-	atPush []store.ReviewRecord
-	// override, when set, replaces the push after it was observed.
+	t        *testing.T
+	rl       *recordedLoop
+	w        *commentWorld
+	e        *repairEnv
+	r        *conflictRepairer
+	rev      *fakeReviewer
+	pinned   []string
+	atPush   []store.ReviewRecord
 	override func(call int, head string) (string, error)
 }
 
@@ -39,8 +35,6 @@ func newRepairHarness(t *testing.T, maxRounds int, rev *fakeReviewer) *repairHar
 	return h
 }
 
-// use installs r as the loop's conflict gate; conflicts says which merge check
-// (1-based call, head) finds a conflict.
 func (h *repairHarness) use(r *conflictRepairer, conflicts func(call int, head string) bool) {
 	h.r = r
 	r.push = func(ctx context.Context, repo, workDir, branch, head string, logger *slog.Logger) (string, error) {
@@ -68,7 +62,6 @@ func (h *repairHarness) use(r *conflictRepairer, conflicts func(call int, head s
 	h.rl.conflicts = r
 }
 
-// trace is every action of the fake host and GitHub, in order.
 func (h *repairHarness) trace() string {
 	return strings.Join(h.e.actions, ",") + "|" + strings.Join(h.w.gh.actionLog, ",")
 }
@@ -87,10 +80,6 @@ func (h *repairHarness) assertGateLocal() {
 	}
 }
 
-// TestReviewRepairBeforeFirstRoundIsRecorded follows a verified conflict repair
-// before any review: its intent creates the record at the pre-repair head
-// before the push, the push is pinned to the intended head, the exact success
-// confirms it, and the first reviewer start already holds the new head.
 func TestReviewRepairBeforeFirstRoundIsRecorded(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	h := newRepairHarness(t, 3, rev)
@@ -125,10 +114,6 @@ func TestReviewRepairBeforeFirstRoundIsRecorded(t *testing.T) {
 	h.rl.assertRetired(t)
 }
 
-// TestReviewRepairAfterApprovalNeverAuthorizesTheNewHead repairs a conflict
-// after an approval inside the same round. The approval and its comment stay
-// bound to the old head, the repair is a separate effect, and the same round
-// restarts on the new head without the approval before anything is promoted.
 func TestReviewRepairAfterApprovalNeverAuthorizesTheNewHead(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
 	h := newRepairHarness(t, 3, rev)
@@ -164,8 +149,6 @@ func TestReviewRepairAfterApprovalNeverAuthorizesTheNewHead(t *testing.T) {
 	if v := h.atPush[0].Verdict; v == nil || v.Verdict != store.ReviewVerdictApprove {
 		t.Errorf("the approval of the old head must stay in the record until the new start: %+v", v)
 	}
-	// Confirmed, but the record still describes the old head: nothing says the
-	// approval covers the repaired one.
 	wantPhase(t, "after the repair push", afterPush, store.ReviewPhaseVerdict, 1, old, "")
 	wantEffects(t, "after the repair push", afterPush, comment1, repairEffect(1, old, repaired, store.ReviewEffectConfirmed))
 	wantPhase(t, "second start", atSecondStart, store.ReviewPhaseReview, 1, repaired, "")
@@ -184,9 +167,6 @@ func TestReviewRepairAfterApprovalNeverAuthorizesTheNewHead(t *testing.T) {
 	h.rl.assertRetired(t)
 }
 
-// TestReviewRepairsInOneGateAreChained records two repairs of one gate: each
-// intent continues from the head the previous confirmed push published, and the
-// first confirmation survives into the second record.
 func TestReviewRepairsInOneGateAreChained(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	h := newRepairHarness(t, 3, rev)
@@ -212,10 +192,6 @@ func TestReviewRepairsInOneGateAreChained(t *testing.T) {
 	h.rl.assertRetired(t)
 }
 
-// TestReviewDeferredRepairPushAfterQuotaIsRecordedAtThePush checks that a
-// repair resolved locally after a provider pause writes no record until the
-// push that follows the recheck, and then records the published head and the
-// verified resolution once.
 func TestReviewDeferredRepairPushAfterQuotaIsRecordedAtThePush(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	h := newRepairHarness(t, 3, rev)
@@ -247,10 +223,6 @@ func TestReviewDeferredRepairPushAfterQuotaIsRecordedAtThePush(t *testing.T) {
 	h.rl.assertRetired(t)
 }
 
-// TestReviewRepairAfterDeveloperFixIsADistinctEffect pushes a Developer fix and
-// then repairs a conflict at the gate of the next round. The repair continues
-// from the confirmed fix commit under its own key, in the record of the round
-// that pushed the fix, and the next round starts clean.
 func TestReviewRepairAfterDeveloperFixIsADistinctEffect(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 	h := newRepairHarness(t, 3, rev)
@@ -290,9 +262,6 @@ func TestReviewRepairAfterDeveloperFixIsADistinctEffect(t *testing.T) {
 	h.rl.assertRetired(t)
 }
 
-// TestReviewRepairCheckpointStaysInsideTheGate runs the same repairer after the
-// review ended with the record kept: a later repair (merge monitoring and
-// conflict resume use it) pushes without touching the record.
 func TestReviewRepairCheckpointStaysInsideTheGate(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
 	h := newRepairHarness(t, 1, rev)
@@ -320,9 +289,6 @@ func TestReviewRepairCheckpointStaysInsideTheGate(t *testing.T) {
 	}
 }
 
-// TestReviewRepairRecordingAddsNoIO runs one repair with and without a
-// checkpoint: the fake host and GitHub see exactly the same actions, so the
-// records add no read, no write and no push.
 func TestReviewRepairRecordingAddsNoIO(t *testing.T) {
 	run := func(record bool) (*repairHarness, reviewOutcome) {
 		rev := &fakeReviewer{results: []*runner.ReviewResult{approve(), approve()}}
@@ -344,10 +310,6 @@ func TestReviewRepairRecordingAddsNoIO(t *testing.T) {
 	}
 }
 
-// TestReviewRepairFailuresKeepTheIntentAndTheOrdinaryOutcome breaks the repair
-// push in each way that cannot be proven: the intent stays pending, recording
-// stops with one fixed-text warning, and the review ends exactly as it does
-// without records.
 func TestReviewRepairFailuresKeepTheIntentAndTheOrdinaryOutcome(t *testing.T) {
 	s0, s1 := publishedSHA(0), publishedSHA(1)
 	for _, tc := range []struct {
@@ -396,9 +358,6 @@ func TestReviewRepairFailuresKeepTheIntentAndTheOrdinaryOutcome(t *testing.T) {
 	}
 }
 
-// TestReviewRepairDisabledRecordingStillPushesOnce shows that an existing or
-// unreadable record of the PR stops recording at the repair intent, leaves the
-// file as it was and neither changes the review nor repeats the push.
 func TestReviewRepairDisabledRecordingStillPushesOnce(t *testing.T) {
 	rev := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
 	h := newRepairHarness(t, 3, rev)
@@ -421,10 +380,6 @@ func TestReviewRepairDisabledRecordingStillPushesOnce(t *testing.T) {
 	}
 }
 
-// TestReviewRepairIntentRefusesWhatItCannotChain drives the checkpoint
-// directly: a repair that does not continue the recorded head, names no commit
-// or moves nothing is never recorded, stops recording with one warning and
-// leaves the record as it was.
 func TestReviewRepairIntentRefusesWhatItCannotChain(t *testing.T) {
 	s0, s1 := publishedSHA(0), publishedSHA(1)
 	for _, tc := range []struct {
@@ -468,8 +423,6 @@ func TestReviewRepairIntentRefusesWhatItCannotChain(t *testing.T) {
 	}
 }
 
-// TestReviewRepairHookIsNilWithoutCheckpoint keeps the plain loop unchanged: no
-// checkpoint, no hook, and a nil checkpoint is valid.
 func TestReviewRepairHookIsNilWithoutCheckpoint(t *testing.T) {
 	var c *reviewCheckpoint
 	if c.repairHook(1, 3) != nil {

@@ -10,9 +10,6 @@ import (
 	"strings"
 )
 
-// BeginEdits pins the local branch and head before a sandboxed coder edits files.
-// A new issue uses a unique branch. Archive callers supply their exact branch.
-// Fixes reuse the verified branch already checked out by delivery.
 func (m *WorktreeManager) BeginEdits(ctx context.Context, dir, repo, newBranch string) (string, func(context.Context, []string) error, error) {
 	if err := m.lock(ctx); err != nil {
 		return "", nil, err
@@ -110,7 +107,6 @@ func (m *WorktreeManager) commitEdits(ctx context.Context, dir, repo, private st
 		}
 		wanted[name] = true
 	}
-	// Check the whole worktree before staging. Literal paths prevent pathspec expansion.
 	paths, err := run("ls-files", "-z", "--modified", "--others", "--exclude-standard", "--deduplicate")
 	if err != nil {
 		return err
@@ -162,8 +158,6 @@ func (m *WorktreeManager) checkEditDir(ctx context.Context, dir, private string)
 	return nil
 }
 
-// releaseEditsLocked leaves dirty and unverifiable worktrees out of forced
-// cleanup, including during shutdown. Resume has its own verified lease.
 func (m *WorktreeManager) releaseEditsLocked(ctx context.Context, dir string) error {
 	private, ok := m.editDirs[dir]
 	if !ok {

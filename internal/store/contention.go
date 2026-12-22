@@ -14,52 +14,29 @@ import (
 )
 
 const (
-	// RecentHeartbeat is the maximum heartbeat age, inclusive, at which a
-	// duplicate launch reports the owner's snapshot as recent.
 	RecentHeartbeat = 30 * time.Second
 
-	// maxStateFileSize bounds how much of state.json a duplicate launch reads.
 	maxStateFileSize = 1 << 20
-	// maxReportedSlots bounds the per-slot lines printed for one snapshot.
 	maxReportedSlots = 64
-	// maxReportedText bounds every free-text field printed from a snapshot.
-	maxReportedText = 120
+	maxReportedText  = 120
 )
 
-// ContentionStatus classifies the last local observation of the factory that
-// owns a repository lock.
 type ContentionStatus int
 
-// Contention status classifications.
 const (
-	// ContentionUnavailable means no usable snapshot describes the owner:
-	// state.json is absent, unreadable, malformed, future-dated, stopped or
-	// for another repository. Its details must not be shown.
 	ContentionUnavailable ContentionStatus = iota
-	// ContentionRecent means a running snapshot at most RecentHeartbeat old.
 	ContentionRecent
-	// ContentionStale means a running snapshot older than RecentHeartbeat.
 	ContentionStale
 )
 
-// ContentionReport is the read-only status shown when a repository lock is
-// already held. It never grants or denies ownership; only the OS lock does.
 type ContentionReport struct {
-	// Repository is the normalized owner/repo of the launch.
 	Repository string
-	// Status classifies State.
-	Status ContentionStatus
-	// Reason explains why the status is unavailable.
-	Reason string
-	// Age is the heartbeat age at observation time (Recent or Stale only).
-	Age time.Duration
-	// State is the validated snapshot (Recent or Stale only).
-	State FactoryState
+	Status     ContentionStatus
+	Reason     string
+	Age        time.Duration
+	State      FactoryState
 }
 
-// ObserveContention reads state.json for owner/repo under stateRoot once,
-// without creating, locking or modifying any file, and classifies it against
-// now. A heartbeat age in [0, RecentHeartbeat] is recent.
 func ObserveContention(stateRoot, owner, repo string, now time.Time) ContentionReport {
 	o, oerr := normalizeOwner(owner)
 	r, rerr := normalizeRepo(repo)
@@ -109,10 +86,8 @@ func ObserveContention(stateRoot, owner, repo string, now time.Time) ContentionR
 	return rep
 }
 
-// readStateFile decodes at most maxStateFileSize bytes of a state.json
-// without touching anything else.
 func readStateFile(path string) (FactoryState, error) {
-	f, err := os.Open(path) //nolint:gosec // path is built from validated components
+	f, err := os.Open(path)
 	if err != nil {
 		return FactoryState{}, fmt.Errorf("open factory state: %w", err)
 	}
@@ -134,10 +109,6 @@ func readStateFile(path string) (FactoryState, error) {
 	return st, nil
 }
 
-// WriteContentionReport prints a concise, terminal-safe description of rep.
-// It shows only known fields, strips control characters and never dumps raw
-// snapshot content. Times are relative to the snapshot's own heartbeat, so the
-// report reads as the last observation of the owner.
 func WriteContentionReport(w io.Writer, rep ContentionReport) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "dumb-factory: repository %s is already owned by another local dumb-factory process; exiting.\n", safeText(rep.Repository))
@@ -170,7 +141,6 @@ func WriteContentionReport(w io.Writer, rep ContentionReport) error {
 	return err
 }
 
-// slotLine formats one slot relative to the heartbeat time at.
 func slotLine(s SlotState, at time.Time) string {
 	if !s.Busy {
 		return fmt.Sprintf("  slot %d: idle\n", s.Slot)
@@ -200,8 +170,6 @@ func slotLine(s SlotState, at time.Time) string {
 	return strings.Join(parts, " ") + "\n"
 }
 
-// safeText drops control and other non-printable characters (including
-// escape sequences' introducers and bidi overrides) and bounds the length.
 func safeText(s string) string {
 	var b strings.Builder
 	n := 0
@@ -219,7 +187,6 @@ func safeText(s string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// fmtDuration rounds d to whole seconds for display.
 func fmtDuration(d time.Duration) string {
 	return d.Round(time.Second).String()
 }

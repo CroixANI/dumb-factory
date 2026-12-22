@@ -6,26 +6,18 @@ import (
 	"time"
 )
 
-// DayLayout formats the UTC calendar day used to group aggregates.
 const DayLayout = "2006-01-02"
 
-// Metric is an aggregate of one optional numeric step metric. Eligible counts
-// the steps considered and Measured those that reported a value. Total is nil
-// while no step reported a value, so an unknown total is distinguishable from
-// a measured zero, and Measured < Eligible marks partial coverage.
 type Metric[T int64 | float64] struct {
 	Total    *T  `json:"total"`
 	Measured int `json:"measured"`
 	Eligible int `json:"eligible"`
 }
 
-// Known reports whether at least one sample was measured.
 func (m Metric[T]) Known() bool { return m.Total != nil }
 
-// Partial reports whether some but not all eligible samples were measured.
 func (m Metric[T]) Partial() bool { return m.Measured > 0 && m.Measured < m.Eligible }
 
-// add counts one eligible sample; a nil value stays unknown.
 func (m *Metric[T]) add(v *T) {
 	m.Eligible++
 	if v == nil {
@@ -39,11 +31,8 @@ func (m *Metric[T]) add(v *T) {
 	m.Total = &sum
 }
 
-// Usage aggregates step metrics. Each step is counted exactly once.
 type Usage struct {
-	Steps int `json:"steps"`
-	// DurationMS is the summed step duration; AvgDurationMS is its mean
-	// over Steps (zero when there are no steps).
+	Steps         int             `json:"steps"`
 	DurationMS    int64           `json:"duration_ms"`
 	AvgDurationMS int64           `json:"avg_duration_ms"`
 	InputTokens   Metric[int64]   `json:"input_tokens"`
@@ -51,16 +40,12 @@ type Usage struct {
 	CostUSD       Metric[float64] `json:"cost_usd"`
 }
 
-// add counts one step. Negative token counts and negative or non-finite
-// costs are treated as unknown rather than corrupting the totals.
 func (u *Usage) add(st *Step) {
 	u.Steps++
 	if st.DurationMS > 0 {
 		u.DurationMS += st.DurationMS
 	}
 	u.AvgDurationMS = u.DurationMS / int64(u.Steps)
-	// Host steps are not harness invocations, so they report no usage and
-	// must not make cost and token coverage look partial.
 	if st.WorkerID == WorkerHost {
 		return
 	}
@@ -83,7 +68,6 @@ func validCost(v *float64) *float64 {
 	return v
 }
 
-// RunCounts counts runs by status.
 type RunCounts struct {
 	Total       int `json:"total"`
 	Running     int `json:"running"`
@@ -91,8 +75,7 @@ type RunCounts struct {
 	Failed      int `json:"failed"`
 	Escalated   int `json:"escalated"`
 	Interrupted int `json:"interrupted"`
-	// Other counts runs with an empty or unrecognized status.
-	Other int `json:"other"`
+	Other       int `json:"other"`
 }
 
 func (c *RunCounts) add(s Status) {
@@ -113,32 +96,23 @@ func (c *RunCounts) add(s Status) {
 	}
 }
 
-// DayUsage is the breakdown for one UTC day. Runs are grouped by the day
-// they started and steps by the day they finished (or started, falling back
-// to the run start).
 type DayUsage struct {
 	Day   string    `json:"day"`
 	Runs  RunCounts `json:"runs"`
 	Usage Usage     `json:"usage"`
 }
 
-// KeyUsage is the breakdown for one provider or role. An empty key groups
-// steps that did not record the value.
 type KeyUsage struct {
 	Key   string `json:"key"`
 	Usage Usage  `json:"usage"`
 }
 
-// ModelUsage is the breakdown for one provider and model pair. Empty values
-// group steps that did not record them.
 type ModelUsage struct {
 	Provider string `json:"provider"`
 	Model    string `json:"model"`
 	Usage    Usage  `json:"usage"`
 }
 
-// Aggregates are run and step statistics rebuilt from run summaries. Events
-// are never replayed into totals. Breakdowns are sorted by key.
 type Aggregates struct {
 	Runs       RunCounts    `json:"runs"`
 	Usage      Usage        `json:"usage"`
@@ -148,9 +122,6 @@ type Aggregates struct {
 	ByRole     []KeyUsage   `json:"by_role"`
 }
 
-// Aggregate computes statistics over runs. A run ID that appears more than
-// once is counted only for its last occurrence, so a recovered summary and a
-// later update of the same run are never counted twice.
 func Aggregate(runs []RunSummary) Aggregates {
 	last := make(map[string]int, len(runs))
 	for i := range runs {
@@ -210,7 +181,6 @@ func Aggregate(runs []RunSummary) Aggregates {
 	return agg
 }
 
-// stepTime is the time used to assign a step to a day.
 func stepTime(r *RunSummary, st *Step) time.Time {
 	switch {
 	case st.FinishedAt != nil && !st.FinishedAt.IsZero():

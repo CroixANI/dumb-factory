@@ -6,19 +6,11 @@ import (
 	"log/slog"
 )
 
-// fetchOriginMain runs the plain `git fetch origin main` and returns the
-// runner's error unchanged. Callers that fetch more refs, such as
-// PrepareBranch, run their own command.
 func fetchOriginMain(ctx context.Context, run Runner, workDir string) error {
 	_, err := run(ctx, workDir, "fetch", "origin", "main")
 	return err
 }
 
-// RefreshMain fetches origin/main in workDir, which must be the manager's
-// primary checkout or one of its worktrees. It verifies the fetched commit
-// under the same lock as branch and worktree changes. Failures and
-// cancellation are returned without falling back to a local ref. A nil
-// logger selects slog.Default().
 func (m *WorktreeManager) RefreshMain(ctx context.Context, workDir string, logger *slog.Logger) (string, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -34,9 +26,6 @@ func (m *WorktreeManager) RefreshMain(ctx context.Context, workDir string, logge
 	return m.fetchedMainLocked(ctx, workDir)
 }
 
-// fetchedMainLocked verifies that the tracking ref matches the fetched tip. A
-// custom fetch refspec can leave origin/main stale even on a successful
-// fetch. The caller must hold m.mu across the fetch and this verification.
 func (m *WorktreeManager) fetchedMainLocked(ctx context.Context, workDir string) (string, error) {
 	checker := NewChecker(m.runGit)
 	fetched, err := checker.ResolveCommit(ctx, workDir, "FETCH_HEAD")

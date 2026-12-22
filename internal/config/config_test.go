@@ -12,7 +12,6 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "nested", "config.json")
 
-	// Missing file returns (nil, nil).
 	got, err := Load(path)
 	if err != nil {
 		t.Fatalf("Load missing file error: %v", err)
@@ -72,7 +71,6 @@ func TestEffectiveDefaults(t *testing.T) {
 	}
 
 	if got := cfg.EffectiveLogDir(); got == "" || got == DefaultLogDir {
-		// ExpandHome expands "~/" when UserHomeDir succeeds.
 		if home, err := os.UserHomeDir(); err == nil && got != filepath.Join(home, DefaultLogDir[2:]) {
 			t.Errorf("EffectiveLogDir() = %q, want under home %q", got, home)
 		}
@@ -119,7 +117,6 @@ func TestLoadWithoutSlotsIsBackwardsCompatible(t *testing.T) {
 		t.Errorf("EffectiveSlots() = %d, want %d", got, DefaultSlots)
 	}
 
-	// Saving a config without slots must omit the field.
 	out := filepath.Join(t.TempDir(), "out.json")
 	if err := Save(out, &Config{Repo: "o/r"}); err != nil {
 		t.Fatalf("Save: %v", err)
@@ -181,7 +178,6 @@ func TestLoadWithoutLifecycleFieldsIsBackwardsCompatible(t *testing.T) {
 		t.Errorf("EffectiveArchiveSkill() = %q, want %q", got, DefaultArchiveSkill)
 	}
 
-	// Saving a config without lifecycle settings must omit the fields.
 	out := filepath.Join(t.TempDir(), "out.json")
 	if err := Save(out, &Config{Repo: "o/r"}); err != nil {
 		t.Fatalf("Save: %v", err)

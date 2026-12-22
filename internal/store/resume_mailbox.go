@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	// ResumeRequestTimeout is the lifetime of a request to a running owner.
 	ResumeRequestTimeout = 30 * time.Second
 
 	resumeMailboxDir   = "resume-mailbox"
@@ -29,28 +28,21 @@ const (
 )
 
 var (
-	// ErrResumeUnavailable means no accepting owner was available before publication.
 	ErrResumeUnavailable = errors.New("resume mailbox owner unavailable")
-	// ErrResumeUnconfirmed means a published request had no verified reply in time.
-	// An accepted worker may already be running.
 	ErrResumeUnconfirmed = errors.New("resume admission unconfirmed")
-	// ErrResumeExpired means a request reached the admission boundary too late.
-	ErrResumeExpired = errors.New("resume request expired")
+	ErrResumeExpired     = errors.New("resume request expired")
 )
 
 var errUnsafeResumePath = errors.New("unsafe resume mailbox path")
 
-// ResumeDisposition describes admission by the repository owner.
 type ResumeDisposition string
 
-// Valid owner acknowledgements.
 const (
-	ResumeAccepted ResumeDisposition = "accepted" // a worker slot and claims were reserved
-	ResumeBusy     ResumeDisposition = "busy"     // capacity or a claim was occupied
-	ResumeRefused  ResumeDisposition = "refused"  // the owner declined admission
+	ResumeAccepted ResumeDisposition = "accepted"
+	ResumeBusy     ResumeDisposition = "busy"
+	ResumeRefused  ResumeDisposition = "refused"
 )
 
-// ResumeRequest identifies one explicit review resume attempt.
 type ResumeRequest struct {
 	Version     int       `json:"version"`
 	Generation  string    `json:"generation"`
@@ -78,9 +70,6 @@ const (
 	resumeReplyFields   = resumeRequestFields + " disposition"
 )
 
-// ResumeMailbox is the accepting side of the mailbox. Call Scan from the
-// scheduler's admission poll and Close when it stops accepting. It belongs to
-// one RepoLock and starts no background work.
 type ResumeMailbox struct {
 	lock  *RepoLock
 	dir   resumeDir
@@ -98,8 +87,6 @@ type resumeReceipt struct {
 	resolved bool
 }
 
-// StartResumeMailbox publishes a fresh generation under a held repository lock.
-// Only a continuous owner ready to admit requests should call it.
 func (l *RepoLock) StartResumeMailbox() (*ResumeMailbox, error) {
 	done, err := l.hold()
 	if err != nil {
@@ -134,9 +121,6 @@ func (l *RepoLock) StartResumeMailbox() (*ResumeMailbox, error) {
 	return m, nil
 }
 
-// Close stops admission and withdraws the generation without waiting for
-// clients or removing their replies. Call it before releasing ownership.
-// A later start can publish a fresh generation even if withdrawal failed.
 func (m *ResumeMailbox) Close() error {
 	m.closed.Store(true)
 	done, err := m.lock.hold()
@@ -158,19 +142,14 @@ func (m *ResumeMailbox) Close() error {
 	return m.dir.remove(resumeOwnerFile)
 }
 
-// ResumeAdmission is a one-shot claim on a request read by the owner. It is
-// used once, after any preflight reads, at the local reservation boundary.
 type ResumeAdmission struct {
 	mailbox *ResumeMailbox
 	request ResumeRequest
 	receipt *resumeReceipt
 }
 
-// Request returns the validated request.
 func (a *ResumeAdmission) Request() ResumeRequest { return a.request }
 
-// Scan collects a bounded batch of unseen requests and reaps aged protocol
-// files. Invalid requests are ignored. A failed scan claims no requests.
 func (m *ResumeMailbox) Scan(ctx context.Context) ([]*ResumeAdmission, error) {
 	done, err := m.lock.hold()
 	if err != nil {
@@ -242,13 +221,9 @@ func (m *ResumeMailbox) inspect(entry os.DirEntry) (ResumeRequest, bool) {
 	if !entry.Type().IsRegular() {
 		return req, false
 	}
-	// A client can publish during enumeration. Sample after observing the
-	// entry so a newly published request is not mistaken for a future one.
 	now := m.clock()
 	kind, id, deadline, ok := resumeFileName(name)
 	if !ok {
-		// Temporary atomic writes and malformed protocol entries may be left
-		// behind after a crash. Never clean unrelated files or follow links.
 		if isResumeArtifact(name) {
 			if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) >= ResumeRequestTimeout+resumeGrace {
 				_ = m.dir.remove(name)
@@ -279,12 +254,6 @@ func (m *ResumeMailbox) inspect(entry os.DirEntry) (ResumeRequest, bool) {
 	return req, valid
 }
 
-// Resolve rechecks ownership, cancellation and expiration, then calls reserve
-// once. Call it at the actual reservation boundary, with any scheduler locks
-// already held. reserve must be a short local operation. It returns Accepted
-// only after reserving the issue, PR and slot. The disposition still reports
-// the result of reserve if writing the reply fails. Never retry a reservation
-// on a reply write error.
 func (a *ResumeAdmission) Resolve(ctx context.Context, reserve func() ResumeDisposition) (ResumeDisposition, error) {
 	m := a.mailbox
 	done, err := m.lock.hold()
@@ -297,8 +266,6 @@ func (a *ResumeAdmission) Resolve(ctx context.Context, reserve func() ResumeDisp
 	if m.closed.Load() {
 		return "", ErrResumeUnavailable
 	}
-	// A scan may already have pruned the receipt. Check the admission's own
-	// deadline before looking up or consuming a receipt for its ID.
 	if !liveResumeDeadline(m.clock(), a.request.Deadline) {
 		return "", ErrResumeExpired
 	}
@@ -328,7 +295,6 @@ func (a *ResumeAdmission) Resolve(ctx context.Context, reserve func() ResumeDisp
 }
 
 func (m *ResumeMailbox) clock() time.Time {
-	// A local clock correction must never make an expired ID admissible again.
 	if now := m.now().UTC(); now.After(m.lastNow) {
 		m.lastNow = now
 	}
@@ -361,16 +327,13 @@ func (m *ResumeMailbox) checkOwner() error {
 	return nil
 }
 
-// ResumeTicket is a published client request. Waiting never republishes it.
 type ResumeTicket struct {
 	dir     resumeDir
 	request ResumeRequest
-	expires time.Time // retains the client's monotonic clock reading
+	expires time.Time
 	now     func() time.Time
 }
 
-// SubmitResume publishes one request to the advertised owner. Use it after
-// repository lock contention. It starts no worker and never acquires the lock.
 func SubmitResume(ctx context.Context, stateRoot, owner, repo string, pr int, observedSHA string) (*ResumeTicket, error) {
 	return submitResume(ctx, stateRoot, owner, repo, pr, observedSHA, time.Now)
 }
@@ -424,11 +387,8 @@ func submitResume(ctx context.Context, stateRoot, owner, repo string, pr int, ob
 	return &ResumeTicket{dir: dir, request: req, expires: started.Add(deadline.Sub(started)), now: now}, nil
 }
 
-// Request returns the identity to report even if admission is unconfirmed.
 func (t *ResumeTicket) Request() ResumeRequest { return t.request }
 
-// Wait returns only a verified disposition. Deadline or cancellation while
-// waiting leaves admission unconfirmed and does not retract the request.
 func (t *ResumeTicket) Wait(ctx context.Context) (ResumeDisposition, error) {
 	for {
 		if _, err := t.checkWait(ctx); err != nil {
@@ -493,8 +453,6 @@ func validResumeToken(s string) bool {
 	return err == nil
 }
 
-// The deadline is part of the ID. Once its replay receipt is reaped, the same
-// ID can never become live again by changing the JSON deadline.
 func resumeFileName(name string) (kind, id string, deadline time.Time, ok bool) {
 	base, hasSuffix := strings.CutSuffix(name, ".json")
 	kind, id, hasKind := strings.Cut(base, "-")

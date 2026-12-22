@@ -17,8 +17,6 @@ type pushGuard struct {
 	Repo, FetchURL, PushURL, Branch, Before, Fix string
 }
 
-// Copy rather than link: the temporary hook must have its own permissions
-// and remain bound to this binary even if the installation is replaced.
 func (p *PreservedFixPush) installGuard(dir string) error {
 	exe, err := os.Executable()
 	if err != nil {
@@ -48,8 +46,6 @@ func (p *PreservedFixPush) installGuard(dir string) error {
 	return os.WriteFile(filepath.Join(dir, "guard.json"), data, 0600)
 }
 
-// RunPreservedPushHook handles Git's private entry point before CLI parsing.
-// Once invoked as a hook, never fall through to normal factory startup.
 func RunPreservedPushHook() (code int, hook bool) {
 	name := filepath.Base(os.Args[0])
 	if name != "pre-push" && name != "pre-push.exe" {
@@ -85,8 +81,6 @@ func (g pushGuard) allow(remote string, args []string, input io.Reader) bool {
 		ValidateBranchName(g.Branch) != nil || !IsCommitID(g.Before) || !IsCommitID(g.Fix) || g.Before == g.Fix {
 		return false
 	}
-	// Git sends one LF-terminated record per update after advertisement.
-	// Reject extra updates and truncated records, including a partial second line.
 	record, err := io.ReadAll(io.LimitReader(input, 64<<10))
 	if err != nil || len(record) == 64<<10 || !g.matchesUpdate(string(record)) {
 		return false

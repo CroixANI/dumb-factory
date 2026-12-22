@@ -11,18 +11,8 @@ import (
 	"strings"
 )
 
-// ErrUnsafeResolution marks a conflict resolution the host refuses to publish
-// (rewritten history, missing base, leftover markers or lost task
-// completions). It requires human judgment rather than another retry.
 var ErrUnsafeResolution = errors.New("unsafe conflict resolution")
 
-// VerifyConflictResolution checks a coder's local integration of base into
-// the branch before the host pushes it. newHead must descend from oldHead (so
-// a normal push fast-forwards) and from base, it must merge cleanly with
-// base, the changes it would add to base must not contain conflict markers,
-// and OpenSpec task completions must survive from both parents, including
-// when an active checklist moves to the archive. Rejections wrap
-// ErrUnsafeResolution.
 func (c Checker) VerifyConflictResolution(ctx context.Context, workDir, oldHead, base, newHead string) error {
 	for _, sha := range []string{oldHead, base, newHead} {
 		if !IsCommitID(sha) {
@@ -58,8 +48,6 @@ func (c Checker) VerifyConflictResolution(ctx context.Context, workDir, oldHead,
 	return c.verifyTaskCompletions(ctx, workDir, oldHead, base, newHead)
 }
 
-// conflictMarkerFiles returns the files whose added lines in a -U0 diff start
-// with a merge conflict marker.
 func conflictMarkerFiles(diff string) []string {
 	var files []string
 	seen := map[string]bool{}
@@ -89,16 +77,12 @@ func conflictMarkerFiles(diff string) []string {
 	return files
 }
 
-// completedTaskRe captures the text of a checked Markdown checklist item.
 var completedTaskRe = regexp.MustCompile(`^\s*[-*]\s+\[[xX]\]\s+(.+?)\s*$`)
 
-// isTasksFile reports whether p is an OpenSpec tasks checklist.
 func isTasksFile(p string) bool {
 	return strings.HasPrefix(p, "openspec/") && path.Base(p) == "tasks.md"
 }
 
-// verifyTaskCompletions compares the resolution to each parent. This also
-// checks files changed only during the repair.
 func (c Checker) verifyTaskCompletions(ctx context.Context, workDir, oldHead, base, newHead string) error {
 	lost := map[string]bool{}
 	for _, side := range []string{oldHead, base} {
@@ -148,9 +132,6 @@ const archiveDir = changesDir + "archive/"
 
 var archiveDatePrefix = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}-`)
 
-// archivedChecklist looks for the documented move of an active change into
-// one new archive directory relative to this parent. A pre-existing archive
-// or an archive copy beside a surviving active change cannot satisfy a move.
 func (c Checker) archivedChecklist(ctx context.Context, workDir, parent, newHead, source string, changedPaths []string) (string, error) {
 	relative, active := strings.CutPrefix(source, changesDir)
 	name, file, _ := strings.Cut(relative, "/")
@@ -199,8 +180,6 @@ func completedTasks(content string) map[string]bool {
 	return completed
 }
 
-// treeEntryMode returns an empty result only after Git successfully searches
-// the tree for the literal path. NUL termination preserves the exact output.
 func (c Checker) treeEntryMode(ctx context.Context, workDir, rev, p string) (string, error) {
 	out, err := c.run(ctx, workDir, "--literal-pathspecs", "ls-tree", "-z", "--format=%(objectmode)", rev, "--", p)
 	if cerr := ctx.Err(); cerr != nil {
@@ -212,8 +191,6 @@ func (c Checker) treeEntryMode(ctx context.Context, workDir, rev, p string) (str
 	return out, nil
 }
 
-// showFile reads a regular file. Only a successful tree lookup can establish
-// that it is absent.
 func (c Checker) showFile(ctx context.Context, workDir, rev, p string) (string, bool, error) {
 	mode, err := c.treeEntryMode(ctx, workDir, rev, p)
 	if err != nil || mode == "" {

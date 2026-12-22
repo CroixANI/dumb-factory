@@ -19,11 +19,6 @@ const (
 
 var historyEpoch = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
 
-// historyFake is a fake gh that serves one pull request's comments and label
-// events over GraphQL, in pages of historyPageSize. The fake pages like
-// GitHub: the opaque cursor "o<N>" starts at item N. tweak can corrupt any
-// response; kind is "comments", "labels" or "final" (the closing identity
-// and count read) and page counts from 1 within a kind.
 type historyFake struct {
 	t        *testing.T
 	comments []map[string]any
@@ -199,7 +194,6 @@ func TestFetchPRHistoryQueriesAreReadOnlyBoundedAndKeyedByIdentity(t *testing.T)
 	if _, err := f.fetch(); err != nil {
 		t.Fatal(err)
 	}
-	// 2 comment pages, 2 label pages, 1 closing read.
 	if len(f.calls) != 5 {
 		t.Fatalf("%d gh calls, want 5: %q", len(f.calls), f.calls)
 	}
@@ -262,7 +256,6 @@ func TestFetchPRHistoryEmptyHistoryIsComplete(t *testing.T) {
 
 func TestFetchPRHistoryDoesNotReadOrNeedNumericCommentIDs(t *testing.T) {
 	f := newHistoryFake(t, 2, 0)
-	// Modern comment IDs exceed GraphQL's 32-bit Int and databaseId may be null.
 	f.tweak = func(kind string, _ int, resp map[string]any) {
 		if kind == "comments" {
 			for _, n := range respNodes(resp, "comments") {
@@ -281,16 +274,13 @@ func TestFetchPRHistoryDoesNotReadOrNeedNumericCommentIDs(t *testing.T) {
 	}
 }
 
-// TestFetchPRHistoryStopsReadingAtTheByteCap checks the cap is applied as
-// pages arrive: the first page of the connection alone crosses it, so no
-// later page is requested.
 func TestFetchPRHistoryStopsReadingAtTheByteCap(t *testing.T) {
 	for _, tc := range []struct {
 		kind, field string
 		calls       int
 	}{
 		{"comments", "comments", 1},
-		{"labels", "timelineItems", 4}, // three comment pages, then one label page
+		{"labels", "timelineItems", 4},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			f := newHistoryFake(t, 250, 250)
@@ -361,9 +351,6 @@ func TestFetchPRHistoryRejectsBadInputWithoutCallingGH(t *testing.T) {
 	}
 }
 
-// TestFetchPRHistoryFailsClosed covers every way a read can be partial,
-// truncated, inconsistent or malformed. Each case must return an error and
-// no history, never a partial one.
 func TestFetchPRHistoryFailsClosed(t *testing.T) {
 	type tweak = func(kind string, page int, resp map[string]any)
 	only := func(wantKind string, wantPage int, fn func(resp map[string]any)) tweak {
@@ -398,9 +385,8 @@ func TestFetchPRHistoryFailsClosed(t *testing.T) {
 		comments int
 		labels   int
 		tweak    tweak
-		is       error // wanted sentinel; nil means any error
+		is       error
 	}{
-		// Viewer, repository, pull request and head identity.
 		{"viewer missing", 2, 2, only("comments", 1, func(r map[string]any) { respData(r)["viewer"] = map[string]any{"login": ""} }), ErrIncomplete},
 		{"viewer null", 2, 2, only("comments", 1, func(r map[string]any) { respData(r)["viewer"] = nil }), ErrIncomplete},
 		{"viewer changes between comment pages", 150, 2, only("comments", 2, func(r map[string]any) { respData(r)["viewer"] = map[string]any{"login": "someone-else"} }), ErrInconsistent},
@@ -422,7 +408,6 @@ func TestFetchPRHistoryFailsClosed(t *testing.T) {
 		{"head moves on label page", 2, 2, pr("labels", 1, func(p map[string]any) { p["headRefOid"] = strings.Repeat("a", 40) }), nil},
 		{"head moves before closing read", 2, 2, pr("final", 1, func(p map[string]any) { p["headRefOid"] = strings.Repeat("a", 40) }), nil},
 
-		// Pagination, truncation and counts.
 		{"hasNextPage missing", 150, 2, conn("comments", 1, "comments", func(c map[string]any) { delete(c["pageInfo"].(map[string]any), "hasNextPage") }), ErrIncomplete},
 		{"pageInfo missing", 2, 2, conn("comments", 1, "comments", func(c map[string]any) { delete(c, "pageInfo") }), ErrIncomplete},
 		{"nodes missing", 2, 2, conn("comments", 1, "comments", func(c map[string]any) { delete(c, "nodes") }), ErrIncomplete},
@@ -461,7 +446,6 @@ func TestFetchPRHistoryFailsClosed(t *testing.T) {
 			c["pageInfo"] = map[string]any{"hasNextPage": true, "endCursor": "o1000"}
 		}), ErrInconsistent},
 
-		// Excessive sizes.
 		{"too many comments", historyMaxComments + 1, 2, nil, ErrIncomplete},
 		{"too many label events", 2, historyMaxLabelEvents + 1, nil, ErrIncomplete},
 		{"comment body too large", 2, 2, setComment(1, "body", hugeBody), ErrIncomplete},
@@ -474,7 +458,6 @@ func TestFetchPRHistoryFailsClosed(t *testing.T) {
 			}
 		}, ErrIncomplete},
 
-		// Comment fields.
 		{"comment id missing", 2, 2, delComment(1, "id"), ErrIncomplete},
 		{"comment id empty", 2, 2, setComment(1, "id", ""), ErrIncomplete},
 		{"comment body missing", 2, 2, delComment(1, "body"), ErrIncomplete},
@@ -492,7 +475,6 @@ func TestFetchPRHistoryFailsClosed(t *testing.T) {
 		{"duplicate comment id", 3, 2, setComment(2, "id", "IC_0"), ErrInconsistent},
 		{"comments out of order", 3, 2, setComment(2, "createdAt", stamp(-9)), ErrInconsistent},
 
-		// Label event fields.
 		{"label event type missing", 2, 2, delLabel(0, "__typename"), ErrIncomplete},
 		{"label event type unknown", 2, 2, setLabel(0, "__typename", "ClosedEvent"), ErrIncomplete},
 		{"label event id missing", 2, 2, delLabel(0, "id"), ErrIncomplete},
@@ -506,7 +488,6 @@ func TestFetchPRHistoryFailsClosed(t *testing.T) {
 		{"duplicate label event id", 3, 3, setLabel(2, "id", "LE_0"), ErrInconsistent},
 		{"label events out of order", 2, 3, setLabel(2, "createdAt", stamp(-9)), ErrInconsistent},
 
-		// Response shape.
 		{"GraphQL errors", 2, 2, only("comments", 1, func(r map[string]any) { r["errors"] = []map[string]any{{"message": "partial"}} }), ErrIncomplete},
 		{"GraphQL errors on closing read", 2, 2, only("final", 1, func(r map[string]any) { r["errors"] = []map[string]any{{"message": "partial"}} }), ErrIncomplete},
 		{"data missing", 2, 2, only("comments", 1, func(r map[string]any) { delete(r, "data") }), ErrIncomplete},
@@ -590,8 +571,6 @@ func TestFetchPRHistoryStopsOnCancellation(t *testing.T) {
 			t.Fatalf("history = %+v, error = %v, calls = %d", h, err, len(f.calls))
 		}
 	})
-	// 250 comments are three pages and 150 label events two, then one closing
-	// read; cancellation must stop the very next call.
 	for _, tc := range []struct {
 		kind  string
 		page  int
@@ -602,7 +581,6 @@ func TestFetchPRHistoryStopsOnCancellation(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			f.tweak = func(kind string, page int, _ map[string]any) {
-				// The response is valid and arrives after cancellation.
 				if kind == tc.kind && page == tc.page {
 					cancel()
 				}

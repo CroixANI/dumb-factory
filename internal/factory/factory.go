@@ -1,10 +1,3 @@
-// Package factory coordinates the bounded pool of worker slots: it discovers
-// workable issues, dispatches them, collects results, applies failure
-// cooldowns, aggregates the single --once batch and runs idle coordination.
-//
-// The package knows nothing about workers, publication, review or release
-// work. Callers inject those as functions and compose them at the root, so
-// delivery and release code can stay independent of this package.
 package factory
 
 import (
@@ -17,27 +10,16 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// WorkResult is the terminal state of one worker.
 type WorkResult int
 
 const (
-	// WorkMerged means the issue's PR was merged.
 	WorkMerged WorkResult = iota
-	// WorkHandoff means automated review reached its round limit and the
-	// Draft PR was handed off to a human as a normal outcome.
 	WorkHandoff
-	// WorkEscalated means a technical failure was escalated to a human. The
-	// open Draft PR claims the issue, so no failure cooldown applies, but a
-	// --once batch still reports it as a failure.
 	WorkEscalated
-	// WorkFailed means the worker failed, including a PR closed without
-	// merge. Continuous mode retries it after a cooldown.
 	WorkFailed
-	// WorkCanceled means shutdown interrupted the attempt.
 	WorkCanceled
 )
 
-// String returns a human-readable name for the result.
 func (r WorkResult) String() string {
 	switch r {
 	case WorkMerged:
@@ -54,26 +36,17 @@ func (r WorkResult) String() string {
 	return fmt.Sprintf("WorkResult(%d)", int(r))
 }
 
-// Failed reports whether r is an operational failure for --once reporting.
 func (r WorkResult) Failed() bool {
 	return r == WorkEscalated || r == WorkFailed
 }
 
-// WorkFunc processes one issue in the given slot and reports its terminal
-// result. It must return promptly once ctx is canceled and must release all
-// per-issue resources (worktree) before returning.
 type WorkFunc func(ctx context.Context, slot int, issue github.Issue) WorkResult
 
-// IdleResult reports one idle reconciliation pass.
 type IdleResult struct {
-	// Changed reports that GitHub state changed (a Feature or Milestone was
-	// closed), so continuous mode re-evaluates work immediately.
 	Changed bool
-	// Failed reports an operational failure (a failed query or write).
-	Failed bool
+	Failed  bool
 }
 
-// Combine merges two results: either side may report a change or a failure.
 func (r IdleResult) Combine(other IdleResult) IdleResult {
 	return IdleResult{
 		Changed: r.Changed || other.Changed,
@@ -81,8 +54,6 @@ func (r IdleResult) Combine(other IdleResult) IdleResult {
 	}
 }
 
-// CombineIdle runs every idle step in order while ctx is live and merges
-// their results.
 func CombineIdle(steps ...func(context.Context) IdleResult) func(context.Context) IdleResult {
 	return func(ctx context.Context) IdleResult {
 		var res IdleResult
@@ -96,47 +67,29 @@ func CombineIdle(steps ...func(context.Context) IdleResult) func(context.Context
 	}
 }
 
-// Report aggregates the single --once batch.
 type Report struct {
 	DiscoveryFailed bool
 	Dispatched      int
 	Succeeded       int
 	Failed          int
 	IdleFailed      bool
-	// QuotaExhausted lists providers that reached their quota in the batch
-	// as provider@reset. A quota failure always fails the batch.
-	QuotaExhausted []string
+	QuotaExhausted  []string
 }
 
-// AnyFailed reports whether the batch had an operational failure.
 func (r *Report) AnyFailed() bool {
 	return r.DiscoveryFailed || r.Failed > 0 || r.IdleFailed || len(r.QuotaExhausted) > 0
 }
 
-// Result is the outcome of Pool.Run. The caller maps it to output and an
-// exit code.
 type Result struct {
-	// Report is present only for a normally completed single batch.
 	Report *Report
-	// Failed reports that a --once batch had an operational failure: failed
-	// discovery, a failed or escalated worker, or failed idle reconciliation.
 	Failed bool
 }
 
-// Gate lets an external policy suspend dispatch and report quota exhaustion.
-// DispatchReady may also run on the mailbox goroutine. Neither method may block. A nil
-// Gate never suspends dispatch and reports no exhaustion.
 type Gate interface {
-	// DispatchReady reports whether new issues may be dispatched. While it is
-	// not, it returns a channel closed on the next change and the time of the
-	// next attempt (zero when unknown).
 	DispatchReady() (ready bool, changed <-chan struct{}, next time.Time)
-	// ExhaustedProviders lists the providers that reached their quota in a
-	// --once batch, as provider@reset.
 	ExhaustedProviders() []string
 }
 
-// workerDone is sent by a worker goroutine to the coordinator when it exits.
 type workerDone struct {
 	public      bool
 	reopenCount int
@@ -145,41 +98,22 @@ type workerDone struct {
 	result      WorkResult
 }
 
-// Pool coordinates discovery, cooldowns and worker completion. The resume
-// mailbox shares the slot and issue registry with discovery and idle work.
-// Set the fields before Run and do not change them afterwards.
 type Pool struct {
-	// HoldFailedIssues excludes failed issue numbers from discovery until restart.
 	HoldFailedIssues bool
-	// Merged holds reopen counts at dispatch for issues merged in this run.
-	// Run writes it on the coordinator goroutine; FetchIssues may read it on
-	// the same goroutine. It may be nil.
-	Merged map[int]int
-	// Slots is the number of worker slots; values below one mean one.
-	Slots  int
-	Poll   time.Duration
-	Once   bool
-	Logger *slog.Logger
-	// FetchClaims and FetchIssues query GitHub. They receive the Run
-	// context so shutdown cancels a pending query.
-	FetchClaims func(ctx context.Context) (map[int]string, error)
-	FetchIssues func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error)
-	Work        WorkFunc
-	// OnIdle, when non-nil, runs idle-time reconciliation while no worker is
-	// active and no new issue was dispatched. When it changed GitHub state the
-	// coordinator re-evaluates immediately. A failure only affects the --once
-	// result; continuous mode relies on the reconciler's own cooldowns.
-	OnIdle func(ctx context.Context) IdleResult
-	// Now returns the current time; defaults to time.Now.
-	Now func() time.Time
-	// Gate, when non-nil, suspends dispatch while the coder provider is
-	// paused (continuous mode) and reports quota exhaustion under Once.
-	Gate Gate
-	// Resume enables explicit admissions in continuous mode.
-	Resume *ResumeOptions
+	Merged           map[int]int
+	Slots            int
+	Poll             time.Duration
+	Once             bool
+	Logger           *slog.Logger
+	FetchClaims      func(ctx context.Context) (map[int]string, error)
+	FetchIssues      func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error)
+	Work             WorkFunc
+	OnIdle           func(ctx context.Context) IdleResult
+	Now              func() time.Time
+	Gate             Gate
+	Resume           *ResumeOptions
 }
 
-// dispatchReady consults the gate, treating a nil gate as always ready.
 func (p *Pool) dispatchReady() (bool, <-chan struct{}, time.Time) {
 	if p.Gate == nil {
 		return true, nil, time.Time{}
@@ -187,7 +121,6 @@ func (p *Pool) dispatchReady() (bool, <-chan struct{}, time.Time) {
 	return p.Gate.DispatchReady()
 }
 
-// exhaustedProviders consults the gate, treating a nil gate as empty.
 func (p *Pool) exhaustedProviders() []string {
 	if p.Gate == nil {
 		return nil
@@ -195,13 +128,6 @@ func (p *Pool) exhaustedProviders() []string {
 	return p.Gate.ExhaustedProviders()
 }
 
-// Run executes the coordinator loop until ctx is canceled (or, under Once,
-// until the single batch finishes). It always waits for every dispatched
-// worker to return before returning itself. Under Once it aggregates the
-// batch and returns the final report only after idle reconciliation, so
-// the caller's exit log is always the last pool message. The batch retains
-// completed failures even when shutdown happens before the pool receives
-// them.
 func (p *Pool) Run(ctx context.Context) Result {
 	logger := p.Logger
 	if logger == nil {
@@ -221,18 +147,16 @@ func (p *Pool) Run(ctx context.Context) Result {
 	doneCh := make(chan workerDone, slots)
 	resumeDone := p.startResume(ctx, logger, claims, doneCh)
 
-	batchDone := false // under once: the single batch was already attempted
+	batchDone := false
 	ctxDone := ctx.Done()
 	var report Report
-	dispatchPaused := false // the last loop found the coder provider paused
+	dispatchPaused := false
 
 	finish := func(d workerDone) {
 		if d.result == WorkMerged && p.Merged != nil {
 			p.Merged[d.issue] = d.reopenCount
 		}
 		claims.release(d.issue, d.slot)
-		// Escalated issues keep an open Draft PR that claims them, so only
-		// plain failures cool down. Under once nothing is ever retried.
 		if d.result == WorkFailed && !p.Once && (p.HoldFailedIssues || d.public) {
 			cooldowns[d.issue] = time.Time{}
 			logger.Warn("issue held after failure until restart", "slot", d.slot, "issue", d.issue)
@@ -264,7 +188,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 
 	for {
-		// Apply completions before retrying discovery or considering idle work.
 		select {
 		case d := <-doneCh:
 			finish(d)
@@ -273,9 +196,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 		}
 		stopping := ctx.Err() != nil
 		if stopping {
-			// Join admission before deciding that the pool has drained. A
-			// reservation already past its cancellation check can still add
-			// a worker while the mailbox is shutting down.
 			if resumeDone != nil {
 				<-resumeDone
 				resumeDone = nil
@@ -285,15 +205,10 @@ func (p *Pool) Run(ctx context.Context) Result {
 			}
 		}
 		if p.Once && batchDone && claims.count() == 0 {
-			// The dispatched batch drained: reconcile once before exiting.
 			report.IdleFailed = p.idle(ctx, claims).Failed
 			return result()
 		}
 
-		// While the coder provider is paused, neither discovery nor idle work
-		// runs: the coordinator sleeps until a worker finishes, the pause
-		// changes, the next attempt is due or shutdown. Active workers keep
-		// their slots and keep monitoring their PRs.
 		var pauseChanged <-chan struct{}
 		var pauseUntil time.Time
 		paused := false
@@ -314,7 +229,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 			dispatchPaused = paused
 		}
 
-		// waitPoll reports whether to wake up after poll to try dispatching.
 		waitPoll := false
 		if !stopping && !batchDone && !paused && claims.count() < slots {
 			dispatched, ok := p.dispatch(ctx, logger, now(), claims, cooldowns, doneCh)
@@ -325,7 +239,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 					report.DiscoveryFailed = true
 				}
 				if dispatched == 0 {
-					// Idle reconciliation runs only after successful discovery.
 					if ok {
 						logger.Info("no workable open issues (--once)")
 						report.IdleFailed = p.idle(ctx, claims).Failed
@@ -334,8 +247,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 				}
 				continue
 			}
-			// Retry immediately if slots are still free and work was found;
-			// otherwise wait for the next poll tick or a finished worker.
 			if dispatched > 0 && claims.count() < slots {
 				continue
 			}
@@ -343,7 +254,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 			if dispatched == 0 && ok {
 				logger.Info("no workable open issues", "active", claims.count(), "wait", p.Poll.String())
 				if claims.count() == 0 && p.idle(ctx, claims).Changed {
-					// Lifecycle work changed GitHub state: re-evaluate now.
 					continue
 				}
 			}
@@ -366,8 +276,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 		case <-tick:
 		case <-ctxDone:
 			logger.Info("shutdown requested; waiting for active workers", "active", claims.count())
-			// Workers share ctx and are already canceled; stop selecting on
-			// the closed channel and keep draining doneCh until all exit.
 			ctxDone = nil
 		}
 		if timer != nil {
@@ -376,8 +284,6 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 }
 
-// idle invokes OnIdle when set and ctx is still live and returns its result.
-// It must only be called with zero active workers.
 func (p *Pool) idle(ctx context.Context, slots *slotClaims) IdleResult {
 	if p.OnIdle == nil || ctx.Err() != nil || !slots.startIdle() {
 		return IdleResult{}
@@ -386,10 +292,6 @@ func (p *Pool) idle(ctx context.Context, slots *slotClaims) IdleResult {
 	return p.OnIdle(ctx)
 }
 
-// dispatch fetches open-PR claims and workable issues once and starts up to
-// the number of free slots workers. It returns how many workers were started
-// and whether the GitHub fetches succeeded. Once ctx is canceled (including
-// during a fetch) it starts no worker and reports no successful discovery.
 func (p *Pool) dispatch(
 	ctx context.Context,
 	logger *slog.Logger,
@@ -409,7 +311,6 @@ func (p *Pool) dispatch(
 		return 0, false
 	}
 	if err != nil {
-		// Never dispatch without claim info: it could duplicate an open PR.
 		p.logFetchFailure(logger, "open PR claim fetch failed", err)
 		return 0, false
 	}
@@ -480,9 +381,6 @@ func (p *Pool) dispatch(
 	return started, true
 }
 
-// logFetchFailure logs a failed discovery fetch. Only continuous mode schedules
-// a retry after the poll interval, so only it announces a backoff; --once
-// never retries and must not promise one.
 func (p *Pool) logFetchFailure(logger *slog.Logger, msg string, err error) {
 	if p.Once {
 		logger.Error(msg+" (--once); not retrying", "err", err)

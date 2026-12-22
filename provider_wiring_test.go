@@ -13,7 +13,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// syncBuffer is a goroutine-safe log sink.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -38,7 +37,6 @@ func capturePool(p *factory.Pool) (*syncBuffer, *slog.Logger) {
 	return buf, logger
 }
 
-// indexOf returns the index of the first line containing s, or -1.
 func indexOf(lines []string, s string) int {
 	for i, l := range lines {
 		if strings.Contains(l, s) {
@@ -48,8 +46,6 @@ func indexOf(lines []string, s string) int {
 	return -1
 }
 
-// TestOnceExitLoggedAfterIdle checks that under --once the exit message is
-// logged exactly once, after idle reconciliation, as the last pool message.
 func TestOnceExitLoggedAfterIdle(t *testing.T) {
 	for name, issues := range map[string][]int{"no issues": nil, "after batch": {1}} {
 		t.Run(name, func(t *testing.T) {

@@ -11,7 +11,6 @@ import (
 	"time"
 )
 
-// testSHA is a well-formed commit id returned by fake gh.
 const testSHA = "0123456789abcdef0123456789abcdef01234567"
 
 func hasArgs(args []string, want ...string) bool {
@@ -176,8 +175,6 @@ func TestPRSnapshotPassesContextToGH(t *testing.T) {
 	}
 }
 
-// TestFetchPRSnapshotCancelsStalledQuery checks that canceling the context
-// releases a stalled gh query with a cancellation error.
 func TestFetchPRSnapshotCancelsStalledQuery(t *testing.T) {
 	started := make(chan struct{})
 	c := NewClient(func(ctx context.Context, _ ...string) (string, error) {
@@ -204,8 +201,6 @@ func TestFetchPRSnapshotCancelsStalledQuery(t *testing.T) {
 	}
 }
 
-// TestPRSnapshotIndependentClients runs clients with separate fakes in
-// parallel; under -race each must see only its own responses and calls.
 func TestPRSnapshotIndependentClients(t *testing.T) {
 	const workers = 8
 	var wg sync.WaitGroup

@@ -31,8 +31,6 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 	reviewGit(t, dir, "rm", "private.md")
 	reviewGit(t, dir, "commit", "-qm", "remove obsolete file")
 	a := acpFixture(t, dir)
-	// Advance main independently. Its new tip has the head's tree, so
-	// comparing the two tips instead of the merge base would find no change.
 	base, err := hostcmd.Git(context.Background(), dir, "commit-tree", "HEAD^{tree}", "-p", reviewBaseRef, "-m", "independent base")
 	if err != nil {
 		t.Fatal(err)
@@ -53,8 +51,6 @@ func TestACPPreparesPinnedLargeChange(t *testing.T) {
 	if len(prepared.prompt) > maxACPAssignment || strings.Contains(prepared.prompt, baselineTail) || strings.Contains(prepared.prompt, "extra context") {
 		t.Fatal("unexpected assignment content")
 	}
-	// Every file including the tail defect and both sides of the cross-file
-	// defect has its own obligation, independent of the size of values.csv.
 	for name, kind := range map[string]string{"values.csv": "A", "load.go": "A", "interval.go": "A", "window.go": "A", "sample.txt": "M", "private.md": "D"} {
 		if got := i.required[acp.Read{From: i.mergeBase, To: i.head, Path: name}]; got != kind {
 			t.Fatalf("%s status %q", name, got)
@@ -111,8 +107,6 @@ func TestACPRejectsUnverifiableAssignment(t *testing.T) {
 				reviewGit(t, dir, "commit", "-qm", "unsafe change")
 			}
 			if tc == "symlink document" {
-				// Pin a symlink already present at the merge base so only document
-				// validation, not changed-file validation, encounters the link.
 				reviewGit(t, dir, "config", "core.symlinks", "false")
 				blob, err := hostcmd.Git(context.Background(), dir, "rev-parse", "HEAD:AGENTS.md")
 				if err != nil {

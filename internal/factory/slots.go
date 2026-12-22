@@ -2,9 +2,6 @@ package factory
 
 import "sync"
 
-// slotClaims is shared by ordinary dispatch, idle work and resume admission.
-// A claimed issue has exactly one occupied worker slot. Idle work reserves
-// the pool as a whole because it can run repairs or wait on archive PRs.
 type slotClaims struct {
 	mu     sync.Mutex
 	issues map[int]int
@@ -30,8 +27,6 @@ func (s *slotClaims) excluded() map[int]bool {
 	return exclude
 }
 
-// available returns a free slot for issue, or zero. Issue zero checks only
-// capacity. The caller holds mu through reserve.
 func (s *slotClaims) available(issue int) int {
 	if s.idle || s.issues[issue] != 0 {
 		return 0

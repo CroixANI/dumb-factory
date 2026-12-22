@@ -10,15 +10,11 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// mergeMonitor uses a fresh worktree for conflicts because resume has already
-// released its temporary branch checkout.
 func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, writes prWrites) *mergeMonitor {
 	d := p.d
 	b := p.auth.binding()
-	// Verified Ready establishes the factory head. Keep the existing budget.
 	*p.state = prRepairState{repairs: p.state.repairs, expectedHead: result.Target.Head}
 	repair := *d.repair
-	// This repair belongs to the resumed slot even if its trace was unavailable.
 	repair.tele = nil
 	repair.attributed = true
 	repair.issueNumber = b.issue
@@ -65,9 +61,6 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 			}
 			switch {
 			case errors.Is(err, github.ErrUnverifiedClaim):
-				// The claim lookup can lose the open issue after seeing the
-				// PR in the open listing. Check for a merge or close before
-				// deciding that this is an ownership loss.
 				fresh, readErr := repair.snapshot(ctx, d.cfg.Repo, b.url)
 				if ctx.Err() != nil {
 					return conflictAction{stop: true, outcome: monitorCanceled}
@@ -86,8 +79,6 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 				logger.Warn("resumed PR no longer has the verified issue claim")
 				return conflictAction{stop: true, outcome: monitorEscalated}
 			case err != nil:
-				// A missing PR in the open listing can mean merge or close.
-				// The next snapshot checks the actual terminal state.
 				logger.Warn("resumed PR claim check inconclusive; retrying merge status")
 				return conflictAction{}
 			}

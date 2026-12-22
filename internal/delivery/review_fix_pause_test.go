@@ -15,20 +15,14 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// fixPauseEnv drives a review loop whose review requests changes in round 1
-// and whose fix coder is scripted per call. The fix writes its partial edits
-// to a file in the shared worktree so tests can see whether anything
-// discarded them, and local checkout verification fails while they exist,
-// like git.VerifyCheckout on a dirty tree.
 type fixPauseEnv struct {
 	loop    *reviewLoop
 	rev     *fakeReviewer
 	gh      *fakeGH
 	coder   *scriptedCoder
 	partial string
-	// human, when set, is the head a person pushed to the PR.
-	human atomic.Value
-	waits int
+	human   atomic.Value
+	waits   int
 }
 
 func newFixPauseEnv(t *testing.T, step func(e *fixPauseEnv, n int) (*runner.CoderResult, error)) *fixPauseEnv {
@@ -57,7 +51,6 @@ func newFixPauseEnv(t *testing.T, step func(e *fixPauseEnv, n int) (*runner.Code
 	return e
 }
 
-// interrupted leaves partial edits in the worktree and reports a quota.
 func (e *fixPauseEnv) interrupted(t *testing.T) (*runner.CoderResult, error) {
 	t.Helper()
 	if err := os.WriteFile(e.partial, []byte("package x\n"), 0o600); err != nil {
@@ -66,7 +59,6 @@ func (e *fixPauseEnv) interrupted(t *testing.T) (*runner.CoderResult, error) {
 	return nil, quotaErr(time.Time{})
 }
 
-// retained asserts that the partial edits survived the pause.
 func (e *fixPauseEnv) retained(t *testing.T) {
 	t.Helper()
 	if _, err := os.Stat(e.partial); err != nil {
@@ -78,11 +70,6 @@ func fixDone() (*runner.CoderResult, error) {
 	return &runner.CoderResult{Status: "success", Branch: strPtr("feat/issue-7-x")}, nil
 }
 
-// TestReviewLoopFixPauseRetainsEditsAndNeverRepeatsWrites checks the paused
-// review fix: the partial edits stay in place and the clean-checkout check
-// does not run on them during the pause, the round and the single review
-// comment are kept, the fix is pushed exactly once, and a PR change at
-// either revalidation point or before the push stops every further write.
 func TestReviewLoopFixPauseRetainsEditsAndNeverRepeatsWrites(t *testing.T) {
 	humanHead := strings.Repeat("f", 40)
 
@@ -92,7 +79,7 @@ func TestReviewLoopFixPauseRetainsEditsAndNeverRepeatsWrites(t *testing.T) {
 				return e.interrupted(t)
 			}
 			e.retained(t)
-			if err := os.Remove(e.partial); err != nil { // the resumed coder commits them
+			if err := os.Remove(e.partial); err != nil {
 				t.Error(err)
 			}
 			return fixDone()
@@ -113,7 +100,7 @@ func TestReviewLoopFixPauseRetainsEditsAndNeverRepeatsWrites(t *testing.T) {
 			switch n {
 			case 1:
 				return e.interrupted(t)
-			case 2: // another slot's quota failure keeps the provider paused
+			case 2:
 				e.retained(t)
 				return nil, skipped("claude", nil)
 			}
@@ -136,7 +123,6 @@ func TestReviewLoopFixPauseRetainsEditsAndNeverRepeatsWrites(t *testing.T) {
 		if len(e.gh.pushes) != 0 || e.gh.readies != 0 || len(e.gh.labels) != 1 || e.rev.calls != 1 {
 			t.Fatalf("pushes=%v readies=%d labels=%v reviews=%d", e.gh.pushes, e.gh.readies, e.gh.labels, e.rev.calls)
 		}
-		// One review comment and one escalation note: nothing repeated.
 		if len(e.gh.comments) != 2 || !strings.Contains(e.gh.comments[0], "**Verdict:**") || !strings.Contains(e.gh.comments[1], "paused for a provider usage limit") {
 			t.Fatalf("comments = %q", e.gh.comments)
 		}
@@ -148,7 +134,7 @@ func TestReviewLoopFixPauseRetainsEditsAndNeverRepeatsWrites(t *testing.T) {
 				return e.interrupted(t)
 			}
 			e.retained(t)
-			e.human.Store(humanHead) // a person pushes while the coder works
+			e.human.Store(humanHead)
 			return fixDone()
 		})
 		if got := e.loop.run(context.Background()); got != reviewEscalated {
@@ -164,9 +150,6 @@ func TestReviewLoopFixPauseRetainsEditsAndNeverRepeatsWrites(t *testing.T) {
 	})
 }
 
-// TestReviewLoopFixResumeNoteOnlyAfterInterruption checks that a fix call
-// skipped before it started is repeated with the original prompt, and that
-// every attempt after a real interruption continues the retained work.
 func TestReviewLoopFixResumeNoteOnlyAfterInterruption(t *testing.T) {
 	e := newFixPauseEnv(t, func(e *fixPauseEnv, n int) (*runner.CoderResult, error) {
 		switch n {
@@ -197,9 +180,6 @@ func TestReviewLoopFixResumeNoteOnlyAfterInterruption(t *testing.T) {
 	}
 }
 
-// TestReviewLoopWiringFollowsPauseMode checks how a worker builds its review
-// loop: continuous mode waits for the shared pause on the coder's provider
-// and gates both harness roles, while --once and a missing gate never wait.
 func TestReviewLoopWiringFollowsPauseMode(t *testing.T) {
 	cfg := &config.Config{
 		Repo:     "o/r",

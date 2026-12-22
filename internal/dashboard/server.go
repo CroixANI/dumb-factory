@@ -16,38 +16,22 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// StatusPath is the read-only JSON status endpoint of the live dashboard.
 const StatusPath = "/api/status"
 
-// DefaultRefreshInterval is how often the live page polls StatusPath.
 const DefaultRefreshInterval = 5 * time.Second
 
-// readHeaderTimeout bounds slow clients that never finish their headers.
 const readHeaderTimeout = 10 * time.Second
 
-// contentSecurityPolicy keeps the served page offline: it may run only its
-// own inline script and styles and talk only to this server.
 const contentSecurityPolicy = "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
-// ServerOptions configures a live dashboard Server.
 type ServerOptions struct {
-	// Repository is the normalized owner/repo shown on the page.
-	Repository string
-	// Slots is the configured slot capacity.
-	Slots int
-	// HistoryLimit bounds the finished runs shown and returned by the API
-	// (DefaultHistoryLimit by default).
-	HistoryLimit int
-	// RefreshInterval is how often the page polls for changes
-	// (DefaultRefreshInterval when zero or negative).
+	Repository      string
+	Slots           int
+	HistoryLimit    int
 	RefreshInterval time.Duration
-	// Warn receives render and serve failures. Nil discards them.
-	Warn func(error)
+	Warn            func(error)
 }
 
-// ProviderStatus is the sanitized provider availability returned by the
-// status API. Status is "paused", "probing" or "recovered"; an expired
-// NextAttempt never turns a paused provider into a recovered one.
 type ProviderStatus struct {
 	Provider    string     `json:"provider"`
 	Status      string     `json:"status"`
@@ -58,12 +42,8 @@ type ProviderStatus struct {
 	Slots       []int      `json:"slots"`
 }
 
-// Status is the JSON document served at StatusPath. Runs carry log file
-// paths only, never transcript content. Metric totals are null when no
-// sample was measured, distinguishing unknown values from measured zeros.
 type Status struct {
-	Repository string `json:"repository"`
-	// Version increases whenever the snapshot or provider state changes.
+	Repository  string                `json:"repository"`
 	Version     uint64                `json:"version"`
 	GeneratedAt *time.Time            `json:"generated_at,omitempty"`
 	Slots       int                   `json:"slots"`
@@ -74,29 +54,21 @@ type Status struct {
 	Providers   []ProviderStatus      `json:"providers"`
 }
 
-// liveState is one immutable, pre-rendered view. Readers load it atomically
-// and never observe a partial update.
 type liveState struct {
 	version uint64
 	html    []byte
 	status  []byte
 }
 
-// Server serves the live dashboard at "/" and the read-only status API at
-// StatusPath from immutable snapshots. Publish matches
-// store.WriterOptions.OnSnapshot. The server binds no port until Start is
-// called with an explicit address.
 type Server struct {
 	opts ServerOptions
 
-	// mu serializes updates; readers use state only.
 	mu        sync.Mutex
 	snap      *store.Snapshot
 	providers []ProviderPause
 	version   uint64
 	state     atomic.Pointer[liveState]
 
-	// wrap, if set, wraps the handler installed by Start (tests only).
 	wrap func(http.Handler) http.Handler
 
 	srvMu   sync.Mutex
@@ -106,8 +78,6 @@ type Server struct {
 	stopped bool
 }
 
-// NewServer returns a live dashboard showing an empty snapshot until the
-// first Publish.
 func NewServer(opts ServerOptions) *Server {
 	if opts.HistoryLimit <= 0 {
 		opts.HistoryLimit = DefaultHistoryLimit
@@ -122,8 +92,6 @@ func NewServer(opts ServerOptions) *Server {
 	return s
 }
 
-// Publish replaces the served snapshot. Snapshots published by the
-// telemetry writer are immutable and are not copied.
 func (s *Server) Publish(snap *store.Snapshot) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -131,9 +99,6 @@ func (s *Server) Publish(snap *store.Snapshot) {
 	s.rebuildLocked()
 }
 
-// SetProviders replaces the provider availability notices. A deadline
-// change shows up as a new NextAttempt; recovery is shown only when a notice
-// reports Paused false.
 func (s *Server) SetProviders(p []ProviderPause) {
 	cp := copyProviders(p)
 	s.mu.Lock()
@@ -142,11 +107,8 @@ func (s *Server) SetProviders(p []ProviderPause) {
 	s.rebuildLocked()
 }
 
-// Version reports the version of the currently served state.
 func (s *Server) Version() uint64 { return s.state.Load().version }
 
-// rebuildLocked renders a new immutable state. On a render failure the
-// previous state stays served.
 func (s *Server) rebuildLocked() {
 	s.version++
 	st, err := s.render(s.version)
@@ -226,8 +188,6 @@ func timePtr(t time.Time) *time.Time {
 	return &u
 }
 
-// Handler returns the read-only HTTP handler. It accepts GET and HEAD on
-// "/" and StatusPath only.
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(s.serveHTTP)
 }
@@ -264,9 +224,6 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// Start binds addr and serves the dashboard in the background until
-// Shutdown. The address must be explicit; a bind failure is returned and
-// leaves nothing listening.
 func (s *Server) Start(addr string) error {
 	if addr == "" {
 		return errors.New("dashboard listen: an explicit address is required")
@@ -298,16 +255,12 @@ func (s *Server) Start(addr string) error {
 	return nil
 }
 
-// Addr returns the bound address, or nil before Start.
 func (s *Server) Addr() net.Addr {
 	s.srvMu.Lock()
 	defer s.srvMu.Unlock()
 	return s.addr
 }
 
-// Shutdown stops accepting connections, waits for in-flight requests until
-// ctx ends and returns after the serve loop has exited. It is a no-op when
-// the server never started and may be called more than once.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.srvMu.Lock()
 	s.stopped = true

@@ -13,7 +13,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// manualTicker is a heartbeat ticker driven by the test.
 type manualTicker struct{ ch chan time.Time }
 
 func newManualTicker() *manualTicker { return &manualTicker{ch: make(chan time.Time, 8)} }
@@ -21,7 +20,6 @@ func newManualTicker() *manualTicker { return &manualTicker{ch: make(chan time.T
 func (m *manualTicker) C() <-chan time.Time { return m.ch }
 func (m *manualTicker) Stop()               {}
 
-// teleEnv is the process telemetry over a private state root.
 type teleEnv struct {
 	t      *testing.T
 	root   string
@@ -35,8 +33,6 @@ func stateRootFunc(root string) func() (string, error) {
 	return func() (string, error) { return root, nil }
 }
 
-// startTeleEnvAt starts telemetry for o/r with slots capacity under root. The
-// returned environment closes the writer on cleanup.
 func startTeleEnvAt(t *testing.T, root string, slots int, now func() time.Time) *teleEnv {
 	t.Helper()
 	if now == nil {
@@ -61,7 +57,6 @@ func (e *teleEnv) store() *store.Store {
 	return st
 }
 
-// runs closes telemetry and returns every stored run, oldest first.
 func (e *teleEnv) runs() []store.RunSummary {
 	e.t.Helper()
 	e.tele.close(5 * time.Second)
@@ -83,8 +78,6 @@ func runForIssue(t *testing.T, runs []store.RunSummary, issue int) store.RunSumm
 	return store.RunSummary{}
 }
 
-// beginIssueRun records the start of an issue run through the writer the
-// process shares with delivery.
 func (e *teleEnv) beginIssueRun(slot, issue int) store.RunSummary {
 	e.t.Helper()
 	sum, err := e.tele.w.Begin(store.RunSummary{
@@ -101,7 +94,6 @@ func (e *teleEnv) beginIssueRun(slot, issue int) store.RunSummary {
 	return sum
 }
 
-// finishRun records the terminal state of sum.
 func (e *teleEnv) finishRun(sum store.RunSummary, status store.Status, stage store.Stage) {
 	e.t.Helper()
 	now := e.tele.w.Now()
@@ -115,10 +107,6 @@ func (e *teleEnv) finishRun(sum store.RunSummary, status store.Status, stage sto
 	}
 }
 
-// TestStartTelemetryReportsRecovery checks that startup reports runs left
-// unfinished by an earlier process and history files it could not read,
-// settles them as interrupted without counting twice, keeps a stored provider
-// pause as history only and starts with idle slots.
 func TestStartTelemetryReportsRecovery(t *testing.T) {
 	root := t.TempDir()
 	st, err := store.Open(root, "o", "r")
@@ -179,7 +167,6 @@ func TestStartTelemetryReportsRecovery(t *testing.T) {
 		t.Errorf("startup state = %+v; want two idle slots, no restored work", state)
 	}
 
-	// The retry of issue 7 is a new run beside the interrupted one.
 	env.finishRun(env.beginIssueRun(1, 7), store.StatusSucceeded, store.StageCompleted)
 	runs := env.runs()
 	var interrupted, succeeded int
@@ -202,9 +189,6 @@ func TestStartTelemetryReportsRecovery(t *testing.T) {
 	}
 }
 
-// TestStartTelemetryFailureDisablesRecording checks that an unusable state
-// directory only logs a warning and leaves a nil handle that delivery and
-// shutdown accept.
 func TestStartTelemetryFailureDisablesRecording(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "state-root-is-a-file")
 	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
@@ -224,7 +208,6 @@ func TestStartTelemetryFailureDisablesRecording(t *testing.T) {
 			if !strings.Contains(logText(logs), "telemetry disabled") {
 				t.Errorf("no warning logged:\n%s", logText(logs))
 			}
-			// A nil handle gives delivery no recorder and closes harmlessly.
 			if tele.recorder() != nil {
 				t.Error("nil telemetry returned a recorder")
 			}

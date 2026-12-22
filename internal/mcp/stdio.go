@@ -1,4 +1,3 @@
-// Package mcp serves the per-attempt submission tool over stdio.
 package mcp
 
 import (
@@ -17,9 +16,6 @@ import (
 
 const maxFrame = 1 << 20
 
-// Serve handles a single child session. publish must be bound to the host's
-// attempt and return nil only after exclusive publication. The caller owns the
-// streams and reports returned transport errors on stderr.
 func Serve(in io.Reader, out io.Writer, role string, publish func(runner.Submission) error) error {
 	tool, err := runner.SubmissionToolForRole(role)
 	if err != nil {

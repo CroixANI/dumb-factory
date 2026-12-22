@@ -12,18 +12,11 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// These tests run the real ResumeStep (local Git, fake harnesses) with the real
-// evidence authorizer (real GitHub client on a fake gh, real record store) as
-// its revalidation, and change the pull request while the step runs.
-
-// newAuthStep wires the authorizer into the #116 fix step of the step fixture
-// and takes the initial authorization.
 func newAuthStep(t *testing.T) (*resumeStepFixture, *authEnv) {
 	t.Helper()
 	return newAuthStepWith(t, func(in ResumeInput) ResumeInput { return in })
 }
 
-// newAuthStepWith is newAuthStep for a legacy history that tweak changes.
 func newAuthStepWith(t *testing.T, tweak func(ResumeInput) ResumeInput) (*resumeStepFixture, *authEnv) {
 	t.Helper()
 	f := newResumeStepFixture(t)
@@ -62,8 +55,6 @@ func TestResumeStepWithEvidenceAuthorizerFixesLegacy116(t *testing.T) {
 	if res.Action != ResumeActionFix || res.Round != 1 || res.FixSHA == "" {
 		t.Fatalf("result = %+v", res)
 	}
-	// The authorization and the three revalidations of the step each read the
-	// whole evidence again.
 	if got := e.gh.count("history"); got != 4 || e.gh.count("closing") != 4 {
 		t.Errorf("history reads = %d, closing reads = %d, want 4 each", got, e.gh.count("closing"))
 	}
@@ -72,9 +63,7 @@ func TestResumeStepWithEvidenceAuthorizerFixesLegacy116(t *testing.T) {
 
 func TestResumeStepRefusesEvidenceThatChangedAfterTheStart(t *testing.T) {
 	for name, tc := range map[string]struct {
-		change func(*authGH)
-		// at is where the pull request changes: after the intent was saved, or
-		// while the Developer works.
+		change    func(*authGH)
 		duringFix bool
 	}{
 		"a hold label after the intent": {func(g *authGH) { g.labels = append(g.labels, needsHumanReviewLabel) }, false},
@@ -131,7 +120,7 @@ func TestResumeStepQuotaWaitRevalidatesChangedEvidence(t *testing.T) {
 	})
 	f.step.WaitProvider = func(ctx context.Context, _ string) error {
 		f.waits++
-		e.gh.set(func(g *authGH) { g.draft = false }) // somebody promoted the Draft during the pause
+		e.gh.set(func(g *authGH) { g.draft = false })
 		return ctx.Err()
 	}
 	res := f.run(context.Background())
@@ -205,7 +194,6 @@ func TestResumeStepQuotaWaitRetriesTransientReadsOnly(t *testing.T) {
 		res := f.run(context.Background())
 		wantOutcome(t, res, ResumeStepRefused, ResumeStepUnauthorized)
 		wantAuthRefusal(t, res.Err, ResumeRefusedEvidence)
-		// Exactly maxUnreadable failed reads after the wait, then the refusal.
 		if got := e.gh.count("history") - before; got != 4 {
 			t.Errorf("history reads after the wait = %d, want 4", got)
 		}
@@ -220,8 +208,6 @@ func TestResumeStepCancelsDuringRevalidation(t *testing.T) {
 	commitingCoder(t, f)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// The history read of the second revalidation, right before the dispatch
-	// (the authorization and the first revalidation read it before).
 	e.gh.hook = func(kind string, n int) {
 		if kind == "history" && n == 3 {
 			cancel()
@@ -238,18 +224,12 @@ func TestResumeStepCancelsDuringRevalidation(t *testing.T) {
 	f.assertNothingPublished()
 }
 
-// TestResumeStepRefusesLateChangesDuringTheLongReads changes the pull request
-// during the long reads of a revalidation. The closing read settles the state
-// after them, so none of it can start the Developer.
 func TestResumeStepRefusesLateChangesDuringTheLongReads(t *testing.T) {
-	// The authorization is the first read of each kind; the revalidation before
-	// the intent the second and the one before the dispatch the third.
 	for name, tc := range map[string]struct {
 		during string
 		n      int
 		change func(*authGH)
 		code   ResumeRefusalCode
-		// intent is whether the step saved its intent before the refusal.
 		intent bool
 	}{
 		"a competitor claims during the history, before the intent":       {"history", 2, func(g *authGH) { g.contenders = []int{117} }, ResumeRefusedClaim, false},
@@ -281,11 +261,6 @@ func TestResumeStepRefusesLateChangesDuringTheLongReads(t *testing.T) {
 	}
 }
 
-// TestResumeStepRefusesAnEditOfAnOlderCommentOfAnotherAuthor runs the #116 fix
-// with an older comment of a person in the history. The handoff proof refuses an
-// edit of any earlier comment made after the escalation, so an edit that lands
-// before the pre-dispatch closing read, with the counts and IDs unchanged, must
-// stop the Developer; an edit from before the escalation does not.
 func TestResumeStepRefusesAnEditOfAnOlderCommentOfAnotherAuthor(t *testing.T) {
 	withPerson := func(in ResumeInput) ResumeInput {
 		person := legacyComment(0, handoffMe, "looks fine so far")
@@ -295,8 +270,6 @@ func TestResumeStepRefusesAnEditOfAnOlderCommentOfAnotherAuthor(t *testing.T) {
 	t.Run("edited after the escalation", func(t *testing.T) {
 		f, e := newAuthStepWith(t, withPerson)
 		commitingCoder(t, f)
-		// The authorization is the first closing read, the revalidation before
-		// the intent the second and the one before the dispatch the third.
 		e.gh.hook = func(kind string, n int) {
 			if kind == "closing" && n == 3 {
 				e.gh.set(editedPerson)

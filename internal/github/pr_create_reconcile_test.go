@@ -12,7 +12,6 @@ const reconcileSHA = "0123456789abcdef0123456789abcdef01234567"
 
 var reconcileStart = time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
 
-// reconcileNode renders one candidate; each key of drop is removed from it.
 func reconcileNode(created time.Time, drop ...string) string {
 	fields := map[string]string{
 		"number": "16", "url": `"` + createdURL + `"`, "state": `"OPEN"`, "title": `"feat: x"`,

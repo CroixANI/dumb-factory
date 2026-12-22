@@ -11,19 +11,10 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// TestTwoSlotReviewLoopsDuringFixPause runs two complete review loops in two
-// slots under one gate and a controlled clock. Slot A reviews with codex but
-// its fix coder is claude, which hits its limit. Slot B uses codex for both
-// roles. While claude is paused slot B finishes without waiting, and slot A
-// keeps its round: after the reset it repeats only the fix, or, if a person
-// pushed to the PR, a different head or shutdown stops it without a harness
-// call or a GitHub write.
 func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 	humanHead := strings.Repeat("e", 40)
 	for _, tc := range []struct {
-		name string
-		// after acts on slot A while it sleeps in the pause, and reports the
-		// outcome it expects.
+		name  string
 		after func(clock *firingClock, reset time.Time, human *atomic.Value, cancel context.CancelFunc)
 		want  reviewOutcome
 	}{
@@ -42,7 +33,6 @@ func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 			pc := runner.NewPauseCoordinator(runner.PauseOptions{Clock: clock, Logger: discardLogger(), Observer: events.observe})
 			gate := newProviderGate(pc, clock, false, "claude", discardLogger())
 
-			// Slot A: codex reviewer, claude fix coder that hits its limit once.
 			revA := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 			ghA := &fakeGH{}
 			coderA := &scriptedCoder{step: func(n int, _, _ string) (*runner.CoderResult, error) {
@@ -65,7 +55,6 @@ func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 			}
 			a.waitProvider = gate.waitAvailable
 
-			// Slot B: codex for both roles.
 			revB := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}}
 			ghB := &fakeGH{}
 			coderB := successCoder()
@@ -84,11 +73,9 @@ func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 			doneA := make(chan reviewOutcome, 1)
 			go func() { doneA <- a.run(ctxA) }()
 
-			// A's fix hits the limit and A sleeps in the pause.
 			waitFor(t, "claude pause", func() bool { return pc.Status("claude").Paused })
 			waitFor(t, "slot A asleep", func() bool { return clock.timerCount() == 1 })
 
-			// B runs to approval meanwhile; codex is not paused.
 			if got := b.run(ctx); got != reviewApproved {
 				t.Fatalf("slot B outcome = %v (%s), want approved while claude is paused", got, b.escalation)
 			}
@@ -115,7 +102,6 @@ func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 				t.Fatalf("slot A outcome = %v (%s), want %v", got, a.escalation, tc.want)
 			}
 
-			// Slot A wrote the round 1 review comment once, whatever happened.
 			if len(ghA.comments) == 0 || !strings.Contains(ghA.comments[0], "round 1/3") {
 				t.Fatalf("slot A comments = %q", ghA.comments)
 			}
@@ -132,7 +118,6 @@ func TestTwoSlotReviewLoopsDuringFixPause(t *testing.T) {
 					t.Errorf("events = %q, want one pause, one probe and one recovery", got)
 				}
 			default:
-				// No second harness call, push, Ready or repeated comment.
 				if coderA.calls() != 1 || revA.calls != 1 || len(ghA.pushes) != 0 || ghA.readies != 0 {
 					t.Fatalf("A fixes=%d reviews=%d pushes=%v readies=%d after %s", coderA.calls(), revA.calls, ghA.pushes, ghA.readies, tc.name)
 				}

@@ -124,7 +124,6 @@ func TestOpenTightensExistingPermissions(t *testing.T) {
 func TestStartRunUniqueAttemptsAndSlotReuse(t *testing.T) {
 	s, _ := openTest(t)
 	seen := map[string]bool{}
-	// The same issue retried several times in the same slot and second.
 	for i := 0; i < 5; i++ {
 		r, err := s.StartRun(RunSummary{Kind: KindIssue, IssueNumber: 94, Slot: 1, BlueprintID: BlueprintIssue}, t0)
 		if err != nil {
@@ -147,7 +146,6 @@ func TestStartRunUniqueAttemptsAndSlotReuse(t *testing.T) {
 		if got.RunID != r.RunID || got.IssueNumber != 94 || got.Slot != 1 {
 			t.Errorf("ReadSummary = %+v", got)
 		}
-		// Finish it so the slot is reused by the next attempt.
 		fin := t0.Add(time.Minute)
 		got.Status, got.Stage, got.FinishedAt = StatusFailed, StageFailed, &fin
 		if err := s.WriteSummary(got); err != nil {
@@ -395,7 +393,6 @@ func TestRecoverMarksUnfinishedRunsInterrupted(t *testing.T) {
 	if err := s.AppendEvent(active.RunID, Event{Time: t0, Type: EventStage, Stage: StageReviewing}); err != nil {
 		t.Fatal(err)
 	}
-	// Torn final event from a crash mid-append.
 	evPath := filepath.Join(s.runsDir, active.RunID, EventsFileName)
 	f, err := os.OpenFile(evPath, os.O_APPEND|os.O_WRONLY, FilePerm)
 	if err != nil {
@@ -408,7 +405,6 @@ func TestRecoverMarksUnfinishedRunsInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Legacy unfinished run without status, finish time or identifiers.
 	legacyDir := filepath.Join(s.runsDir, "legacy-open")
 	if err := os.Mkdir(legacyDir, DirPerm); err != nil {
 		t.Fatal(err)
@@ -418,8 +414,6 @@ func TestRecoverMarksUnfinishedRunsInterrupted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Unreadable summary, a run directory with no summary yet, a stray file
-	// and an invalid directory name.
 	badDir := filepath.Join(s.runsDir, "bad")
 	if err := os.Mkdir(badDir, DirPerm); err != nil {
 		t.Fatal(err)
@@ -466,7 +460,6 @@ func TestRecoverMarksUnfinishedRunsInterrupted(t *testing.T) {
 		}
 	}
 
-	// Persisted: active keeps its stage, legacy keeps its version and lacks identifiers.
 	gotActive, err := s.ReadSummary(active.RunID)
 	if err != nil {
 		t.Fatal(err)
@@ -491,7 +484,6 @@ func TestRecoverMarksUnfinishedRunsInterrupted(t *testing.T) {
 		}
 	}
 
-	// The torn line is ignored, and the interruption event stays readable.
 	log, err := s.ReadEvents(active.RunID)
 	if err != nil {
 		t.Fatal(err)
@@ -503,7 +495,6 @@ func TestRecoverMarksUnfinishedRunsInterrupted(t *testing.T) {
 		t.Errorf("interruption event = %+v", e)
 	}
 
-	// A second restart finds nothing new to interrupt and never counts twice.
 	rec2, err := s.Recover(now.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)

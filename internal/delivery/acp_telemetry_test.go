@@ -17,8 +17,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// TestACPQuotaPeer is an offline stdio peer. Each slot reports a different
-// cumulative input count, then hits a verified quota or ends without a verdict.
 func TestACPQuotaPeer(t *testing.T) {
 	n := os.Getenv("ACP_TEST_INPUT")
 	if n == "" {

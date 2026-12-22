@@ -33,8 +33,6 @@ const (
 
 const unexpectedFixBranch = "unexpected-fix"
 
-// ordinaryRepairedFix runs the ordinary loop through one repair per prior
-// approval, then (when requested) through the fix and the next conflict gate.
 func ordinaryRepairedFix(t *testing.T, approvals, after int, stop repairedFixStop) *ckEnv {
 	t.Helper()
 	return ordinaryRepairedFixAtRound(t, 1, approvals, after, stop).ckEnv
@@ -110,7 +108,6 @@ func ordinaryRepairedFixAtRound(t *testing.T, round, approvals, after int, stop 
 	r.check = func(ctx context.Context, dir, base, head string) (git.MergeCheck, error) {
 		repairs := len(k.host.coderPrompts)
 		if stop == stopAtHeldGate && repairs == approvals+after {
-			// Fail the refreshed merge check at the new head, before round 2.
 			return git.MergeCheck{}, git.ErrMergeCheck
 		}
 		started := min(approvals, reviewer.calls-(round-1))
@@ -397,7 +394,6 @@ func TestResumeNextReviewKeepsProofAfterIntent(t *testing.T) {
 	if _, err := k.e.recs.Save(tampered); !errors.Is(err, store.ErrReviewRecordInvalid) {
 		t.Fatalf("the store allowed the carried proof to change: %v", err)
 	}
-	// The fix and the prior approval still matter to a restarted reviewer.
 	actionable := k.e.gh.comments[1]
 	k.e.gh.set(func(g *authGH) { g.comments[1].ID = "IC_reposted" })
 	_, err := k.tryDecide()
@@ -410,7 +406,6 @@ func TestResumeNextReviewKeepsProofAfterIntent(t *testing.T) {
 	wantAuthRefusal(t, err, ResumeRefusedUnsettled)
 	k.e.gh.set(func(g *authGH) { g.comments = g.comments[:2] })
 	k.authorize()
-	// A later edit between the review and the final save voids its result.
 	read := k.e.gh.count("history") + 4
 	k.e.gh.hook = func(kind string, n int) {
 		if kind == "history" && n == read {

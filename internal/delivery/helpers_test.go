@@ -16,7 +16,6 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// syncBuffer is a goroutine-safe log sink.
 type syncBuffer struct {
 	mu  sync.Mutex
 	buf bytes.Buffer
@@ -34,10 +33,8 @@ func (b *syncBuffer) lines() []string {
 	return strings.Split(strings.TrimSpace(b.buf.String()), "\n")
 }
 
-// logText returns the captured log output.
 func logText(b *syncBuffer) string { return strings.Join(b.lines(), "\n") }
 
-// logCallback runs a test hook on the goroutine emitting the log record.
 type logCallback struct {
 	slog.Handler
 	onLog func(slog.Record)
@@ -53,8 +50,6 @@ func (h logCallback) WithAttrs(attrs []slog.Attr) slog.Handler {
 	return h
 }
 
-// errMilestoneIneligible stands in for the Milestone policy error that the
-// release code returns from an archive resume check.
 var errMilestoneIneligible = errors.New("milestone no longer eligible for closure")
 
 func testArchivePR(prURL string, milestone int) github.ArchivePR {

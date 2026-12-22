@@ -164,8 +164,6 @@ func TestIssueMilestone(t *testing.T) {
 	})
 }
 
-// createOwnerGH serves one client's repository only. A command naming another
-// repository means state leaked between Clients.
 type createOwnerGH struct {
 	repo string
 

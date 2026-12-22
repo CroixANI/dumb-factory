@@ -10,7 +10,6 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// fakeGate is a controllable Gate that needs no quota machinery.
 type fakeGate struct {
 	mu        sync.Mutex
 	ready     bool
@@ -37,7 +36,6 @@ func (g *fakeGate) ExhaustedProviders() []string {
 	return g.exhausted
 }
 
-// resume makes dispatch ready and wakes the coordinator.
 func (g *fakeGate) resume() {
 	g.mu.Lock()
 	g.ready = true
@@ -46,9 +44,6 @@ func (g *fakeGate) resume() {
 	g.mu.Unlock()
 }
 
-// TestPoolGateSuspendsAndResumesDispatch checks that a gate that is not ready
-// stops discovery and idle work entirely and that its change notification,
-// not a poll tick, resumes dispatch.
 func TestPoolGateSuspendsAndResumesDispatch(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{7}}
 	gate := newFakeGate(false)
@@ -60,7 +55,7 @@ func TestPoolGateSuspendsAndResumesDispatch(t *testing.T) {
 		<-ctx.Done()
 		return WorkCanceled
 	})
-	p.Poll = time.Millisecond // a poll tick would visibly hit GitHub
+	p.Poll = time.Millisecond
 	p.Gate = gate
 	p.OnIdle = func(context.Context) IdleResult {
 		idleMu.Lock()
@@ -102,8 +97,6 @@ func TestPoolGateSuspendsAndResumesDispatch(t *testing.T) {
 	}
 }
 
-// TestOnceReportAggregatesBatch checks the batch report the caller turns into
-// output and an exit code, including quota exhaustion from the gate.
 func TestOnceReportAggregatesBatch(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -171,8 +164,6 @@ func TestOnceReportAggregatesBatch(t *testing.T) {
 	}
 }
 
-// TestPoolRecordsMergedReopenCounts checks that a merged issue's reopen count
-// is stored for later verification and other results leave the map alone.
 func TestPoolRecordsMergedReopenCounts(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2}}
 	p := newTestPool(gh, 2, true, func(_ context.Context, _ int, issue github.Issue) WorkResult {

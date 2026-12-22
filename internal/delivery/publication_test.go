@@ -11,10 +11,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// TestPublishSuppliedPR covers the part of publish that never reaches the
-// host's PR creation: the supplied PR is tracked before its first gate and
-// inherits the repair spent on it. The created-PR path runs the real runner
-// and is covered by TestPublicationMatrix.
 func TestPublishSuppliedPR(t *testing.T) {
 	supplied := &github.PRInfo{URL: testPRURL, Number: 9, IsDraft: true}
 	checkout := git.VerifiedCheckout{Branch: "feat/issue-7-x", HeadSHA: publishedSHA(0)}
@@ -37,7 +33,6 @@ func TestPublishSuppliedPR(t *testing.T) {
 		if !r.draft || r.prURL != testPRURL || r.repairs != wantRepairs || len(e.pushes) != wantRepairs {
 			t.Fatalf("conflict=%v: draft %v pr %q repairs %d pushes %v", conflict, r.draft, r.prURL, r.repairs, e.pushes)
 		}
-		// The registry entry carries the budget and the factory head forward.
 		registry.release(testPRURL)
 		state := registry.acquire(testPRURL)
 		if state == nil || state.repairs != wantRepairs || !state.isExpectedHead(wantHead) {
@@ -67,8 +62,6 @@ func TestPublishSuppliedPR(t *testing.T) {
 	})
 }
 
-// TestScenarioPublishOptions pins the parameters that distinguish the two
-// scenarios: only an Issue PR closes its issue and takes the issue's milestone.
 func TestScenarioPublishOptions(t *testing.T) {
 	coder := &runner.SubprocessCoder{Provider: "claude", Model: "m", Effort: "high"}
 	resp := &runner.CoderResult{PRTitle: strPtr("Coder title"), PRBody: strPtr("Coder body"), Summary: "sum"}

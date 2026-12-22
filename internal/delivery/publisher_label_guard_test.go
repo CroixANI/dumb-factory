@@ -10,8 +10,6 @@ import (
 
 const archiveTestBranch = "spec/archive-milestone-4"
 
-// publishLabeled publishes a PR with all three labels requested and returns
-// the gh calls. Publication must always succeed, whatever the labels do.
 func publishLabeled(ctx context.Context, t *testing.T, gh *fakeRunner, mutate func(*publishOptions), branch string) []string {
 	t.Helper()
 	st := cleanState("1")
@@ -73,7 +71,6 @@ func TestPublishPRLabelsAreKeptOnlyWhileStateIsVerified(t *testing.T) {
 		for _, label := range []string{"needs-human-review", "Automation-Stopped"} {
 			gh := labelGH{view: viewSeq(hold(label))}.fake()
 			wantLabels(t, publishLabeled(context.Background(), t, gh, nil, "feat/x"))
-			// Preparation (label lookup and create) already happened; nothing after the denial.
 			if countCalls(gh.calls, "pr", "view") != 1 || countCalls(gh.calls, "label", "create") != 1 {
 				t.Errorf("%s: want one read and no later preparation; calls %v", label, gh.calls)
 			}
@@ -86,8 +83,6 @@ func TestPublishPRLabelsAreKeptOnlyWhileStateIsVerified(t *testing.T) {
 		if n := countCalls(gh.calls, "pr", "view"); n != 2 {
 			t.Errorf("PR reads = %d, want 2; calls %v", n, gh.calls)
 		}
-		// The hold appeared while model:sonnet was being prepared: that write
-		// is denied and effort:high is not even prepared.
 		if n := countCalls(gh.calls, "--add-label", "model:sonnet"); n != 0 {
 			t.Errorf("attached model label under a hold; calls %v", gh.calls)
 		}
@@ -150,14 +145,14 @@ func TestPublishPRLabelsAreKeptOnlyWhileStateIsVerified(t *testing.T) {
 			"unnamed label":   func(v *prView) { v.Labels = []viewLabel{{" "}} },
 			"labels unknown":  func(v *prView) { v.Labels = nil },
 			"labels capped": func(v *prView) {
-				v.Labels = make([]viewLabel, 100) // gh pr view exports at most 100 labels
+				v.Labels = make([]viewLabel, 100)
 				for i := range v.Labels {
 					v.Labels[i] = viewLabel{fmt.Sprintf("l%d", i)}
 				}
 			},
 		}
 		for name, m := range mut {
-			v := healthyView(true) // the PR is published as a Draft
+			v := healthyView(true)
 			if name == "became ready" {
 				v = healthyView(false)
 			}
@@ -192,7 +187,7 @@ func TestPublishPRLabelsStopOnCancellation(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		gh := labelGH{view: func(int) (string, error) {
 			cancel()
-			return healthyView(false).json() // a successful read must not outlive cancellation
+			return healthyView(false).json()
 		}}.fake()
 		wantLabels(t, publishLabeled(ctx, t, gh, nil, "feat/x"))
 	})

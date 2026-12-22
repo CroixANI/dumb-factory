@@ -12,8 +12,6 @@ import (
 	"dumb-factory/internal/hostcmd"
 )
 
-// PreservedFixPush binds one local fix to one branch and origin. Creating it
-// checks local Git only. The caller must authorize and checkpoint any dispatch.
 type PreservedFixPush struct {
 	checker                      Checker
 	worktrees                    *WorktreeManager
@@ -21,8 +19,6 @@ type PreservedFixPush struct {
 	branch, before, fix, ref     string
 }
 
-// PreparePreservedFixPush requires the exact direct refs left by the completed
-// fix, a strict fast-forward, and an unused branch. It changes no Git state.
 func (m *WorktreeManager) PreparePreservedFixPush(ctx context.Context, c Checker, repo, branch, before, fix, ref string) (*PreservedFixPush, error) {
 	if ValidateBranchName(branch) != nil || !IsCommitID(before) || !IsCommitID(fix) || before == fix ||
 		ref != "refs/dumb-factory/preserved/resume-fix-"+fix {
@@ -43,7 +39,6 @@ func (m *WorktreeManager) PreparePreservedFixPush(ctx context.Context, c Checker
 	return p, nil
 }
 
-// VerifyLocal rechecks the exact local refs, ancestry, and worktree use.
 func (p *PreservedFixPush) VerifyLocal(ctx context.Context) error {
 	m := p.worktrees
 	if err := m.lock(ctx); err != nil {
@@ -53,7 +48,6 @@ func (p *PreservedFixPush) VerifyLocal(ctx context.Context) error {
 	return p.verifyLocalLocked(ctx)
 }
 
-// verifyLocalLocked reads the local proof while the manager lock is held.
 func (p *PreservedFixPush) verifyLocalLocked(ctx context.Context) error {
 	if err := p.checkLocal(ctx); err != nil {
 		return err
@@ -73,8 +67,6 @@ func (p *PreservedFixPush) verifyLocalLocked(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// These standard GitHub URLs use the HTTPS or SSH Git transport. Exclude
-// userinfo on HTTPS, custom ports, redirects and nonstandard URL forms.
 var preservedOriginURL = regexp.MustCompile(`(?i)^(https://github\.com/|ssh://git@github\.com/|git@github\.com:)[a-z0-9._-]+/[a-z0-9._-]+$`)
 
 func (p *PreservedFixPush) origin(ctx context.Context) (fetch, push string, err error) {
@@ -125,8 +117,6 @@ func (p *PreservedFixPush) checkLocal(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// VerifyRemote proves the exact branch value at the verified origin, without
-// relying on a local tracking ref. Both effective URLs must still match.
 func (p *PreservedFixPush) VerifyRemote(ctx context.Context, head string) error {
 	if head != p.before && head != p.fix {
 		return errors.New("the requested remote head is outside the preserved fix")
@@ -148,8 +138,6 @@ func (p *PreservedFixPush) VerifyRemote(ctx context.Context, head string) error 
 	return ctx.Err()
 }
 
-// Git's URL-specific settings take precedence over a generic command-line
-// setting. Use the exact validated transport URL at command scope.
 func withoutHTTPRedirects(url string) []string {
 	options := []string{"-c", "http.followRedirects=false"}
 	if strings.HasPrefix(strings.ToLower(url), "https://") {
@@ -169,9 +157,6 @@ func (p *PreservedFixPush) checkOrigin(ctx context.Context) error {
 	return nil
 }
 
-// PrepareDispatch installs the private pre-push guard and returns a single
-// Git command to run after the caller has durably saved the pending intent.
-// The caller must remove the hook directory with cleanup after dispatch.
 func (p *PreservedFixPush) PrepareDispatch(ctx context.Context) (dispatch func(context.Context) error, cleanup func(), err error) {
 	hook, err := p.checker.run(ctx, p.dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks/pre-push")
 	if err != nil {
@@ -217,8 +202,6 @@ func (p *PreservedFixPush) PrepareDispatch(ctx context.Context) (dispatch func(c
 		"-c", "remote." + remote + ".mirror=false",
 		"-c", "push.pushOption="}
 	options = append(options, withoutHTTPRedirects(p.pushURL)...)
-	// With the same explicit url and pushurl, only insteadOf can rewrite
-	// them. The hook still checks the effective push URL from Git itself.
 	destination, err := p.checker.run(ctx, p.dir, append(options, "ls-remote", "--get-url", remote)...)
 	if err != nil {
 		cleanup()
@@ -228,8 +211,6 @@ func (p *PreservedFixPush) PrepareDispatch(ctx context.Context) (dispatch func(c
 		cleanup()
 		return nil, nil, errors.New("the command-local Git remote does not resolve to the verified push URL")
 	}
-	// Git can skip a hook it considers unavailable. Require positive proof the
-	// same Git, configuration and private hook file actually execute it.
 	_, err = p.checker.run(ctx, p.dir, append(options, "hook", "run", "pre-push", "--", "--probe")...)
 	if err != nil {
 		cleanup()
@@ -245,9 +226,6 @@ func (p *PreservedFixPush) PrepareDispatch(ctx context.Context) (dispatch func(c
 		return nil, nil, errors.New("could not execute the private Git pre-push guard")
 	}
 	return func(ctx context.Context) error {
-		// This command-local remote has no tracking refspecs. The hook rejects
-		// a second URL rewrite and anything but a single update with the
-		// correct old object ID. Receive-pack checks that ID again.
 		_, err := p.checker.run(ctx, p.dir, append(options,
 			"push", "--no-follow-tags", "--recurse-submodules=no", "--", remote, pushRefspec(p.fix, p.branch))...)
 		if err != nil {

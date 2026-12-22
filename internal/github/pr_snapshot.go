@@ -8,73 +8,48 @@ import (
 	"strings"
 )
 
-// Mergeability values reported by GitHub for a pull request.
 const (
 	MergeableClean       = "MERGEABLE"
 	MergeableConflicting = "CONFLICTING"
 	MergeableUnknown     = "UNKNOWN"
 )
 
-// PRSnapshot is one consistent read of a pull request's state, head, base and
-// mergeability.
 type PRSnapshot struct {
-	// URL is the PR URL.
-	URL string
-	// URLVerified reports whether GitHub returned a URL for the requested PR.
-	URLVerified bool
-	// Number is the PR number.
-	Number int
-	// State is OPEN, CLOSED or MERGED.
-	State string
-	// Merged reports a non-empty mergedAt.
-	Merged bool
-	// IsDraft reports whether the PR is a Draft.
-	IsDraft bool
-	// DraftKnown reports whether GitHub supplied a Draft status.
-	DraftKnown bool
-	// SameRepo reports that the head branch lives in the configured repository.
-	SameRepo bool
-	// BaseRefName is the PR base branch.
-	BaseRefName string
-	BaseSHA     string
-	// HeadRefName is the PR head branch.
-	HeadRefName string
-	// HeadSHA is the PR head commit.
-	HeadSHA string
-	// Mergeable is MERGEABLE, CONFLICTING or UNKNOWN.
-	Mergeable string
-	// MergeStateStatus is GitHub's merge state (for example BEHIND or DIRTY).
+	URL              string
+	URLVerified      bool
+	Number           int
+	State            string
+	Merged           bool
+	IsDraft          bool
+	DraftKnown       bool
+	SameRepo         bool
+	BaseRefName      string
+	BaseSHA          string
+	HeadRefName      string
+	HeadSHA          string
+	Mergeable        string
 	MergeStateStatus string
-	// Labels are the PR label names.
-	Labels []string
-	// LabelsComplete reports whether the response includes labels below the
-	// gh export limit, so an omitted label can be treated as absent.
-	LabelsComplete bool
-	// MilestoneNumber is the attached milestone number, or zero when absent.
-	MilestoneNumber int
+	Labels           []string
+	LabelsComplete   bool
+	MilestoneNumber  int
 }
 
-// IsMerged reports whether the PR was merged.
 func (s PRSnapshot) IsMerged() bool {
 	return s.Merged || strings.EqualFold(s.State, "MERGED")
 }
 
-// IsClosed reports whether the PR was closed without merge.
 func (s PRSnapshot) IsClosed() bool {
 	return !s.IsMerged() && strings.EqualFold(s.State, "CLOSED")
 }
 
-// Conflicting reports that GitHub found merge conflicts with the base.
 func (s PRSnapshot) Conflicting() bool {
 	return strings.EqualFold(s.Mergeable, MergeableConflicting)
 }
 
-// MergeableKnown reports that GitHub computed a definite mergeability.
 func (s PRSnapshot) MergeableKnown() bool {
 	return strings.EqualFold(s.Mergeable, MergeableClean) || s.Conflicting()
 }
 
-// HasLabel reports whether the PR carries label (case-insensitive).
 func (s PRSnapshot) HasLabel(label string) bool {
 	for _, l := range s.Labels {
 		if strings.EqualFold(l, label) {
@@ -84,15 +59,11 @@ func (s PRSnapshot) HasLabel(label string) bool {
 	return false
 }
 
-// prSnapshotFields are the gh pr view JSON fields read by FetchPRSnapshot.
 const prSnapshotFields = "number,url,state,mergedAt,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefName,headRefOid," +
 	"headRepository,headRepositoryOwner,mergeable,mergeStateStatus,labels,milestone"
 
-// gh pr view exports at most 100 labels without an indication of truncation.
 const prSnapshotLabelLimit = 100
 
-// FetchPRSnapshot reads the state, head, base, mergeability and labels of the
-// pull request prURL in repo with a single gh call. It only reads.
 func (c *Client) FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error) {
 	prRepo, number, err := ParsePRURL(prURL)
 	if err != nil {
@@ -173,7 +144,6 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 	return s, nil
 }
 
-// DraftPR returns the Ready pull request prURL to Draft.
 func (c *Client) DraftPR(ctx context.Context, repo, prURL string) error {
 	if _, err := c.run(ctx, "pr", "ready", prURL, "--repo", repo, "--undo"); err != nil {
 		return fmt.Errorf("gh pr ready --undo %s: %w", prURL, err)

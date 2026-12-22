@@ -19,7 +19,6 @@ func TestDispatchPreservedFixSerializesOnlyItsPR(t *testing.T) {
 	absent.PreservedFixRef = "refs/dumb-factory/preserved/resume-fix-" + absent.FixSHA
 	absent.Effects = []ReviewEffect{resumeFixEffect(absent, ReviewEffectAbsent)}
 	absent = mustSave(t, records, absent)
-	// #10 and #42 shared a stripe.
 	other := mustSave(t, records, baseRecord(42))
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

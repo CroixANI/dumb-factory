@@ -8,8 +8,6 @@ import (
 	"testing"
 )
 
-// interimRecord is what the ordinary review writes: an interim record of one
-// round, with the coverage the test names.
 func interimRecord(pr int, coverage ReviewCoverage) ReviewRecord {
 	rec := baseRecord(pr)
 	rec.Interim = true
@@ -17,11 +15,6 @@ func interimRecord(pr int, coverage ReviewCoverage) ReviewRecord {
 	return rec
 }
 
-// TestReviewRecordCoverageIsOptInAndFailsClosed pins what makes a record a
-// candidate for later reconciliation: only the explicit, positive coverage of
-// this build. A record written before the field existed, one that names no
-// coverage and one that lapsed are never candidates, and a candidate still
-// never authorizes anything by itself.
 func TestReviewRecordCoverageIsOptInAndFailsClosed(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	for _, tc := range []struct {
@@ -42,8 +35,6 @@ func TestReviewRecordCoverageIsOptInAndFailsClosed(t *testing.T) {
 			if saved.ReconciliationCandidate() != tc.candidate || loaded.ReconciliationCandidate() != tc.candidate {
 				t.Errorf("candidate = %v/%v, want %v (%+v)", saved.ReconciliationCandidate(), loaded.ReconciliationCandidate(), tc.candidate, loaded)
 			}
-			// Whatever the coverage, an interim record is evidence to reconcile,
-			// never a permission: the mark stays.
 			if !loaded.Interim {
 				t.Errorf("record lost its interim mark: %+v", loaded)
 			}
@@ -57,8 +48,6 @@ func TestReviewRecordCoverageIsOptInAndFailsClosed(t *testing.T) {
 	}
 }
 
-// TestReviewRecordWithoutCoverageIsStoredWithoutTheField checks the wire form of
-// an older record: no coverage key at all, which must load as not a candidate.
 func TestReviewRecordWithoutCoverageIsStoredWithoutTheField(t *testing.T) {
 	l, recs := openRecords(t, t.TempDir(), "o", "r")
 	mustSave(t, recs, interimRecord(7, ReviewCoverageNone))
@@ -96,7 +85,6 @@ func TestReviewRecordUnknownCoverageIsCorrupt(t *testing.T) {
 			if !errors.Is(err, ErrReviewRecordCorrupt) || rec.ReconciliationCandidate() {
 				t.Fatalf("Load = %+v, %v; want ErrReviewRecordCorrupt and no candidate", rec, err)
 			}
-			// The damaged evidence is never replaced by a save.
 			if _, err := recs.Save(interimRecord(7, ReviewCoverageIntentsV1)); !errors.Is(err, ErrReviewRecordCorrupt) {
 				t.Errorf("Save over unknown coverage = %v, want ErrReviewRecordCorrupt", err)
 			}
@@ -117,9 +105,6 @@ func TestReviewRecordUnknownCoverageIsRefusedOnSave(t *testing.T) {
 	}
 }
 
-// TestReviewRecordCoverageOnlyLapses checks that coverage can be given up but
-// never regained: a later save cannot promote an older or lapsed record, and
-// positive coverage cannot be dropped silently either.
 func TestReviewRecordCoverageOnlyLapses(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -159,11 +144,6 @@ func technical(reason string) *ReviewEscalation {
 	return &ReviewEscalation{Kind: ReviewEscalationTechnical, Reason: reason}
 }
 
-// TestReviewRecordEscalationKeepsTheKindOfHandoff checks that a record can say
-// why the factory stopped, in a closed set of kinds: a technical failure that a
-// later explicit retry may continue, or a handoff that is a person's decision.
-// Nothing about a label is stored here: the label is a separate effect and
-// never says which of the two it was.
 func TestReviewRecordEscalationKeepsTheKindOfHandoff(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	for _, esc := range []*ReviewEscalation{
@@ -208,9 +188,6 @@ func TestReviewRecordEscalationIsValidated(t *testing.T) {
 	mustSave(t, recs, rec)
 }
 
-// TestReviewRecordEscalationIsFixedWithinARound checks that the reason of a
-// round, once recorded, can be neither dropped nor rewritten, while a new round
-// starts without one.
 func TestReviewRecordEscalationIsFixedWithinARound(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	first := interimRecord(7, ReviewCoverageIntentsV1)
@@ -245,8 +222,6 @@ func TestReviewRecordEscalationIsFixedWithinARound(t *testing.T) {
 	}
 }
 
-// TestReviewRecordEscalationCanBeAddedToARound checks the usual order: the
-// round exists first and the escalation is added to it.
 func TestReviewRecordEscalationCanBeAddedToARound(t *testing.T) {
 	_, recs := openRecords(t, t.TempDir(), "o", "r")
 	saved := mustSave(t, recs, interimRecord(7, ReviewCoverageIntentsV1))

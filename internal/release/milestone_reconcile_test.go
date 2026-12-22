@@ -10,15 +10,11 @@ import (
 	"dumb-factory/internal/github"
 )
 
-// lostCloseResponse makes closeMilestone record the write, apply it on
-// GitHub and then fail as if the response was lost. readback serves every
-// getMilestone call made after that write. It is nil when the fake reader
-// should be removed instead.
 type lostCloseResponse struct {
 	closes    int
 	postReads int
-	syncs     int // origin/main refreshes seen when the write was made
-	issues    int // Milestone issue listings seen when the write was made
+	syncs     int
+	issues    int
 }
 
 func installLostClose(f *fakeLifecycle, m *Reconciler, readback func(ctx context.Context, n int) (github.MilestoneInfo, error)) *lostCloseResponse {
@@ -94,7 +90,6 @@ func TestMilestoneCloseErrorAfterAppliedWriteIsConfirmedOnce(t *testing.T) {
 					c.syncs, f.syncs, c.issues, f.issuesCalls)
 			}
 
-			// The next pass sees no open Milestone and writes nothing more.
 			f.milestones = nil
 			if got := m.Reconcile(context.Background()); got != (IdleResult{}) {
 				t.Errorf("next pass = %+v, want idle", got)
@@ -110,7 +105,7 @@ func TestMilestoneCloseErrorWithoutConfirmedPostconditionKeepsFailure(t *testing
 	boom := errors.New("read failed")
 	for _, tc := range []struct {
 		name      string
-		readback  func(context.Context, int) (github.MilestoneInfo, error) // nil removes the reader
+		readback  func(context.Context, int) (github.MilestoneInfo, error)
 		wantReads int
 	}{
 		{"still open", func(context.Context, int) (github.MilestoneInfo, error) {
@@ -164,7 +159,6 @@ func TestMilestoneCloseErrorWithoutConfirmedPostconditionKeepsFailure(t *testing
 				t.Errorf("cooldown = %v, want %v", m.cooldowns[2], want)
 			}
 
-			// During the cooldown nothing is read or written.
 			m.ops.getMilestone = nil
 			if got := m.Reconcile(context.Background()); got != (IdleResult{}) {
 				t.Errorf("pass during cooldown = %+v, want idle", got)

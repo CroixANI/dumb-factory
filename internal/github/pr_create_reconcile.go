@@ -11,15 +11,8 @@ import (
 	"dumb-factory/internal/git"
 )
 
-// createdPRClockSkew is how far outside the create call's time window GitHub
-// may date a pull request that it created for that call. It only absorbs clock
-// differences between this host and GitHub; a pull request dated outside the
-// widened window is never ours.
 const createdPRClockSkew = 2 * time.Minute
 
-// createdPRQuery reads the authenticated viewer and the open pull requests
-// from one head branch into one base. first: 2 with pageInfo is enough to
-// tell "exactly one" from "none" and "several".
 const createdPRQuery = `query($owner:String!,$name:String!,$head:String!,$base:String!){
   viewer{login}
   repository(owner:$owner,name:$name){
@@ -36,22 +29,6 @@ const createdPRQuery = `query($owner:String!,$name:String!,$head:String!,$base:S
   }
 }`
 
-// ConfirmCreatedPR reads once whether gh pr create for req took effect even
-// though it reported an error or printed no URL. It makes one GraphQL read
-// and never writes. It returns the URL of the pull request only when exactly
-// one open pull request from req.Head into req.Base exists and every piece of
-// evidence matches what that call would have produced: the configured
-// repository as both source and target, the pinned full head commit, exactly
-// the requested Draft state, title, body and Milestone title (none when
-// req.Milestone is empty), the authenticated viewer as its author, and a
-// creation time inside [started, finished] widened by a small clock allowance
-// (started and finished are the host clock before and after the create call).
-// Evidence that GitHub leaves out counts as a mismatch. Anything else is an
-// error, and no pull request is ever adopted on weaker evidence.
-//
-// The caller must still verify the labels and holds of the returned pull
-// request. Another actor's pull request with identical content, created
-// within the window, cannot be told from ours; see docs/architecture.md.
 func (c *Client) ConfirmCreatedPR(ctx context.Context, req CreatePRRequest, headSHA string, started, finished time.Time) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -107,7 +84,6 @@ func (c *Client) ConfirmCreatedPR(ctx context.Context, req CreatePRRequest, head
 	return n.URL, nil
 }
 
-// createdPRNode is one pull request of createdPRQuery.
 type createdPRNode struct {
 	Number            int    `json:"number"`
 	URL               string `json:"url"`

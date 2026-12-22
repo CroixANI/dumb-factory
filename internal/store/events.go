@@ -11,27 +11,15 @@ import (
 	"path/filepath"
 )
 
-// MaxEventLineBytes bounds a single events.jsonl line. Longer lines are
-// skipped when reading, and AppendEvent refuses to write them.
 const MaxEventLineBytes = 1 << 20
 
-// EventLog is the result of reading a run's events.jsonl.
 type EventLog struct {
-	// Events are the complete, decodable events in file order.
-	Events []Event
-	// Malformed counts complete lines that were not valid events.
+	Events    []Event
 	Malformed int
-	// Oversized counts lines longer than MaxEventLineBytes.
 	Oversized int
-	// TornTail reports an incomplete final line (no trailing newline), as
-	// left by a crash during an append. It is ignored.
-	TornTail bool
+	TornTail  bool
 }
 
-// AppendEvent appends e as one complete JSON line to the run's events.jsonl.
-// e.Time is stored in UTC and e.RunID is set to runID. If the previous
-// append was torn, the incomplete line is terminated first so the new event
-// stays readable.
 func (s *Store) AppendEvent(runID string, e Event) error {
 	dir, err := s.RunDir(runID)
 	if err != nil {
@@ -84,7 +72,6 @@ func eventLine(line []byte, torn bool) []byte {
 	return line
 }
 
-// endsWithoutNewline reports whether a non-empty file lacks a final newline.
 func endsWithoutNewline(f *os.File) (bool, error) {
 	info, err := f.Stat()
 	if err != nil {
@@ -100,9 +87,6 @@ func endsWithoutNewline(f *os.File) (bool, error) {
 	return last[0] != '\n', nil
 }
 
-// ReadEvents reads the run's events.jsonl with bounded memory per line. A
-// missing file yields an empty log. Malformed, oversized and torn lines are
-// counted and skipped.
 func (s *Store) ReadEvents(runID string) (EventLog, error) {
 	dir, err := s.RunDir(runID)
 	if err != nil {
@@ -123,7 +107,6 @@ func (s *Store) ReadEvents(runID string) (EventLog, error) {
 	return log, nil
 }
 
-// readEventLog decodes newline-terminated events from r.
 func readEventLog(r io.Reader) (EventLog, error) {
 	var log EventLog
 	br := bufio.NewReaderSize(r, 64<<10)
@@ -161,7 +144,6 @@ func readEventLog(r io.Reader) (EventLog, error) {
 	}
 }
 
-// decodeEventLine decodes one complete line (including its newline).
 func decodeEventLine(log *EventLog, line []byte) {
 	trimmed := bytes.TrimSpace(line)
 	if len(trimmed) == 0 {

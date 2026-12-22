@@ -24,39 +24,28 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// fakeLifecycle records lifecycle side effects and serves canned responses.
 type fakeLifecycle struct {
-	issues          []github.Issue
-	related         map[int][]github.RelatedIssue
-	subIssueErr     map[int]error
-	milestones      []github.MilestoneInfo
-	milestoneIssues map[string][]github.Issue
-	// milestoneIssuesErr fails every Milestone issue listing.
+	issues             []github.Issue
+	related            map[int][]github.RelatedIssue
+	subIssueErr        map[int]error
+	milestones         []github.MilestoneInfo
+	milestoneIssues    map[string][]github.Issue
 	milestoneIssuesErr error
 	existing           map[string]bool
 	openArchivePR      string
 	archiveErr         error
 	archiveURL         string
 	outcome            delivery.PROutcome
-	// refreshed overrides getMilestone results by number; otherwise the
-	// listed milestone is returned.
-	refreshed  map[int]github.MilestoneInfo
-	refreshErr error
-	// keepAfterMerge lists changes still on origin/main after a merge; every
-	// other existing change is removed when an archive PR merges.
-	keepAfterMerge map[string]bool
-	// afterMerge, when set, mutates state after an archive PR merges.
-	afterMerge func()
-	// issuesErr fails listMilestoneIssues after the given number of calls.
-	issuesErrAfter int
-	issuesErr      error
-	issuesCalls    int
-	// syncErr fails refreshMain after the given number of calls.
-	syncErrAfter int
-	syncErr      error
-	// onArchive, when set, replaces the canned archive result and receives
-	// the post-pause recheck.
-	onArchive func(ctx context.Context, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error)
+	refreshed          map[int]github.MilestoneInfo
+	refreshErr         error
+	keepAfterMerge     map[string]bool
+	afterMerge         func()
+	issuesErrAfter     int
+	issuesErr          error
+	issuesCalls        int
+	syncErrAfter       int
+	syncErr            error
+	onArchive          func(ctx context.Context, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error)
 
 	closedIssues     map[int]string
 	closedMilestones []int
@@ -119,7 +108,6 @@ func (f *fakeLifecycle) manager(t *testing.T, features, milestone, archive bool)
 				if issues, ok := f.milestoneIssues[ms.Title]; ok {
 					return issues, nil
 				}
-				// Default: one closed task so the milestone stays complete.
 				return []github.Issue{task(100, "CLOSED", "")}, nil
 			},
 			closeMilestone: func(_ context.Context, n int) error {
@@ -170,14 +158,10 @@ func discardLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
 }
 
-// publishedSHA returns a deterministic full commit id for the n-th published
-// head (0 = initial publication, 1 = first fix push, ...).
 func publishedSHA(n int) string {
 	return strings.Repeat(string(rune('a'+n)), 40)
 }
 
-// startTelemetry returns a run recorder over a private state root and a
-// function that closes it and returns every stored run, oldest first.
 func startTelemetry(t *testing.T) (*delivery.Telemetry, func() []store.RunSummary) {
 	t.Helper()
 	root := t.TempDir()
@@ -271,9 +255,6 @@ func TestLifecycleFeatureAutoClose(t *testing.T) {
 	}
 }
 
-// TestLifecycleFeatureSubIssueFailureKeepsOpen checks that a transient
-// sub-issue query failure defers closure even when textual children are all
-// closed, while an unsupported relationship falls back to textual children.
 func TestLifecycleFeatureSubIssueFailureKeepsOpen(t *testing.T) {
 	issues := []github.Issue{
 		feature(9, "OPEN", "- [x] #10\n"),
@@ -292,17 +273,13 @@ func TestLifecycleFeatureSubIssueFailureKeepsOpen(t *testing.T) {
 		t.Errorf("feature closed despite incomplete sub-issues: %v", f.closedIssues)
 	}
 
-	f = &fakeLifecycle{issues: issues} // default: unsupported
+	f = &fakeLifecycle{issues: issues}
 	m = f.manager(t, true, false, false)
 	if !m.Reconcile(context.Background()).Changed || f.closedIssues[9] == "" {
 		t.Errorf("feature with unsupported sub-issues and closed textual children not closed: %v", f.closedIssues)
 	}
 }
 
-// TestLifecycleFeatureLatePageChildKeepsOpen checks that a child discovered
-// only on a late issue page ("Part of #F") or as a native sub-issue keeps the
-// Feature open, and that a sub-issue in another repository is judged by its
-// own state rather than by a same-numbered local issue.
 func TestLifecycleFeatureLatePageChildKeepsOpen(t *testing.T) {
 	issues := []github.Issue{feature(9, "OPEN", "- [x] #10\n"), task(10, "CLOSED", "")}
 	for n := 11; n < 260; n++ {
@@ -636,8 +613,6 @@ esac
 				s.URL, s.State, s.HeadRefName, s.HeadSHA, labels, milestone))
 
 			cfg := &config.Config{Repo: "o/r", AutoCloseMilestone: true, AutoArchiveOpenSpec: true}
-			// A repair attempt would reach the missing worktree manager and
-			// fail the test: the archive's identity changed, so none may start.
 			d := delivery.New(delivery.Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: dir, LogDir: dir, Poll: time.Minute, Logger: discardLogger()})
 			m := New(Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: dir, Poll: time.Minute, Logger: discardLogger(), Delivery: d})
 			m.ops.runArchive = func(context.Context, github.MilestoneInfo, []string, delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
@@ -730,14 +705,12 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 				t.Errorf("cooldown = %v, want %v", until, current.Add(m.poll))
 			}
 
-			// Within cooldown: the milestone is skipped entirely.
 			runs, waits := f.archiveRuns, len(f.waited)
 			m.Reconcile(context.Background())
 			if f.archiveRuns != runs || len(f.waited) != waits {
 				t.Errorf("milestone retried during cooldown (runs=%d waits=%d)", f.archiveRuns, len(f.waited))
 			}
 
-			// After cooldown it is retried; a merge now closes it.
 			current = current.Add(m.poll)
 			f.archiveErr = nil
 			f.archiveURL = "https://github.com/o/r/pull/51"
@@ -752,12 +725,6 @@ func TestLifecycleArchiveFailureKeepsMilestoneOpenWithCooldown(t *testing.T) {
 	}
 }
 
-// TestLifecycleExistingArchivePRClosedBlocksMilestoneClose checks the idle
-// pass when waiting on an already open archive PR ends in PRClosed, which is
-// what delivery reports for a PR whose head changed outside the factory: the
-// Milestone is not closed, the pass fails and the Milestone cools down. No
-// archive coder runs for the existing PR. The delivery tests cover why the
-// wait ends this way.
 func TestLifecycleExistingArchivePRClosedBlocksMilestoneClose(t *testing.T) {
 	const prURL = "https://github.com/o/r/pull/42"
 	f := &fakeLifecycle{
@@ -784,9 +751,6 @@ func TestLifecycleExistingArchivePRClosedBlocksMilestoneClose(t *testing.T) {
 	}
 }
 
-// TestLifecycleArchiveReferencesIncompleteKeepsOpen checks that a failed or
-// incomplete Milestone issue listing (which may hide archive references on a
-// later page) leaves the Milestone open without archiving or closing.
 func TestLifecycleArchiveReferencesIncompleteKeepsOpen(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones:         []github.MilestoneInfo{completeMilestone()},
@@ -806,8 +770,6 @@ func TestLifecycleArchiveReferencesIncompleteKeepsOpen(t *testing.T) {
 	}
 }
 
-// TestLifecycleArchiveReferenceOnLatePage checks that an OpenSpec change
-// referenced only by a Feature far down the Milestone issue list is archived.
 func TestLifecycleArchiveReferenceOnLatePage(t *testing.T) {
 	ms := completeMilestone()
 	ms.Description = ""
@@ -1035,7 +997,6 @@ func TestLifecycleRecheckSkipsChangedMilestone(t *testing.T) {
 					}
 				}
 				if archive {
-					// The state changes while waiting for the archive merge.
 					f.afterMerge = apply
 				} else {
 					apply()
@@ -1111,7 +1072,6 @@ func TestLifecycleRemainingChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 		outcome:        delivery.PRMerged,
 	}
 	f.afterMerge = func() {
-		// Removing a reference after the merge still requires verifying it.
 		delete(f.milestoneIssues, testMilestoneTitle)
 	}
 	m := f.manager(t, false, true, true)
@@ -1137,8 +1097,6 @@ func TestLifecycleNewChangeAfterArchiveKeepsMilestoneOpen(t *testing.T) {
 		outcome:    delivery.PRMerged,
 	}
 	f.afterMerge = func() {
-		// A new Feature referencing another active change is added while
-		// waiting for the archive merge.
 		f.existing["new-change"] = true
 		f.milestoneIssues = map[string][]github.Issue{
 			testMilestoneTitle: {feature(12, "CLOSED", "openspec/changes/new-change/")},
@@ -1167,8 +1125,6 @@ func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
 			m.ops.refreshMain = func(ctx context.Context) (string, error) {
 				sha, err := syncMain(ctx)
 				if f.syncs == 2 {
-					// The set being verified is already fixed. Replace the
-					// reference so comparing only the counts would miss it.
 					const ref = "openspec/changes/late-change/"
 					f.existing["late-change"] = true
 					f.milestones[0].Description = ""
@@ -1193,7 +1149,7 @@ func TestLifecycleFinalRecheckDefersNewReferences(t *testing.T) {
 }
 
 func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
-	listed := completeMilestone() // references lifecycle-auto, already archived
+	listed := completeMilestone()
 	fresh := listed
 	fresh.Description = "See openspec/changes/lifecycle-auto/ and openspec/changes/late-change/"
 	f := &fakeLifecycle{
@@ -1216,7 +1172,6 @@ func TestLifecycleNewReferenceWithoutArchiveIsVerified(t *testing.T) {
 		t.Errorf("origin/main refreshed %d times, want 2", f.syncs)
 	}
 
-	// Once the late change is archived the milestone closes.
 	delete(f.existing, "late-change")
 	m.now = func() time.Time { return time.Unix(1000, 0).Add(m.poll) }
 	if !m.Reconcile(context.Background()).Changed {
@@ -1241,8 +1196,6 @@ func TestLifecycleDisabledDoesNothing(t *testing.T) {
 	}
 }
 
-// TestLifecycleOnIdleReportsFailures checks that Reconcile reports operational
-// failures (for the --once exit code) but not normal skips or cancellation.
 func TestLifecycleOnIdleReportsFailures(t *testing.T) {
 	boom := errors.New("boom")
 	for _, tc := range []struct {
@@ -1470,9 +1423,6 @@ func TestLifecycleOnIdleFailureIsPerPass(t *testing.T) {
 	}
 }
 
-// pauseThenResume simulates an archive coder interrupted by a provider quota:
-// mutate changes GitHub or origin/main during the pause, then the runner
-// calls the post-pause recheck and next decides the result.
 func pauseThenResume(t *testing.T, mutate func(), next func(delivery.ArchiveResumePlan) (github.ArchivePR, error)) func(context.Context, delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
 	t.Helper()
 	return func(ctx context.Context, resume delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
@@ -1488,9 +1438,6 @@ func pauseThenResume(t *testing.T, mutate func(), next func(delivery.ArchiveResu
 	}
 }
 
-// TestLifecycleArchivePauseIneligibleMilestoneStaysOpen checks that a
-// Milestone that gained an open issue during an archive pause is neither
-// archived further nor closed, and is not treated as a failure.
 func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},
@@ -1594,9 +1541,6 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 	}
 }
 
-// TestLifecycleArchivePauseReusesOpenArchivePR checks that an archive PR
-// opened during the pause is reused: no second archive PR is created and the
-// milestone closes only after that PR merges and the final checks pass.
 func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
 	const existingPR = "https://github.com/o/r/pull/60"
 	f := &fakeLifecycle{
@@ -1635,9 +1579,6 @@ func TestLifecycleArchivePauseReusesOpenArchivePR(t *testing.T) {
 	}
 }
 
-// TestLifecycleArchivePauseRefreshesReferences checks that a change
-// referenced during the pause is added to the resumed archive and to the
-// final closure checks.
 func TestLifecycleArchivePauseRefreshesReferences(t *testing.T) {
 	for _, archivedLate := range []bool{true, false} {
 		t.Run(fmt.Sprintf("late change archived=%v", archivedLate), func(t *testing.T) {
@@ -1671,9 +1612,6 @@ func TestLifecycleArchivePauseRefreshesReferences(t *testing.T) {
 	}
 }
 
-// TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure checks that
-// changes archived externally during the pause end the archive without a new
-// PR, and that closure still follows a refreshed verification and recheck.
 func TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},
@@ -1697,9 +1635,6 @@ func TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure(t *testing.T) {
 	}
 }
 
-// TestLifecycleArchivePauseRetriesTransientRecheckErrors checks that a
-// failed GitHub query after the pause is retried instead of abandoning the
-// retained archive.
 func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},
@@ -1728,10 +1663,6 @@ func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 	}
 }
 
-// TestArchiveHarnessShutdownKeepsObservedOutcome checks how the idle pass
-// treats the error of an archive run that shutdown interrupted: a completed
-// failure still fails the Milestone, a plain cancellation does not. The run
-// record of the same scenarios is checked in internal/delivery.
 func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 	quota := &runner.QuotaError{Provider: "claude", Role: "coder", Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
 	for _, tc := range []struct {

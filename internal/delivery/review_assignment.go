@@ -12,8 +12,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-// The caller has already verified the PR and its published head. Transport
-// selection belongs here so local inspection never collects headless evidence.
 type reviewAssignment struct {
 	repoRoot, skill, workDir string
 	issue                    *github.Issue

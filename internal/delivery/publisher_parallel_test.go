@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-// publisherCase is one independent publication: its own repository, branch,
-// worktree and scripted fakes.
 type publisherCase struct {
 	name, repo, branch, workDir string
 	number                      int
@@ -33,11 +31,6 @@ func (c *publisherCase) opts() publishOptions {
 	}
 }
 
-// build scripts the fake git and gh of c. Both fakes are touched only by the
-// goroutine that runs c, so any command that shows up in a call log of a
-// different case is cross-talk between publishers. started and peer
-// rendezvous at "pr create", so the two publications are provably in flight
-// together before either reads or writes labels.
 func (c *publisherCase) build(t *testing.T, started, peer chan struct{}) {
 	st := cleanState("1")
 	st.ref = "refs/heads/" + c.branch
@@ -80,10 +73,6 @@ func (c *publisherCase) attached() []string {
 	return out
 }
 
-// TestPublishersDoNotShareDependencies publishes through two publishers at the
-// same time. One PR is healthy and the other is held for a human, so any
-// shared runner, snapshot or guard result would change an outcome or leak a
-// command into the other publisher's fakes. Run it under -race.
 func TestPublishersDoNotShareDependencies(t *testing.T) {
 	cases := []*publisherCase{
 		{
@@ -131,8 +120,6 @@ func TestPublishersDoNotShareDependencies(t *testing.T) {
 			}
 		}
 	}
-	// A held PR is read once and denied; the healthy one is read before every
-	// write, so the denial never spills over to it.
 	if n := countCalls(cases[0].gh.calls, "pr", "view"); n != 3 {
 		t.Errorf("healthy: PR reads = %d, want 3", n)
 	}

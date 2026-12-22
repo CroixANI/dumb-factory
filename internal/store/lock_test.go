@@ -92,9 +92,6 @@ func TestRepoLockNilRelease(t *testing.T) {
 	}
 }
 
-// TestRepoLockDuplicateClones checks that identity comes only from the
-// case-insensitive owner/repo, never from the checkout, so a second clone
-// (or a --once run) of the same repository is refused.
 func TestRepoLockDuplicateClones(t *testing.T) {
 	root := t.TempDir()
 	mustAcquire(t, root, "a-b", "c")
@@ -102,9 +99,6 @@ func TestRepoLockDuplicateClones(t *testing.T) {
 	wantLocked(t, root, " a-b ", "c")
 }
 
-// TestRepoLockDifferentRepositories checks that repositories whose joined
-// names collide (a-b/c and a/b-c) are independent, so their factories run
-// concurrently even with identical slot numbers.
 func TestRepoLockDifferentRepositories(t *testing.T) {
 	root := t.TempDir()
 	first := mustAcquire(t, root, "a-b", "c")
@@ -116,8 +110,6 @@ func TestRepoLockDifferentRepositories(t *testing.T) {
 	wantLocked(t, root, "A", "B-C")
 }
 
-// TestRepoLockConcurrentLaunches races many acquisitions: exactly one wins and
-// the losers' failed attempts never release the winner's lock.
 func TestRepoLockConcurrentLaunches(t *testing.T) {
 	root := t.TempDir()
 	const n = 16
@@ -169,8 +161,6 @@ func TestRepoLockInvalidIdentity(t *testing.T) {
 	}
 }
 
-// TestRepoLockPermissionErrorIsNotContention checks that an unusable state
-// directory is a startup failure, not a claim that another factory runs.
 func TestRepoLockPermissionErrorIsNotContention(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("requires POSIX permissions as a non-root user")
@@ -192,9 +182,6 @@ const (
 	helperReadyMsg = "locked"
 )
 
-// TestHelperProcessLock acquires the lock (when helperLockEnv is "lock") or
-// only sleeps (when "sleep"), reports readiness on stdout and waits to be
-// killed. It is a subprocess helper, not a test.
 func TestHelperProcessLock(t *testing.T) {
 	mode := os.Getenv(helperLockEnv)
 	if mode == "" {
@@ -211,10 +198,9 @@ func TestHelperProcessLock(t *testing.T) {
 	os.Exit(0)
 }
 
-// startHelper starts the helper subprocess and waits until it is ready.
 func startHelper(t *testing.T, mode, root string) *exec.Cmd {
 	t.Helper()
-	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcessLock$") //nolint:gosec // re-executes the test binary
+	cmd := exec.Command(os.Args[0], "-test.run=^TestHelperProcessLock$")
 	cmd.Env = append(os.Environ(), helperLockEnv+"="+mode, helperRootEnv+"="+root)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -234,8 +220,6 @@ func startHelper(t *testing.T, mode, root string) *exec.Cmd {
 	return cmd
 }
 
-// TestRepoLockCrashRecovery checks that ownership held by another process is
-// refused and is recovered without manual cleanup after that process dies.
 func TestRepoLockCrashRecovery(t *testing.T) {
 	root := t.TempDir()
 	cmd := startHelper(t, "lock", root)
@@ -245,7 +229,6 @@ func TestRepoLockCrashRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = cmd.Wait()
-	// The lock file stays behind with the dead process's PID.
 	path, err := LockPath(root, "o", "r")
 	if err != nil {
 		t.Fatal(err)
@@ -256,11 +239,6 @@ func TestRepoLockCrashRecovery(t *testing.T) {
 	mustAcquire(t, root, "o", "r")
 }
 
-// TestRepoLockNotInheritedByChildren checks that a child process started while
-// the lock is held does not keep ownership once the factory's handle is gone.
-// It closes the handle without an explicit unlock, like a dying factory: with
-// flock, LOCK_UN would drop the lock even if the child had inherited a
-// duplicate descriptor, so only a plain close proves close-on-exec works.
 func TestRepoLockNotInheritedByChildren(t *testing.T) {
 	root := t.TempDir()
 	l := mustAcquire(t, root, "o", "r")
@@ -274,7 +252,6 @@ func TestRepoLockNotInheritedByChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Windows may release a lock asynchronously after its handle closes.
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		got, err := AcquireRepoLock(root, "o", "r")

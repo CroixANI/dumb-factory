@@ -16,9 +16,6 @@ import (
 
 const reviewApproveJSON = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`
 
-// raceScript is a harness that waits for the "go" file, prints payload and
-// exits 0. With child it first leaves a background child that inherited the
-// output pipes.
 func raceScript(payload, goFile, pidFile string, child bool) string {
 	spawn := ""
 	if child {
@@ -41,8 +38,6 @@ func harnessCommandWithShortWait(ctx context.Context, inv *harnessInvocation, pr
 	return cmd
 }
 
-// successfulCancelCommand lets the subprocess exit normally after Cancel
-// reports success. The release file belongs to this invocation.
 func successfulCancelCommand(goFile string) harnessCommandFactory {
 	return func(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
 		cmd := harnessCommandWithShortWait(ctx, inv, prompt, workDir)
@@ -51,12 +46,6 @@ func successfulCancelCommand(goFile string) harnessCommandFactory {
 	}
 }
 
-// TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain runs the
-// real coder and reviewer through a clean exit that races a successful
-// cancellation. With every pipe drained it stays a success, as does a quota
-// failure without a child. A child that still held a pipe when exec closed it
-// by force is hidden by the cancellation, which exec reports instead of the
-// forced close, so neither a result nor a quota may pass as complete.
 func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testing.T) {
 	skipWithoutShell(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -106,9 +95,6 @@ func TestSubprocessHarnessSuccessRacingCancellationNeedsACompleteDrain(t *testin
 	}
 }
 
-// TestSubprocessHarnessProvesAProcessThatNeverStarted checks the explicit
-// evidence of a harness that could not be started, for the real coder and
-// reviewer, and that nothing else claims it.
 func TestSubprocessHarnessProvesAProcessThatNeverStarted(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	dir := t.TempDir()

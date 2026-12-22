@@ -12,29 +12,18 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// readyRace scripts GitHub around the Ready write of the review loop. The PR is
-// a Draft until the write is applied. A write can be applied on the server
-// while the caller still sees an error (a lost response), or be rejected.
 type readyRace struct {
-	gh *fakeGH
-	mu sync.Mutex
-	// applied is set by the Ready write when applyWrite is true.
+	gh         *fakeGH
+	mu         sync.Mutex
 	applied    bool
 	applyWrite bool
 	writeErr   error
-	// afterWrite adjusts every snapshot read after the Ready write was
-	// attempted, whether or not the server applied it.
 	afterWrite func(read int, s *github.PRSnapshot)
-	// readErr, when set, fails the read with that index counted from the Ready
-	// write (1 is the first read after it).
-	readErr map[int]error
-	// onWrite runs inside the Ready write before it returns.
-	onWrite func()
-	// onRead runs inside every read after the write (1-based).
-	onRead func(read int)
+	readErr    map[int]error
+	onWrite    func()
+	onRead     func(read int)
 
-	attempted bool
-	// readsAfter counts snapshot reads after the Ready write was attempted.
+	attempted  bool
 	readsAfter int
 }
 
@@ -96,8 +85,6 @@ func readyRaceLoop(t *testing.T, race *readyRace, rev *fakeReviewer) *reviewLoop
 	return l
 }
 
-// assertReadyUntouched checks that exactly one Ready write was attempted and
-// that no comment other than the round review was posted and no label added.
 func assertReadyUntouched(t *testing.T, gh *fakeGH, wantComments int) {
 	t.Helper()
 	if gh.readies != 1 {
@@ -111,9 +98,6 @@ func assertReadyUntouched(t *testing.T, gh *fakeGH, wantComments int) {
 	}
 }
 
-// TestReviewLoopReadyAppliedThenErrorIsAccepted covers a Ready write that
-// GitHub applied while the response was lost: a fresh read confirms the
-// reviewed head is a non-Draft PR, so the approval stands exactly once.
 func TestReviewLoopReadyAppliedThenErrorIsAccepted(t *testing.T) {
 	for _, withConflicts := range []bool{false, true} {
 		name := "without conflict monitor"
@@ -158,9 +142,6 @@ func TestReviewLoopReadyAppliedThenErrorIsAccepted(t *testing.T) {
 	}
 }
 
-// TestReviewLoopReadyRejectedStillEscalates keeps the characterized behavior
-// for a write GitHub did not apply: the PR is still the reviewed Draft, so the
-// loop hands it to a human once, with the note and label, and never retries.
 func TestReviewLoopReadyRejectedStillEscalates(t *testing.T) {
 	gh := &fakeGH{}
 	race := newReadyRace(gh, false, errors.New("private-marker"))
@@ -185,17 +166,11 @@ func TestReviewLoopReadyRejectedStillEscalates(t *testing.T) {
 	if !l.conflicts.draft {
 		t.Fatal("rejected Ready must leave the Draft stage in the conflict monitor")
 	}
-	// One read to reconcile, then the unchanged escalation guards: one before
-	// the note and one right before the label.
 	if got := race.reads(); got != 3 {
 		t.Fatalf("reads after the write = %d, want reconcile + 2 escalation guards", got)
 	}
 }
 
-// TestReviewLoopReadyUncertainOutcomeFailsClosed covers states where the
-// reconciliation read cannot prove the reviewed head is Ready. The loop never
-// accepts them, never retries Ready and never weakens the escalation guard: a
-// PR that is no longer a Draft receives no note and no label.
 func TestReviewLoopReadyUncertainOutcomeFailsClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -239,9 +214,6 @@ func TestReviewLoopReadyUncertainOutcomeFailsClosed(t *testing.T) {
 	}
 }
 
-// TestReviewLoopReadyRecoveredLabelsChangedFailsClosed pins the labels that
-// proved attribution of a recovered PR: if they changed, a Ready PR is not
-// accepted as ours.
 func TestReviewLoopReadyRecoveredLabelsChangedFailsClosed(t *testing.T) {
 	gh := &fakeGH{}
 	race := newReadyRace(gh, true, errors.New("lost"))
@@ -252,7 +224,6 @@ func TestReviewLoopReadyRecoveredLabelsChangedFailsClosed(t *testing.T) {
 	l.conflicts = e.repairer(l.prURL)
 	l.conflicts.recoveredLabels = map[string]struct{}{"agent:codex": {}}
 	race.gh.remoteHead = publishedSHA(0)
-	// Before the write the labels match, so the review itself is admitted.
 	base := l.snapshot
 	l.snapshot = func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error) {
 		s, err := base(ctx, repo, prURL)
@@ -271,9 +242,6 @@ func TestReviewLoopReadyRecoveredLabelsChangedFailsClosed(t *testing.T) {
 	}
 }
 
-// TestReviewLoopReadyUnreadableReconciliation covers a failed reconciliation
-// read. It is never treated as proof of success, even if later reads show a
-// Ready PR; a PR confirmed to be the reviewed Draft is still handed to a human.
 func TestReviewLoopReadyUnreadableReconciliation(t *testing.T) {
 	readErr := errors.New("gh pr view: timeout")
 	for _, tc := range []struct {
@@ -304,8 +272,6 @@ func TestReviewLoopReadyUnreadableReconciliation(t *testing.T) {
 	}
 }
 
-// TestReviewLoopReadyEndedPRStopsWithoutWrites keeps merged and closed
-// handling: the loop reports the terminal state and writes nothing more.
 func TestReviewLoopReadyEndedPRStopsWithoutWrites(t *testing.T) {
 	for _, tc := range []struct {
 		state string
@@ -331,9 +297,6 @@ func TestReviewLoopReadyEndedPRStopsWithoutWrites(t *testing.T) {
 	}
 }
 
-// TestReviewLoopReadyCancellation checks that shutdown during or after the
-// Ready write reports cancellation: no reconciliation read after cancel, no
-// escalation and no acceptance.
 func TestReviewLoopReadyCancellation(t *testing.T) {
 	t.Run("during the write", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())

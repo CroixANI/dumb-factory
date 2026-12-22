@@ -16,12 +16,6 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// resolvePublishedConflict handles a confirmed conflict on a published
-// factory PR whose branch is checked out in r.workDir. When review is
-// configured it first returns a Ready PR to Draft, then lets r repair and
-// push, and finally repeats the configured review on the new head (which
-// promotes the Draft again on approval). Without review the pushed repair
-// is simply monitored further.
 func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	review bool, draft func(ctx context.Context, repo, prURL string) error, newLoop func() *reviewLoop,
 ) conflictAction {
@@ -46,8 +40,6 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	case gateCanceled:
 		return conflictAction{stop: true, outcome: monitorCanceled}
 	case gatePaused:
-		// A provider quota stopped the repair without waiting (--once):
-		// nothing was reported, so the PR is left as it is.
 		return conflictAction{stop: true, outcome: monitorEscalated}
 	case gateHeadUnconfirmed, gateBlocked:
 		return conflictAction{stop: true, outcome: monitorEscalated}
@@ -90,11 +82,8 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	case reviewClosed:
 		return conflictAction{stop: true, outcome: monitorClosed}
 	case reviewPaused:
-		// A provider quota stopped the review without waiting (--once):
-		// nothing was reported, so the open Draft is left as it is.
 		return conflictAction{stop: true, outcome: monitorEscalated}
 	default:
-		// The review loop already reported and labeled the PR.
 		if loop.handedOff() {
 			return conflictAction{stop: true, outcome: monitorHandoff}
 		}
@@ -102,11 +91,8 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	}
 }
 
-// issueBranchRe extracts the issue number from factory branch names such as
-// feat/issue-72-conflicts or fix/issue-7.
 var issueBranchRe = regexp.MustCompile(`(?:^|/)issue-(\d+)(?:-|$)`)
 
-// issueFromBranch returns the issue number encoded in branch, or 0.
 func issueFromBranch(branch string) int {
 	m := issueBranchRe.FindStringSubmatch(branch)
 	if m == nil {
@@ -119,61 +105,38 @@ func issueFromBranch(branch string) int {
 	return n
 }
 
-// isArchiveBranch reports whether branch is an OpenSpec archive branch.
 func isArchiveBranch(branch string) bool {
 	return github.ParseArchiveBranch(branch) > 0
 }
 
-// publishedRepair repairs a conflicting factory PR whose worker no longer
-// holds a worktree (archive PRs during merge waiting and Ready PRs found by
-// idle reconciliation). It checks the PR branch out in a fresh worktree
-// without resetting local work, repairs, optionally reviews, and removes the
-// worktree again.
 type publishedRepair struct {
 	ci            *github.CIFailure
 	repo          string
 	reviewEnabled bool
 	logger        *slog.Logger
 	attributed    bool
-	// issueNumber is set by an explicitly resumed issue PR with a verified claim.
-	issueNumber int
-	snapshot    func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
-	report      conflictReporter
+	issueNumber   int
+	snapshot      func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
+	report        conflictReporter
 
-	// prepare checks branch out for PR number and returns the worktree, its
-	// head and a release function.
-	prepare func(ctx context.Context, prNumber int, branch string) (dir, head string, release func(), err error)
-	// issue returns the issue implemented by an issue PR.
-	issue func(ctx context.Context, number int) (*github.Issue, error)
-	// workflowPrompt builds the original workflow prompt for issue.
+	prepare        func(ctx context.Context, prNumber int, branch string) (dir, head string, release func(), err error)
+	issue          func(ctx context.Context, number int) (*github.Issue, error)
 	workflowPrompt func(issue *github.Issue) (string, error)
-	// newRepairer builds the repairer for the checked-out branch.
-	newRepairer func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer
-	// draft returns a Ready PR to Draft (github.DraftPR).
-	draft func(ctx context.Context, repo, prURL string) error
-	// newReviewLoop builds the review loop for the repaired PR.
-	newReviewLoop func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
+	newRepairer    func(dir, branch, prURL, subject, workflowPrompt string, logger *slog.Logger) *conflictRepairer
+	draft          func(ctx context.Context, repo, prURL string) error
+	newReviewLoop  func(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop
 
-	// tele records repairs that no worker or archive run already records;
-	// nil disables telemetry.
 	tele *Telemetry
 }
 
-// errRepairSkipped defers a repair to a later pass when its branch is busy
-// or the current PR facts prevent admission.
 var errRepairSkipped = errors.New("repair skipped")
 
-// repair handles one confirmed GitHub conflict on snap. Archive PRs are
-// repaired without review; issue PRs repeat the configured review.
 func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, state *prRepairState) (action conflictAction, err error) {
 	logger := p.logger
 	if logger == nil {
 		logger = slog.Default()
 	}
 	logger = logger.With("pr_url", snap.URL, "branch", snap.HeadRefName)
-	// A repair inside a recorded run (an archive waiting for its merge)
-	// belongs to that run; any other starts its own, covering the whole
-	// repair including a repeated review.
 	if traceFrom(ctx) == nil {
 		tr := p.tele.beginRepair(snap)
 		defer func() { tr.finishRepair(ctx.Err() != nil, action, err) }()
@@ -291,8 +254,6 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	return action, err
 }
 
-// reportWorkspaceChange permits a handoff only if the PR is still eligible
-// after preparing its worktree. A different head is itself a handoff reason.
 func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slog.Logger, pr publishedPR) (conflictAction, error) {
 	err := pr.escalationCheck(p.snapshot, "", true)(ctx)
 	if ctx.Err() != nil {
@@ -311,47 +272,28 @@ func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slo
 	return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
 }
 
-// conflictReconciler resumes conflict monitoring during idle reconciliation
-// for tracked factory PRs (agent:* label, same-repository head, main base)
-// that are Ready while no worker watches them, for example after a human
-// promoted a handed-off Draft or after a restart. Draft PRs and explicit
-// operational stops and manual holds stay paused. UNKNOWN mergeability is
-// re-read a bounded number of times. A head is not attempted again after a
-// pushed repair or a terminal decision; stale GitHub conflicts are rechecked.
 type conflictReconciler struct {
 	onCI     ciHandler
 	repo     string
 	logger   *slog.Logger
 	registry *prRegistry
 
-	listOpen   func(ctx context.Context) ([]github.PullRequest, error)
-	snapshot   func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
-	branchHead func(ctx context.Context, repo, branch string) (string, error)
-	repair     func(ctx context.Context, snap github.PRSnapshot, state *prRepairState) (conflictAction, error)
-	report     func(ctx context.Context, snap github.PRSnapshot, reason escalationReason, external bool) bool
-	// sleep waits d or until ctx is done; defaults to sleepCtx.
-	sleep func(ctx context.Context, d time.Duration) error
-	// unknownRetry is the first delay between re-reads of a candidate whose
-	// mergeability is still UNKNOWN; zero uses reconcileUnknownRetry.
+	listOpen     func(ctx context.Context) ([]github.PullRequest, error)
+	snapshot     func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
+	branchHead   func(ctx context.Context, repo, branch string) (string, error)
+	repair       func(ctx context.Context, snap github.PRSnapshot, state *prRepairState) (conflictAction, error)
+	report       func(ctx context.Context, snap github.PRSnapshot, reason escalationReason, external bool) bool
+	sleep        func(ctx context.Context, d time.Duration) error
 	unknownRetry time.Duration
 
-	// attempted maps a PR key to the head already handled (a pushed repair
-	// or a terminal decision). Stale GitHub conflicts are not recorded.
 	attempted map[string]string
 }
 
 const (
-	// reconcileUnknownReads bounds the snapshot reads of one candidate PR
-	// whose mergeability GitHub has not computed yet.
 	reconcileUnknownReads = 4
-	// reconcileUnknownRetry is the first delay between those reads; it
-	// doubles after each read.
 	reconcileUnknownRetry = 5 * time.Second
 )
 
-// settledSnapshot refreshes pr and, while it is a candidate with UNKNOWN
-// mergeability, re-reads it a bounded number of times with backoff (GitHub
-// computes mergeability lazily after main advances).
 func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.Logger, pr github.PullRequest, state *prRepairState) (github.PRSnapshot, error) {
 	sleep := c.sleep
 	if sleep == nil {
@@ -391,8 +333,6 @@ func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.L
 	}
 }
 
-// onIdle runs one pass. It reports changed when a repair was pushed and
-// failed on failed queries, repairs or escalations.
 func (c *conflictReconciler) onIdle(ctx context.Context) IdleResult {
 	if ctx.Err() != nil {
 		return IdleResult{}
@@ -433,7 +373,6 @@ func (c *conflictReconciler) onIdle(ctx context.Context) IdleResult {
 			continue
 		}
 		if err != nil {
-			// Transient: retry this head later.
 			plog.Warn("conflict monitor: repair deferred", "err", err)
 			res.Failed = true
 			continue
@@ -448,8 +387,6 @@ func (c *conflictReconciler) onIdle(ctx context.Context) IdleResult {
 	return res
 }
 
-// reconcilePR holds the PR while reading its head and making any repair
-// decision, so only its current owner can clear a pending head confirmation.
 func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logger, pr github.PullRequest) (conflictAction, error) {
 	state := c.registry.acquire(pr.URL)
 	if state == nil {
@@ -463,7 +400,6 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	if ctx.Err() != nil {
 		return conflictAction{}, ctx.Err()
 	}
-	// An ineligible snapshot can bypass the post-push retry in readSnapshot.
 	if !matchesLivePRSource(c.repo, pr.Number, pr.HeadRef, snap) || state.isPreviousHead(snap.HeadSHA) {
 		return conflictAction{}, nil
 	}
@@ -484,8 +420,6 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		return conflictAction{}, nil
 	}
 	if state.externalHead != "" {
-		// Record head changes even while mergeability settles. Report on
-		// GitHub only once a conflict is confirmed on the current head.
 		if !snap.Conflicting() || state.externalHeadReported ||
 			(state.isExpectedHead(snap.HeadSHA) && !confirmsBranchHead(ctx, c.branchHead, c.repo, snap)) {
 			return conflictAction{}, nil
@@ -519,7 +453,6 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		return action, err
 	}
 	if action.head != "" || action.stop {
-		// A clean local check can occur before a subsequent real conflict.
 		c.attempted[key] = snap.HeadSHA
 	}
 	if action.stop && action.escalate != "" && c.report != nil && ctx.Err() == nil {
@@ -528,9 +461,6 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 	return action, nil
 }
 
-// reconcilerReport adapts escalations of idle reconciliation. An external
-// change is reported at the head the reconciler observed. The attribution seen
-// with the conflict stays pinned for each write.
 func reconcilerReport(logger *slog.Logger, repo string, recovered conflictReporter, writes prWrites) func(context.Context, github.PRSnapshot, escalationReason, bool) bool {
 	return func(ctx context.Context, snap github.PRSnapshot, reason escalationReason, external bool) bool {
 		labels, _ := idleRepairLabels(snap.Labels)
@@ -542,8 +472,6 @@ func reconcilerReport(logger *slog.Logger, repo string, recovered conflictReport
 	}
 }
 
-// newPublishedRepair wires publishedRepair to the worktree manager, gh and
-// the configured coder and reviewer.
 func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, slots int, wm *git.WorktreeManager, logger *slog.Logger, gate *providerGate) *publishedRepair {
 	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, slots: slots, wm: wm, logger: logger, gate: gate}
 	return &publishedRepair{
@@ -581,7 +509,6 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 			})
 			r.newCICoder = w.ciCoder(logger)
 			r.prURL = prURL
-			// A repair of a published PR revalidates through its snapshot.
 			return r.resumeAfterPause(gate, nil)
 		},
 		draft: github.DraftPR,

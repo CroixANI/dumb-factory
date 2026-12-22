@@ -21,8 +21,6 @@ import (
 	"dumb-factory/internal/testnet"
 )
 
-// testClient opens one connection per request, so no pre-dialed idle
-// connection delays a graceful shutdown.
 var testClient = &http.Client{
 	Transport: &http.Transport{DisableKeepAlives: true},
 	Timeout:   5 * time.Second,
@@ -129,7 +127,6 @@ func TestServerServesPageAndStatus(t *testing.T) {
 	if st.GeneratedAt == nil || !st.GeneratedAt.Equal(t0) || st.Recent == nil || st.Providers == nil {
 		t.Fatalf("status fields not populated: %+v", st)
 	}
-	// Unknown cost is null, not a measured zero.
 	if st.Aggregates.Usage.CostUSD.Total != nil || st.Aggregates.Usage.CostUSD.Eligible != 1 {
 		t.Errorf("unknown cost reported as %+v", st.Aggregates.Usage.CostUSD)
 	}
@@ -405,7 +402,6 @@ func TestServerGracefulShutdown(t *testing.T) {
 		t.Fatal("second Start succeeded")
 	}
 
-	// An in-flight request is completed before Shutdown returns.
 	conn, err := net.Dial("tcp", addr)
 	if err != nil {
 		t.Fatal(err)
@@ -482,7 +478,6 @@ func TestServerShutdownDeadline(t *testing.T) {
 	}
 }
 
-// TestServerWithWriter serves snapshots published by the telemetry writer.
 func TestServerWithWriter(t *testing.T) {
 	st, err := store.Open(t.TempDir(), "owner", "repo")
 	if err != nil {

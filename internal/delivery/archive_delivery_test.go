@@ -270,7 +270,6 @@ esac
 				ctx, cancel = context.WithTimeout(ctx, time.Second)
 				defer cancel()
 			}
-			// No repair dependencies are supplied: the external hold must block repair.
 			if got := waitForArchiveMerge(ctx, "o/r", discovered, time.Minute, discardLogger(), registry, nil); got != tc.want {
 				t.Fatalf("archive wait = %v, want %v", got, tc.want)
 			}
@@ -334,10 +333,6 @@ func archiveLoop(gate *providerGate, coder runner.Coder, dir string, resume Arch
 	}
 }
 
-// TestArchiveCoderLoopResumesInRetainedWorktree checks that a quota failure
-// keeps the worktree and partial edits, waits for the shared pause, rechecks
-// the milestone and resumes with the refreshed changes and a continuation
-// instruction.
 func TestArchiveCoderLoopResumesInRetainedWorktree(t *testing.T) {
 	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 	gate := newProviderGate(pc, nil, false, "claude", discardLogger())
@@ -381,9 +376,6 @@ func TestArchiveCoderLoopResumesInRetainedWorktree(t *testing.T) {
 	}
 }
 
-// TestArchiveCoderLoopStopsAfterRecheck checks that an open archive PR is
-// reused and that an ineligible milestone or nothing left to archive stops
-// the loop without running the coder again.
 func TestArchiveCoderLoopStopsAfterRecheck(t *testing.T) {
 	cases := map[string]struct {
 		plan    ArchiveResumePlan
@@ -414,9 +406,6 @@ func TestArchiveCoderLoopStopsAfterRecheck(t *testing.T) {
 	}
 }
 
-// TestArchiveCoderLoopOnceAndShutdown checks that --once never waits or
-// rechecks, and that shutdown during the pause ends the wait without a new
-// harness call.
 func TestArchiveCoderLoopOnceAndShutdown(t *testing.T) {
 	recheck := func(context.Context) (ArchiveResumePlan, error) {
 		t.Error("milestone rechecked without a resume")
@@ -465,11 +454,6 @@ func TestArchiveCoderLoopOnceAndShutdown(t *testing.T) {
 	})
 }
 
-// TestArchiveHarnessShutdownKeepsObservedOutcome checks the run record of an
-// archive coder whose invocation ends with shutdown: a failure that completed
-// stays failed, a quota failure in --once mode stays a failed step, and a
-// canceled wait for a quota reset is an interruption. The idle pass treats
-// the same errors in the root lifecycle tests.
 func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
@@ -499,8 +483,6 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 				t.Error("milestone rechecked after shutdown")
 				return ArchiveResumePlan{}, ctx.Err()
 			}
-			// The lifecycle brackets the archive coder like this: one run
-			// from the coder to the terminal outcome.
 			tr := env.tele.BeginArchive(completeMilestone(), []string{"lifecycle-auto"})
 			_, err := archiveLoop(gate, coder, t.TempDir(), recheck).run(tr.Context(ctx), []string{"lifecycle-auto"})
 			tr.Finish("", err)
@@ -522,12 +504,6 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 	}
 }
 
-// TestWaitArchiveMergeExternalHeadAloneCannotMerge covers the registry state
-// that exists when an external push was recorded before any factory head was:
-// only the external head and its branch are held. The PR is observed at the
-// head the lifecycle discovered and reported merged, but no factory head backs
-// it, so the wait must end as closed, write nothing, start no repair and
-// never promote the discovered head to the expected head.
 func TestWaitArchiveMergeExternalHeadAloneCannotMerge(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh requires /bin/sh")
@@ -553,8 +529,6 @@ esac
 		"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"UNKNOWN",
 		"milestone":{"number":2},"labels":[{"name":"agent:claude"}]}`, pr.Number, pr.URL, pr.Branch, pr.HeadSHA))
 
-	// A real Delivery without a worktree manager or telemetry: a repair
-	// attempt would reach the missing manager and fail the test.
 	d := New(Options{Config: &config.Config{Repo: "o/r"}, Owner: "o", Repo: "r", Poll: time.Minute, Logger: discardLogger()})
 	state := d.registry.acquire(pr.URL)
 	state.externalHead, state.externalHeadBranch = publishedSHA(1), pr.Branch

@@ -11,21 +11,17 @@ import (
 
 const commentURL = "https://github.com/o/r/pull/7"
 
-// commentNode renders one comment; edited is the raw lastEditedAt value.
 func commentNode(body, author string, created time.Time, edited string) string {
 	return fmt.Sprintf(`{"body":%q,"createdAt":%q,"lastEditedAt":%s,"author":{"login":%q}}`,
 		body, created.UTC().Format(time.RFC3339), edited, author)
 }
 
-// commentResponse renders the read for pull request o/r#7.
 func commentResponse(total int, nodes ...string) string {
 	return fmt.Sprintf(`{"data":{"viewer":{"login":"me"},"repository":{"pullRequest":{"number":7,"url":%q,`+
 		`"repository":{"nameWithOwner":"o/r"},"comments":{"totalCount":%d,"nodes":[%s]}}}}}`,
 		commentURL, total, strings.Join(nodes, ","))
 }
 
-// postThenFail returns a gh fake whose comment write is applied and then
-// fails; the read answers with read(now), where now is the write time.
 func postThenFail(t *testing.T, read func(now time.Time) (string, error)) (*Client, *[][]string) {
 	return installGH(t, func(args []string) (string, error) {
 		if hasSeq(args, "pr", "comment") {
@@ -142,8 +138,6 @@ func TestCommentPRKeepsOriginalErrorForUnsafeEvidence(t *testing.T) {
 	}
 }
 
-// fullCommentPage returns commentScanLimit comments: match plus filler with
-// another body, created at filler.
 func fullCommentPage(match string, filler time.Time) []string {
 	nodes := []string{match}
 	for len(nodes) < commentScanLimit {
@@ -153,14 +147,12 @@ func fullCommentPage(match string, filler time.Time) []string {
 }
 
 func TestCommentPRConfirmsOnlyInsideWindowEdges(t *testing.T) {
-	// A full page of the newest comments is enough when one predates the window.
 	gh, _ := postThenFail(t, func(now time.Time) (string, error) {
 		return commentResponse(80, fullCommentPage(commentNode("hi", "me", now, "null"), now.Add(-time.Hour))...), nil
 	})
 	if err := gh.CommentPR(context.Background(), "o/r", commentURL, "hi"); err != nil {
 		t.Fatalf("covered truncated read: %v", err)
 	}
-	// Whole-second truncation by GitHub lands slightly before the call started.
 	gh, _ = postThenFail(t, func(now time.Time) (string, error) {
 		return commentResponse(1, commentNode("hi", "ME", now.Truncate(time.Second), "null")), nil
 	})

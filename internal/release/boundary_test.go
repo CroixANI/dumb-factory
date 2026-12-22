@@ -8,10 +8,6 @@ import (
 	"testing"
 )
 
-// TestDependencyDirection checks that release stays above delivery and below
-// the scheduler: neither its production files nor its internal tests may
-// import internal/factory or the main package, so release can never own a
-// slot. Tests that cross those packages belong to the root.
 func TestDependencyDirection(t *testing.T) {
 	forbidden := map[string]bool{
 		"dumb-factory":                  true,

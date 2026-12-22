@@ -16,8 +16,6 @@ const (
 	eligHead = "0123456789abcdef0123456789abcdef01234567"
 )
 
-// eligResponse is the response of a healthy Draft factory PR. Tests corrupt a
-// copy of it, so every case differs from the baseline by exactly one thing.
 func eligResponse() map[string]any {
 	conn := func(nodes ...any) map[string]any {
 		if nodes == nil {
@@ -48,8 +46,6 @@ func eligPRNode(resp map[string]any) map[string]any {
 	return resp["data"].(map[string]any)["repository"].(map[string]any)["pullRequest"].(map[string]any)
 }
 
-// eligFetch serves resp (after tweak) once and returns the evidence and the gh
-// calls.
 func eligFetch(t *testing.T, tweak func(resp map[string]any)) (PREligibilityEvidence, [][]string, error) {
 	t.Helper()
 	resp := eligResponse()
@@ -106,9 +102,6 @@ func TestFetchPREligibilityEvidenceReadsEverything(t *testing.T) {
 	}
 }
 
-// TestFetchPREligibilityEvidenceKeepsUnsafeValues pins that a fork, a conflict
-// and an unknown mergeability are evidence, not read errors: the consumer
-// names them in its refusal.
 func TestFetchPREligibilityEvidenceKeepsUnsafeValues(t *testing.T) {
 	ev, _, err := eligFetch(t, func(resp map[string]any) {
 		pr := eligPRNode(resp)
@@ -128,7 +121,7 @@ func TestFetchPREligibilityEvidenceKeepsUnsafeValues(t *testing.T) {
 	ev, _, err = eligFetch(t, func(resp map[string]any) {
 		pr := eligPRNode(resp)
 		pr["isCrossRepository"] = true
-		pr["headRepository"] = nil // deleted fork
+		pr["headRepository"] = nil
 		pr["mergeable"] = "UNKNOWN"
 	})
 	if err != nil || ev.HeadRepo != "" || !ev.CrossRepository || ev.Mergeable != MergeableUnknown {
@@ -251,8 +244,6 @@ func TestFetchPREligibilityEvidenceTransportAndArguments(t *testing.T) {
 	}
 }
 
-// TestFetchPREligibilityEvidenceCanceledAfterRead pins that a response that
-// arrives after cancellation is discarded.
 func TestFetchPREligibilityEvidenceCanceledAfterRead(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	out, _ := json.Marshal(eligResponse())

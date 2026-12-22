@@ -74,9 +74,6 @@ func TestRefreshMainNilLoggerUsesDefault(t *testing.T) {
 	}
 }
 
-// TestRefreshMainFailureIsStrict checks that an unreachable remote is an
-// error even though a (stale) origin/main exists: unlike worktree
-// preparation, the refresh never falls back.
 func TestRefreshMainFailureIsStrict(t *testing.T) {
 	clone, remote := gittest.NewOriginClone(t)
 	stale := gittest.Git(t, clone, false, "rev-parse", gittest.OriginMainRef)
@@ -128,8 +125,6 @@ func TestRefreshMainCanceledContext(t *testing.T) {
 	}
 }
 
-// TestRefreshMainCancelsStalledFetch checks that canceling during the
-// transfer stops git promptly and reports the cancellation.
 func TestRefreshMainCancelsStalledFetch(t *testing.T) {
 	if _, err := exec.LookPath("sleep"); err != nil {
 		t.Skip("sleep binary not available")
@@ -137,8 +132,6 @@ func TestRefreshMainCancelsStalledFetch(t *testing.T) {
 	clone, remote := gittest.NewOriginClone(t)
 	stale := gittest.Git(t, clone, false, "rev-parse", gittest.OriginMainRef)
 	gittest.AdvanceOrigin(t, remote)
-	// Local transports start upload-pack through the shell: make it stall
-	// without holding the stderr pipe of the fetch.
 	gittest.Git(t, clone, false, "config", "remote.origin.uploadpack", "exec 2>/dev/null; sleep 20; :")
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -157,9 +150,6 @@ func TestRefreshMainCancelsStalledFetch(t *testing.T) {
 	}
 }
 
-// TestManagerFetchFailureKeepsStrictRefresh checks that WorktreeManager
-// shares the fetch but not the strictness of the fallback: a missing
-// origin/main may fall back to HEAD, an existing one may not.
 func TestManagerFetchFailureKeepsStrictRefresh(t *testing.T) {
 	requireGit(t)
 	clone, remote := newRepoWithRemote(t)
@@ -210,7 +200,6 @@ func TestPrepareUsesPinnedMainAfterRefMoves(t *testing.T) {
 	m := newTestManager(t, clone)
 	m.runGit = func(ctx context.Context, dir string, args ...string) (string, error) {
 		if slices.Equal(args[:min(2, len(args))], []string{"worktree", "add"}) {
-			// Simulate a ref update from outside the factory after verification.
 			if _, err := hostcmd.Git(ctx, dir, "update-ref", originMainRef, old); err != nil {
 				return "", err
 			}
@@ -226,7 +215,6 @@ func TestPrepareUsesPinnedMainAfterRefMoves(t *testing.T) {
 	}
 }
 
-// observedDone signals when an operation reaches its cancellable lock wait.
 type observedDone struct {
 	context.Context
 	waiting chan struct{}
@@ -252,7 +240,6 @@ func receiveRefreshTest[T any](t *testing.T, ch <-chan T) T {
 	}
 }
 
-// holdRefreshLock blocks a refresh in its fetch until test cleanup.
 func holdRefreshLock(t *testing.T, m *WorktreeManager) {
 	t.Helper()
 	entered := make(chan struct{})
@@ -381,7 +368,6 @@ func TestRefreshMainSerializesWithManagerOperations(t *testing.T) {
 			}()
 			receiveRefreshTest(t, entered)
 
-			// Every overlapping operation must hold the same lock here.
 			select {
 			case f.m.mu <- struct{}{}:
 				f.m.mu.Unlock()

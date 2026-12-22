@@ -31,8 +31,6 @@ func TestAcquireOwnership(t *testing.T) {
 		t.Fatalf("first acquire = %v, %d", owner, code)
 	}
 
-	// A duplicate (another clone, case-insensitive) is refused with a
-	// repository-specific diagnostic.
 	logger, buf := bufLogger()
 	dup, code := acquireOwnership(logger, io.Discard, time.Now, stateRoot, "a-b", "c")
 	if dup != nil || code != exitFailure {
@@ -42,7 +40,6 @@ func TestAcquireOwnership(t *testing.T) {
 		t.Errorf("duplicate diagnostic = %q", out)
 	}
 
-	// A different repository with a colliding joined name runs alongside.
 	logger, _ = bufLogger()
 	other, code := acquireOwnership(logger, io.Discard, time.Now, stateRoot, "a", "b-c")
 	if other == nil || code != exitOK {
@@ -50,7 +47,6 @@ func TestAcquireOwnership(t *testing.T) {
 	}
 	_ = other.Release()
 
-	// Clean release lets a new invocation start.
 	if err := owner.Release(); err != nil {
 		t.Fatal(err)
 	}
@@ -83,9 +79,6 @@ func TestAcquireOwnershipNonContentionErrors(t *testing.T) {
 	}
 }
 
-// TestDuplicateLaunchExitsBeforeWork runs the full CLI while another owner
-// holds the repository lock and checks that both modes exit 1 before running
-// git or gh and before creating a runtime directory.
 func TestDuplicateLaunchExitsBeforeWork(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("uses XDG_STATE_HOME and shell stubs")
@@ -96,7 +89,6 @@ func TestDuplicateLaunchExitsBeforeWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = held.Release() })
-	// The owner's heartbeat stays recent while the duplicates run.
 	statePath := writeOwnerState(t, state, time.Now())
 	stateBefore, err := os.ReadFile(statePath)
 	if err != nil {
@@ -116,7 +108,7 @@ func TestDuplicateLaunchExitsBeforeWork(t *testing.T) {
 	}
 	for _, name := range []string{"git", "gh"} {
 		script := "#!/bin/sh\necho " + name + " >> '" + marker + "'\nexit 1\n"
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil { //nolint:gosec // test stub must be executable
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -125,7 +117,7 @@ func TestDuplicateLaunchExitsBeforeWork(t *testing.T) {
 		t.Run("args="+strings.Join(mode, ","), func(t *testing.T) {
 			cache := t.TempDir()
 			args := append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", cfgPath}, mode...)
-			cmd := exec.Command(os.Args[0], args...) //nolint:gosec // re-executes the test binary
+			cmd := exec.Command(os.Args[0], args...)
 			cmd.Env = append(os.Environ(),
 				helperRunEnv+"=1",
 				"XDG_STATE_HOME="+state,
@@ -182,8 +174,6 @@ func dirNames(t *testing.T, dir string) []string {
 	return names
 }
 
-// writeOwnerState publishes a running state.json for a-b/c under root as a
-// live owner would and returns its path.
 func writeOwnerState(t *testing.T, root string, heartbeat time.Time) string {
 	t.Helper()
 	s, err := store.Open(root, "a-b", "c")
@@ -266,9 +256,6 @@ func TestAcquireOwnershipReportsContention(t *testing.T) {
 	}
 }
 
-// TestAcquireOwnershipIgnoresSnapshotWithoutContention checks that a snapshot
-// never decides ownership: a recent heartbeat left by a crashed owner does not
-// block a restart, and unrelated lock errors report no owner status.
 func TestAcquireOwnershipIgnoresSnapshotWithoutContention(t *testing.T) {
 	now := time.Now()
 	root := t.TempDir()
@@ -288,7 +275,6 @@ func TestAcquireOwnershipIgnoresSnapshotWithoutContention(t *testing.T) {
 		t.Errorf("successful restart reported status:\n%s", stderr.String())
 	}
 
-	// A lock path that cannot be opened is a startup failure, not contention.
 	lockPath, err := store.LockPath(root, "a-b", "c")
 	if err != nil {
 		t.Fatal(err)

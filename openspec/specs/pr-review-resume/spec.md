@@ -4,6 +4,10 @@
 
 Let an operator resume an interrupted automated review on the same Draft and branch after the original worker has gone away.
 
+## Design rationale
+
+A saved record describes local intent. Resume checks it against fresh remote evidence and requires the confirmed pushes and current head to form a coherent history. A lost push reply can mean the server applied the change. Replaying a pending operation without resolving that ambiguity could publish a second change. The push path records intent before dispatch and rechecks the branch and destination in the private hook. A stopped Git command can leave a hook running, so cleanup retains any checkout whose writers may still be active.
+
 ## Requirements
 
 ### Requirement: Explicit admission under one repository owner

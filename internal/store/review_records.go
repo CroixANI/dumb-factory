@@ -22,117 +22,21 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-// Review records are the durable, per-PR checkpoints of an automated review.
-// They let a later owner of the repository continue an interrupted review
-// without repeating a completed comment, fix or push. They are not telemetry:
-// telemetry is best-effort history written by one writer goroutine, while a
-// record is evidence that decides which external write may happen next.
-//
-// # Location and ownership
-//
-// Records live in <state>/dumb-factory/<owner>/<repo>/review-records/pr-<N>.json,
-// next to factory.lock and never in a worktree, runtime directory or run
-// directory. The only way to reach them is RepoLock.ReviewRecords, so the
-// repository identity comes from the lock and every operation fails with
-// ErrRepoNotOwned once the lock has been released. Release waits for
-// operations that are already running, so no write lands after it returned.
-// Operations on different PRs run in parallel; only operations on the same PR
-// are serialized.
-//
-// # Lifetime
-//
-// A record is created when the owner first checkpoints a review of a PR and
-// replaced atomically at every later checkpoint. It survives crashes and
-// restarts and is never removed on its own: not by startup, by corruption, by
-// age or by telemetry cleanup. Only Retire removes it, and only for a
-// confirmed terminal outcome of the PR (Ready, merged or closed). A record
-// that cannot be read stays in place and blocks automated recovery of that PR
-// until a person or a confirmed terminal outcome retires it.
-//
-// # Contents and bounds
-//
-// A record holds identity (repository, issue, PR, branch), the head the
-// review expects, the round and its maximum, the phase, the validated verdict
-// with structured findings, the intended fix commit and the identity and
-// confirmation of external effects. It never holds raw agent output,
-// transcripts, prompts, credentials or paths. The decoder rejects unknown
-// fields, so such data cannot be smuggled in. The bounds are the Max*
-// constants: at most MaxReviewRecordBytes per file and MaxReviewRecords
-// records per repository.
-//
-// # Interim records
-//
-// A writer that does not prove every external effect yet marks its records
-// Interim. They say that a review started, produced a verdict, began a fix or
-// was approved, and may name the review and escalation comments, the push of a
-// fix commit or of a conflict repair, the Ready promotion and the attachment
-// of the automation-stopped label. A confirmed label effect only says the
-// attach call succeeded: adding a label that is already present succeeds too,
-// so it never proves the factory owns the label or authorizes removing it.
-// Nothing proves a technical handoff label, so a later owner must not act on an
-// interim record without fresh remote evidence and a person's request.
-//
-// # Coverage
-//
-// Coverage tells a later owner how far the writer's own claim reaches. It is
-// opt-in and fails closed. A record names ReviewCoverageIntentsV1 only while
-// its writer saved the intent of every external write it made (comment, push,
-// Ready, label) before the write; that makes the record a candidate for
-// reconciliation (ReconciliationCandidate), which only means it is worth
-// comparing with fresh GitHub reads. It is a claim by the writer, never proof
-// and never a permission to replay a step. A writer that stops recording while
-// the review goes on (a failed save, an unproven write, a write it cannot name)
-// lapses the record (ReviewCoverageLapsed) when the store still lets it, and
-// coverage can never be regained. A record without the field, written by an
-// older build or by a writer that tracks no comments, has unknown coverage and
-// is no candidate; so is every value this build does not know, which is
-// corrupt.
-//
-// Absence is never evidence by itself, not even for a candidate. A candidate
-// can be stale: when the store fails, the save of an intent and then the save
-// of the lapse can both fail, and the run goes on and writes to GitHub while
-// the last record still claims coverage. The record alone therefore cannot
-// show that a write was not attempted. A reader reconciles every candidate
-// with fresh remote reads, treats an effect the record does not name as
-// unknown, and treats any remote fact the record does not explain (a head, a
-// comment, a label, a Draft state) as foreign. A pending effect stays pending
-// until a read settles it, whatever the coverage.
-//
-// # Escalation
-//
-// An escalation records why the factory stopped, apart from every label: a
-// technical reason a later explicit retry may address, or a handoff to a
-// person (see ReviewEscalationKind). A label alone never says which one it was
-// or who attached it.
 const (
-	// ReviewRecordsDirName is the private directory of review records inside
-	// the repository state directory.
-	ReviewRecordsDirName = "review-records"
-	// ReviewRecordSchemaVersion is the record format written by this build.
+	ReviewRecordsDirName      = "review-records"
 	ReviewRecordSchemaVersion = 1
 
-	// MaxReviewRecordBytes bounds one record file, on write and on read.
-	MaxReviewRecordBytes = 1 << 20
-	// MaxReviewRecords bounds the records of one repository.
-	MaxReviewRecords = 256
-	// MaxReviewPR is the largest PR number a record can describe.
-	MaxReviewPR = 1<<31 - 1
-	// MaxReviewRounds bounds the recorded round budget.
-	MaxReviewRounds = 20
-	// MaxReviewFindings bounds the findings of one verdict.
-	MaxReviewFindings = 100
-	// MaxReviewEffects bounds the effects kept in one record.
-	MaxReviewEffects = 32
-	// MaxReviewSummaryBytes bounds a verdict summary.
+	MaxReviewRecordBytes  = 1 << 20
+	MaxReviewRecords      = 256
+	MaxReviewPR           = 1<<31 - 1
+	MaxReviewRounds       = 20
+	MaxReviewFindings     = 100
+	MaxReviewEffects      = 32
 	MaxReviewSummaryBytes = 8 << 10
-	// MaxReviewFindingBytes bounds the comment of one finding.
 	MaxReviewFindingBytes = 4 << 10
-	// MaxReviewFileBytes bounds the file name of one finding.
-	MaxReviewFileBytes = 512
-	// MaxReviewKeyBytes bounds an effect key.
-	MaxReviewKeyBytes = 200
-	// MaxReviewReasonBytes bounds the reason of an escalation.
-	MaxReviewReasonBytes = 256
+	MaxReviewFileBytes    = 512
+	MaxReviewKeyBytes     = 200
+	MaxReviewReasonBytes  = 256
 
 	maxReviewBranchBytes   = 255
 	maxReviewSeverityBytes = 32
@@ -141,69 +45,35 @@ const (
 	reviewRecordSuffix     = ".json"
 )
 
-// Errors reported by review records. A missing record is the only state that
-// permits starting a review from scratch; every other error means the
-// evidence is unusable and automated recovery must stop.
 var (
-	// ErrReviewRecordMissing means no record exists for the PR.
-	ErrReviewRecordMissing = errors.New("review record not found")
-	// ErrReviewRecordCorrupt means the file is not a valid record: it is
-	// truncated, malformed, has unknown fields or violates a field rule.
-	ErrReviewRecordCorrupt = errors.New("review record is corrupt")
-	// ErrReviewRecordVersion means the record has an unsupported schema
-	// version, for example one written by a newer build.
-	ErrReviewRecordVersion = errors.New("review record has an unsupported schema version")
-	// ErrReviewRecordIdentity means the record belongs to another repository
-	// or PR than the file name and the lock say.
+	ErrReviewRecordMissing  = errors.New("review record not found")
+	ErrReviewRecordCorrupt  = errors.New("review record is corrupt")
+	ErrReviewRecordVersion  = errors.New("review record has an unsupported schema version")
 	ErrReviewRecordIdentity = errors.New("review record belongs to another repository or pull request")
-	// ErrReviewRecordUnsafe means a path is a symbolic link or not a regular
-	// file or directory. Nothing behind it is read or written.
-	ErrReviewRecordUnsafe = errors.New("review record path is not a plain private file")
-	// ErrReviewRecordTooLarge means the record exceeds MaxReviewRecordBytes.
+	ErrReviewRecordUnsafe   = errors.New("review record path is not a plain private file")
 	ErrReviewRecordTooLarge = errors.New("review record exceeds the size limit")
-	// ErrReviewRecordInvalid means the argument violates the record rules and
-	// nothing was written.
-	ErrReviewRecordInvalid = errors.New("invalid review record")
-	// ErrReviewRecordStale means the record changed since it was read: Save
-	// must start from the revision that is stored.
-	ErrReviewRecordStale = errors.New("review record changed since it was read")
-	// ErrReviewRecordLimit means the repository already has
-	// MaxReviewRecords records.
-	ErrReviewRecordLimit = errors.New("too many review records")
+	ErrReviewRecordInvalid  = errors.New("invalid review record")
+	ErrReviewRecordStale    = errors.New("review record changed since it was read")
+	ErrReviewRecordLimit    = errors.New("too many review records")
 )
 
-// ReviewPhase is the last durable step of a review of one PR at its round.
 type ReviewPhase string
 
-// Review phases. They follow the recovery table of the resume design.
 const (
-	// ReviewPhaseReview means the reviewer started at the recorded head and
-	// round and has no stored verdict yet.
-	ReviewPhaseReview ReviewPhase = "review"
-	// ReviewPhaseVerdict means a validated verdict is stored. The effect list
-	// tells whether its comment was published.
-	ReviewPhaseVerdict ReviewPhase = "verdict"
-	// ReviewPhaseFix means changes were requested and the Developer fix is
-	// pending or running.
-	ReviewPhaseFix ReviewPhase = "fix"
-	// ReviewPhasePush means a fix commit (FixSHA) is recorded and its push is
-	// pending or unconfirmed.
-	ReviewPhasePush ReviewPhase = "push"
-	// ReviewPhaseApproved means the approval is stored and only handoff
-	// cleanup and promotion remain.
+	ReviewPhaseReview   ReviewPhase = "review"
+	ReviewPhaseVerdict  ReviewPhase = "verdict"
+	ReviewPhaseFix      ReviewPhase = "fix"
+	ReviewPhasePush     ReviewPhase = "push"
 	ReviewPhaseApproved ReviewPhase = "approved"
 )
 
-// Verdicts a reviewer can reach.
 const (
 	ReviewVerdictApprove        = "approve"
 	ReviewVerdictRequestChanges = "request_changes"
 )
 
-// ReviewEffectKind names an external write a review performs.
 type ReviewEffectKind string
 
-// Effect kinds.
 const (
 	ReviewEffectComment ReviewEffectKind = "comment"
 	ReviewEffectPush    ReviewEffectKind = "push"
@@ -211,77 +81,42 @@ const (
 	ReviewEffectReady   ReviewEffectKind = "ready"
 )
 
-// ReviewEffectState tells whether an effect is intended, confirmed or proven
-// not applied.
 type ReviewEffectState string
 
-// Effect states. The intent is saved before the write and the confirmation
-// after a fresh read proved it, so a crash in between leaves a pending effect
-// that must be reconciled against GitHub before any retry.
-//
-// ReviewEffectAbsent records definitive evidence that a write did not take
-// effect. The caller must never infer it from missing remote evidence or use
-// it to resolve an ambiguous write. Absent keeps the effect's identity and
-// normally goes through pending before confirmation. An undispatched
-// preserved fix can be confirmed directly if its exact target is already on
-// the remote. Once dispatched it can never return to absent.
 const (
 	ReviewEffectPending   ReviewEffectState = "pending"
 	ReviewEffectConfirmed ReviewEffectState = "confirmed"
 	ReviewEffectAbsent    ReviewEffectState = "absent"
 )
 
-// ReviewOutcome is a confirmed terminal outcome of a PR. Only such an outcome
-// retires a record.
 type ReviewOutcome string
 
-// Terminal outcomes.
 const (
 	ReviewOutcomeReady  ReviewOutcome = "ready"
 	ReviewOutcomeMerged ReviewOutcome = "merged"
 	ReviewOutcomeClosed ReviewOutcome = "closed"
 )
 
-// ReviewCoverage is the writer's claim about its own records; see Coverage in
-// the package documentation.
 type ReviewCoverage string
 
-// Coverage values. The zero value is unknown and never a candidate.
 const (
-	// ReviewCoverageNone is no claim: an older build, or a writer that tracks
-	// less than every external write.
-	ReviewCoverageNone ReviewCoverage = ""
-	// ReviewCoverageIntentsV1 claims that every external write of the run, up to
-	// this revision, had its intent saved first.
+	ReviewCoverageNone      ReviewCoverage = ""
 	ReviewCoverageIntentsV1 ReviewCoverage = "intents-v1"
-	// ReviewCoverageLapsed means the writer stopped recording while the review
-	// went on: writes after this revision may be missing.
-	ReviewCoverageLapsed ReviewCoverage = "lapsed"
+	ReviewCoverageLapsed    ReviewCoverage = "lapsed"
 )
 
-// ReviewEscalationKind tells why the factory stopped a review.
 type ReviewEscalationKind string
 
-// Escalation kinds.
 const (
-	// ReviewEscalationTechnical is a failure of the factory or its tools that an
-	// explicit later retry may address.
 	ReviewEscalationTechnical ReviewEscalationKind = "technical"
-	// ReviewEscalationHandoff is a stop that needs a person's judgment: the round
-	// budget is spent, or the branch or pull request changed outside the factory.
-	// It is never retried automatically.
-	ReviewEscalationHandoff ReviewEscalationKind = "handoff"
+	ReviewEscalationHandoff   ReviewEscalationKind = "handoff"
 )
 
-// ReviewEscalation is the recorded reason of an escalation. Reason is one of the
-// fixed messages of the public escalation comment, never raw output.
 type ReviewEscalation struct {
 	Kind   ReviewEscalationKind `json:"kind"`
 	Reason string               `json:"reason"`
 }
 
-// ReviewResumeHandoff binds a resumed fix to the original technical stop.
-// Until the fix lands, the record's round holds the original evidence.
 type ReviewResumeHandoff struct {
 	EscalationCommentID string                 `json:"escalation_comment_id"`
 	LabelEventID        string                 `json:"label_event_id"`
@@ -289,9 +124,6 @@ type ReviewResumeHandoff struct {
 	LegacyFix           *ReviewResumeLegacyFix `json:"legacy_fix,omitempty"`
 }
 
-// ReviewResumeLegacyFix identifies the exact unmarked host comments and the
-// hold label proved at adoption. The historical evidence is independent of
-// recorded effects. The outer handoff holds the escalation and event IDs.
 type ReviewResumeLegacyFix struct {
 	Label                string `json:"label"`
 	ReviewCommentID      string `json:"review_comment_id"`
@@ -299,26 +131,17 @@ type ReviewResumeLegacyFix struct {
 	EscalationBodySHA256 string `json:"escalation_body_sha256"`
 }
 
-// ReviewResumeLandedFix keeps the evidence needed to reprove the original
-// handoff after one recorded fix lands. The original round is Round-1 and
-// used the same MaxRounds. For legacy fixes, LegacyFix and the outer handoff
-// already hold the original comment and label evidence.
 type ReviewResumeLandedFix struct {
 	ReviewedSHA      string `json:"reviewed_sha"`
 	FixSHA           string `json:"fix_sha"`
 	ReviewCommentID  string `json:"review_comment_id,omitempty"`
 	ReviewBodySHA256 string `json:"review_body_sha256,omitempty"`
 	EscalationReason string `json:"escalation_reason,omitempty"`
-	// Preserved records that the fix advanced from a confirmed preserved push.
-	Preserved bool `json:"preserved,omitempty"`
-	// The record-backed handoff pins the authenticated author across restarts.
-	AuthorLogin string `json:"author_login,omitempty"`
-	AuthorType  string `json:"author_type,omitempty"`
+	Preserved        bool   `json:"preserved,omitempty"`
+	AuthorLogin      string `json:"author_login,omitempty"`
+	AuthorType       string `json:"author_type,omitempty"`
 }
 
-// ReviewPreviousRepairedFix keeps the settled effects of the previous round
-// when a resumed review advances past a fix with conflict repairs. The new
-// round has its own effects. Only the exact landed tip can use this proof.
 type ReviewPreviousRepairedFix struct {
 	ReviewedSHA      string         `json:"reviewed_sha"`
 	FixSHA           string         `json:"fix_sha"`
@@ -326,8 +149,6 @@ type ReviewPreviousRepairedFix struct {
 	Effects          []ReviewEffect `json:"effects"`
 }
 
-// ReviewResumeFix carries one confirmed request for changes and its landed
-// preserved Developer push into a new review owned by resume.
 type ReviewResumeFix struct {
 	Review           ReviewEffect `json:"review"`
 	Push             ReviewEffect `json:"push"`
@@ -336,7 +157,6 @@ type ReviewResumeFix struct {
 	AuthorType       string       `json:"author_type"`
 }
 
-// ReviewFinding is one structured finding of a validated verdict.
 type ReviewFinding struct {
 	File     string `json:"file,omitempty"`
 	Line     int    `json:"line"`
@@ -344,147 +164,76 @@ type ReviewFinding struct {
 	Comment  string `json:"comment"`
 }
 
-// ReviewVerdict is a validated reviewer verdict. It carries only the
-// structured fields; the raw reviewer output is never stored.
 type ReviewVerdict struct {
-	BaseSHA string `json:"base_sha,omitempty"`
-	Verdict string `json:"verdict"`
-	// Provider and Model identify the reviewer that produced the verdict, as
-	// the comment names it. They are stored so a restart publishes the same
-	// comment even if the configuration changed. Either may be empty.
+	BaseSHA  string          `json:"base_sha,omitempty"`
+	Verdict  string          `json:"verdict"`
 	Provider string          `json:"provider,omitempty"`
 	Model    string          `json:"model,omitempty"`
 	Summary  string          `json:"summary,omitempty"`
 	Findings []ReviewFinding `json:"findings,omitempty"`
 }
 
-// ReviewEffect is the identity and confirmation of one external write.
 type ReviewEffect struct {
-	// Key is the stable marker that identifies the effect on GitHub, for
-	// example repository, PR, head, round and kind. It is unique in a record.
-	Key  string           `json:"key"`
-	Kind ReviewEffectKind `json:"kind"`
-	// State is pending from the moment before the write until confirmed.
-	State ReviewEffectState `json:"state"`
-	Round int               `json:"round"`
-	// HeadSHA is the head the effect was decided for.
-	HeadSHA string `json:"head_sha"`
-	// Target is the commit a push intends to publish or the label a label
-	// effect changes.
-	Target string `json:"target,omitempty"`
-	// CommentID is the GitHub ID of a confirmed comment.
-	CommentID string `json:"comment_id,omitempty"`
+	Key       string            `json:"key"`
+	Kind      ReviewEffectKind  `json:"kind"`
+	State     ReviewEffectState `json:"state"`
+	Round     int               `json:"round"`
+	HeadSHA   string            `json:"head_sha"`
+	Target    string            `json:"target,omitempty"`
+	CommentID string            `json:"comment_id,omitempty"`
 }
 
-// ReviewRecord is the versioned checkpoint of the review of one PR.
-//
-// Save ignores SchemaVersion and UpdatedAt, and requires Revision to be the
-// revision the caller read (zero for a new record).
 type ReviewRecord struct {
-	SchemaVersion int `json:"schema_version"`
-	// Revision counts the saves of this record, starting at one.
-	Revision uint64 `json:"revision"`
-	// Repository is the normalized owner/repo of the lock that owns the
-	// record; see RepoLock.Repository.
-	Repository string `json:"repository"`
-	Issue      int    `json:"issue"`
-	PR         int    `json:"pr"`
-	Branch     string `json:"branch"`
-	// HeadSHA is the full commit the review expects the branch to be at.
-	HeadSHA string `json:"head_sha"`
-	// Round is the current review round and MaxRounds the budget recorded
-	// for it. The budget can only shrink.
-	Round     int         `json:"round"`
-	MaxRounds int         `json:"max_rounds"`
-	Phase     ReviewPhase `json:"phase"`
-	// Verdict is the validated verdict of the round, from ReviewPhaseVerdict on.
-	Verdict *ReviewVerdict `json:"verdict,omitempty"`
-	// FixSHA is the fix commit a push is pending for (ReviewPhasePush only).
-	FixSHA string `json:"fix_sha,omitempty"`
-	// PreservedFixRef binds a resumed Developer result to its exact local
-	// ref. Its push effect starts Absent because StepDone never sends it.
-	PreservedFixRef string `json:"preserved_fix_ref,omitempty"`
-	// Effects are the external writes of the current round; each names that
-	// round. At most one is pending. Within a round an effect is never
-	// dropped, and a confirmed one never changes; a pending one may be proven
-	// absent (see ReviewEffectAbsent) and then retried.
-	Effects []ReviewEffect `json:"effects,omitempty"`
-	// Escalation says why the factory stopped the round, once it did. It is
-	// fixed within the round: a later save keeps it, and the next round starts
-	// without one.
-	Escalation *ReviewEscalation `json:"escalation,omitempty"`
-	// ResumeHandoff is set when a local step adopts a proven technical stop.
-	// Each later decision must reprove it from fresh GitHub evidence.
-	ResumeHandoff *ReviewResumeHandoff `json:"resume_handoff,omitempty"`
-	// LegacyPromotion journals confirmed approvals' held cleanup and Ready.
-	// The field name is retained for compatibility with legacy records.
-	LegacyPromotion *ReviewLegacyPromotion `json:"legacy_promotion,omitempty"`
-	// PreviousRepairedFix preserves the exact chain and comment identities
-	// behind a new review intent across restart.
+	SchemaVersion       int                        `json:"schema_version"`
+	Revision            uint64                     `json:"revision"`
+	Repository          string                     `json:"repository"`
+	Issue               int                        `json:"issue"`
+	PR                  int                        `json:"pr"`
+	Branch              string                     `json:"branch"`
+	HeadSHA             string                     `json:"head_sha"`
+	Round               int                        `json:"round"`
+	MaxRounds           int                        `json:"max_rounds"`
+	Phase               ReviewPhase                `json:"phase"`
+	Verdict             *ReviewVerdict             `json:"verdict,omitempty"`
+	FixSHA              string                     `json:"fix_sha,omitempty"`
+	PreservedFixRef     string                     `json:"preserved_fix_ref,omitempty"`
+	Effects             []ReviewEffect             `json:"effects,omitempty"`
+	Escalation          *ReviewEscalation          `json:"escalation,omitempty"`
+	ResumeHandoff       *ReviewResumeHandoff       `json:"resume_handoff,omitempty"`
+	LegacyPromotion     *ReviewLegacyPromotion     `json:"legacy_promotion,omitempty"`
 	PreviousRepairedFix *ReviewPreviousRepairedFix `json:"previous_repaired_fix,omitempty"`
-	// ResumeFixes is the ordered, settled chain to a resume-owned Review.
-	ResumeFixes []ReviewResumeFix `json:"resume_fixes,omitempty"`
-	// ResumedApproval records that resume consumed a proven undispatched
-	// approval comment. The ordinary review ended before it could send Ready.
-	ResumedApproval bool `json:"resumed_approval,omitempty"`
-	// UnheldReadyAt journals the single Ready attempt for this resumed verdict.
-	UnheldReadyAt *time.Time `json:"unheld_ready_at,omitempty"`
-	// Coverage is the writer's claim about its records; see ReviewCoverage. It
-	// only ever lapses.
-	Coverage ReviewCoverage `json:"coverage,omitempty"`
-	// Interim marks a record written by a build that does not prove every
-	// external effect yet. It may name comment, push, Ready and label effects,
-	// but a confirmed label effect never proves label ownership, so it never
-	// authorizes an automatic replay. An interim Ready effect belongs to the
-	// approved phase and an interim label effect names its label. A complete
-	// record never becomes interim.
-	Interim   bool      `json:"interim,omitempty"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ResumeFixes         []ReviewResumeFix          `json:"resume_fixes,omitempty"`
+	ResumedApproval     bool                       `json:"resumed_approval,omitempty"`
+	UnheldReadyAt       *time.Time                 `json:"unheld_ready_at,omitempty"`
+	Coverage            ReviewCoverage             `json:"coverage,omitempty"`
+	Interim             bool                       `json:"interim,omitempty"`
+	UpdatedAt           time.Time                  `json:"updated_at"`
 }
 
-// ReconciliationCandidate reports whether a later owner should reconcile this
-// record against fresh GitHub reads: its writer claims it saved the intent of
-// every external write it made. The answer is never a permission. It does not
-// say the record is true, that a step is missing or that it may be repeated;
-// every write still needs current remote evidence and an explicit request.
 func (r ReviewRecord) ReconciliationCandidate() bool { return r.Coverage == ReviewCoverageIntentsV1 }
 
-// ReviewRecords reads and writes the review records of one owned repository.
-// Obtain it with RepoLock.ReviewRecords. It is safe for concurrent use.
 type ReviewRecords struct {
-	lock *RepoLock
-	dir  string
-	// dirInfo identifies the directory created or accepted at initialization.
+	lock    *RepoLock
+	dir     string
 	dirInfo os.FileInfo
 
-	// write replaces a file atomically; tests replace it to inject failures.
 	write func(path string, data []byte) error
 	now   func() time.Time
 
-	// prMu protects the entries for PRs with a running or waiting operation.
 	prMu    sync.Mutex
 	prLocks map[int]*reviewPRLock
 
-	// mu guards creating, the PRs whose first record is being written, so the
-	// record limit holds without serializing the writes themselves.
 	mu       sync.Mutex
 	creating map[int]struct{}
 }
 
 type reviewPRLock struct {
 	mu    sync.Mutex
-	users int // holders and waiters, guarded by ReviewRecords.prMu
+	users int
 }
 
-// Repository returns the normalized owner/repo the records belong to. It is
-// the value every saved record must carry in its Repository field.
 func (r *ReviewRecords) Repository() string { return r.lock.repo }
 
-// ReviewRecords returns the record store of the repository this lock owns.
-// It creates the private directory on first use, refuses a directory that is
-// a symbolic link or not a directory, and removes temporary files that an
-// earlier owner left behind when it died mid-write. The same handle is
-// returned on every call. It fails with ErrRepoNotOwned after Release.
 func (l *RepoLock) ReviewRecords() (*ReviewRecords, error) {
 	done, err := l.hold()
 	if err != nil {
@@ -514,8 +263,6 @@ func (l *RepoLock) ReviewRecords() (*ReviewRecords, error) {
 	return l.records, nil
 }
 
-// preparePrivateDir creates dir with owner-only permissions, refusing an
-// existing entry that is not a real directory, and returns its identity.
 func preparePrivateDir(dir string) (os.FileInfo, error) {
 	fi, err := os.Lstat(dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -536,10 +283,6 @@ func preparePrivateDir(dir string) (os.FileInfo, error) {
 	return fi, nil
 }
 
-// checkDir proves the directory is still the one accepted at initialization.
-// A directory that was removed, replaced by a link, a file or another
-// directory is unsafe, never an empty set of records: a missing directory
-// must not read as "no record, start from scratch".
 func (r *ReviewRecords) checkDir() error {
 	fi, err := os.Lstat(r.dir)
 	if err != nil || !fi.IsDir() || !os.SameFile(r.dirInfo, fi) {
@@ -548,8 +291,6 @@ func (r *ReviewRecords) checkDir() error {
 	return nil
 }
 
-// sweepReviewTemps removes the temporary files of interrupted atomic writes.
-// Only the lock holder calls it, so no live writer owns them.
 func sweepReviewTemps(dir string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -567,7 +308,6 @@ func (r *ReviewRecords) path(pr int) string {
 	return filepath.Join(r.dir, reviewRecordPrefix+strconv.Itoa(pr)+reviewRecordSuffix)
 }
 
-// lockPR serializes operations on one PR and returns the unlock function.
 func (r *ReviewRecords) lockPR(pr int) func() {
 	r.prMu.Lock()
 	entry := r.prLocks[pr]
@@ -590,8 +330,6 @@ func (r *ReviewRecords) lockPR(pr int) func() {
 	}
 }
 
-// begin checks ownership and the PR number and serializes on the PR. The
-// returned function ends the operation.
 func (r *ReviewRecords) begin(pr int) (func(), error) {
 	done, err := r.lock.hold()
 	if err != nil {
@@ -617,11 +355,6 @@ func checkReviewPR(pr int) error {
 	return nil
 }
 
-// Load returns the record of pr. A missing record yields
-// ErrReviewRecordMissing; a record that is damaged, of an unsupported
-// version, of another identity, unsafe or too large yields the matching
-// error. Callers must treat every error except a missing record as a reason
-// to stop automated recovery of the PR.
 func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
 	end, err := r.begin(pr)
 	if err != nil {
@@ -631,9 +364,6 @@ func (r *ReviewRecords) Load(pr int) (ReviewRecord, error) {
 	return r.load(pr)
 }
 
-// DispatchPreservedFix consumes the exact revision's absent push intent.
-// The repository and PR stay locked through revalidation, the pending save
-// and one Git command. Callbacks must be bounded and must not use the store.
 func (r *ReviewRecords) DispatchPreservedFix(ctx context.Context, want ReviewRecord, revalidate func() error, dispatch func()) (ReviewRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return ReviewRecord{}, err
@@ -672,10 +402,6 @@ func (r *ReviewRecords) DispatchPreservedFix(ctx context.Context, want ReviewRec
 	return pending, nil
 }
 
-// DispatchReviewComment consumes an absent comment intent of the exact
-// authorized revision. It holds repository ownership and the PR record lock
-// through revalidation, the pending save, and one dispatch. The callbacks
-// must be bounded and must not call the record store.
 func (r *ReviewRecords) DispatchReviewComment(ctx context.Context, want ReviewRecord, key string, revalidate func() error, dispatch func()) (ReviewRecord, error) {
 	if err := ctx.Err(); err != nil {
 		return ReviewRecord{}, err
@@ -724,14 +450,6 @@ func (r *ReviewRecords) DispatchReviewComment(ctx context.Context, want ReviewRe
 	return pending, nil
 }
 
-// Save atomically creates or replaces the record of rec.PR and returns what it stored,
-// with the next Revision and a fresh UpdatedAt. rec.Revision must be the
-// revision the caller read, or zero for a new record, otherwise Save fails
-// with ErrReviewRecordStale. Save never replaces a record it cannot read, so
-// damaged evidence is not overwritten. A legacy adoption also requires the
-// destination path to be absent at publication. A record's issue and branch never
-// change, its round never decreases, its round budget never grows, and
-// within a round an effect is never dropped and a confirmed effect never changes.
 func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	end, err := r.begin(rec.PR)
 	if err != nil {
@@ -741,7 +459,6 @@ func (r *ReviewRecords) Save(rec ReviewRecord) (ReviewRecord, error) {
 	return r.save(rec, false)
 }
 
-// save runs under begin for rec.PR.
 func (r *ReviewRecords) save(rec ReviewRecord, guardedDispatch bool) (ReviewRecord, error) {
 	rec = cloneReviewRecord(rec)
 	rec.SchemaVersion = ReviewRecordSchemaVersion
@@ -816,8 +533,6 @@ func (r *ReviewRecords) save(rec ReviewRecord, guardedDispatch bool) (ReviewReco
 	return rec, nil
 }
 
-// Publish the flushed temporary file without replacing a path that appeared
-// after the missing-record check. The temporary file is on the same volume.
 func createReviewRecord(path string, data []byte) error {
 	return writeFileAtomic(path, data, func(temp, target string) error {
 		if err := os.Link(temp, target); err != nil {
@@ -831,12 +546,6 @@ func createReviewRecord(path string, data []byte) error {
 	})
 }
 
-// Retire removes the record of pr after a confirmed terminal outcome of the
-// PR. Any other outcome is refused and the record stays. Retiring a missing
-// record succeeds, so a retry after a crash is harmless. A record that is
-// damaged, oversized or of an unsupported version is removed too, since the
-// outcome was confirmed independently; a record of another identity and an
-// unsafe path are refused.
 func (r *ReviewRecords) Retire(pr int, outcome ReviewOutcome) error {
 	end, err := r.begin(pr)
 	if err != nil {
@@ -867,9 +576,6 @@ func (r *ReviewRecords) remove(pr int) error {
 	return nil
 }
 
-// List returns the PR numbers that have a record file, sorted, whether or not
-// the record is readable, so a damaged record is never invisible. Temporary
-// files and foreign names are ignored.
 func (r *ReviewRecords) List() ([]int, error) {
 	done, err := r.lock.hold()
 	if err != nil {
@@ -907,9 +613,6 @@ func (r *ReviewRecords) list() ([]int, error) {
 	return prs, nil
 }
 
-// reserve claims a place for the first record of pr. Records being created
-// count against the limit, so concurrent creators cannot exceed it, yet the
-// writes themselves run in parallel.
 func (r *ReviewRecords) reserve(pr int) (func(), error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -917,8 +620,6 @@ func (r *ReviewRecords) reserve(pr int) (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	// A PR whose file was just published is in both sets until its
-	// reservation is released, so count the union.
 	total := len(existing)
 	onDisk := make(map[int]struct{}, len(existing))
 	for _, n := range existing {
@@ -940,8 +641,6 @@ func (r *ReviewRecords) reserve(pr int) (func(), error) {
 	}, nil
 }
 
-// load reads and validates the record of pr. The caller holds the lock and
-// the PR.
 func (r *ReviewRecords) load(pr int) (ReviewRecord, error) {
 	data, err := readReviewFile(r.path(pr))
 	if err != nil {
@@ -954,8 +653,6 @@ func (r *ReviewRecords) load(pr int) (ReviewRecord, error) {
 	return rec, nil
 }
 
-// readReviewFile reads a regular file of at most MaxReviewRecordBytes without
-// following a symbolic link.
 func readReviewFile(path string) ([]byte, error) {
 	fi, err := os.Lstat(path)
 	if errors.Is(err, os.ErrNotExist) {
@@ -975,7 +672,6 @@ func readReviewFile(path string) ([]byte, error) {
 		return nil, fmt.Errorf("open: %w", err)
 	}
 	defer func() { _ = f.Close() }()
-	// The file may have been swapped for a link between the two calls.
 	if opened, err := f.Stat(); err != nil || !os.SameFile(fi, opened) {
 		return nil, ErrReviewRecordUnsafe
 	}
@@ -989,8 +685,6 @@ func readReviewFile(path string) ([]byte, error) {
 	return data, nil
 }
 
-// decodeReviewRecord strictly decodes data and checks its version, identity
-// and fields.
 func decodeReviewRecord(data []byte, repo string, pr int) (ReviewRecord, error) {
 	var head struct {
 		SchemaVersion int `json:"schema_version"`
@@ -1016,8 +710,6 @@ func decodeReviewRecord(data []byte, repo string, pr int) (ReviewRecord, error) 
 	if err := checkReviewIdentity(rec, repo, pr); err != nil {
 		return ReviewRecord{}, err
 	}
-	// A stored record has been saved at least once. Revision zero would let
-	// a fresh Save, which starts from zero, replace it.
 	if rec.Revision < 1 {
 		return ReviewRecord{}, fmt.Errorf("%w: missing revision", ErrReviewRecordCorrupt)
 	}
@@ -1027,12 +719,6 @@ func decodeReviewRecord(data []byte, repo string, pr int) (ReviewRecord, error) 
 	return rec, nil
 }
 
-// checkReviewIdentity separates a record that positively belongs elsewhere
-// from one that merely lacks identity. A repository naming another valid
-// repository, or a valid PR number other than the file's, is foreign even if
-// the other field is absent or invalid, and such a record must never be
-// removed or trusted. A missing or malformed repository or PR, with nothing
-// that points elsewhere, is damage.
 func checkReviewIdentity(rec ReviewRecord, repo string, pr int) error {
 	recRepo, repoOK := parseReviewRepository(rec.Repository)
 	prOK := checkReviewPR(rec.PR) == nil
@@ -1045,7 +731,6 @@ func checkReviewIdentity(rec ReviewRecord, repo string, pr int) error {
 	return nil
 }
 
-// parseReviewRepository normalizes a well-formed owner/repo.
 func parseReviewRepository(s string) (string, bool) {
 	owner, name, ok := strings.Cut(s, "/")
 	if !ok {
@@ -1059,8 +744,6 @@ func parseReviewRepository(s string) (string, bool) {
 	return o + "/" + r, true
 }
 
-// validateReviewRecord checks the field rules shared by Save and Load. Its
-// messages name fields, never values.
 func validateReviewRecord(rec ReviewRecord, repo string) error {
 	switch {
 	case rec.SchemaVersion != ReviewRecordSchemaVersion:
@@ -1368,7 +1051,6 @@ func validateReviewEffects(effects []ReviewEffect, round int) error {
 	return nil
 }
 
-// checkReviewTransition enforces what may change between two saves.
 func checkReviewTransition(prev, next ReviewRecord) error {
 	switch {
 	case next.Issue != prev.Issue:
@@ -1407,7 +1089,6 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 			effects := prev.Effects
 			switch {
 			case prev.ResumeHandoff != nil && prev.ResumeHandoff.LegacyFix == nil && next.ResumeHandoff != nil:
-				// The handoff binding carries these two effects separately.
 				n := len(effects)
 				effects = append(slices.Clone(effects[:n-3]), effects[n-1])
 			case prev.ResumeHandoff != nil || prev.Escalation != nil || next.ResumeHandoff != nil:
@@ -1628,7 +1309,6 @@ func validReviewSHA(s string) bool {
 	return true
 }
 
-// validReviewText accepts valid UTF-8 without control characters.
 func validReviewText(s string) bool {
 	if !utf8.ValidString(s) {
 		return false
@@ -1645,7 +1325,6 @@ func validReviewBranch(s string) bool {
 	return s != "" && len(s) <= maxReviewBranchBytes && validReviewText(s)
 }
 
-// validReviewToken accepts printable ASCII without spaces, or nothing.
 func validReviewToken(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] <= 0x20 || s[i] >= 0x7f {
@@ -1655,8 +1334,6 @@ func validReviewToken(s string) bool {
 	return true
 }
 
-// validReviewKey accepts a non-empty marker of letters, digits and
-// ._:/@#=+- only.
 func validReviewKey(s string) bool {
 	if s == "" || len(s) > MaxReviewKeyBytes {
 		return false
@@ -1673,8 +1350,6 @@ func validReviewKey(s string) bool {
 	return true
 }
 
-// syncDir flushes a directory so a completed rename or removal survives power
-// loss. It is best effort: some platforms cannot sync directories.
 func syncDir(dir string) {
 	d, err := os.Open(dir)
 	if err != nil {
