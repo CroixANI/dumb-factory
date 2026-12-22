@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -316,8 +318,12 @@ func Save(path string, cfg *Config) error {
 }
 
 func RunSetup(path string) (*Config, error) {
+	return runSetup(path, os.Stdin)
+}
+
+func runSetup(path string, input io.Reader) (*Config, error) {
 	fmt.Println("No config found. Let's set up dumb-factory.")
-	r := bufio.NewReader(os.Stdin)
+	r := bufio.NewReader(input)
 
 	cfg := Config{
 		PollInterval: DefaultPollInterval,
@@ -325,12 +331,40 @@ func RunSetup(path string) (*Config, error) {
 		Slots:        DefaultSlots,
 	}
 
-	cfg.Repo = readLine(r, "GitHub repo (owner/repo): ")
-	cfg.Coder = agentConfigFromString(readLine(r, "Coder binary (e.g. claude): "))
-	cfg.WorkflowSkill = readLine(r, "Skill file path inside repo (e.g. .agents/skills/implement-issue/SKILL.md): ")
-	cfg.IssueLabel = readLine(r, "Required issue label filter (optional, e.g. agent:ready): ")
+	repo, err := readLine(r, "GitHub repo (owner/repo)")
+	if err != nil {
+		return nil, err
+	}
+	if !validSetupRepo(repo) {
+		return nil, errors.New("invalid GitHub repository, expected owner/repo")
+	}
+	cfg.Repo = repo
 
-	raw := readLine(r, fmt.Sprintf("Poll interval in seconds [%d]: ", cfg.PollInterval))
+	coder, err := readLine(r, "Coder binary (e.g. claude)")
+	if err != nil {
+		return nil, err
+	}
+	if coder == "" {
+		return nil, errors.New("coder binary is required")
+	}
+	cfg.Coder = agentConfigFromString(coder)
+
+	cfg.WorkflowSkill, err = readLine(r, "Skill file path inside repo (e.g. .agents/skills/implement-issue/SKILL.md)")
+	if err != nil {
+		return nil, err
+	}
+	if cfg.WorkflowSkill == "" {
+		return nil, errors.New("workflow skill path is required")
+	}
+	cfg.IssueLabel, err = readLine(r, "Required issue label filter (optional, e.g. agent:ready)")
+	if err != nil {
+		return nil, err
+	}
+
+	raw, err := readLine(r, fmt.Sprintf("Poll interval in seconds [%d]", cfg.PollInterval))
+	if err != nil {
+		return nil, err
+	}
 	if raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {
@@ -339,7 +373,10 @@ func RunSetup(path string) (*Config, error) {
 		cfg.PollInterval = n
 	}
 
-	raw = readLine(r, fmt.Sprintf("Parallel worker slots [%d]: ", cfg.Slots))
+	raw, err = readLine(r, fmt.Sprintf("Parallel worker slots [%d]", cfg.Slots))
+	if err != nil {
+		return nil, err
+	}
 	if raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 {
@@ -366,8 +403,20 @@ func ExpandHome(path string) string {
 	return filepath.Join(home, path[2:])
 }
 
-func readLine(r *bufio.Reader, question string) string {
-	fmt.Print(question)
-	line, _ := r.ReadString('\n')
-	return strings.TrimSpace(line)
+var setupOwnerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,39}$`)
+var setupRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+
+func validSetupRepo(repo string) bool {
+	owner, name, ok := strings.Cut(repo, "/")
+	return ok && setupOwnerPattern.MatchString(owner) && strings.Trim(owner, "-") == owner &&
+		setupRepoPattern.MatchString(name) && strings.Trim(name, ".") == name
+}
+
+func readLine(r *bufio.Reader, question string) (string, error) {
+	fmt.Print(question, ": ")
+	line, err := r.ReadString('\n')
+	if err != nil {
+		return "", fmt.Errorf("read %s: %w", question, err)
+	}
+	return strings.TrimSpace(line), nil
 }

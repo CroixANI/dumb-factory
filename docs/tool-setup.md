@@ -89,7 +89,9 @@ Run `dumb-factory` from the target repository clone without an existing config f
 5. Poll interval in seconds (default `30`)
 6. Parallel worker slots (default `1`, integer `>= 1`)
 
-and writes `~/.config/dumb-factory/config.json` automatically.
+Press Enter after each answer, including the last one. Leave the label blank to skip the filter or either numeric answer blank to use its default.
+
+Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid. If input ends early or a required answer is blank, setup exits without writing a file. Run the command again to retry.
 
 ### Option B: Create or edit `config.json` manually
 
