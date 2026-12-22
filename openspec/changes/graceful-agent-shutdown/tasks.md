@@ -1,0 +1,23 @@
+# Tasks
+
+Every implementation PR requires unit tests and the AGENTS.md checks. Run `gofmt -l .`, `golangci-lint run ./...` (2.16.0), `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
+
+## 1. Admission and execution
+
+- [ ] 1.1 Add the two-phase controller and test concurrent admission, repeated signals and forced cancellation with deterministic barriers.
+- [ ] 1.2 Gate headless starts and ACP turns, including session reuse. Test long turns, handshake cancellation and submission consumption with internal/testcmd. Blocked by 1.1.
+- [ ] 1.3 Isolate CLI and ACP process groups and verify first and second interrupts on Linux, macOS and Windows. Blocked by 1.2.
+
+## 2. Durable handoff
+
+- [ ] 2.1 Store pending results atomically and protect unpublished refs and dirty worktrees through cleanup. Test disk failures and retained paths.
+- [ ] 2.2 Reconcile pending work before assignment. Test stale revisions, changed approvals, uncertain writes and duplicate prevention. Blocked by 2.1.
+- [ ] 2.3 Preserve implementation and archive results before publication. Test host-managed edits and agent-created PRs. Blocked by 1.2 and 2.2.
+- [ ] 2.4 Preserve review, fix and resume results before follow-up actions. Test verdicts, commits and interrupted submissions. Blocked by 1.2 and 2.2.
+- [ ] 2.5 Preserve CI and conflict repairs. Test retry accounting and cancellation before push. Blocked by 1.2 and 2.2.
+
+## 3. Integration
+
+- [ ] 3.1 Wire signals into continuous, once and resume entry points. Stop dispatch, watchers, quota waits and idle actions. Test mixed slots and reverse completion order. Blocked by 1.3 and 2.3–2.5.
+- [ ] 3.2 Report draining slots and final outcomes in logs and the dashboard. Test writer flush, exit codes and lock lifetime. Blocked by 3.1.
+- [ ] 3.3 Update architecture, runtime and operations documentation. Verify recovery, supervisor settings and forced stop on isolated installations. Blocked by 3.2.

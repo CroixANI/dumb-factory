@@ -14,11 +14,12 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.8 | Next | Let Antigravity continue coding through review fixes in a managed session. |
 | 0.0.9 | Planned | Start independent work while completed PRs wait for human review. |
 | 0.0.10 | Planned | See active slots, provider pauses and usage in a redesigned dashboard with light and dark themes. |
-| 0.0.11 | Planned | Run Codex sessions with structured progress and token accounting. |
-| 0.0.12 | Planned | Track Claude Code sessions and tool activity through hooks. |
-| 0.0.13 | Planned | Reuse workspaces and dependency caches safely across tasks. |
-| 0.0.14 | Planned | Use built-in skills and assign models and effort to individual tasks. |
-| 0.0.15 | Planned | Trace agent work and compare instruction versions. |
+| 0.0.11 | Planned | Stop taking new work immediately and let agents in every slot finish and save their results. |
+| 0.0.12 | Planned | Run Codex sessions with structured progress and token accounting. |
+| 0.0.13 | Planned | Track Claude Code sessions and tool activity through hooks. |
+| 0.0.14 | Planned | Reuse workspaces and dependency caches safely across tasks. |
+| 0.0.15 | Planned | Use built-in skills and assign models and effort to individual tasks. |
+| 0.0.16 | Planned | Trace agent work and compare instruction versions. |
 | 0.1.0 | Planned | Define workflows with agent roles, automated steps and human approval gates. |
 | 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. |
 | 0.2.0 | Planned | See available releases in the dashboard and install manually with SHA-256 verification. |
@@ -87,29 +88,33 @@ Apply the [Factory Panel design system](design/README.md) to the live dashboard 
 - [ ] Preserve focus, scroll position, filters, sorting and expanded runs across live updates. Keep the last view visible on connection loss.
 - [ ] Verify that offline reports work without network access and show absolute retry times instead of countdowns.
 
-### 0.0.11 — Codex App Server
+### 0.0.11 — Graceful shutdown
+
+[Stop the factory safely](../openspec/changes/graceful-agent-shutdown/proposal.md) on the first interrupt. Stop dispatch, retries and merge waits immediately. Give active agents in every slot unlimited time to finish, validate their results and preserve pending work for recovery before cleanup. Show which slots are still running. A second interrupt forces cancellation.
+
+### 0.0.12 — Codex App Server
 
 Verify scoped MCP, turn cancellation, review isolation, tool events and cumulative usage. Extract common session behavior after testing both protocols.
 
 - [ ] Document App Server startup, thread and turn lifetimes, scoped MCP, cancellation and usage counters. Include a tested configuration and rollback.
 
-### 0.0.12 — Claude Code sessions and hooks
+### 0.0.13 — Claude Code sessions and hooks
 
 Verify trusted workspace behavior, temporary hooks and unattended result submission. Gate rollout on reliable session control without mandatory global setup.
 
 - [ ] Document Claude session control, workspace trust, hook configuration and cleanup. Explain permission failures and the supported fallback.
 
-### 0.0.13 — Persistent slot worktrees
+### 0.0.14 — Persistent slot worktrees
 
 [Reuse worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) under the repository lock with clean resets, explicit cache preservation and disposable fallback. Keep all attempt state separate.
 
-### 0.0.14 — Embedded skills and workers
+### 0.0.15 — Embedded skills and workers
 
 [Embedded skills](../openspec/changes/repo-init-and-embedded-skills/proposal.md) resolve explicit paths before repository, legacy and built-in procedures. Keep setup optional. Bind workers to harnesses and expose per-issue model and effort overrides.
 
 - [ ] Document [worker bindings and skill selection](../openspec/changes/repo-init-and-embedded-skills/tasks.md) with role-specific configuration examples.
 
-### 0.0.15 — Agent observability
+### 0.0.16 — Agent observability
 
 Build on [measurements collected since the first adapter](agent-runtime.md#measurements-from-the-first-adapter). Inspect stage, tool, skill and usage records across providers with explicit coverage and privacy boundaries.
 
@@ -157,7 +162,7 @@ R24, R25 and R27 are deferred. Review the evidence in each brief before proposin
 | --- | --- |
 | [R24. Nonblocking archive reconciliation](phase-5-backlog.md#r24-nonblocking-archive-reconciliation) | Record archive waits that delay eligible work for a later release. Agree on idle and `--once` behavior. |
 | [R25. Incremental telemetry aggregates](phase-5-backlog.md#r25-incremental-telemetry-aggregates) | Show degradation in benchmarks at representative run history sizes. |
-| [R26. Persistent slot worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) | Verify exclusive slot ownership, clean reuse and cleanup under the repository lock. See the 0.0.13 entry. |
+| [R26. Persistent slot worktrees](../openspec/changes/persistent-slot-worktrees/proposal.md) | Verify exclusive slot ownership, clean reuse and cleanup under the repository lock. See the 0.0.14 entry. |
 | [R27. Configurable issue selection](phase-5-backlog.md#r27-configurable-issue-selection) | Show a need for a second order and agree on concrete priority rules. |
 | [R28. Declarative blueprints](../openspec/changes/declarative-blueprints/proposal.md) | Verify stable built-in workflows and step contracts. See the existing 0.1.0 entry. |
 
