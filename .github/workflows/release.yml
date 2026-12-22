@@ -13,19 +13,12 @@ permissions:
 jobs:
   prepare:
     name: prepare
-    if: github.event_name == 'push' || startsWith(github.event.milestone.title, 'release/')
+    if: (github.event_name == 'push' && !github.event.deleted) || startsWith(github.event.milestone.title, 'release/')
     runs-on: ubuntu-latest
     outputs:
-      should_release: ${{ steps.meta.outputs.should_release }}
-      create_tag: ${{ steps.meta.outputs.create_tag }}
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
     steps:
-      - name: Checkout repository
-        if: github.event_name == 'milestone'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
       - name: Resolve release metadata
         id: meta
         env:
@@ -35,15 +28,13 @@ jobs:
           MILESTONE_OPEN_ISSUES: ${{ github.event.milestone.open_issues }}
         run: |
           if [ "$EVENT_NAME" = "milestone" ]; then
-            if [ "${MILESTONE_OPEN_ISSUES:-0}" -ne 0 ]; then
+            if [ "$MILESTONE_OPEN_ISSUES" != "0" ]; then
               echo "Cannot release: milestone has ${MILESTONE_OPEN_ISSUES} open issue(s)." >&2
               exit 1
             fi
             read -r tag _ <<< "$MILESTONE_TITLE"
-            create_tag="true"
           else
             tag="$REF_NAME"
-            create_tag="false"
           fi
 
           if [[ "$tag" != release/* ]]; then
@@ -57,34 +48,12 @@ jobs:
             exit 1
           fi
 
-          if [ "$create_tag" = "true" ]; then
-            rc=0
-            git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null || rc=$?
-            if [ "$rc" -eq 0 ]; then
-              echo "::notice::Tag ${tag} already exists on origin; skipping release."
-              echo "should_release=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            elif [ "$rc" -ne 2 ]; then
-              echo "Failed to check existing tags on origin (exit $rc)" >&2
-              exit "$rc"
-            fi
-          fi
-
-          prerelease="false"
-          if [[ "$version" == *-* ]]; then
-            prerelease="true"
-          fi
-
-          echo "should_release=true" >> "$GITHUB_OUTPUT"
-          echo "create_tag=$create_tag" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
   verify:
     name: verify
     needs: [prepare]
-    if: needs.prepare.outputs.should_release == 'true'
     uses: ./.github/workflows/ci.yml
     with:
       full: true
@@ -92,12 +61,16 @@ jobs:
   release:
     name: release
     needs: [prepare, verify]
-    if: needs.prepare.outputs.should_release == 'true'
+    concurrency:
+      group: publish-${{ needs.prepare.outputs.tag }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.27'
@@ -112,23 +85,9 @@ jobs:
           CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-darwin-arm64" .
           CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-darwin-amd64" .
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-windows-amd64.exe" .
-          (cd dist && sha256sum * > SHA256SUMS.txt)
-      - name: Create and push release tag
-        if: needs.prepare.outputs.create_tag == 'true'
+      - name: Publish or resume the verified release
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
-          VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "$TAG" -m "Release $VERSION"
-          git push origin "refs/tags/$TAG"
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3
-        with:
-          name: ${{ needs.prepare.outputs.version }}
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          prerelease: ${{ needs.prepare.outputs.prerelease }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          files: dist/*
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/release

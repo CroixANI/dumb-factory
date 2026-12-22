@@ -1,0 +1,207 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
+)
+
+const releases = "repos/{owner}/{repo}/releases"
+
+var releaseTag = regexp.MustCompile(`^release/[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
+
+type publisher struct {
+	tag, sha, event, dir string
+	run                  func(...string) ([]byte, error)
+}
+
+type release struct {
+	ID         int64
+	Tag        string `json:"tag_name"`
+	Name       string
+	Draft      bool
+	Prerelease bool
+	Author     struct{ Login string }
+	Assets     []asset
+}
+
+func main() {
+	p := publisher{
+		tag: os.Getenv("TAG"), sha: os.Getenv("GITHUB_SHA"),
+		event: os.Getenv("GITHUB_EVENT_NAME"), dir: "dist", run: command,
+	}
+	if err := p.publish(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func command(args ...string) ([]byte, error) {
+	cmd := exec.Command(args[0], args[1:]...)
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", args[0], args[1], err)
+	}
+	return out, nil
+}
+
+func (p publisher) publish() error {
+	if !releaseTag.MatchString(p.tag) || (p.event != "milestone" && p.event != "push") {
+		return errors.New("invalid release event or tag")
+	}
+	head, err := p.run("git", "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if p.sha == "" || strings.TrimSpace(string(head)) != p.sha {
+		return fmt.Errorf("checkout does not match verified commit %s", p.sha)
+	}
+	version := strings.TrimPrefix(p.tag, "release/")
+	files, err := buildAssets(p.dir, version)
+	if err != nil {
+		return err
+	}
+	r, err := p.ensureRelease(version)
+	if err != nil {
+		return err
+	}
+	if !r.Draft && r.complete(files) {
+		log.Printf("%s is already published", p.tag)
+		return nil
+	}
+	if err := p.upload(r, files); err != nil {
+		return err
+	}
+	r, err = p.confirm(r.ID, files)
+	if err != nil {
+		return err
+	}
+	if r.Draft {
+		if _, err := p.run("gh", "api", fmt.Sprintf("%s/%d", releases, r.ID), "-X", "PATCH", "-F", "draft=false"); err != nil {
+			return err
+		}
+		r, err = p.confirm(r.ID, files)
+		if err != nil {
+			return err
+		}
+		if r.Draft {
+			return fmt.Errorf("%s is still a draft", p.tag)
+		}
+	}
+	log.Printf("Published %s at %s", p.tag, p.sha)
+	return nil
+}
+
+func (p publisher) ensureRelease(version string) (*release, error) {
+	r, err := p.findRelease()
+	if err != nil {
+		return nil, err
+	}
+	exists, err := p.checkTag()
+	if err != nil {
+		return nil, err
+	}
+	if !exists {
+		if p.event != "milestone" || r != nil {
+			return nil, fmt.Errorf("missing remote tag %s", p.tag)
+		}
+		if _, err := p.run("git", "-c", "user.name=github-actions[bot]", "-c", "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+			"tag", "-a", p.tag, p.sha, "-m", "Release "+version); err != nil {
+			return nil, err
+		}
+		_, pushErr := p.run("git", "push", "origin", "refs/tags/"+p.tag)
+		if err := p.requireTag(); err != nil {
+			return nil, errors.Join(pushErr, err)
+		}
+		r, err = p.findRelease()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if r == nil {
+		_, createErr := p.run("gh", "release", "create", p.tag, "--verify-tag", "--draft", "--target", p.sha,
+			"--title", version, "--generate-notes", fmt.Sprintf("--prerelease=%t", strings.Contains(version, "-")))
+		r, err = p.findRelease()
+		if err != nil || r == nil {
+			return nil, errors.Join(createErr, err, fmt.Errorf("cannot confirm creation of %s", p.tag))
+		}
+	}
+	return r, nil
+}
+
+func (p publisher) findRelease() (*release, error) {
+	out, err := p.run("gh", "api", "--paginate", "--slurp", releases+"?per_page=100")
+	if err != nil {
+		return nil, err
+	}
+	var pages [][]release
+	if err := json.Unmarshal(out, &pages); err != nil {
+		return nil, err
+	}
+	if len(pages) == 0 {
+		return nil, errors.New("missing release listing")
+	}
+	var match *release
+	for _, page := range pages {
+		if page == nil {
+			return nil, errors.New("missing release page")
+		}
+		for i := range page {
+			r := &page[i]
+			if r.ID <= 0 || r.Tag == "" {
+				return nil, errors.New("incomplete release listing")
+			}
+			if r.Tag != p.tag {
+				continue
+			}
+			if match != nil || r.Assets == nil || r.Prerelease != strings.Contains(p.tag, "-") {
+				return nil, fmt.Errorf("conflicting release metadata for %s", p.tag)
+			}
+			if r.Draft && (r.Author.Login != "github-actions[bot]" || r.Name != strings.TrimPrefix(p.tag, "release/")) {
+				return nil, fmt.Errorf("unrecognized draft for %s", p.tag)
+			}
+			match = r
+		}
+	}
+	return match, nil
+}
+
+func (p publisher) checkTag() (bool, error) {
+	ref := "refs/tags/" + p.tag
+	out, err := p.run("git", "ls-remote", "--tags", "origin", ref, ref+"^{}")
+	if err != nil || len(out) == 0 {
+		return false, err
+	}
+	refs := make(map[string]string)
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		sha, name, ok := strings.Cut(line, "\t")
+		if !ok || sha == "" || (name != ref && name != ref+"^{}") || refs[name] != "" {
+			return false, fmt.Errorf("invalid remote response for %s", ref)
+		}
+		refs[name] = sha
+	}
+	commit := refs[ref]
+	if peeled := refs[ref+"^{}"]; peeled != "" && commit != "" {
+		commit = peeled
+	}
+	if commit != p.sha {
+		return false, fmt.Errorf("remote %s resolves to %q, expected verified commit %s", ref, commit, p.sha)
+	}
+	return true, nil
+}
+
+func (p publisher) requireTag() error {
+	exists, err := p.checkTag()
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return fmt.Errorf("missing remote tag %s", p.tag)
+	}
+	return nil
+}

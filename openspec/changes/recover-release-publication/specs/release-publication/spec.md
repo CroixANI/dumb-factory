@@ -1,0 +1,37 @@
+# Spec Delta
+
+## Purpose
+
+Define how the repository publishes verified binaries and resumes an interrupted release.
+
+## ADDED Requirements
+
+### Requirement: Publish only the verified commit
+The release workflow SHALL require full CI for the event commit, build that commit and require the remote release tag to resolve to it before publication.
+
+#### Scenario: Release milestone closes with no open issues
+- **WHEN** the milestone names a valid version and both tag and release are absent
+- **THEN** the workflow creates an annotated tag at the verified commit and publishes the release
+
+#### Scenario: Existing tag or tag push
+- **WHEN** a milestone retry or tag push finds a lightweight or annotated tag for the verified commit
+- **THEN** publication uses that tag without writing it
+
+#### Scenario: Conflicting or uncertain state
+- **WHEN** the remote tag points elsewhere, a pushed tag disappeared, or the remote state cannot be established
+- **THEN** the workflow fails without moving or recreating a tag or publishing under an unverified commit
+
+### Requirement: Resume interrupted publication
+The workflow SHALL serialize publication per tag and preserve existing uploads, release notes and prerelease status on retries.
+
+#### Scenario: Tag exists but publication stopped
+- **WHEN** the matching release is missing, a workflow draft, or missing expected files
+- **THEN** a retry finishes publication with the five versioned platform binaries and SHA256SUMS.txt, uploading only missing files once existing uploads agree with the verified build
+
+#### Scenario: Complete release
+- **WHEN** a published release already contains all six expected uploads
+- **THEN** the workflow leaves it unchanged
+
+#### Scenario: Conflicting assets or releases
+- **WHEN** a partial release contains conflicting bytes or multiple releases claim the tag
+- **THEN** the workflow fails without replacing assets or publishing a draft

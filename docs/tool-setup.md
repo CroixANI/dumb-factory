@@ -28,7 +28,7 @@ The installed factory runs directly on Linux, macOS and Windows. Give it a GitHu
 
 Git may use transport, credential or hook programs selected by its installation or repository configuration. Agent tools may have their own installation requirements. Provision those according to the selected tool and transport.
 
-Target repository skills specify their own checks. For this repository those include Go, gofmt and golangci-lint. The release workflow also uses shell and checksum tools on its CI runner. Installation examples use platform utilities to verify and place a downloaded binary. These tools are needed only for the corresponding checks, build or installation method.
+Target repository skills specify their own checks. For this repository those include Go, gofmt and golangci-lint. The release workflow uses Bash on its CI runner and a [Go helper](../scripts/release) to generate checksums and publish with Git and `gh`. Installation examples use platform utilities to verify and place a downloaded binary. These tools are needed only for the corresponding checks, build or installation method.
 
 The restricted-`PATH` test exercises release discovery and a configured coder with only native test executables in the search directory, then checks the missing-executable errors. The full Linux suite also drives interrupted PR recovery against local Git with a restricted search path. The macOS and Windows CI jobs run the portable test natively.
 
