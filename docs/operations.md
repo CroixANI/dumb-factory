@@ -50,7 +50,7 @@ For worktree details, see [Runtime Directory & Worktrees](./architecture.md#runt
 
 ### MCP review attempt lifecycle
 
-The Antigravity ACP review adapter uses ACP for the assignment and turn status and MCP for one typed verdict. Headless review is the default transport. Coder, fix, conflict repair and archive invocations keep their configured headless result handling. Factory configuration is tracked in the separate [ACP reviewer integration tasks](../openspec/changes/antigravity-acp/tasks.md).
+The Antigravity ACP review adapter uses ACP for the assignment and turn status and MCP for one typed verdict. Headless review is the default transport. Coder, fix, conflict repair and archive invocations keep their configured headless result handling. See [ACP setup](tool-setup.md#opt-in-antigravity-acp-review).
 
 1. The host creates a private `attempt-<random-id>/` directly under its runtime directory, outside the checkout. Its `attempt.json` binds the repository, issue, run, role and attempt ID, plus the review round and base and head SHAs. The host registers the absolute factory executable and its argument vector in `session/new.mcpServers` for this session only.
 2. The harness launches `dumb-factory mcp --issue <N>` with the remaining host-supplied arguments and owns its stdin and stdout. Child dispatch bypasses factory setup, repository locking and GitHub access. It opens no listener. Each UTF-8 JSON-RPC frame occupies one line (maximum 1 MiB). Responses echo the request ID, diagnostics go to stderr, and notifications receive no reply and cannot submit a result.
@@ -68,6 +68,12 @@ On cancellation, timeout, permission denial or failed terminal status, the host 
 Confirmed quota exhaustion takes precedence over a missing record and follows the existing quota policy. Exit code 3 alone cannot establish quota exhaustion. Recovery uses a fresh attempt ID for the same logical round, including when it reuses the checkout. A restart never adopts a leftover result.
 
 The offline fixtures exercise [both protocol exchanges](../internal/mcp/stdio_test.go), [concurrent publication and cleanup](../internal/store/attempt_test.go) and [host acceptance after the turn](../internal/runner/acp/review_test.go).
+
+### ACP review recovery and rollback
+
+- **Technical stop.** A permission denial, timeout, missing submission, dirty checkout or revision drift invalidates the attempt. An approval with skipped or truncated evidence fails with `incomplete ACP inspection`. Ordinary delivery keeps the eligible PR in Draft and can post the reason and apply `automation-stopped`. Inspect the round, attempt and failure phase in run history. In qualification, the reviewer found both seeded defects in the large fixture. The host accepted approval of the fully inspected small control. The large corrected control timed out on one attempt and stayed unapproved on a second attempt that sampled the CSV. [Qualification results](agy-acp-native-review.md)
+- **Resume.** After addressing the cause, run `dumb-factory resume --pr <number>` for an eligible Draft. The owner reconciles the checkpoint and GitHub effects against the current SHA. If review is due, it verifies the checkout and starts a fresh session with the configured transport. A confirmed quota pause in continuous operation preserves the logical round for a fresh attempt. Foreground resume and `--once` stop without waiting. Leave human holds and ambiguous effects for manual handling. [Resume admission and outcomes](#resume-an-interrupted-review)
+- **Roll back.** Set `reviewer.transport` to `headless` or remove that field from the reviewer object. Restart the factory with that configuration, or use it for foreground resume while the repository lock is free. A running owner uses its loaded configuration. The factory never replays a paid ACP turn automatically on another transport. Headless Antigravity again needs the complete prompt to fit within 1 MiB. If it exceeds that limit, keep the Draft for human review.
 
 ## Run history and recovery
 

@@ -75,6 +75,7 @@ sequenceDiagram
                 R-->>D: Return verdict and findings
             else Antigravity ACP review adapter
                 D->>R: Register attempt-scoped MCP server and send assignment over ACP
+                R->>D: Request scoped reads and report completed inspection
                 R->>M: Launch child and call submit_review over stdio
                 M->>M: Atomically publish one private result
                 M-->>R: Acknowledge submission
@@ -83,7 +84,7 @@ sequenceDiagram
                     D->>D: Read and validate the bound result
                 end
                 D->>D: Clean up owned attempt state
-                break Failed turn, invalid or missing result, or cleanup error
+                break Failed turn, invalid result, incomplete approval, revision drift or cleanup error
                     D->>D: Stop review before GitHub publication
                 end
             end
@@ -128,7 +129,7 @@ The optional reviewer gates promotion from Draft to Ready. Review is off by defa
 
 ### Agent Configuration (`coder` / `reviewer`)
 
-Configure both roles in the factory's `config.json`. Set `reviewer.provider` or `reviewer.binary` to enable review. The default review budget is three rounds. The coder uses `workflow_skill` for issue work and `archive_skill` for archive work. The reviewer uses `reviewer.skill`. The two roles can use different providers. See the [configuration reference](tool-setup.md#nested-coder-and-reviewer-configuration) and [config implementation](../internal/config/config.go).
+Configure both roles in the factory's `config.json`. Set `reviewer.provider` or `reviewer.binary` to enable review. The default review budget is three rounds. The coder uses `workflow_skill` for issue work and `archive_skill` for archive work. The headless reviewer uses `reviewer.skill`. ACP uses review instructions compiled into the factory. The two roles can use different providers. See the [configuration reference](tool-setup.md#nested-coder-and-reviewer-configuration) and [config implementation](../internal/config/config.go).
 
 Omit `model` or `effort` to use the installed CLI's settings for that option. The factory forwards explicit values. Check that the selected CLI and account accept them in headless mode. T3 Code coder and reviewer selections apply to T3 sessions. Set the factory roles independently in `config.json`. See the [harness config spec](../openspec/specs/agent-harness-config/spec.md).
 
@@ -157,7 +158,7 @@ The coder works locally. The workflow skill directs it to make a branch, apply c
 
 #### Antigravity prompt transport
 
-Both roles place optional `--model` and `--effort` before the final prompt flags. For small prompts, the runner appends `-p=<prompt>`. Local process inspection can show that argument. Above 120 KiB (12 KiB on Windows), the runner appends `--input-format stream-json -p=` and sends one stream-JSON user event on stdin. Both forms keep the same role mode, schema, model and effort settings. See [Antigravity prompt transport code](../internal/runner/agy_stream.go).
+In headless mode, both roles place optional `--model` and `--effort` before the final prompt flags. For small prompts, the runner appends `-p=<prompt>`. Local process inspection can show that argument. Above 120 KiB (12 KiB on Windows), the runner appends `--input-format stream-json -p=` and sends one stream-JSON user event on stdin. Both forms keep the same role mode, schema, model and effort settings. See [Antigravity prompt transport code](../internal/runner/agy_stream.go).
 
 ### PR & Commit Attribution
 
@@ -174,15 +175,17 @@ After creating a PR, delivery attaches `agent:<provider>` and any explicit `mode
 | Antigravity headless | `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox -p=<prompt>` for inline input | Stream result envelope |
 | Codex | `codex exec --json -s read-only --ephemeral --output-schema <schema-file> -o <result-file> -C <worktree> -` | Schema-checked output file |
 
-Claude and Codex read the prompt on stdin. The Claude allowlist covers `Read`, `Glob`, `Grep`, and Git `diff`, `log`, `status` and `show`. Codex gets optional model and effort flags before the final `-`. Antigravity gets them before its final prompt flags for either [prompt transport](#antigravity-prompt-transport).
+Claude and Codex read the prompt on stdin. The Claude allowlist covers `Read`, `Glob`, `Grep`, and Git `diff`, `log`, `status` and `show`. Codex gets optional model and effort flags before the final `-`. Headless Antigravity gets them before its final prompt flags for either [prompt transport](#antigravity-prompt-transport).
 
 For headless Antigravity, delivery assembles the worktree status, commit history, tracked rules and referenced OpenSpec files with the full text diff. The prompt tells the reviewer to use that evidence without tools. Invalid or incomplete evidence stops the call. The complete review prompt has a 1 MiB host limit. See [Antigravity evidence assembly](../internal/delivery/agy_review.go).
 
-With `reviewer.transport` set to `acp`, the installed Antigravity harness owns sandbox enforcement, sign-in and any operations that bypass permission callbacks. Use a trusted installation and trusted repository. The factory grants one-time permissions for explicitly allowed Git reads and the current submission. It verifies the checkout and published revisions before accepting a verdict. These checks detect drift but cannot prevent external side effects. The factory keeps the PR in Draft if the model approves after incomplete inspection. See [native review checks](agy-acp-native-review.md). Headless remains the default. Changing the transport back to `headless` affects future attempts.
+For an initial review, a review after a fix, or an admitted resume that needs a fresh verdict, delivery selects ACP before collecting headless evidence. The host checks the PR and published head, verifies the clean checkout, branch and origin, and pins the base, merge base and head. One session receives the issue criteria, revisions, document references and changed paths in an assignment capped at 16 KiB. If the path list is too long, the assignment supplies a pinned Git command to list it. The patch stays in the checkout. [Assignment builder](../internal/delivery/acp_assignment.go)
+
+The host accepts one validated `submit_review` after verified tool completion, `end_turn`, clean shutdown and a checkout and revision recheck. An approval also needs complete inspection evidence. The host checks the published revision again before posting the round comment. The usual fix, round-limit and Ready checks then apply. [Inspection and permission decisions](agent-runtime.md#verified-acp-inspection)
 
 ### Streaming progress and usage metrics
 
-The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Claude and Antigravity read a terminal result from their stream and can parse supported legacy JSON on non-stream runs. Codex reads progress and usage from stdout and takes the structured result from its output file. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
+The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Headless Claude and Antigravity read a terminal result from their stream and can parse supported legacy JSON on non-stream runs. Codex reads progress and usage from stdout and takes the structured result from its output file. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
 
 ### Draft PR Review/Fix Loop
 
@@ -353,7 +356,7 @@ Set up the workflow skill, issue labels and dependency links. Add the reviewer s
 
 ### Provider Quota Pause
 
-Claude is the only provider with a verified quota detector. Antigravity and Codex quota failures follow ordinary harness error handling. Continuous mode shares the pause across slots and roles on that provider. The pause uses a reset time or bounded backoff. At expiry one caller probes recovery. A restart clears the pause. In `--once` the provider stays exhausted for the batch. See [quota detector](../internal/runner/quota.go) and [quota operations](tool-setup.md#provider-quota-pauses).
+Headless Claude and the Antigravity ACP reviewer recognize verified quota failures. Headless Antigravity and Codex use ordinary harness error handling. Continuous mode shares the pause across slots and roles on that provider. The pause uses a reset time or bounded backoff. At expiry one caller probes recovery. A restart clears the pause. In `--once` the provider stays exhausted for the batch. See [quota detector](../internal/runner/quota.go) and [quota operations](tool-setup.md#provider-quota-pauses).
 
 A waiting slot keeps its current work and review round. Active PR monitoring can continue. After a wait, issue and archive steps recheck eligibility. Review, fix and published conflict repair recheck the PR and expected head. Explicit resume rechecks its authorization and checkout before retrying the interrupted step. See [two-slot recovery tests](../internal/delivery/quota_recovery_test.go) and [resume step code](../internal/delivery/resume_step.go).
 
