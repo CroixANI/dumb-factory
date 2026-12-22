@@ -12,37 +12,54 @@ import (
 
 var RunSetupWithInput = runSetup
 
-func checkSetupFailure(t *testing.T, input io.Reader, cause error) {
+func checkSetupFailure(t *testing.T, input io.Reader) error {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
 	cfg, err := runSetup(path, input)
-	if cfg != nil || err == nil {
-		t.Errorf("runSetup returned (%+v, %v), want nil config and an error", cfg, err)
-	}
-	if cause != nil && !errors.Is(err, cause) {
-		t.Errorf("runSetup error = %v, want %v", err, cause)
-	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("stat after rejected input = %v, want no config file", err)
 	}
+	if cfg != nil || err == nil {
+		t.Fatalf("runSetup returned (%+v, %v), want nil config and an error", cfg, err)
+	}
+	return err
 }
 
 func TestRunSetupInterruptedInput(t *testing.T) {
+	checkReadError := func(input io.Reader, cause error) {
+		t.Helper()
+		if err := checkSetupFailure(t, input); !errors.Is(err, cause) {
+			t.Errorf("runSetup error = %v, want %v", err, cause)
+		}
+	}
 	answers := []string{"owner/repo", "claude", "skill.md", "", "", "2"}
 	var input string
 	for _, answer := range answers {
-		checkSetupFailure(t, strings.NewReader(input), io.EOF)
+		checkReadError(strings.NewReader(input), io.EOF)
 		input += answer + "\n"
 	}
 	partial := strings.TrimSuffix(input, "\n")
-	checkSetupFailure(t, strings.NewReader(partial), io.EOF)
+	checkReadError(strings.NewReader(partial), io.EOF)
 	failure := errors.New("input failed")
-	checkSetupFailure(t, io.MultiReader(strings.NewReader(partial), iotest.ErrReader(failure)), failure)
+	checkReadError(io.MultiReader(strings.NewReader(partial), iotest.ErrReader(failure)), failure)
 }
 
 func TestRunSetupInvalidRequiredAnswers(t *testing.T) {
-	checkSetupFailure(t, strings.NewReader("owner/repo\n \t\nskill.md\n\n\n\n"), nil)
-	checkSetupFailure(t, strings.NewReader("owner/repo\nclaude\n \t\n\n\n\n"), nil)
+	for _, tc := range []struct {
+		field string
+		input string
+		want  string
+	}{
+		{"coder", "owner/repo\n \t\nskill.md\n\n\n\n", "coder binary is required"},
+		{"workflow_skill", "owner/repo\nclaude\n \t\n\n\n\n", "workflow skill path is required"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			err := checkSetupFailure(t, strings.NewReader(tc.input))
+			if err.Error() != tc.want {
+				t.Errorf("runSetup error = %q, want %q", err, tc.want)
+			}
+		})
+	}
 }
 
 func TestRunSetupCompleteInput(t *testing.T) {
