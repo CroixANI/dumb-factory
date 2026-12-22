@@ -313,7 +313,8 @@ Open PRs can claim issues through closing references, closing keywords or an `is
 |---|---|
 | [Root](../main.go) | Parse CLI flags, load config, acquire ownership, verify the clone, wire dependencies and map outcomes to exit codes. |
 | [`internal/config`](../internal/config) | Load and save factory settings. Resolve role providers, binaries and defaults. |
-| [`internal/factory`](../internal/factory/factory.go) and [`internal/scheduling`](../internal/scheduling/issues.go) | Own slot and issue reservations, candidate selection, cooldowns, idle scheduling and batch reporting. |
+| [`internal/factory`](../internal/factory/factory.go) | Discover candidates, manage slot and issue reservations, track cooldowns, schedule idle work and report batch results. |
+| [`internal/scheduling`](../internal/scheduling/issues.go) | Rank candidates and decide eligibility from values supplied by the scheduler. |
 | [`internal/delivery`](../internal/delivery) | Run issue, archive and resume workflows. Own PR reservations, publication, review, repair and monitoring. |
 | [`internal/git`](../internal/git) and [`internal/github`](../internal/github) | Verify and execute Git and GitHub operations through host commands. |
 | [`internal/runner`](../internal/runner) and [`internal/hostcmd`](../internal/hostcmd) | Adapt headless CLIs and manage subprocess deadlines, output and cancellation. Runner owns provider quota classification and pause coordination. |
@@ -332,6 +333,8 @@ flowchart TD
     Main --> Release["Release reconciler"]
     Main --> Dashboard["Dashboard"]
     Main --> Config["Config"]
+    Factory --> Scheduling["Selection rules"]
+    Factory --> GitHub["GitHub"]
     Release --> Delivery
     Release --> Git["Git"]
     Delivery --> Git
@@ -340,9 +343,22 @@ flowchart TD
     Runner --> Host
     Dashboard --> Store["Store"]
     Delivery --> Store
+    Store --> Runner
+    Store --> AtomicFile["Atomic file writes"]
+    Config --> AtomicFile
 ```
 
 The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
+
+The following tests check direct production imports across all platforms. They skip `_test.go` files and allow transitive dependencies. For example, the dashboard can read store snapshots even though store uses runner types.
+
+| Package and test | Boundary |
+|---|---|
+| [`scheduling`](../internal/scheduling/boundary_test.go) | Keep selection pure. The test rejects all internal packages, `log` and its subpackages (including `log/slog` and `log/syslog`), and common I/O entry points for files, processes, networking and system calls. |
+| [`store`](../internal/store/boundary_test.go) | Persist state independently of factory, delivery, release and dashboard. Use runner for submission types and atomicfile for durable writes. |
+| [`dashboard`](../internal/dashboard/boundary_test.go) | Render store snapshots and serve HTTP locally. Keep task orchestration, agent execution, MCP result handling, subprocess launches and GitHub access outside the dashboard. The rule also excludes `internal/git` and all its subpackages because they can launch Git commands. |
+| [`factory`](../internal/factory/boundary_test.go) | Use GitHub for discovery and scheduling for selection. Invoke delivery and release through callbacks. |
+| [`config`](../internal/config/boundary_test.go) | Read settings and publish them through atomicfile. Leave orchestration, Git, GitHub, agent protocols and subprocess launches to callers. |
 
 ## What `dumb-factory` Requires
 

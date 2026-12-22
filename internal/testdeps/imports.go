@@ -7,7 +7,6 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -59,10 +58,20 @@ func checkImports(dir fs.FS, scope Scope, forbidden ...string) error {
 			if err != nil {
 				return fmt.Errorf("%s: %w", fset.Position(imp.Pos()), err)
 			}
-			if slices.Contains(forbidden, path) {
+			if forbiddenImport(path, forbidden) {
 				violations = append(violations, fmt.Errorf("%s imports %s; %s must not depend on it", file, path, strings.TrimSuffix(pkg, "_test")))
 			}
 		}
 	}
 	return errors.Join(violations...)
+}
+
+func forbiddenImport(path string, patterns []string) bool {
+	for _, pattern := range patterns {
+		root, subtree := strings.CutSuffix(pattern, "/...")
+		if path == root || subtree && strings.HasPrefix(path, root+"/") {
+			return true
+		}
+	}
+	return false
 }
