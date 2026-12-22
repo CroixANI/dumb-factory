@@ -354,9 +354,9 @@ The following tests check direct production imports across all platforms. They s
 
 | Package and test | Boundary |
 |---|---|
-| [`scheduling`](../internal/scheduling/boundary_test.go) | Keep selection pure. The test rejects all internal packages and common I/O entry points for files, processes, logging, networking and system calls. |
+| [`scheduling`](../internal/scheduling/boundary_test.go) | Keep selection pure. The test rejects all internal packages, `log` and its subpackages (including `log/slog` and `log/syslog`), and common I/O entry points for files, processes, networking and system calls. |
 | [`store`](../internal/store/boundary_test.go) | Persist state independently of factory, delivery, release and dashboard. Use runner for submission types and atomicfile for durable writes. |
-| [`dashboard`](../internal/dashboard/boundary_test.go) | Render store snapshots and serve HTTP locally. Keep task orchestration, agent execution, subprocess launches and GitHub access outside the dashboard. |
+| [`dashboard`](../internal/dashboard/boundary_test.go) | Render store snapshots and serve HTTP locally. Keep task orchestration, agent execution, MCP result handling, subprocess launches and GitHub access outside the dashboard. The rule also excludes `internal/git` and all its subpackages because they can launch Git commands. |
 | [`factory`](../internal/factory/boundary_test.go) | Use GitHub for discovery and scheduling for selection. Invoke delivery and release through callbacks. |
 | [`config`](../internal/config/boundary_test.go) | Read settings and publish them through atomicfile. Leave orchestration, Git, GitHub, agent protocols and subprocess launches to callers. |
 
