@@ -9,9 +9,6 @@ import (
 	"unicode/utf8"
 )
 
-const coderSubmissionSchema = `{"type":"object","additionalProperties":false,` + coderProperties + `,"required":["status","prUrl","summary"]}`
-const reviewSubmissionSchema = reviewSchemaStart + `{"type":"string","enum":["critical","major","minor","suggestion"]}` + reviewSchemaEnd
-
 type SubmissionTool struct {
 	name   string
 	schema string

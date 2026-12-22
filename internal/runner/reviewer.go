@@ -27,11 +27,6 @@ const (
 	VerdictRequestChanges = "request_changes"
 )
 
-const reviewJSONSchema = reviewSchemaStart + `{"type":"string"}` + reviewSchemaEnd
-
-const reviewSchemaStart = `{"type":"object","additionalProperties":false,"properties":{"verdict":{"type":"string","enum":["approve","request_changes"]},"summary":{"type":"string"},"comments":{"type":"array","items":{"type":"object","additionalProperties":false,"properties":{"file":{"type":"string"},"line":{"type":"integer"},"severity":`
-const reviewSchemaEnd = `,"comment":{"type":"string"}},"required":["file","line","severity","comment"]}}},"required":["verdict","summary","comments"]}`
-
 type ReviewComment struct {
 	File     string `json:"file"`
 	Line     int    `json:"line"`
