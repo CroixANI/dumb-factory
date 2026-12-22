@@ -336,6 +336,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 	r := newHostRepairer(w.wm, w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
 		return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger), roleConflict)
 	})
+	r.newCICoder = w.ciCoder(logger)
 	// Before publication a resumed repair rechecks that the issue is still
 	// open and unclaimed; afterwards its PR snapshot takes over.
 	var revalidate func(ctx context.Context) error
@@ -365,6 +366,20 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 		},
 		snapshot:   github.FetchPRSnapshot,
 		branchHead: fetchBranchHead,
+		onCI: func(ctx context.Context, s github.PRSnapshot, _ *prRepairState) (conflictAction, error) {
+			if repairer.publication().admit(s, repairer.expectedHead) != nil {
+				return conflictAction{}, nil
+			}
+			f, err := github.NewClient(nil).FailedCI(ctx, repo, s)
+			if err != nil || f == nil {
+				return conflictAction{}, err
+			}
+			action, err := repairer.recoverCI(ctx, s, f, reviewEnabled(w.cfg), github.DraftPR, func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })
+			if !action.stop && ctx.Err() == nil {
+				traceFrom(ctx).stage(store.StageWaitingMerge)
+			}
+			return action, err
+		},
 		onConflict: func(ctx context.Context, _ github.PRSnapshot) conflictAction {
 			action := resolvePublishedConflict(ctx, logger, repairer, reviewEnabled(w.cfg), github.DraftPR,
 				func() *reviewLoop { return w.newReviewLoop(issue, workflowPrompt, dir, branch, prURL, logger) })

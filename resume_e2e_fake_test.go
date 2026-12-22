@@ -119,6 +119,8 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		response = pr
 	case len(args) == 7 && slices.Equal(args[:6], []string{"issue", "view", "97", "--repo", resumeE2ERepo, "--json"}):
 		kind, response = "issue", issue
+	case slices.Equal(args, []string{"api", "repos/o/r/actions/runs?event=pull_request&head_sha=" + head + "&per_page=100"}):
+		kind, response = "actions", e2eJSON{"total_count": 0, "workflow_runs": []e2eJSON{}}
 	case slices.Equal(args, []string{"api", "repos/o/r/issues?state=open&sort=created&direction=asc&per_page=100&page=1"}):
 		kind, response = "discovery", []e2eJSON{issue}
 	case slices.Equal(args, []string{"api", "repos/o/r/pulls?state=open&per_page=100&page=1"}):
