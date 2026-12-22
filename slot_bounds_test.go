@@ -1,13 +1,14 @@
 package main
 
 import (
+	"context"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/config"
 )
@@ -46,25 +47,26 @@ func TestSlotBoundsStartup(t *testing.T) {
 		args      []string
 		wantSaved int
 	}{
-		{name: "config above limit", json: `{"slots":65}`},
-		{name: "config max int", json: `{"slots":` + strconv.Itoa(math.MaxInt) + `}`},
-		{name: "valid override", json: `{"slots":65}`, args: []string{"--slots", "3"}, wantSaved: 65},
+		{name: "config above limit", json: `{"repo":"o/r","slots":65}`},
+		{name: "config max int", json: `{"repo":"o/r","slots":` + strconv.Itoa(math.MaxInt) + `}`},
+		{name: "valid override", json: `{"repo":"o/r","slots":65}`, args: []string{"--slots", "3"}, wantSaved: 65},
 		{name: "setup above limit", input: "65"},
 		{name: "setup zero", input: "0"},
 		{name: "setup default", wantSaved: 1},
 		{name: "setup maximum", input: "64", wantSaved: 64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "config.json")
+			dir := t.TempDir()
+			path := filepath.Join(dir, "config.json")
+			writeFixture(t, dir, "dumb-factory", "block repository lock directory creation")
 			if tc.json != "" {
-				if err := os.WriteFile(path, []byte(tc.json), 0o600); err != nil {
-					t.Fatal(err)
-				}
+				writeFixture(t, dir, "config.json", tc.json)
 			}
-			args := append([]string{"-test.run=^TestHelperProcessRun$", "--", "--config", path}, tc.args...)
-			cmd := exec.Command(os.Args[0], args...)
-			cmd.Env = append(os.Environ(), helperRunEnv+"=1")
-			cmd.Stdin = strings.NewReader("\n\n\n\n\n" + tc.input + "\n")
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			cmd := onceCLICommand(ctx, dir, "", tc.args...)
+			cmd.Env = append(cmd.Env, "LocalAppData="+dir)
+			cmd.Stdin = strings.NewReader("o/r\nclaude\nskill.md\n\n\n" + tc.input + "\n")
 			out, err := cmd.CombinedOutput()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitFailure {
 				t.Fatalf("want startup failure, got %v\n%s", err, out)
@@ -78,9 +80,12 @@ func TestSlotBoundsStartup(t *testing.T) {
 				}
 				return
 			}
+			if !strings.Contains(string(out), "repository lock") {
+				t.Fatalf("expected startup to reach the repository lock:\n%s", out)
+			}
 			cfg, err := config.Load(path)
-			if err != nil || cfg == nil || cfg.Slots != tc.wantSaved || !strings.Contains(string(out), "invalid repo format") {
-				t.Fatalf("want %d slots on disk at repo validation, got %+v, %v\n%s", tc.wantSaved, cfg, err, out)
+			if err != nil || cfg == nil || cfg.Slots != tc.wantSaved {
+				t.Fatalf("want %d slots on disk, got %+v, %v", tc.wantSaved, cfg, err)
 			}
 		})
 	}
