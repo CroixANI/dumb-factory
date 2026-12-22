@@ -26,7 +26,7 @@ the project after 0.0.10. The owner controls visibility and publication.
 - [ ] Repeat the redacted scan across all branches, tags, PR refs, commit
   metadata, issues, comments, reviews, Actions attempts, artifacts and release
   assets. Record omissions privately. Resolve new findings before switching.
-- [ ] Verify Apache-2.0, OpenSpec notices and provenance of bundled assets.
+- [ ] Verify the license shipped with the release, OpenSpec notices and provenance of bundled assets.
   Check the security contact and a private reporting route.
 - [ ] Require lint and test on main. Retain CODEOWNERS review, stale approval
   dismissal, squash merges and force-push protection. Review admin exceptions.

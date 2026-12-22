@@ -38,7 +38,7 @@ if you want to keep your email private. Do not include secrets or local state.
 
 Opening an issue or PR does not authorize an agent run. Maintainers reserve
 `agent:ready` for reviewed work. Follow the [code of conduct](CODE_OF_CONDUCT.md).
-Contributions are covered by [Apache-2.0](LICENSE) unless explicitly identified
+Contributions are covered by [MIT](LICENSE) unless explicitly identified
 as third-party material with compatible terms.
 
 ## CI and nightly tests
