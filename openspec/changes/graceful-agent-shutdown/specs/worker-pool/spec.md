@@ -32,3 +32,13 @@ On the first SIGINT or SIGTERM the factory SHALL stop admitting work across cont
 #### Scenario: A turn stalls
 - **WHEN** the operator sends a second signal while draining
 - **THEN** the factory cancels remaining turns, attempts bounded cleanup, reports interruptions and exits unsuccessfully
+- **AND** completed results still receive bounded independent preservation and unresolved checkouts remain protected
+
+#### Scenario: An ordinary timeout races with the first signal
+- **WHEN** a turn reaches its normal limit concurrently with shutdown
+- **THEN** a timeout that wins remains final, while a drain that wins disables the turn timer without canceling the turn
+- **AND** normal operation retains existing time limits
+
+#### Scenario: Remote write already started
+- **WHEN** a push or GitHub mutation has started before the first signal
+- **THEN** it keeps its finite execution budget and the host records success, failure or uncertainty without dispatching another write

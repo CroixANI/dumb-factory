@@ -17,6 +17,9 @@ Stopping the factory can kill agents in every slot and discard results during cl
 ### Modified Capabilities
 
 - `worker-pool` replaces shared worker cancellation with coordinated shutdown across all agent transports.
+- `runtime-workspace` protects unresolved checkouts across shutdown and restart.
+- `pr-review-resume` defines interrupted standalone outcomes and explicit recovery.
+- `run-telemetry-store` distinguishes a drained run from a crash.
 
 ## Impact
 
