@@ -4,6 +4,7 @@ import (
 	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"html"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -82,6 +83,43 @@ var webTags = regexp.MustCompile(`(?i)<!--|\{\{-?\s*/\*|<([a-z][a-z0-9:-]*)(?:[^
 var webAttributes = regexp.MustCompile(`(?i)\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
 var templateComment = regexp.MustCompile(`\{\{-?\s*/\*`)
 
+var characterReference = regexp.MustCompile(`&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]*);?`)
+
+func inlineComment(raw string, css bool) int {
+	refs := characterReference.FindAllStringIndex(raw, -1)
+	if len(refs) == 0 {
+		return scriptComment(raw, css)
+	}
+	var decoded strings.Builder
+	var offsets []int
+	cursor := 0
+	for _, ref := range refs {
+		start, end := ref[0], ref[1]
+		value := html.UnescapeString(raw[start:end])
+		if value == raw[start:end] {
+			continue
+		}
+		decoded.WriteString(raw[cursor:start])
+		for i := cursor; i < start; i++ {
+			offsets = append(offsets, i)
+		}
+		decoded.WriteString(value)
+		for i := 0; i < len(value); i++ {
+			offsets = append(offsets, start)
+		}
+		cursor = end
+	}
+	decoded.WriteString(raw[cursor:])
+	at := scriptComment(decoded.String(), css)
+	if at < 0 {
+		return -1
+	}
+	if at < len(offsets) {
+		return offsets[at]
+	}
+	return cursor + at - len(offsets)
+}
+
 func attributeComment(tag string) int {
 	if at := templateComment.FindStringIndex(tag); at != nil {
 		return at[0]
@@ -96,7 +134,7 @@ func attributeComment(tag string) int {
 			start++
 			stop--
 		}
-		if at := scriptComment(tag[start:stop], name == "style"); at >= 0 {
+		if at := inlineComment(tag[start:stop], name == "style"); at >= 0 {
 			return start + at
 		}
 	}
@@ -128,7 +166,11 @@ func webComment(src, ext string) int {
 		if end != nil {
 			body = body[:end[0]]
 		}
-		if at := scriptComment(body, tag == "style"); at >= 0 {
+		at := scriptComment(body, tag == "style")
+		if action := templateComment.FindStringIndex(body); action != nil && (at < 0 || action[0] < at) {
+			at = action[0]
+		}
+		if at >= 0 {
 			return offset + at
 		}
 		if end == nil {
@@ -179,7 +221,19 @@ func canStartRegexp(prefix string) bool {
 	return false
 }
 
+func controlHeader(prefix string) bool {
+	prefix = strings.TrimRight(prefix, " \t\n\r")
+	start := strings.LastIndexAny(prefix, " \t\n\r;{}():") + 1
+	switch prefix[start:] {
+	case "if", "while", "for", "with", "switch", "catch":
+		return true
+	}
+	return false
+}
+
 func scriptComment(src string, css bool) int {
+	var headers []bool
+	afterHeader := false
 	var quote byte
 	var interpolation []int
 	for i := 0; i < len(src); i++ {
@@ -197,12 +251,23 @@ func scriptComment(src string, css bool) int {
 			}
 			continue
 		}
+		if strings.ContainsRune(" \t\r\n", rune(ch)) {
+			continue
+		}
+		followsHeader := afterHeader
+		afterHeader = false
 		switch {
+		case !css && ch == '(':
+			headers = append(headers, controlHeader(src[:i]))
+		case !css && ch == ')' && len(headers) > 0:
+			last := len(headers) - 1
+			afterHeader = headers[last]
+			headers = headers[:last]
 		case ch == '\'' || ch == '"' || (!css && ch == '`'):
 			quote = ch
 		case strings.HasPrefix(src[i:], "/*") || (!css && strings.HasPrefix(src[i:], "//")):
 			return i
-		case !css && ch == '/' && canStartRegexp(src[:i]):
+		case !css && ch == '/' && (followsHeader || canStartRegexp(src[:i])):
 			if end := regexpEnd(src, i); end >= 0 {
 				i = end
 			}
@@ -261,6 +326,13 @@ var url = "https://example.org" // TODO
 
 func TestSourceCommentsPositions(t *testing.T) {
 	for _, tc := range []struct{ ext, src string }{
+		{".js", `if (ready) /"/.test(value); // note`},
+		{".js", `if (ready) /[/*]/.test(value);`},
+		{".js", `while (ok(a)) /[/*]/.test(value);`},
+		{".js", `const ratio = f(a) / b; // note`},
+		{".html", `<button onclick="go(&quot;https://host&quot;)">`},
+		{".html", `<button onclick="const s = &quot;don't&quot;; /* note */ go()">`},
+		{".html", `<p style="content:&#34;/* literal */&#34; /* note */">`},
 		{".js", `const prefix = /https?:\/\//;`},
 		{".js", `const quote = /"/; // note`},
 		{".js", `function f(){ return /[/"]/; } /* note */`},
@@ -279,6 +351,22 @@ func TestSourceCommentsPositions(t *testing.T) {
 		}
 		if got := webComment(tc.src, tc.ext); got != want {
 			t.Errorf("%q: got offset %d, want %d", tc.src, got, want)
+		}
+	}
+}
+
+func TestSourceCommentsEncodedPositions(t *testing.T) {
+	for _, src := range []string{
+		`<script>const text = "{{/* note */}}ok";</script>`,
+		`<style>p{content:"{{- /* note */ -}}"}</style>`,
+		`<p onclick="go(&quot;ok&quot;); &#47;&#47; note">`,
+	} {
+		want := strings.Index(src, "{{")
+		if want < 0 {
+			want = strings.Index(src, "&#47;")
+		}
+		if got := webComment(src, ".html"); got != want {
+			t.Errorf("%q: got %d want %d", src, got, want)
 		}
 	}
 }
