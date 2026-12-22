@@ -31,7 +31,7 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
 .status-interrupted{color:var(--warn)}
 </style>
 </head>
-<body{{if .Live}} data-live="1" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
+<body{{if .Live}} data-live="1" data-instance-id="{{.InstanceID}}" data-repository="{{.Repository}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
 {{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
 {{define "metric"}}<span class="{{.State}}">{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
 {{define "run"}}<tr>
@@ -119,8 +119,8 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
   }
   localize(document);
 {{- if .Live}}
-  var body=document.body;
-  if(!window.fetch||!window.DOMParser){return;}
+  var live=document.body.dataset;
+  if(!window.fetch||!window.DOMParser||!window.AbortController){return;}
   function pad(n){return n<10?"0"+n:""+n;}
   function tick(){
     var cs=document.querySelectorAll("[data-deadline]"),now=Date.now();
@@ -140,36 +140,46 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
   function status(text){if(conn){conn.textContent=text;}}
   function swap(html){
     var doc=new DOMParser().parseFromString(html,"text/html");
-    var next=doc.getElementById("view"),cur=document.getElementById("view");
-    if(!next||!cur){return;}
-    cur.innerHTML=next.innerHTML;
-    body.setAttribute("data-version",doc.body.getAttribute("data-version")||"");
-    localize(cur);
+    var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),data=doc.body.dataset;
+    if(!next||!heading||!doc.title||!data.instanceId||data.repository===undefined||!data.version){
+      throw new Error("Invalid dashboard");
+    }
+    localize(next);
+    document.getElementById("view").replaceWith(next);
+    document.querySelector("header h1").textContent=heading.textContent;
+    document.title=doc.title;
+    Object.assign(live,data);
     tick();
   }
-  var busy=false;
-  function poll(){
-    if(busy){return;}
-    busy=true;
-    fetch("api/status",{cache:"no-store"}).then(function(r){
-      if(!r.ok){throw new Error("HTTP "+r.status);}
-      return r.json();
-    }).then(function(st){
-      status("Connected; last checked "+new Date().toLocaleTimeString()+".");
-      if(String(st.version)===body.getAttribute("data-version")){return null;}
-      return fetch("./",{cache:"no-store"}).then(function(r){
-        if(!r.ok){throw new Error("HTTP "+r.status);}
-        return r.text();
-      }).then(swap);
-    }).catch(function(){
-      status("Factory unreachable; showing the last received snapshot.");
-    }).then(function(){busy=false;});
+  function schedule(){
+    var every=parseInt(live.refresh,10);
+    setTimeout(poll,every>0?every:5000);
   }
-  var every=parseInt(body.getAttribute("data-refresh"),10);
-  if(!(every>0)){every=5000;}
+  async function poll(){
+    var controller=new AbortController();
+    var timeout=setTimeout(function(){controller.abort();},10000);
+    var options={cache:"no-store",signal:controller.signal};
+    try{
+      var response=await fetch("api/status",options);
+      if(!response.ok){throw new Error("HTTP "+response.status);}
+      var st=await response.json();
+      if(st.instance_id!==live.instanceId||st.repository!==live.repository||String(st.version)!==live.version){
+        var page=await fetch("./",options);
+        if(!page.ok){throw new Error("HTTP "+page.status);}
+        swap(await page.text());
+      }
+      status("Connected; last checked "+new Date().toLocaleTimeString()+".");
+    }catch(err){
+      controller.abort();
+      status("Factory unreachable; showing the last received snapshot.");
+    }finally{
+      clearTimeout(timeout);
+      schedule();
+    }
+  }
   tick();
   setInterval(tick,1000);
-  setInterval(poll,every);
+  schedule();
 {{- end}}
 })();
 </script>
