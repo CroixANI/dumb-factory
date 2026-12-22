@@ -4,6 +4,11 @@
 
 Defines multi-harness read-only headless PR code review (`claude`, `antigravity`/`agy`, `codex`), the bounded Draft PR review/fix iteration loop with per-round GitHub comments, approval promotion, human-review escalation, and the `review-pr` workflow skill.
 
+## Design rationale
+
+Readiness depends on complete label, review request and review lists. A partial response can hide a hold or a pending reviewer, so the factory cannot infer readiness from missing entries. Persist the round limit with the review so a later configuration change cannot rewrite the meaning of an already recorded verdict.
+A verdict applies only to the reviewed SHA. Recheck the head before acting so a later push cannot inherit an earlier approval. For tool-free reviews, resolve issue references only to tracked OpenSpec documents. Issue text must never select arbitrary files on the host.
+
 ## Requirements
 
 ### Requirement: Multi-harness read-only reviewer adapters

@@ -4,6 +4,10 @@
 
 Prevent repeated quota failures while preserving progress and the user's choice of provider.
 
+## Design rationale
+
+The binary embeds IANA time zone data so named reset times also work on machines without a zoneinfo database. An elapsed countdown only makes a retry eligible. The dashboard waits for a new factory snapshot before announcing recovery, since the next provider call may extend the pause.
+
 ## Requirements
 
 ### Requirement: Reliable quota detection

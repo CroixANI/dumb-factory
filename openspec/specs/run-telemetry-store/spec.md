@@ -4,6 +4,10 @@
 
 Defines durable local history for parallel runs, progress, costs and timings across factory restarts.
 
+## Design rationale
+
+The writer admits ordinary updates and terminal summaries against separate limits in one FIFO queue. A burst of progress events cannot consume the slots reserved for final summaries, and an accepted summary cannot overtake earlier updates. Readers share immutable snapshots. A shutdown timeout can leave the writer draining, so repository ownership must outlive the writer. Releasing the lock early would allow two processes to update the same history.
+
 ## Requirements
 
 ### Requirement: File-based telemetry per repository

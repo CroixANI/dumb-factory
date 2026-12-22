@@ -1,0 +1,200 @@
+package main
+
+import (
+	"go/build/constraint"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+func TestSourceComments(t *testing.T) {
+	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(path))
+		switch ext {
+		case ".go", ".html", ".htm", ".css", ".js", ".mjs", ".cjs":
+		default:
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if ext == ".go" {
+			lines, err := goCommentLines(path, data)
+			if err != nil {
+				return err
+			}
+			for _, line := range lines {
+				t.Errorf("%s:%d: remove Go comment", path, line)
+			}
+		} else if at := webComment(string(data), ext); at >= 0 {
+			t.Errorf("%s:%d: remove web comment", path, 1+strings.Count(string(data[:at]), "\n"))
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func goCommentLines(path string, data []byte) ([]int, error) {
+	set := token.NewFileSet()
+	file, err := parser.ParseFile(set, path, data, parser.ParseComments|parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	var lines []int
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			pos := set.PositionFor(c.Pos(), false)
+			if pos.Column == 1 && c.Pos() < file.Package && constraint.IsGoBuild(c.Text) {
+				if _, err := constraint.Parse(c.Text); err == nil {
+					continue
+				}
+			}
+			if strings.HasPrefix(c.Text, "//go:embed ") && strings.TrimSpace(c.Text[len("//go:embed "):]) != "" && c.Pos() > file.Package && strings.TrimSpace(string(data[pos.Offset-pos.Column+1:pos.Offset])) == "" {
+				continue
+			}
+			lines = append(lines, pos.Line)
+		}
+	}
+	return lines, nil
+}
+
+var webTags = regexp.MustCompile(`(?i)<!--|\{\{-?\s*/\*|<(script|style)\b[^>]*>|\s(style|on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
+
+func webComment(src, ext string) int {
+	if ext != ".html" && ext != ".htm" {
+		return scriptComment(src, ext == ".css")
+	}
+	for offset := 0; offset < len(src); {
+		match := webTags.FindStringSubmatchIndex(src[offset:])
+		if match == nil {
+			return -1
+		}
+		if match[4] >= 0 {
+			attr := src[offset+match[4] : offset+match[5]]
+			start, stop := offset+match[6], offset+match[7]
+			if src[start] == '"' || src[start] == '\'' {
+				start++
+				stop--
+			}
+			if at := scriptComment(src[start:stop], strings.EqualFold(attr, "style")); at >= 0 {
+				return start + at
+			}
+			offset += match[1]
+			continue
+		}
+		if match[2] < 0 {
+			return offset + match[0]
+		}
+		tag := strings.ToLower(src[offset+match[2] : offset+match[3]])
+		offset += match[1]
+		end := regexp.MustCompile(`(?i)</` + tag + `\s*>`).FindStringIndex(src[offset:])
+		body := src[offset:]
+		if end != nil {
+			body = body[:end[0]]
+		}
+		if at := scriptComment(body, tag == "style"); at >= 0 {
+			return offset + at
+		}
+		if end == nil {
+			return -1
+		}
+		offset += end[1]
+	}
+	return -1
+}
+
+func scriptComment(src string, css bool) int {
+	var quote byte
+	var interpolation []int
+	for i := 0; i < len(src); i++ {
+		ch := src[i]
+		if quote != 0 {
+			switch {
+			case ch == '\\':
+				i++
+			case ch == quote:
+				quote = 0
+			case quote == '`' && strings.HasPrefix(src[i:], "${"):
+				interpolation = append(interpolation, 1)
+				quote = 0
+				i++
+			}
+			continue
+		}
+		switch {
+		case ch == '\'' || ch == '"' || (!css && ch == '`'):
+			quote = ch
+		case strings.HasPrefix(src[i:], "/*") || (!css && strings.HasPrefix(src[i:], "//")):
+			return i
+		case len(interpolation) > 0:
+			n := len(interpolation) - 1
+			if ch == '{' {
+				interpolation[n]++
+			}
+			if ch == '}' {
+				interpolation[n]--
+				if interpolation[n] == 0 {
+					interpolation = interpolation[:n]
+					quote = '`'
+				}
+			}
+		}
+	}
+	return -1
+}
+
+func TestSourceCommentsDetection(t *testing.T) {
+	lines, err := goCommentLines("sample.go", []byte(`//go:build windows
+
+// Package sample
+package sample
+//go:embed file.txt
+var text string
+var url = "https://example.org" // TODO
+/* block */
+//go:generate tool
+`))
+	if err != nil || len(lines) != 4 || lines[0] != 3 || lines[1] != 7 || lines[2] != 8 || lines[3] != 9 {
+		t.Fatalf("lines %v, error %v", lines, err)
+	}
+	for _, tc := range []struct {
+		ext, src string
+		banned   bool
+	}{
+		{".html", "<!-- note -->", true},
+		{".html", `<p style="color:red/* note */">`, true},
+		{".html", `<p onclick="go() // note">`, true},
+		{".html", "{{/* note */}}", true},
+		{".html", "<STYLE>p{} /* note */</STYLE>", true},
+		{".html", "<script defer>fetch('https://host'); // note</script>", true},
+		{".html", "<a href='https://host'>A // B</a>", false},
+		{".css", `p{content:"/*"}`, false},
+		{".css", "a{} /* note */", true},
+		{".js", "const x = `// ${1 /* note */}`", true},
+		{".js", `const url = "https://host";`, false},
+	} {
+		if (webComment(tc.src, tc.ext) >= 0) != tc.banned {
+			t.Errorf("unexpected result for %q", tc.src)
+		}
+	}
+}

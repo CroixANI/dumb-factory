@@ -2,6 +2,23 @@ version: "2"
 
 linters:
   default: standard
+  exclusions:
+    rules:
+      - path: ^internal/runner/quota\.go$
+        linters: [revive]
+        text: "blank-imports:"
+        source: '_ "time/tzdata"'
+      - path: ^once_cli_test\.go$
+        linters: [errcheck]
+        source: '^\s*<-readyCh\s*$'
+  settings:
+    revive:
+      enable-default-rules: true
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
   enable:
     - errorlint
     - misspell
