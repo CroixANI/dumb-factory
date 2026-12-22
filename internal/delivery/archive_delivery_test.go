@@ -56,6 +56,7 @@ func TestArchiveRepairEligibility(t *testing.T) {
 }
 
 func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
+	requireFullSuite(t)
 	if runtime.GOOS == "windows" {
 		t.Skip("fake gh requires /bin/sh")
 	}

@@ -20,6 +20,9 @@ import (
 )
 
 func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("full CLI recovery runs nightly and before release")
+	}
 	if runtime.GOOS != "linux" {
 		t.Skip("requires Linux shell and isolated XDG state")
 	}

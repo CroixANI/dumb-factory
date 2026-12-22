@@ -249,6 +249,7 @@ func TestResumePushConfirmsWithHistoryThatCannotStartPublicationProof(t *testing
 }
 
 func TestResumeReviewAfterPreservedFixRejectsChangedPublicationEvidence(t *testing.T) {
+	requireFullSuite(t)
 	for _, tc := range []struct {
 		name   string
 		change func(*authGH, *ckEnv)
