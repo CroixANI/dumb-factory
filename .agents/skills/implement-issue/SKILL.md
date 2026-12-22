@@ -40,7 +40,7 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
    - Inspect all relevant source files and existing tests before making changes.
 3. **Implement cleanly & keep OpenSpec in sync:**
    - Keep changes focused strictly on the issue scope.
-   - Follow existing Go style, GoDoc comments (for `revive`), and error wrapping (`%w`).
+   - Follow existing Go style and error wrapping (`%w`). Keep sources and tests comment-free except for required `//go:build` and `//go:embed` directives. Run `go test -run '^TestSourceComments' .`.
    - Add or update unit tests covering happy paths and edge cases.
    - If the issue maps to items in an active `openspec/changes/<change>/tasks.md`, mark only the tasks completed in this PR as `- [x]`. Do **not** archive the change or modify unrelated OpenSpec artifacts unless the issue explicitly asks for it.
 4. **Run all required verification checks before committing:**

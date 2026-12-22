@@ -78,7 +78,30 @@ func goCommentLines(path string, data []byte) ([]int, error) {
 	return lines, nil
 }
 
-var webTags = regexp.MustCompile(`(?i)<!--|\{\{-?\s*/\*|<(script|style)\b[^>]*>|\s(style|on[a-z]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
+var webTags = regexp.MustCompile(`(?i)<!--|\{\{-?\s*/\*|<([a-z][a-z0-9:-]*)(?:[^>"']|"[^"]*"|'[^']*')*>`)
+var webAttributes = regexp.MustCompile(`(?i)\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
+var templateComment = regexp.MustCompile(`\{\{-?\s*/\*`)
+
+func attributeComment(tag string) int {
+	if at := templateComment.FindStringIndex(tag); at != nil {
+		return at[0]
+	}
+	for _, match := range webAttributes.FindAllStringSubmatchIndex(tag, -1) {
+		name := strings.ToLower(tag[match[2]:match[3]])
+		if name != "style" && !strings.HasPrefix(name, "on") {
+			continue
+		}
+		start, stop := match[4], match[5]
+		if tag[start] == '"' || tag[start] == '\'' {
+			start++
+			stop--
+		}
+		if at := scriptComment(tag[start:stop], name == "style"); at >= 0 {
+			return start + at
+		}
+	}
+	return -1
+}
 
 func webComment(src, ext string) int {
 	if ext != ".html" && ext != ".htm" {
@@ -89,24 +112,17 @@ func webComment(src, ext string) int {
 		if match == nil {
 			return -1
 		}
-		if match[4] >= 0 {
-			attr := src[offset+match[4] : offset+match[5]]
-			start, stop := offset+match[6], offset+match[7]
-			if src[start] == '"' || src[start] == '\'' {
-				start++
-				stop--
-			}
-			if at := scriptComment(src[start:stop], strings.EqualFold(attr, "style")); at >= 0 {
-				return start + at
-			}
-			offset += match[1]
-			continue
-		}
 		if match[2] < 0 {
 			return offset + match[0]
 		}
 		tag := strings.ToLower(src[offset+match[2] : offset+match[3]])
+		if at := attributeComment(src[offset+match[0] : offset+match[1]]); at >= 0 {
+			return offset + match[0] + at
+		}
 		offset += match[1]
+		if tag != "script" && tag != "style" {
+			continue
+		}
 		end := regexp.MustCompile(`(?i)</` + tag + `\s*>`).FindStringIndex(src[offset:])
 		body := src[offset:]
 		if end != nil {
@@ -121,6 +137,46 @@ func webComment(src, ext string) int {
 		offset += end[1]
 	}
 	return -1
+}
+
+func regexpEnd(src string, start int) int {
+	inClass := false
+	for i := start + 1; i < len(src); i++ {
+		switch src[i] {
+		case '\n', '\r':
+			return -1
+		case '\\':
+			i++
+		case '[':
+			inClass = true
+		case ']':
+			inClass = false
+		case '/':
+			if !inClass {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func canStartRegexp(prefix string) bool {
+	prefix = strings.TrimRight(prefix, " \t\r\n")
+	if prefix == "" {
+		return true
+	}
+	if strings.HasSuffix(prefix, "++") || strings.HasSuffix(prefix, "--") {
+		return false
+	}
+	if strings.ContainsAny(prefix[len(prefix)-1:], "([{,:;=!?&|+*%~^<>/-") {
+		return true
+	}
+	start := strings.LastIndexAny(prefix, " \t\r\n([{,:;=!?&|+*%~^<>/-") + 1
+	switch prefix[start:] {
+	case "return", "throw", "case", "delete", "typeof", "void", "yield", "await", "in", "of", "instanceof":
+		return true
+	}
+	return false
 }
 
 func scriptComment(src string, css bool) int {
@@ -146,6 +202,10 @@ func scriptComment(src string, css bool) int {
 			quote = ch
 		case strings.HasPrefix(src[i:], "/*") || (!css && strings.HasPrefix(src[i:], "//")):
 			return i
+		case !css && ch == '/' && canStartRegexp(src[:i]):
+			if end := regexpEnd(src, i); end >= 0 {
+				i = end
+			}
 		case len(interpolation) > 0:
 			n := len(interpolation) - 1
 			if ch == '{' {
@@ -195,6 +255,30 @@ var url = "https://example.org" // TODO
 	} {
 		if (webComment(tc.src, tc.ext) >= 0) != tc.banned {
 			t.Errorf("unexpected result for %q", tc.src)
+		}
+	}
+}
+
+func TestSourceCommentsPositions(t *testing.T) {
+	for _, tc := range []struct{ ext, src string }{
+		{".js", `const prefix = /https?:\/\//;`},
+		{".js", `const quote = /"/; // note`},
+		{".js", `function f(){ return /[/"]/; } /* note */`},
+		{".js", `const ratio = a / b; // note`},
+		{".js", "const x = `// ${1 /* note */}`"},
+		{".js", "const x = `// literal`"},
+		{".html", `<script src="main.js" onload="go(); // note"></script>`},
+		{".html", `<div title="example style='/* text */'"></div>`},
+		{".html", `<div title="a > b" style="color:red /* note */"></div>`},
+		{".html", `<script>const q=/"/; // note
+</script>`},
+	} {
+		want := strings.Index(tc.src, "// note")
+		if want < 0 {
+			want = strings.Index(tc.src, "/* note")
+		}
+		if got := webComment(tc.src, tc.ext); got != want {
+			t.Errorf("%q: got offset %d, want %d", tc.src, got, want)
 		}
 	}
 }
