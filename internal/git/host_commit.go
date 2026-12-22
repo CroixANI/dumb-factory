@@ -152,8 +152,8 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 		if !fs.ValidPath(name) || name == "." || strings.TrimSpace(name) != name || strings.ContainsAny(name, "\\\r\n\x00") || !filepath.IsLocal(name) || wanted[name] {
 			return errors.New("invalid edit path")
 		}
-		for _, part := range strings.Split(strings.ToLower(name), "/") {
-			if part == ".git" || strings.HasPrefix(part, ".env") || part == ".ssh" || strings.HasSuffix(part, ".pem") || strings.HasSuffix(part, ".key") {
+		for _, part := range strings.Split(name, "/") {
+			if ProtectedEditComponent(part) {
 				return errors.New("protected edit path")
 			}
 		}
@@ -194,6 +194,11 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 		s.committed = after.HeadSHA
 	}
 	return err
+}
+
+func ProtectedEditComponent(part string) bool {
+	part = strings.ToLower(part)
+	return part == ".git" || strings.HasPrefix(part, ".env") || part == ".ssh" || strings.HasSuffix(part, ".pem") || strings.HasSuffix(part, ".key")
 }
 
 func matchEdits(raw string, wanted map[string]bool) error {

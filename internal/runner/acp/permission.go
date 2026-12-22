@@ -14,6 +14,7 @@ import (
 
 type toolCall struct {
 	ToolCallID, Kind, Name string
+	Locations              []struct{ Path string }
 	Args                   json.RawMessage
 	RawInput               json.RawMessage
 }
@@ -41,7 +42,9 @@ func (c *client) permission(f frame) error {
 	if json.Unmarshal(f.Params, &p) != nil {
 		return errors.New("invalid ACP permission")
 	}
-	p.ToolCall = c.normalize(p.ToolCall)
+	if c.policy == reviewPolicy {
+		p.ToolCall = c.normalize(p.ToolCall)
+	}
 	allowed := p.SessionID == c.session && p.ToolCall.ToolCallID != "" && c.permitted(p.ToolCall)
 	if allowed && c.gate != nil {
 		allowed = c.gate.record(c.Attempt, p.ToolCall)
@@ -79,6 +82,9 @@ func exactInput(raw json.RawMessage, dst any) bool {
 }
 
 func (c *client) permitted(t toolCall) bool {
+	if c.policy == coderPolicy {
+		return c.coderPermitted(t)
+	}
 	switch t.Kind {
 	case "execute":
 		var p struct {

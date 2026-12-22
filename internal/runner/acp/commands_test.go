@@ -11,7 +11,10 @@ import (
 
 func TestMain(m *testing.M) {
 	testcmd.Dispatch(func(c testcmd.Command) int {
-		if c.Mode == "session" {
+		switch c.Mode {
+		case "coder":
+			return runCoderPeer(c)
+		case "session":
 			return runSessionPeer(c)
 		}
 		return runHeadless(c)
