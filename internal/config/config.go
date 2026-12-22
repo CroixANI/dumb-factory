@@ -25,6 +25,8 @@ const DefaultPollInterval = 30
 
 const DefaultSlots = 1
 
+const MaxSlots = 64
+
 const DefaultArchiveSkill = ".agents/skills/archive-milestone/SKILL.md"
 
 const DefaultReviewSkill = ".agents/skills/review-pr/SKILL.md"
@@ -285,6 +287,13 @@ func (c *Config) EffectiveSlots() int {
 	return c.Slots
 }
 
+func ValidateSlots(n int) error {
+	if n < 1 || n > MaxSlots {
+		return fmt.Errorf("slots must be between 1 and %d, got %d", MaxSlots, n)
+	}
+	return nil
+}
+
 func (c *Config) EffectiveLogDir() string {
 	dir := strings.TrimSpace(c.LogDir)
 	if dir == "" {
@@ -389,8 +398,11 @@ func runSetup(path string, input io.Reader) (*Config, error) {
 	}
 	if raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 {
-			return nil, fmt.Errorf("invalid slots %q (must be an integer >= 1)", raw)
+		if err != nil {
+			return nil, fmt.Errorf("invalid slots %q (must be an integer between 1 and %d)", raw, MaxSlots)
+		}
+		if err := ValidateSlots(n); err != nil {
+			return nil, err
 		}
 		cfg.Slots = n
 	}

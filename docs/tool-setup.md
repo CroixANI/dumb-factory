@@ -87,7 +87,7 @@ Run `dumb-factory` from the target repository clone without an existing config f
 3. Workflow skill path inside the repo (e.g. `.agents/skills/implement-issue/SKILL.md`)
 4. Optional required issue label filter (e.g. `agent:ready`)
 5. Poll interval in seconds (default `30`)
-6. Parallel worker slots (default `1`, integer `>= 1`)
+6. Parallel worker slots (default `1`, integer from `1` through `64`)
 
 Press Enter after each answer, including the last one. Leave the label blank to skip the filter or either numeric answer blank to use its default.
 
@@ -120,7 +120,7 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks, and failure backoffs. Setup accepts 1 through 9,223,372,036 or a blank for the default. Nonpositive values in the config file use the default. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
-| `slots` | No | `1` | Number of parallel worker slots (issues processed concurrently). Values `<= 0` or omitted fall back to `1`. The `--slots` flag overrides it for one run. With one slot, coder and reviewer `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
+| `slots` | No | `1` | Number of issues processed concurrently, from `1` through `64`. Omitted or nonpositive values default to `1`. A value above `64` stops startup with exit code `1` unless a valid `--slots` overrides it for this run. With one slot, coder and reviewer `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
@@ -258,11 +258,11 @@ Run `dumb-factory` from inside a local checkout of the target repository (`cd /p
 |---|---|---|
 | `--config <path>` | `~/.config/dumb-factory/config.json` | Override the configuration file path. |
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
-| `--slots <n>` | `slots` from config (`1`) | Override the number of parallel worker slots for this run. Must be `>= 1`. |
+| `--slots <n>` | `slots` from config (`1`) | Override the number of parallel worker slots for this run. Accepts integers from `1` through `64`. |
 | `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](./operations.md#dashboard). |
 | `--once` | `false` | Process up to `slots` issues in one batch. Run idle reconciliation after successful discovery. Only normal completion prints the final summary. See [Exit codes](../README.md#exit-codes). |
 
-Invalid arguments (unknown flag, malformed value, `--slots` below `1`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
+Invalid arguments (unknown flag, malformed value, `--slots` below `1` or above `64`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 
 Unknown commands and unexpected arguments such as `dumb-factory --once extra` also exit with code `2` before loading the configuration. The CLI prints usage to stderr.
 

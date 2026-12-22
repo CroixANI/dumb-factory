@@ -7,6 +7,7 @@ import (
 	"sort"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 )
 
@@ -139,7 +140,11 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 	slots := p.Slots
 	if slots < 1 {
-		slots = 1
+		slots = config.DefaultSlots
+	}
+	if err := config.ValidateSlots(slots); err != nil {
+		logger.Error("invalid worker pool size", "err", err)
+		return Result{Failed: true}
 	}
 
 	claims := &slotClaims{issues: make(map[int]int), busy: make([]bool, slots+1)}

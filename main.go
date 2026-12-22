@@ -42,7 +42,7 @@ func run() int {
 	configFlag := flag.String("config", config.DefaultConfigPath, "path to config file")
 	debugFlag := flag.Bool("debug", false, "enable debug logging")
 	onceFlag := flag.Bool("once", false, "process a single batch of up to slots workable issues and exit")
-	slotsFlag := flag.Int("slots", 0, "number of concurrent worker slots (overrides config slots; must be >= 1)")
+	slotsFlag := flag.Int("slots", 0, fmt.Sprintf("number of concurrent worker slots (1 to %d, overrides config slots)", config.MaxSlots))
 	uiFlag := flag.String("ui", "", "serve the live dashboard on this host:port, e.g. 127.0.0.1:8080 (default: no port is opened)")
 	flag.Usage = func() {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
@@ -75,9 +75,11 @@ func run() int {
 			uiSet = true
 		}
 	})
-	if slotsSet && *slotsFlag <= 0 {
-		logger.Error("invalid --slots value; must be >= 1", "slots", *slotsFlag)
-		return exitUsage
+	if slotsSet {
+		if err := config.ValidateSlots(*slotsFlag); err != nil {
+			logger.Error("invalid --slots value", "err", err)
+			return exitUsage
+		}
 	}
 
 	if uiSet {
@@ -107,8 +109,8 @@ func run() int {
 
 	slots, err := resolveSlots(*slotsFlag, slotsSet, cfg)
 	if err != nil {
-		logger.Error("invalid slot count", "err", err)
-		return exitUsage
+		logger.Error("invalid slot count in config", "path", cfgPath, "err", err)
+		return exitFailure
 	}
 
 	poll, err := cfg.PollDuration()
@@ -323,16 +325,16 @@ func acquireOwnership(logger *slog.Logger, stderr io.Writer, now func() time.Tim
 }
 
 func resolveSlots(flagValue int, flagSet bool, cfg *config.Config) (int, error) {
+	slots := config.DefaultSlots
 	if flagSet {
-		if flagValue <= 0 {
-			return 0, fmt.Errorf("--slots must be >= 1, got %d", flagValue)
-		}
-		return flagValue, nil
+		slots = flagValue
+	} else if cfg != nil {
+		slots = cfg.EffectiveSlots()
 	}
-	if cfg == nil {
-		return 1, nil
+	if err := config.ValidateSlots(slots); err != nil {
+		return 0, err
 	}
-	return cfg.EffectiveSlots(), nil
+	return slots, nil
 }
 
 const onceExitMessage = "completed single-batch run (--once); exiting"
