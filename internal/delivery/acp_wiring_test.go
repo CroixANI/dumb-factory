@@ -118,7 +118,13 @@ func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(t.TempDir(), "custom-agy")
-	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s\\n' \"$PWD\" \"$@\" > \"$0.args\"\n"), 0700); err != nil {
+	// Consume initialize before exiting so the client sees EOF, not a race
+	// between its first write and the peer closing stdin.
+	const peer = `#!/bin/sh
+printf '%s\n' "$PWD" "$@" > "$0.args"
+IFS= read -r request
+`
+	if err := os.WriteFile(binary, []byte(peer), 0700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat("/bin/sh"); err != nil {
