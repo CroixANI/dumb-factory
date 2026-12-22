@@ -18,7 +18,7 @@ import (
 func TestLargeAgyReview(t *testing.T) {
 	dir := t.TempDir()
 	binaryPath := writeFakeBinary(t, dir, "agy", "agy-stream-review")
-	prompt := "marker-secret\n" + strings.Repeat("diff + строка\n", 12000) + "end-marker"
+	prompt := "marker-secret\n" + strings.Repeat("diff + example line\n", 12000) + "end-marker"
 	r := SubprocessReviewer{Provider: "antigravity", Binary: binaryPath, Model: "model", Effort: "high", LogDir: dir, SuppressStderr: true}
 	res, err := r.Review(context.Background(), prompt, dir)
 	if err != nil {

@@ -251,7 +251,7 @@ func TestSanitizeProgressLabel(t *testing.T) {
 	if got := sanitizeProgressLabel("tool \x1b[31mBash\n\t x\u200b"); got != "tool [31mBash x" {
 		t.Fatalf("got %q", got)
 	}
-	if got := sanitizeProgressLabel(strings.Repeat("ж", 100)); len(got) > progressLabelLimit {
+	if got := sanitizeProgressLabel(strings.Repeat("é", 100)); len(got) > progressLabelLimit {
 		t.Fatalf("label too long: %d", len(got))
 	}
 	full := strings.Repeat("a", progressLabelLimit)
@@ -259,7 +259,7 @@ func TestSanitizeProgressLabel(t *testing.T) {
 		t.Fatalf("boundary word: got %q (len %d)", got, len(got))
 	}
 	almost := strings.Repeat("a", progressLabelLimit-2)
-	if got := sanitizeProgressLabel(almost + " ж"); got != almost {
+	if got := sanitizeProgressLabel(almost + " é"); got != almost {
 		t.Fatalf("boundary multi-byte rune: got %q (len %d)", got, len(got))
 	}
 }
