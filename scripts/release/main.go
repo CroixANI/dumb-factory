@@ -7,8 +7,11 @@ import (
 	"log"
 	"os"
 	"os/exec"
+	"reflect"
 	"regexp"
 	"strings"
+
+	"dumb-factory/internal/git"
 )
 
 const releases = "repos/{owner}/{repo}/releases"
@@ -22,7 +25,7 @@ type publisher struct {
 
 type release struct {
 	ID         int64
-	Tag        string `json:"tag_name"`
+	Tag        *string `json:"tag_name"`
 	Name       string
 	Draft      bool
 	Prerelease bool
@@ -147,16 +150,24 @@ func (p publisher) findRelease() (*release, error) {
 		return nil, errors.New("missing release listing")
 	}
 	var match *release
+	seen := make(map[int64]*release)
 	for _, page := range pages {
 		if page == nil {
 			return nil, errors.New("missing release page")
 		}
 		for i := range page {
 			r := &page[i]
-			if r.ID <= 0 || r.Tag == "" {
+			if r.ID <= 0 || r.Tag == nil || (*r.Tag == "" && !r.Draft) {
 				return nil, errors.New("incomplete release listing")
 			}
-			if r.Tag != p.tag {
+			if prev := seen[r.ID]; prev != nil {
+				if !reflect.DeepEqual(prev, r) {
+					return nil, fmt.Errorf("inconsistent records for release %d", r.ID)
+				}
+				continue
+			}
+			seen[r.ID] = r
+			if *r.Tag != p.tag {
 				continue
 			}
 			if match != nil || r.Assets == nil || r.Prerelease != strings.Contains(p.tag, "-") {
@@ -178,12 +189,18 @@ func (p publisher) checkTag() (bool, error) {
 		return false, err
 	}
 	refs := make(map[string]string)
-	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+	for _, line := range strings.Split(strings.TrimSuffix(string(out), "\n"), "\n") {
 		sha, name, ok := strings.Cut(line, "\t")
-		if !ok || sha == "" || (name != ref && name != ref+"^{}") || refs[name] != "" {
+		if !ok || !git.IsCommitID(sha) || len(sha) != len(p.sha) || !validRemoteRef(name) || refs[name] != "" {
 			return false, fmt.Errorf("invalid remote response for %s", ref)
 		}
+		if name != ref && name != ref+"^{}" {
+			continue
+		}
 		refs[name] = sha
+	}
+	if len(refs) == 0 {
+		return false, nil
 	}
 	commit := refs[ref]
 	if peeled := refs[ref+"^{}"]; peeled != "" && commit != "" {
@@ -193,6 +210,22 @@ func (p publisher) checkTag() (bool, error) {
 		return false, fmt.Errorf("remote %s resolves to %q, expected verified commit %s", ref, commit, p.sha)
 	}
 	return true, nil
+}
+
+var invalidRefChar = regexp.MustCompile(`[\x00-\x20\x7f~^:?*\[\\]`)
+
+func validRemoteRef(name string) bool {
+	name = strings.TrimSuffix(name, "^{}")
+	if !strings.Contains(name, "/") || invalidRefChar.MatchString(name) ||
+		strings.Contains(name, "..") || strings.Contains(name, "@{") || strings.HasSuffix(name, ".") {
+		return false
+	}
+	for _, part := range strings.Split(name, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 func (p publisher) requireTag() error {
