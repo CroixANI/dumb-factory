@@ -40,5 +40,5 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 
 #### Scenario: Explicit ACP review
 - **WHEN** an Antigravity reviewer with `transport: "acp"` runs during a new review, fix verification or resume
-- **THEN** it uses one bounded ACP session per attempt with local read-only inspection and a typed MCP verdict for the verified revision, preserving the existing read-only review schema and private transcript policy
+- **THEN** it runs the configured executable directly with `acp --sandbox` for one bounded session per attempt with plan-mode inspection and a typed MCP verdict for the verified revision, preserving the existing read-only review schema and private transcript policy
 - **AND** unsupported role or provider combinations with ACP fail before dispatch

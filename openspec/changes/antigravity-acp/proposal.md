@@ -22,4 +22,4 @@ Antigravity review can stop before the reviewer sees a large patch. Moving a lon
 
 ## Impact
 
-Affects reviewer configuration, runner, delivery revision verification, review recovery, telemetry and operator documentation. Depends on the MCP child for final results. No new dependencies, global setup, automatic transport fallback or changes to merge authority.
+Affects reviewer configuration, runner, delivery revision verification, review recovery, telemetry and operator documentation. Depends on the MCP child for final results. The factory uses installed Git, gh and the selected harness through its CLI or supported protocols. ACP requires no extra sandbox program, Go module or global setup. The harness owns its sandbox. The factory checks permissions, evidence and revisions. Merge authority stays with the human and transport fallback remains explicit.

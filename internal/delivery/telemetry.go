@@ -718,7 +718,7 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 
 // reviewACP admits one prepared attempt under the shared provider gate. The
 // review loop owns waiting and retrying the round; skipped calls have no step.
-func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeRoot string, scope store.AttemptScope, agent config.AgentConfig, sandbox acp.Sandbox) (*runner.ReviewResult, error) {
+func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeRoot string, scope store.AttemptScope, agent config.AgentConfig, launch acp.Launcher) (*runner.ReviewResult, error) {
 	const provider = runner.ProviderAntigravity
 	i := p.inventory
 	if i == nil {
@@ -736,7 +736,7 @@ func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeR
 		step := tr.startStep(stepReview, provider, "", scope.Round)
 		var report acp.Report
 		var err error
-		result, report, err = acp.ReviewMeasured(ctx, runtimeRoot, scope, a, sandbox, i)
+		result, report, err = acp.ReviewMeasured(ctx, runtimeRoot, scope, a, launch, i)
 		out := stepOutcome{status: outcomeStatus(err), acp: &report.Attempt, metrics: report.Metrics}
 		if result != nil {
 			out.status = result.Verdict

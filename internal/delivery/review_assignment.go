@@ -8,6 +8,7 @@ import (
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
 
@@ -91,5 +92,5 @@ func (w *issueWorker) reviewACP(ctx context.Context, p preparedReview) (*runner.
 	i := p.inventory
 	scope := store.AttemptScope{Repository: i.repo, Issue: i.issue, Role: "reviewer", Round: i.round, Run: run, Base: i.base, Head: i.head}
 	rc := w.cfg.Reviewer
-	return p.reviewACP(ctx, w.gate, root, scope, rc.ResolvedReviewer(), w.acpSandbox)
+	return p.reviewACP(ctx, w.gate, root, scope, rc.ResolvedReviewer(), acp.NativeCommand)
 }

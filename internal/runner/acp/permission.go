@@ -12,12 +12,11 @@ import (
 	"strings"
 )
 
-// The fake peer's structured tool profile. An adapter for a real CLI must
-// establish the same binding to actual execution before it can be qualified.
 // Display titles, locations and model-generated descriptions are never grants.
 type toolCall struct {
-	ToolCallID, Kind string
-	RawInput         json.RawMessage
+	ToolCallID, Kind, Name string
+	Args                   json.RawMessage
+	RawInput               json.RawMessage
 }
 type option struct{ OptionID, Kind string }
 
@@ -43,6 +42,7 @@ func (c *client) permission(f frame) error {
 	if json.Unmarshal(f.Params, &p) != nil {
 		return errors.New("invalid ACP permission")
 	}
+	p.ToolCall = c.normalize(p.ToolCall)
 	allowed := p.SessionID == c.session && p.ToolCall.ToolCallID != "" && c.permitted(p.ToolCall)
 	if allowed && c.gate != nil {
 		allowed = c.gate.record(c.Attempt, p.ToolCall)
@@ -122,6 +122,11 @@ func (c *client) literalPath(path string) bool {
 
 var gitReadPrefix = []string{"git", "--no-pager", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "-c", "core.fsmonitor=false"}
 
+// ListChangesCommand discovers paths when the inventory exceeds the prompt budget.
+func ListChangesCommand(base, head string) string {
+	return strings.Join(gitReadPrefix, " ") + " diff --name-only --no-ext-diff --no-textconv --no-renames --ignore-submodules=all " + base + " " + head + " --"
+}
+
 func (c *client) gitRead(argv []string) bool {
 	prefix := gitReadPrefix
 	if len(argv) <= len(prefix) || !slices.Equal(argv[:len(prefix)], prefix) {
@@ -142,7 +147,51 @@ func (c *client) gitRead(argv []string) bool {
 		rev, path, ok := strings.Cut(args[3], ":")
 		return ok && (rev == c.Head || rev == c.MergeBase) && c.literalPath(path)
 	case "diff":
+		if len(args) == 9 && args[1] == "--name-only" {
+			return slices.Equal(argv, strings.Split(ListChangesCommand(c.MergeBase, c.Head), " "))
+		}
 		return len(args) == 9 && slices.Equal(args[:8], []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", c.MergeBase, c.Head, "--"}) && c.literalPath(args[8])
 	}
 	return false
+}
+
+// Native Antigravity sends a command string twice. Accept only identical
+// inputs in the exact literal Git grammar. Never evaluate shell syntax.
+func (c *client) normalize(t toolCall) toolCall {
+	if t.Name == "" && t.Args == nil {
+		return t
+	}
+	denied := toolCall{}
+	if !bytes.Equal(t.Args, t.RawInput) {
+		return denied
+	}
+	if t.Kind == "execute" && t.Name == "call_mcp_tool" {
+		var input struct {
+			ServerName, ToolName string
+			Arguments            json.RawMessage
+		}
+		if !exactInput(t.Args, &input) || input.ServerName != c.Server.Name || input.ToolName != "submit_review" {
+			return denied
+		}
+		t.Kind = "other"
+		t.RawInput, _ = json.Marshal(object{"tool": input.ToolName, "server": input.ServerName, "arguments": input.Arguments})
+		return t
+	}
+	if t.Kind == "execute" && t.Name == "run_command" {
+		var input struct {
+			CommandLine, ToolSummary string
+			WaitMsBeforeAsync        int
+			Cwd                      string
+		}
+		if !exactInput(t.Args, &input) || (input.Cwd != "" && input.Cwd != c.Dir) {
+			return denied
+		}
+		argv := strings.Split(input.CommandLine, " ")
+		if !c.gitRead(argv) {
+			return denied
+		}
+		t.RawInput, _ = json.Marshal(object{"tool": "exec", "cwd": c.Dir, "argv": argv})
+		return t
+	}
+	return denied
 }

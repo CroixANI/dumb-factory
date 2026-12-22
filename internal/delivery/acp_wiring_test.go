@@ -2,9 +2,8 @@ package delivery
 
 import (
 	"context"
-	"errors"
-	"os/exec"
-	"slices"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,7 +11,6 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
-	"dumb-factory/internal/runner/acp"
 )
 
 func TestACPReviewLoopAfterFix(t *testing.T) {
@@ -105,7 +103,7 @@ func TestResumeACPReview(t *testing.T) {
 	}
 }
 
-func TestWorkerACPRequiresIsolatedLauncher(t *testing.T) {
+func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	reviewFixture(t, dir)
@@ -119,18 +117,25 @@ func TestWorkerACPRequiresIsolatedLauncher(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := issueWorker{wm: wm, cfg: &config.Config{Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Binary: "custom-agy", Model: "m", Effort: "high"}, Transport: "acp"}}}
-	if result, err := w.reviewACP(ctx, p); result != nil || err == nil || !strings.Contains(err.Error(), "read-only isolation unavailable") {
-		t.Fatalf("unqualified launcher: %+v, %v", result, err)
+	binary := filepath.Join(t.TempDir(), "custom-agy")
+	// Consume initialize before exiting so the client sees EOF, not a race
+	// between its first write and the peer closing stdin.
+	const peer = `#!/bin/sh
+printf '%s\n' "$PWD" "$@" > "$0.args"
+IFS= read -r request
+`
+	if err := os.WriteFile(binary, []byte(peer), 0700); err != nil {
+		t.Fatal(err)
 	}
-	denied := errors.New("launcher refused")
-	w.acpSandbox = func(_ context.Context, turn acp.Attempt, args ...string) (*exec.Cmd, error) {
-		if turn.Binary != "custom-agy" || turn.Model != "m" || turn.Effort != "high" || turn.Head != a.head || turn.Assignment != p.prompt || !slices.Equal(args, []string{"acp", "--sandbox"}) {
-			t.Fatal("incorrect ACP launch")
-		}
-		return nil, denied
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("requires /bin/sh")
 	}
-	if result, err := w.reviewACP(ctx, p); result != nil || !errors.Is(err, denied) {
-		t.Fatalf("refused launcher: %+v, %v", result, err)
+	w := issueWorker{wm: wm, cfg: &config.Config{Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Binary: binary}, Transport: "acp"}}}
+	if result, err := w.reviewACP(ctx, p); result != nil || err == nil || !strings.Contains(err.Error(), "initialize") {
+		t.Fatalf("invalid peer: %+v, %v", result, err)
+	}
+	got, err := os.ReadFile(binary + ".args")
+	if err != nil || string(got) != dir+"\nacp\n--sandbox\n--include-default-customizations=false\n" {
+		t.Fatalf("launch %q: %v", got, err)
 	}
 }

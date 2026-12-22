@@ -1,6 +1,6 @@
 # Architecture
 
-`dumb-factory` takes issues from a GitHub queue and coordinates local agents to deliver pull requests (PRs). Run it in an existing clone of the target repository. The factory uses the host's Git, GitHub CLI (`gh`) and configured headless agent CLIs. A human or an external merge process controls merge.
+`dumb-factory` takes issues from a GitHub queue and coordinates local agents to deliver pull requests (PRs). Run it in an existing clone of the target repository. The factory uses the host's Git, GitHub CLI (`gh`) and configured agent harnesses through their CLIs or supported protocols such as ACP. The factory requires no separate sandbox manager. A human or an external merge process controls merge.
 
 ## Architecture principles and enforcement
 
@@ -168,12 +168,15 @@ After creating a PR, delivery attaches `agent:<provider>` and any explicit `mode
 | Provider | Read-only invocation without optional settings | Structured result |
 |---|---|---|
 | Claude | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools <inspection-tools> --max-turns 50` | Stream result envelope |
-| Antigravity | `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox -p=<prompt>` for inline input | Stream result envelope |
+| Antigravity ACP (opt-in) | `agy acp --sandbox --include-default-customizations=false` with verified plan mode | Attempt-scoped MCP submission |
+| Antigravity headless | `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox -p=<prompt>` for inline input | Stream result envelope |
 | Codex | `codex exec --json -s read-only --ephemeral --output-schema <schema-file> -o <result-file> -C <worktree> -` | Schema-checked output file |
 
 Claude and Codex read the prompt on stdin. The Claude allowlist covers `Read`, `Glob`, `Grep`, and Git `diff`, `log`, `status` and `show`. Codex gets optional model and effort flags before the final `-`. Antigravity gets them before its final prompt flags for either [prompt transport](#antigravity-prompt-transport).
 
-For Antigravity, delivery assembles the worktree status, commit history, tracked rules and referenced OpenSpec files with the full text diff. The prompt tells the reviewer to use that evidence without tools. Invalid or incomplete evidence stops the call. The complete review prompt has a 1 MiB host limit. See [Antigravity evidence assembly](../internal/delivery/agy_review.go).
+For headless Antigravity, delivery assembles the worktree status, commit history, tracked rules and referenced OpenSpec files with the full text diff. The prompt tells the reviewer to use that evidence without tools. Invalid or incomplete evidence stops the call. The complete review prompt has a 1 MiB host limit. See [Antigravity evidence assembly](../internal/delivery/agy_review.go).
+
+With `reviewer.transport` set to `acp`, the installed Antigravity harness owns sandbox enforcement, sign-in and any operations that bypass permission callbacks. Use a trusted installation and trusted repository. The factory grants one-time permissions for explicitly allowed Git reads and the current submission. It verifies the checkout and published revisions before accepting a verdict. These checks detect drift but cannot prevent external side effects. The factory keeps the PR in Draft if the model approves after incomplete inspection. See [native review checks](agy-acp-native-review.md). Headless remains the default. Changing the transport back to `headless` affects future attempts.
 
 ### Streaming progress and usage metrics
 
@@ -340,7 +343,7 @@ The root injects worker callbacks, idle steps and quota policy into the schedule
 
 ### From the Local Environment
 
-Install Git, authenticated `gh`, and the headless agent CLIs for the configured roles. Install the verification tools required by the target repository. Run the factory from a clone whose `origin` identifies the configured repository. See [tool setup and token permissions](tool-setup.md#1-prerequisites).
+Install Git, authenticated `gh`, and the agent harnesses for the configured roles. Install the verification tools required by the target repository. Run the factory from a clone whose `origin` identifies the configured repository. See [tool setup and token permissions](tool-setup.md#1-prerequisites).
 
 ### From GitHub & the Target Repository
 

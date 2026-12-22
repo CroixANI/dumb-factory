@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -50,23 +51,32 @@ type Attempt struct {
 	Binary, Model, Effort, SkillDigest string
 }
 
-// Sandbox prepares an unstarted, isolated command for the supplied agy arguments.
-// Implementations must verify read-only mounts, tool/network and private-data
-// isolation, disable inherited servers and helpers, and contain descendants for
-// the lifetime of the peer. An unqualified platform must return an error.
-// Run owns session cancellation and the shutdown deadline. The command should
-// let Run send session/cancel before terminating the peer on context cancellation.
-type Sandbox func(context.Context, Attempt, ...string) (*exec.Cmd, error)
+// Launcher prepares a process without starting it. Run owns cancellation so the
+// peer receives session/cancel before the shutdown deadline.
+type Launcher func(context.Context, Attempt, ...string) (*exec.Cmd, error)
+
+// NativeCommand uses the configured Antigravity installation and its own sandbox.
+func NativeCommand(ctx context.Context, a Attempt, args ...string) (*exec.Cmd, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if a.Binary == "" || !filepath.IsAbs(a.Dir) {
+		return nil, errors.New("invalid ACP executable or working directory")
+	}
+	cmd := exec.Command(a.Binary, append(args, "--include-default-customizations=false")...)
+	cmd.Dir = a.Dir
+	return cmd, nil
+}
 
 // Run completes only the transport turn. A caller must separately validate the
 // submission, inspection and revisions before using any verdict.
-func Run(parent context.Context, a Attempt, sandbox Sandbox) error {
-	return run(parent, a, sandbox, nil, &Report{})
+func Run(parent context.Context, a Attempt, launch Launcher) error {
+	return run(parent, a, launch, nil, &Report{})
 }
 
-func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate, report *Report) error {
-	if sandbox == nil {
-		return errors.New("ACP read-only isolation unavailable")
+func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, report *Report) error {
+	if launch == nil {
+		return errors.New("missing ACP launcher")
 	}
 	if !filepath.IsAbs(a.Dir) || !git.IsCommitID(a.Head) || !git.IsCommitID(a.MergeBase) {
 		return errors.New("invalid ACP checkout")
@@ -89,12 +99,12 @@ func run(parent context.Context, a Attempt, sandbox Sandbox, gate *reviewGate, r
 		return err
 	}
 	report.Attempt.FailurePhase = "launch"
-	cmd, err := sandbox(ctx, a, "acp", "--sandbox")
+	cmd, err := launch(ctx, a, "acp", "--sandbox")
 	if err != nil {
-		return fmt.Errorf("prepare ACP isolation: %w", err)
+		return fmt.Errorf("prepare ACP command: %w", err)
 	}
 	if cmd == nil {
-		return errors.New("missing isolated ACP process")
+		return errors.New("missing ACP process")
 	}
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -212,11 +222,12 @@ type client struct {
 	report *Report
 	gate   *reviewGate
 	Attempt
-	ctx     context.Context
-	input   io.Writer
-	frames  chan frame
-	next    int
-	session string
+	ctx      context.Context
+	input    io.Writer
+	frames   chan frame
+	next     int
+	session  string
+	expected []configOption
 }
 
 func (c *client) finishPermissions() {
@@ -349,6 +360,16 @@ func (c *client) validateUpdate(f frame) error {
 		return errors.New("invalid ACP update")
 	}
 	switch p.Update.SessionUpdate {
+	case "current_mode_update":
+		if p.Update.CurrentModeID != "plan" {
+			return errors.New("ACP left plan mode")
+		}
+	case "config_option_update":
+		if len(c.expected) > 0 && !p.Update.matches(c.expected) {
+			return errors.New("ACP settings changed during review")
+		}
+	case "available_commands_update", "session_info_update":
+		// UI metadata carries no permission or inspection evidence.
 	case "usage_update":
 		if c.report.Attempt.FailurePhase == "session/prompt" {
 			c.report.usage(p.Update.Usage)
@@ -375,7 +396,10 @@ func (c *client) validateUpdate(f frame) error {
 	return nil
 }
 
-type configOption struct{ ID, CurrentValue string }
+type configOption struct {
+	ID, CurrentValue string
+	Options          []struct{ Value string }
+}
 type settings struct{ ConfigOptions []configOption }
 
 func (s settings) value(id string) string {
@@ -391,6 +415,56 @@ func (s settings) value(id string) string {
 		}
 	}
 	return value
+}
+
+// Antigravity 1.6.1 advertises a model family and a separate thought_level.
+// Accept a combined CLI name only when both advertised values agree.
+func (s settings) targets(model, effort string) ([]configOption, error) {
+	level := "effort"
+	seen := make(map[string]bool)
+	var models, levels map[string]bool
+	for _, o := range s.ConfigOptions {
+		if o.ID != "effort" && o.ID != "thought_level" && o.ID != "model" && o.ID != "mode" {
+			continue
+		}
+		if seen[o.ID] {
+			return nil, errors.New("duplicate ACP setting")
+		}
+		seen[o.ID] = true
+		values := make(map[string]bool)
+		for _, opt := range o.Options {
+			values[opt.Value] = true
+		}
+		switch o.ID {
+		case "model":
+			models = values
+		case "thought_level":
+			level, levels = o.ID, values
+		}
+	}
+	if seen["effort"] && seen["thought_level"] {
+		return nil, errors.New("ambiguous ACP effort")
+	}
+	if model != "" && len(models) > 0 && !models[model] && level == "thought_level" {
+		var family, suffix string
+		if i := strings.LastIndexByte(model, '-'); i > 0 {
+			family, suffix = model[:i], model[i+1:]
+		}
+		if !models[family] || !levels[suffix] || (effort != "" && effort != suffix) {
+			return nil, errors.New("unsupported ACP model or effort")
+		}
+		model, effort = family, suffix
+	}
+	return []configOption{{ID: "mode", CurrentValue: "plan"}, {ID: "model", CurrentValue: model}, {ID: level, CurrentValue: effort}}, nil
+}
+
+func (s settings) matches(want []configOption) bool {
+	for _, o := range want {
+		if o.CurrentValue != "" && s.value(o.ID) != o.CurrentValue {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *client) turn() error {
@@ -417,7 +491,10 @@ func (c *client) turn() error {
 	}
 	c.session = session.SessionID
 	c.report.Attempt.SessionID = correlationID(c.session)
-	want := []configOption{{"mode", "plan"}, {"model", c.Model}, {"effort", c.Effort}}
+	want, err := session.targets(c.Model, c.Effort)
+	if err != nil {
+		return err
+	}
 	effective := session.settings
 	for _, o := range want {
 		if o.CurrentValue == "" || effective.value(o.ID) == o.CurrentValue {
@@ -428,13 +505,12 @@ func (c *client) turn() error {
 			return err
 		}
 	}
-	for _, o := range want {
-		if o.CurrentValue != "" && effective.value(o.ID) != o.CurrentValue {
-			return errors.New("ACP effective settings mismatch")
-		}
+	if !effective.matches(want) {
+		return errors.New("ACP effective settings mismatch")
 	}
+	c.expected = want
 	c.report.Model = metricLabel(effective.value("model"))
-	c.report.Attempt.Effort = metricLabel(effective.value("effort"))
+	c.report.Attempt.Effort = metricLabel(effective.value(want[2].ID))
 	var result struct {
 		StopReason, TurnID string
 		Usage              usage

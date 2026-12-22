@@ -90,6 +90,9 @@ func TestFakePeer(t *testing.T) {
 	f = receive("session/new")
 	check(f.Params, object{"cwd": a.Dir, "mcpServers": []MCPServer{a.Server}})
 	opts := []object{{"id": "mode", "currentValue": "edit"}, {"id": "model", "currentValue": "test"}, {"id": "effort", "currentValue": "high"}}
+	if mode == "approved" {
+		opts[2]["id"] = "thought_level"
+	}
 	reply(f, object{"sessionId": "review", "configOptions": opts})
 	f = receive("session/set_config_option")
 	check(f.Params, object{"sessionId": "review", "configId": "mode", "value": "plan"})
@@ -118,7 +121,18 @@ func TestFakePeer(t *testing.T) {
 			}
 			args := diffArgs(a)
 			permission := func(id any, kind string, raw object) {
-				send(object{"id": id, "method": "session/request_permission", "params": object{"sessionId": "review", "toolCall": object{"toolCallId": fmt.Sprint(id), "kind": kind, "rawInput": raw}, "options": []object{{"optionId": "always", "kind": "allow_always"}, {"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}}}})
+				call := object{"toolCallId": fmt.Sprint(id), "kind": kind, "rawInput": raw}
+				if mode == "approved" {
+					// Replay the native Antigravity envelope through the complete verdict gate.
+					name := "run_command"
+					input := object{"CommandLine": strings.Join(args, " "), "WaitMsBeforeAsync": 5000}
+					if kind == "other" {
+						name = "call_mcp_tool"
+						input = object{"ServerName": a.Server.Name, "ToolName": "submit_review", "Arguments": raw["arguments"]}
+					}
+					call["kind"], call["name"], call["args"], call["rawInput"] = "execute", name, input, input
+				}
+				send(object{"id": id, "method": "session/request_permission", "params": object{"sessionId": "review", "toolCall": call, "options": []object{{"optionId": "always", "kind": "allow_always"}, {"optionId": "once", "kind": "allow_once"}, {"optionId": "no", "kind": "reject_once"}}}})
 			}
 			gitRead := func() { permission("git", "execute", object{"tool": "exec", "cwd": dir, "argv": args}) }
 			if mode != "denied" {
@@ -137,7 +151,14 @@ func TestFakePeer(t *testing.T) {
 					if mode == "uninspected" {
 						output = "partial diff"
 					}
-					send(object{"method": "session/update", "params": object{"sessionId": "review", "update": object{"sessionUpdate": "tool_call_update", "toolCallId": "git", "status": "completed", "content": []object{{"type": "content", "content": object{"type": "text", "text": output}}}}}})
+					update := object{"sessionUpdate": "tool_call_update", "toolCallId": "git", "status": "completed"}
+					if mode == "approved" {
+						output = "Command exited with code 0.\n\nCommand output:\n" + output
+						update["name"] = "run_command"
+						update["rawOutput"] = object{"output": output, "exit_code": 0}
+					}
+					update["content"] = []object{{"type": "content", "content": object{"type": "text", "text": output}}}
+					send(object{"method": "session/update", "params": object{"sessionId": "review", "update": update}})
 				}
 				permission(17, "other", object{"tool": "submit_review", "server": a.Server.Name, "arguments": peerReview(mode)})
 			}
@@ -314,12 +335,12 @@ func TestTransport(t *testing.T) {
 	}
 }
 
-func TestIsolationRequired(t *testing.T) {
+func TestLauncherRequired(t *testing.T) {
 	a := fixture(t.TempDir())
 	if Run(context.Background(), a, nil) == nil {
-		t.Fatal("missing isolation accepted")
+		t.Fatal("missing launcher accepted")
 	}
-	unavailable := errors.New("unverified sandbox")
+	unavailable := errors.New("launcher unavailable")
 	if err := Run(context.Background(), a, func(context.Context, Attempt, ...string) (*exec.Cmd, error) { return nil, unavailable }); !errors.Is(err, unavailable) {
 		t.Fatal(err)
 	}

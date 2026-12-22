@@ -18,7 +18,7 @@ automate review and fixes. You decide when to merge.
 
 - **One factory per repository.** The lock applies to processes that share a user state directory on one machine.
 - **Isolated work.** Each parallel slot uses its own Git worktree.
-- **One binary.** The Go standard library powers the factory and its embedded dashboard. The factory calls installed Git, GitHub and agent CLIs.
+- **One binary.** The Go standard library powers the factory and its embedded dashboard. The factory uses Git, the GitHub CLI (`gh`) and your installed agent harnesses through their CLIs or supported protocols such as ACP.
 - **Persistent history.** One writer saves run history outside temporary worktrees.
 
 This branch may include unreleased changes. Check the [release notes](https://github.com/CroixANI/dumb-factory/releases) for your version.
