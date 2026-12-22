@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,13 +17,8 @@ import (
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/resume-git.sh
-var resumeGitScript string
-
-//go:embed testdata/scripts/resume-gh.sh
-var resumeGhScript string
 
 const resumeCLIHead = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
@@ -302,13 +296,13 @@ func TestResumeCLIStandaloneCancellation(t *testing.T) {
 func writeResumeCLIFixtures(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and XDG paths")
+		t.Skip("requires Linux XDG paths")
 	}
 	dir := t.TempDir()
 	writeCLIFile(t, dir, "config.json", `{"repo":"o/r","workflow_skill":"skill.md","coder":"claude","reviewer":"claude","slots":3,"auto_close_features":true,"auto_close_milestone":true,"auto_archive_openspec":true}`, 0600)
-	writeCLIFile(t, dir, "git", resumeGitScript, 0700)
-	writeCLIFile(t, dir, "gh", resumeGhScript, 0700)
-	writeCLIFile(t, dir, "claude", "#!/bin/sh\nprintf 'harness\\n' >> \"$EVENTS\"\nexit 99\n", 0700)
+	testcmd.Install(t, filepath.Join(dir, "git"), "resume-git")
+	testcmd.Install(t, filepath.Join(dir, "gh"), "resume-gh")
+	testcmd.Install(t, filepath.Join(dir, "claude"), "resume-claude")
 	return dir
 }
 

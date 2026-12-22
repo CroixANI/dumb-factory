@@ -3,7 +3,6 @@ package release
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -23,10 +21,8 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/archive-restart-gh.sh
-var archiveRestartGhScript string
 
 type fakeLifecycle struct {
 	issues             []github.Issue
@@ -525,10 +521,6 @@ func TestLifecycleExistingArchivePRReused(t *testing.T) {
 }
 
 func TestLifecycleArchiveRestart(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh requires /bin/sh")
-	}
-
 	const issue = `{"number":10,"state":"closed","title":"Complete release work","labels":[]}`
 	const openIssue = `,{"number":11,"state":"open","title":"Finish release work","labels":[]}`
 	const prIssue = `,{"number":42,"state":%q,"title":"Archive OpenSpec","pull_request":{"url":"https://api.github.com/repos/o/r/pulls/42"}}`
@@ -572,9 +564,7 @@ func TestLifecycleArchiveRestart(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(archiveRestartGhScript), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			testcmd.Install(t, filepath.Join(dir, "gh"), "archive-restart-gh")
 			t.Setenv("PATH", dir)
 			callsFile := filepath.Join(dir, "calls")
 			t.Setenv("ARCHIVE_CALLS", callsFile)
@@ -1456,16 +1446,8 @@ func TestLifecycleArchivePauseIneligibleMilestoneStaysOpen(t *testing.T) {
 }
 
 func TestLifecycleArchivePauseIdentityConflictEntersCooldown(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh requires /bin/sh")
-	}
 	dir := t.TempDir()
-	const script = `#!/bin/sh
-printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
-`
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-response")
 	t.Setenv("PATH", dir)
 	const matchingHead = `,"repo":{"full_name":"o/r"}`
 	const response = `[{

@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -10,17 +9,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
 )
-
-//go:embed testdata/scripts/claude-limit.sh
-var claudeLimitScript string
-
-//go:embed testdata/scripts/quoted-limit.sh
-var quotedLimitScript string
 
 const redactedClaudeLimitEnvelope = `{"type":"result","subtype":"success","is_error":true,"duration_ms":512,"duration_api_ms":0,"num_turns":1,"result":"You've hit your 5-hour limit · resets 12:20am (Europe/Warsaw)","stop_reason":"stop_sequence","session_id":"00000000-0000-0000-0000-000000000000","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0,"server_tool_use":{"web_search_requests":0},"service_tier":"standard"},"permission_denials":[],"uuid":"REDACTED"}`
 
@@ -281,23 +273,20 @@ func writeHarnessData(t *testing.T, dir, name, data string) {
 	}
 }
 
-func fakeClaudeLimitScript(t *testing.T, dir string, resetAt time.Time) string {
+func prepareClaudeLimit(t *testing.T, dir string, resetAt time.Time) string {
 	t.Helper()
 	writeHarnessData(t, dir, "reset", fmt.Sprintln(resetAt.Unix()))
 	writeHarnessData(t, dir, "envelope", redactedClaudeLimitEnvelope+"\n")
-	return claudeLimitScript
+	return "claude-limit"
 }
 
 func TestSubprocessHarnessReturnsQuotaError(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	resetAt := time.Now().Add(2 * time.Hour).Truncate(time.Second)
-	script := writeFakeBinary(t, dir, "fake-claude.sh", fakeClaudeLimitScript(t, dir, resetAt))
+	binaryPath := writeFakeBinary(t, dir, "fake-claude", prepareClaudeLimit(t, dir, resetAt))
 	logDir := filepath.Join(dir, "logs")
 
-	coder := &SubprocessCoder{Provider: "claude", Binary: script, LogDir: logDir, RunLabel: "issue-1", SuppressStderr: true}
+	coder := &SubprocessCoder{Provider: "claude", Binary: binaryPath, LogDir: logDir, RunLabel: "issue-1", SuppressStderr: true}
 	_, err := coder.Run(context.Background(), "secret prompt", dir)
 	qe, ok := AsQuotaError(err)
 	if !ok {
@@ -312,7 +301,7 @@ func TestSubprocessHarnessReturnsQuotaError(t *testing.T) {
 		}
 	}
 
-	reviewer := &SubprocessReviewer{Provider: "claude", Binary: script, SuppressStderr: true}
+	reviewer := &SubprocessReviewer{Provider: "claude", Binary: binaryPath, SuppressStderr: true}
 	_, err = reviewer.Review(context.Background(), "review", dir)
 	if qe, ok := AsQuotaError(err); !ok || qe.Role != "reviewer" || !qe.ResetAt.Equal(resetAt) {
 		t.Fatalf("reviewer: expected QuotaError, got %v", err)
@@ -320,12 +309,9 @@ func TestSubprocessHarnessReturnsQuotaError(t *testing.T) {
 }
 
 func TestSubprocessCoderQuotedLimitIsNotQuota(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "fake-claude.sh", quotedLimitScript)
-	coder := &SubprocessCoder{Provider: "claude", Binary: script, SuppressStderr: true}
+	binaryPath := writeFakeBinary(t, dir, "fake-claude", "quoted-limit")
+	coder := &SubprocessCoder{Provider: "claude", Binary: binaryPath, SuppressStderr: true}
 	res, err := coder.Run(context.Background(), "prompt", dir)
 	if err != nil || res.Summary != "documented the limit message" {
 		t.Fatalf("expected ordinary success, got res=%+v err=%v", res, err)
@@ -345,7 +331,6 @@ func TestDetectQuotaReportsUnreapedChildren(t *testing.T) {
 }
 
 func TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes(t *testing.T) {
-	skipWithoutShell(t)
 	execution := harnessExecution{command: harnessCommandWithShortWait}
 	resetAt := time.Now().Add(2 * time.Hour).Truncate(time.Second)
 
@@ -356,17 +341,17 @@ func TestSubprocessHarnessQuotaExitStatusDoesNotHideAbandonedPipes(t *testing.T)
 				t.Parallel()
 				dir := t.TempDir()
 				pidFile := filepath.Join(dir, "child.pid")
-				body := fakeClaudeLimitScript(t, dir, resetAt)
+				mode := prepareClaudeLimit(t, dir, resetAt)
 				if child {
 					writeHarnessData(t, dir, "with-child", "")
 					t.Cleanup(func() {
 						if pid, err := os.ReadFile(pidFile); err == nil {
-							_ = exec.Command("kill", strings.TrimSpace(string(pid))).Run()
+							killFixtureChild(pid)
 						}
 					})
 				}
-				script := writeFakeBinary(t, dir, "fake-claude.sh", body)
-				err := runTestHarness(context.Background(), role, script, dir, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, execution)
+				binaryPath := writeFakeBinary(t, dir, "fake-claude", mode)
+				err := runTestHarness(context.Background(), role, binaryPath, dir, slog.New(slog.NewTextHandler(io.Discard, nil)), nil, execution)
 				qe, ok := AsQuotaError(err)
 				if !ok || !qe.ResetAt.Equal(resetAt) {
 					t.Fatalf("err = %v, want the usual quota error", err)

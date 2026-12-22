@@ -11,6 +11,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestACPReviewLoopAfterFix(t *testing.T) {
@@ -117,17 +118,7 @@ func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(t.TempDir(), "custom-agy")
-	const peer = `#!/bin/sh
-printf '%s\n' "$PWD" "$@" > "$0.args"
-IFS= read -r request
-`
-	if err := os.WriteFile(binary, []byte(peer), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat("/bin/sh"); err != nil {
-		t.Skip("requires /bin/sh")
-	}
+	binary := testcmd.Install(t, filepath.Join(t.TempDir(), "custom-agy"), "acp")
 	w := issueWorker{wm: wm, cfg: &config.Config{Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Binary: binary}, Transport: "acp"}}}
 	if result, err := w.reviewACP(ctx, p); result != nil || err == nil || !strings.Contains(err.Error(), "initialize") {
 		t.Fatalf("invalid peer: %+v, %v", result, err)

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -15,17 +14,12 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/startup-git.sh
-var startupGitScript string
-
-//go:embed testdata/scripts/startup-gh.sh
-var startupGhScript string
 
 func TestStartupRepositoryIdentity(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("uses Linux state/cache paths and shell stubs")
+		t.Skip("uses Linux state/cache paths")
 	}
 	gitPath, err := exec.LookPath("git")
 	if err != nil {
@@ -91,9 +85,9 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 			}
 
 			writeFixture(t, dir, "config.json", `{"repo":"o/r","coder":"claude","log_dir":"logs","auto_close_milestone":true}`)
-			writeCLIFile(t, dir, "git", startupGitScript, 0o700)
-			writeCLIFile(t, dir, "gh", startupGhScript, 0o700)
-			writeStartupStub(t, dir, "claude", `echo claude >> "$STARTUP_CALLS"; exit 1`)
+			testcmd.Install(t, filepath.Join(dir, "git"), "startup-git")
+			testcmd.Install(t, filepath.Join(dir, "gh"), "startup-gh")
+			testcmd.Install(t, filepath.Join(dir, "claude"), "startup-claude")
 			state, cache := t.TempDir(), t.TempDir()
 			callsPath := filepath.Join(dir, "calls")
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -172,13 +166,6 @@ func startupGitEnv(ceiling string) []string {
 	)
 }
 
-func writeStartupStub(t *testing.T, dir, name, script string) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func TestStartupHelperProcess(t *testing.T) {
 	cfgPath := os.Getenv("STARTUP_CONFIG")
 	if cfgPath == "" {
@@ -212,20 +199,15 @@ func TestStartupRepositoryCheckCanceled(t *testing.T) {
 
 func TestStartupSignalDuringRepositoryVerification(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("uses Linux signals and shell stubs")
+		t.Skip("uses Linux signals")
 	}
 	dir := t.TempDir()
 	state, cache := t.TempDir(), t.TempDir()
 	callsPath := filepath.Join(dir, "calls")
 	writeFixture(t, dir, "config.json", `{"repo":"o/r","coder":"claude","log_dir":"logs"}`)
-	writeStartupStub(t, dir, "git", `
-echo "git $*" >> "$STARTUP_CALLS"
-[ "$PPID" = "$STARTUP_HELPER_PID" ] || exit 1
-kill -TERM "$PPID" || exit 1
-exec /bin/sleep 5
-`)
-	writeStartupStub(t, dir, "gh", `echo gh >> "$STARTUP_CALLS"; exit 1`)
-	writeStartupStub(t, dir, "claude", `echo claude >> "$STARTUP_CALLS"; exit 1`)
+	testcmd.Install(t, filepath.Join(dir, "git"), "startup-term")
+	testcmd.Install(t, filepath.Join(dir, "gh"), "startup-unexpected")
+	testcmd.Install(t, filepath.Join(dir, "claude"), "startup-claude")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$")

@@ -2,23 +2,19 @@ package acp
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/headless-coder.sh
-var headlessCoderScript string
 
 func peerReview(mode string) *runner.ReviewResult {
 	if mode == "uninspected" || mode == "approved" {
@@ -148,13 +144,9 @@ func TestScopedReview(t *testing.T) {
 					t.Fatalf("result %+v, %v", got, err)
 				}
 				t.Run("headless coder handles changes", func(t *testing.T) {
-					if runtime.GOOS == "windows" {
-						t.Skip("uses a POSIX shell stub")
-					}
-					bin := filepath.Join(t.TempDir(), "claude")
-					if err := os.WriteFile(bin, []byte(headlessCoderScript), 0700); err != nil {
-						t.Fatal(err)
-					}
+
+					bin := testcmd.Install(t, filepath.Join(t.TempDir(), "claude"), "headless")
+
 					coder := runner.SubprocessCoder{Binary: bin}
 					fixed, err := coder.Run(context.Background(), got.Summary, dir)
 					if err != nil || fixed.Summary != "fixed" {

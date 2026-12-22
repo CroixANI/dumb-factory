@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +11,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
 
 func hideEdit(t *testing.T, dir, flag string) {
@@ -215,16 +215,10 @@ func TestResumeStepProvenStartFailureReleasesTheCleanCheckout(t *testing.T) {
 	})
 
 	t.Run("a process that started and failed keeps the checkout", func(t *testing.T) {
-		if _, err := exec.LookPath("sh"); err != nil {
-			t.Skip("needs a shell")
-		}
 		f := newResumeStepFixture(t)
-		script := filepath.Join(t.TempDir(), "crash.sh")
-		if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 7\n"), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		binaryPath := testcmd.Install(t, filepath.Join(t.TempDir(), "crash"), "fail")
 		f.step.NewCoder = func(int) runner.Coder {
-			return &runner.SubprocessCoder{Provider: "claude", Binary: script, Logger: discardLogger(), SuppressStderr: true}
+			return &runner.SubprocessCoder{Provider: "claude", Binary: binaryPath, Logger: discardLogger(), SuppressStderr: true}
 		}
 		res := f.run(context.Background())
 		wantOutcome(t, res, ResumeStepFailed, ResumeStepHarness)

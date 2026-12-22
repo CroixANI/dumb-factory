@@ -3,7 +3,6 @@ package factory
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"io"
 	"log/slog"
@@ -16,10 +15,8 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/dispatch-gh.sh
-var dispatchGhScript string
 
 type fakeGitHub struct {
 	mu        sync.Mutex
@@ -526,9 +523,7 @@ func TestPoolVerifiesDispatchAfterMerge(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(dispatchGhScript), 0700); err != nil {
-				t.Fatal(err)
-			}
+			testcmd.Install(t, filepath.Join(dir, "gh"), "dispatch-gh")
 			t.Setenv("PATH", dir)
 			t.Setenv("AFTER", tc.state)
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

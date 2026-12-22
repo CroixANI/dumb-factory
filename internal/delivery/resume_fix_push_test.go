@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -17,27 +16,19 @@ import (
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 const resumeFixtureURL = "git@github.com:o/r.git"
 
 func useResumePushTransport(t *testing.T, f *resumeStepFixture) {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("local SSH fixture uses an executable shell script")
-	}
-	ssh := filepath.Join(t.TempDir(), "local-ssh")
-	writeFixture(t, filepath.Dir(ssh), filepath.Base(ssh), `#!/bin/sh
-case "$2" in
-    git-upload-pack\ *) exec git upload-pack "$DF_RESUME_LOCAL_RECEIVER" ;;
-    git-receive-pack\ *) exec git receive-pack "$DF_RESUME_LOCAL_RECEIVER" ;;
-esac
-exit 2
-`)
-	if err := os.Chmod(ssh, 0o700); err != nil {
+	ssh := testcmd.Install(t, filepath.Join(t.TempDir(), "local-ssh"), "ssh")
+	t.Setenv("GIT_SSH_COMMAND", "")
+	if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("GIT_SSH_COMMAND", "'"+ssh+"'")
+	t.Setenv("GIT_SSH", ssh)
 	t.Setenv("GIT_SSH_VARIANT", "simple")
 	t.Setenv("DF_RESUME_LOCAL_RECEIVER", f.remote)
 	gitFixture(t, f.clone, "remote", "set-url", "origin", resumeFixtureURL)
@@ -549,12 +540,7 @@ func TestResumePushGuardsAdvertisedOldSHA(t *testing.T) {
 			gitFixture(t, k.f.remote, "fetch", "-q", k.f.clone, middle)
 			if name == "branch advanced during receive" {
 				hook := filepath.Join(k.f.remote, "hooks", "pre-receive")
-				writeFixture(t, filepath.Dir(hook), filepath.Base(hook), "#!/bin/sh\n"+
-					"unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES\n"+
-					"git update-ref refs/heads/"+rsBranch+" "+middle+" "+k.f.head+"\n")
-				if err := os.Chmod(hook, 0o700); err != nil {
-					t.Fatal(err)
-				}
+				testcmd.Install(t, hook, "advance", middle, k.f.head)
 			}
 			calls := 0
 			k.push.Git = func(ctx context.Context, dir string, args ...string) (string, error) {

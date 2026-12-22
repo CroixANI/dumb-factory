@@ -2,16 +2,11 @@ package runner
 
 import (
 	"context"
-	_ "embed"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
-
-//go:embed testdata/scripts/coder-log.sh
-var coderLogScript string
 
 func TestParseCoderOutput(t *testing.T) {
 	t.Run("claude json envelope with structured_output", func(t *testing.T) {
@@ -98,9 +93,6 @@ func TestParseCoderOutput(t *testing.T) {
 }
 
 func TestSubprocessCoderWritesRunLog(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	t.Run("SuppressStderr=false", func(t *testing.T) { testSubprocessCoderRunLog(t, false) })
 	t.Run("SuppressStderr=true", func(t *testing.T) { testSubprocessCoderRunLog(t, true) })
 }
@@ -109,14 +101,10 @@ func testSubprocessCoderRunLog(t *testing.T, suppressStderr bool) {
 	t.Helper()
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := filepath.Join(dir, "fake-coder.sh")
-
-	if err := os.WriteFile(script, []byte(coderLogScript), 0o700); err != nil {
-		t.Fatalf("write fake coder script: %v", err)
-	}
+	binaryPath := writeFakeBinary(t, dir, "fake-coder", "coder-log")
 
 	coder := &SubprocessCoder{
-		Binary:         script,
+		Binary:         binaryPath,
 		LogDir:         logDir,
 		RunLabel:       "issue-42",
 		SuppressStderr: suppressStderr,

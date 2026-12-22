@@ -3,13 +3,11 @@ package delivery
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -20,16 +18,8 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/conflict-git.sh
-var conflictGitScript string
-
-//go:embed testdata/scripts/conflict-gh.sh
-var conflictGhScript string
-
-//go:embed testdata/scripts/conflict-claude.sh
-var conflictClaudeScript string
 
 const fixtureTasks = "openspec/changes/demo/tasks.md"
 
@@ -205,9 +195,7 @@ func TestAdjacentTaskConflictArchiveBeforePublication(t *testing.T) {
 
 func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 	requireFullSuite(t)
-	if runtime.GOOS == "windows" {
-		t.Skip("uses shell stubs")
-	}
+
 	for _, tc := range []struct {
 		name, branch string
 	}{
@@ -291,17 +279,9 @@ func newRepairHandoffRepo(t *testing.T, branch string) (string, *git.WorktreeMan
 	t.Setenv("FIXTURE_BRANCH", branch)
 	t.Setenv("FIXTURE_REMOTE", remote)
 	t.Setenv("FIXTURE_EVENTS", events)
-	writeStub := func(name, script string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeStub("git", conflictGitScript)
-	writeStub("gh", conflictGhScript)
-	t.Setenv("FIXTURE_TASKS", fixtureTasks)
-	t.Setenv("FIXTURE_COMPLETED", fixtureTaskList("3.5", "3.6"))
-	writeStub("claude", conflictClaudeScript)
+	testcmd.Install(t, filepath.Join(bin, "git"), "conflict-git")
+	testcmd.Install(t, filepath.Join(bin, "gh"), "conflict-gh")
+	testcmd.Install(t, filepath.Join(bin, "claude"), "conflict-claude")
 	wm, err := git.NewWorktreeManager(dir, "o", "r")
 	if err != nil {
 		t.Fatal(err)

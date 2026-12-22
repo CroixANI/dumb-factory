@@ -2,12 +2,10 @@ package delivery
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -16,10 +14,8 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/conflicting-verdict.sh
-var conflictingVerdictScript string
 
 type fakeReviewer struct {
 	results []*runner.ReviewResult
@@ -438,17 +434,12 @@ func TestReviewLoopReviewerError(t *testing.T) {
 }
 
 func TestReviewLoopOversizedConflictingVerdictKeepsDraft(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake reviewer requires a POSIX shell")
-	}
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, nil, successCoder(), gh)
 	l.reviewerCfg.Provider = runner.ProviderClaude
 
 	binary := filepath.Join(t.TempDir(), "claude")
-	if err := os.WriteFile(binary, []byte(conflictingVerdictScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	binary = testcmd.Install(t, binary, "conflicting-verdict")
 	l.newReviewer = func(int) runner.Reviewer {
 		return &runner.SubprocessReviewer{Provider: runner.ProviderClaude, Binary: binary}
 	}

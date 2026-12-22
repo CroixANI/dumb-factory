@@ -2,16 +2,16 @@
 
 ## Context
 
-The tests create temporary git, gh and agent commands. Some run with a restricted PATH, a changed working directory or parallel subtests. The production binary must remain independent of shell interpreters.
+Tests install temporary executables under Git, gh and agent names. Some run with an isolated PATH, maintain a local Git remote or require a child to retain pipes after its parent exits.
 
 ## Goals / Non-Goals
 
-Make multi-step stubs readable as shell files while preserving command responses, stream ordering, exit codes, temporary permissions and assertions. Keep small one-off command fragments local. Leave GitHub Actions and runtime code unchanged.
+Eliminate shell interpreters and scripts from tests while preserving process boundaries, failure injection, assertions and parallel isolation. Keep production code and CI workflows unchanged.
 
 ## Decisions
 
-Embed scripts from package-local testdata in test files only. This catches missing fixtures during compilation and works when subprocesses change directories. Keep scripts in Git as data with LF line endings. Install executable copies in the same temporary directories as before. Use quoted environment variables or adjacent data files for dynamic values. Keep parallel tests independent of process-wide environment changes.
+Install the current Go test executable under the expected command name. Resolve the scenario from adjacent test data before running the test suite. Keep role behavior in test code and share only fixture plumbing and common operations. Use Go file, process and time APIs and invoke Git directly. Handle native executable suffixes and keep tests that rely on Unix signals or Linux state paths platform-specific.
 
 ## Risks / Trade-offs
 
-Moving paths or changing how data reaches a stub can break restricted PATH tests and quota or concurrency scenarios. Syntax-check the extracted files, run the affected tests and the full race suite, and verify that the production dependency graph embeds no shell fixture.
+Race builds can delay helper exit. Limit that delay for child commands. Keep per-command state in temporary directories, avoid overwriting linked binaries and preserve exit codes. Verify the full race suite, restricted PATH and cross-platform test compilation.

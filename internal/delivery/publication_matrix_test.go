@@ -2,12 +2,10 @@ package delivery
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -16,16 +14,8 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/publication-git.sh
-var publicationGitScript string
-
-//go:embed testdata/scripts/publication-gh.sh
-var publicationGhScript string
-
-//go:embed testdata/scripts/publication-claude.sh
-var publicationClaudeScript string
 
 const (
 	matrixIssue     = 7
@@ -76,9 +66,6 @@ type matrixEnv struct {
 
 func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *matrixEnv {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("uses shell stubs")
-	}
 	realGit, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git binary not available")
@@ -145,15 +132,9 @@ func newMatrixEnv(t *testing.T, cell matrixCell, coder string, reviewer bool) *m
 	t.Setenv("FIXTURE_MILESTONE", milestone)
 	t.Setenv("FIXTURE_CREATE_URL", testPRURL)
 	t.Setenv("FIXTURE_LABELS", `[{"name":"agent:claude"}]`)
-	writeStub := func(name, script string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeStub("git", publicationGitScript)
-	writeStub("gh", publicationGhScript)
-	writeStub("claude", publicationClaudeScript)
+	testcmd.Install(t, filepath.Join(bin, "git"), "publication-git")
+	testcmd.Install(t, filepath.Join(bin, "gh"), "publication-gh")
+	testcmd.Install(t, filepath.Join(bin, "claude"), "publication-claude")
 
 	e.wm, err = git.NewWorktreeManager(repo, "o", "r")
 	if err != nil {

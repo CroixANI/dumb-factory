@@ -4,13 +4,13 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestAgentSubprocessWiring(t *testing.T) {
@@ -148,27 +148,10 @@ func TestUnknownCoderProviderFailsFast(t *testing.T) {
 }
 
 func TestIssueCoderRunsConfiguredAgyHarness(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("shell script test requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	argsFile := filepath.Join(dir, "args.txt")
-	script := filepath.Join(dir, "fake-agy")
-	body := `#!/bin/sh
-for arg do
- case "$arg" in
- -p=*) echo "PROMPT" >> "` + argsFile + `" ;;
- *) printf '%s\n' "$arg" >> "` + argsFile + `" ;;
- esac
-done
-cat <<'EOF'
-{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/issue-3-x","summary":"done"}}
-EOF
-`
-	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cfg := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "agy", Binary: script}}
+	binaryPath := testcmd.Install(t, filepath.Join(dir, "fake-agy"), "agy")
+	cfg := &config.Config{Repo: "o/r", Coder: config.AgentConfig{Provider: "agy", Binary: binaryPath}}
 	w := &issueWorker{cfg: cfg, logDir: filepath.Join(dir, "logs"), slots: 2, logger: discardLogger()}
 	res, err := w.newCoder("issue-3", discardLogger()).Run(context.Background(), "implement #3", dir)
 	if err != nil {

@@ -151,7 +151,7 @@ func itoa(n int) string { return strconv.Itoa(n) }
 func TestOnceCLILiveDashboardStopsWithProcess(t *testing.T) {
 	testnet.RequireLoopback(t)
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and XDG paths")
+		t.Skip("requires Linux XDG paths")
 	}
 	dir := t.TempDir()
 	writeOnceFixtures(t, dir, 1)

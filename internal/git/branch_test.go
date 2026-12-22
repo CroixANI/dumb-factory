@@ -4,10 +4,8 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -100,14 +98,8 @@ func TestPrepareBranchNeverResetsLocalCommits(t *testing.T) {
 }
 
 func TestPrepareBranchPreservesCancellation(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("Git wrapper requires a POSIX shell and signals")
-	}
 	requireGit(t)
-	gitBinary, err := exec.LookPath("git")
-	if err != nil {
-		t.Fatal(err)
-	}
+
 	clone, remote := newRepoWithRemote(t)
 	local := pushRemoteBranch(t, remote, "a.txt")
 	runGit(t, clone, "fetch", "-q", "origin")
@@ -115,19 +107,7 @@ func TestPrepareBranchPreservesCancellation(t *testing.T) {
 	pushRemoteBranch(t, remote, "b.txt")
 	m := newTestManager(t, clone)
 
-	wrapper := t.TempDir()
-	const script = `#!/bin/sh
-if [ "$3" = "$DUMB_FACTORY_TEST_CANCEL_GIT" ]; then
-    kill -INT "$PPID"
-    kill -STOP "$$"
-fi
-exec "$DUMB_FACTORY_TEST_REAL_GIT" "$@"
-`
-	if err := os.WriteFile(filepath.Join(wrapper, "git"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", wrapper+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("DUMB_FACTORY_TEST_REAL_GIT", gitBinary)
+	installGitWrapper(t, "interrupt-command")
 	for _, command := range []string{"check-ref-format", "merge-base"} {
 		t.Run(command, func(t *testing.T) {
 			t.Setenv("DUMB_FACTORY_TEST_CANCEL_GIT", command)

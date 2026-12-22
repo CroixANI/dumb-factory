@@ -3,24 +3,19 @@ package factory
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
 	"path/filepath"
 	"reflect"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/selection-gh.sh
-var selectionGhScript string
 
 type fakeSource struct {
 	issues   []github.Issue
@@ -316,14 +311,9 @@ func TestSelectIssuesCallOrder(t *testing.T) {
 }
 
 func TestGitHubIssuesSelection(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh is a shell script")
-	}
 	dir := t.TempDir()
 
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(selectionGhScript), 0700); err != nil {
-		t.Fatal(err)
-	}
+	testcmd.Install(t, filepath.Join(dir, "gh"), "selection-gh")
 	t.Setenv("PATH", dir)
 	got, err := SelectIssues(context.Background(), GitHubIssues{Owner: "o", Repo: "r"},
 		SelectOptions{Repo: "o/r", Logger: quietLogger(), Merged: map[int]int{3: 4}}, 3)

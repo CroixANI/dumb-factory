@@ -2,22 +2,18 @@ package delivery
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/conflict-report-gh.sh
-var conflictReportGhScript string
 
 func TestPublishedPRAdmission(t *testing.T) {
 	head := publishedSHA(0)
@@ -117,10 +113,6 @@ func TestRecoveredConflictRevalidatesAfterPreparingWorkspace(t *testing.T) {
 }
 
 func TestIssueMonitorRevalidatesConflictReports(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh requires /bin/sh")
-	}
-
 	for _, tc := range []struct {
 		name           string
 		incomplete     bool
@@ -135,9 +127,7 @@ func TestIssueMonitorRevalidatesConflictReports(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(conflictReportGhScript), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			testcmd.Install(t, filepath.Join(dir, "gh"), "conflict-report-gh")
 			writes := filepath.Join(dir, "writes")
 			t.Setenv("PATH", dir)
 			t.Setenv("FACTORY_REPORT_WRITES", writes)

@@ -2,13 +2,11 @@ package delivery
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -18,13 +16,8 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/archive-escalation-gh.sh
-var archiveEscalationGhScript string
-
-//go:embed testdata/scripts/archive-external-head-gh.sh
-var archiveExternalHeadGhScript string
 
 func TestArchiveRepairEligibility(t *testing.T) {
 	for _, tt := range []struct {
@@ -64,9 +57,6 @@ func TestArchiveRepairEligibility(t *testing.T) {
 
 func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 	requireFullSuite(t)
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh requires /bin/sh")
-	}
 
 	pr := testArchivePR(testPRURL, 2)
 	const attributed = `[{"name":"agent:claude"}]`
@@ -96,9 +86,7 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(archiveEscalationGhScript), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			testcmd.Install(t, filepath.Join(dir, "gh"), "archive-escalation-gh")
 			calls := filepath.Join(dir, "calls")
 			t.Setenv("PATH", dir)
 			t.Setenv("ARCHIVE_CALLS", calls)
@@ -159,10 +147,6 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 }
 
 func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh requires /bin/sh")
-	}
-
 	pr := testArchivePR(testPRURL, 2)
 	expected, external := pr.HeadSHA, publishedSHA(1)
 	const attributed = `[{"name":"agent:claude"}]`
@@ -207,9 +191,7 @@ func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(archiveExternalHeadGhScript), 0o700); err != nil {
-				t.Fatal(err)
-			}
+			testcmd.Install(t, filepath.Join(dir, "gh"), "archive-external-head-gh")
 			calls := filepath.Join(dir, "calls")
 			t.Setenv("PATH", dir)
 			t.Setenv("ARCHIVE_CALLS", calls)
@@ -475,22 +457,9 @@ func TestArchiveHarnessShutdownKeepsObservedOutcome(t *testing.T) {
 }
 
 func TestWaitArchiveMergeExternalHeadAloneCannotMerge(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("fake gh requires /bin/sh")
-	}
-	const script = `#!/bin/sh
-set -eu
-printf '%s %s\n' "$1" "$2" >> "$ARCHIVE_CALLS"
-case "$1 $2" in
-  "pr view") printf '%s\n' "$ARCHIVE_SNAPSHOT" ;;
-  *) exit 1 ;;
-esac
-`
 	pr := testArchivePR(testPRURL, 2)
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "gh"), []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-merged")
 	calls := filepath.Join(dir, "calls")
 	t.Setenv("PATH", dir)
 	t.Setenv("ARCHIVE_CALLS", calls)

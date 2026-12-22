@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 func bufLogger() (*slog.Logger, *bytes.Buffer) {
@@ -81,7 +82,7 @@ func TestAcquireOwnershipNonContentionErrors(t *testing.T) {
 
 func TestDuplicateLaunchExitsBeforeWork(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("uses XDG_STATE_HOME and shell stubs")
+		t.Skip("uses XDG_STATE_HOME")
 	}
 	state := t.TempDir()
 	held, err := store.AcquireRepoLock(state, "a-b", "c")
@@ -107,10 +108,7 @@ func TestDuplicateLaunchExitsBeforeWork(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"git", "gh"} {
-		script := "#!/bin/sh\necho " + name + " >> '" + marker + "'\nexit 1\n"
-		if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		testcmd.Install(t, filepath.Join(bin, name), "record", marker, name)
 	}
 
 	for _, mode := range [][]string{nil, {"--once"}} {

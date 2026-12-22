@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -18,17 +17,15 @@ import (
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/local-ssh.sh
-var localSSHScript string
 
 func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 	if testing.Short() {
 		t.Skip("full CLI recovery runs nightly and before release")
 	}
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and isolated XDG state")
+		t.Skip("requires Linux isolated XDG state")
 	}
 	t.Run("running owner", func(t *testing.T) {
 		f := newResumeE2E(t)
@@ -165,10 +162,10 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 		t.Fatal(err)
 	}
 	for name, role := range map[string]string{"gh": "gh", "fake-developer": "developer", "fake-reviewer": "reviewer"} {
-		writeCLIFile(t, bin, name, "#!/bin/sh\nexec \"$DF_TEST_BINARY\" -test.run=^TestResumeE2EExecutable$ -- "+role+" \"$@\"\n", 0o700)
+		testcmd.Install(t, filepath.Join(bin, name), "resume-peer", role)
 	}
-	writeCLIFile(t, dir, "local-ssh", localSSHScript, 0o700)
-	writeCLIFile(t, remote, "hooks/post-receive", "#!/bin/sh\nexec /bin/cat >> \"$DF_RESUME_E2E/pushed-refs\"\n", 0o700)
+	testcmd.Install(t, filepath.Join(dir, "local-ssh"), "local-ssh")
+	testcmd.Install(t, filepath.Join(remote, "hooks", "post-receive"), "post-receive")
 	writeCLIFile(t, dir, "config.json", `{
   "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":60,
   "coder":{"provider":"claude","binary":"fake-developer"},
@@ -180,7 +177,7 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 	}
 	f.binary = testBinary
 	f.env = []string{
-		helperRunEnv + "=1", resumeE2EEnv + "=" + dir, "DF_TEST_BINARY=" + testBinary,
+		helperRunEnv + "=1", resumeE2EEnv + "=" + dir,
 		"PATH=" + bin, "XDG_STATE_HOME=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_DATA_HOME=" + dir,
 		"TMPDIR=" + dir,
 		"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_COUNT=0",

@@ -8,9 +8,6 @@ linters:
         linters: [revive]
         text: "blank-imports:"
         source: '_ "time/tzdata"'
-      - path: ^once_cli_test\.go$
-        linters: [errcheck]
-        source: '^\s*<-readyCh\s*$'
   settings:
     revive:
       enable-default-rules: true

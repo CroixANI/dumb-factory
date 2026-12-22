@@ -2,13 +2,13 @@
 
 ## Why
 
-Long shell stubs obscure the assertions in subprocess tests. Embedding paths and payloads in shell source also mixes fixture data with executable instructions.
+Shell fixtures require an interpreter and external utilities. They prevent otherwise portable subprocess tests from running on Windows.
 
 ## What Changes
 
-- Move multi-step CLI, delivery, factory, release and runner stubs into package-local testdata.
-- Keep short inline commands and Git wrapper fragments near their assertions.
-- Keep temporary executable installation, test isolation and platform skips in Go.
+- Replace standalone and inline test scripts with native Go fixture commands.
+- Preserve real subprocess, stream, cancellation, Git hook and worktree behavior.
+- Remove shell-only skips and keep platform constraints for OS-specific behavior.
 
 ## Capabilities
 
@@ -18,8 +18,8 @@ None.
 
 ### Modified Capabilities
 
-None. This change only reorganizes tests.
+None. Production behavior is unchanged.
 
 ## Impact
 
-Test files and fixtures only. No product version change, production shell dependency, release workflow or distributed asset change.
+Test infrastructure only. No runtime dependency, release workflow or product version changes.

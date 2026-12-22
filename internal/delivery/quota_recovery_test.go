@@ -2,13 +2,11 @@ package delivery
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -16,10 +14,8 @@ import (
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/quota-recovery.sh
-var quotaRecoveryScript string
 
 const (
 	secretPromptToken = "SECRET-PROMPT-TOKEN-7f3a"
@@ -129,17 +125,10 @@ type fakeHarness struct {
 
 func newFakeHarness(t *testing.T) *fakeHarness {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("fake harness requires POSIX /bin/sh")
-	}
 	dir := t.TempDir()
 	h := &fakeHarness{t: t, dir: dir, binary: filepath.Join(dir, "claude")}
-	t.Setenv("FIXTURE_DIAGNOSTIC", secretDiagnostic)
-	t.Setenv("FIXTURE_LIMIT", limitEnvelope)
 
-	if err := os.WriteFile(h.binary, []byte(quotaRecoveryScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	h.binary = testcmd.Install(t, h.binary, "quota-recovery")
 	return h
 }
 
@@ -210,10 +199,7 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 	h := newFakeHarness(t)
 	decoys := t.TempDir()
 	for _, name := range []string{"agy", "codex"} {
-		body := "#!/bin/sh\ntouch " + filepath.Join(decoys, name+".ran") + "\n"
-		if err := os.WriteFile(filepath.Join(decoys, name), []byte(body), 0o700); err != nil {
-			t.Fatal(err)
-		}
+		testcmd.Install(t, filepath.Join(decoys, name), "touch", filepath.Join(decoys, name+".ran"))
 	}
 	t.Setenv("PATH", decoys+string(os.PathListSeparator)+os.Getenv("PATH"))
 

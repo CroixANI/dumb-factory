@@ -42,23 +42,22 @@ func (h cancelAfterTranscript) Handle(ctx context.Context, record slog.Record) e
 }
 
 func TestSubprocessHarnessPreservesCompletedFailure(t *testing.T) {
-	skipWithoutShell(t)
 	for _, role := range []string{"coder", "reviewer"} {
 		t.Run(role, func(t *testing.T) {
 			dir := t.TempDir()
 			reset := time.Now().Add(time.Hour).Truncate(time.Second)
 			for _, tc := range []struct {
-				name, script string
-				quota        bool
+				name, mode string
+				quota      bool
 			}{
-				{"exit", "#!/bin/sh\nexit 7\n", false},
-				{"quota", fakeClaudeLimitScript(t, dir, reset), true},
+				{"exit", "fail", false},
+				{"quota", prepareClaudeLimit(t, dir, reset), true},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					ctx, cancel := context.WithCancel(context.Background())
 					defer cancel()
 					logger := slog.New(cancelAfterTranscript{slog.NewTextHandler(io.Discard, nil), role, cancel})
-					err := runTestHarness(ctx, role, writeFakeBinary(t, dir, tc.name+".sh", tc.script), dir, logger, nil, harnessExecution{})
+					err := runTestHarness(ctx, role, writeFakeBinary(t, dir, tc.name, tc.mode), dir, logger, nil, harnessExecution{})
 					if ctx.Err() == nil || errors.Is(err, context.Canceled) {
 						t.Fatalf("harness error = %v, context error = %v, want completed failure during shutdown", err, ctx.Err())
 					}
@@ -96,12 +95,9 @@ func (c harnessStopContext) Err() error {
 }
 
 func TestSubprocessHarnessReportsInterruptionCause(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
-	binary := writeFakeBinary(t, dir, "blocked.sh", `#!/bin/sh
-echo '{"type":"system","subtype":"init"}'
-kill -STOP "$$"
-`)
+	binary := writeFakeBinary(t, dir, "blocked", "blocked")
+
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	for _, role := range []string{"coder", "reviewer"} {
 		for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
@@ -130,12 +126,8 @@ func (w cancelOnOutput) Write(p []byte) (int, error) {
 }
 
 func TestHarnessCommandKeepsNormalExitAfterSuccessfulCancel(t *testing.T) {
-	skipWithoutShell(t)
-	binary := writeFakeBinary(t, t.TempDir(), "exit.sh", `#!/bin/sh
-echo started
-read -r ignored
-exit "$1"
-`)
+	binary := writeFakeBinary(t, t.TempDir(), "exit", "exit")
+
 	for _, tc := range []struct {
 		name string
 		code int

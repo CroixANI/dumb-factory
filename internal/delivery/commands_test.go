@@ -1,0 +1,281 @@
+package delivery
+
+import (
+	"bufio"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"dumb-factory/internal/testcmd"
+)
+
+func runDeliveryCommand(c testcmd.Command) int {
+	env := os.Getenv
+	switch c.Mode {
+	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":
+		return archiveCommand(c)
+	case "conflict-git", "publication-git":
+		return publicationGit(c)
+	case "conflict-gh", "publication-gh":
+		return publicationGH(c)
+	case "conflict-claude", "publication-claude":
+		return repairAgent(c)
+	case "quota-recovery":
+		return quotaAgent(c)
+	case "conflicting-verdict":
+		c.Input()
+		fmt.Printf(`{"type":"result","structured_output":{"verdict":"request_changes","summary":"%s","comments":[]}}`+"\n", strings.Repeat(" ", (1<<24)-7)+"changes")
+		fmt.Print(`{"type":"result","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
+	case "acp":
+		dir, err := os.Getwd()
+		testcmd.Must(err)
+		testcmd.Write(c.Path+".args", dir+"\n"+strings.Join(c.Args, "\n")+"\n")
+		bufio.NewScanner(os.Stdin).Scan()
+	case "agy":
+		for _, a := range c.Args {
+			if strings.HasPrefix(a, "-p=") {
+				a = "PROMPT"
+			}
+			testcmd.Append(c.File("args.txt"), a+"\n")
+		}
+		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/issue-3-x","summary":"done"}}`)
+	case "ssh":
+		for _, verb := range []string{"upload-pack", "receive-pack"} {
+			if strings.HasPrefix(c.Arg(1), "git-"+verb+" ") {
+				return testcmd.Run("git", verb, env("DF_RESUME_LOCAL_RECEIVER"))
+			}
+		}
+		return 2
+	case "advance":
+		for _, key := range []string{"GIT_QUARANTINE_PATH", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES"} {
+			testcmd.Must(os.Unsetenv(key))
+		}
+		return testcmd.Run("git", "update-ref", "refs/heads/"+rsBranch, c.Data[0], c.Data[1])
+	default:
+		panic(c.Mode)
+	}
+	return 0
+}
+
+func archiveCommand(c testcmd.Command) int {
+	env := os.Getenv
+	op := c.Arg(0) + " " + c.Arg(1)
+	if c.Mode == "conflict-report-gh" {
+		switch op {
+		case "pr comment":
+			testcmd.Append(env("FACTORY_REPORT_WRITES"), "comment\n")
+		case "label list":
+			fmt.Println("[]")
+		case "label create":
+		case "pr edit":
+			testcmd.Append(env("FACTORY_REPORT_WRITES"), "label\n")
+		default:
+			return 1
+		}
+		return 0
+	}
+	testcmd.Append(env("ARCHIVE_CALLS"), op+"\n")
+	if c.Mode == "archive-merged" && op != "pr view" {
+		return 1
+	}
+	viewed, commented := env("ARCHIVE_VIEWED"), env("ARCHIVE_COMMENTED")
+	switch op {
+	case "pr view":
+		key := "ARCHIVE_SNAPSHOT"
+		switch c.Mode {
+		case "archive-escalation-gh":
+			if env("ARCHIVE_TERMINAL") != "" && testcmd.Exists(viewed) {
+				key = "ARCHIVE_TERMINAL"
+			} else if testcmd.Exists(commented) && env("ARCHIVE_AFTER_COMMENT") != "" {
+				key = "ARCHIVE_AFTER_COMMENT"
+			}
+			testcmd.Write(viewed, "")
+		case "archive-external-head-gh":
+			if testcmd.Exists(commented) {
+				key = "ARCHIVE_AFTER_COMMENT"
+			} else if testcmd.Exists(viewed) {
+				key = "ARCHIVE_BEFORE_COMMENT"
+			} else {
+				testcmd.Write(viewed, "")
+			}
+		}
+		fmt.Println(env(key))
+	case "pr comment":
+		testcmd.Write(commented, "")
+	case "label list":
+		fmt.Println("[]")
+	case "label create", "pr edit":
+	case "api repos/o/r/git/ref/heads/spec%2Farchive-milestone-2":
+		if c.Mode != "archive-external-head-gh" {
+			return 1
+		}
+		fmt.Println(env("ARCHIVE_BRANCH_HEAD"))
+	default:
+		return 1
+	}
+	return 0
+}
+
+func publicationGit(c testcmd.Command) int {
+	env := os.Getenv
+	gitPath := env("REAL_GIT")
+	switch c.Arg(2) + " " + c.Arg(3) {
+	case "remote get-url":
+		fmt.Println("https://github.com/o/r.git")
+		return 0
+	case "push origin":
+		if c.Mode == "publication-git" {
+			testcmd.Append(env("FIXTURE_PUSHES"), c.Arg(4)+"\n")
+			break
+		}
+		if code := testcmd.Run(gitPath, c.Args...); code != 0 {
+			return code
+		}
+		if strings.HasSuffix(c.Arg(4), ":refs/heads/"+env("FIXTURE_BRANCH")) {
+			root := env("FIXTURE_ROOT")
+			testcmd.Write(filepath.Join(root, "shared.txt"), "main after "+c.Arg(4)+"\n")
+			if code := testcmd.Run(gitPath, "-C", root, "commit", "-qam", "advance main"); code != 0 {
+				return code
+			}
+			return testcmd.Run(gitPath, "-C", root, "push", "origin", "main")
+		}
+		return 0
+	}
+	return testcmd.Run(gitPath, c.Args...)
+}
+
+func publicationGH(c testcmd.Command) int {
+	env := os.Getenv
+	matrix := c.Mode == "publication-gh"
+	if matrix {
+		testcmd.Append(env("FIXTURE_GH"), strings.ReplaceAll(strings.Join(c.Args, " "), "\n", " ")+" \n")
+	}
+	switch c.Arg(0) + " " + c.Arg(1) {
+	case "issue view":
+		if matrix {
+			return 1
+		}
+		fmt.Println(`{"number":7,"title":"Do X","state":"OPEN"}`)
+	case "pr create":
+		if matrix {
+			fmt.Println(env("FIXTURE_CREATE_URL"))
+		} else {
+			fmt.Println("https://github.com/o/r/pull/9")
+		}
+	case "pr view":
+		branch := env("FIXTURE_BRANCH")
+		head, err := exec.Command(env("REAL_GIT"), "--git-dir", env("FIXTURE_REMOTE"), "rev-parse", "refs/heads/"+branch).Output()
+		testcmd.Must(err)
+		draft, labels, milestone := "false", "[]", "null"
+		if matrix {
+			draft, labels, milestone = env("FIXTURE_DRAFT"), env("FIXTURE_LABELS"), env("FIXTURE_MILESTONE")
+			marker := env("FIXTURE_GH") + ".drafted"
+			if env("FIXTURE_DRAFT_ONCE") == "1" && !testcmd.Exists(marker) {
+				testcmd.Write(marker, "")
+				draft = "true"
+			}
+		} else if branch == "spec/archive-milestone-5" {
+			milestone = `{"number":5}`
+		}
+		fmt.Printf(`{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":%s,"labels":%s,"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":%q,"headRefOid":%q,"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}`+"\n", draft, labels, milestone, branch, strings.TrimSpace(string(head)))
+	case "pr comment":
+		msg := c.Arg(6)
+		if matrix {
+			msg = "comment"
+		}
+		testcmd.Append(env("FIXTURE_EVENTS"), msg+"\n")
+	case "pr edit", "label create":
+	default:
+		return 1
+	}
+	return 0
+}
+
+func repairAgent(c testcmd.Command) int {
+	env := os.Getenv
+	for _, line := range strings.Split(c.Input(), "\n") {
+		if strings.HasPrefix(line, "## Merge conflict repair ") {
+			testcmd.Append(env("FIXTURE_EVENTS"), line+"\n")
+		}
+	}
+	gitPath, branch := env("REAL_GIT"), env("FIXTURE_BRANCH")
+	matrix := c.Mode == "publication-claude"
+	if matrix && env("FIXTURE_CODER") != "resolve" {
+		return 1
+	}
+	if matrix || exec.Command(gitPath, "symbolic-ref", "-q", "HEAD").Run() == nil {
+		if exec.Command(gitPath, "merge", "--no-ff", "--no-edit", "origin/main").Run() == nil {
+			return 1
+		}
+		files := []string{"add", "shared.txt"}
+		if matrix {
+			testcmd.Write("shared.txt", "resolved\n")
+		} else {
+			testcmd.Write("shared.txt", "feature\n")
+			testcmd.Write(fixtureTasks, fixtureTaskList("3.5", "3.6"))
+			files = append(files, fixtureTasks)
+		}
+		testcmd.Must(exec.Command(gitPath, files...).Run())
+		testcmd.Must(exec.Command(gitPath, "commit", "-q", "--no-edit").Run())
+	} else {
+		testcmd.Must(exec.Command(gitPath, "checkout", "-q", "-b", branch, "fixture/feature").Run())
+	}
+	fmt.Printf(`{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":%q,"summary":"ok"}}`+"\n", branch)
+	return 0
+}
+
+func quotaAgent(c testcmd.Command) int {
+	prompt := c.Input()
+	_, role, _ := strings.Cut(prompt, "ROLE=")
+	role, _, _ = strings.Cut(role, " ")
+	role, _, _ = strings.Cut(role, "\n")
+	kind := "fresh"
+	if strings.Contains(prompt, "Resuming after a provider quota pause") {
+		kind = "resume"
+	}
+	testcmd.Append(c.File("calls"), role+" "+kind+"\n")
+	fmt.Fprintln(os.Stderr, "stderr:", secretDiagnostic)
+	fields := strings.Fields(testcmd.Read(c.File("mode")))
+	mode := fields[0]
+	if mode == "barrier-limit" || mode == "hold-limit" || mode == "hold-ok" {
+		prefix := "held."
+		if mode == "barrier-limit" {
+			prefix = "started."
+		}
+		testcmd.Write(c.File(prefix+fmt.Sprint(os.Getpid())), "")
+		for i := 0; i < 200; i++ {
+			if mode == "barrier-limit" {
+				entries, err := os.ReadDir(c.Dir())
+				testcmd.Must(err)
+				n := 0
+				for _, e := range entries {
+					if strings.HasPrefix(e.Name(), prefix) {
+						n++
+					}
+				}
+				if n >= 2 {
+					break
+				}
+			} else if testcmd.Exists(c.File("release")) {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}
+	if mode == "barrier-limit" || mode == "hold-limit" {
+		fmt.Println(`{"type":"system","subtype":"init","session_id":"REDACTED"}`)
+		fmt.Printf(`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"internal note %s"}]}}`+"\n", secretDiagnostic)
+		fmt.Printf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%s,"rateLimitType":"five_hour"}}`+"\n", fields[1])
+		fmt.Println(limitEnvelope)
+		return 1
+	}
+	if role == "review" {
+		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"r1","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
+	} else {
+		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"c1","structured_output":{"status":"success","prUrl":null,"branch":"feat/x","summary":"done"}}`)
+	}
+	return 0
+}

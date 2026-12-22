@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,26 +11,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/testcmd"
 )
-
-//go:embed testdata/scripts/once-git.sh
-var onceGitScript string
-
-//go:embed testdata/scripts/once-gh.sh
-var onceGhScript string
-
-//go:embed testdata/scripts/once-claude.sh
-var onceClaudeScript string
-
-//go:embed testdata/scripts/approval-gh.sh
-var approvalGhScript string
-
-//go:embed testdata/scripts/approval-claude.sh
-var approvalClaudeScript string
 
 func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and XDG paths")
+		t.Skip("requires Linux XDG paths")
 	}
 	for _, tc := range []struct {
 		name          string
@@ -55,10 +41,7 @@ func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
 				}
 			}
 			for _, name := range []string{"git", "gh", "claude"} {
-				script := "#!/bin/sh\nprintf '%s\\n' \"$0\" >> \"$EVENTS\"\nexit 99\n"
-				if err := os.WriteFile(filepath.Join(dir, name), []byte(script), 0700); err != nil {
-					t.Fatal(err)
-				}
+				testcmd.Install(t, filepath.Join(dir, name), "unexpected")
 			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -93,7 +76,7 @@ func TestCLIRejectsUnexpectedPositionals(t *testing.T) {
 
 func TestOnceCLIFinalLine(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and XDG paths")
+		t.Skip("requires Linux XDG paths")
 	}
 	for _, tc := range []struct {
 		name, counts string
@@ -181,9 +164,9 @@ func writeOnceFixtures(t *testing.T, dir string, slots int) {
 	}
 	write("config.json", `{"repo":"o/r","log_dir":"logs","workflow_skill":"skill.md","coder":"claude","slots":`+strconv.Itoa(slots)+`,"poll_interval":1}`, 0600)
 	write("skill.md", "offline test", 0600)
-	write("git", onceGitScript, 0700)
-	write("gh", onceGhScript, 0700)
-	write("claude", onceClaudeScript, 0700)
+	testcmd.Install(t, filepath.Join(dir, "git"), "once-git")
+	testcmd.Install(t, filepath.Join(dir, "gh"), "once-gh")
+	testcmd.Install(t, filepath.Join(dir, "claude"), "once-claude")
 }
 
 func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exec.Cmd {
@@ -192,11 +175,11 @@ func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exe
 	cmd.Env = []string{
 		helperRunEnv + "=1",
 		"BATCH=" + batch,
-		"DF_RESUME_HEAD=" + resumeCLIHead,
+		"GORACE=atexit_sleep_ms=0",
 		"EVENTS=" + filepath.Join(dir, "events"),
 		"WORKTREE=" + filepath.Join(dir, "worktree"),
 		"READY=" + filepath.Join(dir, "ready"),
-		"BLOCK=" + filepath.Join(dir, "block"),
+
 		"PATH=" + dir,
 		"XDG_CACHE_HOME=" + dir,
 		"XDG_STATE_HOME=" + dir,
@@ -211,24 +194,7 @@ const onceCLIStopGrace = 10 * time.Second
 func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir string, onReady func()) ([]byte, error) {
 	t.Helper()
 	ready := filepath.Join(dir, "ready")
-	block := filepath.Join(dir, "block")
-	mkfifo, err := exec.LookPath("mkfifo")
-	if err != nil {
-		t.Skip("mkfifo unavailable")
-	}
-	if out, err := exec.CommandContext(ctx, mkfifo, ready, block).CombinedOutput(); err != nil {
-		t.Fatalf("mkfifo: %v: %s", err, out)
-	}
-	fifo, err := os.OpenFile(ready, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = fifo.Close() }()
-	blockFifo, err := os.OpenFile(block, os.O_RDWR, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = os.Remove(block); _ = blockFifo.Close() }()
+
 	var output bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &output, &output
 	if cmd.WaitDelay == 0 {
@@ -237,19 +203,13 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	readyCh := make(chan error, 1)
-	go func() {
-		var b [1]byte
-		_, readErr := fifo.Read(b[:])
-		readyCh <- readErr
-	}()
+
 	waitCh := make(chan error, 1)
 	go func() { waitCh <- cmd.Wait() }()
 
 	var (
-		waitErr   error
-		reaped    bool
-		readyDone bool
+		waitErr error
+		reaped  bool
 	)
 	stop := func(graceful bool) {
 		if reaped {
@@ -268,38 +228,33 @@ func runUntilCoderReady(ctx context.Context, t *testing.T, cmd *exec.Cmd, dir st
 		waitErr = <-waitCh
 		reaped = true
 	}
-	defer func() {
-		stop(true)
-		if !readyDone {
-			_, _ = fifo.Write([]byte{0})
-			<-readyCh
-		}
-	}()
-
-	select {
-	case err := <-readyCh:
-		readyDone = true
-		if err != nil {
+	defer stop(true)
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ticker.C:
+			if !testcmd.Exists(ready) {
+				continue
+			}
+			if onReady != nil {
+				onReady()
+			}
+			stop(true)
+			return output.Bytes(), waitErr
+		case werr := <-waitCh:
+			reaped, waitErr = true, werr
+			t.Fatalf("CLI exited before coder was ready: %v\n%s", werr, output.String())
+		case <-ctx.Done():
 			stop(false)
-			t.Fatal(err)
+			t.Fatalf("coder did not become ready: %v\n%s", ctx.Err(), output.String())
 		}
-		if onReady != nil {
-			onReady()
-		}
-		stop(true)
-	case werr := <-waitCh:
-		reaped, waitErr = true, werr
-		t.Fatalf("CLI exited before coder was ready: %v\n%s", werr, output.String())
-	case <-ctx.Done():
-		stop(false)
-		t.Fatalf("coder did not become ready: %v\n%s", ctx.Err(), output.String())
 	}
-	return output.Bytes(), waitErr
 }
 
 func TestOncePublicApproval(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("requires Linux shell and XDG paths")
+		t.Skip("requires Linux XDG paths")
 	}
 	for _, tc := range []struct {
 		name         string
@@ -311,17 +266,8 @@ func TestOncePublicApproval(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			writeOnceFixtures(t, dir, 1)
-			path := filepath.Join(dir, "gh")
-			if err := os.Rename(path, path+"-base"); err != nil {
-				t.Fatal(err)
-			}
-
-			if err := os.WriteFile(path, []byte(approvalGhScript), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(filepath.Join(dir, "claude"), []byte(approvalClaudeScript), 0700); err != nil {
-				t.Fatal(err)
-			}
+			testcmd.Install(t, filepath.Join(dir, "gh"), "approval-gh")
+			testcmd.Install(t, filepath.Join(dir, "claude"), "approval-claude")
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			cmd := onceCLICommand(ctx, dir, tc.name, "--once")

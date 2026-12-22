@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 func TestStartupGroupInterruptDuringRepositoryVerification(t *testing.T) {
@@ -20,12 +21,7 @@ func TestStartupGroupInterruptDuringRepositoryVerification(t *testing.T) {
 	state, cache := t.TempDir(), t.TempDir()
 	calls := filepath.Join(dir, "calls")
 	writeFixture(t, dir, "config.json", `{"repo":"o/r","coder":"claude","log_dir":"logs"}`)
-	writeStartupStub(t, dir, "git", `
-echo "git $*" >> "$STARTUP_CALLS"
-[ "$PPID" = "$STARTUP_HELPER_PID" ] || exit 1
-/bin/kill -INT -- "-$STARTUP_HELPER_PID"
-exec /bin/sleep 5
-`)
+	testcmd.Install(t, filepath.Join(dir, "git"), "startup-group")
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupHelperProcess$")
@@ -59,4 +55,7 @@ exec /bin/sleep 5
 	if entries := dirNames(t, repoState); strings.Join(entries, ",") != store.LockFileName {
 		t.Errorf("startup wrote state beyond the lock: %v", entries)
 	}
+}
+func init() {
+	interruptStartupGroup = func(pid int) error { return syscall.Kill(-pid, syscall.SIGINT) }
 }

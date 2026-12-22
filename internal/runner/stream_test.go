@@ -2,7 +2,6 @@ package runner
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -12,18 +11,6 @@ import (
 	"testing"
 	"time"
 )
-
-//go:embed testdata/scripts/malformed-review.sh
-var malformedReviewScript string
-
-//go:embed testdata/scripts/agy-stream-coder.sh
-var agyStreamCoderScript string
-
-//go:embed testdata/scripts/codex-stream.sh
-var codexStreamScript string
-
-//go:embed testdata/scripts/large-streams.sh
-var largeStreamsScript string
 
 func parseStream[T any](dec streamDecoder, raw string, parse func([]byte) (T, error)) (T, error) {
 	return parseStreamWithLimit(dec, raw, parse, harnessLineLimit)
@@ -316,12 +303,11 @@ func TestProgressEmitterDeduplicates(t *testing.T) {
 }
 
 func TestSubprocessClaudeStreamProgressAndTranscript(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := writeFakeBinary(t, dir, "claude", "#!/bin/sh\nprintf '%s\\n' \"$@\" > args\ncat >/dev/null\ncat <<'EOF'\n"+claudeStream+"EOF\n")
+	binaryPath := writeFakeBinary(t, dir, "claude", "claude-stream", claudeStream)
 	rec := &progressRecorder{}
-	c := &SubprocessCoder{Binary: script, LogDir: logDir, RunLabel: "issue-1", SuppressStderr: true, OnProgress: rec.record}
+	c := &SubprocessCoder{Binary: binaryPath, LogDir: logDir, RunLabel: "issue-1", SuppressStderr: true, OnProgress: rec.record}
 	res, err := c.Run(context.Background(), "prompt", dir)
 	if err != nil {
 		t.Fatal(err)
@@ -345,11 +331,10 @@ func TestSubprocessClaudeStreamProgressAndTranscript(t *testing.T) {
 }
 
 func TestSubprocessReviewerClaudeMalformedTerminalKeepsTranscript(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
 	logDir := filepath.Join(dir, "logs")
-	script := writeFakeBinary(t, dir, "claude", malformedReviewScript)
-	r := &SubprocessReviewer{Binary: script, LogDir: logDir, SuppressStderr: true}
+	binaryPath := writeFakeBinary(t, dir, "claude", "malformed-review")
+	r := &SubprocessReviewer{Binary: binaryPath, LogDir: logDir, SuppressStderr: true}
 	if _, err := r.Review(context.Background(), "p", dir); err == nil {
 		t.Fatal("malformed terminal result must fail")
 	}
@@ -364,12 +349,11 @@ func TestSubprocessReviewerClaudeMalformedTerminalKeepsTranscript(t *testing.T) 
 }
 
 func TestSubprocessAgyCoderLargeStdinStream(t *testing.T) {
-	skipWithoutShell(t)
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "agy", agyStreamCoderScript)
+	binaryPath := writeFakeBinary(t, dir, "agy", "agy-stream-coder")
 	prompt := "marker-secret\n" + strings.Repeat("issue body line\n", 10000)
 	rec := &progressRecorder{}
-	c := &SubprocessCoder{Provider: "agy", Binary: script, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
+	c := &SubprocessCoder{Provider: "agy", Binary: binaryPath, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
 	res, err := c.Run(context.Background(), prompt, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -396,7 +380,6 @@ func TestSubprocessAgyCoderLargeStdinStream(t *testing.T) {
 }
 
 func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
-	skipWithoutShell(t)
 	cases := []struct {
 		name, events, file, wantErr string
 	}{
@@ -411,9 +394,9 @@ func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
 			dir := t.TempDir()
 			t.Setenv("FIXTURE_EVENTS", tc.events)
 			t.Setenv("FIXTURE_OUTPUT", tc.file)
-			script := writeFakeBinary(t, dir, "codex", codexStreamScript)
+			binaryPath := writeFakeBinary(t, dir, "codex", "codex-stream")
 			rec := &progressRecorder{}
-			r := &SubprocessReviewer{Provider: "codex", Binary: script, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
+			r := &SubprocessReviewer{Provider: "codex", Binary: binaryPath, LogDir: dir, SuppressStderr: true, OnProgress: rec.record}
 			res, err := r.Review(context.Background(), "p", dir)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
@@ -440,11 +423,9 @@ func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
 }
 
 func TestRunHarnessLargeStreamsUseIndependentLimits(t *testing.T) {
-	skipWithoutShell(t)
-
 	dir := t.TempDir()
 	writeHarnessData(t, dir, "success.json", coderSuccessJSON+"\n")
-	script := writeFakeBinary(t, dir, "claude", largeStreamsScript)
+	binaryPath := writeFakeBinary(t, dir, "claude", "large-streams")
 	for _, tc := range []struct {
 		name        string
 		limits      harnessLimits
@@ -456,7 +437,7 @@ func TestRunHarnessLargeStreamsUseIndependentLimits(t *testing.T) {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
 			rec := &progressRecorder{}
-			inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+			inv := &harnessInvocation{provider: ProviderClaude, binary: binaryPath}
 			opts := harnessOptions{role: "coder", logDir: t.TempDir(), suppressStderr: true, progress: rec.record,
 				execution: harnessExecution{limits: tc.limits}}
 			t.Parallel()
@@ -494,17 +475,12 @@ func TestRunHarnessLargeStreamsUseIndependentLimits(t *testing.T) {
 }
 
 func TestRunHarnessPartialLimitsPreserveStreamDecoding(t *testing.T) {
-	skipWithoutShell(t)
-
 	const progress = `{"type":"system","subtype":"init"}` + "\n"
 	const stdout = progress + coderSuccessJSON + "\n"
 	const stderr = "first diagnostic\nlast diagnostic\n"
 	dir := t.TempDir()
-	script := writeFakeBinary(t, dir, "claude", `#!/bin/sh
-cat >/dev/null
-printf '%s' '`+stdout+`'
-printf '%s' '`+stderr+`' >&2
-`)
+	binaryPath := writeFakeBinary(t, dir, "claude", "streams", stdout, stderr)
+
 	for _, tc := range []struct {
 		name   string
 		limits harnessLimits
@@ -519,7 +495,7 @@ printf '%s' '`+stderr+`' >&2
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			rec := &progressRecorder{}
-			inv := &harnessInvocation{provider: ProviderClaude, binary: script}
+			inv := &harnessInvocation{provider: ProviderClaude, binary: binaryPath}
 			opts := harnessOptions{role: "coder", suppressStderr: true, progress: rec.record,
 				execution: harnessExecution{limits: tc.limits}}
 			run := runHarness(context.Background(), inv, "p", dir, opts)
