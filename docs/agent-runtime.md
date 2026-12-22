@@ -12,6 +12,19 @@ This is a migration plan. See [architecture](architecture.md) for shipped behavi
 | How much did it cost? | The existing telemetry writer consumes normalized observations with source and coverage. |
 | Can a change merge? | Existing host checks and human merge authority remain in force. |
 
+## Verified ACP inspection
+
+The installed Antigravity harness enforces its sandbox, uses the operator's login and can perform native reads without asking the factory. Use ACP with a trusted harness and checkout. Post-run Git checks can detect a dirty worktree or moved revision. External reads and transient side effects remain under harness control. Before sending the assignment, the factory confirms plan mode and the requested model and effort. It binds each permission decision to the session, request ID, tool identity, arguments and working directory.
+
+| Requested operation | Factory decision |
+| --- | --- |
+| Read an allowlisted regular file in the checkout | Allow once after checking the literal path and excluding symlink traversal. |
+| Inspect local Git state | Allow once for the exact supported forms of `status`, `ls-files`, pinned `log`, `show` and `diff`. The diff commands disable pagers, external diff helpers and text conversion. |
+| Submit the verdict | Allow once for the current attempt's MCP server and validated `submit_review` arguments. |
+| Write, use the network, read an external path, chain commands or request only a persistent grant | Reject or cancel the request and stop the attempt. |
+
+For approval the host matches completed tool output against each full per-file text diff from merge base to head, including deletions, and the complete blobs at head for `AGENTS.md`, `openspec/config.yaml` and the referenced OpenSpec documents. Status, diff statistics, samples, truncated output and native reads without callbacks earn no inspection credit. A binary summary or mode-only diff cannot prove text coverage. An actionable `request_changes` can still be accepted with partial coverage. ACP frames are bounded to 1 MiB and the session to 30 minutes. A small assignment can still consume substantial model context. [Native qualification and usage](agy-acp-native-review.md)
+
 ## Migration
 
 1. **Review first.** [Antigravity ACP](../openspec/changes/antigravity-acp/proposal.md) lets the agent inspect a pinned checkout on demand. [Per-attempt MCP](../openspec/changes/ephemeral-stdio-mcp/proposal.md) delivers the verdict. A larger pipe alone cannot guarantee complete review.
@@ -22,6 +35,8 @@ This is a migration plan. See [architecture](architecture.md) for shipped behavi
 Roll out per role. Unsupported combinations fail before dispatch. Allow an explicit operator rollback for future runs. Never replay a failed paid invocation on a different transport automatically. Keep transient state private to the attempt, independent of slot and checkout reuse.
 
 ## Measurements from the first adapter
+
+For an ACP review, the run history records the logical round and a separate attempt with the effective settings, instruction digest, session and turn IDs when available, prompt size, permission counts and failure phase. Use those fields to diagnose a stopped review. The headless transcript format applies only to headless invocations. ACP keeps raw protocol frames and tool arguments out of shared history.
 
 Join repository, issue, PR head, run, stage, role, logical round and attempt to session and turn when known. A session can span attempts. A turn can contain several model requests. Record transport, harness version, effective model and effort, procedure digest, timing, outcome, retries and failure phase. Distinguish the supplied procedure from observed skill loading.
 

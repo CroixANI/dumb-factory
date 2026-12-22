@@ -149,12 +149,31 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `binary` | `coder`, `reviewer` | from `provider` | Optional executable name or path override. When omitted, `claude` → `claude`, `antigravity`/`agy` → `agy`, `codex` → `codex`. An explicit `binary` (e.g. `/custom/bin/agy`) always wins, while `provider` still selects CLI flags. |
 | `model` | `coder`, `reviewer` | `""` | Optional model passed to the harness CLI. |
 | `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
-| `skill` | `reviewer` | `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the review skill file. Empty falls back to the default. The coder uses the top-level `workflow_skill` (implementation and review fixes) and `archive_skill` (Milestone archive) instead. |
+| `transport` | `reviewer` | `headless` | Set to `acp` for Antigravity review. Other reviewer providers and the coder reject ACP. |
+| `skill` | headless `reviewer` | `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the review skill file. Empty falls back to the default. The coder uses the top-level `workflow_skill` (implementation and review fixes) and `archive_skill` (Milestone archive) instead. |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
 The `coder` provider is used for issue implementation, review fixes, conflict fixes and Milestone archive runs. An unknown provider fails before any process starts. See the [coder adapters](./architecture.md#coder-harness-adapters) and [reviewer adapters](./architecture.md#reviewer-interface--harness-adapters) for headless invocations and output handling.
 
 For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medium"}` runs Codex with `--model gpt-5.4 -c model_reasoning_effort="medium"`. The same options apply independently to a Codex reviewer. Omit either value to leave that option to the CLI. The factory leaves the global Codex configuration unchanged.
+
+#### Opt-in Antigravity ACP review
+
+In the existing factory configuration, set the following reviewer object. The supervised Linux qualification used `agy` 1.6.1 with the advertised `gemini-4-neon` model family and `high` thought level. Use an authenticated installation accessible to the factory process. The host launches `agy acp --sandbox --include-default-customizations=false` directly, negotiates ACP protocol version 1 and verifies the effective settings before review. The factory supplies the MCP server through its own binary for this attempt. [Native qualification](agy-acp-native-review.md)
+
+```json
+{
+  "reviewer": {
+    "provider": "antigravity",
+    "transport": "acp",
+    "model": "gemini-4-neon",
+    "effort": "high",
+    "max_rounds": 3
+  }
+}
+```
+
+Omitting `transport` selects headless review. Omitting the entire reviewer disables automated review. [Recovery and rollback](operations.md#acp-review-recovery-and-rollback)
 
 #### Restricted Codex worktrees
 
@@ -265,7 +284,7 @@ All commands run in the target repository clone.
 
 ### Per-run transcript logs
 
-Every coder and reviewer invocation reserves its own private file (`0600`, directory `0700`) at `<log_dir>/<YYYYMMDD-HHMMSS>-<random>-<label>.log` (for example `…-issue-<N>.log` or `…-review-issue-<N>-round-<R>.log`). The random part keeps invocations that share a log directory, label and start second (such as two repositories working on the same issue number) from overwriting each other. The file contains:
+Every headless coder and reviewer invocation reserves its own private file (`0600`, directory `0700`) at `<log_dir>/<YYYYMMDD-HHMMSS>-<random>-<label>.log` (for example `…-issue-<N>.log` or `…-review-issue-<N>-round-<R>.log`). The random part keeps invocations that share a log directory, label and start second (such as two repositories working on the same issue number) from overwriting each other. The file contains:
 - A header with the timestamp, binary, working directory and exact CLI args (never the prompt).
 - Raw `stdout` and `stderr`, streamed to disk as they arrive under `--- STDOUT ---` / `--- STDERR ---` markers, so the transcript survives timeouts, crashes and cancellation.
 - A footer with the codex output file (when present), the duration and any exit or parse error.
@@ -274,7 +293,7 @@ Only a bounded stdout prefix (16 MiB, used for structured parsing) and stderr ta
 
 ### Provider quota pauses
 
-When the configured harness reports a verified usage limit, `dumb-factory` pauses that provider for the whole process instead of retrying. The pause is shared by every slot and role (implementation, review, fix, conflict repair and archive) and never switches to another provider or credential. Only confirmed failures count: model text or a throttled GitHub call that merely mentions a rate limit is ignored. Claude is the only harness with a verified detector today; `agy` and `codex` failures follow the ordinary error path.
+When the configured harness reports a verified usage limit, `dumb-factory` pauses that provider for the whole process instead of retrying. The pause is shared by every slot and role (implementation, review, fix, conflict repair and archive) and never switches to another provider or credential. Only confirmed failures count: model text or a throttled GitHub call that merely mentions a rate limit is ignored. Headless Claude recognizes verified usage limits. The ACP reviewer also recognizes an explicit Google RPC quota violation in the correlated prompt error. Headless Antigravity and Codex use the ordinary error path.
 
 **Continuous mode.**
 - Each pause event is one log line, `harness quota pause`, with `event`, `provider`, `role`, `reason`, `observed_at` (UTC), and `next_attempt` and `reset_at` when known. `event` is `paused`, `deadline_extended` (a later reset moved the deadline), `probe` (one waiting call was admitted to test recovery) or `recovered` (the probe succeeded). Two slots on the same quota window produce one `paused` line.

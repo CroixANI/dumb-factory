@@ -87,7 +87,7 @@ A `--once` batch that completes normally logs a last line, `completed single-bat
 4. Wait until a human merges or closes the PR, then remove the worktree. If review hands the Draft to a human, or a worker escalates, the factory releases the slot and removes the worktree without waiting.
 5. Optionally, when all slots are idle, close completed Features, archive OpenSpec changes and close the release Milestone. All lifecycle options are off by default.
 
-See [architecture.md](docs/architecture.md) for diagrams and details.
+Reviewers use the headless transport by default. For changes that exceed Antigravity's 1 MiB headless prompt limit, opt into ACP to let one reviewer inspect the pinned local diff on demand. A Draft can advance on approval only after the host verifies complete inspection. See [ACP setup](docs/tool-setup.md#opt-in-antigravity-acp-review), [qualification results](docs/agy-acp-native-review.md) and [recovery and rollback](docs/operations.md#acp-review-recovery-and-rollback).
 
 ## Documentation
 
