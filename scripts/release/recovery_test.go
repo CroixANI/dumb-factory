@@ -211,6 +211,11 @@ func TestReleaseConflictsStopBeforeWrites(t *testing.T) {
 				f.testing.Fatal(err)
 			}
 		},
+		"missing local file": func(f *remote) {
+			if err := os.Remove(filepath.Join(f.dir, f.files[4].Name)); err != nil {
+				f.testing.Fatal(err)
+			}
+		},
 		"release lookup failed": func(f *remote) {
 			f.run = func(args ...string) ([]byte, error) {
 				if args[0] == "gh" {

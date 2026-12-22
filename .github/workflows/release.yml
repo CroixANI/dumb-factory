@@ -80,11 +80,10 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           mkdir -p dist
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-linux-amd64" .
-          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-linux-arm64" .
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-darwin-arm64" .
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-darwin-amd64" .
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "dist/dumb-factory-${VERSION}-windows-amd64.exe" .
+          targets=$(go run ./scripts/release targets "$VERSION")
+          while read -r os arch name; do
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w" -o "dist/$name" .
+          done <<< "$targets"
       - name: Publish or resume the verified release
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
