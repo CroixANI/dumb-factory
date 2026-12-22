@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
-	"text/template/parse"
 	"unicode/utf8"
 )
 
@@ -83,7 +83,7 @@ func goCommentLines(path string, data []byte) ([]int, error) {
 
 var webTags = regexp.MustCompile(`(?i)<!--|<([a-z][a-z0-9:-]*)(?:[^>"']|"[^"]*"|'[^']*')*>`)
 var webAttributes = regexp.MustCompile(`(?i)\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
-var templateComment = regexp.MustCompile(`\{\{-?\s*/\*`)
+var templateComment = regexp.MustCompile(`^\{\{-?\s*/\*`)
 
 var characterReference = regexp.MustCompile(`&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]*);?`)
 
@@ -150,56 +150,65 @@ func attributeComment(tag string) int {
 	return -1
 }
 
-func firstTemplateComment(src string) int {
-	match := templateComment.FindStringIndex(src)
-	if match == nil {
-		return -1
-	}
-	tree := parse.New("source")
-	tree.Mode = parse.ParseComments | parse.SkipFuncCheck
-	trees := make(map[string]*parse.Tree)
-	if _, err := tree.Parse(src, "{{", "}}", trees); err != nil {
-		return match[0]
-	}
-	first := -1
-	var visit func(*parse.ListNode)
-	visit = func(list *parse.ListNode) {
-		if list == nil {
-			return
+func templateActionEnd(src string) int {
+	for i := 2; i < len(src); {
+		if strings.HasPrefix(src[i:], "}}") {
+			return i + 2
 		}
-		for _, node := range list.Nodes {
-			switch n := node.(type) {
-			case *parse.CommentNode:
-				pos := strings.LastIndex(src[:int(n.Position())], "{{")
-				if pos >= 0 && (first < 0 || pos < first) {
-					first = pos
-				}
-			case *parse.IfNode:
-				visit(n.List)
-				visit(n.ElseList)
-			case *parse.WithNode:
-				visit(n.List)
-				visit(n.ElseList)
-			case *parse.RangeNode:
-				visit(n.List)
-				visit(n.ElseList)
+		switch src[i] {
+		case '"', '\'', '`':
+			literal, err := strconv.QuotedPrefix(src[i:])
+			if err != nil {
+				return -1
 			}
+			i += len(literal)
+		case '{', '/':
+			return -1
+		default:
+			i++
 		}
 	}
-	for _, t := range trees {
-		visit(t.Root)
+	return -1
+}
+
+func maskTemplateActions(src string) (string, int) {
+	var masked []byte
+	for offset := 0; offset < len(src); {
+		next := strings.Index(src[offset:], "{{")
+		if next < 0 {
+			break
+		}
+		start := offset + next
+		if templateComment.MatchString(src[start:]) {
+			if masked != nil {
+				return string(masked[:start]), start
+			}
+			return src[:start], start
+		}
+		size := templateActionEnd(src[start:])
+		if size < 0 {
+			offset = start + 2
+			continue
+		}
+		if masked == nil {
+			masked = []byte(src)
+		}
+		offset = start + size
+		for i := start; i < offset; i++ {
+			masked[i] = ' '
+		}
 	}
-	return first
+	if masked == nil {
+		return src, -1
+	}
+	return string(masked), -1
 }
 
 func webComment(src, ext string) int {
 	if ext != ".html" && ext != ".htm" {
 		return scriptComment(src, ext == ".css")
 	}
-	templateAt := firstTemplateComment(src)
-	if templateAt >= 0 {
-		src = src[:templateAt]
-	}
+	src, templateAt := maskTemplateActions(src)
 	for offset := 0; offset < len(src); {
 		match := webTags.FindStringSubmatchIndex(src[offset:])
 		if match == nil {
@@ -256,6 +265,19 @@ func regexpEnd(src string, start int) int {
 
 const jsWhitespace = " \t\r\n\v\f\u00a0\ufeff\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
+func jsKeyword(prefix, separators string) string {
+	start := strings.LastIndexAny(prefix, jsWhitespace+separators)
+	if start < 0 {
+		return prefix
+	}
+	_, width := utf8.DecodeRuneInString(prefix[start:])
+	start += width
+	if strings.HasSuffix(strings.TrimRight(prefix[:start], jsWhitespace), ".") {
+		return ""
+	}
+	return prefix[start:]
+}
+
 func canStartRegexp(prefix string) bool {
 	prefix = strings.TrimRight(prefix, jsWhitespace)
 	if prefix == "" {
@@ -267,8 +289,7 @@ func canStartRegexp(prefix string) bool {
 	if strings.ContainsAny(prefix[len(prefix)-1:], "([{,:;=!?&|+*%~^<>/-") {
 		return true
 	}
-	start := strings.LastIndexAny(prefix, jsWhitespace+"([{,:;=!?&|+*%~^<>/-") + 1
-	switch prefix[start:] {
+	switch jsKeyword(prefix, "([{,:;=!?&|+*%~^<>/-") {
 	case "return", "throw", "case", "delete", "typeof", "void", "yield", "await", "in", "of", "instanceof":
 		return true
 	}
@@ -277,10 +298,9 @@ func canStartRegexp(prefix string) bool {
 
 func controlHeader(prefix string) bool {
 	prefix = strings.TrimRight(prefix, jsWhitespace)
-	start := strings.LastIndexAny(prefix, jsWhitespace+";{}():") + 1
-	switch prefix[start:] {
+	switch jsKeyword(prefix, ";{}():") {
 	case "if", "while", "for", "with", "switch", "catch":
-		return !strings.HasSuffix(strings.TrimRight(prefix[:start], jsWhitespace), ".")
+		return true
 	}
 	return false
 }
@@ -441,6 +461,25 @@ func TestSourceCommentsEncodedPositions(t *testing.T) {
 		}
 		if got := webComment(src, ".html"); got != want {
 			t.Errorf("%q: got %d want %d", src, got, want)
+		}
+	}
+}
+
+func TestSourceCommentsBoundaries(t *testing.T) {
+	for _, tc := range []struct{ ext, src, marker string }{
+		{".html", `{{define "cell"}}{{/* note */}}{{end}}{{define "cell"}}<td></td>{{end}}`, "{{/*"},
+		{".js", "const ratio = table. return\u00a0/ y; /* note */", "/* note"},
+		{".js", "if (outer)\u00a0if (ok) /[/*]/.test(s);", ""},
+		{".html", "<script>const text = {{`{{/* example */}} ${1 /* note */}`}};</script>", ""},
+		{".html", "<script>const text = {{`}} ${1 /* literal */}`}}; // note</script>", "// note"},
+		{".js", "function f(){\u2028return /[/*]/.test(s)}", ""},
+	} {
+		want := -1
+		if tc.marker != "" {
+			want = strings.Index(tc.src, tc.marker)
+		}
+		if got := webComment(tc.src, tc.ext); got != want {
+			t.Errorf("%q: got %d want %d", tc.src, got, want)
 		}
 	}
 }
