@@ -38,6 +38,25 @@ func TestImportScopes(t *testing.T) {
 	}
 }
 
+func TestProductionImportPatterns(t *testing.T) {
+	files := fstest.MapFS{
+		"ok.go":      {Data: []byte("package demo\nimport (\"net/url\"\n\"dumb-factory/internaltools\")")},
+		"ok_test.go": {Data: []byte("package demo\nimport \"dumb-factory/internal/store\"")},
+	}
+	forbidden := []string{"dumb-factory/internal/...", "net", "os/..."}
+	if err := checkImports(files, ProductionOnly, forbidden...); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, path := range []string{"dumb-factory/internal/new/nested", "net", "os", "os/exec"} {
+		files["bad.go"] = &fstest.MapFile{Data: []byte("package demo\nimport _ \"" + path + "\"")}
+		err := checkImports(files, ProductionOnly, forbidden...)
+		if err == nil || !strings.Contains(err.Error(), "bad.go imports "+path) {
+			t.Errorf("expected violation for %s, got %v", path, err)
+		}
+	}
+}
+
 func TestImportScanErrors(t *testing.T) {
 	files := fstest.MapFS{}
 	if err := checkImports(files, AllFiles, "blocked"); err == nil || !strings.Contains(err.Error(), "no Go files") {
