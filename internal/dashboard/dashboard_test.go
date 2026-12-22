@@ -408,3 +408,22 @@ func TestRenderWriterError(t *testing.T) {
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errors.New("boom") }
+
+func TestDashboardInlineAssets(t *testing.T) {
+	for name, body := range map[string]string{
+		"offline": render(t, Input{}),
+		"live":    liveResponse(t, NewServer(ServerOptions{}), "/"),
+	} {
+		for _, part := range []string{"<style>\n:root", "function localize(root)", "localize(document);"} {
+			if strings.Count(body, part) != 1 {
+				t.Errorf("%s: expected one copy of %q", name, part)
+			}
+		}
+		if name == "live" {
+			_, after, found := strings.Cut(body, "localize(document);")
+			if !found || strings.Count(after, "localize(next);") != 1 {
+				t.Error("expected live refresh to reuse timestamp localization after initial render")
+			}
+		}
+	}
+}
