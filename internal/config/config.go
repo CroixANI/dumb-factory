@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"dumb-factory/internal/atomicfile"
 )
 
 const DefaultConfigPath = "~/.config/dumb-factory/config.json"
@@ -305,6 +307,14 @@ func Load(path string) (*Config, error) {
 }
 
 func Save(path string, cfg *Config) error {
+	return save(path, cfg, os.Rename)
+}
+
+func Create(path string, cfg *Config) error {
+	return save(path, cfg, atomicfile.PublishNew)
+}
+
+func save(path string, cfg *Config, publish func(string, string) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
@@ -312,7 +322,7 @@ func Save(path string, cfg *Config) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, data, 0o600)
+	return atomicfile.Write(path, data, publish)
 }
 
 func RunSetup(path string) (*Config, error) {
@@ -348,7 +358,7 @@ func RunSetup(path string) (*Config, error) {
 		cfg.Slots = n
 	}
 
-	if err := Save(path, &cfg); err != nil {
+	if err := Create(path, &cfg); err != nil {
 		return nil, err
 	}
 	fmt.Printf("Config saved to %s\n", path)

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/atomicfile"
 )
 
 const (
@@ -20,7 +22,7 @@ const (
 	EventsFileName  = "events.jsonl"
 
 	DirPerm  os.FileMode = 0o700
-	FilePerm os.FileMode = 0o600
+	FilePerm os.FileMode = atomicfile.Mode
 
 	runIDTimeLayout = "20060102T150405Z"
 	runIDRandBytes  = 4
@@ -244,38 +246,7 @@ func ValidateRunID(id string) error {
 }
 
 func WriteFileAtomic(path string, data []byte) error {
-	return writeFileAtomic(path, data, os.Rename)
-}
-
-func writeFileAtomic(path string, data []byte, publish func(string, string) error) (err error) {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temporary file for %s: %w", path, err)
-	}
-	tmpName := tmp.Name()
-	defer func() {
-		if err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if err = tmp.Chmod(FilePerm); err != nil {
-		return fmt.Errorf("set permissions on %s: %w", tmpName, err)
-	}
-	if _, err = tmp.Write(data); err != nil {
-		return fmt.Errorf("write %s: %w", tmpName, err)
-	}
-	if err = tmp.Sync(); err != nil {
-		return fmt.Errorf("sync %s: %w", tmpName, err)
-	}
-	if err = tmp.Close(); err != nil {
-		return fmt.Errorf("close %s: %w", tmpName, err)
-	}
-	if err = publish(tmpName, path); err != nil {
-		return fmt.Errorf("publish %s: %w", path, err)
-	}
-	return nil
+	return atomicfile.Write(path, data, os.Rename)
 }
 
 func normalizeOwner(owner string) (string, error) {
