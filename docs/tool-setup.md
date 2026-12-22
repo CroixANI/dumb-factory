@@ -9,7 +9,7 @@ To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see
 
 Ensure the following tools are installed and on `PATH`:
 
-- **Go** 1.21+ (if building from source; Go 1.27 recommended to match CI)
+- **Go** 1.21 or later for source builds. Use Go 1.27 to match the release builds and test suite.
 - **`git`**
 - **`gh` CLI** authenticated (`gh auth status`)
 - **Coder CLI** for the configured provider, authenticated and working in headless mode: `claude` (Claude Code), `agy` (Antigravity) or `codex` (OpenAI Codex CLI)

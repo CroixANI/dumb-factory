@@ -53,8 +53,10 @@ individual delivery tests only for expensive integration scenarios. Avoid
 skipping shared fixtures. The full suite includes the legacy CLI recovery
 flow, extended restart and intervention cases, and real process delays.
 
-The two required checks remain `lint` and `test`. Formatting, lint, five
-cross-builds and cross-platform vet run alongside Linux vet and race tests.
+The two required checks are `lint` and `test`. The `lint` job builds all five
+release targets with `CGO_ENABLED=0` on both Go 1.21.0 and Go 1.27. The
+minimum build sets `GOTOOLCHAIN=local` to prevent automatic upgrades.
+Formatting, lint, vet and tests run on Go 1.27.
 Windows and macOS also run the restricted PATH test on native runners.
 Trigger **CI** manually for all checks with the full suite. Tag and milestone
 releases require that same full workflow before publishing.

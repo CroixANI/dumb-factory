@@ -28,6 +28,21 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
+          go-version: '1.21.0'
+          cache: false
+      - name: Verify release targets build with minimum Go (CGO disabled)
+        env:
+          GOTOOLCHAIN: local
+          GOCACHE: ${{ runner.temp }}/go-build-minimum
+        run: &build-release-targets |
+          # Keep in sync with the five binaries of the release workflow.
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build ./...
+          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build ./...
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build ./...
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build ./...
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
           go-version: '1.27'
           cache-dependency-path: |
             go.mod
@@ -48,13 +63,7 @@ jobs:
 
       # Keep builds in a required check while the race suite runs in parallel.
       - name: Verify release targets build (CGO disabled)
-        run: |
-          # Keep in sync with the five binaries of the release workflow.
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build ./...
-          CGO_ENABLED=0 GOOS=linux   GOARCH=arm64 go build ./...
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=amd64 go build ./...
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build ./...
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./...
+        run: *build-release-targets
       - name: Vet release targets (CGO disabled)
         run: |
           CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go vet ./...
