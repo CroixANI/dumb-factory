@@ -64,7 +64,7 @@ func (s *Store) AppendProviderEvent(e ProviderEvent) error {
 	if err != nil {
 		return fmt.Errorf("encode provider event: %w", err)
 	}
-	if len(line)+1 > MaxProviderEventLineBytes {
+	if len(line) >= MaxProviderEventLineBytes {
 		return fmt.Errorf("provider event exceeds %d bytes", MaxProviderEventLineBytes)
 	}
 	f, err := os.OpenFile(filepath.Join(s.dir, ProviderEventsFileName), os.O_RDWR|os.O_CREATE|os.O_APPEND, FilePerm)
@@ -76,13 +76,7 @@ func (s *Store) AppendProviderEvent(e ProviderEvent) error {
 		_ = f.Close()
 		return fmt.Errorf("inspect provider events: %w", err)
 	}
-	buf := make([]byte, 0, len(line)+2)
-	if torn {
-		buf = append(buf, '\n')
-	}
-	buf = append(buf, line...)
-	buf = append(buf, '\n')
-	if _, err := f.Write(buf); err != nil {
+	if _, err := f.Write(eventLine(line, torn)); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("append provider event: %w", err)
 	}

@@ -99,3 +99,54 @@ func TestAppendEventRejectsOversized(t *testing.T) {
 		}
 	}
 }
+
+func TestEventLineSizeLimits(t *testing.T) {
+	s, _ := openTest(t)
+	r, err := s.StartRun(RunSummary{}, t0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, path string
+		limit      int
+		write      func(string) error
+	}{
+		{"run", filepath.Join(s.runsDir, r.RunID, EventsFileName), MaxEventLineBytes, func(text string) error {
+			return s.AppendEvent(r.RunID, Event{Time: t0, Type: EventProgress, Note: text})
+		}},
+		{"provider", filepath.Join(s.Dir(), ProviderEventsFileName), MaxProviderEventLineBytes, func(text string) error {
+			return s.AppendProviderEvent(ProviderEvent{Time: t0, Kind: "paused", Provider: "claude", Reason: text})
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Measure the encoded overhead, including the final newline and the
+			// generated run ID. Keep the optional text field present in both writes.
+			if err := tc.write("x"); err != nil {
+				t.Fatal(err)
+			}
+			first, err := os.ReadFile(tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			payload := strings.Repeat("x", tc.limit-len(first)+1)
+			const torn = "partial"
+			if err := os.WriteFile(tc.path, []byte(torn), FilePerm); err != nil {
+				t.Fatal(err)
+			}
+			if err := tc.write(payload + "x"); err == nil {
+				t.Fatal("accepted a record one byte over the limit")
+			}
+			if err := tc.write(payload); err != nil {
+				t.Fatalf("exact limit: %v", err)
+			}
+			data, err := os.ReadFile(tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			prefix := torn + "\n"
+			if len(data) != len(prefix)+tc.limit || !strings.HasPrefix(string(data), prefix) || data[len(data)-1] != '\n' {
+				t.Fatalf("unexpected framing or length after torn tail: %d bytes", len(data))
+			}
+		})
+	}
+}

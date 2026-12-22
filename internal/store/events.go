@@ -52,7 +52,7 @@ func (s *Store) AppendEvent(runID string, e Event) error {
 	if err != nil {
 		return fmt.Errorf("encode event for run %s: %w", runID, err)
 	}
-	if len(line)+1 > MaxEventLineBytes {
+	if len(line) >= MaxEventLineBytes {
 		return fmt.Errorf("event for run %s exceeds %d bytes", runID, MaxEventLineBytes)
 	}
 
@@ -66,13 +66,7 @@ func (s *Store) AppendEvent(runID string, e Event) error {
 		_ = f.Close()
 		return fmt.Errorf("inspect events for run %s: %w", runID, err)
 	}
-	buf := make([]byte, 0, len(line)+2)
-	if torn {
-		buf = append(buf, '\n')
-	}
-	buf = append(buf, line...)
-	buf = append(buf, '\n')
-	if _, err := f.Write(buf); err != nil {
+	if _, err := f.Write(eventLine(line, torn)); err != nil {
 		_ = f.Close()
 		return fmt.Errorf("append event for run %s: %w", runID, err)
 	}
@@ -80,6 +74,16 @@ func (s *Store) AppendEvent(runID string, e Event) error {
 		return fmt.Errorf("close events for run %s: %w", runID, err)
 	}
 	return nil
+}
+
+// eventLine frames a bounded JSON payload for one append. The optional
+// leading newline terminates the previous record and belongs to its size.
+func eventLine(line []byte, torn bool) []byte {
+	line = append(line, '\n')
+	if torn {
+		return append([]byte{'\n'}, line...)
+	}
+	return line
 }
 
 // endsWithoutNewline reports whether a non-empty file lacks a final newline.
