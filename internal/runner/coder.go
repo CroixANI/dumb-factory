@@ -19,14 +19,6 @@ const HeartbeatInterval = 30 * time.Second
 
 const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
 
-const coderProperties = `"properties":{"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}}`
-
-const coderJSONSchema = `{"type":"object",` + coderProperties + `,"required":["status","prUrl","summary"]}`
-
-const coderStrictJSONSchema = `{"type":"object","additionalProperties":false,` + coderProperties + `,"required":["status","prUrl","branch","prTitle","prBody","summary"]}`
-
-const editSchema = `{"type":"object","additionalProperties":false,"properties":{"files":{"type":"array","items":{"type":"string"}},"status":{"type":"string","enum":["success","failed"]},"prUrl":{"type":["string","null"]},"branch":{"type":["string","null"]},"prTitle":{"type":["string","null"]},"prBody":{"type":["string","null"]},"summary":{"type":"string"}},"required":["files","status","prUrl","branch","prTitle","prBody","summary"]}`
-
 type CoderResult struct {
 	Status     string  `json:"status"`
 	PRUrl      *string `json:"prUrl"`
