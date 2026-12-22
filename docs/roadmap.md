@@ -21,7 +21,7 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.15 | Planned | Trace agent work and compare instruction versions. |
 | 0.1.0 | Planned | Define workflows with agent roles, automated steps and human approval gates. |
 | 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. |
-| 0.2.0 | Planned | Update the factory with release verification and a configurable waiting period. |
+| 0.2.0 | Planned | See available releases in the dashboard and install manually with SHA-256 verification. |
 <!-- public-roadmap:end -->
 
 The website can extract the table between the public-roadmap markers at build time from a pinned revision of this file. Keep the three columns stable. Localize by target and link back here. Update the table and technical plan in the same PR when priorities change. Promote a target to Released only after tagging it.
@@ -147,12 +147,12 @@ First aggregate cost and delivery time by issue, feature and release. Separate A
 - Update guides and examples in the same PR as behavior changes. Check the site build and links in CI.
 - At public launch, configure GitHub Pages for the registered domain `dumbfactory.dev`. Verify DNS and HTTPS before sharing the site.
 
-### `release/0.2.0` — Self-Update with Release Soaking *(Idea 7)*
+### `release/0.2.0` — Dashboard Update Notices and Manual Installation *(Idea 7)*
 - **OpenSpec:** [openspec/changes/self-update-soaking/](../openspec/changes/self-update-soaking/proposal.md)
 - **Scope:**
-  - Build-time `Version` injection (`--version`), SemVer Major-version breaking-change guard, and `SHA256SUMS.txt` cryptographic verification.
-  - Channels: `manual` (default), `latest`, and `stable` (`soak_days: 30` with hotfix-cycle detection) for unattended headless servers.
-  - `dumb-factory update [--check]` subcommand and idle-only periodic checks.
+  - Show the running version, eligible version and GitHub release link in the static and live dashboards. Idle checks and `dumb-factory update --check` only report availability.
+  - Keep `--version`, same-major release selection and optional stable release soaking (30 days by default, with hotfix detection).
+  - Only an explicit `dumb-factory update` downloads and installs a binary after SHA-256 verification. Operators restart manually. No supervisor is required.
 
 ---
 

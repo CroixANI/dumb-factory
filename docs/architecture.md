@@ -366,4 +366,4 @@ On a restart, the store marks unfinished runs interrupted. Historical telemetry 
 
 ## Planned Extension Points (v2)
 
-See the [roadmap](roadmap.md#planned-release-order) and the [Open Factory Spec integration design](open-factory-spec.md). Main uses disposable worktrees and built-in delivery flows. Persistent slots, embedded skills, configurable blueprints and self-update are tracked as separate changes.
+See the [roadmap](roadmap.md#planned-release-order) and the [Open Factory Spec integration design](open-factory-spec.md). Main uses disposable worktrees and built-in delivery flows. Persistent slots, embedded skills, configurable blueprints and dashboard release notices with manual updates are tracked as separate changes.

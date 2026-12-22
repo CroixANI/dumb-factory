@@ -2,47 +2,52 @@
 
 ## Purpose
 
-Defines safe, SHA-256-verified self-update delivery for headless `dumb-factory` deployments with Major-version breaking-change protection and configurable `manual`, `latest`, and `stable` (release-soaking) update channels.
+Define read-only release notifications and checksum-verified installation under operator control.
 
 ## ADDED Requirements
 
-### Requirement: SemVer eligibility and Major-version breaking-change guard
-The system SHALL embed its semantic version at build time (`--version`) and SHALL never automatically upgrade across a Major version boundary (`X.*.*` -> `(X+1).*.*`) or install prerelease versions automatically.
+### Requirement: Compatible release selection
+The factory SHALL expose its build version via `--version` and select only newer, published, non-prerelease versions within the same SemVer major for notices and installation. It SHALL support `update.channel` values `manual` (default), `latest` and `stable`.
 
-#### Scenario: Compatible minor/patch update selected
-- **WHEN** the running binary is `1.2.0` and release `1.3.1` is published
-- **THEN** the updater considers `1.3.1` eligible under compatible update channels
+#### Scenario: Newest compatible release
+- **WHEN** a factory running 1.2.0 checks the default or latest channel with releases 1.3.1, 1.4.0-rc.1 and 2.0.0
+- **THEN** it selects 1.3.1
 
-#### Scenario: Breaking Major version update is blocked from auto-install
-- **WHEN** the running binary is `1.3.1` and release `2.0.0` is published
-- **THEN** the updater logs a notice that a breaking Major release `2.0.0` is available and refuses to auto-install it
+#### Scenario: Stable release waiting period
+- **WHEN** the stable channel uses the default 30-day `soak_days` and 1.3.0 is 10 days old while 1.2.4 is 45 days old with no later patch
+- **THEN** a factory running 1.2.0 selects 1.2.4
 
-#### Scenario: Pre-release versions are ignored by automatic updates
-- **WHEN** release `1.4.0-rc.1` is published
-- **THEN** automatic update selection skips `1.4.0-rc.1`
+#### Scenario: Recent hotfix
+- **WHEN** 1.2.5 was published yesterday under that stable policy
+- **THEN** the selector withholds the 1.2 line until the waiting period passes
 
-### Requirement: Update channels and release soaking (`stable`)
-The system SHALL support `update.channel` values `"manual"` (default), `"latest"`, and `"stable"` (with configurable `update.soak_days`, default `30`).
+### Requirement: Read-only release notices
+The factory SHALL check release metadata periodically when idle, at most once per `update.check_interval_hours` (default 24). For every channel, background checks and `dumb-factory update --check` SHALL NOT download release assets, modify the executable, stop or restart the factory, or require a supervisor.
 
-#### Scenario: Manual channel notifies without modifying binary
-- **WHEN** `update.channel` is `"manual"` (or omitted) and a newer compatible release exists
-- **THEN** periodic checks log that an update is available and do not download or replace the binary
+#### Scenario: Eligible release found
+- **WHEN** a background check finds an eligible release
+- **THEN** the static and live dashboards show the running version, candidate version and GitHub release link without an installation control
+- **AND** the factory logs availability and continues processing work
 
-#### Scenario: Stable channel enforces soaking age without recent hotfixes
-- **WHEN** `update.channel` is `"stable"` with `soak_days: 30` and release `1.3.0` was published 10 days ago while `1.2.4` was published 45 days ago (and no `1.2.5` hotfix followed `1.2.4`)
-- **THEN** the updater skips unsoaked `1.3.0` and selects soaked `1.2.4` (or does nothing if already on `1.2.4`)
+#### Scenario: No update remains
+- **WHEN** a successful check finds no eligible release
+- **THEN** both dashboards clear any previous update notice
 
-#### Scenario: Latest channel selects newest compatible non-prerelease
-- **WHEN** `update.channel` is `"latest"` and `1.3.0` was published today
-- **THEN** the updater selects `1.3.0` immediately
+#### Scenario: Metadata unavailable
+- **WHEN** a periodic request fails
+- **THEN** the factory reports the failure and continues normal dispatch
 
-### Requirement: Cryptographic SHA-256 verification and atomic idle-only install
-The system SHALL verify the downloaded binary against the release's `SHA256SUMS.txt` before replacing the executable and SHALL perform automatic updates only when zero worker slots are active.
+#### Scenario: Explicit check
+- **WHEN** the operator runs `dumb-factory update --check`
+- **THEN** the CLI reports the selection result without installing anything
 
-#### Scenario: Checksum mismatch aborts update cleanly
-- **WHEN** the SHA-256 digest of the downloaded binary does not match the entry in `SHA256SUMS.txt`
-- **THEN** the updater deletes the temporary download, returns an error, and leaves the existing executable untouched
+### Requirement: Manual verified installation
+Only an explicit `dumb-factory update` SHALL install an eligible binary. The command SHALL verify the platform asset against the matching entry in `SHA256SUMS.txt` before replacement and leave startup to the operator.
 
-#### Scenario: Idle-only automatic replacement
-- **WHEN** a periodic update check finds an eligible release while worker slots are busy
-- **THEN** the updater defers installation until `len(active) == 0`, atomically replaces the binary on disk, and exits cleanly (or logs restart instructions) so no in-flight worktree or coder subprocess is interrupted
+#### Scenario: Verified installation
+- **WHEN** the operator runs the installation command and the checksum matches
+- **THEN** the command replaces the executable atomically and reports the installed version and manual startup instructions without launching the factory
+
+#### Scenario: Missing or mismatched checksum
+- **WHEN** the expected checksum is missing or differs from the computed SHA-256 digest
+- **THEN** the command removes temporary downloads, returns an error and leaves the installed executable untouched
