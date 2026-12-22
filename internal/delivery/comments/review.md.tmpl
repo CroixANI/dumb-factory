@@ -1,0 +1,15 @@
+## Automated review — round {{.Round}}/{{.MaxRounds}}
+
+**Reviewer:** {{.Reviewer}}
+{{with .HeadSHA}}**Reviewed commit:** `{{.}}`
+{{end}}**Verdict:** {{.Verdict}}
+{{with .Summary}}
+### Summary
+
+{{.}}
+{{end}}
+{{if .Findings}}### Findings ({{len .Findings}})
+
+{{range .Findings}}- **{{.Severity}}** `{{.Location}}` — {{.Text}}
+{{end}}{{else}}_No findings._
+{{end -}}
