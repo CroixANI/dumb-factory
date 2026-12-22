@@ -1478,7 +1478,7 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 	t.Setenv("PATH", dir)
 	const response = `[{
 		"number":42,"html_url":"https://github.com/o/r/pull/42","state":"open",
-		"head":{"ref":"spec/archive-milestone-2"%s},
+		"head":{"ref":"spec/archive-milestone-2","sha":"36937dff7621c60412573fafa268f39a5cb2c7da"%s},
 		"base":{"ref":"main","repo":{"full_name":"o/r"}},
 		"milestone":{"number":%d}
 	}]`
@@ -1493,6 +1493,14 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 		{
 			name:      "deleted head after incomplete response",
 			responses: []string{"[]", fmt.Sprintf(response, "", 2), fmt.Sprintf(response, `,"repo":null`, 2)},
+		},
+		{
+			name: "invalid head path before confirmed mismatch",
+			responses: []string{
+				"[]",
+				fmt.Sprintf(response, `,"repo":{"full_name":"../r"}`, 2),
+				fmt.Sprintf(response, `,"repo":{"full_name":"o/r"}`, 4),
+			},
 		},
 	}
 	for _, tt := range tests {

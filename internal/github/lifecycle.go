@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"dumb-factory/internal/repoid"
 )
 
 const ReleaseMilestonePrefix = "release/"
@@ -206,7 +208,6 @@ func ParseArchiveBranch(branch string) int {
 	return number
 }
 
-var archiveRepoFullName = regexp.MustCompile(`^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
 var archiveHeadSHA = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 type ArchivePR struct {
@@ -220,6 +221,17 @@ type ArchivePR struct {
 
 var ErrArchivePRIdentity = errors.New("archive pull request identity conflict")
 
+func archiveRepoName(raw json.RawMessage) (string, bool) {
+	var repo struct {
+		FullName string `json:"full_name"`
+	}
+	if err := json.Unmarshal(raw, &repo); err != nil {
+		return "", false
+	}
+	_, _, err := repoid.ParsePath(repo.FullName)
+	return repo.FullName, err == nil
+}
+
 func (c *Client) FindOpenArchivePR(ctx context.Context, owner, repo string, milestoneNumber int) (ArchivePR, error) {
 	if milestoneNumber <= 0 {
 		return ArchivePR{}, fmt.Errorf("invalid archive milestone number %d", milestoneNumber)
@@ -232,9 +244,6 @@ func (c *Client) FindOpenArchivePR(ctx context.Context, owner, repo string, mile
 		Ref  string          `json:"ref"`
 		SHA  string          `json:"sha"`
 		Repo json.RawMessage `json:"repo"`
-	}
-	type repoIdentity struct {
-		FullName string `json:"full_name"`
 	}
 	prs, err := restList[struct {
 		Number    int             `json:"number"`
@@ -260,12 +269,12 @@ func (c *Client) FindOpenArchivePR(ctx context.Context, owner, repo string, mile
 		if string(pr.Head.Repo) == "null" {
 			return ArchivePR{}, fmt.Errorf("archive PR #%d for %s: head repository was deleted: %w", pr.Number, branch, ErrArchivePRIdentity)
 		}
-		var headRepo repoIdentity
-		if err := json.Unmarshal(pr.Head.Repo, &headRepo); err != nil || !archiveRepoFullName.MatchString(headRepo.FullName) {
+		headRepo, headRepoKnown := archiveRepoName(pr.Head.Repo)
+		if !headRepoKnown {
 			incomplete = fmt.Errorf("archive PR #%d for %s: missing or invalid head repository: %w", pr.Number, branch, ErrIncomplete)
 			continue
 		}
-		if !strings.EqualFold(headRepo.FullName, repository) {
+		if !strings.EqualFold(headRepo, repository) {
 			continue
 		}
 
@@ -273,8 +282,7 @@ func (c *Client) FindOpenArchivePR(ctx context.Context, owner, repo string, mile
 			Number int `json:"number"`
 		}
 		milestoneErr := json.Unmarshal(pr.Milestone, &milestone)
-		var baseRepo repoIdentity
-		baseRepoKnown := json.Unmarshal(pr.Base.Repo, &baseRepo) == nil && archiveRepoFullName.MatchString(baseRepo.FullName)
+		baseRepo, baseRepoKnown := archiveRepoName(pr.Base.Repo)
 		urlRepo, hasPullPath := strings.CutSuffix(pr.HTMLURL, "/pull/"+strconv.Itoa(pr.Number))
 		urlMatches := hasPullPath && strings.EqualFold(urlRepo, "https://github.com/"+repository)
 		var problem string
@@ -284,7 +292,7 @@ func (c *Client) FindOpenArchivePR(ctx context.Context, owner, repo string, mile
 			problem = "expected open state"
 		case pr.Base.Ref != "" && pr.Base.Ref != "main":
 			problem = "expected main base"
-		case baseRepoKnown && !strings.EqualFold(baseRepo.FullName, repository):
+		case baseRepoKnown && !strings.EqualFold(baseRepo, repository):
 			problem = "unexpected base repository"
 		case string(pr.Milestone) == "null":
 			problem = fmt.Sprintf("expected milestone #%d, PR has no milestone", milestoneNumber)

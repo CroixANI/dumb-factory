@@ -253,6 +253,38 @@ func archivePRFixture(number int) map[string]any {
 	}
 }
 
+func TestFindOpenArchivePRRepositoryPaths(t *testing.T) {
+	const repository = "Org/.GitHub"
+	const prURL = "https://github.com/" + repository + "/pull/42"
+	lookup := func(t *testing.T, head, base string) (ArchivePR, error) {
+		t.Helper()
+		pr := archivePRFixture(42)
+		pr["html_url"] = prURL
+		pr["head"].(map[string]any)["repo"] = map[string]any{"full_name": head}
+		pr["base"].(map[string]any)["repo"] = map[string]any{"full_name": base}
+		raw, err := json.Marshal([]any{pr})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gh, _ := stubGH(t, string(raw), nil)
+		return gh.FindOpenArchivePR(context.Background(), "org", ".github", 3)
+	}
+
+	if got, err := lookup(t, repository, repository); err != nil || got.URL != prURL {
+		t.Fatalf("mixed-case repository: got %+v, %v, want %s", got, err, prURL)
+	}
+	for _, invalid := range []string{"./.github", "../.github", "org/.", "org/.."} {
+		t.Run(invalid, func(t *testing.T) {
+			if got, err := lookup(t, invalid, repository); got != (ArchivePR{}) || !errors.Is(err, ErrIncomplete) {
+				t.Errorf("head %q: got %+v, %v, want incomplete lookup", invalid, got, err)
+			}
+			if got, err := lookup(t, repository, invalid); got != (ArchivePR{}) || !errors.Is(err, ErrIncomplete) {
+				t.Errorf("base %q: got %+v, %v, want incomplete lookup", invalid, got, err)
+			}
+		})
+	}
+}
+
 func TestFindOpenArchivePRIdentity(t *testing.T) {
 	withRepo := func(ref string, repo any) map[string]any {
 		return map[string]any{"ref": ref, "repo": repo}
@@ -283,6 +315,14 @@ func TestFindOpenArchivePRIdentity(t *testing.T) {
 		{name: "missing base repo name", override: map[string]any{"base": withRepo("main", map[string]any{"id": 6271})}, wantErr: ErrIncomplete},
 		{name: "wrong base repo", override: map[string]any{"base": withRepo("main", map[string]any{"full_name": "fork/r"})}, wantErr: ErrArchivePRIdentity},
 		{name: "wrong milestone", override: map[string]any{"milestone": map[string]any{"number": 4}}, wantErr: ErrArchivePRIdentity},
+		{
+			name: "wrong milestone with invalid base repo",
+			override: map[string]any{
+				"base":      withRepo("main", map[string]any{"full_name": "o/.."}),
+				"milestone": map[string]any{"number": 4},
+			},
+			wantErr: ErrArchivePRIdentity,
+		},
 		{name: "no milestone", override: map[string]any{"milestone": nil}, wantErr: ErrArchivePRIdentity},
 		{name: "milestone number missing", override: map[string]any{"milestone": map[string]any{"title": "release/0.0.3"}}, wantErr: ErrIncomplete},
 		{name: "closed", override: map[string]any{"state": "closed"}, wantErr: ErrArchivePRIdentity},
