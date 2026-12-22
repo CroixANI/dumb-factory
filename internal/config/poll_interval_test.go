@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"math"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -34,7 +36,16 @@ func TestValidPollInterval(t *testing.T) {
 func TestRunSetupRejectsNonPositivePollInterval(t *testing.T) {
 	for _, raw := range []string{"0", "-1"} {
 		t.Run(raw, func(t *testing.T) {
-			checkSetupFailure(t, strings.NewReader("o/r\nclaude\nskill.md\n\n"+raw+"\n\n"), nil)
+			path := filepath.Join(t.TempDir(), "config.json")
+			input := strings.NewReader("o/r\nclaude\nskill.md\n\n" + raw + "\n\n")
+			cfg, err := runSetup(path, input)
+			want := "invalid poll interval " + strconv.Quote(raw)
+			if cfg != nil || err == nil || err.Error() != want {
+				t.Errorf("runSetup = (%+v, %v), want nil config and %q", cfg, err, want)
+			}
+			if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("stat after rejected poll interval = %v, want no config file", err)
+			}
 		})
 	}
 }
