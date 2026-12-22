@@ -1,12 +1,16 @@
 package store
 
 import (
+	_ "embed"
 	"encoding/json"
 	"math"
 	"strings"
 	"testing"
 	"time"
 )
+
+//go:embed testdata/codex-breakdown.golden
+var codexBreakdownOutput string
 
 func findKey(t *testing.T, list []KeyUsage, key string) Usage {
 	t.Helper()
@@ -191,7 +195,7 @@ func TestAggregatesDistinguishZeroAfterRestart(t *testing.T) {
 		t.Errorf("aggregates after restart:\n%s\nwant\n%s", got, want)
 	}
 	data := jsonString(t, after.ByProvider)
-	if !strings.Contains(data, `"key":"codex","usage":{"steps":1,"duration_ms":3000,"avg_duration_ms":3000,"input_tokens":{"total":50,"measured":1,"eligible":1},"output_tokens":{"total":null,"measured":0,"eligible":1},"cost_usd":{"total":null,"measured":0,"eligible":1}}`) {
+	if !strings.Contains(data, codexBreakdownOutput) {
 		t.Errorf("codex breakdown lost unknown totals: %s", data)
 	}
 	if !strings.Contains(data, `"cost_usd":{"total":0,"measured":1,"eligible":2}`) {

@@ -1,0 +1,16 @@
+{
+			"type": "result",
+			"subtype": "success",
+			"is_error": false,
+			"duration_ms": 12345,
+			"num_turns": 7,
+			"total_cost_usd": 0.42,
+			"session_id": "sess-123",
+			"result": "Done",
+			"structured_output": {
+				"status": "success",
+				"prUrl": "https://github.com/CroixANI/dumb-factory/pull/10",
+				"branch": "feat/issue-5-logs",
+				"summary": "Added structured logging"
+			}
+		}

@@ -1,6 +1,7 @@
 package runner
 
 import (
+	_ "embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -12,6 +13,27 @@ import (
 
 	"dumb-factory/internal/testcmd"
 )
+
+//go:embed testdata/coder-success.json
+var coderWithMetricsJSON string
+
+//go:embed testdata/reviewer-success.json
+var reviewerSuccessJSON string
+
+//go:embed testdata/quoted-limit.jsonl
+var quotedLimitJSONL string
+
+//go:embed testdata/truncated-review.jsonl
+var truncatedReviewJSONL string
+
+//go:embed testdata/agy-success.json
+var agySuccessJSON string
+
+//go:embed testdata/agy-review.jsonl
+var agyReviewJSONL string
+
+//go:embed testdata/agy-coder.jsonl
+var agyCoderJSONL string
 
 func TestMain(m *testing.M) {
 	testcmd.Dispatch(runFixture)
@@ -114,16 +136,14 @@ func runFixture(c testcmd.Command) int {
 		writeLargeStreams(c)
 	case "coder-log":
 		fmt.Fprintln(os.Stderr, "stderr diagnostic line")
-		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"duration_ms":50,"num_turns":2,"total_cost_usd":0.01,"session_id":"s1","structured_output":{"status":"success","prUrl":"https://github.com/o/r/pull/42","branch":"feat/test","summary":"all good"}}`)
+		fmt.Println(coderWithMetricsJSON)
 	case "reviewer-log":
 		fmt.Fprintln(os.Stderr, "reviewer stderr:", strings.TrimRight(input, "\n"))
-		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"duration_ms":70,"num_turns":3,"total_cost_usd":0.02,"session_id":"r1","structured_output":{"verdict":"approve","summary":"looks good","comments":[{"file":"main.go","line":1,"severity":"suggestion","comment":"nit"}]}}`)
+		fmt.Println(reviewerSuccessJSON)
 	case "quoted-limit":
-		fmt.Println(`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 12:20am (Europe/Warsaw)"}]}}
-{"type":"result","subtype":"success","is_error":false,"result":"You've hit your limit · resets 3pm (UTC)","structured_output":{"status":"success","prUrl":null,"summary":"documented the limit message"}}`)
+		fmt.Println(quotedLimitJSONL)
 	case "malformed-review":
-		fmt.Println(`{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"marker-progress"}]}}
-{"type":"result","is_error":false,"structured_output":{"verdict":"approve"`)
+		fmt.Println(truncatedReviewJSONL)
 	default:
 		panic(c.Mode)
 	}
@@ -186,17 +206,14 @@ func runAgyFixture(c testcmd.Command, input string) int {
 			}
 		}
 		fmt.Fprintln(os.Stderr, "agy stderr chatter")
-		fmt.Println(`{"status":"success","type":"result","subtype":"success","is_error":false,"num_turns":4,"structured_output":{"status":"success","prUrl":null,"branch":"feat/issue-7-x","summary":"implemented"}}`)
+		fmt.Println(agySuccessJSON)
 	default:
 		testcmd.Write("args", strings.Join(c.Args, "\n")+"\n")
 		testcmd.Write("input", input)
 		if c.Mode == "agy-stream-review" {
-			fmt.Println(`{"event":"init"}
-{"event":"message","verdict":"request_changes"}
-{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}`)
+			fmt.Println(agyReviewJSONL)
 		} else {
-			fmt.Println(`{"event":"init"}
-{"event":"result","result":{"status":"SUCCESS","usage":{"output_tokens":5},"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}}`)
+			fmt.Println(agyCoderJSONL)
 		}
 	}
 	return 0

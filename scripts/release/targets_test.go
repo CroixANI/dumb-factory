@@ -1,29 +1,24 @@
 package main
 
 import (
+	_ "embed"
 	"strings"
 	"testing"
 )
 
+//go:embed testdata/ci-targets.golden
+var ciTargetsOutput string
+
+//go:embed testdata/binary-targets.golden
+var binaryTargetsOutput string
+
 func TestTargetLists(t *testing.T) {
-	const ci = `linux amd64
-linux arm64
-darwin arm64
-darwin amd64
-windows amd64
-`
-	const binaries = `linux amd64 dumb-factory-1.2.3-rc.1-linux-amd64
-linux arm64 dumb-factory-1.2.3-rc.1-linux-arm64
-darwin arm64 dumb-factory-1.2.3-rc.1-darwin-arm64
-darwin amd64 dumb-factory-1.2.3-rc.1-darwin-amd64
-windows amd64 dumb-factory-1.2.3-rc.1-windows-amd64.exe
-`
 	for _, tt := range []struct {
 		args []string
 		want string
 	}{
-		{[]string{"targets"}, ci},
-		{[]string{"targets", "1.2.3-rc.1"}, binaries},
+		{[]string{"targets"}, ciTargetsOutput},
+		{[]string{"targets", "1.2.3-rc.1"}, binaryTargetsOutput},
 	} {
 		var out strings.Builder
 		if err := writeTargets(&out, tt.args); err != nil {

@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"log/slog"
 	"os"
@@ -11,6 +12,9 @@ import (
 
 	"dumb-factory/internal/testcmd"
 )
+
+//go:embed testdata/review-changes.json
+var reviewChangesJSON string
 
 func TestReviewerEffectiveProvider(t *testing.T) {
 	cases := []struct {
@@ -180,8 +184,7 @@ func TestReviewerBuildInvocationUnsupported(t *testing.T) {
 
 func TestParseReviewOutput(t *testing.T) {
 	t.Run("envelope with structured_output", func(t *testing.T) {
-		raw := `{"type":"result","subtype":"success","is_error":false,"duration_ms":900,"num_turns":4,"total_cost_usd":0.12,"session_id":"rs-1",
-			"structured_output":{"verdict":"request_changes","summary":"missing test","comments":[{"file":"a.go","line":12,"severity":"major","comment":"add test"}]}}`
+		raw := reviewChangesJSON
 		res, err := ParseReviewOutput([]byte(raw))
 		if err != nil {
 			t.Fatalf("ParseReviewOutput: %v", err)

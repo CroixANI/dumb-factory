@@ -1,0 +1,3 @@
+{"event":"init"}
+{"event":"message","verdict":"request_changes"}
+{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}

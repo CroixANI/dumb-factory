@@ -1,0 +1,5 @@
+[
+		  {"number": 3, "state": "open", "body": null, "labels": [{"name": "bug"}], "milestone": {"title": "release/0.0.5"}},
+		  {"number": 2, "state": "open", "pull_request": {"url": "x"}},
+		  {"number": 1, "state": "closed", "pull_request": null}
+		]

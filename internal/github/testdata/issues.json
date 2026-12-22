@@ -1,0 +1,7 @@
+[
+  {"number": 5, "title": "five", "body": "", "state": "OPEN", "labels": []},
+  {"number": 1, "title": "feature", "body": "", "state": "OPEN", "labels": [{"name": "type:feature"}]},
+  {"number": 3, "title": "three", "body": "Blocked by #2", "state": "OPEN", "labels": []},
+  {"number": 2, "title": "two", "body": "", "state": "OPEN", "labels": [], "milestone": {"title": "release/0.0.2"}},
+  {"number": 4, "title": "four", "body": "Blocked by #99", "state": "OPEN", "labels": []}
+]

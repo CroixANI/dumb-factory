@@ -2,30 +2,25 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
+//go:embed testdata/coder-structured.json
+var coderStructuredJSON string
+
+//go:embed testdata/coder-result-text.json
+var coderResultTextJSON string
+
+//go:embed testdata/coder-pr-metadata.json
+var coderPRMetadataJSON string
+
 func TestParseCoderOutput(t *testing.T) {
 	t.Run("claude json envelope with structured_output", func(t *testing.T) {
-		raw := `{
-			"type": "result",
-			"subtype": "success",
-			"is_error": false,
-			"duration_ms": 12345,
-			"num_turns": 7,
-			"total_cost_usd": 0.42,
-			"session_id": "sess-123",
-			"result": "Done",
-			"structured_output": {
-				"status": "success",
-				"prUrl": "https://github.com/CroixANI/dumb-factory/pull/10",
-				"branch": "feat/issue-5-logs",
-				"summary": "Added structured logging"
-			}
-		}`
+		raw := coderStructuredJSON
 		res, err := ParseCoderOutput([]byte(raw))
 		if err != nil {
 			t.Fatalf("ParseCoderOutput() unexpected error: %v", err)
@@ -56,13 +51,7 @@ func TestParseCoderOutput(t *testing.T) {
 	})
 
 	t.Run("claude envelope with JSON inside result text", func(t *testing.T) {
-		raw := `{
-			"type": "result",
-			"subtype": "success",
-			"is_error": false,
-			"num_turns": 3,
-			"result": "Completed.\n{\"status\":\"success\",\"prUrl\":\"https://github.com/o/r/pull/1\",\"branch\":\"fix/1\",\"summary\":\"ok\"}"
-		}`
+		raw := coderResultTextJSON
 		res, err := ParseCoderOutput([]byte(raw))
 		if err != nil {
 			t.Fatalf("ParseCoderOutput() unexpected error: %v", err)
@@ -194,20 +183,7 @@ func hasFlag(args []string, flag string) bool {
 }
 
 func TestParseCoderOutputWithPRTitleAndBody(t *testing.T) {
-	raw := `{
-		"type": "result",
-		"subtype": "success",
-		"is_error": false,
-		"num_turns": 5,
-		"structured_output": {
-			"status": "success",
-			"prUrl": null,
-			"branch": "feat/issue-11-worktree",
-			"prTitle": "feat: add internal/git worktree manager",
-			"prBody": "## Summary\nImplemented worktrees.\n\nCloses #11",
-			"summary": "Committed cleanly on feat/issue-11-worktree"
-		}
-	}`
+	raw := coderPRMetadataJSON
 	res, err := ParseCoderOutput([]byte(raw))
 	if err != nil {
 		t.Fatalf("ParseCoderOutput() error: %v", err)

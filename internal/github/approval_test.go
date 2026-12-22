@@ -2,12 +2,16 @@ package github
 
 import (
 	"context"
+	_ "embed"
 	"strings"
 	"testing"
 )
 
+//go:embed testdata/launch-approval.json
+var launchApprovalJSON string
+
 func TestLaunchApproval(t *testing.T) {
-	const response = `{"data":{"viewer":{"login":"maintainer"},"repository":{"nameWithOwner":"o/r","visibility":"PUBLIC","viewerPermission":"WRITE","issue":{"number":7,"state":"OPEN","title":"task","body":"details","lastEditedAt":null,"labels":{"nodes":[{"name":"agent:ready"}],"pageInfo":{"hasNextPage":false}},"timelineItems":{"nodes":[{"__typename":"LabeledEvent","createdAt":"2026-01-02T00:00:00Z","actor":{"login":"maintainer"},"label":{"name":"agent:ready"}}]}}}}}`
+	response := launchApprovalJSON
 	for _, tc := range []struct {
 		name, from, to string
 		allow          bool

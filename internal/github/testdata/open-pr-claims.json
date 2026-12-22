@@ -1,0 +1,14 @@
+[
+  {"number": 21, "url": "https://github.com/o/r/pull/21", "body": "", "headRefName": "feature-x",
+   "closingIssuesReferences": [{"number": 7}, {"number": 8}]},
+  {"number": 22, "url": "https://github.com/o/r/pull/22", "body": "Some text\nCloses #10\nfixes #11 and RESOLVES #12\nresolved: #13", "headRefName": "misc",
+   "closingIssuesReferences": []},
+  {"number": 23, "url": "https://github.com/o/r/pull/23", "body": "Refs #30, mentions issue 31", "headRefName": "feat/issue-100-slug",
+   "closingIssuesReferences": null},
+  {"number": 24, "url": "https://github.com/o/r/pull/24", "body": "", "headRefName": "fix/Issue-42",
+   "closingIssuesReferences": []},
+  {"number": 25, "url": "https://github.com/o/r/pull/25", "body": "", "headRefName": "tissue-50-x",
+   "closingIssuesReferences": []},
+  {"number": 20, "url": "https://github.com/o/r/pull/20", "body": "Closes #7", "headRefName": "x",
+   "closingIssuesReferences": []}
+]

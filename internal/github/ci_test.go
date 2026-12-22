@@ -2,13 +2,17 @@ package github
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 	"testing"
 )
 
+//go:embed testdata/failed-run.json
+var failedRunJSON string
+
 func TestFailedCI(t *testing.T) {
-	const run = `{"id":7,"run_attempt":2,"workflow_id":4,"head_sha":"abc","head_branch":"work","head_repository":{"full_name":"o/r"},"event":"pull_request","pull_requests":[{"number":9}],"status":"completed","conclusion":"failure"}`
+	run := failedRunJSON
 	s := PRSnapshot{Number: 9, HeadSHA: "abc", HeadRefName: "work"}
 	for _, tc := range []struct {
 		name, runs    string

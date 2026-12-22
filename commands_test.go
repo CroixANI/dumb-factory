@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,6 +13,11 @@ import (
 )
 
 var interruptStartupGroup func(int) error
+
+//go:embed testdata/*.tmpl
+var responseFiles embed.FS
+
+var renderResponse = testcmd.ParseResponses(responseFiles)
 
 func runCLICommand(c testcmd.Command) int {
 	events := os.Getenv("EVENTS")
@@ -237,7 +243,7 @@ func onceGitHub(c testcmd.Command) int {
 				actor = "other"
 			}
 			testcmd.Append(events+".grant", "checked\n")
-			fmt.Printf(`{"data":{"viewer":{"login":"owner"},"repository":{"nameWithOwner":"o/r","visibility":"PUBLIC","viewerPermission":"ADMIN","issue":{"number":1,"title":"task","body":"","state":"OPEN","lastEditedAt":null,"labels":{"nodes":[{"name":"agent:ready"}],"pageInfo":{"hasNextPage":false}},"timelineItems":{"nodes":[{"__typename":"LabeledEvent","actor":{"login":"%s"},"label":{"name":"agent:ready"},"createdAt":"2026-01-02T00:00:00Z"}]}}}}}`+"\n", actor)
+			fmt.Println(renderResponse("launch-approval.json", map[string]any{"Actor": actor}))
 			return 0
 		case strings.HasPrefix(args, "api repos/o/r/issues?"):
 			if batch == "unlabelled" {
@@ -256,7 +262,7 @@ func onceGitHub(c testcmd.Command) int {
 				number = n
 			}
 		}
-		fmt.Printf(`{"data":{"repository":{"visibility":"PRIVATE","nameWithOwner":"o/r","issue":{"number":%s,"state":"OPEN","timelineItems":{"totalCount":0},"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`+"\n", number)
+		fmt.Println(renderResponse("private-issue.json", map[string]any{"Number": number}))
 	case strings.HasPrefix(args, "api repos/o/r/pulls?"):
 		path := os.Getenv("WORKTREE")
 		live := false

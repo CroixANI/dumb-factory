@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"testing"
 )
+
+//go:embed testdata/issues-with-pulls.json
+var issuesWithPullsJSON string
 
 func routeGH(t *testing.T, route func(args []string) (string, error)) (*Client, *[][]string) {
 	t.Helper()
@@ -211,11 +215,7 @@ func TestRestListStopsOnCancellation(t *testing.T) {
 
 func TestListRepoIssuesSkipsPullRequests(t *testing.T) {
 	gh, _ := routeGH(t, func([]string) (string, error) {
-		return `[
-		  {"number": 3, "state": "open", "body": null, "labels": [{"name": "bug"}], "milestone": {"title": "release/0.0.5"}},
-		  {"number": 2, "state": "open", "pull_request": {"url": "x"}},
-		  {"number": 1, "state": "closed", "pull_request": null}
-		]`, nil
+		return issuesWithPullsJSON, nil
 	})
 	got, err := gh.ListAllIssues(context.Background(), "o", "r")
 	if err != nil {

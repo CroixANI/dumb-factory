@@ -1,0 +1,3 @@
+{"event":"tool_call","tool":{"name":"read_file"},"name":7}
+{"event":"tool_call","name":"write_file","tool":"edit"}
+{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}

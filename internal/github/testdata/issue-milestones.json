@@ -1,0 +1,5 @@
+[
+  {"number": 1, "title": "a", "milestone": {"number": 3, "title": "release/0.0.2", "description": "", "dueOn": null}},
+  {"number": 2, "title": "b", "milestone": null},
+  {"number": 3, "title": "c"}
+]

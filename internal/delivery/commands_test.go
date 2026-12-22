@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"bufio"
+	"embed"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,17 @@ import (
 
 	"dumb-factory/internal/testcmd"
 )
+
+//go:embed testdata/quota-recovery-review.json
+var quotaRecoveryReviewJSON string
+
+//go:embed testdata/quota-recovery-success.json
+var quotaRecoverySuccessJSON string
+
+//go:embed testdata/*.tmpl
+var responseFiles embed.FS
+
+var renderResponse = testcmd.ParseResponses(responseFiles)
 
 func runDeliveryCommand(c testcmd.Command) int {
 	env := os.Getenv
@@ -180,7 +192,13 @@ func publicationGH(c testcmd.Command) int {
 		} else if branch == "spec/archive-milestone-5" {
 			milestone = `{"number":5}`
 		}
-		fmt.Printf(`{"number":9,"url":"https://github.com/o/r/pull/9","state":"OPEN","isDraft":%s,"labels":%s,"milestone":%s,"isCrossRepository":false,"baseRefName":"main","headRefName":%q,"headRefOid":%q,"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING"}`+"\n", draft, labels, milestone, branch, strings.TrimSpace(string(head)))
+		fmt.Println(renderResponse("publication.json", map[string]any{
+			"Draft":     draft,
+			"Labels":    labels,
+			"Milestone": milestone,
+			"Branch":    branch,
+			"Head":      strings.TrimSpace(string(head)),
+		}))
 	case "pr comment":
 		msg := c.Arg(6)
 		if matrix {
@@ -273,9 +291,9 @@ func quotaAgent(c testcmd.Command) int {
 		return 1
 	}
 	if role == "review" {
-		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"r1","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
+		fmt.Println(quotaRecoveryReviewJSON)
 	} else {
-		fmt.Println(`{"type":"result","subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0,"session_id":"c1","structured_output":{"status":"success","prUrl":null,"branch":"feat/x","summary":"done"}}`)
+		fmt.Println(quotaRecoverySuccessJSON)
 	}
 	return 0
 }

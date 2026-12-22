@@ -1,0 +1,14 @@
+{
+		"type": "result",
+		"subtype": "success",
+		"is_error": false,
+		"num_turns": 5,
+		"structured_output": {
+			"status": "success",
+			"prUrl": null,
+			"branch": "feat/issue-11-worktree",
+			"prTitle": "feat: add internal/git worktree manager",
+			"prBody": "## Summary\nImplemented worktrees.\n\nCloses #11",
+			"summary": "Committed cleanly on feat/issue-11-worktree"
+		}
+	}

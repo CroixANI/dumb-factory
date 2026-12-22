@@ -2,6 +2,7 @@ package github
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,21 +12,17 @@ import (
 	"testing"
 )
 
+//go:embed testdata/open-pr-claims.json
+var openPRClaimsJSON string
+
+//go:embed testdata/issue-milestones.json
+var issueMilestonesJSON string
+
+//go:embed testdata/claimed-issues.json
+var claimedIssuesJSON string
+
 func TestParseOpenPRClaims(t *testing.T) {
-	raw := []byte(`[
-  {"number": 21, "url": "https://github.com/o/r/pull/21", "body": "", "headRefName": "feature-x",
-   "closingIssuesReferences": [{"number": 7}, {"number": 8}]},
-  {"number": 22, "url": "https://github.com/o/r/pull/22", "body": "Some text\nCloses #10\nfixes #11 and RESOLVES #12\nresolved: #13", "headRefName": "misc",
-   "closingIssuesReferences": []},
-  {"number": 23, "url": "https://github.com/o/r/pull/23", "body": "Refs #30, mentions issue 31", "headRefName": "feat/issue-100-slug",
-   "closingIssuesReferences": null},
-  {"number": 24, "url": "https://github.com/o/r/pull/24", "body": "", "headRefName": "fix/Issue-42",
-   "closingIssuesReferences": []},
-  {"number": 25, "url": "https://github.com/o/r/pull/25", "body": "", "headRefName": "tissue-50-x",
-   "closingIssuesReferences": []},
-  {"number": 20, "url": "https://github.com/o/r/pull/20", "body": "Closes #7", "headRefName": "x",
-   "closingIssuesReferences": []}
-]`)
+	raw := []byte(openPRClaimsJSON)
 
 	got, err := ParseOpenPRClaims(raw)
 	if err != nil {
@@ -100,11 +97,7 @@ func TestParseOpenPRClaimsEmptyAndInvalid(t *testing.T) {
 }
 
 func TestIssueMilestoneUnmarshal(t *testing.T) {
-	raw := []byte(`[
-  {"number": 1, "title": "a", "milestone": {"number": 3, "title": "release/0.0.2", "description": "", "dueOn": null}},
-  {"number": 2, "title": "b", "milestone": null},
-  {"number": 3, "title": "c"}
-]`)
+	raw := []byte(issueMilestonesJSON)
 	var issues []Issue
 	if err := json.Unmarshal(raw, &issues); err != nil {
 		t.Fatalf("unmarshal: %v", err)
@@ -140,13 +133,8 @@ func fakeGH(t *testing.T, issueJSON string) (*Client, *[][]string) {
 	}), &calls
 }
 
-const testIssueList = `[
-  {"number": 5, "title": "five", "body": "", "state": "OPEN", "labels": []},
-  {"number": 1, "title": "feature", "body": "", "state": "OPEN", "labels": [{"name": "type:feature"}]},
-  {"number": 3, "title": "three", "body": "Blocked by #2", "state": "OPEN", "labels": []},
-  {"number": 2, "title": "two", "body": "", "state": "OPEN", "labels": [], "milestone": {"title": "release/0.0.2"}},
-  {"number": 4, "title": "four", "body": "Blocked by #99", "state": "OPEN", "labels": []}
-]`
+//go:embed testdata/issues.json
+var testIssueList string
 
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -218,17 +206,14 @@ func TestGHErrorsPropagate(t *testing.T) {
 	}
 }
 
-const emptyConnections = `{"data":{"repository":{
-  "issue":{"blockedBy":{"pageInfo":{"hasNextPage":false},"nodes":[]}},
-  "pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[]}}}}`
+//go:embed testdata/empty-connections.json
+var emptyConnections string
 
 func TestOpenPRClaimedIssuesArgs(t *testing.T) {
 	var got []string
 	gh := NewClient(func(_ context.Context, args ...string) (string, error) {
 		got = args
-		return `{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false},"nodes":[
-		  {"number": 3, "url": "u3", "body": "Fixes #9", "headRefName": "x",
-		   "closingIssuesReferences": {"pageInfo":{"hasNextPage":false},"nodes":[]}}]}}}}`, nil
+		return claimedIssuesJSON, nil
 	})
 
 	claims, err := gh.OpenPRClaimedIssues(context.Background(), "o", "r")
