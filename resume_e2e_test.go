@@ -167,7 +167,7 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 	}
 	// Keep the verified github.com URL while replacing SSH's network hop.
 	// Only these two commands can reach the real local Git server.
-	writeResumeCLIFile(t, bin, "local-ssh", `#!/bin/sh
+	writeResumeCLIFile(t, dir, "local-ssh", `#!/bin/sh
 set -eu
 test "$#" = 2 && test "$1" = git@github.com
 case "$2" in
@@ -194,12 +194,12 @@ esac
 	f.binary = testBinary
 	f.env = []string{
 		helperRunEnv + "=1", resumeE2EEnv + "=" + dir, "DF_TEST_BINARY=" + testBinary,
-		"PATH=" + bin + ":/usr/bin:/bin", "XDG_STATE_HOME=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_DATA_HOME=" + dir,
+		"PATH=" + bin, "XDG_STATE_HOME=" + dir, "XDG_CACHE_HOME=" + dir, "XDG_DATA_HOME=" + dir,
 		"TMPDIR=" + dir,
 		"GIT_CONFIG_GLOBAL=" + os.DevNull, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_COUNT=0",
 		"GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=test@example.com", "GIT_AUTHOR_DATE=" + gitDate,
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=test@example.com", "GIT_COMMITTER_DATE=" + gitDate,
-		"GIT_SSH=" + filepath.Join(bin, "local-ssh"), "GIT_SSH_VARIANT=simple", "GIT_ALLOW_PROTOCOL=ssh:file",
+		"GIT_SSH=" + filepath.Join(dir, "local-ssh"), "GIT_SSH_VARIANT=simple", "GIT_ALLOW_PROTOCOL=ssh:file",
 		"GORACE=atexit_sleep_ms=0",
 	}
 	review := readResumeE2E(t, "internal/delivery/testdata/legacy-116-review.md")

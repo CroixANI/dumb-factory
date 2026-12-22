@@ -15,6 +15,23 @@ Ensure the following tools are installed and on `PATH`:
 - **Coder CLI** for the configured provider, authenticated and working in headless mode: `claude` (Claude Code), `agy` (Antigravity) or `codex` (OpenAI Codex CLI)
 - **Reviewer CLI** (only when `reviewer` is configured), from the same list; it may differ from the coder
 
+### Runtime dependency audit
+
+The installed factory runs directly on Linux, macOS and Windows. Give it a GitHub clone, Git, authenticated `gh`, and the configured headless agent executables. A configured absolute path also works for an agent installed outside `PATH`. For Windows, point it at an executable that can be launched directly. The factory passes the arguments directly to that executable.
+
+| Runtime path | What executes |
+| --- | --- |
+| Issue delivery and recovery | The factory invokes Git for refs, worktrees, merge checks and publication. Resume uses the same Git and GitHub clients. The preserved-fix guard is a private copy of the factory executable (`pre-push.exe` on Windows). Failure to execute the guard stops publication. |
+| GitHub and release milestones | The factory invokes `gh` with individual arguments, decodes JSON in Go, and supplies the archive date itself. The `--jq` option in GitHub queries is implemented by `gh`. |
+| Coder and reviewer | The factory starts the configured CLI directly. Native ACP uses the configured Antigravity executable and launches the factory itself as a stdio MCP server. A harness tool named `Bash` is part of that harness's permission interface. |
+| State and dashboard | Go handles files, locking, process cancellation and the embedded HTTP dashboard. The operator can start the binary directly on each OS. |
+
+Git may use transport, credential or hook programs selected by its installation or repository configuration. Agent tools may have their own installation requirements. Provision those according to the selected tool and transport.
+
+Target repository skills specify their own checks. For this repository those include Go, gofmt and golangci-lint. The release workflow also uses shell and checksum tools on its CI runner. Installation examples use platform utilities to verify and place a downloaded binary. These tools are needed only for the corresponding checks, build or installation method.
+
+The restricted-`PATH` test exercises release discovery and a configured coder with only native test executables in the search directory, then checks the missing-executable errors. The full Linux suite also drives interrupted PR recovery against local Git with a restricted search path. The macOS and Windows CI jobs run the portable test natively.
+
 ### Required GitHub token permissions
 
 If you authenticate `gh` with a **Fine-Grained Personal Access Token**, grant the token access to the target repository with:

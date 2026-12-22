@@ -677,6 +677,8 @@ func conflictResumeNote(mc git.MergeCheck) string {
 		"- Rerun every required check, commit the merge with a clean working tree, then return the structured JSON response.\n"
 }
 
+const repairCheckInstruction = "- Re-run every check required by the target repository's `AGENTS.md` and workflow. Fix failures caused by your changes and re-run the checks. If a required check still cannot run or pass, return failed and identify the check.\n"
+
 // buildConflictPrompt asks the coder to merge the checked base commit into the
 // current branch, preserving both sides' independent edits.
 func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.MergeCheck, attempt, maxAttempts int) string {
@@ -698,7 +700,7 @@ func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.M
 	fmt.Fprintf(&sb, "- Integrate main locally with a merge commit: `git merge --no-ff --no-edit %s`. Do NOT run `git fetch`.\n", mc.BaseSHA)
 	sb.WriteString("- Resolve every conflict so that both sides' independent changes survive. For example, when both sides mark different OpenSpec tasks complete (`- [x]`), keep every completion.\n")
 	sb.WriteString("- If a correct resolution needs human judgment, run `git merge --abort` and return `\"status\": \"failed\"` with the reason.\n")
-	sb.WriteString("- Re-run all `AGENTS.md` checks (`gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -race ./...`, `go build ./...`) and fix failures caused by the merge.\n")
+	sb.WriteString(repairCheckInstruction)
 	sb.WriteString("- Commit the merge on the same branch and leave a clean working tree. Do NOT push or open a PR; the host verifies and pushes.\n")
 	fmt.Fprintf(&sb, "- Return the structured JSON response with `\"branch\": \"%s\"` and `\"prUrl\": null`.\n", branch)
 	return sb.String()

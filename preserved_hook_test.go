@@ -13,5 +13,8 @@ func TestMain(m *testing.M) {
 	if code, hook := git.RunPreservedPushHook(); hook {
 		os.Exit(code)
 	}
+	if os.Getenv("DF_RUNTIME_PATH_FIXTURE") == "1" {
+		os.Exit(runPathFixture())
+	}
 	os.Exit(m.Run())
 }

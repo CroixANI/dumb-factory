@@ -512,6 +512,7 @@ func buildArchivePrompt(cfg *config.Config, repoRoot string, ms github.Milestone
 	fmt.Fprintf(&sb, "**Title:** %s\n\n", ms.Title)
 	fmt.Fprintf(&sb, "**Archive branch:** %s\n\n", github.ArchiveBranchName(ms.Number))
 	fmt.Fprintf(&sb, "**Date:** %s\n\n", time.Now().Format("2006-01-02"))
+	sb.WriteString("Use the supplied date for archive paths and native file reads to check the specs.\n\n")
 	sb.WriteString("**Active OpenSpec changes to archive:**\n\n")
 	for _, c := range changes {
 		fmt.Fprintf(&sb, "- `openspec/changes/%s/`\n", c)
