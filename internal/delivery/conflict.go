@@ -102,6 +102,7 @@ func (g gateResult) String() string {
 // branch is already published. The current PR owner lends its repair state
 // to each repairer. A repairer is used by only one goroutine.
 type conflictRepairer struct {
+	newCICoder func(int) runner.Coder
 	*prRepairState
 
 	// repo is the configured GitHub repository ("owner/repo").
@@ -849,6 +850,9 @@ func escalateConflict(ctx context.Context, logger *slog.Logger, repo, prURL stri
 		"dumb-factory stopped automated conflict handling: %s.\n\n"+
 		"No further automated writes will be attempted on this branch (`%s`).\n",
 		reason, automationStoppedLabel)
+	if reason == ciUnsafe || reason == ciBlocked || reason == ciExhausted {
+		note = fmt.Sprintf("## CI recovery stopped\n\nManaging session intervention required. %s. Check the Actions run and the factory CI recovery record before resuming.", reason)
+	}
 	ok := true
 	if err := comment(ctx, repo, prURL, note); err != nil {
 		logger.Warn("failed to post conflict escalation comment", "err", err)

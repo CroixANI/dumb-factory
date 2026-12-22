@@ -75,6 +75,39 @@ The offline fixtures exercise [both protocol exchanges](../internal/mcp/stdio_te
 - **Resume.** After addressing the cause, run `dumb-factory resume --pr <number>` for an eligible Draft. The owner reconciles the checkpoint and GitHub effects against the current SHA. If review is due, it verifies the checkout and starts a fresh session with the configured transport. A confirmed quota pause in continuous operation preserves the logical round for a fresh attempt. Foreground resume and `--once` stop without waiting. Leave human holds and ambiguous effects for manual handling. [Resume admission and outcomes](#resume-an-interrupted-review)
 - **Roll back.** Set `reviewer.transport` to `headless` or remove that field from the reviewer object. Restart the factory with that configuration, or use it for foreground resume while the repository lock is free. A running owner uses its loaded configuration. The factory never replays a paid ACP turn automatically on another transport. Headless Antigravity again needs the complete prompt to fit within 1 MiB. If it exceeds that limit, keep the Draft for human review.
 
+## Failed GitHub Actions checks
+
+While waiting for a Ready factory PR to merge, the host checks completed
+`pull_request` workflows for the same repository, branch, PR and head.
+Idle reconciliation can also pick up an attributed Ready PR after a restart.
+A pending run, an unrelated workflow, missing approval or a human hold
+does not start a fix. External checks and push-only workflows are outside
+this recovery loop.
+
+- For failed steps, the configured coder receives the job and step names
+  and up to 8 KiB of failed log output as untrusted evidence. Keep secrets
+  out of CI output. The host verifies the checkout and PR again before
+  pushing. With review enabled, an issue PR returns to Draft before the
+  push and must pass internal review again.
+- For infrastructure failures without a failed step, the host can rerun
+  failed jobs. A billing restriction, or a job that never started and
+  whose annotations cannot be read, requires operator intervention.
+  The factory never changes billing settings. The GitHub CLI needs
+  Actions read access for diagnosis and write access for reruns.
+- The budget is **three attempts per PR** across pushes and restarts.
+  A coder invocation or a workflow rerun consumes one attempt. A reserved
+  attempt survives interruption. Review and merge-conflict budgets remain
+  separate. The host waits for a new run attempt after requesting a rerun.
+
+On exhaustion or unsafe recovery the factory records a handoff in
+`ci/pr-<number>.json` next to the repository lock, logs
+`CI recovery needs managing session`, and attempts to comment and apply
+`automation-stopped` after rechecking ownership. A managing session can
+watch PR comments or consume the local record. The record contains the PR,
+head, run ID, workflow attempt, recovery count and reason. It omits CI logs.
+Removing the label alone does not reset the local budget. Investigate the
+run and resolve the blocker manually before clearing the hold.
+
 ## Run history and recovery
 
 After it takes the lock and before the first dispatch, the factory starts one telemetry writer for the repository. Every worker slot, review round, fix, conflict repair, merge wait and archive sends updates to this writer. The writer stores them next to `factory.lock`, under `<owner>/<repo>/` of the state directory. Directories use mode `0700` and files use mode `0600`.

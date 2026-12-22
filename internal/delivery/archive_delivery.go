@@ -90,6 +90,19 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 		}
 		archiveRepair.attributed = !pr.PublishedByHost
 		var recoveredLabels map[string]struct{}
+		if repair != nil {
+			mon.onCI = func(ctx context.Context, s github.PRSnapshot, state *prRepairState) (conflictAction, error) {
+				if !archiveRepairEligible(pr, s) {
+					return conflictAction{}, nil
+				}
+				if archiveRepair.attributed {
+					recoveredLabels, _ = idleRepairLabels(s.Labels)
+				}
+				ciRepair := archiveRepair
+				ciRepair.report = newConflictReporter(logger, hostPRWrites())
+				return ciRepair.checkCI(ctx, s, state)
+			}
+		}
 		mon.onConflict = func(ctx context.Context, snap github.PRSnapshot) conflictAction {
 			if !archiveRepairEligible(pr, snap) {
 				logger.Debug("lifecycle: archive PR is not eligible for conflict repair", "pr_url", pr.URL)

@@ -56,6 +56,10 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 	case gateFailed:
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: r.failure}
 	}
+	return reviewRepair(ctx, logger, r, review, newLoop)
+}
+
+func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer, review bool, newLoop func() *reviewLoop) conflictAction {
 	if !review {
 		return conflictAction{head: r.head}
 	}
@@ -126,6 +130,7 @@ func isArchiveBranch(branch string) bool {
 // without resetting local work, repairs, optionally reviews, and removes the
 // worktree again.
 type publishedRepair struct {
+	ci            *github.CIFailure
 	repo          string
 	reviewEnabled bool
 	logger        *slog.Logger
@@ -274,12 +279,16 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	newLoop := func() *reviewLoop {
 		return p.newReviewLoop(issue, wp, dir, snap.HeadRefName, snap.URL, logger)
 	}
-	action = resolvePublishedConflict(ctx, logger, r, review, p.draft, newLoop)
+	if p.ci != nil {
+		action, err = r.recoverCI(ctx, snap, p.ci, review, p.draft, newLoop)
+	} else {
+		action = resolvePublishedConflict(ctx, logger, r, review, p.draft, newLoop)
+	}
 	pr.draft = r.draft
 	if p.attributed && r.failure == prWriteBlocked {
 		return conflictAction{}, errRepairSkipped
 	}
-	return action, nil
+	return action, err
 }
 
 // reportWorkspaceChange permits a handoff only if the PR is still eligible
@@ -310,6 +319,7 @@ func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slo
 // re-read a bounded number of times. A head is not attempted again after a
 // pushed repair or a terminal decision; stale GitHub conflicts are rechecked.
 type conflictReconciler struct {
+	onCI     ciHandler
 	repo     string
 	logger   *slog.Logger
 	registry *prRegistry
@@ -493,6 +503,9 @@ func (c *conflictReconciler) reconcilePR(ctx context.Context, logger *slog.Logge
 		return conflictAction{}, nil
 	}
 	if !snap.Conflicting() {
+		if c.onCI != nil {
+			return c.onCI(ctx, snap, state)
+		}
 		return conflictAction{}, nil
 	}
 	key := registryKey(pr.URL)
@@ -566,6 +579,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 			r := newHostRepairer(wm, cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
 				return gate.gateCoder(w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger), roleConflict)
 			})
+			r.newCICoder = w.ciCoder(logger)
 			r.prURL = prURL
 			// A repair of a published PR revalidates through its snapshot.
 			return r.resumeAfterPause(gate, nil)

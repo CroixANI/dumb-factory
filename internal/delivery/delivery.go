@@ -174,6 +174,7 @@ func New(opts Options) *Delivery {
 			snapshot:   github.FetchPRSnapshot,
 			branchHead: fetchBranchHead,
 			repair:     recovered.repair,
+			onCI:       recovered.checkCI,
 			report:     reconcilerReport(logger, cfg.Repo, recovered.report, writes),
 		},
 	}

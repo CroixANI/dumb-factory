@@ -43,6 +43,15 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 		repo: d.cfg.Repo, prURL: b.url, branch: b.branch, poll: d.poll, logger: logger,
 		state: p.state, snapshot: repair.snapshot, branchHead: fetchBranchHead,
 		validateSnapshot: checkIdentity,
+		onCI: func(ctx context.Context, s github.PRSnapshot, state *prRepairState) (conflictAction, error) {
+			if _, ok := readyRepairLabels(s); !ok {
+				return conflictAction{}, nil
+			}
+			if err := p.verifyMergeClaim(ctx, s); err != nil {
+				return conflictAction{}, err
+			}
+			return repair.checkCI(ctx, s, state)
+		},
 		onConflict: func(ctx context.Context, snap github.PRSnapshot) conflictAction {
 			if _, eligible := readyRepairLabels(snap); !eligible {
 				return conflictAction{}

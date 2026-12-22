@@ -113,6 +113,7 @@ type conflictAction struct {
 // handoffs pause repair. A recorded external head change can be escalated
 // once a fresh snapshot confirms an eligible conflict.
 type mergeMonitor struct {
+	onCI   ciHandler
 	repo   string
 	prURL  string
 	branch string
@@ -226,6 +227,21 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			pausedLogged = false
 			if snap.HeadSHA != "" && m.state.expectedHead != "" && !strings.EqualFold(snap.HeadSHA, m.state.expectedHead) {
 				logger.Info("PR head changed outside dumb-factory", "expected", m.state.expectedHead, "current", snap.HeadSHA)
+			}
+			if m.onCI != nil && m.state.externalHead == "" && m.state.isExpectedHead(snap.HeadSHA) && m.matchesLiveSource(snap) && !automationHeld(snap) && snap.DraftKnown && !snap.IsDraft {
+				action, ciErr := m.onCI(ctx, snap, m.state)
+				if ciErr != nil {
+					logger.Warn("CI recovery deferred", "err", ciErr)
+				}
+				if action.stop {
+					if action.escalate != "" && m.report != nil && ctx.Err() == nil {
+						m.report(ctx, snap, m.state.expectedHead, action.escalate)
+					}
+					return action.outcome
+				}
+				if action.head != "" {
+					m.state.recordPush(snap.HeadSHA, action.head)
+				}
 			}
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", poll.String())
