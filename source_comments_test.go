@@ -95,7 +95,17 @@ func inlineComment(raw string, css bool) int {
 	cursor := 0
 	for _, ref := range refs {
 		start, end := ref[0], ref[1]
-		value := html.UnescapeString(raw[start:end])
+		entity := raw[start:end]
+		value := html.UnescapeString(entity)
+		if entity[1] != '#' {
+			if !strings.HasSuffix(entity, ";") && end < len(raw) && raw[end] == '=' {
+				continue
+			}
+			last := len(entity) - 1
+			if value == html.UnescapeString(entity[:last])+entity[last:] {
+				continue
+			}
+		}
 		if value == raw[start:end] {
 			continue
 		}
@@ -226,7 +236,7 @@ func controlHeader(prefix string) bool {
 	start := strings.LastIndexAny(prefix, " \t\n\r;{}():") + 1
 	switch prefix[start:] {
 	case "if", "while", "for", "with", "switch", "catch":
-		return true
+		return !strings.HasSuffix(strings.TrimRight(prefix[:start], " \t\n\r"), ".")
 	}
 	return false
 }
@@ -326,6 +336,10 @@ var url = "https://example.org" // TODO
 
 func TestSourceCommentsPositions(t *testing.T) {
 	for _, tc := range []struct{ ext, src string }{
+		{".html", `<button onclick='go("A&quot=B"); /* note */'>`},
+		{".html", `<button onclick='go("A&quotX"); /* note */'>`},
+		{".js", `const ratio = table. if(x) / y; /* note */`},
+		{".js", `const ratio = table?. while(x) / y; /* note */`},
 		{".js", `if (ready) /"/.test(value); // note`},
 		{".js", `if (ready) /[/*]/.test(value);`},
 		{".js", `while (ok(a)) /[/*]/.test(value);`},
