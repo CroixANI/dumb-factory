@@ -2,10 +2,12 @@ package config
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -94,6 +96,35 @@ func TestCreatePreservesConcurrentWinner(t *testing.T) {
 		assertPrivateConfig(t, path, "owner/second")
 	default:
 		t.Fatalf("Create errors = %v, %v, want one success and one file exists", errFirst, errSecond)
+	}
+	assertOnlyConfig(t, path)
+}
+
+type setupReaderFunc func([]byte) (int, error)
+
+func (read setupReaderFunc) Read(p []byte) (int, error) {
+	return read(p)
+}
+
+func TestRunSetupPreservesConfigCreatedDuringInput(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	const winner = `{"repo":"owner/winner"}`
+	input := io.MultiReader(
+		strings.NewReader("owner/setup\nclaude\nskill.md\n\n\n"),
+		setupReaderFunc(func(p []byte) (int, error) {
+			if err := os.WriteFile(path, []byte(winner), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return copy(p, "\n"), io.EOF
+		}),
+	)
+	cfg, err := runSetup(path, input)
+	if cfg != nil || !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("runSetup = (%+v, %v), want nil config and file exists", cfg, err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || string(data) != winner {
+		t.Fatalf("winning config = %q, %v, want %q", data, err, winner)
 	}
 	assertOnlyConfig(t, path)
 }
