@@ -1,0 +1,56 @@
+package testdeps
+
+import (
+	"strings"
+	"testing"
+	"testing/fstest"
+)
+
+func TestImportScopes(t *testing.T) {
+	files := fstest.MapFS{
+		"a_linux.go":    {Data: []byte("package demo\nimport _ \"blocked\"")},
+		"b_windows.go":  {Data: []byte("package demo\nimport alias `other`")},
+		"c_test.go":     {Data: []byte("package demo\nimport . \"block\\x65d\"")},
+		"d_test.go":     {Data: []byte("package demo_test\nimport \"blocked\"")},
+		"ok.go":         {Data: []byte("package demo\nimport \"blocked/sub\"")},
+		"sub/nested.go": {Data: []byte("package sub\nimport \"blocked\"")},
+	}
+	const production = "a_linux.go imports blocked; demo must not depend on it\n" +
+		"b_windows.go imports other; demo must not depend on it"
+	const internal = "\nc_test.go imports blocked; demo must not depend on it"
+	const external = "\nd_test.go imports blocked; demo must not depend on it"
+
+	for _, tc := range []struct {
+		name  string
+		scope Scope
+		want  string
+	}{
+		{"production only", ProductionOnly, production},
+		{"except external tests", ExceptExternalTests, production + internal},
+		{"all files", AllFiles, production + internal + external},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkImports(files, tc.scope, "blocked", "other")
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("got %v, want %s", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestImportScanErrors(t *testing.T) {
+	files := fstest.MapFS{}
+	if err := checkImports(files, AllFiles, "blocked"); err == nil || !strings.Contains(err.Error(), "no Go files") {
+		t.Fatalf("empty directory: %v", err)
+	}
+
+	files["bad_test.go"] = &fstest.MapFile{Data: []byte("package demo_test\nimport (")}
+	if err := checkImports(files, ProductionOnly, "blocked"); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []Scope{ExceptExternalTests, AllFiles} {
+		if err := checkImports(files, scope, "blocked"); err == nil || !strings.Contains(err.Error(), "bad_test.go") {
+			t.Errorf("scope %d: expected parse error for bad_test.go, got %v", scope, err)
+		}
+	}
+}
