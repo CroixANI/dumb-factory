@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -18,9 +19,16 @@ import (
 	"testing/fstest"
 )
 
+func dependencyGoBinary(root string) string {
+	if !filepath.IsAbs(root) {
+		return "go"
+	}
+	return filepath.Join(root, "bin", "go")
+}
+
 func dependencyGoOutput(t *testing.T, dir string, args ...string) []byte {
 	t.Helper()
-	cmd := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), args...)
+	cmd := exec.Command(dependencyGoBinary(runtime.GOROOT()), args...)
 	cmd.Dir = dir
 	cmd.Env = append(cmd.Environ(),
 		"GOENV=off", "GOFLAGS=", "GOWORK=off", "GOTOOLCHAIN=local",
@@ -47,18 +55,15 @@ func standardPackages(t *testing.T) map[string]bool {
 	return packages
 }
 
-func allowedGoPackage(name, module string, std map[string]bool) bool {
-	return std[name] || name == module || strings.HasPrefix(name, module+"/")
-}
-
-func moduleDependencies(t *testing.T, tree fs.FS, path string, std map[string]bool) (string, []string) {
+func moduleViolations(t *testing.T, tree fs.FS, dir string, files []string, std map[string]bool) []string {
 	t.Helper()
-	data, err := fs.ReadFile(tree, path)
+	manifest := path.Join(dir, "go.mod")
+	data, err := fs.ReadFile(tree, manifest)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "go.mod"), data, 0600); err != nil {
+	tmp := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tmp, "go.mod"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	type modulePath struct{ Path string }
@@ -68,73 +73,116 @@ func moduleDependencies(t *testing.T, tree fs.FS, path string, std map[string]bo
 		Replace []struct{ Old modulePath }
 		Tool    []modulePath
 	}
-	out := dependencyGoOutput(t, dir, "mod", "edit", "-json")
+	out := dependencyGoOutput(t, tmp, "mod", "edit", "-json")
 	if err := json.Unmarshal(out, &mod); err != nil {
-		t.Fatalf("%s: %v", path, err)
+		t.Fatalf("%s: %v", manifest, err)
 	}
 	if mod.Module.Path == "" {
-		t.Fatalf("%s: missing module path", path)
+		t.Fatalf("%s: missing module path", manifest)
 	}
 	var violations []string
 	for _, req := range mod.Require {
-		violations = append(violations, path+": require "+req.Path)
+		violations = append(violations, manifest+": require "+req.Path)
 	}
 	for _, repl := range mod.Replace {
-		violations = append(violations, path+": replace "+repl.Old.Path)
+		violations = append(violations, manifest+": replace "+repl.Old.Path)
 	}
-	for _, tool := range mod.Tool {
-		if !allowedGoPackage(tool.Path, mod.Module.Path, std) {
-			violations = append(violations, path+": tool "+tool.Path)
+	local := make(map[string]bool)
+	for _, file := range files {
+		base := path.Base(file)
+		if !strings.HasPrefix(base, "_") && !strings.HasPrefix(base, ".") {
+			relative := strings.TrimPrefix(file, dir+"/")
+			local[path.Join(mod.Module.Path, path.Dir(relative))] = true
 		}
 	}
-	return mod.Module.Path, violations
+	for _, tool := range mod.Tool {
+		if !std[tool.Path] && !local[tool.Path] {
+			violations = append(violations, manifest+": tool "+tool.Path)
+		}
+	}
+	for _, file := range files {
+		violations = append(violations, importViolations(t, tree, file, std, local)...)
+	}
+	return violations
+}
+
+func importViolations(t *testing.T, tree fs.FS, file string, std, local map[string]bool) []string {
+	t.Helper()
+	var violations []string
+	src, err := fs.ReadFile(tree, file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := token.NewFileSet()
+	parsed, err := parser.ParseFile(set, file, src, parser.ImportsOnly)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range parsed.Imports {
+		name, err := strconv.Unquote(spec.Path.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if std[name] || local[name] {
+			continue
+		}
+		line := set.PositionFor(spec.Pos(), false).Line
+		violations = append(violations, fmt.Sprintf("%s:%d: import %q", file, line, name))
+	}
+	return violations
 }
 
 func stdlibViolations(t *testing.T, tree fs.FS, std map[string]bool) []string {
 	t.Helper()
-	module, violations := moduleDependencies(t, tree, "go.mod", std)
-	err := fs.WalkDir(tree, ".", func(path string, entry fs.DirEntry, err error) error {
+	modules := make(map[string][]string)
+	var sources, violations []string
+	err := fs.WalkDir(tree, ".", func(file string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 		if entry.IsDir() && entry.Name() == ".git" {
 			return fs.SkipDir
 		}
+		if entry.Name() != "go.mod" && !strings.HasSuffix(file, ".go") {
+			return nil
+		}
+		if entry.Type()&fs.ModeSymlink != 0 {
+			violations = append(violations, file+": Go source and module files must not be symlinks")
+			return nil
+		}
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		if entry.Name() == "go.mod" && path != "go.mod" {
-			_, nested := moduleDependencies(t, tree, path, std)
-			violations = append(violations, nested...)
-		}
-		if !strings.HasSuffix(path, ".go") {
-			return nil
-		}
-		src, err := fs.ReadFile(tree, path)
-		if err != nil {
-			return err
-		}
-		set := token.NewFileSet()
-		file, err := parser.ParseFile(set, path, src, parser.ImportsOnly)
-		if err != nil {
-			return err
-		}
-		for _, spec := range file.Imports {
-			name, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				return err
-			}
-			if allowedGoPackage(name, module, std) {
-				continue
-			}
-			line := set.PositionFor(spec.Pos(), false).Line
-			violations = append(violations, fmt.Sprintf("%s:%d: import %q", path, line, name))
+		if entry.Name() == "go.mod" {
+			modules[path.Dir(file)] = nil
+		} else {
+			sources = append(sources, file)
 		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(violations) > 0 {
+		return violations
+	}
+	if _, ok := modules["."]; !ok {
+		t.Fatal("missing root go.mod")
+	}
+	for _, file := range sources {
+		dir := path.Dir(file)
+		for dir != "." {
+			if _, ok := modules[dir]; ok {
+				break
+			}
+			dir = path.Dir(dir)
+		}
+		modules[dir] = append(modules[dir], file)
+	}
+	for dir, files := range modules {
+		violations = append(violations, moduleViolations(t, tree, dir, files, std)...)
+	}
+	slices.Sort(violations)
 	return violations
 }
 
@@ -151,7 +199,8 @@ func TestStdlibOnlyDetection(t *testing.T) {
 		name, path, data, want string
 	}
 	cases := []fixture{
-		{"allowed", "main.go", "package main\nimport (\n\"net/http\"\n_ \"sample/internal/app\"\n)", ""},
+		{"allowed", "main.go", "package main\nimport \"net/http\"", ""},
+		{"exclude", "go.mod", mod + "exclude example.org/unused v1.0.0\n", ""},
 		{"external", "app.go", "package app\nimport \"example\\x2eorg/lib\"", `app.go:2: import "example.org/lib"`},
 		{"vendored", "app.go", "package app\nimport \"vendor/golang.org/x/net/idna\"", `app.go:2: import "vendor/golang.org/x/net/idna"`},
 		{"test", "internal/app/app_test.go", "package app_test\nimport alias \"example.org/test\"", `internal/app/app_test.go:2: import "example.org/test"`},
@@ -176,6 +225,55 @@ func TestStdlibOnlyDetection(t *testing.T) {
 				want = []string{tc.want}
 			}
 			if got := stdlibViolations(t, tree, std); !slices.Equal(got, want) {
+				t.Fatalf("violations = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestStdlibOnlyTrimpath(t *testing.T) {
+	if got := dependencyGoBinary(""); got != "go" {
+		t.Fatalf("go binary with empty GOROOT = %q, want go from PATH", got)
+	}
+}
+
+func TestStdlibOnlySymlinks(t *testing.T) {
+	for _, file := range []string{"go.mod", "scripts/go.mod", "scripts/main.go"} {
+		t.Run(file, func(t *testing.T) {
+			tree := fstest.MapFS{"go.mod": {Data: []byte("module sample\n")}}
+			tree[file] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("../outside")}
+			want := []string{file + ": Go source and module files must not be symlinks"}
+			if got := stdlibViolations(t, tree, nil); !slices.Equal(got, want) {
+				t.Fatalf("violations = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestStdlibOnlyModuleBoundaries(t *testing.T) {
+	tree := fstest.MapFS{
+		"go.mod":             {Data: []byte("module sample\n")},
+		"go.work":            {Data: []byte("go 1.21\nuse (\n.\n./scripts\n../shadow\n)\n")},
+		"shadow/_ignored.go": {Data: []byte("package shadow")},
+		"pkg/pkg.go":         {Data: []byte("package pkg")},
+		"main.go":            {Data: []byte("package main\nimport _ \"sample/pkg\"")},
+		"scripts/go.mod":     {Data: []byte("module scripts-tool\n")},
+		"scripts/main.go":    {Data: []byte("package main\nimport _ \"scripts-tool/pkg\"")},
+		"scripts/pkg/pkg.go": {Data: []byte("package pkg")},
+	}
+	if got := stdlibViolations(t, tree, nil); len(got) != 0 {
+		t.Fatalf("local imports rejected: %q", got)
+	}
+	for _, tc := range []struct{ file, name string }{
+		{"scripts/cmd/run.go", "sample/pkg"},
+		{"other.go", "sample/scripts/pkg"},
+		{"other.go", "sample/shadow"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tree[tc.file] = &fstest.MapFile{Data: []byte(fmt.Sprintf("package main\nimport _ %q", tc.name))}
+			defer delete(tree, tc.file)
+			want := []string{fmt.Sprintf("%s:2: import %q", tc.file, tc.name)}
+			if got := stdlibViolations(t, tree, nil); !slices.Equal(got, want) {
 				t.Fatalf("violations = %q, want %q", got, want)
 			}
 		})

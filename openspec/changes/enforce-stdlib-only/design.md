@@ -4,9 +4,11 @@ The root tests already run in short mode on Linux. A dependency check based on t
 
 ## Decisions
 
-Walk Go files and parse their import declarations with the Go parser. This covers tests, scripts, aliases and platform files without compiling each target. Compare decoded paths with the module path at a package boundary and the installed toolchain's `go list std` output. A dotless path alone proves nothing about package ownership. Exclude the toolchain's own vendored packages.
+Walk the tree before reading any source or module file. Reject symlinks named `go.mod` or ending in `.go` so they cannot hide a dependency or redirect reads outside the checkout. Parse imports across tests, scripts and platform files without compiling each target.
 
-Read module metadata separately with `go mod edit -json`. Its parser handles grouped and indirect requirements without resolving dependencies. Run Go commands in disposable directories with workspace discovery, toolchain downloads and module fetching disabled. This keeps the checkout untouched and the Go CLI confined to tests.
+Assign each file to its nearest enclosing module. Allow imports and tools from that module's package directories and from `go list std`, excluding the toolchain's vendored packages. A workspace can supply `sample/shadow` from a sibling module without a `require` in `sample`. Checking for local source files closes that gap while allowing developers to keep a `go.work`. Go ignores file names starting with a dot or underscore during package discovery.
+
+Read copies of module files with `go mod edit -json` to catch grouped and indirect requirements without resolving dependencies. An `exclude` only rules out a version. Run Go commands in disposable directories with workspace discovery, toolchain downloads and module fetching disabled. Use Go from the test toolchain's absolute root when available. Builds with `-trimpath` can omit that root, so fall back to the normal executable search on `PATH`.
 
 ## Risks
 
