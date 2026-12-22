@@ -286,9 +286,9 @@ func regexpEnd(src string, start int) int {
 
 const jsWhitespace = " \t\r\n\v\f\u00a0\ufeff\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
-var decimalWithDot = regexp.MustCompile(`(?:^|[^\pL\pN_$\.])\d(?:_?\d)*\.$`)
+var decimalWithDot = regexp.MustCompile(`(?:^|[^\pL\pN\pM\p{Pc}\x{200C}\x{200D}$\.])\d(?:_?\d)*\.$`)
 
-var exponentWithDot = regexp.MustCompile(`(?:^|[^\pL\pN_$])(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9][0-9_]*)[eE][+-][0-9][0-9_]*\.$`)
+var exponentWithDot = regexp.MustCompile(`(?:^|[^\pL\pN\pM\p{Pc}\x{200C}\x{200D}$])(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9][0-9_]*)[eE][+-][0-9][0-9_]*\.$`)
 
 func jsKeyword(prefix, separators string) string {
 	start := strings.LastIndexAny(prefix, jsWhitespace+separators)
@@ -298,6 +298,9 @@ func jsKeyword(prefix, separators string) string {
 	_, width := utf8.DecodeRuneInString(prefix[start:])
 	start += width
 	before := strings.TrimRight(prefix[:start], jsWhitespace)
+	if strings.HasSuffix(before, "...") {
+		return prefix[start:]
+	}
 	if strings.HasSuffix(before, ".") && (!decimalWithDot.MatchString(before) || exponentWithDot.MatchString(before)) {
 		return ""
 	}
@@ -493,6 +496,8 @@ func TestSourceCommentsEncodedPositions(t *testing.T) {
 
 func TestSourceCommentsBoundaries(t *testing.T) {
 	for _, tc := range []struct{ path, src, marker string }{
+		{".js", "const flags = [... typeof /[/*]/];", ""},
+		{".js", "const ratio = cafe\u03011. if(x) / y; /* note */", "/* note"},
 		{".js", "const ratio = 1e+3. if(x) / y; /* note */", "/* note"},
 		{".js", "const ratio = 1.5E-3. return / y; // note", "// note"},
 		{dashboardTemplate, `<script>const ratio = table.{{if .Live}}list{{end}}of / y; /* note */</script>`, "/* note"},
