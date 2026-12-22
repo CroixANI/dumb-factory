@@ -4,22 +4,39 @@
 
 Defines configurable concurrent worker slots (`slots`), bounded slot occupancy through PR completion, isolated failure backoff, `--once` batch semantics, per-slot observability, and graceful shutdown.
 
+## Design rationale
+
+The pool allocates a one-based occupancy table and a buffered completion channel before discovery. An unchecked count can overflow `slots + 1` or exhaust memory even with an empty queue. Each occupied slot can also hold a Git worktree and run an external agent. A ceiling of 64 per repository allows dozens of concurrent jobs while keeping the initial allocations small. At that ceiling, a burst of four updates per slot fits the default 256-entry ordinary telemetry queue when empty. Operators should choose a lower count to match local resources and provider quotas.
+
 ## Requirements
 
 ### Requirement: Configurable slot count
-The system SHALL allow users to configure the maximum number of concurrent coder workers via `slots` in `config.json` and override it via a `--slots` CLI flag, defaulting to `1` for backwards compatibility.
+The system SHALL limit the effective worker count to 1 through 64 inclusive. An explicit `--slots` SHALL override the integer `slots` in `config.json` for one run.
 
 #### Scenario: Default slot count when omitted
 - **WHEN** `config.json` omits `slots` or sets `slots <= 0` and `--slots` is not provided
 - **THEN** `dumb-factory` runs with an effective slot count of `1`
 
 #### Scenario: CLI flag overrides config
-- **WHEN** `config.json` sets `"slots": 1` and the user launches `./dumb-factory --slots 3`
-- **THEN** `dumb-factory` runs with an effective slot count of `3`
+- **WHEN** `config.json` sets `"slots": 65` and the user launches `./dumb-factory --slots 3`
+- **THEN** `dumb-factory` runs with an effective slot count of `3` without rewriting the file
 
 #### Scenario: Invalid CLI slot count
-- **WHEN** the user launches `./dumb-factory --slots 0` or a negative value
-- **THEN** `dumb-factory` logs an error and exits with a non-zero exit code before polling issues
+- **WHEN** the user supplies `--slots` outside 1 through 64
+- **THEN** the CLI exits with code `2` before loading configuration or starting setup
+
+#### Scenario: Excessive configured count
+- **WHEN** the JSON integer exceeds 64 and no override is supplied
+- **THEN** startup fails with code `1` before acquiring repository ownership
+
+#### Scenario: Interactive setup
+- **WHEN** the user enters a worker count during setup
+- **THEN** blank input keeps the default of 1 and integers from 1 through 64 are saved
+- **AND** any other input fails setup before the file is written
+
+#### Scenario: Direct pool invocation
+- **WHEN** a caller supplies more than 64 slots directly to `Pool.Run`
+- **THEN** the pool returns failure without a batch report before allocating slot storage or starting discovery
 
 ### Requirement: Bounded concurrent execution and slot occupancy
 The system SHALL dispatch up to `slots` unblocked, unclaimed issues concurrently and keep each slot occupied until its PR merges or closes (or until the coder fails).
