@@ -1,6 +1,6 @@
 # Can Antigravity review a large local change from a short assignment?
 
-On 2026-12-21, two live ACP runs found both seeded defects in a 1,561,110-byte patch without receiving the patch in the assignment. The existing factory rejected the same patch during evidence collection. This supports [one local ACP session per review attempt](../openspec/changes/antigravity-acp/design.md). It does not qualify unattended approval.
+On 2026-12-21, two live ACP runs found both seeded defects in a 1,561,110-byte patch without receiving the patch in the assignment. The existing factory rejected the same patch during evidence collection. This supports [one local ACP session per review attempt](../openspec/changes/archive/2026-12-22-antigravity-acp/design.md). It does not qualify unattended approval.
 
 ## Setup
 
