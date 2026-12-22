@@ -120,6 +120,10 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 	if cfg == nil {
 		return fmt.Errorf("no configuration at %s; resume requires an existing configuration", cfgPath)
 	}
+	poll, err := cfg.PollDuration()
+	if err != nil {
+		return err
+	}
 	owner, repo, _ := strings.Cut(cfg.Repo, "/")
 	root, err := store.StateRoot()
 	if err != nil {
@@ -155,7 +159,7 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 		return errors.New("no reviewer is configured for foreground resume")
 	}
 
-	pending, err = runStandaloneResume(ctx, logger, cfg, lock, root, repoRoot, owner, repo, report)
+	pending, err = runStandaloneResume(ctx, logger, cfg, poll, lock, root, repoRoot, owner, repo, report)
 	return err
 }
 
@@ -177,8 +181,8 @@ func dispatchResume(ctx context.Context, root, owner, repo string, report *resum
 	return nil
 }
 
-func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.Config, lock *store.RepoLock,
-	root, repoRoot, owner, repo string, report *resumeReport) (pending *store.Writer, err error) {
+func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.Config, poll time.Duration,
+	lock *store.RepoLock, root, repoRoot, owner, repo string, report *resumeReport) (pending *store.Writer, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -203,7 +207,7 @@ func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.C
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	d := delivery.New(delivery.Options{
 		Config: cfg, Owner: owner, Repo: repo, RepoRoot: repoRoot,
-		LogDir: cfg.EffectiveLogDir(), Poll: time.Duration(cfg.EffectivePollInterval()) * time.Second,
+		LogDir: cfg.EffectiveLogDir(), Poll: poll,
 		Slots: slot, Once: true, Worktrees: wm, Logger: logger,
 		Telemetry: tele.recorder(), ReviewRecords: records,
 	})

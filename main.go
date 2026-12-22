@@ -111,6 +111,12 @@ func run() int {
 		return exitUsage
 	}
 
+	poll, err := cfg.PollDuration()
+	if err != nil {
+		logger.Error("invalid poll interval", "err", err)
+		return exitFailure
+	}
+
 	owner, repo, found := strings.Cut(cfg.Repo, "/")
 	if !found || owner == "" || repo == "" {
 		logger.Error("invalid repo format; expected owner/repo", "repo", cfg.Repo)
@@ -141,7 +147,6 @@ func run() int {
 		return exitFailure
 	}
 
-	poll := time.Duration(cfg.EffectivePollInterval()) * time.Second
 	logDir := cfg.EffectiveLogDir()
 
 	wm, err := git.NewWorktreeManager(repoRoot, owner, repo)
