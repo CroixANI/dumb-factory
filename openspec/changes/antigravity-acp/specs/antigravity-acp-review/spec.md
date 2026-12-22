@@ -20,12 +20,17 @@ The factory SHALL give one read-only ACP session a bounded assignment for a veri
 - **AND** it may retain validated change requests for correction
 
 ### Requirement: Scoped read-only decisions
-The adapter SHALL enforce read-only workspace access and restrict tool permissions to verified inspection operations and the attempt's submission. It MUST NOT rely solely on permission callbacks or grant persistent access.
+The adapter SHALL use the installed harness sandbox and verified plan mode. The factory SHALL grant only one-time permissions for verified inspection operations and the attempt's submission. It SHALL verify checkout and revision integrity before and after the session. Operations without permission callbacks remain subject to the harness policy and do not by themselves prove coverage.
 
 #### Scenario: Independent tool decisions
 - **WHEN** concurrent requests include a valid pinned diff and an unrelated write or external read
 - **THEN** the host correlates decisions by request ID, permits only authorized operations once and fails the attempt on denial
-- **AND** if read-only isolation cannot be verified before dispatch, the adapter refuses to start the review
+- **AND** if the harness cannot start with its sandbox or confirm plan mode, no prompt is dispatched
+
+#### Scenario: Native launch without an external sandbox manager
+- **WHEN** an operator opts into Antigravity ACP for delivery or resume
+- **THEN** the factory launches the configured harness directly with its sandbox flag, without a separate launcher dependency
+- **AND** a dirty checkout, changed revision or missing inspection evidence prevents approval
 
 ### Requirement: One verified verdict
 The factory SHALL require successful completion, unchanged base and head and one valid MCP submission for the attempt. It MUST NOT silently retry through print mode.

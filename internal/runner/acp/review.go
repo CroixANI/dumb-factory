@@ -22,15 +22,15 @@ type Inventory interface {
 // Review runs one scoped review turn and returns its typed submission. The
 // caller supplies the owning worktree manager's runtime root and the verified
 // assignment. Inventory rechecks the pinned checkout and revisions after shutdown.
-func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox, inventory Inventory) (*runner.ReviewResult, error) {
-	result, _, err := ReviewMeasured(ctx, runtimeRoot, scope, a, sandbox, inventory)
+func Review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, launch Launcher, inventory Inventory) (*runner.ReviewResult, error) {
+	result, _, err := ReviewMeasured(ctx, runtimeRoot, scope, a, launch, inventory)
 	return result, err
 }
 
 // ReviewMeasured preserves the attempt report independently of verdict validation.
-func ReviewMeasured(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox, inventory Inventory) (*runner.ReviewResult, Report, error) {
+func ReviewMeasured(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, launch Launcher, inventory Inventory) (*runner.ReviewResult, Report, error) {
 	report := Report{Attempt: store.ACPAttempt{FailurePhase: "prepare", PromptBytes: len(a.Assignment), SkillDigest: metricLabel(a.SkillDigest)}}
-	result, err := review(ctx, runtimeRoot, scope, a, sandbox, inventory, &report)
+	result, err := review(ctx, runtimeRoot, scope, a, launch, inventory, &report)
 	if err == nil {
 		report.Attempt.FailurePhase = ""
 		result.Metrics = report.Metrics
@@ -38,7 +38,7 @@ func ReviewMeasured(ctx context.Context, runtimeRoot string, scope store.Attempt
 	return result, report, err
 }
 
-func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, sandbox Sandbox, inventory Inventory, report *Report) (*runner.ReviewResult, error) {
+func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, launch Launcher, inventory Inventory, report *Report) (*runner.ReviewResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -80,7 +80,7 @@ func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 		gate.missing[r] = true
 	}
 	gate.hasInventory = len(required) > 0
-	err = run(ctx, a, sandbox, &gate, report)
+	err = run(ctx, a, launch, &gate, report)
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}

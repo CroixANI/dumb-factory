@@ -14,21 +14,19 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
-	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
 
 // issueWorker holds the dependencies used to process a single issue inside an
 // isolated worktree.
 type issueWorker struct {
-	acpSandbox acp.Sandbox
-	cfg        *config.Config
-	repoRoot   string
-	logDir     string
-	poll       time.Duration
-	slots      int
-	wm         *git.WorktreeManager
-	logger     *slog.Logger
+	cfg      *config.Config
+	repoRoot string
+	logDir   string
+	poll     time.Duration
+	slots    int
+	wm       *git.WorktreeManager
+	logger   *slog.Logger
 	// registry tracks PR ownership and retains repair state after cleanup.
 	registry *prRegistry
 	// gate applies harness quota pauses; nil disables them.

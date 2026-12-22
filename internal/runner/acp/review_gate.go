@@ -49,7 +49,9 @@ func (g *reviewGate) record(a Attempt, call toolCall) bool {
 		args := input.Argv[len(gitReadPrefix):]
 		switch args[0] {
 		case "diff":
-			read = Read{a.MergeBase, a.Head, args[8]}
+			if args[1] != "--name-only" {
+				read = Read{a.MergeBase, a.Head, args[8]}
+			}
 		case "show":
 			rev, path, _ := strings.Cut(args[3], ":")
 			read = Read{To: rev, Path: path}
@@ -67,6 +69,10 @@ func (g *reviewGate) record(a Attempt, call toolCall) bool {
 }
 
 type toolUpdate struct {
+	settings
+	Name                              string
+	RawOutput                         json.RawMessage
+	CurrentModeID                     string
 	Usage                             usage
 	Cost                              cost
 	SessionUpdate, ToolCallID, Status string
@@ -99,10 +105,30 @@ func (g *reviewGate) update(ctx context.Context, u toolUpdate) error {
 		}
 	}
 	if json.Unmarshal(u.Content, &blocks) == nil && len(blocks) == 1 && blocks[0].Type == "content" &&
-		blocks[0].Content.Type == "text" && blocks[0].Content.Text != nil && g.inventory.MatchesOutput(ctx, read, *blocks[0].Content.Text) {
-		delete(g.missing, read)
+		blocks[0].Content.Type == "text" && blocks[0].Content.Text != nil {
+		if text, ok := u.inspectionOutput(*blocks[0].Content.Text); ok && g.inventory.MatchesOutput(ctx, read, text) {
+			delete(g.missing, read)
+		}
 	}
 	return nil
+}
+
+// Antigravity 1.6.1 wraps Git output in a terminal transcript. Strip only
+// the known success envelope and one level of terminal newline conversion.
+// The inventory must still match every byte of the pinned output.
+func (u toolUpdate) inspectionOutput(text string) (string, bool) {
+	if u.Name == "" && u.RawOutput == nil {
+		return text, true
+	}
+	var raw struct {
+		Output   string
+		ExitCode *int `json:"exit_code"`
+	}
+	if u.Name != "run_command" || json.Unmarshal(u.RawOutput, &raw) != nil || raw.ExitCode == nil || *raw.ExitCode != 0 || raw.Output != text {
+		return "", false
+	}
+	body, ok := strings.CutPrefix(text, "Command exited with code 0.\n\nCommand output:\n")
+	return strings.ReplaceAll(body, "\r\n", "\n"), ok
 }
 
 func (g *reviewGate) authorize(call toolCall) bool {
