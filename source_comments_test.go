@@ -9,9 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
-	"text/template/parse"
 	"unicode/utf8"
 )
 
@@ -47,7 +47,7 @@ func TestSourceComments(t *testing.T) {
 			for _, line := range lines {
 				t.Errorf("%s:%d: remove Go comment", path, line)
 			}
-		} else if at := webComment(string(data), ext); at >= 0 {
+		} else if at := webComment(string(data), path); at >= 0 {
 			t.Errorf("%s:%d: remove web comment", path, 1+strings.Count(string(data[:at]), "\n"))
 		}
 		return nil
@@ -83,7 +83,7 @@ func goCommentLines(path string, data []byte) ([]int, error) {
 
 var webTags = regexp.MustCompile(`(?i)<!--|<([a-z][a-z0-9:-]*)(?:[^>"']|"[^"]*"|'[^']*')*>`)
 var webAttributes = regexp.MustCompile(`(?i)\s+([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)`)
-var templateComment = regexp.MustCompile(`\{\{-?\s*/\*`)
+var templateComment = regexp.MustCompile(`^\{\{-?\s*/\*`)
 
 var characterReference = regexp.MustCompile(`&(?:#[xX][0-9a-fA-F]+|#[0-9]+|[a-zA-Z][a-zA-Z0-9]*);?`)
 
@@ -150,60 +150,90 @@ func attributeComment(tag string) int {
 	return -1
 }
 
-func firstTemplateComment(src string) int {
-	match := templateComment.FindStringIndex(src)
-	if match == nil {
-		return -1
-	}
-	tree := parse.New("source")
-	tree.Mode = parse.ParseComments | parse.SkipFuncCheck
-	trees := make(map[string]*parse.Tree)
-	if _, err := tree.Parse(src, "{{", "}}", trees); err != nil {
-		return match[0]
-	}
-	first := -1
-	var visit func(*parse.ListNode)
-	visit = func(list *parse.ListNode) {
-		if list == nil {
-			return
+func templateActionEnd(src string) int {
+	for i := 2; i < len(src); {
+		if strings.HasPrefix(src[i:], "}}") {
+			return i + 2
 		}
-		for _, node := range list.Nodes {
-			switch n := node.(type) {
-			case *parse.CommentNode:
-				pos := strings.LastIndex(src[:int(n.Position())], "{{")
-				if pos >= 0 && (first < 0 || pos < first) {
-					first = pos
-				}
-			case *parse.IfNode:
-				visit(n.List)
-				visit(n.ElseList)
-			case *parse.WithNode:
-				visit(n.List)
-				visit(n.ElseList)
-			case *parse.RangeNode:
-				visit(n.List)
-				visit(n.ElseList)
+		switch src[i] {
+		case '"', '\'', '`':
+			literal, err := strconv.QuotedPrefix(src[i:])
+			if err != nil {
+				return -1
 			}
+			i += len(literal)
+		case '{', '/':
+			return -1
+		default:
+			i++
 		}
 	}
-	for _, t := range trees {
-		visit(t.Root)
-	}
-	return first
+	return -1
 }
 
-func webComment(src, ext string) int {
+var templateControl = regexp.MustCompile(`^\{\{-?\s*(?:(?:if|else|end|range|with|define|block|break|continue)\b|\$[\w,\s$]+:?=)`)
+
+func dashboardComment(src string) int {
+	var masked strings.Builder
+	var offsets []int
+	templateAt := -1
+	cursor := 0
+	for offset := 0; offset < len(src); {
+		next := strings.Index(src[offset:], "{{")
+		if next < 0 {
+			break
+		}
+		start := offset + next
+		if templateComment.MatchString(src[start:]) {
+			templateAt = start
+			src = src[:start]
+			break
+		}
+		size := templateActionEnd(src[start:])
+		if size < 0 {
+			offset = start + 2
+			continue
+		}
+		masked.WriteString(src[cursor:start])
+		for i := cursor; i < start; i++ {
+			offsets = append(offsets, i)
+		}
+		offset = start + size
+		if !templateControl.MatchString(src[start:offset]) {
+			masked.WriteByte('x')
+			offsets = append(offsets, start)
+		}
+		cursor = offset
+	}
+	masked.WriteString(src[cursor:])
+	at := htmlComment(masked.String())
+	if at < 0 {
+		return templateAt
+	}
+	if at < len(offsets) {
+		return offsets[at]
+	}
+	return cursor + at - len(offsets)
+}
+
+const dashboardTemplate = "internal/dashboard/template.html"
+
+func webComment(src, path string) int {
+	ext := strings.ToLower(filepath.Ext(path))
 	if ext != ".html" && ext != ".htm" {
 		return scriptComment(src, ext == ".css")
 	}
-	templateAt := firstTemplateComment(src)
-	if templateAt >= 0 {
-		src = src[:templateAt]
+	if filepath.ToSlash(path) == dashboardTemplate {
+		return dashboardComment(src)
 	}
+	return htmlComment(src)
+}
+
+func htmlComment(src string) int {
 	for offset := 0; offset < len(src); {
 		match := webTags.FindStringSubmatchIndex(src[offset:])
 		if match == nil {
-			return templateAt
+			return -1
 		}
 		if match[2] < 0 {
 			return offset + match[0]
@@ -226,11 +256,11 @@ func webComment(src, ext string) int {
 			return offset + at
 		}
 		if end == nil {
-			return templateAt
+			return -1
 		}
 		offset += end[1]
 	}
-	return templateAt
+	return -1
 }
 
 func regexpEnd(src string, start int) int {
@@ -256,6 +286,27 @@ func regexpEnd(src string, start int) int {
 
 const jsWhitespace = " \t\r\n\v\f\u00a0\ufeff\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
 
+var decimalWithDot = regexp.MustCompile(`(?:^|[^\pL\pN\pM\p{Pc}\x{200C}\x{200D}$\.])\d(?:_?\d)*\.$`)
+
+var exponentWithDot = regexp.MustCompile(`(?:^|[^\pL\pN\pM\p{Pc}\x{200C}\x{200D}$])(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9][0-9_]*)[eE][+-][0-9][0-9_]*\.$`)
+
+func jsKeyword(prefix, separators string) string {
+	start := strings.LastIndexAny(prefix, jsWhitespace+separators)
+	if start < 0 {
+		return prefix
+	}
+	_, width := utf8.DecodeRuneInString(prefix[start:])
+	start += width
+	before := strings.TrimRight(prefix[:start], jsWhitespace)
+	if strings.HasSuffix(before, "...") {
+		return prefix[start:]
+	}
+	if strings.HasSuffix(before, ".") && (!decimalWithDot.MatchString(before) || exponentWithDot.MatchString(before)) {
+		return ""
+	}
+	return prefix[start:]
+}
+
 func canStartRegexp(prefix string) bool {
 	prefix = strings.TrimRight(prefix, jsWhitespace)
 	if prefix == "" {
@@ -267,8 +318,7 @@ func canStartRegexp(prefix string) bool {
 	if strings.ContainsAny(prefix[len(prefix)-1:], "([{,:;=!?&|+*%~^<>/-") {
 		return true
 	}
-	start := strings.LastIndexAny(prefix, jsWhitespace+"([{,:;=!?&|+*%~^<>/-") + 1
-	switch prefix[start:] {
+	switch jsKeyword(prefix, "([{,:;=!?&|+*%~^<>/-") {
 	case "return", "throw", "case", "delete", "typeof", "void", "yield", "await", "in", "of", "instanceof":
 		return true
 	}
@@ -277,10 +327,9 @@ func canStartRegexp(prefix string) bool {
 
 func controlHeader(prefix string) bool {
 	prefix = strings.TrimRight(prefix, jsWhitespace)
-	start := strings.LastIndexAny(prefix, jsWhitespace+";{}():") + 1
-	switch prefix[start:] {
+	switch jsKeyword(prefix, ";{}():") {
 	case "if", "while", "for", "with", "switch", "catch":
-		return !strings.HasSuffix(strings.TrimRight(prefix[:start], jsWhitespace), ".")
+		return true
 	}
 	return false
 }
@@ -361,13 +410,13 @@ var url = "https://example.org" // TODO
 		t.Fatalf("lines %v, error %v", lines, err)
 	}
 	for _, tc := range []struct {
-		ext, src string
-		banned   bool
+		path, src string
+		banned    bool
 	}{
 		{".html", "<!-- note -->", true},
 		{".html", `<p style="color:red/* note */">`, true},
 		{".html", `<p onclick="go() // note">`, true},
-		{".html", "{{/* note */}}", true},
+		{dashboardTemplate, "{{/* note */}}", true},
 		{".html", "<STYLE>p{} /* note */</STYLE>", true},
 		{".html", "<script defer>fetch('https://host'); // note</script>", true},
 		{".html", "<a href='https://host'>A // B</a>", false},
@@ -376,20 +425,20 @@ var url = "https://example.org" // TODO
 		{".js", "const x = `// ${1 /* note */}`", true},
 		{".js", `const url = "https://host";`, false},
 	} {
-		if (webComment(tc.src, tc.ext) >= 0) != tc.banned {
+		if (webComment(tc.src, tc.path) >= 0) != tc.banned {
 			t.Errorf("unexpected result for %q", tc.src)
 		}
 	}
 }
 
 func TestSourceCommentsPositions(t *testing.T) {
-	for _, tc := range []struct{ ext, src string }{
+	for _, tc := range []struct{ path, src string }{
 		{".html", `<button onclick="const ratio = table.&nbsp; if(x) / y; /* note */">`},
 		{".js", "table.\f if(x) / y; /* note */"},
 		{".js", "table?.\u00a0 while(x) / y; /* note */"},
 		{".js", "if\u00a0(x)\u00a0/[/*]/.test(s)"},
-		{".html", `<script>const text = {{"{{/* example */}}"}};</script>`},
-		{".html", `<style>p{content:{{"{{/* example */}}"}}}</style>`},
+		{dashboardTemplate, `<script>const text = {{"{{/* example */}}"}};</script>`},
+		{dashboardTemplate, `<style>p{content:{{"{{/* example */}}"}}}</style>`},
 		{".html", `<p style='--x: \&quot;; /* note */'>`},
 		{".css", `p{--x: \"; /* note */}`},
 		{".html", `<button onclick='go("A&quot=B"); /* note */'>`},
@@ -419,7 +468,7 @@ func TestSourceCommentsPositions(t *testing.T) {
 		if want < 0 {
 			want = strings.Index(tc.src, "/* note")
 		}
-		if got := webComment(tc.src, tc.ext); got != want {
+		if got := webComment(tc.src, tc.path); got != want {
 			t.Errorf("%q: got offset %d, want %d", tc.src, got, want)
 		}
 	}
@@ -439,8 +488,39 @@ func TestSourceCommentsEncodedPositions(t *testing.T) {
 		if want < 0 {
 			want = strings.Index(src, "&#47;")
 		}
-		if got := webComment(src, ".html"); got != want {
+		if got := webComment(src, dashboardTemplate); got != want {
 			t.Errorf("%q: got %d want %d", src, got, want)
+		}
+	}
+}
+
+func TestSourceCommentsBoundaries(t *testing.T) {
+	for _, tc := range []struct{ path, src, marker string }{
+		{".js", "const flags = [... typeof /[/*]/];", ""},
+		{".js", "const ratio = cafe\u03011. if(x) / y; /* note */", "/* note"},
+		{".js", "const ratio = 1e+3. if(x) / y; /* note */", "/* note"},
+		{".js", "const ratio = 1.5E-3. return / y; // note", "// note"},
+		{dashboardTemplate, `<script>const ratio = table.{{if .Live}}list{{end}}of / y; /* note */</script>`, "/* note"},
+		{dashboardTemplate, `<script>const ratio = table.{{if .Live}}list{{end}}if(x) / y; // note</script>`, "// note"},
+		{dashboardTemplate, `<script>const ratio = {{.Count}} / total; /* note */</script>`, "/* note"},
+		{dashboardTemplate, `<button class={{.Class}} onclick="go(); /* note */">`, "/* note"},
+		{".html", `<script>const begin = "{{"; /* note */ const end = "}}";</script>`, "/* note"},
+		{".js", "const ratio = table1. return / y; /* note */", "/* note"},
+		{dashboardTemplate, `<script>{{if .Live}}/[/*]/.test(s);{{end}}</script>`, ""},
+		{".js", "function f(s) { const n = 1.\nreturn /[/*]/.test(s) }", ""},
+		{dashboardTemplate, `{{define "cell"}}{{/* note */}}{{end}}{{define "cell"}}<td></td>{{end}}`, "{{/*"},
+		{".js", "const ratio = table. return\u00a0/ y; /* note */", "/* note"},
+		{".js", "if (outer)\u00a0if (ok) /[/*]/.test(s);", ""},
+		{dashboardTemplate, "<script>const text = {{`{{/* example */}} ${1 /* note */}`}};</script>", ""},
+		{dashboardTemplate, "<script>const text = {{`}} ${1 /* literal */}`}}; // note</script>", "// note"},
+		{".js", "function f(){\u2028return /[/*]/.test(s)}", ""},
+	} {
+		want := -1
+		if tc.marker != "" {
+			want = strings.Index(tc.src, tc.marker)
+		}
+		if got := webComment(tc.src, tc.path); got != want {
+			t.Errorf("%q: got %d want %d", tc.src, got, want)
 		}
 	}
 }
