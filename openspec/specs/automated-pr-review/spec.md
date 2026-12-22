@@ -7,40 +7,45 @@ Defines multi-harness read-only headless PR code review (`claude`, `antigravity`
 ## Requirements
 
 ### Requirement: Multi-harness read-only reviewer adapters
-The system SHALL execute PR code reviews via a `Reviewer` interface supporting read-only headless invocations for `claude`, `antigravity` (`agy`), and `codex`, enforcing a structured JSON verdict schema and capturing full per-round transcript logs in `log_dir`.
+The system SHALL execute PR code reviews via a `Reviewer` interface supporting read-only invocations (headless by default, optionally ACP for Antigravity) for `claude`, `antigravity` (`agy`), and `codex`, enforcing a structured JSON verdict schema and capturing full per-round transcript logs in `log_dir`.
 
 #### Scenario: Antigravity (`agy`) read-only review invocation
-- **WHEN** reviewer provider is `antigravity` or `agy` and the complete prompt is at most 120 KiB (12 KiB on Windows)
+- **WHEN** headless reviewer provider is `antigravity` or `agy` and the complete prompt is at most 120 KiB (12 KiB on Windows)
 - **THEN** the reviewer runs `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox -p=<prompt>` (adding `--model` and `--effort` when configured) with the entire prompt in one argument
 
 #### Scenario: Large Antigravity review prompt
-- **WHEN** a complete review prompt exceeds 120 KiB (12 KiB on Windows) and fits within the 1 MiB host budget
+- **WHEN** a headless Antigravity review prompt exceeds 120 KiB (12 KiB on Windows) and fits within the 1 MiB host budget
 - **THEN** the reviewer uses `--input-format stream-json -p=` in place of `-p=<prompt>` and the host sends one newline-terminated JSON user event (`{"event":"user","message":{"content":"<complete prompt>"}}`) on stdin
 - **AND** the invocation retains stream-json output, plan mode, sandbox, schema and configured model and effort
 
 #### Scenario: Host supplies headless Antigravity review evidence
-- **WHEN** an Antigravity review round starts, including after a fix
+- **WHEN** a headless Antigravity review round starts, including after a fix
 - **THEN** the host supplies fresh local status, commits, tracked `AGENTS.md` and `openspec/config.yaml`, OpenSpec documents explicitly referenced by path in the issue body, and the complete text diff against the merge base with `origin/main`, instructing the reviewer to use no tools
 - **AND** collection failure, an empty or binary patch, invalid text, or a complete prompt over 1 MiB stops the review before invoking the harness. In the ordinary review loop this triggers Draft escalation
 
 #### Scenario: Codex (`codex`) read-only review invocation
-- **WHEN** reviewer provider is `codex`
+- **WHEN** headless reviewer provider is `codex`
 - **THEN** the reviewer writes the review JSON schema to a temporary file, runs `codex exec --json -s read-only --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (adding `--model` and `-c model_reasoning_effort="<level>"` independently when configured) with the review prompt on `stdin`, parses the structured JSON from `<outFile>`, and cleans up temporary files via `defer`
 - **AND** stdout JSONL provides progress and input/output token usage from `turn.completed`. A `turn.failed` event or a missing, empty, oversized or invalid final output file fails the review
 
 #### Scenario: Claude (`claude`) read-only review invocation
-- **WHEN** reviewer provider is `claude`
+- **WHEN** headless reviewer provider is `claude`
 - **THEN** the reviewer runs `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50` (adding `--model` and `--effort` when configured) with the review prompt on stdin. The review instructions require read-only inspection
 
 #### Scenario: Claude and Antigravity streamed verdicts
-- **WHEN** the reviewer emits stream events
+- **WHEN** the headless reviewer emits stream events
 - **THEN** Claude supplies one `type=result` envelope and Antigravity supplies one terminal `event=result` with a successful nested `result` and no denied actions. Intermediate events provide progress
 - **AND** missing, duplicate or invalid results fail the review. The host reads token usage, turn count and cost from these results when reported and leaves missing metrics unknown
 - **AND** a legacy single JSON payload without stream events may be parsed for Claude or for an inline Antigravity invocation
 
 #### Scenario: Structured review output parsing and transcript logging
-- **WHEN** any reviewer harness exits
+- **WHEN** a headless reviewer harness exits
 - **THEN** the system validates `{ verdict: "approve" | "request_changes", summary, comments: [{ file, line, severity, comment }] }` from the selected output (supporting CLI JSON envelopes and direct JSON) and captures the full stdout/stderr transcript in `<log_dir>/<timestamp>-<random>-review-issue-<N>-round-<R>.log` for the ordinary issue review
+
+#### Scenario: Explicit ACP review
+- **WHEN** an Antigravity reviewer with `transport: "acp"` runs during a new review, fix verification or resume
+- **THEN** it runs the configured executable directly with `acp --sandbox` for one bounded session per attempt with plan-mode inspection and a typed MCP verdict for the verified revision, preserving the existing read-only review schema and private transcript policy
+- **AND** unsupported role or provider combinations with ACP fail before dispatch
 
 ### Requirement: Bounded Draft PR review and fix loop
 When a reviewer is configured, the system SHALL open the PR as a Draft, post a structured review comment after each round, re-invoke the coder in the same worktree on `request_changes` to commit and push fixes, and promote the PR to Ready for Review only upon `approve`.

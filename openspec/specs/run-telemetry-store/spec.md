@@ -96,7 +96,7 @@ The runner SHALL process coder and reviewer streams incrementally with bounded m
 - **THEN** their transcript paths differ and neither invocation truncates the other's output
 
 #### Scenario: Provider-specific terminal data
-- **WHEN** Claude, agy or Codex emits progress before completing
+- **WHEN** a headless Claude, agy or Codex invocation emits progress before completing
 - **THEN** Claude uses its terminal `type=result` envelope, agy uses the nested payload of `event=result` with success and denied-action checks, and Codex uses its final output file
 - **AND** progress alone, a failed process or an invalid final payload cannot authorize publication or approval
 
@@ -105,6 +105,12 @@ The runner SHALL process coder and reviewer streams incrementally with bounded m
 - **THEN** the runner keeps draining output with bounded memory, warns on storage failure and preserves cancellation
 - **AND** an oversized progress record cannot hide a valid later result, while an oversized terminal payload fails validation
 - **AND** healthy transcripts preserve raw output including skipped records
+
+#### Scenario: ACP review attempts
+- **WHEN** ACP completes, fails or retries a review
+- **THEN** history distinguishes transport, version, skill digest, model, effort, logical round, attempt, session, turn, prompt bytes, tool outcomes, permission decisions, elapsed time and failure phase when available
+- **AND** the writer counts reported usage once per attempt, keeps unknown values distinct from zero and never treats context occupancy as token spend
+- **AND** neither progress nor end_turn alone authorizes approval
 
 ### Requirement: Provider pause history
 The writer SHALL record sanitized provider transitions and expose the affected slots without counting a shared pause as a completed run.
