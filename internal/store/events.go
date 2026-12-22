@@ -76,8 +76,6 @@ func (s *Store) AppendEvent(runID string, e Event) error {
 	return nil
 }
 
-// eventLine frames a bounded JSON payload for one append. The optional
-// leading newline terminates the previous record and belongs to its size.
 func eventLine(line []byte, torn bool) []byte {
 	line = append(line, '\n')
 	if torn {

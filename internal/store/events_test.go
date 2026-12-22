@@ -119,8 +119,6 @@ func TestEventLineSizeLimits(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			// Measure the encoded overhead, including the final newline and the
-			// generated run ID. Keep the optional text field present in both writes.
 			if err := tc.write("x"); err != nil {
 				t.Fatal(err)
 			}
