@@ -377,7 +377,7 @@ func runSetup(path string, input io.Reader) (*Config, error) {
 	}
 	if raw != "" {
 		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 {
+		if err != nil || !validPollInterval(n) {
 			return nil, fmt.Errorf("invalid poll interval %q", raw)
 		}
 		cfg.PollInterval = n
