@@ -52,6 +52,7 @@ func TestSlotBoundsStartup(t *testing.T) {
 		{name: "valid override", json: `{"repo":"o/r","slots":65}`, args: []string{"--slots", "3"}, wantSaved: 65},
 		{name: "setup above limit", input: "65"},
 		{name: "setup zero", input: "0"},
+		{name: "setup non-numeric", input: "two"},
 		{name: "setup default", wantSaved: 1},
 		{name: "setup maximum", input: "64", wantSaved: 64},
 	} {
