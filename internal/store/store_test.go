@@ -1,6 +1,7 @@
 package store
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +13,9 @@ import (
 )
 
 var t0 = time.Date(2026, 12, 18, 2, 7, 2, 0, time.UTC)
+
+//go:embed testdata/legacy-summary.json
+var legacySummaryJSON string
 
 func openTest(t *testing.T) (*Store, string) {
 	t.Helper()
@@ -346,9 +350,7 @@ func TestReadSummaryErrors(t *testing.T) {
 
 func TestLegacySummaryReadableWithoutInventedIdentifiers(t *testing.T) {
 	s, _ := openTest(t)
-	legacy := `{"run_id":"legacy-1","kind":"issue","issue_number":3,"stage":"completed","status":"succeeded",
-"started_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:10:00Z","finished_at":"2026-01-01T00:10:00Z",
-"steps":[{"role":"coding","provider":"claude","duration_ms":5000,"status":"success"}]}`
+	legacy := legacySummaryJSON
 	dir := filepath.Join(s.runsDir, "legacy-1")
 	if err := os.Mkdir(dir, DirPerm); err != nil {
 		t.Fatal(err)

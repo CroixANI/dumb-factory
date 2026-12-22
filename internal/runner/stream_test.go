@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -11,6 +12,21 @@ import (
 	"testing"
 	"time"
 )
+
+//go:embed testdata/agy-nested-metrics.jsonl
+var agyNestedMetricsJSONL string
+
+//go:embed testdata/codex-usage.jsonl
+var codexUsageJSONL string
+
+//go:embed testdata/agy-tool-fields.jsonl
+var agyToolFieldsJSONL string
+
+//go:embed testdata/claude-unexpected-message.jsonl
+var claudeUnexpectedMessageJSONL string
+
+//go:embed testdata/codex-final-output.jsonl
+var codexFinalOutputJSONL string
 
 func parseStream[T any](dec streamDecoder, raw string, parse func([]byte) (T, error)) (T, error) {
 	return parseStreamWithLimit(dec, raw, parse, harnessLineLimit)
@@ -55,14 +71,8 @@ func (p *progressRecorder) labels() []string {
 	return out
 }
 
-const claudeStream = `{"type":"system","subtype":"init","session_id":"s1","tools":["Bash"]}
-{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"{\"status\":\"failed\",\"prUrl\":null,\"summary\":\"fake\"}"}]}}
-{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","name":"Bash","input":{"command":"secret-arg"}}]}}
-{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
-{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"more"}]}}
-not json at all
-{"type":"result","subtype":"success","is_error":false,"num_turns":3,"total_cost_usd":0.25,"session_id":"s1","duration_ms":1500,"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":42},"structured_output":{"status":"success","prUrl":null,"branch":"feat/x","summary":"done"}}
-`
+//go:embed testdata/claude-mixed-stream.jsonl
+var claudeStream string
 
 func TestClaudeStreamUsesTerminalResult(t *testing.T) {
 	rec := &progressRecorder{}
@@ -163,11 +173,7 @@ func TestMissingMetricsStayUnknown(t *testing.T) {
 
 func TestAgyStreamProgressAndNestedMetrics(t *testing.T) {
 	rec := &progressRecorder{}
-	raw := `{"event":"init"}
-{"event":"tool_call","name":"read_file","args":{"path":"secret"}}
-{"event":"message","text":"{\"verdict\":\"request_changes\"}"}
-{"event":"result","result":{"status":"SUCCESS","num_turns":4,"total_cost_usd":0.5,"usage":{"input_tokens":7,"output_tokens":3},"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}}
-`
+	raw := agyNestedMetricsJSONL
 	res, err := parseStream(&agyDecoder{progress: &progressEmitter{fn: rec.record}}, raw, ParseCoderOutput)
 	if err != nil {
 		t.Fatal(err)
@@ -216,12 +222,7 @@ func TestAgyLegacyEnvelopeOnlyWithoutStreamEvents(t *testing.T) {
 func TestCodexDecoderUsageAndFailures(t *testing.T) {
 	rec := &progressRecorder{}
 	dec := &codexDecoder{progress: &progressEmitter{fn: rec.record}}
-	raw := `{"type":"thread.started","thread_id":"t"}
-{"type":"turn.started"}
-{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"secret"}}
-{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"{\"verdict\":\"approve\"}"}}
-{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":80,"output_tokens":9}}
-`
+	raw := codexUsageJSONL
 	s := &lineSplitter{limit: harnessLineLimit, dec: dec}
 	_, _ = s.Write([]byte(raw))
 	s.flush()
@@ -266,10 +267,7 @@ func TestSanitizeProgressLabel(t *testing.T) {
 
 func TestAgyStreamIgnoresNonStringToolFields(t *testing.T) {
 	rec := &progressRecorder{}
-	raw := `{"event":"tool_call","tool":{"name":"read_file"},"name":7}
-{"event":"tool_call","name":"write_file","tool":"edit"}
-{"event":"result","result":{"status":"SUCCESS","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}
-`
+	raw := agyToolFieldsJSONL
 	if _, err := parseStream(&agyDecoder{progress: &progressEmitter{fn: rec.record}}, raw, ParseReviewOutput); err != nil {
 		t.Fatalf("non-string progress fields must not fail the stream: %v", err)
 	}
@@ -279,9 +277,7 @@ func TestAgyStreamIgnoresNonStringToolFields(t *testing.T) {
 }
 
 func TestClaudeStreamResultWithUnexpectedMessageShape(t *testing.T) {
-	raw := `{"type":"assistant","message":"text"}
-{"type":"result","message":["x"],"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}
-`
+	raw := claudeUnexpectedMessageJSONL
 	if _, err := parseStream(&claudeDecoder{}, raw, ParseReviewOutput); err != nil {
 		t.Fatalf("result with unexpected message field must still parse: %v", err)
 	}
@@ -383,9 +379,7 @@ func TestSubprocessCodexJSONLWithOutputFile(t *testing.T) {
 	cases := []struct {
 		name, events, file, wantErr string
 	}{
-		{name: "final output file", events: `{"type":"turn.started"}
-{"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"request_changes\"}"}}
-{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}`, file: `{"verdict":"approve","summary":"ok","comments":[]}`},
+		{name: "final output file", events: codexFinalOutputJSONL, file: `{"verdict":"approve","summary":"ok","comments":[]}`},
 		{name: "progress without output file", events: `{"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"approve\",\"summary\":\"ok\",\"comments\":[]}"}}`, wantErr: "missing final output file"},
 		{name: "failed turn", events: `{"type":"turn.failed","error":{"message":"boom"}}`, file: `{"verdict":"approve","summary":"ok","comments":[]}`, wantErr: "failed turn"},
 	}

@@ -62,10 +62,14 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 	const attributed = `[{"name":"agent:claude"}]`
 	const held = `[{"name":"agent:claude"},{"name":"needs-human-review"}]`
 	snapshotJSON := func(milestone int, labels string) string {
-		return fmt.Sprintf(`{"number":%d,"url":%q,"state":"OPEN","isDraft":false,"isCrossRepository":false,
-			"baseRefName":"main","headRefName":%q,"headRefOid":%q,"headRepository":{"name":"r"},
-			"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING","milestone":{"number":%d},"labels":%s}`,
-			pr.Number, pr.URL, pr.Branch, pr.HeadSHA, milestone, labels)
+		return renderResponse("archive-conflict.json", map[string]any{
+			"Number":    pr.Number,
+			"URL":       pr.URL,
+			"Branch":    pr.Branch,
+			"Head":      pr.HeadSHA,
+			"Milestone": milestone,
+			"Labels":    labels,
+		})
 	}
 	verified := snapshotJSON(2, attributed)
 	for _, tt := range []struct {
@@ -153,10 +157,14 @@ func TestWaitForArchiveMergeObservesExternalHead(t *testing.T) {
 	const held = `[{"name":"agent:claude"},{"name":"needs-human-review"}]`
 	const stopped = `[{"name":"agent:claude"},{"name":"automation-stopped"}]`
 	snapshot := func(head, state, labels string) string {
-		return fmt.Sprintf(`{"number":%d,"url":%q,"state":%q,"isDraft":false,"isCrossRepository":false,
-			"baseRefName":"main","headRefName":%q,"headRefOid":%q,"headRepository":{"name":"r"},
-			"headRepositoryOwner":{"login":"o"},"mergeable":"CONFLICTING","milestone":{"number":2},"labels":%s}`,
-			pr.Number, pr.URL, state, pr.Branch, head, labels)
+		return renderResponse("archive-external-head.json", map[string]any{
+			"Number": pr.Number,
+			"URL":    pr.URL,
+			"State":  state,
+			"Branch": pr.Branch,
+			"Head":   head,
+			"Labels": labels,
+		})
 	}
 	conflict := snapshot(external, "OPEN", attributed)
 	rollback := snapshot(expected, "OPEN", attributed)
@@ -463,10 +471,12 @@ func TestWaitArchiveMergeExternalHeadAloneCannotMerge(t *testing.T) {
 	calls := filepath.Join(dir, "calls")
 	t.Setenv("PATH", dir)
 	t.Setenv("ARCHIVE_CALLS", calls)
-	t.Setenv("ARCHIVE_SNAPSHOT", fmt.Sprintf(`{"number":%d,"url":%q,"state":"MERGED","isDraft":false,
-		"isCrossRepository":false,"baseRefName":"main","headRefName":%q,"headRefOid":%q,
-		"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},"mergeable":"UNKNOWN",
-		"milestone":{"number":2},"labels":[{"name":"agent:claude"}]}`, pr.Number, pr.URL, pr.Branch, pr.HeadSHA))
+	t.Setenv("ARCHIVE_SNAPSHOT", renderResponse("archive-merged.json", map[string]any{
+		"Number": pr.Number,
+		"URL":    pr.URL,
+		"Branch": pr.Branch,
+		"Head":   pr.HeadSHA,
+	}))
 
 	d := New(Options{Config: &config.Config{Repo: "o/r"}, Owner: "o", Repo: "r", Poll: time.Minute, Logger: discardLogger()})
 	state := d.registry.acquire(pr.URL)

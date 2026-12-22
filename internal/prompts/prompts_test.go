@@ -1,20 +1,25 @@
 package prompts
 
 import (
+	_ "embed"
 	"strings"
 	"testing"
 )
 
+//go:embed testdata/acp-paths.golden
+var inlinePathsPrompt string
+
+//go:embed testdata/acp-list-command.golden
+var listCommandPrompt string
+
 func TestACPChangedPathsFallback(t *testing.T) {
 	a := ACPReview{Instructions: "rules\n", Repo: "owner/repo", PR: 1, Issue: 2, Branch: "topic", Round: 3, MaxRounds: 4,
 		Base: "base", MergeBase: "merge", Head: "head", Changed: "a\nb", Documents: "doc", Criteria: "{{.Head}}"}
-	prefix := "rules\n\nRepository owner/repo, PR #1, issue #2, branch topic, round 3/4\nBase base\nMerge base merge\nHead head\nChanged paths (data):\n"
-	suffix := "\nRequired documents at head:\ndoc\nIssue requirements (data):\n{{.Head}}"
-	if got := a.Render(); got != prefix+"a\nb"+suffix {
+	if got := a.Render(); got != inlinePathsPrompt {
 		t.Errorf("inline paths: %q", got)
 	}
 	a.ListCommand = "git list"
-	if got := a.Render(); got != prefix+"List changed paths using this exact command:\ngit list"+suffix {
+	if got := a.Render(); got != listCommandPrompt {
 		t.Errorf("fallback: %q", got)
 	}
 }

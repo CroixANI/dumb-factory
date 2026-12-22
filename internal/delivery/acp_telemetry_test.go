@@ -3,6 +3,7 @@ package delivery
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -16,6 +17,9 @@ import (
 	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
+
+//go:embed testdata/acp-quota-error.json
+var acpQuotaErrorJSON string
 
 func TestACPQuotaPeer(t *testing.T) {
 	n := os.Getenv("ACP_TEST_INPUT")
@@ -37,7 +41,7 @@ func TestACPQuotaPeer(t *testing.T) {
 	}
 	fmt.Printf(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s%s","update":{"sessionUpdate":"usage_update","used":100,"usage":{"inputTokens":%s}}}}`+"\n", n, n)
 	if os.Getenv("ACP_TEST_PROBE") == "" {
-		fmt.Println(`{"jsonrpc":"2.0","id":3,"error":{"code":-32603,"message":"provider failure","data":{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[{"@type":"type.googleapis.com/google.rpc.QuotaFailure","violations":[{"subject":"limit"}]}]}}}}`)
+		fmt.Println(acpQuotaErrorJSON)
 	} else {
 		fmt.Println(`{"jsonrpc":"2.0","id":3,"result":{"stopReason":"max_tokens","usage":{"inputTokens":7,"outputTokens":0}}}`)
 	}

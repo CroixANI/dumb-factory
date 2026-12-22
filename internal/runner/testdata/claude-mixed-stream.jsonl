@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","session_id":"s1","tools":["Bash"]}
+{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"{\"status\":\"failed\",\"prUrl\":null,\"summary\":\"fake\"}"}]}}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","name":"Bash","input":{"command":"secret-arg"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}
+{"type":"assistant","message":{"id":"m2","content":[{"type":"text","text":"more"}]}}
+not json at all
+{"type":"result","subtype":"success","is_error":false,"num_turns":3,"total_cost_usd":0.25,"session_id":"s1","duration_ms":1500,"usage":{"input_tokens":10,"cache_creation_input_tokens":5,"cache_read_input_tokens":100,"output_tokens":42},"structured_output":{"status":"success","prUrl":null,"branch":"feat/x","summary":"done"}}

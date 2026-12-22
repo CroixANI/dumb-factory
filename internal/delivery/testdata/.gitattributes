@@ -1,2 +1,4 @@
-/legacy-116-review.md text eol=lf
 /prompts/*.golden text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.json.tmpl text eol=lf

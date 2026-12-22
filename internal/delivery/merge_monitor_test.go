@@ -283,10 +283,13 @@ func TestPROutcomeValues(t *testing.T) {
 }
 
 func adapterSnapshotJSON(state, mergedAt, mergeable string) string {
-	return fmt.Sprintf(`{"number":9,"url":%q,"state":%q,"mergedAt":%q,"isDraft":false,"isCrossRepository":false,
-		"baseRefName":"main","headRefName":"feat/issue-7-x","headRefOid":%q,"headRepository":{"name":"r"},
-		"headRepositoryOwner":{"login":"o"},"mergeable":%q,"labels":[]}`,
-		testPRURL, state, mergedAt, publishedSHA(0), mergeable)
+	return renderResponse("merge-snapshot.json", map[string]any{
+		"URL":       testPRURL,
+		"State":     state,
+		"MergedAt":  mergedAt,
+		"Head":      publishedSHA(0),
+		"Mergeable": mergeable,
+	})
 }
 
 func TestMonitorWaitsThroughRealSnapshotAdapter(t *testing.T) {

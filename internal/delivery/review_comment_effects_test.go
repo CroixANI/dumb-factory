@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -17,9 +18,8 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const exhaustedNote = "## Automated review — automation stopped (round 2/2)\n\n" +
-	"Automated review could not approve this pull request: the reviewer still requests changes after the final round.\n\n" +
-	"The PR remains a **Draft**. Resolve the cause before resuming automation (`automation-stopped`).\n"
+//go:embed testdata/review-exhausted.md
+var exhaustedNote string
 
 func runOrdinary(t *testing.T, withRecords bool) *fakeGH {
 	t.Helper()

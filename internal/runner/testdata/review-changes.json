@@ -1,0 +1,2 @@
+{"type":"result","subtype":"success","is_error":false,"duration_ms":900,"num_turns":4,"total_cost_usd":0.12,"session_id":"rs-1",
+			"structured_output":{"verdict":"request_changes","summary":"missing test","comments":[{"file":"a.go","line":12,"severity":"major","comment":"add test"}]}}

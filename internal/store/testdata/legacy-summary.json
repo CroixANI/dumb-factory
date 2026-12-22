@@ -1,0 +1,3 @@
+{"run_id":"legacy-1","kind":"issue","issue_number":3,"stage":"completed","status":"succeeded",
+"started_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:10:00Z","finished_at":"2026-01-01T00:10:00Z",
+"steps":[{"role":"coding","provider":"claude","duration_ms":5000,"status":"success"}]}

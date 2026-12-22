@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -19,6 +20,12 @@ import (
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 )
+
+//go:embed testdata/resume-config.json
+var resumeConfigJSON string
+
+//go:embed testdata/legacy-escalation.md
+var legacyEscalationMarkdown string
 
 func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 	if testing.Short() {
@@ -166,11 +173,7 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 	}
 	testcmd.Install(t, filepath.Join(dir, "local-ssh"), "local-ssh")
 	testcmd.Install(t, filepath.Join(remote, "hooks", "post-receive"), "post-receive")
-	writeCLIFile(t, dir, "config.json", `{
-  "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":60,
-  "coder":{"provider":"claude","binary":"fake-developer"},
-  "reviewer":{"provider":"claude","binary":"fake-reviewer","skill":"review.md","max_rounds":3}
-}`, 0o600)
+	writeCLIFile(t, dir, "config.json", resumeConfigJSON, 0o600)
 	testBinary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -187,14 +190,11 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 		"GORACE=atexit_sleep_ms=0",
 	}
 	review := readResumeE2E(t, "internal/delivery/testdata/legacy-116-review.md")
-	const escalation = "## Automated review — escalated to human review (round 1/3)\n\n" +
-		"Automated review could not approve this pull request: the coder could not address review findings.\n\n" +
-		"The PR is left as a **Draft** and labeled `needs-human-review`. Please review it manually.\n"
 	f.initial = resumeE2EGitHub{
 		Labels: []string{"agent:claude", resumeE2EHold, "keep-me"}, Draft: true,
 		Comments: []e2eJSON{
 			resumeE2EComment("IC_1", strings.Replace(review, strings.Repeat("a", 40), f.original, 1), at.Add(2*time.Second)),
-			resumeE2EComment("IC_2", escalation, at.Add(3*time.Second)),
+			resumeE2EComment("IC_2", legacyEscalationMarkdown, at.Add(3*time.Second)),
 		},
 		Timeline: []e2eJSON{
 			resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:claude", at.Add(time.Second)),
@@ -408,9 +408,9 @@ func (f *resumeE2E) assertReady() string {
 		}
 	}
 	marker := delivery.ReviewMarker{Kind: delivery.ReviewMarkerReview, Repo: resumeE2ERepo, PR: 116, HeadSHA: head, Round: 2}
-	wantBody, err := delivery.MarkReviewBody(fmt.Sprintf("## Automated review — round 2/3\n\n"+
-		"**Reviewer:** claude\n**Reviewed commit:** `%s`\n**Verdict:** ✅ approve\n\n### Summary\n\n%s\n\n_No findings._\n",
-		head, resumeE2EApproval), marker)
+	wantBody, err := delivery.MarkReviewBody(renderResponse("resume-approval.md", map[string]any{
+		"Head": head, "Summary": resumeE2EApproval,
+	}), marker)
 	if err != nil || gh.Comments[2]["body"] != wantBody {
 		f.t.Fatalf("wrong published approval: %v, want %q (%v)", gh.Comments[2]["body"], wantBody, err)
 	}

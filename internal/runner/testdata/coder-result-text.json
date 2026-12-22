@@ -1,0 +1,7 @@
+{
+			"type": "result",
+			"subtype": "success",
+			"is_error": false,
+			"num_turns": 3,
+			"result": "Completed.\n{\"status\":\"success\",\"prUrl\":\"https://github.com/o/r/pull/1\",\"branch\":\"fix/1\",\"summary\":\"ok\"}"
+		}

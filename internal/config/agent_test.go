@@ -1,12 +1,16 @@
 package config
 
 import (
+	_ "embed"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+//go:embed testdata/nested-agents.json
+var nestedAgentsJSON string
 
 func loadFromString(t *testing.T, raw string) *Config {
 	t.Helper()
@@ -22,11 +26,7 @@ func loadFromString(t *testing.T, raw string) *Config {
 }
 
 func TestLoadNestedCoderAndReviewer(t *testing.T) {
-	cfg := loadFromString(t, `{
-		"repo": "o/r",
-		"coder": {"provider": "claude", "model": "sonnet", "effort": "high"},
-		"reviewer": {"provider": "antigravity", "model": "gemini-4-neon", "effort": "high", "max_rounds": 3, "skill": "r.md"}
-	}`)
+	cfg := loadFromString(t, nestedAgentsJSON)
 
 	wantCoder := AgentConfig{Provider: "claude", Model: "sonnet", Effort: "high"}
 	if cfg.Coder != wantCoder {

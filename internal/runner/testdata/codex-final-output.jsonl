@@ -1,0 +1,3 @@
+{"type":"turn.started"}
+{"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"request_changes\"}"}}
+{"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}

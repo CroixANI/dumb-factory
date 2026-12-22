@@ -1,0 +1,5 @@
+{
+		"repo": "o/r",
+		"coder": {"provider": "claude", "model": "sonnet", "effort": "high"},
+		"reviewer": {"provider": "antigravity", "model": "gemini-4-neon", "effort": "high", "max_rounds": 3, "skill": "r.md"}
+	}

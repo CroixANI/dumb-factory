@@ -1,6 +1,7 @@
 package release
 
 import (
+	"embed"
 	"fmt"
 	"os"
 	"strings"
@@ -8,6 +9,11 @@ import (
 
 	"dumb-factory/internal/testcmd"
 )
+
+//go:embed testdata/*.tmpl
+var responseFiles embed.FS
+
+var renderResponse = testcmd.ParseResponses(responseFiles)
 
 func TestMain(m *testing.M) {
 	testcmd.Dispatch(archiveGitHub)

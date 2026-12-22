@@ -529,10 +529,11 @@ func TestLifecycleArchiveRestart(t *testing.T) {
 			"description":"openspec/changes/lifecycle-auto/","open_issues":%d,"closed_issues":%d}`, open, closed)
 	}
 	pr := testArchivePR("https://github.com/o/r/pull/42", 2)
-	pulls := fmt.Sprintf(`[{"number":42,"html_url":%q,"state":"open","draft":false,
-		"head":{"ref":%q,"sha":%q,"repo":{"full_name":"o/r"}},
-		"base":{"ref":"main","repo":{"full_name":"o/r"}},
-		"milestone":{"number":2,"title":"release/0.0.3","state":"open"}}]`, pr.URL, pr.Branch, pr.HeadSHA)
+	pulls := renderResponse("archive-pulls.json", map[string]any{
+		"URL":    pr.URL,
+		"Branch": pr.Branch,
+		"Head":   pr.HeadSHA,
+	})
 	for _, tt := range []struct {
 		name        string
 		openCount   int
@@ -587,11 +588,14 @@ func TestLifecycleArchiveRestart(t *testing.T) {
 			if labels == "" {
 				labels = `[{"name":"agent:claude"}]`
 			}
-			t.Setenv("ARCHIVE_SNAPSHOT", fmt.Sprintf(`{"number":42,"url":%q,"state":%q,"isDraft":false,
-				"isCrossRepository":false,"baseRefName":"main","headRefName":%q,"headRefOid":%q,
-				"headRepository":{"name":"r"},"headRepositoryOwner":{"login":"o"},
-				"mergeable":"CONFLICTING","labels":%s,"milestone":%s}`,
-				s.URL, s.State, s.HeadRefName, s.HeadSHA, labels, milestone))
+			t.Setenv("ARCHIVE_SNAPSHOT", renderResponse("archive-snapshot.json", map[string]any{
+				"URL":       s.URL,
+				"State":     s.State,
+				"Branch":    s.HeadRefName,
+				"Head":      s.HeadSHA,
+				"Labels":    labels,
+				"Milestone": milestone,
+			}))
 
 			cfg := &config.Config{Repo: "o/r", AutoCloseMilestone: true, AutoArchiveOpenSpec: true}
 			d := delivery.New(delivery.Options{Config: cfg, Owner: "o", Repo: "r", RepoRoot: dir, LogDir: dir, Poll: time.Minute, Logger: discardLogger()})
@@ -1450,38 +1454,35 @@ func TestLifecycleArchivePauseIdentityConflictEntersCooldown(t *testing.T) {
 	testcmd.Install(t, filepath.Join(dir, "gh"), "archive-response")
 	t.Setenv("PATH", dir)
 	const matchingHead = `,"repo":{"full_name":"o/r"}`
-	const response = `[{
-		"number":42,"html_url":"https://github.com/o/r/pull/42","state":"open",
-		"head":{"ref":"spec/archive-milestone-2","sha":"36937dff7621c60412573fafa268f39a5cb2c7da"%s},
-		"base":{"ref":"main","repo":{"full_name":%q}},
-		"milestone":{"number":%d}
-	}]`
+	response := func(headRepo, baseRepo string, milestone int) string {
+		return renderResponse("archive-identity.json", map[string]any{"HeadRepo": headRepo, "BaseRepo": baseRepo, "Milestone": milestone})
+	}
 	tests := []struct {
 		name      string
 		responses []string
 	}{
 		{
 			name:      "confirmed mismatch",
-			responses: []string{"[]", fmt.Sprintf(response, matchingHead, "o/r", 4)},
+			responses: []string{"[]", response(matchingHead, "o/r", 4)},
 		},
 		{
 			name:      "deleted head after incomplete response",
-			responses: []string{"[]", fmt.Sprintf(response, "", "o/r", 2), fmt.Sprintf(response, `,"repo":null`, "o/r", 2)},
+			responses: []string{"[]", response("", "o/r", 2), response(`,"repo":null`, "o/r", 2)},
 		},
 		{
 			name: "invalid head path before confirmed mismatch",
 			responses: []string{
 				"[]",
-				fmt.Sprintf(response, `,"repo":{"full_name":"../r"}`, "o/r", 2),
-				fmt.Sprintf(response, matchingHead, "o/r", 4),
+				response(`,"repo":{"full_name":"../r"}`, "o/r", 2),
+				response(matchingHead, "o/r", 4),
 			},
 		},
 		{
 			name: "invalid base path before confirmed mismatch",
 			responses: []string{
 				"[]",
-				fmt.Sprintf(response, matchingHead, "org/.", 2),
-				fmt.Sprintf(response, matchingHead, "org/other", 2),
+				response(matchingHead, "org/.", 2),
+				response(matchingHead, "org/other", 2),
 			},
 		},
 	}

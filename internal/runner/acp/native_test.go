@@ -1,13 +1,17 @@
 package acp
 
 import (
+	_ "embed"
 	"encoding/json"
 	"strings"
 	"testing"
 )
 
+//go:embed testdata/antigravity-settings.json
+var antigravitySettingsJSON string
+
 func TestAntigravitySettings(t *testing.T) {
-	const native = `{"configOptions":[{"id":"mode","currentValue":"plan"},{"id":"model","currentValue":"gemini-4-neon","options":[{"value":"gemini-4-neon"}]},{"id":"thought_level","currentValue":"high","options":[{"value":"high"}]}]}`
+	native := antigravitySettingsJSON
 	var s settings
 	if err := json.Unmarshal([]byte(native), &s); err != nil {
 		t.Fatal(err)

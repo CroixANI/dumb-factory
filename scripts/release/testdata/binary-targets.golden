@@ -1,0 +1,5 @@
+linux amd64 dumb-factory-1.2.3-rc.1-linux-amd64
+linux arm64 dumb-factory-1.2.3-rc.1-linux-arm64
+darwin arm64 dumb-factory-1.2.3-rc.1-darwin-arm64
+darwin amd64 dumb-factory-1.2.3-rc.1-darwin-amd64
+windows amd64 dumb-factory-1.2.3-rc.1-windows-amd64.exe

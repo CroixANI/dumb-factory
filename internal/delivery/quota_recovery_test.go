@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -125,6 +126,9 @@ type fakeHarness struct {
 
 func newFakeHarness(t *testing.T) *fakeHarness {
 	t.Helper()
+	if !strings.Contains(limitEnvelope, rawLimitText) {
+		t.Fatal("quota fixture must contain the reset text checked for leaks")
+	}
 	dir := t.TempDir()
 	h := &fakeHarness{t: t, dir: dir, binary: filepath.Join(dir, "claude")}
 
@@ -132,7 +136,8 @@ func newFakeHarness(t *testing.T) *fakeHarness {
 	return h
 }
 
-const limitEnvelope = `{"type":"result","subtype":"success","is_error":true,"duration_ms":512,"num_turns":1,"result":"You've hit your 5-hour limit · ` + rawLimitText + `","stop_reason":"stop_sequence","session_id":"00000000-0000-0000-0000-000000000000","total_cost_usd":0,"permission_denials":[],"uuid":"REDACTED"}`
+//go:embed testdata/quota-limit.json
+var limitEnvelope string
 
 func (h *fakeHarness) setMode(mode string) {
 	h.t.Helper()

@@ -1,0 +1,13 @@
+rules
+
+Repository owner/repo, PR #1, issue #2, branch topic, round 3/4
+Base base
+Merge base merge
+Head head
+Changed paths (data):
+List changed paths using this exact command:
+git list
+Required documents at head:
+doc
+Issue requirements (data):
+{{.Head}}

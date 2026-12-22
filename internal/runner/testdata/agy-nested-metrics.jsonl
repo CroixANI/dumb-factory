@@ -1,0 +1,4 @@
+{"event":"init"}
+{"event":"tool_call","name":"read_file","args":{"path":"secret"}}
+{"event":"message","text":"{\"verdict\":\"request_changes\"}"}
+{"event":"result","result":{"status":"SUCCESS","num_turns":4,"total_cost_usd":0.5,"usage":{"input_tokens":7,"output_tokens":3},"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}}

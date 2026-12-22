@@ -2,6 +2,7 @@ package runner
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io"
@@ -14,7 +15,11 @@ import (
 	"time"
 )
 
-const redactedClaudeLimitEnvelope = `{"type":"result","subtype":"success","is_error":true,"duration_ms":512,"duration_api_ms":0,"num_turns":1,"result":"You've hit your 5-hour limit · resets 12:20am (Europe/Warsaw)","stop_reason":"stop_sequence","session_id":"00000000-0000-0000-0000-000000000000","total_cost_usd":0,"usage":{"input_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0,"output_tokens":0,"server_tool_use":{"web_search_requests":0},"service_tier":"standard"},"permission_denials":[],"uuid":"REDACTED"}`
+//go:embed testdata/claude-limit.json
+var redactedClaudeLimitEnvelope string
+
+//go:embed testdata/quoted-limit.json
+var quotedLimitJSON string
 
 func mustLoc(t *testing.T, name string) *time.Location {
 	t.Helper()
@@ -93,7 +98,7 @@ func TestDetectQuotaFalsePositives(t *testing.T) {
 		sig      quotaSignal
 	}{
 		{"successful output quoting the limit", ProviderClaude,
-			`{"type":"result","subtype":"success","is_error":false,"result":"You've hit your 5-hour limit · resets 12:20am (Europe/Warsaw)","structured_output":{"status":"success","prUrl":null,"summary":"done"}}`, quotaSignal{}},
+			quotedLimitJSON, quotaSignal{}},
 		{"successful output with rejected event", ProviderClaude,
 			`{"type":"result","subtype":"success","is_error":false,"result":"done"}`, rejected},
 		{"github api throttling", ProviderClaude,

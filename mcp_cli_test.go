@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,6 +19,9 @@ import (
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testcmd"
 )
+
+//go:embed testdata/submit-review.json
+var submitReviewJSON string
 
 func TestMCPChild(t *testing.T) {
 	if runtime.GOOS != "linux" {
@@ -39,7 +43,7 @@ func TestMCPChild(t *testing.T) {
 		testcmd.Install(t, filepath.Join(cwd, name), "record", "calls", "called")
 	}
 	const ping = `{"jsonrpc":"2.0","id":1,"method":"ping"}`
-	const call = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"submit_review","arguments":{"verdict":"approve","summary":"first","comments":[]}}}`
+	call := submitReviewJSON
 	for _, mode := range []string{"submit", "late", "cancel", "unknown flag", "positional argument", "wrong issue", "missing scope"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
