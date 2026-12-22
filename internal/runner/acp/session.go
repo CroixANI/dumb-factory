@@ -33,7 +33,7 @@ type session struct {
 type turnRequest struct {
 	ctx        context.Context
 	assignment string
-	gate       *reviewGate
+	gate       turnGate
 	report     *Report
 	result     chan error
 }
@@ -42,7 +42,7 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 	if launch == nil {
 		return nil, errors.New("missing ACP launcher")
 	}
-	if !filepath.IsAbs(a.Dir) || !git.IsCommitID(a.Head) || !git.IsCommitID(a.MergeBase) {
+	if !filepath.IsAbs(a.Dir) || (policy == reviewPolicy && (!git.IsCommitID(a.Head) || !git.IsCommitID(a.MergeBase))) {
 		return nil, errors.New("invalid ACP checkout")
 	}
 	var checkout os.FileInfo
@@ -51,6 +51,9 @@ func openSession(ctx context.Context, a Attempt, policy sessionPolicy, launch La
 		a.Dir, checkout, err = coderCheckout(a.Dir)
 		if err != nil {
 			return nil, err
+		}
+		if a.verifiedDir != nil && !os.SameFile(a.verifiedDir, checkout) {
+			return nil, errors.New("ACP coder checkout changed")
 		}
 	}
 	if a.Server.Name == "" || !filepath.IsAbs(a.Server.Command) {
@@ -238,8 +241,8 @@ func (s *session) shutdown(cause error, expectEOF bool) error {
 	return nil
 }
 
-func (s *session) prompt(ctx context.Context, assignment string, gate *reviewGate, report *Report) error {
-	if err := validateAssignment(assignment); err != nil {
+func (s *session) prompt(ctx context.Context, assignment string, gate turnGate, report *Report) error {
+	if err := s.client.policy.validateAssignment(assignment); err != nil {
 		return err
 	}
 	turn := turnRequest{ctx: ctx, assignment: assignment, gate: gate, report: report, result: make(chan error)}

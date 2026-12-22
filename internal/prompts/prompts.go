@@ -76,6 +76,10 @@ type ACPReview struct {
 
 func (a ACPReview) Render() string { return render("acp-review", a) }
 
+func ACPCoder(server, prompt string) string {
+	return render("acp-coder", struct{ Server, Prompt string }{server, prompt})
+}
+
 func HostCommit(branch, prompt string) string {
 	return render("host-commit", struct{ Branch, Prompt string }{branch, prompt})
 }

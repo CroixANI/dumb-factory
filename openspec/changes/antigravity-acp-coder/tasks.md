@@ -10,7 +10,7 @@ Each task is one PR. Add focused Go tests using offline peers and run all AGENTS
 ## 2. Coder adapter
 
 - [x] 2.1 Implement the coder permission policy and effective settings checks. Test session mismatches, path and symlink escapes, Git metadata and command denial. Depends on 1.1.
-- [ ] 2.2 Combine scoped edits and submission in the ACP coder adapter. Verify turn completion, host commit handoff, quota classification and sanitized attempt telemetry. Depends on 1.2 and 2.1.
+- [x] 2.2 Combine scoped edits and submission in the ACP coder adapter. Verify turn completion, host commit handoff, quota classification and sanitized attempt telemetry. Depends on 1.2 and 2.1.
 
 ## 3. Delivery and selection
 
