@@ -55,7 +55,7 @@ func uploaded(name string, data []byte) asset {
 }
 
 func (f *remote) existing(draft bool, count int) {
-	r := release{ID: 42, Tag: f.tag, Name: f.version, Draft: draft, Prerelease: strings.Contains(f.version, "-"), Assets: append([]asset{}, f.files[:count]...)}
+	r := release{ID: 42, Tag: &f.tag, Name: f.version, Draft: draft, Prerelease: strings.Contains(f.version, "-"), Assets: append([]asset{}, f.files[:count]...)}
 	r.Author.Login = "github-actions[bot]"
 	f.list = []release{r}
 }
@@ -76,7 +76,8 @@ func (f *remote) command(args ...string) ([]byte, error) {
 		}
 		return []byte(f.tagCommit + "\t" + ref + "\n"), nil
 	case cmd == "gh api --paginate --slurp repos/{owner}/{repo}/releases?per_page=100":
-		return json.Marshal([][]release{{{ID: 1, Tag: f.tag + "0"}}, f.list})
+		otherTag := f.tag + "0"
+		return json.Marshal([][]release{{{ID: 1, Tag: &otherTag}}, f.list})
 	case strings.HasPrefix(cmd, "git -c ") && strings.HasSuffix(cmd, " tag -a "+f.tag+" "+verified+" -m Release "+f.version):
 		f.writes = append(f.writes, "tag")
 	case cmd == "git push origin "+ref:
@@ -185,17 +186,26 @@ func TestResumePublishedRelease(t *testing.T) {
 
 func TestReleaseConflictsStopBeforeWrites(t *testing.T) {
 	for name, setup := range map[string]func(*remote){
-		"wrong checkout":          func(f *remote) { f.sha = other },
-		"wrong lightweight tag":   func(f *remote) { f.tagCommit = other },
-		"wrong annotated tag":     func(f *remote) { f.annotated = true; f.tagCommit = other },
-		"missing pushed tag":      func(f *remote) { f.event = "push"; f.list = []release{}; f.tagCommit = "" },
-		"orphaned release":        func(f *remote) { f.tagCommit = "" },
-		"ambiguous releases":      func(f *remote) { f.list = append(f.list, f.list[0]) },
+		"wrong checkout":        func(f *remote) { f.sha = other },
+		"wrong lightweight tag": func(f *remote) { f.tagCommit = other },
+		"wrong annotated tag":   func(f *remote) { f.annotated = true; f.tagCommit = other },
+		"missing pushed tag":    func(f *remote) { f.event = "push"; f.list = []release{}; f.tagCommit = "" },
+		"orphaned release":      func(f *remote) { f.tagCommit = "" },
+		"ambiguous releases": func(f *remote) {
+			second := f.list[0]
+			second.ID++
+			f.list = append(f.list, second)
+		},
 		"incompatible prerelease": func(f *remote) { f.list[0].Prerelease = true },
 		"manual draft":            func(f *remote) { f.list[0].Author.Login = "person" },
-		"mismatched digest":       func(f *remote) { f.list[0].Assets[0].Digest = "other" },
-		"mismatched manifest":     func(f *remote) { a := f.files[5]; a.Digest = "other"; f.list[0].Assets = append(f.list[0].Assets, a) },
-		"unknown upload state":    func(f *remote) { f.list[0].Assets[0].State = "unknown" },
+		"wrong draft title":       func(f *remote) { f.list[0].Name = "another version" },
+		"nonempty starter": func(f *remote) {
+			f.list[0].Assets[0].ID = 55
+			f.list[0].Assets[0].State = "starter"
+		},
+		"mismatched digest":    func(f *remote) { f.list[0].Assets[0].Digest = "other" },
+		"mismatched manifest":  func(f *remote) { a := f.files[5]; a.Digest = "other"; f.list[0].Assets = append(f.list[0].Assets, a) },
+		"unknown upload state": func(f *remote) { f.list[0].Assets[0].State = "unknown" },
 		"empty local file": func(f *remote) {
 			if err := os.Truncate(filepath.Join(f.dir, f.files[2].Name), 0); err != nil {
 				f.testing.Fatal(err)
