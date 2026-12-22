@@ -115,7 +115,6 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `coder` | Yes | — | Coder harness. Either a legacy string with the executable name or path (e.g. `"claude"`), or a nested object — see [Nested `coder` and `reviewer` configuration](#nested-coder-and-reviewer-configuration). |
 | `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
 | `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
-| `codex_host_commit` | No | `false` | Let the host create the branch and commit files named by a successful Codex coder. See [restricted worktrees](#restricted-codex-worktrees). |
 | `hold_failed_issues` | No | `false` | Exclude failed issues from automatic discovery until process restart. Always enforced for public and internal tasks. |
 | `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks, and failure backoffs. Setup accepts 1 through 9,223,372,036 or a blank for the default. In `config.json`, omitted or nonpositive values use the default. Both normal startup and `resume` reject values above 9,223,372,036 in `config.json`. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
@@ -194,20 +193,15 @@ In the existing factory configuration, set the following reviewer object. The su
 
 Omitting `transport` selects headless review. Omitting the entire reviewer disables automated review. [Recovery and rollback](operations.md#acp-review-recovery-and-rollback)
 
-#### Restricted Codex worktrees
+#### Host-managed commits
 
-When Codex can edit a checkout but cannot write the shared Git index, add these top-level fields to the existing configuration.
+Claude, Antigravity and Codex edit the branch prepared by the factory. The obsolete `codex_host_commit` field is ignored, including when set to false. Remove it when updating old configurations. Update custom skills to return the assigned branch, null `prUrl` and an exact `files` array of unstaged, repository-relative edits. Include both paths of a move. On failure return an empty list.
 
-```json
-{
-  "codex_host_commit": true,
-  "hold_failed_issues": true
-}
-```
+Submit between 1 and 512 distinct repository-relative paths with forward slashes. List regular files and deletions only. The host rejects symlinks, Git metadata, `.ssh`, names starting with `.env` (including `.env.example`), and `.pem` or `.key` files. Keep Git hooks outside the editable checkout. The host refuses an in-tree hooks directory before dispatch and staging. Repositories using in-tree hooks such as Husky need an external trusted hooks directory. External hooks must also treat checkout content as untrusted.
 
-The host checks out a unique issue branch before coding. Review fixes use the existing branch and archive runs use the designated archive branch. Codex still runs with `workspace-write`. It runs the checks and returns an explicit list of paths in its output file. The host verifies the checkout, matches all edits, stages literal paths, checks the staged diff and commits locally. Normal publication checks still apply. Conflict repair still requires a coder capable of performing the local Git merge.
+The host creates issue and archive branches and reuses the current branch for review and CI fixes. It checks checkout identity, HEAD, the index and the exact changed paths before committing. Codex retains its workspace-write sandbox. Conflict repair still requires a local merge by the coder.
 
-The hold applies to failed issue workers in continuous mode, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. Review retained work before restarting. The hold is local to this process and changes no GitHub labels.
+Set `hold_failed_issues` to true to hold failed issues until restart. The hold applies to failed issue workers in continuous mode, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. Review retained work before restarting. The hold is local to this process and changes no GitHub labels.
 
 For this repository, live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only tests requiring live sockets. Run `CI=true go test -race ./...` on a host with loopback before merging. CI treats a denied probe as a failure.
 
@@ -228,7 +222,7 @@ For this repository, live dashboard tests probe loopback independently. Outside 
 
 `dumb-factory` marks agent-authored work automatically; nothing needs to be configured.
 
-| Coder provider | PR label added by the host | `Co-Authored-By` trailer added by the coder |
+| Coder provider | PR label added by the host | `Co-Authored-By` trailer added by the host |
 |---|---|---|
 | `claude` | `agent:claude` | `Co-Authored-By: Claude <noreply@anthropic.com>` |
 | `antigravity` / `agy` | `agent:antigravity` | `Co-Authored-By: Antigravity <noreply@google.com>` |
@@ -242,7 +236,7 @@ For this repository, live dashboard tests probe loopback independently. Outside 
   ```
 - **Coder settings:** New issue and archive PRs also show the model and effort passed to the coder CLI, for example `model:sonnet` and `effort:high`. Aliases stay as supplied. The host skips CLI defaults and unsupported options. Values must start with an ASCII letter or digit and use only ASCII letters, digits or `._:/+-`. The complete label must fit in 50 characters. Each label is applied independently using the same metadata safeguards as the provider label.
 - **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is mandatory for public and internal issues, optional for private ones. A manual `needs-human-review` hold is preserved. Remove `automation-stopped` only after resolving the reported cause.
-- **Trailers:** the `implement-issue` and `archive-milestone` skills tell the coder to add its own trailer. If the harness already prescribes an attribution line (Claude Code may name a specific model), that line is used instead. GitHub shows the agent avatar only when the trailer email belongs to a GitHub account; the trailer stays in `git log` regardless. If you use custom skills via `workflow_skill` or `archive_skill`, copy this convention into them.
+- **Trailers:** the host selects the co-author from the effective provider. For conflict merges the coder supplies the trailer. GitHub displays an avatar only for a recognized email.
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
 

@@ -559,8 +559,8 @@ func TestCodexHostCommitRequiresExplicitSuccess(t *testing.T) {
 			t.Setenv("FIXTURE_STDOUT", "false")
 			binaryPath := writeFakeBinary(t, dir, "codex", "codex-coder")
 			calls := 0
-			c := &SubprocessCoder{Provider: "codex", Binary: binaryPath, BeginEdits: func(context.Context, string) (string, func(context.Context, []string) error, error) {
-				return "work/1", func(_ context.Context, files []string) error {
+			c := &SubprocessCoder{Provider: "codex", Binary: binaryPath, BeginEdits: func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
+				return "work/1", func(_ context.Context, files []string, _ string) error {
 					calls++
 					if len(files) != 1 || files[0] != "a.go" {
 						t.Fatal(files)
@@ -571,6 +571,50 @@ func TestCodexHostCommitRequiresExplicitSuccess(t *testing.T) {
 			_, err := c.Run(context.Background(), "implement", dir)
 			if (err != nil) != tc.wantError || (calls == 1) != tc.wantCommit {
 				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+		})
+	}
+}
+
+func TestStreamedHostEdits(t *testing.T) {
+	const payload = `{"status":"success","prUrl":null,"branch":"work/1","summary":"ok","files":["a.go"]}`
+	for _, tc := range []struct {
+		name, provider, output string
+		success                bool
+	}{
+		{"claude structured", "claude", `{"type":"result","structured_output":` + payload + `}`, true},
+		{"claude nested", "claude", `{"type":"result","result":` + strconv.Quote(payload) + `}`, true},
+		{"nested with prose", "claude", `{"type":"result","result":` + strconv.Quote("Done.\n"+payload+"\nDone.") + `}`, true},
+		{"agy nested", "agy", `{"event":"result","result":{"status":"success","result":` + strconv.Quote(payload) + `}}`, true},
+		{"agy direct", "agy", `{"event":"result","result":` + payload + `}`, true},
+		{"conflicting files", "claude", `{"type":"result","files":["other"],"structured_output":` + payload + `}`, false},
+		{"duplicate key", "claude", `{"type":"result","structured_output":` + strings.Replace(payload, `"files":`, `"files":[],"files":`, 1) + `}`, false},
+		{"missing files", "agy", `{"event":"result","result":{"status":"success","prUrl":null,"branch":"work/1","summary":"ok"}}`, false},
+		{"multiple results", "claude", `{"type":"result","result":` + strconv.Quote(payload+payload) + `}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			bin := writeFakeBinary(t, dir, "peer", "claude-stream", tc.output+"\n")
+			calls := 0
+			c := SubprocessCoder{Provider: tc.provider, Binary: bin, BeginEdits: func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
+				return "work/1", func(_ context.Context, files []string, _ string) error {
+					calls++
+					if len(files) != 1 || files[0] != "a.go" {
+						t.Fatal(files)
+					}
+					return nil
+				}, nil
+			}}
+			_, err := c.Run(context.Background(), "implement", dir)
+			if (err == nil) != tc.success || (calls == 1) != tc.success {
+				t.Fatalf("calls=%d err=%v", calls, err)
+			}
+			args, err := os.ReadFile(filepath.Join(dir, "args"))
+			if tc.provider == "claude" && (!strings.Contains(string(args), deniedEditTools) || !strings.Contains(string(args), editTools)) {
+				t.Fatal("missing edit tool restrictions")
+			}
+			if err != nil || !strings.Contains(string(args), editSchema) {
+				t.Fatalf("missing edit schema: %v", err)
 			}
 		})
 	}

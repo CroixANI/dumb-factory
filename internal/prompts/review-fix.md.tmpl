@@ -10,7 +10,7 @@ Your implementation is already committed on branch `{{.Branch}}` and published a
 
 - Stay on the current branch `{{.Branch}}`. Do NOT create, switch, or reset branches, and do NOT branch from `origin/main`.
 - Address every blocker listed below (and any other `request_changes` finding).
-{{template "repair-checks.md.tmpl" .}}- Commit the fixes locally on the same branch with a clean working tree. Do NOT push or open a PR; the host pushes your commits.
+{{template "repair-checks.md.tmpl" .}}- Leave the fixes unstaged and report all changed paths. The host commits and pushes.
 - Return the structured JSON response with `"branch": "{{.Branch}}"` and `"prUrl": null`.
 
 ### Reviewer summary

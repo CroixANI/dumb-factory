@@ -1,6 +1,6 @@
 ---
 name: archive-milestone
-description: Archive the active OpenSpec changes of a completed release Milestone in dumb-factory — sync delta specs into openspec/specs/, move each change to openspec/changes/archive/YYYY-MM-DD-<name>/, run the required Go verification checks, commit on spec/archive-milestone-<M>, and return structured JSON. Invoked explicitly by dumb-factory via archive_skill.
+description: Archive the active OpenSpec changes of a completed release Milestone in dumb-factory — sync delta specs into openspec/specs/, move each change to openspec/changes/archive/YYYY-MM-DD-<name>/, run the required Go verification checks, report unstaged edits on spec/archive-milestone-<M>, and return structured JSON. Invoked explicitly by dumb-factory via archive_skill.
 compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for offline/sandboxed headless coding agents invoked by dumb-factory (host handles git fetch, git push, and gh pr create). No network access or OpenSpec CLI (npx) is needed.
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
@@ -10,7 +10,7 @@ metadata:
 
 # Archive Milestone OpenSpec Changes (`dumb-factory`)
 
-You are an autonomous coding agent invoked by `dumb-factory` after every issue of a `release/*` Milestone is closed. Your job is to archive the Milestone's still-active OpenSpec changes in one clean local commit so the host can open an archive pull request.
+You are an autonomous coding agent invoked by `dumb-factory` after every issue of a `release/*` Milestone is closed. Your job is to archive the Milestone's still-active OpenSpec changes as unstaged edits so the host can open an archive pull request.
 
 The prompt appended below gives you:
 - the Milestone number `<M>` and title (e.g. `release/0.0.3`);
@@ -22,7 +22,7 @@ The prompt appended below gives you:
 `dumb-factory` refreshes `origin/main` before starting you and, after you exit, pushes your branch and runs `gh pr create` on the host (attaching the Milestone). You work **offline**:
 
 - **Never** run `git fetch`, `git pull`, `git push`, any `gh` command, `npx`, `npm`, or the `openspec` CLI. Do everything by reading and editing files.
-- You may be inside a **detached `git worktree`** where `main` is checked out elsewhere, so `git checkout main` **fails** — never run it.
+- Use the assigned worktree without switching branches.
 - Never merge a pull request, never enable auto-merge, never use `--admin`.
 
 ## Repository Rules (Mandatory)
@@ -34,12 +34,9 @@ The prompt appended below gives you:
 
 ## Step-by-Step Workflow
 
-### 1. Create the branch locally
+### 1. Inspect the assigned branch
 
-- Check `git status` and ensure the working tree is clean.
-- Branch directly from `origin/main` using the **exact** branch name given in the prompt:
-  - `git checkout -b spec/archive-milestone-<M> origin/main`
-  - If git cannot write the upstream tracking config (read-only `.git/config` in some sandboxes), use `git checkout --no-track -b spec/archive-milestone-<M> origin/main`; the host sets the upstream when it pushes.
+Verify the current branch matches the prompt. Preserve any edits from a paused run.
 
 ### 2. Confirm which changes to archive
 
@@ -120,11 +117,7 @@ For every main spec you created or edited, confirm (for example with `grep`):
 
 ### 4. Move each change into the archive
 
-For each archived change, move the whole directory with git so history is kept:
-
-```sh
-git mv openspec/changes/<name> openspec/changes/archive/YYYY-MM-DD-<name>
-```
+Move the directory from `openspec/changes/<name>` to `openspec/changes/archive/YYYY-MM-DD-<name>` using file operations. Leave deletions and additions unstaged.
 
 - `YYYY-MM-DD` is today's date (`date +%F` if available, otherwise the date given in the prompt).
 - If the target directory already exists, stop and return `"status": "failed"` explaining the conflict.
@@ -143,23 +136,9 @@ Run every check from `AGENTS.md` (they must pass even though only Markdown chang
 
 If a check fails for a reason unrelated to your change, do not fix Go code in this branch — return `"status": "failed"` with the failing command in `summary`.
 
-### 6. Commit cleanly
+### 6. Check the edit list
 
-- Stage only files under `openspec/` by name or directory (`git add openspec/`). Never use `git add -A`.
-- Commit with a conventional message, e.g. `spec: archive OpenSpec changes for release/0.0.3`.
-- End the commit message with one `Co-Authored-By` trailer that identifies **you**, the coding assistant, so GitHub shows both the human account and the agent on the commit. Pick the trailer for the harness you are running in:
-
-  | Coder provider | Harness | `Co-Authored-By` trailer |
-  |---|---|---|
-  | `claude` | Claude Code | `Co-Authored-By: Claude <noreply@anthropic.com>` |
-  | `antigravity` (alias `agy`) | Antigravity | `Co-Authored-By: Antigravity <noreply@google.com>` |
-  | `codex` | OpenAI Codex CLI | `Co-Authored-By: Codex <noreply@openai.com>` |
-
-  If your harness or system prompt already prescribes an exact attribution line, use that line instead. Never add two trailers for the same agent, and never add one for a reviewer or a person. Put the trailer in its own last paragraph, for example:
-  `git commit -m "spec: archive OpenSpec changes for release/0.0.3" -m "Co-Authored-By: Antigravity <noreply@google.com>"`
-- Do not add or edit labels. After opening the archive PR, the host attaches `agent:<provider>` (`agent:claude`, `agent:antigravity` or `agent:codex`).
-- After committing, `git status` must show no staged or modified tracked files.
-- Do **not** run `git push` or `gh pr create`.
+List every affected file under `openspec/`, including both paths of each move. Do not stage, commit, push or create a PR. The host checks the edits and commits with the provider's Co-Authored-By trailer.
 
 ### 7. Return the structured JSON response
 
@@ -169,6 +148,7 @@ Match the required schema exactly:
 {
   "status": "success",
   "prUrl": null,
+  "files": ["openspec/changes/example/tasks.md", "openspec/changes/archive/YYYY-MM-DD-example/tasks.md"],
   "branch": "spec/archive-milestone-<M>",
   "prTitle": "spec: archive OpenSpec changes for release/X.Y.Z",
   "prBody": "Archives OpenSpec changes for Milestone release/X.Y.Z.\n\n- Synced specs: ...\n- Archived: openspec/changes/archive/YYYY-MM-DD-<name>/\n- Checks: gofmt, golangci-lint, go vet, go test -race, go build",
@@ -176,9 +156,9 @@ Match the required schema exactly:
 }
 ```
 
-- `"status"`: `"success"` only if specs are synced, changes are moved, all checks passed, and the commit is clean; otherwise `"failed"`.
+- `"status"`: `"success"` only if specs are synced, changes are moved, all checks passed, and the file list is complete; otherwise `"failed"`.
 - `"prUrl"`: always `null` (the host opens the PR).
-- `"branch"`: the exact branch you committed to, or `null` on failure.
+- `"branch"`: the exact assigned branch, or `null` on failure.
 - `"prBody"`: list each created/updated main spec, each archived directory, any skipped changes or unchecked tasks, and the checks you ran. There is no issue to close, so do **not** add `Closes #...`.
 - `"summary"`: 1–3 sentences on what was done, or the exact reason for failure.
 

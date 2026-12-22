@@ -5,12 +5,30 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
+	"unicode"
+
+	"dumb-factory/internal/config"
 )
 
-func (m *WorktreeManager) BeginEdits(ctx context.Context, dir, repo, newBranch string) (string, func(context.Context, []string) error, error) {
+type EditSession struct {
+	manager                   *WorktreeManager
+	repo, newBranch, provider string
+	dir, private              string
+	checkout                  VerifiedCheckout
+	committed                 string
+}
+
+func (m *WorktreeManager) EditSession(repo, newBranch, provider string) *EditSession {
+	return &EditSession{manager: m, repo: repo, newBranch: newBranch, provider: provider}
+}
+
+func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(context.Context, []string, string) error, error) {
+	m, repo, newBranch := s.manager, s.repo, s.newBranch
 	if err := m.lock(ctx); err != nil {
 		return "", nil, err
 	}
@@ -30,6 +48,18 @@ func (m *WorktreeManager) BeginEdits(ctx context.Context, dir, repo, newBranch s
 	if err != nil || filepath.Clean(root) != dir {
 		return "", nil, errors.New("unverified edit workspace")
 	}
+	if err = checkEditHooks(ctx, m, dir); err != nil {
+		return "", nil, err
+	}
+	if s.dir != "" {
+		if dir != s.dir || private != s.private {
+			return "", nil, errors.New("edit session worktree changed")
+		}
+		if err := s.verifyBase(ctx); err != nil {
+			return "", nil, err
+		}
+		return s.checkout.Branch, s.commit, nil
+	}
 	if newBranch != "" {
 		if strings.HasSuffix(newBranch, "-") {
 			token, err := newToken()
@@ -45,7 +75,12 @@ func (m *WorktreeManager) BeginEdits(ctx context.Context, dir, repo, newBranch s
 		if err != nil || ref != "HEAD" {
 			return "", nil, errors.New("expected detached edit workspace")
 		}
-		if _, err := m.runGit(ctx, dir, "switch", "--no-track", "-c", newBranch, "HEAD"); err != nil {
+		if strings.HasSuffix(s.newBranch, "-") {
+			_, err = m.runGit(ctx, dir, "switch", "--no-track", "-c", newBranch, "HEAD")
+		} else {
+			err = m.checkoutArchiveLocked(ctx, dir, newBranch)
+		}
+		if err != nil {
 			return "", nil, err
 		}
 	}
@@ -55,16 +90,33 @@ func (m *WorktreeManager) BeginEdits(ctx context.Context, dir, repo, newBranch s
 	}
 	if m.leases[dir] == nil {
 		if m.editDirs == nil {
-			m.editDirs = make(map[string]string)
+			m.editDirs = make(map[string]*EditSession)
 		}
-		m.editDirs[dir] = private
+		m.editDirs[dir] = s
 	}
-	return checkout.Branch, func(ctx context.Context, files []string) error {
-		return m.commitEdits(ctx, dir, repo, private, checkout, files)
-	}, nil
+	s.dir, s.private, s.checkout = dir, private, checkout
+	return checkout.Branch, s.commit, nil
 }
 
-func (m *WorktreeManager) commitEdits(ctx context.Context, dir, repo, private string, before VerifiedCheckout, files []string) error {
+func (s *EditSession) verifyBase(ctx context.Context) error {
+	run := func(args ...string) (string, error) { return s.manager.runGit(ctx, s.dir, args...) }
+	before := s.checkout
+	branch, err := run("symbolic-ref", "--quiet", "HEAD")
+	if err != nil || branch != BranchRef(before.Branch) {
+		return errors.New("edit branch changed")
+	}
+	head, err := run("rev-parse", "HEAD")
+	if err != nil || head != before.HeadSHA {
+		return errors.New("edit head changed")
+	}
+	if _, err = run("diff", "--cached", "--quiet", "HEAD", "--"); err != nil {
+		return errors.New("unexpected staged changes")
+	}
+	return nil
+}
+
+func (s *EditSession) commit(ctx context.Context, files []string, title string) error {
+	m, dir, private, repo, before := s.manager, s.dir, s.private, s.repo, s.checkout
 	if err := m.lock(ctx); err != nil {
 		return err
 	}
@@ -78,16 +130,19 @@ func (m *WorktreeManager) commitEdits(ctx context.Context, dir, repo, private st
 	if err != nil || filepath.Clean(root) != dir {
 		return errors.New("edit workspace identity changed")
 	}
-	branch, err := run("symbolic-ref", "--quiet", "HEAD")
-	if err != nil || branch != BranchRef(before.Branch) {
-		return errors.New("edit branch changed")
+	if err = s.verifyBase(ctx); err != nil {
+		return err
 	}
-	head, err := run("rev-parse", "HEAD")
-	if err != nil || head != before.HeadSHA {
-		return errors.New("edit head changed")
-	}
-	if _, err = run("diff", "--cached", "--quiet", "HEAD", "--"); err != nil {
-		return errors.New("unexpected staged changes")
+	var trailer string
+	switch s.provider {
+	case config.ProviderCodex:
+		trailer = "Co-Authored-By: Codex <noreply@openai.com>"
+	case config.ProviderClaude:
+		trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
+	case config.ProviderAntigravity:
+		trailer = "Co-Authored-By: Antigravity <noreply@google.com>"
+	default:
+		return errors.New("unknown edit provider")
 	}
 	if len(files) == 0 || len(files) > 512 {
 		return errors.New("invalid edit file count")
@@ -102,7 +157,7 @@ func (m *WorktreeManager) commitEdits(ctx context.Context, dir, repo, private st
 				return errors.New("protected edit path")
 			}
 		}
-		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && (err != nil || !info.Mode().IsRegular()) {
+		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) && (err != nil || !info.Mode().IsRegular()) {
 			return errors.New("expected regular file or deletion")
 		}
 		wanted[name] = true
@@ -112,6 +167,9 @@ func (m *WorktreeManager) commitEdits(ctx context.Context, dir, repo, private st
 		return err
 	}
 	if err = matchEdits(paths, wanted); err != nil {
+		return err
+	}
+	if err = checkEditHooks(ctx, m, dir); err != nil {
 		return err
 	}
 	if _, err = run(append([]string{"--literal-pathspecs", "add", "--"}, files...)...); err != nil {
@@ -124,14 +182,17 @@ func (m *WorktreeManager) commitEdits(ctx context.Context, dir, repo, private st
 	if err = matchEdits(staged, wanted); err != nil {
 		return err
 	}
-	if _, err = run("diff", "--cached", "--check"); err != nil {
+	msg := strings.TrimSpace(title)
+	if msg == "" || len(msg) > 200 || strings.IndexFunc(msg, unicode.IsControl) >= 0 {
+		msg = fmt.Sprintf("Apply verified %s edits on %s", s.provider, before.Branch)
+	}
+	if _, err = run("commit", "-m", msg, "-m", trailer); err != nil {
 		return err
 	}
-	msg := fmt.Sprintf("Apply verified Codex edits on %s", before.Branch)
-	if _, err = run("commit", "-m", msg, "-m", "Co-Authored-By: Codex <noreply@openai.com>"); err != nil {
-		return err
+	after, err := checker.VerifyCheckout(ctx, dir, repo, before.Branch)
+	if err == nil {
+		s.committed = after.HeadSHA
 	}
-	_, err = checker.VerifyCheckout(ctx, dir, repo, before.Branch)
 	return err
 }
 
@@ -159,17 +220,130 @@ func (m *WorktreeManager) checkEditDir(ctx context.Context, dir, private string)
 }
 
 func (m *WorktreeManager) releaseEditsLocked(ctx context.Context, dir string) error {
-	private, ok := m.editDirs[dir]
+	session, ok := m.editDirs[dir]
 	if !ok {
 		return nil
 	}
-	if err := m.checkEditDir(ctx, dir, private); err != nil {
+	if err := m.checkEditDir(ctx, dir, session.private); err != nil {
 		return fmt.Errorf("retained %q: %w", dir, err)
 	}
 	status, err := m.gitIn(ctx, dir, "status", "--porcelain", "--untracked-files=all")
+	if err == nil && session.newBranch == session.checkout.Branch && (status != "" || session.committed != "") {
+		if err = session.preserveArchiveBranch(ctx); err != nil {
+			return fmt.Errorf("retain archive at %q: %w", dir, err)
+		}
+	}
 	if err != nil || status != "" {
-		return fmt.Errorf("retained Codex edits for manual recovery at %q", dir)
+		return fmt.Errorf("retained coder edits for manual recovery at %q", dir)
 	}
 	delete(m.editDirs, dir)
+	return nil
+}
+
+func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {
+	hooks, err := m.runGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+	if err != nil || !filepath.IsAbs(hooks) {
+		return errors.New("cannot establish Git hooks directory")
+	}
+	if rel, err := filepath.Rel(dir, hooks); err == nil && filepath.IsLocal(rel) {
+		return errors.New("refusing Git hooks inside the editable checkout")
+	}
+	return nil
+}
+
+func (m *WorktreeManager) checkoutArchiveLocked(ctx context.Context, dir, branch string) error {
+	list, err := m.git(ctx, "worktree", "list", "--porcelain")
+	if err != nil {
+		return err
+	}
+	holder, err := m.branchHolderLocked(ctx, parseWorktreeList(list), branch)
+	if err != nil {
+		return err
+	}
+	if holder != "" {
+		return fmt.Errorf("%w: %s at %q", ErrBranchBusy, branch, holder)
+	}
+	base, err := NewChecker(m.runGit).ResolveCommit(ctx, dir, "HEAD")
+	if err != nil {
+		return err
+	}
+	if err = m.advanceBranchLocked(ctx, branch, base); err != nil {
+		return err
+	}
+	if _, err = m.runGit(ctx, dir, "switch", "--no-guess", branch); err != nil {
+		return err
+	}
+	head, err := NewChecker(m.runGit).ResolveCommit(ctx, dir, "HEAD")
+	if err != nil || head != base {
+		return errors.New("archive branch changed during checkout")
+	}
+	return nil
+}
+
+func (s *EditSession) retainBeforeRetry(ctx context.Context) error {
+	m := s.manager
+	if err := m.checkEditDir(ctx, s.dir, s.private); err != nil {
+		return err
+	}
+	status, err := m.gitIn(ctx, s.dir, "status", "--porcelain", "--untracked-files=all")
+	if err != nil || status == "" {
+		return err
+	}
+	token, err := newToken()
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(filepath.Dir(m.runtimeRoot), "retained-"+token)
+	current, err := m.gitIn(ctx, s.dir, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || current != BranchRef(s.checkout.Branch) {
+		return fmt.Errorf("retained checkout changed at %q", s.dir)
+	}
+	if err = checkEditHooks(ctx, m, s.dir); err != nil {
+		return err
+	}
+	if _, err = m.git(ctx, "worktree", "move", s.dir, target); err != nil {
+		return err
+	}
+	delete(m.editDirs, s.dir)
+	slog.Warn("moved previous edits for manual recovery", "original", s.dir, "retained", target)
+	return nil
+}
+
+func (s *EditSession) preserveArchiveBranch(ctx context.Context) error {
+	m := s.manager
+	expected := s.checkout.HeadSHA
+	if s.committed != "" {
+		expected = s.committed
+	}
+	current, err := m.gitIn(ctx, s.dir, "symbolic-ref", "--quiet", "HEAD")
+	if err != nil || current != BranchRef(s.checkout.Branch) {
+		return errors.New("archive checkout changed")
+	}
+	head, err := m.gitIn(ctx, s.dir, "rev-parse", "HEAD")
+	if err != nil {
+		return err
+	}
+	if s.committed != "" {
+		localOnly, err := m.unpublishedLocked(ctx, s.checkout.Branch, head)
+		if err != nil || !localOnly {
+			return err
+		}
+	}
+	if head != expected {
+		return errors.New("archive head changed")
+	}
+	if err = checkEditHooks(ctx, m, s.dir); err != nil {
+		return err
+	}
+	token, err := newToken()
+	if err != nil {
+		return err
+	}
+	retained := "work/retained-" + token
+	if _, err = m.gitIn(ctx, s.dir, "branch", "-m", retained); err != nil {
+		return err
+	}
+	slog.Warn("preserved archive for manual recovery", "original", s.checkout.Branch, "branch", retained)
+	s.checkout.Branch = retained
 	return nil
 }

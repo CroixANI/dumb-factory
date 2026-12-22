@@ -131,6 +131,13 @@ func archiveCommand(c testcmd.Command) int {
 	return 0
 }
 
+func fixtureBranch() string {
+	if os.Getenv("FIXTURE_EVENTS") != "" && testcmd.Exists(os.Getenv("FIXTURE_EVENTS")+".branch") {
+		return testcmd.Read(os.Getenv("FIXTURE_EVENTS") + ".branch")
+	}
+	return os.Getenv("FIXTURE_BRANCH")
+}
+
 func publicationGit(c testcmd.Command) int {
 	env := os.Getenv
 	gitPath := env("REAL_GIT")
@@ -146,7 +153,7 @@ func publicationGit(c testcmd.Command) int {
 		if code := testcmd.Run(gitPath, c.Args...); code != 0 {
 			return code
 		}
-		if strings.HasSuffix(c.Arg(4), ":refs/heads/"+env("FIXTURE_BRANCH")) {
+		if strings.HasSuffix(c.Arg(4), ":refs/heads/"+fixtureBranch()) {
 			root := env("FIXTURE_ROOT")
 			testcmd.Write(filepath.Join(root, "shared.txt"), "main after "+c.Arg(4)+"\n")
 			if code := testcmd.Run(gitPath, "-C", root, "commit", "-qam", "advance main"); code != 0 {
@@ -178,7 +185,7 @@ func publicationGH(c testcmd.Command) int {
 			fmt.Println("https://github.com/o/r/pull/9")
 		}
 	case "pr view":
-		branch := env("FIXTURE_BRANCH")
+		branch := fixtureBranch()
 		head, err := exec.Command(env("REAL_GIT"), "--git-dir", env("FIXTURE_REMOTE"), "rev-parse", "refs/heads/"+branch).Output()
 		testcmd.Must(err)
 		draft, labels, milestone := "false", "[]", "null"
@@ -219,28 +226,39 @@ func repairAgent(c testcmd.Command) int {
 			testcmd.Append(env("FIXTURE_EVENTS"), line+"\n")
 		}
 	}
-	gitPath, branch := env("REAL_GIT"), env("FIXTURE_BRANCH")
+	gitPath, branch := env("REAL_GIT"), fixtureBranch()
 	matrix := c.Mode == "publication-claude"
 	if matrix && env("FIXTURE_CODER") != "resolve" {
 		return 1
 	}
-	if matrix || exec.Command(gitPath, "symbolic-ref", "-q", "HEAD").Run() == nil {
-		if exec.Command(gitPath, "merge", "--no-ff", "--no-edit", "origin/main").Run() == nil {
-			return 1
-		}
-		files := []string{"add", "shared.txt"}
-		if matrix {
-			testcmd.Write("shared.txt", "resolved\n")
-		} else {
-			testcmd.Write("shared.txt", "feature\n")
-			testcmd.Write(fixtureTasks, fixtureTaskList("3.5", "3.6"))
-			files = append(files, fixtureTasks)
-		}
-		testcmd.Must(exec.Command(gitPath, files...).Run())
-		testcmd.Must(exec.Command(gitPath, "commit", "-q", "--no-edit").Run())
-	} else {
-		testcmd.Must(exec.Command(gitPath, "checkout", "-q", "-b", branch, "fixture/feature").Run())
+	if !matrix && !testcmd.Exists(env("FIXTURE_EVENTS")+".branch") {
+		actual, err := exec.Command(gitPath, "branch", "--show-current").Output()
+		testcmd.Must(err)
+		branch = strings.TrimSpace(string(actual))
+		testcmd.Write(env("FIXTURE_EVENTS")+".branch", branch)
+		testcmd.Write("shared.txt", "feature\n")
+		testcmd.Write(fixtureTasks, fixtureTaskList("3.5", "3.6"))
+		root := env("FIXTURE_ROOT")
+		testcmd.Write(filepath.Join(root, "shared.txt"), "concurrent main\n")
+		testcmd.Must(exec.Command(gitPath, "-C", root, "commit", "-qam", "advance main").Run())
+		testcmd.Must(exec.Command(gitPath, "-C", root, "push", "origin", "main").Run())
+		fmt.Printf(`{"type":"result","structured_output":{"status":"success","prUrl":null,"branch":%q,"files":["shared.txt",%q],"summary":"ok"}}`+"\n", branch, fixtureTasks)
+		return 0
 	}
+
+	if exec.Command(gitPath, "merge", "--no-ff", "--no-edit", "origin/main").Run() == nil {
+		return 1
+	}
+	files := []string{"add", "shared.txt"}
+	if matrix {
+		testcmd.Write("shared.txt", "resolved\n")
+	} else {
+		testcmd.Write("shared.txt", "feature\n")
+		testcmd.Write(fixtureTasks, fixtureTaskList("3.5", "3.6"))
+		files = append(files, fixtureTasks)
+	}
+	testcmd.Must(exec.Command(gitPath, files...).Run())
+	testcmd.Must(exec.Command(gitPath, "commit", "-q", "--no-edit").Run())
 	fmt.Printf(`{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":%q,"summary":"ok"}}`+"\n", branch)
 	return 0
 }

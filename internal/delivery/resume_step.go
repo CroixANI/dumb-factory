@@ -383,13 +383,14 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 	}
 	prompt := buildReviewFixPrompt(workflow, in.Branch, in.PRURL, d.Round, d.MaxRounds, d.Review)
 	var resp *runner.CoderResult
+	coder := s.NewCoder(d.Round)
 	ok := s.harness(ctx, logger, in, res, s.CoderProvider, roleFix, func(ctx context.Context, interrupted bool) error {
 		p := prompt
 		if interrupted {
 			p += reviewFixResume(d.HeadSHA)
 		}
 		var err error
-		resp, err = s.NewCoder(d.Round).Run(ctx, p, wt.Path())
+		resp, err = coder.Run(ctx, p, wt.Path())
 		return err
 	}, func(ctx context.Context) error {
 		return s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA)

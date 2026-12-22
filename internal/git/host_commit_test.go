@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -26,46 +27,56 @@ func TestHostCommit(t *testing.T) {
 	git := func(args ...string) string { return gittest.Git(t, dir, false, args...) }
 	git("remote", "set-url", "origin", "https://github.com/o/r.git")
 	base := git("rev-parse", "HEAD")
-	branch, commit, err := m.BeginEdits(ctx, dir, "o/r", "work/issue-1-")
+	session := m.EditSession("o/r", "work/issue-1-", "codex")
+	branch, commit, err := session.Begin(ctx, dir)
 	if err != nil || !strings.HasPrefix(branch, "work/issue-1-") {
 		t.Fatalf("begin %q: %v", branch, err)
 	}
 	gittest.WriteFile(t, dir, "README.md", "edited\n")
+	if resumed, _, err := session.Begin(ctx, dir); err != nil || resumed != branch {
+		t.Fatalf("resume: %q %v", resumed, err)
+	}
 	gittest.WriteFile(t, dir, "new file", "new\n")
 	for _, files := range [][]string{nil, {"README.md"}, {"new file", "new file"}, {"../escape"}, {".env"}, {"file.key"}, {".git/config"}, {"*"}} {
-		if commit(ctx, files) == nil {
+		if commit(ctx, files, "") == nil {
 			t.Fatalf("accepted %v", files)
 		}
 	}
 	if git("rev-parse", "HEAD") != base || git("diff", "--cached", "--name-only") != "" {
 		t.Fatal("unexpected changes")
 	}
-	if err := commit(ctx, []string{"README.md", "new file"}); err != nil {
+	if err := commit(ctx, []string{"README.md", "new file"}, ""); err != nil {
 		t.Fatal(err)
 	}
 	if git("rev-parse", "HEAD^") != base || git("status", "--porcelain") != "" {
 		t.Fatal("incorrect commit")
 	}
-	if commit(ctx, []string{"README.md"}) == nil {
+	if commit(ctx, []string{"README.md"}, "") == nil {
 		t.Fatal("replayed commit")
 	}
-	fixBranch, fix, err := m.BeginEdits(ctx, dir, "o/r", "")
+	fixBranch, fix, err := m.EditSession("o/r", "", "claude").Begin(ctx, dir)
 	if err != nil || fixBranch != branch {
 		t.Fatalf("fix %q: %v", fixBranch, err)
 	}
 	if err = os.Remove(filepath.Join(dir, "new file")); err != nil {
 		t.Fatal(err)
 	}
-	if err = fix(ctx, []string{"new file"}); err != nil {
+	if err = fix(ctx, []string{"new file"}, ""); err != nil {
 		t.Fatal(err)
 	}
-	_, stale, err := m.BeginEdits(ctx, dir, "o/r", "")
+	if !strings.Contains(git("log", "-1", "--format=%B"), "Claude <noreply@anthropic.com>") {
+		t.Fatal("wrong fix attribution")
+	}
+	if _, _, err := session.Begin(ctx, dir); err == nil {
+		t.Fatal("resumed after HEAD changed")
+	}
+	_, stale, err := m.EditSession("o/r", "", "claude").Begin(ctx, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	git("switch", "-c", "other")
 	gittest.WriteFile(t, dir, "README.md", "unrelated\n")
-	if stale(ctx, []string{"README.md"}) == nil {
+	if stale(ctx, []string{"README.md"}, "") == nil {
 		t.Fatal("committed on wrong branch")
 	}
 
@@ -74,5 +85,100 @@ func TestHostCommit(t *testing.T) {
 	}
 	if data, err := os.ReadFile(filepath.Join(dir, "README.md")); err != nil || string(data) != "unrelated\n" {
 		t.Fatalf("edits lost: %v", err)
+	}
+}
+
+func TestArchiveEditRetry(t *testing.T) {
+	clone, remote := gittest.NewOriginClone(t)
+	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	const name = "archive-milestone-8"
+	const branch = "spec/archive-milestone-8"
+	prepare := func() (string, func(context.Context, []string, string) error) {
+		t.Helper()
+		gittest.Git(t, clone, false, "remote", "set-url", "origin", remote)
+		dir, err := m.PrepareNamed(ctx, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gittest.Git(t, clone, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+		got, commit, err := m.EditSession("o/r", branch, "antigravity").Begin(ctx, dir)
+		if err != nil || got != branch {
+			t.Fatalf("branch %q: %v", got, err)
+		}
+		return dir, commit
+	}
+	prepare()
+	if err = m.CleanupNamed(name); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := prepare()
+	gittest.WriteFile(t, dir, "unfinished.md", "partial")
+	if m.CleanupNamed(name) == nil {
+		t.Fatal("removed unfinished edits")
+	}
+	dir, commit := prepare()
+	paths, err := filepath.Glob(filepath.Join(filepath.Dir(m.RuntimeRoot()), "retained-*", "unfinished.md"))
+	if err != nil || len(paths) != 1 {
+		t.Fatalf("missing retained file: %v %v", paths, err)
+	}
+	gittest.WriteFile(t, dir, "done.md", "line break  \nnext\n")
+	gittest.Git(t, dir, false, "config", "core.hooksPath", ".husky")
+	if commit(ctx, []string{"done.md"}, "docs: archive completed work") == nil {
+		t.Fatal("accepted editable hooks")
+	}
+	gittest.Git(t, dir, false, "config", "--unset", "core.hooksPath")
+	if err = commit(ctx, []string{"done.md"}, "docs: archive completed work"); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(gittest.Git(t, dir, false, "log", "-1", "--format=%B"), "Antigravity <noreply@google.com>") {
+		t.Fatal("wrong attribution")
+	}
+	if got := gittest.Git(t, dir, false, "log", "-1", "--format=%s"); got != "docs: archive completed work" {
+		t.Fatal(got)
+	}
+	publishedCandidate := gittest.Git(t, dir, false, "rev-parse", "HEAD")
+	if err = m.CleanupNamed(name); err != nil {
+		t.Fatal(err)
+	}
+	if refs := gittest.Git(t, clone, false, "branch", "--contains", publishedCandidate); !strings.Contains(refs, "work/retained-") {
+		t.Fatal("missing recovery branch", refs)
+	}
+	dir, _ = prepare()
+	gittest.WriteFile(t, dir, "unfinished.md", "restart")
+	if err = m.Close(); err == nil {
+		t.Fatal("lost dirty checkout")
+	}
+	oldDir := dir
+	m, err = newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ = prepare()
+	if b, err := os.ReadFile(filepath.Join(oldDir, "unfinished.md")); err != nil || string(b) != "restart" {
+		t.Fatalf("restart lost edits: %v", err)
+	}
+	gittest.WriteFile(t, dir, "other", "user work")
+	gittest.CommitAll(t, dir, "manual change")
+	if err = m.CleanupNamed(name); err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, false, "remote", "set-url", "origin", remote)
+	dir, err = m.PrepareNamed(ctx, name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	if _, _, err = m.EditSession("o/r", branch, "antigravity").Begin(ctx, dir); !errors.Is(err, ErrBranchDiverged) {
+		t.Fatalf("unpublished commit not protected: %v", err)
+	}
+	if err = m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(paths[0]); err != nil || string(b) != "partial" {
+		t.Fatalf("lost retained edits: %v", err)
 	}
 }

@@ -48,11 +48,15 @@ When `auto_close_milestone` and `auto_archive_openspec` are both `true`, the sys
 - **THEN** `dumb-factory` closes Milestone `release/0.0.3` directly without creating an archive PR
 
 ### Requirement: Offline archive workflow skill
-The repository SHALL include `.agents/skills/archive-milestone/SKILL.md` formatted per the Agent Skills Specification instructing an offline sandboxed coder to sync delta specs into `openspec/specs/`, move active changes into `openspec/changes/archive/YYYY-MM-DD-<name>/`, run required repository verification checks, commit cleanly on `spec/archive-milestone-<M>`, and return structured JSON for host-side PR publishing.
+The repository SHALL include `.agents/skills/archive-milestone/SKILL.md` formatted per the Agent Skills Specification instructing an offline sandboxed coder to sync delta specs into `openspec/specs/`, move active changes into `openspec/changes/archive/YYYY-MM-DD-<name>/`, run required repository verification checks, report unstaged edits on `spec/archive-milestone-<M>`, and return structured JSON for host-side PR publishing.
 
 #### Scenario: Archive skill enforces host-publish boundary
 - **WHEN** `dumb-factory` invokes the coder with `archive_skill` for Milestone `#M` and active change list
-- **THEN** the skill directs the coder to branch locally from `origin/main` without network calls (`git fetch`, `git push`, `gh`), sync delta specs cleanly into `openspec/specs/` without leaving delta section headers behind, move each change directory into `openspec/changes/archive/YYYY-MM-DD-<name>/`, run `AGENTS.md` checks, commit locally, and return `status`, `prUrl: null`, `branch`, `prTitle`, `prBody`, and `summary`
+- **THEN** the skill directs the coder to use the host-prepared branch without network calls (`git fetch`, `git push`, `gh`), sync delta specs cleanly into `openspec/specs/` without leaving delta section headers behind, move each change directory into `openspec/changes/archive/YYYY-MM-DD-<name>/`, run `AGENTS.md` checks, leave edits unstaged, and return `files`, `status`, `prUrl: null`, `branch`, `prTitle`, `prBody`, and `summary`
+
+#### Scenario: Repeated archive attempt
+- **WHEN** the archive branch already exists locally
+- **THEN** the host may reuse it only when unoccupied and equal to or behind the verified base, preserving divergent commits for manual recovery
 
 ### Requirement: Fresh release eligibility
 The host SHALL enumerate all release milestones and relevant issue pages and recheck eligibility immediately before closure.

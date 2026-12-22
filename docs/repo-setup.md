@@ -33,7 +33,7 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 ### What `implement-issue/SKILL.md` should cover
 
 - Repository rules (`AGENTS.md`, `openspec/config.yaml`, forbidden actions like merging PRs or committing secrets).
-- Branching directly from up-to-date `origin/main` (never committing directly to `main`). `dumb-factory` may run the coder inside a **detached `git worktree`** where `main` is already checked out by the primary repository, so the skill must forbid `git checkout main` and branch with `git checkout -b feat/issue-<N>-<slug> origin/main` instead. The host runs `git fetch origin main` before starting the coder.
+- Staying on the assigned branch and reporting every edit without staging or committing.
 - Reading relevant OpenSpec specs/changes (`openspec/specs/`, `openspec/changes/`) and keeping active `tasks.md` checkboxes in sync.
 - Mandatory verification commands (formatter, linter, static analysis, tests, build).
 - Linking every PR to both its **Development** issue and **Milestone** (see below).
@@ -43,7 +43,8 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 {
   "status": "success",
   "prUrl": null,
-  "branch": "feat/issue-42-short-slug",
+  "branch": "work/issue-42-example",
+  "files": ["example.go"],
   "prTitle": "feat: short description",
   "prBody": "Summary of changes and checks.\n\nCloses #42",
   "summary": "Concise summary of the implemented change."
@@ -56,13 +57,13 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 
 The skill should cover:
 
-- The same offline host-publish boundary: no `git fetch`, `git push`, `gh`, or `npx`/`openspec` CLI inside the sandbox, and no `git checkout main`. The coder branches with `git checkout -b spec/archive-milestone-<M> origin/main`, using the exact branch name from the prompt.
+- The same offline host-publish boundary: no `git fetch`, `git push`, `gh`, or `npx`/`openspec` CLI inside the sandbox, and no `git checkout main`. The host creates the archive branch.
 - Canonical spec sync without the OpenSpec CLI:
   - a new main spec `openspec/specs/<capability>/spec.md` starts with `# <capability> Specification`, keeps the delta's `## Purpose` verbatim, and lists requirements under `## Requirements`;
   - an existing main spec gets `ADDED`/`MODIFIED`/`REMOVED`/`RENAMED` requirements applied in place, keeping untouched requirements;
   - no delta headers (`## ADDED Requirements`, `# Spec Delta`, …) may remain.
-- Moving each change with `git mv` to `openspec/changes/archive/YYYY-MM-DD-<name>/`.
-- The same `AGENTS.md` verification checks, a clean commit, and the same JSON output as `implement-issue` (`prUrl: null`, no `Closes #` because there is no issue). The host opens the PR on the Milestone, waits for a human to merge it, and only then closes the Milestone.
+- Moving each change without staging to `openspec/changes/archive/YYYY-MM-DD-<name>/`.
+- The same `AGENTS.md` verification checks, a complete list of unstaged paths, and the same JSON output as `implement-issue` (`prUrl: null`, no `Closes #` because there is no issue). The host opens the PR on the Milestone, waits for a human to merge it, and only then closes the Milestone.
 
 ### What `review-pr/SKILL.md` should cover
 

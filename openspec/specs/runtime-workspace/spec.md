@@ -32,15 +32,20 @@ The system SHALL prepare a fresh detached `git worktree` rooted at the latest `o
 - **WHEN** `dumb-factory` starts
 - **THEN** it runs `git worktree prune` on the target repository to clear stale administrative metadata left by previously crashed processes
 
-### Requirement: Codex edit preservation
-The system SHALL keep uncommitted Codex host edits for manual recovery across cleanup and shutdown. This exception takes precedence over automatic worktree removal and reuse.
+### Requirement: Host-managed edit preservation
+The system SHALL keep uncommitted host-managed edits for manual recovery across cleanup and shutdown. This exception takes precedence over automatic worktree removal and reuse.
 
-#### Scenario: Recoverable Codex edits
-- **WHEN** cleanup cannot verify a clean registered checkout after a Codex host commit attempt
+#### Scenario: Recoverable coder edits
+- **WHEN** cleanup cannot verify a clean registered checkout after a host commit attempt
 - **THEN** the process retains the worktree and reports its path, including during shutdown
 
+#### Scenario: Another attempt needs the same path
+- **WHEN** a fresh attempt needs a registered issue or archive checkout containing retained edits
+- **THEN** the host preserves the previous worktree under a unique recovery path and reports it before reusing the original location
+- **AND** if the checkout identity is uncertain or preservation fails, the host stops without deleting the edits
+
 ### Requirement: Automatic worktree cleanup
-Except for retained Codex edits, the system SHALL remove an issue's git worktree whenever processing for that issue finishes, fails, times out, or is canceled.
+Except for retained coder edits, the system SHALL remove an issue's git worktree whenever processing for that issue finishes, fails, times out, or is canceled.
 
 #### Scenario: Cleanup after PR merge or close
 - **WHEN** waiting for an issue's PR completes with `merged` or `closed`

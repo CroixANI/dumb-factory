@@ -5,6 +5,9 @@ Run all required checks. Use writable temporary caches if the project tools need
 Report any sandbox-only test skips. CI must still exercise the full suite.
 On success return status success, branch {{.Branch}}, prUrl null and files listing every intended
 added, modified and deleted repository-relative file exactly once. Leave those edits unstaged.
+List at most 512 regular files or deletions using forward slashes. Include both paths of moves.
+Do not submit symlinks, Git metadata, .ssh, .env* (including .env.example), .pem or .key files.
+If the task requires a forbidden path or more than 512 files, report failure and explain why.
 The host checks the list and commits. On failure return status failed and files [].
 
 {{.Prompt -}}

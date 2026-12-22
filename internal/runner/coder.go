@@ -19,6 +19,10 @@ const HeartbeatInterval = 30 * time.Second
 
 const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
 
+const editTools = "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git rev-parse *),Bash(git branch --show-current),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
+
+const deniedEditTools = "Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push *),Bash(git checkout *),Bash(git switch *),Bash(git reset *),Bash(git merge *)"
+
 type CoderResult struct {
 	Status     string  `json:"status"`
 	PRUrl      *string `json:"prUrl"`
@@ -41,7 +45,7 @@ type Coder interface {
 }
 
 type SubprocessCoder struct {
-	BeginEdits     func(context.Context, string) (string, func(context.Context, []string) error, error)
+	BeginEdits     func(context.Context, string) (string, func(context.Context, []string, string) error, error)
 	Provider       string
 	Binary         string
 	AllowedTools   string
@@ -64,6 +68,16 @@ func (s *SubprocessCoder) EffectiveProvider() string {
 	return s.settings().Provider
 }
 
+func (s *SubprocessCoder) resultSchema(strict bool) string {
+	if s.BeginEdits != nil {
+		return editSchema
+	}
+	if strict {
+		return coderStrictJSONSchema
+	}
+	return coderJSONSchema
+}
+
 func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, error) {
 	settings := s.settings()
 	provider := settings.Provider
@@ -78,15 +92,12 @@ func (s *SubprocessCoder) buildInvocation(workDir string) (*harnessInvocation, e
 	case ProviderAntigravity:
 		inv.args = appendModelEffort([]string{
 			"--output-format", "stream-json",
-			"--json-schema", coderJSONSchema,
+			"--json-schema", s.resultSchema(false),
 			"--mode", "accept-edits",
 			"--sandbox",
 		}, s.Model, s.Effort)
 	case ProviderCodex:
-		schema := coderStrictJSONSchema
-		if s.BeginEdits != nil {
-			schema = editSchema
-		}
+		schema := s.resultSchema(true)
 		dir, schemaPath, outPath, err := writeTempSchema(schema)
 		if err != nil {
 			return nil, err
@@ -111,11 +122,14 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	defer inv.cleanup()
 
 	var branch string
-	var commit func(context.Context, []string) error
-	if inv.provider == ProviderCodex && s.BeginEdits != nil {
+	var commit func(context.Context, []string, string) error
+	if s.BeginEdits != nil {
 		branch, commit, err = s.BeginEdits(ctx, workDir)
 		if err != nil {
 			return nil, fmt.Errorf("prepare host commit: %w", err)
+		}
+		if commit == nil || branch == "" {
+			return nil, errors.New("missing host commit target")
 		}
 		prompt = prompts.HostCommit(branch, prompt)
 	}
@@ -148,7 +162,9 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		execution:      s.execution,
 	})
 
-	resp, parseErr := parseHarnessOutput(run, ParseCoderOutput)
+	resp, parseErr := parseHarnessOutput(run, func(raw []byte) (*CoderResult, error) {
+		return parseCoderOutput(raw, commit != nil)
+	})
 	logPath := run.finish(parseErr)
 
 	switch {
@@ -178,14 +194,15 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	}
 
 	if commit != nil && resp.Status == "success" {
-		var edit struct {
-			Files []string `json:"files"`
+		if resp.PRUrl != nil || resp.Branch == nil || *resp.Branch != branch || len(resp.Files) == 0 {
+			return nil, errors.New("invalid coder edit handoff")
 		}
-		if resp.PRUrl != nil || resp.Branch == nil || *resp.Branch != branch || json.Unmarshal(run.output, &edit) != nil || len(edit.Files) == 0 {
-			return nil, errors.New("invalid Codex edit handoff")
+		var title string
+		if resp.PRTitle != nil {
+			title = *resp.PRTitle
 		}
-		if err := commit(ctx, edit.Files); err != nil {
-			return nil, fmt.Errorf("commit Codex edits: %w", err)
+		if err := commit(ctx, resp.Files, title); err != nil {
+			return nil, fmt.Errorf("commit coder edits: %w", err)
 		}
 	}
 	resp.LogFile = logPath
@@ -200,15 +217,21 @@ func (s *SubprocessCoder) buildArgs() []string {
 	allowedTools := s.AllowedTools
 	if allowedTools == "" {
 		allowedTools = DefaultAllowedTools
+		if s.BeginEdits != nil {
+			allowedTools = editTools
+		}
 	}
 	args := []string{
 		"-p",
 		"--output-format", "stream-json",
 		"--verbose",
-		"--json-schema", coderJSONSchema,
+		"--json-schema", s.resultSchema(false),
 		"--permission-mode", "acceptEdits",
 		"--allowedTools", allowedTools,
 		"--max-turns", "200",
+	}
+	if s.BeginEdits != nil {
+		args = append(args, "--disallowedTools", deniedEditTools)
 	}
 	return appendModelEffort(args, s.Model, s.Effort)
 }
@@ -224,13 +247,22 @@ func appendModelEffort(args []string, model, effort string) []string {
 }
 
 func ParseCoderOutput(raw []byte) (*CoderResult, error) {
-	dec, err := decodeAgentOutput(raw, "coder", "status")
+	return parseCoderOutput(raw, false)
+}
+
+func parseCoderOutput(raw []byte, edits bool) (*CoderResult, error) {
+	dec, err := decodeAgentOutput(raw, "coder", "status", edits)
 	if err != nil {
 		return nil, err
 	}
 	res, err := validateCoderPayload(dec.payload)
 	if err != nil {
 		return nil, err
+	}
+	if edits && res.Status == "success" {
+		if err := json.Unmarshal(dec.payload["files"], &res.Files); err != nil {
+			return nil, fmt.Errorf("invalid edit file list: %w", err)
+		}
 	}
 	res.setMetrics(dec.env.metrics)
 	res.SessionID = dec.env.SessionID
