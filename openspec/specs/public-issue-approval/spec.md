@@ -63,6 +63,13 @@ associated issue snapshot.
 - **WHEN** approval is withdrawn after selection but before the next agent invocation
 - **THEN** the next invocation is refused even if the worker already holds a slot
 
+#### Scenario: Repair a published issue pull request after restart
+
+- **WHEN** the factory recovers a published issue pull request for conflict or CI repair
+- **THEN** each agent launch MUST use the freshly loaded issue for approval checks, including its number, title and body
+- **AND** revoked approval MUST prevent launch and publication
+- **AND** an archive repair MUST NOT inherit approval from an unrelated issue
+
 #### Scenario: Unbound work
 - **WHEN** archive work or recovered conflict repair has no associated issue snapshot in a public repository
 - **THEN** the factory does not launch an agent for that work

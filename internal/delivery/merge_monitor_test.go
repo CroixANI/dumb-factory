@@ -1034,3 +1034,58 @@ func TestConflictReconcilerRereadsUnknownMergeability(t *testing.T) {
 		t.Fatalf("merged: res=%+v repaired=%d reads=%d", res, repaired, reads)
 	}
 }
+
+func TestPublishedRepairLaunchApproval(t *testing.T) {
+	for _, mode := range []string{"approved", "revoked", "archive"} {
+		t.Run(mode, func(t *testing.T) {
+			e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+			p, _ := fakePublished(e, true, nil, publishedSHA(0))
+			s := snap("CONFLICTING", "OPEN", publishedSHA(0))
+			s.HeadRefName = "work/issue-351-44e2d187856f6cde"
+			want := github.Issue{Number: 351, Title: "Current title", Body: "Current requirements"}
+			p.issue = func(_ context.Context, n int) (*github.Issue, error) {
+				if n != 351 {
+					t.Fatalf("loaded issue %d", n)
+				}
+				return &want, nil
+			}
+			if mode == "archive" {
+				s.HeadRefName = github.ArchiveBranchName(5)
+				s.MilestoneNumber = 5
+				want = github.Issue{}
+			}
+			gate := newProviderGate(nil, nil, false, "codex", discardLogger())
+			checks := 0
+			gate.authorize = func(_ context.Context, got github.Issue) error {
+				checks++
+				if got.Number != want.Number || got.Title != want.Title || got.Body != want.Body {
+					t.Fatalf("unexpected launch issue %+v", got)
+				}
+				if got.Number == 0 || mode == "revoked" {
+					return errors.New("approval denied")
+				}
+				return nil
+			}
+			build := p.newRepairer
+			p.newRepairer = func(dir, branch, url, subject, workflow string, logger *slog.Logger) *conflictRepairer {
+				r := build(dir, branch, url, subject, workflow, logger)
+				r.newCoder = func(int) runner.Coder {
+					return gatedCoder{gate: gate, inner: repairCoder{e}, provider: "codex", role: roleConflict}
+				}
+				return r
+			}
+			ctx := context.WithValue(context.Background(), launchIssueKey{}, github.Issue{Number: 99})
+			action, err := p.repair(ctx, s, &prRepairState{})
+			if checks != 1 {
+				t.Fatalf("checks=%d action=%+v err=%v", checks, action, err)
+			}
+			if mode == "approved" {
+				if err != nil || action.head != publishedSHA(1) {
+					t.Fatalf("action=%+v err=%v", action, err)
+				}
+			} else if len(e.coderPrompts) != 0 || len(e.pushes) != 0 {
+				t.Fatal("denied repair ran coder or pushed")
+			}
+		})
+	}
+}
