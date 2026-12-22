@@ -29,7 +29,13 @@ Startup reconstructs claims and reports pending work. Review continuation requir
 
 ### Manual handoff without a PR
 
-Report the pending ID and recovery path on shutdown and startup. After exporting work or publishing it manually, the operator runs `dumb-factory recover --ack <pending-id>` with the scheduler stopped. This acknowledges custody, never successful delivery. Under the repository lock verify the exact immutable record, workspace identity and fingerprint, reconcile uncertain writes by fresh readback and reject active writers or review records. Persist the acknowledgement before releasing its reservation. Rebuild reservations from durable state after a crash. Keep ordinary PR claims and independent edit protections. Require manual relocation of any retained checkout before reusing its path. Report unresolved evidence and refuse ambiguous acknowledgements.
+Report the pending ID and recovery path on shutdown and startup. After exporting work or publishing it manually, the operator runs `dumb-factory recover --ack <pending-id>` with the scheduler stopped. This acknowledges custody, never successful delivery. Under the repository lock verify the immutable pending ID, repository and attempt, reconcile uncertain writes by fresh readback and reject active writers or review records. Compare the saved checkout fingerprint with current evidence. If changed, moved or missing, report the difference and require an additional explicit `--accept-workspace-change` on acknowledgement. Never follow a replacement path or remove data through this command. Preserve independent edit protections.
+
+Atomically replace the pending reservation with a durable manual hold on the issue or archive target. Rebuild holds before scheduling on every restart. Release the hold only on verified transfer to a matching PR claim, target closure or explicit `recover --requeue <pending-id>` under exclusive ownership. Requeue restores normal eligibility checks and cannot override other claims, quarantine or retained edits. Report the hold and release options to the operator.
+
+### Unix process ownership
+
+On Linux and macOS terminate the owned process group on abort. Descendants can leave it via setsid or setpgid. An empty group cannot establish that all writers stopped. Persist quarantine by default for forcibly stopped agent workspaces before releasing ownership. Keep it across restarts. After independently stopping escaped writers the operator runs `recover --confirm-stopped <pending-id>` under the repository lock. Require matching repository and attempt, refuse known live writers and record the attestation durably. This removes only writer quarantine, leaving custody, review, pending outcome and cleanup safeguards intact.
 
 ### Windows process ownership
 
