@@ -1,0 +1,22 @@
+{{.Skill}}
+
+---
+
+## Milestone #{{.Number}}
+
+**Title:** {{.Title}}
+
+**Archive branch:** {{.Branch}}
+
+**Date:** {{.Date}}
+
+Use the supplied date for archive paths and native file reads to check the specs.
+
+**Active OpenSpec changes to archive:**
+
+{{range .Changes}}- `openspec/changes/{{.}}/`
+{{end}}{{if .Description}}
+**Description:**
+
+{{.Description}}
+{{end -}}

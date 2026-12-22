@@ -1,0 +1,15 @@
+skill {{.Title}}
+
+
+---
+
+## GitHub Issue #9
+
+**Title:** title
+
+**Milestone:** release
+
+**Body:**
+
+{{end}}
+body

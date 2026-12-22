@@ -1,0 +1,94 @@
+package prompts
+
+import (
+	"embed"
+	"strings"
+	"text/template"
+)
+
+//go:embed *.md.tmpl
+var files embed.FS
+
+var templates = template.Must(template.New("prompts").Option("missingkey=error").ParseFS(files, "*.md.tmpl"))
+
+func render(name string, data any) string {
+	var b strings.Builder
+	if err := templates.ExecuteTemplate(&b, name+".md.tmpl", data); err != nil {
+		panic(err)
+	}
+	return b.String()
+}
+
+type Issue struct {
+	Skill, Title, Body, Milestone string
+	Number                        int
+}
+
+func (i Issue) Render() string { return render("implementation", i) }
+
+type Review struct {
+	Issue
+	PR, Branch       string
+	Round, MaxRounds int
+}
+
+func (r Review) Render() string { return render("review", r) }
+
+type Comment struct{ Location, Severity, Text string }
+
+type ReviewFix struct {
+	Workflow, Branch, PR, Summary string
+	Round, MaxRounds              int
+	Comments                      []Comment
+}
+
+func (r ReviewFix) Render() string { return render("review-fix", r) }
+
+type Conflict struct {
+	Workflow, Subject, Branch, PR, Head, Base string
+	Attempt, MaxAttempts                      int
+}
+
+func (c Conflict) Render() string { return render("conflict", c) }
+
+type CIRepair struct {
+	Workflow, PR, Branch, Head, Evidence string
+	Attempt, MaxAttempts                 int
+	RunID                                int64
+}
+
+func (c CIRepair) Render() string { return render("ci-repair", c) }
+
+type Archive struct {
+	Skill, Title, Branch, Date, Description string
+	Number                                  int
+	Changes                                 []string
+}
+
+func (a Archive) Render() string { return render("archive", a) }
+
+type ACPReview struct {
+	Repo, Branch, Base, MergeBase, Head string
+	PR, Issue, Round, MaxRounds         int
+	Changed, Documents, Criteria        string
+	Instructions, ListCommand           string
+}
+
+func (a ACPReview) Render() string { return render("acp-review", a) }
+
+func HostCommit(branch, prompt string) string {
+	return render("host-commit", struct{ Branch, Prompt string }{branch, prompt})
+}
+
+func AGYStart(prompt string) string   { return render("agy-start", prompt) }
+func AGYEnd() string                  { return render("agy-end", nil) }
+func ResumeArchive() string           { return render("resume-archive", nil) }
+func ResumeImplementation() string    { return render("resume-implementation", nil) }
+func ResumeReview(head string) string { return render("resume-review", struct{ Head string }{head}) }
+func ResumeConflict(head, base string) string {
+	return render("resume-conflict", struct{ Head, Base string }{head, base})
+}
+
+func ACPInstructions(diff, show string) string {
+	return render("acp-instructions", struct{ DiffCommand, ShowCommand string }{diff, show})
+}

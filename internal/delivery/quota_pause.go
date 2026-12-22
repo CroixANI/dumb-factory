@@ -13,6 +13,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 )
 
@@ -292,21 +293,6 @@ func (g *providerGate) gateReviewer(r *runner.SubprocessReviewer) runner.Reviewe
 	return gatedReviewer{gate: g, inner: r, provider: r.EffectiveProvider()}
 }
 
-const implementationResume = `
-
----
-
-## Resuming after a provider quota pause
-
-A previous run of this task was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any feature branch, commits and uncommitted edits.
-
-Before editing anything:
-- Inspect ` + "`git status`" + `, ` + "`git branch --show-current`" + ` and ` + "`git log --oneline origin/main..HEAD`" + `.
-- If a feature branch for this issue already exists, stay on it; do not recreate it from origin/main.
-- Continue from the existing changes. Never reset, stash, clean or discard them.
-- Finish the remaining work, rerun every required check and commit, then return the structured JSON response.
-`
-
 var errImplementationStale = errors.New("issue no longer eligible after quota pause")
 
 func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string) (*runner.CoderResult, error) {
@@ -365,7 +351,7 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		logger.Warn("implementation paused by provider quota; keeping slot, claim and worktree",
 			"provider", qe.Provider, "attempt", attempt, "reset_known", qe.ResetKnown(), "worktree", dir)
 		attempt++
-		attemptPrompt = prompt + implementationResume
+		attemptPrompt = prompt + prompts.ResumeImplementation()
 		waited = true
 	}
 }

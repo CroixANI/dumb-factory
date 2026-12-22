@@ -12,6 +12,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 )
 
@@ -525,13 +526,7 @@ func (l *reviewLoop) revalidatePR(ctx context.Context, logger *slog.Logger, roun
 }
 
 func reviewFixResume(publishedSHA string) string {
-	return "\n\n---\n\n## Resuming after a provider quota pause\n\n" +
-		"A previous run of this review fix was interrupted because the coding harness reached its usage limit. " +
-		"The worktree was kept as it was, including any fix commits and uncommitted edits.\n\n" +
-		"Before editing anything:\n" +
-		"- Inspect `git status`, `git branch --show-current` and `git log --oneline " + publishedSHA + "..HEAD`.\n" +
-		"- Stay on the current branch and continue from the existing changes. Never reset, stash, clean or discard them.\n" +
-		"- Finish addressing the reviewer findings above, rerun every required check and commit, then return the structured JSON response.\n"
+	return prompts.ResumeReview(publishedSHA)
 }
 
 func (l *reviewLoop) postComment(ctx context.Context, kind ReviewMarkerKind, round int, visible string) error {
@@ -631,43 +626,15 @@ func buildReviewPrompt(repoRoot, skillRel string, issue *github.Issue, prURL, br
 		return "", fmt.Errorf("read review skill file %s: %w", skillPath, err)
 	}
 
-	var sb strings.Builder
-	sb.Write(skill)
-	sb.WriteString("\n\n---\n\n")
-	fmt.Fprintf(&sb, "## Review round %d/%d\n\n", round, maxRounds)
-	fmt.Fprintf(&sb, "**Pull request:** %s\n\n", prURL)
-	if branch != "" {
-		fmt.Fprintf(&sb, "**Branch:** %s\n\n", branch)
-	}
-	writeIssueDetails(&sb, issue)
-	return sb.String(), nil
+	return prompts.Review{Issue: promptIssue(string(skill), issue), PR: prURL, Branch: branch, Round: round, MaxRounds: maxRounds}.Render(), nil
 }
 
 func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds int, res *runner.ReviewResult) string {
-	var sb strings.Builder
-	sb.WriteString(workflowPrompt)
-	sb.WriteString("\n\n---\n\n")
-	fmt.Fprintf(&sb, "## Review fix (after review round %d/%d)\n\n", round, maxRounds)
-	fmt.Fprintf(&sb, "Your implementation is already committed on branch `%s` and published as Draft pull request %s. "+
-		"An automated reviewer requested changes.\n\n", branch, prURL)
-	sb.WriteString("**Instructions (override the branch-creation step of the workflow above):**\n\n")
-	fmt.Fprintf(&sb, "- Stay on the current branch `%s`. Do NOT create, switch, or reset branches, and do NOT branch from `origin/main`.\n", branch)
-	sb.WriteString("- Address every blocker listed below (and any other `request_changes` finding).\n")
-	sb.WriteString(repairCheckInstruction)
-	sb.WriteString("- Commit the fixes locally on the same branch with a clean working tree. Do NOT push or open a PR; the host pushes your commits.\n")
-	fmt.Fprintf(&sb, "- Return the structured JSON response with `\"branch\": \"%s\"` and `\"prUrl\": null`.\n\n", branch)
-
-	sb.WriteString("### Reviewer summary\n\n")
-	if res != nil && strings.TrimSpace(res.Summary) != "" {
-		sb.WriteString(strings.TrimSpace(res.Summary))
-	} else {
-		sb.WriteString("(no summary)")
+	data := prompts.ReviewFix{Workflow: workflowPrompt, Branch: branch, PR: prURL, Round: round, MaxRounds: maxRounds}
+	if res == nil {
+		return data.Render()
 	}
-	sb.WriteString("\n\n### Reviewer comments\n\n")
-	if res == nil || len(res.Comments) == 0 {
-		sb.WriteString("(no individual comments)\n")
-		return sb.String()
-	}
+	data.Summary = strings.TrimSpace(res.Summary)
 	for _, c := range res.Comments {
 		loc := strings.TrimSpace(c.File)
 		if loc == "" {
@@ -679,18 +646,9 @@ func buildReviewFixPrompt(workflowPrompt, branch, prURL string, round, maxRounds
 		if sev == "" {
 			sev = "info"
 		}
-		fmt.Fprintf(&sb, "- [%s] `%s`: %s\n", sev, loc, strings.TrimSpace(c.Comment))
+		data.Comments = append(data.Comments, prompts.Comment{Location: loc, Severity: sev, Text: strings.TrimSpace(c.Comment)})
 	}
-	return sb.String()
-}
-
-func writeIssueDetails(sb *strings.Builder, issue *github.Issue) {
-	fmt.Fprintf(sb, "## GitHub Issue #%d\n\n", issue.Number)
-	fmt.Fprintf(sb, "**Title:** %s\n\n", issue.Title)
-	if ms := strings.TrimSpace(issue.MilestoneTitle()); ms != "" {
-		fmt.Fprintf(sb, "**Milestone:** %s\n\n", ms)
-	}
-	fmt.Fprintf(sb, "**Body:**\n\n%s\n", issue.Body)
+	return data.Render()
 }
 
 func (l *reviewLoop) roundHead(ctx context.Context, logger *slog.Logger, previous string, delays ...time.Duration) (string, error) {

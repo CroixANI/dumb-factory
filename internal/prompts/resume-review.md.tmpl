@@ -1,0 +1,12 @@
+
+
+---
+
+## Resuming after a provider quota pause
+
+A previous run of this review fix was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any fix commits and uncommitted edits.
+
+Before editing anything:
+- Inspect `git status`, `git branch --show-current` and `git log --oneline {{.Head}}..HEAD`.
+- Stay on the current branch and continue from the existing changes. Never reset, stash, clean or discard them.
+- Finish addressing the reviewer findings above, rerun every required check and commit, then return the structured JSON response.

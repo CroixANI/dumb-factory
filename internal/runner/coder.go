@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/prompts"
 )
 
 const CoderTimeout = 30 * time.Minute
@@ -122,16 +123,7 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		if err != nil {
 			return nil, fmt.Errorf("prepare host commit: %w", err)
 		}
-		prompt = fmt.Sprintf(`Host commit mode supersedes all branch creation, staging and commit steps below.
-The host owns Git metadata and has already checked out %s. Edit files only in this worktree.
-Do not switch branches, stage, commit, push or request elevated permissions.
-Run all required checks. Use writable temporary caches if the project tools need them.
-Report any sandbox-only test skips. CI must still exercise the full suite.
-On success return status success, branch %s, prUrl null and files listing every intended
-added, modified and deleted repository-relative file exactly once. Leave those edits unstaged.
-The host checks the list and commits. On failure return status failed and files [].
-
-`, branch, branch) + prompt
+		prompt = prompts.HostCommit(branch, prompt)
 	}
 	promptBytes := len(prompt)
 	if inv.provider == ProviderAntigravity {

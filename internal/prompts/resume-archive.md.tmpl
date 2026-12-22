@@ -1,0 +1,13 @@
+
+
+---
+
+## Resuming after a provider quota pause
+
+A previous run of this archive was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any archive branch, commits and uncommitted edits. The list of changes above was refreshed from origin/main after the pause.
+
+Before editing anything:
+- Inspect `git status`, `git branch --show-current` and `git log --oneline origin/main..HEAD`.
+- If the archive branch already exists, stay on it; do not recreate it from origin/main.
+- Continue from the existing changes. Never reset, stash, clean or discard them.
+- Archive only the changes listed above, rerun every required check and commit, then return the structured JSON response.

@@ -10,6 +10,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 )
 
@@ -524,41 +525,15 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 }
 
 func conflictResumeNote(mc git.MergeCheck) string {
-	return "\n\n---\n\n## Resuming after a provider quota pause\n\n" +
-		"A previous run of this conflict repair was interrupted because the coding harness reached its usage limit. " +
-		"The worktree was kept as it was, including a merge in progress, partial conflict resolutions and uncommitted edits.\n\n" +
-		"Before editing anything:\n" +
-		"- Inspect `git status`, `git branch --show-current` and `git log --oneline " + mc.HeadSHA + "..HEAD`.\n" +
-		"- If the merge of `" + mc.BaseSHA + "` is in progress, finish it; if it is already committed, only rerun the checks. " +
-		"Never run `git merge --abort`, reset, stash, clean or discard existing work, and do NOT run `git fetch`.\n" +
-		"- Rerun every required check, commit the merge with a clean working tree, then return the structured JSON response.\n"
+	return prompts.ResumeConflict(mc.HeadSHA, mc.BaseSHA)
 }
 
-const repairCheckInstruction = "- Re-run every check required by the target repository's `AGENTS.md` and workflow. Fix failures caused by your changes and re-run the checks. If a required check still cannot run or pass, return failed and identify the check.\n"
-
 func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.MergeCheck, attempt, maxAttempts int) string {
-	var sb strings.Builder
-	if strings.TrimSpace(workflowPrompt) != "" {
-		sb.WriteString(workflowPrompt)
-		sb.WriteString("\n\n---\n\n")
+	if strings.TrimSpace(workflowPrompt) == "" {
+		workflowPrompt = ""
 	}
-	fmt.Fprintf(&sb, "## Merge conflict repair (attempt %d/%d)\n\n", attempt, maxAttempts)
-	if s := strings.TrimSpace(subject); s != "" {
-		fmt.Fprintf(&sb, "**Work:** %s\n\n", s)
-	}
-	fmt.Fprintf(&sb, "Branch `%s` (head `%s`) conflicts with `origin/main` at `%s`.", branch, mc.HeadSHA, mc.BaseSHA)
-	if prURL != "" {
-		fmt.Fprintf(&sb, " It is published as pull request %s.", prURL)
-	}
-	sb.WriteString("\n\n**Instructions (override the branch-creation step of any workflow above):**\n\n")
-	fmt.Fprintf(&sb, "- Stay on branch `%s`. Do NOT create, switch, reset, rebase or amend; do NOT rewrite history.\n", branch)
-	fmt.Fprintf(&sb, "- Integrate main locally with a merge commit: `git merge --no-ff --no-edit %s`. Do NOT run `git fetch`.\n", mc.BaseSHA)
-	sb.WriteString("- Resolve every conflict so that both sides' independent changes survive. For example, when both sides mark different OpenSpec tasks complete (`- [x]`), keep every completion.\n")
-	sb.WriteString("- If a correct resolution needs human judgment, run `git merge --abort` and return `\"status\": \"failed\"` with the reason.\n")
-	sb.WriteString(repairCheckInstruction)
-	sb.WriteString("- Commit the merge on the same branch and leave a clean working tree. Do NOT push or open a PR; the host verifies and pushes.\n")
-	fmt.Fprintf(&sb, "- Return the structured JSON response with `\"branch\": \"%s\"` and `\"prUrl\": null`.\n", branch)
-	return sb.String()
+	return prompts.Conflict{Workflow: workflowPrompt, Subject: strings.TrimSpace(subject), Branch: branch, PR: prURL,
+		Head: mc.HeadSHA, Base: mc.BaseSHA, Attempt: attempt, MaxAttempts: maxAttempts}.Render()
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {
