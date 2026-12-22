@@ -2,9 +2,55 @@ package config
 
 import (
 	"math"
+	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
+
+const maxSetupPollSeconds = min(math.MaxInt, 9_223_372_036)
+
+func TestValidPollInterval(t *testing.T) {
+	for _, tc := range []struct {
+		seconds int64
+		want    bool
+	}{
+		{-1, false},
+		{0, false},
+		{1, true},
+		{maxSetupPollSeconds, true},
+		{maxSetupPollSeconds + 1, false},
+	} {
+		if tc.seconds > math.MaxInt {
+			continue
+		}
+		if got := validPollInterval(int(tc.seconds)); got != tc.want {
+			t.Errorf("validPollInterval(%d) = %t, want %t", tc.seconds, got, tc.want)
+		}
+	}
+}
+
+func TestRunSetupRejectsNonPositivePollInterval(t *testing.T) {
+	for _, raw := range []string{"0", "-1"} {
+		t.Run(raw, func(t *testing.T) {
+			checkSetupFailure(t, strings.NewReader("o/r\nclaude\nskill.md\n\n"+raw+"\n\n"), nil)
+		})
+	}
+}
+
+func TestRunSetupMaxPollInterval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	input := strings.NewReader("o/r\nclaude\nskill.md\n\n" + strconv.Itoa(maxSetupPollSeconds) + "\n\n")
+	cfg, err := runSetup(path, input)
+	if err != nil || cfg == nil || cfg.PollInterval != maxSetupPollSeconds {
+		t.Fatalf("runSetup = (%+v, %v), want poll_interval %d", cfg, err, maxSetupPollSeconds)
+	}
+	saved, err := Load(path)
+	if err != nil || saved == nil || saved.PollInterval != maxSetupPollSeconds {
+		t.Fatalf("Load = (%+v, %v), want poll_interval %d", saved, err, maxSetupPollSeconds)
+	}
+}
 
 func TestPollDuration(t *testing.T) {
 	for _, tc := range []struct {
