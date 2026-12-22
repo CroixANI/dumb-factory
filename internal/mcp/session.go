@@ -27,10 +27,8 @@ const (
 )
 
 type session struct {
-	tool      runner.SubmissionTool
-	publish   func(runner.Submission) error
-	phase     phase
-	submitted bool
+	endpoint runner.SubmissionEndpoint
+	phase    phase
 }
 
 func (p fields) only(keys ...string) bool {
@@ -114,7 +112,7 @@ func (s *session) dispatch(method string, p fields, modern bool) (object, *rpcEr
 	if !p.only("cursor") || (p["cursor"] != nil && string(p["cursor"]) != `""`) {
 		return nil, badParams
 	}
-	result := object{"tools": []object{{"name": s.tool.Name(), "inputSchema": s.tool.InputSchema()}}}
+	result := object{"tools": []object{{"name": s.endpoint.Name(), "inputSchema": s.endpoint.InputSchema()}}}
 	if modern {
 		result["ttlMs"] = 0
 		result["cacheScope"] = "private"
@@ -123,20 +121,15 @@ func (s *session) dispatch(method string, p fields, modern bool) (object, *rpcEr
 }
 
 func (s *session) call(p fields) (object, *rpcError) {
-	if !p.only("name", "arguments") || asString(p["name"]) != s.tool.Name() || asFields(p["arguments"]) == nil {
+	if !p.only("name", "arguments") || asString(p["name"]) != s.endpoint.Name() {
 		return nil, badParams
 	}
-	if s.submitted {
-		return toolResult("Result already submitted", true), nil
+	if s.endpoint.SubmissionTool != runner.EditSubmissionTool() && asFields(p["arguments"]) == nil {
+		return nil, badParams
 	}
-	result, err := s.tool.Parse(s.tool.Name(), p["arguments"])
-	if err != nil {
-		return toolResult("Invalid submission", true), nil
+	if err := s.endpoint.Submit(p["arguments"]); err != nil {
+		return toolResult("Submission rejected", true), nil
 	}
-	if err := s.publish(result); err != nil {
-		return toolResult("Publication failed", true), nil
-	}
-	s.submitted = true
 	return toolResult("Submission accepted", false), nil
 }
 

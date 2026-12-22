@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
@@ -186,11 +185,15 @@ func TestFakePeer(t *testing.T) {
 					t.Fatal(err)
 				}
 				publish := func() {
-					pub, err := store.OpenAttemptPublisher(a.Server.Args[len(a.Server.Args)-1], strings.TrimPrefix(a.Server.Name, "review-"), scope)
+					pub, err := store.OpenSubmissionEndpoint(a.Server.Args[len(a.Server.Args)-1], strings.TrimPrefix(a.Server.Name, "review-"), scope)
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := pub(runner.Submission{Review: peerReview(mode)}); err != nil {
+					raw, err := json.Marshal(peerReview(mode))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := pub.Submit(raw); err != nil {
 						t.Fatal(err)
 					}
 				}

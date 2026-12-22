@@ -32,6 +32,8 @@ type CoderResult struct {
 	DurationMS int64   `json:"-"`
 	LogFile    string  `json:"-"`
 	Metrics    Metrics `json:"-"`
+
+	Files []string `json:"-"`
 }
 
 type Coder interface {

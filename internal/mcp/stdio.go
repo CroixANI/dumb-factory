@@ -16,18 +16,14 @@ import (
 
 const maxFrame = 1 << 20
 
-func Serve(in io.Reader, out io.Writer, role string, publish func(runner.Submission) error) error {
-	tool, err := runner.SubmissionToolForRole(role)
-	if err != nil {
-		return err
+func Serve(in io.Reader, out io.Writer, endpoint runner.SubmissionEndpoint) error {
+	if endpoint.Name() == "" || endpoint.Submit == nil {
+		return errors.New("missing submission endpoint")
 	}
-	if publish == nil {
-		return errors.New("missing submission publisher")
-	}
+	s := session{endpoint: endpoint}
 	if in == nil || out == nil {
 		return errors.New("missing MCP input or output stream")
 	}
-	s := session{tool: tool, publish: publish}
 	r := bufio.NewReaderSize(in, maxFrame+1)
 	var frame bytes.Buffer
 	encoder := json.NewEncoder(&frame)
@@ -103,7 +99,11 @@ func (s *session) handle(line []byte) object {
 		(id != nil && id[0] != '"' && !integerID.Match(id)) || req["result"] != nil || req["error"] != nil {
 		return failure(nil, &rpcError{Code: -32600, Message: "Invalid request"})
 	}
-	if !jsonwire.UniqueKeys(d, false) {
+	var opaquePath []string
+	if method == "tools/call" && s.endpoint.SubmissionTool == runner.EditSubmissionTool() {
+		opaquePath = []string{"params", "arguments"}
+	}
+	if !jsonwire.UniqueKeys(d, false, opaquePath...) {
 		if id == nil {
 			return nil
 		}

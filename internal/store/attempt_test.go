@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -26,7 +27,7 @@ func attemptRoot(t *testing.T) string {
 }
 
 func reviewScope() AttemptScope {
-	return AttemptScope{"owner/repo", 1, "run-1", "reviewer", 1, strings.Repeat("a", 40), strings.Repeat("b", 40)}
+	return AttemptScope{Repository: "owner/repo", Issue: 1, Run: "run-1", Role: "reviewer", Round: 1, Base: strings.Repeat("a", 40), Head: strings.Repeat("b", 40)}
 }
 
 func newTestAttempt(t *testing.T, root string, scope AttemptScope) *Attempt {
@@ -38,14 +39,18 @@ func newTestAttempt(t *testing.T, root string, scope AttemptScope) *Attempt {
 	return a
 }
 
-func attemptApproval(summary string) runner.Submission {
-	return runner.Submission{Review: &runner.ReviewResult{Verdict: "approve", Summary: summary, Comments: []runner.ReviewComment{}}}
+func attemptApproval(summary string) json.RawMessage {
+	data, err := json.Marshal(runner.ReviewResult{Verdict: "approve", Summary: summary, Comments: []runner.ReviewComment{}})
+	if err != nil {
+		panic(err)
+	}
+	return data
 }
 
 func TestAttemptParallelPublishers(t *testing.T) {
 	scope := reviewScope()
 	a := newTestAttempt(t, attemptRoot(t), scope)
-	if err := a.publish(runner.Submission{Coder: &runner.CoderResult{Status: "success", Summary: "wrong role"}}); err == nil {
+	if err := a.submit([]byte(`{"status":"success","prUrl":null,"summary":"wrong role"}`)); err == nil {
 		t.Fatal("accepted coder")
 	}
 	type outcome struct {
@@ -56,13 +61,13 @@ func TestAttemptParallelPublishers(t *testing.T) {
 	results := make(chan outcome, count)
 	start := make(chan struct{})
 	for i := 0; i < count; i++ {
-		publish, err := OpenAttemptPublisher(a.Dir(), a.ID(), scope)
+		publish, err := OpenSubmissionEndpoint(a.Dir(), a.ID(), scope)
 		if err != nil {
 			t.Fatal(err)
 		}
 		go func(summary string) {
 			<-start
-			results <- outcome{summary, publish(attemptApproval(summary))}
+			results <- outcome{summary, publish.Submit(attemptApproval(summary))}
 		}(fmt.Sprint(i))
 	}
 	close(start)
@@ -84,7 +89,7 @@ func TestAttemptParallelPublishers(t *testing.T) {
 	if err := os.Remove(filepath.Join(a.Dir(), attemptStage)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.publish(attemptApproval("later")); !errors.Is(err, os.ErrExist) {
+	if err := a.submit(attemptApproval("later")); !errors.Is(err, os.ErrExist) {
 		t.Fatalf("duplicate publication: %v", err)
 	}
 	got, err := a.Consume()
@@ -111,7 +116,7 @@ func TestAttemptRepositoryAndRetryIsolation(t *testing.T) {
 	if retry.Dir() == old.Dir() || retry.ID() == old.ID() || other.ID() == retry.ID() || filepath.Dir(retry.Dir()) != root {
 		t.Fatal("attempt paths not isolated")
 	}
-	if _, err := OpenAttemptPublisher(retry.Dir(), old.ID(), scope); err == nil {
+	if _, err := OpenSubmissionEndpoint(retry.Dir(), old.ID(), scope); err == nil {
 		t.Fatal("accepted stale attempt ID")
 	}
 	for _, change := range []func(*AttemptScope){
@@ -121,15 +126,15 @@ func TestAttemptRepositoryAndRetryIsolation(t *testing.T) {
 	} {
 		wrong := scope
 		change(&wrong)
-		if _, err := OpenAttemptPublisher(old.Dir(), old.ID(), wrong); err == nil {
+		if _, err := OpenSubmissionEndpoint(old.Dir(), old.ID(), wrong); err == nil {
 			t.Fatalf("accepted mismatched scope %+v", wrong)
 		}
 	}
-	late, err := OpenAttemptPublisher(old.Dir(), old.ID(), scope)
+	late, err := OpenSubmissionEndpoint(old.Dir(), old.ID(), scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := late(attemptApproval("first")); err != nil {
+	if err := late.Submit(attemptApproval("first")); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(old.Dir(), attemptResult))
@@ -147,7 +152,7 @@ func TestAttemptRepositoryAndRetryIsolation(t *testing.T) {
 	if _, err := old.Consume(); err != nil {
 		t.Fatal(err)
 	}
-	if err := late(attemptApproval("late")); err == nil {
+	if err := late.Submit(attemptApproval("late")); err == nil {
 		t.Fatal("late write succeeded")
 	}
 	if _, err := os.Stat(checkout); err != nil {
@@ -161,7 +166,7 @@ func TestAttemptConsumptionRevalidates(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			a := newTestAttempt(t, attemptRoot(t), scope)
 			if tc != "missing" && tc != "staging only" {
-				err := a.publish(runner.Submission{Coder: &runner.CoderResult{Status: "success", Summary: "done"}})
+				err := a.submit([]byte(`{"status":"success","prUrl":null,"summary":"done"}`))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -245,7 +250,7 @@ func TestAttemptRefusesUnsafePaths(t *testing.T) {
 	if _, err := NewAttempt(a.Dir(), scope); err == nil {
 		t.Fatal("accepted redirected root")
 	}
-	if err := sibling.publish(attemptApproval("intact")); err != nil {
+	if err := sibling.submit(attemptApproval("intact")); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(a.Dir()); err != nil {
@@ -258,7 +263,7 @@ func TestAttemptRefusesUnsafePaths(t *testing.T) {
 	if err := os.Symlink(target, filepath.Join(a.Dir(), attemptResult)); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.publish(attemptApproval("overwrite")); err == nil {
+	if err := a.submit(attemptApproval("overwrite")); err == nil {
 		t.Fatal("replaced symlink")
 	}
 	if got, err := a.Consume(); err == nil || got.Review != nil {

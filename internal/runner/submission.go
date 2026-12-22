@@ -9,6 +9,11 @@ import (
 	"unicode/utf8"
 )
 
+type SubmissionEndpoint struct {
+	SubmissionTool
+	Submit func(json.RawMessage) error
+}
+
 type SubmissionTool struct {
 	name   string
 	schema string
@@ -23,6 +28,10 @@ func SubmissionToolForRole(role string) (SubmissionTool, error) {
 	default:
 		return SubmissionTool{}, errors.New("unknown submission role")
 	}
+}
+
+func EditSubmissionTool() SubmissionTool {
+	return SubmissionTool{"submit_result", editSchema}
 }
 
 func (t SubmissionTool) Name() string { return t.name }
@@ -56,13 +65,38 @@ func (t SubmissionTool) Parse(name string, arguments json.RawMessage) (Submissio
 	}
 	if t.name == "submit_result" {
 		r, err := validateCoderPayload(obj)
-		return Submission{Coder: r}, err
+		if err != nil {
+			return Submission{}, err
+		}
+		if t == EditSubmissionTool() {
+			if err := r.parseEditFiles(obj["files"]); err != nil {
+				return Submission{}, err
+			}
+		}
+		return Submission{Coder: r}, nil
 	}
 	r, err := validateReviewPayload(obj)
 	return Submission{Review: r}, err
 }
 
+func (r *CoderResult) parseEditFiles(raw json.RawMessage) error {
+	if err := json.Unmarshal(raw, &r.Files); err != nil {
+		return err
+	}
+	if r.PRUrl != nil || (r.Status == "success" && (r.Branch == nil || *r.Branch == "" || len(r.Files) == 0)) ||
+		(r.Status == "failed" && len(r.Files) != 0) {
+		return errors.New("invalid host edit result")
+	}
+	for _, path := range r.Files {
+		if path == "" {
+			return errors.New("empty edit path")
+		}
+	}
+	return nil
+}
+
 type submissionShape struct {
+	Required   []string
 	Properties map[string]submissionShape
 	Items      *submissionShape
 	Enum       []string
@@ -92,6 +126,11 @@ func (s submissionShape) check(d *json.Decoder) error {
 			seen[field] = true
 			if err := prop.check(d); err != nil {
 				return err
+			}
+		}
+		for _, field := range s.Required {
+			if !seen[field] {
+				return fmt.Errorf("missing required submission field %q", field)
 			}
 		}
 	case s.Items != nil:

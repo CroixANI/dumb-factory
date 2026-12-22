@@ -25,6 +25,7 @@ const (
 var errUnsafeAttempt = errors.New("unsafe submission attempt path or ownership")
 
 type AttemptScope struct {
+	Edit       bool   `json:"edit,omitempty"`
 	Repository string `json:"repository"`
 	Issue      int    `json:"issue"`
 	Run        string `json:"run"`
@@ -55,6 +56,12 @@ func attemptBinding(scope AttemptScope, id string) ([]byte, runner.SubmissionToo
 	tool, err := runner.SubmissionToolForRole(scope.Role)
 	if err != nil {
 		return nil, tool, err
+	}
+	if scope.Edit {
+		if scope.Role != "coder" {
+			return nil, tool, errors.New("edit submission requires a coder attempt")
+		}
+		tool = runner.EditSubmissionTool()
 	}
 	owner, repo, ok := strings.Cut(scope.Repository, "/")
 	if !ok || owner != strings.TrimSpace(owner) || repo != strings.TrimSpace(repo) {
@@ -133,30 +140,30 @@ func NewAttempt(runtimeRoot string, scope AttemptScope) (*Attempt, error) {
 	return a, nil
 }
 
-func OpenAttemptPublisher(dir, id string, scope AttemptScope) (func(runner.Submission) error, error) {
+func OpenSubmissionEndpoint(dir, id string, scope AttemptScope) (runner.SubmissionEndpoint, error) {
 	if filepath.Base(dir) != "attempt-"+id || len(id) != 32 || strings.ToLower(id) != id {
-		return nil, errUnsafeAttempt
+		return runner.SubmissionEndpoint{}, errUnsafeAttempt
 	}
 	if _, err := hex.DecodeString(id); err != nil {
-		return nil, errUnsafeAttempt
+		return runner.SubmissionEndpoint{}, errUnsafeAttempt
 	}
 	binding, tool, err := attemptBinding(scope, id)
 	if err != nil {
-		return nil, err
+		return runner.SubmissionEndpoint{}, err
 	}
 	root, err := attemptDirInfo(filepath.Dir(dir))
 	if err != nil {
-		return nil, err
+		return runner.SubmissionEndpoint{}, err
 	}
 	info, err := attemptDirInfo(dir)
 	if err != nil {
-		return nil, err
+		return runner.SubmissionEndpoint{}, err
 	}
 	a := &Attempt{dir, root, info, binding, tool}
 	if err := a.checkBinding(); err != nil {
-		return nil, err
+		return runner.SubmissionEndpoint{}, err
 	}
-	return a.publish, nil
+	return runner.SubmissionEndpoint{SubmissionTool: tool, Submit: a.submit}, nil
 }
 
 func (a *Attempt) checkDir() error {
@@ -234,21 +241,21 @@ type attemptRecord struct {
 	Result   json.RawMessage `json:"result"`
 }
 
-func (a *Attempt) publish(sub runner.Submission) error {
+func (a *Attempt) submit(raw json.RawMessage) error {
 	if err := a.checkBinding(); err != nil {
 		return err
 	}
-	if (sub.Coder == nil) == (sub.Review == nil) {
-		return errors.New("expected one submission")
+	err := a.publishRaw(raw)
+	if err != nil && a.tool == runner.EditSubmissionTool() {
+		if checkErr := a.checkDir(); checkErr != nil {
+			return errors.Join(err, checkErr)
+		}
+		return errors.Join(err, os.Remove(filepath.Join(a.dir, attemptConfig)))
 	}
-	var payload any = sub.Review
-	if sub.Coder != nil {
-		payload = sub.Coder
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		return err
-	}
+	return err
+}
+
+func (a *Attempt) publishRaw(raw json.RawMessage) error {
 	if _, err := a.tool.Parse(a.tool.Name(), raw); err != nil {
 		return err
 	}
@@ -287,6 +294,17 @@ func (a *Attempt) CheckPublished() (runner.Submission, error) {
 }
 
 func (a *Attempt) Consume() (runner.Submission, error) {
+	if a.tool == runner.EditSubmissionTool() {
+		if err := a.checkDir(); err != nil {
+			return runner.Submission{}, err
+		}
+		sealed := *a
+		sealed.dir += ".closed"
+		if err := os.Rename(a.dir, sealed.dir); err != nil {
+			return runner.Submission{}, errors.Join(err, a.Cleanup())
+		}
+		a = &sealed
+	}
 	result, err := a.CheckPublished()
 	if err := errors.Join(err, a.Cleanup()); err != nil {
 		return runner.Submission{}, err
@@ -295,7 +313,7 @@ func (a *Attempt) Consume() (runner.Submission, error) {
 }
 
 func (a *Attempt) Cleanup() error {
-	for _, name := range []string{attemptStage, attemptResult, attemptConfig} {
+	for _, name := range []string{attemptConfig, attemptStage, attemptResult} {
 		if err := a.checkDir(); err != nil {
 			return err
 		}
