@@ -422,9 +422,6 @@ func promptIssue(skill string, issue *github.Issue) prompts.Issue {
 }
 
 func configureEdits(coder *runner.SubprocessCoder, cfg *config.Config, wm *git.WorktreeManager, branch string) {
-	if cfg.CodexHostCommit && coder.EffectiveProvider() == runner.ProviderCodex {
-		coder.BeginEdits = func(ctx context.Context, dir string) (string, func(context.Context, []string) error, error) {
-			return wm.BeginEdits(ctx, dir, cfg.Repo, branch)
-		}
-	}
+	session := wm.EditSession(cfg.Repo, branch, coder.EffectiveProvider())
+	coder.BeginEdits = session.Begin
 }

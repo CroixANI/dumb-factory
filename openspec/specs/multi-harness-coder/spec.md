@@ -12,7 +12,7 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 #### Scenario: Claude coder invocation
 - **WHEN** `coder.provider` resolves to `claude` (including legacy string `"coder": "claude"`)
 - **THEN** `SubprocessCoder` invokes `claude -p --output-format stream-json --verbose --json-schema <coderSchema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200` (plus `--model` and `--effort` when configured) with the prompt on stdin
-- **AND** the factory uses the default tools `Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)`. The built-in workflow delegates pushes and PR creation to the host
+- **AND** for host-managed edits the default tools permit file editing, Git inspection and project checks. The host excludes direct Git staging, committing, branch switching, merging and pushing from Claude's tools. Conflict repair retains the merge tools.
 
 #### Scenario: Antigravity (`agy`) coder invocation
 - **WHEN** `coder.provider` resolves to `antigravity` (including the `agy` alias)
@@ -25,11 +25,15 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 - **THEN** `SubprocessCoder` writes the strict coder JSON schema to a temporary file, runs `codex exec --json -s workspace-write --ephemeral --output-schema <schemaFile> -o <outFile> -C <workDir> -` (plus `--model` and `-c model_reasoning_effort="<level>"` independently when configured) with the prompt on stdin, reads the final result exclusively from `<outFile>`, and removes temporary files via `defer`
 - **AND** stdout JSONL provides progress and input/output token usage from `turn.completed`. A `turn.failed` event or a missing, empty, oversized or invalid final output file fails the run
 
-#### Scenario: Opt-in Codex host commit
-- **WHEN** `codex_host_commit` is enabled for Codex implementation, review fixes or archival
-- **THEN** the host prepares a dedicated branch or uses the verified fix branch before dispatch and keeps the workspace-write sandbox
-- **AND** only a successful output file with the exact branch, null PR URL and explicit file list permits a commit after checking registration, repository, branch, head, index and changed paths
-- **AND** failed, ambiguous or stale edits cannot authorize publication
+#### Scenario: Host-managed edits across providers
+- **WHEN** Claude, Antigravity or Codex implements an issue, fixes review or CI findings, resumes a fix or archives a milestone
+- **THEN** the host SHALL prepare the branch or reuse the verified fix branch and require an edit result regardless of legacy `codex_host_commit` values
+- **AND** only a successful terminal payload with the exact branch, null PR URL and explicit file list permits a commit after checking registration, repository, branch, head, index and changed paths
+- **AND** a quota retry reuses the pinned branch and retains unstaged edits, while stale or ambiguous results cannot authorize publication
+
+#### Scenario: Conflict merge
+- **WHEN** the coder repairs a Git merge conflict
+- **THEN** the existing two-parent merge verification applies instead of the edit handoff
 
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name

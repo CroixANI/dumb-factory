@@ -10,19 +10,19 @@ Defines clear visual attribution on GitHub PR lists and commit history so humans
 The system SHALL apply an `agent:<provider>` label (such as `agent:claude`, `agent:antigravity`, or `agent:codex`) to every pull request published from the host when a coder provider is known.
 
 #### Scenario: Labeling PR published by host
-- **WHEN** `PublishPR` creates a pull request after a coder with effective provider `antigravity` commits a branch
+- **WHEN** `PublishPR` creates a pull request after the host commits edits from provider `antigravity`
 - **THEN** the host ensures label `agent:antigravity` exists (best-effort) and attaches it to the created PR without failing PR publication if labeling fails transiently
 
 #### Scenario: Omitting label when provider is empty
 - **WHEN** `PublishOptions.CoderProvider` is empty
 - **THEN** `PublishPR` creates the PR normally without attempting to add an `agent:` label
 
-### Requirement: Commit `Co-Authored-By` attribution in workflow skills
-The repository workflow skills (`.agents/skills/implement-issue/SKILL.md` and `.agents/skills/archive-milestone/SKILL.md`) SHALL instruct the coder to append an appropriate `Co-Authored-By` trailer to its git commit messages.
+### Requirement: Host commit attribution
+The host SHALL append one provider-specific Co-Authored-By trailer to each verified edit commit.
 
-#### Scenario: Skill includes Co-Authored-By commit convention
-- **WHEN** the coder commits changes following `implement-issue/SKILL.md` or `archive-milestone/SKILL.md`
-- **THEN** the skill instructs appending a `Co-Authored-By` trailer identifying the coding assistant so GitHub renders dual-author attribution on commits
+#### Scenario: Attribution follows the coder
+- **WHEN** the host commits edits from an issue, review fix, CI repair or archive
+- **THEN** the trailer identifies the effective coder provider independently of reviewer settings
 
 ### Requirement: Preserve existing repository labels
 The host SHALL preserve existing label metadata for attribution and human escalation.

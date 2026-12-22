@@ -473,6 +473,14 @@ func TestResumeStepFixQuotaPauseKeepsRoundWorktreeAndEdits(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newResumeStepFixture(t)
 			var dirs, prompts []string
+			created := 0
+			f.step.NewCoder = func(int) runner.Coder {
+				created++
+				if created > 1 {
+					t.Fatal("replaced edit session during quota pause")
+				}
+				return f.coder
+			}
 			f.coderDoes(func(n int, prompt, dir string) (*runner.CoderResult, error) {
 				dirs, prompts = append(dirs, dir), append(prompts, prompt)
 				if n == 1 {

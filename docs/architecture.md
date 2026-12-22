@@ -37,7 +37,7 @@ flowchart LR
     GH --> Actions["Target repository release workflow, if configured"]
 ```
 
-The scheduler controls admission. Delivery controls PR publication, review and monitoring. The coder edits and commits in a worktree. The reviewer returns findings. The host checks and applies those results. See [package responsibilities](#package-structure--responsibilities).
+The scheduler controls admission. Delivery controls PR publication, review and monitoring. The coder edits files in a worktree. The host verifies and commits them. The reviewer returns findings. The host checks and applies those results. See [package responsibilities](#package-structure--responsibilities).
 
 ## Execution Lifecycle
 
@@ -56,17 +56,11 @@ sequenceDiagram
     S->>D: Dispatch the worker
     D->>D: Prepare an isolated worktree
     D->>C: Run the issue workflow skill
-    C-->>D: Return the local branch and result
-    D->>D: Verify the checkout
-    opt Coder supplied a PR
-        D->>G: Verify the PR against the checkout
-        D->>D: Reserve the verified PR
-    end
+    C-->>D: Return the assigned branch and edit list
+    D->>D: Verify the checkout and commit the exact edits
     D->>D: Pass the publication conflict gate
-    opt Host must create the PR
-        D->>G: Push the gated head and create the PR
-        D->>D: Reserve the new PR
-    end
+    D->>G: Push the gated head and create the PR
+    D->>D: Reserve the new PR
     opt Reviewer configured
         loop Until Ready or a stop within the review budget
             D->>D: Check conflicts and verify the Draft head
@@ -148,7 +142,7 @@ The coder settings also apply to review fixes, conflict repairs and archive runs
 
 ### Coder Harness Adapters
 
-The coder works locally. The workflow skill directs it to make a branch, apply changes, run checks and commit. The host handles publication. The runner requires a valid `status`, an explicit `prUrl` that can be null, and a non-empty `summary`. See [coder adapter code](../internal/runner/coder.go) and [workflow skill setup](repo-setup.md#what-implement-issueskillmd-should-cover).
+The coder works locally. It applies changes on the assigned branch, runs checks and reports every unstaged path. The host handles publication. The runner requires a valid `status`, an explicit `prUrl` that can be null, and a non-empty `summary`. See [coder adapter code](../internal/runner/coder.go) and [workflow skill setup](repo-setup.md#what-implement-issueskillmd-should-cover).
 
 | Provider | Default binary | Write mode | Explicit model and effort |
 |---|---|---|---|
@@ -162,7 +156,7 @@ In headless mode, both roles place optional `--model` and `--effort` before the 
 
 ### PR & Commit Attribution
 
-After creating a PR, delivery attaches `agent:<provider>` and any explicit `model:<name>` and `effort:<level>` forwarded to the coder. Before each label write, it checks that the PR still matches the published head and stage and has no hold. Label failures leave the PR in place. The code preserves existing label definitions. The coder writes the `Co-Authored-By` trailer as directed by its skill. The round comment identifies the reviewer. See [label and trailer conventions](tool-setup.md#pr-labels-and-commit-attribution) and the [attribution spec](../openspec/specs/pr-attribution/spec.md).
+After creating a PR, delivery attaches `agent:<provider>` and any explicit `model:<name>` and `effort:<level>` forwarded to the coder. Before each label write, it checks that the PR still matches the published head and stage and has no hold. Label failures leave the PR in place. The code preserves existing label definitions. The host adds a provider-specific `Co-Authored-By` trailer. The round comment identifies the reviewer. See [label and trailer conventions](tool-setup.md#pr-labels-and-commit-attribution) and the [attribution spec](../openspec/specs/pr-attribution/spec.md).
 
 ### `Reviewer` Interface & Harness Adapters
 
@@ -290,7 +284,7 @@ The factory closes the Milestone. This repository's GitHub Actions workflow hand
 
 The factory allocates a process runtime directory under `os.UserCacheDir()`, with a temporary-directory fallback. It creates `worktrees/issue-<N>` for issue work and named worktrees for archive, conflict and resume operations. These checkouts share Git metadata with the original clone. Factory work stays out of the primary working tree. See [runtime paths and cleanup](operations.md#runtime-directory-and-worktrees).
 
-With [Codex host commits](tool-setup.md#restricted-codex-worktrees), delivery supplies a callback for Git operations. The runner validates the result before invoking the callback. The manager checks the registered checkout, branch, pinned head and exact file set under its mutex. Dirty edit worktrees survive cleanup.
+With [host-managed commits](tool-setup.md#host-managed-commits), delivery supplies a callback for Git operations. The runner validates the result before invoking the callback. The manager checks the registered checkout, branch, pinned head and exact file set under its mutex. Dirty edit worktrees survive cleanup.
 
 The worktree manager serializes host fetches with worktree and branch changes. It verifies that the fetched main commit and `origin/main` agree. Conflict gates and archive tree reads use that exact commit after the mutex is released. These checks require a successful refresh. Detached worktree preparation alone can fall back to local `HEAD` after a fetch failure when no usable `origin/main` exists. External Git processes and harness commands run outside the manager mutex. See [refresh tests](../internal/git/refresh_test.go).
 

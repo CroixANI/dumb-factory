@@ -8,11 +8,11 @@
 
 {{end}}Branch `{{.Branch}}` (head `{{.Head}}`) conflicts with `origin/main` at `{{.Base}}`.{{if .PR}} It is published as pull request {{.PR}}.{{end}}
 
-**Instructions (override the branch-creation step of any workflow above):**
+**Instructions (override the branch, staging, commit and files instructions above for this merge only):**
 
 - Stay on branch `{{.Branch}}`. Do NOT create, switch, reset, rebase or amend; do NOT rewrite history.
 - Integrate main locally with a merge commit: `git merge --no-ff --no-edit {{.Base}}`. Do NOT run `git fetch`.
 - Resolve every conflict so that both sides' independent changes survive. For example, when both sides mark different OpenSpec tasks complete (`- [x]`), keep every completion.
 - If a correct resolution needs human judgment, run `git merge --abort` and return `"status": "failed"` with the reason.
-{{template "repair-checks.md.tmpl" .}}- Commit the merge on the same branch and leave a clean working tree. Do NOT push or open a PR; the host verifies and pushes.
+{{template "repair-checks.md.tmpl" .}}- Commit the merge on the same branch with a Co-Authored-By trailer identifying your provider and leave a clean working tree. Do NOT push or open a PR; the host verifies and pushes.
 - Return the structured JSON response with `"branch": "{{.Branch}}"` and `"prUrl": null`.

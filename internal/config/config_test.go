@@ -192,3 +192,24 @@ func TestLoadWithoutLifecycleFieldsIsBackwardsCompatible(t *testing.T) {
 		}
 	}
 }
+
+func TestObsoleteHostCommitOption(t *testing.T) {
+	for _, value := range []string{"true", "false"} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		data := `{"repo":"o/r","coder":"codex","workflow_skill":"skill.md","codex_host_commit":` + value + `}`
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = Save(path, cfg); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := os.ReadFile(path)
+		if err != nil || strings.Contains(string(saved), "codex_host_commit") {
+			t.Fatalf("obsolete option persisted: %s (%v)", saved, err)
+		}
+	}
+}

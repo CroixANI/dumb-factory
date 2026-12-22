@@ -31,7 +31,7 @@ type WorktreeManager struct {
 
 	mu       worktreeMutex
 	leases   map[string]*BranchWorktree
-	editDirs map[string]string
+	editDirs map[string]*EditSession
 }
 
 type worktreeMutex chan struct{}
@@ -151,6 +151,11 @@ func (m *WorktreeManager) PrepareNamed(ctx context.Context, name string) (string
 		return "", err
 	}
 
+	if session := m.editDirs[path]; session != nil {
+		if err := session.retainBeforeRetry(ctx); err != nil {
+			return "", err
+		}
+	}
 	if _, statErr := os.Stat(path); statErr == nil {
 		if err := m.removeLocked(ctx, path); err != nil {
 			return "", err

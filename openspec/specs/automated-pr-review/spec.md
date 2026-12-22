@@ -61,7 +61,7 @@ When a reviewer is configured, the system SHALL open the PR as a Draft, post a s
 
 #### Scenario: Request changes triggers coder fix in same worktree and re-review
 - **WHEN** round `1` returns `verdict: "request_changes"` with comments and `round < max_rounds`
-- **THEN** the host posts the round `1/N` review comment, invokes the coder in the same worktree with the review comments so it fixes them and commits on the same branch, pushes the new commit(s) to origin, and runs round `2` of review
+- **THEN** the host posts the round `1/N` review comment, invokes the coder in the same worktree with the review comments so it fixes them, commits the verified edits on the same branch, pushes the new commit(s) to origin, and runs round `2` of review
 
 #### Scenario: Operational stops are independent of Change Risk
 - **WHEN** a terminal fix failure or exhausted review budget stops automation

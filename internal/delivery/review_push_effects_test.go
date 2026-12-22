@@ -385,7 +385,14 @@ func TestReviewFixQuotaPauseRecordsTheFixStartOnce(t *testing.T) {
 		}
 		return fixDone()
 	}}
-	rl.newCoder = func(int) runner.Coder { return fixCoder{inner: inner, gh: gh} }
+	created := 0
+	rl.newCoder = func(int) runner.Coder {
+		created++
+		if created > 1 {
+			t.Fatal("replaced edit session during quota pause")
+		}
+		return fixCoder{inner: inner, gh: gh}
+	}
 	enablePause(rl.reviewLoop, &pausedPR{snap: func(int) (github.PRSnapshot, error) { return draftSnapshot(gh.publishedHead()), nil }})
 	rl.waitProvider = func(ctx context.Context, _ string) error { return ctx.Err() }
 	probe := probePushes(rl, gh)

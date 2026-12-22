@@ -242,7 +242,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 				t.Fatalf("repair events = %q, want three attempts and an exhaustion report", got)
 			}
 			state := registry.acquire(testPRURL)
-			if state == nil || state.repairs != maxConflictRepairs || state.expectedHead != gitFixture(t, dir, "rev-parse", "origin/"+tc.branch) {
+			if state == nil || state.repairs != maxConflictRepairs || state.expectedHead != gitFixture(t, dir, "rev-parse", "origin/"+fixtureBranch()) {
 				t.Fatalf("released repair state = %+v, want exhausted at the pushed head", state)
 			}
 			registry.release(testPRURL)
