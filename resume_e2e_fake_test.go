@@ -259,8 +259,7 @@ func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
 			return err == nil
 		})
 		gittest.WriteFile(t, cwd, "resume-fix.txt", "The five review findings were addressed.\n")
-		gittest.CommitAll(t, cwd, "Address the original review findings")
-		result = e2eJSON{"status": "success", "branch": resumeE2EBranch, "prUrl": nil, "summary": "Fixed"}
+		result = e2eJSON{"status": "success", "branch": resumeE2EBranch, "prUrl": nil, "summary": "Fixed", "files": []string{"resume-fix.txt"}}
 	} else {
 		if i := slices.Index(args, "--allowedTools"); i == -1 || i+1 == len(args) || args[i+1] != runner.ReadOnlyReviewerTools {
 			t.Fatalf("reviewer missing read-only permission mode: %q", args)

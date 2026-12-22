@@ -388,11 +388,12 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	l.checkpoint.fixStarted(round, publishedSHA)
 	logger.Info("running coder to address review findings", "branch", l.branch)
 	prompt := fixPrompt
+	coder := l.newCoder(round)
 	var resp *runner.CoderResult
 	resumed := false
 	for attempt := 1; ; attempt++ {
 		var err error
-		resp, err = l.newCoder(round).Run(ctx, prompt, l.workDir)
+		resp, err = coder.Run(ctx, prompt, l.workDir)
 		if err == nil {
 			break
 		}

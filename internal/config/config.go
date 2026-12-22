@@ -257,7 +257,6 @@ type Config struct {
 	LogDir        string          `json:"log_dir,omitempty"`
 	Slots         int             `json:"slots,omitempty"`
 
-	CodexHostCommit  bool `json:"codex_host_commit,omitempty"`
 	HoldFailedIssues bool `json:"hold_failed_issues,omitempty"`
 
 	AutoCloseFeatures   bool   `json:"auto_close_features,omitempty"`

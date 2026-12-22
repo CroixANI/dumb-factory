@@ -219,7 +219,7 @@ func (r *ReviewResult) ValidateVerdict() error {
 }
 
 func ParseReviewOutput(raw []byte) (*ReviewResult, error) {
-	dec, err := decodeAgentOutput(raw, "reviewer", "verdict")
+	dec, err := decodeAgentOutput(raw, "reviewer", "verdict", false)
 	if err != nil {
 		return nil, err
 	}

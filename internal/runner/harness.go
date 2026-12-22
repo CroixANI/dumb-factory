@@ -17,6 +17,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/jsonwire"
 )
 
 const (
@@ -328,8 +329,23 @@ type decodedOutput struct {
 	payload map[string]json.RawMessage
 }
 
-func decodeAgentOutput(raw []byte, role, payloadKey string) (*decodedOutput, error) {
+func uniqueResult(raw string) bool {
+	if !strings.HasPrefix(raw, "{") {
+		return false
+	}
+	d := json.NewDecoder(strings.NewReader(raw))
+	if !jsonwire.UniqueKeys(d, true) {
+		return false
+	}
+	_, err := d.Token()
+	return err == io.EOF
+}
+
+func decodeAgentOutput(raw []byte, role, payloadKey string, edits bool) (*decodedOutput, error) {
 	trimmed := strings.TrimSpace(string(raw))
+	if edits && !uniqueResult(trimmed) {
+		return nil, errors.New("invalid or ambiguous edit result")
+	}
 	idx := strings.Index(trimmed, "{")
 	if idx < 0 {
 		return nil, fmt.Errorf("no JSON object in %s output: %s", role, truncate(trimmed, 400))
@@ -391,6 +407,10 @@ func decodeAgentOutput(raw []byte, role, payloadKey string) (*decodedOutput, err
 	}
 
 	if rIdx := strings.Index(env.Result, "{"); rIdx >= 0 {
+		end := strings.LastIndexByte(env.Result, '}') + 1
+		if edits && (end <= rIdx || !uniqueResult(env.Result[rIdx:end])) {
+			return nil, errors.New("ambiguous nested edit result")
+		}
 		var obj map[string]json.RawMessage
 		if err := json.NewDecoder(strings.NewReader(env.Result[rIdx:])).Decode(&obj); err == nil && obj != nil {
 			if _, ok := obj[payloadKey]; ok {
@@ -416,7 +436,7 @@ func hasErrorPrefix(s string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "error")
 }
 
-var coderPayloadFieldKeys = []string{"prUrl", "branch", "prTitle", "prBody", "summary"}
+var coderPayloadFieldKeys = []string{"prUrl", "branch", "prTitle", "prBody", "summary", "files"}
 
 func hasAnyKey(obj map[string]json.RawMessage, keys []string) bool {
 	for _, k := range keys {
@@ -429,7 +449,7 @@ func hasAnyKey(obj map[string]json.RawMessage, keys []string) bool {
 
 func directPayloadKeys(payloadKey string) []string {
 	if payloadKey == "status" {
-		return []string{"status", "prUrl", "branch", "prTitle", "prBody"}
+		return []string{"status", "prUrl", "branch", "prTitle", "prBody", "files"}
 	}
 	return []string{payloadKey, "comments"}
 }

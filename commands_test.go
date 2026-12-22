@@ -138,12 +138,17 @@ func cliGit(c testcmd.Command) int {
 		}
 		return 0
 	}
+	common := c.File("git-common")
+	private := filepath.Join(common, "worktrees", filepath.Base(dir))
 	switch c.Arg(0) {
 	case "worktree":
 		path := c.Arg(3)
 		switch c.Arg(1) {
 		case "add":
 			testcmd.Must(os.MkdirAll(path, 0700))
+			registration := filepath.Join(common, "worktrees", filepath.Base(path))
+			testcmd.Must(os.MkdirAll(registration, 0700))
+			testcmd.Write(filepath.Join(registration, "gitdir"), filepath.Join(path, ".git"))
 			testcmd.Write(os.Getenv("WORKTREE"), path+"\n")
 		case "remove":
 			if !strings.HasPrefix(filepath.Clean(path), c.Dir()+string(os.PathSeparator)) {
@@ -152,14 +157,31 @@ func cliGit(c testcmd.Command) int {
 			testcmd.Must(os.RemoveAll(path))
 			testcmd.Append(events, "cleanup "+path+"\n")
 		}
+	case "switch":
+		testcmd.Write(filepath.Join(dir, "branch"), c.Arg(3))
 	case "symbolic-ref":
-		fmt.Println("refs/heads/feat/test")
+		fmt.Println("refs/heads/" + testcmd.Read(filepath.Join(dir, "branch")))
+	case "ls-files":
+		fmt.Print("edit.txt\x00")
+	case "diff":
+		if strings.Contains(args, "--name-only") {
+			fmt.Print("edit.txt\x00")
+		}
 	case "remote":
 		fmt.Println("https://github.com/o/r.git")
 	case "rev-parse":
-		if c.Arg(1) == "--show-toplevel" {
-			fmt.Println(cwd)
-		} else {
+		switch c.Arg(1) {
+		case "--show-toplevel":
+			fmt.Println(dir)
+		case "--path-format=absolute":
+			fmt.Println(filepath.Join(common, "hooks"))
+		case "--git-common-dir":
+			fmt.Println(common)
+		case "--absolute-git-dir":
+			fmt.Println(private)
+		case "--abbrev-ref":
+			fmt.Println("HEAD")
+		default:
 			fmt.Println(strings.Repeat("a", 40))
 		}
 	case "rev-list":
@@ -193,7 +215,8 @@ func onceClaude(c testcmd.Command) int {
 			return 0
 		}
 	}
-	fmt.Println(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":"feat/test","summary":"ok"}}`)
+	testcmd.Write("edit.txt", "change")
+	fmt.Printf(`{"type":"result","subtype":"success","is_error":false,"structured_output":{"status":"success","prUrl":null,"branch":%q,"files":["edit.txt"],"summary":"ok"}}`+"\n", testcmd.Read("branch"))
 	return 0
 }
 

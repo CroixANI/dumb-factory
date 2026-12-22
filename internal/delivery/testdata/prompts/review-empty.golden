@@ -11,7 +11,7 @@ Your implementation is already committed on branch `topic` and published as Draf
 - Stay on the current branch `topic`. Do NOT create, switch, or reset branches, and do NOT branch from `origin/main`.
 - Address every blocker listed below (and any other `request_changes` finding).
 - Re-run every check required by the target repository's `AGENTS.md` and workflow. Fix failures caused by your changes and re-run the checks. If a required check still cannot run or pass, return failed and identify the check.
-- Commit the fixes locally on the same branch with a clean working tree. Do NOT push or open a PR; the host pushes your commits.
+- Leave the fixes unstaged and report all changed paths. The host commits and pushes.
 - Return the structured JSON response with `"branch": "topic"` and `"prUrl": null`.
 
 ### Reviewer summary
