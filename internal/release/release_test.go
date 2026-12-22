@@ -1476,10 +1476,11 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", dir)
+	const matchingHead = `,"repo":{"full_name":"o/r"}`
 	const response = `[{
 		"number":42,"html_url":"https://github.com/o/r/pull/42","state":"open",
 		"head":{"ref":"spec/archive-milestone-2","sha":"36937dff7621c60412573fafa268f39a5cb2c7da"%s},
-		"base":{"ref":"main","repo":{"full_name":"o/r"}},
+		"base":{"ref":"main","repo":{"full_name":%q}},
 		"milestone":{"number":%d}
 	}]`
 	tests := []struct {
@@ -1488,18 +1489,26 @@ printf '%s\n' "$ARCHIVE_PR_TEST_RESPONSE"
 	}{
 		{
 			name:      "confirmed mismatch",
-			responses: []string{"[]", fmt.Sprintf(response, `,"repo":{"full_name":"o/r"}`, 4)},
+			responses: []string{"[]", fmt.Sprintf(response, matchingHead, "o/r", 4)},
 		},
 		{
 			name:      "deleted head after incomplete response",
-			responses: []string{"[]", fmt.Sprintf(response, "", 2), fmt.Sprintf(response, `,"repo":null`, 2)},
+			responses: []string{"[]", fmt.Sprintf(response, "", "o/r", 2), fmt.Sprintf(response, `,"repo":null`, "o/r", 2)},
 		},
 		{
 			name: "invalid head path before confirmed mismatch",
 			responses: []string{
 				"[]",
-				fmt.Sprintf(response, `,"repo":{"full_name":"../r"}`, 2),
-				fmt.Sprintf(response, `,"repo":{"full_name":"o/r"}`, 4),
+				fmt.Sprintf(response, `,"repo":{"full_name":"../r"}`, "o/r", 2),
+				fmt.Sprintf(response, matchingHead, "o/r", 4),
+			},
+		},
+		{
+			name: "invalid base path before confirmed mismatch",
+			responses: []string{
+				"[]",
+				fmt.Sprintf(response, matchingHead, "org/.", 2),
+				fmt.Sprintf(response, matchingHead, "org/other", 2),
 			},
 		},
 	}
