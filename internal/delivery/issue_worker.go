@@ -13,6 +13,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -413,11 +414,11 @@ func buildPrompt(cfg *config.Config, repoRoot string, issue *github.Issue) (stri
 		return "", fmt.Errorf("read skill file %s: %w", skillPath, err)
 	}
 
-	var sb strings.Builder
-	sb.Write(skill)
-	sb.WriteString("\n\n---\n\n")
-	writeIssueDetails(&sb, issue)
-	return sb.String(), nil
+	return promptIssue(string(skill), issue).Render(), nil
+}
+
+func promptIssue(skill string, issue *github.Issue) prompts.Issue {
+	return prompts.Issue{Skill: skill, Number: issue.Number, Title: issue.Title, Body: issue.Body, Milestone: strings.TrimSpace(issue.MilestoneTitle())}
 }
 
 func configureEdits(coder *runner.SubprocessCoder, cfg *config.Config, wm *git.WorktreeManager, branch string) {

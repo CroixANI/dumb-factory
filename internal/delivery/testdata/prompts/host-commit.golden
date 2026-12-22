@@ -1,0 +1,10 @@
+Host commit mode supersedes all branch creation, staging and commit steps below.
+The host owns Git metadata and has already checked out topic. Edit files only in this worktree.
+Do not switch branches, stage, commit, push or request elevated permissions.
+Run all required checks. Use writable temporary caches if the project tools need them.
+Report any sandbox-only test skips. CI must still exercise the full suite.
+On success return status success, branch topic, prUrl null and files listing every intended
+added, modified and deleted repository-relative file exactly once. Leave those edits unstaged.
+The host checks the list and commits. On failure return status failed and files [].
+
+{{.Branch}}

@@ -120,6 +120,20 @@ func (c *client) literalPath(path string) bool {
 
 var gitReadPrefix = []string{"git", "--no-pager", "--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "-c", "core.fsmonitor=false"}
 
+var showArgs = []string{"show", "--no-ext-diff", "--no-textconv"}
+
+func ShowCommand(head, path string) string {
+	return strings.Join(gitReadPrefix, " ") + " " + strings.Join(showArgs, " ") + " " + head + ":" + path + " --"
+}
+
+func readDiffArgs(base, head string) []string {
+	return []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", base, head, "--"}
+}
+
+func DiffCommand(base, head, path string) string {
+	return strings.Join(gitReadPrefix, " ") + " " + strings.Join(readDiffArgs(base, head), " ") + " " + path
+}
+
 func ListChangesCommand(base, head string) string {
 	return strings.Join(gitReadPrefix, " ") + " diff --name-only --no-ext-diff --no-textconv --no-renames --ignore-submodules=all " + base + " " + head + " --"
 }
@@ -138,7 +152,7 @@ func (c *client) gitRead(argv []string) bool {
 	case "log":
 		return slices.Equal(args, []string{"log", "--no-patch", "--no-notes", "--format=%H", c.MergeBase + ".." + c.Head, "--"})
 	case "show":
-		if len(args) != 5 || args[1] != "--no-ext-diff" || args[2] != "--no-textconv" || args[4] != "--" {
+		if len(args) != 5 || !slices.Equal(args[:3], showArgs) || args[4] != "--" {
 			return false
 		}
 		rev, path, ok := strings.Cut(args[3], ":")
@@ -147,7 +161,7 @@ func (c *client) gitRead(argv []string) bool {
 		if len(args) == 9 && args[1] == "--name-only" {
 			return slices.Equal(argv, strings.Split(ListChangesCommand(c.MergeBase, c.Head), " "))
 		}
-		return len(args) == 9 && slices.Equal(args[:8], []string{"diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--ignore-submodules=all", c.MergeBase, c.Head, "--"}) && c.literalPath(args[8])
+		return len(args) == 9 && slices.Equal(args[:8], readDiffArgs(c.MergeBase, c.Head)) && c.literalPath(args[8])
 	}
 	return false
 }

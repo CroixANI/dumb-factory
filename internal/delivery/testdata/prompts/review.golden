@@ -1,0 +1,19 @@
+skill {{.Title}}
+
+
+---
+
+## Review round 1/2
+
+**Pull request:** pr
+
+**Branch:** topic
+
+## GitHub Issue #9
+
+**Title:** title
+
+**Body:**
+
+{{end}}
+body

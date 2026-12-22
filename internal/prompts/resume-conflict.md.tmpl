@@ -1,0 +1,12 @@
+
+
+---
+
+## Resuming after a provider quota pause
+
+A previous run of this conflict repair was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including a merge in progress, partial conflict resolutions and uncommitted edits.
+
+Before editing anything:
+- Inspect `git status`, `git branch --show-current` and `git log --oneline {{.Head}}..HEAD`.
+- If the merge of `{{.Base}}` is in progress, finish it; if it is already committed, only rerun the checks. Never run `git merge --abort`, reset, stash, clean or discard existing work, and do NOT run `git fetch`.
+- Rerun every required check, commit the merge with a clean working tree, then return the structured JSON response.

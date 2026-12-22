@@ -1,0 +1,24 @@
+{{.Workflow}}
+
+---
+
+## Review fix (after review round {{.Round}}/{{.MaxRounds}})
+
+Your implementation is already committed on branch `{{.Branch}}` and published as Draft pull request {{.PR}}. An automated reviewer requested changes.
+
+**Instructions (override the branch-creation step of the workflow above):**
+
+- Stay on the current branch `{{.Branch}}`. Do NOT create, switch, or reset branches, and do NOT branch from `origin/main`.
+- Address every blocker listed below (and any other `request_changes` finding).
+{{template "repair-checks.md.tmpl" .}}- Commit the fixes locally on the same branch with a clean working tree. Do NOT push or open a PR; the host pushes your commits.
+- Return the structured JSON response with `"branch": "{{.Branch}}"` and `"prUrl": null`.
+
+### Reviewer summary
+
+{{if .Summary}}{{.Summary}}{{else}}(no summary){{end}}
+
+### Reviewer comments
+
+{{range .Comments}}- [{{.Severity}}] `{{.Location}}`: {{.Text}}
+{{else}}(no individual comments)
+{{end -}}

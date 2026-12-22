@@ -14,6 +14,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -328,21 +329,6 @@ func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.S
 	})
 }
 
-const archiveResumeNote = `
-
----
-
-## Resuming after a provider quota pause
-
-A previous run of this archive was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any archive branch, commits and uncommitted edits. The list of changes above was refreshed from origin/main after the pause.
-
-Before editing anything:
-- Inspect ` + "`git status`" + `, ` + "`git branch --show-current`" + ` and ` + "`git log --oneline origin/main..HEAD`" + `.
-- If the archive branch already exists, stay on it; do not recreate it from origin/main.
-- Continue from the existing changes. Never reset, stash, clean or discard them.
-- Archive only the changes listed above, rerun every required check and commit, then return the structured JSON response.
-`
-
 type archiveCoderLoop struct {
 	gate     *providerGate
 	coder    runner.Coder
@@ -406,7 +392,7 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		resumed = resumed || interrupted
 		attemptPrompt = prompt
 		if resumed {
-			attemptPrompt += archiveResumeNote
+			attemptPrompt += prompts.ResumeArchive()
 		}
 		logger.Info("resuming archive after quota pause", "provider", l.provider, "attempt", attempt+1, "changes", plan.Changes)
 	}
@@ -442,20 +428,6 @@ func buildArchivePrompt(cfg *config.Config, repoRoot string, ms github.Milestone
 		return "", fmt.Errorf("read archive skill file %s: %w", skillPath, err)
 	}
 
-	var sb strings.Builder
-	sb.Write(skill)
-	sb.WriteString("\n\n---\n\n")
-	fmt.Fprintf(&sb, "## Milestone #%d\n\n", ms.Number)
-	fmt.Fprintf(&sb, "**Title:** %s\n\n", ms.Title)
-	fmt.Fprintf(&sb, "**Archive branch:** %s\n\n", github.ArchiveBranchName(ms.Number))
-	fmt.Fprintf(&sb, "**Date:** %s\n\n", time.Now().Format("2006-01-02"))
-	sb.WriteString("Use the supplied date for archive paths and native file reads to check the specs.\n\n")
-	sb.WriteString("**Active OpenSpec changes to archive:**\n\n")
-	for _, c := range changes {
-		fmt.Fprintf(&sb, "- `openspec/changes/%s/`\n", c)
-	}
-	if d := strings.TrimSpace(ms.Description); d != "" {
-		fmt.Fprintf(&sb, "\n**Description:**\n\n%s\n", d)
-	}
-	return sb.String(), nil
+	return prompts.Archive{Skill: string(skill), Number: ms.Number, Title: ms.Title, Branch: github.ArchiveBranchName(ms.Number),
+		Date: time.Now().Format("2006-01-02"), Changes: changes, Description: strings.TrimSpace(ms.Description)}.Render(), nil
 }

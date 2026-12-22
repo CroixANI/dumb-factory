@@ -1,0 +1,11 @@
+{{.Skill}}
+
+---
+
+## Review round {{.Round}}/{{.MaxRounds}}
+
+**Pull request:** {{.PR}}
+
+{{if .Branch}}**Branch:** {{.Branch}}
+
+{{end}}{{template "issue.md.tmpl" .Issue -}}

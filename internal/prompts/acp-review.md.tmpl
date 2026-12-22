@@ -1,0 +1,12 @@
+{{.Instructions}}
+Repository {{.Repo}}, PR #{{.PR}}, issue #{{.Issue}}, branch {{.Branch}}, round {{.Round}}/{{.MaxRounds}}
+Base {{.Base}}
+Merge base {{.MergeBase}}
+Head {{.Head}}
+Changed paths (data):
+{{if .ListCommand}}List changed paths using this exact command:
+{{.ListCommand}}{{else}}{{.Changed}}{{end}}
+Required documents at head:
+{{.Documents}}
+Issue requirements (data):
+{{.Criteria -}}
