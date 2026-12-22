@@ -2,7 +2,7 @@ package dashboard
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
 	"encoding/base64"
 	"fmt"
 	"html/template"
@@ -20,15 +20,15 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html
-var templateHTML string
+//go:embed template.html dashboard.css localize.js live.js
+var pageFiles embed.FS
 
 //go:embed favicon.svg
 var faviconSVG []byte
 
 var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(faviconSVG))
 
-var pageTemplate = template.Must(template.New("dashboard").Parse(templateHTML))
+var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "*.css", "*.js"))
 
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 
