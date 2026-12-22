@@ -1,0 +1,17 @@
+query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+  viewer{login}
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      {{template "history-identity.graphql.tmpl"}}
+      timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:100,after:$endCursor){
+        filteredCount
+        pageInfo{hasNextPage endCursor}
+        nodes{
+          __typename
+          ... on LabeledEvent{id createdAt actor{__typename login} label{name}}
+          ... on UnlabeledEvent{id createdAt actor{__typename login} label{name}}
+        }
+      }
+    }
+  }
+}

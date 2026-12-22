@@ -38,44 +38,6 @@ type PRIssueClaim struct {
 
 const claimMaxReads = 50
 
-const claimPRsQuery = `query($owner: String!, $repo: String!, $endCursor: String) {
-  repository(owner: $owner, name: $repo) {
-    nameWithOwner
-    pullRequests(states: OPEN, first: 50, after: $endCursor) {
-      totalCount
-      pageInfo { hasNextPage endCursor }
-      nodes {
-        number url body headRefName headRefOid
-        closingIssuesReferences(first: 50) {
-          totalCount
-          pageInfo { hasNextPage endCursor }
-          nodes { number repository { nameWithOwner } }
-        }
-      }
-    }
-  }
-}`
-
-const claimRefsQuery = `query($owner: String!, $repo: String!, $number: Int!, $endCursor: String) {
-  repository(owner: $owner, name: $repo) {
-    nameWithOwner
-    pullRequest(number: $number) {
-      number url headRefOid
-      closingIssuesReferences(first: 100, after: $endCursor) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes { number repository { nameWithOwner } }
-      }
-    }
-  }
-}`
-
-const claimIssueQuery = `query($owner: String!, $repo: String!, $number: Int!) {
-  repository(owner: $owner, name: $repo) {
-    issue(number: $number) { number state repository { nameWithOwner } }
-  }
-}`
-
 type claimConn[T any] struct {
 	connection[T]
 	TotalCount *int `json:"totalCount"`

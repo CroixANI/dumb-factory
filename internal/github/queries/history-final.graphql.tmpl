@@ -1,0 +1,10 @@
+query($owner:String!,$name:String!,$number:Int!){
+  viewer{login}
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      {{template "history-identity.graphql.tmpl"}}
+      comments(first:1){totalCount}
+      timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:1){filteredCount}
+    }
+  }
+}

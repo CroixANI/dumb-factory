@@ -55,52 +55,6 @@ type PRHistory struct {
 	LabelEvents []PRLabelEvent
 }
 
-const historyIdentityFields = `number url headRefOid
-      repository{nameWithOwner}`
-
-const historyCommentsQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
-  viewer{login}
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      ` + historyIdentityFields + `
-      comments(first:100,after:$endCursor){
-        totalCount
-        pageInfo{hasNextPage endCursor}
-        nodes{id body createdAt lastEditedAt author{__typename login}}
-      }
-    }
-  }
-}`
-
-const historyLabelsQuery = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
-  viewer{login}
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      ` + historyIdentityFields + `
-      timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:100,after:$endCursor){
-        filteredCount
-        pageInfo{hasNextPage endCursor}
-        nodes{
-          __typename
-          ... on LabeledEvent{id createdAt actor{__typename login} label{name}}
-          ... on UnlabeledEvent{id createdAt actor{__typename login} label{name}}
-        }
-      }
-    }
-  }
-}`
-
-const historyFinalQuery = `query($owner:String!,$name:String!,$number:Int!){
-  viewer{login}
-  repository(owner:$owner,name:$name){
-    pullRequest(number:$number){
-      ` + historyIdentityFields + `
-      comments(first:1){totalCount}
-      timelineItems(itemTypes:[LABELED_EVENT,UNLABELED_EVENT],first:1){filteredCount}
-    }
-  }
-}`
-
 type historyConn struct {
 	TotalCount    *int              `json:"totalCount"`
 	FilteredCount *int              `json:"filteredCount"`

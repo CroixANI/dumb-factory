@@ -1,0 +1,3 @@
+query LaunchVisibility($owner:String!, $repo:String!) {
+ repository(owner:$owner,name:$repo) { nameWithOwner visibility }
+}
