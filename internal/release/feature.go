@@ -2,10 +2,12 @@ package release
 
 import (
 	"context"
+	_ "embed"
 	"errors"
 	"sort"
 	"strconv"
 	"strings"
+	"text/template"
 
 	"dumb-factory/internal/github"
 )
@@ -135,10 +137,17 @@ func evaluateFeatureClosure(feature github.Issue, issues []github.Issue, byNumbe
 	return featureClosure{children: append(children, foreignRefs...)}
 }
 
+//go:embed feature-closed.md.tmpl
+var featureCloseText string
+
+var featureCloseTemplate = template.Must(template.New("feature-closed").Parse(featureCloseText))
+
 func featureCloseComment(children []string) string {
-	return "All child tasks of this Feature are closed:\n\n" +
-		"- " + strings.Join(children, "\n- ") +
-		"\n\nClosed automatically by dumb-factory."
+	var body strings.Builder
+	if err := featureCloseTemplate.Execute(&body, strings.Join(children, "\n- ")); err != nil {
+		panic(err)
+	}
+	return body.String()
 }
 
 func isOpen(iss github.Issue) bool {

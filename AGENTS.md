@@ -1,33 +1,49 @@
 # dumb-factory
 
-Терминальный агент на Go (только stdlib, без внешних зависимостей): берёт незаблокированный GitHub issue, запускает кодера (например, `claude`), ждёт мерджа PR и повторяет цикл.
+A terminal agent written in Go. It picks an unblocked GitHub issue, launches a coder such as `claude`, waits for the pull request to merge and repeats.
 
-## Архитектурные принципы
-- Один локальный экземпляр фабрики на репозиторий. Разные репозитории могут работать одновременно. Внутри репозитория используй слоты.
-- Общую телеметрию записывает одна горутина. Храни JSON и JSONL вне временных worktrees.
-- Только стандартная библиотека Go, включая тесты. Сборка с `CGO_ENABLED=0`.
-- Встраивай HTML, CSS и обычный JavaScript в единый бинарник без внешних библиотек, CDN и сборщика фронтенда.
-- Для работы фабрики нужны только Git, GitHub CLI (gh) и выбранные агентские инструменты. Используй их CLI и поддерживаемые протоколы, включая ACP. Не добавляй скрытые зависимости от других программ.
+## Repository workflow
 
-## Проверки перед pull request
-- Форматирование: `gofmt -l .` (вывод должен быть пустым).
-- Линтер: `golangci-lint run ./...` (версия `2.16.0`, конфиг `.golangci.yml`).
-- Статический анализ: `go vet ./...`
-- Тесты: `go test -race ./...`
-- Сборка: `go build ./...`
+- Use English for repository content, including code, documentation, OpenSpec changes, commits and pull requests.
+- Work on a dedicated branch and submit changes through a pull request.
+- Never merge a pull request, enable auto-merge or use `--admin`.
+- Never commit secrets, tokens or `.env` files.
+- Keep `CLAUDE.md` as a reference to this file via `@AGENTS.md`.
 
-## Правила для агентов
-- Изменения только через отдельную ветку и pull request.
-- Не сливать pull request, не включать auto-merge, не использовать --admin.
-- Не коммитить секреты, токены и .env.
+## Architecture
 
-## Контракт среды выполнения
-- На Linux, macOS и Windows фабрика может рассчитывать только на собственный бинарник, Git, GitHub CLI (`gh`) и выбранные агентские инструменты. Поддерживаем только GitHub.
-- Вызывай программы напрямую. Не полагайся на `sh`, Bash, PowerShell, `cmd.exe`, системные утилиты или менеджеры служб, в том числе в генерируемых хуках и при восстановлении работы.
+- Run one local factory instance per repository. Different repositories can run concurrently. Use slots for parallel work within a repository.
+- Use one goroutine to write shared telemetry. Store JSON and JSONL outside temporary worktrees.
+- Use only the Go standard library, including in tests. Build with `CGO_ENABLED=0`.
+- Embed HTML, CSS and vanilla JavaScript in the single binary. Keep the offline dashboard self-contained. Avoid frontend build tools, external libraries and CDNs.
 
-## Стиль кода
-- Не добавляй комментарии в Go, JavaScript, HTML и CSS, включая тесты и встроенный код. Запрет распространяется на GoDoc, TODO, FIXME, подавления линтера и закомментированный код.
-- Оставляй только необходимые директивы `//go:build` и `//go:embed`.
-- Выбирай понятные имена. Если логике требуется пояснение, упрости её или выдели функцию.
-- Записывай причины архитектурных решений в OpenSpec, ожидаемое поведение закрепляй тестами.
-- Проверь правило командой `go test -run '^TestSourceComments' .`.
+## Runtime contract
+
+- Support GitHub only. On Linux, macOS and Windows, rely only on the factory binary, Git, GitHub CLI (`gh`) and the configured agent tools.
+- Invoke programs directly through their CLIs or supported protocols, including ACP. Never depend on a shell, system utilities or service managers, including in generated hooks and recovery paths.
+- Keep shell scripts and interpreter calls out of application code and tests. Use `internal/testcmd` for fake executables and Go APIs for file operations, timing and process control.
+
+## Text and embedded resources
+
+- Store prompts, Markdown messages, GraphQL operations, JSON schemas, HTML, CSS and JavaScript in separate files next to their owning package. Embed runtime assets with `//go:embed`.
+- Follow `internal/prompts` and `internal/delivery/comments` for text templates. Use `text/template` for text and `html/template` for HTML. Parse trusted templates once and pass external content only as data.
+- Keep validation, normalization and decisions in Go. Avoid building document templates with concatenation, `fmt.Sprintf` or `strings.Builder`.
+- Keep short errors, log messages, identifiers, regular expressions, CLI arguments and protocol constants close to the code that uses them.
+- Put large test inputs and expected outputs in package-local `testdata`. Preserve whitespace and final newlines where they affect compatibility. Pin line endings with `.gitattributes` when exact bytes matter.
+- Review dynamically assembled text and commands manually. The source checks detect common literal patterns.
+
+## Code style
+
+- Do not add comments in Go, JavaScript, HTML or CSS, including tests and embedded code. This includes GoDoc, TODOs, FIXMEs, linter suppressions and commented-out code.
+- Keep only necessary `//go:build` and `//go:embed` directives.
+- Choose descriptive names. Simplify complex logic or extract a function when it needs explanation.
+- Record architectural decisions in OpenSpec and cover expected behavior with tests.
+
+## Before opening a pull request
+
+- `gofmt -l .` must print nothing.
+- Run `golangci-lint run ./...` with version `2.16.0` and `.golangci.yml`.
+- Run `go vet ./...`.
+- Run `go test -run '^TestSource(Comments|Assets)' .`.
+- Run `go test -race ./...`.
+- Run `CGO_ENABLED=0 go build ./...`.
