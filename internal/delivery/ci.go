@@ -8,10 +8,10 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -79,7 +79,7 @@ func ciPath(repo string, number int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	owner, name, _ := strings.Cut(repo, "/")
+	owner, name, _ := repoid.Split(repo)
 	dir, err := store.RepoDir(root, owner, name)
 	if err != nil {
 		return "", err

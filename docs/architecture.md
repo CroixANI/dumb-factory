@@ -312,6 +312,7 @@ Open PRs can claim issues through closing references, closing keywords or an `is
 | Owner | Responsibility |
 |---|---|
 | [Root](../main.go) | Parse CLI flags, load config, acquire ownership, verify the clone, wire dependencies and map outcomes to exit codes. |
+| [`internal/repoid`](../internal/repoid) | Split `owner/repo` without changing case. Share local naming rules across setup, storage and review markers. Git and GitHub use the more permissive repository path rules. |
 | [`internal/config`](../internal/config) | Load and save factory settings. Resolve role providers, binaries and defaults. |
 | [`internal/factory`](../internal/factory/factory.go) | Discover candidates, manage slot and issue reservations, track cooldowns, schedule idle work and report batch results. |
 | [`internal/scheduling`](../internal/scheduling/issues.go) | Rank candidates and decide eligibility from values supplied by the scheduler. |

@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/repoid"
 )
 
 const eligibilityPageSize = 100
@@ -131,7 +132,8 @@ func eligibilityNodes[T any](c *claimConn[T], what string) ([]T, error) {
 }
 
 func (c *Client) FetchPREligibilityEvidence(ctx context.Context, repo string, number int) (PREligibilityEvidence, error) {
-	if err := validateRepo(repo); err != nil {
+	owner, name, err := repoid.ParsePath(repo)
+	if err != nil {
 		return PREligibilityEvidence{}, fmt.Errorf("fetch PR eligibility evidence: %w", err)
 	}
 	if number <= 0 {
@@ -140,7 +142,6 @@ func (c *Client) FetchPREligibilityEvidence(ctx context.Context, repo string, nu
 	if err := ctx.Err(); err != nil {
 		return PREligibilityEvidence{}, err
 	}
-	owner, name, _ := strings.Cut(repo, "/")
 	var data struct {
 		Viewer     *historyActor `json:"viewer"`
 		Repository *struct {

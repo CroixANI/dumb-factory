@@ -10,11 +10,11 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 
 	"dumb-factory/internal/atomicfile"
+	"dumb-factory/internal/repoid"
 )
 
 const DefaultConfigPath = "~/.config/dumb-factory/config.json"
@@ -354,7 +354,7 @@ func runSetup(path string, input io.Reader) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !validSetupRepo(repo) {
+	if !repoid.Valid(repo) {
 		return nil, errors.New("invalid GitHub repository, expected owner/repo")
 	}
 	cfg.Repo = repo
@@ -423,15 +423,6 @@ func ExpandHome(path string) string {
 		return path
 	}
 	return filepath.Join(home, path[2:])
-}
-
-var setupOwnerPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,39}$`)
-var setupRepoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
-
-func validSetupRepo(repo string) bool {
-	owner, name, ok := strings.Cut(repo, "/")
-	return ok && setupOwnerPattern.MatchString(owner) && strings.Trim(owner, "-") == owner &&
-		setupRepoPattern.MatchString(name) && strings.Trim(name, ".") == name
 }
 
 func readLine(r *bufio.Reader, question string) (string, error) {

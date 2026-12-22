@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"dumb-factory/internal/repoid"
 )
 
 const (
@@ -38,14 +40,11 @@ type ContentionReport struct {
 }
 
 func ObserveContention(stateRoot, owner, repo string, now time.Time) ContentionReport {
-	o, oerr := normalizeOwner(owner)
-	r, rerr := normalizeRepo(repo)
-	rep := ContentionReport{Repository: strings.ToLower(strings.TrimSpace(owner)) + "/" + strings.ToLower(strings.TrimSpace(repo))}
-	if oerr != nil || rerr != nil {
+	rep := ContentionReport{Repository: normalizedRepository(owner, repo)}
+	if !repoid.Valid(rep.Repository) {
 		rep.Reason = "invalid repository"
 		return rep
 	}
-	rep.Repository = o + "/" + r
 	dir, err := RepoDir(stateRoot, owner, repo)
 	if err != nil {
 		rep.Reason = "state directory unavailable"

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/store"
 )
 
@@ -44,7 +44,7 @@ func (d *Delivery) prepareResume(ctx context.Context, gh *github.Client, target 
 		return nil, err
 	}
 	b := a.binding()
-	owner, repo, _ := strings.Cut(target.Repo, "/")
+	owner, repo, _ := repoid.Split(target.Repo)
 	reopens, open, err := gh.DispatchState(ctx, owner, repo, b.issue)
 	if err != nil {
 		return nil, a.classify(ctx, "the current issue state", err)

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"dumb-factory/internal/hostcmd"
+	"dumb-factory/internal/repoid"
 )
 
 type VerifiedCheckout struct {
@@ -28,7 +29,7 @@ func VerifyRepairCheckout(ctx context.Context, workDir, repo, wantBranch, oldHea
 }
 
 func (c Checker) VerifyRepository(ctx context.Context, dir, repo string) (string, error) {
-	if _, err := splitRepo(repo); err != nil {
+	if _, _, err := repoid.ParsePath(repo); err != nil {
 		return "", err
 	}
 	ctx = hostcmd.IsolateProcessGroup(ctx)
@@ -52,7 +53,7 @@ func (c Checker) VerifyCheckout(ctx context.Context, workDir, repo, wantBranch s
 			return VerifiedCheckout{}, fmt.Errorf("refusing reported branch: %w", err)
 		}
 	}
-	if _, err := splitRepo(repo); err != nil {
+	if _, _, err := repoid.ParsePath(repo); err != nil {
 		return VerifiedCheckout{}, err
 	}
 
@@ -99,7 +100,7 @@ func (c Checker) VerifyRepairCheckout(ctx context.Context, workDir, repo, wantBr
 	if err := ValidateBranchName(want); err != nil {
 		return fmt.Errorf("refusing repair branch: %w", err)
 	}
-	if _, err := splitRepo(repo); err != nil {
+	if _, _, err := repoid.ParsePath(repo); err != nil {
 		return err
 	}
 	if !IsCommitID(oldHead) {

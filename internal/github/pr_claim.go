@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/repoid"
 )
 
 var ErrUnverifiedClaim = errors.New("unverified pull request issue claim")
@@ -331,7 +332,8 @@ func (h prHints) claims(issue int) bool {
 }
 
 func (c *Client) VerifyPRIssueClaim(ctx context.Context, repo string, number int, wantHead string) (PRIssueClaim, error) {
-	if err := validateRepo(repo); err != nil {
+	owner, name, err := repoid.ParsePath(repo)
+	if err != nil {
 		return PRIssueClaim{}, fmt.Errorf("verify PR issue claim: %w", err)
 	}
 	if number <= 0 {
@@ -340,7 +342,7 @@ func (c *Client) VerifyPRIssueClaim(ctx context.Context, repo string, number int
 	if !git.IsCommitID(wantHead) {
 		return PRIssueClaim{}, fmt.Errorf("verify PR issue claim: invalid expected head %q", wantHead)
 	}
-	claim, err := c.limitedReads(claimMaxReads).verifyClaim(ctx, repo, number, wantHead)
+	claim, err := c.limitedReads(claimMaxReads).verifyClaim(ctx, owner, name, number, wantHead)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -350,8 +352,8 @@ func (c *Client) VerifyPRIssueClaim(ctx context.Context, repo string, number int
 	return claim, nil
 }
 
-func (c *Client) verifyClaim(ctx context.Context, repo string, number int, wantHead string) (PRIssueClaim, error) {
-	owner, name, _ := strings.Cut(repo, "/")
+func (c *Client) verifyClaim(ctx context.Context, owner, name string, number int, wantHead string) (PRIssueClaim, error) {
+	repo := owner + "/" + name
 	fullName, prs, err := c.claimPRPages(ctx, owner, name)
 	if err != nil {
 		return PRIssueClaim{}, err

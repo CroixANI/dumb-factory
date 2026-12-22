@@ -10,6 +10,8 @@ import (
 	"testing/iotest"
 )
 
+var RunSetupWithInput = runSetup
+
 func checkSetupFailure(t *testing.T, input io.Reader, cause error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "config.json")
@@ -39,16 +41,6 @@ func TestRunSetupInterruptedInput(t *testing.T) {
 }
 
 func TestRunSetupInvalidRequiredAnswers(t *testing.T) {
-	for _, repo := range []string{
-		"", " \t", "repo", "/repo", "owner/", "owner/repo/extra", "owner /repo", "owner/ repo",
-		"../repo", "owner/..", "owner/repo?", "https://github.com/owner/repo",
-		"-owner/repo", "owner-/repo", "owner/.hidden", "owner/repo.",
-		strings.Repeat("a", 40) + "/repo", "owner/" + strings.Repeat("r", 101),
-	} {
-		t.Run(repo, func(t *testing.T) {
-			checkSetupFailure(t, strings.NewReader(repo+"\nclaude\nskill.md\n\n\n\n"), nil)
-		})
-	}
 	checkSetupFailure(t, strings.NewReader("owner/repo\n \t\nskill.md\n\n\n\n"), nil)
 	checkSetupFailure(t, strings.NewReader("owner/repo\nclaude\n \t\n\n\n\n"), nil)
 }

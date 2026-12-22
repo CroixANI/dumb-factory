@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/repoid"
 )
 
 const ClosingMaxComments = 100
@@ -112,7 +114,8 @@ func (c *Client) FetchPRPromotionClosingEvidence(ctx context.Context, repo strin
 }
 
 func (c *Client) fetchPRClosingEvidence(ctx context.Context, repo string, number int, commentIDs []string, promotion bool) (PRClosingEvidence, error) {
-	if err := validateRepo(repo); err != nil {
+	owner, name, err := repoid.ParsePath(repo)
+	if err != nil {
 		return PRClosingEvidence{}, fmt.Errorf("fetch PR closing evidence: %w", err)
 	}
 	if number <= 0 {
@@ -131,7 +134,6 @@ func (c *Client) fetchPRClosingEvidence(ctx context.Context, repo string, number
 	if err := ctx.Err(); err != nil {
 		return PRClosingEvidence{}, err
 	}
-	owner, name, _ := strings.Cut(repo, "/")
 	var data struct {
 		Viewer     *historyActor `json:"viewer"`
 		Repository *struct {
