@@ -3,10 +3,10 @@ package git
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 
 	"dumb-factory/internal/hostcmd"
@@ -180,6 +180,11 @@ func (p *PreservedFixPush) PrepareDispatch(ctx context.Context) (dispatch func(c
 	if _, err := os.Lstat(hook); !errors.Is(err, os.ErrNotExist) {
 		return nil, nil, errors.New("an existing pre-push hook requires manual publication")
 	}
+	if runtime.GOOS == "windows" {
+		if _, err := os.Lstat(hook + ".exe"); !errors.Is(err, os.ErrNotExist) {
+			return nil, nil, errors.New("an existing pre-push executable requires manual publication")
+		}
+	}
 	if _, err := p.checker.run(ctx, p.dir, "config", "--get-regexp", `^hook\..*\.event$`); err == nil {
 		return nil, nil, errors.New("configured Git hook events require manual publication")
 	} else if !missingHookConfig(err) {
@@ -200,11 +205,8 @@ func (p *PreservedFixPush) PrepareDispatch(ctx context.Context) (dispatch func(c
 		return nil, nil, err
 	}
 	cleanup = func() { _ = os.RemoveAll(dir) }
-	// All substituted values are restricted by the branch, ref, SHA or URL
-	// checks above. The hook runs after the receiver advertises its refs.
 	remote := filepath.Base(dir)
-	script := fmt.Sprintf(preservedPushHook, remote, p.fetchURL, p.pushURL, BranchRef(p.branch), p.before, p.fix, p.ref)
-	if err := os.WriteFile(filepath.Join(dir, "pre-push"), []byte(script), 0o700); err != nil {
+	if err := p.installGuard(dir); err != nil {
 		cleanup()
 		return nil, nil, err
 	}
@@ -238,7 +240,7 @@ func (p *PreservedFixPush) PrepareDispatch(ctx context.Context) (dispatch func(c
 		return nil, nil, err
 	}
 	probe, probeErr := os.ReadFile(filepath.Join(dir, "pre-push.probe"))
-	if probeErr != nil || string(probe) != "dumb-factory pre-push guard\n" {
+	if probeErr != nil || string(probe) != guardProbe {
 		cleanup()
 		return nil, nil, errors.New("could not execute the private Git pre-push guard")
 	}
@@ -259,40 +261,3 @@ func missingHookConfig(err error) bool {
 	return exitStatusOne(err) && !errors.Is(err, context.Canceled) &&
 		!errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, hostcmd.ErrTimeout)
 }
-
-const preservedPushHook = `#!/bin/sh
-set -eu
-if test "$#" = 1 && test "$1" = --probe; then
-    printf 'dumb-factory pre-push guard\n' > "$0.probe"
-    exit 0
-fi
-remote='%s'
-fetch_url='%s'
-push_url='%s'
-branch='%s'
-before='%s'
-fix='%s'
-preserved='%s'
-test "$1" = "$remote"
-test "$2" = "$push_url"
-test "$(git remote get-url --all origin)" = "$fetch_url"
-test "$(git remote get-url --push --all origin)" = "$push_url"
-if git config --get-all "remote.$remote.fetch"; then exit 1; else test "$?" -eq 1; fi
-IFS=' ' read -r source new dest old
-test "$dest" = "$branch"
-test "$old" = "$before"
-test "$new" = "$fix"
-if IFS= read -r extra || test -n "$extra"; then exit 1; fi
-for ref in "$branch" "$preserved"; do
-    test "$(git for-each-ref --format='%%(refname) %%(objectname) %%(symref).' "$ref")" = "$ref $fix ."
-done
-list=$(git worktree list --porcelain)
-case "
-$list
-" in
-    *"
-branch $branch
-"*) exit 1 ;;
-esac
-exit 0
-`
