@@ -173,8 +173,11 @@ func templateActionEnd(src string) int {
 
 var templateControl = regexp.MustCompile(`^\{\{-?\s*(?:(?:if|else|end|range|with|define|block|break|continue)\b|\$[\w,\s$]+:?=)`)
 
-func maskTemplateActions(src string) (string, int) {
-	var masked []byte
+func dashboardComment(src string) int {
+	var masked strings.Builder
+	var offsets []int
+	templateAt := -1
+	cursor := 0
 	for offset := 0; offset < len(src); {
 		next := strings.Index(src[offset:], "{{")
 		if next < 0 {
@@ -182,32 +185,35 @@ func maskTemplateActions(src string) (string, int) {
 		}
 		start := offset + next
 		if templateComment.MatchString(src[start:]) {
-			if masked != nil {
-				return string(masked[:start]), start
-			}
-			return src[:start], start
+			templateAt = start
+			src = src[:start]
+			break
 		}
 		size := templateActionEnd(src[start:])
 		if size < 0 {
 			offset = start + 2
 			continue
 		}
-		if masked == nil {
-			masked = []byte(src)
+		masked.WriteString(src[cursor:start])
+		for i := cursor; i < start; i++ {
+			offsets = append(offsets, i)
 		}
 		offset = start + size
-		placeholder := byte('x')
-		if templateControl.MatchString(src[start:offset]) {
-			placeholder = ' '
+		if !templateControl.MatchString(src[start:offset]) {
+			masked.WriteByte('x')
+			offsets = append(offsets, start)
 		}
-		for i := start; i < offset; i++ {
-			masked[i] = placeholder
-		}
+		cursor = offset
 	}
-	if masked == nil {
-		return src, -1
+	masked.WriteString(src[cursor:])
+	at := htmlComment(masked.String())
+	if at < 0 {
+		return templateAt
 	}
-	return string(masked), -1
+	if at < len(offsets) {
+		return offsets[at]
+	}
+	return cursor + at - len(offsets)
 }
 
 const dashboardTemplate = "internal/dashboard/template.html"
@@ -217,14 +223,17 @@ func webComment(src, path string) int {
 	if ext != ".html" && ext != ".htm" {
 		return scriptComment(src, ext == ".css")
 	}
-	templateAt := -1
 	if filepath.ToSlash(path) == dashboardTemplate {
-		src, templateAt = maskTemplateActions(src)
+		return dashboardComment(src)
 	}
+	return htmlComment(src)
+}
+
+func htmlComment(src string) int {
 	for offset := 0; offset < len(src); {
 		match := webTags.FindStringSubmatchIndex(src[offset:])
 		if match == nil {
-			return templateAt
+			return -1
 		}
 		if match[2] < 0 {
 			return offset + match[0]
@@ -247,11 +256,11 @@ func webComment(src, path string) int {
 			return offset + at
 		}
 		if end == nil {
-			return templateAt
+			return -1
 		}
 		offset += end[1]
 	}
-	return templateAt
+	return -1
 }
 
 func regexpEnd(src string, start int) int {
@@ -279,6 +288,8 @@ const jsWhitespace = " \t\r\n\v\f\u00a0\ufeff\u1680\u2000\u2001\u2002\u2003\u200
 
 var decimalWithDot = regexp.MustCompile(`(?:^|[^\pL\pN_$\.])\d(?:_?\d)*\.$`)
 
+var exponentWithDot = regexp.MustCompile(`(?:^|[^\pL\pN_$])(?:[0-9][0-9_]*\.?[0-9_]*|\.[0-9][0-9_]*)[eE][+-][0-9][0-9_]*\.$`)
+
 func jsKeyword(prefix, separators string) string {
 	start := strings.LastIndexAny(prefix, jsWhitespace+separators)
 	if start < 0 {
@@ -287,7 +298,7 @@ func jsKeyword(prefix, separators string) string {
 	_, width := utf8.DecodeRuneInString(prefix[start:])
 	start += width
 	before := strings.TrimRight(prefix[:start], jsWhitespace)
-	if strings.HasSuffix(before, ".") && !decimalWithDot.MatchString(before) {
+	if strings.HasSuffix(before, ".") && (!decimalWithDot.MatchString(before) || exponentWithDot.MatchString(before)) {
 		return ""
 	}
 	return prefix[start:]
@@ -482,6 +493,10 @@ func TestSourceCommentsEncodedPositions(t *testing.T) {
 
 func TestSourceCommentsBoundaries(t *testing.T) {
 	for _, tc := range []struct{ path, src, marker string }{
+		{".js", "const ratio = 1e+3. if(x) / y; /* note */", "/* note"},
+		{".js", "const ratio = 1.5E-3. return / y; // note", "// note"},
+		{dashboardTemplate, `<script>const ratio = table.{{if .Live}}list{{end}}of / y; /* note */</script>`, "/* note"},
+		{dashboardTemplate, `<script>const ratio = table.{{if .Live}}list{{end}}if(x) / y; // note</script>`, "// note"},
 		{dashboardTemplate, `<script>const ratio = {{.Count}} / total; /* note */</script>`, "/* note"},
 		{dashboardTemplate, `<button class={{.Class}} onclick="go(); /* note */">`, "/* note"},
 		{".html", `<script>const begin = "{{"; /* note */ const end = "}}";</script>`, "/* note"},
