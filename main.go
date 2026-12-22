@@ -32,6 +32,9 @@ import (
 )
 
 func main() {
+	if code, hook := git.RunPreservedPushHook(); hook {
+		os.Exit(code)
+	}
 	os.Exit(run())
 }
 

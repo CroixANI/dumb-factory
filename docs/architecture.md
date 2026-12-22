@@ -10,6 +10,8 @@ The factory takes an OS lock keyed by GitHub repository identity. Clones of the 
 
 The binary and tests use the Go standard library. The binary embeds the dashboard HTML, CSS and JavaScript. Release builds use `CGO_ENABLED=0`. See [project rules](../AGENTS.md).
 
+On Linux, macOS and Windows the only external programs the factory may require at runtime are Git, the GitHub CLI (`gh`) and the selected agent harnesses. GitHub is the only supported forge. Use Go standard library APIs and invoke programs directly, including during recovery and in generated hooks. Never assume a shell (`sh`, Bash, PowerShell or `cmd.exe`), a service manager or other utilities are available. Project-specific build tools and the internal dependencies of installed tools belong to their respective environments.
+
 ## System Overview
 
 The diagram shows the main execution paths and external services.
