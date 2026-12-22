@@ -54,3 +54,7 @@ Except for retained edits and unresolved recovery workspaces, the system SHALL r
 #### Scenario: Shutdown recovery takes precedence over reuse
 - **WHEN** a slot has pending recovery data or ownership of leftover work cannot be established after restart
 - **THEN** the factory refuses reuse before reset, clean, removal or recreation and reports the protected path
+
+#### Scenario: Unresolved results survive cleanup
+- **WHEN** an issue or archive workspace contains unresolved work or its preservation cannot be confirmed
+- **THEN** slot cleanup, runtime removal and later reuse leave that workspace intact until recovery is confirmed

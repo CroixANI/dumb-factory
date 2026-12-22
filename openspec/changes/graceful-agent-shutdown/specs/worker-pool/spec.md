@@ -42,3 +42,21 @@ On the first SIGINT or SIGTERM the factory SHALL stop admitting work across cont
 #### Scenario: Remote write already started
 - **WHEN** a push or GitHub mutation has started before the first signal
 - **THEN** it keeps its finite execution budget and the host records success, failure or uncertainty without dispatching another write
+
+#### Scenario: Operator takes custody of unpublished work
+- **WHEN** an operator has saved a non-review result independently and confirms its exact pending ID under exclusive repository ownership
+- **THEN** the factory verifies the repository, attempt, unchanged workspace and absence of live writers, atomically records manual handoff and releases only the recovery reservation
+- **AND** this works without a PR, preserves ordinary GitHub claims and retained edits, and performs no publication
+- **AND** a repeated confirmation is idempotent and a mismatch or unresolved remote write leaves recovery pending
+
+### Requirement: Bounded host commands and cancellation
+Host Git and gh operations SHALL have finite deadlines. The first signal SHALL cancel scheduling operations and allow admitted writes and result verification to finish within their budgets. The second SHALL cancel execution. Local preservation and cleanup SHALL have independent finite deadlines.
+
+#### Scenario: Cancellation during discovery or polling
+- **WHEN** shutdown occurs during discovery, polling or a scheduling wait
+- **THEN** the host cancels that work promptly, dispatches no further work, drains workers and attempts cleanup before exit
+
+#### Scenario: Forced cancellation during handoff
+- **WHEN** a second signal interrupts verification or an in-flight write
+- **THEN** the host records uncertainty and attempts bounded local preservation independently of execution cancellation
+- **AND** it quarantines any checkout whose writers cannot be confirmed stopped before allowing cleanup or reuse

@@ -26,3 +26,11 @@ An unresponsive agent can delay exit indefinitely. Report progress and support a
 Use a bounded preservation context independent of both signals for completed outcomes. Before a remote write, record intent and serialize launch with drain. Give started writes their finite execution budget under Execution. On abort or lost acknowledgement keep unresolved intent for readback. Protect the checkout before destructive cleanup, even if storing a checkpoint fails. Quarantine unclassified leftovers on restart.
 
 Startup reconstructs claims and reports pending work. Review continuation requires explicit resume with fresh authorization. Other unpublished results require manual reconciliation. Never replay a mutation on startup. A standalone resume stopped short of verified completion reports paused-by-shutdown and exits 1.
+
+### Manual handoff without a PR
+
+Report the pending ID and recovery path on shutdown and startup. After exporting work or publishing it manually, the operator runs `dumb-factory recover --ack <pending-id>` with the scheduler stopped. This acknowledges custody, never successful delivery. Under the repository lock verify the exact immutable record, workspace identity and fingerprint, reconcile uncertain writes by fresh readback and reject active writers or review records. Persist the acknowledgement before releasing its reservation. Rebuild reservations from durable state after a crash. Keep ordinary PR claims and independent edit protections. Require manual relocation of any retained checkout before reusing its path. Report unresolved evidence and refuse ambiguous acknowledgements.
+
+### Windows process ownership
+
+Use a Windows Job Object with kill-on-close via standard-library syscall bindings in addition to console groups. Assign children before they can spawn descendants, disable breakaway and prevent job handle inheritance. Refuse launch if containment fails. On abort terminate the execution job and confirm zero active processes before treating the checkout as stable. Run bounded preservation separately. If termination cannot be verified on any platform, persist quarantine before unlocking and prevent reuse or acknowledgement until writers are confirmed gone.
