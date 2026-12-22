@@ -17,10 +17,14 @@ type asset struct {
 }
 
 func buildAssets(dir, version string) ([]asset, error) {
+	var names []string
+	for _, t := range releaseTargets {
+		names = append(names, t.filename(version))
+	}
+	slices.Sort(names)
 	var files []asset
 	var sums strings.Builder
-	for _, platform := range []string{"darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64.exe"} {
-		name := "dumb-factory-" + version + "-" + platform
+	for _, name := range names {
 		data, err := os.ReadFile(filepath.Join(dir, name))
 		if err != nil {
 			return nil, err

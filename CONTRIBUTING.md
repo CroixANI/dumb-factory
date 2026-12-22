@@ -61,6 +61,10 @@ Windows and macOS also run the restricted PATH test on native runners.
 Trigger **CI** manually for all checks with the full suite. Tag and milestone
 releases require that same full workflow before publishing.
 
+Run `go run ./scripts/release targets` to list the CI platforms or
+`go run ./scripts/release targets 1.2.3` to see the release build order and
+filenames without publishing. Both use the [release target table](scripts/release/targets.go).
+
 **Nightly integration** runs `go test -race -count=1 ./...` on Linux at
 02:17 UTC daily. A scheduled test failure opens a `type:bug` issue with the
 commit, run link and up to 20 failing test names. Further failures are

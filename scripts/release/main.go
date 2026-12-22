@@ -34,6 +34,12 @@ type release struct {
 }
 
 func main() {
+	if len(os.Args) > 1 {
+		if err := writeTargets(os.Stdout, os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	p := publisher{
 		tag: os.Getenv("TAG"), sha: os.Getenv("GITHUB_SHA"),
 		event: os.Getenv("GITHUB_EVENT_NAME"), dir: "dist", run: command,
