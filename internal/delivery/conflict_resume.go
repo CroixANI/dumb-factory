@@ -201,8 +201,11 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 			return conflictAction{}, fmt.Errorf("load issue #%d: %w", n, err)
 		}
 		issue = iss
+		ctx = context.WithValue(ctx, launchIssueKey{}, *iss)
 		subject = fmt.Sprintf("issue #%d: %s", iss.Number, iss.Title)
 		review = p.reviewEnabled
+	} else {
+		ctx = context.WithValue(ctx, launchIssueKey{}, github.Issue{})
 	}
 
 	dir, head, release, err := p.prepare(ctx, snap.Number, snap.HeadRefName)
