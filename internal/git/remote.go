@@ -6,23 +6,11 @@ import (
 	"regexp"
 	"strings"
 	"unicode"
+
+	"dumb-factory/internal/repoid"
 )
 
-func splitRepo(repo string) ([2]string, error) {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || !validRepoPart(owner) || !validRepoPart(name) {
-		return [2]string{}, fmt.Errorf("invalid repository %q, want owner/repo", repo)
-	}
-	return [2]string{owner, name}, nil
-}
-
-var repoPartRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
 var scpUserRe = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9._-]*$`)
-
-func validRepoPart(s string) bool {
-	return repoPartRe.MatchString(s) && s != "." && s != ".."
-}
 
 func ParseGitHubRemote(remote string) (string, error) {
 	remote = strings.TrimSpace(remote)
@@ -61,7 +49,7 @@ func ParseGitHubRemote(remote string) (string, error) {
 		return "", fmt.Errorf("remote host %q is not github.com", host)
 	}
 	path = strings.TrimSuffix(strings.Trim(path, "/"), ".git")
-	if _, err := splitRepo(path); err != nil {
+	if _, _, err := repoid.ParsePath(path); err != nil {
 		return "", fmt.Errorf("remote path: %w", err)
 	}
 	return path, nil

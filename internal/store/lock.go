@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"sync"
 )
 
@@ -61,10 +60,6 @@ func AcquireRepoLock(stateRoot, owner, repo string) (*RepoLock, error) {
 	l := &RepoLock{path: path, repo: normalizedRepository(owner, repo), f: f}
 	l.recordPID()
 	return l, nil
-}
-
-func normalizedRepository(owner, repo string) string {
-	return strings.ToLower(strings.TrimSpace(owner)) + "/" + strings.ToLower(strings.TrimSpace(repo))
 }
 
 func (l *RepoLock) Repository() string {

@@ -20,6 +20,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/release"
+	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/store"
 )
 
@@ -119,8 +120,8 @@ func run() int {
 		return exitFailure
 	}
 
-	owner, repo, found := strings.Cut(cfg.Repo, "/")
-	if !found || owner == "" || repo == "" {
+	owner, repo, bothPresent := repoid.Split(cfg.Repo)
+	if !bothPresent {
 		logger.Error("invalid repo format; expected owner/repo", "repo", cfg.Repo)
 		return exitFailure
 	}

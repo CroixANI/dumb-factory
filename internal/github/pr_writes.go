@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/repoid"
 )
 
 const EscalationLabelColor = "d93f0b"
@@ -47,7 +49,7 @@ func (c *Client) ReadyPR(ctx context.Context, repo, prURL string) error {
 }
 
 func (c *Client) RemovePRLabelOnce(ctx context.Context, repo string, number int, label string) error {
-	if err := validateRepo(repo); err != nil {
+	if _, _, err := repoid.ParsePath(repo); err != nil {
 		return err
 	}
 	if number <= 0 || strings.TrimSpace(label) == "" || label == "." || label == ".." {

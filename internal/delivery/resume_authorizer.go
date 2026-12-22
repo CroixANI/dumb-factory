@@ -10,6 +10,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/store"
 )
 
@@ -77,11 +78,11 @@ func NewResumeEvidenceAuthorizer(cfg *config.Config, gh *github.Client, records 
 }
 
 func newResumeEvidenceAuthorizer(cfg *config.Config, gh ResumeEvidence, records ResumeRecordReader, target ResumeTarget) (*ResumeEvidenceAuthorizer, error) {
-	owner, name, ok := strings.Cut(target.Repo, "/")
+	_, name, bothPresent := repoid.Split(target.Repo)
 	switch {
 	case cfg == nil || gh == nil || records == nil:
 		return nil, errors.New("resume authorizer: the configuration, the GitHub reads and the records are required")
-	case !ok || owner == "" || name == "" || strings.Contains(name, "/") || !strings.EqualFold(target.Repo, cfg.Repo):
+	case !bothPresent || strings.Contains(name, "/") || !strings.EqualFold(target.Repo, cfg.Repo):
 		return nil, errors.New("resume authorizer: the target is not the configured repository")
 	case target.PR <= 0:
 		return nil, errors.New("resume authorizer: the pull request number is not positive")
@@ -207,7 +208,7 @@ func (a *ResumeEvidenceAuthorizer) authorize(ctx context.Context, withIssue bool
 		az.Record = snap.record
 	}
 	if withIssue {
-		owner, name, _ := strings.Cut(a.target.Repo, "/")
+		owner, name, _ := repoid.Split(a.target.Repo)
 		issue, err := a.gh.GetIssue(ctx, owner, name, snap.claim.IssueNumber)
 		if err != nil {
 			return ResumeAuthorization{}, a.account(ctx, a.classify(ctx, "the issue of the claim", err))

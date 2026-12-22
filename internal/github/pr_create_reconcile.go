@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/repoid"
 )
 
 const createdPRClockSkew = 2 * time.Minute
@@ -33,13 +34,13 @@ func (c *Client) ConfirmCreatedPR(ctx context.Context, req CreatePRRequest, head
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := validateRepo(req.Repo); err != nil {
+	owner, name, err := repoid.ParsePath(req.Repo)
+	if err != nil {
 		return "", err
 	}
 	if req.Head == "" || req.Base == "" || !git.IsFullCommitSHA(headSHA) || started.IsZero() || finished.Before(started) {
 		return "", errors.New("confirm created PR: incomplete expectation")
 	}
-	owner, name, _ := strings.Cut(req.Repo, "/")
 	out, err := c.run(ctx, "api", "graphql", "-f", "query="+createdPRQuery,
 		"-f", "owner="+owner, "-f", "name="+name, "-f", "head="+req.Head, "-f", "base="+req.Base)
 	if err != nil {

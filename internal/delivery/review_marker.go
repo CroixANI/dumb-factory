@@ -10,6 +10,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/store"
 )
 
@@ -44,29 +45,10 @@ func markerRefuse(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrReviewMarkerContext, fmt.Sprintf(format, args...))
 }
 
-func validMarkerRepo(repo string) bool {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || owner == "" || len(owner) > 39 || strings.HasPrefix(owner, "-") || strings.HasSuffix(owner, "-") ||
-		name == "" || len(name) > 100 || strings.HasPrefix(name, ".") || strings.HasSuffix(name, ".") {
-		return false
-	}
-	for i := 0; i < len(owner); i++ {
-		if c := owner[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' {
-			return false
-		}
-	}
-	for i := 0; i < len(name); i++ {
-		if c := name[i]; (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '_' && c != '.' {
-			return false
-		}
-	}
-	return true
-}
-
 func (m ReviewMarker) Key() (string, error) {
 	repo, sha := strings.ToLower(m.Repo), strings.ToLower(m.HeadSHA)
 	switch {
-	case !validMarkerRepo(repo):
+	case !repoid.Valid(repo):
 		return "", markerRefuse("repository is not an owner/repo the store and GitHub accept")
 	case m.PR < 1 || int64(m.PR) > store.MaxReviewPR:
 		return "", markerRefuse("pull request number is outside 1..%d", int64(store.MaxReviewPR))

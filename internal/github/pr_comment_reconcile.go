@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"dumb-factory/internal/repoid"
 )
 
 const PRWriteTimeTolerance = 5 * time.Second
@@ -29,10 +31,10 @@ const commentReconcileQuery = `query($owner:String!,$name:String!,$number:Int!){
 
 func (c *Client) confirmCommentPosted(ctx context.Context, repo, prURL, body string, started, finished time.Time) (bool, error) {
 	urlRepo, number, err := ParsePRURL(prURL)
-	if err != nil || !strings.EqualFold(urlRepo, repo) || validateRepo(repo) != nil || body == "" {
+	owner, name, repoErr := repoid.ParsePath(repo)
+	if err != nil || !strings.EqualFold(urlRepo, repo) || repoErr != nil || body == "" {
 		return false, errors.New("incomplete expectation")
 	}
-	owner, name, _ := strings.Cut(repo, "/")
 	out, err := c.run(ctx, "api", "graphql", "-f", "query="+commentReconcileQuery,
 		"-f", "owner="+owner, "-f", "name="+name, "-F", fmt.Sprintf("number=%d", number))
 	if err != nil {

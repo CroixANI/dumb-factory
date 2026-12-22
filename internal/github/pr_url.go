@@ -3,24 +3,11 @@ package github
 import (
 	"fmt"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
+
+	"dumb-factory/internal/repoid"
 )
-
-var repoPartRe = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-
-func validRepoPart(s string) bool {
-	return repoPartRe.MatchString(s) && s != "." && s != ".."
-}
-
-func validateRepo(repo string) error {
-	owner, name, ok := strings.Cut(repo, "/")
-	if !ok || !validRepoPart(owner) || !validRepoPart(name) {
-		return fmt.Errorf("invalid repository %q, want owner/repo", repo)
-	}
-	return nil
-}
 
 func ParsePRURL(prURL string) (string, int, error) {
 	u, err := url.Parse(strings.TrimSpace(prURL))
@@ -36,7 +23,7 @@ func ParsePRURL(prURL string) (string, int, error) {
 		return "", 0, fmt.Errorf("PR URL %q is not a github.com pull request URL", prURL)
 	}
 	repo := parts[0] + "/" + parts[1]
-	if err := validateRepo(repo); err != nil {
+	if _, _, err := repoid.ParsePath(repo); err != nil {
 		return "", 0, fmt.Errorf("PR URL %q: %w", prURL, err)
 	}
 	n, err := strconv.Atoi(parts[3])

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/atomicfile"
+	"dumb-factory/internal/repoid"
 )
 
 const (
@@ -249,39 +250,26 @@ func WriteFileAtomic(path string, data []byte) error {
 	return atomicfile.Write(path, data, os.Rename)
 }
 
+func normalizeComponent(s string) string {
+	return strings.ToLower(strings.TrimSpace(s))
+}
+
+func normalizedRepository(owner, repo string) string {
+	return normalizeComponent(owner) + "/" + normalizeComponent(repo)
+}
+
 func normalizeOwner(owner string) (string, error) {
-	o := strings.ToLower(strings.TrimSpace(owner))
-	if o == "" || len(o) > 39 || strings.HasPrefix(o, "-") || strings.HasSuffix(o, "-") {
+	o := normalizeComponent(owner)
+	if !repoid.ValidOwner(o) {
 		return "", fmt.Errorf("invalid repository owner %q", owner)
-	}
-	for _, c := range o {
-		if !isNameChar(c, false) {
-			return "", fmt.Errorf("invalid repository owner %q", owner)
-		}
 	}
 	return o, nil
 }
 
 func normalizeRepo(repo string) (string, error) {
-	r := strings.ToLower(strings.TrimSpace(repo))
-	if r == "" || len(r) > 100 || strings.HasPrefix(r, ".") || strings.HasSuffix(r, ".") {
+	r := normalizeComponent(repo)
+	if !repoid.ValidName(r) {
 		return "", fmt.Errorf("invalid repository name %q", repo)
 	}
-	for _, c := range r {
-		if !isNameChar(c, true) {
-			return "", fmt.Errorf("invalid repository name %q", repo)
-		}
-	}
 	return r, nil
-}
-
-func isNameChar(c rune, allowDot bool) bool {
-	switch {
-	case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
-		return true
-	case c == '.':
-		return allowDot
-	default:
-		return false
-	}
 }

@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
-	"strings"
 	"syscall"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/store"
 )
 
@@ -124,7 +124,7 @@ func runResumeCommand(ctx context.Context, logger *slog.Logger, cfgPath string, 
 	if err != nil {
 		return err
 	}
-	owner, repo, _ := strings.Cut(cfg.Repo, "/")
+	owner, repo, _ := repoid.Split(cfg.Repo)
 	root, err := store.StateRoot()
 	if err != nil {
 		return fmt.Errorf("resolve state directory for repository lock: %w", err)

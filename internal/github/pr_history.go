@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/git"
+	"dumb-factory/internal/repoid"
 )
 
 var ErrInconsistent = errors.New("inconsistent GitHub result")
@@ -365,7 +366,8 @@ func checkHistoryOrder[T any](items []T, what string, key func(T) []string, crea
 }
 
 func (c *Client) FetchPRHistory(ctx context.Context, repo string, number int, wantHead string) (PRHistory, error) {
-	if err := validateRepo(repo); err != nil {
+	owner, name, err := repoid.ParsePath(repo)
+	if err != nil {
 		return PRHistory{}, fmt.Errorf("fetch PR history: %w", err)
 	}
 	if number <= 0 {
@@ -374,7 +376,6 @@ func (c *Client) FetchPRHistory(ctx context.Context, repo string, number int, wa
 	if !git.IsCommitID(wantHead) {
 		return PRHistory{}, fmt.Errorf("fetch PR history: invalid expected head %q", wantHead)
 	}
-	owner, name, _ := strings.Cut(repo, "/")
 	r := &historyRead{c: c, owner: owner, name: name, repo: repo, number: number, want: wantHead}
 
 	rawComments, err := r.pages(ctx, historyCommentsQuery, "comments", func(p *historyPRNode) *historyConn { return p.Comments }, historyMaxComments)
