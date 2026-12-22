@@ -70,14 +70,19 @@ func TestEditAttemptScope(t *testing.T) {
 
 func TestEditAttemptRejectsInvalidSchema(t *testing.T) {
 	for name, raw := range map[string]string{
-		"incomplete":       strings.Replace(editResult, `"prTitle":null,`, "", 1),
-		"missing files":    strings.Replace(editResult, `"files":["main.go"],`, "", 1),
-		"wrong item type":  strings.Replace(editResult, `"main.go"`, "null", 1),
-		"wrong files type": strings.Replace(editResult, `["main.go"]`, "null", 1),
-		"unknown field":    strings.Replace(editResult, `"files"`, `"attempt":"other","files"`, 1),
-		"duplicate field":  strings.Replace(editResult, `"files"`, `"files":[],"files"`, 1),
-		"published PR":     strings.Replace(editResult, `"prUrl":null`, `"prUrl":"url"`, 1),
-		"review":           string(attemptApproval("ok")),
+		"incomplete":                strings.Replace(editResult, `"prTitle":null,`, "", 1),
+		"missing files":             strings.Replace(editResult, `"files":["main.go"],`, "", 1),
+		"wrong item type":           strings.Replace(editResult, `"main.go"`, "null", 1),
+		"wrong files type":          strings.Replace(editResult, `["main.go"]`, "null", 1),
+		"unknown field":             strings.Replace(editResult, `"files"`, `"attempt":"other","files"`, 1),
+		"duplicate field":           strings.Replace(editResult, `"files"`, `"files":[],"files"`, 1),
+		"published PR":              strings.Replace(editResult, `"prUrl":null`, `"prUrl":"url"`, 1),
+		"success with null branch":  strings.Replace(editResult, `"work/issue-1"`, "null", 1),
+		"success with empty branch": strings.Replace(editResult, `"work/issue-1"`, `""`, 1),
+		"success without files":     strings.Replace(editResult, `["main.go"]`, "[]", 1),
+		"failure with files":        strings.Replace(editResult, `"success"`, `"failed"`, 1),
+		"empty file path":           strings.Replace(editResult, `"main.go"`, `""`, 1),
+		"review":                    string(attemptApproval("ok")),
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, endpoint := openEditAttempt(t, attemptRoot(t))
@@ -95,9 +100,14 @@ func TestEditAttemptRejectsInvalidSchema(t *testing.T) {
 }
 
 func TestEditAttemptMissing(t *testing.T) {
-	a, _ := openEditAttempt(t, attemptRoot(t))
+	root := attemptRoot(t)
+	a, _ := openEditAttempt(t, root)
 	if got, err := a.Consume(); !errors.Is(err, os.ErrNotExist) || got.Coder != nil {
 		t.Fatalf("expected missing result, got %+v, %v", got, err)
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("expected an empty attempt root after consumption, got %v, %v", entries, err)
 	}
 }
 
