@@ -118,8 +118,8 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `hold_failed_issues` | No | `false` | Exclude failed issues from automatic discovery until process restart. Always enforced for public and internal tasks. |
 | `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks, and failure backoffs. Setup accepts 1 through 9,223,372,036 or a blank for the default. In `config.json`, omitted or nonpositive values use the default. Both normal startup and `resume` reject values above 9,223,372,036 in `config.json`. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
-| `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
-| `slots` | No | `1` | Number of issues processed concurrently, from `1` through `64`. Omitted or nonpositive values default to `1`. A value above `64` stops startup with exit code `1` unless a valid `--slots` overrides it for this run. With one slot, coder and reviewer `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
+| `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private headless coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
+| `slots` | No | `1` | Number of issues processed concurrently, from `1` through `64`. Omitted or nonpositive values default to `1`. A value above `64` stops startup with exit code `1` unless a valid `--slots` overrides it for this run. With one slot, headless harness `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
@@ -167,13 +167,26 @@ Existing configs with `"coder": "claude"` keep working without migration: the st
 | `binary` | `coder`, `reviewer` | from `provider` | Optional executable name or path override. When omitted, `claude` → `claude`, `antigravity`/`agy` → `agy`, `codex` → `codex`. An explicit `binary` (e.g. `/custom/bin/agy`) always wins, while `provider` still selects CLI flags. |
 | `model` | `coder`, `reviewer` | `""` | Optional model passed to the harness CLI. |
 | `effort` | `coder`, `reviewer` | `""` | Optional reasoning effort passed to the harness CLI. |
-| `transport` | `reviewer` | `headless` | Set to `acp` for Antigravity review. Other reviewer providers and the coder reject ACP. |
+| `transport` | `coder`, `reviewer` | `headless` | Each role selects its own transport. Only Antigravity accepts `acp`. Unsupported selections fail configuration validation before dispatch. |
 | `skill` | headless `reviewer` | `.agents/skills/review-pr/SKILL.md` | Relative path inside the target repo to the review skill file. Empty falls back to the default. The coder uses the top-level `workflow_skill` (implementation and review fixes) and `archive_skill` (Milestone archive) instead. |
 | `max_rounds` | `reviewer` | `3` | Maximum review/fix rounds before escalating to a human. Values `<= 0` fall back to `3`. |
 
 The `coder` provider is used for issue implementation, review fixes, conflict fixes and Milestone archive runs. An unknown provider fails before any process starts. See the [coder adapters](./architecture.md#coder-harness-adapters) and [reviewer adapters](./architecture.md#reviewer-interface--harness-adapters) for headless invocations and output handling.
 
 For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medium"}` runs Codex with `--model gpt-5.4 -c model_reasoning_effort="medium"`. The same options apply independently to a Codex reviewer. Omit either value to leave that option to the CLI. The factory leaves the global Codex configuration unchanged.
+
+#### Opt-in Antigravity ACP coding
+
+In an existing configuration, these role settings select ACP for issue coding and ordinary review fixes, including an authorized resumed fix. The Claude reviewer runs in its own headless process.
+
+```json
+{
+  "coder": { "provider": "agy", "transport": "acp" },
+  "reviewer": { "provider": "claude", "transport": "headless", "max_rounds": 2 }
+}
+```
+
+The authenticated `agy` executable must support `acp --sandbox --include-default-customizations=false`, ACP version 1, the factory's stdio MCP tool and verifiable `accept-edits`, model and effort settings. Omitted model and effort use the values the harness reports. Qualify the installed version on a disposable issue before opting in. Legacy `"coder": "agy"` and objects without `transport` select headless. Milestone archives, conflict repairs and fixes for failed CI checks use the headless coder. [Coder trial](operations.md#qualify-an-installed-acp-coder) · [Recovery and rollback](operations.md#acp-coder-recovery-and-rollback)
 
 #### Opt-in Antigravity ACP review
 
@@ -289,10 +302,10 @@ All commands run in the target repository clone.
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams the coder's and reviewer's `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain:
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain:
 - Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `issue_label`, `log_dir`, `once`, `debug`).
 - Issue filtering & blocking reasons (`skipping blocked issue`, `blocked_by=[5]`, `source=body` / `graphql`).
-- Periodic `coder still running` heartbeats every 30 seconds while the coder executes.
+- Periodic `coder still running` heartbeats every 30 seconds while the headless coder executes.
 - Completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
 
 ### Per-run transcript logs
@@ -306,13 +319,13 @@ Only a bounded stdout prefix (16 MiB, used for structured parsing) and stderr ta
 
 ### Provider quota pauses
 
-When the configured harness reports a verified usage limit, `dumb-factory` pauses that provider for the whole process instead of retrying. The pause is shared by every slot and role (implementation, review, fix, conflict repair and archive) and never switches to another provider or credential. Only confirmed failures count: model text or a throttled GitHub call that merely mentions a rate limit is ignored. Headless Claude recognizes verified usage limits. The ACP reviewer also recognizes an explicit Google RPC quota violation in the correlated prompt error. Headless Antigravity and Codex use the ordinary error path.
+When the configured harness reports a verified usage limit, `dumb-factory` pauses that provider for the whole process. The pause is shared by every slot and role (implementation, review, fix, conflict repair and archive) and never switches to another provider or credential. Only confirmed failures count: model text or a throttled GitHub call that merely mentions a rate limit is ignored. Headless Claude recognizes verified usage limits. Both Antigravity ACP roles recognize an explicit Google RPC quota violation in the correlated prompt error. Headless Antigravity and Codex use the ordinary error path.
 
 **Continuous mode.**
 - Each pause event is one log line, `harness quota pause`, with `event`, `provider`, `role`, `reason`, `observed_at` (UTC), and `next_attempt` and `reset_at` when known. `event` is `paused`, `deadline_extended` (a later reset moved the deadline), `probe` (one waiting call was admitted to test recovery) or `recovered` (the probe succeeded). Two slots on the same quota window produce one `paused` line.
 - The deadline is the provider's reported reset. Without a credible reset the factory retries after 5 minutes, doubling to a cap of 1 hour.
 - At the deadline exactly one call probes. Other callers keep waiting. A failed probe extends the pause, and a successful one releases all waiters on the same provider.
-- Implementation workers keep their slot, issue claim, branch and worktree with any uncommitted edits. After the pause they recheck that the issue is still open and unclaimed, then continue with an instruction to inspect the existing work first. Review and fix rounds and conflict repairs resume without spending a round or repair. Archive work rechecks the milestone before resuming.
+- Headless implementation workers keep their slot, issue claim, branch and worktree with any uncommitted edits. After the pause they recheck that the issue is still open and unclaimed, then continue with an instruction to inspect the existing work first. An interrupted ACP implementation ends its session and retains dirty work for inspection. Review and fix rounds and conflict repairs can resume without spending a round or repair. Archive work rechecks the milestone before resuming.
 - New dispatch and idle reconciliation stop while the coder provider is paused (`dispatch paused: coder provider quota`, then `dispatch resumed after quota pause`). PR merge monitoring continues.
 - `Ctrl+C` or `SIGTERM` ends every wait promptly and runs the normal cleanup without another harness call.
 - The pause lives in memory. Restarting `dumb-factory` loses the timer, so the next call simply tests the provider again.
@@ -328,4 +341,4 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 - **`403 Resource not accessible by personal access token` on `gh issue list`**: add `Issues: Read and write` to your GitHub PAT.
 - **`read skill file ...: no such file or directory`**: check `workflow_skill` in `config.json` matches the repo path (e.g. `.agents/skills/implement-issue/SKILL.md`) and that `dumb-factory` is launched inside the target git repository.
 - **`no workable open issues`**: run with `--debug` to see why each open issue was skipped (`type:feature`, missing `issue_label`, or `Blocked by #NNN`).
-- **Coder timed out or failed**: inspect the `log_file` path printed in the error line for the full `stderr` and `stdout` transcript.
+- For a headless coder timeout or failure, inspect the transcript at `log_file`. For an ACP coder, check the attempt and failure phase in the [run history](operations.md#acp-coder-recovery-and-rollback).

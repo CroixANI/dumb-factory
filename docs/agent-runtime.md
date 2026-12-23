@@ -1,6 +1,6 @@
 # Agent runtime direction
 
-This is a migration plan. See [architecture](architecture.md) for shipped behavior and the [roadmap](roadmap.md) for release order.
+The factory supports headless agents and per-role Antigravity ACP sessions. See [architecture](architecture.md) for the delivery lifecycle and the [roadmap](roadmap.md) for release order.
 
 ## Ownership
 
@@ -11,6 +11,21 @@ This is a migration plan. See [architecture](architecture.md) for shipped behavi
 | How does a result arrive? | A configured result channel provides a typed candidate. The host checks completion, schema and current revision before acting. |
 | How much did it cost? | The existing telemetry writer consumes normalized observations with source and coverage. |
 | Can a change merge? | Existing host checks and human merge authority remain in force. |
+
+## ACP coder turns
+
+One issue worker owns at most one live coder session. It launches the trusted Antigravity CLI in the verified worktree with its sandbox enabled, negotiates ACP version 1 and confirms `accept-edits`, model and effort before prompting. The factory checks permission callbacks. Native operations performed inside the harness depend on the installed harness and its sandbox.
+
+| Permission request | Decision during an active coder turn |
+| --- | --- |
+| Read or write a file | Allow once for a recognized read or edit tool targeting one unambiguous worktree path. An existing target must be a regular, single-link file. A write can create a file. |
+| Traverse a symlink, escape the checkout, or access Git metadata or protected files | Deny, including `.git`, `.ssh`, `.env*`, `*.pem` and `*.key` components. |
+| Run a command, request a persistent grant or use another session's authority | Deny. A permission failure stops the turn. |
+| Call `submit_result` | Allow one submission bound to this turn's attempt ID. The host requires a matching validated result, completed tool call and successful `end_turn`. |
+
+At turn end the edit grant expires and the host removes the attempt state. A missing, duplicate, stale or invalid result, or a failure after submission, blocks the commit. For a successful edit result the host verifies the branch, base head, index and exact file list before committing. Delivery owns the push, PR, comments and Ready transition.
+
+During review the coder stays idle with no active edit grant. A fix needs the same run, issue, worktree, branch, expected clean head and settings, plus readback of the reviewed head and exact unedited comment. A matching session receives a fresh attempt ID. If the identity changes, delivery closes the session. It also closes the session before merge monitoring, worktree release or slot reuse. [Recovery after interruption](operations.md#acp-coder-recovery-and-rollback)
 
 ## Verified ACP inspection
 
@@ -28,7 +43,7 @@ For approval the host matches completed tool output against each full per-file t
 ## Migration
 
 1. **Review first.** [Antigravity ACP](../openspec/changes/archive/2026-12-22-antigravity-acp/proposal.md) lets the agent inspect a pinned checkout on demand. [Per-attempt MCP](../openspec/changes/archive/2026-12-22-ephemeral-stdio-mcp/proposal.md) delivers the verdict. A larger pipe alone cannot guarantee complete review.
-2. **Coding next.** Exercise the same client with explicit edit permissions and submit_result. Compare fresh and continued sessions for fixes. Keep reviewer context independent. Do not offer a reviewer the coder's tools.
+2. **Issue coding.** Antigravity supports scoped edit turns and verified continuation across fixes. The offline CLI fixture exercises an independent headless reviewer, restart during a fix and failure after submission. [CLI fixture](../acp_coder_e2e_test.go) · [Installed harness qualification procedure](operations.md#qualify-an-installed-acp-coder)
 3. **Second protocol.** Use Codex App Server over stdio. Compare its turn, item, interrupt and usage semantics with ACP before extracting a common interface. Require an adapter compatibility test for each supported version.
 4. **Claude.** Test session hooks and scoped MCP in trusted worktrees. Require reliable unattended prompts, cancellation, permissions and completion without terminal scraping or a required shared daemon. Keep the existing transport if these conditions fail.
 

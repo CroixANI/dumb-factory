@@ -25,7 +25,9 @@ flowchart LR
     Pool --> Release["Idle Feature and Milestone reconciliation"]
     Release --> Delivery
     Delivery --> Git["Git and disposable worktrees"]
-    Delivery --> Agents["Coder and optional reviewer CLIs"]
+    Delivery -->|"Issue implementation and review fixes"| Coder["Headless coder or issue-scoped Antigravity ACP session"]
+    Delivery -->|"Independent review"| Reviewer["Headless reviewer or read-only Antigravity ACP session"]
+    Delivery -->|"Archive and repairs"| Headless["Headless coder invocation"]
     Pool --> GH["GitHub via gh"]
     Delivery --> GH
     Release --> GH
@@ -55,8 +57,16 @@ sequenceDiagram
     S->>S: Reserve the issue and slot
     S->>D: Dispatch the worker
     D->>D: Prepare an isolated worktree
-    D->>C: Run the issue workflow skill
-    C-->>D: Return the assigned branch and edit list
+    alt Headless coder (default)
+        D->>C: Run the issue workflow skill
+        C-->>D: Return the assigned branch and edit list
+    else Antigravity ACP coder
+        D->>C: Verify edit settings and prompt in the issue worktree
+        C->>M: Call submit_result for this attempt
+        C-->>D: Report tool completion and end_turn
+        D->>D: Revoke turn authority and validate submission
+        Note over C: Idle while the independent reviewer runs
+    end
     D->>D: Verify the checkout and commit the exact edits
     D->>D: Pass the publication conflict gate
     D->>G: Push the gated head and create the PR
@@ -85,7 +95,8 @@ sequenceDiagram
             D->>G: Recheck the reviewed head
             D->>G: Post the review comment
             alt Changes requested and another round remains
-                D->>C: Fix the findings
+                D->>D: Verify the head and review comment before an ACP fix
+                D->>C: Run fix (verified ACP session gets a new attempt)
                 D->>G: Push the verified fix commit
             else Changes requested at the round limit
                 D->>G: Escalate if the Draft is eligible
@@ -107,6 +118,7 @@ sequenceDiagram
         end
     end
     opt Review disabled or Ready accepted for the reviewed head
+        D->>C: Close any retained ACP session
         D->>G: Monitor until merge or closure
     end
     D->>D: Release the worktree
@@ -123,7 +135,7 @@ The optional reviewer gates promotion from Draft to Ready. Review is off by defa
 
 ### Agent Configuration (`coder` / `reviewer`)
 
-Configure both roles in the factory's `config.json`. Set `reviewer.provider` or `reviewer.binary` to enable review. The default review budget is three rounds. The coder uses `workflow_skill` for issue work and `archive_skill` for archive work. The headless reviewer uses `reviewer.skill`. ACP uses review instructions compiled into the factory. The two roles can use different providers. See the [configuration reference](tool-setup.md#nested-coder-and-reviewer-configuration) and [config implementation](../internal/config/config.go).
+Configure both roles in the factory's `config.json`. Set `reviewer.provider` or `reviewer.binary` to enable review. The default review budget is three rounds. The coder uses `workflow_skill` for issue work and `archive_skill` for archive work. The headless reviewer uses `reviewer.skill`. The ACP reviewer uses review instructions compiled into the factory. The two roles can use different providers and transports. See the [configuration reference](tool-setup.md#nested-coder-and-reviewer-configuration) and [config implementation](../internal/config/config.go).
 
 Omit `model` or `effort` to use the installed CLI's settings for that option. The factory forwards explicit values. Check that the selected CLI and account accept them in headless mode. T3 Code coder and reviewer selections apply to T3 sessions. Set the factory roles independently in `config.json`. See the [harness config spec](../openspec/specs/agent-harness-config/spec.md).
 
@@ -135,7 +147,7 @@ Use this guidance when you choose explicit settings. The entries are examples fr
 |---|---|---|---|
 | Routine issue work | `coder` | `codex` / `gpt-5.4` / `medium` | Start with a setting that passes the repository checks on a representative small issue. [Codex configuration example](tool-setup.md#nested-coder-and-reviewer-configuration) |
 | Work across several components | `coder` | `claude` / `sonnet` / `high` | Try higher effort when the task needs more analysis. Check elapsed time and the resulting diff before using it for a full queue. [Claude configuration example](tool-setup.md#nested-coder-and-reviewer-configuration) |
-| Independent PR review | `reviewer` | `claude` / `sonnet` / `medium` | Test the reviewer on a PR with a known defect. Use the role's own settings and round budget. [Repository worker example](roadmap.md#running-the-release) |
+| Independent PR review | `reviewer` | `claude` / `sonnet` / `medium` | Test the reviewer on a PR with a known defect. Use the role's own settings and round budget. [Mixed-role configuration example](tool-setup.md#example-antigravity-coder-with-claude-reviewer) |
 | Antigravity in either role | `coder` or `reviewer` | `antigravity` / `gemini-4-neon` / `high` | Verify the role's headless result. For review, test with a representative diff and referenced specs. [Antigravity configuration examples](tool-setup.md#nested-coder-and-reviewer-configuration) |
 
 The coder settings also apply to review fixes, conflict repairs and archive runs. Check the effective settings in the startup log before dispatch. Compare task duration, reported usage, review rounds and manual interventions when you change settings. See [coder role support](../openspec/specs/multi-harness-coder/spec.md) and [reviewer role support](../openspec/specs/automated-pr-review/spec.md).
@@ -147,7 +159,8 @@ The coder works locally. It applies changes on the assigned branch, runs checks 
 | Provider | Default binary | Write mode | Explicit model and effort |
 |---|---|---|---|
 | `claude` | `claude` | Print mode with `acceptEdits` and an allowed-tools list | `--model`, `--effort` |
-| `antigravity` (alias `agy`) | `agy` | `--mode accept-edits --sandbox` | `--model`, `--effort` |
+| Antigravity headless (default) | `agy` | `--mode accept-edits --sandbox` | `--model`, `--effort` |
+| Antigravity ACP (opt-in) | `agy` | `acp --sandbox --include-default-customizations=false` with verified `accept-edits` | ACP session settings |
 | `codex` | `codex` | `codex exec -s workspace-write --ephemeral` | `--model`, `-c model_reasoning_effort="<level>"` |
 
 #### Antigravity prompt transport
@@ -160,7 +173,7 @@ After creating a PR, delivery attaches `agent:<provider>` and any explicit `mode
 
 ### `Reviewer` Interface & Harness Adapters
 
-`Reviewer.Review` returns `verdict`, `summary` and `comments`. The runner accepts `approve` or `request_changes`. Each finding has a file, line, severity and comment. A blocking finding invalidates approval. Review runs have a 15-minute timeout. Coder runs have a 30-minute timeout. Each invocation has a transcript. See [reviewer adapter code](../internal/runner/reviewer.go).
+`Reviewer.Review` returns `verdict`, `summary` and `comments`. The runner accepts `approve` or `request_changes`. Each finding has a file, line, severity and comment. A blocking finding invalidates approval. Headless reviewers have a 15-minute timeout and headless coders have a 30-minute timeout. Each headless invocation has a transcript. ACP bounds each handshake and turn to 30 minutes and records sanitized attempt data. See [reviewer adapter code](../internal/runner/reviewer.go).
 
 | Provider | Read-only invocation without optional settings | Structured result |
 |---|---|---|
@@ -313,7 +326,7 @@ Open PRs can claim issues through closing references, closing keywords or an `is
 | [`internal/scheduling`](../internal/scheduling/issues.go) | Rank candidates and decide eligibility from values supplied by the scheduler. |
 | [`internal/delivery`](../internal/delivery) | Run issue, archive and resume workflows. Own PR reservations, publication, review, repair and monitoring. |
 | [`internal/git`](../internal/git) and [`internal/github`](../internal/github) | Verify and execute Git and GitHub operations through host commands. |
-| [`internal/runner`](../internal/runner) and [`internal/hostcmd`](../internal/hostcmd) | Adapt headless CLIs and manage subprocess deadlines, output and cancellation. Runner owns provider quota classification and pause coordination. |
+| [`internal/runner`](../internal/runner) and [`internal/hostcmd`](../internal/hostcmd) | Adapt headless CLIs and Antigravity ACP sessions and manage subprocess deadlines, output and cancellation. Runner owns provider quota classification and pause coordination. |
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
 | [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
 | [`internal/dashboard`](../internal/dashboard) | Render offline and live views from store snapshots. |
@@ -364,11 +377,11 @@ Install Git, authenticated `gh`, and the agent harnesses for the configured role
 
 ### From GitHub & the Target Repository
 
-Set up the workflow skill, issue labels and dependency links. Add the reviewer skill if you enable review. Add the archive skill and OpenSpec references if you enable archive automation. See [repository setup](repo-setup.md).
+Set up the workflow skill, issue labels and dependency links. Add the reviewer skill if you enable headless review. Add the archive skill and OpenSpec references if you enable archive automation. See [repository setup](repo-setup.md).
 
 ### Provider Quota Pause
 
-Headless Claude and the Antigravity ACP reviewer recognize verified quota failures. Headless Antigravity and Codex use ordinary harness error handling. Continuous mode shares the pause across slots and roles on that provider. The pause uses a reset time or bounded backoff. At expiry one caller probes recovery. A restart clears the pause. In `--once` the provider stays exhausted for the batch. See [quota detector](../internal/runner/quota.go) and [quota operations](tool-setup.md#provider-quota-pauses).
+Headless Claude and both Antigravity ACP roles recognize verified quota failures. Headless Antigravity and Codex use ordinary harness error handling. Continuous mode shares the pause across slots and roles on that provider. The pause uses a reset time or bounded backoff. At expiry one caller probes recovery. A restart clears the pause. In `--once` the provider stays exhausted for the batch. See [quota detector](../internal/runner/quota.go) and [quota operations](tool-setup.md#provider-quota-pauses).
 
 A waiting slot keeps its current work and review round. Active PR monitoring can continue. After a wait, issue and archive steps recheck eligibility. Review, fix and published conflict repair recheck the PR and expected head. Explicit resume rechecks its authorization and checkout before retrying the interrupted step. See [two-slot recovery tests](../internal/delivery/quota_recovery_test.go) and [resume step code](../internal/delivery/resume_step.go).
 
