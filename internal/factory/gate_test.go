@@ -180,7 +180,10 @@ func TestPoolRecordsMergedReopenCounts(t *testing.T) {
 		}
 		return issues, err
 	}
-	waitDone(t, runPool(context.Background(), t, p))
+	res := p.Run(context.Background())
+	if !res.Failed || res.Report == nil || res.Report.Dispatched != 2 || res.Report.Succeeded != 1 || res.Report.Failed != 1 {
+		t.Fatalf("mixed single batch: failed = %v, report = %+v", res.Failed, res.Report)
+	}
 	if len(p.Merged) != 1 || p.Merged[1] != 10 {
 		t.Errorf("merged = %v, want only #1 with reopen count 10", p.Merged)
 	}
