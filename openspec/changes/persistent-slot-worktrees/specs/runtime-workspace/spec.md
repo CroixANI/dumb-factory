@@ -37,16 +37,25 @@ The system SHALL prepare an isolated, clean, detached `git worktree` at a pinned
 - **THEN** it runs `git worktree prune` on the target repository to clear stale administrative metadata left by previously crashed processes
 
 ### Requirement: Automatic worktree cleanup
-The system SHALL release the slot and remove ephemeral issue worktrees whenever processing for that issue finishes, fails, times out, or is canceled.
+Except for retained edits and unresolved recovery workspaces, the system SHALL release the slot and remove ephemeral issue worktrees whenever processing for that issue finishes, fails, times out, or is canceled.
 
 #### Scenario: Cleanup after PR merge or close
-- **WHEN** in ephemeral mode, waiting for an issue's PR completes with `merged` or `closed`
+- **WHEN** in ephemeral mode with no retained or unresolved work, waiting for an issue's PR completes with `merged` or `closed`
 - **THEN** the system forcefully removes `<runtimeDir>/worktrees/issue-<N>` via `git worktree remove --force` (and prunes metadata if needed) before releasing the slot
 
 #### Scenario: Cleanup after coder failure, timeout, or cancellation
-- **WHEN** in ephemeral mode, the coder subprocess fails, returns `status=failed`, times out, or is canceled by shutdown signal
+- **WHEN** in ephemeral mode with no retained or unresolved work, the coder subprocess fails, returns `status=failed`, times out, or is canceled by shutdown signal
 - **THEN** the system removes `<runtimeDir>/worktrees/issue-<N>` automatically while preserving the per-run transcript log file in `log_dir`
 
 #### Scenario: Persistent cleanup preserves telemetry
 - **WHEN** a persistent task finishes, fails or is canceled
 - **THEN** the factory releases the slot, retains its worktree for cleaning before reuse and preserves the run history outside the worktree
+
+#### Scenario: Shutdown recovery takes precedence over reuse
+- **WHEN** a slot has pending recovery data or ownership of leftover work cannot be established after restart
+- **THEN** the factory refuses reuse before reset, clean, removal or recreation and reports the protected path
+
+#### Scenario: Unresolved results survive cleanup
+- **WHEN** an issue or archive workspace contains unresolved work or its preservation cannot be confirmed
+- **THEN** slot cleanup, runtime removal and later reuse leave that workspace intact until recovery is confirmed
+- **AND** startup records unclassified checkouts before pruning Git metadata, and clearing writer quarantine or requeueing work does not authorize workspace deletion

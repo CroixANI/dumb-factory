@@ -29,6 +29,7 @@ Cold checkout creation discards build and dependency caches between issues. The 
   1. Use `resolveBaseCommitLocked` under the worktree manager mutex. It fetches and verifies `origin/main`, with a local `HEAD` fallback only after a failed fetch with no local `origin/main`. Use the resolved SHA for the remaining steps.
   2. Create a new slot with `git worktree add --detach <slotPath> <baseSHA>` when the path is available.
   3. Before resetting or recreating a slot, verify that any existing checkout or registration at that path belongs to this manager's persistent slots in the current clone. Refuse foreign or unproven ownership and honor the manager's protection for active or retained branch worktrees.
+     Honor the 0.0.11 shutdown recovery records before any destructive operation. Refuse unresolved or unclassified checkouts even after restart.
   4. For a verified slot being reused:
      - Best-effort abort leftover states (`git rebase --abort`, `git merge --abort`, `git cherry-pick --abort`).
      - `git -C <slotPath> checkout --detach --force <baseSHA>`
