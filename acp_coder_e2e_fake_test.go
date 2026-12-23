@@ -150,7 +150,7 @@ func submitACPE2E(t *testing.T, server acp.MCPServer, payload e2eJSON) {
 	}
 	cmd := exec.Command(server.Command, append([]string{"-test.run=^TestHelperProcessRun$", "--"}, server.Args...)...)
 	cmd.Stdin = bytes.NewReader(append(request, '\n'))
-	raw, err := cmd.CombinedOutput()
+	raw, err := cmd.Output()
 	var response struct{ Result *struct{ IsError bool } }
 	if err != nil || json.Unmarshal(raw, &response) != nil || response.Result == nil || response.Result.IsError {
 		t.Fatalf("submit_result: %s (%v)", raw, err)
