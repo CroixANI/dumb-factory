@@ -201,6 +201,7 @@ func TestReviewEscalationClassesFailClosed(t *testing.T) {
 		fixIncomplete: store.ReviewEscalationTechnical, wrongFixBranch: store.ReviewEscalationTechnical,
 		pushFailed: store.ReviewEscalationTechnical, headUnverified: store.ReviewEscalationTechnical,
 		conflictCheckFailed: store.ReviewEscalationTechnical, conflictRepairFailed: store.ReviewEscalationTechnical,
+		conflictMergeFailed: store.ReviewEscalationTechnical,
 		conflictDraftFailed: store.ReviewEscalationTechnical, conflictPushFailed: store.ReviewEscalationTechnical,
 
 		prWriteBlocked: store.ReviewEscalationHandoff, conflictIneligible: store.ReviewEscalationHandoff,

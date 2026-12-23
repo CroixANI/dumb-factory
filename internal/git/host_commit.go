@@ -153,34 +153,13 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 	if err = s.verifyBase(ctx); err != nil {
 		return err
 	}
-	var trailer string
-	switch s.provider {
-	case config.ProviderCodex:
-		trailer = "Co-Authored-By: Codex <noreply@openai.com>"
-	case config.ProviderClaude:
-		trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
-	case config.ProviderAntigravity:
-		trailer = "Co-Authored-By: Antigravity <noreply@google.com>"
-	default:
-		return errors.New("unknown edit provider")
+	trailer, err := providerTrailer(s.provider)
+	if err != nil {
+		return err
 	}
-	if len(files) == 0 || len(files) > 512 {
-		return errors.New("invalid edit file count")
-	}
-	wanted := make(map[string]bool, len(files))
-	for _, name := range files {
-		if !fs.ValidPath(name) || name == "." || strings.TrimSpace(name) != name || strings.ContainsAny(name, "\\\r\n\x00") || !filepath.IsLocal(name) || wanted[name] {
-			return errors.New("invalid edit path")
-		}
-		for _, part := range strings.Split(name, "/") {
-			if ProtectedEditComponent(part) {
-				return errors.New("protected edit path")
-			}
-		}
-		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) && (err != nil || !info.Mode().IsRegular()) {
-			return errors.New("expected regular file or deletion")
-		}
-		wanted[name] = true
+	wanted, err := editPaths(dir, files)
+	if err != nil {
+		return err
 	}
 	paths, err := run("ls-files", "-z", "--modified", "--others", "--exclude-standard", "--deduplicate")
 	if err != nil {
@@ -216,6 +195,43 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 	return err
 }
 
+func providerTrailer(provider string) (string, error) {
+	var trailer string
+	switch provider {
+	case config.ProviderCodex:
+		trailer = "Co-Authored-By: Codex <noreply@openai.com>"
+	case config.ProviderClaude:
+		trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
+	case config.ProviderAntigravity:
+		trailer = "Co-Authored-By: Antigravity <noreply@google.com>"
+	default:
+		return "", errors.New("unknown edit provider")
+	}
+	return trailer, nil
+}
+
+func editPaths(dir string, files []string) (map[string]bool, error) {
+	if len(files) == 0 || len(files) > 512 {
+		return nil, errors.New("invalid edit file count")
+	}
+	wanted := make(map[string]bool, len(files))
+	for _, name := range files {
+		if !fs.ValidPath(name) || name == "." || strings.TrimSpace(name) != name || strings.ContainsAny(name, "\\\r\n\x00") || !filepath.IsLocal(name) || wanted[name] {
+			return nil, errors.New("invalid edit path")
+		}
+		for _, part := range strings.Split(name, "/") {
+			if ProtectedEditComponent(part) {
+				return nil, errors.New("protected edit path")
+			}
+		}
+		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) && (err != nil || !info.Mode().IsRegular()) {
+			return nil, errors.New("expected regular file or deletion")
+		}
+		wanted[name] = true
+	}
+	return wanted, nil
+}
+
 func ProtectedEditComponent(part string) bool {
 	part = strings.ToLower(part)
 	return part == ".git" || strings.HasPrefix(part, ".env") || part == ".ssh" || strings.HasSuffix(part, ".pem") || strings.HasSuffix(part, ".key")
@@ -238,8 +254,11 @@ func matchEdits(raw string, wanted map[string]bool) error {
 
 func (m *WorktreeManager) checkEditDir(ctx context.Context, dir, private string) error {
 	actual, err := m.gitIn(ctx, dir, "rev-parse", "--absolute-git-dir")
-	if err != nil || !sameFile(actual, private) {
-		return errors.New("edit checkout registration changed")
+	if err != nil {
+		return err
+	}
+	if !sameFile(actual, private) {
+		return fmt.Errorf("%w: edit checkout registration changed", ErrUnsafeResolution)
 	}
 	return nil
 }
@@ -267,7 +286,10 @@ func (m *WorktreeManager) releaseEditsLocked(ctx context.Context, dir string) er
 
 func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {
 	hooks, err := m.runGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
-	if err != nil || !filepath.IsAbs(hooks) {
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(hooks) {
 		return errors.New("cannot establish Git hooks directory")
 	}
 	if rel, err := filepath.Rel(dir, hooks); err == nil && filepath.IsLocal(rel) {

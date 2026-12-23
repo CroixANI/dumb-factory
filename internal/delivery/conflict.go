@@ -23,6 +23,7 @@ const (
 const (
 	conflictCheckFailed      escalationReason = "mergeability against main could not be verified"
 	conflictRepairsExhausted escalationReason = "merge conflicts with main remain after the automated repair limit"
+	conflictMergeFailed      escalationReason = "dumb-factory could not prepare or commit the local merge with main"
 	conflictRepairFailed     escalationReason = "the coder could not resolve merge conflicts with main"
 	conflictAmbiguous        escalationReason = "the conflict resolution needs human judgment"
 	conflictUnsafe           escalationReason = "the branch or pull request changed outside dumb-factory, so conflicts with main need a human"
@@ -67,6 +68,12 @@ func (g gateResult) String() string {
 	return fmt.Sprintf("gateResult(%d)", int(g))
 }
 
+type conflictMerge interface {
+	AbortUntouched() error
+	Validate(context.Context) error
+	Commit(context.Context) (string, error)
+}
+
 type conflictRepairer struct {
 	newCICoder func(int) runner.Coder
 	*prRepairState
@@ -93,6 +100,7 @@ type conflictRepairer struct {
 	deferPush          bool
 	onPush             repairPushHook
 
+	beginMerge       func(context.Context, string, git.MergeCheck) (conflictMerge, error)
 	refreshMain      func(ctx context.Context) (string, error)
 	check            func(ctx context.Context, workDir, base, headRef string) (git.MergeCheck, error)
 	verifyCheckout   func(ctx context.Context, workDir, repo, branch string) (git.VerifiedCheckout, error)
@@ -320,9 +328,18 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	logger := r.log().With("repair_attempt", attempt, "max_repairs", r.budget())
 	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, attempt, r.budget())
 	logger.Info("running coder to integrate origin/main", "branch", r.branch, "base", mc.BaseSHA)
-	resp, res := r.runCoder(ctx, logger, mc, prompt, attempt)
+	resp, merge, res := r.runCoder(ctx, logger, mc, prompt, attempt)
 	if res != gateRepaired {
 		return res
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			r.abortUntouched(logger, merge)
+		}
+	}()
+	if resp == nil {
+		return r.fail(conflictRepairFailed)
 	}
 	logger.Info("conflict repair coder finished", "status", resp.Status, "branch", deref(resp.Branch),
 		"cost_usd", resp.CostUSD, "log_file", resp.LogFile, "summary", resp.Summary)
@@ -336,8 +353,19 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	if ctx.Err() != nil {
 		return gateCanceled
 	}
+	if deref(resp.Branch) != r.branch || resp.PRUrl != nil {
+		return r.fail(conflictRepairFailed)
+	}
+	ready = true
+	committed, err := merge.Commit(ctx)
+	if err != nil {
+		return r.mergeFailure(ctx, err)
+	}
 	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
 	if err != nil {
+		return r.mergeFailure(ctx, err)
+	}
+	if co.HeadSHA != committed {
 		if ctx.Err() != nil {
 			return gateCanceled
 		}
@@ -369,6 +397,17 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 		return gateRepaired
 	}
 	return r.pushResolution(ctx, logger, mc.HeadSHA, co.HeadSHA)
+}
+
+func (r *conflictRepairer) mergeFailure(ctx context.Context, err error) gateResult {
+	if ctx.Err() != nil {
+		return gateCanceled
+	}
+	r.log().Error("refusing local conflict merge", "err", err)
+	if errors.Is(err, git.ErrUnsafeResolution) {
+		return r.fail(conflictUnsafe)
+	}
+	return r.fail(conflictMergeFailed)
 }
 
 type repairPushHook func(ctx context.Context, previous, head string) func(ctx context.Context, pushed string, err error)
@@ -412,40 +451,73 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 	return gateRepaired
 }
 
-func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, gateResult) {
+func (r *conflictRepairer) abortUntouched(logger *slog.Logger, merge conflictMerge) {
+	if err := merge.AbortUntouched(); err != nil {
+		logger.Warn("could not safely abort conflict merge", "worktree", r.workDir, "err", err)
+	}
+}
+
+func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, conflictMerge, gateResult) {
+	var merge conflictMerge
+	handedOff := false
+	defer func() {
+		if merge != nil && !handedOff {
+			r.abortUntouched(logger, merge)
+		}
+	}()
 	attemptPrompt := prompt
 	resumed := false
 	for attempt := 1; ; attempt++ {
 		if ctx.Err() != nil {
-			return nil, gateCanceled
+			return nil, nil, gateCanceled
 		}
-		resp, err := r.newCoder(repairAttempt).Run(ctx, attemptPrompt, r.workDir)
+		var prepareErr error
+		prepare := func(ctx context.Context) error {
+			if merge == nil {
+				merge, prepareErr = r.beginMerge(ctx, r.provider, mc)
+			} else {
+				prepareErr = merge.Validate(ctx)
+			}
+			return prepareErr
+		}
+		coder := r.newCoder(repairAttempt)
+		var resp *runner.CoderResult
+		var err error
+		if gated, ok := coder.(gatedCoder); ok {
+			resp, err = gated.run(ctx, attemptPrompt, r.workDir, prepare)
+		} else if prepare(ctx) == nil {
+			resp, err = coder.Run(ctx, attemptPrompt, r.workDir)
+		}
+		if prepareErr != nil {
+			return nil, nil, r.mergeFailure(ctx, prepareErr)
+		}
 		skipped := errors.Is(err, errProviderPaused)
 		if !skipped {
 			r.repairs = repairAttempt
 		}
 		if err == nil {
-			return resp, gateRepaired
+			handedOff = true
+			return resp, merge, gateRepaired
 		}
 		if errors.Is(err, context.Canceled) {
-			return nil, gateCanceled
+			return nil, nil, gateCanceled
 		}
 		if !isQuotaPause(err) {
 			logger.Error("conflict repair coder run failed", "err", err)
-			return nil, r.fail(conflictRepairFailed)
+			return nil, nil, r.fail(conflictRepairFailed)
 		}
 		interrupted := !skipped
 		if r.waitProvider == nil {
 			logger.Warn("conflict repair stopped by provider quota; leaving the branch without escalation", "interrupted", interrupted)
-			return nil, gatePaused
+			return nil, nil, gatePaused
 		}
 		logger.Warn("conflict repair paused by provider quota; keeping worktree, partial merge and repair budget",
 			"provider", r.provider, "attempt", attempt, "interrupted", interrupted, "worktree", r.workDir)
 		if err := r.waitProvider(ctx, r.provider); err != nil || ctx.Err() != nil {
-			return nil, gateCanceled
+			return nil, nil, gateCanceled
 		}
 		if res := r.revalidateAfterPause(ctx, logger, mc); res != gateClean {
-			return nil, res
+			return nil, nil, res
 		}
 		resumed = resumed || interrupted
 		r.deferPush = true
@@ -559,6 +631,13 @@ func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, wo
 		subject:        subject,
 		workflowPrompt: workflowPrompt,
 		logger:         logger,
+		beginMerge: func(ctx context.Context, provider string, mc git.MergeCheck) (conflictMerge, error) {
+			merge, err := wm.BeginConflict(ctx, workDir, repo, branch, provider, mc)
+			if err != nil {
+				return nil, err
+			}
+			return merge, nil
+		},
 		refreshMain: func(ctx context.Context) (string, error) {
 			return wm.RefreshMain(ctx, workDir, logger)
 		},

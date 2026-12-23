@@ -2,6 +2,8 @@ package delivery
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,17 +24,21 @@ type pausingMergeCoder struct {
 func (c *pausingMergeCoder) Run(_ context.Context, prompt, dir string) (*runner.CoderResult, error) {
 	c.prompts = append(c.prompts, prompt)
 	if len(c.prompts) == 1 {
-		if _, err := gitFixtureErr(dir, "merge", "--no-ff", "--no-edit", "origin/main"); err == nil {
-			c.t.Fatal("expected a merge conflict")
+		if got := gitFixture(c.t, dir, "rev-parse", "MERGE_HEAD"); got != gitFixture(c.t, dir, "rev-parse", "origin/main") {
+			c.t.Fatal("missing host merge")
 		}
+		writeFixture(c.t, dir, fixtureTasks, "partial resolution\n")
 		return nil, quotaErr(time.Time{})
 	}
 	_, err := gitFixtureErr(dir, "rev-parse", "-q", "--verify", "MERGE_HEAD")
 	c.mergeInProgress = err == nil
+	partial, err := os.ReadFile(filepath.Join(dir, fixtureTasks))
+	if err != nil || string(partial) != "partial resolution\n" {
+		c.t.Fatal("lost partial resolution")
+	}
 	c.conflictKept = strings.Contains(gitFixture(c.t, dir, "diff", "--name-only", "--diff-filter=U"), fixtureTasks)
 	writeFixture(c.t, dir, fixtureTasks, c.resolved)
-	gitFixture(c.t, dir, "add", "-A")
-	gitFixture(c.t, dir, "commit", "-q", "--no-edit")
+
 	return &runner.CoderResult{Status: "success", Branch: strPtr(c.branch), Summary: "merged main"}, nil
 }
 
@@ -95,5 +101,51 @@ func TestRetainedRepairRefusesDivergedBranch(t *testing.T) {
 	}
 	if len(coder.prompts) != 1 || len(pushes) != 0 {
 		t.Fatalf("coder runs=%d pushes=%v", len(coder.prompts), pushes)
+	}
+}
+
+func TestConflictIndexChangedBeforeResume(t *testing.T) {
+	const branch = "feat/issue-70-x"
+	dir, _, _ := newAdjacentTaskRepo(t, branch)
+	coder := &pausingMergeCoder{t: t, branch: branch}
+	var pushes []string
+	r := pausedRealRepairer(t, dir, branch, coder, &pushes)
+	r.waitProvider = func(context.Context, string) error {
+		gitFixture(t, dir, "add", fixtureTasks)
+		return nil
+	}
+	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe || len(coder.prompts) != 1 || len(pushes) != 0 {
+		t.Fatalf("gate=%v failure=%s calls=%d pushes=%v", got, r.failure, len(coder.prompts), pushes)
+	}
+	if gitFixture(t, dir, "show", ":"+fixtureTasks) != "partial resolution" {
+		t.Fatal("lost staged edit")
+	}
+}
+
+func TestConflictOncePausedBeforeMerge(t *testing.T) {
+	const branch = "feat/issue-70-x"
+	dir, head, _ := newAdjacentTaskRepo(t, branch)
+	gate := newProviderGate(nil, nil, true, "claude", discardLogger())
+	gate.markExhausted("claude", roleConflict, quotaErr(time.Time{}))
+	coder := &mergingCoder{t: t, branch: branch}
+	var pushes []string
+	r := pausedRealRepairer(t, dir, branch, gatedCoder{gate: gate, inner: coder, provider: "claude", role: roleConflict}, &pushes)
+	r.beginMerge = func(context.Context, string, git.MergeCheck) (conflictMerge, error) {
+		t.Fatal("started merge before admission")
+		return nil, nil
+	}
+	if got := r.ensureClean(context.Background(), nil); got != gatePaused || len(coder.prompts) != 0 || r.repairs != 0 {
+		t.Fatalf("gate=%v repairs=%d", got, r.repairs)
+	}
+	assertReusableConflictCheckout(t, dir, branch, head)
+}
+
+func assertReusableConflictCheckout(t *testing.T, dir, branch, head string) {
+	t.Helper()
+	if co, err := git.VerifyCheckout(context.Background(), dir, "o/r", branch); err != nil || co.HeadSHA != head {
+		t.Fatalf("checkout=%v err=%v", co, err)
+	}
+	if _, err := gitFixtureErr(dir, "rev-parse", "--verify", "MERGE_HEAD"); err == nil {
+		t.Fatal("merge still in progress")
 	}
 }

@@ -47,6 +47,7 @@ type Coder interface {
 type BeginEdits func(context.Context, string) (string, func(context.Context, []string, string) error, error)
 
 type SubprocessCoder struct {
+	EditOnly       bool
 	BeginEdits     BeginEdits
 	Provider       string
 	Binary         string
@@ -229,7 +230,7 @@ func (s *SubprocessCoder) buildArgs() []string {
 	allowedTools := s.AllowedTools
 	if allowedTools == "" {
 		allowedTools = DefaultAllowedTools
-		if s.BeginEdits != nil {
+		if s.BeginEdits != nil || s.EditOnly {
 			allowedTools = editTools
 		}
 	}
@@ -242,7 +243,7 @@ func (s *SubprocessCoder) buildArgs() []string {
 		"--allowedTools", allowedTools,
 		"--max-turns", "200",
 	}
-	if s.BeginEdits != nil {
+	if s.BeginEdits != nil || s.EditOnly {
 		args = append(args, "--disallowedTools", deniedEditTools)
 	}
 	return appendModelEffort(args, s.Model, s.Effort)

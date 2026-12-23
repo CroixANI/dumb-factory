@@ -619,3 +619,11 @@ func TestStreamedHostEdits(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictClaudeTools(t *testing.T) {
+	coder := SubprocessCoder{EditOnly: true}
+	args := strings.Join(coder.buildArgs(), " ")
+	if !strings.Contains(args, "--allowedTools "+editTools) || !strings.Contains(args, "--disallowedTools "+deniedEditTools) {
+		t.Fatal("conflict repair requires edit-only permissions")
+	}
+}

@@ -126,6 +126,9 @@ func TestAgentSubprocessWiring(t *testing.T) {
 					coder = gated.inner
 				}
 				s := coder.(*runner.SubprocessCoder)
+				if s.EditOnly != (run.gateRole == roleConflict) {
+					t.Errorf("%s edit-only conflict permissions = %v", run.label, s.EditOnly)
+				}
 				if s.EffectiveProvider() != c.coderProvider || s.Binary != c.coderBinary ||
 					s.Model != c.coder.Model || s.Effort != c.coder.Effort {
 					t.Errorf("%s coder settings = %+v", run.label, s)

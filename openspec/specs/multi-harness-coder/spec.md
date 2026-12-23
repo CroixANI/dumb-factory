@@ -12,7 +12,7 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 #### Scenario: Claude coder invocation
 - **WHEN** `coder.provider` resolves to `claude` (including legacy string `"coder": "claude"`)
 - **THEN** `SubprocessCoder` invokes `claude -p --output-format stream-json --verbose --json-schema <coderSchema> --permission-mode acceptEdits --allowedTools <tools> --max-turns 200` (plus `--model` and `--effort` when configured) with the prompt on stdin
-- **AND** for host-managed edits the default tools permit file editing, Git inspection and project checks. The host excludes direct Git staging, committing, branch switching, merging and pushing from Claude's tools. Conflict repair retains the merge tools.
+- **AND** for host-managed edits the default tools permit file editing, Git inspection and project checks. The host excludes direct Git staging, committing, branch switching, merging and pushing from Claude's tools. Conflict repair uses the same edit-only permissions.
 
 #### Scenario: Antigravity (`agy`) coder invocation
 - **WHEN** `coder.provider` resolves to `antigravity` (including the `agy` alias)
@@ -33,7 +33,12 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 
 #### Scenario: Conflict merge
 - **WHEN** the coder repairs a Git merge conflict
-- **THEN** the existing two-parent merge verification applies instead of the edit handoff
+- **THEN** the host SHALL start a non-committing merge of the verified base SHA in the registered worktree and record the index and unmerged paths
+- **AND** the host SHALL wait for provider admission before starting the merge and abort a failed preparation only after verifying that the host merge remains untouched
+- **AND** the coder SHALL resolve only those files and run required checks without writing Git metadata or requesting broader permissions
+- **AND** the host SHALL reject changes to registration, origin, branch, HEAD, MERGE_HEAD, index or files outside the allowed set before staging or continuing after a quota pause
+- **AND** after a successful result for the same branch with a null PR URL, the host SHALL stage only the conflict paths, commit with provider attribution and verify the resulting tree and exactly two ordered parents (original head and pinned base)
+- **AND** issue delivery, archive delivery and published PR recovery SHALL retain their resolution checks, quota budget and guarded publication rules
 
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name
