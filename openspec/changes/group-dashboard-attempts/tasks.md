@@ -19,3 +19,9 @@ Start after the 0.0.9 Ready handoff. Complete before the 0.0.10 redesign. Each t
 - [ ] 3.1 Blocked by 2.3. Add safe grouped status API fields alongside existing run fields. Test privacy, waiting work and snapshot consistency.
 - [ ] 3.2 Blocked by 3.1. Render task cards and expandable rows with attempt counts and measurement details. Test offline and live parity, expansion on refresh and 51 retries alongside 49 other tasks.
 - [ ] 3.3 Blocked by 3.2. Document metric definitions, legacy limits and coverage. Verify a synthetic archive with 26 early failures and one success in both reports and update Factory Panel guidance.
+
+## 4. GitHub release outcomes
+
+- [ ] 4.1 Blocked by 1.1. Collect and cache read-only release and publication attempt metadata. Test pagination, missing permissions, retention gaps and refresh throttling with fake gh responses.
+- [ ] 4.2 Blocked by 4.1. Reconcile tagged outcomes and recovered versions. Test milestone and tag triggers, ambiguous commits, reruns, drafts, cancelled jobs and failures after publication.
+- [ ] 4.3 Blocked by 4.2 and 3.2. Add release counts and expandable attempt details to the status API and both reports. Document coverage and test stale snapshots, unavailable data and unchanged task totals.

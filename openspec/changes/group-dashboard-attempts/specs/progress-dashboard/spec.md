@@ -25,3 +25,10 @@ Both dashboard modes and the status API SHALL show task and PR usage, confirmed 
 #### Scenario: Wait overlaps CI
 - **WHEN** a PR spends an hour Ready before merge with CI running during that hour
 - **THEN** the hour is labelled elapsed Ready wait without attributing it exclusively to human review
+
+### Requirement: Release outcomes and attempt details
+The status API and both dashboard modes SHALL present published and failed version counts separately from task outcomes, distinguish in-progress and unresolved versions and expose expandable per-tag attempts with known status, timestamps and GitHub links. Recovered versions SHALL be a subset of published versions with a confirmed earlier failure.
+
+#### Scenario: Offline and incomplete coverage
+- **WHEN** GitHub access fails after a successful refresh
+- **THEN** the last observed release data remains visible with its observation time and stale coverage, offline rendering makes no requests and missing data never appears as a measured zero

@@ -62,3 +62,22 @@ The store SHALL aggregate measured cost, input, output, cache read, cache write 
 #### Scenario: Multiple PRs
 - **WHEN** a cycle spends $1 on each of two PRs and $2 without a known PR association
 - **THEN** each PR shows $1, the unattributed amount remains visible and the cycle shows $4
+
+### Requirement: Reconcile release publication by tag
+The store SHALL keep one outcome per repository and exact release tag. A published non-draft GitHub Release SHALL establish publication. A failed or timed-out publication attempt SHALL establish failure only when it is the latest relevant attempt, publication is confirmed absent and lookup coverage is sufficient. The store SHALL deduplicate Actions attempts by repository, run ID and attempt number and preserve earlier failures separately from task and step totals.
+
+#### Scenario: Recover across triggers
+- **WHEN** a milestone-triggered publication fails, a rerun fails and a tag-triggered run publishes the same version
+- **THEN** the report counts one published version, zero failed versions and three attempts, including two failures, even after replay
+
+#### Scenario: Retry after publication
+- **WHEN** a later attempt fails for a tag with an existing published release
+- **THEN** the version stays published and its history shows the failed attempt
+
+#### Scenario: Unpublished draft
+- **WHEN** complete observations show only a draft and a latest confirmed publication failure for its tag
+- **THEN** the version counts as failed and a subsequent active retry moves it to in progress
+
+#### Scenario: Missing evidence
+- **WHEN** a run lacks a reliable tag association, is skipped or cancelled, or succeeds without confirmed publication
+- **THEN** that observation alone contributes neither a published nor a failed version
