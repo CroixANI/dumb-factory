@@ -58,3 +58,4 @@ Except for retained edits and unresolved recovery workspaces, the system SHALL r
 #### Scenario: Unresolved results survive cleanup
 - **WHEN** an issue or archive workspace contains unresolved work or its preservation cannot be confirmed
 - **THEN** slot cleanup, runtime removal and later reuse leave that workspace intact until recovery is confirmed
+- **AND** startup records unclassified checkouts before pruning Git metadata, and clearing writer quarantine or requeueing work does not authorize workspace deletion
