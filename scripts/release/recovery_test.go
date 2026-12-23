@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -32,7 +33,7 @@ func newRemote(t *testing.T, event, version string) *remote {
 	t.Helper()
 	f := &remote{
 		testing: t, version: version, tagCommit: verified,
-		publisher: publisher{tag: "release/" + version, sha: verified, event: event, dir: t.TempDir()},
+		publisher: publisher{tag: "release/" + version, sha: verified, event: event, dir: t.TempDir(), sleep: func(time.Duration) {}},
 		list:      []release{},
 	}
 	f.run = f.command
@@ -298,4 +299,52 @@ func TestStarterThatFinishedUploadingIsPreserved(t *testing.T) {
 	}
 	f.check(t, true)
 	f.check(t, false)
+}
+
+func TestDraftReadback(t *testing.T) {
+	for _, scenario := range []string{"delayed", "missing", "invalid", "moved tag", "lost response"} {
+		t.Run(scenario, func(t *testing.T) {
+			f := newRemote(t, "milestone", "1.2.3")
+			var waits []time.Duration
+			f.sleep = func(d time.Duration) { waits = append(waits, d) }
+			reads := 0
+			f.run = func(args ...string) ([]byte, error) {
+				if args[2] == "--paginate" && len(f.list) > 0 {
+					reads++
+					if scenario == "invalid" {
+						return []byte("invalid"), nil
+					}
+					if reads <= 2 || scenario == "missing" {
+						return []byte("[[]]"), nil
+					}
+				}
+				out, err := f.command(args...)
+				if args[2] == "create" {
+					if scenario == "lost response" {
+						return nil, errors.New("connection lost")
+					}
+					if scenario == "moved tag" {
+						f.tagCommit = other
+					}
+				}
+				return out, err
+			}
+			expected := []time.Duration{time.Second, 2 * time.Second}
+			switch scenario {
+			case "delayed", "lost response":
+				f.check(t, false, append(append([]string{"create"}, f.names()...), "publish")...)
+			case "missing":
+				expected = append(expected, 4*time.Second, 8*time.Second)
+				f.check(t, true, "create")
+			case "invalid":
+				expected = nil
+				f.check(t, true, "create")
+			case "moved tag":
+				f.check(t, true, "create")
+			}
+			if !slices.Equal(waits, expected) || reads < len(expected)+1 {
+				t.Fatalf("reads=%d delays=%v want %v", reads, waits, expected)
+			}
+		})
+	}
 }

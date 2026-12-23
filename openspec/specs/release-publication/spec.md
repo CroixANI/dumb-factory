@@ -35,3 +35,8 @@ The workflow SHALL serialize publication per tag and preserve existing uploads, 
 #### Scenario: Conflicting assets or releases
 - **WHEN** a partial release contains conflicting bytes or multiple releases claim the tag
 - **THEN** the workflow fails without replacing assets or publishing a draft
+
+#### Scenario: Draft visibility lags behind creation
+- **WHEN** a draft creation attempt returns and a valid release listing omits the tag
+- **THEN** the publisher SHALL retry only the read with bounded backoff, without repeating creation
+- **AND** it SHALL verify the remote tag again before uploading and stop on invalid or conflicting data, a moved tag or exhausted retries
