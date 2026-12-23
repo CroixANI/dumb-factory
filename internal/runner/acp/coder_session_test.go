@@ -34,7 +34,10 @@ func runCoderPeer(cmd testcmd.Command) int {
 	reply := func(f frame, result object) { send(object{"id": f.ID, "result": result}) }
 	reply(read("initialize"), object{"protocolVersion": 1})
 	newSession := read("session/new")
-	var params struct{ Cwd string }
+	var params struct {
+		Cwd        string
+		MCPServers []MCPServer
+	}
 	testcmd.Must(json.Unmarshal(newSession.Params, &params))
 	opts := []object{{"id": "mode", "currentValue": "plan"}, {"id": "model", "currentValue": "test"}, {"id": "thought_level", "currentValue": "high"}}
 	reply(newSession, object{"sessionId": "coder", "configOptions": opts})
@@ -92,6 +95,9 @@ func runCoderPeer(cmd testcmd.Command) int {
 		default:
 			request("edit", "coder")
 			decision("edit", "yes")
+			if cmd.Mode == "edit-turn" {
+				return runEditTurn(cmd, params.MCPServers[0], prompt, send, read, decision)
+			}
 			reply(prompt, object{"stopReason": "end_turn"})
 		}
 	} else {

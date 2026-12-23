@@ -12,7 +12,7 @@ import (
 func TestMain(m *testing.M) {
 	testcmd.Dispatch(func(c testcmd.Command) int {
 		switch c.Mode {
-		case "coder":
+		case "coder", "edit-turn":
 			return runCoderPeer(c)
 		case "session":
 			return runSessionPeer(c)

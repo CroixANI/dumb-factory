@@ -19,6 +19,13 @@ const (
 	coderPolicy
 )
 
+func (p sessionPolicy) role() string {
+	if p == coderPolicy {
+		return "coder"
+	}
+	return "reviewer"
+}
+
 func (p sessionPolicy) modeID() string {
 	if p == coderPolicy {
 		return "accept-edits"
@@ -54,6 +61,9 @@ func (c *client) sameCheckout() bool {
 func (c *client) coderPermitted(t toolCall) bool {
 	if !c.editsActive || c.ctx.Err() != nil || !c.sameCheckout() {
 		return false
+	}
+	if t.Kind == "other" {
+		return c.gate != nil && t.Name == "" && t.Args == nil && len(t.Locations) == 0 && c.submissionPermitted(t, "submit_result")
 	}
 	var target string
 	switch {

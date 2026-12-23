@@ -44,8 +44,10 @@ type Coder interface {
 	Run(ctx context.Context, prompt string, workDir string) (*CoderResult, error)
 }
 
+type BeginEdits func(context.Context, string) (string, func(context.Context, []string, string) error, error)
+
 type SubprocessCoder struct {
-	BeginEdits     func(context.Context, string) (string, func(context.Context, []string, string) error, error)
+	BeginEdits     BeginEdits
 	Provider       string
 	Binary         string
 	AllowedTools   string
@@ -193,16 +195,9 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		return nil, fmt.Errorf("parse coder output (log=%s): %w", logPath, parseErr)
 	}
 
-	if commit != nil && resp.Status == "success" {
-		if resp.PRUrl != nil || resp.Branch == nil || *resp.Branch != branch || len(resp.Files) == 0 {
-			return nil, errors.New("invalid coder edit handoff")
-		}
-		var title string
-		if resp.PRTitle != nil {
-			title = *resp.PRTitle
-		}
-		if err := commit(ctx, resp.Files, title); err != nil {
-			return nil, fmt.Errorf("commit coder edits: %w", err)
+	if commit != nil {
+		if err := resp.CommitEdits(ctx, branch, commit); err != nil {
+			return nil, err
 		}
 	}
 	resp.LogFile = logPath
@@ -211,6 +206,23 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		resp.DurationMS = run.elapsed.Milliseconds()
 	}
 	return resp, nil
+}
+
+func (r *CoderResult) CommitEdits(ctx context.Context, branch string, commit func(context.Context, []string, string) error) error {
+	if r.Status == "failed" {
+		return nil
+	}
+	if r.Status != "success" || r.PRUrl != nil || r.Branch == nil || *r.Branch != branch || len(r.Files) == 0 {
+		return errors.New("invalid coder edit handoff")
+	}
+	var title string
+	if r.PRTitle != nil {
+		title = *r.PRTitle
+	}
+	if err := commit(ctx, r.Files, title); err != nil {
+		return fmt.Errorf("commit coder edits: %w", err)
+	}
+	return nil
 }
 
 func (s *SubprocessCoder) buildArgs() []string {

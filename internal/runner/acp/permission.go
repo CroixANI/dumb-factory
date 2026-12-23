@@ -42,9 +42,7 @@ func (c *client) permission(f frame) error {
 	if json.Unmarshal(f.Params, &p) != nil {
 		return errors.New("invalid ACP permission")
 	}
-	if c.policy == reviewPolicy {
-		p.ToolCall = c.normalize(p.ToolCall)
-	}
+	p.ToolCall = c.normalize(p.ToolCall)
 	allowed := p.SessionID == c.session && p.ToolCall.ToolCallID != "" && c.permitted(p.ToolCall)
 	if allowed && c.gate != nil {
 		allowed = c.gate.record(c.Attempt, p.ToolCall)
@@ -109,13 +107,17 @@ func (c *client) permitted(t toolCall) bool {
 		info, err := os.Stat(actual)
 		return err == nil && info.Mode().IsRegular()
 	case "other":
-		var p struct {
-			Tool, Server string
-			Arguments    json.RawMessage
-		}
-		return exactInput(t.RawInput, &p) && p.Tool == "submit_review" && p.Server == c.Server.Name && len(p.Arguments) > 0 && p.Arguments[0] == '{'
+		return c.submissionPermitted(t, "submit_review")
 	}
 	return false
+}
+
+func (c *client) submissionPermitted(t toolCall, name string) bool {
+	var p struct {
+		Tool, Server string
+		Arguments    json.RawMessage
+	}
+	return exactInput(t.RawInput, &p) && p.Tool == name && p.Server == c.Server.Name && len(p.Arguments) > 0 && p.Arguments[0] == '{'
 }
 
 var plainPath = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
@@ -173,7 +175,7 @@ func (c *client) gitRead(argv []string) bool {
 }
 
 func (c *client) normalize(t toolCall) toolCall {
-	if t.Name == "" && t.Args == nil {
+	if (t.Name == "" && t.Args == nil) || (c.policy == coderPolicy && t.Name != "call_mcp_tool") {
 		return t
 	}
 	denied := toolCall{}
@@ -185,10 +187,14 @@ func (c *client) normalize(t toolCall) toolCall {
 			ServerName, ToolName string
 			Arguments            json.RawMessage
 		}
-		if !exactInput(t.Args, &input) || input.ServerName != c.Server.Name || input.ToolName != "submit_review" {
+		name := "submit_review"
+		if c.policy == coderPolicy {
+			name = "submit_result"
+		}
+		if !exactInput(t.Args, &input) || input.ServerName != c.Server.Name || input.ToolName != name {
 			return denied
 		}
-		t.Kind = "other"
+		t.Kind, t.Name, t.Args = "other", "", nil
 		t.RawInput, _ = json.Marshal(object{"tool": input.ToolName, "server": input.ServerName, "arguments": input.Arguments})
 		return t
 	}

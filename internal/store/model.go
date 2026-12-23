@@ -52,6 +52,7 @@ const (
 const WorkerHost = "host"
 
 type ACPAttempt struct {
+	Continuation      string `json:"continuation,omitempty"`
 	AttemptID         string `json:"attempt_id,omitempty"`
 	SessionID         string `json:"session_id,omitempty"`
 	TurnID            string `json:"turn_id,omitempty"`

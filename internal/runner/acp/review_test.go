@@ -197,7 +197,11 @@ func TestReviewGateRejectsInvalidSeverity(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var gate reviewGate
+		tool, err := runner.SubmissionToolForRole("reviewer")
+		if err != nil {
+			t.Fatal(err)
+		}
+		gate := reviewGate{submissionGate: submissionGate{tool: tool}}
 		if gate.authorize(toolCall{ToolCallID: "submit", RawInput: raw}) {
 			t.Fatalf("accepted %s with %s", tc.verdict, tc.severity)
 		}

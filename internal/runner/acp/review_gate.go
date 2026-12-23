@@ -4,22 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"os"
-	"slices"
 	"strings"
 
 	"dumb-factory/internal/runner"
-	"dumb-factory/internal/store"
 )
 
 type Read struct{ From, To, Path string }
 
 type reviewGate struct {
-	attempt      *store.Attempt
-	expected     *runner.ReviewResult
-	submitID     string
-	confirmed    bool
+	submissionGate
 	inventory    Inventory
 	hasInventory bool
 	missing      map[Read]bool
@@ -83,16 +76,13 @@ func (g *reviewGate) update(ctx context.Context, u toolUpdate) error {
 	}
 	read := g.calls[u.ToolCallID]
 	if u.ToolCallID != "" && u.ToolCallID == g.submitID {
-		if u.Status == "failed" {
-			return errors.New("ACP submission failed")
-		}
-		return g.confirm()
+		return g.complete(u.Status)
 	}
 	if read.Path == "" {
 		return nil
 	}
 	g.calls[u.ToolCallID] = Read{}
-	if u.Status != "completed" || g.expected != nil || !g.missing[read] {
+	if u.Status != "completed" || g.expected.Review != nil || !g.missing[read] {
 		return nil
 	}
 	var blocks []struct {
@@ -126,51 +116,14 @@ func (u toolUpdate) inspectionOutput(text string) (string, bool) {
 	return strings.ReplaceAll(body, "\r\n", "\n"), ok
 }
 
-func (g *reviewGate) authorize(call toolCall) bool {
-	var input struct{ Arguments json.RawMessage }
-	if g.expected != nil || json.Unmarshal(call.RawInput, &input) != nil {
-		return false
-	}
-	tool, err := runner.SubmissionToolForRole("reviewer")
+func (g *reviewGate) finish(err error) error {
 	if err != nil {
-		return false
+		return err
 	}
-	s, err := tool.Parse(tool.Name(), input.Arguments)
-	if err != nil {
-		return false
-	}
-	if _, err := g.attempt.CheckPublished(); !errors.Is(err, os.ErrNotExist) {
-		return false
-	}
-	g.submitID = call.ToolCallID
-	g.expected = s.Review
-	return true
-}
-
-func (g *reviewGate) matches(result *runner.ReviewResult) bool {
-	return g.expected != nil && result != nil && g.expected.Verdict == result.Verdict && g.expected.Summary == result.Summary && slices.Equal(g.expected.Comments, result.Comments)
-}
-
-func (g *reviewGate) confirm() error {
-	if g.confirmed {
-		return errors.New("duplicate ACP submission completion")
-	}
-	sub, err := g.attempt.CheckPublished()
-	if err != nil {
-		return fmt.Errorf("missing or invalid submission at tool completion: %w", err)
-	}
-	if !g.matches(sub.Review) {
-		return errors.New("ACP submission does not match the authorized verdict")
-	}
-	g.confirmed = true
-	return nil
-}
-
-func (g *reviewGate) endTurn() error {
 	if !g.confirmed {
 		return errors.New("missing completed ACP submission at end_turn")
 	}
-	if g.expected.Verdict == runner.VerdictApprove && (!g.hasInventory || len(g.missing) != 0) {
+	if g.expected.Review.Verdict == runner.VerdictApprove && (!g.hasInventory || len(g.missing) != 0) {
 		return errors.New("incomplete ACP inspection")
 	}
 	return nil

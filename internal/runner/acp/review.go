@@ -4,9 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
-	"strconv"
 
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -40,42 +37,29 @@ func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 	if scope.Role != "reviewer" || scope.Head != a.Head || inventory == nil {
 		return nil, errors.New("ACP review scope does not match assignment")
 	}
-	if !filepath.IsAbs(a.Dir) {
-		return nil, errors.New("invalid ACP checkout")
-	}
-	checkout, err := filepath.EvalSymlinks(a.Dir)
-	if err != nil {
+	if err := outsideCheckout(a.Dir, runtimeRoot); err != nil {
 		return nil, err
-	}
-	rel, err := filepath.Rel(checkout, runtimeRoot)
-	if err == nil && (rel == "." || filepath.IsLocal(rel)) {
-		return nil, errors.New("ACP submission directory inside checkout")
 	}
 	if err := inventory.Verify(ctx, scope, a); err != nil {
 		return nil, err
 	}
-	executable, err := os.Executable()
+	attempt, server, err := newSubmissionServer(runtimeRoot, scope)
 	if err != nil {
 		return nil, err
 	}
-	attempt, err := store.NewAttempt(runtimeRoot, scope)
-	if err != nil {
-		return nil, fmt.Errorf("allocate review submission: %w", err)
-	}
 	report.Attempt.AttemptID = attempt.ID()
-	a.Server = MCPServer{
-		Name: "review-" + attempt.ID(), Command: executable, Env: []EnvVar{},
-		Args: []string{"mcp", "--repo", scope.Repository, "--issue", strconv.Itoa(scope.Issue),
-			"--run", scope.Run, "--role", scope.Role, "--round", strconv.Itoa(scope.Round),
-			"--base", scope.Base, "--head", scope.Head, "--attempt", attempt.ID(), "--attempt-dir", attempt.Dir()},
-	}
+	a.Server = server
 	required := inventory.RequiredReads()
-	gate := reviewGate{attempt: attempt, inventory: inventory, calls: make(map[string]Read), missing: make(map[Read]bool, len(required))}
+	tool, err := runner.SubmissionToolForRole(scope.Role)
+	if err != nil {
+		return nil, errors.Join(err, attempt.Cleanup())
+	}
+	gate := reviewGate{submissionGate: submissionGate{attempt: attempt, tool: tool}, inventory: inventory, calls: make(map[string]Read), missing: make(map[Read]bool, len(required))}
 	for _, r := range required {
 		gate.missing[r] = true
 	}
 	gate.hasInventory = len(required) > 0
-	err = run(ctx, a, launch, &gate, report)
+	err = run(ctx, a, reviewPolicy, launch, &gate, report)
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -90,7 +74,7 @@ func review(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a
 	if err != nil {
 		return nil, fmt.Errorf("consume review submission: %w", err)
 	}
-	if !gate.matches(submission.Review) {
+	if !gate.matches(submission) {
 		return nil, errors.New("ACP review submission changed")
 	}
 	report.Attempt.FailurePhase = "verify"

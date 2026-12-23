@@ -40,6 +40,7 @@ type EnvVar struct {
 }
 
 type Attempt struct {
+	verifiedDir                        os.FileInfo
 	Dir, MergeBase, Head, Assignment   string
 	Paths                              map[string]bool
 	Server                             MCPServer
@@ -61,16 +62,16 @@ func NativeCommand(ctx context.Context, a Attempt, args ...string) (*exec.Cmd, e
 }
 
 func Run(parent context.Context, a Attempt, launch Launcher) error {
-	return run(parent, a, launch, nil, &Report{})
+	return run(parent, a, reviewPolicy, launch, nil, &Report{})
 }
 
-func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, report *Report) error {
-	if err := validateAssignment(a.Assignment); err != nil {
+func run(parent context.Context, a Attempt, policy sessionPolicy, launch Launcher, gate turnGate, report *Report) error {
+	if err := policy.validateAssignment(a.Assignment); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(parent, operationTimeout)
 	defer cancel()
-	s, err := openSession(ctx, a, reviewPolicy, launch, report)
+	s, err := openSession(ctx, a, policy, launch, report)
 	if err != nil {
 		return err
 	}
@@ -86,8 +87,12 @@ func run(parent context.Context, a Attempt, launch Launcher, gate *reviewGate, r
 	return err
 }
 
-func validateAssignment(assignment string) error {
-	if assignment == "" || len(assignment) > 16<<10 || !utf8.ValidString(assignment) {
+func (p sessionPolicy) validateAssignment(assignment string) error {
+	limit := 16 << 10
+	if p == coderPolicy {
+		limit = maxFrame
+	}
+	if assignment == "" || len(assignment) > limit || !utf8.ValidString(assignment) {
 		return errors.New("invalid ACP assignment")
 	}
 	return nil
@@ -131,7 +136,7 @@ func readFrames(r io.Reader, frames chan<- frame, stopped <-chan struct{}) {
 
 type client struct {
 	report *Report
-	gate   *reviewGate
+	gate   turnGate
 	Attempt
 	ctx         context.Context
 	input       io.Writer
@@ -210,7 +215,7 @@ func (c *client) call(method string, params object, result any) error {
 						c.report.cost(failure.Data.Cost)
 					}
 					if providerQuota(f.Error) {
-						return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: "reviewer", Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
+						return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: c.policy.role(), Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
 					}
 				}
 				if f.Error != nil || len(f.Result) == 0 || f.Result[0] != '{' {
@@ -453,7 +458,10 @@ func (c *client) handshake() error {
 	return nil
 }
 
-func (c *client) turn(assignment string) error {
+func (c *client) turn(assignment string) (err error) {
+	if c.gate != nil {
+		defer func() { err = c.gate.finish(err) }()
+	}
 	var result struct {
 		StopReason, TurnID string
 		Usage              usage
@@ -477,7 +485,6 @@ func (c *client) turn(assignment string) error {
 	}
 	if c.gate != nil {
 		c.report.Attempt.FailurePhase = "submission"
-		return c.gate.endTurn()
 	}
 	return nil
 }
