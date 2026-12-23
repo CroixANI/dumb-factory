@@ -465,6 +465,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			r.abortUntouched(logger, merge)
 		}
 	}()
+	initialRepairs := r.repairs
 	attemptPrompt := prompt
 	resumed := false
 	for attempt := 1; ; attempt++ {
@@ -477,6 +478,9 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 				merge, prepareErr = r.beginMerge(ctx, r.provider, mc)
 			} else {
 				prepareErr = merge.Validate(ctx)
+			}
+			if prepareErr == nil {
+				r.repairs = repairAttempt
 			}
 			return prepareErr
 		}
@@ -492,8 +496,8 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			return nil, nil, r.mergeFailure(ctx, prepareErr)
 		}
 		skipped := errors.Is(err, errProviderPaused)
-		if !skipped {
-			r.repairs = repairAttempt
+		if skipped && !resumed {
+			r.repairs = initialRepairs
 		}
 		if err == nil {
 			handedOff = true

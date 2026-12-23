@@ -2,20 +2,33 @@ package delivery
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 )
 
+func ciTestRepairer(e *repairEnv) *conflictRepairer {
+	r := e.repairer(testPRURL)
+	r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+		s, err := e.snapshot(ctx, repo, url)
+		s.Mergeable = "MERGEABLE"
+		return s, err
+	}
+	return r
+}
+
 func TestCIBudgetAcrossPushesAndRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state")
 	e := newRepairEnv(publishedSHA(0))
 	for n := 1; n <= 5; n++ {
-		r := e.repairer(testPRURL)
+		r := ciTestRepairer(e)
 		r.newCICoder = r.newCoder
 		s := snap("MERGEABLE", "OPEN", e.head)
 		a, err := r.runCI(context.Background(), s, &github.CIFailure{RunID: int64(n), Attempt: 1, Evidence: "TestBroken"}, path, false, nil, nil, nil)
@@ -40,17 +53,27 @@ func TestCIRerunIsBoundedAndDeduplicated(t *testing.T) {
 	e := newRepairEnv(publishedSHA(0))
 	s := snap("MERGEABLE", "OPEN", e.head)
 	calls := 0
+	run := int64(7)
+	attempt := 1
 	client := github.NewClient(func(_ context.Context, args ...string) (string, error) {
-		if strings.Join(args, " ") != "api --method POST repos/o/r/actions/runs/5/rerun-failed-jobs" {
+		if strings.HasPrefix(strings.Join(args, " "), "api repos/o/r/actions/runs?") {
+			return strings.NewReplacer(`"id": 7`, fmt.Sprintf(`"id": %d`, run), `"run_attempt": 2`, `"run_attempt": `+strconv.Itoa(attempt)).Replace(observedRunsJSON), nil
+		}
+		if strings.Join(args, " ") != fmt.Sprintf("api --method POST repos/o/r/actions/runs/%d/rerun-failed-jobs", run) {
 			t.Fatalf("unexpected %q", args)
+		}
+		b, err := loadCI(path, testPRURL)
+		if err != nil || b.Attempts != calls+1 || b.rerunReservation(run, attempt) == nil {
+			t.Fatalf("rerun sent before reservation: %+v, %v", b, err)
 		}
 		calls++
 		return "", nil
 	})
-	for _, n := range []int{1, 1, 2, 2, 3, 3, 4} {
-		a, err := e.repairer(testPRURL).runCI(context.Background(), s, &github.CIFailure{RunID: 5, Attempt: n, Infrastructure: true}, path, false, nil, nil, client)
-		if err != nil || a.stop != (n == 4) {
-			t.Fatal(n, a, err)
+	for _, id := range []github.FailedRunAttempt{{RunID: 7, Attempt: 1}, {RunID: 8, Attempt: 1}, {RunID: 7, Attempt: 1}, {RunID: 7, Attempt: 2}, {RunID: 8, Attempt: 1}, {RunID: 7, Attempt: 3}} {
+		run, attempt = id.RunID, id.Attempt
+		a, err := ciTestRepairer(e).runCI(context.Background(), s, &github.CIFailure{RunID: run, Attempt: attempt, Infrastructure: true}, path, false, nil, nil, client)
+		if err != nil || a.stop != (attempt == 3) {
+			t.Fatal(id, a, err)
 		}
 	}
 	if calls != 3 || len(e.pushes) != 0 {
@@ -62,7 +85,7 @@ func TestCIRequiresReviewForNewCommit(t *testing.T) {
 	gh := &fakeGH{}
 	l := newTestLoop(t, 3, rev, successCoder(), gh)
 	e := newRepairEnv(publishedSHA(0))
-	r := e.repairer(testPRURL)
+	r := ciTestRepairer(e)
 	r.newCICoder = r.newCoder
 	r.push = gh.push
 	a, err := r.runCI(context.Background(), snap("MERGEABLE", "OPEN", e.head), &github.CIFailure{RunID: 5, Attempt: 1}, filepath.Join(t.TempDir(), "state"), true, func(context.Context, string, string) error { e.draft = true; return nil }, func() *reviewLoop { return l }, nil)
@@ -74,7 +97,7 @@ func TestCIFailsClosed(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state")
 	e := newRepairEnv(publishedSHA(0))
 	s := snap("MERGEABLE", "OPEN", e.head)
-	r := e.repairer(testPRURL)
+	r := ciTestRepairer(e)
 	f := &github.CIFailure{RunID: 5, Attempt: 1, Blocked: true}
 	a, err := r.runCI(context.Background(), s, f, path, false, nil, nil, nil)
 	if err != nil || a.escalate != ciBlocked {
@@ -101,5 +124,46 @@ func TestMonitorChecksOnlyOwnedReadyCI(t *testing.T) {
 	}
 	if m.run(context.Background()) != monitorMerged || calls != 1 {
 		t.Fatal(calls)
+	}
+}
+
+func TestCIRequiresDurableReservationBeforeCoder(t *testing.T) {
+	e := newRepairEnv(publishedSHA(0))
+	r := ciTestRepairer(e)
+	r.newCICoder = r.newCoder
+	path := filepath.Join(t.TempDir(), "missing", "ci.json")
+	s := snap("MERGEABLE", "OPEN", e.head)
+	if _, err := r.runCI(context.Background(), s, &github.CIFailure{RunID: 7, Attempt: 1}, path, false, nil, nil, nil); err == nil || len(e.coderPrompts) != 0 || len(e.pushes) != 0 {
+		t.Fatalf("reservation error %v, coder calls %d, pushes %v", err, len(e.coderPrompts), e.pushes)
+	}
+}
+
+func TestCIBudgetRetainsLegacyRerunAcrossCoderPush(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ci.json")
+	e := newRepairEnv(publishedSHA(0))
+	legacy := ciBudget{PR: testPRURL, Head: e.head, Attempts: 2, Run: 7, Attempt: 2, Rerun: true, Reserved: time.Now().UTC()}
+	if err := legacy.save(path); err != nil {
+		t.Fatal(err)
+	}
+	run := func(id int64, attempt int) (conflictAction, error) {
+		r := ciTestRepairer(e)
+		r.repairs = maxConflictRepairs
+		r.newCICoder = r.newCoder
+		return r.runCI(context.Background(), snap("MERGEABLE", "OPEN", e.head), &github.CIFailure{RunID: id, Attempt: attempt}, path, false, nil, nil, nil)
+	}
+	if a, err := run(7, 2); err != nil || a.stop || len(e.coderPrompts) != 0 {
+		t.Fatal("retried reserved run", a, err)
+	}
+	e.onCoder = func(context.Context) {
+		b, err := loadCI(path, testPRURL)
+		if err != nil || b.Attempts != 3 || b.rerunReservation(7, 2) == nil {
+			t.Fatalf("coder ran without its reservation or rerun history: %+v %v", b, err)
+		}
+	}
+	if a, err := run(8, 1); err != nil || a.stop || a.head != publishedSHA(1) {
+		t.Fatal(a, err)
+	}
+	if a, err := run(9, 1); err != nil || a.escalate != ciExhausted || len(e.pushes) != 1 || len(e.coderPrompts) != 1 {
+		t.Fatal(a, err)
 	}
 }

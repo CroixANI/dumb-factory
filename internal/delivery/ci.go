@@ -41,6 +41,12 @@ func (w *issueWorker) ciCoder(logger *slog.Logger) func(int) runner.Coder {
 	}
 }
 
+type ciRerun struct {
+	RunID    int64
+	Attempt  int
+	Reserved time.Time
+}
+
 type ciBudget struct {
 	PR       string
 	Head     string
@@ -48,6 +54,7 @@ type ciBudget struct {
 	Run      int64
 	Attempt  int
 	Rerun    bool
+	Reruns   []ciRerun `json:",omitempty"`
 	Reserved time.Time
 	Handoff  escalationReason
 }
@@ -64,7 +71,28 @@ func loadCI(path, url string) (ciBudget, error) {
 	if err = json.Unmarshal(data, &b); err != nil || b.PR != url || b.Attempts < 0 || b.Attempts > maxCIAttempts || b.Run <= 0 || b.Attempt <= 0 {
 		return b, errors.New("invalid CI recovery state")
 	}
+	if b.Rerun && len(b.Reruns) == 0 && b.Handoff == "" {
+		b.Reruns = []ciRerun{{RunID: b.Run, Attempt: b.Attempt, Reserved: b.Reserved}}
+	}
+	if len(b.Reruns) > b.Attempts {
+		return b, errors.New("invalid CI rerun count")
+	}
+	for _, reserved := range b.Reruns {
+		if reserved.RunID <= 0 || reserved.Attempt <= 0 || reserved.Reserved.IsZero() {
+			return b, errors.New("invalid CI rerun reservation")
+		}
+	}
 	return b, nil
+}
+
+func (b ciBudget) rerunReservation(run int64, attempt int) *ciRerun {
+	for i := range b.Reruns {
+		reserved := &b.Reruns[i]
+		if reserved.RunID == run && reserved.Attempt >= attempt {
+			return reserved
+		}
+	}
+	return nil
 }
 
 func (b ciBudget) save(path string) error {
@@ -97,12 +125,7 @@ func (r *conflictRepairer) recoverCI(ctx context.Context, s github.PRSnapshot, f
 	if err != nil {
 		return conflictAction{}, err
 	}
-	client := github.NewClient(nil)
-	current, err := client.StillFailed(ctx, r.repo, s, f)
-	if err != nil || !current {
-		return conflictAction{}, err
-	}
-	return r.runCI(ctx, s, f, path, review, draft, newLoop, client)
+	return r.runCI(ctx, s, f, path, review, draft, newLoop, github.NewClient(nil))
 }
 
 func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *github.CIFailure, path string, review bool, draft func(context.Context, string, string) error, newLoop func() *reviewLoop, client *github.Client) (conflictAction, error) {
@@ -113,14 +136,31 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if b.Handoff != "" {
 		return conflictAction{stop: true, outcome: monitorEscalated}, nil
 	}
-	duplicate := b.Rerun && b.Run == f.RunID && b.Attempt >= f.Attempt
-	if duplicate && time.Since(b.Reserved) < 10*time.Minute {
+	duplicate := b.rerunReservation(f.RunID, f.Attempt)
+	if duplicate != nil && time.Since(duplicate.Reserved) < 10*time.Minute {
 		return conflictAction{}, nil
 	}
 	logger := r.log().With("pr_url", s.URL, "head", s.HeadSHA, "run_id", f.RunID, "run_attempt", f.Attempt)
 	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
-	if err != nil || co.HeadSHA != s.HeadSHA || r.verifyPublishedHead(ctx, s.HeadSHA) != gateClean {
+	if err != nil || co.HeadSHA != s.HeadSHA {
 		return conflictAction{}, errors.New("CI checkout or PR changed")
+	}
+	if client != nil {
+		current, err := client.StillFailed(ctx, r.repo, s, f)
+		if err != nil || !current || ctx.Err() != nil {
+			return conflictAction{}, err
+		}
+	}
+	pr := r.publication()
+	fresh, err := readPRSnapshot(ctx, pr, r.snapshot)
+	if err != nil {
+		return conflictAction{}, err
+	}
+	if err := pr.admit(fresh, s.HeadSHA); err != nil {
+		return conflictAction{}, err
+	}
+	if !fresh.MergeableKnown() || fresh.Conflicting() {
+		return conflictAction{}, nil
 	}
 	b.Head, b.Run, b.Attempt, b.Rerun = s.HeadSHA, f.RunID, f.Attempt, f.Infrastructure
 	handoff := func(reason escalationReason) (conflictAction, error) {
@@ -131,7 +171,7 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		logger.Error("CI recovery needs managing session", "attempts", b.Attempts, "reason", reason, "state", path)
 		return conflictAction{stop: true, outcome: monitorEscalated, escalate: reason}, b.save(path)
 	}
-	if duplicate {
+	if duplicate != nil {
 		return handoff(ciUnsafe)
 	}
 	if f.Blocked {
@@ -142,6 +182,9 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	}
 	b.Attempts++
 	b.Reserved = time.Now().UTC()
+	if f.Infrastructure {
+		b.Reruns = append(b.Reruns, ciRerun{RunID: f.RunID, Attempt: f.Attempt, Reserved: b.Reserved})
+	}
 	if err = b.save(path); err != nil {
 		return conflictAction{}, err
 	}

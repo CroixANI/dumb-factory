@@ -120,7 +120,8 @@ func (p *Pool) admitRepair(ctx context.Context, run *poolRun, logger *slog.Logge
 	go func() {
 		outcome := readypr.Canceled
 		if ctx.Err() == nil {
-			outcome = watch.monitor.Repair(ctx, slot, o.Repair)
+			repairCtx := readypr.WithHandoff(ctx, &readypr.Handoff{Quarantine: func(err error) { run.claims.quarantine(owner, err) }})
+			outcome = watch.monitor.Repair(repairCtx, slot, o.Repair)
 		}
 		event := claimCompletion{owner: owner}
 		if outcome == "" {

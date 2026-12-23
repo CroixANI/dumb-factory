@@ -1,0 +1,254 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/testcmd"
+)
+
+type readyRepairFixture struct {
+	*resumeStepFixture
+	worker   readyRepairWorker
+	pending  *PendingReadyPR
+	snapshot github.PRSnapshot
+	path     string
+}
+
+func newReadyRepairFixture(t *testing.T) *readyRepairFixture {
+	t.Helper()
+	f := newResumeStepFixture(t)
+	useResumePushTransport(t, f)
+	w := newPublishedRepair(f.step.Config, "o", "r", f.clone, t.TempDir(), 2, f.wm, discardLogger(), nil)
+	w.issue = func(context.Context, int) (*github.Issue, error) { return f.in.Issue, nil }
+	s := snap("MERGEABLE", "OPEN", f.head)
+	s.Number, s.URL, s.HeadRefName = 116, rsPR, rsBranch
+	o := newReadyPRObserver(publishedPR{repo: "o/r", url: rsPR, branch: rsBranch}, &prRepairState{expectedHead: f.head}, 0, github.NewClient(nil))
+	k := &readyRepairFixture{resumeStepFixture: f, pending: &PendingReadyPR{issue: 97, observer: o}, snapshot: s, path: filepath.Join(t.TempDir(), "ci.json")}
+	o.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return k.snapshot, nil }
+	k.worker = readyRepairWorker{publishedRepair: w, worktrees: f.wm,
+		claim: func(_ context.Context, repo string, number int, head string) (github.PRIssueClaim, error) {
+			return github.PRIssueClaim{Repo: repo, PRNumber: number, PRURL: rsPR, HeadRef: rsBranch, HeadSHA: head, IssueNumber: 97}, nil
+		},
+		authorize: func(_ context.Context, issue github.Issue) error {
+			if issue.Number != 97 {
+				t.Fatalf("authorization for issue #%d", issue.Number)
+			}
+			return nil
+		},
+		ciPath: func(string, int) (string, error) { return k.path, nil },
+	}
+	return k
+}
+
+func (f *readyRepairFixture) repair(req readypr.Repair) readypr.Outcome {
+	f.t.Helper()
+	f.pending.repair = f.worker.run
+	outcome := f.pending.Repair(context.Background(), 2, req)
+	f.assertGone(f.wm.NamedWorktreePath("repair-pr-116"))
+	return outcome
+}
+
+func TestReadyRepairRevalidatesInsideCheckout(t *testing.T) {
+	f := newReadyRepairFixture(t)
+	request := readypr.Repair{Head: f.head, Conflict: true}
+	f.snapshot.Mergeable = "CONFLICTING"
+	o := f.pending.observer
+	for _, tc := range []struct {
+		name   string
+		change func(*github.PRSnapshot)
+		want   readypr.Outcome
+	}{
+		{"resolved", func(s *github.PRSnapshot) { s.Mergeable = "MERGEABLE" }, ""},
+		{"held", func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }, ""},
+		{"base", func(s *github.PRSnapshot) { s.BaseRefName = "release" }, ""},
+		{"closed", func(s *github.PRSnapshot) { s.State = "CLOSED" }, readypr.Closed},
+		{"merged", func(s *github.PRSnapshot) { s.State = "MERGED" }, readypr.Merged},
+		{"external head", func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(2) }, readypr.Escalated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reads := 0
+			o.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+				reads++
+				s := f.snapshot
+				if reads == 2 {
+					if !testcmd.Exists(f.wm.NamedWorktreePath("repair-pr-116")) {
+						t.Fatal("missing fresh checkout")
+					}
+					tc.change(&s)
+				}
+				return s, nil
+			}
+			if got := f.repair(request); got != tc.want || reads < 2 || o.state.repairs != 0 {
+				t.Fatalf("outcome %s reads %d state %+v", got, reads, o.state)
+			}
+			f.assertNothingPublished()
+		})
+	}
+}
+
+func TestReadyRepairRechecksApprovalClaimAndFetchedHead(t *testing.T) {
+	f := newReadyRepairFixture(t)
+	request := readypr.Repair{Head: f.head, Failed: &github.FailedRunAttempt{RunID: 7, Attempt: 2}}
+	approved := f.worker.authorize
+	f.worker.authorize = func(context.Context, github.Issue) error { return errors.New("approval revoked") }
+	if got := f.repair(request); got != "" {
+		t.Fatal(got)
+	}
+	f.worker.authorize = approved
+	verify := f.worker.claim
+	f.worker.claim = func(context.Context, string, int, string) (github.PRIssueClaim, error) {
+		return github.PRIssueClaim{}, github.ErrUnverifiedClaim
+	}
+	if got := f.repair(request); got != readypr.Escalated {
+		t.Fatal(got)
+	}
+	f.worker.claim = verify
+	external := f.pushOther("external", "external")
+	if got := f.repair(request); got != readypr.Escalated || f.remoteHead() != external || f.pending.observer.state.repairs != 0 {
+		t.Fatal(got)
+	}
+}
+
+func (f *readyRepairFixture) conflict(t *testing.T) {
+	t.Helper()
+	writeFixture(t, f.clone, fixtureTasks, "- [ ] 1.1 Done\n- [x] 1.2 Open\n")
+	gitFixture(t, f.clone, "commit", "-qam", "complete other task")
+	gitFixture(t, f.clone, "push", "origin", "main")
+	f.snapshot.Mergeable = "CONFLICTING"
+}
+
+func TestReadyConflictAtLimitEscalatesBeforeDraft(t *testing.T) {
+	f := newReadyRepairFixture(t)
+	f.conflict(t)
+	state := f.pending.observer.state
+	state.repairs = maxConflictRepairs
+	f.worker.draft = func(context.Context, string, string) error {
+		t.Fatal("returned exhausted branch to Draft")
+		return nil
+	}
+	bin := t.TempDir()
+	testcmd.Install(t, filepath.Join(bin, "gh"), "conflict-report-gh")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writes := filepath.Join(bin, "writes")
+	t.Setenv("FACTORY_REPORT_WRITES", writes)
+	if got := f.repair(readypr.Repair{Head: f.head, Conflict: true}); got != readypr.Escalated || state.repairs != maxConflictRepairs || testcmd.Read(writes) != "comment\nlabel\n" {
+		t.Fatalf("outcome %s, state %+v", got, state)
+	}
+	f.assertNothingPublished()
+}
+
+func TestReadyConflictReviewsRepairedHead(t *testing.T) {
+	f := newReadyRepairFixture(t)
+	f.conflict(t)
+	state := f.pending.observer.state
+	state.repairs = maxConflictRepairs - 1
+	f.worker.draft = func(context.Context, string, string) error { f.snapshot.IsDraft = true; return nil }
+	f.pending.observer.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+		s := f.snapshot
+		s.HeadSHA = f.remoteHead()
+		if s.HeadSHA != f.head {
+			s.Mergeable = "MERGEABLE"
+		}
+		return s, nil
+	}
+	build := f.worker.newRepairer
+	f.worker.newRepairer = func(dir, branch, url, subject, prompt string, l *slog.Logger) *conflictRepairer {
+		r := build(dir, branch, url, subject, prompt, l)
+		r.newCoder = func(int) runner.Coder { return f.coder }
+		return r
+	}
+	f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+		if !f.snapshot.IsDraft || state.repairs != maxConflictRepairs || gitFixture(t, dir, "rev-parse", "HEAD") != f.head {
+			t.Fatal("coder called before Draft and reservation at the verified head")
+		}
+		writeFixture(t, dir, fixtureTasks, "- [x] 1.1 Done\n- [x] 1.2 Open\n")
+		return fixSuccess()
+	})
+	var approved string
+	newLoop := f.worker.newReviewLoop
+	f.worker.newReviewLoop = func(issue *github.Issue, prompt, dir, branch, url string, l *slog.Logger) *reviewLoop {
+		loop := newLoop(issue, prompt, dir, branch, url, l)
+		loop.newReviewer = func(int) runner.Reviewer { return &fakeReviewer{results: []*runner.ReviewResult{approve()}} }
+		loop.comment = func(_ context.Context, _, _, body string) error {
+			head := f.remoteHead()
+			if !strings.Contains(body, head) || head == f.head {
+				t.Fatalf("review comment on wrong head %s", body)
+			}
+			approved = head
+			return nil
+		}
+		loop.ready = func(context.Context, string, string) error {
+			if approved != f.remoteHead() {
+				t.Fatal("promoted before renewed approval")
+			}
+			f.snapshot.IsDraft = false
+			return nil
+		}
+		return loop
+	}
+	if got := f.repair(readypr.Repair{Head: f.head, Conflict: true}); got != "" || approved == "" || approved != state.expectedHead || f.snapshot.IsDraft || state.repairs != maxConflictRepairs {
+		t.Fatalf("outcome %s, approved %s, state %+v, Draft %v", got, approved, state, f.snapshot.IsDraft)
+	}
+}
+
+func TestReadyCIRerunRevalidatesAttemptAndReservesAcrossSlots(t *testing.T) {
+	f := newReadyRepairFixture(t)
+	state := f.pending.observer.state
+	state.repairs = maxConflictRepairs
+	req := readypr.Repair{Head: f.head, Failed: &github.FailedRunAttempt{RunID: 7, Attempt: 2}}
+	runs := strings.NewReplacer(publishedSHA(0), f.head, "feat/issue-7-x", rsBranch, `"number": 9`, `"number": 116`).Replace(observedRunsJSON)
+	readRuns, posts := 0, 0
+	changeAttempt := true
+	f.worker.client = github.NewClient(func(_ context.Context, args ...string) (string, error) {
+		call := strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(call, "api repos/o/r/actions/runs?"):
+			readRuns++
+			if changeAttempt && readRuns == 2 {
+				return strings.Replace(runs, `"run_attempt": 2`, `"run_attempt": 3`, 1), nil
+			}
+			return runs, nil
+		case strings.Contains(call, "/attempts/2/jobs?"):
+			return `{"total_count":1,"jobs":[{"id":42,"conclusion":"failure","steps":[]}]}`, nil
+		case strings.HasSuffix(call, "/annotations"):
+			return "[]", nil
+		case strings.HasSuffix(call, "/rerun-failed-jobs"):
+			b, err := loadCI(f.path, rsPR)
+			if err != nil || b.Attempts != 1 || b.rerunReservation(7, 2) == nil {
+				t.Fatalf("rerun without reservation %+v %v", b, err)
+			}
+			posts++
+			return "", nil
+		}
+		t.Fatalf("unexpected gh %s", call)
+		return "", nil
+	})
+	if got := f.repair(req); got != "" || posts != 0 || testcmd.Exists(f.path) {
+		t.Fatal("changed attempt reserved or retried", got)
+	}
+	changeAttempt = false
+	for i := 0; i < 2; i++ {
+		if got := f.repair(req); got != "" || posts != 1 || state.repairs != maxConflictRepairs {
+			t.Fatalf("outcome %s, reruns %d, state %+v", got, posts, state)
+		}
+	}
+	f.pending.observer.failedRun = func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
+		return req.Failed, nil
+	}
+	if o := f.pending.Observe(context.Background()); o.Repair.Failed != nil || o.After <= 0 {
+		t.Fatalf("immediately reclaimed slot for same attempt: %+v", o)
+	}
+	if o := f.pending.Observe(context.Background()); o.Repair.Failed == nil {
+		t.Fatalf("stopped observing failed attempt: %+v", o)
+	}
+	f.assertNothingPublished()
+}

@@ -156,7 +156,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			return workError(logger, "failed to close issue coder before merge monitoring", err)
 		}
 	}
-	if result, done := w.transferReady(ctx, issue.Number, repairer.publication(), repairer.prRepairState, repairer.snapshot, cleanup); done {
+	if result, done := w.transferReady(ctx, issue.Number, repairer.publication(), repairer.prRepairState, false, repairer.snapshot, cleanup); done {
 		if result == ResultTransferred {
 			watchedPR = ""
 		}

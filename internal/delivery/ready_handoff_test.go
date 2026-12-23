@@ -123,7 +123,7 @@ func TestReadyHandoffAbortsOnCleanupFailureOrCancellation(t *testing.T) {
 				s.HeadRefName = pr.branch
 				return s, nil
 			}
-			result, done := w.transferReady(readypr.WithHandoff(ctx, handoff), 7, pr, state, read, func() error {
+			result, done := w.transferReady(readypr.WithHandoff(ctx, handoff), 7, pr, state, false, read, func() error {
 				if name == "cleanup failed" {
 					return errCleanup
 				}
@@ -190,7 +190,7 @@ func TestContinuousResumeTransfersRetiredCheckpoint(t *testing.T) {
 		t.Fatal("worker exit dropped the resumed claim")
 	}
 	pending := handoff.Monitor.(*PendingReadyPR)
-	if pending == nil || !pending.trace.sum.SlotReleased() || pending.observer.state != state || state.repairs != 2 || state.expectedHead != f.gh.head || state.previousHead != f.work.head || pending.trace.finished {
+	if pending == nil || !pending.trace.sum.SlotReleased() || pending.observer.pr.recoveredLabels == nil || pending.observer.state != state || state.repairs != 2 || state.expectedHead != f.gh.head || state.previousHead != f.work.head || pending.trace.finished {
 		t.Fatal("resume transfer lost its state or finished its run")
 	}
 	pending.Finish(readypr.Merged)
@@ -229,7 +229,7 @@ func TestReadyTransferRequiresCurrentOpenUnheldHead(t *testing.T) {
 				change(&s)
 				return s, nil
 			}
-			if _, done := w.transferReady(ctx, 7, m.pr, m.state, read, nil); done {
+			if _, done := w.transferReady(ctx, 7, m.pr, m.state, false, read, nil); done {
 				t.Fatal("worker gave up its checkout")
 			}
 		})
