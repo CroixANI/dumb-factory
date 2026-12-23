@@ -13,6 +13,8 @@ import (
 	"dumb-factory/internal/store"
 )
 
+var errACPCommit = errors.New("ACP host commit failed")
+
 type issueCoderSession struct {
 	worker            *issueWorker
 	live              *acp.CoderSession
@@ -35,8 +37,16 @@ func (w *issueWorker) openIssueCoder(ctx context.Context, issue int, dir string)
 	}
 	agent := w.cfg.Coder.ResolvedCoder()
 	scope := w.coderScope(ctx, issue)
-	live := acp.NewCoderSession(w.wm.RuntimeRoot(), scope, acp.Attempt{Dir: dir, Binary: agent.Binary, Model: agent.Model, Effort: agent.Effort}, w.coderACP)
-	return &issueCoderSession{worker: w, scope: scope, agent: agent, dir: dir, live: live}
+	return &issueCoderSession{worker: w, scope: scope, agent: agent, dir: dir}
+}
+
+func (s *issueCoderSession) close() error {
+	if s.live == nil {
+		return nil
+	}
+	err := s.live.Close()
+	s.live = nil
+	return err
 }
 
 func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, dir, branch, head, prompt string, verify func(context.Context) error) (*runner.CoderResult, error) {
@@ -58,7 +68,7 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 				return err
 			}
 		}
-		edits := w.wm.EditSession(s.scope.Repository, newBranch, s.agent.Provider)
+		edits := w.wm.CleanEditSession(s.scope.Repository, newBranch, s.agent.Provider)
 		begin := func(ctx context.Context, dir string) (string, func(context.Context, []string, string) error, error) {
 			actual, commit, err := edits.Begin(ctx, dir)
 			if err != nil {
@@ -73,6 +83,10 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 		step := tr.startStep(kind, s.agent.Provider, "", roundFrom(ctx))
 		var report acp.Report
 		var err error
+		if s.live == nil {
+			settings := acp.Attempt{Dir: s.dir, Binary: s.agent.Binary, Model: s.agent.Model, Effort: s.agent.Effort}
+			s.live = acp.NewCoderSession(w.wm.RuntimeRoot(), s.scope, settings, w.coderACP)
+		}
 		result, report, err = s.live.Code(ctx, prompt, begin)
 		out := stepOutcome{status: outcomeStatus(err), acp: &report.Attempt, metrics: report.Metrics}
 		if err == nil {
@@ -85,10 +99,13 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 			step.model = report.Model
 		}
 		tr.finishStep(step, out)
+		if err != nil && report.Attempt.FailurePhase == "commit" {
+			return errors.Join(errACPCommit, err)
+		}
 		return err
 	})
 	if err != nil {
-		err = errors.Join(err, s.live.Close())
+		err = errors.Join(err, s.close())
 	}
 	return result, err
 }

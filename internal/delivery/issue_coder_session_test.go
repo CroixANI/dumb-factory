@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func retainedCoderPeer(c testcmd.Command) int {
 		var f coderPeerFrame
 		err := in.Decode(&f)
 		if errors.Is(err, io.EOF) {
-			if _, err := os.Stat("shared.txt"); err != nil {
+			if _, err := os.Stat(".git"); err != nil {
 				return 1
 			}
 			testcmd.Write(c.File("closed"), "closed before worktree release")
@@ -56,7 +57,9 @@ func retainedCoderPeer(c testcmd.Command) int {
 		case "session/new":
 			server = f.Params.MCPServers[0]
 			args := testcmd.Command{Args: server.Args}
-			scope := store.AttemptScope{Repository: args.Option("--repo"), Issue: matrixIssue, Role: "coder", Run: args.Option("--run"), Edit: true}
+			issue, err := strconv.Atoi(args.Option("--issue"))
+			testcmd.Must(err)
+			scope := store.AttemptScope{Repository: args.Option("--repo"), Issue: issue, Role: "coder", Run: args.Option("--run"), Edit: true}
 			endpoint, err = store.OpenTurnEndpoint(args.Option("--coder-session-dir"), scope)
 			testcmd.Must(err)
 			result = map[string]any{"sessionId": "issue-coder", "configOptions": []map[string]string{
@@ -71,10 +74,24 @@ func retainedCoderPeer(c testcmd.Command) int {
 			id, _, _ := strings.Cut(nonce, " ")
 			_, branchText, _ := strings.Cut(prompt, "already checked out ")
 			branch, _, _ := strings.Cut(branchText, ". Edit files")
-			testcmd.Write(os.Getenv("FIXTURE_EVENTS")+".branch", branch)
+			if events := os.Getenv("FIXTURE_EVENTS"); events != "" {
+				testcmd.Write(events+".branch", branch)
+			}
 			testcmd.Append(c.File("turns"), id+"\n")
 			if len(c.Data) > 0 {
 				switch c.Data[0] {
+				case "quota", "dirty quota":
+					if strings.Contains(prompt, "## Review fix") && !testcmd.Exists(c.File("interrupted")) {
+						if c.Data[0] == "dirty quota" {
+							testcmd.Write("partial.txt", "unfinished")
+						}
+						testcmd.Write(c.File("interrupted"), prompt)
+						var reply map[string]any
+						testcmd.Must(json.Unmarshal([]byte(acpQuotaErrorJSON), &reply))
+						reply["id"] = f.ID
+						send(reply)
+						continue
+					}
 				case "cancel":
 					continue
 				case "incomplete":
@@ -107,6 +124,10 @@ func retainedCoderPeer(c testcmd.Command) int {
 			return 5
 		}
 		send(map[string]any{"id": f.ID, "result": result})
+		if f.Method == "session/prompt" && len(c.Data) > 0 && c.Data[0] == "disconnect" && !testcmd.Exists(c.File("disconnected")) {
+			testcmd.Write(c.File("disconnected"), "lost after implementation")
+			return 7
+		}
 	}
 }
 
@@ -120,14 +141,23 @@ func retainedWorker(t *testing.T) (*matrixEnv, *issueWorker, string) {
 }
 
 func TestIssueCoderReviewContinuation(t *testing.T) {
-	for _, mode := range []string{"reused", "local head", "published head", "edited comment", "settings", "dirty", "unconfirmed comment", "branch", "issue"} {
+	for _, mode := range []string{"reused", "local head", "published head", "edited comment", "settings", "dirty", "unconfirmed comment", "branch", "issue", "disconnect", "quota", "checkpoint changed during pause"} {
 		t.Run(mode, func(t *testing.T) {
 			e, w, bin := retainedWorker(t)
+			paused := mode == "quota" || mode == "checkpoint changed during pause"
+			if mode == "disconnect" {
+				testcmd.Install(t, w.cfg.Coder.Binary, "retained-coder", "disconnect")
+			}
+			clock := &firingClock{now: time.Now()}
+			if paused {
+				w.gate = newProviderGate(nil, clock, false, "agy", discardLogger())
+				testcmd.Install(t, w.cfg.Coder.Binary, "retained-coder", "quota")
+			}
 			gitFixture(t, e.dir, "checkout", "--detach", "-q")
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			session := w.openIssueCoder(ctx, matrixIssue, e.dir)
-			defer func() { _ = session.live.Close() }()
+			defer func() { _ = session.close() }()
 			if _, err := session.run(ctx, stepImplement, matrixIssue, e.dir, "", "", "implement", nil); err != nil {
 				t.Fatal(err)
 			}
@@ -137,7 +167,7 @@ func TestIssueCoderReviewContinuation(t *testing.T) {
 			l.newCoder = func(int) runner.Coder { t.Fatal("launched a different fix coder"); return nil }
 			rev.onCall = func() {
 				entries, err := filepath.Glob(filepath.Join(w.wm.RuntimeRoot(), "coder-session-*", "attempt-*"))
-				if err != nil || len(entries) != 0 || testcmd.Exists(filepath.Join(bin, "closed")) {
+				if err != nil || len(entries) != 0 || !paused && testcmd.Exists(filepath.Join(bin, "closed")) {
 					t.Fatalf("coder failed to stay idle during review: %v, %v", entries, err)
 				}
 			}
@@ -177,19 +207,54 @@ func TestIssueCoderReviewContinuation(t *testing.T) {
 				}
 				return nil
 			}
+			waits := 0
+			l.coderProvider = "agy"
+			l.waitProvider = func(ctx context.Context, provider string) error {
+				waits++
+				if !paused || waits != 1 || provider != "agy" || !testcmd.Exists(filepath.Join(bin, "closed")) {
+					t.Fatalf("unexpected provider wait %d for %q", waits, provider)
+				}
+				if w.gate.pauses.Available(provider) {
+					t.Fatal("limited provider still admits calls")
+				}
+				clock.advance(w.gate.pauses.Status(provider).NextAttempt)
+				if mode == "checkpoint changed during pause" {
+					if _, err := l.checkpoint.records.Save(l.checkpoint.rec); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return w.gate.waitAvailable(ctx, provider)
+			}
 			outcome := l.run(ctx)
-			if err := session.live.Close(); err != nil {
+			if err := session.close(); err != nil {
 				t.Fatal(err)
 			}
 			turns := strings.Fields(testcmd.Read(filepath.Join(bin, "turns")))
-			if mode == "reused" {
+			if paused && waits != 1 {
+				t.Fatalf("provider waits = %d", waits)
+			}
+			wantStarts := 1
+			if mode == "quota" {
+				wantStarts = 2
+				if outcome != reviewApproved || rev.calls != 2 || len(turns) != 3 || turns[1] == turns[2] ||
+					len(world.gh.pushes) != 1 || len(world.gh.comments) != 2 {
+					t.Fatalf("outcome %v, reviews %d, turns %v, actions %v", outcome, rev.calls, turns, world.gh.actionLog)
+				}
+			} else if mode == "checkpoint changed during pause" {
+				if outcome != reviewEscalated || len(turns) != 2 || len(world.gh.pushes) != 0 {
+					t.Fatalf("stale checkpoint used: %v, turns %v, pushes %v", outcome, turns, world.gh.pushes)
+				}
+			} else if mode == "reused" || mode == "disconnect" {
+				if mode == "disconnect" {
+					wantStarts = 2
+				}
 				if outcome != reviewApproved || rev.calls != 2 || len(turns) != 2 || turns[0] == turns[1] || len(world.gh.pushes) != 1 || world.historyReads < 3 {
 					t.Fatalf("outcome %v, reviews %d, turns %v, pushes %v, readbacks %d", outcome, rev.calls, turns, world.gh.pushes, world.historyReads)
 				}
 			} else if outcome != reviewEscalated || len(turns) != 1 || len(world.gh.pushes) != 0 {
 				t.Fatalf("unauthorized continuation: %v, turns %v, pushes %v", outcome, turns, world.gh.pushes)
 			}
-			if testcmd.Read(filepath.Join(bin, "starts")) != "start\n" || !testcmd.Exists(filepath.Join(bin, "closed")) {
+			if testcmd.Read(filepath.Join(bin, "starts")) != strings.Repeat("start\n", wantStarts) || !testcmd.Exists(filepath.Join(bin, "closed")) {
 				t.Fatal("session lifetime")
 			}
 		})

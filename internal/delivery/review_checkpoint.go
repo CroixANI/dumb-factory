@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"reflect"
 	"strings"
 	"time"
 
@@ -109,6 +110,13 @@ func (c *reviewCheckpoint) recordsFix() bool {
 func (c *reviewCheckpoint) verifyFixComment(ctx context.Context, round int, head, visible string) error {
 	if !c.recordsFix() || !c.reads.usable() || c.rec.Round != round || c.rec.HeadSHA != head {
 		return errors.New("missing verified review fix checkpoint")
+	}
+	rec, err := c.records.Load(c.pr)
+	if err != nil {
+		return err
+	}
+	if !reflect.DeepEqual(rec, c.rec) || !rec.ReconciliationCandidate() || rec.Escalation != nil || c.unsettled() {
+		return errors.New("review fix checkpoint changed or has unsettled effects")
 	}
 	marker := ReviewMarker{Repo: c.rec.Repository, PR: c.pr, HeadSHA: head, Round: round, Kind: ReviewMarkerReview}
 	body, err := MarkReviewBody(visible, marker)

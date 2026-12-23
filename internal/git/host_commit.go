@@ -21,6 +21,7 @@ type EditSession struct {
 	dir, private              string
 	checkout                  VerifiedCheckout
 	committed                 string
+	strict                    bool
 }
 
 func (s *EditSession) BaseHead() string { return s.checkout.HeadSHA }
@@ -29,6 +30,12 @@ func (s *EditSession) CommittedHead() string { return s.committed }
 
 func (m *WorktreeManager) EditSession(repo, newBranch, provider string) *EditSession {
 	return &EditSession{manager: m, repo: repo, newBranch: newBranch, provider: provider}
+}
+
+func (m *WorktreeManager) CleanEditSession(repo, newBranch, provider string) *EditSession {
+	s := m.EditSession(repo, newBranch, provider)
+	s.strict = true
+	return s
 }
 
 func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(context.Context, []string, string) error, error) {
@@ -54,6 +61,15 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 	}
 	if err = checkEditHooks(ctx, m, dir); err != nil {
 		return "", nil, err
+	}
+	if s.strict {
+		reason, err := s.pendingEdits(ctx, dir)
+		if err != nil {
+			return "", nil, err
+		}
+		if reason != "" {
+			return "", nil, errors.New(reason)
+		}
 	}
 	if s.dir != "" {
 		if dir != s.dir || private != s.private {
@@ -236,7 +252,7 @@ func (m *WorktreeManager) releaseEditsLocked(ctx context.Context, dir string) er
 	if err := m.checkEditDir(ctx, dir, session.private); err != nil {
 		return fmt.Errorf("retained %q: %w", dir, err)
 	}
-	status, err := m.gitIn(ctx, dir, "status", "--porcelain", "--untracked-files=all")
+	status, err := session.pendingEdits(ctx, dir)
 	if err == nil && session.newBranch == session.checkout.Branch && (status != "" || session.committed != "") {
 		if err = session.preserveArchiveBranch(ctx); err != nil {
 			return fmt.Errorf("retain archive at %q: %w", dir, err)
@@ -289,12 +305,22 @@ func (m *WorktreeManager) checkoutArchiveLocked(ctx context.Context, dir, branch
 	return nil
 }
 
+func (s *EditSession) pendingEdits(ctx context.Context, dir string) (string, error) {
+	if s.strict {
+		if op, err := s.manager.operationInProgress(ctx, dir); op != "" || err != nil {
+			return op, err
+		}
+		return s.manager.uncleanReason(ctx, dir)
+	}
+	return s.manager.gitIn(ctx, dir, "status", "--porcelain", "--untracked-files=all")
+}
+
 func (s *EditSession) retainBeforeRetry(ctx context.Context) error {
 	m := s.manager
 	if err := m.checkEditDir(ctx, s.dir, s.private); err != nil {
 		return err
 	}
-	status, err := m.gitIn(ctx, s.dir, "status", "--porcelain", "--untracked-files=all")
+	status, err := s.pendingEdits(ctx, s.dir)
 	if err != nil || status == "" {
 		return err
 	}

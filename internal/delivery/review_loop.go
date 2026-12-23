@@ -14,6 +14,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/acp"
 )
 
 const (
@@ -124,7 +125,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return l.rejectWrite(ctx, rlog, round, maxRounds, headUnverified, err)
 		}
 		if l.session != nil && l.session.head != headSHA {
-			return l.rejectWrite(ctx, rlog, round, maxRounds, headChanged, errors.Join(errPRWriteBlocked, l.session.live.Close()))
+			return l.rejectWrite(ctx, rlog, round, maxRounds, headChanged, errors.Join(errPRWriteBlocked, l.session.close()))
 		}
 		if l.conflicts != nil && l.conflicts.expectedHead != "" && !strings.EqualFold(headSHA, l.conflicts.expectedHead) {
 			rlog.Error("published head differs from the factory head", "expected", l.conflicts.expectedHead, "current_sha", headSHA)
@@ -415,14 +416,17 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
 	pin, pending := l.pushIntent(ctx)
-	if l.session != nil && pin != l.session.head {
-		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, errors.New("fix head differs from the verified coder commit")), false
+	if l.session != nil && (pending == nil || pin != l.session.head) {
+		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, fmt.Errorf("%w: missing push intent for the verified coder commit", errPRWriteBlocked)), false
 	}
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
 	fixHead, err := l.push(ctx, l.repo, l.workDir, l.branch, pin, logger)
 	l.checkpoint.pushed(ctx, pending, fixHead, err)
+	if l.session != nil && l.checkpoint.disabled {
+		return l.rejectWrite(ctx, logger, round, maxRounds, pushFailed, errors.Join(errPRWriteBlocked, err)), false
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return reviewCanceled, false
@@ -438,43 +442,36 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 }
 
 func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, fixPrompt, base, publishedSHA, comment string) (*runner.CoderResult, reviewOutcome, bool) {
-	if l.session != nil {
-		verify := func(ctx context.Context) error {
-			if err := l.checkpoint.verifyFixComment(ctx, round, publishedSHA, comment); err != nil {
-				return err
-			}
-			local, err := l.verifyReviewHead(ctx, publishedSHA, base)
-			if err != nil {
-				return err
-			}
-			if local != publishedSHA {
-				return errors.New("reviewed checkout changed before coder fix")
-			}
-			return nil
-		}
-		resp, err := l.session.run(ctx, stepFix, l.issue.Number, l.workDir, l.branch, publishedSHA, fixPrompt, verify)
-		if err == nil {
-			return resp, 0, true
-		}
-		if isQuotaPause(err) {
-			return nil, reviewPaused, false
-		}
-		return nil, l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, err), false
+	var coder runner.Coder
+	if l.session == nil {
+		coder = l.newCoder(round)
 	}
 	prompt := fixPrompt
-	coder := l.newCoder(round)
 	var resp *runner.CoderResult
 	resumed := false
 	for attempt := 1; ; attempt++ {
 		var err error
-		resp, err = coder.Run(ctx, prompt, l.workDir)
+		if l.session == nil {
+			resp, err = coder.Run(ctx, prompt, l.workDir)
+		} else {
+			resp, err = l.session.run(ctx, stepFix, l.issue.Number, l.workDir, l.branch, publishedSHA, prompt, func(ctx context.Context) error {
+				return l.verifyCoderFix(ctx, round, publishedSHA, base, comment)
+			})
+		}
 		if err == nil {
 			break
 		}
 		if errors.Is(err, context.Canceled) {
 			return nil, reviewCanceled, false
 		}
+		if errors.Is(err, acp.ErrCoderDisconnected) && ctx.Err() == nil {
+			logger.Info("revalidating review fix after retained coder disconnected")
+			continue
+		}
 		if !isQuotaPause(err) {
+			if l.session != nil {
+				return nil, l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, err), false
+			}
 			logger.Error("review fix coder run failed", "err", err)
 			return nil, l.escalate(ctx, logger, round, maxRounds, fixFailed), false
 		}
@@ -489,6 +486,20 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 		}
 	}
 	return resp, 0, true
+}
+
+func (l *reviewLoop) verifyCoderFix(ctx context.Context, round int, publishedSHA, base, comment string) error {
+	if err := l.checkpoint.verifyFixComment(ctx, round, publishedSHA, comment); err != nil {
+		return errors.Join(errPRWriteBlocked, err)
+	}
+	local, err := l.verifyReviewHead(ctx, publishedSHA, base)
+	if err != nil {
+		return err
+	}
+	if local != publishedSHA {
+		return errors.New("reviewed checkout changed before coder fix")
+	}
+	return nil
 }
 
 func (l *reviewLoop) pushIntent(ctx context.Context) (string, *pendingPush) {

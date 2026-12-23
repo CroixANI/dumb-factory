@@ -493,6 +493,25 @@ func (c *ResumeRecordCheckpoint) StepStarted(ctx context.Context, d ResumeDecisi
 	return nil
 }
 
+func (c *ResumeRecordCheckpoint) verifyFixIntent(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state != checkpointStarted || c.decision.Action != ResumeActionFix {
+		return ErrResumeRecordChanged
+	}
+	if err := c.revalidate(ctx); err != nil {
+		return err
+	}
+	rec, err := c.load(ctx)
+	if err != nil {
+		return err
+	}
+	if rec.Phase != store.ReviewPhaseFix {
+		return ErrResumeRecordChanged
+	}
+	return nil
+}
+
 func (c *ResumeRecordCheckpoint) StepDone(ctx context.Context, d ResumeDecision, r ResumeStepResult) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
