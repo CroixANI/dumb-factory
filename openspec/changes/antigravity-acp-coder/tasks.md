@@ -16,7 +16,7 @@ Each task is one PR. Add focused Go tests using offline peers and run all AGENTS
 
 - [x] 3.1 Own the session in issue delivery. Test reuse after review readback, changed heads, reviewer isolation and cleanup on every exit before worktree release. Depends on 2.2.
 - [x] 3.2 Integrate fresh-session recovery with durable checkpoints and provider pauses. Test interrupted fixes, uncertain writes, manual holds and budget preservation across restart. Depends on 3.1.
-- [ ] 3.3 Enable Antigravity coder transport selection and wire issue and resume paths. Test legacy and invalid configurations, independent reviewer transports and unchanged archive invocation. Depends on 3.2.
+- [x] 3.3 Enable Antigravity coder transport selection and wire issue and resume paths. Test legacy and invalid configurations, independent reviewer transports and unchanged archive invocation. Depends on 3.2.
 
 ## 4. Qualification and documentation
 

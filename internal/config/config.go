@@ -40,12 +40,15 @@ const (
 )
 
 type AgentConfig struct {
-	Provider string `json:"provider,omitempty"`
-	Binary   string `json:"binary,omitempty"`
-	Model    string `json:"model,omitempty"`
-	Effort   string `json:"effort,omitempty"`
-	Skill    string `json:"skill,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	Provider  string `json:"provider,omitempty"`
+	Binary    string `json:"binary,omitempty"`
+	Model     string `json:"model,omitempty"`
+	Effort    string `json:"effort,omitempty"`
+	Skill     string `json:"skill,omitempty"`
 }
+
+type agentFields AgentConfig
 
 func agentConfigFromString(s string) AgentConfig {
 	s = strings.TrimSpace(s)
@@ -90,19 +93,31 @@ func (a *AgentConfig) UnmarshalJSON(data []byte) error {
 		*a = agentConfigFromString(s)
 		return nil
 	}
-	type plain AgentConfig
-	var p struct {
-		plain
-		Transport string `json:"transport"`
-	}
+	var p agentFields
 	if err := json.Unmarshal(data, &p); err != nil {
 		return fmt.Errorf("decode agent object: %w", err)
 	}
-	if p.Transport != "" && p.Transport != "headless" {
-		return fmt.Errorf("unsupported coder transport %q", p.Transport)
+	*a = AgentConfig(p)
+	return a.validateTransport("coder")
+}
+
+func (a AgentConfig) EffectiveTransport() string {
+	if a.Transport == "" {
+		return "headless"
 	}
-	*a = AgentConfig(p.plain)
-	return nil
+	return a.Transport
+}
+
+func (a AgentConfig) validateTransport(role string) error {
+	switch a.EffectiveTransport() {
+	case "headless":
+		return nil
+	case "acp":
+		if a.EffectiveProvider() == ProviderAntigravity {
+			return nil
+		}
+	}
+	return fmt.Errorf("unsupported %s transport %q for provider %q", role, a.Transport, a.EffectiveProvider())
 }
 
 func (a AgentConfig) IsZero() bool {
@@ -173,8 +188,7 @@ func (a AgentConfig) resolved(provider string) AgentConfig {
 
 type ReviewerConfig struct {
 	AgentConfig
-	Transport string `json:"transport,omitempty"`
-	MaxRounds int    `json:"max_rounds,omitempty"`
+	MaxRounds int `json:"max_rounds,omitempty"`
 }
 
 func (r *ReviewerConfig) UnmarshalJSON(data []byte) error {
@@ -187,44 +201,24 @@ func (r *ReviewerConfig) UnmarshalJSON(data []byte) error {
 		return nil
 	}
 	var p struct {
-		Provider  string `json:"provider"`
-		Binary    string `json:"binary"`
-		Model     string `json:"model"`
-		Effort    string `json:"effort"`
-		Skill     string `json:"skill"`
-		Transport string `json:"transport"`
-		MaxRounds int    `json:"max_rounds"`
+		agentFields
+		MaxRounds int `json:"max_rounds"`
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
 		return fmt.Errorf("decode reviewer object: %w", err)
 	}
 	*r = ReviewerConfig{
-		AgentConfig: AgentConfig{
-			Provider: p.Provider,
-			Binary:   p.Binary,
-			Model:    p.Model,
-			Effort:   p.Effort,
-			Skill:    p.Skill,
-		},
-		Transport: p.Transport,
-		MaxRounds: p.MaxRounds,
+		AgentConfig: AgentConfig(p.agentFields),
+		MaxRounds:   p.MaxRounds,
 	}
-	switch r.EffectiveTransport() {
-	case "headless":
-		return nil
-	case "acp":
-		if r.EffectiveProvider() == ProviderAntigravity {
-			return nil
-		}
-	}
-	return fmt.Errorf("unsupported reviewer transport %q for provider %q", r.Transport, r.EffectiveProvider())
+	return r.validateTransport("reviewer")
 }
 
 func (r *ReviewerConfig) EffectiveTransport() string {
-	if r == nil || r.Transport == "" {
+	if r == nil {
 		return "headless"
 	}
-	return r.Transport
+	return r.AgentConfig.EffectiveTransport()
 }
 
 func (r *ReviewerConfig) Enabled() bool {

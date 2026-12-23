@@ -8,6 +8,7 @@ import (
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
 
@@ -93,6 +94,9 @@ func New(opts Options) *Delivery {
 		gate:       gate,
 		revalidate: githubIssueRevalidator(owner, repo),
 		records:    opts.ReviewRecords,
+	}
+	if cfg.Coder.EffectiveTransport() == "acp" {
+		worker.coderACP = acp.NativeCommand
 	}
 	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Slots, opts.Worktrees, logger, gate)
 	repair.tele = opts.Telemetry

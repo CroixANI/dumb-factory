@@ -119,12 +119,64 @@ func TestWorkerACPUsesConfiguredHarness(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := testcmd.Install(t, filepath.Join(t.TempDir(), "custom-agy"), "acp")
-	w := issueWorker{wm: wm, cfg: &config.Config{Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Binary: binary}, Transport: "acp"}}}
+	w := issueWorker{wm: wm, cfg: &config.Config{Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Binary: binary, Transport: "acp"}}}}
 	if result, err := w.reviewACP(ctx, p); result != nil || err == nil || !strings.Contains(err.Error(), "initialize") {
 		t.Fatalf("invalid peer: %+v, %v", result, err)
 	}
 	got, err := os.ReadFile(binary + ".args")
 	if err != nil || string(got) != dir+"\nacp\n--sandbox\n--include-default-customizations=false\n" {
 		t.Fatalf("launch %q: %v", got, err)
+	}
+}
+
+func TestIndependentDeliveryTransports(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	wm, err := git.NewWorktreeManager(dir, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		coder, reviewer string
+		wantCoderACP    bool
+	}{
+		{"acp", "headless", true},
+		{"", "acp", false},
+		{"acp", "acp", true},
+	} {
+		t.Run(tc.coder+"-"+tc.reviewer, func(t *testing.T) {
+			cfg := &config.Config{
+				Coder:    config.AgentConfig{Provider: "agy", Transport: tc.coder},
+				Reviewer: &config.ReviewerConfig{AgentConfig: config.AgentConfig{Provider: "agy", Transport: tc.reviewer}},
+			}
+			d := New(Options{Config: cfg, Worktrees: wm, Logger: discardLogger()})
+			session := d.worker.openIssueCoder(context.Background(), 1, dir)
+			resume := d.worker.resumeStep(d.logger)
+			if (session != nil) != tc.wantCoderACP || (resume.openIssueCoder != nil) != tc.wantCoderACP {
+				t.Fatalf("issue or resumed fix selected the wrong coder for %+v", tc)
+			}
+			loop := d.worker.newReviewLoop(&github.Issue{Number: 1}, "", dir, rsBranch, rsPR, d.logger)
+			if loop.reviewerCfg.EffectiveTransport() != tc.reviewer || resume.Config.Reviewer.EffectiveTransport() != tc.reviewer {
+				t.Fatalf("issue or resumed review selected the wrong reviewer for %+v", tc)
+			}
+		})
+	}
+}
+
+func TestArchiveUsesHeadlessWithACPCoder(t *testing.T) {
+	dir := t.TempDir()
+	binary := testcmd.Install(t, filepath.Join(dir, "archive-agy"), "agy")
+	cfg := &config.Config{Coder: config.AgentConfig{Provider: "agy", Binary: binary, Transport: "acp"}}
+	d := New(Options{Config: cfg, LogDir: dir, Logger: discardLogger()})
+	coder := d.archive.newCoder(archiveWorktreeName(5), d.logger)
+	res, err := coder.Run(context.Background(), "archive milestone", dir)
+	if err != nil || res.Status != "success" {
+		t.Fatalf("archive coder result %+v, error %v", res, err)
+	}
+	args := testcmd.Read(filepath.Join(dir, "args.txt"))
+	for _, flag := range []string{"PROMPT\n", "--output-format\nstream-json\n", "--mode\naccept-edits\n", "--sandbox\n"} {
+		if !strings.Contains(args, flag) {
+			t.Errorf("archive invocation missing %q in %q", flag, args)
+		}
 	}
 }
