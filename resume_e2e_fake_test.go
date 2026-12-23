@@ -16,6 +16,7 @@ import (
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 const (
@@ -30,6 +31,7 @@ const (
 type e2eJSON = map[string]any
 
 type resumeE2EGitHub struct {
+	Branch   string
 	Labels   []string
 	Comments []e2eJSON
 	Timeline []e2eJSON
@@ -55,14 +57,19 @@ func TestResumeE2EExecutable(t *testing.T) {
 	case "gh":
 		var gh resumeE2EGitHub
 		readResumeE2EJSON(t, filepath.Join(dir, "github.json"), &gh)
-		head := gittest.Git(t, filepath.Join(dir, "remote.git"), false, "rev-parse", "refs/heads/"+resumeE2EBranch)
+		head := ""
+		if gh.Branch != "" {
+			head = gittest.Git(t, filepath.Join(dir, "remote.git"), false, "rev-parse", "refs/heads/"+gh.Branch)
+		}
 		response := gh.run(t, dir, head, args)
 		if response != nil {
 			if err := json.NewEncoder(os.Stdout).Encode(response); err != nil {
 				t.Fatal(err)
 			}
 		}
-	case "developer", "reviewer":
+	case "acp":
+		runACPE2ECoder(t, dir, args)
+	case "developer", "reviewer", "issue-reviewer":
 		runResumeE2EHarness(t, dir, role, args)
 	default:
 		t.Fatalf("unexpected fixture command %q", role)
@@ -95,21 +102,37 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 	}
 	issue := e2eJSON{"number": 97, "state": "OPEN", "title": "Recover the original issue", "body": "Original issue body"}
 	repo := e2eJSON{"nameWithOwner": resumeE2ERepo}
-	claim := e2eJSON{"number": 116, "url": resumeE2EURL, "body": "Closes #97", "headRefName": resumeE2EBranch,
+	claim := e2eJSON{"number": 116, "url": resumeE2EURL, "body": "Closes #97", "headRefName": gh.Branch,
 		"headRefOid": head, "closingIssuesReferences": resumeE2EConn(e2eJSON{"number": 97, "repository": repo})}
 	pr := e2eJSON{
 		"number": 116, "url": resumeE2EURL, "state": "OPEN", "isDraft": gh.Draft, "baseRefName": "main",
-		"headRefName": resumeE2EBranch, "headRefOid": head, "isCrossRepository": false, "headRepository": repo,
+		"headRefName": gh.Branch, "headRefOid": head, "isCrossRepository": false, "headRepository": repo,
 		"author": resumeE2EActor(), "mergeable": "MERGEABLE", "labels": resumeE2EConn(labels...),
 		"reviewRequests": resumeE2EConn(), "latestOpinionatedReviews": resumeE2EConn(), "repository": repo,
 	}
 	labelEvents := gh.Timeline
-	if !gh.Draft {
+	if !gh.Draft && len(gh.Timeline) > 0 {
 		labelEvents = gh.Timeline[:len(gh.Timeline)-1]
 	}
 	kind := ""
 	var response any
 	switch {
+	case len(args) >= 2 && slices.Equal(args[:2], []string{"pr", "create"}):
+		options := testcmd.Command{Args: args}
+		branch := options.Option("--head")
+		if gh.Branch != "" || !strings.HasPrefix(branch, "work/issue-97-") || options.Option("--base") != "main" ||
+			options.Option("--repo") != resumeE2ERepo || !slices.Contains(args, "--draft") || !strings.Contains(options.Option("--body"), "Closes #97") {
+			kind = "unexpected"
+			break
+		}
+		kind, gh.Branch, gh.Draft = "create", branch, true
+		fmt.Println(resumeE2EURL)
+	case slices.Equal(args, []string{"label", "list", "--repo", resumeE2ERepo, "--search", "agent:antigravity", "--json", "name", "--limit", "1000"}):
+		kind, response = "label-lookup", []e2eJSON{{"name": "agent:antigravity"}}
+	case slices.Equal(args, []string{"pr", "edit", resumeE2EURL, "--repo", resumeE2ERepo, "--add-label", "agent:antigravity"}):
+		kind = "add-label"
+		gh.Labels = append(gh.Labels, "agent:antigravity")
+		gh.Timeline = append(gh.Timeline, resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:antigravity", time.Now().UTC().Truncate(time.Second)))
 	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "view", "116", "--repo", resumeE2ERepo, "--json"}):
 		kind = "snapshot"
 		pr["labels"] = labels
@@ -123,15 +146,19 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		kind, response = "discovery", []e2eJSON{issue}
 	case slices.Equal(args, []string{"api", "repos/o/r/pulls?state=open&per_page=100&page=1"}):
 		kind = "open-pulls"
+		if gh.Branch == "" {
+			response = []e2eJSON{}
+			break
+		}
 		response = []e2eJSON{{
 			"number": 116, "html_url": resumeE2EURL, "draft": gh.Draft, "labels": labels, "base": e2eJSON{"ref": "main"},
-			"head": e2eJSON{"ref": resumeE2EBranch, "sha": head, "repo": e2eJSON{"full_name": resumeE2ERepo}},
+			"head": e2eJSON{"ref": gh.Branch, "sha": head, "repo": e2eJSON{"full_name": resumeE2ERepo}},
 		}}
 	case len(args) > 2 && slices.Equal(args[:2], []string{"api", "graphql"}):
 		kind, response = gh.graphQL(t, args[2:], pr, claim, issue, labelEvents)
 	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "comment", resumeE2EURL, "--repo", resumeE2ERepo, "--body"}):
 		kind = "comment"
-		gh.Comments = append(gh.Comments, resumeE2EComment("IC_approval", args[6], time.Now().UTC().Truncate(time.Second)))
+		gh.Comments = append(gh.Comments, resumeE2EComment(fmt.Sprintf("IC_review_%d", len(gh.Comments)+1), args[6], time.Now().UTC().Truncate(time.Second)))
 	case slices.Equal(args, []string{"api", "--hostname", "github.com", "--method", "DELETE", "repos/o/r/issues/116/labels/" + resumeE2EHold}):
 		kind = "remove-hold"
 		gh.Labels = slices.DeleteFunc(gh.Labels, func(label string) bool { return label == resumeE2EHold })
@@ -145,7 +172,7 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 	}
 	appendResumeE2E(t, filepath.Join(dir, "gh-operations"), kind+"\n")
 	switch kind {
-	case "comment", "remove-hold", "ready":
+	case "create", "add-label", "comment", "remove-hold", "ready":
 		writeResumeE2EJSON(t, filepath.Join(dir, "github.json"), gh)
 		if kind == "ready" {
 			gate := filepath.Join(dir, "hold-ready-response")
@@ -178,10 +205,16 @@ func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue
 	case strings.Contains(query, "query Launch"):
 		kind, repo["visibility"] = "access", "PRIVATE"
 	case strings.Contains(query, "pullRequests(states: OPEN"):
-		kind, repo["pullRequests"] = "claim", resumeE2EConn(claim)
+		kind, repo["pullRequests"] = "claim", resumeE2EConn()
+		if gh.Branch != "" {
+			repo["pullRequests"] = resumeE2EConn(claim)
+		}
 	case strings.Contains(query, "REOPENED_EVENT") && slices.Contains(args, "number=97"):
 		issue["timelineItems"] = e2eJSON{"totalCount": 0}
 		kind, repo["issue"] = "dispatch-issue", issue
+	case strings.Contains(query, "blockedBy"):
+		issue["blockedBy"] = resumeE2EConn()
+		kind, repo["issue"] = "blockers", issue
 	case strings.Contains(query, "issue(number: $number)") && slices.Contains(args, "number=97"):
 		issue["repository"] = e2eJSON{"nameWithOwner": resumeE2ERepo}
 		kind, repo["issue"] = "claim-issue", issue
@@ -265,6 +298,9 @@ func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
 			t.Fatalf("reviewer missing read-only permission mode: %q", args)
 		}
 		result = e2eJSON{"verdict": "approve", "summary": resumeE2EApproval, "comments": []e2eJSON{}}
+		if role == "issue-reviewer" {
+			result = acpE2EReview(t, dir, call, args)
+		}
 	}
 	if err := json.NewEncoder(os.Stdout).Encode(e2eJSON{"type": "result", "subtype": "success", "is_error": false, "structured_output": result}); err != nil {
 		t.Fatal(err)

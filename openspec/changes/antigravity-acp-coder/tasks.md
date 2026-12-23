@@ -20,5 +20,5 @@ Each task is one PR. Add focused Go tests using offline peers and run all AGENTS
 
 ## 4. Qualification and documentation
 
-- [ ] 4.1 Exercise the CLI offline with fake ACP and headless peers, a local Git remote and fake GitHub. Verify same-session fixes, isolated review, restart, cancellation and no duplicate publication. Depends on 3.3.
+- [x] 4.1 Exercise the CLI offline with fake ACP and headless peers, a local Git remote and fake GitHub. Verify same-session fixes, isolated review, restart, cancellation and no duplicate publication. Depends on 3.3.
 - [ ] 4.2 Document configuration, permission limits, recovery, rollback and a disposable live qualification procedure. Reconcile architecture diagrams, agent runtime, README, setup and operations with tested behavior. Check examples and links. Depends on 4.1.

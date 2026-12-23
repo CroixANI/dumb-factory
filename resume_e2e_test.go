@@ -137,6 +137,33 @@ type resumeE2E struct {
 
 func newResumeE2E(t *testing.T) *resumeE2E {
 	t.Helper()
+	f := newDeliveryE2E(t, resumeConfigJSON, func(f *resumeE2E, at time.Time) {
+		gittest.Git(t, f.checkout, false, "switch", "-c", resumeE2EBranch)
+		gittest.WriteFile(t, f.checkout, "implementation.txt", "The initial implementation.\n")
+		f.original = gittest.CommitAll(t, f.checkout, "Implement issue #97")
+		gittest.Git(t, f.checkout, false, "push", "--set-upstream", "origin", resumeE2EBranch)
+		gittest.Git(t, f.checkout, false, "switch", "main")
+		review := readResumeE2E(t, "internal/delivery/testdata/legacy-116-review.md")
+		f.initial = resumeE2EGitHub{
+			Branch: resumeE2EBranch, Labels: []string{"agent:claude", resumeE2EHold, "keep-me"}, Draft: true,
+			Comments: []e2eJSON{
+				resumeE2EComment("IC_1", strings.Replace(review, strings.Repeat("a", 40), f.original, 1), at.Add(2*time.Second)),
+				resumeE2EComment("IC_2", legacyEscalationMarkdown, at.Add(3*time.Second)),
+			},
+			Timeline: []e2eJSON{
+				resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:claude", at.Add(time.Second)),
+				resumeE2EEvent("LE_1", "LabeledEvent", resumeE2EHold, at.Add(4*time.Second)),
+			},
+		}
+		writeResumeE2EJSON(t, filepath.Join(f.dir, "github.json"), f.initial)
+	})
+	testcmd.Install(t, filepath.Join(f.dir, "bin", "fake-developer"), "resume-peer", "developer")
+	testcmd.Install(t, filepath.Join(f.dir, "bin", "fake-reviewer"), "resume-peer", "reviewer")
+	return f
+}
+
+func newDeliveryE2E(t *testing.T, configJSON string, seed func(*resumeE2E, time.Time)) *resumeE2E {
+	t.Helper()
 	at := time.Date(2000, 1, 1, 10, 0, 0, 0, time.UTC)
 	gitDate := at.Format(time.RFC3339)
 	t.Setenv("GIT_ALLOW_PROTOCOL", "file")
@@ -154,11 +181,7 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 	gittest.WriteFile(t, clone, "review.md", "Review the checked-out change.\n")
 	f.main = gittest.CommitAll(t, clone, "Configure fixture skills")
 	gittest.Git(t, clone, false, "push", "origin", "main")
-	gittest.Git(t, clone, false, "switch", "-c", resumeE2EBranch)
-	gittest.WriteFile(t, clone, "implementation.txt", "The initial implementation.\n")
-	f.original = gittest.CommitAll(t, clone, "Implement issue #97")
-	gittest.Git(t, clone, false, "push", "--set-upstream", "origin", resumeE2EBranch)
-	gittest.Git(t, clone, false, "switch", "main")
+	seed(f, at)
 	gittest.Git(t, clone, false, "remote", "set-url", "origin", "git@github.com:o/r.git")
 
 	bin := filepath.Join(dir, "bin")
@@ -168,12 +191,10 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 	if err := os.Symlink(gitPath, filepath.Join(bin, "git")); err != nil {
 		t.Fatal(err)
 	}
-	for name, role := range map[string]string{"gh": "gh", "fake-developer": "developer", "fake-reviewer": "reviewer"} {
-		testcmd.Install(t, filepath.Join(bin, name), "resume-peer", role)
-	}
+	testcmd.Install(t, filepath.Join(bin, "gh"), "resume-peer", "gh")
 	testcmd.Install(t, filepath.Join(dir, "local-ssh"), "local-ssh")
 	testcmd.Install(t, filepath.Join(remote, "hooks", "post-receive"), "post-receive")
-	writeCLIFile(t, dir, "config.json", resumeConfigJSON, 0o600)
+	writeCLIFile(t, dir, "config.json", configJSON, 0o600)
 	testBinary, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
@@ -189,19 +210,6 @@ func newResumeE2E(t *testing.T) *resumeE2E {
 		"GIT_SSH=" + filepath.Join(dir, "local-ssh"), "GIT_SSH_VARIANT=simple", "GIT_ALLOW_PROTOCOL=ssh:file",
 		"GORACE=atexit_sleep_ms=0",
 	}
-	review := readResumeE2E(t, "internal/delivery/testdata/legacy-116-review.md")
-	f.initial = resumeE2EGitHub{
-		Labels: []string{"agent:claude", resumeE2EHold, "keep-me"}, Draft: true,
-		Comments: []e2eJSON{
-			resumeE2EComment("IC_1", strings.Replace(review, strings.Repeat("a", 40), f.original, 1), at.Add(2*time.Second)),
-			resumeE2EComment("IC_2", legacyEscalationMarkdown, at.Add(3*time.Second)),
-		},
-		Timeline: []e2eJSON{
-			resumeE2EEvent("LE_attribution", "LabeledEvent", "agent:claude", at.Add(time.Second)),
-			resumeE2EEvent("LE_1", "LabeledEvent", resumeE2EHold, at.Add(4*time.Second)),
-		},
-	}
-	writeResumeE2EJSON(t, filepath.Join(dir, "github.json"), f.initial)
 	f.store, err = store.Open(dir, "o", "r")
 	if err != nil {
 		t.Fatal(err)
@@ -543,7 +551,7 @@ func (f *resumeE2E) mutations() []string {
 	var writes []string
 	for _, op := range f.operations("gh-operations") {
 		switch op {
-		case "comment", "remove-hold", "ready", "unexpected":
+		case "create", "add-label", "comment", "remove-hold", "ready", "unexpected":
 			writes = append(writes, op)
 		}
 	}
