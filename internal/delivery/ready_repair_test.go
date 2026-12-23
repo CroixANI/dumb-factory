@@ -316,3 +316,58 @@ func TestReadyCIRerunRevalidatesAttemptAndReservesAcrossSlots(t *testing.T) {
 	}
 	f.assertNothingPublished()
 }
+
+func TestReadyRepairPreservesTerminalOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		want  readypr.Outcome
+	}{{"MERGED", readypr.Merged}, {"CLOSED", readypr.Closed}} {
+		t.Run(tc.state, func(t *testing.T) {
+			f := newRepairableReadyConflict(t)
+			f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+				writeFixture(t, dir, fixtureTasks, "- [x] 1.1 Done\n- [x] 1.2 Open\n")
+				f.snapshot.State = tc.state
+				return fixSuccess()
+			})
+			got := f.repair(readypr.Repair{Head: f.head, Conflict: true})
+			ref := gitFixture(t, f.clone, "for-each-ref", "--format=%(objectname)", "refs/dumb-factory/preserved/")
+			if !git.IsFullCommitSHA(ref) || ref == f.head || f.remoteHead() != f.head || got != tc.want {
+				t.Fatalf("outcome %s, preserved %q, remote %s", got, ref, f.remoteHead())
+			}
+		})
+	}
+}
+
+func TestReadyRepairReportsWorkspaceChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		labels []string
+		want   string
+	}{
+		{"report", nil, "comment\nlabel\n"},
+		{"held", []string{needsHumanReviewLabel}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReadyRepairFixture(t)
+			writes := recordReadyReportWrites(t)
+			writeFixture(t, filepath.Dir(writes), filepath.Base(writes), "")
+			external := f.pushOther("external", "external")
+			f.snapshot.Mergeable = "CONFLICTING"
+			reads := 0
+			f.pending.observer.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+				reads++
+				s := f.snapshot
+				if reads > 1 {
+					s.HeadSHA = external
+					s.Labels = tc.labels
+				}
+				return s, nil
+			}
+			got := f.repair(readypr.Repair{Head: f.head, Conflict: true})
+			actual := testcmd.Read(writes)
+			if got != readypr.Escalated || actual != tc.want || f.remoteHead() != external {
+				t.Fatalf("outcome %s, writes %q", got, actual)
+			}
+		})
+	}
+}

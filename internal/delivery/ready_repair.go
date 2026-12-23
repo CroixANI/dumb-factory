@@ -77,6 +77,11 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	wt, err := w.worktrees.PrepareVerifiedBranch(ctx, fmt.Sprintf("repair-pr-%d", s.Number), pr.branch, s.HeadSHA)
 	if err != nil {
 		if errors.Is(err, git.ErrStaleHead) || errors.Is(err, git.ErrBranchDiverged) || errors.Is(err, git.ErrCheckoutMismatch) {
+			if request.Conflict {
+				writes := hostPRWrites()
+				writes.snapshot = w.checkedSnapshot(o, *issue, s.Number)
+				newConflictReporter(logger, writes)(ctx, pr, s.HeadSHA, conflictUnsafe)
+			}
 			return readypr.Escalated, err
 		}
 		return "", err
@@ -86,7 +91,12 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 		if releaseErr != nil {
 			outcome, err = readypr.Escalated, errors.Join(err, releaseErr)
 		} else if ref != "" {
-			outcome, err = readypr.Escalated, &git.PreservedError{Path: wt.Path(), Branch: wt.Branch(), Ref: ref}
+			preserved := &git.PreservedError{Path: wt.Path(), Branch: wt.Branch(), Ref: ref}
+			if outcome == readypr.Merged || outcome == readypr.Closed {
+				logger.Warn("preserved unpublished repair after PR ended", "err", preserved)
+				return
+			}
+			outcome, err = readypr.Escalated, errors.Join(err, preserved)
 		}
 	}()
 
