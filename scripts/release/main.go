@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"regexp"
 	"strings"
+	"time"
 
 	"dumb-factory/internal/git"
 )
@@ -21,6 +22,7 @@ var releaseTag = regexp.MustCompile(`^release/[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z
 type publisher struct {
 	tag, sha, event, dir string
 	run                  func(...string) ([]byte, error)
+	sleep                func(time.Duration)
 }
 
 type release struct {
@@ -42,7 +44,7 @@ func main() {
 	}
 	p := publisher{
 		tag: os.Getenv("TAG"), sha: os.Getenv("GITHUB_SHA"),
-		event: os.Getenv("GITHUB_EVENT_NAME"), dir: "dist", run: command,
+		event: os.Getenv("GITHUB_EVENT_NAME"), dir: "dist", run: command, sleep: time.Sleep,
 	}
 	if err := p.publish(); err != nil {
 		log.Fatal(err)
@@ -135,12 +137,28 @@ func (p publisher) ensureRelease(version string) (*release, error) {
 	if r == nil {
 		_, createErr := p.run("gh", "release", "create", p.tag, "--verify-tag", "--draft", "--target", p.sha,
 			"--title", version, "--generate-notes", fmt.Sprintf("--prerelease=%t", strings.Contains(version, "-")))
-		r, err = p.findRelease()
-		if err != nil || r == nil {
-			return nil, errors.Join(createErr, err, fmt.Errorf("cannot confirm creation of %s", p.tag))
-		}
+		return p.confirmCreation(createErr)
 	}
 	return r, nil
+}
+
+func (p publisher) confirmCreation(createErr error) (*release, error) {
+	for _, delay := range []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second} {
+		if delay > 0 {
+			p.sleep(delay)
+		}
+		r, err := p.findRelease()
+		if err != nil {
+			return nil, errors.Join(createErr, err)
+		}
+		if r != nil {
+			if err := p.requireTag(); err != nil {
+				return nil, err
+			}
+			return r, nil
+		}
+	}
+	return nil, errors.Join(createErr, fmt.Errorf("cannot confirm creation of %s after 5 reads", p.tag))
 }
 
 func (p publisher) findRelease() (*release, error) {
