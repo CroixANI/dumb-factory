@@ -5,11 +5,16 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/testcmd"
 )
 
 //go:embed testdata/open-pr-claims.json
@@ -232,5 +237,60 @@ func TestOpenPRClaimedIssuesArgs(t *testing.T) {
 		if strings.HasPrefix(a, "endCursor=") {
 			t.Errorf("first page must not send a cursor: %v", got)
 		}
+	}
+}
+
+//go:embed testdata/manual-and-draft-claims.json
+var manualAndDraftClaims string
+
+func TestMain(m *testing.M) {
+	testcmd.Dispatch(func(c testcmd.Command) int {
+		if c.Mode != "open-pr-claims" || c.Arg(0) != "api" || c.Arg(1) != "graphql" ||
+			!strings.Contains(argValue(c.Args, "query"), "pullRequests(states: OPEN") ||
+			argValue(c.Args, "owner") != "O" || argValue(c.Args, "repo") != "R" {
+			return 1
+		}
+		switch argValue(c.Args, "endCursor") {
+		case "":
+			fmt.Print(manualAndDraftClaims)
+		case "next":
+			if len(c.Data) == 0 {
+				return 1
+			}
+			fmt.Print(c.Data[0])
+		default:
+			return 1
+		}
+		return 0
+	})
+	os.Exit(m.Run())
+}
+
+func TestOpenPRClaims(t *testing.T) {
+	dir := t.TempDir()
+	later := prPage(connPage("", prNode(21, "Resolves #12", "manual", connPage(""))))
+	testcmd.Install(t, filepath.Join(dir, "gh"), "open-pr-claims", later)
+	t.Setenv("PATH", dir)
+
+	got, err := OpenPRClaims(context.Background(), "O", "R")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []OpenPRClaim{
+		{Repo: "o/r", Number: 20, URL: "https://github.com/o/r/pull/20", Issues: []int{9, 10, 11}},
+		{Repo: "o/r", Number: 21, URL: "https://github.com/o/r/pull/21", Issues: []int{9, 12}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("OpenPRClaims = %+v, want %+v", got, want)
+	}
+}
+
+func TestOpenPRClaimsDiscardsFailedPage(t *testing.T) {
+	dir := t.TempDir()
+	testcmd.Install(t, filepath.Join(dir, "gh"), "open-pr-claims")
+	t.Setenv("PATH", dir)
+	got, err := OpenPRClaims(context.Background(), "O", "R")
+	if err == nil || got != nil {
+		t.Errorf("OpenPRClaims = %+v, %v, want error without partial claims", got, err)
 	}
 }

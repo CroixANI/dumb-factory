@@ -4,7 +4,7 @@ Each item is one PR with unit tests and the AGENTS.md checks. Require empty `gof
 
 ## 1. Admission and ownership
 
-- [ ] 1.1 Return distinct PR identities and complete claim sets from GitHub discovery. Test multiple issues per PR, multiple PRs per issue, manual and Draft PRs and failed pagination.
+- [x] 1.1 Return distinct PR identities and complete claim sets from GitHub discovery. Test multiple issues per PR, multiple PRs per issue, manual and Draft PRs and failed pagination.
 - [ ] 1.2 Blocked by 1.1. Add coordinator capacity accounting. Test simultaneous reservations, partial discovery, early visibility, failed publication and external oversubscription. Document the counting rule.
 - [x] 1.3 Split active slot state from pending claims and terminal outcomes. Test stale generations, duplicate completion, merge suppression, reopening, closure cooldown and unchanged single-batch counts.
 

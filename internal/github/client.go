@@ -22,6 +22,10 @@ func OpenIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
 	return NewClient(nil).OpenIssues(ctx, owner, repo)
 }
 
+func OpenPRClaims(ctx context.Context, owner, repo string) ([]OpenPRClaim, error) {
+	return NewClient(nil).OpenPRClaims(ctx, owner, repo)
+}
+
 func OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
 	return NewClient(nil).OpenPRClaimedIssues(ctx, owner, repo)
 }

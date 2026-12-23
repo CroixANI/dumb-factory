@@ -1,0 +1,37 @@
+{
+  "data": {
+    "repository": {
+      "pullRequests": {
+        "pageInfo": {"hasNextPage": true, "endCursor": "next"},
+        "nodes": [
+          {
+            "number": 21, "url": "https://github.com/o/r/pull/21",
+            "author": {"login": "contributor"}, "isDraft": false,
+            "body": "Closes #9", "headRefName": "manual",
+            "closingIssuesReferences": {
+              "pageInfo": {"hasNextPage": false}, "nodes": []
+            }
+          },
+          {
+            "number": 20, "url": "https://github.com/o/r/pull/20",
+            "isDraft": true, "body": "Fixes #9", "headRefName": "issue-10-issue-11",
+            "closingIssuesReferences": {
+              "pageInfo": {"hasNextPage": false},
+              "nodes": [
+                {"number": 10, "repository": {"nameWithOwner": "o/r"}},
+                {"number": 42, "repository": {"nameWithOwner": "other/repo"}}
+              ]
+            }
+          },
+          {
+            "number": 22, "url": "https://github.com/o/r/pull/22",
+            "body": "Maintenance", "headRefName": "cleanup",
+            "closingIssuesReferences": {
+              "pageInfo": {"hasNextPage": false}, "nodes": []
+            }
+          }
+        ]
+      }
+    }
+  }
+}

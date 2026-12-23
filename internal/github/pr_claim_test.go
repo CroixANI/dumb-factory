@@ -38,7 +38,7 @@ func TestClaimsFromPRsCharacterization(t *testing.T) {
 		pr(20, "fixes #7 and resolves #8", "misc", ref("O/R", 5)),
 	}
 	want := map[int]string{5: claimPRURL(10), 6: claimPRURL(10), 7: claimPRURL(20), 8: claimPRURL(20)}
-	if got := claimsFromPRs(prs, "o", "r"); !reflect.DeepEqual(got, want) {
+	if got := claimedIssueURLs(claimsFromPRs(prs, "o", "r")); !reflect.DeepEqual(got, want) {
 		t.Errorf("claims = %v, want %v", got, want)
 	}
 }

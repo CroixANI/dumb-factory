@@ -60,7 +60,7 @@ var blockedByPattern = regexp.MustCompile(`(?i)blocked\s+by\s+#(\d+)`)
 
 var closingKeywordPattern = regexp.MustCompile(`(?i)\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)(?::\s*|\s+)#(\d+)\b`)
 
-var issueBranchPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])issue-(\d+)(?:[^0-9]|$)`)
+var issueBranchPattern = regexp.MustCompile(`(?i)(?:^|[^a-z0-9])issue-(\d+)`)
 
 func (c *Client) OpenIssues(ctx context.Context, owner, repo string) ([]Issue, error) {
 	return c.listRepoIssues(ctx, owner, repo, "state=open")
@@ -74,7 +74,22 @@ type openPR struct {
 	ClosingIssuesReferences *connection[relatedNode] `json:"closingIssuesReferences"`
 }
 
+type OpenPRClaim struct {
+	Repo   string
+	Number int
+	URL    string
+	Issues []int
+}
+
 func (c *Client) OpenPRClaimedIssues(ctx context.Context, owner, repo string) (map[int]string, error) {
+	prs, err := c.OpenPRClaims(ctx, owner, repo)
+	if err != nil {
+		return nil, err
+	}
+	return claimedIssueURLs(prs), nil
+}
+
+func (c *Client) OpenPRClaims(ctx context.Context, owner, repo string) ([]OpenPRClaim, error) {
 	vars := map[string]string{"owner": owner, "repo": repo}
 	var prs []openPR
 	cursor := ""
@@ -148,24 +163,30 @@ func (c *Client) completeClosingRefs(ctx context.Context, owner, repo string, pr
 	}
 }
 
-func claimsFromPRs(prs []openPR, owner, repo string) map[int]string {
-	claims := make(map[int]string)
+func claimsFromPRs(prs []openPR, owner, repo string) []OpenPRClaim {
 	sort.SliceStable(prs, func(i, j int) bool { return prs[i].Number < prs[j].Number })
-
-	claim := func(n int, url string) {
-		if n <= 0 {
-			return
-		}
-		if _, ok := claims[n]; !ok {
-			claims[n] = url
-		}
-	}
-
+	fullName := strings.ToLower(owner + "/" + repo)
+	var claims []OpenPRClaim
 	for _, pr := range prs {
 		h := pr.hints(owner, repo)
-		for _, list := range [][]int{h.closing, h.body, h.branch} {
-			for _, n := range list {
-				claim(n, pr.URL)
+		if len(h.closing)+len(h.body)+len(h.branch) == 0 {
+			continue
+		}
+		if len(claims) == 0 || claims[len(claims)-1].Number != pr.Number {
+			claims = append(claims, OpenPRClaim{Repo: fullName, Number: pr.Number, URL: pr.URL})
+		}
+		claim := &claims[len(claims)-1]
+		claim.Issues = mergeUniqueInts(claim.Issues, h.closing, h.body, h.branch)
+	}
+	return claims
+}
+
+func claimedIssueURLs(prs []OpenPRClaim) map[int]string {
+	claims := make(map[int]string)
+	for _, pr := range prs {
+		for _, issue := range pr.Issues {
+			if _, ok := claims[issue]; !ok {
+				claims[issue] = pr.URL
 			}
 		}
 	}
@@ -229,7 +250,7 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 			ClosingIssuesReferences: &connection[relatedNode]{Nodes: pr.ClosingIssuesReferences},
 		}
 	}
-	return claimsFromPRs(prs, "", ""), nil
+	return claimedIssueURLs(claimsFromPRs(prs, "", "")), nil
 }
 
 func (c *Client) BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]string, string, error) {
@@ -326,22 +347,15 @@ func BlockedByInBody(body string, openNums map[int]bool) []int {
 	return blockers
 }
 
-func mergeUniqueInts(a, b []int) []int {
-	if len(a) == 0 && len(b) == 0 {
-		return nil
-	}
-	seen := make(map[int]bool, len(a)+len(b))
-	out := make([]int, 0, len(a)+len(b))
-	for _, n := range a {
-		if !seen[n] {
-			seen[n] = true
-			out = append(out, n)
-		}
-	}
-	for _, n := range b {
-		if !seen[n] {
-			seen[n] = true
-			out = append(out, n)
+func mergeUniqueInts(lists ...[]int) []int {
+	seen := make(map[int]bool)
+	var out []int
+	for _, list := range lists {
+		for _, n := range list {
+			if !seen[n] {
+				seen[n] = true
+				out = append(out, n)
+			}
 		}
 	}
 	sort.Ints(out)
