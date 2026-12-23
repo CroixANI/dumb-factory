@@ -45,6 +45,8 @@ const (
 	EventProgress       = "progress"
 	EventStep           = "step"
 	EventInterrupted    = "interrupted"
+	EventSlotReleased   = "slot_released"
+	EventRepairAssigned = "repair_assigned"
 	EventResumeAccepted = "resume_accepted"
 	EventResumeOutcome  = "resume_outcome"
 )
@@ -72,6 +74,7 @@ type ACPAttempt struct {
 }
 
 type Step struct {
+	Slot         int        `json:"slot,omitempty"`
 	BlueprintID  string     `json:"blueprint_id,omitempty"`
 	StageID      string     `json:"stage_id,omitempty"`
 	WorkerID     string     `json:"worker_id,omitempty"`
@@ -96,6 +99,11 @@ type Step struct {
 	ACP       *ACPAttempt `json:"acp,omitempty"`
 }
 
+type SlotTransition struct {
+	Time time.Time `json:"ts"`
+	Slot int       `json:"slot"`
+}
+
 type RunSummary struct {
 	SchemaVersion int        `json:"schema_version"`
 	RunID         string     `json:"run_id"`
@@ -118,6 +126,19 @@ type RunSummary struct {
 	ProgressNote  string     `json:"progress_note,omitempty"`
 	CurrentTurn   int        `json:"current_turn,omitempty"`
 	Steps         []Step     `json:"steps,omitempty"`
+
+	SlotTransitions []SlotTransition `json:"slot_transitions,omitempty"`
+}
+
+func (r *RunSummary) CurrentSlot() int {
+	if len(r.SlotTransitions) == 0 {
+		return r.Slot
+	}
+	return r.SlotTransitions[len(r.SlotTransitions)-1].Slot
+}
+
+func (r *RunSummary) SlotReleased() bool {
+	return len(r.SlotTransitions) > 0 && r.CurrentSlot() == 0
 }
 
 func (r *RunSummary) Finished() bool {
@@ -145,6 +166,7 @@ type Event struct {
 	Time        time.Time    `json:"ts"`
 	RunID       string       `json:"run_id"`
 	Type        string       `json:"type"`
+	Slot        int          `json:"slot,omitempty"`
 	Stage       Stage        `json:"stage,omitempty"`
 	Status      Status       `json:"status,omitempty"`
 	BlueprintID string       `json:"blueprint_id,omitempty"`

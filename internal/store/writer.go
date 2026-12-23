@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -67,6 +68,7 @@ type TelemetryHealth struct {
 type Snapshot struct {
 	GeneratedAt time.Time       `json:"generated_at"`
 	Active      []RunSummary    `json:"active"`
+	Waiting     []RunSummary    `json:"waiting,omitempty"`
 	Recent      []RunSummary    `json:"recent"`
 	Aggregates  Aggregates      `json:"aggregates"`
 	Health      TelemetryHealth `json:"telemetry"`
@@ -506,16 +508,19 @@ func (w *Writer) apply(u update) {
 		rs = &runState{}
 		w.runs[id] = rs
 	}
-	if rs.sum.Finished() && !u.sum.Finished() {
-		w.warn(fmt.Errorf("telemetry: ignore running update for finished run %q", id))
+	if rs.sum.Finished() {
+		if !u.sum.Finished() {
+			w.warn(fmt.Errorf("telemetry: ignore running update for finished run %q", id))
+		}
 		return
 	}
-	if u.sum.ProgressNote == "" && u.sum.CurrentTurn == 0 &&
+	assignmentChanged := u.sum.CurrentSlot() != rs.sum.CurrentSlot()
+	if !assignmentChanged && u.sum.ProgressNote == "" && u.sum.CurrentTurn == 0 &&
 		u.sum.Status == StatusRunning && u.sum.Stage == rs.sum.Stage {
 		u.sum.ProgressNote = rs.sum.ProgressNote
 		u.sum.CurrentTurn = rs.sum.CurrentTurn
 	}
-	if u.sum.Stage != rs.sum.Stage {
+	if assignmentChanged || u.sum.Stage != rs.sum.Stage {
 		rs.stageSince = u.sum.UpdatedAt
 	}
 	rs.sum = u.sum
@@ -544,7 +549,7 @@ func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 	sort.Strings(ids)
 	for _, id := range ids {
 		rs := w.runs[id]
-		if rs == nil || rs.sum.Status != StatusRunning {
+		if rs == nil || rs.sum.Status != StatusRunning || rs.sum.SlotReleased() {
 			continue
 		}
 		p := pending[id]
@@ -574,6 +579,10 @@ func (w *Writer) persist(rs *runState, ev *Event) {
 		return
 	}
 	if ev != nil {
+		ev.Slot = rs.sum.CurrentSlot()
+		if ev.Step != nil {
+			ev.Slot = ev.Step.Slot
+		}
 		if err := w.be.AppendEvent(id, *ev); err != nil {
 			w.storageFailed(err)
 			return
@@ -622,7 +631,7 @@ func (w *Writer) publish() {
 	}
 	snap := &Snapshot{
 		GeneratedAt: w.opts.Now().UTC(),
-		Active:      make([]RunSummary, len(w.active)),
+		Active:      make([]RunSummary, 0, len(w.active)),
 		Recent:      make([]RunSummary, len(w.recent)),
 		Aggregates:  w.agg,
 		Health: TelemetryHealth{
@@ -636,8 +645,12 @@ func (w *Writer) publish() {
 	for _, e := range w.providers {
 		snap.Providers = append(snap.Providers, cloneProviderEvent(e))
 	}
-	for i, rs := range w.active {
-		snap.Active[i] = cloneSummary(rs.sum)
+	for _, rs := range w.active {
+		if rs.sum.SlotReleased() {
+			snap.Waiting = append(snap.Waiting, cloneSummary(rs.sum))
+		} else {
+			snap.Active = append(snap.Active, cloneSummary(rs.sum))
+		}
 	}
 	for i, rs := range w.recent {
 		snap.Recent[i] = cloneSummary(rs.sum)
@@ -660,8 +673,8 @@ func (w *Writer) rebuildRuns() {
 	w.agg = Aggregate(all)
 	sort.Slice(w.active, func(i, j int) bool {
 		a, b := &w.active[i].sum, &w.active[j].sum
-		if a.Slot != b.Slot {
-			return a.Slot < b.Slot
+		if a.CurrentSlot() != b.CurrentSlot() {
+			return a.CurrentSlot() < b.CurrentSlot()
 		}
 		if !a.StartedAt.Equal(b.StartedAt) {
 			return a.StartedAt.Before(b.StartedAt)
@@ -683,6 +696,7 @@ func (w *Writer) rebuildRuns() {
 }
 
 func cloneSummary(r RunSummary) RunSummary {
+	r.SlotTransitions = slices.Clone(r.SlotTransitions)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	if r.Steps != nil {
 		steps := make([]Step, len(r.Steps))

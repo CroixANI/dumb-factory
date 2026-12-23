@@ -362,7 +362,7 @@ func TestLegacySummaryReadableWithoutInventedIdentifiers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.SchemaVersion != 0 || r.BlueprintID != "" || r.Slot != 0 {
+	if r.SchemaVersion != 0 || r.BlueprintID != "" || r.Slot != 0 || r.SlotReleased() || r.CurrentSlot() != 0 {
 		t.Errorf("legacy fields invented: %+v", r)
 	}
 	st := r.Steps[0]
