@@ -523,6 +523,10 @@ func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh cha
 
 func readyResult(outcome readypr.Outcome) WorkResult {
 	switch outcome {
+	case readypr.Escalated:
+		return WorkEscalated
+	case readypr.HandedOff:
+		return WorkHandoff
 	case readypr.Merged:
 		return WorkMerged
 	case readypr.Canceled:

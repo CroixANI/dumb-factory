@@ -17,6 +17,7 @@ type PendingReadyPR struct {
 	registry *prRegistry
 	trace    *runTrace
 	repair   ReadyRepairFunc
+	lastCI   github.FailedRunAttempt
 	once     sync.Once
 }
 
@@ -26,9 +27,10 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 	switch {
 	case o.conflict:
 		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Conflict: true}
-	case !o.snapshot.Conflicting() && o.failed != nil:
+	case !o.snapshot.Conflicting() && o.failed != nil && *o.failed != p.lastCI:
 		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Failed: o.failed}
 	}
+	p.lastCI = github.FailedRunAttempt{}
 	return result
 }
 
@@ -36,6 +38,10 @@ func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.R
 	p.trace.assignRepairSlot(slot)
 	outcome := p.repair(ctx, slot, p, request)
 	if outcome == "" {
+		p.observer.conflictHead = ""
+		if request.Failed != nil && p.observer.state.isExpectedHead(request.Head) {
+			p.lastCI = *request.Failed
+		}
 		p.trace.releaseSlot()
 	}
 	return outcome
@@ -45,6 +51,10 @@ func (p *PendingReadyPR) Finish(outcome readypr.Outcome) {
 	p.once.Do(func() {
 		result := ResultFailed
 		switch outcome {
+		case readypr.Escalated:
+			result = ResultEscalated
+		case readypr.HandedOff:
+			result = ResultHandoff
 		case readypr.Merged:
 			result = ResultMerged
 		case readypr.Canceled:
@@ -55,7 +65,7 @@ func (p *PendingReadyPR) Finish(outcome readypr.Outcome) {
 	})
 }
 
-func (w *issueWorker) transferReady(ctx context.Context, issue int, pr publishedPR, state *prRepairState,
+func (w *issueWorker) transferReady(ctx context.Context, issue int, pr publishedPR, state *prRepairState, attributed bool,
 	read func(context.Context, string, string) (github.PRSnapshot, error), cleanup func() error,
 ) (Result, bool) {
 	handoff := readypr.FromContext(ctx)
@@ -63,7 +73,17 @@ func (w *issueWorker) transferReady(ctx context.Context, issue int, pr published
 		return 0, false
 	}
 	snap, err := readPRSnapshot(ctx, pr, read)
-	if err != nil || pr.admit(snap, state.expectedHead) != nil {
+	if err != nil {
+		return 0, false
+	}
+	if attributed {
+		labels, eligible := readyRepairLabels(snap)
+		if !eligible {
+			return 0, false
+		}
+		pr.recoveredLabels = labels
+	}
+	if pr.admit(snap, state.expectedHead) != nil {
 		return 0, false
 	}
 	id := readypr.Identify(pr.repo, snap.Number)

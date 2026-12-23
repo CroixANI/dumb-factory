@@ -11,9 +11,11 @@ import (
 type Outcome string
 
 const (
-	Merged   Outcome = "merged"
-	Closed   Outcome = "closed"
-	Canceled Outcome = "canceled"
+	Escalated Outcome = "escalated"
+	HandedOff Outcome = "handoff"
+	Merged    Outcome = "merged"
+	Closed    Outcome = "closed"
+	Canceled  Outcome = "canceled"
 )
 
 type Identity struct {

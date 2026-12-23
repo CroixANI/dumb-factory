@@ -121,13 +121,18 @@ func (p *PreparedResume) verifyMergeClaim(ctx context.Context, snap github.PRSna
 	if !p.matchesMergeSource(snap) {
 		return github.ErrUnverifiedClaim
 	}
-	b := p.auth.binding()
-	claim, err := p.auth.gh.VerifyPRIssueClaim(ctx, p.auth.target.Repo, snap.Number, snap.HeadSHA)
+	return verifyRepairClaim(ctx, p.auth.gh.VerifyPRIssueClaim, p.auth.target.Repo, p.auth.binding().issue, snap)
+}
+
+type claimReader func(context.Context, string, int, string) (github.PRIssueClaim, error)
+
+func verifyRepairClaim(ctx context.Context, read claimReader, repo string, issue int, snap github.PRSnapshot) error {
+	claim, err := read(ctx, repo, snap.Number, snap.HeadSHA)
 	if err != nil {
 		return err
 	}
-	if claim.IssueNumber != b.issue || claim.HeadRef != b.branch || claim.PRNumber != snap.Number ||
-		!strings.EqualFold(claim.Repo, p.auth.target.Repo) || !matchesIdlePR(p.auth.target.Repo, snap.Number, claim.PRURL) ||
+	if claim.IssueNumber != issue || claim.HeadRef != snap.HeadRefName || claim.PRNumber != snap.Number ||
+		!strings.EqualFold(claim.Repo, repo) || !matchesIdlePR(repo, snap.Number, claim.PRURL) ||
 		!strings.EqualFold(claim.HeadSHA, snap.HeadSHA) {
 		return github.ErrUnverifiedClaim
 	}

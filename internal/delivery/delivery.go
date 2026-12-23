@@ -111,6 +111,11 @@ func New(opts Options) *Delivery {
 	}
 	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Slots, opts.Worktrees, logger, gate)
 	repair.tele = opts.Telemetry
+	if worker.repairReady == nil {
+		client := github.NewClient(nil)
+		slotWorker := readyRepairWorker{publishedRepair: repair, worktrees: opts.Worktrees, client: client, ciPath: ciPath, claim: client.VerifyPRIssueClaim, authorize: gate.authorize}
+		worker.repairReady = slotWorker.run
+	}
 	recovered := *repair
 	recovered.attributed = true
 	writes := hostPRWrites()

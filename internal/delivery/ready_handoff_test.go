@@ -23,6 +23,40 @@ func unexpectedReadyRepair(t *testing.T) ReadyRepairFunc {
 	}
 }
 
+func TestPendingReadyPRFinish(t *testing.T) {
+	for _, tc := range []struct {
+		outcome readypr.Outcome
+		status  store.Status
+		summary string
+	}{
+		{readypr.Merged, store.StatusSucceeded, "merged"},
+		{readypr.Closed, store.StatusFailed, "failed"},
+		{readypr.Canceled, store.StatusInterrupted, "stopped by shutdown"},
+		{readypr.HandedOff, store.StatusEscalated, "handed off to a human after review"},
+		{readypr.Escalated, store.StatusEscalated, "escalated to a human"},
+	} {
+		t.Run(string(tc.outcome), func(t *testing.T) {
+			env := startTeleEnv(t, 1, nil)
+			p := &PendingReadyPR{observer: readyObserverFixture(), registry: newPRRegistry(),
+				trace: env.tele.beginIssue(1, &github.Issue{Number: 7})}
+			url := p.observer.pr.url
+			p.observer.state = p.registry.acquire(url)
+			p.Finish(tc.outcome)
+			if p.registry.acquire(url) == nil {
+				t.Fatal("terminal monitor kept the registry entry")
+			}
+			p.Finish(readypr.Closed)
+			if !p.registry.watched(url) {
+				t.Fatal("duplicate completion released the next owner's registry entry")
+			}
+			runs := env.runs()
+			if len(runs) != 1 || runs[0].Status != tc.status || runs[0].Summary != tc.summary {
+				t.Fatalf("completed runs = %+v", runs)
+			}
+		})
+	}
+}
+
 func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 	for _, name := range []string{"without review", "with review", "refused", "canceled before activation"} {
 		t.Run(name, func(t *testing.T) {
@@ -123,7 +157,7 @@ func TestReadyHandoffAbortsOnCleanupFailureOrCancellation(t *testing.T) {
 				s.HeadRefName = pr.branch
 				return s, nil
 			}
-			result, done := w.transferReady(readypr.WithHandoff(ctx, handoff), 7, pr, state, read, func() error {
+			result, done := w.transferReady(readypr.WithHandoff(ctx, handoff), 7, pr, state, false, read, func() error {
 				if name == "cleanup failed" {
 					return errCleanup
 				}
@@ -190,7 +224,7 @@ func TestContinuousResumeTransfersRetiredCheckpoint(t *testing.T) {
 		t.Fatal("worker exit dropped the resumed claim")
 	}
 	pending := handoff.Monitor.(*PendingReadyPR)
-	if pending == nil || !pending.trace.sum.SlotReleased() || pending.observer.state != state || state.repairs != 2 || state.expectedHead != f.gh.head || state.previousHead != f.work.head || pending.trace.finished {
+	if pending == nil || !pending.trace.sum.SlotReleased() || pending.observer.pr.recoveredLabels == nil || pending.observer.state != state || state.repairs != 2 || state.expectedHead != f.gh.head || state.previousHead != f.work.head || pending.trace.finished {
 		t.Fatal("resume transfer lost its state or finished its run")
 	}
 	pending.Finish(readypr.Merged)
@@ -229,7 +263,7 @@ func TestReadyTransferRequiresCurrentOpenUnheldHead(t *testing.T) {
 				change(&s)
 				return s, nil
 			}
-			if _, done := w.transferReady(ctx, 7, m.pr, m.state, read, nil); done {
+			if _, done := w.transferReady(ctx, 7, m.pr, m.state, false, read, nil); done {
 				t.Fatal("worker gave up its checkout")
 			}
 		})

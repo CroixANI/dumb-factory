@@ -166,5 +166,5 @@ func (p *PreparedResume) transferReady(ctx context.Context, result ResumeResult)
 	}
 	p.state.recordPush(previous, result.Target.Head)
 	pr := publishedPR{repo: result.Target.Repo, url: result.PRURL, branch: result.Branch}
-	return w.transferReady(ctx, result.Issue, pr, p.state, p.claimSnapshot, func() error { return nil })
+	return w.transferReady(ctx, result.Issue, pr, p.state, true, p.claimSnapshot, func() error { return nil })
 }
