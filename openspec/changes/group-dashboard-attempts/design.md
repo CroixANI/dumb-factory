@@ -19,6 +19,26 @@ Deliver consistent task outcomes, timing and measured usage before Factory Panel
 - Collect paginated Releases and publication workflow metadata through read-only gh queries outside the render path. Cache observations via the existing writer, throttle refreshes and respect rate limits. Keep collection independent of scheduling and publication. Track source coverage separately, including missing permissions and expired attempt history.
 - Match only identified publication workflows with explicit tag evidence, such as a verified tag ref or structured milestone-to-tag mapping. Never infer a version from a shared commit, time proximity or workflow name alone. Keep ambiguous attempts unassigned. Sort distinct runs by start time with stable ID ties and reruns by attempt number and actual attempt start. Use publication time to identify recovery. Store safe identifiers, timestamps, conclusions and links only.
 
+### Built-in progress in 0.0.10
+
+Define fixed sequences in Go and reuse the same projection on cards and task pages. Keep RunSummary.Stage compatible as the current or terminal state. Reduce ordered stage events and execution summaries for history. A later stage alone cannot prove every preceding stage succeeded.
+
+| Workflow | Display order | Re-entry |
+| --- | --- | --- |
+| Issue | Prepare → Code → PR → Review → Ready → Merge | Show Fix under Review and return to Review on a new head. Show conflict repair where it occurs. |
+| Archive | Prepare → Archive → PR → Merge | Preserve archive retries and merge waits. |
+| Resumed work | Relevant portion of the original cycle | Preserve previous observations and resume at the actual stage. |
+
+Map preparing_worktree, coding, publishing_pr, reviewing, fixing, archiving and waiting_merge to their matching labels. Use confirmed Ready evidence, including reconciliation, and show merge monitoring separately after slot release. Hide disabled review. Plan requires an observed planning stage. Show observed CI per head as supplemental status, without imposing a CI gate or inferring a fixed order. Only display review-only workflows when supported. Treat failed, escalated and completed as outcomes. Show the last observed stage alongside them. Leave gaps in old histories unknown. Use blueprint-defined graphs in 0.1.0.
+
+### Active and historical details
+
+Publish the active execution from startStep and finalize it through finishStep. Count distinct started logical occurrences separately from physical executions. Project safe round summaries from review records before they advance. Keep finding counts, affected file counts and links without comment bodies. Distinguish a changes-requested verdict from execution failure. Keep the active worker separate from the last completed provider.
+
+Use a cycle fragment in the embedded HTML so a saved report can navigate without a server. Retain active, waiting and recent task details in the same snapshot. Preserve the selected cycle, focus, scroll, sorting, filters and expansion during refresh and return navigation. Keep the last good view on disconnect. Freeze offline times at observation. Use the same task outcomes for the summary, status distribution and history filters, with physical runs secondary. Keep usage tabs by provider, provider and model, and role.
+
+Use bounded pause codes for quota, rate limit, authentication and unknown causes. Associate waits with current cycles and slots. A configured provider without a known state remains unknown. Derive live elapsed time from timestamps in the client. A successful poll updates last check locally without rewriting the report.
+
 ## Risks / Trade-offs
 
 Legacy records may conflate reopenings. Mark inferred groups, order runs by start time then RunID and use the latest summary per run. Group legacy steps only with reliable occurrence evidence. Avoid inferring time or causes from free text. Bound history by group and keep attempt details compact to limit HTML growth.

@@ -12,6 +12,8 @@ One milestone archive took 26 failed runs and a successful retry. Counting each 
 - Explain retries and distinguish worker time, quota pauses and PR waits. Attribute measured spend to tasks and PRs.
 - Surface cache reads, cache writes and reasoning token counts when reported, with independent coverage.
 - Report published and failed release versions separately from GitHub Actions attempts. Keep incomplete coverage visible.
+- Capture active work, provider availability, review history and observed workflow transitions before the redesign.
+- Support detailed slot cards and a stable task page with fixed built-in stage sequences in 0.0.10.
 
 ## Capabilities
 
@@ -26,4 +28,4 @@ None.
 
 ## Impact
 
-Read-only GitHub Releases and Actions queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Scheduling, retry policy and visual redesign remain outside this change.
+Read-only GitHub Releases and Actions queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Merge the telemetry work after 0.0.9 without a separate version, milestone closure or release tag. Ship it with Factory Panel in 0.0.10. This change defines the data and view contracts. Visual styling belongs to the redesign. Scheduling and retry policy stay unchanged. Dynamic blueprint rendering follows in 0.1.0.

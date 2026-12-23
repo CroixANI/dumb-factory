@@ -1,6 +1,6 @@
 # Tasks
 
-Start after the 0.0.9 Ready handoff. Complete before the 0.0.10 redesign. Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0 and .golangci.yml. Run `gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
+Start after the 0.0.9 Ready handoff. Complete sections 1–5 before the redesign without an intermediate release. Deliver section 6 with Factory Panel in 0.0.10. Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0 and .golangci.yml. Run `gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
 ## 1. Identity and recovery
 
@@ -25,3 +25,17 @@ Start after the 0.0.9 Ready handoff. Complete before the 0.0.10 redesign. Each t
 - [ ] 4.1 Blocked by 1.1. Collect and cache read-only release and publication attempt metadata. Test pagination, missing permissions, retention gaps and refresh throttling with fake gh responses.
 - [ ] 4.2 Blocked by 4.1. Reconcile tagged outcomes and recovered versions. Test milestone and tag triggers, ambiguous commits, reruns, drafts, cancelled jobs and failures after publication.
 - [ ] 4.3 Blocked by 4.2 and 3.2. Add release counts and expandable attempt details to the status API and both reports. Document coverage and test stale snapshots, unavailable data and unchanged task totals.
+
+## 5. Data for detailed slots and tasks
+
+- [ ] 5.1 Blocked by 1.2. Publish active execution metadata and reconcile final metrics. Test interrupted starts, model changes, pending values and resume in another slot.
+- [ ] 5.2 Blocked by 2.1 and 5.1. Preserve ordered workflow transitions, confirmed Ready and available CI observations by head. Test missing evidence, disabled review and conflict repair.
+- [ ] 5.3 Blocked by 5.2. Project safe per-round review summaries and fix links. Test retry versus round counts, changed heads, severity and file totals, link availability and redaction.
+- [ ] 5.4 Blocked by 3.1. Expose pause reasons, affected cycles, provider availability and last material update. Test unchanged polls, unknown providers and offline timestamps.
+- [ ] 5.5 Blocked by 3.1, 5.3 and 5.4. Build shared task and fixed stage projections in Go. Test issue, archive, resume, partial legacy data and waiting work.
+
+## 6. Factory Panel integration in 0.0.10
+
+- [ ] 6.1 Blocked by 3.3, 4.3 and 5.5. Connect detailed slot cards, stage rails, provider banner and task outcome distribution to the shared projection. Verify empty, disconnected and quota-paused states.
+- [ ] 6.2 Blocked by 6.1. Add cycle navigation from slots, waiting PRs and history. Test slot reuse, missing cycles, back navigation and refresh with a selected task.
+- [ ] 6.3 Blocked by 6.2. Render task totals, workflow loops, review cards and execution timeline in both views. Verify coverage, privacy, narrow layouts, both themes and offline navigation.

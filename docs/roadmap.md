@@ -13,7 +13,7 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.7 | Released | Review large pull requests with Antigravity and keep incomplete reviews in Draft. |
 | 0.0.8 | Next | Let Antigravity continue coding through review fixes in a managed session. |
 | 0.0.9 | Planned | Start independent work while completed PRs wait for human review. |
-| 0.0.10 | Planned | See active slots, provider pauses and usage in a redesigned dashboard with light and dark themes. |
+| 0.0.10 | Planned | Inspect live slots, task history, review rounds, release outcomes and usage in light and dark themes. |
 | 0.0.11 | Planned | Stop taking new work immediately and let agents in every slot finish and save their results. |
 | 0.0.12 | Planned | Run Codex sessions with structured progress and token accounting. |
 | 0.0.13 | Planned | Track Claude Code sessions and tool activity through hooks. |
@@ -80,14 +80,15 @@ Enable [Antigravity ACP coding](../openspec/changes/antigravity-acp-coder/propos
 
 [Release slots for Ready PRs](../openspec/changes/release-slots-for-ready-prs/proposal.md) transfers monitoring to a watcher under a pending-PR limit. Preserve ownership, repair priority and human merge control. See [observed slot waits](ready-pr-slot-analysis.md).
 
-### Before 0.0.10 — Group dashboard attempts
+### Before 0.0.10 — Dashboard telemetry
 
-Complete [grouped dashboard history](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 and before starting the Factory Panel redesign. Count one outcome per task cycle and include every execution in usage.
+Merge the [dashboard telemetry work](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 without a separate version or tag. Ship it with 0.0.10. Count one outcome per cycle and every execution in usage. Capture active steps, review rounds, provider waits, release outcomes and data freshness before the redesign.
 
 ### 0.0.10 — Factory Panel dashboard redesign
 
 Apply the [Factory Panel design system](design/README.md) to the live dashboard and offline HTML report. Show provider pauses, active slots and the task summary first, followed by history and usage. Keep both views read-only and embed all assets in the binary.
 
+- [ ] Show detailed slot cards with fixed stage sequences for built-in workflows. Link slots, waiting PRs and grouped history to the same task page across slot reuse. Include review rounds, the execution timeline, costs and token coverage.
 - [ ] Verify the [components](design/components.html) in light and dark themes on narrow and wide screens. Label each status in words and distinguish missing usage data from zero.
 - [ ] Preserve focus, scroll position, filters, sorting and expanded tasks and runs across live updates. Keep the last view visible on connection loss.
 - [ ] Verify that offline reports work without network access and show absolute retry times instead of countdowns.
@@ -128,6 +129,7 @@ Build on [measurements collected since the first adapter](agent-runtime.md#measu
 
 [Blueprints](../openspec/changes/declarative-blueprints/proposal.md) add opt-in bounded graphs of agents, host actions and human gates to the built-in workflow. Resolve workers per stage and validate typed results in Go. Preserve conflict checks, review budgets and human merge authority. See the [example](open-factory-spec.md#example).
 
+- [ ] Render dynamic workflow graphs from declarative blueprints using recorded stage transitions.
 - [ ] Document [stage-to-harness routing](../openspec/changes/declarative-blueprints/tasks.md), result validation and how to return to the built-in workflow.
 
 ### 0.1.x — Analytics, evaluations and experiments

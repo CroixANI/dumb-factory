@@ -32,3 +32,37 @@ The status API and both dashboard modes SHALL present published and failed versi
 #### Scenario: Offline and incomplete coverage
 - **WHEN** GitHub access fails after a successful refresh
 - **THEN** the last observed release data remains visible with its observation time and stale coverage, offline rendering makes no requests and missing data never appears as a measured zero
+
+### Requirement: Detailed slots and fixed workflow progress
+Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show title, target, workflow, effective worker and model, elapsed time, progress and an ordered built-in stage rail. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
+
+#### Scenario: Review and repair
+- **WHEN** a second review follows one fix and the reviewer retries within that round
+- **THEN** the card shows review round two and one fix while details expose the extra attempt
+
+#### Scenario: Optional stages
+- **WHEN** review is disabled or an archive runs without a distinct planning or CI stage
+- **THEN** the rail omits inapplicable stages and never marks unobserved work complete
+
+#### Scenario: Live and offline pauses
+- **WHEN** a slot waits for a provider
+- **THEN** both views show its reason, affected work, known alternatives and absolute retry time when known, and only the live view counts down and updates the last check
+
+### Requirement: Task page survives slot reuse
+The dashboard SHALL expose a read-only task page keyed by cycle through occupied slots, waiting PRs and retained history in live and self-contained offline views. It SHALL include issue, PR and branch links where available, start and elapsed time, logical step and review counts, change requests, usage coverage, workflow transitions, round details and an execution timeline.
+
+#### Scenario: Inspect an execution
+- **WHEN** a user opens the timeline
+- **THEN** each execution shows observed result, provider, start, duration, cost and available local log or transcript path without embedding transcript contents
+
+#### Scenario: Handoff and reuse
+- **WHEN** the user opens a slot and its PR transfers to monitoring while the slot starts a different issue
+- **THEN** refresh keeps the original cycle open through merge and the new card links to a different cycle
+
+#### Scenario: Offline inspection
+- **WHEN** a saved report contains a task with four finished steps and one active step
+- **THEN** the page shows five started steps, four finished and one active at snapshot time, with pending measurements labelled and no network calls
+
+#### Scenario: Cycle outside the snapshot
+- **WHEN** a requested cycle is absent from the retained data
+- **THEN** the page reports that it is unavailable and never redirects to the current slot occupant

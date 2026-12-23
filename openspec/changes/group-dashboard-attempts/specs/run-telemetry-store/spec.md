@@ -81,3 +81,36 @@ The store SHALL keep one outcome per repository and exact release tag. A publish
 #### Scenario: Missing evidence
 - **WHEN** a run lacks a reliable tag association, is skipped or cancelled, or succeeds without confirmed publication
 - **THEN** that observation alone contributes neither a published nor a failed version
+
+### Requirement: Observe active work before completion
+The writer SHALL publish an in-progress execution at start with cycle, run, stage, attempt, start time, workflow, slot, issue title, effective provider, model, review round and bounded progress when available. It SHALL reconcile updates and completion by execution identity, distinguish pending usage from measured zero and preserve interrupted work across restart.
+
+#### Scenario: An active second round
+- **WHEN** round two starts after a fix and reports interim usage before the final total
+- **THEN** the snapshot shows round two immediately, and completion replaces its interim counters exactly once without adding another execution
+
+#### Scenario: Interrupted work
+- **WHEN** the process stops during an execution and the task resumes on a different slot
+- **THEN** the previous execution remains interrupted with its observed usage and the new execution continues the same cycle
+
+### Requirement: Retain observed workflow and review history
+The store SHALL record ordered stage transitions with timestamps, occurrence identity, outcome and known reason. It SHALL preserve verified Ready evidence and observed CI results by PR head independently of merge monitoring. For each review round it SHALL retain the reviewed head, verdict, fix commit, reviewer, timing, measured usage, published review link and counts of findings by severity and distinct affected files where available.
+
+#### Scenario: Review returns after a fix
+- **WHEN** round one requests two changes in one file, a fix is pushed and round two starts
+- **THEN** both rounds remain visible with the fix linking their heads, one round requesting changes and no approval or CI success carried across heads
+
+#### Scenario: Incomplete observations
+- **WHEN** monitoring starts without proof of a Ready transition or CI conclusion
+- **THEN** the store records merge monitoring without inventing timestamps, approvals or passed checks
+
+### Requirement: Availability and freshness
+Snapshots SHALL distinguish provider pause reason codes, affected work, next attempt and known reset time from availability of other configured providers. They SHALL distinguish the last material data change from a successful poll or heartbeat.
+
+#### Scenario: Paused provider
+- **WHEN** one provider is quota paused, another is confirmed available and a third has no evidence
+- **THEN** the snapshot identifies waiting slots and distinguishes available from unknown without treating a pause as a task failure
+
+#### Scenario: Unchanged poll
+- **WHEN** a client successfully polls the same snapshot again
+- **THEN** its last check advances while the last data change stays fixed
