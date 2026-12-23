@@ -232,6 +232,7 @@ func run() int {
 	merged := make(map[int]int)
 	p := &factory.Pool{
 		HoldFailedIssues: cfg.HoldFailedIssues,
+		RecoverReady:     d.RecoverReady,
 		Merged:           merged,
 		Slots:            slots,
 		Poll:             poll,

@@ -44,6 +44,11 @@ type Monitor interface {
 	Finish(Outcome)
 }
 
+type Recovered struct {
+	Issue   github.Issue
+	Monitor Monitor
+}
+
 type Handoff struct {
 	PR         Identity
 	Accept     func(Identity) bool

@@ -14,7 +14,7 @@ Each item is one PR with unit tests and the AGENTS.md checks. Require empty `gof
 - [x] 2.2 Blocked by 1.3 and 2.1. Transfer registry ownership on verified Ready and release the checkout. Test refused handoff, cleanup failure, cancellation and reuse of the same slot with and without review. Cover continuous resume after checkpoint retirement, exclusive ownership, single counting and unchanged foreground exit.
 - [x] 2.3 Blocked by 2.2. Schedule polling and coalesce conflict and CI signals per PR. Test conflict priority and stale CI evidence. Test priority at capacity, provider pauses, continued monitoring and closure while queued. Document the transitions.
 - [ ] 2.4 Blocked by 2.3. Reacquire the verified branch in a fresh worktree and reuse the repair and review workflow. Test external changes, holds, exhausted budgets, resolved conflicts and renewed approval on the new head. Revalidate failed checks in the slot and test rerun deduplication and the separate three-attempt CI budget across pushes and restarts.
-- [ ] 2.5 Blocked by 1.1 and 2.3. Reconcile startup claims and eligible monitors, guard idle release and drain watchers on shutdown. Test restart with incomplete reads, held PRs, concurrent idle checks and canceled operations.
+- [x] 2.5 Blocked by 1.1 and 2.3. Reconcile startup claims and eligible monitors, guard idle release and drain watchers on shutdown. Test restart with incomplete reads, held PRs, concurrent idle checks and canceled operations.
 
 ## 3. Reporting and activation
 
