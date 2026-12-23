@@ -19,6 +19,7 @@ func TestWorkResultMapsEveryDeliveryResult(t *testing.T) {
 		want factory.WorkResult
 	}{
 		{delivery.ResultMerged, factory.WorkMerged},
+		{delivery.ResultTransferred, factory.WorkTransferred},
 		{delivery.ResultHandoff, factory.WorkHandoff},
 		{delivery.ResultEscalated, factory.WorkEscalated},
 		{delivery.ResultFailed, factory.WorkFailed},

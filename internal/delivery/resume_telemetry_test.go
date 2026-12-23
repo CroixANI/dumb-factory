@@ -12,6 +12,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -42,7 +43,12 @@ func TestForegroundResumeCompletesExistingReadyJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := d.runForegroundResume(context.Background(), 1, a, f.work.step)
+	d.worker.reserveReady = func(context.Context, string) ReadyReservation {
+		t.Fatal("foreground resume attempted a Ready transfer")
+		return nil
+	}
+	ctx := readypr.WithHandoff(context.Background(), &readypr.Handoff{})
+	result, err := d.runForegroundResume(ctx, 1, a, f.work.step)
 	if err != nil || result.Action != ResumeActionPromote || result.Issue != 97 ||
 		!reflect.DeepEqual(f.effects, []string{"comment", "ready"}) {
 		t.Fatalf("foreground journal readback = %+v, %v, effects = %v", result, err, f.effects)

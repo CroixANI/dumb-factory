@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 )
 
 type claimOwner struct {
@@ -14,19 +15,21 @@ type claimOwner struct {
 }
 
 type issueClaim struct {
+	pr          readypr.Identity
 	owner       claimOwner
-	pr          prIdentity
 	slot        int
 	reopenCount int
 	public      bool
+	quarantined bool
 }
 
 type slotClaims struct {
-	nextRunID uint64
-	mu        sync.Mutex
-	issues    map[int]issueClaim
-	busy      []bool
-	idle      bool
+	stopDispatch func(error)
+	nextRunID    uint64
+	mu           sync.Mutex
+	issues       map[int]issueClaim
+	busy         []bool
+	idle         bool
 }
 
 func newSlotClaims(slots int) *slotClaims {
@@ -88,10 +91,10 @@ func (s *slotClaims) reserveNew(ctx context.Context, issue github.Issue, capacit
 			return 0, claimOwner{}
 		}
 	}
-	return slot, s.reserve(issue.Number, slot, issue.ReopenCount, issue.PublicApprovalRequired, prIdentity{})
+	return slot, s.reserve(issue.Number, slot, issue.ReopenCount, issue.PublicApprovalRequired, readypr.Identity{})
 }
 
-func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr prIdentity) claimOwner {
+func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr readypr.Identity) claimOwner {
 	s.nextRunID++
 	owner := claimOwner{issue: issue, runID: s.nextRunID}
 	s.issues[issue] = issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public, pr: pr}
@@ -99,18 +102,31 @@ func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr prIde
 	return owner
 }
 
-func (s *slotClaims) transferToPending(owner claimOwner) (claimOwner, bool) {
+func (s *slotClaims) transferToPending(owner claimOwner, pr readypr.Identity) (claimOwner, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	claim, ok := s.issues[owner.issue]
-	if !ok || claim.owner != owner || claim.slot == 0 {
+	if !ok || claim.owner != owner || claim.slot == 0 || claim.quarantined {
 		return claimOwner{}, false
 	}
 	s.busy[claim.slot] = false
+	claim.pr = pr
 	claim.slot = 0
 	claim.owner.generation++
 	s.issues[owner.issue] = claim
 	return claim.owner, true
+}
+
+func (s *slotClaims) quarantine(owner claimOwner, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	claim, ok := s.issues[owner.issue]
+	if !ok || claim.owner != owner || claim.slot == 0 || claim.quarantined {
+		return
+	}
+	claim.quarantined = true
+	s.issues[owner.issue] = claim
+	s.stopDispatch(err)
 }
 
 func (s *slotClaims) retire(owner claimOwner) (issueClaim, bool) {
@@ -120,7 +136,7 @@ func (s *slotClaims) retire(owner claimOwner) (issueClaim, bool) {
 	if !ok || claim.owner != owner {
 		return issueClaim{}, false
 	}
-	if claim.slot != 0 {
+	if claim.slot != 0 && !claim.quarantined {
 		s.busy[claim.slot] = false
 	}
 	delete(s.issues, owner.issue)

@@ -11,13 +11,14 @@ import (
 )
 
 type ResumeResult struct {
-	Target   ResumeTarget
-	PRURL    string
-	Branch   string
-	Issue    int
-	Action   ResumeAction
-	Round    int
-	LastStep ResumeStepResult
+	Target       ResumeTarget
+	PRURL        string
+	Branch       string
+	Issue        int
+	Action       ResumeAction
+	Round        int
+	LastStep     ResumeStepResult
+	previousHead string
 }
 
 func (d *Delivery) RunResume(ctx context.Context, slot int, target ResumeTarget) (ResumeResult, error) {
@@ -97,6 +98,7 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 			if err != nil {
 				return result, err
 			}
+			result.previousHead = az.Record.HeadSHA
 			a = a.atFixHead(az.Decision.HeadSHA)
 			result.Target = a.target
 		}

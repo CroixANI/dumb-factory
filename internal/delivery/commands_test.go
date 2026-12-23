@@ -40,6 +40,9 @@ func runDeliveryCommand(c testcmd.Command) int {
 		default:
 			return 1
 		}
+	case "approving-reviewer":
+		c.Input()
+		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case "retained-coder":
 		return retainedCoderPeer(c)
 	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":
@@ -210,6 +213,9 @@ func publicationGH(c testcmd.Command) int {
 		draft, labels, milestone := "false", "[]", "null"
 		if matrix {
 			draft, labels, milestone = env("FIXTURE_DRAFT"), env("FIXTURE_LABELS"), env("FIXTURE_MILESTONE")
+			if testcmd.Exists(env("FIXTURE_GH") + ".ready-" + c.Arg(2)) {
+				draft = "false"
+			}
 			marker := env("FIXTURE_GH") + ".drafted"
 			if env("FIXTURE_DRAFT_ONCE") == "1" && !testcmd.Exists(marker) {
 				testcmd.Write(marker, "")
@@ -219,6 +225,7 @@ func publicationGH(c testcmd.Command) int {
 			milestone = `{"number":5}`
 		}
 		fmt.Println(renderResponse("publication.json", map[string]any{
+			"Number": c.Arg(2), "URL": "https://github.com/o/r/pull/" + c.Arg(2),
 			"Draft":     draft,
 			"Labels":    labels,
 			"Milestone": milestone,
@@ -231,6 +238,8 @@ func publicationGH(c testcmd.Command) int {
 			msg = "comment"
 		}
 		testcmd.Append(env("FIXTURE_EVENTS"), msg+"\n")
+	case "pr ready":
+		testcmd.Write(env("FIXTURE_GH")+".ready-"+filepath.Base(c.Arg(2)), "")
 	case "pr edit", "label create":
 	default:
 		return 1

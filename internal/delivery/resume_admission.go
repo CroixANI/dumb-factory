@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/store"
 )
@@ -128,16 +129,42 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 	logger.Info("resume review ended", "request_id", req.ID, "pr", req.PR, "head", result.Target.Head,
 		"step", result.Action, "round", result.Round, "reason", reason)
 	if err != nil {
+		if h := readypr.FromContext(ctx); h != nil && result.LastStep.Retained != nil {
+			h.Quarantine(result.LastStep.Retained)
+			return ResultFailed
+		}
 		if ctx.Err() != nil {
 			return ResultCanceled
 		}
 		return ResultEscalated
 	}
 
+	if transferred, done := p.transferReady(ctx, result); done {
+		if transferred == ResultTransferred {
+			p.state = nil
+		} else {
+			tr.finishIssue(transferred)
+		}
+		return transferred
+	}
 	endWait := tr.waitMerge()
 	outcome := p.mergeMonitor(result, logger, hostPRWrites()).run(ctx)
 	endWait(outcome.String())
 	terminal := issueMonitorResult(outcome)
 	tr.finishIssue(terminal)
 	return terminal
+}
+
+func (p *PreparedResume) transferReady(ctx context.Context, result ResumeResult) (Result, bool) {
+	w := p.d.worker
+	if readypr.FromContext(ctx) == nil || w.reserveReady == nil {
+		return 0, false
+	}
+	previous := p.state.expectedHead
+	if result.previousHead != "" {
+		previous = result.previousHead
+	}
+	p.state.recordPush(previous, result.Target.Head)
+	pr := publishedPR{repo: result.Target.Repo, url: result.PRURL, branch: result.Branch}
+	return w.transferReady(ctx, result.Issue, pr, p.state, p.claimSnapshot, func() error { return nil })
 }
