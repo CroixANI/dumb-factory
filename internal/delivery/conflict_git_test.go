@@ -462,3 +462,70 @@ func TestHostMergeRejectsUnexpectedEdits(t *testing.T) {
 		})
 	}
 }
+
+func TestConflictPathHandling(t *testing.T) {
+	const branch = "feat/issue-70-x"
+	for _, kind := range []string{"ignored", "delete", "protected", "symlink", "signing"} {
+		t.Run(kind, func(t *testing.T) {
+			root, _, _ := newTaskRoot(t, branch)
+			path := "ig/f"
+			if kind == "protected" {
+				path = ".env.example"
+			}
+			for _, ref := range []string{"main", branch} {
+				gitFixture(t, root, "checkout", "-q", ref)
+				writeFixture(t, root, ".gitignore", "ig/\n")
+				if kind == "symlink" {
+					path = "link"
+					if err := os.Symlink(ref, filepath.Join(root, path)); err != nil {
+						t.Skip(err)
+					}
+				} else {
+					writeFixture(t, root, path, ref+"\n")
+				}
+				gitFixture(t, root, "add", "-f", "--", ".gitignore", path)
+				gitFixture(t, root, "commit", "-qm", "add conflicting path")
+			}
+			gitFixture(t, root, "update-ref", "refs/remotes/origin/main", "main")
+			head := gitFixture(t, root, "rev-parse", "HEAD")
+			gitFixture(t, root, "checkout", "-q", "--detach")
+			dir := t.TempDir()
+			gitFixture(t, root, "worktree", "add", "-q", dir, branch)
+			coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6"), tamper: func(dir string) {
+				if kind == "delete" {
+					if err := os.Remove(filepath.Join(dir, path)); err != nil {
+						t.Fatal(err)
+					}
+					return
+				}
+				if kind == "signing" {
+					gitFixture(t, dir, "config", "commit.gpgSign", "true")
+					gitFixture(t, dir, "config", "gpg.program", filepath.Join(dir, "missing-signer"))
+				}
+				writeFixture(t, dir, path, "resolved\n")
+			}}
+			var pushes []string
+			r := realRepairer(t, dir, branch, "", coder, &pushes)
+			got := r.ensureClean(context.Background(), nil)
+			switch kind {
+			case "protected", "symlink":
+				if got != gateFailed || r.failure != conflictMergeFailed || len(coder.prompts) != 0 {
+					t.Fatalf("gate=%v failure=%s", got, r.failure)
+				}
+				assertReusableConflictCheckout(t, dir, branch, head)
+			case "signing":
+				if got != gateFailed || r.failure != conflictMergeFailed || len(coder.prompts) != 1 || gitFixture(t, dir, "show", ":"+path) != "resolved" {
+					t.Fatalf("gate=%v failure=%s", got, r.failure)
+				}
+			default:
+				if got != gateRepaired {
+					t.Fatalf("gate=%v failure=%s", got, r.failure)
+				}
+				content, err := gitFixtureErr(dir, "show", "HEAD:"+path)
+				if kind == "delete" && err == nil || kind == "ignored" && (err != nil || content != "resolved") {
+					t.Fatalf("content=%q err=%v", content, err)
+				}
+			}
+		})
+	}
+}

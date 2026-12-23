@@ -263,8 +263,17 @@ type gatedCoder struct {
 }
 
 func (c gatedCoder) Run(ctx context.Context, prompt, workDir string) (*runner.CoderResult, error) {
+	return c.run(ctx, prompt, workDir, nil)
+}
+
+func (c gatedCoder) run(ctx context.Context, prompt, workDir string, prepare func(context.Context) error) (*runner.CoderResult, error) {
 	var resp *runner.CoderResult
 	err := c.gate.invoke(ctx, c.provider, c.role, func(ctx context.Context) error {
+		if prepare != nil {
+			if err := prepare(ctx); err != nil {
+				return err
+			}
+		}
 		var err error
 		resp, err = tracedCoderRun(ctx, c.inner, c.role, c.provider, prompt, workDir)
 		return err
@@ -289,6 +298,9 @@ func (r gatedReviewer) Review(ctx context.Context, prompt, workDir string) (*run
 }
 
 func (g *providerGate) gateCoder(c *runner.SubprocessCoder, role string) runner.Coder {
+	if role == roleConflict {
+		c.EditOnly = true
+	}
 	if g == nil {
 		return c
 	}

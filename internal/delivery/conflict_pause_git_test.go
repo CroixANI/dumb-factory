@@ -103,3 +103,49 @@ func TestRetainedRepairRefusesDivergedBranch(t *testing.T) {
 		t.Fatalf("coder runs=%d pushes=%v", len(coder.prompts), pushes)
 	}
 }
+
+func TestConflictIndexChangedBeforeResume(t *testing.T) {
+	const branch = "feat/issue-70-x"
+	dir, _, _ := newAdjacentTaskRepo(t, branch)
+	coder := &pausingMergeCoder{t: t, branch: branch}
+	var pushes []string
+	r := pausedRealRepairer(t, dir, branch, coder, &pushes)
+	r.waitProvider = func(context.Context, string) error {
+		gitFixture(t, dir, "add", fixtureTasks)
+		return nil
+	}
+	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe || len(coder.prompts) != 1 || len(pushes) != 0 {
+		t.Fatalf("gate=%v failure=%s calls=%d pushes=%v", got, r.failure, len(coder.prompts), pushes)
+	}
+	if gitFixture(t, dir, "show", ":"+fixtureTasks) != "partial resolution" {
+		t.Fatal("lost staged edit")
+	}
+}
+
+func TestConflictOncePausedBeforeMerge(t *testing.T) {
+	const branch = "feat/issue-70-x"
+	dir, head, _ := newAdjacentTaskRepo(t, branch)
+	gate := newProviderGate(nil, nil, true, "claude", discardLogger())
+	gate.markExhausted("claude", roleConflict, quotaErr(time.Time{}))
+	coder := &mergingCoder{t: t, branch: branch}
+	var pushes []string
+	r := pausedRealRepairer(t, dir, branch, gatedCoder{gate: gate, inner: coder, provider: "claude", role: roleConflict}, &pushes)
+	r.beginMerge = func(context.Context, string, git.MergeCheck) (conflictMerge, error) {
+		t.Fatal("started merge before admission")
+		return nil, nil
+	}
+	if got := r.ensureClean(context.Background(), nil); got != gatePaused || len(coder.prompts) != 0 || r.repairs != 0 {
+		t.Fatalf("gate=%v repairs=%d", got, r.repairs)
+	}
+	assertReusableConflictCheckout(t, dir, branch, head)
+}
+
+func assertReusableConflictCheckout(t *testing.T, dir, branch, head string) {
+	t.Helper()
+	if co, err := git.VerifyCheckout(context.Background(), dir, "o/r", branch); err != nil || co.HeadSHA != head {
+		t.Fatalf("checkout=%v err=%v", co, err)
+	}
+	if _, err := gitFixtureErr(dir, "rev-parse", "--verify", "MERGE_HEAD"); err == nil {
+		t.Fatal("merge still in progress")
+	}
+}
