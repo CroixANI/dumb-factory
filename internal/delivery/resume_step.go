@@ -76,18 +76,19 @@ type ResumeStepResult struct {
 }
 
 type ResumeStep struct {
-	Config        *config.Config
-	RepoRoot      string
-	Worktrees     *git.WorktreeManager
-	Git           git.Runner
-	NewCoder      func(round int) runner.Coder
-	reviewACP     acpReviewer
-	snapshot      snapshotReader
-	NewReviewer   func(round int) runner.Reviewer
-	CoderProvider string
-	WaitProvider  func(ctx context.Context, provider string) error
-	RetryDelay    time.Duration
-	Logger        *slog.Logger
+	Config         *config.Config
+	RepoRoot       string
+	Worktrees      *git.WorktreeManager
+	Git            git.Runner
+	NewCoder       func(round int) runner.Coder
+	openIssueCoder func(context.Context, int, string) *issueCoderSession
+	reviewACP      acpReviewer
+	snapshot       snapshotReader
+	NewReviewer    func(round int) runner.Reviewer
+	CoderProvider  string
+	WaitProvider   func(ctx context.Context, provider string) error
+	RetryDelay     time.Duration
+	Logger         *slog.Logger
 }
 
 const resumeFinalReads = 3
@@ -183,7 +184,7 @@ func (s *ResumeStep) check(in ResumeStepInput) (int, string) {
 	switch d.Action {
 	case ResumeActionFix:
 		switch {
-		case s.NewCoder == nil:
+		case s.NewCoder == nil && s.openIssueCoder == nil:
 			return 0, "no coder is configured"
 		case d.Review == nil || d.Review.Verdict != runner.VerdictRequestChanges || d.FixSHA != "":
 			return 0, "a fix needs the stored request for changes and no fix commit"
@@ -336,7 +337,7 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 			}
 			return false
 		case !writersStopped(err):
-			res.writersMayRun = true
+			res.writersMayRun = role != roleFix || s.openIssueCoder == nil || errors.Is(err, errACPCommit)
 			if ctx.Err() != nil || errors.Is(err, context.Canceled) {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
 			} else {
@@ -383,18 +384,40 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 	}
 	prompt := buildReviewFixPrompt(workflow, in.Branch, in.PRURL, d.Round, d.MaxRounds, d.Review)
 	var resp *runner.CoderResult
-	coder := s.NewCoder(d.Round)
+	var coder runner.Coder
+	var session *issueCoderSession
+	var verifyIntent func(context.Context) error
+	if s.openIssueCoder != nil {
+		checkpoint, ok := in.Checkpoint.(*ResumeRecordCheckpoint)
+		if !ok {
+			res.stop(ResumeStepRefused, ResumeStepCheckpoint, ErrResumeRecordUnsupported)
+			return
+		}
+		verifyIntent = checkpoint.verifyFixIntent
+		session = s.openIssueCoder(ctx, in.Issue.Number, wt.Path())
+		session.branch, session.head = in.Branch, d.HeadSHA
+	} else {
+		coder = s.NewCoder(d.Round)
+	}
+	verify := func(ctx context.Context) error {
+		if session != nil {
+			return s.strict(ctx, in, wt, d.HeadSHA)
+		}
+		return s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA)
+	}
 	ok := s.harness(ctx, logger, in, res, s.CoderProvider, roleFix, func(ctx context.Context, interrupted bool) error {
 		p := prompt
 		if interrupted {
 			p += reviewFixResume(d.HeadSHA)
 		}
 		var err error
+		if session != nil {
+			resp, err = session.run(ctx, stepFix, in.Issue.Number, wt.Path(), in.Branch, d.HeadSHA, p, verifyIntent)
+			return errors.Join(err, session.close())
+		}
 		resp, err = coder.Run(ctx, p, wt.Path())
 		return err
-	}, func(ctx context.Context) error {
-		return s.checker().VerifyRepairCheckout(ctx, wt.Path(), s.Config.Repo, in.Branch, d.HeadSHA)
-	})
+	}, verify)
 	if !ok {
 		return
 	}
@@ -409,6 +432,10 @@ func (s *ResumeStep) fix(ctx context.Context, logger *slog.Logger, in ResumeStep
 	fixSHA, err := s.verifyFix(ctx, in, wt)
 	if err != nil {
 		res.stop(ResumeStepFailed, ResumeStepBadResult, err)
+		return
+	}
+	if session != nil && fixSHA != session.head {
+		res.stop(ResumeStepRefused, ResumeStepCheckout, errors.New("the local fix differs from the verified ACP commit"))
 		return
 	}
 	res.FixSHA = fixSHA
@@ -569,6 +596,9 @@ func (w *issueWorker) resumeStep(logger *slog.Logger) *ResumeStep {
 			configureEdits(coder, w.cfg, w.wm, "")
 			return w.gate.gateCoder(coder, roleFix)
 		},
+	}
+	if w.coderACP != nil {
+		s.openIssueCoder = w.openIssueCoder
 	}
 	if reviewEnabled(w.cfg) {
 		rc := w.cfg.Reviewer

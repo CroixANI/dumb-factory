@@ -182,3 +182,32 @@ func TestArchiveEditRetry(t *testing.T) {
 		t.Fatalf("lost retained edits: %v", err)
 	}
 }
+
+func TestCleanEditSessionRetainsHiddenPartialWork(t *testing.T) {
+	clone, _ := gittest.NewOriginClone(t)
+	m, err := newWorktreeManager(clone, t.TempDir(), "o", "r", time.Now(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	dir, err := m.Prepare(ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, clone, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	session := m.CleanEditSession("o/r", "work/issue-1-", "agy")
+	if _, _, err := session.Begin(ctx, dir); err != nil {
+		t.Fatal(err)
+	}
+	gittest.WriteFile(t, clone, ".git/info/exclude", "partial.txt\n")
+	gittest.WriteFile(t, dir, "partial.txt", "unfinished")
+	if _, _, err := m.CleanEditSession("o/r", "", "agy").Begin(ctx, dir); err == nil {
+		t.Fatal("admitted a new turn over ignored edits")
+	}
+	if m.Cleanup(1) == nil || m.Close() == nil {
+		t.Fatal("released interrupted checkout")
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "partial.txt")); err != nil || string(data) != "unfinished" {
+		t.Fatalf("lost partial work: %q, %v", data, err)
+	}
+}

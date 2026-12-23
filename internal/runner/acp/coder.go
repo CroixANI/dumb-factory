@@ -4,13 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
+
+var ErrCoderDisconnected = errors.New("retained ACP coder disconnected")
 
 type CoderSession struct {
 	root     string
@@ -149,10 +153,15 @@ func (s *CoderSession) prompt(ctx context.Context, a Attempt, gate *coderGate, r
 			return err
 		}
 		s.live = live
-	} else {
-		report.Attempt.Continuation = "reused"
+		return live.prompt(ctx, a.Assignment, gate, report)
 	}
-	return s.live.prompt(ctx, a.Assignment, gate, report)
+	report.Attempt.Continuation = "reused"
+	err := s.live.prompt(ctx, a.Assignment, gate, report)
+	var exit *exec.ExitError
+	if errors.Is(err, io.EOF) || errors.Is(err, errSessionClosed) || errors.As(err, &exit) {
+		return errors.Join(ErrCoderDisconnected, err)
+	}
+	return err
 }
 
 type coderGate struct {

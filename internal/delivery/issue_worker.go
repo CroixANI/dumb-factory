@@ -89,7 +89,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	var resp *runner.CoderResult
 	if session != nil {
 		defer func() {
-			if err := session.live.Close(); err != nil {
+			if err := session.close(); err != nil {
 				logger.Warn("failed to close issue coder", "err", err)
 			}
 		}()
@@ -146,7 +146,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	}
 
 	if session != nil {
-		if err := session.live.Close(); err != nil {
+		if err := session.close(); err != nil {
 			return workError(logger, "failed to close issue coder before merge monitoring", err)
 		}
 	}
