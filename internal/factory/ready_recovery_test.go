@@ -19,7 +19,7 @@ func TestStartupRetriesCompleteDiscoveryBeforeDispatch(t *testing.T) {
 	defer cancel()
 	first, held := openPR(20, 10), openPR(21, 11)
 	var listings, registrations, heldReads, observations, idle int
-	p := Pool{ReleaseReady: true, Slots: 1, Poll: time.Millisecond, Logger: discardLogger(), Merged: map[int]int{}}
+	p := Pool{MaxOpenIssuePRs: 3, Slots: 1, Poll: time.Millisecond, Logger: discardLogger(), Merged: map[int]int{}}
 	p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) {
 		listings++
 		switch listings {
@@ -123,7 +123,7 @@ func TestShutdownCancelsRecoveredWatchAndDrainsWorker(t *testing.T) {
 			<-cleanup
 			return WorkCanceled
 		})
-	p.ReleaseReady = true
+	p.MaxOpenIssuePRs = 2
 	p.RecoverReady = func(context.Context, github.OpenPRClaim) (*readypr.Recovered, error) {
 		return &readypr.Recovered{Issue: github.Issue{Number: 10}, Monitor: &testReadyMonitor{
 			observe: func(ctx context.Context) readypr.Observation {
@@ -160,7 +160,7 @@ func TestShutdownCancelsRecoveredWatchAndDrainsWorker(t *testing.T) {
 func TestCancellationDuringStartupWhileProviderPaused(t *testing.T) {
 	f := newResumePoolTest(t, 1)
 	p := f.p
-	p.ReleaseReady = true
+	p.MaxOpenIssuePRs = 2
 	p.Gate = newFakeGate(false)
 	pr := openPR(20, 10)
 	p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) { return []github.OpenPRClaim{pr}, nil }

@@ -198,7 +198,7 @@ func TestQueuedRepairAdmission(t *testing.T) {
 			})
 			paused := make(chan struct{}, 1)
 			p.Gate = pauseReportingGate{gate, paused}
-			p.ReleaseReady, p.MaxOpenIssuePRs, p.Poll = true, 2, time.Hour
+			p.MaxOpenIssuePRs, p.Poll = 2, time.Hour
 			done := runPool(ctx, t, p)
 			defer func() { cancel(); waitDone(t, done) }()
 			waitDone(t, sibling)

@@ -119,15 +119,23 @@ sequenceDiagram
     end
     opt Review disabled or Ready accepted for the reviewed head
         D->>C: Close any retained ACP session
-        D->>G: Monitor until merge or closure
+        alt Continuous mode with a positive PR limit and accepted Ready handoff
+            D->>D: Clean up the worktree
+            D-->>S: Transfer the monitor and release the slot
+            S->>G: Observe the PR until terminal or repair
+        else Inline monitoring
+            D->>G: Monitor until merge or closure
+        end
     end
-    D->>D: Release the worktree
-    D-->>S: Return the worker outcome
+    opt Worker retains the worktree
+        D->>D: Release the worktree
+        D-->>S: Return the worker outcome
+    end
 ```
 
 For the two MCP request sequences and the conditions for accepting a submission, see the [MCP review attempt lifecycle](operations.md#mcp-review-attempt-lifecycle).
 
-The slot stays occupied through merge monitoring. A handoff or a failure can end the worker earlier. On `SIGINT` or `SIGTERM`, the scheduler cancels work and drains the mailbox and workers. The root then stops the live dashboard, drains telemetry, cleans up the runtime directory and releases repository ownership. The lock stays held if the telemetry writer is still draining. See [shutdown tests](../shutdown_lock_test.go).
+By default the slot stays occupied through merge monitoring. A positive `max_open_issue_prs` enables [bounded Ready handoff](#parallel-slots--claim-tracking) in continuous mode. A handoff or a failure can end the worker earlier. On `SIGINT` or `SIGTERM`, the scheduler cancels work and drains the mailbox and workers. The root then stops the live dashboard, drains telemetry, cleans up the runtime directory and releases repository ownership. The lock stays held if the telemetry writer is still draining. See [shutdown tests](../shutdown_lock_test.go).
 
 ## Automated PR Review
 
@@ -232,7 +240,7 @@ Run `dumb-factory resume --pr <number>` from the target clone. The command obtai
 
 The owner requires a configured reviewer and an exclusive claim on one open issue. New review or fix work requires an eligible Draft from the same repository targeting `main`. The admitted worker proves the current head, account and eligibility again at each step. An accepted fix push can advance the authorized head. Confirmed effects and exact record revisions determine what can continue after restart. Uncertain effects require positive readback.
 
-The mailbox shares the scheduler's slot and issue registry and delivery's PR registry. The continuous worker keeps its reservation for merge monitoring after Ready. The foreground command reports success after verified Ready, record retirement and worktree cleanup. See [resume end-to-end test](../resume_e2e_test.go) and [scheduler admission tests](../internal/factory/resume_test.go).
+The mailbox shares the scheduler's slot and issue registry and delivery's PR registry. On verified Ready the continuous worker monitors inline by default. In bounded mode it can transfer the claim to the background monitor after retiring the checkpoint and cleaning up. The foreground command reports success after verified Ready, record retirement and worktree cleanup. See [resume end-to-end test](../resume_e2e_test.go) and [scheduler admission tests](../internal/factory/resume_test.go).
 
 ### Conflict Recovery During Publication and Merge Waiting
 
@@ -260,7 +268,7 @@ On a create error or missing URL, the host reads once for a unique matching PR. 
 
 ## Feature & Milestone Lifecycle Automation
 
-The scheduler runs PR conflict reconciliation before optional Feature and Milestone work. It calls idle work only when there are no active workers. Idle work excludes new slots and mailbox admissions, including while it waits for an archive PR.
+The scheduler runs PR conflict reconciliation before optional Feature and Milestone work. It calls idle work after active workers, waiting PRs and queued repairs drain. Idle work excludes new slots and mailbox admissions, including while it waits for an archive PR.
 
 ### Configuration
 
@@ -315,7 +323,11 @@ A hard kill can leave runtime files and Git registrations behind. Check that the
 
 Open PRs can claim issues through closing references, closing keywords or an `issue-<N>` branch name. Discovery uses complete bounded listings. Incomplete claim data blocks dispatch for that pass. Incomplete blocker data defers the affected issue. Resume uses a stricter proof of one open local issue claimed by exactly one PR. See [issue claim spec](../openspec/specs/issue-claim-tracking/spec.md) and [selection tests](../internal/factory/selection_test.go).
 
-`--once` runs one batch of up to `slots` issues. It waits for the workers and runs one idle pass after successful discovery. It exits with code `1` for a discovery, worker or idle failure, or provider quota exhaustion. A technical escalation or closure without merge counts as failure. A normal handoff at the review round limit counts as success. The final batch line follows cleanup on normal completion. See [exit codes](../README.md#exit-codes) and [worker pool spec](../openspec/specs/worker-pool/spec.md).
+With a positive `max_open_issue_prs` in continuous mode, the pool reserves one place per new issue before dispatch. It counts the union of discovered and locally tracked issue PRs by repository and PR number, plus unpublished reservations. Manual, held and Draft PRs count. Reporting a verified publication replaces its reservation. At the limit the pool pauses fresh starts and keeps observing PRs. Eligible conflict and CI repairs take priority in the next available slot and reuse the PR's existing place. An issue remains claimed during handoff and repair, and its dependents still wait for closure.
+
+For example, with `slots` set to two and `max_open_issue_prs` set to three, three Ready PRs can wait while both slots are free. To restore inline merge waiting, stop the factory, remove the limit and restart. See [bounded Ready handoff operations](operations.md#bounded-ready-handoff).
+
+`--once` ignores the PR limit and runs one batch of up to `slots` issues. It waits for the workers and runs one idle pass after successful discovery. It exits with code `1` for a discovery, worker or idle failure, or provider quota exhaustion. A technical escalation or closure without merge counts as failure. A normal handoff at the review round limit counts as success. The final batch line follows cleanup on normal completion. See [exit codes](../README.md#exit-codes) and [worker pool spec](../openspec/specs/worker-pool/spec.md).
 
 ## Package Structure & Responsibilities
 
@@ -389,7 +401,7 @@ A waiting slot keeps its current work and review round. Active PR monitoring can
 
 ## Constraints & Current Limitations
 
-- PR throughput depends on merge speed because monitoring holds slots. Archive waits can also extend an idle pass. Use issue dependencies to sequence overlapping work.
+- By default merge waits hold slots. With bounded Ready handoff, merge speed limits new starts once the PR limit is reached. Archive waits can also extend an idle pass. Use issue dependencies to sequence overlapping work.
 - The factory needs headless CLIs that can run with the selected tools and permissions. Harness prompts and CLI modes set the role's working boundary. Follow the target repository's host setup for authentication and access.
 - GitHub and Git reads can disagree after a write. Recovery requires the evidence described above. Resolve a refused or inconclusive operation manually when the evidence cannot be confirmed.
 

@@ -21,7 +21,7 @@ func TestReadyTransferReusesSlotAcrossOrdinaryAndResumedWork(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			f := newResumePoolTest(t, 1)
 			p := f.p
-			p.ReleaseReady = true
+			p.MaxOpenIssuePRs = 2
 			p.Merged = make(map[int]int)
 			second := make(chan struct{})
 			merged := make(chan struct{})
@@ -119,7 +119,7 @@ func TestReadyCleanupQuarantinesSlotAndDrainsPool(t *testing.T) {
 		}
 		return WorkCanceled
 	})
-	p.ReleaseReady = true
+	p.MaxOpenIssuePRs = 2
 	log, _ := capturePool(p)
 	res := p.Run(ctx)
 	if ctx.Err() != nil || !res.Failed || !strings.Contains(logText(log), "checkout removal failed") {

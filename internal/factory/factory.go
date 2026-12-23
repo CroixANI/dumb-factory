@@ -111,7 +111,6 @@ type poolRun struct {
 }
 
 type Pool struct {
-	ReleaseReady     bool
 	HoldFailedIssues bool
 	MaxOpenIssuePRs  int
 	Merged           map[int]int
@@ -127,6 +126,13 @@ type Pool struct {
 	Now              func() time.Time
 	Gate             Gate
 	Resume           *ResumeOptions
+}
+
+func (p *Pool) openIssuePRLimit() int {
+	if p.Once {
+		return 0
+	}
+	return p.MaxOpenIssuePRs
 }
 
 func (p *Pool) dispatchReady() (bool, <-chan struct{}, time.Time) {
@@ -162,7 +168,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 
 	claims := newSlotClaims(slots)
-	if p.ReleaseReady && !p.Once {
+	if p.openIssuePRLimit() > 0 {
 		var cancel context.CancelCauseFunc
 		ctx, cancel = context.WithCancelCause(ctx)
 		defer cancel(nil)
@@ -175,7 +181,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	doneCh := make(chan claimCompletion, slots)
 	var resumeDone <-chan struct{}
 	var recovered map[readypr.Identity]bool
-	if p.ReleaseReady && !p.Once && p.RecoverReady != nil {
+	if p.openIssuePRLimit() > 0 && p.RecoverReady != nil {
 		recovered = make(map[readypr.Identity]bool)
 	} else {
 		resumeDone = p.startResume(ctx, logger, claims, doneCh)
@@ -413,10 +419,7 @@ func (p *Pool) dispatch(
 		return 0, false
 	}
 
-	limit := p.MaxOpenIssuePRs
-	if p.Once {
-		limit = 0
-	}
+	limit := p.openIssuePRLimit()
 	capacity := newPRCapacity(limit, prs)
 	if limit > 0 {
 		slots.mu.Lock()

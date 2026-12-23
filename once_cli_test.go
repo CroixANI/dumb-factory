@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/testcmd"
 )
 
@@ -96,6 +97,9 @@ func TestOnceCLIFinalLine(t *testing.T) {
 				slots = 2
 			}
 			writeOnceFixtures(t, dir, slots)
+			if tc.name == "mixed" {
+				setOpenIssuePRLimit(t, dir, 1)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 			defer cancel()
 			cmd := onceCLICommand(ctx, dir, tc.name, "--once")
@@ -167,6 +171,19 @@ func writeOnceFixtures(t *testing.T, dir string, slots int) {
 	testcmd.Install(t, filepath.Join(dir, "git"), "once-git")
 	testcmd.Install(t, filepath.Join(dir, "gh"), "once-gh")
 	testcmd.Install(t, filepath.Join(dir, "claude"), "once-claude")
+}
+
+func setOpenIssuePRLimit(t *testing.T, dir string, limit int) {
+	t.Helper()
+	path := filepath.Join(dir, "config.json")
+	cfg, err := config.Load(path)
+	if err != nil || cfg == nil {
+		t.Fatalf("load test config: %+v, %v", cfg, err)
+	}
+	cfg.MaxOpenIssuePRs = limit
+	if err := config.Save(path, cfg); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func onceCLICommand(ctx context.Context, dir, batch string, args ...string) *exec.Cmd {

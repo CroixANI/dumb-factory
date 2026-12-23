@@ -67,8 +67,28 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.assertStopped()
 	})
 
+	t.Run("running owner with PR limit", func(t *testing.T) {
+		f := newResumeE2E(t)
+		setOpenIssuePRLimit(t, f.dir, 2)
+		owner := f.start("owner")
+		f.waitForOwner(owner)
+		f.run(exitOK, "disposition=accepted")
+		f.waitForFix()
+		f.releaseFix()
+		waitForResumeE2E(t, "Ready PR waiting outside the slot", func() bool {
+			s, err := f.store.ReadState()
+			return err == nil && s.BusySlots == 0 && len(s.Waiting) == 1 &&
+				s.Waiting[0].IssueNumber == 97 && s.Waiting[0].PRURL == resumeE2EURL
+		})
+		f.run(exitFailure, "disposition=busy")
+		f.assertReady()
+		owner.stop(t)
+		f.assertStopped()
+	})
+
 	t.Run("foreground after restart", func(t *testing.T) {
 		f := newResumeE2E(t)
+		setOpenIssuePRLimit(t, f.dir, 2)
 		previous := f.start("previous-owner")
 		f.waitForOwner(previous)
 		f.assertLockHeld()
