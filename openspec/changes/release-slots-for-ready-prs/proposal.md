@@ -7,9 +7,9 @@ Two Ready PRs occupied both worker slots for almost a day in a [sample of 23 mer
 ## What Changes
 
 - Opt in with a positive `max_open_issue_prs` in continuous mode. Keep today's behavior by default and under `--once`.
-- After verified Ready publication, transfer monitoring and the issue claim to a background watcher and release the checkout and slot.
+- After verified Ready publication, transfer monitoring and the issue claim to a background watcher and release the checkout and slot. Include PRs promoted through explicit resume by a running owner. Keep foreground resume unchanged.
 - Reserve capacity before starting new work. Count distinct open issue-linked PRs, including manual PRs and Drafts, plus unpublished reservations.
-- Give confirmed repairs priority in the existing worker pool. Preserve approval, ownership, hold, retry and merge rules.
+- Give confirmed conflicts and failed GitHub Actions checks priority in the existing worker pool. Preserve approval, ownership, hold, retry and merge rules.
 - Distinguish waiting PRs from occupied slots in telemetry and the dashboard.
 
 ## Capabilities

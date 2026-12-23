@@ -11,8 +11,8 @@ Only released features are available today. Later targets can move as we validat
 | --- | --- | --- |
 | 0.0.6 | Released | Follow live progress, token usage, costs and provider pauses in a local dashboard. |
 | 0.0.7 | Released | Review large pull requests with Antigravity and keep incomplete reviews in Draft. |
-| 0.0.8 | Next | Let Antigravity continue coding through review fixes in a managed session. |
-| 0.0.9 | Planned | Start independent work while completed PRs wait for human review. |
+| 0.0.8 | Released | Let Antigravity continue coding through review fixes in a managed session. |
+| 0.0.9 | Next | Start independent work while completed PRs wait for human review. |
 | 0.0.10 | Planned | Inspect live slots, task history, review rounds, release outcomes and usage in light and dark themes. |
 | 0.0.11 | Planned | Stop taking new work immediately and let agents in every slot finish and save their results. |
 | 0.0.12 | Planned | Run Codex sessions with structured progress and token accounting. |
@@ -62,6 +62,10 @@ Released opt-in [Antigravity ACP review](../openspec/changes/archive/2026-12-22-
 
 The [review resume specification](../openspec/specs/pr-review-resume/spec.md) covers foreground restart and admission by a running factory. The [offline regression for #116](../openspec/changes/archive/2026-12-21-resume-pr-review/tasks.md) verified Ready readback after an interrupted response.
 
+### `0.0.8` — Antigravity ACP coding
+
+Released opt-in [Antigravity ACP coding](../openspec/changes/archive/2026-12-23-antigravity-acp-coder/proposal.md). The coder can continue in the same session through review fixes. Operators can select coder and reviewer transports independently. See [tool setup](tool-setup.md) and [recovery instructions](operations.md#resume-an-interrupted-review).
+
 ## Planned Release Order
 
 All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
@@ -70,15 +74,9 @@ All releases follow the [architecture principles](./architecture.md#architecture
 
 Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
 
-### 0.0.8 — Antigravity ACP coding
-
-Enable [Antigravity ACP coding](../openspec/changes/antigravity-acp-coder/proposal.md) separately from review. Qualify submit_result, edit permissions, cancellation, quota recovery, fixes and same-session continuation. Verify mixed transports with an independent reviewer. Keep archive behavior unchanged.
-
-- [ ] Document coder session continuation, edit permissions, submit_result and mixed reviewer transports. Show how to recover from an interrupted fix.
-
 ### 0.0.9 — Free slots after Ready
 
-[Release slots for Ready PRs](../openspec/changes/release-slots-for-ready-prs/proposal.md) transfers monitoring to a watcher under a pending-PR limit. Preserve ownership, repair priority and human merge control. See [observed slot waits](ready-pr-slot-analysis.md).
+[Release slots for Ready PRs](../openspec/changes/release-slots-for-ready-prs/proposal.md) transfers monitoring to a watcher under a pending-PR limit. Include PRs promoted by continuous resume. Preserve ownership, prioritize conflict and CI recovery and keep merges under human control. See [observed slot waits](ready-pr-slot-analysis.md).
 
 ### 0.0.10 phase 1 — Dashboard telemetry
 

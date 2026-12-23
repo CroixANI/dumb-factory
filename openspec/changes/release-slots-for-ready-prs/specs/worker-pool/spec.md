@@ -21,6 +21,15 @@ The system SHALL run at most `slots` concurrent issue workers, including repairs
 - **WHEN** one slot and a limit of two are configured, the only PR completes handoff and another independent issue is eligible
 - **THEN** the second issue can start in that slot while the first PR remains open
 
+#### Scenario: Ready after explicit resume
+- **WHEN** a running owner in the opt-in mode verifies Ready after resume, retires the checkpoint and completes cleanup
+- **THEN** an accepted transfer SHALL free the slot and preserve the existing claim, registry ownership and run identity without counting the PR twice
+- **AND** only the monitor records the eventual terminal result even if the slot has been reassigned
+
+#### Scenario: Foreground resume
+- **WHEN** foreground resume completes with a positive PR limit configured
+- **THEN** it exits after verified Ready, checkpoint retirement and cleanup without starting a watcher
+
 #### Scenario: Incomplete transfer
 - **WHEN** a PR is still Draft or the watcher cannot accept ownership
 - **THEN** the original worker retains responsibility under existing review, monitoring and escalation rules
