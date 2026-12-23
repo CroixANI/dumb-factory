@@ -1,15 +1,33 @@
 ## ADDED Requirements
 
 ### Requirement: Durable task and step outcomes
-The store SHALL count one current outcome per repository, target and work cycle and one per logical stage occurrence within that cycle. Issue targets SHALL use issue number. Archive targets SHALL use milestone number and a sorted distinct set of change names. The writer SHALL preserve cycle identity through retries, resume, restarts and Ready handoffs.
+The store SHALL count one current outcome per repository, target and work cycle and one per logical stage occurrence within that cycle. Issue targets SHALL use issue number. Archive targets SHALL use milestone number or a unique PR binding to that milestone. Change names are mutable metadata. The writer SHALL preserve cycle identity through retries, resume, restarts and Ready handoffs.
 
 #### Scenario: Recover an archive before any worker starts
-- **WHEN** 26 runs fail before recording steps and a retry archives the same changes in a different order successfully
+- **WHEN** 26 runs fail before recording steps and the archive PR merges on the next run
 - **THEN** the store reports one successful task, zero failed tasks and 27 runs without inventing steps
 
 #### Scenario: Update an outcome
-- **WHEN** an escalated cycle resumes, runs and succeeds, then receives a stale failure or repeated success
+- **WHEN** an escalated cycle resumes, runs and its PR merges, then receives a stale failure or repeated success
 - **THEN** its single outcome moves from escalated to running to succeeded and stays succeeded
+
+#### Scenario: Archive recovery
+- **WHEN** a quota pause changes the referenced set, restart reuses the PR with no change list and conflict repair supplies only PR and branch
+- **THEN** all executions retain the original repository and milestone cycle, including costs, even if the change set is empty
+
+### Requirement: Confirm delivery independently of execution
+Issue and archive cycles SHALL succeed only on verified PR merge or, for archives only, verified absence of remaining archive work after revalidation. The writer SHALL keep the physical outcome independent and retain the cycle for later transitions after successful intermediate work.
+
+#### Scenario: Ready and repair are intermediate
+- **WHEN** a foreground resume marks a PR Ready or conflict repair succeeds while the PR remains open
+- **THEN** the successful run leaves the cycle waiting for further work or merge and a later failure can still update it
+
+#### Scenario: Archive becomes unnecessary
+- **WHEN** ErrArchiveNotNeeded is followed by confirmation that no archive work remains
+- **THEN** the cycle succeeds once with a no-work reason and no fabricated merge, even if the physical run failed
+
+### Requirement: Separate cycles and rounds
+The store SHALL keep independent work cycles and intentional review rounds distinct from retries.
 
 #### Scenario: Independent work
 - **WHEN** a completed issue reopens for new work or a new independent cycle explicitly starts
@@ -31,14 +49,26 @@ The store SHALL retain physical run counts and sum every distinct execution once
 - **THEN** input totals show 100 measured on one of two eligible executions
 
 ### Requirement: Rebuild legacy groups
-The store SHALL infer legacy cycles from repository and issue number or milestone title and canonical change set, mark inferred groups and isolate runs lacking reliable keys without rewriting history.
+Within a repository the store SHALL use issue number or unique archive evidence from PR URL, exact spec/archive-milestone-<M> branch or milestone number. It SHALL use milestone title and canonical change set only as a fallback, mark inferred groups and isolate ambiguous runs without rewriting history.
+
+#### Scenario: Legacy repair
+- **WHEN** an archive repair without changes matches one archive by PR or exact branch
+- **THEN** both runs share the inferred cycle and a successful repair alone cannot complete it
+
+#### Scenario: Legacy completion
+- **WHEN** historical evidence confirms merge for one cycle, Ready on an open PR for another and only generic run success for a third
+- **THEN** their outcomes are succeeded, waiting and unknown respectively until stronger evidence arrives
 
 #### Scenario: Unidentified targets
-- **WHEN** two legacy archive runs lack milestone identity
+- **WHEN** two legacy archive runs lack reliable PR, branch and milestone identity
 - **THEN** the runs remain separate after restart
 
 ### Requirement: Delivery timing and retry attribution
 The writer SHALL retain observed claim, worker start and stop, verified approval, Ready, human review, merge and closure times with PR identity and head when available. It SHALL distinguish worker activity, quota pauses and elapsed Ready waits across handoffs. Each retry SHALL carry a bounded reason code and stage when known. Unknown causes and times SHALL remain unknown.
+
+#### Scenario: Human review attribution
+- **WHEN** a PR has an automated review and a verified human submission on the current head
+- **THEN** only the human submission contributes its submitted time and uncertain authorship stays unknown
 
 #### Scenario: Repair a waiting PR
 - **WHEN** a Ready PR waits ten minutes, returns for repair under a new head, then waits five minutes before merge
@@ -63,11 +93,18 @@ The store SHALL aggregate measured cost, input, output, cache read, cache write 
 - **WHEN** a cycle spends $1 on each of two PRs and $2 without a known PR association
 - **THEN** each PR shows $1, the unattributed amount remains visible and the cycle shows $4
 
+### Requirement: Identify publication attempts before execution
+The repository release workflow SHALL include a structured release marker in run-name derived from the triggering milestone title or pushed tag. The collector SHALL require verified workflow and trigger identity and a valid tag. Attempts without evidence SHALL remain unassigned with partial coverage.
+
+#### Scenario: Historical milestone run
+- **WHEN** a milestone run has display_title Release and head_branch main without tag evidence
+- **THEN** neither failure nor recovery is attributed to a version even when its SHA matches a published release
+
 ### Requirement: Reconcile release publication by tag
 The store SHALL keep one outcome per repository and exact release tag. A published non-draft GitHub Release SHALL establish publication. A failed or timed-out publication attempt SHALL establish failure only when it is the latest relevant attempt, publication is confirmed absent and lookup coverage is sufficient. The store SHALL deduplicate Actions attempts by repository, run ID and attempt number and preserve earlier failures separately from task and step totals.
 
 #### Scenario: Recover across triggers
-- **WHEN** a milestone-triggered publication fails, a rerun fails and a tag-triggered run publishes the same version
+- **WHEN** a marked milestone publication fails, a rerun fails and a marked tag push publishes the same version
 - **THEN** the report counts one published version, zero failed versions and three attempts, including two failures, even after replay
 
 #### Scenario: Retry after publication

@@ -80,11 +80,11 @@ Enable [Antigravity ACP coding](../openspec/changes/antigravity-acp-coder/propos
 
 [Release slots for Ready PRs](../openspec/changes/release-slots-for-ready-prs/proposal.md) transfers monitoring to a watcher under a pending-PR limit. Preserve ownership, repair priority and human merge control. See [observed slot waits](ready-pr-slot-analysis.md).
 
-### Before 0.0.10 — Dashboard telemetry
+### 0.0.10 phase 1 — Dashboard telemetry
 
-Merge the [dashboard telemetry work](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 without a separate version or tag. Ship it with 0.0.10. Count one outcome per cycle and every execution in usage. Capture active steps, review rounds, provider waits, release outcomes and data freshness before the redesign.
+Create all telemetry and redesign tasks together in one `release/0.0.10` milestone before starting work. Keep it open through both phases. Merge the [dashboard telemetry work](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 without a separate version or tag. Ship it with 0.0.10. Count one outcome per cycle and every execution in usage. Capture active steps, review rounds, provider waits, release outcomes and data freshness before the redesign.
 
-### 0.0.10 — Factory Panel dashboard redesign
+### 0.0.10 phase 2 — Factory Panel dashboard redesign
 
 Apply the [Factory Panel design system](design/README.md) to the live dashboard and offline HTML report. Show provider pauses, active slots and the task summary first, followed by history and usage. Keep both views read-only and embed all assets in the binary.
 

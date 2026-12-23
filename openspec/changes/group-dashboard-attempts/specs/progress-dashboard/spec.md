@@ -52,6 +52,14 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **WHEN** a verified Ready PR enters merge monitoring
 - **THEN** Merge is active immediately after completed Ready on the same line, prior counts persist and a released slot no longer shows the old task
 
+#### Scenario: Conflict after Ready
+- **WHEN** merge monitoring detects a conflict and a repair starts
+- **THEN** Ready and Merge return to pending, Code counts one new pass and becomes active, and the repaired head requires fresh Ready evidence and a new review round when enabled
+
+#### Scenario: Narrow slot
+- **WHEN** a new active stage lies outside the visible rail
+- **THEN** the view scrolls just enough to reveal it and preserves user horizontal scrolling on refresh while the active stage stays unchanged
+
 #### Scenario: Optional stages
 - **WHEN** review is disabled or an archive runs without a distinct planning or CI stage
 - **THEN** the rail omits inapplicable stages and never marks unobserved work complete

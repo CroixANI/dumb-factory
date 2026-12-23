@@ -11,7 +11,7 @@ One milestone archive took 26 failed runs and a successful retry. Counting each 
 - Include all actual executions in usage and infer groups from existing summaries.
 - Explain retries and distinguish worker time, quota pauses and PR waits. Attribute measured spend to tasks and PRs.
 - Surface cache reads, cache writes and reasoning token counts when reported, with independent coverage.
-- Report published and failed release versions separately from GitHub Actions attempts. Keep incomplete coverage visible.
+- Report published and failed release versions separately from GitHub Actions attempts. Add a structured release workflow run name for future attribution and flag incomplete historical coverage.
 - Capture active work, provider availability, review history and observed workflow transitions before the redesign.
 - Support detailed slot cards and a stable task page with fixed built-in stage sequences in 0.0.10.
 
@@ -28,4 +28,4 @@ None.
 
 ## Impact
 
-Read-only GitHub Releases and Actions queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Merge the telemetry work after 0.0.9 without a separate version, milestone closure or release tag. Ship it with Factory Panel in 0.0.10. This change defines the data and view contracts. Visual styling belongs to the redesign. Scheduling and retry policy stay unchanged. Dynamic blueprint rendering follows in 0.1.0.
+Release workflow naming, read-only GitHub Releases, Actions and PR review queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Plan both phases together in release/0.0.10 before dispatch. Merge telemetry first without intermediate archiving, milestone closure or tagging. Ship it with Factory Panel in 0.0.10. This change defines the data and view contracts. Visual styling belongs to the redesign. Scheduling and retry policy stay unchanged. Dynamic blueprint rendering follows in 0.1.0.
