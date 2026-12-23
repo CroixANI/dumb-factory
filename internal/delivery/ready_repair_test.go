@@ -340,12 +340,14 @@ func TestReadyRepairPreservesTerminalOutcome(t *testing.T) {
 
 func TestReadyRepairReportsWorkspaceChange(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		labels []string
-		want   string
+		name     string
+		labels   []string
+		resolved bool
+		want     string
 	}{
-		{"report", nil, "comment\nlabel\n"},
-		{"held", []string{needsHumanReviewLabel}, ""},
+		{"report", nil, false, "comment\nlabel\n"},
+		{"held", []string{needsHumanReviewLabel}, false, ""},
+		{"resolved", nil, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newReadyRepairFixture(t)
@@ -360,6 +362,9 @@ func TestReadyRepairReportsWorkspaceChange(t *testing.T) {
 				if reads > 1 {
 					s.HeadSHA = external
 					s.Labels = tc.labels
+					if tc.resolved {
+						s.Mergeable = "MERGEABLE"
+					}
 				}
 				return s, nil
 			}
@@ -367,6 +372,49 @@ func TestReadyRepairReportsWorkspaceChange(t *testing.T) {
 			actual := testcmd.Read(writes)
 			if got != readypr.Escalated || actual != tc.want || f.remoteHead() != external {
 				t.Fatalf("outcome %s, writes %q", got, actual)
+			}
+		})
+	}
+}
+
+func TestReadyRepairEndsDuringCheckout(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		conflict bool
+		state    string
+		want     readypr.Outcome
+	}{
+		{"conflict merged", true, "MERGED", readypr.Merged},
+		{"conflict closed", true, "CLOSED", readypr.Closed},
+		{"CI merged", false, "MERGED", readypr.Merged},
+		{"CI closed", false, "CLOSED", readypr.Closed},
+		{"unverified merge", true, "MERGED", readypr.Escalated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newReadyRepairFixture(t)
+			writes := recordReadyReportWrites(t)
+			external := f.pushOther("external", "external")
+			request := readypr.Repair{Head: f.head, Conflict: tc.conflict}
+			if tc.conflict {
+				f.snapshot.Mergeable = "CONFLICTING"
+			} else {
+				request.Failed = &github.FailedRunAttempt{RunID: 7, Attempt: 2}
+			}
+			reads := 0
+			f.pending.observer.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+				reads++
+				s := f.snapshot
+				if reads > 1 {
+					s.State = tc.state
+					if tc.want == readypr.Escalated {
+						s.Number++
+					}
+					s.HeadSHA = external
+				}
+				return s, nil
+			}
+			if got := f.repair(request); got != tc.want || testcmd.Exists(writes) || f.remoteHead() != external {
+				t.Fatalf("outcome %s, reads %d, reported %v", got, reads, testcmd.Exists(writes))
 			}
 		})
 	}

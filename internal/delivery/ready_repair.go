@@ -77,12 +77,10 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	wt, err := w.worktrees.PrepareVerifiedBranch(ctx, fmt.Sprintf("repair-pr-%d", s.Number), pr.branch, s.HeadSHA)
 	if err != nil {
 		if errors.Is(err, git.ErrStaleHead) || errors.Is(err, git.ErrBranchDiverged) || errors.Is(err, git.ErrCheckoutMismatch) {
-			if request.Conflict {
-				writes := hostPRWrites()
-				writes.snapshot = w.checkedSnapshot(o, *issue, s.Number)
-				newConflictReporter(logger, writes)(ctx, pr, s.HeadSHA, conflictUnsafe)
+			if errors.Is(err, git.ErrWorktreeRetained) {
+				return readypr.Escalated, err
 			}
-			return readypr.Escalated, err
+			return w.checkoutFailure(ctx, logger, o, *issue, *s, request.Conflict), err
 		}
 		return "", err
 	}
@@ -145,6 +143,38 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	default:
 		return readypr.Canceled, nil
 	}
+}
+
+func (w readyRepairWorker) checkoutFailure(ctx context.Context, logger *slog.Logger, o *readyPRObserver, issue github.Issue, initial github.PRSnapshot, conflict bool) readypr.Outcome {
+	pr := o.pr
+	read := w.checkedSnapshot(o, issue, initial.Number)
+	outcome := readypr.Escalated
+	observe := func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+		s, err := read(ctx, repo, url)
+		if err != nil {
+			return s, err
+		}
+		if err := pr.verifyIdentity(s); err != nil {
+			return s, err
+		}
+		switch {
+		case s.IsMerged():
+			outcome = readypr.Merged
+		case s.IsClosed():
+			outcome = readypr.Closed
+		case conflict && !s.Conflicting():
+			return s, errPRWriteBlocked
+		}
+		return s, nil
+	}
+	if conflict {
+		writes := hostPRWrites()
+		writes.snapshot = observe
+		newConflictReporter(logger, writes)(ctx, pr, initial.HeadSHA, conflictUnsafe)
+	} else if _, err := readPRSnapshot(ctx, pr, observe); err != nil {
+		logger.Warn("could not confirm PR state after CI checkout failure", "err", err)
+	}
+	return outcome
 }
 
 func (w readyRepairWorker) authorizeSnapshot(ctx context.Context, pr publishedPR, issue github.Issue, s github.PRSnapshot) error {
