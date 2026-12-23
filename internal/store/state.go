@@ -69,14 +69,12 @@ func buildState(info FactoryState, active []RunSummary, stageSince map[string]ti
 	bySlot := map[int]SlotState{}
 	maxSlot := st.Slots
 	for _, r := range active {
-		if r.Slot < 0 {
-			r.Slot = 0
-		}
-		if _, taken := bySlot[r.Slot]; taken {
+		slot := max(r.CurrentSlot(), 0)
+		if _, taken := bySlot[slot]; taken {
 			continue
 		}
 		ss := SlotState{
-			Slot:          r.Slot,
+			Slot:          slot,
 			Busy:          true,
 			RunID:         r.RunID,
 			Kind:          r.Kind,
@@ -93,9 +91,9 @@ func buildState(info FactoryState, active []RunSummary, stageSince map[string]ti
 			u := t.UTC()
 			ss.StageSince = &u
 		}
-		bySlot[r.Slot] = ss
-		if r.Slot > maxSlot {
-			maxSlot = r.Slot
+		bySlot[slot] = ss
+		if slot > maxSlot {
+			maxSlot = slot
 		}
 	}
 	st.SlotActivity = make([]SlotState, 0, maxSlot)

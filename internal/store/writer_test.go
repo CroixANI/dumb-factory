@@ -1006,6 +1006,9 @@ func TestWriterStaleUpdatesCannotResurrectFinishedRun(t *testing.T) {
 	releaseGate(be)
 	waitFor(t, w, "run finished", func(s *Snapshot) bool { return s.Aggregates.Runs.Succeeded == 1 })
 
+	if !w.Update(finish(r, StatusFailed, "late closure"), stageEvent(StatusFailed)) {
+		t.Fatal("late terminal update did not reach the writer")
+	}
 	stale := r
 	stale.Summary = "stale"
 	w.Update(stale, &Event{Type: EventStage, Stage: StageCoding, Status: StatusRunning})
@@ -1156,5 +1159,40 @@ func TestWriterConcurrentTerminalAccounting(t *testing.T) {
 	}
 	if got := w.Snapshot().Aggregates.Runs.Succeeded; got != accepted {
 		t.Errorf("succeeded runs = %d, want %d accepted", got, accepted)
+	}
+}
+
+func TestSlotTransitionSnapshotsPreserveLegacySlotAndHistory(t *testing.T) {
+	w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{Slots: 2})
+	r, err := w.Begin(RunSummary{Slot: 2, Stage: StageWaitingMerge})
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := waitFor(t, w, "inline merge wait", func(s *Snapshot) bool {
+		return len(s.Active) == 1
+	})
+	r.SlotTransitions = []SlotTransition{{Time: t0, Slot: 0}}
+	if !w.Update(r, nil) {
+		t.Fatal("waiting update dropped")
+	}
+	r.SlotTransitions[0].Slot = 1
+	waiting := waitFor(t, w, "released slot", func(s *Snapshot) bool {
+		return len(s.Waiting) == 1
+	})
+	r.SlotTransitions = []SlotTransition{{Time: t0, Slot: 0}, {Time: t0.Add(time.Minute), Slot: 1}}
+	r.Stage = StageFixing
+	if !w.Update(r, nil) {
+		t.Fatal("repair update dropped")
+	}
+	closeWriter(t, w)
+	active := w.Snapshot().Active
+	if len(initial.Waiting) != 0 || initial.Active[0].CurrentSlot() != 2 || len(initial.Active[0].SlotTransitions) != 0 {
+		t.Fatalf("legacy inline snapshot = %+v", initial)
+	}
+	if len(waiting.Active) != 0 || waiting.Waiting[0].CurrentSlot() != 0 || waiting.Waiting[0].Slot != 2 || waiting.Aggregates.Runs.Running != 1 {
+		t.Fatalf("released snapshot = %+v", waiting)
+	}
+	if len(active) != 1 || active[0].Slot != 2 || active[0].CurrentSlot() != 1 || active[0].RunID != r.RunID {
+		t.Fatalf("repair snapshot = %+v", active)
 	}
 }

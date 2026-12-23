@@ -79,6 +79,12 @@ func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, 
 	if tr == nil {
 		return
 	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished || tr.resumeReported {
+		return
+	}
+	tr.resumeReported = true
 	event.HeadSHA, event.Reason = result.Target.Head, reason
 	if result.Action != "" {
 		event.Step, event.Round = string(result.Action), result.Round
@@ -87,17 +93,15 @@ func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, 
 	switch reason {
 	case "ready":
 		if !waitMerge {
-			tr.finishEvent(store.StatusSucceeded, store.StageCompleted, reason, ev)
+			tr.finishLocked(store.StatusSucceeded, store.StageCompleted, reason, ev)
 			return
 		}
-		tr.mu.Lock()
 		tr.sum.Stage = store.StageWaitingMerge
 		ev.Stage, ev.Status, ev.BlueprintID = tr.sum.Stage, tr.sum.Status, tr.blueprint
 		tr.send(&ev)
-		tr.mu.Unlock()
 	case "canceled":
-		tr.finishEvent(store.StatusInterrupted, "", reason, ev)
+		tr.finishLocked(store.StatusInterrupted, "", reason, ev)
 	default:
-		tr.finishEvent(store.StatusFailed, store.StageFailed, reason, ev)
+		tr.finishLocked(store.StatusFailed, store.StageFailed, reason, ev)
 	}
 }

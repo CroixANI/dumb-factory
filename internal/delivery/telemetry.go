@@ -247,11 +247,13 @@ type runTrace struct {
 	t         *Telemetry
 	blueprint string
 
-	mu          sync.Mutex
-	sum         store.RunSummary
-	provider    string
-	pendingWait time.Duration
-	finished    bool
+	mu             sync.Mutex
+	sum            store.RunSummary
+	provider       string
+	pendingWait    time.Duration
+	finished       bool
+	mergeWait      *mergeWaitInterval
+	resumeReported bool
 }
 
 type traceKey struct{}
@@ -287,10 +289,10 @@ func (tr *runTrace) send(ev *store.Event) {
 func (tr *runTrace) slotIfUsing(provider string) (int, bool) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
-	if tr.finished || tr.sum.Slot <= 0 || tr.provider == "" || tr.provider != provider {
+	if tr.finished || tr.sum.CurrentSlot() <= 0 || tr.provider == "" || tr.provider != provider {
 		return 0, false
 	}
-	return tr.sum.Slot, true
+	return tr.sum.CurrentSlot(), true
 }
 
 func (tr *runTrace) setStage(s store.Stage, ev store.Event) {
@@ -368,6 +370,8 @@ func (tr *runTrace) noteWait(d time.Duration) {
 }
 
 type stepRun struct {
+	slot     int
+	finished bool
 	kind     stepKind
 	provider string
 	model    string
@@ -387,6 +391,7 @@ func (tr *runTrace) startStep(kind stepKind, provider, model string, round int) 
 		return nil
 	}
 	sr := &stepRun{
+		slot:     tr.sum.CurrentSlot(),
 		kind:     kind,
 		provider: provider,
 		model:    model,
@@ -413,9 +418,16 @@ func (tr *runTrace) finishStep(sr *stepRun, out stepOutcome) {
 	if tr == nil || sr == nil {
 		return
 	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished || sr.finished {
+		return
+	}
+	sr.finished = true
 	end := tr.t.w.Now()
 	started, finished := sr.started, end
 	step := store.Step{
+		Slot:         sr.slot,
 		BlueprintID:  tr.blueprint,
 		StageID:      sr.kind.stageID,
 		WorkerID:     sr.kind.worker,
@@ -440,15 +452,10 @@ func (tr *runTrace) finishStep(sr *stepRun, out stepOutcome) {
 		step.Transport = "acp"
 		step.ACP = out.acp
 	}
-	tr.appendStep(step)
+	tr.appendStepLocked(step)
 }
 
-func (tr *runTrace) appendStep(step store.Step) {
-	tr.mu.Lock()
-	defer tr.mu.Unlock()
-	if tr.finished {
-		return
-	}
+func (tr *runTrace) appendStepLocked(step store.Step) {
 	tr.sum.Steps = append(tr.sum.Steps, step)
 	ev := store.Event{
 		Type:        store.EventStep,
@@ -463,53 +470,21 @@ func (tr *runTrace) appendStep(step store.Step) {
 	tr.send(&ev)
 }
 
-func (tr *runTrace) waitMerge() func(outcome string) {
-	if tr == nil {
-		return func(string) {}
-	}
-	tr.mu.Lock()
-	attempt := tr.sum.NextAttempt(stageIDMergeWait)
-	started := tr.t.w.Now()
-	before := len(tr.sum.Steps)
-	tr.setStage(store.StageWaitingMerge, store.Event{StageID: stageIDMergeWait, WorkerID: workerHost, Attempt: attempt})
-	tr.mu.Unlock()
-	return func(outcome string) {
-		end := tr.t.w.Now()
-		tr.mu.Lock()
-		var busy int64
-		for _, st := range tr.sum.Steps[min(before, len(tr.sum.Steps)):] {
-			busy += st.DurationMS + st.WaitMS
-		}
-		tr.mu.Unlock()
-		tr.appendStep(store.Step{
-			BlueprintID: tr.blueprint,
-			StageID:     stageIDMergeWait,
-			WorkerID:    workerHost,
-			Attempt:     attempt,
-			Role:        string(store.StageWaitingMerge),
-			StartedAt:   &started,
-			FinishedAt:  &end,
-			DurationMS:  max(end.Sub(started).Milliseconds()-busy, 0),
-			Status:      outcome,
-		})
-	}
-}
-
 func (tr *runTrace) finish(status store.Status, stage store.Stage, summary string) {
-	tr.finishEvent(status, stage, summary, store.Event{Type: store.EventStage})
-}
-
-func (tr *runTrace) finishEvent(status store.Status, stage store.Stage, summary string, ev store.Event) {
 	if tr == nil {
 		return
 	}
 	tr.mu.Lock()
-	if tr.finished {
-		tr.mu.Unlock()
-		return
+	defer tr.mu.Unlock()
+	if !tr.finished {
+		tr.finishLocked(status, stage, summary, store.Event{Type: store.EventStage})
 	}
-	tr.finished = true
+}
+
+func (tr *runTrace) finishLocked(status store.Status, stage store.Stage, summary string, ev store.Event) {
 	now := tr.t.w.Now()
+	tr.endMergeWaitLocked(now, string(status))
+	tr.finished = true
 	tr.sum.Status = status
 	if stage != "" {
 		tr.sum.Stage = stage
@@ -521,7 +496,6 @@ func (tr *runTrace) finishEvent(status store.Status, stage store.Stage, summary 
 	tr.sum.CurrentTurn = 0
 	ev.Stage, ev.Status, ev.BlueprintID, ev.Note = tr.sum.Stage, status, tr.blueprint, tr.sum.Summary
 	tr.send(&ev)
-	tr.mu.Unlock()
 	tr.t.forget(tr)
 }
 
