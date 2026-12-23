@@ -419,3 +419,83 @@ func TestReadyRepairEndsDuringCheckout(t *testing.T) {
 		})
 	}
 }
+
+func newReadyCIFixture(t *testing.T) *readyRepairFixture {
+	t.Helper()
+	f := newReadyRepairFixture(t)
+
+	runs := strings.NewReplacer(publishedSHA(0), f.head, "feat/issue-7-x", rsBranch, `"number": 9`, `"number": 116`).Replace(observedRunsJSON)
+	f.worker.client = github.NewClient(func(_ context.Context, args ...string) (string, error) {
+		call := strings.Join(args, " ")
+		switch {
+		case strings.HasPrefix(call, "api repos/o/r/actions/runs?"):
+			return runs, nil
+		case strings.Contains(call, "/attempts/2/jobs?"):
+			return `{"total_count":1,"jobs":[{"id":42,"conclusion":"failure","steps":[{"name":"test","conclusion":"failure"}]}]}`, nil
+		case strings.HasSuffix(call, "--log-failed"):
+			return "test failed", nil
+		}
+		t.Fatalf("unexpected gh %s", call)
+		return "", nil
+	})
+	build := f.worker.newRepairer
+	f.worker.newRepairer = func(dir, branch, url, subject, prompt string, l *slog.Logger) *conflictRepairer {
+		r := build(dir, branch, url, subject, prompt, l)
+		r.newCICoder = func(int) runner.Coder { return f.coder }
+		return r
+	}
+	return f
+}
+
+func TestReadyCIEndsDuringRepair(t *testing.T) {
+	for _, terminal := range []struct {
+		state string
+		want  readypr.Outcome
+	}{{"MERGED", readypr.Merged}, {"CLOSED", readypr.Closed}} {
+		for _, phase := range []string{"commit", "last attempt without commit", "before push", "coder failure", "draft failure"} {
+			t.Run(terminal.state+"/"+phase, func(t *testing.T) {
+				f := newReadyCIFixture(t)
+				writes := recordReadyReportWrites(t)
+				attempts := 1
+				if phase == "last attempt without commit" {
+					attempts = maxCIAttempts
+					b := ciBudget{PR: rsPR, Head: f.head, Run: 7, Attempt: 2, Attempts: attempts - 1}
+					if err := b.save(f.path); err != nil {
+						t.Fatal(err)
+					}
+				}
+				f.worker.reviewEnabled = true
+				f.worker.draft = func(context.Context, string, string) error {
+					if phase == "draft failure" {
+						f.snapshot.State = terminal.state
+						return errors.New("draft failed")
+					}
+					if phase != "before push" {
+						t.Fatal("unexpected Draft write")
+					}
+					f.snapshot.IsDraft = true
+					f.snapshot.State = terminal.state
+					return nil
+				}
+				f.coderDoes(func(_ int, _, dir string) (*runner.CoderResult, error) {
+					if phase != "last attempt without commit" {
+						commitFix(t, dir, "ci-fix")
+					}
+					if phase != "before push" && phase != "draft failure" {
+						f.snapshot.State = terminal.state
+					}
+					if phase == "coder failure" {
+						return nil, errors.New("coder failed")
+					}
+					return fixSuccess()
+				})
+				got := f.repair(readypr.Repair{Head: f.head, Failed: &github.FailedRunAttempt{RunID: 7, Attempt: 2}})
+				b, err := loadCI(f.path, rsPR)
+				if err != nil || got != terminal.want || b.Handoff != "" || b.Attempts != attempts || testcmd.Exists(writes) {
+					t.Fatalf("outcome %s, handoff %q, attempts %d, writes %v, error %v", got, b.Handoff, b.Attempts, testcmd.Exists(writes), err)
+				}
+				f.assertNothingPublished()
+			})
+		}
+	}
+}

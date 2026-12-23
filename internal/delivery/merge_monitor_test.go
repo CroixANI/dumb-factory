@@ -1094,3 +1094,34 @@ func TestPublishedRepairLaunchApproval(t *testing.T) {
 		})
 	}
 }
+
+func TestPublishedRepairTerminalOutranksEarlierWriteBlock(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		want  monitorOutcome
+	}{{"MERGED", monitorMerged}, {"CLOSED", monitorClosed}} {
+		t.Run(tc.state, func(t *testing.T) {
+			head := publishedSHA(0)
+			e := newRepairEnv(head, head)
+			p, _ := fakePublished(e, false, nil, head)
+			p.attributed = true
+			s := snap("CONFLICTING", "OPEN", head)
+			s.Labels = []string{"agent:codex"}
+			build := p.newRepairer
+			p.newRepairer = func(dir, branch, url, subject, prompt string, l *slog.Logger) *conflictRepairer {
+				r := build(dir, branch, url, subject, prompt, l)
+				r.failure = prWriteBlocked
+				r.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+					ended := s
+					ended.State = tc.state
+					return ended, nil
+				}
+				return r
+			}
+			a, err := p.repair(context.Background(), s, &prRepairState{})
+			if err != nil || !a.stop || a.outcome != tc.want || a.escalate != "" || len(e.pushes) != 0 || len(e.coderPrompts) != 0 {
+				t.Fatalf("action %+v, error %v, calls %v", a, err, e.actions)
+			}
+		})
+	}
+}

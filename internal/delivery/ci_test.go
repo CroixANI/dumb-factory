@@ -167,3 +167,30 @@ func TestCIBudgetRetainsLegacyRerunAcrossCoderPush(t *testing.T) {
 		t.Fatal(a, err)
 	}
 }
+
+func TestCIEndsBeforeReservation(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		want  monitorOutcome
+	}{{"MERGED", monitorMerged}, {"CLOSED", monitorClosed}} {
+		t.Run(tc.state, func(t *testing.T) {
+			e := newRepairEnv(publishedSHA(0))
+			r := ciTestRepairer(e)
+			r.newCICoder = r.newCoder
+			snapshot := r.snapshot
+			r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+				s, err := snapshot(ctx, repo, url)
+				s.State = tc.state
+				return s, err
+			}
+			path := filepath.Join(t.TempDir(), "state")
+			a, err := r.runCI(context.Background(), snap("MERGEABLE", "OPEN", e.head), &github.CIFailure{RunID: 7, Attempt: 2}, path, false, nil, nil, nil)
+			if err != nil || !a.stop || a.outcome != tc.want || a.escalate != "" || len(e.coderPrompts) != 0 || len(e.pushes) != 0 {
+				t.Fatalf("action %+v, error %v, calls %v", a, err, e.actions)
+			}
+			if _, err := os.Stat(path); !os.IsNotExist(err) {
+				t.Fatalf("unexpected CI reservation: %v", err)
+			}
+		})
+	}
+}

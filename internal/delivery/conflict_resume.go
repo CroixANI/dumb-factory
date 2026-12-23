@@ -251,6 +251,9 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 		action = resolvePublishedConflict(ctx, logger, r, review, p.draft, newLoop)
 	}
 	pr.draft = r.draft
+	if action.stop && (action.outcome == monitorMerged || action.outcome == monitorClosed) {
+		return action, err
+	}
 	if p.attributed && r.failure == prWriteBlocked {
 		return conflictAction{}, errRepairSkipped
 	}

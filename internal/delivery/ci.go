@@ -157,6 +157,9 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		return conflictAction{}, err
 	}
 	if err := pr.admit(fresh, s.HeadSHA); err != nil {
+		if outcome, ok := endedPR(err); ok {
+			return conflictAction{stop: true, outcome: outcome}, nil
+		}
 		return conflictAction{}, err
 	}
 	if !fresh.MergeableKnown() || fresh.Conflicting() {
@@ -164,7 +167,10 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	}
 	b.Head, b.Run, b.Attempt, b.Rerun = s.HeadSHA, f.RunID, f.Attempt, f.Infrastructure
 	handoff := func(reason escalationReason) (conflictAction, error) {
-		if ctx.Err() != nil {
+		switch r.verifyPublishedHead(ctx, s.HeadSHA) {
+		case gateEnded:
+			return conflictAction{stop: true, outcome: r.ended}, nil
+		case gateCanceled:
 			return conflictAction{stop: true, outcome: monitorCanceled}, nil
 		}
 		b.Handoff = reason
@@ -205,6 +211,13 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 	if err != nil {
 		return handoff(ciUnsafe)
 	}
+	switch r.verifyPublishedHead(ctx, s.HeadSHA) {
+	case gateEnded:
+		return conflictAction{stop: true, outcome: r.ended}, nil
+	case gateClean:
+	default:
+		return handoff(ciUnsafe)
+	}
 	if co.HeadSHA == s.HeadSHA {
 		if b.Attempts == maxCIAttempts {
 			return handoff(ciExhausted)
@@ -212,7 +225,7 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		logger.Warn("CI coder produced no commit", "attempt", b.Attempts)
 		return conflictAction{}, nil
 	}
-	if runErr != nil || resp == nil || resp.Status != "success" || (deref(resp.Branch) != "" && deref(resp.Branch) != r.branch) || r.verifyPublishedHead(ctx, s.HeadSHA) != gateClean {
+	if runErr != nil || resp == nil || resp.Status != "success" || (deref(resp.Branch) != "" && deref(resp.Branch) != r.branch) {
 		return handoff(ciUnsafe)
 	}
 	if client != nil {
@@ -227,7 +240,11 @@ func (r *conflictRepairer) runCI(ctx context.Context, s github.PRSnapshot, f *gi
 		}
 		r.draft = true
 	}
-	if r.pushResolution(ctx, logger, s.HeadSHA, co.HeadSHA) != gateRepaired {
+	switch r.pushResolution(ctx, logger, s.HeadSHA, co.HeadSHA) {
+	case gateEnded:
+		return conflictAction{stop: true, outcome: r.ended}, nil
+	case gateRepaired:
+	default:
 		return handoff(ciUnsafe)
 	}
 	r.head = co.HeadSHA
