@@ -50,7 +50,7 @@ func TestPoolGateSuspendsAndResumesDispatch(t *testing.T) {
 	started := make(chan int, 1)
 	var idleCalls int
 	var idleMu sync.Mutex
-	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		started <- issue.Number
 		<-ctx.Done()
 		return WorkCanceled
@@ -140,7 +140,7 @@ func TestOnceReportAggregatesBatch(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newTestPool(tc.gh, 2, true, func(_ context.Context, _ int, issue github.Issue) WorkResult {
+			p := newTestPool(tc.gh, 2, true, func(_ context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 				return tc.result(issue)
 			})
 			p.Poll = time.Hour
@@ -166,7 +166,7 @@ func TestOnceReportAggregatesBatch(t *testing.T) {
 
 func TestPoolRecordsMergedReopenCounts(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2}}
-	p := newTestPool(gh, 2, true, func(_ context.Context, _ int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 2, true, func(_ context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		if issue.Number == 2 {
 			return WorkFailed
 		}

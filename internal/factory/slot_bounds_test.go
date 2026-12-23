@@ -12,7 +12,7 @@ func TestPoolSlotBounds(t *testing.T) {
 	for _, slots := range []int{65, math.MaxInt} {
 		for _, once := range []bool{true, false} {
 			p := &Pool{Slots: slots, Once: once, Logger: discardLogger()}
-			p.FetchClaims = func(context.Context) (map[int]string, error) {
+			p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) {
 				t.Fatal("invalid slot count reached discovery")
 				return nil, nil
 			}

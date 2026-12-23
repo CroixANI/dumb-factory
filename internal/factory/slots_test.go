@@ -11,7 +11,7 @@ import (
 func TestPendingClaimSurvivesSlotReuseAndMergedIssueReopens(t *testing.T) {
 	claims := newSlotClaims(1)
 	run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
-	p := newTestPool(&fakeGitHub{}, 1, false, func(_ context.Context, slot int, _ github.Issue) WorkResult {
+	p := newTestPool(&fakeGitHub{}, 1, false, func(_ context.Context, slot int, _ github.Issue, _ func(string)) WorkResult {
 		if slot != 1 {
 			t.Errorf("worker assigned slot %d, want 1", slot)
 		}
@@ -94,7 +94,7 @@ func TestPendingClosureAppliesFailurePolicyOnce(t *testing.T) {
 		{name: "configured hold", hold: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			p := newTestPool(&fakeGitHub{issues: []int{10}}, 1, false, func(context.Context, int, github.Issue) WorkResult {
+			p := newTestPool(&fakeGitHub{issues: []int{10}}, 1, false, func(context.Context, int, github.Issue, func(string)) WorkResult {
 				return WorkFailed
 			})
 			p.HoldFailedIssues = tc.hold
@@ -104,7 +104,7 @@ func TestPendingClosureAppliesFailurePolicyOnce(t *testing.T) {
 			now := func() time.Time { return at }
 			claims := newSlotClaims(1)
 			run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
-			owner := claims.reserve(10, 1, 2, tc.public)
+			owner := claims.reserve(10, 1, 2, tc.public, prIdentity{})
 			pending, ok := claims.transferToPending(owner)
 			if !ok {
 				t.Fatal("transfer refused")

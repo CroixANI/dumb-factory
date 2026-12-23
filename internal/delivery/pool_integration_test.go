@@ -57,7 +57,7 @@ type fakeGitHub struct {
 	claimCall int
 }
 
-func (f *fakeGitHub) fetchClaims(context.Context) (map[int]string, error) {
+func (f *fakeGitHub) fetchClaims(context.Context) ([]github.OpenPRClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claimCall++
@@ -217,7 +217,7 @@ func TestConfiguredCoderQuotaGatesPoolDispatch(t *testing.T) {
 			defer cancel()
 			gh := &fakeGitHub{issues: []int{7}}
 			started := make(chan int, 1)
-			p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
+			p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
 				started <- issue.Number
 				<-ctx.Done()
 				return factory.WorkCanceled
@@ -266,7 +266,7 @@ func TestPoolNoPollingWhileFullyPaused(t *testing.T) {
 
 	gh := &fakeGitHub{issues: []int{7}}
 	started := make(chan int, 1)
-	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
+	p := newTestPool(gh, 1, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
 		started <- issue.Number
 		<-ctx.Done()
 		return factory.WorkFailed
@@ -323,7 +323,7 @@ func TestPoolPauseKeepsMonitoringActiveWorkers(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2, 3}}
 	releaseMonitor := make(chan struct{})
 	var started sync.Map
-	p := newTestPool(gh, 3, false, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
+	p := newTestPool(gh, 3, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
 		started.Store(issue.Number, true)
 		switch issue.Number {
 		case 1:
@@ -387,7 +387,7 @@ func TestOnceQuotaIsStickyAcrossBatchAndIdle(t *testing.T) {
 	first := make(chan struct{})
 	var skippedCalls atomic.Int32
 	gh := &fakeGitHub{issues: []int{1, 2}}
-	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
+	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
 		if issue.Number == 1 {
 			defer close(first)
 		} else {

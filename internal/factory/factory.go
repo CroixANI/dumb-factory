@@ -41,7 +41,7 @@ func (r WorkResult) Failed() bool {
 	return r == WorkEscalated || r == WorkFailed
 }
 
-type WorkFunc func(ctx context.Context, slot int, issue github.Issue) WorkResult
+type WorkFunc func(ctx context.Context, slot int, issue github.Issue, published func(string)) WorkResult
 
 type IdleResult struct {
 	Changed bool
@@ -104,12 +104,13 @@ type poolRun struct {
 
 type Pool struct {
 	HoldFailedIssues bool
+	MaxOpenIssuePRs  int
 	Merged           map[int]int
 	Slots            int
 	Poll             time.Duration
 	Once             bool
 	Logger           *slog.Logger
-	FetchClaims      func(ctx context.Context) (map[int]string, error)
+	FetchClaims      func(ctx context.Context) ([]github.OpenPRClaim, error)
 	FetchIssues      func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error)
 	Work             WorkFunc
 	OnIdle           func(ctx context.Context) IdleResult
@@ -320,7 +321,7 @@ func (p *Pool) dispatch(
 		return 0, true
 	}
 
-	claims, err := p.FetchClaims(ctx)
+	prs, err := p.FetchClaims(ctx)
 	if ctx.Err() != nil {
 		logger.Info("discovery canceled; dispatching no work")
 		return 0, false
@@ -330,6 +331,23 @@ func (p *Pool) dispatch(
 		return 0, false
 	}
 
+	limit := p.MaxOpenIssuePRs
+	if p.Once {
+		limit = 0
+	}
+	capacity := newPRCapacity(limit, prs)
+	if limit > 0 {
+		slots.mu.Lock()
+		counted, reserved := capacity.count(slots.issues)
+		slots.mu.Unlock()
+		free = min(free, limit-counted-reserved)
+		if free <= 0 {
+			logger.Info("open issue PR limit reached", "limit", limit, "prs", counted, "reservations", reserved)
+			return 0, true
+		}
+	}
+
+	claims := github.ClaimedIssueURLs(prs)
 	exclude := slots.excluded()
 	for n, until := range run.cooldowns {
 		if until.IsZero() || now.Before(until) {
@@ -368,15 +386,7 @@ func (p *Pool) dispatch(
 		if exclude[issue.Number] {
 			continue
 		}
-		var owner claimOwner
-		slots.mu.Lock()
-		slot := slots.available(issue.Number)
-		if slot != 0 && ctx.Err() == nil {
-			owner = slots.reserve(issue.Number, slot, issue.ReopenCount, issue.PublicApprovalRequired)
-		} else {
-			slot = 0
-		}
-		slots.mu.Unlock()
+		slot, owner := slots.reserveNew(ctx, issue, capacity)
 		if slot == 0 {
 			continue
 		}
@@ -391,7 +401,11 @@ func (p *Pool) dispatch(
 			"milestone", issue.MilestoneTitle(),
 		)
 		go func(slot int, issue github.Issue) {
-			doneCh <- claimCompletion{owner: owner, result: p.Work(ctx, slot, issue)}
+			var published func(string)
+			if limit > 0 {
+				published = func(url string) { slots.published(owner, url) }
+			}
+			doneCh <- claimCompletion{owner: owner, result: p.Work(ctx, slot, issue, published)}
 		}(slot, issue)
 	}
 	return started, true

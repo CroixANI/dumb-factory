@@ -39,7 +39,7 @@ func newResumePoolTest(t *testing.T, slots int) *resumePoolTest {
 		p: &Pool{
 			Slots: slots, Poll: time.Hour, Logger: quietLogger(),
 			Resume:      &ResumeOptions{Owner: owner, Watched: func(store.ResumeRequest) bool { return false }},
-			FetchClaims: func(context.Context) (map[int]string, error) { return nil, nil },
+			FetchClaims: func(context.Context) ([]github.OpenPRClaim, error) { return nil, nil },
 			FetchIssues: func(context.Context, map[int]bool, int) ([]github.Issue, error) { return nil, nil },
 		},
 	}
@@ -94,7 +94,7 @@ func TestResumeDuringDiscoveryWinsSlotAndIssueAgainstStaleResults(t *testing.T) 
 			return []github.Issue{{Number: 97}, {Number: 98}}, nil
 		}
 	}
-	f.p.Work = func(ctx context.Context, _ int, issue github.Issue) WorkResult {
+	f.p.Work = func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		ordinary <- issue.Number
 		<-ctx.Done()
 		return WorkCanceled
@@ -162,7 +162,7 @@ func TestResumeLosesIssueToDiscoveryDuringPreflight(t *testing.T) {
 			return []github.Issue{{Number: 97}}, nil
 		}
 	}
-	f.p.Work = func(ctx context.Context, _ int, _ github.Issue) WorkResult {
+	f.p.Work = func(ctx context.Context, _ int, _ github.Issue, _ func(string)) WorkResult {
 		close(ordinary)
 		<-ctx.Done()
 		return WorkCanceled
@@ -229,7 +229,7 @@ func TestResumeBusyWhileIdleOrPausedOrWatched(t *testing.T) {
 					return IdleResult{}
 				}
 			} else {
-				f.p.FetchClaims = func(context.Context) (map[int]string, error) {
+				f.p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) {
 					close(started)
 					return nil, nil
 				}
@@ -258,7 +258,7 @@ func TestResumeLostReplyRunsOnceAndShutdownDrains(t *testing.T) {
 	t.Parallel()
 	f := newResumePoolTest(t, 1)
 	discovered := make(chan struct{})
-	f.p.FetchClaims = func(context.Context) (map[int]string, error) {
+	f.p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) {
 		select {
 		case <-discovered:
 		default:
@@ -321,7 +321,7 @@ func TestResumeShutdownDuringPreflightNeverReserves(t *testing.T) {
 	t.Parallel()
 	f := newResumePoolTest(t, 1)
 	discovered, reading, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
-	f.p.FetchClaims = func(context.Context) (map[int]string, error) {
+	f.p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) {
 		close(discovered)
 		return nil, nil
 	}
@@ -365,7 +365,7 @@ func TestOnceDoesNotAdvertiseOrConsumeResume(t *testing.T) {
 		t.Error("single batch admitted a resume")
 		return ResumeWork{}, nil
 	}
-	f.p.FetchClaims = func(ctx context.Context) (map[int]string, error) {
+	f.p.FetchClaims = func(ctx context.Context) ([]github.OpenPRClaim, error) {
 		_, err := store.SubmitResume(ctx, f.root, "o", "r", 116, strings.Repeat("a", 40))
 		if !errors.Is(err, store.ErrResumeUnavailable) {
 			t.Errorf("single-batch mailbox = %v", err)
@@ -416,7 +416,7 @@ func TestResumeReleasesSlotAndNeverReplaysRequestAfterLostReply(t *testing.T) {
 	discovered := make(chan struct{})
 	merged := make(chan struct{})
 	f.p.Merged = make(map[int]int)
-	f.p.FetchClaims = func(context.Context) (map[int]string, error) {
+	f.p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) {
 		select {
 		case <-discovered:
 		default:
@@ -485,7 +485,7 @@ func TestResumeParentCancellationRejectsLateReservationAndDrainsAcceptedWorker(t
 	f.ctx = delayedResumeContext{Context: f.ctx, propagate: trackChildren}
 
 	discovering, checkingLate, workerStopping, workerReleased := make(chan struct{}), make(chan struct{}), make(chan struct{}), make(chan struct{})
-	f.p.FetchClaims = func(context.Context) (map[int]string, error) {
+	f.p.FetchClaims = func(context.Context) ([]github.OpenPRClaim, error) {
 		close(discovering)
 		<-discover
 		return nil, nil

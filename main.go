@@ -237,8 +237,8 @@ func run() int {
 		Poll:             poll,
 		Once:             *onceFlag,
 		Logger:           logger,
-		FetchClaims: func(ctx context.Context) (map[int]string, error) {
-			return github.OpenPRClaimedIssues(ctx, owner, repo)
+		FetchClaims: func(ctx context.Context) ([]github.OpenPRClaim, error) {
+			return github.OpenPRClaims(ctx, owner, repo)
 		},
 		FetchIssues: func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error) {
 			client := github.NewClient(nil)
@@ -261,8 +261,8 @@ func run() int {
 				Exclude:       exclude,
 			}, limit)
 		},
-		Work: func(ctx context.Context, slot int, issue github.Issue) factory.WorkResult {
-			return workResult(d.RunIssue(ctx, slot, issue))
+		Work: func(ctx context.Context, slot int, issue github.Issue, published func(string)) factory.WorkResult {
+			return workResult(d.RunIssue(ctx, slot, issue, published))
 		},
 		Gate: d,
 	}

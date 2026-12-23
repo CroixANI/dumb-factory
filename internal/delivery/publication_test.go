@@ -55,7 +55,20 @@ func TestPublishSuppliedPR(t *testing.T) {
 		e.coderStatus = "failed"
 		e.draft = true
 		r := e.repairer("")
-		pub := publish(context.Background(), publishRequest{registry: newPRRegistry(), checkout: checkout, supplied: supplied}, r)
+		registry := newPRRegistry()
+		var reported string
+		onPublished := func(url string) {
+			if !registry.watched(url) || len(e.actions) != 0 {
+				t.Fatal("expected publication immediately after acquiring the PR")
+			}
+			reported = url
+		}
+		pub := publish(context.Background(), publishRequest{
+			registry: registry, checkout: checkout, supplied: supplied, onPublished: onPublished,
+		}, r)
+		if reported != testPRURL {
+			t.Fatalf("reported PR %q, want %q", reported, testPRURL)
+		}
 		if pub.err != nil || pub.gate != gateFailed || pub.watched != testPRURL || r.failure == "" {
 			t.Fatalf("publication = %+v failure %q; the tracked PR must still be released by its owner", pub, r.failure)
 		}

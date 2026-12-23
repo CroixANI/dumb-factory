@@ -65,7 +65,7 @@ func TestResolveSlots(t *testing.T) {
 type fakeGitHub struct {
 	mu        sync.Mutex
 	issues    []int
-	claims    map[int]string
+	claims    []github.OpenPRClaim
 	claimErr  error
 	issuesErr error
 	excludes  []map[int]bool
@@ -73,7 +73,7 @@ type fakeGitHub struct {
 	claimCall int
 }
 
-func (f *fakeGitHub) fetchClaims(context.Context) (map[int]string, error) {
+func (f *fakeGitHub) fetchClaims(context.Context) ([]github.OpenPRClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claimCall++

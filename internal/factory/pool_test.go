@@ -21,7 +21,7 @@ import (
 type fakeGitHub struct {
 	mu        sync.Mutex
 	issues    []int
-	claims    map[int]string
+	claims    []github.OpenPRClaim
 	claimErr  error
 	issuesErr error
 	excludes  []map[int]bool
@@ -29,7 +29,7 @@ type fakeGitHub struct {
 	claimCall int
 }
 
-func (f *fakeGitHub) fetchClaims(context.Context) (map[int]string, error) {
+func (f *fakeGitHub) fetchClaims(context.Context) ([]github.OpenPRClaim, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.claimCall++
@@ -154,7 +154,7 @@ func TestPoolBoundedConcurrentDispatch(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	p := newTestPool(gh, 2, false, func(ctx context.Context, slot int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 2, false, func(ctx context.Context, slot int, issue github.Issue, _ func(string)) WorkResult {
 		n := cur.Add(1)
 		for {
 			m := maxSeen.Load()
@@ -217,7 +217,7 @@ func TestPoolOnceBatch(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2, 3}}
 	var mu sync.Mutex
 	var ran []int
-	p := newTestPool(gh, 2, true, func(_ context.Context, _ int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 2, true, func(_ context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		time.Sleep(20 * time.Millisecond)
 		mu.Lock()
 		ran = append(ran, issue.Number)
@@ -239,7 +239,7 @@ func TestPoolOnceBatch(t *testing.T) {
 
 func TestPoolOnceNoWorkableIssues(t *testing.T) {
 	gh := &fakeGitHub{}
-	p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) WorkResult {
+	p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue, func(string)) WorkResult {
 		t.Error("worker must not run")
 		return WorkMerged
 	})
@@ -257,7 +257,7 @@ func TestPoolFailureCooldownDoesNotDisruptSibling(t *testing.T) {
 	failedDone := make(chan struct{})
 	var runs10 atomic.Int32
 
-	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		if issue.Number == 10 {
 			if runs10.Add(1) == 1 {
 				defer close(failedDone)
@@ -313,7 +313,7 @@ func TestPoolCooldownExpires(t *testing.T) {
 
 	var runs atomic.Int32
 	second := make(chan struct{})
-	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) WorkResult {
+	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue, func(string)) WorkResult {
 		if runs.Add(1) == 2 {
 			close(second)
 		}
@@ -339,7 +339,7 @@ func TestPoolCooldownExpires(t *testing.T) {
 func TestPoolClaimFetchErrorBacksOff(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1}, claimErr: errors.New("gh down")}
 	ctx, cancel := context.WithCancel(context.Background())
-	p := newTestPool(gh, 2, false, func(context.Context, int, github.Issue) WorkResult {
+	p := newTestPool(gh, 2, false, func(context.Context, int, github.Issue, func(string)) WorkResult {
 		t.Error("must not dispatch without claim info")
 		return WorkMerged
 	})
@@ -358,12 +358,13 @@ func TestPoolClaimFetchErrorBacksOff(t *testing.T) {
 }
 
 func TestPoolExcludesOpenPRClaims(t *testing.T) {
-	gh := &fakeGitHub{issues: []int{1, 2}, claims: map[int]string{1: "https://example/pr/9"}}
+	gh := &fakeGitHub{issues: []int{1, 2}, claims: []github.OpenPRClaim{{Repo: "o/r", Number: 9, URL: "https://example/pr/9", Issues: []int{1}}}}
 	var got []int
-	p := newTestPool(gh, 2, true, func(_ context.Context, _ int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 2, true, func(_ context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		got = append(got, issue.Number)
 		return WorkMerged
 	})
+	p.MaxOpenIssuePRs = 1
 	waitDone(t, runPool(context.Background(), t, p))
 	if len(got) != 1 || got[0] != 2 {
 		t.Errorf("dispatched %v, want only #2", got)
@@ -376,7 +377,7 @@ func TestPoolGracefulCancellation(t *testing.T) {
 	started := make(chan struct{}, 3)
 	cleanup := make(chan struct{})
 	var cleaned atomic.Int32
-	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, _ github.Issue) WorkResult {
+	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, _ github.Issue, _ func(string)) WorkResult {
 		started <- struct{}{}
 		<-ctx.Done()
 		<-cleanup
@@ -410,7 +411,7 @@ func blockingDiscovery(p *Pool, blockClaims bool, entered chan<- struct{}) {
 		return ctx.Err()
 	}
 	if blockClaims {
-		p.FetchClaims = func(ctx context.Context) (map[int]string, error) {
+		p.FetchClaims = func(ctx context.Context) ([]github.OpenPRClaim, error) {
 			if err := stall(ctx); err != nil {
 				return nil, err
 			}
@@ -439,7 +440,7 @@ func TestPoolCancellationDuringDiscovery(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			gh := &fakeGitHub{issues: []int{1, 2}}
-			p := newTestPool(gh, 2, tc.once, func(context.Context, int, github.Issue) WorkResult {
+			p := newTestPool(gh, 2, tc.once, func(context.Context, int, github.Issue, func(string)) WorkResult {
 				t.Error("worker dispatched after cancellation during discovery")
 				return WorkMerged
 			})
@@ -472,7 +473,7 @@ func TestPoolDrainsActiveWorkerWhenDiscoveryIsCanceled(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1}}
 	started := make(chan int, 4)
 	var cleaned atomic.Bool
-	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 2, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		started <- issue.Number
 		<-ctx.Done()
 		cleaned.Store(true)
@@ -529,7 +530,7 @@ func TestPoolVerifiesDispatchAfterMerge(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var calls, cleaned [3]atomic.Int32
-			p := newTestPool(&fakeGitHub{}, 2, false, func(ctx context.Context, _ int, issue github.Issue) WorkResult {
+			p := newTestPool(&fakeGitHub{}, 2, false, func(ctx context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 				if issue.Number < 109 {
 					t.Errorf("started unverified or closed issue #%d", issue.Number)
 					cancel()
@@ -585,7 +586,7 @@ func TestOnceNoFalseBackoff(t *testing.T) {
 	}
 	for name, gh := range cases {
 		t.Run(name, func(t *testing.T) {
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) WorkResult { return WorkFailed })
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue, func(string)) WorkResult { return WorkFailed })
 			p.Poll = time.Hour
 			buf, _ := capturePool(p)
 			var idleCalls int
@@ -612,12 +613,12 @@ func TestContinuousModeStillAnnouncesBackoff(t *testing.T) {
 	gh := &fakeGitHub{claimErr: errors.New("gh down")}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) WorkResult { return WorkMerged })
+	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue, func(string)) WorkResult { return WorkMerged })
 	buf, _ := capturePool(p)
 	retried := make(chan struct{})
 	var calls int
 	fetch := p.FetchClaims
-	p.FetchClaims = func(ctx context.Context) (map[int]string, error) {
+	p.FetchClaims = func(ctx context.Context) ([]github.OpenPRClaim, error) {
 		calls++
 		if calls == 2 {
 			close(retried)
@@ -659,7 +660,7 @@ func TestContinuousModeRetriesUnchanged(t *testing.T) {
 			defer cancel()
 			var runs atomic.Int32
 			second := make(chan struct{})
-			p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) WorkResult {
+			p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue, func(string)) WorkResult {
 				if runs.Add(1) == 2 {
 					close(second)
 				}
@@ -708,7 +709,7 @@ func TestPoolOnIdleRunsOnlyWhenIdle(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, issue github.Issue) WorkResult {
+	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, issue github.Issue, _ func(string)) WorkResult {
 		working.Store(true)
 		time.Sleep(30 * time.Millisecond)
 		gh.closeIssue(issue.Number)
@@ -735,7 +736,7 @@ func TestPoolOnIdleChangeReevaluatesImmediately(t *testing.T) {
 	var calls atomic.Int32
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue) WorkResult { return WorkMerged })
+	p := newTestPool(gh, 1, false, func(context.Context, int, github.Issue, func(string)) WorkResult { return WorkMerged })
 	p.Poll = time.Hour
 	p.OnIdle = func(context.Context) IdleResult {
 		if calls.Add(1) == 3 {
@@ -755,7 +756,7 @@ func TestPoolOnceRunsOnIdleAfterBatch(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			gh := &fakeGitHub{issues: issues}
 			var active, idleCalls atomic.Int32
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) WorkResult {
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue, func(string)) WorkResult {
 				active.Add(1)
 				time.Sleep(10 * time.Millisecond)
 				active.Add(-1)
@@ -782,7 +783,7 @@ func TestHoldFailedIssuesUntilRestart(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	var calls atomic.Int32
-	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, i github.Issue) WorkResult {
+	p := newTestPool(gh, 1, false, func(_ context.Context, _ int, i github.Issue, _ func(string)) WorkResult {
 		if i.Number == 1 {
 			calls.Add(1)
 			return WorkFailed

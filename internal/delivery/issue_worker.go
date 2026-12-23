@@ -20,19 +20,20 @@ import (
 )
 
 type issueWorker struct {
-	coderACP   acp.Launcher
-	cfg        *config.Config
-	repoRoot   string
-	logDir     string
-	poll       time.Duration
-	slots      int
-	wm         *git.WorktreeManager
-	logger     *slog.Logger
-	registry   *prRegistry
-	gate       *providerGate
-	revalidate func(ctx context.Context, issue int) error
-	tele       *Telemetry
-	records    *store.ReviewRecords
+	onPublished func(string)
+	coderACP    acp.Launcher
+	cfg         *config.Config
+	repoRoot    string
+	logDir      string
+	poll        time.Duration
+	slots       int
+	wm          *git.WorktreeManager
+	logger      *slog.Logger
+	registry    *prRegistry
+	gate        *providerGate
+	revalidate  func(ctx context.Context, issue int) error
+	tele        *Telemetry
+	records     *store.ReviewRecords
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {
@@ -210,7 +211,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 
 	repairer := w.newRepairer(issue, prompt, dir, branch, logger)
 	published := publish(ctx, publishRequest{
-		repo: w.cfg.Repo, workDir: dir, registry: w.registry,
+		repo: w.cfg.Repo, workDir: dir, registry: w.registry, onPublished: w.onPublished,
 		checkout: checkout, supplied: supplied, draft: draft,
 		create: issuePROptions(issue, resp, coder),
 	}, repairer)

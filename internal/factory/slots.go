@@ -1,6 +1,11 @@
 package factory
 
-import "sync"
+import (
+	"context"
+	"sync"
+
+	"dumb-factory/internal/github"
+)
 
 type claimOwner struct {
 	issue      int
@@ -10,6 +15,7 @@ type claimOwner struct {
 
 type issueClaim struct {
 	owner       claimOwner
+	pr          prIdentity
 	slot        int
 	reopenCount int
 	public      bool
@@ -69,10 +75,26 @@ func (s *slotClaims) available(issue int) int {
 	return 0
 }
 
-func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool) claimOwner {
+func (s *slotClaims) reserveNew(ctx context.Context, issue github.Issue, capacity prCapacity) (int, claimOwner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	slot := s.available(issue.Number)
+	if slot == 0 || ctx.Err() != nil {
+		return 0, claimOwner{}
+	}
+	if capacity.limit > 0 {
+		prs, reservations := capacity.count(s.issues)
+		if prs+reservations >= capacity.limit {
+			return 0, claimOwner{}
+		}
+	}
+	return slot, s.reserve(issue.Number, slot, issue.ReopenCount, issue.PublicApprovalRequired, prIdentity{})
+}
+
+func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr prIdentity) claimOwner {
 	s.nextRunID++
 	owner := claimOwner{issue: issue, runID: s.nextRunID}
-	s.issues[issue] = issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public}
+	s.issues[issue] = issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public, pr: pr}
 	s.busy[slot] = true
 	return owner
 }
