@@ -120,6 +120,7 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private headless coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
 | `slots` | No | `1` | Number of issues processed concurrently, from `1` through `64`. Omitted or nonpositive values default to `1`. A value above `64` stops startup with exit code `1` unless a valid `--slots` overrides it for this run. With one slot, headless harness `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
+| `max_open_issue_prs` | No | `0` | A positive integer enables bounded Ready handoff in continuous mode. The limit counts distinct open issue-linked PRs plus unpublished reservations. Zero or omission keeps workers in their slots through merge waiting. Negative values fail configuration loading. `--once` ignores a valid limit. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
@@ -135,6 +136,19 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
   "archive_skill": ".agents/skills/archive-milestone/SKILL.md"
 }
 ```
+
+### Try bounded Ready handoff
+
+For a two-slot trial, set these fields in your existing configuration and start `dumb-factory` from the target clone.
+
+```json
+{
+  "slots": 2,
+  "max_open_issue_prs": 3
+}
+```
+
+With two Ready PRs waiting and no other PRs or reservations counted, the factory can start one more independent issue. To roll back, stop the factory, remove `max_open_issue_prs` or set it to zero, then restart. See [trial measures and recovery](operations.md#bounded-ready-handoff).
 
 ### Archive authorization
 

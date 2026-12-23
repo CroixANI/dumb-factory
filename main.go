@@ -189,6 +189,7 @@ func run() int {
 		"issue_label", cfg.IssueLabel,
 		"log_dir", logDir,
 		"slots", slots,
+		"max_open_issue_prs", cfg.MaxOpenIssuePRs,
 		"ui", *uiFlag,
 		"once", *onceFlag,
 		"auto_close_features", cfg.AutoCloseFeatures,
@@ -232,6 +233,7 @@ func run() int {
 	merged := make(map[int]int)
 	p := &factory.Pool{
 		HoldFailedIssues: cfg.HoldFailedIssues,
+		MaxOpenIssuePRs:  cfg.MaxOpenIssuePRs,
 		RecoverReady:     d.RecoverReady,
 		Merged:           merged,
 		Slots:            slots,

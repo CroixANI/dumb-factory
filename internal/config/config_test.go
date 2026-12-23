@@ -27,11 +27,12 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 			AgentConfig: AgentConfig{Provider: "antigravity", Model: "gemini-4-neon", Effort: "high", Skill: "review.md"},
 			MaxRounds:   2,
 		},
-		WorkflowSkill: ".agents/skills/implement-issue/SKILL.md",
-		PollInterval:  45,
-		IssueLabel:    "agent:ready",
-		LogDir:        "/tmp/df-logs",
-		Slots:         3,
+		WorkflowSkill:   ".agents/skills/implement-issue/SKILL.md",
+		PollInterval:    45,
+		IssueLabel:      "agent:ready",
+		LogDir:          "/tmp/df-logs",
+		Slots:           3,
+		MaxOpenIssuePRs: 4,
 
 		AutoCloseFeatures:   true,
 		AutoCloseMilestone:  true,
@@ -56,6 +57,36 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(loaded, want) {
 		t.Errorf("round-trip mismatch:\ngot:  %+v\nwant: %+v", loaded, want)
+	}
+}
+
+func TestLoadMaxOpenIssuePRs(t *testing.T) {
+	for _, tc := range []struct {
+		name, json string
+		want       int
+		invalid    bool
+	}{
+		{"omitted", "{}", 0, false},
+		{"disabled", `{"max_open_issue_prs":0}`, 0, false},
+		{"enabled", `{"max_open_issue_prs":3}`, 3, false},
+		{"negative", `{"max_open_issue_prs":-1}`, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.json")
+			if err := os.WriteFile(path, []byte(tc.json), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := Load(path)
+			if tc.invalid {
+				if cfg != nil || err == nil || !strings.Contains(err.Error(), "max_open_issue_prs") {
+					t.Fatalf("invalid limit loaded as %+v, error %v", cfg, err)
+				}
+				return
+			}
+			if err != nil || cfg == nil || cfg.MaxOpenIssuePRs != tc.want {
+				t.Fatalf("loaded %+v, error %v, want limit %d", cfg, err, tc.want)
+			}
+		})
 	}
 }
 

@@ -63,6 +63,8 @@ dumb-factory --slots 3              # up to 3 issues in parallel
 dumb-factory --ui 127.0.0.1:8080    # also serve the live dashboard
 ```
 
+By default each worker keeps its slot while its PR waits for merge. To try background monitoring, set `"slots": 2` and `"max_open_issue_prs": 3` in your configuration and run `dumb-factory` in continuous mode. After a verified Ready handoff, the freed slot can start another independent issue. See the [trial and rollback steps](docs/operations.md#bounded-ready-handoff).
+
 The live dashboard has no authentication. Use a loopback address. See [Dashboard](docs/operations.md#dashboard).
 
 To continue an interrupted automated review, run `dumb-factory resume --pr 116` from the target checkout using its existing configuration. A running factory can accept the request into a worker slot. If the repository lock is free, the foreground command handles that PR through verified Ready and exits. See [Resume an interrupted review](docs/operations.md#resume-an-interrupted-review).
@@ -84,8 +86,8 @@ A `--once` batch that completes normally logs a last line, `completed single-bat
 1. Fetch open issues with `gh`. Skip `type:feature` issues, blocked issues and issues that an open PR already claims.
 2. Prepare an isolated worktree and issue branch. Run the coder with your workflow skill, verify its list of unstaged edits and commit those edits on the host.
 3. Push the branch and open the PR from the host. With a `reviewer` configured, open it as a Draft and run bounded review and fix rounds.
-4. Wait until a human merges or closes the PR, then remove the worktree. If review hands the Draft to a human, or a worker escalates, the factory releases the slot and removes the worktree without waiting.
-5. Optionally, when all slots are idle, close completed Features, archive OpenSpec changes and close the release Milestone. All lifecycle options are off by default.
+4. By default, wait until a human merges or closes the PR, then remove the worktree. With bounded Ready handoff enabled, remove the worktree at handoff and monitor the PR in the background. If review hands the Draft to a human, or a worker escalates, the factory releases the slot and removes the worktree without waiting.
+5. Optionally, after workers and monitored PRs drain, close completed Features, archive OpenSpec changes and close the release Milestone. All lifecycle options are off by default.
 
 Both roles default to headless. An Antigravity coder can opt into ACP to keep issue context across review fixes. The reviewer runs independently, and archive jobs run headless. See [coder configuration](docs/tool-setup.md#opt-in-antigravity-acp-coding) and the [disposable coder trial](docs/operations.md#qualify-an-installed-acp-coder).
 

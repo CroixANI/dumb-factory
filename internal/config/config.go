@@ -242,14 +242,15 @@ func (r *ReviewerConfig) EffectiveMaxRounds() int {
 }
 
 type Config struct {
-	Repo          string          `json:"repo"`
-	Coder         AgentConfig     `json:"coder"`
-	Reviewer      *ReviewerConfig `json:"reviewer,omitempty"`
-	WorkflowSkill string          `json:"workflow_skill"`
-	PollInterval  int             `json:"poll_interval"`
-	IssueLabel    string          `json:"issue_label,omitempty"`
-	LogDir        string          `json:"log_dir,omitempty"`
-	Slots         int             `json:"slots,omitempty"`
+	Repo            string          `json:"repo"`
+	Coder           AgentConfig     `json:"coder"`
+	Reviewer        *ReviewerConfig `json:"reviewer,omitempty"`
+	WorkflowSkill   string          `json:"workflow_skill"`
+	PollInterval    int             `json:"poll_interval"`
+	IssueLabel      string          `json:"issue_label,omitempty"`
+	LogDir          string          `json:"log_dir,omitempty"`
+	Slots           int             `json:"slots,omitempty"`
+	MaxOpenIssuePRs int             `json:"max_open_issue_prs,omitempty"`
 
 	HoldFailedIssues bool `json:"hold_failed_issues,omitempty"`
 
@@ -306,6 +307,9 @@ func Load(path string) (*Config, error) {
 	var cfg Config
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if cfg.MaxOpenIssuePRs < 0 {
+		return nil, fmt.Errorf("max_open_issue_prs must be nonnegative, got %d", cfg.MaxOpenIssuePRs)
 	}
 	return &cfg, nil
 }
