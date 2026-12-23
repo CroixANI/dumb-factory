@@ -64,6 +64,8 @@ func (e *repairEnv) snapshot(_ context.Context, _, url string) (github.PRSnapsho
 	return s, nil
 }
 
+func (e *repairEnv) AbortUntouched() error { return nil }
+
 func (e *repairEnv) Validate(context.Context) error { return nil }
 
 func (e *repairEnv) Commit(context.Context) (string, error) {
@@ -272,6 +274,7 @@ func TestRepairerUnsafeCases(t *testing.T) {
 		{"coder needs human", func(e *repairEnv) { e.coderStatus = "failed" }, conflictAmbiguous, 1},
 		{"coder crashed", func(e *repairEnv) { e.coderErr = errors.New("exit 1") }, conflictRepairFailed, 1},
 		{"push rejected", func(e *repairEnv) { e.pushErr = errors.New("non-fast-forward") }, conflictPushFailed, 1},
+		{"missing branch", func(e *repairEnv) { e.coderBranch = "" }, conflictRepairFailed, 1},
 		{"wrong branch", func(e *repairEnv) { e.coderBranch = "feat/other" }, wrongFixBranch, 1},
 	}
 	for _, c := range cases {

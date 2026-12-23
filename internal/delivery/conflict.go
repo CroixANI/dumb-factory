@@ -69,6 +69,7 @@ func (g gateResult) String() string {
 }
 
 type conflictMerge interface {
+	AbortUntouched() error
 	Validate(context.Context) error
 	Commit(context.Context) (string, error)
 }
@@ -331,6 +332,15 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	if res != gateRepaired {
 		return res
 	}
+	ready := false
+	defer func() {
+		if !ready {
+			_ = merge.AbortUntouched()
+		}
+	}()
+	if resp == nil {
+		return r.fail(conflictRepairFailed)
+	}
 	logger.Info("conflict repair coder finished", "status", resp.Status, "branch", deref(resp.Branch),
 		"cost_usd", resp.CostUSD, "log_file", resp.LogFile, "summary", resp.Summary)
 	if resp.Status != "success" {
@@ -344,14 +354,18 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 		return gateCanceled
 	}
 	if deref(resp.Branch) != r.branch || resp.PRUrl != nil {
-		return r.fail(conflictUnsafe)
+		return r.fail(conflictRepairFailed)
 	}
+	ready = true
 	committed, err := merge.Commit(ctx)
 	if err != nil {
 		return r.mergeFailure(ctx, err)
 	}
 	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
-	if err != nil || co.HeadSHA != committed {
+	if err != nil {
+		return r.mergeFailure(ctx, err)
+	}
+	if co.HeadSHA != committed {
 		if ctx.Err() != nil {
 			return gateCanceled
 		}
@@ -439,6 +453,12 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 
 func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, conflictMerge, gateResult) {
 	var merge conflictMerge
+	handedOff := false
+	defer func() {
+		if merge != nil && !handedOff {
+			_ = merge.AbortUntouched()
+		}
+	}()
 	attemptPrompt := prompt
 	resumed := false
 	for attempt := 1; ; attempt++ {
@@ -470,6 +490,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			r.repairs = repairAttempt
 		}
 		if err == nil {
+			handedOff = true
 			return resp, merge, gateRepaired
 		}
 		if errors.Is(err, context.Canceled) {
@@ -605,7 +626,11 @@ func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, wo
 		workflowPrompt: workflowPrompt,
 		logger:         logger,
 		beginMerge: func(ctx context.Context, provider string, mc git.MergeCheck) (conflictMerge, error) {
-			return wm.BeginConflict(ctx, workDir, repo, branch, provider, mc)
+			merge, err := wm.BeginConflict(ctx, workDir, repo, branch, provider, mc)
+			if err != nil {
+				return nil, err
+			}
+			return merge, nil
 		},
 		refreshMain: func(ctx context.Context) (string, error) {
 			return wm.RefreshMain(ctx, workDir, logger)

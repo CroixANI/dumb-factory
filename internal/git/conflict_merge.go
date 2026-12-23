@@ -38,28 +38,50 @@ func (m *WorktreeManager) BeginConflict(ctx context.Context, dir, repo, branch, 
 	if err = s.identity(ctx); err != nil {
 		return nil, err
 	}
-	if op, err := m.operationInProgress(ctx, dir); err != nil || op != "" {
+	if op, err := m.operationInProgress(ctx, dir); err != nil {
+		return nil, err
+	} else if op != "" {
 		return nil, errors.New("cannot start merge during another operation")
 	}
-	co, err := NewChecker(m.runGit).VerifyCheckout(ctx, dir, repo, branch)
-	if err != nil || co.HeadSHA != mc.HeadSHA {
+	co, err := NewChecker(m.runGit).VerifyCheckout(ctx, dir, repo, "")
+	if err != nil {
+		return nil, err
+	}
+	if co.Branch != branch || co.HeadSHA != mc.HeadSHA {
 		return nil, fmt.Errorf("%w: conflict checkout changed", ErrUnsafeResolution)
 	}
-	_, err = m.runGit(ctx, dir, "-c", "rerere.enabled=false", "merge", "--no-autostash", "--no-ff", "--no-commit", mc.BaseSHA)
-	var exit *exec.ExitError
-	if !errors.As(err, &exit) || exit.ExitCode() != 1 {
-		return nil, errors.New("expected a conflicting merge")
+	if m.leases[dir] == nil && m.editDirs[dir] == nil {
+		if m.editDirs == nil {
+			m.editDirs = make(map[string]*EditSession)
+		}
+		m.editDirs[dir] = &EditSession{manager: m, dir: dir, private: private, checkout: co, strict: true}
 	}
+	_, mergeErr := m.runGit(ctx, dir, "-c", "rerere.enabled=false", "merge", "--no-autostash", "--no-ff", "--no-commit", mc.BaseSHA)
+
 	snapshotCtx, cancel := m.cleanupContext()
 	defer cancel()
 	s.index, err = m.runGit(snapshotCtx, dir, "ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return nil, err
 	}
+	var exit *exec.ExitError
+	if !errors.As(mergeErr, &exit) || exit.ExitCode() != 1 {
+		_ = s.abortUntouched()
+		return nil, errors.Join(errors.New("expected a conflicting merge"), mergeErr)
+	}
 	if err := s.prepare(ctx); err != nil {
-		return nil, errors.Join(err, s.abortUntouched())
+		_ = s.abortUntouched()
+		return nil, err
 	}
 	return s, nil
+}
+
+func (s *ConflictMerge) AbortUntouched() error {
+	if err := s.manager.lock(context.Background()); err != nil {
+		return err
+	}
+	defer s.manager.mu.Unlock()
+	return s.abortUntouched()
 }
 
 func (s *ConflictMerge) abortUntouched() error {
@@ -72,8 +94,11 @@ func (s *ConflictMerge) abortUntouched() error {
 	if _, err := os.Lstat(filepath.Join(s.private, "MERGE_AUTOSTASH")); !os.IsNotExist(err) {
 		return errors.New("cannot exclude merge autostash")
 	}
-	others, err := run(ctx, s.dir, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil || others != "" {
+	others, err := run(ctx, s.dir, "ls-files", "--others", "-z")
+	if err != nil {
+		return err
+	}
+	if others != "" {
 		return errors.New("cannot exclude untracked edits")
 	}
 	if _, err := run(ctx, s.dir, "diff", "--quiet", "--no-ext-diff", "AUTO_MERGE", "--"); err != nil {
@@ -105,13 +130,28 @@ func (s *ConflictMerge) prepare(ctx context.Context) error {
 func (s *ConflictMerge) identity(ctx context.Context) error {
 	m := s.manager
 	private, err := m.privateGitDirLocked(ctx, s.dir)
-	if err != nil || private != s.private {
+	if err != nil {
+		return err
+	}
+	if private != s.private {
 		return fmt.Errorf("%w: merge registration changed", ErrUnsafeResolution)
 	}
 	if err = m.checkEditDir(ctx, s.dir, s.private); err != nil {
-		return fmt.Errorf("%w: %w", ErrUnsafeResolution, err)
+		return err
 	}
-	root, err := NewChecker(m.runGit).VerifyRepository(ctx, s.dir, s.repo)
+	var readErr error
+	checker := NewChecker(func(ctx context.Context, dir string, args ...string) (string, error) {
+		var out string
+		out, readErr = m.runGit(ctx, dir, args...)
+		return out, readErr
+	})
+	root, err := checker.VerifyRepository(ctx, s.dir, s.repo)
+	if readErr != nil {
+		return readErr
+	}
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil || !samePath(root, s.dir) {
 		return fmt.Errorf("%w: merge workspace changed", ErrUnsafeResolution)
 	}
@@ -132,22 +172,33 @@ func (s *ConflictMerge) verifyState(ctx context.Context) error {
 	}
 	run := func(args ...string) (string, error) { return s.manager.runGit(ctx, s.dir, args...) }
 	ref, err := run("symbolic-ref", "--quiet", "HEAD")
-	if err != nil || ref != BranchRef(s.branch) {
+	if err != nil {
+		return err
+	}
+	if ref != BranchRef(s.branch) {
 		return fmt.Errorf("%w: merge branch changed", ErrUnsafeResolution)
 	}
 	head, err := run("rev-parse", "HEAD")
-	if err != nil || head != s.check.HeadSHA {
+	if err != nil {
+		return err
+	}
+	if head != s.check.HeadSHA {
 		return fmt.Errorf("%w: merge head changed", ErrUnsafeResolution)
 	}
 	for _, marker := range operationMarkers {
 		if marker.name != "MERGE_HEAD" {
-			if _, err := os.Lstat(filepath.Join(s.private, marker.name)); !os.IsNotExist(err) {
+			if _, err := os.Lstat(filepath.Join(s.private, marker.name)); err != nil && !os.IsNotExist(err) {
+				return err
+			} else if err == nil {
 				return fmt.Errorf("%w: unexpected operation during merge", ErrUnsafeResolution)
 			}
 		}
 	}
 	base, err := os.ReadFile(filepath.Join(s.private, "MERGE_HEAD"))
-	if err != nil || strings.TrimSpace(string(base)) != s.check.BaseSHA {
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if strings.TrimSpace(string(base)) != s.check.BaseSHA {
 		return fmt.Errorf("%w: merge base changed", ErrUnsafeResolution)
 	}
 	index, err := run("ls-files", "-v", "--stage", "-z")

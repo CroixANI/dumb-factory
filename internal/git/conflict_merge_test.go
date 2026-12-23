@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,6 +56,80 @@ func TestCanceledConflictPreparation(t *testing.T) {
 			}
 			if kind == "staged" && gittest.Git(t, dir, false, "show", ":"+f.Checklist) != "keep this edit" {
 				t.Fatal("lost staged edit")
+			}
+		})
+	}
+}
+
+func TestPublishedConflictCleanup(t *testing.T) {
+	for _, kind := range []string{"commit", "untouched", "edited", "read failure", "startup"} {
+		t.Run(kind, func(t *testing.T) {
+			f := gittest.NewTaskFixture(t)
+			gittest.Git(t, f.Dir, false, "checkout", "main")
+			gittest.Git(t, f.Dir, false, "remote", "add", "origin", f.Dir)
+			m := newTestManager(t, f.Dir)
+			ctx := context.Background()
+			const name = "repair-pr-9"
+			dir, head, err := m.PrepareBranch(ctx, name, gittest.Branch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			gittest.Git(t, dir, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+			injected := errors.New("injected Git failure")
+			run := m.runGit
+			m.runGit = func(ctx context.Context, path string, args ...string) (string, error) {
+				if kind == "commit" && args[0] == "commit" {
+					return "", injected
+				}
+				if kind == "read failure" && strings.Join(args, " ") == "rev-parse HEAD" {
+					return "", injected
+				}
+				out, err := run(ctx, path, args...)
+				if kind == "startup" && args[0] == "-c" {
+					return out, injected
+				}
+				return out, err
+			}
+			merge, err := m.BeginConflict(ctx, dir, "o/r", gittest.Branch, "claude", MergeCheck{HeadSHA: head, BaseSHA: f.Main, Conflict: true})
+			if kind == "startup" || kind == "read failure" {
+				if !errors.Is(err, injected) || errors.Is(err, ErrUnsafeResolution) {
+					t.Fatalf("unexpected failure: %v", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			switch kind {
+			case "untouched":
+				if err := merge.AbortUntouched(); err != nil {
+					t.Fatal(err)
+				}
+			case "commit", "edited":
+				gittest.WriteFile(t, dir, f.Checklist, "resolved\n")
+				if kind == "commit" {
+					if _, err := merge.Commit(ctx); !errors.Is(err, injected) {
+						t.Fatalf("commit: %v", err)
+					}
+				} else if merge.AbortUntouched() == nil {
+					t.Fatal("aborted edited merge")
+				}
+			}
+			cleanupErr := m.CleanupNamed(name)
+			closeErr := m.Close()
+			if kind == "untouched" || kind == "startup" {
+				if cleanupErr != nil || closeErr != nil {
+					t.Fatalf("cleanup: %v close: %v", cleanupErr, closeErr)
+				}
+				if _, err := os.Stat(dir); !os.IsNotExist(err) {
+					t.Fatalf("checkout remains: %v", err)
+				}
+				return
+			}
+			if cleanupErr == nil || closeErr == nil {
+				t.Fatalf("cleanup: %v close: %v", cleanupErr, closeErr)
+			}
+			data, err := os.ReadFile(filepath.Join(dir, f.Checklist))
+			if err != nil || kind != "read failure" && string(data) != "resolved\n" {
+				t.Fatalf("lost edits: %v", err)
 			}
 		})
 	}

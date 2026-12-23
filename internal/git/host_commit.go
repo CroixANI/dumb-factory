@@ -254,8 +254,11 @@ func matchEdits(raw string, wanted map[string]bool) error {
 
 func (m *WorktreeManager) checkEditDir(ctx context.Context, dir, private string) error {
 	actual, err := m.gitIn(ctx, dir, "rev-parse", "--absolute-git-dir")
-	if err != nil || !sameFile(actual, private) {
-		return errors.New("edit checkout registration changed")
+	if err != nil {
+		return err
+	}
+	if !sameFile(actual, private) {
+		return fmt.Errorf("%w: edit checkout registration changed", ErrUnsafeResolution)
 	}
 	return nil
 }
@@ -283,7 +286,10 @@ func (m *WorktreeManager) releaseEditsLocked(ctx context.Context, dir string) er
 
 func checkEditHooks(ctx context.Context, m *WorktreeManager, dir string) error {
 	hooks, err := m.runGit(ctx, dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
-	if err != nil || !filepath.IsAbs(hooks) {
+	if err != nil {
+		return err
+	}
+	if !filepath.IsAbs(hooks) {
 		return errors.New("cannot establish Git hooks directory")
 	}
 	if rel, err := filepath.Rel(dir, hooks); err == nil && filepath.IsLocal(rel) {
