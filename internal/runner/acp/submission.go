@@ -44,18 +44,23 @@ func newSubmissionServer(runtimeRoot string, scope store.AttemptScope) (*store.A
 	if err != nil {
 		return nil, MCPServer{}, fmt.Errorf("allocate ACP submission: %w", err)
 	}
-	args := []string{"mcp", "--repo", scope.Repository, "--issue", strconv.Itoa(scope.Issue), "--run", scope.Run, "--role", scope.Role}
+	args := submissionArgs(scope)
 	name := "review-"
 	if scope.Edit {
 		name = "coder-"
-		args = append(args, "--edit")
-	} else {
-		args = append(args, "--round", strconv.Itoa(scope.Round), "--base", scope.Base, "--head", scope.Head)
 	}
 	return attempt, MCPServer{
 		Name: name + attempt.ID(), Command: executable, Env: []EnvVar{},
 		Args: append(args, "--attempt", attempt.ID(), "--attempt-dir", attempt.Dir()),
 	}, nil
+}
+
+func submissionArgs(scope store.AttemptScope) []string {
+	args := []string{"mcp", "--repo", scope.Repository, "--issue", strconv.Itoa(scope.Issue), "--run", scope.Run, "--role", scope.Role}
+	if scope.Edit {
+		return append(args, "--edit")
+	}
+	return append(args, "--round", strconv.Itoa(scope.Round), "--base", scope.Base, "--head", scope.Head)
 }
 
 type submissionGate struct {
@@ -71,7 +76,15 @@ func (g *submissionGate) authorize(call toolCall) bool {
 	if g.submitID != "" || json.Unmarshal(call.RawInput, &input) != nil {
 		return false
 	}
-	sub, err := g.tool.Parse(g.tool.Name(), input.Arguments)
+	tool := g.tool
+	if tool == runner.TurnSubmissionTool() {
+		id, result, err := runner.TurnSubmission(input.Arguments)
+		if err != nil || id != g.attempt.ID() {
+			return false
+		}
+		input.Arguments, tool = result, runner.EditSubmissionTool()
+	}
+	sub, err := tool.Parse(tool.Name(), input.Arguments)
 	if err != nil {
 		return false
 	}

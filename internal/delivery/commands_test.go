@@ -27,6 +27,8 @@ var renderResponse = testcmd.ParseResponses(responseFiles)
 func runDeliveryCommand(c testcmd.Command) int {
 	env := os.Getenv
 	switch c.Mode {
+	case "retained-coder":
+		return retainedCoderPeer(c)
 	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":
 		return archiveCommand(c)
 	case "conflict-git", "publication-git":
@@ -188,6 +190,10 @@ func publicationGH(c testcmd.Command) int {
 		branch := fixtureBranch()
 		head, err := exec.Command(env("REAL_GIT"), "--git-dir", env("FIXTURE_REMOTE"), "rev-parse", "refs/heads/"+branch).Output()
 		testcmd.Must(err)
+		if marker := env("FIXTURE_MERGED_AFTER_CLOSE"); marker != "" && testcmd.Exists(marker) {
+			fmt.Println(renderResponse("archive-merged.json", map[string]any{"URL": testPRURL, "Number": 9, "Branch": branch, "Head": strings.TrimSpace(string(head))}))
+			return 0
+		}
 		draft, labels, milestone := "false", "[]", "null"
 		if matrix {
 			draft, labels, milestone = env("FIXTURE_DRAFT"), env("FIXTURE_LABELS"), env("FIXTURE_MILESTONE")

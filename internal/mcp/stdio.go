@@ -100,7 +100,7 @@ func (s *session) handle(line []byte) object {
 		return failure(nil, &rpcError{Code: -32600, Message: "Invalid request"})
 	}
 	var opaquePath []string
-	if method == "tools/call" && s.endpoint.SubmissionTool == runner.EditSubmissionTool() {
+	if method == "tools/call" && (s.endpoint.SubmissionTool == runner.EditSubmissionTool() || s.endpoint.SubmissionTool == runner.TurnSubmissionTool()) {
 		opaquePath = []string{"params", "arguments"}
 	}
 	if !jsonwire.UniqueKeys(d, false, opaquePath...) {

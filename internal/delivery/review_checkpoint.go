@@ -106,6 +106,33 @@ func (c *reviewCheckpoint) recordsFix() bool {
 	return c != nil && !c.disabled && !c.superseded && c.rec.Revision > 0 && c.rec.Phase == store.ReviewPhaseFix
 }
 
+func (c *reviewCheckpoint) verifyFixComment(ctx context.Context, round int, head, visible string) error {
+	if !c.recordsFix() || !c.reads.usable() || c.rec.Round != round || c.rec.HeadSHA != head {
+		return errors.New("missing verified review fix checkpoint")
+	}
+	marker := ReviewMarker{Repo: c.rec.Repository, PR: c.pr, HeadSHA: head, Round: round, Kind: ReviewMarkerReview}
+	body, err := MarkReviewBody(visible, marker)
+	if err != nil {
+		return err
+	}
+	key, err := marker.Key()
+	if err != nil {
+		return err
+	}
+	for _, e := range c.rec.Effects {
+		if e.Key == key && e.State == store.ReviewEffectConfirmed && e.CommentID != "" {
+			readCtx, cancel := context.WithTimeout(ctx, hostcmd.DefaultTimeout)
+			defer cancel()
+			id, reason := c.findComment(readCtx, &pendingComment{marker: marker, key: key, body: body}, head)
+			if reason == "" && id == e.CommentID {
+				return nil
+			}
+			break
+		}
+	}
+	return errors.New("review comment no longer authorizes a coder fix")
+}
+
 type pendingPush struct {
 	key string
 	fix string
@@ -516,7 +543,7 @@ func (c *reviewCheckpoint) commentPosted(ctx context.Context, p *pendingComment,
 	}
 	readCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	id, reason := c.findComment(readCtx, p)
+	id, reason := c.findComment(readCtx, p, "")
 	if reason != "" {
 		switch {
 		case ctx.Err() != nil:
@@ -559,18 +586,21 @@ func (c *reviewCheckpoint) commentNotSent(p *pendingComment) {
 	c.disabled = true
 }
 
-func (c *reviewCheckpoint) findComment(ctx context.Context, p *pendingComment) (string, string) {
+func (c *reviewCheckpoint) findComment(ctx context.Context, p *pendingComment, expectedHead string) (string, string) {
 	repo := c.records.Repository()
 	ev, err := c.reads.evidence(ctx, repo, c.pr)
 	if err != nil {
 		return "", reasonReadFailed
 	}
-	if !strings.EqualFold(ev.Repo, repo) || ev.Number != c.pr {
+	if !strings.EqualFold(ev.Repo, repo) || ev.Number != c.pr || (expectedHead != "" && ev.HeadSHA != expectedHead) {
 		return "", reasonContext
 	}
 	h, err := c.reads.history(ctx, repo, c.pr, ev.HeadSHA)
 	if err != nil {
 		return "", reasonReadFailed
+	}
+	if expectedHead != "" && h.HeadSHA != expectedHead {
+		return "", reasonContext
 	}
 	id, err := FindReviewMarker(h, ev.Viewer, p.marker, p.body)
 	switch {
