@@ -129,7 +129,7 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 			return store.ResumeRefused
 		}
 		slot = free
-		owner = slots.reserve(w.Issue, slot, w.ReopenCount, false)
+		owner = slots.reserve(w.Issue, slot, w.ReopenCount, false, newPRIdentity(req.Repository, req.PR))
 		return store.ResumeAccepted
 	})
 	slots.mu.Unlock()

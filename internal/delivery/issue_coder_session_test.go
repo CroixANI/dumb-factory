@@ -296,8 +296,17 @@ func TestIssueCoderClosesBeforeRelease(t *testing.T) {
 					cancel()
 				}()
 			}
+			var publications []string
+			w.onPublished = func(url string) { publications = append(publications, url) }
 			if got := w.run(ctx, 1, *e.issue()); got != tc.want {
 				t.Fatalf("outcome %v, want %v", got, tc.want)
+			}
+			if tc.name == "merge monitor" || tc.name == "review failure" {
+				if len(publications) != 1 || publications[0] == "" {
+					t.Fatalf("expected one published PR, got %v", publications)
+				}
+			} else if len(publications) != 0 {
+				t.Fatalf("unexpected publications %v", publications)
 			}
 			if !testcmd.Exists(marker) || testcmd.Exists(e.dir) {
 				t.Fatalf("expected coder shutdown before worktree removal: %s", e.dir)

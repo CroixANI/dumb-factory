@@ -86,7 +86,7 @@ func TestOnceAggregateExitCode(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var runs atomic.Int32
-			p := newTestPool(tc.gh, 2, true, func(_ context.Context, _ int, issue github.Issue) factory.WorkResult {
+			p := newTestPool(tc.gh, 2, true, func(_ context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
 				runs.Add(1)
 				return tc.result(issue)
 			})
@@ -154,7 +154,7 @@ func TestOnceAggregateExitCode(t *testing.T) {
 func TestOnceCancellationIsNotAFailure(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2}}
 	started := make(chan struct{}, 2)
-	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, _ github.Issue) factory.WorkResult {
+	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, _ github.Issue, _ func(string)) factory.WorkResult {
 		started <- struct{}{}
 		<-ctx.Done()
 		return factory.WorkCanceled
@@ -229,7 +229,7 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 			completed := make(chan struct{})
 			gate := &exhaustedGate{}
 			p := newTestPool(&fakeGitHub{issues: []int{1, 2, 3}}, 3, true,
-				func(ctx context.Context, _ int, issue github.Issue) factory.WorkResult {
+				func(ctx context.Context, _ int, issue github.Issue, _ func(string)) factory.WorkResult {
 					switch issue.Number {
 					case 1:
 						return factory.WorkHandoff
@@ -323,7 +323,7 @@ func TestOnceQuotaExhaustionFailsBatchInExitLine(t *testing.T) {
 	gate := &exhaustedGate{}
 	gate.exhaust("claude@" + reset.Format(time.RFC3339))
 	p := newTestPool(&fakeGitHub{issues: []int{1, 2}}, 2, true,
-		func(context.Context, int, github.Issue) factory.WorkResult { return factory.WorkMerged })
+		func(context.Context, int, github.Issue, func(string)) factory.WorkResult { return factory.WorkMerged })
 	p.Poll = time.Hour
 	p.Gate = gate
 	buf, _ := capturePool(p)

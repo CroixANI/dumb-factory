@@ -50,7 +50,7 @@ func TestOnceExitLoggedAfterIdle(t *testing.T) {
 	for name, issues := range map[string][]int{"no issues": nil, "after batch": {1}} {
 		t.Run(name, func(t *testing.T) {
 			gh := &fakeGitHub{issues: issues}
-			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue) factory.WorkResult { return factory.WorkMerged })
+			p := newTestPool(gh, 2, true, func(context.Context, int, github.Issue, func(string)) factory.WorkResult { return factory.WorkMerged })
 			p.Poll = time.Hour
 			buf, logger := capturePool(p)
 			p.OnIdle = func(context.Context) factory.IdleResult {

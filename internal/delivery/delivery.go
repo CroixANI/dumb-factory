@@ -137,8 +137,10 @@ func New(opts Options) *Delivery {
 	}
 }
 
-func (d *Delivery) RunIssue(ctx context.Context, slot int, issue github.Issue) Result {
-	return d.worker.run(ctx, slot, issue)
+func (d *Delivery) RunIssue(ctx context.Context, slot int, issue github.Issue, published func(string)) Result {
+	worker := *d.worker
+	worker.onPublished = published
+	return worker.run(ctx, slot, issue)
 }
 
 func (d *Delivery) ReconcileIdle(ctx context.Context) IdleResult {

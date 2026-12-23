@@ -30,6 +30,8 @@ After continuous resume verifies Ready, retires the checkpoint and completes cle
 
 Extend complete GitHub claim discovery to return distinct PR identities alongside all issue claims. An issue-to-URL map alone loses multiple PRs for one issue. Count the union of open linked PRs and locally tracked PRs plus unpublished reservations. Match each reservation to its publication once, including a PR observed before worker completion. While identity is uncertain, conservatively underfill. Release failed unpublished reservations after worker cleanup and refresh discovery before new starts.
 
+Use the case-insensitive repository name and PR number as the counting key. Before a worker reports its verified publication, count its reservation even if discovery lists a PR linked to the same issue. Once the worker reports the PR, count that identity once across local claims and discovery, including while a listing omits it. Accepted resume work already has a PR identity. Recheck capacity under the slot lock when reserving, since a resume can acquire a slot during issue selection.
+
 Admit the minimum of free slots and nonnegative remaining capacity. Manual, held and Draft PRs linked by existing claim rules consume capacity without granting write permission. External publications can exceed the limit between reads. Never close excess PRs. When the limit is reached, wake on watcher events and continue periodic discovery so manual closures unblock the pool.
 
 ### Observe separately and repair in a slot

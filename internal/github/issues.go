@@ -86,7 +86,7 @@ func (c *Client) OpenPRClaimedIssues(ctx context.Context, owner, repo string) (m
 	if err != nil {
 		return nil, err
 	}
-	return claimedIssueURLs(prs), nil
+	return ClaimedIssueURLs(prs), nil
 }
 
 func (c *Client) OpenPRClaims(ctx context.Context, owner, repo string) ([]OpenPRClaim, error) {
@@ -181,7 +181,7 @@ func claimsFromPRs(prs []openPR, owner, repo string) []OpenPRClaim {
 	return claims
 }
 
-func claimedIssueURLs(prs []OpenPRClaim) map[int]string {
+func ClaimedIssueURLs(prs []OpenPRClaim) map[int]string {
 	claims := make(map[int]string)
 	for _, pr := range prs {
 		for _, issue := range pr.Issues {
@@ -250,7 +250,7 @@ func ParseOpenPRClaims(raw []byte) (map[int]string, error) {
 			ClosingIssuesReferences: &connection[relatedNode]{Nodes: pr.ClosingIssuesReferences},
 		}
 	}
-	return claimedIssueURLs(claimsFromPRs(prs, "", "")), nil
+	return ClaimedIssueURLs(claimsFromPRs(prs, "", "")), nil
 }
 
 func (c *Client) BlockingIssues(ctx context.Context, owner, repo string, iss Issue, openNums map[int]bool, logger *slog.Logger) ([]string, string, error) {

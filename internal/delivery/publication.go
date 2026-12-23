@@ -14,6 +14,7 @@ import (
 var errPRWatched = errors.New("PR is already watched by another owner")
 
 type publishRequest struct {
+	onPublished   func(string)
 	repo, workDir string
 	registry      *prRegistry
 	checkout      git.VerifiedCheckout
@@ -36,16 +37,26 @@ func (p publication) gateStopped() bool {
 	return p.err == nil && p.gate != gateClean && p.gate != gateRepaired
 }
 
+func (p *publication) track(req publishRequest, r *conflictRepairer, head string) {
+	if !r.trackPR(req.registry, p.url, head) {
+		p.err = errPRWatched
+		return
+	}
+	p.watched = p.url
+	if req.onPublished != nil {
+		req.onPublished(p.url)
+	}
+}
+
 func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publication {
 	pub := publication{supplied: req.supplied != nil}
 	if req.supplied != nil {
 		pub.url = req.supplied.URL
 		r.draft = req.supplied.IsDraft
-		if !r.trackPR(req.registry, pub.url, req.checkout.HeadSHA) {
-			pub.err = errPRWatched
+		pub.track(req, r, req.checkout.HeadSHA)
+		if pub.err != nil {
 			return pub
 		}
-		pub.watched = pub.url
 	}
 	pub.gate = r.ensureClean(ctx, nil)
 	if pub.gateStopped() {
@@ -75,11 +86,7 @@ func publish(ctx context.Context, req publishRequest, r *conflictRepairer) publi
 	}
 	pub.number = number
 	r.draft = req.draft
-	if !r.trackPR(req.registry, url, r.head) {
-		pub.err = errPRWatched
-		return pub
-	}
-	pub.watched = url
+	pub.track(req, r, r.head)
 	return pub
 }
 
