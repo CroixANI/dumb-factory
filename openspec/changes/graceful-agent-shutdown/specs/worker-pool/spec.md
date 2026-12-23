@@ -22,8 +22,15 @@ On the first SIGINT or SIGTERM the factory SHALL stop admitting work across cont
 
 #### Scenario: Recovery after a clean stop
 - **WHEN** a pending result exists on restart
-- **THEN** the factory prevents duplicate assignment and checks repository identity, authorization, revisions and prior remote effects before continuing
+- **THEN** startup only restores claims and reports pending work without automatically continuing or publishing it
+- **AND** review requires explicit resume with fresh repository, authorization, revision and remote effect checks, while other unpublished work requires manual handling
 - **AND** stale or uncertain results remain available for manual recovery without publication
+
+#### Scenario: Restart finds a checkout without a checkpoint
+- **WHEN** a crash or failed write leaves an unclassified checkout in a managed location
+- **THEN** before dispatch the owner quarantines it and reports a stable recovery ID reused across restarts, or fails startup without deleting work if it cannot persist the record
+- **AND** for an unknown attempt the operator can confirm stopped writers and take custody using the ID and verified repository and checkout identity without inventing an attempt
+- **AND** confirmation alone never authorizes publication or reuse
 
 #### Scenario: Preservation fails
 - **WHEN** the factory cannot persist a pending result
@@ -105,4 +112,4 @@ The system SHALL dispatch at most one batch of up to `slots` issues, drain all w
 #### Scenario: Shutdown during a single batch
 - **WHEN** shutdown interrupts discovery or an active batch
 - **THEN** the factory skips remaining idle actions and prints the final aggregate after cleanup with paused work separate from successes and failures
-- **AND** a clean drain with preserved pending work exits 0 while forced cancellation or any operational failure including quota exhaustion exits 1
+- **AND** cancellation by the first signal alone is not a discovery failure and a clean drain exits 0 even without pending work, while forced cancellation or any operational failure including quota exhaustion exits 1

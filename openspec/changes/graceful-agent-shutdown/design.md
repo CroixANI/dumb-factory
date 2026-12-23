@@ -27,6 +27,12 @@ Use a bounded preservation context independent of both signals for completed out
 
 Startup reconstructs claims and reports pending work. Review continuation requires explicit resume with fresh authorization. Other unpublished results require manual reconciliation. Never replay a mutation on startup. A standalone resume stopped short of verified completion reports paused-by-shutdown and exits 1.
 
+### Quarantine without a checkpoint
+
+Before dispatch, scan only owned runtime and slot locations under the repository lock. For each unclassified checkout, atomically create or reuse a recovery record keyed by repository, clone and stable checkout identity. Assign a durable pending ID, capture the path and fingerprint and mark the attempt unknown. Report the ID and path. If persistence fails, keep the checkout intact, report its path and fail startup before dispatch. Retry discovery on the next start.
+
+For an unknown attempt, require the operator to inspect the reported checkout and explicitly confirm its pending ID and recorded checkout identity with `recover --confirm-stopped`. Verify ownership and identity again under the lock in place of matching an attempt. Reject known live writers and foreign or replaced paths. After clearance allow manual custody under the same identity checks. Never infer publication, review authority or successful delivery from this record. Keep scheduling blocked for an unidentified target until the operator identifies the target for a manual hold or explicitly authorizes requeue after safeguarding the work.
+
 ### Manual handoff without a PR
 
 Report the pending ID and recovery path on shutdown and startup. After exporting work or publishing it manually, the operator runs `dumb-factory recover --ack <pending-id>` with the scheduler stopped. This acknowledges custody, never successful delivery. Under the repository lock verify the immutable pending ID, repository and attempt, reconcile uncertain writes by fresh readback and reject active writers or review records. Compare the saved checkout fingerprint with current evidence. If changed, moved or missing, report the difference and require an additional explicit `--accept-workspace-change` on acknowledgement. Never follow a replacement path or remove data through this command. Preserve independent edit protections.
@@ -35,7 +41,7 @@ Atomically replace the pending reservation with a durable manual hold on the iss
 
 ### Unix process ownership
 
-On Linux and macOS terminate the owned process group on abort. Descendants can leave it via setsid or setpgid. An empty group cannot establish that all writers stopped. Persist quarantine by default for forcibly stopped agent workspaces before releasing ownership. Keep it across restarts. After independently stopping escaped writers the operator runs `recover --confirm-stopped <pending-id>` under the repository lock. Require matching repository and attempt, refuse known live writers and record the attestation durably. This removes only writer quarantine, leaving custody, review, pending outcome and cleanup safeguards intact.
+On Linux and macOS terminate the owned process group on abort. Descendants can leave it via setsid or setpgid. An empty group cannot establish that all writers stopped. Persist quarantine by default for forcibly stopped agent workspaces before releasing ownership. Keep it across restarts. After independently stopping escaped writers the operator runs `recover --confirm-stopped <pending-id>` under the repository lock. Require matching repository and attempt (or the unknown-attempt procedure above), refuse known live writers and record the attestation durably. This removes only writer quarantine, leaving custody, review, pending outcome and cleanup safeguards intact.
 
 ### Windows process ownership
 
