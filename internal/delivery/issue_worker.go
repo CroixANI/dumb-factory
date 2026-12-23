@@ -15,10 +15,12 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
 )
 
 type issueWorker struct {
+	coderACP   acp.Launcher
 	cfg        *config.Config
 	repoRoot   string
 	logDir     string
@@ -83,8 +85,19 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	logger.Info("prepared worktree", "worktree", dir)
 
 	coder := w.newCoder(fmt.Sprintf("issue-%d", issue.Number), logger)
-	configureEdits(coder, w.cfg, w.wm, fmt.Sprintf("work/issue-%d-", issue.Number))
-	resp, err := w.implement(ctx, logger, &issue, prompt, dir, coder, coder.EffectiveProvider())
+	session := w.openIssueCoder(ctx, issue.Number, dir)
+	var resp *runner.CoderResult
+	if session != nil {
+		defer func() {
+			if err := session.live.Close(); err != nil {
+				logger.Warn("failed to close issue coder", "err", err)
+			}
+		}()
+		resp, err = session.run(ctx, stepImplement, issue.Number, dir, "", "", prompt, nil)
+	} else {
+		configureEdits(coder, w.cfg, w.wm, fmt.Sprintf("work/issue-%d-", issue.Number))
+		resp, err = w.implement(ctx, logger, &issue, prompt, dir, coder, coder.EffectiveProvider())
+	}
 	if err != nil {
 		return workError(logger, "coder run failed", err)
 	}
@@ -109,7 +122,11 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		return ResultFailed
 	}
 
-	pub, res, stop := w.publishIssue(ctx, logger, &issue, prompt, dir, coder, resp)
+	var committedHead string
+	if session != nil {
+		committedHead = session.head
+	}
+	pub, res, stop := w.publishIssue(ctx, logger, &issue, prompt, dir, coder, resp, committedHead)
 	watchedPR = pub.watched
 	if stop {
 		return res
@@ -119,6 +136,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer
+		loop.session = session
 		if loop.checkpoint = newReviewCheckpoint(w.records, issue.Number, prURL, branch, logger); loop.checkpoint != nil {
 			loop.checkpoint.reads = productionCommentReads()
 		}
@@ -127,6 +145,11 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		}
 	}
 
+	if session != nil {
+		if err := session.live.Close(); err != nil {
+			return workError(logger, "failed to close issue coder before merge monitoring", err)
+		}
+	}
 	endWait := tr.waitMerge()
 	outcome := w.newMonitor(&issue, prompt, dir, branch, prURL, repairer, logger).run(ctx)
 	endWait(outcome.String())
@@ -156,7 +179,7 @@ type issuePublication struct {
 }
 
 func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string,
-	coder *runner.SubprocessCoder, resp *runner.CoderResult,
+	coder *runner.SubprocessCoder, resp *runner.CoderResult, committedHead string,
 ) (pub issuePublication, result Result, stop bool) {
 	tr := traceFrom(ctx)
 	prURL := deref(resp.PRUrl)
@@ -177,6 +200,10 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 	})
 	if err != nil {
 		return pub, workError(logger, "refusing publication: verification failed", err, "branch", branch, "pr_url", prURL), true
+	}
+	if committedHead != "" && checkout.HeadSHA != committedHead {
+		logger.Error("refusing publication after coder head changed", "expected", committedHead, "head", checkout.HeadSHA)
+		return pub, ResultFailed, true
 	}
 	branch = checkout.Branch
 	tr.published("", branch)

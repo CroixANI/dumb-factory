@@ -4,32 +4,83 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
+type CoderSession struct {
+	root     string
+	scope    store.AttemptScope
+	settings Attempt
+	launch   Launcher
+	dir      string
+	live     *session
+	closed   bool
+}
+
+func NewCoderSession(root string, scope store.AttemptScope, settings Attempt, launch Launcher) *CoderSession {
+	return &CoderSession{root: root, scope: scope, settings: settings, launch: launch}
+}
+
+func (s *CoderSession) Close() error {
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	var err error
+	if s.live != nil {
+		err = s.live.close()
+	}
+	if s.dir != "" {
+		err = errors.Join(err, os.Remove(s.dir))
+	}
+	return err
+}
+
+func (s *CoderSession) Code(ctx context.Context, prompt string, begin runner.BeginEdits) (*runner.CoderResult, Report, error) {
+	result, report, err := s.codeMeasured(ctx, prompt, begin, true)
+	if err != nil || result.Status != "success" {
+		err = errors.Join(err, s.Close())
+	}
+	return result, report, err
+}
+
 func CodeMeasured(ctx context.Context, runtimeRoot string, scope store.AttemptScope, a Attempt, launch Launcher, begin runner.BeginEdits) (*runner.CoderResult, Report, error) {
+	return NewCoderSession(runtimeRoot, scope, a, launch).codeMeasured(ctx, a.Assignment, begin, false)
+}
+
+func (s *CoderSession) codeMeasured(ctx context.Context, prompt string, begin runner.BeginEdits, retain bool) (*runner.CoderResult, Report, error) {
+	a := s.settings
+	a.Assignment = prompt
 	report := Report{Attempt: store.ACPAttempt{FailurePhase: "prepare", Continuation: "fresh", SkillDigest: metricLabel(a.SkillDigest)}}
 	if err := ctx.Err(); err != nil {
 		return nil, report, err
 	}
-	if scope.Role != "coder" || !scope.Edit || begin == nil {
+	if s.closed {
+		return nil, report, errSessionClosed
+	}
+	if s.scope.Role != "coder" || !s.scope.Edit || begin == nil {
 		return nil, report, errors.New("missing ACP host edit scope")
 	}
-	if err := outsideCheckout(a.Dir, runtimeRoot); err != nil {
+	if err := outsideCheckout(a.Dir, s.root); err != nil {
 		return nil, report, err
 	}
 	if err := coderPolicy.validateAssignment(a.Assignment); err != nil {
 		return nil, report, err
 	}
-	_, info, err := coderCheckout(a.Dir)
+	canonical, info, err := coderCheckout(a.Dir)
 	if err != nil {
 		return nil, report, err
 	}
 	a.verifiedDir = info
-	attempt, server, err := newSubmissionServer(runtimeRoot, scope)
+	if s.live != nil && (s.live.client.Dir != canonical || !os.SameFile(info, s.live.client.checkout)) {
+		return nil, report, errors.New("retained coder worktree changed")
+	}
+	attempt, server, err := s.submissionServer(retain)
 	if err != nil {
 		return nil, report, err
 	}
@@ -42,10 +93,19 @@ func CodeMeasured(ctx context.Context, runtimeRoot string, scope store.AttemptSc
 	if branch == "" || commit == nil {
 		return nil, report, errors.Join(errors.New("missing host commit target"), gate.cleanup())
 	}
+	turnID := ""
+	if retain {
+		turnID = attempt.ID()
+		gate.tool = runner.TurnSubmissionTool()
+	}
 	a.Server = server
-	a.Assignment = prompts.ACPCoder(server.Name, prompts.HostCommit(branch, a.Assignment))
+	a.Assignment = prompts.ACPCoder(server.Name, turnID, prompts.HostCommit(branch, a.Assignment))
 	report.Attempt.PromptBytes = len(a.Assignment)
-	err = run(ctx, a, coderPolicy, launch, &gate, &report)
+	if retain {
+		err = s.prompt(ctx, a, &gate, &report)
+	} else {
+		err = run(ctx, a, coderPolicy, s.launch, &gate, &report)
+	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -60,6 +120,39 @@ func CodeMeasured(ctx context.Context, runtimeRoot string, scope store.AttemptSc
 	result.Metrics = report.Metrics
 	report.Attempt.FailurePhase = ""
 	return result, report, nil
+}
+
+func (s *CoderSession) submissionServer(retain bool) (*store.Attempt, MCPServer, error) {
+	if !retain {
+		return newSubmissionServer(s.root, s.scope)
+	}
+	if s.dir == "" {
+		dir, err := store.NewCoderSessionDir(s.root)
+		if err != nil {
+			return nil, MCPServer{}, err
+		}
+		s.dir = dir
+	}
+	attempt, server, err := newSubmissionServer(s.dir, s.scope)
+	if err != nil {
+		return nil, MCPServer{}, err
+	}
+	server.Name = filepath.Base(s.dir)
+	server.Args = append(submissionArgs(s.scope), "--coder-session-dir", s.dir)
+	return attempt, server, nil
+}
+
+func (s *CoderSession) prompt(ctx context.Context, a Attempt, gate *coderGate, report *Report) error {
+	if s.live == nil {
+		live, err := openSession(ctx, a, coderPolicy, s.launch, report)
+		if err != nil {
+			return err
+		}
+		s.live = live
+	} else {
+		report.Attempt.Continuation = "reused"
+	}
+	return s.live.prompt(ctx, a.Assignment, gate, report)
 }
 
 type coderGate struct {

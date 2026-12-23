@@ -140,6 +140,44 @@ func NewAttempt(runtimeRoot string, scope AttemptScope) (*Attempt, error) {
 	return a, nil
 }
 
+func NewCoderSessionDir(root string) (string, error) {
+	if _, err := attemptDirInfo(root); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(root, "coder-session-")
+}
+
+func OpenTurnEndpoint(dir string, scope AttemptScope) (runner.SubmissionEndpoint, error) {
+	if !scope.Edit || scope.Role != "coder" || !strings.HasPrefix(filepath.Base(dir), "coder-session-") {
+		return runner.SubmissionEndpoint{}, errors.New("missing coder edit scope")
+	}
+	if _, _, err := attemptBinding(scope, ""); err != nil {
+		return runner.SubmissionEndpoint{}, err
+	}
+	root, err := attemptDirInfo(dir)
+	if err != nil {
+		return runner.SubmissionEndpoint{}, err
+	}
+	return runner.SubmissionEndpoint{SubmissionTool: runner.TurnSubmissionTool(), Submit: func(raw json.RawMessage) error {
+		id, result, err := runner.TurnSubmission(raw)
+		if err != nil {
+			return err
+		}
+		if _, err := hex.DecodeString(id); err != nil {
+			return err
+		}
+		current, err := attemptDirInfo(dir)
+		if err != nil || !os.SameFile(root, current) {
+			return errUnsafeAttempt
+		}
+		endpoint, err := OpenSubmissionEndpoint(filepath.Join(dir, "attempt-"+id), id, scope)
+		if err != nil {
+			return err
+		}
+		return endpoint.Submit(result)
+	}}, nil
+}
+
 func OpenSubmissionEndpoint(dir, id string, scope AttemptScope) (runner.SubmissionEndpoint, error) {
 	if filepath.Base(dir) != "attempt-"+id || len(id) != 32 || strings.ToLower(id) != id {
 		return runner.SubmissionEndpoint{}, errUnsafeAttempt

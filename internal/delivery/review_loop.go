@@ -74,6 +74,7 @@ type reviewLoop struct {
 	push         func(ctx context.Context, repo, workDir, branch, expectedHead string, logger *slog.Logger) (string, error)
 	checkoutHead func(ctx context.Context, repo, workDir, branch string) (string, error)
 
+	session   *issueCoderSession
 	conflicts *conflictRepairer
 
 	coderProvider string
@@ -121,6 +122,9 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		}
 		if err != nil {
 			return l.rejectWrite(ctx, rlog, round, maxRounds, headUnverified, err)
+		}
+		if l.session != nil && l.session.head != headSHA {
+			return l.rejectWrite(ctx, rlog, round, maxRounds, headChanged, errors.Join(errPRWriteBlocked, l.session.live.Close()))
 		}
 		if l.conflicts != nil && l.conflicts.expectedHead != "" && !strings.EqualFold(headSHA, l.conflicts.expectedHead) {
 			rlog.Error("published head differs from the factory head", "expected", l.conflicts.expectedHead, "current_sha", headSHA)
@@ -206,7 +210,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			return l.escalate(ctx, rlog, round, maxRounds, roundsExhausted)
 		}
 
-		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res, headSHA); !ok {
+		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res, headSHA, body); !ok {
 			return outcome
 		}
 		round++
@@ -383,36 +387,13 @@ func (l *reviewLoop) review(ctx context.Context, logger *slog.Logger, round, max
 	}
 }
 
-func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult, publishedSHA string) (reviewOutcome, bool) {
+func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRounds int, res *runner.ReviewResult, publishedSHA, comment string) (reviewOutcome, bool) {
 	fixPrompt := buildReviewFixPrompt(l.workflowPrompt, l.branch, l.prURL, round, maxRounds, res)
 	l.checkpoint.fixStarted(round, publishedSHA)
 	logger.Info("running coder to address review findings", "branch", l.branch)
-	prompt := fixPrompt
-	coder := l.newCoder(round)
-	var resp *runner.CoderResult
-	resumed := false
-	for attempt := 1; ; attempt++ {
-		var err error
-		resp, err = coder.Run(ctx, prompt, l.workDir)
-		if err == nil {
-			break
-		}
-		if errors.Is(err, context.Canceled) {
-			return reviewCanceled, false
-		}
-		if !isQuotaPause(err) {
-			logger.Error("review fix coder run failed", "err", err)
-			return l.escalate(ctx, logger, round, maxRounds, fixFailed), false
-		}
-		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, l.coderProvider, roleFix, publishedSHA, err); !ok {
-			return outcome, false
-		}
-		logger.Info("resuming interrupted review fix after provider quota pause", "provider", l.coderProvider, "attempt", attempt+1)
-		resumed = resumed || !errors.Is(err, errProviderPaused)
-		prompt = fixPrompt
-		if resumed {
-			prompt += reviewFixResume(publishedSHA)
-		}
+	resp, outcome, ok := l.runFix(ctx, logger, round, maxRounds, fixPrompt, res.BaseSHA, publishedSHA, comment)
+	if !ok {
+		return outcome, false
 	}
 	logger.Info("review fix coder finished",
 		"status", resp.Status,
@@ -434,6 +415,9 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, err), false
 	}
 	pin, pending := l.pushIntent(ctx)
+	if l.session != nil && pin != l.session.head {
+		return l.rejectWrite(ctx, logger, round, maxRounds, headChanged, errors.New("fix head differs from the verified coder commit")), false
+	}
 	if ctx.Err() != nil {
 		return reviewCanceled, false
 	}
@@ -453,7 +437,64 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	return 0, true
 }
 
+func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, maxRounds int, fixPrompt, base, publishedSHA, comment string) (*runner.CoderResult, reviewOutcome, bool) {
+	if l.session != nil {
+		verify := func(ctx context.Context) error {
+			if err := l.checkpoint.verifyFixComment(ctx, round, publishedSHA, comment); err != nil {
+				return err
+			}
+			local, err := l.verifyReviewHead(ctx, publishedSHA, base)
+			if err != nil {
+				return err
+			}
+			if local != publishedSHA {
+				return errors.New("reviewed checkout changed before coder fix")
+			}
+			return nil
+		}
+		resp, err := l.session.run(ctx, stepFix, l.issue.Number, l.workDir, l.branch, publishedSHA, fixPrompt, verify)
+		if err == nil {
+			return resp, 0, true
+		}
+		if isQuotaPause(err) {
+			return nil, reviewPaused, false
+		}
+		return nil, l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, err), false
+	}
+	prompt := fixPrompt
+	coder := l.newCoder(round)
+	var resp *runner.CoderResult
+	resumed := false
+	for attempt := 1; ; attempt++ {
+		var err error
+		resp, err = coder.Run(ctx, prompt, l.workDir)
+		if err == nil {
+			break
+		}
+		if errors.Is(err, context.Canceled) {
+			return nil, reviewCanceled, false
+		}
+		if !isQuotaPause(err) {
+			logger.Error("review fix coder run failed", "err", err)
+			return nil, l.escalate(ctx, logger, round, maxRounds, fixFailed), false
+		}
+		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, l.coderProvider, roleFix, publishedSHA, err); !ok {
+			return nil, outcome, false
+		}
+		logger.Info("resuming interrupted review fix after provider quota pause", "provider", l.coderProvider, "attempt", attempt+1)
+		resumed = resumed || !errors.Is(err, errProviderPaused)
+		prompt = fixPrompt
+		if resumed {
+			prompt += reviewFixResume(publishedSHA)
+		}
+	}
+	return resp, 0, true
+}
+
 func (l *reviewLoop) pushIntent(ctx context.Context) (string, *pendingPush) {
+	if l.session != nil {
+		return l.checkpoint.pushIntent(ctx, l.session.head, nil)
+	}
 	if !l.checkpoint.recordsFix() {
 		return "", nil
 	}

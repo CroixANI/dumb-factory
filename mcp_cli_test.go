@@ -265,3 +265,48 @@ func TestMCPEditEndpoint(t *testing.T) {
 		})
 	}
 }
+
+func TestMCPCoderSessionRoutesOnlyTheNamedAttempt(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, store.DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := store.NewCoderSessionDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := store.AttemptScope{Repository: "o/r", Issue: 7, Run: "test", Role: "coder", Edit: true}
+	args := []string{"--repo", "o/r", "--issue", "7", "--run", "test", "--role", "coder", "--edit", "--coder-session-dir", dir}
+	call := func(id string, wantError bool) {
+		t.Helper()
+		frame := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}},"name":"submit_result","arguments":{"attempt":"` + id + `","result":{"files":[],"status":"failed","branch":null,"prUrl":null,"prTitle":null,"prBody":null,"summary":"stopped"}}}}`
+		var out, diagnostics bytes.Buffer
+		if code := runMCP(args, strings.NewReader(frame+"\n"), &out, &diagnostics); code != exitOK {
+			t.Fatalf("mcp exited with %d: %s", code, &diagnostics)
+		}
+		var reply struct{ Result struct{ IsError *bool } }
+		if err := json.Unmarshal(out.Bytes(), &reply); err != nil || reply.Result.IsError == nil || *reply.Result.IsError != wantError {
+			t.Fatalf("unexpected MCP response %s", out.Bytes())
+		}
+	}
+	var previous string
+	for turn := 0; turn < 2; turn++ {
+		a, err := store.NewAttempt(dir, scope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if previous != "" {
+			call(previous, true)
+		}
+		call(a.ID(), false)
+		sub, err := a.Consume()
+		if err != nil || sub.Coder.Status != "failed" {
+			t.Fatalf("turn result %+v: %v", sub, err)
+		}
+		previous = a.ID()
+	}
+	call(previous, true)
+}

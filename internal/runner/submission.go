@@ -2,6 +2,7 @@ package runner
 
 import (
 	"bytes"
+	"dumb-factory/internal/jsonwire"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,21 @@ func EditSubmissionTool() SubmissionTool {
 	return SubmissionTool{"submit_result", editSchema}
 }
 
+func TurnSubmissionTool() SubmissionTool {
+	return SubmissionTool{"submit_result", turnEditSchema}
+}
+
+func TurnSubmission(raw json.RawMessage) (string, json.RawMessage, error) {
+	var fields map[string]json.RawMessage
+	var id string
+	if json.Unmarshal(raw, &fields) != nil || len(fields) != 2 || fields["result"] == nil ||
+		json.Unmarshal(fields["attempt"], &id) != nil || len(id) != 32 ||
+		!jsonwire.UniqueKeys(json.NewDecoder(bytes.NewReader(raw)), false, "result") {
+		return "", nil, errors.New("invalid coder turn submission")
+	}
+	return id, fields["result"], nil
+}
+
 func (t SubmissionTool) Name() string { return t.name }
 
 func (t SubmissionTool) InputSchema() json.RawMessage { return json.RawMessage(t.schema) }
@@ -46,6 +62,14 @@ type Submission struct {
 func (t SubmissionTool) Parse(name string, arguments json.RawMessage) (Submission, error) {
 	if name != t.name || t.name == "" {
 		return Submission{}, errors.New("tool unavailable for this role")
+	}
+	if t == TurnSubmissionTool() {
+		_, result, err := TurnSubmission(arguments)
+		if err != nil {
+			return Submission{}, err
+		}
+		edit := EditSubmissionTool()
+		return edit.Parse(name, result)
 	}
 	if !utf8.Valid(arguments) || !json.Valid(arguments) {
 		return Submission{}, errors.New("invalid submission JSON")

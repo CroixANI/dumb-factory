@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"dumb-factory/internal/mcp"
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
@@ -21,6 +22,7 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags.IntVar(&scope.Round, "round", 0, "review round")
 	flags.StringVar(&scope.Base, "base", "", "review base revision")
 	flags.StringVar(&scope.Head, "head", "", "review head revision")
+	session := flags.String("coder-session-dir", "", "private directory for turn-bound coder submissions")
 	id := flags.String("attempt", "", "host attempt ID")
 	dir := flags.String("attempt-dir", "", "absolute private attempt directory")
 	if err := flags.Parse(args); err != nil {
@@ -31,7 +33,15 @@ func runMCP(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 
-	endpoint, err := store.OpenSubmissionEndpoint(*dir, *id, scope)
+	var endpoint runner.SubmissionEndpoint
+	var err error
+	if *session != "" && *dir == "" && *id == "" {
+		endpoint, err = store.OpenTurnEndpoint(*session, scope)
+	} else if *session == "" {
+		endpoint, err = store.OpenSubmissionEndpoint(*dir, *id, scope)
+	} else {
+		return exitUsage
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "mcp: invalid or unavailable submission attempt")
 		return exitFailure
