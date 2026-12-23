@@ -3,6 +3,7 @@ package delivery
 import (
 	"time"
 
+	"dumb-factory/internal/github"
 	"dumb-factory/internal/store"
 )
 
@@ -97,4 +98,21 @@ func (tr *runTrace) recordSlotLocked(now time.Time, slot int, stage store.Stage,
 	tr.sum.ProgressNote, tr.sum.CurrentTurn = "", 0
 	tr.sum.SlotTransitions = append(tr.sum.SlotTransitions, store.SlotTransition{Time: now, Slot: slot})
 	tr.send(&store.Event{Time: now, Type: event, Stage: stage, Status: tr.sum.Status, BlueprintID: tr.blueprint})
+}
+
+func (t *Telemetry) beginRecovered(claim github.PRIssueClaim) *runTrace {
+	if t == nil {
+		return nil
+	}
+	now := t.w.Now()
+	tr := t.begin(store.BlueprintIssue, store.RunSummary{
+		Kind: store.KindIssue, IssueNumber: claim.IssueNumber, PRURL: claim.PRURL, Branch: claim.HeadRef,
+		Stage: store.StageWaitingMerge, StartedAt: now, SlotTransitions: []store.SlotTransition{{Time: now}},
+	})
+	if tr != nil {
+		tr.mu.Lock()
+		tr.beginMergeWaitLocked(now)
+		tr.mu.Unlock()
+	}
+	return tr
 }

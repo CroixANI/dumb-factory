@@ -102,7 +102,9 @@ func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr ready
 	s.nextRunID++
 	owner := claimOwner{issue: issue, runID: s.nextRunID}
 	s.issues[issue] = issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public, pr: pr}
-	s.busy[slot] = true
+	if slot > 0 {
+		s.busy[slot] = true
+	}
 	return owner
 }
 
@@ -182,7 +184,7 @@ func (s *slotClaims) retire(owner claimOwner) (issueClaim, bool) {
 func (s *slotClaims) startIdle() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.issues) != 0 {
+	if s.idle || len(s.issues) != 0 {
 		return false
 	}
 	s.idle = true
