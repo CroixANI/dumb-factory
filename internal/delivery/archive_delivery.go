@@ -53,21 +53,18 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 		state.expectedHead = pr.HeadSHA
 	}
 	mon := &mergeMonitor{
-		repo:       repo,
-		prURL:      pr.URL,
-		branch:     pr.Branch,
-		poll:       poll,
-		logger:     logger,
-		state:      state,
-		snapshot:   github.FetchPRSnapshot,
-		branchHead: fetchBranchHead,
-		validateSnapshot: func(snap github.PRSnapshot) error {
-			head := state.expectedHead
-			if state.externalHead != "" && !snap.IsMerged() && git.IsFullCommitSHA(snap.HeadSHA) {
-				head = snap.HeadSHA
-			}
-			return verifyArchiveSnapshot(pr, snap, head)
+		mergeObserver: mergeObserver{
+			repo: repo, prURL: pr.URL, branch: pr.Branch, poll: poll,
+			state: state, snapshot: github.FetchPRSnapshot,
+			validateSnapshot: func(snap github.PRSnapshot) error {
+				head := state.expectedHead
+				if state.externalHead != "" && !snap.IsMerged() && git.IsFullCommitSHA(snap.HeadSHA) {
+					head = snap.HeadSHA
+				}
+				return verifyArchiveSnapshot(pr, snap, head)
+			},
 		},
+		logger: logger, branchHead: fetchBranchHead,
 	}
 	if ownsPR {
 		var archiveRepair publishedRepair

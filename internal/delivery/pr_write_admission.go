@@ -20,11 +20,18 @@ type publishedPR struct {
 	recoveredLabels   map[string]struct{}
 }
 
-func (p publishedPR) admit(s github.PRSnapshot, head string) error {
+func (p publishedPR) verifyIdentity(s github.PRSnapshot) error {
 	repo, number, err := github.ParsePRURL(p.url)
 	if err != nil || !strings.EqualFold(repo, p.repo) ||
 		!s.URLVerified || s.Number != number || !matchesIdlePR(p.repo, number, s.URL) {
 		return fmt.Errorf("%w: PR identity unverified", errPRWriteBlocked)
+	}
+	return nil
+}
+
+func (p publishedPR) admit(s github.PRSnapshot, head string) error {
+	if err := p.verifyIdentity(s); err != nil {
+		return err
 	}
 	if s.IsMerged() {
 		return &github.PRNotOpenError{URL: p.url, State: "MERGED"}

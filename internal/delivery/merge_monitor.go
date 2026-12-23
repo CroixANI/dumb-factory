@@ -84,22 +84,14 @@ type conflictAction struct {
 }
 
 type mergeMonitor struct {
-	onCI     ciHandler
-	repo     string
-	prURL    string
-	branch   string
-	poll     time.Duration
-	logger   *slog.Logger
-	minRetry time.Duration
-
-	state            *prRepairState
-	checkoutHead     func(ctx context.Context) (string, error)
-	snapshot         func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
-	branchHead       func(ctx context.Context, repo, branch string) (string, error)
-	validateSnapshot func(snap github.PRSnapshot) error
-	onConflict       func(ctx context.Context, snap github.PRSnapshot) conflictAction
-	report           func(ctx context.Context, snap github.PRSnapshot, head string, reason escalationReason) bool
-	sleep            func(ctx context.Context, d time.Duration) error
+	mergeObserver
+	onCI         ciHandler
+	logger       *slog.Logger
+	checkoutHead func(ctx context.Context) (string, error)
+	branchHead   func(ctx context.Context, repo, branch string) (string, error)
+	onConflict   func(ctx context.Context, snap github.PRSnapshot) conflictAction
+	report       func(ctx context.Context, snap github.PRSnapshot, head string, reason escalationReason) bool
+	sleep        func(ctx context.Context, d time.Duration) error
 }
 
 func (m *mergeMonitor) log() *slog.Logger {
@@ -115,75 +107,48 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 	if sleep == nil {
 		sleep = sleepCtx
 	}
-	minRetry := m.minRetry
-	if minRetry <= 0 {
-		minRetry = minMonitorRetry
-	}
-	poll := m.poll
-	if poll < minRetry {
-		poll = minRetry
-	}
-	retry := minRetry
-	backoff := func() time.Duration {
-		d := retry
-		retry *= 2
-		if retry > poll {
-			retry = poll
-		}
-		return d
-	}
-	retryPrevious := func(snap github.PRSnapshot) bool {
-		return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
-	}
 	pausedLogged := false
 	confirmTerminal := false
 
 	for {
-		if ctx.Err() != nil {
-			logger.Info("stopped waiting for PR merge", "reason", ctx.Err())
-			return monitorCanceled
-		}
-		wait := poll
-		snap, err := m.state.readSnapshot(ctx, logger, sleep, retryPrevious, func(ctx context.Context) (github.PRSnapshot, error) {
-			return m.snapshot(ctx, m.repo, m.prURL)
-		})
-		if err == nil && m.validateSnapshot != nil {
-			if err := m.validateSnapshot(snap); err != nil {
-				logger.Warn("PR identity changed or could not be verified; stopping monitoring", "err", err)
+		observation := m.read(ctx)
+		snap := observation.snapshot
+		wait := observation.after
+		switch observation.kind {
+		case observedUnknown, observedClean, observedConflict:
+			if confirmTerminal {
+				logger.Warn("could not confirm terminal PR state after conflict repair", "state", snap.State)
 				return monitorEscalated
 			}
+			if m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
+				m.state.expectedHead = snap.HeadSHA
+			}
 		}
-		switch {
-		case err == nil && snap.IsMerged():
+		switch observation.kind {
+		case observedInvalid:
+			logger.Warn("PR identity changed or could not be verified; stopping monitoring", "err", observation.err)
+			return monitorEscalated
+		case observedMerged:
 			logger.Info("PR merged")
 			return monitorMerged
-		case err == nil && snap.IsClosed():
+		case observedClosed:
 			logger.Warn("PR closed without merging")
 			return monitorClosed
-		case ctx.Err() != nil:
-			continue
-		case confirmTerminal && err == nil:
-			logger.Warn("could not confirm terminal PR state after conflict repair", "state", snap.State)
-			return monitorEscalated
-		}
-		if err == nil && m.state.previousHead != "" && m.matchesLiveSource(snap) {
-			m.state.confirmHead(snap.HeadSHA)
-		}
-		if err == nil && m.state.externalHead == "" && m.state.expectedHead == "" && m.matchesBranch(snap) {
-			m.state.expectedHead = snap.HeadSHA
-		}
-		switch {
-		case errors.Is(err, errPreviousPRHead):
-			logger.Warn("could not confirm the pushed PR head", "expected", m.state.expectedHead)
-			return monitorEscalated
-		case err != nil:
-			wait = backoff()
-			logger.Warn("failed to read PR state; retrying", "err", err, "wait", wait.String())
-		case !snap.MergeableKnown():
-			wait = backoff()
-			logger.Info("PR mergeability not known yet; retrying", "mergeable", snap.Mergeable, "wait", wait.String())
-		case !snap.Conflicting():
-			retry = minRetry
+		case observedCanceled:
+			logger.Info("stopped waiting for PR merge", "reason", ctx.Err())
+			return monitorCanceled
+		case observedPrevious:
+			logger.Info("PR still reports previous head after push; retrying", "previous_sha", snap.HeadSHA, "delay", wait)
+		case observedReadError:
+			if errors.Is(observation.err, errPreviousPRHead) {
+				logger.Warn("could not confirm the pushed PR head", "expected", m.state.expectedHead)
+				return monitorEscalated
+			}
+			logger.Warn("failed to read PR state; retrying", "err", observation.err, "wait", wait)
+		case observedUnknown:
+			logger.Info("PR mergeability not known yet; retrying", "mergeable", snap.Mergeable, "wait", wait)
+		case observedClean:
+			wait = m.delay(false)
 			pausedLogged = false
 			if snap.HeadSHA != "" && m.state.expectedHead != "" && !strings.EqualFold(snap.HeadSHA, m.state.expectedHead) {
 				logger.Info("PR head changed outside dumb-factory", "expected", m.state.expectedHead, "current", snap.HeadSHA)
@@ -204,23 +169,25 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 				}
 			}
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
-				"merge_state", snap.MergeStateStatus, "poll", poll.String())
-		case m.state.externalHead != "" || automationHeld(snap):
-			if m.state.externalHead != "" && m.canEscalateExternalHead(ctx, snap) {
-				if ctx.Err() != nil {
-					return monitorCanceled
+				"merge_state", snap.MergeStateStatus, "poll", wait.String())
+		case observedConflict:
+			if m.state.externalHead != "" || automationHeld(snap) {
+				if m.state.externalHead != "" && m.canEscalateExternalHead(ctx, snap) {
+					if ctx.Err() != nil {
+						return monitorCanceled
+					}
+					if m.report != nil && !m.state.externalHeadReported {
+						m.state.externalHeadReported = m.report(ctx, snap, snap.HeadSHA, conflictUnsafe)
+					}
+					return monitorEscalated
 				}
-				if m.report != nil && !m.state.externalHeadReported {
-					m.state.externalHeadReported = m.report(ctx, snap, snap.HeadSHA, conflictUnsafe)
+				wait = m.delay(false)
+				if !pausedLogged {
+					logger.Info("PR conflicts with main but automation is on hold; not repairing")
+					pausedLogged = true
 				}
-				return monitorEscalated
+				break
 			}
-			retry = minRetry
-			if !pausedLogged {
-				logger.Info("PR conflicts with main but automation is on hold; not repairing")
-				pausedLogged = true
-			}
-		default:
 			if action, done := m.conflict(ctx, logger, snap); done {
 				if m.validateSnapshot != nil && (action.outcome == monitorMerged || action.outcome == monitorClosed) {
 					confirmTerminal = true
@@ -231,26 +198,13 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 				}
 				return action.outcome
 			}
-			wait = backoff()
+			wait = m.delay(true)
 		}
 		if wait > 0 && sleep(ctx, wait) != nil {
 			logger.Info("stopped waiting for PR merge", "reason", ctx.Err())
 			return monitorCanceled
 		}
 	}
-}
-
-func (m *mergeMonitor) matchesBranch(snap github.PRSnapshot) bool {
-	return snap.SameRepo && snap.HeadRefName == m.branch && snap.BaseRefName == "main"
-}
-
-func (m *mergeMonitor) matchesLiveSource(snap github.PRSnapshot) bool {
-	branch := m.branch
-	if m.state.externalHeadBranch != "" {
-		branch = m.state.externalHeadBranch
-	}
-	repo, number, err := github.ParsePRURL(m.prURL)
-	return err == nil && strings.EqualFold(repo, m.repo) && matchesLivePRSource(m.repo, number, branch, snap)
 }
 
 func (m *mergeMonitor) canEscalateExternalHead(ctx context.Context, snap github.PRSnapshot) bool {
@@ -330,19 +284,28 @@ func (s *prRepairState) isPreviousHead(head string) bool {
 	return s.previousHead != "" && strings.EqualFold(head, s.previousHead)
 }
 
+func (s *prRepairState) previousSnapshotDelay(snap github.PRSnapshot, attempt int, retryPrevious func(github.PRSnapshot) bool) (time.Duration, error) {
+	if snap.IsMerged() || snap.IsClosed() || !s.isPreviousHead(snap.HeadSHA) || !retryPrevious(snap) {
+		return 0, nil
+	}
+	if attempt >= len(previousHeadRetryDelays) {
+		return 0, errPreviousPRHead
+	}
+	return previousHeadRetryDelays[attempt], nil
+}
+
 func (s *prRepairState) readSnapshot(ctx context.Context, logger *slog.Logger, sleep func(context.Context, time.Duration) error,
 	retryPrevious func(github.PRSnapshot) bool, read func(context.Context) (github.PRSnapshot, error),
 ) (github.PRSnapshot, error) {
 	for attempt := 0; ; attempt++ {
 		snap, err := read(ctx)
-		if err != nil || snap.IsMerged() || snap.IsClosed() || ctx.Err() != nil ||
-			!s.isPreviousHead(snap.HeadSHA) || !retryPrevious(snap) {
+		if err != nil || ctx.Err() != nil {
 			return snap, err
 		}
-		if attempt == len(previousHeadRetryDelays) {
-			return snap, errPreviousPRHead
+		delay, err := s.previousSnapshotDelay(snap, attempt, retryPrevious)
+		if delay == 0 {
+			return snap, err
 		}
-		delay := previousHeadRetryDelays[attempt]
 		logger.Info("PR still reports previous head after push; retrying", "previous_sha", s.previousHead, "expected_sha", s.expectedHead, "delay", delay)
 		if err := sleep(ctx, delay); err != nil {
 			return github.PRSnapshot{}, err

@@ -1,0 +1,173 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/testcmd"
+)
+
+func readyObserverFixture() *readyPRObserver {
+	pr := publishedPR{repo: "o/r", url: testPRURL, branch: "feat/issue-7-x"}
+	return newReadyPRObserver(pr, &prRepairState{expectedHead: publishedSHA(0)}, 25*time.Second, github.NewClient(nil))
+}
+
+func TestReadyObservationRetryTimeline(t *testing.T) {
+	ready := snap("MERGEABLE", "OPEN", publishedSHA(0))
+	old := snap("CONFLICTING", "OPEN", publishedSHA(1))
+	unknown := snap("UNKNOWN", "OPEN", ready.HeadSHA)
+	unverified := snap("", "MERGED", ready.HeadSHA)
+	unverified.URLVerified = false
+	transient := errors.New("incomplete GitHub response")
+	m := readyObserverFixture()
+	m.state.previousHead = old.HeadSHA
+	start := time.Unix(0, 0)
+	now := start
+	for _, step := range []struct {
+		at                int
+		snapshot          github.PRSnapshot
+		readErr, checkErr error
+		check             bool
+		terminal          PROutcome
+	}{
+		{0, old, nil, nil, false, ""},
+		{1, old, nil, nil, false, ""},
+		{3, old, nil, nil, false, ""},
+		{7, old, nil, nil, false, ""},
+		{17, unverified, transient, nil, false, ""},
+		{37, unverified, nil, nil, false, ""},
+		{62, unknown, nil, nil, false, ""},
+		{87, ready, nil, nil, true, ""},
+		{112, ready, nil, transient, true, ""},
+		{122, ready, nil, transient, true, ""},
+		{142, snap("", "CLOSED", old.HeadSHA), nil, nil, false, PRClosed},
+	} {
+		if now.Sub(start) != time.Duration(step.at)*time.Second {
+			t.Fatalf("poll at %v, want %ds", now.Sub(start), step.at)
+		}
+		reads, checks := 0, 0
+		m.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+			reads++
+			return step.snapshot, step.readErr
+		}
+		m.failedRun = func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
+			checks++
+			return nil, step.checkErr
+		}
+		got := m.observe(context.Background())
+		if reads != 1 || checks > 1 || (checks == 1) != step.check || got.terminal != step.terminal || got.failed != nil || got.conflict {
+			t.Fatalf("at %ds: %+v, reads=%d checks=%d", step.at, got, reads, checks)
+		}
+		if step.at == 7 && !errors.Is(got.err, errPreviousPRHead) || step.checkErr != nil && !errors.Is(got.err, step.checkErr) {
+			t.Fatalf("at %ds: %v", step.at, got.err)
+		}
+		if step.at < 62 && m.state.previousHead != old.HeadSHA || step.at >= 62 && m.state.previousHead != "" || m.state.expectedHead != ready.HeadSHA {
+			t.Fatalf("at %ds: heads %+v", step.at, m.state)
+		}
+		now = now.Add(got.after)
+	}
+}
+
+func TestReadyObservationConfirmsConflictOnEligibleHead(t *testing.T) {
+	conflict := snap("CONFLICTING", "OPEN", publishedSHA(0))
+	for _, tc := range []struct {
+		name   string
+		change func(*github.PRSnapshot)
+	}{
+		{"new head", func(s *github.PRSnapshot) { s.HeadSHA = publishedSHA(1) }},
+		{"retargeted", func(s *github.PRSnapshot) { s.BaseRefName = "release" }},
+		{"fork", func(s *github.PRSnapshot) { s.SameRepo = false }},
+		{"different PR", func(s *github.PRSnapshot) { s.Number++ }},
+		{"held", func(s *github.PRSnapshot) { s.Labels = []string{needsHumanReviewLabel} }},
+		{"incomplete labels", func(s *github.PRSnapshot) { s.LabelsComplete = false }},
+		{"draft", func(s *github.PRSnapshot) { s.IsDraft = true }},
+		{"unknown mergeability", func(s *github.PRSnapshot) { s.Mergeable = "UNKNOWN" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := readyObserverFixture()
+			interruption := conflict
+			tc.change(&interruption)
+			evidence := &github.FailedRunAttempt{RunID: 73, Attempt: 2}
+			m.failedRun = func(_ context.Context, repo string, s github.PRSnapshot) (*github.FailedRunAttempt, error) {
+				if repo != "o/r" || s.Number != 9 || s.HeadSHA != conflict.HeadSHA {
+					t.Fatalf("unexpected CI read for %s %+v", repo, s)
+				}
+				return evidence, nil
+			}
+			for i, current := range []github.PRSnapshot{conflict, interruption, conflict, conflict} {
+				m.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil }
+				got := m.observe(context.Background())
+				if got.terminal != "" || got.conflict != (i == 3) || (got.failed == evidence) != (i != 1) {
+					t.Fatalf("poll %d: %+v", i, got)
+				}
+			}
+		})
+	}
+}
+
+func TestReadyObservationShutdown(t *testing.T) {
+	for _, tc := range []struct {
+		name, state string
+		want        PROutcome
+	}{
+		{"before read", "", PRCanceled},
+		{"during open read", "OPEN", PRCanceled},
+		{"during CI read", "OPEN", PRCanceled},
+		{"verified merge", "MERGED", PRMerged},
+		{"verified closure", "CLOSED", PRClosed},
+		{"unverified closure", "CLOSED", PRCanceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.name == "before read" {
+				cancel()
+			}
+			m := readyObserverFixture()
+			m.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+				if ctx.Err() != nil {
+					t.Fatal("started a read after cancellation")
+				}
+				if tc.name != "during CI read" {
+					cancel()
+				}
+				s := snap("MERGEABLE", tc.state, m.state.expectedHead)
+				s.URLVerified = tc.name != "unverified closure"
+				return s, nil
+			}
+			m.failedRun = func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
+				if tc.name != "during CI read" {
+					t.Fatal("unexpected CI read")
+				}
+				cancel()
+				return &github.FailedRunAttempt{RunID: 1, Attempt: 1}, nil
+			}
+			got := m.observe(ctx)
+			if got.terminal != tc.want || got.failed != nil || got.conflict || got.after != 0 {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestReadyObservationReadsOnlyPRAndWorkflowRuns(t *testing.T) {
+	dir := t.TempDir()
+	testcmd.Install(t, filepath.Join(dir, "gh"), "ready-observation-gh")
+	t.Setenv("PATH", dir)
+	m := readyObserverFixture()
+	got := m.observe(context.Background())
+	if got.err != nil || got.terminal != "" || got.snapshot.Number != 9 || got.snapshot.HeadSHA != publishedSHA(0) ||
+		got.failed == nil || got.failed.RunID != 7 || got.failed.Attempt != 2 {
+		t.Fatalf("observation = %+v, run = %+v", got, got.failed)
+	}
+	calls := strings.Split(strings.TrimSpace(testcmd.Read(filepath.Join(dir, "calls"))), "\n")
+	if len(calls) != 2 || !strings.HasPrefix(calls[0], "pr view 9 --repo o/r --json ") ||
+		calls[1] != "api repos/o/r/actions/runs?event=pull_request&head_sha="+publishedSHA(0)+"&per_page=100" {
+		t.Fatalf("gh calls = %q", calls)
+	}
+}

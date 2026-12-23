@@ -38,21 +38,24 @@ type scriptedMonitor struct {
 
 func (s *scriptedMonitor) monitor(expected string) *mergeMonitor {
 	m := &mergeMonitor{
-		repo: "o/r", prURL: testPRURL, branch: "feat/issue-7-x", poll: time.Minute,
-		minRetry: time.Second, logger: discardLogger(),
-		state: &prRepairState{expectedHead: expected},
-		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
-			i := s.reads
-			s.reads++
-			var err error
-			if i < len(s.errs) {
-				err = s.errs[i]
-			}
-			if i >= len(s.snaps) {
-				i = len(s.snaps) - 1
-			}
-			return s.snaps[i], err
+		mergeObserver: mergeObserver{
+			repo: "o/r", prURL: testPRURL, branch: "feat/issue-7-x", poll: time.Minute,
+			minRetry: time.Second,
+			state:    &prRepairState{expectedHead: expected},
+			snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
+				i := s.reads
+				s.reads++
+				var err error
+				if i < len(s.errs) {
+					err = s.errs[i]
+				}
+				if i >= len(s.snaps) {
+					i = len(s.snaps) - 1
+				}
+				return s.snaps[i], err
+			},
 		},
+		logger: discardLogger(),
 		onConflict: func(_ context.Context, sn github.PRSnapshot) conflictAction {
 			s.conflicts++
 			if s.action == nil {
@@ -125,9 +128,11 @@ func TestMonitorKeepsTerminalSnapshotOnShutdown(t *testing.T) {
 			defer cancel()
 			m := &mergeMonitor{
 				logger: discardLogger(),
-				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
-					cancel()
-					return snap("CONFLICTING", tc.state, publishedSHA(0)), tc.err
+				mergeObserver: mergeObserver{
+					snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
+						cancel()
+						return snap("CONFLICTING", tc.state, publishedSHA(0)), tc.err
+					},
 				},
 				onConflict: func(context.Context, github.PRSnapshot) conflictAction {
 					t.Fatal("started conflict repair after shutdown")

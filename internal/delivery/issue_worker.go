@@ -319,17 +319,15 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 	repo := w.cfg.Repo
 	report := newConflictReporter(logger, prWrites{snapshot: repairer.snapshot, comment: github.CommentPR, addLabel: github.AddPRLabelIf})
 	return &mergeMonitor{
-		repo:   repo,
-		prURL:  prURL,
-		branch: branch,
-		poll:   w.poll,
+		mergeObserver: mergeObserver{
+			repo: repo, prURL: prURL, branch: branch, poll: w.poll,
+			state: repairer.prRepairState, snapshot: github.FetchPRSnapshot,
+		},
 		logger: logger,
-		state:  repairer.prRepairState,
 		checkoutHead: func(ctx context.Context) (string, error) {
 			co, err := git.VerifyCheckout(ctx, dir, repo, branch)
 			return co.HeadSHA, err
 		},
-		snapshot:   github.FetchPRSnapshot,
 		branchHead: fetchBranchHead,
 		onCI: func(ctx context.Context, s github.PRSnapshot, _ *prRepairState) (conflictAction, error) {
 			if repairer.publication().admit(s, repairer.expectedHead) != nil {

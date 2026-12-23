@@ -57,3 +57,15 @@ func TestFailedCI(t *testing.T) {
 		})
 	}
 }
+
+func TestFailedRunRequiresCompleteListing(t *testing.T) {
+	for _, raw := range []string{
+		`{}`, `{"total_count":0}`, `{"workflow_runs":[]}`, `{"total_count":1,"workflow_runs":[]}`,
+	} {
+		c := NewClient(func(context.Context, ...string) (string, error) { return raw, nil })
+		run, err := c.FailedRun(context.Background(), "o/r", PRSnapshot{Number: 9, HeadSHA: "abc", HeadRefName: "work"})
+		if err == nil || run != nil {
+			t.Fatalf("listing %s returned run=%+v err=%v", raw, run, err)
+		}
+	}
+}
