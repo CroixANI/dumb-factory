@@ -36,6 +36,6 @@ Start after the 0.0.9 Ready handoff. Complete sections 1–5 before the redesign
 
 ## 6. Factory Panel integration in 0.0.10
 
-- [ ] 6.1 Blocked by 3.3, 4.3 and 5.5. Connect detailed slot cards, stage rails, provider banner and task outcome distribution to the shared projection. Verify empty, disconnected and quota-paused states.
+- [ ] 6.1 Blocked by 3.3, 4.3 and 5.5. Connect detailed slot cards, stage rails, provider banner and task outcome distribution to the shared projection. Test single-line rails on narrow cards, initial coding, Code (2) during a fix, Review ×2, retry deduplication and inline Merge. Verify empty, disconnected and quota-paused states.
 - [ ] 6.2 Blocked by 6.1. Add cycle navigation from slots, waiting PRs and history. Test slot reuse, missing cycles, back navigation and refresh with a selected task.
 - [ ] 6.3 Blocked by 6.2. Render task totals, workflow loops, review cards and execution timeline in both views. Verify coverage, privacy, narrow layouts, both themes and offline navigation.

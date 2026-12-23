@@ -25,11 +25,24 @@ Define fixed sequences in Go and reuse the same projection on cards and task pag
 
 | Workflow | Display order | Re-entry |
 | --- | --- | --- |
-| Issue | Prepare → Code → PR → Review → Ready → Merge | Show Fix under Review and return to Review on a new head. Show conflict repair where it occurs. |
+| Issue | Prepare → Code → PR → Review → Ready → Merge | Keep Review active during requested fixes. Count coding passes on Code. |
 | Archive | Prepare → Archive → PR → Merge | Preserve archive retries and merge waits. |
 | Resumed work | Relevant portion of the original cycle | Preserve previous observations and resume at the actual stage. |
 
-Map preparing_worktree, coding, publishing_pr, reviewing, fixing, archiving and waiting_merge to their matching labels. Use confirmed Ready evidence, including reconciliation, and show merge monitoring separately after slot release. Hide disabled review. Plan requires an observed planning stage. Show observed CI per head as supplemental status, without imposing a CI gate or inferring a fixed order. Only display review-only workflows when supported. Treat failed, escalated and completed as outcomes. Show the last observed stage alongside them. Leave gaps in old histories unknown. Use blueprint-defined graphs in 0.1.0.
+Keep each occupied slot rail on one line below the progress message, including Merge. Never add a Fix branch or wrap the rail on narrow cards. Allow horizontal scrolling when needed. Preserve the actual Fix and conflict repair steps on the task page.
+
+Count the first implementation and each distinct review fix from its start. Retries and resume within the same occurrence do not increment the count. The check on Code records the completed initial implementation. The activity message identifies ongoing repairs. Increment Review only when a new logical review round starts. Hide both counters at one.
+
+```text
+✓ Prepare ━━━ ● Code     ━━━ ○ PR ━━━ ○ Review    ━━━ ○ Ready ━━━ ○ Merge
+✓ Prepare ━━━ ✓ Code (2) ━━━ ✓ PR ━━━ ● Review    ━━━ ○ Ready ━━━ ○ Merge
+✓ Prepare ━━━ ✓ Code (2) ━━━ ✓ PR ━━━ ● Review ×2 ━━━ ○ Ready ━━━ ○ Merge
+✓ Prepare ━━━ ✓ Code     ━━━ ✓ PR ━━━ ✓ Review    ━━━ ✓ Ready ━━━ ● Merge
+```
+
+These examples show initial coding, a requested fix, the second review and a separate first-pass merge wait. Preserve counters through merge monitoring for cycles with repeated work.
+
+Map preparing_worktree, coding, publishing_pr, reviewing, archiving and waiting_merge to their matching labels. Project fixing onto the stage that requested repair and retain the repair type in activity. Use confirmed Ready evidence, including reconciliation, and show merge monitoring separately after slot release. Hide disabled review. Plan requires an observed planning stage. Show observed CI per head as supplemental status, without imposing a CI gate or inferring a fixed order. Only display review-only workflows when supported. Treat failed, escalated and completed as outcomes. Show the last observed stage alongside them. Leave gaps in old histories unknown. Use blueprint-defined graphs in 0.1.0.
 
 ### Active and historical details
 

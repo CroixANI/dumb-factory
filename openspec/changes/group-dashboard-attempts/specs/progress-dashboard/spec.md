@@ -34,11 +34,23 @@ The status API and both dashboard modes SHALL present published and failed versi
 - **THEN** the last observed release data remains visible with its observation time and stale coverage, offline rendering makes no requests and missing data never appears as a measured zero
 
 ### Requirement: Detailed slots and fixed workflow progress
-Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show title, target, workflow, effective worker and model, elapsed time, progress and an ordered built-in stage rail. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
+Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show title, target, workflow, effective worker and model, elapsed time, progress and a single non-wrapping stage rail below the progress message. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
+
+#### Scenario: Initial coding
+- **WHEN** implementation starts on a reviewed issue
+- **THEN** the card shows Prepare, Code, PR, Review, Ready and Merge in one row with Code active and no first-pass counters
+
+#### Scenario: Requested fix
+- **WHEN** the first fix starts after round one requests changes
+- **THEN** the card shows completed Code (2) and active Review with no separate Fix row, while the task timeline identifies the fix
 
 #### Scenario: Review and repair
 - **WHEN** a second review follows one fix and the reviewer retries within that round
-- **THEN** the card shows review round two and one fix while details expose the extra attempt
+- **THEN** the card shows Code (2) and active Review ×2 while details expose the extra attempt
+
+#### Scenario: Waiting for merge
+- **WHEN** a verified Ready PR enters merge monitoring
+- **THEN** Merge is active immediately after completed Ready on the same line, prior counts persist and a released slot no longer shows the old task
 
 #### Scenario: Optional stages
 - **WHEN** review is disabled or an archive runs without a distinct planning or CI stage
