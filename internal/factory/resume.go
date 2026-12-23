@@ -34,7 +34,7 @@ type resumePreflight struct {
 	err       error
 }
 
-func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- workerDone) <-chan struct{} {
+func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- claimCompletion) <-chan struct{} {
 	if p.Once || p.Resume == nil || ctx.Err() != nil {
 		return nil
 	}
@@ -54,7 +54,7 @@ func (p *Pool) startResume(ctx context.Context, logger *slog.Logger, slots *slot
 }
 
 func (p *Pool) pollResume(ctx context.Context, logger *slog.Logger, mailbox *store.ResumeMailbox, ticks <-chan time.Time,
-	slots *slotClaims, doneCh chan<- workerDone,
+	slots *slotClaims, doneCh chan<- claimCompletion,
 ) {
 	var reads sync.WaitGroup
 	defer func() {
@@ -105,9 +105,10 @@ func (p *Pool) pollResume(ctx context.Context, logger *slog.Logger, mailbox *sto
 	}
 }
 
-func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- workerDone, prepared resumePreflight, busy bool) {
+func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *slotClaims, doneCh chan<- claimCompletion, prepared resumePreflight, busy bool) {
 	req := prepared.admission.Request()
 	w := prepared.work
+	var owner claimOwner
 	var slot int
 	slots.mu.Lock()
 	disposition, err := prepared.admission.Resolve(ctx, func() store.ResumeDisposition {
@@ -128,7 +129,7 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 			return store.ResumeRefused
 		}
 		slot = free
-		slots.reserve(w.Issue, slot)
+		owner = slots.reserve(w.Issue, slot, w.ReopenCount, false)
 		return store.ResumeAccepted
 	})
 	slots.mu.Unlock()
@@ -136,7 +137,7 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 		go func() {
 			result := w.Run(ctx, slot, err != nil)
 			w.Release()
-			doneCh <- workerDone{slot: slot, issue: w.Issue, reopenCount: w.ReopenCount, result: result}
+			doneCh <- claimCompletion{owner: owner, result: result}
 		}()
 	}
 	if err != nil || disposition != store.ResumeAccepted {

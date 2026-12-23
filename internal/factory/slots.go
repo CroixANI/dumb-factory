@@ -2,20 +2,50 @@ package factory
 
 import "sync"
 
-type slotClaims struct {
-	mu     sync.Mutex
-	issues map[int]int
-	busy   []bool
-	idle   bool
+type claimOwner struct {
+	issue      int
+	runID      uint64
+	generation uint64
 }
 
-func (s *slotClaims) count() int {
+type issueClaim struct {
+	owner       claimOwner
+	slot        int
+	reopenCount int
+	public      bool
+}
+
+type slotClaims struct {
+	nextRunID uint64
+	mu        sync.Mutex
+	issues    map[int]issueClaim
+	busy      []bool
+	idle      bool
+}
+
+func newSlotClaims(slots int) *slotClaims {
+	return &slotClaims{issues: make(map[int]issueClaim), busy: make([]bool, slots+1)}
+}
+
+func (s *slotClaims) active() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return len(s.issues)
+	var count int
+	for _, occupied := range s.busy {
+		if occupied {
+			count++
+		}
+	}
+	return count
 }
 
-func (s *slotClaims) free() int { return len(s.busy) - 1 - s.count() }
+func (s *slotClaims) drained() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.issues) == 0
+}
+
+func (s *slotClaims) free() int { return len(s.busy) - 1 - s.active() }
 
 func (s *slotClaims) excluded() map[int]bool {
 	s.mu.Lock()
@@ -28,7 +58,7 @@ func (s *slotClaims) excluded() map[int]bool {
 }
 
 func (s *slotClaims) available(issue int) int {
-	if s.idle || s.issues[issue] != 0 {
+	if _, claimed := s.issues[issue]; s.idle || claimed {
 		return 0
 	}
 	for i := 1; i < len(s.busy); i++ {
@@ -39,16 +69,40 @@ func (s *slotClaims) available(issue int) int {
 	return 0
 }
 
-func (s *slotClaims) reserve(issue, slot int) {
-	s.issues[issue] = slot
+func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool) claimOwner {
+	s.nextRunID++
+	owner := claimOwner{issue: issue, runID: s.nextRunID}
+	s.issues[issue] = issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public}
 	s.busy[slot] = true
+	return owner
 }
 
-func (s *slotClaims) release(issue, slot int) {
+func (s *slotClaims) transferToPending(owner claimOwner) (claimOwner, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	delete(s.issues, issue)
-	s.busy[slot] = false
+	claim, ok := s.issues[owner.issue]
+	if !ok || claim.owner != owner || claim.slot == 0 {
+		return claimOwner{}, false
+	}
+	s.busy[claim.slot] = false
+	claim.slot = 0
+	claim.owner.generation++
+	s.issues[owner.issue] = claim
+	return claim.owner, true
+}
+
+func (s *slotClaims) retire(owner claimOwner) (issueClaim, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	claim, ok := s.issues[owner.issue]
+	if !ok || claim.owner != owner {
+		return issueClaim{}, false
+	}
+	if claim.slot != 0 {
+		s.busy[claim.slot] = false
+	}
+	delete(s.issues, owner.issue)
+	return claim, true
 }
 
 func (s *slotClaims) startIdle() bool {
