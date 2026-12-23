@@ -62,7 +62,7 @@ func TestCanceledConflictPreparation(t *testing.T) {
 }
 
 func TestPublishedConflictCleanup(t *testing.T) {
-	for _, kind := range []string{"commit", "untouched", "edited", "read failure", "startup"} {
+	for _, kind := range []string{"ignored output", "commit", "untouched", "edited", "read failure", "startup"} {
 		t.Run(kind, func(t *testing.T) {
 			f := gittest.NewTaskFixture(t)
 			gittest.Git(t, f.Dir, false, "checkout", "main")
@@ -99,6 +99,14 @@ func TestPublishedConflictCleanup(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch kind {
+			case "ignored output":
+				gittest.WriteFile(t, f.Dir, ".git/info/exclude", "dist/\n")
+				gittest.WriteFile(t, dir, "dist/output", "generated\n")
+				gittest.WriteFile(t, dir, f.Checklist, "resolved\n")
+				if _, err := merge.Commit(ctx); err != nil {
+					t.Fatal(err)
+				}
+				gittest.Git(t, dir, false, "remote", "set-url", "origin", f.Dir)
 			case "untouched":
 				if err := merge.AbortUntouched(); err != nil {
 					t.Fatal(err)
@@ -115,12 +123,24 @@ func TestPublishedConflictCleanup(t *testing.T) {
 			}
 			cleanupErr := m.CleanupNamed(name)
 			closeErr := m.Close()
-			if kind == "untouched" || kind == "startup" {
+			if kind == "untouched" || kind == "startup" || kind == "ignored output" {
 				if cleanupErr != nil || closeErr != nil {
 					t.Fatalf("cleanup: %v close: %v", cleanupErr, closeErr)
 				}
 				if _, err := os.Stat(dir); !os.IsNotExist(err) {
 					t.Fatalf("checkout remains: %v", err)
+				}
+				if kind == "ignored output" {
+					next := newTestManager(t, f.Dir)
+					if _, _, err := next.PrepareBranch(ctx, name, gittest.Branch); err != nil {
+						t.Fatal(err)
+					}
+					if err := next.CleanupNamed(name); err != nil {
+						t.Fatal(err)
+					}
+					if err := next.Close(); err != nil {
+						t.Fatal(err)
+					}
 				}
 				return
 			}

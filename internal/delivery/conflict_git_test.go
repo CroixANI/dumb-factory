@@ -422,7 +422,7 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 }
 
 func TestHostMergeRejectsUnexpectedEdits(t *testing.T) {
-	for _, kind := range []string{"index", "hidden edit", "tracked", "untracked", "merge head", "branch", "origin", "abort", "agent commit"} {
+	for _, kind := range []string{"index", "hidden edit", "tracked", "untracked", "merge head", "detached", "branch", "origin", "abort", "agent commit"} {
 		t.Run(kind, func(t *testing.T) {
 			branch := "feat/issue-70-x"
 			dir, head, _ := newAdjacentTaskRepo(t, branch)
@@ -437,6 +437,8 @@ func TestHostMergeRejectsUnexpectedEdits(t *testing.T) {
 					writeFixture(t, dir, "feature.txt", "unexpected")
 				case "untracked":
 					writeFixture(t, dir, "extra", "unexpected")
+				case "detached":
+					gitFixture(t, dir, "update-ref", "--no-deref", "HEAD", head)
 				case "merge head":
 					writeFixture(t, gitFixture(t, dir, "rev-parse", "--absolute-git-dir"), "MERGE_HEAD", head+"\n")
 				case "branch":

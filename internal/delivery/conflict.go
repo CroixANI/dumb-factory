@@ -335,7 +335,7 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	ready := false
 	defer func() {
 		if !ready {
-			_ = merge.AbortUntouched()
+			r.abortUntouched(logger, merge)
 		}
 	}()
 	if resp == nil {
@@ -451,12 +451,18 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 	return gateRepaired
 }
 
+func (r *conflictRepairer) abortUntouched(logger *slog.Logger, merge conflictMerge) {
+	if err := merge.AbortUntouched(); err != nil {
+		logger.Warn("could not safely abort conflict merge", "worktree", r.workDir, "err", err)
+	}
+}
+
 func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, conflictMerge, gateResult) {
 	var merge conflictMerge
 	handedOff := false
 	defer func() {
 		if merge != nil && !handedOff {
-			_ = merge.AbortUntouched()
+			r.abortUntouched(logger, merge)
 		}
 	}()
 	attemptPrompt := prompt

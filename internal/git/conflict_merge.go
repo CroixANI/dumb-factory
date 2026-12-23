@@ -12,6 +12,7 @@ import (
 )
 
 type ConflictMerge struct {
+	ownedSession                               *EditSession
 	manager                                    *WorktreeManager
 	dir, private, repo, branch, trailer, index string
 	check                                      MergeCheck
@@ -54,7 +55,8 @@ func (m *WorktreeManager) BeginConflict(ctx context.Context, dir, repo, branch, 
 		if m.editDirs == nil {
 			m.editDirs = make(map[string]*EditSession)
 		}
-		m.editDirs[dir] = &EditSession{manager: m, dir: dir, private: private, checkout: co, strict: true}
+		s.ownedSession = &EditSession{manager: m, dir: dir, private: private, checkout: co, strict: true}
+		m.editDirs[dir] = s.ownedSession
 	}
 	_, mergeErr := m.runGit(ctx, dir, "-c", "rerere.enabled=false", "merge", "--no-autostash", "--no-ff", "--no-commit", mc.BaseSHA)
 
@@ -172,6 +174,10 @@ func (s *ConflictMerge) verifyState(ctx context.Context) error {
 	}
 	run := func(args ...string) (string, error) { return s.manager.runGit(ctx, s.dir, args...) }
 	ref, err := run("symbolic-ref", "--quiet", "HEAD")
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 {
+		return fmt.Errorf("%w: detached merge HEAD", ErrUnsafeResolution)
+	}
 	if err != nil {
 		return err
 	}
@@ -279,6 +285,9 @@ func (s *ConflictMerge) Commit(ctx context.Context) (string, error) {
 	}
 	if actual != strings.Join([]string{tree, s.check.HeadSHA, s.check.BaseSHA}, " ") {
 		return "", fmt.Errorf("%w: unexpected merge tree or parents", ErrUnsafeResolution)
+	}
+	if s.ownedSession != nil && m.editDirs[s.dir] == s.ownedSession {
+		s.ownedSession.strict = false
 	}
 	return co.HeadSHA, nil
 }
