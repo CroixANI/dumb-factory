@@ -64,9 +64,16 @@ func (e *repairEnv) snapshot(_ context.Context, _, url string) (github.PRSnapsho
 	return s, nil
 }
 
+func (e *repairEnv) Validate(context.Context) error { return nil }
+
+func (e *repairEnv) Commit(context.Context) (string, error) {
+	return e.head, nil
+}
+
 func (e *repairEnv) repairer(prURL string) *conflictRepairer {
 	r := &conflictRepairer{
 		prRepairState:  &prRepairState{},
+		beginMerge:     func(context.Context, string, git.MergeCheck) (conflictMerge, error) { return e, nil },
 		repo:           "o/r",
 		workDir:        "/w",
 		branch:         "feat/issue-7-x",
@@ -176,7 +183,7 @@ func TestRepairerRoutesConflictToCoderAndPushes(t *testing.T) {
 	}
 	p := e.coderPrompts[0]
 	for _, s := range []string{"WORKFLOW PROMPT", "Merge conflict repair (attempt 1/3)", "issue #7: Do X",
-		"git merge --no-ff --no-edit " + testBaseSHA, "keep every completion", "Do NOT push", "pull/9", "AGENTS.md"} {
+		"host started the merge of `" + testBaseSHA, "keep every completion", "Do NOT push", "pull/9", "AGENTS.md"} {
 		if !strings.Contains(p, s) {
 			t.Errorf("conflict prompt missing %q", s)
 		}

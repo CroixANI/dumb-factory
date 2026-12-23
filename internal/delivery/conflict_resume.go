@@ -510,6 +510,7 @@ func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string
 			r := newHostRepairer(wm, cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
 				return gate.gateCoder(w.newCoder(fmt.Sprintf("conflict-%s-%d", strings.ReplaceAll(branch, "/", "-"), attempt), logger), roleConflict)
 			})
+			r.provider = cfg.Coder.ResolvedCoder().Provider
 			r.newCICoder = w.ciCoder(logger)
 			r.prURL = prURL
 			return r.resumeAfterPause(gate, nil)

@@ -319,6 +319,7 @@ func (w *issueWorker) newRepairer(issue *github.Issue, workflowPrompt, dir, bran
 	r := newHostRepairer(w.wm, w.cfg.Repo, dir, branch, subject, workflowPrompt, logger, func(attempt int) runner.Coder {
 		return w.gate.gateCoder(w.newCoder(fmt.Sprintf("issue-%d-conflict-%d", issue.Number, attempt), logger), roleConflict)
 	})
+	r.provider = w.cfg.Coder.ResolvedCoder().Provider
 	r.newCICoder = w.ciCoder(logger)
 	var revalidate func(ctx context.Context) error
 	if w.revalidate != nil {

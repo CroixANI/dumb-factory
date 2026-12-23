@@ -153,34 +153,13 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 	if err = s.verifyBase(ctx); err != nil {
 		return err
 	}
-	var trailer string
-	switch s.provider {
-	case config.ProviderCodex:
-		trailer = "Co-Authored-By: Codex <noreply@openai.com>"
-	case config.ProviderClaude:
-		trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
-	case config.ProviderAntigravity:
-		trailer = "Co-Authored-By: Antigravity <noreply@google.com>"
-	default:
-		return errors.New("unknown edit provider")
+	trailer, err := providerTrailer(s.provider)
+	if err != nil {
+		return err
 	}
-	if len(files) == 0 || len(files) > 512 {
-		return errors.New("invalid edit file count")
-	}
-	wanted := make(map[string]bool, len(files))
-	for _, name := range files {
-		if !fs.ValidPath(name) || name == "." || strings.TrimSpace(name) != name || strings.ContainsAny(name, "\\\r\n\x00") || !filepath.IsLocal(name) || wanted[name] {
-			return errors.New("invalid edit path")
-		}
-		for _, part := range strings.Split(name, "/") {
-			if ProtectedEditComponent(part) {
-				return errors.New("protected edit path")
-			}
-		}
-		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) && (err != nil || !info.Mode().IsRegular()) {
-			return errors.New("expected regular file or deletion")
-		}
-		wanted[name] = true
+	wanted, err := editPaths(dir, files)
+	if err != nil {
+		return err
 	}
 	paths, err := run("ls-files", "-z", "--modified", "--others", "--exclude-standard", "--deduplicate")
 	if err != nil {
@@ -214,6 +193,43 @@ func (s *EditSession) commit(ctx context.Context, files []string, title string) 
 		s.committed = after.HeadSHA
 	}
 	return err
+}
+
+func providerTrailer(provider string) (string, error) {
+	var trailer string
+	switch provider {
+	case config.ProviderCodex:
+		trailer = "Co-Authored-By: Codex <noreply@openai.com>"
+	case config.ProviderClaude:
+		trailer = "Co-Authored-By: Claude <noreply@anthropic.com>"
+	case config.ProviderAntigravity:
+		trailer = "Co-Authored-By: Antigravity <noreply@google.com>"
+	default:
+		return "", errors.New("unknown edit provider")
+	}
+	return trailer, nil
+}
+
+func editPaths(dir string, files []string) (map[string]bool, error) {
+	if len(files) == 0 || len(files) > 512 {
+		return nil, errors.New("invalid edit file count")
+	}
+	wanted := make(map[string]bool, len(files))
+	for _, name := range files {
+		if !fs.ValidPath(name) || name == "." || strings.TrimSpace(name) != name || strings.ContainsAny(name, "\\\r\n\x00") || !filepath.IsLocal(name) || wanted[name] {
+			return nil, errors.New("invalid edit path")
+		}
+		for _, part := range strings.Split(name, "/") {
+			if ProtectedEditComponent(part) {
+				return nil, errors.New("protected edit path")
+			}
+		}
+		if info, err := os.Lstat(filepath.Join(dir, name)); !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTDIR) && (err != nil || !info.Mode().IsRegular()) {
+			return nil, errors.New("expected regular file or deletion")
+		}
+		wanted[name] = true
+	}
+	return wanted, nil
 }
 
 func ProtectedEditComponent(part string) bool {

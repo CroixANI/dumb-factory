@@ -274,19 +274,16 @@ func repairAgent(c testcmd.Command) int {
 		return 0
 	}
 
-	if exec.Command(gitPath, "merge", "--no-ff", "--no-edit", "origin/main").Run() == nil {
+	if exec.Command(gitPath, "rev-parse", "--verify", "MERGE_HEAD").Run() != nil {
 		return 1
 	}
-	files := []string{"add", "shared.txt"}
 	if matrix {
 		testcmd.Write("shared.txt", "resolved\n")
 	} else {
 		testcmd.Write("shared.txt", "feature\n")
 		testcmd.Write(fixtureTasks, fixtureTaskList("3.5", "3.6"))
-		files = append(files, fixtureTasks)
 	}
-	testcmd.Must(exec.Command(gitPath, files...).Run())
-	testcmd.Must(exec.Command(gitPath, "commit", "-q", "--no-edit").Run())
+
 	fmt.Printf(`{"type":"result","subtype":"success","structured_output":{"status":"success","prUrl":null,"branch":%q,"summary":"ok"}}`+"\n", branch)
 	return 0
 }

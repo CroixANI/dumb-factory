@@ -238,7 +238,9 @@ The mailbox shares the scheduler's slot and issue registry and delivery's PR reg
 
 The host refreshes `origin/main` and tests the pinned base and head with `git merge-tree --write-tree`. A confirmed conflict can start a coder repair. An inconclusive merge check gets bounded retries. A branch that is only behind main can pass the gate.
 
-The coder merges the verified base into the same branch and runs the repository checks. The host verifies a clean checkout and a new head descending from both inputs. It checks for conflict markers and preserved OpenSpec task completions. A non-force push sends the verified commit. Publication, review and monitoring share one budget of three logical repairs per PR per factory process. Quota waits preserve the interrupted repair's place in that budget.
+The host starts a non-committing merge of the pinned base SHA in the registered worktree. It records the index, including cleanly merged entries, and derives the allowed paths from unmerged entries. The coder resolves only those files and runs repository checks. Git metadata can remain read-only for the coder.
+
+Before resuming after a quota pause and before staging, the host rechecks worktree registration, origin, branch, HEAD, MERGE_HEAD, index and edit scope. It stages only the conflict paths and creates the merge commit with the configured provider's trailer. It verifies a clean checkout, the staged tree and exactly two parents in order (previous head, pinned base). It checks for conflict markers and preserved OpenSpec task completions. A non-force push sends the verified commit. Publication, review and monitoring share one budget of three logical repairs per PR per factory process. Quota waits preserve the interrupted repair's place in that budget.
 
 While a PR is open, the monitor checks its identity, head, state, labels and mergeability. With review configured, a verified conflict on an eligible Ready issue PR returns the PR to Draft for repair and re-review. Eligible archive PRs use the same conflict gate and monitor. Idle reconciliation can repair eligible Ready factory PRs that have no active owner.
 

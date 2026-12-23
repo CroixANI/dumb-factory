@@ -76,7 +76,15 @@ func writeFixture(t *testing.T, dir, rel, content string) {
 	}
 }
 
-func newAdjacentTaskRepo(t *testing.T, branch string) (dir, head, main string) {
+func newAdjacentTaskRepo(t *testing.T, branch string) (string, string, string) {
+	root, head, main := newTaskRoot(t, branch)
+	gitFixture(t, root, "checkout", "-q", "--detach")
+	dir := t.TempDir()
+	gitFixture(t, root, "worktree", "add", "-q", dir, branch)
+	return dir, head, main
+}
+
+func newTaskRoot(t *testing.T, branch string) (dir, head, main string) {
 	t.Helper()
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git binary not available")
@@ -117,21 +125,30 @@ type mergingCoder struct {
 	branch   string
 	resolved string
 	prompts  []string
+	tamper   func(string)
 }
 
 func (c *mergingCoder) Run(_ context.Context, prompt, dir string) (*runner.CoderResult, error) {
 	c.prompts = append(c.prompts, prompt)
-	if _, err := gitFixtureErr(dir, "merge", "--no-ff", "--no-edit", "origin/main"); err == nil {
-		c.t.Fatal("expected a merge conflict")
+	if got := gitFixture(c.t, dir, "rev-parse", "MERGE_HEAD"); got != gitFixture(c.t, dir, "rev-parse", "origin/main") {
+		c.t.Fatal("missing host merge")
 	}
 	writeFixture(c.t, dir, fixtureTasks, c.resolved)
-	gitFixture(c.t, dir, "add", "-A")
-	gitFixture(c.t, dir, "commit", "-q", "--no-edit")
+	if c.tamper != nil {
+		c.tamper(dir)
+	}
+
 	return &runner.CoderResult{Status: "success", Branch: strPtr(c.branch), Summary: "merged main"}, nil
 }
 
 func realRepairer(t *testing.T, dir, branch, prURL string, coder runner.Coder, pushes *[]string) *conflictRepairer {
-	r := newHostRepairer(nil, "o/r", dir, branch, "test", "", discardLogger(), func(int) runner.Coder { return coder })
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	wm, err := git.NewWorktreeManager(dir, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := newHostRepairer(wm, "o/r", dir, branch, "test", "", discardLogger(), func(int) runner.Coder { return coder })
+	r.provider = "codex"
 	r.prURL = prURL
 	r.refreshMain = func(ctx context.Context) (string, error) {
 		return git.NewChecker(nil).ResolveCommit(ctx, dir, gittest.OriginMainRef)
@@ -167,6 +184,12 @@ func TestAdjacentTaskConflictIssuePRRepaired(t *testing.T) {
 		t.Fatalf("coder runs=%d pushes=%v", len(coder.prompts), pushes)
 	}
 	newHead := gitFixture(t, dir, "rev-parse", "HEAD")
+	if parents := gitFixture(t, dir, "show", "-s", "--format=%P", newHead); parents != head+" "+main {
+		t.Fatalf("parents = %s", parents)
+	}
+	if msg := gitFixture(t, dir, "show", "-s", "--format=%B", newHead); !strings.Contains(msg, "Co-Authored-By: Codex") {
+		t.Fatal(msg)
+	}
 	if newHead == head {
 		t.Fatal("head did not change")
 	}
@@ -252,7 +275,7 @@ func TestPublicationAndMergeWaitShareRepairBudget(t *testing.T) {
 
 func newRepairHandoffRepo(t *testing.T, branch string) (string, *git.WorktreeManager, string) {
 	t.Helper()
-	dir, _, _ := newAdjacentTaskRepo(t, "fixture/feature")
+	dir, _, _ := newTaskRoot(t, "fixture/feature")
 	writeFixture(t, dir, "shared.txt", "feature\n")
 	gitFixture(t, dir, "add", "shared.txt")
 	gitFixture(t, dir, "commit", "-qm", "feature side")
@@ -395,5 +418,47 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) || !strings.HasPrefix(err.Error(), "git fetch origin main: ") {
 		t.Fatalf("err = %v, want a strict git fetch origin main failure", err)
+	}
+}
+
+func TestHostMergeRejectsUnexpectedEdits(t *testing.T) {
+	for _, kind := range []string{"index", "hidden edit", "tracked", "untracked", "merge head", "branch", "origin", "abort", "agent commit"} {
+		t.Run(kind, func(t *testing.T) {
+			branch := "feat/issue-70-x"
+			dir, head, _ := newAdjacentTaskRepo(t, branch)
+			coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6"), tamper: func(dir string) {
+				switch kind {
+				case "index":
+					gitFixture(t, dir, "add", fixtureTasks)
+				case "hidden edit":
+					gitFixture(t, dir, "update-index", "--assume-unchanged", "feature.txt")
+					writeFixture(t, dir, "feature.txt", "unexpected")
+				case "tracked":
+					writeFixture(t, dir, "feature.txt", "unexpected")
+				case "untracked":
+					writeFixture(t, dir, "extra", "unexpected")
+				case "merge head":
+					writeFixture(t, gitFixture(t, dir, "rev-parse", "--absolute-git-dir"), "MERGE_HEAD", head+"\n")
+				case "branch":
+					gitFixture(t, dir, "branch", "other")
+					gitFixture(t, dir, "symbolic-ref", "HEAD", "refs/heads/other")
+				case "origin":
+					gitFixture(t, dir, "remote", "set-url", "origin", "https://github.com/o/other.git")
+				case "abort":
+					gitFixture(t, dir, "merge", "--abort")
+				case "agent commit":
+					gitFixture(t, dir, "add", fixtureTasks)
+					gitFixture(t, dir, "commit", "--no-edit")
+				}
+			}}
+			var pushes []string
+			r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
+			if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe || len(pushes) != 0 || len(coder.prompts) != 1 {
+				t.Fatalf("gate=%v failure=%s pushes=%v", got, r.failure, pushes)
+			}
+			if kind != "agent commit" && gitFixture(t, dir, "rev-parse", "HEAD") != head {
+				t.Fatal("unexpected host commit")
+			}
+		})
 	}
 }

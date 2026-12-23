@@ -10,10 +10,9 @@ Branch `topic` (head `head`) conflicts with `origin/main` at `base`. It is publi
 
 **Instructions (override the branch, staging, commit and files instructions above for this merge only):**
 
-- Stay on branch `topic`. Do NOT create, switch, reset, rebase or amend; do NOT rewrite history.
-- Integrate main locally with a merge commit: `git merge --no-ff --no-edit base`. Do NOT run `git fetch`.
+- The host started the merge of `base` on `topic`. Edit only files listed as unmerged by `git diff --name-only --diff-filter=U`. Leave the index and Git metadata untouched.
+- Do NOT push, open a PR, fetch, merge, abort, stage, commit, switch branches or change refs. The host stages, commits and verifies the resolution.
 - Resolve every conflict so that both sides' independent changes survive. For example, when both sides mark different OpenSpec tasks complete (`- [x]`), keep every completion.
-- If a correct resolution needs human judgment, run `git merge --abort` and return `"status": "failed"` with the reason.
+- If a correct resolution needs human judgment, leave the merge in place and return "status": "failed" with the reason.
 - Re-run every check required by the target repository's `AGENTS.md` and workflow. Fix failures caused by your changes and re-run the checks. If a required check still cannot run or pass, return failed and identify the check.
-- Commit the merge on the same branch with a Co-Authored-By trailer identifying your provider and leave a clean working tree. Do NOT push or open a PR; the host verifies and pushes.
 - Return the structured JSON response with `"branch": "topic"` and `"prUrl": null`.

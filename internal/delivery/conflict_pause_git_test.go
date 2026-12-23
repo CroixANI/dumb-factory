@@ -2,6 +2,8 @@ package delivery
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -22,17 +24,21 @@ type pausingMergeCoder struct {
 func (c *pausingMergeCoder) Run(_ context.Context, prompt, dir string) (*runner.CoderResult, error) {
 	c.prompts = append(c.prompts, prompt)
 	if len(c.prompts) == 1 {
-		if _, err := gitFixtureErr(dir, "merge", "--no-ff", "--no-edit", "origin/main"); err == nil {
-			c.t.Fatal("expected a merge conflict")
+		if got := gitFixture(c.t, dir, "rev-parse", "MERGE_HEAD"); got != gitFixture(c.t, dir, "rev-parse", "origin/main") {
+			c.t.Fatal("missing host merge")
 		}
+		writeFixture(c.t, dir, fixtureTasks, "partial resolution\n")
 		return nil, quotaErr(time.Time{})
 	}
 	_, err := gitFixtureErr(dir, "rev-parse", "-q", "--verify", "MERGE_HEAD")
 	c.mergeInProgress = err == nil
+	partial, err := os.ReadFile(filepath.Join(dir, fixtureTasks))
+	if err != nil || string(partial) != "partial resolution\n" {
+		c.t.Fatal("lost partial resolution")
+	}
 	c.conflictKept = strings.Contains(gitFixture(c.t, dir, "diff", "--name-only", "--diff-filter=U"), fixtureTasks)
 	writeFixture(c.t, dir, fixtureTasks, c.resolved)
-	gitFixture(c.t, dir, "add", "-A")
-	gitFixture(c.t, dir, "commit", "-q", "--no-edit")
+
 	return &runner.CoderResult{Status: "success", Branch: strPtr(c.branch), Summary: "merged main"}, nil
 }
 

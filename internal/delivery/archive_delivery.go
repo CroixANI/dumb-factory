@@ -252,6 +252,7 @@ func (a *archiveRunner) publishArchive(ctx context.Context, logger *slog.Logger,
 		func(attempt int) runner.Coder {
 			return a.gate.gateCoder(a.newCoder(fmt.Sprintf("%s-conflict-%d", name, attempt), logger), roleConflict)
 		}).resumeAfterPause(a.gate, archiveRepairRevalidator(resume))
+	repairer.provider = coder.EffectiveProvider()
 	var supplied github.ArchivePR
 	if suppliedPR != nil {
 		supplied = github.ArchivePR{

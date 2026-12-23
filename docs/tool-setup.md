@@ -228,7 +228,7 @@ Claude, Antigravity and Codex edit the branch prepared by the factory. The obsol
 
 Submit between 1 and 512 distinct repository-relative paths with forward slashes. List regular files and deletions only. The host rejects symlinks, Git metadata, `.ssh`, names starting with `.env` (including `.env.example`), and `.pem` or `.key` files. Keep Git hooks outside the editable checkout. The host refuses an in-tree hooks directory before dispatch and staging. Repositories using in-tree hooks such as Husky need an external trusted hooks directory. External hooks must also treat checkout content as untrusted.
 
-The host creates issue and archive branches and reuses the current branch for review and CI fixes. It checks checkout identity, HEAD, the index and the exact changed paths before committing. Codex retains its workspace-write sandbox. Conflict repair still requires a local merge by the coder.
+The host creates issue and archive branches and reuses the current branch for review and CI fixes. It checks checkout identity, HEAD, the index and the exact changed paths before committing. Codex retains its workspace-write sandbox. For conflict repair the host starts the merge, stages the resolved paths and commits. The coder needs write access only to the conflicted files. Do not grant extra access to linked worktree Git metadata.
 
 Set `hold_failed_issues` to true to hold failed issues until restart. The hold applies to failed issue workers in continuous mode, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. Review retained work before restarting. The hold is local to this process and changes no GitHub labels.
 
@@ -265,7 +265,7 @@ For this repository, live dashboard tests probe loopback independently. Outside 
   ```
 - **Coder settings:** New issue and archive PRs also show the model and effort passed to the coder CLI, for example `model:sonnet` and `effort:high`. Aliases stay as supplied. The host skips CLI defaults and unsupported options. Values must start with an ASCII letter or digit and use only ASCII letters, digits or `._:/+-`. The complete label must fit in 50 characters. Each label is applied independently using the same metadata safeguards as the provider label.
 - **Label names:** `agent:<provider>` is a PR label for the coder; the reviewer is named in review comments instead. `agent:ready` is mandatory for public and internal issues, optional for private ones. A manual `needs-human-review` hold is preserved. Remove `automation-stopped` only after resolving the reported cause.
-- **Trailers:** the host selects the co-author from the effective provider. For conflict merges the coder supplies the trailer. GitHub displays an avatar only for a recognized email.
+- **Trailers:** the host selects the co-author from the effective provider. This includes conflict merges. GitHub displays an avatar only for a recognized email.
 
 > You can maintain separate configs for different repositories and select one via `--config /path/to/config.json`.
 

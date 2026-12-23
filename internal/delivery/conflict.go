@@ -67,6 +67,11 @@ func (g gateResult) String() string {
 	return fmt.Sprintf("gateResult(%d)", int(g))
 }
 
+type conflictMerge interface {
+	Validate(context.Context) error
+	Commit(context.Context) (string, error)
+}
+
 type conflictRepairer struct {
 	newCICoder func(int) runner.Coder
 	*prRepairState
@@ -93,6 +98,7 @@ type conflictRepairer struct {
 	deferPush          bool
 	onPush             repairPushHook
 
+	beginMerge       func(context.Context, string, git.MergeCheck) (conflictMerge, error)
 	refreshMain      func(ctx context.Context) (string, error)
 	check            func(ctx context.Context, workDir, base, headRef string) (git.MergeCheck, error)
 	verifyCheckout   func(ctx context.Context, workDir, repo, branch string) (git.VerifiedCheckout, error)
@@ -320,7 +326,11 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	logger := r.log().With("repair_attempt", attempt, "max_repairs", r.budget())
 	prompt := buildConflictPrompt(r.workflowPrompt, r.subject, r.branch, r.prURL, mc, attempt, r.budget())
 	logger.Info("running coder to integrate origin/main", "branch", r.branch, "base", mc.BaseSHA)
-	resp, res := r.runCoder(ctx, logger, mc, prompt, attempt)
+	merge, err := r.beginMerge(ctx, r.provider, mc)
+	if err != nil {
+		return r.mergeFailure(ctx, err)
+	}
+	resp, res := r.runCoder(ctx, logger, mc, prompt, attempt, merge)
 	if res != gateRepaired {
 		return res
 	}
@@ -336,8 +346,15 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	if ctx.Err() != nil {
 		return gateCanceled
 	}
-	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
+	if deref(resp.Branch) != r.branch || resp.PRUrl != nil {
+		return r.fail(conflictUnsafe)
+	}
+	committed, err := merge.Commit(ctx)
 	if err != nil {
+		return r.mergeFailure(ctx, err)
+	}
+	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
+	if err != nil || co.HeadSHA != committed {
 		if ctx.Err() != nil {
 			return gateCanceled
 		}
@@ -369,6 +386,14 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 		return gateRepaired
 	}
 	return r.pushResolution(ctx, logger, mc.HeadSHA, co.HeadSHA)
+}
+
+func (r *conflictRepairer) mergeFailure(ctx context.Context, err error) gateResult {
+	if ctx.Err() != nil {
+		return gateCanceled
+	}
+	r.log().Error("refusing local conflict merge", "err", err)
+	return r.fail(conflictUnsafe)
 }
 
 type repairPushHook func(ctx context.Context, previous, head string) func(ctx context.Context, pushed string, err error)
@@ -412,7 +437,7 @@ func (r *conflictRepairer) publish(ctx context.Context, head string) gateResult 
 	return gateRepaired
 }
 
-func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int) (*runner.CoderResult, gateResult) {
+func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc git.MergeCheck, prompt string, repairAttempt int, merge conflictMerge) (*runner.CoderResult, gateResult) {
 	attemptPrompt := prompt
 	resumed := false
 	for attempt := 1; ; attempt++ {
@@ -446,6 +471,9 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		if res := r.revalidateAfterPause(ctx, logger, mc); res != gateClean {
 			return nil, res
+		}
+		if err := merge.Validate(ctx); err != nil {
+			return nil, r.mergeFailure(ctx, err)
 		}
 		resumed = resumed || interrupted
 		r.deferPush = true
@@ -559,6 +587,9 @@ func newHostRepairer(wm *git.WorktreeManager, repo, workDir, branch, subject, wo
 		subject:        subject,
 		workflowPrompt: workflowPrompt,
 		logger:         logger,
+		beginMerge: func(ctx context.Context, provider string, mc git.MergeCheck) (conflictMerge, error) {
+			return wm.BeginConflict(ctx, workDir, repo, branch, provider, mc)
+		},
 		refreshMain: func(ctx context.Context) (string, error) {
 			return wm.RefreshMain(ctx, workDir, logger)
 		},

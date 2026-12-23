@@ -33,7 +33,11 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 
 #### Scenario: Conflict merge
 - **WHEN** the coder repairs a Git merge conflict
-- **THEN** the existing two-parent merge verification applies instead of the edit handoff
+- **THEN** the host SHALL start a non-committing merge of the verified base SHA in the registered worktree and record the index and unmerged paths
+- **AND** the coder SHALL resolve only those files and run required checks without writing Git metadata or requesting broader permissions
+- **AND** the host SHALL reject changes to registration, origin, branch, HEAD, MERGE_HEAD, index or files outside the allowed set before staging or continuing after a quota pause
+- **AND** after a successful result for the same branch with a null PR URL, the host SHALL stage only the conflict paths, commit with provider attribution and verify the resulting tree and exactly two ordered parents (original head and pinned base)
+- **AND** issue delivery, archive delivery and published PR recovery SHALL retain their resolution checks, quota budget and guarded publication rules
 
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name
