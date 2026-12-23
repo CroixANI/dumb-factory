@@ -24,6 +24,64 @@ func (m *testReadyMonitor) Repair(ctx context.Context, slot int, request readypr
 }
 func (m *testReadyMonitor) Finish(outcome readypr.Outcome) { m.finish(outcome) }
 
+func TestReadyResult(t *testing.T) {
+	for _, tc := range []struct {
+		outcome readypr.Outcome
+		want    WorkResult
+	}{
+		{readypr.Merged, WorkMerged},
+		{readypr.Closed, WorkFailed},
+		{readypr.Canceled, WorkCanceled},
+		{readypr.HandedOff, WorkHandoff},
+		{readypr.Escalated, WorkEscalated},
+	} {
+		t.Run(string(tc.outcome), func(t *testing.T) {
+			if got := readyResult(tc.outcome); got != tc.want {
+				t.Fatalf("got %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRepairQuarantineKeepsSlotOccupied(t *testing.T) {
+	ctx := context.Background()
+	run := poolRun{claims: newSlotClaims(1)}
+	var stopped error
+	run.claims.stopDispatch = func(err error) { stopped = err }
+	pr := readypr.Identify("o/r", 9)
+	owner := run.claims.reserve(7, 1, 0, false, pr)
+	retained := errors.New("retained checkout")
+	monitor := &testReadyMonitor{
+		observe: func(context.Context) readypr.Observation {
+			return readypr.Observation{Repair: readypr.Repair{Head: "current", Conflict: true}}
+		},
+		repair: func(ctx context.Context, _ int, _ readypr.Repair) readypr.Outcome {
+			if h := readypr.FromContext(ctx); h != nil && h.Quarantine != nil {
+				h.Quarantine(retained)
+			}
+			return readypr.Escalated
+		},
+		finish: func(readypr.Outcome) {},
+	}
+	p := Pool{}
+	logger := discardLogger()
+	p.finish(&run, claimCompletion{pr: pr, owner: owner, monitor: monitor}, logger, time.Now)
+	run.watchers.poll(ctx, logger, time.Now)
+	done := make(chan claimCompletion, 1)
+	if !p.admitRepair(ctx, &run, logger, time.Now, done) {
+		t.Fatal("repair was not admitted")
+	}
+	event := <-done
+	claim := run.claims.issues[owner.issue]
+	if !claim.quarantined || claim.owner != event.owner || !errors.Is(stopped, retained) {
+		t.Fatalf("repair claim %+v, dispatch stopped with %v", claim, stopped)
+	}
+	p.finish(&run, event, logger, time.Now)
+	if run.claims.free() != 0 {
+		t.Fatal("retiring the claim freed the quarantined slot")
+	}
+}
+
 func TestWatcherRotationAndDeadlines(t *testing.T) {
 	var w readyWatchers
 	var reads []int

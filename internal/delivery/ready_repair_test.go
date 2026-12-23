@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/runner"
@@ -55,6 +56,32 @@ func (f *readyRepairFixture) repair(req readypr.Repair) readypr.Outcome {
 	outcome := f.pending.Repair(context.Background(), 2, req)
 	f.assertGone(f.wm.NamedWorktreePath("repair-pr-116"))
 	return outcome
+}
+
+func TestReadyRepairQuarantinesRetainedCheckout(t *testing.T) {
+	f := newReadyRepairFixture(t)
+	dir := f.wm.NamedWorktreePath("repair-pr-116")
+	f.snapshot.Mergeable = "CONFLICTING"
+	f.pending.observer.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
+		s := f.snapshot
+		if testcmd.Exists(dir) {
+			writeFixture(t, dir, "unpublished.txt", "keep for recovery")
+			s.Mergeable = "MERGEABLE"
+		}
+		return s, nil
+	}
+	var quarantines []error
+	ctx := readypr.WithHandoff(context.Background(), &readypr.Handoff{Quarantine: func(err error) {
+		quarantines = append(quarantines, err)
+	}})
+	f.pending.repair = f.worker.run
+	got := f.pending.Repair(ctx, 2, readypr.Repair{Head: f.head, Conflict: true})
+	if got != readypr.Escalated || len(quarantines) != 1 || !errors.Is(quarantines[0], git.ErrWorktreeRetained) {
+		t.Fatalf("outcome %s, quarantine calls %v", got, quarantines)
+	}
+	if got := testcmd.Read(filepath.Join(dir, "unpublished.txt")); got != "keep for recovery" {
+		t.Fatalf("retained file = %q", got)
+	}
 }
 
 func TestReadyRepairRevalidatesInsideCheckout(t *testing.T) {
@@ -126,6 +153,16 @@ func (f *readyRepairFixture) conflict(t *testing.T) {
 	f.snapshot.Mergeable = "CONFLICTING"
 }
 
+func recordReadyReportWrites(t *testing.T) string {
+	t.Helper()
+	bin := t.TempDir()
+	testcmd.Install(t, filepath.Join(bin, "gh"), "conflict-report-gh")
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	writes := filepath.Join(bin, "writes")
+	t.Setenv("FACTORY_REPORT_WRITES", writes)
+	return writes
+}
+
 func TestReadyConflictAtLimitEscalatesBeforeDraft(t *testing.T) {
 	f := newReadyRepairFixture(t)
 	f.conflict(t)
@@ -135,18 +172,15 @@ func TestReadyConflictAtLimitEscalatesBeforeDraft(t *testing.T) {
 		t.Fatal("returned exhausted branch to Draft")
 		return nil
 	}
-	bin := t.TempDir()
-	testcmd.Install(t, filepath.Join(bin, "gh"), "conflict-report-gh")
-	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	writes := filepath.Join(bin, "writes")
-	t.Setenv("FACTORY_REPORT_WRITES", writes)
+	writes := recordReadyReportWrites(t)
 	if got := f.repair(readypr.Repair{Head: f.head, Conflict: true}); got != readypr.Escalated || state.repairs != maxConflictRepairs || testcmd.Read(writes) != "comment\nlabel\n" {
 		t.Fatalf("outcome %s, state %+v", got, state)
 	}
 	f.assertNothingPublished()
 }
 
-func TestReadyConflictReviewsRepairedHead(t *testing.T) {
+func newRepairableReadyConflict(t *testing.T) *readyRepairFixture {
+	t.Helper()
 	f := newReadyRepairFixture(t)
 	f.conflict(t)
 	state := f.pending.observer.state
@@ -173,6 +207,12 @@ func TestReadyConflictReviewsRepairedHead(t *testing.T) {
 		writeFixture(t, dir, fixtureTasks, "- [x] 1.1 Done\n- [x] 1.2 Open\n")
 		return fixSuccess()
 	})
+	return f
+}
+
+func TestReadyConflictReviewsRepairedHead(t *testing.T) {
+	f := newRepairableReadyConflict(t)
+	state := f.pending.observer.state
 	var approved string
 	newLoop := f.worker.newReviewLoop
 	f.worker.newReviewLoop = func(issue *github.Issue, prompt, dir, branch, url string, l *slog.Logger) *reviewLoop {
@@ -197,6 +237,30 @@ func TestReadyConflictReviewsRepairedHead(t *testing.T) {
 	}
 	if got := f.repair(readypr.Repair{Head: f.head, Conflict: true}); got != "" || approved == "" || approved != state.expectedHead || f.snapshot.IsDraft || state.repairs != maxConflictRepairs {
 		t.Fatalf("outcome %s, approved %s, state %+v, Draft %v", got, approved, state, f.snapshot.IsDraft)
+	}
+}
+
+func TestReadyConflictHandsOffAfterReviewExhaustion(t *testing.T) {
+	f := newRepairableReadyConflict(t)
+	f.step.Config.Reviewer.MaxRounds = 1
+	writes := recordReadyReportWrites(t)
+	reviewer := &fakeReviewer{results: []*runner.ReviewResult{requestChanges()}}
+	gh := &fakeGH{}
+	newLoop := f.worker.newReviewLoop
+	f.worker.newReviewLoop = func(issue *github.Issue, prompt, dir, branch, url string, l *slog.Logger) *reviewLoop {
+		loop := newLoop(issue, prompt, dir, branch, url, l)
+		loop.newReviewer = func(int) runner.Reviewer { return reviewer }
+		loop.comment = gh.comment
+		return loop
+	}
+	if got := f.repair(readypr.Repair{Head: f.head, Conflict: true}); got != readypr.HandedOff {
+		t.Fatalf("outcome %s, want handoff", got)
+	}
+	if len(gh.comments) != 2 || !strings.Contains(gh.comments[0], reviewer.results[0].Summary) || gh.comments[1] != escalationNote(1, 1, roundsExhausted) {
+		t.Fatalf("expected the review and one escalation report, got %q", gh.comments)
+	}
+	if got := testcmd.Read(writes); got != "label\n" {
+		t.Fatalf("expected only the escalation label after reporting, got %q", got)
 	}
 }
 

@@ -23,6 +23,40 @@ func unexpectedReadyRepair(t *testing.T) ReadyRepairFunc {
 	}
 }
 
+func TestPendingReadyPRFinish(t *testing.T) {
+	for _, tc := range []struct {
+		outcome readypr.Outcome
+		status  store.Status
+		summary string
+	}{
+		{readypr.Merged, store.StatusSucceeded, "merged"},
+		{readypr.Closed, store.StatusFailed, "failed"},
+		{readypr.Canceled, store.StatusInterrupted, "stopped by shutdown"},
+		{readypr.HandedOff, store.StatusEscalated, "handed off to a human after review"},
+		{readypr.Escalated, store.StatusEscalated, "escalated to a human"},
+	} {
+		t.Run(string(tc.outcome), func(t *testing.T) {
+			env := startTeleEnv(t, 1, nil)
+			p := &PendingReadyPR{observer: readyObserverFixture(), registry: newPRRegistry(),
+				trace: env.tele.beginIssue(1, &github.Issue{Number: 7})}
+			url := p.observer.pr.url
+			p.observer.state = p.registry.acquire(url)
+			p.Finish(tc.outcome)
+			if p.registry.acquire(url) == nil {
+				t.Fatal("terminal monitor kept the registry entry")
+			}
+			p.Finish(readypr.Closed)
+			if !p.registry.watched(url) {
+				t.Fatal("duplicate completion released the next owner's registry entry")
+			}
+			runs := env.runs()
+			if len(runs) != 1 || runs[0].Status != tc.status || runs[0].Summary != tc.summary {
+				t.Fatalf("completed runs = %+v", runs)
+			}
+		})
+	}
+}
+
 func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 	for _, name := range []string{"without review", "with review", "refused", "canceled before activation"} {
 		t.Run(name, func(t *testing.T) {
