@@ -26,8 +26,27 @@ Issue and archive cycles SHALL succeed only on verified PR merge or, for archive
 - **WHEN** ErrArchiveNotNeeded is followed by confirmation that no archive work remains
 - **THEN** the cycle succeeds once with a no-work reason and no fabricated merge, even if the physical run failed
 
+### Requirement: Reconcile delivery after downtime
+At startup and periodically under rate limits the factory SHALL query unresolved cycles by bound PR independently of open issue discovery. It SHALL reconcile verified terminal evidence once through the writer without changing physical runs or usage. An archive with an unresolved PR SHALL defer no-work inference until the PR is checked.
+
+#### Scenario: Merge outside the factory
+- **WHEN** a foreground Ready process ends or monitoring is interrupted and GitHub later confirms the issue or archive PR merged
+- **THEN** the cycle succeeds at the confirmed merge time with reason merged even if no archive changes remain
+
+#### Scenario: Closed without merge
+- **WHEN** the current PR closed without merge during downtime
+- **THEN** the cycle leaves waiting and records failure at closure without inventing a merge
+
+#### Scenario: Unavailable or stale evidence
+- **WHEN** lookup fails, is rate limited or returns evidence for a superseded PR
+- **THEN** the cycle remains unchanged and eligible for a later check
+
 ### Requirement: Separate cycles and rounds
 The store SHALL keep independent work cycles and intentional review rounds distinct from retries.
+
+#### Scenario: Another archive on the same milestone
+- **WHEN** a merged archive leaves verified remaining changes and a fresh run starts for them on the same branch
+- **THEN** a new cycle opens before PR creation and its failure remains visible alongside the previous success
 
 #### Scenario: Independent work
 - **WHEN** a completed issue reopens for new work or a new independent cycle explicitly starts
@@ -51,6 +70,10 @@ The store SHALL retain physical run counts and sum every distinct execution once
 ### Requirement: Rebuild legacy groups
 Within a repository the store SHALL use issue number or unique archive evidence from PR URL, exact spec/archive-milestone-<M> branch or milestone number. It SHALL use milestone title and canonical change set only as a fallback, mark inferred groups and isolate ambiguous runs without rewriting history.
 
+#### Scenario: Shared legacy archive branch
+- **WHEN** two legacy archive PR URLs differ but share a milestone branch
+- **THEN** each PR retains a separate cycle and branch-only records with multiple candidates stay isolated
+
 #### Scenario: Legacy repair
 - **WHEN** an archive repair without changes matches one archive by PR or exact branch
 - **THEN** both runs share the inferred cycle and a successful repair alone cannot complete it
@@ -66,17 +89,31 @@ Within a repository the store SHALL use issue number or unique archive evidence 
 ### Requirement: Delivery timing and retry attribution
 The writer SHALL retain observed claim, worker start and stop, verified approval, Ready, human review, merge and closure times with PR identity and head when available. It SHALL distinguish worker activity, quota pauses and elapsed Ready waits across handoffs. Each retry SHALL carry a bounded reason code and stage when known. Unknown causes and times SHALL remain unknown.
 
-#### Scenario: Human review attribution
-- **WHEN** a PR has an automated review and a verified human submission on the current head
-- **THEN** only the human submission contributes its submitted time and uncertain authorship stays unknown
-
-#### Scenario: Repair a waiting PR
-- **WHEN** a Ready PR waits ten minutes, returns for repair under a new head, then waits five minutes before merge
-- **THEN** the report shows fifteen minutes of Ready wait, excludes repair time from that wait and invalidates the old approval for the new head
+#### Scenario: Retry without timing evidence
+- **WHEN** a retry lacks a known cause or start time
+- **THEN** the writer leaves those fields unknown
 
 #### Scenario: Recovery before worker start
 - **WHEN** preparation fails before a worker starts and a later run succeeds
 - **THEN** the failed run retains the preparation failure category without fabricated worker usage or raw error text
+
+### Requirement: Verified human reviews
+The collector SHALL count only submitted reviews from explicitly configured human-only logins, excluding shared and automated identities. It SHALL rate-limit paginated reads and preserve unknown attribution when evidence is insufficient.
+
+#### Scenario: Shared identity
+- **WHEN** a review comes from a shared factory login or no human-only logins are configured
+- **THEN** the account type alone cannot establish a human review time
+
+#### Scenario: Human review attribution
+- **WHEN** a PR has an automated review and a verified human submission on the current head
+- **THEN** only the human submission contributes its submitted time and uncertain authorship stays unknown
+
+### Requirement: Ready wait intervals
+The store SHALL exclude active repair intervals from Ready waits and invalidate approval when the PR head changes.
+
+#### Scenario: Repair a waiting PR
+- **WHEN** a Ready PR waits ten minutes, returns for repair under a new head, then waits five minutes before merge
+- **THEN** the report shows fifteen minutes of Ready wait, excludes repair time from that wait and invalidates the old approval for the new head
 
 ### Requirement: Measured usage by task and PR
 The store SHALL aggregate measured cost, input, output, cache read, cache write and reasoning tokens independently with measured and eligible counts per metric. It SHALL preserve provider semantics, use only known baselines for cumulative deltas and count each execution once per grouping. PR totals SHALL use repository and PR number and distinguish confirmed merges from other outcomes.
@@ -93,8 +130,8 @@ The store SHALL aggregate measured cost, input, output, cache read, cache write 
 - **WHEN** a cycle spends $1 on each of two PRs and $2 without a known PR association
 - **THEN** each PR shows $1, the unattributed amount remains visible and the cycle shows $4
 
-### Requirement: Identify publication attempts before execution
-The repository release workflow SHALL include a structured release marker in run-name derived from the triggering milestone title or pushed tag. The collector SHALL require verified workflow and trigger identity and a valid tag. Attempts without evidence SHALL remain unassigned with partial coverage.
+### Requirement: Associate publication attempts with tags
+The collector SHALL require verified workflow and trigger identity and a valid tag. Attempts without evidence SHALL remain unassigned with partial coverage.
 
 #### Scenario: Historical milestone run
 - **WHEN** a milestone run has display_title Release and head_branch main without tag evidence

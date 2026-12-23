@@ -23,9 +23,10 @@ None.
 
 ### Modified Capabilities
 
+- `release-publication` identifies milestone and tag runs before jobs start.
 - `run-telemetry-store` tracks cycles and step occurrences across retries and rebuilds grouped totals.
 - `progress-dashboard` presents grouped outcomes and attempt details in live and offline views.
 
 ## Impact
 
-Release workflow naming, read-only GitHub Releases, Actions and PR review queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Plan both phases together in release/0.0.10 before dispatch. Merge telemetry first without intermediate archiving, milestone closure or tagging. Ship it with Factory Panel in 0.0.10. This change defines the data and view contracts. Visual styling belongs to the redesign. Scheduling and retry policy stay unchanged. Dynamic blueprint rendering follows in 0.1.0.
+Release workflow naming, optional human reviewer configuration, read-only GitHub Releases, Actions, PR and review queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Plan both phases together in release/0.0.10 before dispatch. Merge telemetry first without intermediate archiving, milestone closure or tagging. Ship it with Factory Panel in 0.0.10. This change defines the data and view contracts. Visual styling belongs to the redesign. Scheduling and retry policy stay unchanged. Dynamic blueprint rendering follows in 0.1.0.

@@ -52,7 +52,11 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **WHEN** a verified Ready PR enters merge monitoring
 - **THEN** Merge is active immediately after completed Ready on the same line, prior counts persist and a released slot no longer shows the old task
 
-#### Scenario: Conflict after Ready
+#### Scenario: Archive conflict
+- **WHEN** an archive enters its first conflict repair while awaiting merge
+- **THEN** Archive (2) becomes active and Merge returns to pending until monitoring resumes, without Code or Ready stages or extra counts for retries
+
+#### Scenario: Issue conflict after Ready
 - **WHEN** merge monitoring detects a conflict and a repair starts
 - **THEN** Ready and Merge return to pending, Code counts one new pass and becomes active, and the repaired head requires fresh Ready evidence and a new review round when enabled
 
