@@ -133,6 +133,13 @@ func WriteContentionReport(w io.Writer, rep ContentionReport) error {
 		}
 		b.WriteString(slotLine(s, st.HeartbeatAt))
 	}
+	for i, pr := range st.Waiting {
+		if i == maxReportedSlots {
+			fmt.Fprintf(&b, "  ... %d more waiting PRs\n", len(st.Waiting)-i)
+			break
+		}
+		fmt.Fprintf(&b, "  waiting PR for issue #%d: %s\n", pr.IssueNumber, safeText(pr.PRURL))
+	}
 	if addr := safeText(st.DashboardAddr); addr != "" {
 		fmt.Fprintf(&b, "Dashboard: %s\n", addr)
 	}

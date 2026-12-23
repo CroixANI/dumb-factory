@@ -175,7 +175,7 @@ type runView struct {
 	Tokens   string
 }
 
-func newRun(r store.RunSummary) runView {
+func newRun(r store.RunSummary, slot int) runView {
 	u := store.Aggregate([]store.RunSummary{r}).Usage
 	v := runView{
 		RunID:    r.RunID,
@@ -193,8 +193,8 @@ func newRun(r store.RunSummary) runView {
 		Cost:     costMetric(u.CostUSD),
 		Tokens:   tokenText(u),
 	}
-	if r.Slot > 0 {
-		v.Slot = strconv.Itoa(r.Slot)
+	if slot > 0 {
+		v.Slot = strconv.Itoa(slot)
 	}
 	if v.Status == "" {
 		v.Status = "unknown"
@@ -272,6 +272,14 @@ func newPause(p ProviderPause) pauseView {
 	return v
 }
 
+type waitingView struct {
+	RunID  string
+	Target string
+	PRURL  string
+	Stage  store.Stage
+	Since  timeView
+}
+
 type page struct {
 	Favicon     template.URL
 	Repository  string
@@ -279,6 +287,7 @@ type page struct {
 	Slots       int
 	Busy        int
 	Active      []runView
+	Waiting     []waitingView
 	Recent      []runView
 	Finished    int
 	Runs        store.RunCounts
@@ -322,13 +331,19 @@ func buildPage(in Input) page {
 		p.Finished = len(snap.Recent)
 	}
 	for _, r := range snap.Active {
-		p.Active = append(p.Active, newRun(r))
+		p.Active = append(p.Active, newRun(r, r.CurrentSlot()))
+	}
+	for _, r := range snap.Waiting {
+		p.Waiting = append(p.Waiting, waitingView{
+			RunID: r.RunID, Target: target(r), PRURL: r.PRURL,
+			Stage: r.Stage, Since: newTime(r.WaitingSince()),
+		})
 	}
 	for i, r := range snap.Recent {
 		if i >= limit {
 			break
 		}
-		p.Recent = append(p.Recent, newRun(r))
+		p.Recent = append(p.Recent, newRun(r, r.Slot))
 	}
 	for _, k := range snap.Aggregates.ByProvider {
 		p.ByProvider.Rows = append(p.ByProvider.Rows, newUsage(k.Key, k.Usage))

@@ -141,6 +141,13 @@ func (r *RunSummary) SlotReleased() bool {
 	return len(r.SlotTransitions) > 0 && r.CurrentSlot() == 0
 }
 
+func (r *RunSummary) WaitingSince() time.Time {
+	if !r.SlotReleased() {
+		return time.Time{}
+	}
+	return r.SlotTransitions[len(r.SlotTransitions)-1].Time
+}
+
 func (r *RunSummary) Finished() bool {
 	switch r.Status {
 	case StatusRunning:

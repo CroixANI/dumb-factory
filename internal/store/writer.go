@@ -474,7 +474,7 @@ func (w *Writer) writeState(status ProcessStatus) {
 		Status:        status,
 		Slots:         w.opts.Slots,
 		DashboardAddr: w.opts.DashboardAddr,
-	}, snap.Active, since)
+	}, snap, since)
 	w.stateDirty = false
 	w.state.Store(&st)
 	if err := w.be.WriteState(cloneState(st)); err != nil {
@@ -709,6 +709,7 @@ func cloneSummary(r RunSummary) RunSummary {
 }
 
 func cloneState(st FactoryState) FactoryState {
+	st.Waiting = slices.Clone(st.Waiting)
 	if st.SlotActivity != nil {
 		slots := make([]SlotState, len(st.SlotActivity))
 		for i, s := range st.SlotActivity {

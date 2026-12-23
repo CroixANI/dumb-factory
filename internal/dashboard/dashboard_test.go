@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -57,6 +58,7 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 			ProgressNote: "tool " + evil,
 			Steps:        []store.Step{{Provider: "claude" + evil, Model: evil, Role: evil, LogFile: "/logs/" + evil + ".log"}},
 		}},
+		Waiting: []store.RunSummary{{RunID: evil, PRURL: "javascript:alert(2)"}},
 		Recent: []store.RunSummary{{
 			RunID: "run-2", ArchiveChange: evil, Status: store.StatusFailed,
 			Summary: "summary " + evil, PRURL: `javascript:alert(1)`,
@@ -81,6 +83,61 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 	if n := strings.Count(out, "<script"); n != 1 {
 		t.Fatalf("script elements = %d, want 1", n)
 	}
+}
+
+func TestWaitingPRAfterSlotReuse(t *testing.T) {
+	snap := activeSnap(12, t0)
+	run := store.RunSummary{
+		RunID: "original-run", IssueNumber: 10, Slot: 1, Stage: store.StageWaitingMerge,
+		Status: store.StatusRunning, PRURL: "https://github.com/o/r/pull/42",
+		SlotTransitions: []store.SlotTransition{{Slot: 0, Time: t0.Add(-time.Minute)}},
+	}
+	snap.Waiting = []store.RunSummary{run}
+	snap.Aggregates = store.Aggregate([]store.RunSummary{snap.Active[0], run})
+	server := NewServer(ServerOptions{Slots: 2})
+	server.Publish(snap)
+	offline := render(t, Input{Slots: 2, Snapshot: snap})
+	live := liveResponse(t, server, "/")
+	active := dashboardSection(t, offline, "active")
+	waiting := dashboardSection(t, offline, "waiting")
+	if active != dashboardSection(t, live, "active") || waiting != dashboardSection(t, live, "waiting") {
+		t.Fatal("live and offline sections differ after slot reuse")
+	}
+	if !strings.Contains(active, "#12") || strings.Contains(active, "#10") || strings.Contains(waiting, "#12") {
+		t.Fatalf("unexpected assignments: active %s, waiting %s", active, waiting)
+	}
+	for _, want := range []string{run.RunID, "#10", `href="` + run.PRURL + `"`, "waiting_merge", "2026-12-18T10:29:00Z"} {
+		if !strings.Contains(waiting, want) {
+			t.Errorf("waiting section missing %q", want)
+		}
+	}
+	var status Status
+	if err := json.Unmarshal([]byte(liveResponse(t, server, StatusPath)), &status); err != nil {
+		t.Fatal(err)
+	}
+	if len(status.Active) != 1 || status.Active[0].IssueNumber != 12 || len(status.Waiting) != 1 ||
+		status.Waiting[0].PRURL != run.PRURL || status.Waiting[0].Stage != run.Stage || status.Aggregates.Runs.Running != 2 {
+		t.Fatalf("status after slot reuse: %+v", status)
+	}
+	run.SlotTransitions = append(run.SlotTransitions, store.SlotTransition{Slot: 2, Time: t0})
+	run.Stage = store.StageFixing
+	repair := &store.Snapshot{Active: append([]store.RunSummary{run}, snap.Active...), Aggregates: snap.Aggregates}
+	server.Publish(repair)
+	for _, page := range []string{render(t, Input{Slots: 2, Snapshot: repair}), liveResponse(t, server, "/")} {
+		if strings.Contains(page, `id="waiting"`) || !strings.Contains(dashboardSection(t, page, "active"), "<td>#10</td>\n<td>2</td>") {
+			t.Error("reassigned repair should appear only in slot 2")
+		}
+	}
+}
+
+func dashboardSection(t *testing.T, page, id string) string {
+	t.Helper()
+	_, after, ok := strings.Cut(page, `<section id="`+id+`">`)
+	section, _, closed := strings.Cut(after, "</section>")
+	if !ok || !closed {
+		t.Fatalf("missing section %s", id)
+	}
+	return section
 }
 
 func TestDashboardMatchesRepositoryIcon(t *testing.T) {
