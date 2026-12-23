@@ -25,7 +25,7 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 
 ### How `dumb-factory` uses `workflow_skill` vs interactive skills
 
-- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory`. The host reads the configured `workflow_skill` from the primary checkout, appends the issue details and passes the prompt to the configured coder. Claude and Codex receive it on stdin. Antigravity uses a prompt argument or stream-json stdin for large prompts. The factory reads the file directly, so the workflow works without a `.claude/skills/` symlink. Keep its YAML frontmatter (`name`, `description`, `compatibility`, `allowed-tools`, `metadata`) compliant with the [Agent Skills Specification](https://agentskills.io/specification).
+- **`implement-issue/SKILL.md`** is **invoked explicitly** by `dumb-factory`. The host reads the configured `workflow_skill` from the primary checkout, appends the issue details and passes the prompt to the configured coder. Claude and Codex receive it on stdin. Headless Antigravity uses a prompt argument or stream-json stdin for large prompts. The ACP coder receives the workflow in its turn assignment. The factory reads the file directly, so the workflow works without a `.claude/skills/` symlink. Keep its YAML frontmatter (`name`, `description`, `compatibility`, `allowed-tools`, `metadata`) compliant with the [Agent Skills Specification](https://agentskills.io/specification).
 - **Interactive skills** (such as the OpenSpec skills installed by `openspec init`) are discovered by Antigravity and Codex from `.agents/skills/`, and by Claude Code via **relative symlinks** in `.claude/skills/` pointing to `../../.agents/skills/<skill>`.
 
 > **Windows note:** Git relative symlinks (`mode 120000`) used for OpenSpec `.claude/skills/` require `git config core.symlinks true` and Windows Developer Mode (or symlink privilege). `dumb-factory` reads `workflow_skill` directly from its configured path (`.agents/skills/implement-issue/SKILL.md`), so the factory loop works even without symlinks.
@@ -51,9 +51,11 @@ Store repository skills under `.agents/skills/` as the **single source of truth*
 }
 ```
 
+For ACP coding, leave the same unstaged edits and pass this result object to the turn's `submit_result` tool with the attempt ID supplied in the prompt. Call it once and end the turn. A skill's `allowed-tools` list cannot expand the factory's ACP permissions. Choose tasks whose edits fit the [coder permission policy](agent-runtime.md#acp-coder-turns).
+
 ### What `archive-milestone/SKILL.md` should cover
 
-`archive-milestone/SKILL.md` is the second explicitly invoked skill. With `auto_close_milestone` and `auto_archive_openspec` enabled, `dumb-factory` runs it (from the `archive_skill` path, default `.agents/skills/archive-milestone/SKILL.md`) when a `release/*` Milestone has no open issues but still references active OpenSpec changes. Like `implement-issue`, it is read from its configured path, so it needs no `.claude/skills/` symlink, and its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
+`archive-milestone/SKILL.md` always runs through the headless coder, including when issue coding uses ACP. With `auto_close_milestone` and `auto_archive_openspec` enabled, `dumb-factory` runs it (from the `archive_skill` path, default `.agents/skills/archive-milestone/SKILL.md`) when a `release/*` Milestone has no open issues but still references active OpenSpec changes. Like `implement-issue`, it is read from its configured path, so it needs no `.claude/skills/` symlink, and its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
 
 The skill should cover:
 
@@ -67,9 +69,11 @@ The skill should cover:
 
 ### What `review-pr/SKILL.md` should cover
 
-`review-pr/SKILL.md` is the third explicitly invoked skill. When a `reviewer` is configured in `config.json`, `dumb-factory` opens the PR as a Draft and runs a headless reviewer in the same worktree. The prompt includes the skill (from `reviewer.skill`, default `.agents/skills/review-pr/SKILL.md`), the issue, the PR URL and the round number (`R/N`). The factory reads the skill from the configured path without a `.claude/skills/` symlink. Its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
+`review-pr/SKILL.md` is the third explicitly invoked skill. When a headless `reviewer` is configured in `config.json`, `dumb-factory` opens the PR as a Draft and runs a headless reviewer in the same worktree. The prompt includes the skill (from `reviewer.skill`, default `.agents/skills/review-pr/SKILL.md`), the issue, the PR URL and the round number (`R/N`). The factory reads the skill from the configured path without a `.claude/skills/` symlink. Its frontmatter must follow the [Agent Skills Specification](https://agentskills.io/specification).
 
-Claude receives an `--allowedTools` list for read-only inspection. Codex uses the `read-only` sandbox. Antigravity uses sandboxed plan mode and receives evidence collected by the host, including the complete text diff and the contents of referenced OpenSpec documents. Its prompt instructs it to use that evidence without calling tools. See the [reviewer adapters](architecture.md#reviewer-interface--harness-adapters) for the exact CLI flags and result formats.
+An ACP reviewer uses built-in review instructions and inspects the pinned checkout independently of the coder session. [ACP review setup](tool-setup.md#opt-in-antigravity-acp-review)
+
+For headless review, Claude receives an `--allowedTools` list for read-only inspection, Codex uses the `read-only` sandbox and Antigravity uses sandboxed plan mode and receives evidence collected by the host, including the complete text diff and the contents of referenced OpenSpec documents. Its prompt instructs it to use that evidence without calling tools. See the [reviewer adapters](architecture.md#reviewer-interface--harness-adapters) for the exact CLI flags and result formats.
 
 The skill should cover:
 
@@ -96,8 +100,6 @@ The skill should cover:
 
 - **Development** — `Closes #<N>` in the PR body. It fills GitHub's Development sidebar, closes the issue on merge, and lets `dumb-factory` detect issues already claimed by open PRs. The skill asks the coder to put it in `prBody`; the host appends it if missing.
 - **Milestone** — `gh pr create --milestone "<milestone-title>"` whenever the issue has a milestone. The host resolves the issue's milestone via `gh` and passes its title to `--milestone`; when the coder prompt carries a `**Milestone:** <title>` line, that same title is used.
-
-If a coder opens a PR itself (outside the host boundary), it must follow the same rule: `gh pr create --body "... Closes #<N>" --milestone "<milestone-title>"`.
 
 ---
 

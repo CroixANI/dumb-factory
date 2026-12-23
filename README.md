@@ -82,12 +82,14 @@ A `--once` batch that completes normally logs a last line, `completed single-bat
 ## How it works
 
 1. Fetch open issues with `gh`. Skip `type:feature` issues, blocked issues and issues that an open PR already claims.
-2. For each picked issue, create a detached worktree at `origin/main`, run the coder with your workflow skill and parse its JSON result.
+2. Prepare an isolated worktree and issue branch. Run the coder with your workflow skill, verify its list of unstaged edits and commit those edits on the host.
 3. Push the branch and open the PR from the host. With a `reviewer` configured, open it as a Draft and run bounded review and fix rounds.
 4. Wait until a human merges or closes the PR, then remove the worktree. If review hands the Draft to a human, or a worker escalates, the factory releases the slot and removes the worktree without waiting.
 5. Optionally, when all slots are idle, close completed Features, archive OpenSpec changes and close the release Milestone. All lifecycle options are off by default.
 
-Reviewers use the headless transport by default. For changes that exceed Antigravity's 1 MiB headless prompt limit, opt into ACP to let one reviewer inspect the pinned local diff on demand. A Draft can advance on approval only after the host verifies complete inspection. See [ACP setup](docs/tool-setup.md#opt-in-antigravity-acp-review), [qualification results](docs/agy-acp-native-review.md) and [recovery and rollback](docs/operations.md#acp-review-recovery-and-rollback).
+Both roles default to headless. An Antigravity coder can opt into ACP to keep issue context across review fixes. The reviewer runs independently, and archive jobs run headless. See [coder configuration](docs/tool-setup.md#opt-in-antigravity-acp-coding) and the [disposable coder trial](docs/operations.md#qualify-an-installed-acp-coder).
+
+For changes that exceed Antigravity's 1 MiB headless review prompt limit, an ACP reviewer can inspect the pinned local diff on demand. A Draft can advance on ACP approval only after the host verifies complete inspection. See [reviewer setup](docs/tool-setup.md#opt-in-antigravity-acp-review), [review qualification results](docs/agy-acp-native-review.md) and [review recovery and rollback](docs/operations.md#acp-review-recovery-and-rollback).
 
 ## Documentation
 
