@@ -232,6 +232,7 @@ func TestWriteContentionReportSanitizesTerminalOutput(t *testing.T) {
 	st.SlotActivity[0].Provider = "cla\x1b]0;pwned\x07ude\r\n"
 	st.SlotActivity[0].Stage = Stage("cod\x1b[2Jing\u202e")
 	st.SlotActivity[1].ArchiveChange = "ch\x00ange\t" + strings.Repeat("x", 500)
+	st.Waiting = []WaitingPR{{IssueNumber: 10, PRURL: "https://github.com/o/r/pull/42\r\n"}}
 	st.DashboardAddr = "http://127.0.0.1:1\x1b[31m"
 	writeTestState(t, root, st)
 	s, err := Open(root, "owner", "repo")
@@ -260,7 +261,7 @@ func TestWriteContentionReportSanitizesTerminalOutput(t *testing.T) {
 	if strings.Contains(out, "SECRET PROMPT") {
 		t.Errorf("report shows unknown fields:\n%s", out)
 	}
-	for _, want := range []string{"provider cla]0;pwnedude stage cod[2Jing", "Dashboard: http://127.0.0.1:1[31m"} {
+	for _, want := range []string{"provider cla]0;pwnedude stage cod[2Jing", "waiting PR for issue #10: https://github.com/o/r/pull/42\n", "Dashboard: http://127.0.0.1:1[31m"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("report misses %q:\n%q", want, out)
 		}

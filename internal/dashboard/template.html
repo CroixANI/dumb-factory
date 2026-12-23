@@ -64,6 +64,13 @@
 {{else}}<tr><td colspan="11" class="muted">No active runs.</td></tr>{{end}}</table>
 </section>
 
+{{if .Waiting}}<section id="waiting">
+<h2>Waiting PRs</h2>
+<table><tr><th>Run</th><th>Target</th><th>PR</th><th>Stage</th><th>Waiting since</th></tr>
+{{range .Waiting}}<tr><td><code>{{.RunID}}</code></td><td>{{.Target}}</td><td>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}</td><td>{{.Stage}}</td><td>{{template "time" .Since}}</td></tr>
+{{end}}</table>
+</section>{{end}}
+
 <section id="history">
 <h2>Recent history</h2>
 <p class="muted">Showing {{len .Recent}} of {{.Finished}} finished runs. Full history stays on disk.</p>

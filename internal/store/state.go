@@ -33,6 +33,14 @@ type SlotState struct {
 	StageSince    *time.Time `json:"stage_since,omitempty"`
 }
 
+type WaitingPR struct {
+	RunID        string    `json:"run_id"`
+	IssueNumber  int       `json:"issue_number"`
+	PRURL        string    `json:"pr_url"`
+	Stage        Stage     `json:"stage"`
+	WaitingSince time.Time `json:"waiting_since"`
+}
+
 type FactoryState struct {
 	SchemaVersion int           `json:"schema_version"`
 	Repository    string        `json:"repository"`
@@ -43,6 +51,7 @@ type FactoryState struct {
 	Slots         int           `json:"slots"`
 	BusySlots     int           `json:"busy_slots"`
 	SlotActivity  []SlotState   `json:"slot_activity"`
+	Waiting       []WaitingPR   `json:"waiting,omitempty"`
 	DashboardAddr string        `json:"dashboard_addr,omitempty"`
 }
 
@@ -60,7 +69,7 @@ func (s *Store) ReadState() (FactoryState, error) {
 	return readStateFile(s.StatePath())
 }
 
-func buildState(info FactoryState, active []RunSummary, stageSince map[string]time.Time) FactoryState {
+func buildState(info FactoryState, snap *Snapshot, stageSince map[string]time.Time) FactoryState {
 	st := info
 	st.SchemaVersion = StateSchemaVersion
 	if st.Slots < 0 {
@@ -68,7 +77,13 @@ func buildState(info FactoryState, active []RunSummary, stageSince map[string]ti
 	}
 	bySlot := map[int]SlotState{}
 	maxSlot := st.Slots
-	for _, r := range active {
+	for _, r := range snap.Waiting {
+		st.Waiting = append(st.Waiting, WaitingPR{
+			RunID: r.RunID, IssueNumber: r.IssueNumber, PRURL: r.PRURL,
+			Stage: r.Stage, WaitingSince: r.WaitingSince(),
+		})
+	}
+	for _, r := range snap.Active {
 		slot := max(r.CurrentSlot(), 0)
 		if _, taken := bySlot[slot]; taken {
 			continue

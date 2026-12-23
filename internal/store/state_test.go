@@ -247,12 +247,19 @@ func TestHeartbeatWriteFailures(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		h.ticker.tick(t, h.clock.Advance(DefaultHeartbeatInterval))
 	}
-	r, err := h.w.Begin(RunSummary{Slot: 1, Stage: StageCoding})
+	r, err := h.w.Begin(RunSummary{Slot: 1, IssueNumber: 10, Stage: StageWaitingMerge, PRURL: "https://github.com/o/r/pull/42"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, h.w, "run despite state failures", func(s *Snapshot) bool {
-		return len(s.Active) == 1 && s.Health.StorageErrors >= 3 && s.Health.LastError == "disk full"
+	released := h.clock.Advance(time.Second)
+	r.SlotTransitions = []SlotTransition{{Time: released, Slot: 0}}
+	h.w.Update(r, nil)
+	worker, err := h.w.Begin(RunSummary{Slot: 1, IssueNumber: 12, Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, h.w, "slot reused despite state failures", func(s *Snapshot) bool {
+		return len(s.Active) == 1 && len(s.Waiting) == 1 && s.Health.StorageErrors >= 3 && s.Health.LastError == "disk full"
 	})
 	if n := h.ws.matching("state.json write failed"); n != 1 {
 		t.Errorf("failure warnings = %d, want 1 per streak: %v", n, h.ws.list)
@@ -260,7 +267,12 @@ func TestHeartbeatWriteFailures(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		st, ok := h.w.State()
-		if ok && st.BusySlots == 1 {
+		if ok && st.BusySlots == 1 && len(st.Waiting) == 1 && st.SlotActivity[0].RunID == worker.RunID {
+			st.Waiting[0].PRURL = "changed"
+			fresh, _ := h.w.State()
+			if fresh.Waiting[0].PRURL != r.PRURL {
+				t.Fatal("waiting PR aliased by caller")
+			}
 			break
 		}
 		if time.Now().After(deadline) {
@@ -273,7 +285,8 @@ func TestHeartbeatWriteFailures(t *testing.T) {
 	at := h.clock.Advance(DefaultHeartbeatInterval)
 	h.ticker.tick(t, at)
 	st := h.waitState(t, 2, func(s FactoryState) bool { return s.HeartbeatAt.Equal(at) })
-	if st.BusySlots != 1 || st.SlotActivity[0].RunID != r.RunID {
+	want := WaitingPR{RunID: r.RunID, IssueNumber: 10, PRURL: r.PRURL, Stage: StageWaitingMerge, WaitingSince: released}
+	if st.BusySlots != 1 || st.SlotActivity[0].RunID != worker.RunID || len(st.Waiting) != 1 || st.Waiting[0] != want {
 		t.Errorf("recovered state = %+v", st)
 	}
 	deadline = time.Now().Add(5 * time.Second)
@@ -431,7 +444,7 @@ func TestBuildStateExtraAndUnnumberedSlots(t *testing.T) {
 		{RunID: "c", Slot: 1, StartedAt: t0.Add(time.Second)},
 		{RunID: "d", Slot: 3, StartedAt: t0},
 	}
-	st := buildState(FactoryState{Slots: 2}, active, nil)
+	st := buildState(FactoryState{Slots: 2}, &Snapshot{Active: active}, nil)
 	var got []string
 	for _, s := range st.SlotActivity {
 		got = append(got, s.RunID)
@@ -442,11 +455,11 @@ func TestBuildStateExtraAndUnnumberedSlots(t *testing.T) {
 }
 
 func TestBuildStateClampsNegativeSlotsAndOmitsZeroStart(t *testing.T) {
-	st := buildState(FactoryState{Slots: -3}, nil, nil)
+	st := buildState(FactoryState{Slots: -3}, &Snapshot{}, nil)
 	if st.Slots != 0 || len(st.SlotActivity) != 0 || st.BusySlots != 0 {
 		t.Errorf("negative slots = %+v", st)
 	}
-	st = buildState(FactoryState{Slots: -1}, []RunSummary{{RunID: "a", Slot: 0}}, nil)
+	st = buildState(FactoryState{Slots: -1}, &Snapshot{Active: []RunSummary{{RunID: "a", Slot: 0}}}, nil)
 	if len(st.SlotActivity) != 1 || st.SlotActivity[0].StartedAt != nil || st.SlotActivity[0].StageSince != nil {
 		t.Errorf("zero start = %+v", st.SlotActivity)
 	}
