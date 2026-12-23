@@ -1,0 +1,15 @@
+{
+  "total_count": 1,
+  "workflow_runs": [{
+    "id": 7,
+    "workflow_id": 4,
+    "run_attempt": 2,
+    "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "head_branch": "feat/issue-7-x",
+    "head_repository": {"full_name": "o/r"},
+    "event": "pull_request",
+    "pull_requests": [{"number": 9}],
+    "status": "completed",
+    "conclusion": "failure"
+  }]
+}

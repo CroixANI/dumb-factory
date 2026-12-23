@@ -13,6 +13,9 @@ import (
 	"dumb-factory/internal/testcmd"
 )
 
+//go:embed testdata/observed-runs.json
+var observedRunsJSON string
+
 //go:embed testdata/quota-recovery-review.json
 var quotaRecoveryReviewJSON string
 
@@ -27,6 +30,16 @@ var renderResponse = testcmd.ParseResponses(responseFiles)
 func runDeliveryCommand(c testcmd.Command) int {
 	env := os.Getenv
 	switch c.Mode {
+	case "ready-observation-gh":
+		testcmd.Append(c.File("calls"), strings.Join(c.Args, " ")+"\n")
+		switch c.Arg(0) {
+		case "pr":
+			fmt.Print(adapterSnapshotJSON("OPEN", "", "MERGEABLE"))
+		case "api":
+			fmt.Print(observedRunsJSON)
+		default:
+			return 1
+		}
 	case "retained-coder":
 		return retainedCoderPeer(c)
 	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":

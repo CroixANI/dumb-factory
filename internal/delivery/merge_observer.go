@@ -1,0 +1,191 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"dumb-factory/internal/github"
+)
+
+type observationKind int
+
+const (
+	observedReadError observationKind = iota
+	observedInvalid
+	observedPrevious
+	observedCanceled
+	observedMerged
+	observedClosed
+	observedUnknown
+	observedClean
+	observedConflict
+)
+
+type mergeObservation struct {
+	kind     observationKind
+	snapshot github.PRSnapshot
+	after    time.Duration
+	err      error
+}
+
+type mergeObserver struct {
+	repo, prURL, branch   string
+	state                 *prRepairState
+	snapshot              func(ctx context.Context, repo, prURL string) (github.PRSnapshot, error)
+	validateSnapshot      func(github.PRSnapshot) error
+	poll, minRetry, retry time.Duration
+	previousReads         int
+}
+
+func (m *mergeObserver) delay(retry bool) time.Duration {
+	minimum := m.minRetry
+	if minimum <= 0 {
+		minimum = minMonitorRetry
+	}
+	poll := max(minimum, m.poll)
+	if !retry {
+		m.retry = 0
+		return poll
+	}
+	if m.retry == 0 {
+		m.retry = minimum
+	}
+	wait := m.retry
+	m.retry += min(wait, poll-wait)
+	return wait
+}
+
+func (m *mergeObserver) read(ctx context.Context) mergeObservation {
+	if ctx.Err() != nil {
+		return mergeObservation{kind: observedCanceled}
+	}
+	snap, err := m.snapshot(ctx, m.repo, m.prURL)
+	if err == nil && ctx.Err() == nil {
+		var delay time.Duration
+		delay, err = m.state.previousSnapshotDelay(snap, m.previousReads, m.retryPrevious)
+		if delay != 0 {
+			m.previousReads++
+			return mergeObservation{kind: observedPrevious, snapshot: snap, after: delay}
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil {
+			return mergeObservation{kind: observedCanceled}
+		}
+		if !errors.Is(err, errPreviousPRHead) {
+			m.previousReads = 0
+		}
+		return mergeObservation{kind: observedReadError, snapshot: snap, err: err, after: m.delay(true)}
+	}
+	m.previousReads = 0
+	if m.validateSnapshot != nil {
+		if err := m.validateSnapshot(snap); err != nil {
+			if ctx.Err() != nil {
+				return mergeObservation{kind: observedCanceled}
+			}
+			return mergeObservation{kind: observedInvalid, snapshot: snap, err: err, after: m.delay(true)}
+		}
+	}
+	o := mergeObservation{snapshot: snap}
+	switch {
+	case snap.IsMerged():
+		o.kind = observedMerged
+	case snap.IsClosed():
+		o.kind = observedClosed
+	case ctx.Err() != nil:
+		o.kind = observedCanceled
+	default:
+		if m.state.previousHead != "" && m.matchesLiveSource(snap) {
+			m.state.confirmHead(snap.HeadSHA)
+		}
+		switch {
+		case !snap.MergeableKnown():
+			o.kind, o.after = observedUnknown, m.delay(true)
+		case snap.Conflicting():
+			o.kind = observedConflict
+		default:
+			o.kind = observedClean
+		}
+	}
+	return o
+}
+
+func (m *mergeObserver) retryPrevious(snap github.PRSnapshot) bool {
+	return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
+}
+
+func (m *mergeObserver) matchesBranch(snap github.PRSnapshot) bool {
+	return snap.SameRepo && snap.HeadRefName == m.branch && snap.BaseRefName == "main"
+}
+
+func (m *mergeObserver) matchesLiveSource(snap github.PRSnapshot) bool {
+	branch := m.branch
+	if m.state.externalHeadBranch != "" {
+		branch = m.state.externalHeadBranch
+	}
+	repo, number, err := github.ParsePRURL(m.prURL)
+	return err == nil && strings.EqualFold(repo, m.repo) && matchesLivePRSource(m.repo, number, branch, snap)
+}
+
+type readyPRObserver struct {
+	mergeObserver
+	pr           publishedPR
+	failedRun    func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error)
+	conflictHead string
+}
+
+type readyPRObservation struct {
+	snapshot github.PRSnapshot
+	terminal PROutcome
+	conflict bool
+	failed   *github.FailedRunAttempt
+	after    time.Duration
+	err      error
+}
+
+func newReadyPRObserver(pr publishedPR, state *prRepairState, poll time.Duration, client *github.Client) *readyPRObserver {
+	return &readyPRObserver{
+		mergeObserver: mergeObserver{
+			repo: pr.repo, prURL: pr.url, branch: pr.branch, poll: poll, state: state,
+			snapshot: client.FetchPRSnapshot, validateSnapshot: pr.verifyIdentity,
+		},
+		pr: pr, failedRun: client.FailedRun,
+	}
+}
+
+func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
+	merge := m.read(ctx)
+	snap := merge.snapshot
+	result := readyPRObservation{snapshot: snap, after: merge.after, err: merge.err}
+	previousConflict := m.conflictHead
+	m.conflictHead = ""
+	switch merge.kind {
+	case observedCanceled:
+		result.terminal = PRCanceled
+	case observedMerged:
+		result.terminal = PRMerged
+	case observedClosed:
+		result.terminal = PRClosed
+	case observedClean, observedConflict:
+		if m.state.externalHead != "" || snap.IsDraft || automationHeld(snap) {
+			result.after = m.delay(false)
+			return result
+		}
+		if err := m.pr.admit(snap, m.state.expectedHead); err != nil {
+			result.err, result.after = err, m.delay(true)
+			return result
+		}
+		if merge.kind == observedConflict {
+			result.conflict = strings.EqualFold(previousConflict, snap.HeadSHA)
+			m.conflictHead = snap.HeadSHA
+		}
+		result.failed, result.err = m.failedRun(ctx, m.repo, snap)
+		if ctx.Err() != nil {
+			return readyPRObservation{terminal: PRCanceled}
+		}
+		result.after = m.delay(result.err != nil || merge.kind == observedConflict && !result.conflict)
+	}
+	return result
+}

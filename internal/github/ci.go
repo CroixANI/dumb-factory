@@ -8,6 +8,11 @@ import (
 	"strings"
 )
 
+type FailedRunAttempt struct {
+	RunID   int64
+	Attempt int
+}
+
 type CIFailure struct {
 	RunID          int64
 	Attempt        int
@@ -29,6 +34,14 @@ type workflowRun struct {
 	Event, Status, Conclusion string
 }
 
+func (c *Client) FailedRun(ctx context.Context, repo string, s PRSnapshot) (*FailedRunAttempt, error) {
+	r, err := c.latestFailure(ctx, repo, s)
+	if err != nil || r == nil {
+		return nil, err
+	}
+	return &FailedRunAttempt{RunID: r.ID, Attempt: r.Attempt}, nil
+}
+
 func (c *Client) FailedCI(ctx context.Context, repo string, s PRSnapshot) (*CIFailure, error) {
 	r, err := c.latestFailure(ctx, repo, s)
 	if err != nil || r == nil {
@@ -48,13 +61,13 @@ func (c *Client) latestFailure(ctx context.Context, repo string, s PRSnapshot) (
 		return nil, err
 	}
 	var page struct {
-		Total int           `json:"total_count"`
+		Total *int          `json:"total_count"`
 		Runs  []workflowRun `json:"workflow_runs"`
 	}
 	if err = json.Unmarshal([]byte(raw), &page); err != nil {
 		return nil, err
 	}
-	if page.Total != len(page.Runs) {
+	if page.Total == nil || page.Runs == nil || *page.Total != len(page.Runs) {
 		return nil, errors.New("incomplete workflow list")
 	}
 	latest := map[int64]workflowRun{}
