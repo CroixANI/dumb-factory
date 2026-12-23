@@ -58,7 +58,7 @@ type Options struct {
 	Logger        *slog.Logger
 	Telemetry     *Telemetry
 	ReviewRecords *store.ReviewRecords
-	ReserveReady  func(context.Context, string) ReadyReservation
+	RepairReady   ReadyRepairFunc
 }
 
 type Delivery struct {
@@ -104,7 +104,7 @@ func New(opts Options) *Delivery {
 		revalidate: githubIssueRevalidator(owner, repo),
 		records:    opts.ReviewRecords,
 
-		reserveReady: opts.ReserveReady,
+		repairReady: opts.RepairReady,
 	}
 	if cfg.Coder.EffectiveTransport() == "acp" {
 		worker.coderACP = acp.NativeCommand

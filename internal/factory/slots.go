@@ -70,6 +70,10 @@ func (s *slotClaims) available(issue int) int {
 	if _, claimed := s.issues[issue]; s.idle || claimed {
 		return 0
 	}
+	return s.freeSlot()
+}
+
+func (s *slotClaims) freeSlot() int {
 	for i := 1; i < len(s.busy); i++ {
 		if !s.busy[i] {
 			return i
@@ -100,6 +104,38 @@ func (s *slotClaims) reserve(issue, slot, reopenCount int, public bool, pr ready
 	s.issues[issue] = issueClaim{owner: owner, slot: slot, reopenCount: reopenCount, public: public, pr: pr}
 	s.busy[slot] = true
 	return owner
+}
+
+func (s *slotClaims) acceptReady(owner claimOwner, pr readypr.Identity) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	claim, ok := s.issues[owner.issue]
+	if !ok || claim.owner != owner || claim.slot == 0 || claim.quarantined || pr.Number <= 0 || pr.Repo == "" || (claim.pr.Number != 0 && claim.pr != pr) {
+		return false
+	}
+	for issue, other := range s.issues {
+		if issue != owner.issue && other.pr == pr {
+			return false
+		}
+	}
+	claim.pr = pr
+	s.issues[owner.issue] = claim
+	return true
+}
+
+func (s *slotClaims) assignRepair(ctx context.Context, pending claimOwner) (int, claimOwner) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	claim, ok := s.issues[pending.issue]
+	slot := s.freeSlot()
+	if ctx.Err() != nil || !ok || claim.owner != pending || claim.slot != 0 || slot == 0 {
+		return 0, claimOwner{}
+	}
+	claim.slot = slot
+	claim.owner.generation++
+	s.busy[slot] = true
+	s.issues[pending.issue] = claim
+	return slot, claim.owner
 }
 
 func (s *slotClaims) transferToPending(owner claimOwner, pr readypr.Identity) (claimOwner, bool) {

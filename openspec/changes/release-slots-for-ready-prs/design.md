@@ -42,6 +42,19 @@ Before fresh issue selection, admit the oldest eligible repair into a free slot 
 
 Observe failed GitHub Actions checks for the exact PR and head, including resumed PRs. Coalesce conflict and CI signals into one queue entry per PR. Recheck both at admission and handle a current conflict first. Discard stale CI evidence after a head change. Revalidate the failed run and attempt, claim, approval, holds and fresh checkout before recovery. Only a worker may rerun jobs or invoke the coder. Preserve the existing escalation rules for blocked jobs and uncertain reruns.
 
+The pool polls one due PR at a time and moves it to the back of the rotation. Each read has a deadline and schedules the next poll using the observer's retry delay. A failed read retains the claim and withholds admission until fresh evidence is available. The next watcher deadline can wake the pool while all slots are occupied, discovery is backing off, or the provider is paused.
+
+| From | Observation or event | To |
+| --- | --- | --- |
+| Waiting | Confirmed conflict or failed Actions run on the eligible head | Queued at the FIFO tail |
+| Queued | Repeated eligible signal | Queued in the same position |
+| Queued | Signal disappears, ownership is uncertain, or the head becomes ineligible | Waiting |
+| Queued | Free slot, fresh eligible observation and open provider gate | Repairing in the assigned slot with the same claim |
+| Repairing | Worker returns the Ready PR | Waiting with a new claim generation |
+| Waiting or queued | Verified merge or closure | Retired with the original merge guard or closure policy |
+
+The queue stores the PR being watched. Admission reads its current signals again. A conflict awaiting confirmation defers CI, and a confirmed conflict takes precedence even if the CI read fails. Only an eligible clean head can supply a CI run and attempt to a repair worker. Returning from repair starts a fresh observation before another request can be queued.
+
 ### Preserve recovery and observability
 
 Suppress duplicate idle repairs through registry ownership. Keep release reconciliation gated until workers, repair queue and monitored runs drain, matching the prior lifecycle boundary. On shutdown cancel watchers, drain workers, finish telemetry and release the lock in order. On restart recover interrupted runs using existing semantics. Rebuild open claims and register eligible Ready PRs using existing attribution checks before allowing fresh work. Never infer ownership from a claim alone. Keep the process-local conflict budget separate from the durable CI budget. Reserve each coder attempt or rerun before dispatch. Preserve the three-attempt CI limit per PR across pushes and restarts and deduplicate reruns by run ID and attempt.

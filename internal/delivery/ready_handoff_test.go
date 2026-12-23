@@ -16,6 +16,13 @@ import (
 	"dumb-factory/internal/testcmd"
 )
 
+func unexpectedReadyRepair(t *testing.T) ReadyRepairFunc {
+	return func(context.Context, int, *PendingReadyPR, readypr.Repair) readypr.Outcome {
+		t.Error("unexpected PR repair")
+		return readypr.Canceled
+	}
+}
+
 func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 	for _, name := range []string{"without review", "with review", "refused", "canceled before activation"} {
 		t.Run(name, func(t *testing.T) {
@@ -33,11 +40,11 @@ func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 			handoff := &readypr.Handoff{Quarantine: func(err error) { t.Fatalf("cleanup: %v", err) }}
-			offers, settlements := 0, 0
-			var pending *PendingReadyPR
-			w.reserveReady = func(_ context.Context, url string) ReadyReservation {
+			offers := 0
+			w.repairReady = unexpectedReadyRepair(t)
+			handoff.Accept = func(id readypr.Identity) bool {
 				offers++
-				if url != testPRURL || !testcmd.Exists(e.dir) || !testcmd.Exists(filepath.Join(bin, "closed")) || !e.registry.watched(url) {
+				if id != readypr.Identify("o/r", 9) || !testcmd.Exists(e.dir) || !testcmd.Exists(filepath.Join(bin, "closed")) || !e.registry.watched(testPRURL) {
 					t.Fatal("offered before coder shutdown or without checkout and PR ownership")
 				}
 				if name == "with review" && !testcmd.Exists(e.gh+".ready-9") {
@@ -45,68 +52,53 @@ func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 				}
 				if name == "refused" {
 					testcmd.Write(merged, "")
-					return nil
+					return false
 				}
-				return func(p *PendingReadyPR) { settlements++; pending = p }
+				return true
 			}
 			got := w.run(readypr.WithHandoff(ctx, handoff), 1, *e.issue())
-			if offers != 1 || settlements != 0 || testcmd.Exists(e.dir) {
-				t.Fatalf("worker returned %s, offers %d, settlements %d, checkout exists %v", got, offers, settlements, testcmd.Exists(e.dir))
+			if offers != 1 || testcmd.Exists(e.dir) {
+				t.Fatalf("worker returned %s, offers %d, checkout exists %v", got, offers, testcmd.Exists(e.dir))
 			}
 			if name == "refused" {
-				if got != ResultMerged || handoff.Start != nil || e.registry.watched(testPRURL) {
+				if got != ResultMerged || handoff.Monitor != nil || e.registry.watched(testPRURL) {
 					t.Fatal("refusal did not continue inline through merge")
 				}
 				return
 			}
-			if got != ResultTransferred || handoff.Start == nil || e.registry.acquire(testPRURL) != nil {
+			if got != ResultTransferred || handoff.Monitor == nil || e.registry.acquire(testPRURL) != nil {
 				t.Fatal("worker failed to transfer exclusive ownership")
 			}
-			want := readypr.Merged
+			pending := handoff.Monitor.(*PendingReadyPR)
 			if name == "canceled before activation" {
 				cancel()
-				want = readypr.Canceled
-			}
-			completed := 0
-			handoff.Start(ctx, func(outcome readypr.Outcome) {
-				if outcome != want {
-					t.Errorf("terminal outcome %s, want %s", outcome, want)
+				if o := pending.Observe(ctx); o.Terminal != readypr.Canceled {
+					t.Fatalf("canceled observation = %+v", o)
 				}
-				completed++
-			})
-			if settlements != 1 {
-				t.Fatalf("settlements = %d", settlements)
-			}
-			if want == readypr.Merged {
+				pending.Finish(readypr.Canceled)
+			} else {
 				if pending == nil || !pending.trace.sum.SlotReleased() || pending.issue != matrixIssue || pending.trace.finished || pending.observer.state.expectedHead != gitFixture(t, e.remote, "rev-parse", "refs/heads/"+fixtureBranch()) {
 					t.Fatal("pending PR lost its run or published head")
 				}
 				const secondPR = "https://github.com/o/r/pull/10"
 				t.Setenv("FIXTURE_CREATE_URL", secondPR)
-				w.reserveReady = func(_ context.Context, url string) ReadyReservation {
-					if url != secondPR || !e.registry.watched(testPRURL) {
+				second := &readypr.Handoff{Accept: func(id readypr.Identity) bool {
+					if id != readypr.Identify("o/r", 10) || !e.registry.watched(testPRURL) {
 						t.Fatal("second publication displaced the first PR")
 					}
-					return func(second *PendingReadyPR) { second.Finish(readypr.Merged) }
-				}
-				second := &readypr.Handoff{}
+					return true
+				}}
 				if got := w.run(readypr.WithHandoff(ctx, second), 1, github.Issue{Number: 8}); got != ResultTransferred {
 					t.Fatalf("second worker returned %s", got)
 				}
-				second.Start(ctx, func(outcome readypr.Outcome) {
-					if outcome != readypr.Merged {
-						t.Errorf("second PR ended %s", outcome)
-					}
-				})
+				second.Monitor.Finish(readypr.Merged)
 				if e.registry.watched(secondPR) || !e.registry.watched(testPRURL) || pending.trace.finished {
 					t.Fatal("completion in the reused slot retired the wrong PR")
 				}
 				pending.Finish(readypr.Merged)
 				pending.Finish(readypr.Closed)
-			} else if pending != nil {
-				t.Fatal("canceled transfer activated its watcher")
 			}
-			if completed != 1 || e.registry.watched(testPRURL) {
+			if e.registry.watched(testPRURL) {
 				t.Fatal("terminal outcome did not retire the registry entry exactly once")
 			}
 		})
@@ -120,11 +112,10 @@ func TestReadyHandoffAbortsOnCleanupFailureOrCancellation(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			errCleanup := errors.New("checkout removal failed")
-			quarantined, aborted := false, false
+			quarantined := false
 			handoff := &readypr.Handoff{Quarantine: func(err error) { quarantined = errors.Is(err, errCleanup) }}
-			w := &issueWorker{registry: newPRRegistry(), reserveReady: func(context.Context, string) ReadyReservation {
-				return func(p *PendingReadyPR) { aborted = p == nil }
-			}}
+			handoff.Accept = func(readypr.Identity) bool { return true }
+			w := &issueWorker{registry: newPRRegistry(), repairReady: unexpectedReadyRepair(t)}
 			state := w.registry.acquire(pr.url)
 			state.expectedHead = publishedSHA(0)
 			read := func(context.Context, string, string) (github.PRSnapshot, error) {
@@ -143,8 +134,8 @@ func TestReadyHandoffAbortsOnCleanupFailureOrCancellation(t *testing.T) {
 			if name == "cleanup failed" {
 				want = ResultFailed
 			}
-			if !done || result != want || !aborted || handoff.Start != nil || quarantined != (want == ResultFailed) {
-				t.Fatalf("result %s done %v aborted %v quarantined %v", result, done, aborted, quarantined)
+			if !done || result != want || handoff.Monitor != nil || quarantined != (want == ResultFailed) {
+				t.Fatalf("result %s done %v quarantined %v", result, done, quarantined)
 			}
 		})
 	}
@@ -180,14 +171,13 @@ func TestContinuousResumeTransfersRetiredCheckpoint(t *testing.T) {
 	d.repair.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		return readyResumeSnapshot(p, f.gh.head), nil
 	}
-	var pending *PendingReadyPR
-	d.worker.reserveReady = func(context.Context, string) ReadyReservation {
+	d.worker.repairReady = unexpectedReadyRepair(t)
+	handoff := &readypr.Handoff{Accept: func(readypr.Identity) bool {
 		if _, err := f.recs.Load(target.PR); !errors.Is(err, store.ErrReviewRecordMissing) || f.gh.draft {
 			t.Fatalf("offered before retirement or Ready: %v", err)
 		}
-		return func(pr *PendingReadyPR) { pending = pr }
-	}
-	handoff := &readypr.Handoff{}
+		return true
+	}}
 	parent, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	ctx := readypr.WithHandoff(parent, handoff)
@@ -196,24 +186,18 @@ func TestContinuousResumeTransfersRetiredCheckpoint(t *testing.T) {
 		t.Fatalf("resume = %s", got)
 	}
 	p.Release()
-	if !d.ResumeWatched(target) || p.Reserve() || handoff.Start == nil || handoff.PR != readypr.Identify(target.Repo, target.PR) {
+	if !d.ResumeWatched(target) || p.Reserve() || handoff.Monitor == nil || handoff.PR != readypr.Identify(target.Repo, target.PR) {
 		t.Fatal("worker exit dropped the resumed claim")
 	}
-	var completed int
-	handoff.Start(ctx, func(outcome readypr.Outcome) {
-		completed++
-		if outcome != readypr.Merged {
-			t.Errorf("outcome = %s", outcome)
-		}
-	})
+	pending := handoff.Monitor.(*PendingReadyPR)
 	if pending == nil || !pending.trace.sum.SlotReleased() || pending.observer.state != state || state.repairs != 2 || state.expectedHead != f.gh.head || state.previousHead != f.work.head || pending.trace.finished {
 		t.Fatal("resume transfer lost its state or finished its run")
 	}
 	pending.Finish(readypr.Merged)
 	pending.Finish(readypr.Closed)
 	runs := env.runs()
-	if completed != 1 || d.ResumeWatched(target) || len(runs) != 1 || runs[0].Status != store.StatusSucceeded || runs[0].Kind != store.KindResume {
-		t.Fatalf("completed %d times, runs = %+v", completed, runs)
+	if d.ResumeWatched(target) || len(runs) != 1 || runs[0].Status != store.StatusSucceeded || runs[0].Kind != store.KindResume {
+		t.Fatalf("runs = %+v", runs)
 	}
 	wantResumeEvents(t, env.store(), runs[0].RunID, []store.ResumeEvent{
 		{RequestID: req.ID, PR: target.PR, HeadSHA: target.Head, Step: string(p.Decision.Action), Round: p.Decision.Round, Reason: "accepted"},
@@ -234,11 +218,12 @@ func TestReadyTransferRequiresCurrentOpenUnheldHead(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m := readyObserverFixture()
-			w := &issueWorker{registry: newPRRegistry(), reserveReady: func(context.Context, string) ReadyReservation {
+			w := &issueWorker{registry: newPRRegistry(), repairReady: unexpectedReadyRepair(t)}
+			handoff := &readypr.Handoff{Accept: func(readypr.Identity) bool {
 				t.Fatal("offered an ineligible PR")
-				return nil
+				return false
 			}}
-			ctx := readypr.WithHandoff(context.Background(), &readypr.Handoff{})
+			ctx := readypr.WithHandoff(context.Background(), handoff)
 			read := func(context.Context, string, string) (github.PRSnapshot, error) {
 				s := snap("MERGEABLE", "OPEN", m.state.expectedHead)
 				change(&s)
@@ -255,10 +240,11 @@ func TestContinuousResumeKeepsRefusedTransferInline(t *testing.T) {
 	f := newResumeExecutionFixture(t, ordinaryUndispatchedReview, "")
 	p := prepareReadyResume(t, f, nil)
 	refused := false
-	p.d.worker.reserveReady = func(context.Context, string) ReadyReservation {
+	p.d.worker.repairReady = unexpectedReadyRepair(t)
+	handoff := &readypr.Handoff{Accept: func(readypr.Identity) bool {
 		refused = true
-		return nil
-	}
+		return false
+	}}
 	p.d.repair.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) {
 		s := readyResumeSnapshot(p, f.gh.head)
 		if refused {
@@ -271,10 +257,9 @@ func TestContinuousResumeKeepsRefusedTransferInline(t *testing.T) {
 	}
 	parent, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	handoff := &readypr.Handoff{}
 	req := store.ResumeRequest{PR: handoffPR, ObservedSHA: f.work.head}
 	got := p.runContinuous(readypr.WithHandoff(parent, handoff), 1, req, false, f.work.step, discardLogger())
-	if !refused || got != ResultMerged || handoff.Start != nil {
+	if !refused || got != ResultMerged || handoff.Monitor != nil {
 		t.Fatalf("refused resume = %s", got)
 	}
 }
@@ -294,7 +279,7 @@ func TestContinuousResumeQuarantinesRetainedCheckout(t *testing.T) {
 	}}
 	ctx := readypr.WithHandoff(context.Background(), handoff)
 	got := p.runContinuous(ctx, 1, store.ResumeRequest{PR: handoffPR, ObservedSHA: f.work.head}, false, f.work.step, discardLogger())
-	if got != ResultFailed || retained == nil || !f.gh.draft || handoff.Start != nil || !testcmd.Exists(f.work.wtPath()) {
+	if got != ResultFailed || retained == nil || !f.gh.draft || handoff.Monitor != nil || !testcmd.Exists(f.work.wtPath()) {
 		t.Fatalf("resume = %s, retained = %v", got, retained)
 	}
 }

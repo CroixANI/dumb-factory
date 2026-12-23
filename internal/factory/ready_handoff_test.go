@@ -24,7 +24,8 @@ func TestReadyTransferReusesSlotAcrossOrdinaryAndResumedWork(t *testing.T) {
 			p.ReleaseReady = true
 			p.Merged = make(map[int]int)
 			second := make(chan struct{})
-			terminal := make(chan func(readypr.Outcome), 1)
+			merged := make(chan struct{})
+			retired := make(chan struct{})
 			firstRead := make(chan struct{})
 			p.FetchIssues = func(_ context.Context, exclude map[int]bool, _ int) ([]github.Issue, error) {
 				select {
@@ -47,7 +48,20 @@ func TestReadyTransferReusesSlotAcrossOrdinaryAndResumedWork(t *testing.T) {
 					return WorkFailed
 				}
 				h.PR = readypr.Identify("O/R", 116)
-				h.Start = func(_ context.Context, complete func(readypr.Outcome)) { terminal <- complete }
+				if !h.Accept(h.PR) {
+					return WorkFailed
+				}
+				h.Monitor = &testReadyMonitor{
+					observe: func(context.Context) readypr.Observation {
+						select {
+						case <-merged:
+							return readypr.Observation{Terminal: readypr.Merged}
+						default:
+							return readypr.Observation{After: time.Millisecond}
+						}
+					},
+					finish: func(readypr.Outcome) { close(retired) },
+				}
 				return WorkTransferred
 			}
 			p.Work = func(ctx context.Context, slot int, issue github.Issue, _ func(string)) WorkResult {
@@ -70,12 +84,8 @@ func TestReadyTransferReusesSlotAcrossOrdinaryAndResumedWork(t *testing.T) {
 				wantResumeReply(f.ctx, t, f.submit(t, 116), store.ResumeAccepted)
 			}
 			waitDone(t, second)
-			select {
-			case finish := <-terminal:
-				finish(readypr.Merged)
-			case <-f.ctx.Done():
-				t.Fatal("pending PR was never activated")
-			}
+			close(merged)
+			waitDone(t, retired)
 			f.stop()
 			waitDone(t, done)
 			if count, ok := p.Merged[97]; !ok || count != 2 || len(p.Merged) != 1 {

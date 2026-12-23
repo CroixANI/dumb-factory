@@ -97,13 +97,14 @@ type Gate interface {
 }
 
 type claimCompletion struct {
-	pr       readypr.Identity
-	activate func(claimOwner)
-	owner    claimOwner
-	result   WorkResult
+	pr      readypr.Identity
+	monitor readypr.Monitor
+	owner   claimOwner
+	result  WorkResult
 }
 
 type poolRun struct {
+	watchers  readyWatchers
 	claims    *slotClaims
 	cooldowns map[int]time.Time
 	report    Report
@@ -176,6 +177,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 	batchDone := false
 	ctxDone := ctx.Done()
 	dispatchPaused := false
+	var nextDiscovery time.Time
 
 	result := func() Result {
 		if !p.Once {
@@ -193,14 +195,22 @@ func (p *Pool) Run(ctx context.Context) Result {
 		select {
 		case d := <-doneCh:
 			p.finish(&run, d, logger, now)
+			nextDiscovery = time.Time{}
 			continue
 		default:
+		}
+		if terminal := run.watchers.poll(ctx, logger, now); terminal != nil {
+			p.finish(&run, *terminal, logger, now)
+			nextDiscovery = time.Time{}
 		}
 		stopping := ctx.Err() != nil
 		if stopping {
 			if resumeDone != nil {
 				<-resumeDone
 				resumeDone = nil
+			}
+			if len(run.watchers.rotation) > 0 {
+				continue
 			}
 			if claims.drained() {
 				return result()
@@ -231,8 +241,14 @@ func (p *Pool) Run(ctx context.Context) Result {
 			dispatchPaused = paused
 		}
 
-		waitPoll := false
-		if !stopping && !batchDone && !paused && claims.active() < slots {
+		canDispatch := !stopping && !batchDone && !paused && claims.active() < slots
+		if canDispatch && len(run.watchers.queue) != 0 {
+			if p.admitRepair(ctx, &run, logger, now, doneCh) {
+				nextDiscovery = time.Time{}
+			}
+			continue
+		}
+		if canDispatch && !time.Now().Before(nextDiscovery) {
 			dispatched, ok := p.dispatch(ctx, logger, now(), &run, doneCh)
 			if p.Once {
 				batchDone = true
@@ -252,10 +268,12 @@ func (p *Pool) Run(ctx context.Context) Result {
 			if dispatched > 0 && claims.active() < slots {
 				continue
 			}
-			waitPoll = claims.active() < slots
+			canDispatch = claims.active() < slots
+			nextDiscovery = time.Now().Add(p.Poll)
 			if dispatched == 0 && ok {
 				logger.Info("no workable open issues", "active", claims.active(), "wait", p.Poll.String())
 				if claims.drained() && p.idle(ctx, claims).Changed {
+					nextDiscovery = time.Time{}
 					continue
 				}
 			}
@@ -263,18 +281,31 @@ func (p *Pool) Run(ctx context.Context) Result {
 
 		var tick <-chan time.Time
 		var timer *time.Timer
+		var delay time.Duration
+		timed := true
 		switch {
-		case waitPoll:
-			timer = time.NewTimer(p.Poll)
-			tick = timer.C
+		case canDispatch:
+			delay = time.Until(nextDiscovery)
 		case paused && !pauseUntil.IsZero():
-			timer = time.NewTimer(max(pauseUntil.Sub(now()), time.Millisecond))
+			delay = max(pauseUntil.Sub(now()), time.Millisecond)
+		default:
+			timed = false
+		}
+		if deadline, ok := run.watchers.deadline(); ok {
+			if until := deadline.Sub(now()); !timed || until < delay {
+				delay, timed = until, true
+			}
+		}
+		if timed {
+			timer = time.NewTimer(delay)
 			tick = timer.C
 		}
 		select {
 		case d := <-doneCh:
 			p.finish(&run, d, logger, now)
+			nextDiscovery = time.Time{}
 		case <-pauseChanged:
+			nextDiscovery = time.Time{}
 		case <-tick:
 		case <-ctxDone:
 			logger.Info("shutdown requested; waiting for active workers", "active", claims.active())
@@ -287,9 +318,9 @@ func (p *Pool) Run(ctx context.Context) Result {
 }
 
 func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now func() time.Time) {
-	if d.activate != nil {
+	if d.monitor != nil {
 		if pending, ok := run.claims.transferToPending(d.owner, d.pr); ok {
-			go d.activate(pending)
+			run.watchers.add(pending, d.pr, d.monitor)
 		}
 		return
 	}
@@ -449,20 +480,16 @@ var errSlotQuarantined = errors.New("worker slot quarantined")
 func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh chan<- claimCompletion, work func(context.Context) WorkResult) {
 	var handoff readypr.Handoff
 	if s.stopDispatch != nil {
+		handoff.Accept = func(pr readypr.Identity) bool { return ctx.Err() == nil && s.acceptReady(owner, pr) }
 		handoff.Quarantine = func(err error) { s.quarantine(owner, err) }
 		ctx = readypr.WithHandoff(ctx, &handoff)
 	}
 	event := claimCompletion{owner: owner, result: work(ctx)}
 	if event.result == WorkTransferred {
-		if handoff.Start == nil {
+		if handoff.Monitor == nil {
 			event.result = WorkFailed
 		} else {
-			event.pr = handoff.PR
-			event.activate = func(pending claimOwner) {
-				handoff.Start(ctx, func(outcome readypr.Outcome) {
-					doneCh <- claimCompletion{owner: pending, result: readyResult(outcome)}
-				})
-			}
+			event.pr, event.monitor = handoff.PR, handoff.Monitor
 		}
 	}
 	doneCh <- event

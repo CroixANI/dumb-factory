@@ -3,6 +3,9 @@ package readypr
 import (
 	"context"
 	"strings"
+	"time"
+
+	"dumb-factory/internal/github"
 )
 
 type Outcome string
@@ -22,9 +25,29 @@ func Identify(repo string, number int) Identity {
 	return Identity{Repo: strings.ToLower(repo), Number: number}
 }
 
+type Repair struct {
+	Head     string
+	Conflict bool
+	Failed   *github.FailedRunAttempt
+}
+
+type Observation struct {
+	Repair   Repair
+	Terminal Outcome
+	After    time.Duration
+	Err      error
+}
+
+type Monitor interface {
+	Observe(context.Context) Observation
+	Repair(context.Context, int, Repair) Outcome
+	Finish(Outcome)
+}
+
 type Handoff struct {
 	PR         Identity
-	Start      func(context.Context, func(Outcome))
+	Accept     func(Identity) bool
+	Monitor    Monitor
 	Quarantine func(error)
 }
 
