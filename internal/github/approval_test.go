@@ -58,3 +58,41 @@ func TestUnboundLaunch(t *testing.T) {
 		}
 	}
 }
+
+//go:embed testdata/archive-approval.json
+var archiveApprovalJSON string
+
+func TestArchiveApproval(t *testing.T) {
+	ms := MilestoneInfo{Number: 7, Title: "release/0.0.8", Description: "scope", State: "open", ClosedIssues: 1}
+	for _, tc := range []struct {
+		name, from, to string
+		allow          bool
+	}{
+		{"completed release", "", "", true},
+		{"internal", "PUBLIC", "INTERNAL", true},
+		{"private", "PUBLIC", "PRIVATE", true},
+		{"wrong repository", "o/r", "o/s", false},
+		{"unknown visibility", "PUBLIC", "", false},
+		{"no viewer", "maintainer", "", false},
+		{"read only", "WRITE", "READ", false},
+		{"wrong number", `"number":7`, `"number":8`, false},
+		{"renamed", "release/0.0.8", "release/0.0.9", false},
+		{"edited", "scope", "other", false},
+		{"missing description", "description", "other", false},
+		{"closed", "OPEN", "CLOSED", false},
+		{"incomplete", "totalCount", "missing", false},
+		{"reopened task", `"totalCount":0`, `"totalCount":1`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewClient(func(_ context.Context, args ...string) (string, error) {
+				if !strings.Contains(strings.Join(args, " "), "ArchiveApproval") {
+					t.Fatal("expected archive authorization query")
+				}
+				return strings.Replace(archiveApprovalJSON, tc.from, tc.to, 1), nil
+			})
+			if err := c.AuthorizeArchive(context.Background(), "o", "r", ms); (err == nil) != tc.allow {
+				t.Fatalf("allow=%t err=%v", tc.allow, err)
+			}
+		})
+	}
+}

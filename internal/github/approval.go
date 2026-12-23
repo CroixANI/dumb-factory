@@ -111,3 +111,41 @@ func (i *approvalIssue) approved(expected Issue, login string) bool {
 	}
 	return false
 }
+
+func (c *Client) AuthorizeArchive(ctx context.Context, owner, repo string, ms MilestoneInfo) error {
+	if ms.Number <= 0 || !strings.HasPrefix(strings.TrimSpace(ms.Title), ReleaseMilestonePrefix) || !strings.EqualFold(ms.State, "open") || ms.OpenIssues != 0 || ms.ClosedIssues <= 0 {
+		return errors.New("archive requires an eligible release milestone")
+	}
+	var data struct {
+		Viewer     struct{ Login string }
+		Repository struct {
+			repositoryAccess
+			Milestone struct {
+				Number       int
+				Title, State string
+				Description  json.RawMessage
+				Issues       struct{ TotalCount *int }
+			}
+		}
+	}
+	vars := map[string]string{"owner": owner, "repo": repo, "number": strconv.Itoa(ms.Number)}
+	if err := c.graphQLPage(ctx, archiveApprovalQuery, vars, "", "milestone", &data); err != nil {
+		return err
+	}
+	r := data.Repository
+	required, err := r.public(owner, repo)
+	if err != nil || !required {
+		return err
+	}
+	switch r.ViewerPermission {
+	case "WRITE", "MAINTAIN", "ADMIN":
+	default:
+		return errors.New("archive requires repository write access")
+	}
+	m := r.Milestone
+	var description string
+	if data.Viewer.Login == "" || m.Number != ms.Number || m.State != "OPEN" || m.Title != ms.Title || json.Unmarshal(m.Description, &description) != nil || description != ms.Description || m.Issues.TotalCount == nil || *m.Issues.TotalCount != 0 {
+		return fmt.Errorf("cannot verify archive approval for milestone #%d", ms.Number)
+	}
+	return nil
+}

@@ -1,0 +1,10 @@
+query ArchiveApproval($owner:String!, $repo:String!, $number:Int!) {
+ viewer { login }
+ repository(owner:$owner,name:$repo) {
+  nameWithOwner visibility viewerPermission
+  milestone(number:$number) {
+   number title description state
+   issues(first:1,states:[OPEN]) { totalCount }
+  }
+ }
+}

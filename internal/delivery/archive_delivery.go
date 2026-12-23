@@ -207,7 +207,7 @@ func (a *archiveRunner) run(ctx context.Context, ms github.MilestoneInfo, change
 		build:    build,
 		resume:   resume,
 	}
-	res, err := loop.run(ctx, changes)
+	res, err := loop.run(context.WithValue(ctx, launchArchiveKey{}, ms), changes)
 	if err != nil {
 		return github.ArchivePR{}, err
 	}

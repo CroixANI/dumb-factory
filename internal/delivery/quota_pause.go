@@ -28,13 +28,14 @@ const (
 var errProviderPaused = errors.New("harness provider quota pause; call skipped")
 
 type providerGate struct {
-	authorize func(context.Context, github.Issue) error
-	pauses    *runner.PauseCoordinator
-	once      bool
-	provider  string
-	logger    *slog.Logger
-	clock     runner.Clock
-	observe   runner.PauseObserver
+	authorize        func(context.Context, github.Issue) error
+	authorizeArchive func(context.Context, github.MilestoneInfo) error
+	pauses           *runner.PauseCoordinator
+	once             bool
+	provider         string
+	logger           *slog.Logger
+	clock            runner.Clock
+	observe          runner.PauseObserver
 
 	mu        sync.Mutex
 	exhausted map[string]*runner.QuotaError
@@ -141,7 +142,7 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 			g.logger.Warn("skipping harness call: provider quota exhausted in this --once batch", "provider", provider, "role", role)
 			return skipped(provider, qe)
 		}
-		if err := g.authorizeLaunch(ctx); err != nil {
+		if err := g.authorizeLaunch(ctx, role); err != nil {
 			return err
 		}
 		err := call(ctx)
@@ -155,7 +156,7 @@ func (g *providerGate) invoke(ctx context.Context, provider, role string, call f
 		g.logger.Warn("skipping harness call: provider paused", g.pauseAttrs(provider, role)...)
 		return skipped(provider, nil)
 	}
-	err := g.authorizeLaunch(ctx)
+	err := g.authorizeLaunch(ctx, role)
 	if err == nil {
 		err = call(ctx)
 	}
@@ -237,8 +238,16 @@ func (g *providerGate) waitAvailable(ctx context.Context, provider string) error
 }
 
 type launchIssueKey struct{}
+type launchArchiveKey struct{}
 
-func (g *providerGate) authorizeLaunch(ctx context.Context) error {
+func (g *providerGate) authorizeLaunch(ctx context.Context, role string) error {
+	if role == roleArchive && g.authorize != nil {
+		ms, ok := ctx.Value(launchArchiveKey{}).(github.MilestoneInfo)
+		if !ok || g.authorizeArchive == nil {
+			return errors.New("archive launch requires an enabled milestone workflow")
+		}
+		return g.authorizeArchive(ctx, ms)
+	}
 	if g.authorize == nil {
 		return nil
 	}
@@ -335,7 +344,7 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		if attempt > 1 {
 			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
 		}
-		if err := g.authorizeLaunch(ctx); err != nil {
+		if err := g.authorizeLaunch(ctx, roleImplementation); err != nil {
 			permit.Done(err)
 			return nil, err
 		}

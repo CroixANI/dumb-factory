@@ -85,8 +85,11 @@ The most recent 100 relevant timeline events and up to 100 labels must
 provide sufficient evidence. Comments cannot grant permission.
 
 A failed public task is held until restart. This is not a monetary cap.
-Approval does not terminate an already running process. Unbound archive
-and recovered conflict agent calls are refused on public and internal
-repositories. Keep automatic lifecycle actions disabled there. Private
-repositories retain the optional label filter. If visibility cannot be
+Approval does not terminate an already running process. Public and internal
+repositories refuse recovered conflict calls without an approved issue.
+For automatic OpenSpec archives, the two local lifecycle settings authorize
+a separate milestone check. Enable them only if you trust the people who
+can edit release milestones and the repository's archive instructions.
+See [archive authorization](tool-setup.md#archive-authorization).
+Private repositories retain the optional label filter. If visibility cannot be
 verified, the factory will not start the agent.
