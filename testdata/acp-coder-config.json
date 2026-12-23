@@ -1,0 +1,9 @@
+{
+  "repo": "o/r",
+  "workflow_skill": "skill.md",
+  "log_dir": "../logs",
+  "slots": 1,
+  "poll_interval": 1,
+  "coder": {"provider": "agy", "transport": "acp", "binary": "fake-acp"},
+  "reviewer": {"provider": "claude", "transport": "headless", "binary": "fake-reviewer", "skill": "review.md", "max_rounds": 3}
+}
