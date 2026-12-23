@@ -9,15 +9,36 @@ import (
 	"dumb-factory/internal/readypr"
 )
 
-type ReadyReservation func(*PendingReadyPR)
+type ReadyRepairFunc func(context.Context, int, *PendingReadyPR, readypr.Repair) readypr.Outcome
 
 type PendingReadyPR struct {
 	observer *readyPRObserver
 	issue    int
 	registry *prRegistry
 	trace    *runTrace
-	complete func(readypr.Outcome)
+	repair   ReadyRepairFunc
 	once     sync.Once
+}
+
+func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
+	o := p.observer.observe(ctx)
+	result := readypr.Observation{Terminal: o.terminal, After: o.after, Err: o.err}
+	switch {
+	case o.conflict:
+		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Conflict: true}
+	case !o.snapshot.Conflicting() && o.failed != nil:
+		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Failed: o.failed}
+	}
+	return result
+}
+
+func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.Repair) readypr.Outcome {
+	p.trace.assignRepairSlot(slot)
+	outcome := p.repair(ctx, slot, p, request)
+	if outcome == "" {
+		p.trace.releaseSlot()
+	}
+	return outcome
 }
 
 func (p *PendingReadyPR) Finish(outcome readypr.Outcome) {
@@ -31,7 +52,6 @@ func (p *PendingReadyPR) Finish(outcome readypr.Outcome) {
 		}
 		p.trace.finishIssue(result)
 		p.registry.release(p.observer.pr.url)
-		p.complete(outcome)
 	})
 }
 
@@ -39,41 +59,31 @@ func (w *issueWorker) transferReady(ctx context.Context, issue int, pr published
 	read func(context.Context, string, string) (github.PRSnapshot, error), cleanup func() error,
 ) (Result, bool) {
 	handoff := readypr.FromContext(ctx)
-	if handoff == nil || w.reserveReady == nil || w.registry == nil || pr.draft || state.externalHead != "" {
+	if handoff == nil || handoff.Accept == nil || w.repairReady == nil || w.registry == nil || pr.draft || state.externalHead != "" {
 		return 0, false
 	}
 	snap, err := readPRSnapshot(ctx, pr, read)
 	if err != nil || pr.admit(snap, state.expectedHead) != nil {
 		return 0, false
 	}
-	settle := w.reserveReady(ctx, pr.url)
-	if settle == nil {
+	id := readypr.Identify(pr.repo, snap.Number)
+	if !handoff.Accept(id) {
 		return 0, false
 	}
 	if err := cleanup(); err != nil {
 		handoff.Quarantine(fmt.Errorf("issue #%d PR %s: %w", issue, pr.url, err))
-		settle(nil)
 		return ResultFailed, true
 	}
 	if ctx.Err() != nil {
-		settle(nil)
 		return ResultCanceled, true
 	}
 	tr := traceFrom(ctx)
 	tr.releaseSlot()
-	pending := &PendingReadyPR{
+	handoff.PR = id
+	handoff.Monitor = &PendingReadyPR{
+		repair:   w.repairReady,
 		observer: newReadyPRObserver(pr, state, w.poll, github.NewClient(nil)),
 		issue:    issue, registry: w.registry, trace: tr,
-	}
-	handoff.PR = readypr.Identify(pr.repo, snap.Number)
-	handoff.Start = func(ctx context.Context, complete func(readypr.Outcome)) {
-		pending.complete = complete
-		if ctx.Err() != nil {
-			settle(nil)
-			pending.Finish(readypr.Canceled)
-			return
-		}
-		settle(pending)
 	}
 	return ResultTransferred, true
 }

@@ -43,11 +43,12 @@ func TestForegroundResumeCompletesExistingReadyJournal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.worker.reserveReady = func(context.Context, string) ReadyReservation {
+	d.worker.repairReady = unexpectedReadyRepair(t)
+	handoff := &readypr.Handoff{Accept: func(readypr.Identity) bool {
 		t.Fatal("foreground resume attempted a Ready transfer")
-		return nil
-	}
-	ctx := readypr.WithHandoff(context.Background(), &readypr.Handoff{})
+		return false
+	}}
+	ctx := readypr.WithHandoff(context.Background(), handoff)
 	result, err := d.runForegroundResume(ctx, 1, a, f.work.step)
 	if err != nil || result.Action != ResumeActionPromote || result.Issue != 97 ||
 		!reflect.DeepEqual(f.effects, []string{"comment", "ready"}) {

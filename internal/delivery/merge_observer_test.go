@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/testcmd"
 )
 
@@ -159,15 +160,56 @@ func TestReadyObservationReadsOnlyPRAndWorkflowRuns(t *testing.T) {
 	dir := t.TempDir()
 	testcmd.Install(t, filepath.Join(dir, "gh"), "ready-observation-gh")
 	t.Setenv("PATH", dir)
-	m := readyObserverFixture()
-	got := m.observe(context.Background())
-	if got.err != nil || got.terminal != "" || got.snapshot.Number != 9 || got.snapshot.HeadSHA != publishedSHA(0) ||
-		got.failed == nil || got.failed.RunID != 7 || got.failed.Attempt != 2 {
-		t.Fatalf("observation = %+v, run = %+v", got, got.failed)
+	p := &PendingReadyPR{observer: readyObserverFixture()}
+	got := p.Observe(context.Background())
+	if got.Err != nil || got.Terminal != "" || got.Repair.Head != publishedSHA(0) ||
+		got.Repair.Conflict || got.Repair.Failed == nil || got.Repair.Failed.RunID != 7 || got.Repair.Failed.Attempt != 2 {
+		t.Fatalf("observation = %+v, repair = %+v", got, got.Repair)
 	}
 	calls := strings.Split(strings.TrimSpace(testcmd.Read(filepath.Join(dir, "calls"))), "\n")
 	if len(calls) != 2 || !strings.HasPrefix(calls[0], "pr view 9 --repo o/r --json ") ||
 		calls[1] != "api repos/o/r/actions/runs?event=pull_request&head_sha="+publishedSHA(0)+"&per_page=100" {
 		t.Fatalf("gh calls = %q", calls)
+	}
+}
+
+func TestPendingRepairPrefersConflictAndDropsPreviousHeadCI(t *testing.T) {
+	observer := readyObserverFixture()
+	head := observer.state.expectedHead
+	current := snap("CONFLICTING", "OPEN", head)
+	observer.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil }
+	oldRun := &github.FailedRunAttempt{RunID: 7, Attempt: 2}
+	checks := 0
+	observer.failedRun = func(_ context.Context, _ string, s github.PRSnapshot) (*github.FailedRunAttempt, error) {
+		checks++
+		if s.HeadSHA == head {
+			return oldRun, nil
+		}
+		return nil, nil
+	}
+	p := &PendingReadyPR{observer: observer, repair: func(_ context.Context, slot int, p *PendingReadyPR, request readypr.Repair) readypr.Outcome {
+		if slot != 2 || request.Head != head || !request.Conflict || request.Failed != nil {
+			t.Fatalf("repair in slot %d with %+v", slot, request)
+		}
+		p.observer.state.recordPush(head, publishedSHA(1))
+		return ""
+	}}
+	ctx := context.Background()
+	if o := p.Observe(ctx); o.Repair.Head != "" || o.After <= 0 {
+		t.Fatalf("CI admitted before conflict confirmation: %+v", o)
+	}
+	confirmed := p.Observe(ctx)
+	if !confirmed.Repair.Conflict || confirmed.Repair.Failed != nil {
+		t.Fatalf("overlapping signals = %+v", confirmed)
+	}
+	if outcome := p.Repair(ctx, 2, confirmed.Repair); outcome != "" {
+		t.Fatalf("repair ended run: %s", outcome)
+	}
+	if o := p.Observe(ctx); o.Repair.Head != "" || o.After <= 0 || checks != 2 {
+		t.Fatalf("previous head triggered repair: %+v, %d CI reads", o, checks)
+	}
+	current = snap("MERGEABLE", "OPEN", publishedSHA(1))
+	if o := p.Observe(ctx); o.Repair.Head != "" || checks != 3 {
+		t.Fatalf("old evidence survived push: %+v", o)
 	}
 }

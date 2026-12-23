@@ -21,21 +21,21 @@ import (
 )
 
 type issueWorker struct {
-	onPublished  func(string)
-	reserveReady func(context.Context, string) ReadyReservation
-	coderACP     acp.Launcher
-	cfg          *config.Config
-	repoRoot     string
-	logDir       string
-	poll         time.Duration
-	slots        int
-	wm           *git.WorktreeManager
-	logger       *slog.Logger
-	registry     *prRegistry
-	gate         *providerGate
-	revalidate   func(ctx context.Context, issue int) error
-	tele         *Telemetry
-	records      *store.ReviewRecords
+	onPublished func(string)
+	repairReady ReadyRepairFunc
+	coderACP    acp.Launcher
+	cfg         *config.Config
+	repoRoot    string
+	logDir      string
+	poll        time.Duration
+	slots       int
+	wm          *git.WorktreeManager
+	logger      *slog.Logger
+	registry    *prRegistry
+	gate        *providerGate
+	revalidate  func(ctx context.Context, issue int) error
+	tele        *Telemetry
+	records     *store.ReviewRecords
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {

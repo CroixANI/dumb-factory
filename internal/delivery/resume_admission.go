@@ -157,7 +157,7 @@ func (p *PreparedResume) runContinuous(ctx context.Context, slot int, req store.
 
 func (p *PreparedResume) transferReady(ctx context.Context, result ResumeResult) (Result, bool) {
 	w := p.d.worker
-	if readypr.FromContext(ctx) == nil || w.reserveReady == nil {
+	if readypr.FromContext(ctx) == nil || w.repairReady == nil {
 		return 0, false
 	}
 	previous := p.state.expectedHead
