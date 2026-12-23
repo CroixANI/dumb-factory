@@ -19,13 +19,7 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 	repair.attributed = true
 	repair.issueNumber = b.issue
 	repair.logger = logger
-	writes.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
-		snap, err := repair.snapshot(ctx, repo, url)
-		if err == nil {
-			err = p.verifyMergeClaim(ctx, snap)
-		}
-		return snap, err
-	}
+	writes.snapshot = p.claimSnapshot
 	repair.report = newConflictReporter(logger, writes)
 
 	checkIdentity := func(snap github.PRSnapshot) error {
@@ -113,6 +107,14 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 
 func (p *PreparedResume) matchesMergeSource(snap github.PRSnapshot) bool {
 	return matchesLivePRSource(p.auth.target.Repo, p.auth.target.PR, p.auth.binding().branch, snap) && snap.BaseRefName == "main"
+}
+
+func (p *PreparedResume) claimSnapshot(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+	snap, err := p.d.repair.snapshot(ctx, repo, url)
+	if err == nil {
+		err = p.verifyMergeClaim(ctx, snap)
+	}
+	return snap, err
 }
 
 func (p *PreparedResume) verifyMergeClaim(ctx context.Context, snap github.PRSnapshot) error {

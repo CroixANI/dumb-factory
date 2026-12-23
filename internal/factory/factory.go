@@ -2,6 +2,7 @@ package factory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -9,6 +10,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 )
 
 type WorkResult int
@@ -19,6 +21,7 @@ const (
 	WorkEscalated
 	WorkFailed
 	WorkCanceled
+	WorkTransferred
 )
 
 func (r WorkResult) String() string {
@@ -33,6 +36,8 @@ func (r WorkResult) String() string {
 		return "failed"
 	case WorkCanceled:
 		return "canceled"
+	case WorkTransferred:
+		return "ready-transferred"
 	}
 	return fmt.Sprintf("WorkResult(%d)", int(r))
 }
@@ -92,8 +97,10 @@ type Gate interface {
 }
 
 type claimCompletion struct {
-	owner  claimOwner
-	result WorkResult
+	pr       readypr.Identity
+	activate func(claimOwner)
+	owner    claimOwner
+	result   WorkResult
 }
 
 type poolRun struct {
@@ -103,6 +110,7 @@ type poolRun struct {
 }
 
 type Pool struct {
+	ReleaseReady     bool
 	HoldFailedIssues bool
 	MaxOpenIssuePRs  int
 	Merged           map[int]int
@@ -152,6 +160,15 @@ func (p *Pool) Run(ctx context.Context) Result {
 	}
 
 	claims := newSlotClaims(slots)
+	if p.ReleaseReady && !p.Once {
+		var cancel context.CancelCauseFunc
+		ctx, cancel = context.WithCancelCause(ctx)
+		defer cancel(nil)
+		claims.stopDispatch = func(err error) {
+			cancel(fmt.Errorf("%w: %w", errSlotQuarantined, err))
+			logger.Error("Ready handoff cleanup failed; stopping dispatch", "err", err)
+		}
+	}
 	run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
 	doneCh := make(chan claimCompletion, slots)
 	resumeDone := p.startResume(ctx, logger, claims, doneCh)
@@ -162,7 +179,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 
 	result := func() Result {
 		if !p.Once {
-			return Result{}
+			return Result{Failed: errors.Is(context.Cause(ctx), errSlotQuarantined)}
 		}
 		run.report.QuotaExhausted = p.exhaustedProviders()
 		res := Result{Failed: run.report.AnyFailed()}
@@ -270,6 +287,12 @@ func (p *Pool) Run(ctx context.Context) Result {
 }
 
 func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now func() time.Time) {
+	if d.activate != nil {
+		if pending, ok := run.claims.transferToPending(d.owner, d.pr); ok {
+			go d.activate(pending)
+		}
+		return
+	}
 	claim, ok := run.claims.retire(d.owner)
 	if !ok {
 		return
@@ -293,7 +316,9 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 		run.report.Failed++
 	}
 	message := "slot released"
-	if claim.slot == 0 {
+	if claim.quarantined {
+		message = "slot quarantined"
+	} else if claim.slot == 0 {
 		message = "pending claim retired"
 	}
 	logger.Info(message, "slot", claim.slot, "issue", d.owner.issue,
@@ -405,7 +430,7 @@ func (p *Pool) dispatch(
 			if limit > 0 {
 				published = func(url string) { slots.published(owner, url) }
 			}
-			doneCh <- claimCompletion{owner: owner, result: p.Work(ctx, slot, issue, published)}
+			slots.runWorker(ctx, owner, doneCh, func(ctx context.Context) WorkResult { return p.Work(ctx, slot, issue, published) })
 		}(slot, issue)
 	}
 	return started, true
@@ -417,4 +442,39 @@ func (p *Pool) logFetchFailure(logger *slog.Logger, msg string, err error) {
 		return
 	}
 	logger.Error(msg+"; backing off", "err", err, "wait", p.Poll.String())
+}
+
+var errSlotQuarantined = errors.New("worker slot quarantined")
+
+func (s *slotClaims) runWorker(ctx context.Context, owner claimOwner, doneCh chan<- claimCompletion, work func(context.Context) WorkResult) {
+	var handoff readypr.Handoff
+	if s.stopDispatch != nil {
+		handoff.Quarantine = func(err error) { s.quarantine(owner, err) }
+		ctx = readypr.WithHandoff(ctx, &handoff)
+	}
+	event := claimCompletion{owner: owner, result: work(ctx)}
+	if event.result == WorkTransferred {
+		if handoff.Start == nil {
+			event.result = WorkFailed
+		} else {
+			event.pr = handoff.PR
+			event.activate = func(pending claimOwner) {
+				handoff.Start(ctx, func(outcome readypr.Outcome) {
+					doneCh <- claimCompletion{owner: pending, result: readyResult(outcome)}
+				})
+			}
+		}
+	}
+	doneCh <- event
+}
+
+func readyResult(outcome readypr.Outcome) WorkResult {
+	switch outcome {
+	case readypr.Merged:
+		return WorkMerged
+	case readypr.Canceled:
+		return WorkCanceled
+	default:
+		return WorkFailed
+	}
 }

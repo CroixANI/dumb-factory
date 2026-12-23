@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 )
 
 const minMonitorRetry = 10 * time.Second
@@ -19,12 +20,12 @@ var (
 	errPreviousPRHead       = errors.New("PR still reports the previously published head")
 )
 
-type PROutcome string
+type PROutcome = readypr.Outcome
 
 const (
-	PRMerged   PROutcome = "merged"
-	PRClosed   PROutcome = "closed"
-	PRCanceled PROutcome = "canceled"
+	PRMerged   = readypr.Merged
+	PRClosed   = readypr.Closed
+	PRCanceled = readypr.Canceled
 )
 
 type monitorOutcome int

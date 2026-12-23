@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 )
 
 func TestPendingClaimSurvivesSlotReuseAndMergedIssueReopens(t *testing.T) {
@@ -40,7 +41,7 @@ func TestPendingClaimSurvivesSlotReuseAndMergedIssueReopens(t *testing.T) {
 	finish := func(event claimCompletion) { p.finish(&run, event, p.Logger, time.Now) }
 
 	first := dispatch(10)
-	pending, ok := claims.transferToPending(first.owner)
+	pending, ok := claims.transferToPending(first.owner, readypr.Identify("o/r", 116))
 	if !ok || pending.runID != first.owner.runID || pending.generation == first.owner.generation {
 		t.Fatalf("transfer from %+v returned %+v, ok = %v", first.owner, pending, ok)
 	}
@@ -48,7 +49,7 @@ func TestPendingClaimSurvivesSlotReuseAndMergedIssueReopens(t *testing.T) {
 		t.Fatal("waiting issue must retain its claim and block idle work while freeing the slot")
 	}
 	second := dispatch(11)
-	if _, ok := claims.transferToPending(first.owner); ok {
+	if _, ok := claims.transferToPending(first.owner, readypr.Identify("o/r", 116)); ok {
 		t.Fatal("accepted a duplicate transfer")
 	}
 	finish(first)
@@ -104,9 +105,10 @@ func TestPendingClosureAppliesFailurePolicyOnce(t *testing.T) {
 			now := func() time.Time { return at }
 			claims := newSlotClaims(1)
 			run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
-			owner := claims.reserve(10, 1, 2, tc.public, prIdentity{})
-			pending, ok := claims.transferToPending(owner)
-			if !ok {
+			pr := readypr.Identify("O/R", 116)
+			owner := claims.reserve(10, 1, 2, tc.public, pr)
+			pending, ok := claims.transferToPending(owner, readypr.Identify("o/r", 116))
+			if !ok || len(claims.issues) != 1 || claims.issues[10].pr != pr {
 				t.Fatal("transfer refused")
 			}
 			closed := claimCompletion{owner: pending, result: WorkFailed}

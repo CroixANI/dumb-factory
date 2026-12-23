@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/readypr"
 )
 
 func openPR(number int, issues ...int) github.OpenPRClaim {
@@ -82,7 +83,7 @@ func TestDispatchCountsEarlyPublicationAndPendingPR(t *testing.T) {
 	}
 	close(cleanup)
 	first := <-done
-	if _, ok := run.claims.transferToPending(first.owner); !ok {
+	if _, ok := run.claims.transferToPending(first.owner, readypr.Identify("o/r", 22)); !ok {
 		t.Fatal("transfer to pending refused")
 	}
 	p.finish(&run, first, p.Logger, time.Now)
@@ -161,7 +162,7 @@ func TestDispatchRechecksResumedPRDuringIssueSelection(t *testing.T) {
 					t.Fatalf("issue selection got limit %d and exclusions %v", limit, exclude)
 				}
 				run.claims.mu.Lock()
-				run.claims.reserve(11, 1, 0, false, newPRIdentity("O/R", tc.resumedPR))
+				run.claims.reserve(11, 1, 0, false, readypr.Identify("O/R", tc.resumedPR))
 				run.claims.mu.Unlock()
 				return []github.Issue{{Number: 1}}, nil
 			}

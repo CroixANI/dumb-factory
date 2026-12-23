@@ -20,6 +20,7 @@ const (
 	ResultEscalated
 	ResultFailed
 	ResultCanceled
+	ResultTransferred
 )
 
 func (r Result) String() string {
@@ -34,6 +35,8 @@ func (r Result) String() string {
 		return "failed"
 	case ResultCanceled:
 		return "canceled"
+	case ResultTransferred:
+		return "ready-transferred"
 	}
 	return "unknown"
 }
@@ -55,6 +58,7 @@ type Options struct {
 	Logger        *slog.Logger
 	Telemetry     *Telemetry
 	ReviewRecords *store.ReviewRecords
+	ReserveReady  func(context.Context, string) ReadyReservation
 }
 
 type Delivery struct {
@@ -99,6 +103,8 @@ func New(opts Options) *Delivery {
 		gate:       gate,
 		revalidate: githubIssueRevalidator(owner, repo),
 		records:    opts.ReviewRecords,
+
+		reserveReady: opts.ReserveReady,
 	}
 	if cfg.Coder.EffectiveTransport() == "acp" {
 		worker.coderACP = acp.NativeCommand

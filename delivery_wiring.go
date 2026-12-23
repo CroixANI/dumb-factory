@@ -22,6 +22,8 @@ func workResult(r delivery.Result) factory.WorkResult {
 	switch r {
 	case delivery.ResultMerged:
 		return factory.WorkMerged
+	case delivery.ResultTransferred:
+		return factory.WorkTransferred
 	case delivery.ResultHandoff:
 		return factory.WorkHandoff
 	case delivery.ResultEscalated:

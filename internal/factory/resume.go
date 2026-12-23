@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"dumb-factory/internal/readypr"
 	"dumb-factory/internal/store"
 )
 
@@ -129,15 +130,16 @@ func (p *Pool) resolveResume(ctx context.Context, logger *slog.Logger, slots *sl
 			return store.ResumeRefused
 		}
 		slot = free
-		owner = slots.reserve(w.Issue, slot, w.ReopenCount, false, newPRIdentity(req.Repository, req.PR))
+		owner = slots.reserve(w.Issue, slot, w.ReopenCount, false, readypr.Identify(req.Repository, req.PR))
 		return store.ResumeAccepted
 	})
 	slots.mu.Unlock()
 	if disposition == store.ResumeAccepted {
 		go func() {
-			result := w.Run(ctx, slot, err != nil)
-			w.Release()
-			doneCh <- claimCompletion{owner: owner, result: result}
+			slots.runWorker(ctx, owner, doneCh, func(ctx context.Context) WorkResult {
+				defer w.Release()
+				return w.Run(ctx, slot, err != nil)
+			})
 		}()
 	}
 	if err != nil || disposition != store.ResumeAccepted {

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"dumb-factory/internal/config"
@@ -20,20 +21,21 @@ import (
 )
 
 type issueWorker struct {
-	onPublished func(string)
-	coderACP    acp.Launcher
-	cfg         *config.Config
-	repoRoot    string
-	logDir      string
-	poll        time.Duration
-	slots       int
-	wm          *git.WorktreeManager
-	logger      *slog.Logger
-	registry    *prRegistry
-	gate        *providerGate
-	revalidate  func(ctx context.Context, issue int) error
-	tele        *Telemetry
-	records     *store.ReviewRecords
+	onPublished  func(string)
+	reserveReady func(context.Context, string) ReadyReservation
+	coderACP     acp.Launcher
+	cfg          *config.Config
+	repoRoot     string
+	logDir       string
+	poll         time.Duration
+	slots        int
+	wm           *git.WorktreeManager
+	logger       *slog.Logger
+	registry     *prRegistry
+	gate         *providerGate
+	revalidate   func(ctx context.Context, issue int) error
+	tele         *Telemetry
+	records      *store.ReviewRecords
 }
 
 func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Result {
@@ -46,7 +48,9 @@ func (w *issueWorker) run(ctx context.Context, slot int, issue github.Issue) Res
 	tr := w.tele.beginIssue(slot, &issue)
 	ctx = context.WithValue(ctx, launchIssueKey{}, issue)
 	res := w.process(withTrace(ctx, tr), logger, issue)
-	tr.finishIssue(res)
+	if res != ResultTransferred {
+		tr.finishIssue(res)
+	}
 	return res
 }
 
@@ -76,8 +80,9 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 			w.registry.release(watchedPR)
 		}
 	}()
+	cleanup := sync.OnceValue(func() error { return w.wm.Cleanup(issue.Number) })
 	defer func() {
-		if err := w.wm.Cleanup(issue.Number); err != nil {
+		if err := cleanup(); err != nil {
 			logger.Warn("failed to clean up worktree", "worktree", dir, "err", err)
 		} else {
 			logger.Info("removed worktree", "worktree", dir)
@@ -150,6 +155,12 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		if err := session.close(); err != nil {
 			return workError(logger, "failed to close issue coder before merge monitoring", err)
 		}
+	}
+	if result, done := w.transferReady(ctx, issue.Number, repairer.publication(), repairer.prRepairState, repairer.snapshot, cleanup); done {
+		if result == ResultTransferred {
+			watchedPR = ""
+		}
+		return result
 	}
 	endWait := tr.waitMerge()
 	outcome := w.newMonitor(&issue, prompt, dir, branch, prURL, repairer, logger).run(ctx)
