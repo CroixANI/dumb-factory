@@ -8,8 +8,8 @@ Stopping the factory can kill agents in every slot and discard results during cl
 
 - **BREAKING** The first interrupt or termination request waits without a deadline for active agent turns. A second request forces cancellation.
 - Stop scheduling, retries and merge waits immediately. Validate and preserve completed work before releasing slots or removing worktrees.
-- Allow operators to acknowledge manual custody of unpublished non-review work by pending ID, including before a PR exists.
-- Report draining progress and make unfinished delivery recoverable on restart.
+- Allow operators to acknowledge manual custody of unpublished non-review work by pending ID, including before a PR exists or when a crash left no checkpoint.
+- Report draining progress and keep unfinished delivery for explicit recovery after restart. Startup never continues or publishes it.
 
 ## Capabilities
 

@@ -20,8 +20,8 @@ On the first SIGINT or SIGTERM the factory SHALL stop admitting work across cont
 - **THEN** the factory validates it, records its outcome and preserves any pending edits, commits or verdict with the revision and next step before cleanup
 - **AND** the factory starts no follow-up turn, push, PR creation, comment, Ready transition or release
 
-#### Scenario: Recovery after a clean stop
-- **WHEN** a pending result exists on restart
+#### Scenario: Restart with pending work
+- **WHEN** a pending result exists on restart after a clean stop, forced stop or crash
 - **THEN** startup only restores claims and reports pending work without automatically continuing or publishing it
 - **AND** review requires explicit resume with fresh repository, authorization, revision and remote effect checks, while other unpublished work requires manual handling
 - **AND** stale or uncertain results remain available for manual recovery without publication
@@ -29,8 +29,22 @@ On the first SIGINT or SIGTERM the factory SHALL stop admitting work across cont
 #### Scenario: Restart finds a checkout without a checkpoint
 - **WHEN** a crash or failed write leaves an unclassified checkout in a managed location
 - **THEN** before dispatch the owner quarantines it and reports a stable recovery ID reused across restarts, or fails startup without deleting work if it cannot persist the record
-- **AND** for an unknown attempt the operator can confirm stopped writers and take custody using the ID and verified repository and checkout identity without inventing an attempt
-- **AND** confirmation alone never authorizes publication or reuse
+- **AND** a known target blocks only itself, while an unidentified target makes startup exit 1 before dispatch and release repository ownership for recovery
+
+#### Scenario: Operator clears an unknown attempt
+- **WHEN** the operator confirms stopped writers with the pending ID and reported checkout identity
+- **THEN** the factory verifies the repository and checkout identity in place of an attempt, rejects known live writers and replaced paths, and clears only writer quarantine
+- **AND** the attempt remains unknown and confirmation alone never authorizes publication or reuse
+- **AND** a missing or moved checkout additionally requires explicit acceptance of the workspace change
+
+#### Scenario: Operator resolves an unidentified target
+- **WHEN** writer quarantine is cleared but the recovery record has no identified target
+- **THEN** the operator can name the issue or archive target to create a manual hold, or explicitly accept the unknown target and requeue after safeguarding the work
+- **AND** requeue keeps the checkout protected, overrides no other claim and prevents the same record from blocking later starts
+
+#### Scenario: Unknown attempt belongs to a review
+- **WHEN** evidence links an unknown attempt to a PR review
+- **THEN** acknowledgement is rejected and the record stays pending under the PR claim until explicit resume passes all existing checks or the operator handles the PR
 
 #### Scenario: Preservation fails
 - **WHEN** the factory cannot persist a pending result
@@ -52,7 +66,7 @@ On the first SIGINT or SIGTERM the factory SHALL stop admitting work across cont
 
 #### Scenario: Operator takes custody of unpublished work
 - **WHEN** an operator has saved a non-review result independently and confirms its exact pending ID under exclusive repository ownership
-- **THEN** the factory verifies the immutable record, repository, attempt and writer clearance, then atomically replaces the recovery reservation with a durable manual hold
+- **THEN** the factory verifies the immutable record, repository, writer clearance and known attempt, or checkout identity when the attempt is unknown, then atomically replaces the recovery reservation with a durable manual hold
 - **AND** this works without a PR, preserves ordinary GitHub claims and retained edits, and performs no publication
 - **AND** a repeated confirmation is idempotent and an identity mismatch or unresolved remote write leaves recovery pending
 
@@ -67,12 +81,12 @@ On the first SIGINT or SIGTERM the factory SHALL stop admitting work across cont
 
 #### Scenario: Forced Unix shutdown leaves possible escaped descendants
 - **WHEN** an agent is forcibly canceled on Linux or macOS even if its process group becomes empty
-- **THEN** its checkout remains quarantined across restart until the operator explicitly confirms writers stopped for that attempt under exclusive ownership
+- **THEN** its checkout remains quarantined across restart until the operator explicitly confirms writers stopped for the matching recovery record under exclusive ownership
 - **AND** known active writers block confirmation and clearing quarantine alone never releases pending work
 
 #### Scenario: Continuous scheduler drains cleanly
 - **WHEN** the first signal stops continuous scheduling and every active result is handled without operational failure
-- **THEN** the factory reports any pending handoffs and exits 0 after cleanup
+- **THEN** the factory reports any pending handoffs and exits 0 after cleanup, with or without pending work
 
 ### Requirement: Bounded host commands and cancellation
 Host Git and gh operations SHALL have finite deadlines. The first signal SHALL cancel scheduling operations and allow admitted writes and result verification to finish within their budgets. The second SHALL cancel execution. Local preservation and cleanup SHALL have independent finite deadlines.
@@ -110,6 +124,11 @@ The system SHALL dispatch at most one batch of up to `slots` issues, drain all w
 - **THEN** the process exits with code 2 before dispatch
 
 #### Scenario: Shutdown during a single batch
-- **WHEN** shutdown interrupts discovery or an active batch
+- **WHEN** shutdown interrupts an active batch
 - **THEN** the factory skips remaining idle actions and prints the final aggregate after cleanup with paused work separate from successes and failures
-- **AND** cancellation by the first signal alone is not a discovery failure and a clean drain exits 0 even without pending work, while forced cancellation or any operational failure including quota exhaustion exits 1
+- **AND** a clean drain exits 0 with or without pending work, while forced cancellation or any operational failure including quota exhaustion exits 1
+
+#### Scenario: First signal during single-batch discovery
+- **WHEN** the first signal cancels discovery before any work is dispatched and no operational failure occurred
+- **THEN** the factory skips dispatch and idle actions, reports an interrupted batch with zero work and no discovery failure, and exits 0 after cleanup
+- **AND** a discovery failure that occurred before the signal or a second signal exits 1
