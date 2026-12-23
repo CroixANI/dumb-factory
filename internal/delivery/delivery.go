@@ -81,6 +81,11 @@ func New(opts Options) *Delivery {
 	gate.authorize = func(ctx context.Context, issue github.Issue) error {
 		return github.NewClient(nil).AuthorizeLaunch(ctx, owner, repo, issue)
 	}
+	if cfg.AutoArchiveOpenSpec && cfg.AutoCloseMilestone {
+		gate.authorizeArchive = func(ctx context.Context, ms github.MilestoneInfo) error {
+			return github.NewClient(nil).AuthorizeArchive(ctx, owner, repo, ms)
+		}
+	}
 	worker := &issueWorker{
 		tele:       opts.Telemetry,
 		cfg:        cfg,

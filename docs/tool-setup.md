@@ -136,6 +136,22 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
 }
 ```
 
+### Archive authorization
+
+Enabling both `auto_close_milestone` and `auto_archive_openspec` authorizes
+the archive coder for eligible release milestones. This includes public
+and internal repositories. Trust the milestone editors and archive skill
+before opting in. The factory uses the milestone description in the prompt.
+Leave automatic archiving disabled if you want to handle archives manually.
+
+Close the release tasks and Feature first. An extra open archive issue
+would block the milestone. Before each public or internal archive attempt,
+including a quota retry, the factory checks the repository identity and
+visibility, authenticated write access, matching milestone number, title
+and description, open milestone state and absence of open issues. Changes
+or incomplete evidence stop that launch. The archive grant never authorizes
+issue work, reviews, fixes or conflict repairs.
+
 ### Nested `coder` and `reviewer` configuration
 
 `coder` (and the optional `reviewer`) can be written as a nested JSON object instead of a plain string:

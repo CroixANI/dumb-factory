@@ -3,7 +3,7 @@
 ## Purpose
 
 Define when the factory may spend agent capacity on work from a public or
-internal repository. Approval applies to a specific open issue. It does not
+internal repository. Issue approval applies to a specific open issue. Automatic archive launches use a separate milestone check. It does not
 sandbox the agent or terminate a process that has already started.
 
 ## Requirements
@@ -57,7 +57,7 @@ The factory SHALL reject missing or ambiguous evidence.
 The factory SHALL recheck visibility and applicable approval immediately before
 each coder or reviewer invocation, including fixes, conflict repairs, quota
 retries and explicit resume. PUBLIC and INTERNAL launches SHALL require an
-associated issue snapshot.
+associated issue snapshot except for explicitly enabled milestone archive runs.
 
 #### Scenario: Revocation between selection and launch
 - **WHEN** approval is withdrawn after selection but before the next agent invocation
@@ -71,5 +71,22 @@ associated issue snapshot.
 - **AND** an archive repair MUST NOT inherit approval from an unrelated issue
 
 #### Scenario: Unbound work
-- **WHEN** archive work or recovered conflict repair has no associated issue snapshot in a public repository
+- **WHEN** a recovered conflict repair has no associated issue snapshot in a public repository
 - **THEN** the factory does not launch an agent for that work
+
+### Requirement: Authorize automatic archives by release milestone
+
+The factory SHALL scope automatic archive authorization to the archive coder
+and require both local milestone closure and OpenSpec archiving settings.
+It SHALL verify repository identity and visibility on each attempt.
+
+#### Scenario: Completed public or internal release
+
+- **WHEN** all tasks and the Feature have closed and an eligible release has active changes
+- **THEN** the archive coder MAY run without an open issue only after confirming authenticated write access, the same open milestone number, title and description, and zero open issues
+- **AND** this authorization MUST NOT apply to implementation, review, fix or conflict calls
+
+#### Scenario: Recheck after a pause
+
+- **WHEN** a milestone changes, an issue reopens, write access is revoked or the public or internal check is incomplete before a retry
+- **THEN** the factory MUST refuse that archive invocation
