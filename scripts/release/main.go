@@ -35,6 +35,24 @@ type release struct {
 	Assets     []asset
 }
 
+func (r *release) UnmarshalJSON(data []byte) error {
+	type fields release
+	var row struct {
+		fields
+		Draft      *bool
+		Prerelease *bool
+	}
+	if err := json.Unmarshal(data, &row); err != nil {
+		return err
+	}
+	if row.Draft == nil || row.Prerelease == nil {
+		return errors.New("missing draft or prerelease flag in release listing")
+	}
+	*r = release(row.fields)
+	r.Draft, r.Prerelease = *row.Draft, *row.Prerelease
+	return nil
+}
+
 func main() {
 	if len(os.Args) > 1 {
 		if err := writeTargets(os.Stdout, os.Args[1:]); err != nil {

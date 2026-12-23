@@ -22,17 +22,17 @@ func TestReleaseListingPageOverlap(t *testing.T) {
 }
 
 func TestInvalidReleaseListings(t *testing.T) {
-	const target = `{"id":42,"tag_name":"release/1.2.3","assets":[]}`
+	const target = `{"draft":false,"prerelease":false,"id":42,"tag_name":"release/1.2.3","assets":[]}`
 	for name, row := range map[string]string{
-		"missing draft tag":   `{"id":7,"draft":true}`,
-		"null draft tag":      `{"id":7,"draft":true,"tag_name":null}`,
-		"empty published tag": `{"id":7,"draft":false,"tag_name":""}`,
-		"missing ID":          `{"draft":true,"tag_name":""}`,
+		"missing draft tag":   `{"prerelease":false,"id":7,"draft":true}`,
+		"null draft tag":      `{"prerelease":false,"id":7,"draft":true,"tag_name":null}`,
+		"empty published tag": `{"prerelease":false,"id":7,"draft":false,"tag_name":""}`,
+		"missing ID":          `{"draft":true,"prerelease":false,"tag_name":""}`,
 		"missing record":      `null`,
-		"changed tag":         `{"id":42,"tag_name":"release/1.2.4","assets":[]}`,
-		"changed title":       `{"id":42,"tag_name":"release/1.2.3","name":"another","assets":[]}`,
-		"changed assets":      `{"id":42,"tag_name":"release/1.2.3","assets":[{"name":"new"}]}`,
-		"different ID":        `{"id":43,"tag_name":"release/1.2.3","assets":[]}`,
+		"changed tag":         `{"draft":false,"prerelease":false,"id":42,"tag_name":"release/1.2.4","assets":[]}`,
+		"changed title":       `{"draft":false,"prerelease":false,"id":42,"tag_name":"release/1.2.3","name":"another","assets":[]}`,
+		"changed assets":      `{"draft":false,"prerelease":false,"id":42,"tag_name":"release/1.2.3","assets":[{"name":"new"}]}`,
+		"different ID":        `{"draft":false,"prerelease":false,"id":43,"tag_name":"release/1.2.3","assets":[]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := publisher{tag: "release/1.2.3", run: func(...string) ([]byte, error) {
@@ -42,6 +42,57 @@ func TestInvalidReleaseListings(t *testing.T) {
 				t.Fatalf("findRelease() = %v, %v, want a listing error", r, err)
 			}
 		})
+	}
+}
+
+func TestIncompleteReleaseFlagsStopPublication(t *testing.T) {
+	for name, flags := range map[string]string{
+		"missing draft":      `"prerelease":false`,
+		"null draft":         `"draft":null,"prerelease":false`,
+		"missing prerelease": `"draft":false`,
+		"null prerelease":    `"draft":false,"prerelease":null`,
+	} {
+		for _, phase := range []string{"initial", "after create", "before publish"} {
+			t.Run(name+"/"+phase, func(t *testing.T) {
+				f := newRemote(t, "milestone", "1.2.3")
+				switch phase {
+				case "initial":
+					f.existing(true, 5)
+					f.list[0].Author.Login = "person"
+				case "before publish":
+					f.existing(true, 6)
+				}
+				reads := 0
+				f.run = func(args ...string) ([]byte, error) {
+					out, err := f.command(args...)
+					if args[2] == "--paginate" {
+						reads++
+						if phase == "initial" || reads == 2 {
+							var pages [][]map[string]any
+							if err := json.Unmarshal(out, &pages); err != nil {
+								t.Fatal(err)
+							}
+							row := pages[1][0]
+							delete(row, "Draft")
+							delete(row, "Prerelease")
+							if err := json.Unmarshal([]byte("{"+flags+"}"), &row); err != nil {
+								t.Fatal(err)
+							}
+							return json.Marshal(pages)
+						}
+					}
+					return out, err
+				}
+				if phase == "after create" {
+					f.check(t, true, "create")
+				} else {
+					f.check(t, true)
+				}
+				if phase != "initial" && reads != 2 {
+					t.Fatalf("got %d reads", reads)
+				}
+			})
+		}
 	}
 }
 
