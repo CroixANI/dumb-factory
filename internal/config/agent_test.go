@@ -219,7 +219,7 @@ func TestSaveNestedOmitsEmptyFields(t *testing.T) {
 	if !strings.Contains(s, `"provider": "claude"`) {
 		t.Errorf("expected nested coder provider, got:\n%s", s)
 	}
-	for _, key := range []string{"reviewer", "binary", "model", "effort", "max_rounds"} {
+	for _, key := range []string{"reviewer", "transport", "binary", "model", "effort", "max_rounds"} {
 		if strings.Contains(s, `"`+key+`"`) {
 			t.Errorf("expected %s to be omitted, got:\n%s", key, s)
 		}
@@ -237,7 +237,6 @@ func TestReviewTransportSelection(t *testing.T) {
 		}
 	}
 	for _, raw := range []string{
-		`{"coder":{"provider":"agy","transport":"acp"}}`,
 		`{"reviewer":{"provider":"claude","transport":"acp"}}`,
 		`{"reviewer":{"provider":"codex","transport":"acp"}}`,
 		`{"reviewer":{"transport":"acp"}}`,
@@ -246,6 +245,34 @@ func TestReviewTransportSelection(t *testing.T) {
 		var cfg Config
 		if err := json.Unmarshal([]byte(raw), &cfg); err == nil {
 			t.Errorf("accepted %s", raw)
+		}
+	}
+}
+
+func TestCoderTransportSelection(t *testing.T) {
+	for raw, want := range map[string]string{
+		`"agy"`:                      "headless",
+		`{"provider":"antigravity"}`: "headless",
+		`{"provider":"codex","transport":"headless"}`:              "headless",
+		`{"provider":" AGY ","binary":"custom","transport":"acp"}`: "acp",
+		`{"binary":"/opt/Agy.Exe","transport":"acp"}`:              "acp",
+	} {
+		cfg := loadFromString(t, `{"coder":`+raw+`}`)
+		if got := cfg.Coder.ResolvedCoder().EffectiveTransport(); got != want {
+			t.Errorf("%s selected %q, want %q", raw, got, want)
+		}
+	}
+	for _, raw := range []string{
+		`{"provider":"claude","binary":"agy","transport":"acp"}`,
+		`{"provider":"codex","transport":"acp"}`,
+		`{"binary":"custom","transport":"acp"}`,
+		`{"transport":"acp"}`,
+		`{"provider":"agy","transport":"auto"}`,
+	} {
+		var cfg Config
+		err := json.Unmarshal([]byte(`{"coder":`+raw+`}`), &cfg)
+		if err == nil || !strings.Contains(err.Error(), "unsupported coder transport") {
+			t.Errorf("%s returned %v, want unsupported coder transport", raw, err)
 		}
 	}
 }
