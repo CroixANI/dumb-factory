@@ -80,12 +80,16 @@ Enable [Antigravity ACP coding](../openspec/changes/antigravity-acp-coder/propos
 
 [Release slots for Ready PRs](../openspec/changes/release-slots-for-ready-prs/proposal.md) transfers monitoring to a watcher under a pending-PR limit. Preserve ownership, repair priority and human merge control. See [observed slot waits](ready-pr-slot-analysis.md).
 
+### Before 0.0.10 — Group dashboard attempts
+
+Complete [grouped dashboard history](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 and before starting the Factory Panel redesign. Count one outcome per task cycle and include every execution in usage.
+
 ### 0.0.10 — Factory Panel dashboard redesign
 
-Apply the [Factory Panel design system](design/README.md) to the live dashboard and offline HTML report. Show provider pauses, active slots and the run summary first, followed by history and usage. Keep both views read-only and embed all assets in the binary.
+Apply the [Factory Panel design system](design/README.md) to the live dashboard and offline HTML report. Show provider pauses, active slots and the task summary first, followed by history and usage. Keep both views read-only and embed all assets in the binary.
 
 - [ ] Verify the [components](design/components.html) in light and dark themes on narrow and wide screens. Label each status in words and distinguish missing usage data from zero.
-- [ ] Preserve focus, scroll position, filters, sorting and expanded runs across live updates. Keep the last view visible on connection loss.
+- [ ] Preserve focus, scroll position, filters, sorting and expanded tasks and runs across live updates. Keep the last view visible on connection loss.
 - [ ] Verify that offline reports work without network access and show absolute retry times instead of countdowns.
 
 ### 0.0.11 — Graceful shutdown

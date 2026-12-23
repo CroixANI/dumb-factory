@@ -1,0 +1,64 @@
+## ADDED Requirements
+
+### Requirement: Durable task and step outcomes
+The store SHALL count one current outcome per repository, target and work cycle and one per logical stage occurrence within that cycle. Issue targets SHALL use issue number. Archive targets SHALL use milestone number and a sorted distinct set of change names. The writer SHALL preserve cycle identity through retries, resume, restarts and Ready handoffs.
+
+#### Scenario: Recover an archive before any worker starts
+- **WHEN** 26 runs fail before recording steps and a retry archives the same changes in a different order successfully
+- **THEN** the store reports one successful task, zero failed tasks and 27 runs without inventing steps
+
+#### Scenario: Update an outcome
+- **WHEN** an escalated cycle resumes, runs and succeeds, then receives a stale failure or repeated success
+- **THEN** its single outcome moves from escalated to running to succeeded and stays succeeded
+
+#### Scenario: Independent work
+- **WHEN** a completed issue reopens for new work or a new independent cycle explicitly starts
+- **THEN** both cycles retain separate outcomes
+
+#### Scenario: Review retries
+- **WHEN** review round one succeeds on its third execution across restarts and round two succeeds on its first
+- **THEN** the store counts two successful logical reviews and four executions
+
+### Requirement: Preserve usage during grouping
+The store SHALL retain physical run counts and sum every distinct execution once across outcomes, days, providers, models and roles. It SHALL preserve host exclusions for cost and tokens and report measurement coverage.
+
+#### Scenario: Repeat a successful execution
+- **WHEN** two successful executions of one occurrence cost $1 and $2 and the second summary is delivered twice
+- **THEN** one successful occurrence costs $3 across two measured executions
+
+#### Scenario: Partial coverage
+- **WHEN** a failed worker consumes 100 input tokens and the successful retry reports no usage
+- **THEN** input totals show 100 measured on one of two eligible executions
+
+### Requirement: Rebuild legacy groups
+The store SHALL infer legacy cycles from repository and issue number or milestone title and canonical change set, mark inferred groups and isolate runs lacking reliable keys without rewriting history.
+
+#### Scenario: Unidentified targets
+- **WHEN** two legacy archive runs lack milestone identity
+- **THEN** the runs remain separate after restart
+
+### Requirement: Delivery timing and retry attribution
+The writer SHALL retain observed claim, worker start and stop, verified approval, Ready, human review, merge and closure times with PR identity and head when available. It SHALL distinguish worker activity, quota pauses and elapsed Ready waits across handoffs. Each retry SHALL carry a bounded reason code and stage when known. Unknown causes and times SHALL remain unknown.
+
+#### Scenario: Repair a waiting PR
+- **WHEN** a Ready PR waits ten minutes, returns for repair under a new head, then waits five minutes before merge
+- **THEN** the report shows fifteen minutes of Ready wait, excludes repair time from that wait and invalidates the old approval for the new head
+
+#### Scenario: Recovery before worker start
+- **WHEN** preparation fails before a worker starts and a later run succeeds
+- **THEN** the failed run retains the preparation failure category without fabricated worker usage or raw error text
+
+### Requirement: Measured usage by task and PR
+The store SHALL aggregate measured cost, input, output, cache read, cache write and reasoning tokens independently with measured and eligible counts per metric. It SHALL preserve provider semantics, use only known baselines for cumulative deltas and count each execution once per grouping. PR totals SHALL use repository and PR number and distinguish confirmed merges from other outcomes.
+
+#### Scenario: Included token categories
+- **WHEN** a provider reports 100 input including 60 cached reads and 40 output including 15 reasoning tokens
+- **THEN** input remains 100 and output remains 40 with separate counts of 60 and 15 and unknown cache writes
+
+#### Scenario: Cumulative session
+- **WHEN** successive readings for a resumed session move from a known baseline of 100 to 130 and then 150
+- **THEN** the interval contributes 50 and a missing baseline or unexplained reset leaves that interval unknown
+
+#### Scenario: Multiple PRs
+- **WHEN** a cycle spends $1 on each of two PRs and $2 without a known PR association
+- **THEN** each PR shows $1, the unattributed amount remains visible and the cycle shows $4
