@@ -251,6 +251,7 @@ type Config struct {
 	LogDir          string          `json:"log_dir,omitempty"`
 	Slots           int             `json:"slots,omitempty"`
 	MaxOpenIssuePRs int             `json:"max_open_issue_prs,omitempty"`
+	CoderTimeout    int             `json:"coder_timeout,omitempty"`
 
 	HoldFailedIssues bool `json:"hold_failed_issues,omitempty"`
 
@@ -310,6 +311,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.MaxOpenIssuePRs < 0 {
 		return nil, fmt.Errorf("max_open_issue_prs must be nonnegative, got %d", cfg.MaxOpenIssuePRs)
+	}
+	if cfg.CoderTimeout < 0 || cfg.CoderTimeout > maxCoderTimeoutMinutes {
+		return nil, fmt.Errorf("coder_timeout must be between 0 and %d minutes, got %d", maxCoderTimeoutMinutes, cfg.CoderTimeout)
 	}
 	return &cfg, nil
 }

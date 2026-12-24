@@ -121,6 +121,7 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private headless coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
 | `slots` | No | `1` | Number of issues processed concurrently, from `1` through `64`. Omitted or nonpositive values default to `1`. A value above `64` stops startup with exit code `1` unless a valid `--slots` overrides it for this run. With one slot, headless harness `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
 | `max_open_issue_prs` | No | `0` | A positive integer enables bounded Ready handoff in continuous mode. The limit counts distinct open issue-linked PRs plus unpublished reservations. Zero or omission keeps workers in their slots through merge waiting. Negative values fail configuration loading. `--once` ignores a valid limit. |
+| `coder_timeout` | No | `30` | Time limit in whole minutes for each headless coder run, including review fixes, conflict repairs and OpenSpec archives. Accepts 1 through 1440. Zero or omission uses the default. Other values stop startup and `resume`. A run that reaches the limit is stopped and fails. The setting does not change the 15-minute reviewer limit or the 30-minute ACP limits. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
@@ -333,7 +334,7 @@ All commands run in the target repository clone.
 ### Terminal logs
 
 `dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain:
-- Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `issue_label`, `log_dir`, `once`, `debug`).
+- Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`).
 - Issue filtering & blocking reasons (`skipping blocked issue`, `blocked_by=[5]`, `source=body` / `graphql`).
 - Periodic `coder still running` heartbeats every 30 seconds while the headless coder executes.
 - Completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
@@ -371,4 +372,4 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 - **`403 Resource not accessible by personal access token` on `gh issue list`**: add `Issues: Read and write` to your GitHub PAT.
 - **`read skill file ...: no such file or directory`**: check `workflow_skill` in `config.json` matches the repo path (e.g. `.agents/skills/implement-issue/SKILL.md`) and that `dumb-factory` is launched inside the target git repository.
 - **`no workable open issues`**: run with `--debug` to see why each open issue was skipped (`type:feature`, missing `issue_label`, or `Blocked by #NNN`).
-- For a headless coder timeout or failure, inspect the transcript at `log_file`. For an ACP coder, check the attempt and failure phase in the [run history](operations.md#acp-coder-recovery-and-rollback).
+- For a headless coder timeout or failure, inspect the transcript at `log_file`. If a large task needs more time, raise `coder_timeout` and restart. For an ACP coder, check the attempt and failure phase in the [run history](operations.md#acp-coder-recovery-and-rollback).

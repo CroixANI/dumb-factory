@@ -118,6 +118,23 @@ func TestSubprocessHarnessReportsInterruptionCause(t *testing.T) {
 	}
 }
 
+func TestSubprocessCoderTimeout(t *testing.T) {
+	if got := (&SubprocessCoder{}).effectiveTimeout(); got != 30*time.Minute {
+		t.Fatalf("default timeout = %s, want 30m", got)
+	}
+	dir := t.TempDir()
+	coder := &SubprocessCoder{
+		Provider: ProviderClaude, Binary: writeFakeBinary(t, dir, "blocked", "blocked"), LogDir: filepath.Join(dir, "logs"),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), SuppressStderr: true, Timeout: time.Second,
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	_, err := coder.Run(ctx, "prompt", dir)
+	if ctx.Err() != nil || !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "timed out after 1s") {
+		t.Fatalf("parent = %v, coder error = %v, want its own 1s timeout", ctx.Err(), err)
+	}
+}
+
 type cancelOnOutput struct{ cancel context.CancelFunc }
 
 func (w cancelOnOutput) Write(p []byte) (int, error) {

@@ -379,12 +379,14 @@ func reviewEnabled(cfg *config.Config) bool {
 }
 
 func (w *issueWorker) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
-	return runner.NewSubprocessCoder(w.cfg.Coder, runner.SubprocessOptions{
+	coder := runner.NewSubprocessCoder(w.cfg.Coder, runner.SubprocessOptions{
 		LogDir:         w.logDir,
 		RunLabel:       runLabel,
 		Logger:         logger,
 		SuppressStderr: w.slots > 1,
 	})
+	coder.Timeout = w.cfg.EffectiveCoderTimeout()
+	return coder
 }
 
 func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, branch, prURL string, logger *slog.Logger) *reviewLoop {

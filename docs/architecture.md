@@ -181,7 +181,7 @@ After creating a PR, delivery attaches `agent:<provider>` and any explicit `mode
 
 ### `Reviewer` Interface & Harness Adapters
 
-`Reviewer.Review` returns `verdict`, `summary` and `comments`. The runner accepts `approve` or `request_changes`. Each finding has a file, line, severity and comment. A blocking finding invalidates approval. Headless reviewers have a 15-minute timeout and headless coders have a 30-minute timeout. Each headless invocation has a transcript. ACP bounds each handshake and turn to 30 minutes and records sanitized attempt data. See [reviewer adapter code](../internal/runner/reviewer.go).
+`Reviewer.Review` returns `verdict`, `summary` and `comments`. The runner accepts `approve` or `request_changes`. Each finding has a file, line, severity and comment. A blocking finding invalidates approval. Headless reviewers have a 15-minute timeout and headless coders have a 30-minute timeout by default, set by [`coder_timeout`](tool-setup.md#configuration-reference). Each headless invocation has a transcript. ACP bounds each handshake and turn to 30 minutes and records sanitized attempt data. See [reviewer adapter code](../internal/runner/reviewer.go).
 
 | Provider | Read-only invocation without optional settings | Structured result |
 |---|---|---|

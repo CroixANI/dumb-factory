@@ -44,6 +44,21 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 - **WHEN** `coder.provider` is set to an unknown provider name
 - **THEN** `SubprocessCoder.Run` returns a clear error naming the unsupported provider without spawning a broken subprocess
 
+### Requirement: Configurable headless coder timeout
+The system SHALL stop each headless coder run after `coder_timeout` minutes. Zero or omission SHALL use 30 minutes. Reviewer and ACP limits SHALL remain unchanged.
+
+#### Scenario: Configured limit
+- **WHEN** `coder_timeout` is `60`
+- **THEN** implementation, review fix, conflict repair and archive runs each have a 60-minute limit
+
+#### Scenario: Limit reached
+- **WHEN** a headless coder is still running at its limit
+- **THEN** the host stops the process, keeps the transcript and reports a timeout that names the limit
+
+#### Scenario: Invalid value
+- **WHEN** `coder_timeout` is negative, fractional or above 1440
+- **THEN** startup and `resume` fail before dispatching work
+
 ### Requirement: Consistent coder results across workflows
 The host SHALL use the configured provider for implementation, review fixes and archival and validate direct, structured and nested JSON before acting.
 

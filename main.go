@@ -190,6 +190,7 @@ func run() int {
 		"log_dir", logDir,
 		"slots", slots,
 		"max_open_issue_prs", cfg.MaxOpenIssuePRs,
+		"coder_timeout", cfg.EffectiveCoderTimeout().String(),
 		"ui", *uiFlag,
 		"once", *onceFlag,
 		"auto_close_features", cfg.AutoCloseFeatures,
