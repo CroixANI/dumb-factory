@@ -4,4 +4,4 @@ Ship in release/0.0.10. The task includes unit tests and the AGENTS.md checks wi
 
 ## 1. Retry delay
 
-- [ ] 1.1 Grow the milestone cooldown after consecutive failures and document it. Test with a controlled clock: doubling, the one hour cap, a poll interval above the cap, reset after success, independent milestones and unchanged cancellation handling.
+- [ ] 1.1 Grow the milestone cooldown after consecutive failures and document it. Test with a controlled clock: doubling, the one hour cap, 100 consecutive failures without overflow, a poll interval above the cap, reset after closure, no reset after a merged archive whose closure fails, independent milestones and unchanged cancellation handling.

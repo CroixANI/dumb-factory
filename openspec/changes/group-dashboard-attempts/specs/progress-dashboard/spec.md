@@ -88,7 +88,7 @@ The live dashboard and the offline report SHALL use the Factory Panel design sys
 - **THEN** the pause notice, slots and task summary precede history and usage
 
 ### Requirement: Readable states on every screen
-Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to partial metrics, distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
 
 #### Scenario: Missing usage data
 - **WHEN** a task has no reported cost
@@ -101,6 +101,21 @@ Factory Panel SHALL label every status with a word and a glyph so that colour is
 #### Scenario: Narrow screen
 - **WHEN** the dashboard is 360 pixels wide with long titles and branch names
 - **THEN** the page has no horizontal scrollbar and every block remains usable
+
+### Requirement: History and usage controls
+Both views SHALL offer a task history status filter with the choices All, Succeeded and Failed, applied to the task outcome, with All selected by default and including every other outcome. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction. Usage SHALL offer Provider, Provider / model and Role tabs with Provider selected by default.
+
+#### Scenario: Filter history
+- **WHEN** the user selects Failed in a history with succeeded, failed and escalated tasks
+- **THEN** only failed tasks are listed and summary totals do not change
+
+#### Scenario: Sort history
+- **WHEN** the user activates the Started column
+- **THEN** tasks are ordered by start time and a second activation reverses the order
+
+#### Scenario: Group usage
+- **WHEN** the user selects the Role tab in a saved offline report
+- **THEN** usage is grouped by role without any request
 
 ### Requirement: View state survives live updates
 The live dashboard SHALL preserve page scroll position, keyboard focus, the selected usage tab, the status filter, sorting, expanded tasks and runs and the selected task page across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.

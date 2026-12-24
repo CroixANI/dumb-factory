@@ -22,15 +22,23 @@ When `auto_close_milestone` and `auto_archive_openspec` are both `true`, the sys
 ## ADDED Requirements
 
 ### Requirement: Growing retry delay for failed milestone completion
-The host SHALL delay the next completion attempt of a Milestone by `poll_interval` after its first failure and double the delay after each consecutive failure, up to one hour or `poll_interval` when that is longer. The host SHALL count failures separately per Milestone and clear the count after a successful completion.
+The host SHALL delay the next completion attempt of a Milestone by `poll_interval` after its first failure and double the delay after each consecutive failure, up to one hour or `poll_interval` when that is longer. The host SHALL count consecutive failures separately per Milestone, keep the count in memory and clear it only when the Milestone is closed.
 
 #### Scenario: Persistent failure
 - **WHEN** archive completion of one Milestone fails repeatedly with `poll_interval` of 30 seconds
 - **THEN** the delays are 30 seconds, 1, 2, 4, 8, 16 and 32 minutes and then one hour
 
 #### Scenario: Recovery
-- **WHEN** a Milestone completes after earlier failures and a later attempt for it fails
+- **WHEN** a Milestone is closed after earlier failures, is reopened and fails again
 - **THEN** the delay starts again at `poll_interval`
+
+#### Scenario: Closure fails after the archive merged
+- **WHEN** the archive PR merges and closing the Milestone then fails
+- **THEN** the failure counts as consecutive and the delay keeps growing
+
+#### Scenario: Restart
+- **WHEN** the factory restarts while a Milestone has a long delay
+- **THEN** it attempts completion without waiting and counts failures from zero
 
 #### Scenario: Cancellation
 - **WHEN** completion is canceled or the Milestone stops being eligible

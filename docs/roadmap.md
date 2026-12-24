@@ -68,7 +68,7 @@ Released opt-in [Antigravity ACP coding](../openspec/changes/archive/2026-12-23-
 
 ### `0.0.9` — Free slots after Ready
 
-Released [slot release for Ready PRs](../openspec/changes/archive/2026-12-24-release-slots-for-ready-prs/proposal.md). A watcher monitors verified Ready PRs under a pending PR limit and repairs conflicts and failed CI. See [observed slot waits](ready-pr-slot-analysis.md).
+Released [slot release for Ready PRs](../openspec/changes/archive/2026-12-24-release-slots-for-ready-prs/proposal.md). With `max_open_issue_prs` set, a watcher monitors verified Ready PRs under that limit and repairs conflicts and failed CI. See [observed slot waits](ready-pr-slot-analysis.md).
 
 ## Planned Release Order
 
@@ -80,7 +80,7 @@ Track a documentation task in each integration's OpenSpec `tasks.md` and carry i
 
 ### 0.0.10 phase 1 — Dashboard telemetry
 
-Create all telemetry and redesign tasks together in one `release/0.0.10` milestone before starting work. Keep it open through both phases. Merge the [dashboard telemetry work](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 without a separate version or tag. Ship it with 0.0.10. Count one outcome per cycle and every execution in usage. Capture active steps, review rounds, provider waits, release outcomes and data freshness before the redesign.
+Create all telemetry, redesign and operations tasks together in one `release/0.0.10` milestone before starting work. Keep it open through both phases. Merge the [dashboard telemetry work](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 without a separate version or tag. Ship it with 0.0.10. Count one outcome per cycle and every execution in usage. Capture active steps, review rounds, provider waits, release outcomes and data freshness before the redesign.
 
 ### 0.0.10 phase 2 — Factory Panel dashboard redesign
 
@@ -88,7 +88,7 @@ Apply the [Factory Panel design system](design/README.md) to the live dashboard 
 
 ### 0.0.10 — Operations
 
-- Set the [headless coder timeout](tool-setup.md) with `coder_timeout`.
+- The [headless coder timeout](tool-setup.md) is configurable with `coder_timeout`, merged in #405.
 - [Back off repeated milestone completion failures](../openspec/changes/milestone-retry-backoff/proposal.md).
 
 ### 0.0.11 — Graceful shutdown
