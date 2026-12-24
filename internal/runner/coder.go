@@ -13,8 +13,6 @@ import (
 	"dumb-factory/internal/prompts"
 )
 
-const CoderTimeout = 30 * time.Minute
-
 const HeartbeatInterval = 30 * time.Second
 
 const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
@@ -58,6 +56,7 @@ type SubprocessCoder struct {
 	RunLabel       string
 	Logger         *slog.Logger
 	SuppressStderr bool
+	Timeout        time.Duration
 	OnProgress     ProgressFunc
 
 	execution harnessExecution
@@ -65,6 +64,13 @@ type SubprocessCoder struct {
 
 func (s *SubprocessCoder) settings() config.AgentConfig {
 	return config.AgentConfig{Provider: s.Provider, Binary: s.Binary}.ResolvedCoder()
+}
+
+func (s *SubprocessCoder) effectiveTimeout() time.Duration {
+	if s.Timeout <= 0 {
+		return config.DefaultCoderTimeout
+	}
+	return s.Timeout
 }
 
 func (s *SubprocessCoder) EffectiveProvider() string {
@@ -142,7 +148,8 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 			return nil, err
 		}
 	}
-	runCtx, cancel := context.WithTimeout(ctx, CoderTimeout)
+	timeout := s.effectiveTimeout()
+	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	logger.Info("starting coder subprocess",
@@ -151,7 +158,7 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		"work_dir", workDir,
 		"prompt_bytes", promptBytes,
 		"agy_stream", inv.agyStream,
-		"timeout", CoderTimeout.String(),
+		"timeout", timeout.String(),
 	)
 	logger.Debug("coder subprocess arguments", "args", inv.args)
 
@@ -174,7 +181,7 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	case errors.Is(run.runErr, context.Canceled):
 		return nil, fmt.Errorf("%s canceled (log=%s): %w", inv.binary, logPath, run.runErr)
 	case errors.Is(run.runErr, context.DeadlineExceeded):
-		return nil, fmt.Errorf("%s timed out after %s (log=%s): %w", inv.binary, CoderTimeout, logPath, run.runErr)
+		return nil, fmt.Errorf("%s timed out after %s (log=%s): %w", inv.binary, timeout, logPath, run.runErr)
 	}
 
 	if qe := detectQuota(inv.provider, "coder", run, time.Now()); qe != nil {

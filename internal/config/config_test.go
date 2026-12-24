@@ -33,6 +33,7 @@ func TestLoadSaveRoundTrip(t *testing.T) {
 		LogDir:          "/tmp/df-logs",
 		Slots:           3,
 		MaxOpenIssuePRs: 4,
+		CoderTimeout:    60,
 
 		AutoCloseFeatures:   true,
 		AutoCloseMilestone:  true,

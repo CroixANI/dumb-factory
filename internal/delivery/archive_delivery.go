@@ -320,11 +320,13 @@ func (a *archiveRunner) archiveGateError(ctx context.Context, logger *slog.Logge
 }
 
 func (a *archiveRunner) newCoder(runLabel string, logger *slog.Logger) *runner.SubprocessCoder {
-	return runner.NewSubprocessCoder(a.cfg.Coder, runner.SubprocessOptions{
+	coder := runner.NewSubprocessCoder(a.cfg.Coder, runner.SubprocessOptions{
 		LogDir:   a.logDir,
 		RunLabel: runLabel,
 		Logger:   logger,
 	})
+	coder.Timeout = a.cfg.EffectiveCoderTimeout()
+	return coder
 }
 
 type archiveCoderLoop struct {

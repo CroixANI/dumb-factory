@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
@@ -68,6 +69,8 @@ func TestAgentSubprocessWiring(t *testing.T) {
 				Repo:     "o/r",
 				Coder:    c.coder,
 				Reviewer: &config.ReviewerConfig{AgentConfig: c.reviewer, MaxRounds: 2},
+
+				CoderTimeout: 45,
 			}
 			logger := discardLogger()
 			gate := newConfiguredProviderGate(cfg.Coder, false, logger, nil)
@@ -132,6 +135,9 @@ func TestAgentSubprocessWiring(t *testing.T) {
 				if s.EffectiveProvider() != c.coderProvider || s.Binary != c.coderBinary ||
 					s.Model != c.coder.Model || s.Effort != c.coder.Effort {
 					t.Errorf("%s coder settings = %+v", run.label, s)
+				}
+				if s.Timeout != 45*time.Minute {
+					t.Errorf("%s coder timeout = %s, want 45m", run.label, s.Timeout)
 				}
 				if s.RunLabel != run.label || s.LogDir != "logs" || s.Logger != logger || s.SuppressStderr != run.suppressStderr {
 					t.Errorf("%s coder logging = %+v", run.label, s)
