@@ -14,6 +14,7 @@ One milestone archive took 26 failed runs and a successful retry. Counting each 
 - Report published and failed release versions separately from GitHub Actions attempts. Add a structured release workflow run name for future attribution and flag incomplete historical coverage.
 - Capture active work, provider availability, review history and observed workflow transitions before the redesign.
 - Support detailed slot cards and a stable task page with fixed built-in stage sequences in 0.0.10.
+- Redesign the live dashboard and offline report with the Factory Panel design system, including light and dark themes, narrow layouts and view state that survives live updates.
 
 ## Capabilities
 
@@ -25,8 +26,8 @@ None.
 
 - `release-publication` identifies milestone and tag runs before jobs start.
 - `run-telemetry-store` tracks cycles and step occurrences across retries and rebuilds grouped totals.
-- `progress-dashboard` presents grouped outcomes and attempt details in live and offline views.
+- `progress-dashboard` presents grouped outcomes and attempt details in live and offline views using the Factory Panel design system.
 
 ## Impact
 
-Release workflow naming, optional human reviewer configuration, read-only GitHub Releases, Actions, PR and review queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Plan both phases together in release/0.0.10 before dispatch. Merge telemetry first without intermediate archiving, milestone closure or tagging. Ship it with Factory Panel in 0.0.10. This change defines the data and view contracts. Visual styling belongs to the redesign. Scheduling and retry policy stay unchanged. Dynamic blueprint rendering follows in 0.1.0.
+Release workflow naming, optional human reviewer configuration, read-only GitHub Releases, Actions, PR and review queries, delivery and release tracing, durable summaries, store snapshots, the status API and both dashboard renderers change together. Preserve existing run records and API fields. Plan both phases together in release/0.0.10 before dispatch. Merge telemetry first without intermediate archiving, milestone closure or tagging. Ship it with Factory Panel in 0.0.10. This change defines the data contracts, view contracts and the Factory Panel redesign based on `docs/design`. Scheduling and retry policy stay unchanged. Dynamic blueprint rendering follows in 0.1.0.

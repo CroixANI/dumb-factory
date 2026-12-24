@@ -72,6 +72,51 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **WHEN** a slot waits for a provider
 - **THEN** both views show its reason, affected work, known alternatives and absolute retry time when known, and only the live view counts down and updates the last check
 
+### Requirement: Factory Panel presentation
+The live dashboard and the offline report SHALL use the Factory Panel design system with all styles, scripts and icons embedded in the binary and system fonts only. Both SHALL follow the system colour scheme, honor an explicit light or dark `data-theme` and show the header, provider pauses, active slots and task summary before history and usage. Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation and copying.
+
+#### Scenario: Light and dark themes
+- **WHEN** the system colour scheme is light or dark and no theme is forced
+- **THEN** both views render every block with the matching Factory Panel tokens
+
+#### Scenario: Offline report without network
+- **WHEN** a saved report is opened from disk with no network access
+- **THEN** it renders completely, makes no requests, runs no countdown timers and shows retry times as absolute times
+
+#### Scenario: Screen order
+- **WHEN** a provider is paused while slots are occupied
+- **THEN** the pause notice, slots and task summary precede history and usage
+
+### Requirement: Readable states on every screen
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to partial metrics, distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+
+#### Scenario: Missing usage data
+- **WHEN** a task has no reported cost
+- **THEN** its cost reads as unknown and never as zero
+
+#### Scenario: Empty history
+- **WHEN** no run has been recorded
+- **THEN** history and usage state that there is no data
+
+#### Scenario: Narrow screen
+- **WHEN** the dashboard is 360 pixels wide with long titles and branch names
+- **THEN** the page has no horizontal scrollbar and every block remains usable
+
+### Requirement: View state survives live updates
+The live dashboard SHALL preserve page scroll position, keyboard focus, the selected usage tab, the status filter, sorting, expanded tasks and runs and the selected task page across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
+
+#### Scenario: Update while reading history
+- **WHEN** a new snapshot arrives while the user has a filtered, sorted history with an expanded task and a focused control
+- **THEN** the content updates and the filter, sorting, expansion, focus and scroll position remain
+
+#### Scenario: Expanded entry disappears
+- **WHEN** an update no longer contains the focused or expanded entry
+- **THEN** the page renders the update and keeps the remaining view state
+
+#### Scenario: Connection lost
+- **WHEN** a poll fails
+- **THEN** the last content stays visible with a lost connection badge and the last successful check time
+
 ### Requirement: Task page survives slot reuse
 The dashboard SHALL expose a read-only task page keyed by cycle through occupied slots, waiting PRs and retained history in live and self-contained offline views. It SHALL include issue, PR and branch links where available, start and elapsed time, logical step and review counts, change requests, usage coverage, workflow transitions, round details and an execution timeline.
 
