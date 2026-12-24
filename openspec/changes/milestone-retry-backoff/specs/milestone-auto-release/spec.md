@@ -22,7 +22,7 @@ When `auto_close_milestone` and `auto_archive_openspec` are both `true`, the sys
 ## ADDED Requirements
 
 ### Requirement: Growing retry delay for failed milestone completion
-The host SHALL delay the next completion attempt of a Milestone by `poll_interval` after its first failure and double the delay after each consecutive failure, up to one hour or `poll_interval` when that is longer. The host SHALL count consecutive failures separately per Milestone, keep the count in memory and clear it, together with the pending delay, only when the Milestone is closed.
+The host SHALL delay the next completion attempt of a Milestone by `poll_interval` after its first failure and double the delay after each consecutive failure, up to one hour or `poll_interval` when that is longer. It SHALL count failures per Milestone in memory and clear the count and pending delay only when a successful listing of open release Milestones no longer contains that Milestone.
 
 #### Scenario: Persistent failure
 - **WHEN** archive completion of one Milestone fails repeatedly with `poll_interval` of 30 seconds
@@ -35,6 +35,10 @@ The host SHALL delay the next completion attempt of a Milestone by `poll_interva
 #### Scenario: Closed by the maintainer
 - **WHEN** the maintainer closes a failing Milestone, a successful listing of open release Milestones no longer contains it and the maintainer then reopens it
 - **THEN** the factory attempts completion without waiting and counts failures from zero
+
+#### Scenario: Renamed or deleted
+- **WHEN** a failing Milestone is renamed away from `release/` or deleted
+- **THEN** the next successful listing clears its count and pending delay
 
 #### Scenario: Listing failure
 - **WHEN** the listing of open Milestones fails
@@ -49,5 +53,5 @@ The host SHALL delay the next completion attempt of a Milestone by `poll_interva
 - **THEN** it attempts completion without waiting and counts failures from zero
 
 #### Scenario: Cancellation
-- **WHEN** completion is canceled or the Milestone stops being eligible
+- **WHEN** completion is canceled or a Milestone that is still listed stops being eligible
 - **THEN** the failure count does not change
