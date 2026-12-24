@@ -1,0 +1,8 @@
+{
+  "repo": "o/r",
+  "workflow_skill": "skill.md",
+  "log_dir": "../logs",
+  "slots": 1,
+  "poll_interval": 1,
+  "coder": {"provider": "claude", "binary": "fake-developer"}
+}

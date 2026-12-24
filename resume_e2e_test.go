@@ -36,6 +36,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 	}
 	t.Run("running owner", func(t *testing.T) {
 		f := newResumeE2E(t)
+		f.addDependentIssue()
 		owner := f.start("owner")
 		f.waitForOwner(owner)
 		f.assertLockHeld()
@@ -63,6 +64,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.assertLockHeld()
 		head := f.assertReady()
 		f.assertTelemetry(request[1], head)
+		f.mergeBeforeDependent(owner, 1)
 		owner.stop(t)
 		f.assertStopped()
 	})
@@ -70,6 +72,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 	t.Run("running owner with PR limit", func(t *testing.T) {
 		f := newResumeE2E(t)
 		setOpenIssuePRLimit(t, f.dir, 2)
+		f.addDependentIssue()
 		owner := f.start("owner")
 		f.waitForOwner(owner)
 		f.run(exitOK, "disposition=accepted")
@@ -82,6 +85,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		})
 		f.run(exitFailure, "disposition=busy")
 		f.assertReady()
+		f.mergeBeforeDependent(owner, 0)
 		owner.stop(t)
 		f.assertStopped()
 	})
@@ -153,6 +157,7 @@ type resumeE2E struct {
 	env                                   []string
 	store                                 *store.Store
 	initial                               resumeE2EGitHub
+	processTimeout                        time.Duration
 }
 
 func newResumeE2E(t *testing.T) *resumeE2E {
@@ -263,7 +268,7 @@ type resumeE2EProcess struct {
 
 func (f *resumeE2E) start(name string, args ...string) *resumeE2EProcess {
 	f.t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), max(f.processTimeout, 45*time.Second))
 	logFile, err := os.CreateTemp(f.dir, name+"-*.log")
 	if err != nil {
 		cancel()
