@@ -175,12 +175,17 @@ func writeOnceFixtures(t *testing.T, dir string, slots int) {
 
 func setOpenIssuePRLimit(t *testing.T, dir string, limit int) {
 	t.Helper()
+	editCLIConfig(t, dir, func(cfg *config.Config) { cfg.MaxOpenIssuePRs = limit })
+}
+
+func editCLIConfig(t *testing.T, dir string, edit func(*config.Config)) {
+	t.Helper()
 	path := filepath.Join(dir, "config.json")
 	cfg, err := config.Load(path)
 	if err != nil || cfg == nil {
 		t.Fatalf("load test config: %+v, %v", cfg, err)
 	}
-	cfg.MaxOpenIssuePRs = limit
+	edit(cfg)
 	if err := config.Save(path, cfg); err != nil {
 		t.Fatal(err)
 	}

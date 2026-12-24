@@ -36,7 +36,16 @@ type resumeE2EGitHub struct {
 	Comments []e2eJSON
 	Timeline []e2eJSON
 	Draft    bool
+	Merged   bool
+	Issues   []int
 }
+
+const (
+	resumeE2EDependent   = 98
+	resumeE2EIndependent = 99
+)
+
+var resumeE2EIssueHeading = regexp.MustCompile(`## GitHub Issue #(98|99)\b`)
 
 type resumeE2EHarnessCall struct {
 	Dir, Head, Branch, Prompt string
@@ -69,6 +78,10 @@ func TestResumeE2EExecutable(t *testing.T) {
 		}
 	case "acp":
 		runACPE2ECoder(t, dir, args)
+	case "slots-gh":
+		runSlotsE2EGitHub(t, dir, args)
+	case "slots-developer":
+		runSlotsE2EDeveloper(t, dir)
 	case "developer", "reviewer", "issue-reviewer":
 		runResumeE2EHarness(t, dir, role, args)
 	default:
@@ -101,11 +114,28 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		labels = append(labels, e2eJSON{"name": label})
 	}
 	issue := e2eJSON{"number": 97, "state": "OPEN", "title": "Recover the original issue", "body": "Original issue body"}
+	state, mergedAt := "OPEN", any(nil)
+	if gh.Merged {
+		issue["state"], state, mergedAt = "CLOSED", "MERGED", "2000-01-01T12:00:00Z"
+	}
+	open := []e2eJSON{}
+	if !gh.Merged {
+		open = append(open, issue)
+	}
+	others := map[string]e2eJSON{}
+	for _, number := range gh.Issues {
+		other := e2eJSON{"number": number, "state": "OPEN", "title": "Continue separately", "body": "Independent work"}
+		if number == resumeE2EDependent {
+			other["title"], other["body"] = "Continue after recovery", "Blocked by #97"
+		}
+		open = append(open, other)
+		others[strconv.Itoa(number)] = other
+	}
 	repo := e2eJSON{"nameWithOwner": resumeE2ERepo}
 	claim := e2eJSON{"number": 116, "url": resumeE2EURL, "body": "Closes #97", "headRefName": gh.Branch,
 		"headRefOid": head, "closingIssuesReferences": resumeE2EConn(e2eJSON{"number": 97, "repository": repo})}
 	pr := e2eJSON{
-		"number": 116, "url": resumeE2EURL, "state": "OPEN", "isDraft": gh.Draft, "baseRefName": "main",
+		"number": 116, "url": resumeE2EURL, "state": state, "mergedAt": mergedAt, "isDraft": gh.Draft, "baseRefName": "main",
 		"headRefName": gh.Branch, "headRefOid": head, "isCrossRepository": false, "headRepository": repo,
 		"author": resumeE2EActor(), "mergeable": "MERGEABLE", "labels": resumeE2EConn(labels...),
 		"reviewRequests": resumeE2EConn(), "latestOpinionatedReviews": resumeE2EConn(), "repository": repo,
@@ -140,13 +170,15 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		response = pr
 	case len(args) == 7 && slices.Equal(args[:6], []string{"issue", "view", "97", "--repo", resumeE2ERepo, "--json"}):
 		kind, response = "issue", issue
+	case len(args) == 7 && slices.Equal(args[:2], []string{"issue", "view"}) && others[args[2]] != nil && slices.Equal(args[3:6], []string{"--repo", resumeE2ERepo, "--json"}):
+		kind, response = "other-issue", others[args[2]]
 	case slices.Equal(args, []string{"api", "repos/o/r/actions/runs?event=pull_request&head_sha=" + head + "&per_page=100"}):
 		kind, response = "actions", e2eJSON{"total_count": 0, "workflow_runs": []e2eJSON{}}
 	case slices.Equal(args, []string{"api", "repos/o/r/issues?state=open&sort=created&direction=asc&per_page=100&page=1"}):
-		kind, response = "discovery", []e2eJSON{issue}
+		kind, response = "discovery", open
 	case slices.Equal(args, []string{"api", "repos/o/r/pulls?state=open&per_page=100&page=1"}):
 		kind = "open-pulls"
-		if gh.Branch == "" {
+		if gh.Branch == "" || gh.Merged {
 			response = []e2eJSON{}
 			break
 		}
@@ -155,7 +187,13 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 			"head": e2eJSON{"ref": gh.Branch, "sha": head, "repo": e2eJSON{"full_name": resumeE2ERepo}},
 		}}
 	case len(args) > 2 && slices.Equal(args[:2], []string{"api", "graphql"}):
-		kind, response = gh.graphQL(t, args[2:], pr, claim, issue, labelEvents)
+		target := issue
+		for number, other := range others {
+			if slices.Contains(args, "number="+number) {
+				target = other
+			}
+		}
+		kind, response = gh.graphQL(t, args[2:], pr, claim, target, labelEvents)
 	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "comment", resumeE2EURL, "--repo", resumeE2ERepo, "--body"}):
 		kind = "comment"
 		gh.Comments = append(gh.Comments, resumeE2EComment(fmt.Sprintf("IC_review_%d", len(gh.Comments)+1), args[6], time.Now().UTC().Truncate(time.Second)))
@@ -206,16 +244,16 @@ func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue
 		kind, repo["visibility"] = "access", "PRIVATE"
 	case strings.Contains(query, "pullRequests(states: OPEN"):
 		kind, repo["pullRequests"] = "claim", resumeE2EConn()
-		if gh.Branch != "" {
+		if gh.Branch != "" && !gh.Merged {
 			repo["pullRequests"] = resumeE2EConn(claim)
 		}
-	case strings.Contains(query, "REOPENED_EVENT") && slices.Contains(args, "number=97"):
+	case strings.Contains(query, "REOPENED_EVENT") && slices.Contains(args, fmt.Sprintf("number=%v", issue["number"])):
 		issue["timelineItems"] = e2eJSON{"totalCount": 0}
 		kind, repo["issue"] = "dispatch-issue", issue
 	case strings.Contains(query, "blockedBy"):
 		issue["blockedBy"] = resumeE2EConn()
 		kind, repo["issue"] = "blockers", issue
-	case strings.Contains(query, "issue(number: $number)") && slices.Contains(args, "number=97"):
+	case strings.Contains(query, "issue(number: $number)") && slices.Contains(args, fmt.Sprintf("number=%v", issue["number"])):
 		issue["repository"] = e2eJSON{"nameWithOwner": resumeE2ERepo}
 		kind, repo["issue"] = "claim-issue", issue
 	case strings.Contains(query, "comments(last: 1)"):
@@ -281,6 +319,14 @@ func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
 		Dir: cwd, Prompt: string(prompt),
 		Head:   gittest.Git(t, cwd, false, "rev-parse", "HEAD"),
 		Branch: gittest.Git(t, cwd, false, "branch", "--show-current"),
+	}
+	if match := resumeE2EIssueHeading.FindStringSubmatch(call.Prompt); role == "developer" && match != nil {
+		appendResumeE2E(t, filepath.Join(dir, "harness-calls"), "developer #"+match[1]+"\n")
+		result := e2eJSON{"status": "failed", "branch": call.Branch, "prUrl": nil, "summary": "Stopped before publication", "files": []string{}}
+		if err := json.NewEncoder(os.Stdout).Encode(e2eJSON{"type": "result", "subtype": "success", "is_error": false, "structured_output": result}); err != nil {
+			t.Fatal(err)
+		}
+		return
 	}
 	readResumeE2EJSON(t, resumeE2ERecordPath(dir), &call.Record)
 	appendResumeE2E(t, filepath.Join(dir, "harness-calls"), role+"\n")
