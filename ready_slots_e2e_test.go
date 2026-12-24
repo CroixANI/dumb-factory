@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -78,8 +79,8 @@ func slotsE2EExpectedTrace(variant string, limited bool) []string {
 		}
 	case limited:
 		return []string{
-			"dispatch #1 open=[]", "create #101 for #1 open=[101]", "dispatch #2 open=[101]", "create #102 for #2 open=[101 102]",
-			"ci failed #101 open=[101 102]", "rerun #101 open=[101 102]", "merge #101 open=[102]",
+			"dispatch #1 open=[]", "create #101 for #1 open=[101]", "dispatch #2 open=[101]", "ci failed #101 open=[101]",
+			"create #102 for #2 open=[101 102]", "rerun #101 open=[101 102]", "merge #101 open=[102]",
 			"dispatch #3 open=[102]", "create #103 for #3 open=[102 103]", "merge #102 open=[103]", "merge #103 open=[]",
 		}
 	default:
@@ -94,21 +95,34 @@ func slotsE2EExpectedTrace(variant string, limited bool) []string {
 func runSlotsE2E(t *testing.T, variant string, limit int) slotsE2EOutcome {
 	t.Helper()
 	f := newSlotsE2E(t, limit)
+	if variant == slotsE2EFailedCI {
+		writeCLIFile(t, f.dir, slotsE2EHoldFile, "", 0o600)
+	}
 	owner := f.start("owner")
+	if variant == slotsE2EFailedCI {
+		if limit > 0 {
+			f.waitTrace("dispatch #2")
+			f.failCI(1)
+			f.observeAgain("actions", 3)
+			f.assertRepairWaits()
+		} else {
+			f.settleSlots(nil, []int{1})
+			f.failCI(1)
+		}
+		if err := os.Remove(filepath.Join(f.dir, slotsE2EHoldFile)); err != nil {
+			t.Fatal(err)
+		}
+		f.waitTrace("rerun #101")
+	}
 	f.settleSlots([]int{1, 2}, []int{1})
 	if limit > 0 {
 		reason := `msg="skipping blocked issue" issue=3 `
-		if limit == 2 {
+		if variant == slotsE2EFailedCI {
 			reason = `msg="open issue PR limit reached" limit=2 prs=2 reservations=0`
 		}
 		waitForSlotsE2E(t, reason, func() bool { return strings.Contains(readResumeE2E(t, owner.log), reason) })
 	}
-	f.observeAgain(101)
-	if variant == slotsE2EFailedCI {
-		f.failCI(1)
-		f.waitTrace("rerun #101")
-		f.settleSlots([]int{1, 2}, []int{1})
-	}
+	f.observeAgain("snapshot-101", 1)
 	f.merge(1)
 	f.settleSlots([]int{2, 3}, []int{2})
 	if variant == slotsE2EConflict {
@@ -171,10 +185,7 @@ func waitForSlotsE2E(t *testing.T, what string, condition func() bool) {
 func (f *resumeE2E) slotsGitHub() slotsE2EGitHub {
 	f.t.Helper()
 	var gh slotsE2EGitHub
-	updateSlotsE2E(f.t, f.dir, func(current *slotsE2EGitHub) bool {
-		gh = *current
-		return false
-	})
+	readResumeE2EJSON(f.t, filepath.Join(f.dir, slotsE2EStateFile), &gh)
 	return gh
 }
 
@@ -197,9 +208,7 @@ func (f *resumeE2E) prHead(issue int) string {
 func (f *resumeE2E) settleSlots(limited, unlimited []int) {
 	f.t.Helper()
 	want := limited
-	var gh slotsE2EGitHub
-	readResumeE2EJSON(f.t, filepath.Join(f.dir, slotsE2EStateFile), &gh)
-	if gh.Limit == 0 {
+	if f.slotsGitHub().Limit == 0 {
 		want = unlimited
 	}
 	waitForSlotsE2E(f.t, fmt.Sprintf("Ready PRs waiting for issues %v", want), func() bool {
@@ -233,9 +242,8 @@ func (f *resumeE2E) settleSlots(limited, unlimited []int) {
 	})
 }
 
-func (f *resumeE2E) observeAgain(pr int) {
+func (f *resumeE2E) observeAgain(kind string, times int) {
 	f.t.Helper()
-	kind := fmt.Sprintf("snapshot-%d", pr)
 	count := func() int {
 		n := 0
 		for _, op := range f.operations("gh-operations") {
@@ -246,7 +254,16 @@ func (f *resumeE2E) observeAgain(pr int) {
 		return n
 	}
 	before := count()
-	waitForSlotsE2E(f.t, "another observation of PR #"+fmt.Sprint(pr), func() bool { return count() > before })
+	waitForSlotsE2E(f.t, fmt.Sprintf("%d more %s reads", times, kind), func() bool { return count() >= before+times })
+}
+
+func (f *resumeE2E) assertRepairWaits() {
+	f.t.Helper()
+	s, err := f.store.ReadState()
+	if err != nil || s.BusySlots != 1 || len(s.SlotActivity) != 1 || s.SlotActivity[0].IssueNumber != 2 ||
+		len(s.Waiting) != 1 || s.Waiting[0].IssueNumber != 1 || slices.Contains(f.operations("gh-operations"), "rerun") {
+		f.t.Fatalf("repair with a busy slot: state %+v, GitHub %v, %v", s, f.operations("gh-operations"), err)
+	}
 }
 
 func (f *resumeE2E) waitTrace(entry string) {
@@ -419,60 +436,70 @@ func requireOneClaimResult(t *testing.T, output string, issue int, result string
 	}
 }
 
-func (f *resumeE2E) addDependentIssue() {
+func (f *resumeE2E) configureResumeSlots() {
 	f.t.Helper()
 	editCLIConfig(f.t, f.dir, func(cfg *config.Config) { cfg.HoldFailedIssues, cfg.PollInterval = true, 10 })
 	f.processTimeout = 2 * time.Minute
+	f.updateResumeGitHub(func(gh *resumeE2EGitHub) { gh.Issues = []int{resumeE2EDependent} })
+}
+
+func (f *resumeE2E) updateResumeGitHub(change func(*resumeE2EGitHub)) {
+	f.t.Helper()
 	path := filepath.Join(f.dir, "github.json")
 	var gh resumeE2EGitHub
 	readResumeE2EJSON(f.t, path, &gh)
-	gh.Dependent = true
+	change(&gh)
 	writeResumeE2EJSON(f.t, path, gh)
 }
 
-func (f *resumeE2E) mergeBeforeDependent(owner *resumeE2EProcess, busy int) {
+func (f *resumeE2E) openIndependentIssue() {
 	f.t.Helper()
-	dependent := fmt.Sprintf("developer #%d", resumeE2EDependent)
-	s, err := f.store.ReadState()
-	if err != nil || s.BusySlots != busy || slices.Contains(f.operations("harness-calls"), dependent) {
-		f.t.Fatalf("before closure: state %+v, harness %v, %v", s, f.operations("harness-calls"), err)
+	f.updateResumeGitHub(func(gh *resumeE2EGitHub) { gh.Issues = append(gh.Issues, resumeE2EIndependent) })
+}
+
+func (f *resumeE2E) waitForHeldIssue(owner *resumeE2EProcess, issue int) {
+	f.t.Helper()
+	held := fmt.Sprintf(`msg="issue held after failure until restart" slot=1 issue=%d`, issue)
+	waitForSlotsE2E(f.t, held, func() bool { return strings.Contains(readResumeE2E(f.t, owner.log), held) })
+}
+
+func (f *resumeE2E) finishResumeSlots(owner *resumeE2EProcess, beforeMerge, afterMerge []string) {
+	f.t.Helper()
+	calls := append([]string{"developer", "reviewer"}, beforeMerge...)
+	if got := f.operations("harness-calls"); !slices.Equal(got, calls) {
+		f.t.Fatalf("harness invocations before merge = %v, want %v", got, calls)
 	}
-	requireResumeE2EText(f.t, readResumeE2E(f.t, owner.log), fmt.Sprintf(`msg="skipping blocked issue" issue=%d`, resumeE2EDependent))
-	path := filepath.Join(f.dir, "github.json")
-	var gh resumeE2EGitHub
-	readResumeE2EJSON(f.t, path, &gh)
-	gh.Merged = true
-	writeResumeE2EJSON(f.t, path, gh)
-	held := fmt.Sprintf(`msg="issue held after failure until restart" slot=1 issue=%d`, resumeE2EDependent)
-	waitForSlotsE2E(f.t, "dependent dispatch after closure", func() bool {
-		return strings.Contains(readResumeE2E(f.t, owner.log), held)
-	})
-	if calls := f.operations("harness-calls"); !slices.Equal(calls, []string{"developer", "reviewer", dependent}) {
-		f.t.Fatalf("harness invocations = %v", calls)
+	f.updateResumeGitHub(func(gh *resumeE2EGitHub) { gh.Merged = true })
+	f.waitForHeldIssue(owner, resumeE2EDependent)
+	f.waitForHeldIssue(owner, resumeE2EIndependent)
+	if got, want := f.operations("harness-calls"), append(calls, afterMerge...); !slices.Equal(got, want) {
+		f.t.Fatalf("harness invocations = %v, want %v", got, want)
 	}
 	output := readResumeE2E(f.t, owner.log)
-	requireOneClaimResult(f.t, output, 97, "merged")
-	requireOneClaimResult(f.t, output, resumeE2EDependent, "failed")
-	waitForSlotsE2E(f.t, "terminal resume and dependent runs", func() bool {
+	results := map[int]string{97: "merged", resumeE2EDependent: "failed", resumeE2EIndependent: "failed"}
+	for issue, result := range results {
+		requireOneClaimResult(f.t, output, issue, result)
+	}
+	waitForSlotsE2E(f.t, "one terminal run per issue", func() bool {
 		ids, err := f.store.RunIDs()
-		if err != nil || len(ids) != 2 {
+		if err != nil || len(ids) != len(results) {
 			return false
 		}
-		var kinds []string
+		seen := map[int]bool{}
 		for _, id := range ids {
 			sum, err := f.store.ReadSummary(id)
-			if err != nil || sum.FinishedAt == nil || sum.Slot != 1 {
+			if err != nil || sum.FinishedAt == nil || sum.Slot != 1 || seen[sum.IssueNumber] {
 				return false
 			}
-			switch {
-			case sum.Kind == store.KindResume && sum.IssueNumber == 97 && sum.Stage == store.StageCompleted && sum.Status == store.StatusSucceeded:
-			case sum.Kind == store.KindIssue && sum.IssueNumber == resumeE2EDependent && sum.Status == store.StatusFailed:
-			default:
+			kind, status := store.KindIssue, store.StatusFailed
+			if sum.IssueNumber == 97 {
+				kind, status = store.KindResume, store.StatusSucceeded
+			}
+			if sum.Kind != kind || sum.Status != status || results[sum.IssueNumber] == "" {
 				return false
 			}
-			kinds = append(kinds, sum.Kind)
+			seen[sum.IssueNumber] = true
 		}
-		slices.Sort(kinds)
-		return slices.Equal(kinds, []string{store.KindIssue, store.KindResume})
+		return true
 	})
 }

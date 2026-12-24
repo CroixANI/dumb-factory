@@ -31,16 +31,21 @@ const (
 type e2eJSON = map[string]any
 
 type resumeE2EGitHub struct {
-	Branch    string
-	Labels    []string
-	Comments  []e2eJSON
-	Timeline  []e2eJSON
-	Draft     bool
-	Merged    bool
-	Dependent bool
+	Branch   string
+	Labels   []string
+	Comments []e2eJSON
+	Timeline []e2eJSON
+	Draft    bool
+	Merged   bool
+	Issues   []int
 }
 
-const resumeE2EDependent = 98
+const (
+	resumeE2EDependent   = 98
+	resumeE2EIndependent = 99
+)
+
+var resumeE2EIssueHeading = regexp.MustCompile(`## GitHub Issue #(98|99)\b`)
 
 type resumeE2EHarnessCall struct {
 	Dir, Head, Branch, Prompt string
@@ -113,13 +118,18 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 	if gh.Merged {
 		issue["state"], state, mergedAt = "CLOSED", "MERGED", "2000-01-01T12:00:00Z"
 	}
-	dependent := e2eJSON{"number": resumeE2EDependent, "state": "OPEN", "title": "Continue after recovery", "body": "Blocked by #97"}
 	open := []e2eJSON{}
 	if !gh.Merged {
 		open = append(open, issue)
 	}
-	if gh.Dependent {
-		open = append(open, dependent)
+	others := map[string]e2eJSON{}
+	for _, number := range gh.Issues {
+		other := e2eJSON{"number": number, "state": "OPEN", "title": "Continue separately", "body": "Independent work"}
+		if number == resumeE2EDependent {
+			other["title"], other["body"] = "Continue after recovery", "Blocked by #97"
+		}
+		open = append(open, other)
+		others[strconv.Itoa(number)] = other
 	}
 	repo := e2eJSON{"nameWithOwner": resumeE2ERepo}
 	claim := e2eJSON{"number": 116, "url": resumeE2EURL, "body": "Closes #97", "headRefName": gh.Branch,
@@ -160,8 +170,8 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		response = pr
 	case len(args) == 7 && slices.Equal(args[:6], []string{"issue", "view", "97", "--repo", resumeE2ERepo, "--json"}):
 		kind, response = "issue", issue
-	case gh.Dependent && len(args) == 7 && slices.Equal(args[:6], []string{"issue", "view", "98", "--repo", resumeE2ERepo, "--json"}):
-		kind, response = "dependent-issue", dependent
+	case len(args) == 7 && slices.Equal(args[:2], []string{"issue", "view"}) && others[args[2]] != nil && slices.Equal(args[3:6], []string{"--repo", resumeE2ERepo, "--json"}):
+		kind, response = "other-issue", others[args[2]]
 	case slices.Equal(args, []string{"api", "repos/o/r/actions/runs?event=pull_request&head_sha=" + head + "&per_page=100"}):
 		kind, response = "actions", e2eJSON{"total_count": 0, "workflow_runs": []e2eJSON{}}
 	case slices.Equal(args, []string{"api", "repos/o/r/issues?state=open&sort=created&direction=asc&per_page=100&page=1"}):
@@ -178,8 +188,10 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		}}
 	case len(args) > 2 && slices.Equal(args[:2], []string{"api", "graphql"}):
 		target := issue
-		if gh.Dependent && slices.Contains(args, fmt.Sprintf("number=%d", resumeE2EDependent)) {
-			target = dependent
+		for number, other := range others {
+			if slices.Contains(args, "number="+number) {
+				target = other
+			}
 		}
 		kind, response = gh.graphQL(t, args[2:], pr, claim, target, labelEvents)
 	case len(args) == 7 && slices.Equal(args[:6], []string{"pr", "comment", resumeE2EURL, "--repo", resumeE2ERepo, "--body"}):
@@ -308,8 +320,8 @@ func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
 		Head:   gittest.Git(t, cwd, false, "rev-parse", "HEAD"),
 		Branch: gittest.Git(t, cwd, false, "branch", "--show-current"),
 	}
-	if role == "developer" && strings.Contains(call.Prompt, fmt.Sprintf("## GitHub Issue #%d", resumeE2EDependent)) {
-		appendResumeE2E(t, filepath.Join(dir, "harness-calls"), fmt.Sprintf("developer #%d\n", resumeE2EDependent))
+	if match := resumeE2EIssueHeading.FindStringSubmatch(call.Prompt); role == "developer" && match != nil {
+		appendResumeE2E(t, filepath.Join(dir, "harness-calls"), "developer #"+match[1]+"\n")
 		result := e2eJSON{"status": "failed", "branch": call.Branch, "prUrl": nil, "summary": "Stopped before publication", "files": []string{}}
 		if err := json.NewEncoder(os.Stdout).Encode(e2eJSON{"type": "result", "subtype": "success", "is_error": false, "structured_output": result}); err != nil {
 			t.Fatal(err)

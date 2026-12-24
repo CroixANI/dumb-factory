@@ -21,6 +21,7 @@ import (
 const (
 	slotsE2EStateFile = "slots-github.json"
 	slotsE2ETraceFile = "slots-trace"
+	slotsE2EHoldFile  = "hold-second-coder"
 	slotsE2EViewer    = "factory-bot"
 	slotsE2ELabel     = "agent:claude"
 	slotsE2EPRBase    = 100
@@ -426,6 +427,7 @@ func runSlotsE2EDeveloper(t *testing.T, dir string) {
 	defer func() { _ = os.Remove(active) }()
 	branch := gittest.Git(t, cwd, false, "branch", "--show-current")
 	var file string
+	hold := false
 	updateSlotsE2E(t, dir, func(gh *slotsE2EGitHub) bool {
 		if match := slotsE2EConflictWork.FindStringSubmatch(prompt); match != nil && strings.Contains(prompt, "## Merge conflict repair") {
 			number, _ := strconv.Atoi(match[1])
@@ -450,8 +452,12 @@ func runSlotsE2EDeveloper(t *testing.T, dir string) {
 		gittest.WriteFile(t, cwd, issue.File, issue.Content)
 		file = issue.File
 		gh.trace(t, dir, "dispatch #%d", number)
+		hold = number == 2
 		return false
 	})
+	if hold {
+		waitForSlotsE2E(t, "release of the second coder", func() bool { return !testcmd.Exists(filepath.Join(dir, slotsE2EHoldFile)) })
+	}
 	result := e2eJSON{"status": "success", "branch": branch, "prUrl": nil, "summary": "Updated " + file, "files": []string{file}}
 	if err := json.NewEncoder(os.Stdout).Encode(e2eJSON{"type": "result", "subtype": "success", "is_error": false, "structured_output": result}); err != nil {
 		t.Fatal(err)

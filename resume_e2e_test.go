@@ -36,7 +36,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 	}
 	t.Run("running owner", func(t *testing.T) {
 		f := newResumeE2E(t)
-		f.addDependentIssue()
+		f.configureResumeSlots()
 		owner := f.start("owner")
 		f.waitForOwner(owner)
 		f.assertLockHeld()
@@ -54,6 +54,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		})
 		f.run(exitFailure, "disposition=busy")
 		f.assertNoWrites()
+		f.openIndependentIssue()
 		f.releaseFix()
 		waitForResumeE2E(t, "verified Ready and merge monitoring", func() bool {
 			s, err := f.store.ReadState()
@@ -64,7 +65,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.assertLockHeld()
 		head := f.assertReady()
 		f.assertTelemetry(request[1], head)
-		f.mergeBeforeDependent(owner, 1)
+		f.finishResumeSlots(owner, nil, []string{"developer #98", "developer #99"})
 		owner.stop(t)
 		f.assertStopped()
 	})
@@ -72,20 +73,27 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 	t.Run("running owner with PR limit", func(t *testing.T) {
 		f := newResumeE2E(t)
 		setOpenIssuePRLimit(t, f.dir, 2)
-		f.addDependentIssue()
+		f.configureResumeSlots()
 		owner := f.start("owner")
 		f.waitForOwner(owner)
 		f.run(exitOK, "disposition=accepted")
 		f.waitForFix()
+		f.openIndependentIssue()
 		f.releaseFix()
+		f.waitForHeldIssue(owner, resumeE2EIndependent)
+		waitForSlotsE2E(t, "blocked dependency with a free slot", func() bool {
+			output := readResumeE2E(t, owner.log)
+			_, after, _ := strings.Cut(output, fmt.Sprintf(`msg="issue held after failure until restart" slot=1 issue=%d`, resumeE2EIndependent))
+			return strings.Contains(after, fmt.Sprintf(`msg="skipping blocked issue" issue=%d `, resumeE2EDependent))
+		})
 		waitForResumeE2E(t, "Ready PR waiting outside the slot", func() bool {
 			s, err := f.store.ReadState()
 			return err == nil && s.BusySlots == 0 && len(s.Waiting) == 1 &&
 				s.Waiting[0].IssueNumber == 97 && s.Waiting[0].PRURL == resumeE2EURL
 		})
 		f.run(exitFailure, "disposition=busy")
-		f.assertReady()
-		f.mergeBeforeDependent(owner, 0)
+		f.assertReady("developer #99")
+		f.finishResumeSlots(owner, []string{"developer #99"}, []string{"developer #98"})
 		owner.stop(t)
 		f.assertStopped()
 	})
@@ -404,7 +412,7 @@ func (f *resumeE2E) assertHarnessHead(call resumeE2EHarnessCall, head string, ph
 	}
 }
 
-func (f *resumeE2E) assertReady() string {
+func (f *resumeE2E) assertReady(otherCalls ...string) string {
 	f.t.Helper()
 	git := func(dir string, args ...string) string { return gittest.Git(f.t, dir, false, args...) }
 	ref := "refs/heads/" + resumeE2EBranch
@@ -425,7 +433,7 @@ func (f *resumeE2E) assertReady() string {
 	readResumeE2EJSON(f.t, filepath.Join(f.dir, "reviewer.json"), &review)
 	requireResumeE2EText(f.t, review.Prompt, "Review round 2/3", "GitHub Issue #97", resumeE2EURL, resumeE2EBranch)
 	f.assertHarnessHead(review, head, store.ReviewPhaseReview, 2)
-	if calls := f.operations("harness-calls"); !slices.Equal(calls, []string{"developer", "reviewer"}) {
+	if calls := f.operations("harness-calls"); !slices.Equal(calls, append([]string{"developer", "reviewer"}, otherCalls...)) {
 		f.t.Fatalf("harness invocations = %v", calls)
 	}
 	var gh resumeE2EGitHub
