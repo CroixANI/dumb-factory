@@ -12,7 +12,7 @@ Reduce repeated work for a persistent failure. Retry limits, persistence, new se
 
 - Keep a consecutive failure count per milestone in memory beside the cooldown. The delay is `poll_interval` doubled for each earlier consecutive failure, capped at one hour. A `poll_interval` above one hour is used unchanged.
 - Apply the same rule to every failure that already sets a cooldown, so there is one policy.
-- Clear the count only when the milestone is closed. A merged archive PR followed by a failed closure keeps the count. Cancellation, quota pauses and ineligible milestones neither count nor clear.
+- Clear the count and cooldown only when the milestone is closed, either by the factory or observed as missing from a successful listing of open release milestones. A merged archive PR followed by a failed closure keeps the count. Cancellation, quota pauses and ineligible milestones neither count nor clear.
 - Log the count with the next attempt time.
 
 ## Risks / Trade-offs

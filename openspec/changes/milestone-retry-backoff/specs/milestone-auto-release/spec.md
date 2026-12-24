@@ -22,7 +22,7 @@ When `auto_close_milestone` and `auto_archive_openspec` are both `true`, the sys
 ## ADDED Requirements
 
 ### Requirement: Growing retry delay for failed milestone completion
-The host SHALL delay the next completion attempt of a Milestone by `poll_interval` after its first failure and double the delay after each consecutive failure, up to one hour or `poll_interval` when that is longer. The host SHALL count consecutive failures separately per Milestone, keep the count in memory and clear it only when the Milestone is closed.
+The host SHALL delay the next completion attempt of a Milestone by `poll_interval` after its first failure and double the delay after each consecutive failure, up to one hour or `poll_interval` when that is longer. The host SHALL count consecutive failures separately per Milestone, keep the count in memory and clear it, together with the pending delay, only when the Milestone is closed. A Milestone that a successful listing of open release Milestones no longer contains counts as closed, whoever closed it.
 
 #### Scenario: Persistent failure
 - **WHEN** archive completion of one Milestone fails repeatedly with `poll_interval` of 30 seconds
@@ -31,6 +31,14 @@ The host SHALL delay the next completion attempt of a Milestone by `poll_interva
 #### Scenario: Recovery
 - **WHEN** a Milestone is closed after earlier failures, is reopened and fails again
 - **THEN** the delay starts again at `poll_interval`
+
+#### Scenario: Closed by the maintainer
+- **WHEN** the maintainer closes a failing Milestone, the factory lists open Milestones without it and the maintainer then reopens it
+- **THEN** the factory attempts completion without waiting and counts failures from zero
+
+#### Scenario: Listing failure
+- **WHEN** the listing of open Milestones fails
+- **THEN** failure counts and pending delays stay unchanged
 
 #### Scenario: Closure fails after the archive merged
 - **WHEN** the archive PR merges and closing the Milestone then fails

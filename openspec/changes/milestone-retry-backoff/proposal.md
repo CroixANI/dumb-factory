@@ -7,7 +7,7 @@ A failed milestone completion is retried after a fixed `poll_interval`. An archi
 ## What Changes
 
 - Double the retry delay of a milestone after each consecutive failure, starting at `poll_interval` and capped at one hour.
-- Reset the delay when the milestone is closed, and on restart.
+- Reset the delay when the milestone is closed by the factory or by hand, and on restart.
 
 ## Capabilities
 
