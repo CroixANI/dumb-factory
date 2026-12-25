@@ -68,7 +68,7 @@ func TestProviderTransitionListsOnlyWorkerSlots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := env.tele.slotsUsing("claude"); len(got) != 1 || got[0] != 2 {
+	if got := env.tele.affectedBy("claude").Slots; len(got) != 1 || got[0] != 2 {
 		t.Errorf("slots using claude = %v, want [2]", got)
 	}
 	for _, tr := range []*runTrace{issueTr, archiveTr, repairTr} {
@@ -182,7 +182,7 @@ func TestSlotWaitingBehindPauseIsListed(t *testing.T) {
 	go func() { waited <- gate.waitAvailable(ctx, "claude") }()
 
 	waitFor(t, "slot listed while it waits", func() bool {
-		got := env.tele.slotsUsing("claude")
+		got := env.tele.affectedBy("claude").Slots
 		return len(got) == 1 && got[0] == 2
 	})
 	waitFor(t, "slot asleep behind the pause", func() bool { return clock.timerCount() == 1 })

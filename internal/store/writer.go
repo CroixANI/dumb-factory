@@ -58,6 +58,7 @@ type WriterOptions struct {
 	NewTicker            func(time.Duration) Ticker
 	ProviderHistory      []ProviderEvent
 	ProviderHistoryLimit int
+	Providers            []string
 	OnSnapshot           func(*Snapshot)
 	Releases             *ReleaseObservation
 	Reviews              *ReviewObservation
@@ -71,15 +72,17 @@ type TelemetryHealth struct {
 }
 
 type Snapshot struct {
-	GeneratedAt time.Time        `json:"generated_at"`
-	Active      []RunSummary     `json:"active"`
-	Waiting     []RunSummary     `json:"waiting,omitempty"`
-	Recent      []RunSummary     `json:"recent"`
-	Aggregates  Aggregates       `json:"aggregates"`
-	Health      TelemetryHealth  `json:"telemetry"`
-	Providers   []ProviderEvent  `json:"providers"`
-	Tasks       TaskSummary      `json:"tasks"`
-	Releases    *ReleaseOutcomes `json:"releases,omitempty"`
+	GeneratedAt  time.Time              `json:"generated_at"`
+	UpdatedAt    time.Time              `json:"updated_at"`
+	Active       []RunSummary           `json:"active"`
+	Waiting      []RunSummary           `json:"waiting,omitempty"`
+	Recent       []RunSummary           `json:"recent"`
+	Aggregates   Aggregates             `json:"aggregates"`
+	Health       TelemetryHealth        `json:"telemetry"`
+	Providers    []ProviderEvent        `json:"providers"`
+	Availability []ProviderAvailability `json:"availability"`
+	Tasks        TaskSummary            `json:"tasks"`
+	Releases     *ReleaseOutcomes       `json:"releases,omitempty"`
 }
 
 type update struct {
@@ -170,6 +173,9 @@ type Writer struct {
 	stateDirty      bool
 	stateFailing    int64
 	providers       []ProviderEvent
+	confirmed       map[string]time.Time
+	changed         bool
+	changedAt       time.Time
 }
 
 func NewWriter(st *Store, rec Recovery, opts WriterOptions) (*Writer, error) {
@@ -231,18 +237,20 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		opts.ProviderHistoryLimit = DefaultProviderHistoryLimit
 	}
 	w := &Writer{
-		st:       st,
-		be:       be,
-		opts:     opts,
-		ch:       make(chan update, 2*opts.QueueSize),
-		reserve:  opts.QueueSize,
-		wake:     make(chan struct{}, 1),
-		done:     make(chan struct{}),
-		reserved: make(map[string]struct{}, len(ids)+len(runs)),
-		progress: map[string]progressUpdate{},
-		runs:     make(map[string]*runState, len(runs)),
-		cycles:   newCycleIndex(opts.Repository, runs),
-		runDirty: true,
+		st:        st,
+		be:        be,
+		opts:      opts,
+		ch:        make(chan update, 2*opts.QueueSize),
+		reserve:   opts.QueueSize,
+		wake:      make(chan struct{}, 1),
+		done:      make(chan struct{}),
+		reserved:  make(map[string]struct{}, len(ids)+len(runs)),
+		progress:  map[string]progressUpdate{},
+		runs:      make(map[string]*runState, len(runs)),
+		cycles:    newCycleIndex(opts.Repository, runs),
+		runDirty:  true,
+		confirmed: map[string]time.Time{},
+		changed:   true,
 	}
 	w.startedAt = opts.Now().UTC()
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
@@ -684,8 +692,10 @@ func (w *Writer) apply(u update) {
 	w.identify(&rs.sum, &u.sum, u.ev)
 	u.sum.Revision = nextRevision(rs.sum.Revision, u.sum.Revision)
 	rs.sum = u.sum
+	recordConfirmations(w.confirmed, &rs.sum, w.startedAt)
 	w.runDirty = true
 	w.stateDirty = true
+	w.changed = true
 	w.persist(rs, u.ev)
 }
 
@@ -760,6 +770,7 @@ func (w *Writer) applyDelivery(d deliveryUpdate) {
 	rs.sum.Revision = nextRevision(rs.sum.Revision, 0)
 	w.runDirty = true
 	w.stateDirty = true
+	w.changed = true
 	w.persist(rs, &Event{
 		Time: w.opts.Now().UTC(), Type: EventDelivery, Stage: rs.sum.Stage, Status: rs.sum.Status,
 		BlueprintID: rs.sum.BlueprintID, Delivery: cloneDelivery(&got),
@@ -796,6 +807,8 @@ func (w *Writer) cycleRuns(id string) []*RunSummary {
 }
 
 func (w *Writer) applyProvider(e ProviderEvent) {
+	w.changed = true
+	w.stateDirty = true
 	w.providers = append(w.providers, e)
 	if n := len(w.providers) - w.opts.ProviderHistoryLimit; n > 0 {
 		w.providers = append([]ProviderEvent(nil), w.providers[n:]...)
@@ -817,7 +830,11 @@ func (w *Writer) applyReleases(o ReleaseObservation) {
 	}
 	merged := mergeReleaseObservation(w.releases.Load(), o)
 	w.releases.Store(&merged)
-	w.releaseOutcomes = reconcileOutcomes(merged)
+	outcomes := reconcileOutcomes(merged)
+	if !sameReleaseOutcomes(w.releaseOutcomes, outcomes) {
+		w.changed = true
+	}
+	w.releaseOutcomes = outcomes
 	if err := w.be.WriteReleases(cloneReleaseObservation(merged)); err != nil {
 		w.storageFailed(err)
 		return
@@ -863,6 +880,7 @@ func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 			rs.sum.UpdatedAt = p.at
 		}
 		rs.sum.Revision = nextRevision(rs.sum.Revision, 0)
+		w.changed = true
 		w.persist(rs, &Event{Time: p.at, Type: EventProgress, Stage: rs.sum.Stage, Note: p.note, Turn: p.turn})
 	}
 }
@@ -931,20 +949,27 @@ func (w *Writer) publish() {
 	if w.runDirty {
 		w.rebuildRuns()
 	}
+	health := TelemetryHealth{
+		DroppedUpdates:    w.dropped.Load() + w.droppedTerminal.Load(),
+		CoalescedProgress: w.coalesced.Load(),
+		StorageErrors:     w.storageErrors,
+		LastError:         w.lastErr,
+	}
+	now := w.opts.Now().UTC()
+	if prev := w.snap.Load(); w.changed || prev == nil || prev.Health != health {
+		w.changedAt = now
+		w.changed = false
+	}
 	snap := &Snapshot{
-		GeneratedAt: w.opts.Now().UTC(),
+		GeneratedAt: now,
+		UpdatedAt:   w.changedAt,
 		Active:      make([]RunSummary, 0, len(w.active)),
 		Recent:      make([]RunSummary, len(w.recent)),
 		Aggregates:  w.agg,
-		Health: TelemetryHealth{
-			DroppedUpdates:    w.dropped.Load() + w.droppedTerminal.Load(),
-			CoalescedProgress: w.coalesced.Load(),
-			StorageErrors:     w.storageErrors,
-			LastError:         w.lastErr,
-		},
-		Providers: make([]ProviderEvent, 0, len(w.providers)),
-		Tasks:     cloneTaskSummary(w.tasks),
-		Releases:  w.releaseOutcomes,
+		Health:      health,
+		Providers:   make([]ProviderEvent, 0, len(w.providers)),
+		Tasks:       cloneTaskSummary(w.tasks),
+		Releases:    w.releaseOutcomes,
 	}
 	snap.Tasks.advance(snap.GeneratedAt)
 	for _, e := range w.providers {
@@ -960,6 +985,7 @@ func (w *Writer) publish() {
 	for i, rs := range w.recent {
 		snap.Recent[i] = cloneSummary(rs.sum)
 	}
+	snap.Availability = buildAvailability(w.opts.Providers, w.providers, w.confirmed, w.startedAt, snap.Active)
 	unresolved := slices.Clone(w.unresolved)
 	w.unresolvedSnap.Store(&unresolved)
 	targets := slices.Clone(w.targets)
@@ -1033,6 +1059,10 @@ func cloneSummary(r RunSummary) RunSummary {
 
 func cloneState(st FactoryState) FactoryState {
 	st.Waiting = slices.Clone(st.Waiting)
+	st.UpdatedAt = clonePtr(st.UpdatedAt)
+	if st.Providers != nil {
+		st.Providers = cloneAvailability(st.Providers)
+	}
 	if st.SlotActivity != nil {
 		slots := make([]SlotState, len(st.SlotActivity))
 		for i, s := range st.SlotActivity {

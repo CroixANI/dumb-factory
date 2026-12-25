@@ -725,11 +725,12 @@ func TestObservePauseNotifiesBeforeRecording(t *testing.T) {
 	type notice struct {
 		ev       runner.PauseEvent
 		slots    []int
+		runs     []string
 		recorded int
 	}
 	var notices []notice
-	tele := NewTelemetry(env.w, env.logger, func(ev runner.PauseEvent, slots []int) {
-		notices = append(notices, notice{ev, slots, len(env.w.Snapshot().Providers)})
+	tele := NewTelemetry(env.w, env.logger, func(ev runner.PauseEvent, impact PauseImpact) {
+		notices = append(notices, notice{ev, impact.Slots, impact.Runs, len(env.w.Snapshot().Providers)})
 	})
 
 	active, other, finished := github.Issue{Number: 1}, github.Issue{Number: 2}, github.Issue{Number: 3}
@@ -752,6 +753,9 @@ func TestObservePauseNotifiesBeforeRecording(t *testing.T) {
 	if !reflect.DeepEqual(notices[0].slots, []int{2}) {
 		t.Errorf("affected slots = %v, want only the active claude run in slot 2", notices[0].slots)
 	}
+	if !reflect.DeepEqual(notices[0].runs, []string{tr1.sum.RunID}) {
+		t.Errorf("affected runs = %v, want only the active claude run %s", notices[0].runs, tr1.sum.RunID)
+	}
 	if notices[0].recorded != 0 {
 		t.Errorf("first notice saw %d recorded transitions, want it delivered before recording", notices[0].recorded)
 	}
@@ -759,7 +763,8 @@ func TestObservePauseNotifiesBeforeRecording(t *testing.T) {
 	env.close(5 * time.Second)
 	got := env.w.Snapshot().Providers
 	if len(got) != 2 || got[0].Kind != runner.PauseEventPaused || got[1].Kind != runner.PauseEventRecovered ||
-		!reflect.DeepEqual(got[0].Slots, []int{2}) || got[0].Provider != "claude" || got[0].Reason != paused.Reason {
+		!reflect.DeepEqual(got[0].Slots, []int{2}) || !reflect.DeepEqual(got[0].Runs, []string{tr1.sum.RunID}) ||
+		got[0].Provider != "claude" || got[0].Reason != paused.Reason {
 		t.Errorf("recorded transitions = %+v, want paused then recovered for slot 2", got)
 	}
 }

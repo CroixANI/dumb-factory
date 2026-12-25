@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/dashboard"
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testnet"
@@ -63,7 +64,7 @@ func startTeleEnvUI(t *testing.T, root string, slots int, ui string) *teleEnv {
 	}
 	logs := &syncBuffer{}
 	env := &teleEnv{t: t, root: root, logs: logs, logger: textLogger(logs), ticker: newManualTicker()}
-	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", slots, ui, time.Now, func(time.Duration) store.Ticker { return env.ticker })
+	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", slots, nil, ui, time.Now, func(time.Duration) store.Ticker { return env.ticker })
 	if env.tele == nil {
 		t.Fatalf("telemetry did not start:\n%s", logText(logs))
 	}
@@ -161,7 +162,7 @@ func TestLiveAndOfflineViewsAgree(t *testing.T) {
 		Kind: runner.PauseEventPaused, Time: time.Now().UTC(), Provider: "claude", Role: "coder",
 		Reason: runner.QuotaReasonUsageLimit, NextAttempt: reset, ResetAt: reset,
 	}
-	env.tele.dash.observePause(pause, []int{2})
+	env.tele.dash.observePause(pause, delivery.PauseImpact{Slots: []int{2}})
 	env.tele.w.RecordProvider(store.ProviderEvent{
 		Time: pause.Time, Kind: pause.Kind, Provider: pause.Provider, Role: pause.Role, Reason: pause.Reason,
 		Slots: []int{2}, NextAttempt: &reset, ResetAt: &reset,

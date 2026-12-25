@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -168,7 +169,7 @@ func run() int {
 		logger.Warn("startup git worktree prune failed", "repo_root", repoRoot, "err", err)
 	}
 
-	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, *uiFlag, time.Now, nil)
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, configuredProviders(cfg), *uiFlag, time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	if tele == nil && *uiFlag != "" {
 		logger.Warn("--ui ignored: telemetry is unavailable, so there is nothing to serve", "ui", *uiFlag)
@@ -370,7 +371,16 @@ func logOnceReport(logger *slog.Logger, r *factory.Report) {
 
 const telemetryCloseTimeout = 10 * time.Second
 
-func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo string, slots int, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
+func configuredProviders(cfg *config.Config) []string {
+	providers := []string{cfg.Coder.ResolvedCoder().Provider}
+	if cfg.Reviewer.Enabled() {
+		providers = append(providers, cfg.Reviewer.ResolvedReviewer().Provider)
+	}
+	slices.Sort(providers)
+	return slices.Compact(providers)
+}
+
+func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo string, slots int, providers []string, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
 	if err != nil {
 		logger.Warn("telemetry disabled: cannot resolve state directory", "err", err)
@@ -401,6 +411,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 	w, err := store.NewWriter(st, rec, store.WriterOptions{
 		Repository:    repository,
 		Slots:         slots,
+		Providers:     providers,
 		DashboardAddr: boundAddr,
 		Now:           now,
 		NewTicker:     newTicker,

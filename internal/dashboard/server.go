@@ -38,10 +38,12 @@ type ProviderStatus struct {
 	Provider    string     `json:"provider"`
 	Status      string     `json:"status"`
 	Reason      string     `json:"reason,omitempty"`
+	ReasonCode  string     `json:"reason_code,omitempty"`
 	ObservedAt  *time.Time `json:"observed_at,omitempty"`
 	NextAttempt *time.Time `json:"next_attempt,omitempty"`
 	ResetAt     *time.Time `json:"reset_at,omitempty"`
 	Slots       []int      `json:"slots"`
+	Cycles      []string   `json:"cycles"`
 }
 
 type Status struct {
@@ -49,6 +51,7 @@ type Status struct {
 	Repository  string                `json:"repository"`
 	Version     uint64                `json:"version"`
 	GeneratedAt *time.Time            `json:"generated_at,omitempty"`
+	UpdatedAt   *time.Time            `json:"updated_at,omitempty"`
 	Slots       int                   `json:"slots"`
 	Active      []store.RunSummary    `json:"active"`
 	Waiting     []store.RunSummary    `json:"waiting"`
@@ -185,20 +188,9 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		st.Aggregates = snap.Aggregates
 		st.Telemetry = snap.Health
 	}
-	for _, p := range sortedProviders(in.Providers) {
-		ps := ProviderStatus{
-			Provider:    p.Provider,
-			Status:      newPause(p).Status,
-			Reason:      p.Reason,
-			ObservedAt:  timePtr(p.ObservedAt),
-			NextAttempt: timePtr(p.NextAttempt),
-			ResetAt:     timePtr(p.ResetAt),
-			Slots:       append([]int{}, p.Slots...),
-		}
-		if !p.Paused {
-			ps.NextAttempt = nil
-		}
-		st.Providers = append(st.Providers, ps)
+	st.UpdatedAt = timePtr(lastDataChange(in))
+	for _, e := range providerEntries(in) {
+		st.Providers = append(st.Providers, newProviderStatus(e))
 	}
 	return st
 }

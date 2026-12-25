@@ -8,9 +8,7 @@ import (
 	"html/template"
 	"io"
 	"path/filepath"
-	"sort"
 	"strconv"
-	"strings"
 	"time"
 
 	"dumb-factory/internal/store"
@@ -31,17 +29,6 @@ var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.
 var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "*.css", "*.js"))
 
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
-
-type ProviderPause struct {
-	Provider    string
-	Paused      bool
-	Probing     bool
-	Reason      string
-	ObservedAt  time.Time
-	NextAttempt time.Time
-	ResetAt     time.Time
-	Slots       []int
-}
 
 type Input struct {
 	Repository   string
@@ -233,45 +220,6 @@ func target(r store.RunSummary) string {
 	}
 }
 
-type pauseView struct {
-	Provider    string
-	Status      string
-	Reason      string
-	Observed    timeView
-	NextAttempt timeView
-	ResetAt     timeView
-	Slots       string
-}
-
-func newPause(p ProviderPause) pauseView {
-	v := pauseView{
-		Provider:    p.Provider,
-		Reason:      p.Reason,
-		Observed:    newTime(p.ObservedAt),
-		NextAttempt: newTime(p.NextAttempt),
-		ResetAt:     newTime(p.ResetAt),
-	}
-	switch {
-	case !p.Paused:
-		v.Status = "recovered"
-	case p.Probing:
-		v.Status = "probing"
-	default:
-		v.Status = "paused"
-	}
-	slots := append([]int(nil), p.Slots...)
-	sort.Ints(slots)
-	parts := make([]string, 0, len(slots))
-	for i, s := range slots {
-		if i > 0 && s == slots[i-1] {
-			continue
-		}
-		parts = append(parts, strconv.Itoa(s))
-	}
-	v.Slots = strings.Join(parts, ", ")
-	return v
-}
-
 type waitingView struct {
 	RunID  string
 	Target string
@@ -297,6 +245,8 @@ type page struct {
 	ByRole      usageTable
 	Paused      []pauseView
 	Recovered   []pauseView
+	Unknown     []pauseView
+	UpdatedAt   timeView
 	Health      store.TelemetryHealth
 	Live        bool
 	InstanceID  string
@@ -317,6 +267,7 @@ func buildPage(in Input) page {
 		Favicon:     faviconURL,
 		Repository:  in.Repository,
 		GeneratedAt: newTime(snap.GeneratedAt),
+		UpdatedAt:   newTime(lastDataChange(in)),
 		Slots:       in.Slots,
 		Busy:        len(snap.Active),
 		Runs:        snap.Aggregates.Runs,
@@ -350,29 +301,17 @@ func buildPage(in Input) page {
 	for _, k := range snap.Aggregates.ByRole {
 		p.ByRole.Rows = append(p.ByRole.Rows, newUsage(k.Key, k.Usage))
 	}
-	for _, pp := range sortedProviders(in.Providers) {
-		if pp.Paused {
-			p.Paused = append(p.Paused, newPause(pp))
-		} else {
-			p.Recovered = append(p.Recovered, newPause(pp))
+	for _, e := range providerEntries(in) {
+		switch {
+		case e.waiting():
+			p.Paused = append(p.Paused, newPause(e))
+		case e.Status == store.ProviderUnknown:
+			p.Unknown = append(p.Unknown, newPause(e))
+		default:
+			p.Recovered = append(p.Recovered, newPause(e))
 		}
 	}
 	return p
-}
-
-func sortedProviders(in []ProviderPause) []ProviderPause {
-	out := append([]ProviderPause(nil), in...)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })
-	return out
-}
-
-func copyProviders(p []ProviderPause) []ProviderPause {
-	cp := make([]ProviderPause, len(p))
-	for i := range p {
-		cp[i] = p[i]
-		cp[i].Slots = append([]int(nil), p[i].Slots...)
-	}
-	return cp
 }
 
 func formatDuration(ms int64) string {

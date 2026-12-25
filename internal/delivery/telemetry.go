@@ -75,16 +75,21 @@ func stepKindForRole(role, blueprint string) stepKind {
 	return stepImplement
 }
 
+type PauseImpact struct {
+	Slots []int
+	Runs  []string
+}
+
 type Telemetry struct {
 	w       *store.Writer
 	logger  *slog.Logger
-	onPause func(ev runner.PauseEvent, slots []int)
+	onPause func(ev runner.PauseEvent, impact PauseImpact)
 
 	mu     sync.Mutex
 	active map[*runTrace]struct{}
 }
 
-func NewTelemetry(w *store.Writer, logger *slog.Logger, onPause func(ev runner.PauseEvent, slots []int)) *Telemetry {
+func NewTelemetry(w *store.Writer, logger *slog.Logger, onPause func(ev runner.PauseEvent, impact PauseImpact)) *Telemetry {
 	if w == nil {
 		return nil
 	}
@@ -212,9 +217,9 @@ func (t *Telemetry) observePause(ev runner.PauseEvent) {
 	if t == nil {
 		return
 	}
-	slots := t.slotsUsing(ev.Provider)
+	impact := t.affectedBy(ev.Provider)
 	if t.onPause != nil {
-		t.onPause(ev, slots)
+		t.onPause(ev, impact)
 	}
 	pe := store.ProviderEvent{
 		Time:     ev.Time,
@@ -222,7 +227,8 @@ func (t *Telemetry) observePause(ev runner.PauseEvent) {
 		Provider: ev.Provider,
 		Role:     ev.Role,
 		Reason:   ev.Reason,
-		Slots:    slots,
+		Slots:    impact.Slots,
+		Runs:     impact.Runs,
 	}
 	if !ev.NextAttempt.IsZero() {
 		next := ev.NextAttempt
@@ -237,27 +243,29 @@ func (t *Telemetry) observePause(ev runner.PauseEvent) {
 	}
 }
 
-func (t *Telemetry) slotsUsing(provider string) []int {
+func (t *Telemetry) affectedBy(provider string) PauseImpact {
 	t.mu.Lock()
 	traces := make([]*runTrace, 0, len(t.active))
 	for tr := range t.active {
 		traces = append(traces, tr)
 	}
 	t.mu.Unlock()
-	seen := map[int]bool{}
-	var slots []int
+	var impact PauseImpact
 	for _, tr := range traces {
-		if slot, ok := tr.slotIfUsing(provider); ok && !seen[slot] {
-			seen[slot] = true
-			slots = append(slots, slot)
+		slot, runID, ok := tr.workUsing(provider)
+		if !ok {
+			continue
+		}
+		if !slices.Contains(impact.Slots, slot) {
+			impact.Slots = append(impact.Slots, slot)
+		}
+		if runID != "" && !slices.Contains(impact.Runs, runID) {
+			impact.Runs = append(impact.Runs, runID)
 		}
 	}
-	for i := 1; i < len(slots); i++ {
-		for j := i; j > 0 && slots[j-1] > slots[j]; j-- {
-			slots[j-1], slots[j] = slots[j], slots[j-1]
-		}
-	}
-	return slots
+	slices.Sort(impact.Slots)
+	slices.Sort(impact.Runs)
+	return impact
 }
 
 func (t *Telemetry) forget(tr *runTrace) {
@@ -311,13 +319,13 @@ func (tr *runTrace) send(ev *store.Event) {
 	}
 }
 
-func (tr *runTrace) slotIfUsing(provider string) (int, bool) {
+func (tr *runTrace) workUsing(provider string) (int, string, bool) {
 	tr.mu.Lock()
 	defer tr.mu.Unlock()
 	if tr.finished || tr.sum.CurrentSlot() <= 0 || tr.provider == "" || tr.provider != provider {
-		return 0, false
+		return 0, "", false
 	}
-	return tr.sum.CurrentSlot(), true
+	return tr.sum.CurrentSlot(), tr.sum.RunID, true
 }
 
 func (tr *runTrace) transitionLocked(at time.Time, t store.StageTransition) {

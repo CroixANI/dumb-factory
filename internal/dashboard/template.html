@@ -104,6 +104,7 @@
 {{if .Live}}<div class="muted" id="snapshot">Live view of snapshot observed at {{template "time" .GeneratedAt}}. The page refreshes while the factory runs.</div>
 {{else}}<div class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</div>
 {{end}}
+<div class="muted" id="data-change" data-updated="{{.UpdatedAt.ISO}}">Last data change {{if .UpdatedAt.ISO}}at {{template "time" .UpdatedAt}}{{else}}<span class="unknown">unknown</span>{{end}}.</div>
 <div class="cards">
 <div class="card"><div class="label">Active slots</div><div class="value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</div></div>
 <div class="card" id="task-counts"><div class="label">Tasks</div><div class="value">{{.Tasks.Counts.Total}}</div><div class="cov">{{.Tasks.Counts.Succeeded}} succeeded · {{.Tasks.Counts.Failed}} failed · {{.Tasks.Counts.Escalated}} escalated · {{.Tasks.Counts.Interrupted}} interrupted · {{.Tasks.Counts.Waiting}} waiting · {{.Tasks.Counts.Running}} running{{if .Tasks.Counts.Unknown}} · {{.Tasks.Counts.Unknown}} unknown{{end}}</div></div>
@@ -117,11 +118,13 @@
 
 <section id="providers">
 <h2>Provider availability</h2>
-{{range .Paused}}<div class="notice"><strong>{{.Provider}}</strong> {{.Status}}{{if .Reason}} ({{.Reason}}){{end}}{{if .Slots}} · affected slots: {{.Slots}}{{end}}
+{{range .Paused}}<div class="notice" data-provider="{{.Provider}}" data-status="{{.Status}}" data-reason="{{.ReasonCode}}"><strong>{{.Provider}}</strong> {{.Status}}{{if .Reason}} ({{.Reason}}){{end}}{{if .Slots}} · affected slots: {{.Slots}}{{end}}{{if .Cycles}} · affected cycles: {{.Cycles}}{{end}}
 {{if $.Live}}{{if .NextAttempt.ISO}}<div>Next attempt <span class="eta" data-deadline="{{.NextAttempt.ISO}}">at {{.NextAttempt.Text}}</span></div>{{end}}{{end}}
 <div class="cov">Next attempt at {{template "time" .NextAttempt}} · provider reset {{template "time" .ResetAt}} · observed at {{template "time" .Observed}}. Recovery is pending until reported by a running factory.</div></div>
 {{else}}<p class="muted">No provider pause observed in this snapshot.</p>{{end}}
-{{range .Recovered}}<div class="cov"><strong>{{.Provider}}</strong> recovered, observed at {{template "time" .Observed}}{{if .Slots}} · slots {{.Slots}}{{end}}</div>
+{{range .Recovered}}<div class="cov" data-provider="{{.Provider}}" data-status="{{.Status}}"><strong>{{.Provider}}</strong> {{.Status}}, observed at {{template "time" .Observed}}{{if .Slots}} · slots {{.Slots}}{{end}}</div>
+{{end}}
+{{range .Unknown}}<div class="cov" data-provider="{{.Provider}}" data-status="unknown"><strong>{{.Provider}}</strong> <span class="unknown">unknown</span>: no availability evidence yet</div>
 {{end}}
 </section>
 
