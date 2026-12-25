@@ -17,12 +17,26 @@
   }
   var conn=document.getElementById("conn");
   function status(text){if(conn){conn.textContent=text;}}
+  function expandedKeys(root){
+    var keys=Object.create(null),ds=root.querySelectorAll("details[data-key]");
+    for(var i=0;i<ds.length;i++){
+      if(ds[i].open){keys[ds[i].getAttribute("data-key")]=true;}
+    }
+    return keys;
+  }
+  function keepExpanded(next){
+    var keys=expandedKeys(document.getElementById("view")),ds=next.querySelectorAll("details[data-key]");
+    for(var i=0;i<ds.length;i++){
+      if(keys[ds[i].getAttribute("data-key")]===true){ds[i].open=true;}
+    }
+  }
   function swap(html){
     var doc=new DOMParser().parseFromString(html,"text/html");
     var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),data=doc.body.dataset;
     if(!next||!heading||!doc.title||!data.instanceId||data.repository===undefined||!data.version){
       throw new Error("Invalid dashboard");
     }
+    keepExpanded(next);
     localize(next);
     document.getElementById("view").replaceWith(next);
     document.querySelector("header h1").textContent=heading.textContent;

@@ -1,0 +1,328 @@
+package dashboard
+
+import (
+	"strconv"
+	"strings"
+
+	"dumb-factory/internal/store"
+)
+
+type detailUsageView struct {
+	Steps      int
+	Duration   string
+	Cost       metricView
+	Input      metricView
+	Output     metricView
+	CacheRead  metricView
+	CacheWrite metricView
+	Reasoning  metricView
+}
+
+func newDetailUsage(u store.Usage) detailUsageView {
+	return detailUsageView{
+		Steps:      u.Steps,
+		Duration:   formatDuration(u.DurationMS),
+		Cost:       costMetric(u.CostUSD),
+		Input:      countMetric(u.InputTokens),
+		Output:     countMetric(u.OutputTokens),
+		CacheRead:  countMetric(u.CacheReadTokens),
+		CacheWrite: countMetric(u.CacheWriteTokens),
+		Reasoning:  countMetric(u.ReasoningTokens),
+	}
+}
+
+type durationsView struct {
+	Worker    string
+	Host      string
+	QuotaWait string
+	ReadyWait string
+	ReadyOpen bool
+}
+
+func newDurations(d store.Durations) durationsView {
+	return durationsView{
+		Worker:    formatDuration(d.WorkerMS),
+		Host:      formatDuration(d.HostMS),
+		QuotaWait: formatDuration(d.QuotaWaitMS),
+		ReadyWait: formatDuration(d.ReadyWaitMS),
+		ReadyOpen: d.ReadyWaitOpen,
+	}
+}
+
+type prView struct {
+	URL        string
+	Number     int
+	Status     string
+	Merge      string
+	Resolved   timeView
+	Executions int
+	Usage      detailUsageView
+	Durations  durationsView
+}
+
+func newPR(p store.PRUsage) prView {
+	v := prView{
+		URL:        p.URL,
+		Number:     p.Number,
+		Status:     string(p.Status),
+		Resolved:   newTimePtr(p.ResolvedAt),
+		Executions: p.Executions,
+		Usage:      newDetailUsage(p.Usage),
+		Durations:  newDurations(p.Durations),
+	}
+	switch {
+	case p.Status == store.PRMerged && !p.Inferred:
+		v.Merge = "confirmed merged"
+	case p.Status == store.PRMerged:
+		v.Merge = "merge inferred"
+	case p.Status == store.PRClosed:
+		v.Merge = "closed without merge"
+	default:
+		v.Status = string(store.PRUnresolved)
+		v.Merge = "merge not confirmed"
+	}
+	return v
+}
+
+type stepAttemptView struct {
+	ExecutionID string
+	Stage       string
+	Attempt     int
+	Round       int
+	Role        string
+	Provider    string
+	Model       string
+	Status      string
+	RetryCause  string
+	Started     timeView
+	Duration    string
+	Wait        string
+	Turns       string
+	Log         string
+	Usage       detailUsageView
+}
+
+func newStepAttempt(s store.StepAttempt) stepAttemptView {
+	v := stepAttemptView{
+		ExecutionID: s.ExecutionID,
+		Stage:       s.StageID,
+		Attempt:     s.Attempt,
+		Round:       s.Round,
+		Role:        s.Role,
+		Provider:    s.Provider,
+		Model:       s.Model,
+		Status:      s.Status,
+		RetryCause:  s.RetryCause,
+		Started:     newTimePtr(s.StartedAt),
+		Duration:    formatDuration(s.DurationMS),
+		Log:         s.LogFile,
+		Usage:       newDetailUsage(s.Usage),
+	}
+	if v.Status == "" {
+		v.Status = "unknown"
+	}
+	if s.WaitMS > 0 {
+		v.Wait = formatDuration(s.WaitMS)
+	}
+	if s.NumTurns != nil {
+		v.Turns = strconv.Itoa(*s.NumTurns)
+	}
+	return v
+}
+
+type runAttemptView struct {
+	Key          string
+	Number       int
+	RunID        string
+	Kind         string
+	Status       string
+	Stage        string
+	Slot         string
+	Branch       string
+	PRURL        string
+	Started      timeView
+	Finished     timeView
+	Duration     string
+	FailureCause string
+	FailureStage string
+	RetryCause   string
+	RetryStage   string
+	Usage        detailUsageView
+	Steps        []stepAttemptView
+}
+
+func newRunAttempt(cycleID string, n int, a store.RunAttempt) runAttemptView {
+	v := runAttemptView{
+		Key:          "run:" + cycleID + ":" + a.RunID,
+		Number:       n,
+		RunID:        a.RunID,
+		Kind:         a.Kind,
+		Status:       string(a.Status),
+		Stage:        string(a.Stage),
+		Branch:       a.Branch,
+		PRURL:        a.PRURL,
+		Started:      newTime(a.StartedAt),
+		Finished:     newTimePtr(a.FinishedAt),
+		FailureCause: a.FailureCause,
+		FailureStage: string(a.FailureStage),
+		RetryCause:   a.RetryCause,
+		RetryStage:   string(a.RetryStage),
+		Usage:        newDetailUsage(a.Usage),
+	}
+	if v.Status == "" {
+		v.Status = "unknown"
+	}
+	if a.Slot > 0 {
+		v.Slot = strconv.Itoa(a.Slot)
+	}
+	if a.DurationMS > 0 {
+		v.Duration = formatDuration(a.DurationMS)
+	}
+	for _, s := range a.Steps {
+		v.Steps = append(v.Steps, newStepAttempt(s))
+	}
+	return v
+}
+
+type causeView struct {
+	Cause string
+	Count int
+}
+
+type taskView struct {
+	Key          string
+	CycleID      string
+	Target       string
+	Status       string
+	Reason       string
+	Inferred     bool
+	Runs         int
+	RunCounts    store.RunCounts
+	Executions   int
+	Occurrences  int
+	PRURL        string
+	Started      timeView
+	Effective    timeView
+	Elapsed      string
+	ElapsedOpen  bool
+	Durations    durationsView
+	Usage        detailUsageView
+	Unattributed detailUsageView
+	PRs          []prView
+	RetryCauses  []causeView
+	Attempts     []runAttemptView
+}
+
+func newTask(c store.CycleOutcome) taskView {
+	v := taskView{
+		Key:          "task:" + c.CycleID,
+		CycleID:      c.CycleID,
+		Target:       cycleTarget(c),
+		Status:       string(c.Status),
+		Reason:       string(c.Reason),
+		Inferred:     c.Inferred,
+		Runs:         len(c.Attempts),
+		RunCounts:    c.Runs,
+		Executions:   c.Executions,
+		Occurrences:  c.Occurrences,
+		PRURL:        c.PRURL,
+		Started:      newTime(c.StartedAt),
+		Effective:    newTime(c.EffectiveAt),
+		Elapsed:      formatDuration(c.Timing.ElapsedMS),
+		ElapsedOpen:  c.Timing.ElapsedOpen,
+		Durations:    newDurations(c.Timing.Durations),
+		Usage:        newDetailUsage(c.Usage),
+		Unattributed: newDetailUsage(c.Unattributed),
+		RetryCauses:  retryCauses(c.Attempts),
+	}
+	if v.Status == "" {
+		v.Status = string(store.TaskUnknown)
+	}
+	if len(c.RunIDs) > v.Runs {
+		v.Runs = len(c.RunIDs)
+	}
+	for _, p := range c.PRs {
+		v.PRs = append(v.PRs, newPR(p))
+	}
+	for i, a := range c.Attempts {
+		v.Attempts = append(v.Attempts, newRunAttempt(c.CycleID, i+1, a))
+	}
+	return v
+}
+
+func cycleTarget(c store.CycleOutcome) string {
+	switch {
+	case c.IssueNumber > 0:
+		return "#" + strconv.Itoa(c.IssueNumber)
+	case c.Kind == store.KindArchive && c.Milestone != "":
+		return "archive " + c.Milestone
+	case c.Kind != "":
+		return c.Kind
+	default:
+		return "(unknown)"
+	}
+}
+
+func retryCauses(attempts []store.RunAttempt) []causeView {
+	var out []causeView
+	index := map[string]int{}
+	note := func(cause, stage string) {
+		cause = strings.TrimSpace(cause)
+		if cause == "" {
+			return
+		}
+		if stage != "" {
+			cause += " at " + stage
+		}
+		if i, ok := index[cause]; ok {
+			out[i].Count++
+			return
+		}
+		index[cause] = len(out)
+		out = append(out, causeView{Cause: cause, Count: 1})
+	}
+	for _, a := range attempts {
+		note(a.RetryCause, string(a.RetryStage))
+		for _, s := range a.Steps {
+			note(s.RetryCause, s.StageID)
+		}
+	}
+	return out
+}
+
+type tasksView struct {
+	Counts       store.TaskCounts
+	Finished     int
+	Usage        detailUsageView
+	Attributed   detailUsageView
+	Unattributed detailUsageView
+	Active       []taskView
+	Waiting      []taskView
+	History      []taskView
+}
+
+func newTasks(t store.TaskSummary, limit int) tasksView {
+	v := tasksView{
+		Counts:       t.Counts,
+		Finished:     t.Counts.Total - t.Counts.Running - t.Counts.Waiting,
+		Usage:        newDetailUsage(t.Usage),
+		Attributed:   newDetailUsage(t.Attributed),
+		Unattributed: newDetailUsage(t.Unattributed),
+	}
+	for _, c := range t.Active {
+		v.Active = append(v.Active, newTask(c))
+	}
+	for _, c := range t.Waiting {
+		v.Waiting = append(v.Waiting, newTask(c))
+	}
+	for i, c := range t.History {
+		if i >= limit {
+			break
+		}
+		v.History = append(v.History, newTask(c))
+	}
+	if v.Finished < len(t.History) {
+		v.Finished = len(t.History)
+	}
+	return v
+}

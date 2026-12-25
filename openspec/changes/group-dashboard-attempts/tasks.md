@@ -23,7 +23,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 ## 3. Dashboard contract
 
 - [x] 3.1 Blocked by 2.3. Add safe grouped status API fields alongside existing run fields. Test privacy, waiting work and snapshot consistency.
-- [ ] 3.2 Blocked by 3.1. Render task cards and expandable rows with attempt counts and measurement details. Test offline and live parity, expansion on refresh and 51 retries alongside 49 other tasks.
+- [x] 3.2 Blocked by 3.1. Render task cards and expandable rows with attempt counts and measurement details. Test offline and live parity, expansion on refresh and 51 retries alongside 49 other tasks.
 - [ ] 3.3 Blocked by 3.2. Document metric definitions, legacy limits and coverage. Verify a synthetic archive with 26 early failures and one success in both reports and update Factory Panel guidance.
 
 ## 4. GitHub release outcomes
