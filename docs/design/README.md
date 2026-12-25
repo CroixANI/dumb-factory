@@ -1,13 +1,13 @@
 # Dashboard design system: Factory Panel
 
-Design reference for the dumb-factory dashboard (`internal/dashboard`). This folder is documentation only: nothing here is embedded in the binary yet.
+Design reference for the dumb-factory dashboard (`internal/dashboard`). The binary embeds the tokens and component classes from `internal/dashboard/factory-panel.css`, which must equal `factory-panel.css` here without the `.demo-bar` rule. A test checks that the two files match. Change both together. Styles for blocks that are not restyled yet live in `internal/dashboard/dashboard.css` and use only these tokens.
 
 ## Contents
 
 | File | What it is |
 | --- | --- |
 | `factory-panel.css` | Tokens (dark and light themes) and component classes. No dependencies, system fonts only. |
-| `components.html` | Static component library. Open it from disk: CSS is inlined, no network requests. Every component has a live example and copyable HTML. |
+| `components.html` | Static component library, with `factory-panel.css` inlined. Open it from disk: CSS is inlined, no network requests. Every component has a live example and copyable HTML. |
 
 Interactive prototype of the redesigned dashboard (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic
 
@@ -27,16 +27,17 @@ The theme follows `prefers-color-scheme`. Set `data-theme="dark"` or `data-theme
 
 ## Template integration
 
-- One named template per block: header, provider pause, slots, summary, history, usage, footer.
+- One named template per block in `internal/dashboard/template.html`: `header`, `mode` (badge), `connection` (banner), `snapshot`, `providers`, `slots`, `waiting`, `summary`, `open-tasks`, `history`, `releases`, `usage` and `footer`. The `blocks` template fixes their order inside `<main>`: provider pauses, slots, waiting PRs and the summary come before history and usage.
+- The header and the connection banner sit outside `<main>`. The Live badge, the hidden Connection lost badge and banner, and `data-last-check` exist only in the live page. The offline file shows the Offline snapshot badge.
 - Status colour comes from a class, e.g. `class="chip is-{{.Status}}"`. No inline colours and no `template.HTML`.
 - The provider pause block carries `data-retry-at` (RFC 3339). In Live, the client ticks the countdown. The offline snapshot shows the absolute time and runs no timers.
 
 ## Live update behaviour (contract unchanged)
 
 1. Poll `GET /api/status` every 5s.
-2. When `version` changes, fetch `GET /` and replace only `<main>`.
+2. When `version` changes, fetch `GET /` and replace only `<main>`, the header title and the `Last data change` value.
 3. Before the swap, save scroll position, focused element id, usage tab, status filter, sort, and open run ids (`data-run-id`). Restore them after.
-4. A failed poll switches the badge to `Connection lost` and keeps the last DOM. `Last good check` is the client time of the last successful poll.
+4. A failed poll switches the badge to `Connection lost`, shows the connection banner and keeps the last DOM. `Last check` in the header and the banner is the client time of the last successful poll. The next successful poll restores the Live badge and hides the banner.
 
 ## Tasks and metrics
 

@@ -18,7 +18,7 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html dashboard.css localize.js live.js
+//go:embed template.html factory-panel.css dashboard.css localize.js live.js
 var pageFiles embed.FS
 
 //go:embed favicon.svg

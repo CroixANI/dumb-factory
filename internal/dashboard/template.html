@@ -7,9 +7,9 @@
 <link rel="icon" type="image/svg+xml" href="{{.Favicon}}">
 <title>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</title>
 <style>
-{{template "dashboard.css"}}</style>
+{{template "factory-panel.css"}}{{template "dashboard.css"}}</style>
 </head>
-<body{{if .Live}} data-live="1" data-instance-id="{{.InstanceID}}" data-repository="{{.Repository}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
+<body class="fp"{{if .Live}} data-live="1" data-instance-id="{{.InstanceID}}" data-repository="{{.Repository}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
 {{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
 {{define "metric"}}<span class="{{.State}}">{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
 {{define "run"}}<tr>
@@ -26,9 +26,9 @@
 <td>{{range .Logs}}<div><code>{{.}}</code></div>{{end}}</td>
 </tr>{{end}}
 {{define "runhead"}}<tr><th>Run</th><th>Target</th><th>Slot</th><th>Stage</th><th>Status</th><th>Provider</th><th>PR / branch</th><th>Started</th><th>Cost</th><th>Activity</th><th>Log files</th></tr>{{end}}
-{{define "usage"}}<table><tr><th>{{.Title}}</th><th>Steps</th><th>Avg step</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th></tr>
+{{define "usage-table"}}<div class="scroll"><table><tr><th>{{.Title}}</th><th>Steps</th><th>Avg step</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th></tr>
 {{range .Rows}}<tr><td>{{.Key}}</td><td>{{.Steps}}</td><td>{{.AvgTime}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td></tr>
-{{else}}<tr><td colspan="6" class="muted">No steps recorded.</td></tr>{{end}}</table>{{end}}
+{{else}}<tr><td colspan="6" class="muted">No steps recorded.</td></tr>{{end}}</table></div>{{end}}
 {{define "value"}}<span class="{{.State}}">{{.Text}}</span>{{end}}
 {{define "usagehead"}}<th>Steps</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th><th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>{{end}}
 {{define "usagecells"}}<td>{{.Steps}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td><td>{{template "metric" .CacheRead}}</td><td>{{template "metric" .CacheWrite}}</td><td>{{template "metric" .Reasoning}}</td>{{end}}
@@ -96,15 +96,21 @@
 </div>
 </details>{{end}}
 
-<header>
-<h1>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</h1>
-{{if .Live}}<div class="muted" id="conn" aria-live="polite"></div>{{end}}
-</header>
-<main id="view">
-{{if .Live}}<div class="muted" id="snapshot">Live view of snapshot observed at {{template "time" .GeneratedAt}}. The page refreshes while the factory runs.</div>
-{{else}}<div class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</div>
-{{end}}
-<div class="muted" id="data-change" data-updated="{{.UpdatedAt.ISO}}">Last data change {{if .UpdatedAt.ISO}}at {{template "time" .UpdatedAt}}{{else}}<span class="unknown">unknown</span>{{end}}.</div>
+{{define "mode"}}{{if .Live}}<span class="badge is-live" data-mode="live"><span aria-hidden="true">●</span>Live</span><span class="badge is-lost" data-mode="lost" hidden><span aria-hidden="true">⚠</span>Connection lost</span>{{else}}<span class="badge is-offline" data-mode="offline"><span aria-hidden="true">◼</span>Offline snapshot</span>{{end}}{{end}}
+{{define "header"}}<header class="fp-header">
+<div><span class="label">dumb-factory</span><h1>{{or .Repository "dashboard"}}</h1></div>
+<div class="header-meta">
+{{template "mode" .}}
+<div class="meta" id="data-change" data-updated="{{.UpdatedAt.ISO}}"><span class="label">Last data change</span>{{template "time" .UpdatedAt}}</div>
+{{if .Live}}<div class="meta"><span class="label">Last check</span><span data-last-check>at page load</span></div>
+{{end}}</div>
+</header>{{end}}
+{{define "connection"}}{{if .Live}}<div class="banner" id="connection" role="status" hidden><strong>⚠ Connection lost</strong><span>Showing the last snapshot. Last successful check <span data-last-check>at page load</span>.</span></div>{{end}}{{end}}
+{{define "snapshot"}}{{if .Live}}<p class="muted" id="snapshot">Live view of snapshot observed at {{template "time" .GeneratedAt}}. The page refreshes while the factory runs.</p>
+{{else}}<p class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</p>
+{{end}}{{end}}
+{{define "summary"}}<section id="summary">
+<h2>Summary</h2>
 <div class="cards">
 <div class="card"><div class="label">Active slots</div><div class="value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</div></div>
 <div class="card" id="task-counts"><div class="label">Tasks</div><div class="value">{{.Tasks.Counts.Total}}</div><div class="cov">{{.Tasks.Counts.Succeeded}} succeeded · {{.Tasks.Counts.Failed}} failed · {{.Tasks.Counts.Escalated}} escalated · {{.Tasks.Counts.Interrupted}} interrupted · {{.Tasks.Counts.Waiting}} waiting · {{.Tasks.Counts.Running}} running{{if .Tasks.Counts.Unknown}} · {{.Tasks.Counts.Unknown}} unknown{{end}}</div></div>
@@ -115,8 +121,8 @@
 <div class="card"><div class="label">Output tokens</div><div class="value">{{template "metric" .Total.Output}}</div></div>
 <div class="card"><div class="label">Avg step duration</div><div class="value">{{.Total.AvgTime}}</div><div class="cov">{{.Total.Steps}} steps</div></div>
 </div>
-
-<section id="providers">
+</section>{{end}}
+{{define "providers"}}<section id="providers">
 <h2>Provider availability</h2>
 {{range .Paused}}<div class="notice" data-provider="{{.Provider}}" data-status="{{.Status}}" data-reason="{{.ReasonCode}}"><strong>{{.Provider}}</strong> {{.Status}}{{if .Reason}} ({{.Reason}}){{end}}{{if .Slots}} · affected slots: {{.Slots}}{{end}}{{if .Cycles}} · affected cycles: {{.Cycles}}{{end}}
 {{if $.Live}}{{if .NextAttempt.ISO}}<div>Next attempt <span class="eta" data-deadline="{{.NextAttempt.ISO}}">at {{.NextAttempt.Text}}</span></div>{{end}}{{end}}
@@ -126,23 +132,20 @@
 {{end}}
 {{range .Unknown}}<div class="cov" data-provider="{{.Provider}}" data-status="unknown"><strong>{{.Provider}}</strong> <span class="unknown">unknown</span>: no availability evidence yet</div>
 {{end}}
-</section>
-
-<section id="active">
-<h2>Active slots</h2>
-<table>{{template "runhead"}}
-{{range .Active}}{{template "run" .}}
-{{else}}<tr><td colspan="11" class="muted">No active runs.</td></tr>{{end}}</table>
-</section>
-
-{{if .Waiting}}<section id="waiting">
-<h2>Waiting PRs</h2>
-<table><tr><th>Run</th><th>Target</th><th>PR</th><th>Stage</th><th>Waiting since</th></tr>
-{{range .Waiting}}<tr><td><code>{{.RunID}}</code></td><td>{{.Target}}</td><td>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}</td><td>{{.Stage}}</td><td>{{template "time" .Since}}</td></tr>
-{{end}}</table>
 </section>{{end}}
-
-<section id="tasks">
+{{define "slots"}}<section id="active">
+<h2>Active slots</h2>
+<div class="scroll"><table>{{template "runhead"}}
+{{range .Active}}{{template "run" .}}
+{{else}}<tr><td colspan="11" class="muted">No active runs.</td></tr>{{end}}</table></div>
+</section>{{end}}
+{{define "waiting"}}{{if .Waiting}}<section id="waiting">
+<h2>Waiting PRs</h2>
+<div class="scroll"><table><tr><th>Run</th><th>Target</th><th>PR</th><th>Stage</th><th>Waiting since</th></tr>
+{{range .Waiting}}<tr><td><code>{{.RunID}}</code></td><td>{{.Target}}</td><td>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}</td><td>{{.Stage}}</td><td>{{template "time" .Since}}</td></tr>
+{{end}}</table></div>
+</section>{{end}}{{end}}
+{{define "open-tasks"}}<section id="tasks">
 <h2>Open tasks</h2>
 {{if .Tasks.Active}}<h3>In progress</h3>
 <div class="tasks">
@@ -158,18 +161,16 @@
 <tr><td>Attributed to PRs</td>{{template "usagecells" .Tasks.Attributed}}</tr>
 <tr><td>Unattributed</td>{{template "usagecells" .Tasks.Unattributed}}</tr>
 </table></div>
-</section>
-
-<section id="history">
+</section>{{end}}
+{{define "history"}}<section id="history">
 <h2>Task history</h2>
 <p class="muted">Showing {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks. Full history stays on disk.</p>
 <div class="tasks">
 {{range .Tasks.History}}{{template "task" .}}
 {{else}}<p class="muted">No finished tasks.</p>
 {{end}}</div>
-</section>
-
-<section id="releases" data-state="{{.Releases.State}}">
+</section>{{end}}
+{{define "releases"}}<section id="releases" data-state="{{.Releases.State}}">
 <h2>Release outcomes</h2>
 {{with .Releases}}{{if eq .State "unavailable"}}<p class="release-notice" id="release-state">Release data unavailable. GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</p>
 {{else if eq .State "stale"}}<p class="release-notice" id="release-state">Stale release data. The last GitHub check at {{template "time" .Observed}} failed; showing data last read completely at {{template "time" .LastComplete}}.</p>
@@ -187,22 +188,36 @@
 {{template "publications" .Unassigned}}
 </div>
 </details>
-{{end}}{{end}}</section>
-
-<section id="usage">
+{{end}}{{end}}</section>{{end}}
+{{define "usage"}}<section id="usage">
 <h2>Usage by provider</h2>
-{{template "usage" .ByProvider}}
+{{template "usage-table" .ByProvider}}
 <h2>Usage by provider and model</h2>
-{{template "usage" .ByModel}}
+{{template "usage-table" .ByModel}}
 <h2>Usage by role</h2>
-{{template "usage" .ByRole}}
+{{template "usage-table" .ByRole}}
 <p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples.</p>
-</section>
-
-<footer>
-<p class="cov">Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
-</footer>
-</main>
+</section>{{end}}
+{{define "footer"}}<footer class="fp-footer" id="footer">
+<p>Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
+</footer>{{end}}
+{{define "blocks"}}{{template "snapshot" .}}
+{{template "providers" .}}
+{{template "slots" .}}
+{{template "waiting" .}}
+{{template "summary" .}}
+{{template "open-tasks" .}}
+{{template "history" .}}
+{{template "releases" .}}
+{{template "usage" .}}
+{{template "footer" .}}
+{{end}}
+<div class="container">
+{{template "header" .}}
+{{template "connection" .}}
+<main id="view" class="blocks">
+{{template "blocks" .}}</main>
+</div>
 <script>
 (function(){
 {{template "localize.js"}}

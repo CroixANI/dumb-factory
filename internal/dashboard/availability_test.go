@@ -162,7 +162,7 @@ func TestOfflineReportFreezesTimestamps(t *testing.T) {
 	page := string(first)
 	for _, want := range []string{
 		`data-updated="` + changed.Format(time.RFC3339) + `"`,
-		"Last data change at",
+		`<span class="label">Last data change</span><time datetime="` + changed.Format(time.RFC3339) + `">`,
 		"Static snapshot observed at",
 		`data-provider="antigravity" data-status="unknown"`,
 	} {
@@ -196,7 +196,7 @@ func TestOfflineReportFreezesTimestamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(body), `data-updated=""`) || !strings.Contains(string(body), `Last data change <span class="unknown">unknown</span>`) {
+	if !strings.Contains(string(body), `data-updated=""`) || !strings.Contains(string(body), `<span class="label">Last data change</span><span class="unknown">unknown</span>`) {
 		t.Errorf("report without a snapshot does not mark the last data change unknown")
 	}
 }
