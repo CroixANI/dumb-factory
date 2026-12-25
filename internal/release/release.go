@@ -55,6 +55,7 @@ type Reconciler struct {
 	tele                *delivery.Telemetry
 	now                 func() time.Time
 	cooldowns           map[int]time.Time
+	failures            map[int]int
 }
 
 type Options struct {
