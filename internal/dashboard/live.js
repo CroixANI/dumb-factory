@@ -15,8 +15,17 @@
       }
     }
   }
-  var conn=document.getElementById("conn");
-  function status(text){if(conn){conn.textContent=text;}}
+  var lastGood=new Date();
+  function connection(lost){
+    var badges=document.querySelectorAll("[data-mode]"),checks=document.querySelectorAll("[data-last-check]"),banner=document.getElementById("connection");
+    for(var i=0;i<badges.length;i++){
+      badges[i].hidden=(badges[i].getAttribute("data-mode")==="lost")!==lost;
+    }
+    for(var j=0;j<checks.length;j++){
+      checks[j].textContent=lastGood.toLocaleTimeString();
+    }
+    if(banner){banner.hidden=!lost;}
+  }
   function expandedKeys(root){
     var keys=Object.create(null),ds=root.querySelectorAll("details[data-key]");
     for(var i=0;i<ds.length;i++){
@@ -32,13 +41,15 @@
   }
   function swap(html){
     var doc=new DOMParser().parseFromString(html,"text/html");
-    var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),data=doc.body.dataset;
-    if(!next||!heading||!doc.title||!data.instanceId||data.repository===undefined||!data.version){
+    var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),changed=doc.getElementById("data-change"),data=doc.body.dataset;
+    if(!next||!heading||!changed||!doc.title||!data.instanceId||data.repository===undefined||!data.version){
       throw new Error("Invalid dashboard");
     }
     keepExpanded(next);
     localize(next);
+    localize(changed);
     document.getElementById("view").replaceWith(next);
+    document.getElementById("data-change").replaceWith(changed);
     document.querySelector("header h1").textContent=heading.textContent;
     document.title=doc.title;
     Object.assign(live,data);
@@ -61,15 +72,17 @@
         if(!page.ok){throw new Error("HTTP "+page.status);}
         swap(await page.text());
       }
-      status("Connected; last checked "+new Date().toLocaleTimeString()+".");
+      lastGood=new Date();
+      connection(false);
     }catch(err){
       controller.abort();
-      status("Factory unreachable; showing the last received snapshot.");
+      connection(true);
     }finally{
       clearTimeout(timeout);
       schedule();
     }
   }
+  connection(false);
   tick();
   setInterval(tick,1000);
   schedule();

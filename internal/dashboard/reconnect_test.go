@@ -38,7 +38,7 @@ func liveInstance(t *testing.T, s *Server, repository string) string {
 		`data-repository="` + repository + `"`,
 		fmt.Sprintf(`data-version="%d"`, st.Version),
 		"<title>dumb-factory · " + repository + "</title>",
-		"<h1>dumb-factory · " + repository + "</h1>",
+		"<h1>" + repository + "</h1>",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("live page missing %q", want)
@@ -87,6 +87,7 @@ func TestLivePageRefreshesRepositoryAndSnapshotTogether(t *testing.T) {
 		"st.instance_id!==live.instanceId", "st.repository!==live.repository", "String(st.version)!==live.version",
 		`document.getElementById("view").replaceWith(next)`,
 		`document.querySelector("header h1").textContent=heading.textContent`,
+		`document.getElementById("data-change").replaceWith(changed)`,
 		"document.title=doc.title", "Object.assign(live,data)",
 	} {
 		if !strings.Contains(page, want) {
@@ -101,7 +102,7 @@ func TestLivePollDeadlineCoversBothResponseBodies(t *testing.T) {
 		"new AbortController()", "setTimeout(function(){controller.abort();},10000)", "signal:controller.signal",
 		`await fetch("api/status",options)`, "await response.json()",
 		`await fetch("./",options)`, "swap(await page.text())",
-		"Connected", "catch(err){", "controller.abort();", `status("Factory unreachable`,
+		"lastGood=new Date();", "connection(false);", "catch(err){", "controller.abort();", "connection(true);",
 		"finally", "clearTimeout(timeout)", "schedule()",
 	} {
 		var found bool

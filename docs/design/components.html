@@ -47,6 +47,9 @@
 .fp-header{display:flex;flex-wrap:wrap;gap:var(--s-4) var(--s-8);align-items:flex-end;justify-content:space-between;border-bottom:1px solid var(--line);padding-bottom:20px}
 .fp-header h1{margin:var(--s-1) 0 0;font:600 var(--fs-display) var(--font-mono);letter-spacing:-.01em}
 .meta{display:flex;flex-direction:column;gap:2px;font:var(--fs-data) var(--font-mono)}
+.header-meta{display:flex;flex-wrap:wrap;gap:var(--s-4) 28px;align-items:center}
+.fp-footer{border-top:1px solid var(--line);padding-top:var(--s-4);font-size:12px;color:var(--muted)}
+[hidden]{display:none!important}
 
 .badge{font:600 var(--fs-data) var(--font-mono);border:1px solid currentColor;padding:6px 12px;display:inline-flex;gap:6px}
 .chip{font:12px var(--font-mono);border:1px solid currentColor;padding:2px 8px;white-space:nowrap;display:inline-flex;gap:4px}
@@ -127,7 +130,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <body class="fp">
 <div class="demo-bar"><span class="label">Factory Panel v0.1</span><div class="seg" role="group" aria-label="Theme" style="margin-left:auto"><button class="btn" data-t="dark" aria-pressed="true">Dark</button><button class="btn" data-t="light" aria-pressed="false">Light</button></div></div>
 <div class="lib">
-<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c6">Stat tiles</a><a href="#c7">Run bar</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">History table</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a></nav>
+<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c6">Stat tiles</a><a href="#c7">Run bar</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">History table</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
 <main>
 <header style="display:flex;flex-direction:column;gap:10px">
 <span class="label">dumb-factory · design system</span>
@@ -168,7 +171,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;span class=&quot;badge is-lost&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;⚠&lt;/span&gt;Connection lost&lt;/span&gt;</code></pre></details></section><section id="c2" class="ex"><div><h2>Header</h2><p class="muted">Data changed and last check are separate facts.</p></div>
 <div class="preview"><header class="fp-header">
   <div><span class="label">dumb-factory</span><h1>example/worker-tools</h1></div>
-  <div style="display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center">
+  <div class="header-meta">
     <span class="badge is-live"><span aria-hidden="true">●</span>Live</span>
     <div class="meta"><span class="label">Data changed</span>12:19:52</div>
     <div class="meta"><span class="label">Last check</span>3s ago</div>
@@ -176,7 +179,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 </header></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;header class=&quot;fp-header&quot;&gt;
   &lt;div&gt;&lt;span class=&quot;label&quot;&gt;dumb-factory&lt;/span&gt;&lt;h1&gt;example/worker-tools&lt;/h1&gt;&lt;/div&gt;
-  &lt;div style=&quot;display:flex;flex-wrap:wrap;gap:16px 28px;align-items:center&quot;&gt;
+  &lt;div class=&quot;header-meta&quot;&gt;
     &lt;span class=&quot;badge is-live&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;Live&lt;/span&gt;
     &lt;div class=&quot;meta&quot;&gt;&lt;span class=&quot;label&quot;&gt;Data changed&lt;/span&gt;12:19:52&lt;/div&gt;
     &lt;div class=&quot;meta&quot;&gt;&lt;span class=&quot;label&quot;&gt;Last check&lt;/span&gt;3s ago&lt;/div&gt;
@@ -306,6 +309,9 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;/table&gt;&lt;/div&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty or not part of the product.</p></div>
 <div class="preview"><p class="empty">No finished runs yet. Runs appear here when a slot finishes a step.</p></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;p class=&quot;empty&quot;&gt;No finished runs yet. Runs appear here when a slot finishes a step.&lt;/p&gt;</code></pre></details></section>
+<section id="c12" class="ex"><div><h2>Footer</h2><p class="muted">Telemetry health below every other block.</p></div>
+<div class="preview"><footer class="fp-footer"><p>Telemetry: 0 dropped updates · 0 storage errors</p></footer></div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;footer class=&quot;fp-footer&quot;&gt;&lt;p&gt;Telemetry: 0 dropped updates · 0 storage errors&lt;/p&gt;&lt;/footer&gt;</code></pre></details></section>
 </main></div>
 <script>
 (function(){
