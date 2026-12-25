@@ -18,7 +18,7 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html factory-panel.css dashboard.css localize.js live.js
+//go:embed template.html factory-panel.css dashboard.css localize.js rail.js live.js
 var pageFiles embed.FS
 
 //go:embed favicon.svg
@@ -141,101 +141,14 @@ type usageTable struct {
 	Rows  []usageView
 }
 
-type runView struct {
-	RunID    string
-	Target   string
-	Slot     string
-	Stage    string
-	Status   string
-	Provider string
-	Branch   string
-	PRURL    string
-	Started  timeView
-	Updated  timeView
-	Finished timeView
-	Duration string
-	Progress string
-	Turn     int
-	Summary  string
-	Logs     []string
-	Cost     metricView
-	Tokens   string
-}
-
-func newRun(r store.RunSummary, slot int) runView {
-	u := store.Aggregate([]store.RunSummary{r}).Usage
-	v := runView{
-		RunID:    r.RunID,
-		Target:   target(r),
-		Stage:    string(r.Stage),
-		Status:   string(r.Status),
-		Branch:   r.Branch,
-		PRURL:    r.PRURL,
-		Started:  newTime(r.StartedAt),
-		Updated:  newTime(r.UpdatedAt),
-		Finished: newTimePtr(r.FinishedAt),
-		Progress: r.ProgressNote,
-		Turn:     r.CurrentTurn,
-		Summary:  r.Summary,
-		Cost:     costMetric(u.CostUSD),
-		Tokens:   tokenText(u),
-	}
-	if slot > 0 {
-		v.Slot = strconv.Itoa(slot)
-	}
-	if v.Status == "" {
-		v.Status = "unknown"
-	}
-	if r.DurationMS > 0 {
-		v.Duration = formatDuration(r.DurationMS)
-	}
-	seen := map[string]bool{}
-	for _, st := range r.Steps {
-		if st.Provider != "" {
-			v.Provider = st.Provider
-		}
-		if st.LogFile != "" && !seen[st.LogFile] {
-			seen[st.LogFile] = true
-			v.Logs = append(v.Logs, st.LogFile)
-		}
-	}
-	return v
-}
-
-func tokenText(u store.Usage) string {
-	in, out := countMetric(u.InputTokens), countMetric(u.OutputTokens)
-	return in.Text + " in / " + out.Text + " out"
-}
-
-func target(r store.RunSummary) string {
-	switch {
-	case r.IssueNumber > 0:
-		return "#" + strconv.Itoa(r.IssueNumber)
-	case r.ArchiveChange != "":
-		return "archive " + r.ArchiveChange
-	case r.Kind != "":
-		return r.Kind
-	default:
-		return "(unknown)"
-	}
-}
-
-type waitingView struct {
-	RunID  string
-	Target string
-	PRURL  string
-	Stage  store.Stage
-	Since  timeView
-}
-
 type page struct {
 	Favicon     template.URL
 	Repository  string
 	GeneratedAt timeView
 	Slots       int
 	Busy        int
-	Active      []runView
-	Waiting     []waitingView
+	SlotCards   []slotView
+	WaitingPRs  []waitingView
 	Tasks       tasksView
 	Releases    releasesView
 	Runs        store.RunCounts
@@ -278,15 +191,8 @@ func buildPage(in Input) page {
 		ByProvider:  usageTable{Title: "Provider"},
 		ByModel:     usageTable{Title: "Provider / model"},
 		ByRole:      usageTable{Title: "Role"},
-	}
-	for _, r := range snap.Active {
-		p.Active = append(p.Active, newRun(r, r.CurrentSlot()))
-	}
-	for _, r := range snap.Waiting {
-		p.Waiting = append(p.Waiting, waitingView{
-			RunID: r.RunID, Target: target(r), PRURL: r.PRURL,
-			Stage: r.Stage, Since: newTime(r.WaitingSince()),
-		})
+		SlotCards:   newSlots(snap, in.Slots),
+		WaitingPRs:  newWaitingPRs(snap),
 	}
 	for _, k := range snap.Aggregates.ByProvider {
 		p.ByProvider.Rows = append(p.ByProvider.Rows, newUsage(k.Key, k.Usage))
