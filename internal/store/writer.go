@@ -81,11 +81,17 @@ type update struct {
 	ev       *Event
 	prov     *ProviderEvent
 	delivery *deliveryUpdate
+	settle   *settleUpdate
 	terminal bool
 }
 
 type deliveryUpdate struct {
 	runID    string
+	evidence DeliveryEvidence
+}
+
+type settleUpdate struct {
+	cycleID  string
 	evidence DeliveryEvidence
 }
 
@@ -131,6 +137,7 @@ type Writer struct {
 	droppedTerminal atomic.Int64
 	coalesced       atomic.Int64
 	snap            atomic.Pointer[Snapshot]
+	unresolvedSnap  atomic.Pointer[[]UnresolvedDelivery]
 	state           atomic.Pointer[FactoryState]
 	startedAt       time.Time
 
@@ -138,6 +145,7 @@ type Writer struct {
 	cycles        *cycleIndex
 	agg           Aggregates
 	tasks         TaskSummary
+	unresolved    []UnresolvedDelivery
 	runDirty      bool
 	active        []*runState
 	recent        []*runState
@@ -314,6 +322,19 @@ func (w *Writer) RecordDelivery(runID string, e DeliveryEvidence) bool {
 	}
 	e.At = e.At.UTC()
 	return w.sendUpdate(update{delivery: &deliveryUpdate{runID: runID, evidence: e}, terminal: true})
+}
+
+func (w *Writer) SettleCycle(cycleID string, e DeliveryEvidence) bool {
+	e.At = e.At.UTC()
+	return w.sendUpdate(update{settle: &settleUpdate{cycleID: cycleID, evidence: e}})
+}
+
+func (w *Writer) UnresolvedDeliveries() []UnresolvedDelivery {
+	p := w.unresolvedSnap.Load()
+	if p == nil {
+		return nil
+	}
+	return slices.Clone(*p)
 }
 
 func (w *Writer) send(r RunSummary, ev *Event) bool {
@@ -521,6 +542,10 @@ func (w *Writer) apply(u update) {
 		w.applyDelivery(*u.delivery)
 		return
 	}
+	if u.settle != nil {
+		w.applySettle(*u.settle)
+		return
+	}
 	id := u.sum.RunID
 	rs := w.runs[id]
 	if rs == nil {
@@ -572,6 +597,7 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 		stepIdentityFor(next, ev.Step)
 	}
 	next.Delivery = w.mergeDelivery(prev.Delivery, next)
+	next.PRClosure = cloneDelivery(prev.PRClosure)
 }
 
 func (w *Writer) mergeDelivery(prev *DeliveryEvidence, next *RunSummary) *DeliveryEvidence {
@@ -597,18 +623,54 @@ func (w *Writer) applyDelivery(d deliveryUpdate) {
 		w.warn(fmt.Errorf("telemetry: ignore delivery evidence for run %q: %w", d.runID, err))
 		return
 	}
-	if preferDelivery(rs.sum.Delivery, &got) == rs.sum.Delivery {
+	switch {
+	case got.Kind == DeliveryClosed:
+		if rs.sum.PRClosure.closedPR(got.PRURL) {
+			return
+		}
+		rs.sum.PRClosure = cloneDelivery(&got)
+	case preferDelivery(rs.sum.Delivery, &got) == rs.sum.Delivery:
 		return
+	default:
+		rs.sum.Delivery = cloneDelivery(&got)
+		w.cycles.delivered(&rs.sum)
 	}
-	rs.sum.Delivery = cloneDelivery(&got)
 	rs.sum.Revision = nextRevision(rs.sum.Revision, 0)
-	w.cycles.delivered(&rs.sum)
 	w.runDirty = true
 	w.stateDirty = true
 	w.persist(rs, &Event{
 		Time: w.opts.Now().UTC(), Type: EventDelivery, Stage: rs.sum.Stage, Status: rs.sum.Status,
 		BlueprintID: rs.sum.BlueprintID, Delivery: cloneDelivery(&got),
 	})
+}
+
+func (w *Writer) applySettle(s settleUpdate) {
+	e := s.evidence
+	if e.Kind != DeliveryMerged && e.Kind != DeliveryClosed || e.At.IsZero() || e.PRURL == "" {
+		w.warn(fmt.Errorf("telemetry: ignore reconciled delivery for cycle %q: %w: kind %q", s.cycleID, ErrUnsupportedDelivery, e.Kind))
+		return
+	}
+	bound := boundRun(w.cycleRuns(s.cycleID))
+	if bound == nil {
+		w.warn(fmt.Errorf("telemetry: ignore reconciled delivery for cycle %q without a bound PR", s.cycleID))
+		return
+	}
+	if !SamePR(bound.PRURL, e.PRURL) {
+		w.warn(fmt.Errorf("telemetry: ignore reconciled delivery for cycle %q: %w: %s, cycle tracks %s", s.cycleID, ErrStaleDelivery, e.PRURL, bound.PRURL))
+		return
+	}
+	w.applyDelivery(deliveryUpdate{runID: bound.RunID, evidence: e})
+}
+
+func (w *Writer) cycleRuns(id string) []*RunSummary {
+	var out []*RunSummary
+	for _, rs := range w.runs {
+		if cycleKey(&rs.sum, w.cycles.cycleOf) == id {
+			out = append(out, &rs.sum)
+		}
+	}
+	orderCycleRuns(out)
+	return out
 }
 
 func (w *Writer) applyProvider(e ProviderEvent) {
@@ -739,6 +801,8 @@ func (w *Writer) publish() {
 	for i, rs := range w.recent {
 		snap.Recent[i] = cloneSummary(rs.sum)
 	}
+	unresolved := slices.Clone(w.unresolved)
+	w.unresolvedSnap.Store(&unresolved)
 	w.snap.Store(snap)
 }
 
@@ -755,7 +819,9 @@ func (w *Writer) rebuildRuns() {
 		}
 	}
 	w.agg = Aggregate(all)
-	w.tasks = SummarizeTasks(ReduceCycles(all, w.cycles.cycleOf), w.opts.RecentLimit)
+	outcomes := ReduceCycles(all, w.cycles.cycleOf)
+	w.unresolved = UnresolvedDeliveries(outcomes)
+	w.tasks = SummarizeTasks(outcomes, w.opts.RecentLimit)
 	sort.Slice(w.active, func(i, j int) bool {
 		a, b := &w.active[i].sum, &w.active[j].sum
 		if a.CurrentSlot() != b.CurrentSlot() {
@@ -785,6 +851,7 @@ func cloneSummary(r RunSummary) RunSummary {
 	r.ArchiveChanges = slices.Clone(r.ArchiveChanges)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	r.Delivery = clonePtr(r.Delivery)
+	r.PRClosure = clonePtr(r.PRClosure)
 	if r.Steps != nil {
 		steps := make([]Step, len(r.Steps))
 		for i := range r.Steps {

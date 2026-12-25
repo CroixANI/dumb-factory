@@ -67,6 +67,27 @@ type CycleOutcome struct {
 	Executions      int          `json:"executions"`
 	Occurrences     int          `json:"occurrences"`
 	Usage           Usage        `json:"usage"`
+
+	prChecked bool
+}
+
+type UnresolvedDelivery struct {
+	CycleID    string
+	Repository string
+	Kind       string
+	PRURL      string
+}
+
+func UnresolvedDeliveries(outcomes []CycleOutcome) []UnresolvedDelivery {
+	var out []UnresolvedDelivery
+	for i := range outcomes {
+		c := &outcomes[i]
+		if c.PRURL == "" || c.prChecked || c.Status == TaskSucceeded || c.Status == TaskRunning {
+			continue
+		}
+		out = append(out, UnresolvedDelivery{CycleID: c.CycleID, Repository: c.Repository, Kind: c.Kind, PRURL: c.PRURL})
+	}
+	return out
 }
 
 func (c *CycleOutcome) active() bool {
@@ -136,13 +157,7 @@ func ReduceCycles(runs []RunSummary, cycleOf func(runID string) string) []CycleO
 	groups := map[string][]*RunSummary{}
 	inferred := map[string]bool{}
 	for _, r := range latest {
-		key := r.CycleID
-		if key == "" && cycleOf != nil {
-			key = cycleOf(r.RunID)
-		}
-		if key == "" {
-			key = cycleIDPrefix + r.RunID
-		}
+		key := cycleKey(r, cycleOf)
 		if r.CycleID == "" {
 			inferred[key] = true
 		}
@@ -156,6 +171,26 @@ func ReduceCycles(runs []RunSummary, cycleOf func(runID string) string) []CycleO
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CycleID < out[j].CycleID })
 	return out
+}
+
+func cycleKey(r *RunSummary, cycleOf func(runID string) string) string {
+	key := r.CycleID
+	if key == "" && cycleOf != nil {
+		key = cycleOf(r.RunID)
+	}
+	if key == "" {
+		key = cycleIDPrefix + r.RunID
+	}
+	return key
+}
+
+func boundRun(ordered []*RunSummary) *RunSummary {
+	for i := len(ordered) - 1; i >= 0; i-- {
+		if ordered[i].PRURL != "" {
+			return ordered[i]
+		}
+	}
+	return nil
 }
 
 func latestRuns(runs []RunSummary) []*RunSummary {
@@ -227,12 +262,23 @@ func reduceCycle(id string, runs []*RunSummary) CycleOutcome {
 	}
 	c.Executions, c.Occurrences = len(executions), len(occurrences)
 	last := runs[len(runs)-1]
+	var closure *DeliveryEvidence
+	if bound := boundRun(runs); bound != nil && bound.PRClosure.closedPR(bound.PRURL) {
+		closure, c.prChecked = bound.PRClosure, true
+	}
+	if evidence != nil && evidence.Kind == DeliveryNoWork && c.PRURL != "" && closure == nil {
+		evidence = nil
+	}
 	if evidence != nil {
 		c.Status, c.Reason, c.Inferred = TaskSucceeded, evidence.Kind, legacyEvidence
 		c.EffectiveAt = evidence.At.UTC()
 		if evidence.PRURL != "" {
 			c.PRURL = evidence.PRURL
 		}
+		return c
+	}
+	if closure != nil && !closure.At.Before(last.StartedAt) {
+		c.Status, c.Reason, c.EffectiveAt = TaskFailed, DeliveryClosed, closure.At.UTC()
 		return c
 	}
 	c.Status = physicalTaskStatus(last)
@@ -270,7 +316,7 @@ func (c *CycleOutcome) describe(r *RunSummary) {
 }
 
 func runDelivery(r *RunSummary) (*DeliveryEvidence, bool) {
-	if r.Delivery.strength() > 0 {
+	if r.Delivery.delivered() {
 		if r.Delivery.Kind == DeliveryNoWork && !r.archiveTarget() {
 			return nil, false
 		}

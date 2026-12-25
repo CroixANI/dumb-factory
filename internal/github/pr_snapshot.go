@@ -22,6 +22,7 @@ type PRSnapshot struct {
 	State            string
 	Merged           bool
 	MergedAt         time.Time
+	ClosedAt         time.Time
 	IsDraft          bool
 	DraftKnown       bool
 	SameRepo         bool
@@ -61,7 +62,7 @@ func (s PRSnapshot) HasLabel(label string) bool {
 	return false
 }
 
-const prSnapshotFields = "number,url,state,mergedAt,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefName,headRefOid," +
+const prSnapshotFields = "number,url,state,mergedAt,closedAt,isDraft,isCrossRepository,baseRefName,baseRefOid,headRefName,headRefOid," +
 	"headRepository,headRepositoryOwner,mergeable,mergeStateStatus,labels,milestone"
 
 const prSnapshotLabelLimit = 100
@@ -87,6 +88,7 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 		URL               string `json:"url"`
 		State             string `json:"state"`
 		MergedAt          string `json:"mergedAt"`
+		ClosedAt          string `json:"closedAt"`
 		IsDraft           *bool  `json:"isDraft"`
 		IsCrossRepository *bool  `json:"isCrossRepository"`
 		BaseRefName       string `json:"baseRefName"`
@@ -145,6 +147,9 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 	}
 	if at, err := time.Parse(time.RFC3339, strings.TrimSpace(v.MergedAt)); err == nil {
 		s.MergedAt = at.UTC()
+	}
+	if at, err := time.Parse(time.RFC3339, strings.TrimSpace(v.ClosedAt)); err == nil {
+		s.ClosedAt = at.UTC()
 	}
 	return s, nil
 }

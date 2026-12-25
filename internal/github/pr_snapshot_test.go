@@ -116,6 +116,24 @@ func TestParsePRSnapshotMergedAt(t *testing.T) {
 	}
 }
 
+func TestParsePRSnapshotClosedAt(t *testing.T) {
+	closed := strings.Replace(snapshotJSON("UNKNOWN", "CLOSED", "", false, false), `"mergedAt":""`, `"mergedAt":"","closedAt":"2026-12-24T23:00:00+01:00"`, 1)
+	s, err := parsePRSnapshot(closed, "o/r", "https://github.com/o/r/pull/9", 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 12, 24, 22, 0, 0, 0, time.UTC); !s.ClosedAt.Equal(want) || s.ClosedAt.Location() != time.UTC || !s.IsClosed() || s.IsMerged() {
+		t.Errorf("closed snapshot = %+v, want closed at %v without merge", s, want)
+	}
+	open, err := parsePRSnapshot(snapshotJSON("UNKNOWN", "OPEN", "", false, false), "o/r", "https://github.com/o/r/pull/9", 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !open.ClosedAt.IsZero() {
+		t.Errorf("open PR closed at %v", open.ClosedAt)
+	}
+}
+
 func TestParsePRSnapshotKeepsIdleAdmissionEvidence(t *testing.T) {
 	const url = "https://github.com/o/r/pull/9"
 	full := snapshotJSON("CONFLICTING", "OPEN", "", false, false)

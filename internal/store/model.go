@@ -146,7 +146,8 @@ type RunSummary struct {
 	MilestoneNumber int      `json:"milestone_number,omitempty"`
 	ArchiveChanges  []string `json:"archive_changes,omitempty"`
 
-	Delivery *DeliveryEvidence `json:"delivery,omitempty"`
+	Delivery  *DeliveryEvidence `json:"delivery,omitempty"`
+	PRClosure *DeliveryEvidence `json:"pr_closure,omitempty"`
 }
 
 func nextRevision(stored, proposed uint64) uint64 {

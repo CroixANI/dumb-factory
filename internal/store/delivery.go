@@ -11,6 +11,7 @@ type DeliveryKind string
 const (
 	DeliveryMerged DeliveryKind = "merged"
 	DeliveryNoWork DeliveryKind = "no_work"
+	DeliveryClosed DeliveryKind = "closed"
 )
 
 const (
@@ -42,6 +43,14 @@ func (e *DeliveryEvidence) strength() int {
 	return 0
 }
 
+func (e *DeliveryEvidence) delivered() bool {
+	return e.strength() > 0
+}
+
+func (e *DeliveryEvidence) closedPR(prURL string) bool {
+	return e != nil && e.Kind == DeliveryClosed && prURL != "" && SamePR(e.PRURL, prURL)
+}
+
 func SamePR(a, b string) bool {
 	return canonicalPRURL(a) == canonicalPRURL(b)
 }
@@ -61,6 +70,10 @@ func validDelivery(r *RunSummary, e DeliveryEvidence, now time.Time) (DeliveryEv
 	case DeliveryNoWork:
 		if !r.archiveTarget() {
 			return e, fmt.Errorf("%w: %s for a %s run", ErrUnsupportedDelivery, e.Kind, r.Kind)
+		}
+	case DeliveryClosed:
+		if e.PRURL == "" && r.PRURL == "" {
+			return e, fmt.Errorf("%w: %s without a PR", ErrUnsupportedDelivery, e.Kind)
 		}
 	default:
 		return e, fmt.Errorf("%w: kind %q", ErrUnsupportedDelivery, e.Kind)

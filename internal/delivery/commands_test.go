@@ -40,6 +40,16 @@ func runDeliveryCommand(c testcmd.Command) int {
 		default:
 			return 1
 		}
+	case "outcome-gh":
+		testcmd.Append(env("OUTCOME_CALLS"), strings.Join(c.Args, " ")+"\n")
+		if testcmd.Exists(env("OUTCOME_FAIL")) {
+			fmt.Fprintln(os.Stderr, "API rate limit exceeded")
+			return 1
+		}
+		if c.Arg(0)+" "+c.Arg(1) != "pr view" || env("OUTCOME_PR_"+c.Arg(2)) == "" {
+			return 1
+		}
+		fmt.Print(env("OUTCOME_PR_" + c.Arg(2)))
 	case "approving-reviewer":
 		c.Input()
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)

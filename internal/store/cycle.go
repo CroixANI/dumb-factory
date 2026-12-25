@@ -238,7 +238,7 @@ func (idx *cycleIndex) observe(c *cycleInfo, r *RunSummary, ev cycleEvidence) {
 	if ev.changes != "" {
 		c.changes = ev.changes
 	}
-	if r.deliveredMerge() || r.Delivery.strength() > 0 {
+	if r.deliveredMerge() || r.Delivery.delivered() {
 		c.closed = true
 	}
 }
