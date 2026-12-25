@@ -51,6 +51,7 @@ func (s *Store) Recover(now time.Time) (Recovery, error) {
 func (s *Store) interrupt(r RunSummary, now time.Time, rec *Recovery) RunSummary {
 	r.Status = StatusInterrupted
 	r.UpdatedAt = now
+	r.Revision = nextRevision(r.Revision, 0)
 	rec.Interrupted = append(rec.Interrupted, r.RunID)
 	if err := s.WriteSummary(r); err != nil {
 		rec.Warnings = append(rec.Warnings, fmt.Errorf("persist interrupted run %s: %w", r.RunID, err))

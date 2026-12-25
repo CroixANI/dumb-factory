@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "run_id": "identity-1",
+  "repository": "croixani/dumb-factory",
+  "kind": "archive",
+  "archive_change": "alpha,beta",
+  "milestone": "release/0.0.10",
+  "stage": "archiving",
+  "status": "failed",
+  "started_at": "2026-12-18T02:07:02Z",
+  "updated_at": "2026-12-18T02:17:02Z",
+  "finished_at": "2026-12-18T02:17:02Z",
+  "steps": [
+    {
+      "blueprint_id": "builtin-archive",
+      "stage_id": "archive",
+      "worker_id": "coder",
+      "attempt": 2,
+      "role": "archiving",
+      "provider": "claude",
+      "duration_ms": 4000,
+      "status": "failed",
+      "occurrence_id": "occ-archive-1",
+      "execution_id": "exec-7"
+    }
+  ],
+  "cycle_id": "cycle-archive-12",
+  "run_sequence": 27,
+  "revision": 9,
+  "milestone_number": 12,
+  "archive_changes": [
+    "alpha",
+    "beta"
+  ]
+}

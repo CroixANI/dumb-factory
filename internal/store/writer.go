@@ -523,6 +523,7 @@ func (w *Writer) apply(u update) {
 	if assignmentChanged || u.sum.Stage != rs.sum.Stage {
 		rs.stageSince = u.sum.UpdatedAt
 	}
+	u.sum.Revision = nextRevision(rs.sum.Revision, u.sum.Revision)
 	rs.sum = u.sum
 	w.runDirty = true
 	w.stateDirty = true
@@ -561,6 +562,7 @@ func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 		if p.at.After(rs.sum.UpdatedAt) {
 			rs.sum.UpdatedAt = p.at
 		}
+		rs.sum.Revision = nextRevision(rs.sum.Revision, 0)
 		w.persist(rs, &Event{Time: p.at, Type: EventProgress, Stage: rs.sum.Stage, Note: p.note, Turn: p.turn})
 	}
 }
@@ -697,6 +699,7 @@ func (w *Writer) rebuildRuns() {
 
 func cloneSummary(r RunSummary) RunSummary {
 	r.SlotTransitions = slices.Clone(r.SlotTransitions)
+	r.ArchiveChanges = slices.Clone(r.ArchiveChanges)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	if r.Steps != nil {
 		steps := make([]Step, len(r.Steps))
