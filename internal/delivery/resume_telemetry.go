@@ -93,7 +93,7 @@ func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, 
 	switch reason {
 	case "ready":
 		if !waitMerge {
-			tr.finishLocked(store.StatusSucceeded, store.StageCompleted, reason, ev)
+			tr.finishLocked(store.StatusSucceeded, store.StageCompleted, store.SummaryReady, ev)
 			return
 		}
 		tr.sum.Stage = store.StageWaitingMerge

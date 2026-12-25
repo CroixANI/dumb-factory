@@ -96,6 +96,26 @@ func TestParsePRSnapshotStates(t *testing.T) {
 	}
 }
 
+func TestParsePRSnapshotMergedAt(t *testing.T) {
+	for _, c := range []struct {
+		raw  string
+		want time.Time
+	}{
+		{"2026-12-24T23:59:30+02:00", time.Date(2026, 12, 24, 21, 59, 30, 0, time.UTC)},
+		{"2026-12-25T00:00:00Z", time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)},
+		{"", time.Time{}},
+		{"yesterday", time.Time{}},
+	} {
+		s, err := parsePRSnapshot(snapshotJSON("UNKNOWN", "MERGED", c.raw, false, false), "o/r", "https://github.com/o/r/pull/9", 9)
+		if err != nil {
+			t.Fatalf("%q: %v", c.raw, err)
+		}
+		if !s.MergedAt.Equal(c.want) || s.MergedAt.Location() != time.UTC || !s.IsMerged() {
+			t.Errorf("%q: merged at %v, want %v", c.raw, s.MergedAt, c.want)
+		}
+	}
+}
+
 func TestParsePRSnapshotKeepsIdleAdmissionEvidence(t *testing.T) {
 	const url = "https://github.com/o/r/pull/9"
 	full := snapshotJSON("CONFLICTING", "OPEN", "", false, false)

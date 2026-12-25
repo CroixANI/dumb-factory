@@ -11,11 +11,11 @@ import (
 	"dumb-factory/internal/github"
 )
 
-func (m *Reconciler) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (delivery.PROutcome, error) {
+func (m *Reconciler) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (*delivery.ArchiveTrace, delivery.PROutcome, error) {
 	tr := m.tele.BeginArchive(ms, changes)
 	outcome, err := m.archiveRun(tr.Context(ctx), tr, logger, ms, pr, changes, resume)
 	tr.Finish(outcome, err)
-	return outcome, err
+	return tr, outcome, err
 }
 
 func (m *Reconciler) archiveRun(ctx context.Context, tr *delivery.ArchiveTrace, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (delivery.PROutcome, error) {

@@ -73,13 +73,20 @@ type Snapshot struct {
 	Aggregates  Aggregates      `json:"aggregates"`
 	Health      TelemetryHealth `json:"telemetry"`
 	Providers   []ProviderEvent `json:"providers"`
+	Tasks       TaskSummary     `json:"tasks"`
 }
 
 type update struct {
 	sum      RunSummary
 	ev       *Event
 	prov     *ProviderEvent
+	delivery *deliveryUpdate
 	terminal bool
+}
+
+type deliveryUpdate struct {
+	runID    string
+	evidence DeliveryEvidence
 }
 
 type progressUpdate struct {
@@ -130,6 +137,7 @@ type Writer struct {
 	runs          map[string]*runState
 	cycles        *cycleIndex
 	agg           Aggregates
+	tasks         TaskSummary
 	runDirty      bool
 	active        []*runState
 	recent        []*runState
@@ -281,6 +289,7 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 			resume := *e.Resume
 			e.Resume = &resume
 		}
+		e.Delivery = cloneDelivery(e.Delivery)
 		if e.Time.IsZero() {
 			e.Time = now
 		} else {
@@ -297,6 +306,14 @@ func (w *Writer) RecordProvider(e ProviderEvent) bool {
 	}
 	e = cloneProviderEvent(e)
 	return w.sendUpdate(update{prov: &e})
+}
+
+func (w *Writer) RecordDelivery(runID string, e DeliveryEvidence) bool {
+	if e.At.IsZero() {
+		e.At = w.opts.Now()
+	}
+	e.At = e.At.UTC()
+	return w.sendUpdate(update{delivery: &deliveryUpdate{runID: runID, evidence: e}, terminal: true})
 }
 
 func (w *Writer) send(r RunSummary, ev *Event) bool {
@@ -500,6 +517,10 @@ func (w *Writer) apply(u update) {
 		w.applyProvider(*u.prov)
 		return
 	}
+	if u.delivery != nil {
+		w.applyDelivery(*u.delivery)
+		return
+	}
 	id := u.sum.RunID
 	rs := w.runs[id]
 	if rs == nil {
@@ -550,6 +571,44 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	if ev != nil {
 		stepIdentityFor(next, ev.Step)
 	}
+	next.Delivery = w.mergeDelivery(prev.Delivery, next)
+}
+
+func (w *Writer) mergeDelivery(prev *DeliveryEvidence, next *RunSummary) *DeliveryEvidence {
+	if next.Delivery == nil {
+		return cloneDelivery(prev)
+	}
+	got, err := validDelivery(next, *next.Delivery, next.UpdatedAt)
+	if err != nil {
+		w.warn(fmt.Errorf("telemetry: ignore delivery evidence for run %q: %w", next.RunID, err))
+		return cloneDelivery(prev)
+	}
+	return cloneDelivery(preferDelivery(prev, &got))
+}
+
+func (w *Writer) applyDelivery(d deliveryUpdate) {
+	rs := w.runs[d.runID]
+	if rs == nil {
+		w.warn(fmt.Errorf("telemetry: ignore delivery evidence for unknown run %q", d.runID))
+		return
+	}
+	got, err := validDelivery(&rs.sum, d.evidence, w.opts.Now().UTC())
+	if err != nil {
+		w.warn(fmt.Errorf("telemetry: ignore delivery evidence for run %q: %w", d.runID, err))
+		return
+	}
+	if preferDelivery(rs.sum.Delivery, &got) == rs.sum.Delivery {
+		return
+	}
+	rs.sum.Delivery = cloneDelivery(&got)
+	rs.sum.Revision = nextRevision(rs.sum.Revision, 0)
+	w.cycles.delivered(&rs.sum)
+	w.runDirty = true
+	w.stateDirty = true
+	w.persist(rs, &Event{
+		Time: w.opts.Now().UTC(), Type: EventDelivery, Stage: rs.sum.Stage, Status: rs.sum.Status,
+		BlueprintID: rs.sum.BlueprintID, Delivery: cloneDelivery(&got),
+	})
 }
 
 func (w *Writer) applyProvider(e ProviderEvent) {
@@ -665,6 +724,7 @@ func (w *Writer) publish() {
 			LastError:         w.lastErr,
 		},
 		Providers: make([]ProviderEvent, 0, len(w.providers)),
+		Tasks:     cloneTaskSummary(w.tasks),
 	}
 	for _, e := range w.providers {
 		snap.Providers = append(snap.Providers, cloneProviderEvent(e))
@@ -695,6 +755,7 @@ func (w *Writer) rebuildRuns() {
 		}
 	}
 	w.agg = Aggregate(all)
+	w.tasks = SummarizeTasks(ReduceCycles(all, w.cycles.cycleOf), w.opts.RecentLimit)
 	sort.Slice(w.active, func(i, j int) bool {
 		a, b := &w.active[i].sum, &w.active[j].sum
 		if a.CurrentSlot() != b.CurrentSlot() {
@@ -723,6 +784,7 @@ func cloneSummary(r RunSummary) RunSummary {
 	r.SlotTransitions = slices.Clone(r.SlotTransitions)
 	r.ArchiveChanges = slices.Clone(r.ArchiveChanges)
 	r.FinishedAt = clonePtr(r.FinishedAt)
+	r.Delivery = clonePtr(r.Delivery)
 	if r.Steps != nil {
 		steps := make([]Step, len(r.Steps))
 		for i := range r.Steps {

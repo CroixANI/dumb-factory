@@ -238,7 +238,17 @@ func (idx *cycleIndex) observe(c *cycleInfo, r *RunSummary, ev cycleEvidence) {
 	if ev.changes != "" {
 		c.changes = ev.changes
 	}
-	if r.deliveredMerge() {
+	if r.deliveredMerge() || r.Delivery.strength() > 0 {
+		c.closed = true
+	}
+}
+
+func (idx *cycleIndex) delivered(r *RunSummary) {
+	id := r.CycleID
+	if id == "" {
+		id = idx.byRun[r.RunID]
+	}
+	if c := idx.cycles[id]; c != nil {
 		c.closed = true
 	}
 }
