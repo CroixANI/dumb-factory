@@ -425,10 +425,12 @@ func TestWriterClonesDeliveryMilestones(t *testing.T) {
 	}
 }
 
-func historyOutcome(s *Snapshot, runID string) (CycleOutcome, bool) {
-	for _, c := range s.Tasks.History {
-		if slices.Contains(c.RunIDs, runID) {
-			return c, true
+func taskOutcome(s *Snapshot, runID string) (CycleOutcome, bool) {
+	for _, group := range [][]CycleOutcome{s.Tasks.Active, s.Tasks.Waiting, s.Tasks.History} {
+		for _, c := range group {
+			if slices.Contains(c.RunIDs, runID) {
+				return c, true
+			}
 		}
 	}
 	return CycleOutcome{}, false
@@ -438,7 +440,7 @@ func waitOutcome(t *testing.T, w *Writer, runID string, want TaskStatus) CycleOu
 	t.Helper()
 	var got CycleOutcome
 	waitFor(t, w, "outcome of "+runID, func(s *Snapshot) bool {
-		c, ok := historyOutcome(s, runID)
+		c, ok := taskOutcome(s, runID)
 		got = c
 		return ok && c.Status == want
 	})
@@ -511,7 +513,7 @@ func TestWriterDeliveryDuplicatesAndPrecedence(t *testing.T) {
 	if deliveries != 1 {
 		t.Errorf("delivery events = %d, want 1", deliveries)
 	}
-	if got, ok := historyOutcome(w.Snapshot(), r.RunID); !ok || got.Status != TaskSucceeded || got.Reason != DeliveryMerged {
+	if got, ok := taskOutcome(w.Snapshot(), r.RunID); !ok || got.Status != TaskSucceeded || got.Reason != DeliveryMerged {
 		t.Errorf("outcome = %+v, want merged", got)
 	}
 	if n := ws.matching("delivery"); n != 0 {
@@ -543,7 +545,7 @@ func TestWriterRejectsDeliveryForMissingOrMismatchedTargets(t *testing.T) {
 	if stored.Delivery != nil || stored.Revision != 2 {
 		t.Errorf("stored = %+v revision %d, want no evidence", stored.Delivery, stored.Revision)
 	}
-	if got, _ := historyOutcome(w.Snapshot(), issue.RunID); got.Status != TaskFailed {
+	if got, _ := taskOutcome(w.Snapshot(), issue.RunID); got.Status != TaskFailed {
 		t.Errorf("outcome = %s, want failed", got.Status)
 	}
 }
@@ -573,7 +575,7 @@ func TestWriterCarriesDeliveryAcrossUpdates(t *testing.T) {
 	if ws.matching(ErrStaleDelivery.Error()) != 1 {
 		t.Errorf("warnings = %v, want one stale evidence warning", ws.list)
 	}
-	if got, ok := historyOutcome(w.Snapshot(), r.RunID); !ok || got.Status != TaskSucceeded || got.Inferred {
+	if got, ok := taskOutcome(w.Snapshot(), r.RunID); !ok || got.Status != TaskSucceeded || got.Inferred {
 		t.Errorf("outcome = %+v, want verified success", got)
 	}
 }
@@ -654,12 +656,12 @@ func TestWriterInfersLegacyOutcomesWithoutRewriting(t *testing.T) {
 	for id, want := range map[string]TaskStatus{
 		"legacy-merged": TaskSucceeded, "legacy-ready": TaskWaiting, "legacy-generic": TaskUnknown, "legacy-repair": TaskWaiting,
 	} {
-		got, ok := historyOutcome(snap, id)
+		got, ok := taskOutcome(snap, id)
 		if !ok || got.Status != want || !got.Inferred {
 			t.Errorf("%s = %+v, want inferred %s", id, got, want)
 		}
 	}
-	if got, _ := historyOutcome(snap, "legacy-archive"); len(got.RunIDs) != 2 {
+	if got, _ := taskOutcome(snap, "legacy-archive"); len(got.RunIDs) != 2 {
 		t.Errorf("legacy repair group = %v, want it joined to the archive", got.RunIDs)
 	}
 	if snap.Tasks.Counts != (TaskCounts{Total: 4, Succeeded: 1, Waiting: 2, Unknown: 1}) {

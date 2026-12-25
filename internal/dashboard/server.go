@@ -54,6 +54,7 @@ type Status struct {
 	Waiting     []store.RunSummary    `json:"waiting"`
 	Recent      []store.RunSummary    `json:"recent"`
 	Aggregates  store.Aggregates      `json:"aggregates"`
+	Tasks       store.TaskSummary     `json:"tasks"`
 	Telemetry   store.TelemetryHealth `json:"telemetry"`
 	Providers   []ProviderStatus      `json:"providers"`
 }
@@ -165,9 +166,11 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		Active:     []store.RunSummary{},
 		Waiting:    []store.RunSummary{},
 		Recent:     []store.RunSummary{},
+		Tasks:      statusTasks(store.TaskSummary{}, in.HistoryLimit),
 		Providers:  []ProviderStatus{},
 	}
 	if snap := in.Snapshot; snap != nil {
+		st.Tasks = statusTasks(snap.Tasks, in.HistoryLimit)
 		st.GeneratedAt = timePtr(snap.GeneratedAt)
 		st.Active = append(st.Active, snap.Active...)
 		st.Waiting = append(st.Waiting, snap.Waiting...)
@@ -195,6 +198,24 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		st.Providers = append(st.Providers, ps)
 	}
 	return st
+}
+
+func statusTasks(t store.TaskSummary, historyLimit int) store.TaskSummary {
+	t.ByDay = nonNil(t.ByDay)
+	t.Active = nonNil(t.Active)
+	t.Waiting = nonNil(t.Waiting)
+	t.History = nonNil(t.History)
+	if historyLimit > 0 && len(t.History) > historyLimit {
+		t.History = t.History[:historyLimit]
+	}
+	return t
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
 }
 
 func timePtr(t time.Time) *time.Time {
