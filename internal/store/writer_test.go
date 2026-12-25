@@ -26,6 +26,9 @@ type fakeBackend struct {
 	events     map[string][]Event
 	provider   []ProviderEvent
 	failProv   error
+
+	releases     []ReleaseObservation
+	failReleases error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -100,6 +103,16 @@ func (f *fakeBackend) AppendProviderEvent(e ProviderEvent) error {
 		return f.failProv
 	}
 	f.provider = append(f.provider, e)
+	return nil
+}
+
+func (f *fakeBackend) WriteReleases(o ReleaseObservation) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failReleases != nil {
+		return f.failReleases
+	}
+	f.releases = append(f.releases, o)
 	return nil
 }
 

@@ -21,6 +21,9 @@ func TestMain(m *testing.M) {
 }
 
 func archiveGitHub(c testcmd.Command) int {
+	if c.Mode == "publications" {
+		return publicationGitHub(c)
+	}
 	if c.Mode == "archive-response" {
 		fmt.Println(os.Getenv("ARCHIVE_PR_TEST_RESPONSE"))
 		return 0
