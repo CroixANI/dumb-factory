@@ -260,8 +260,9 @@ func (gh *slotsE2EGitHub) serve(t *testing.T, dir string, args []string) (string
 				return "add-label", nil
 			}
 		}
+		return "unexpected", nil
 	}
-	return "unexpected", nil
+	return releaseE2EResponse(args)
 }
 
 func (gh *slotsE2EGitHub) create(t *testing.T, dir string, command testcmd.Command) (string, any) {

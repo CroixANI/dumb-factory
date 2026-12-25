@@ -29,3 +29,10 @@ details>summary{cursor:pointer;padding:.4rem .6rem;overflow-wrap:anywhere}
 details>.detail{padding:0 .6rem .6rem}
 .runs{font-weight:600;border:1px solid var(--line);border-radius:4px;padding:0 .3rem}
 .retry{color:var(--warn)}
+.status-published,.status-success{color:var(--ok)}
+.status-failed,.status-failure,.status-timed_out{color:var(--bad)}
+.status-in_progress,.status-queued,.status-cancelled,.coverage-partial,.coverage-unavailable{color:var(--warn)}
+.status-unknown,.coverage-unknown{color:var(--muted);font-style:italic}
+.releases{display:flex;flex-direction:column;gap:.4rem}
+details.release{background:var(--card);border:1px solid var(--line);border-radius:6px}
+.release-notice{background:var(--card);border:1px solid var(--warn);border-left-width:4px;border-radius:6px;padding:.5rem .75rem;margin:.5rem 0}

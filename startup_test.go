@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -121,7 +122,8 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 			}
 			if tc.wantFailure == "" {
 				const startupCalls = "git rev-parse --show-toplevel\ngit remote get-url --all origin\ngit remote get-url --push --all origin\ngit worktree prune\ngh api graphql\n"
-				if !strings.HasPrefix(string(calls), startupCalls) || strings.Contains(string(calls), "claude") {
+				ordered := slices.DeleteFunc(strings.SplitAfter(string(calls), "\n"), isReleaseRefreshCall)
+				if !strings.HasPrefix(strings.Join(ordered, ""), startupCalls) || strings.Contains(string(calls), "claude") {
 					t.Errorf("unexpected startup calls:\n%s", calls)
 				}
 				if _, err := os.Stat(filepath.Join(repoState, "state.json")); err != nil {
@@ -149,6 +151,10 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func isReleaseRefreshCall(call string) bool {
+	return strings.HasPrefix(call, "gh api repos/o/r/releases") || strings.HasPrefix(call, "gh api repos/o/r/actions/")
 }
 
 func startupGitEnv(ceiling string) []string {

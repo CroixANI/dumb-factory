@@ -31,7 +31,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 - [x] 4.1 Blocked by 1.1. Collect and cache read-only release and publication attempt metadata. Test pagination, missing permissions, retention gaps and refresh throttling with fake gh responses.
 - [x] 4.4 Blocked by 1.1. Implement the release-publication delta by adding a structured run-name to release.yml for milestone and tag events. Test names for early failures and preserve existing triggers and publication checks.
 - [x] 4.2 Blocked by 4.1 and 4.4. Reconcile tagged outcomes and recovered versions. Test realistic gh fixtures for generic legacy titles, structured milestone and tag triggers, ambiguous commits, reruns, drafts, cancelled jobs and failures after publication.
-- [ ] 4.3 Blocked by 4.2 and 3.2. Add release counts and expandable attempt details to the status API and both reports. Document coverage and test stale snapshots, unavailable data and unchanged task totals.
+- [x] 4.3 Blocked by 4.2 and 3.2. Add release counts and expandable attempt details to the status API and both reports. Document coverage and test stale snapshots, unavailable data and unchanged task totals.
 
 ## 5. Data for detailed slots and tasks
 

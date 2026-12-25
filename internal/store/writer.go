@@ -71,14 +71,15 @@ type TelemetryHealth struct {
 }
 
 type Snapshot struct {
-	GeneratedAt time.Time       `json:"generated_at"`
-	Active      []RunSummary    `json:"active"`
-	Waiting     []RunSummary    `json:"waiting,omitempty"`
-	Recent      []RunSummary    `json:"recent"`
-	Aggregates  Aggregates      `json:"aggregates"`
-	Health      TelemetryHealth `json:"telemetry"`
-	Providers   []ProviderEvent `json:"providers"`
-	Tasks       TaskSummary     `json:"tasks"`
+	GeneratedAt time.Time        `json:"generated_at"`
+	Active      []RunSummary     `json:"active"`
+	Waiting     []RunSummary     `json:"waiting,omitempty"`
+	Recent      []RunSummary     `json:"recent"`
+	Aggregates  Aggregates       `json:"aggregates"`
+	Health      TelemetryHealth  `json:"telemetry"`
+	Providers   []ProviderEvent  `json:"providers"`
+	Tasks       TaskSummary      `json:"tasks"`
+	Releases    *ReleaseOutcomes `json:"releases,omitempty"`
 }
 
 type update struct {
@@ -151,23 +152,24 @@ type Writer struct {
 	state           atomic.Pointer[FactoryState]
 	startedAt       time.Time
 
-	runs          map[string]*runState
-	cycles        *cycleIndex
-	agg           Aggregates
-	tasks         TaskSummary
-	unresolved    []UnresolvedDelivery
-	targets       []ReviewTarget
-	runDirty      bool
-	active        []*runState
-	recent        []*runState
-	storageErrors int64
-	failing       int64
-	lastErr       string
-	reportedDrops int64
-	reportedTerm  int64
-	stateDirty    bool
-	stateFailing  int64
-	providers     []ProviderEvent
+	runs            map[string]*runState
+	cycles          *cycleIndex
+	agg             Aggregates
+	tasks           TaskSummary
+	releaseOutcomes *ReleaseOutcomes
+	unresolved      []UnresolvedDelivery
+	targets         []ReviewTarget
+	runDirty        bool
+	active          []*runState
+	recent          []*runState
+	storageErrors   int64
+	failing         int64
+	lastErr         string
+	reportedDrops   int64
+	reportedTerm    int64
+	stateDirty      bool
+	stateFailing    int64
+	providers       []ProviderEvent
 }
 
 func NewWriter(st *Store, rec Recovery, opts WriterOptions) (*Writer, error) {
@@ -249,6 +251,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 	if opts.Releases != nil {
 		cached := cloneReleaseObservation(*opts.Releases)
 		w.releases.Store(&cached)
+		w.releaseOutcomes = reconcileOutcomes(cached)
 	}
 	if opts.Reviews != nil {
 		cached := cloneReviewObservation(*opts.Reviews)
@@ -814,6 +817,7 @@ func (w *Writer) applyReleases(o ReleaseObservation) {
 	}
 	merged := mergeReleaseObservation(w.releases.Load(), o)
 	w.releases.Store(&merged)
+	w.releaseOutcomes = reconcileOutcomes(merged)
 	if err := w.be.WriteReleases(cloneReleaseObservation(merged)); err != nil {
 		w.storageFailed(err)
 		return
@@ -940,6 +944,7 @@ func (w *Writer) publish() {
 		},
 		Providers: make([]ProviderEvent, 0, len(w.providers)),
 		Tasks:     cloneTaskSummary(w.tasks),
+		Releases:  w.releaseOutcomes,
 	}
 	snap.Tasks.advance(snap.GeneratedAt)
 	for _, e := range w.providers {

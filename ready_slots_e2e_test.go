@@ -360,6 +360,12 @@ func (f *resumeE2E) assertSlotsGitHub(variant string, limit int) {
 	if counts["create"] != 3 || counts["add-label"] != 3 || counts["rerun"] != wantReruns || counts["unexpected"] != 0 {
 		f.t.Fatalf("GitHub operations %v", counts)
 	}
+	if counts["releases"] == 0 || counts["publication-runs"] == 0 {
+		f.t.Fatalf("release outcomes were never refreshed: %v", counts)
+	}
+	if obs, err := f.store.ReadReleases(); err != nil || obs == nil || obs.Coverage.Releases.State != store.CoverageComplete {
+		f.t.Fatalf("release observations = %+v, %v", obs, err)
+	}
 	worktrees := gittest.Git(f.t, f.checkout, false, "worktree", "list", "--porcelain")
 	if strings.Count(worktrees, "worktree ") != 1 {
 		f.t.Fatalf("unexpected worktree registrations: %s", worktrees)

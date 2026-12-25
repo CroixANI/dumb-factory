@@ -289,6 +289,7 @@ type page struct {
 	Active      []runView
 	Waiting     []waitingView
 	Tasks       tasksView
+	Releases    releasesView
 	Runs        store.RunCounts
 	Total       usageView
 	ByProvider  usageTable
@@ -320,6 +321,7 @@ func buildPage(in Input) page {
 		Busy:        len(snap.Active),
 		Runs:        snap.Aggregates.Runs,
 		Tasks:       newTasks(snap.Tasks, limit),
+		Releases:    newReleases(snap.Releases, limit),
 		Total:       newUsage("all steps", snap.Aggregates.Usage),
 		Health:      snap.Health,
 		ByProvider:  usageTable{Title: "Provider"},

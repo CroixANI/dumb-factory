@@ -158,6 +158,11 @@ func ReconcileReleases(o ReleaseObservation) ReleaseOutcomes {
 	return out
 }
 
+func reconcileOutcomes(o ReleaseObservation) *ReleaseOutcomes {
+	out := ReconcileReleases(o)
+	return &out
+}
+
 func (c *ReleaseCounts) add(v ReleaseVersion) {
 	c.Versions++
 	switch v.State {
