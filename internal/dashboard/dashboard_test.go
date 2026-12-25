@@ -87,14 +87,13 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 }
 
 func TestWaitingPRAfterSlotReuse(t *testing.T) {
-	snap := activeSnap(12, t0)
+	current := activeSnap(12, t0).Active[0]
 	run := store.RunSummary{
-		RunID: "original-run", IssueNumber: 10, Slot: 1, Stage: store.StageWaitingMerge,
-		Status: store.StatusRunning, PRURL: "https://github.com/o/r/pull/42",
+		RunID: "original-run", CycleID: "cycle-10", Kind: store.KindIssue, IssueNumber: 10, Slot: 1, Stage: store.StageWaitingMerge,
+		Status: store.StatusRunning, PRURL: "https://github.com/o/r/pull/42", StartedAt: t0.Add(-time.Hour),
 		SlotTransitions: []store.SlotTransition{{Slot: 0, Time: t0.Add(-time.Minute)}},
 	}
-	snap.Waiting = []store.RunSummary{run}
-	snap.Aggregates = store.Aggregate([]store.RunSummary{snap.Active[0], run})
+	snap := groupedSnapshot(t0, []store.RunSummary{current, run})
 	server := NewServer(ServerOptions{Slots: 2})
 	server.Publish(snap)
 	offline := render(t, Input{Slots: 2, Snapshot: snap})
@@ -107,7 +106,10 @@ func TestWaitingPRAfterSlotReuse(t *testing.T) {
 	if !strings.Contains(active, "#12") || strings.Contains(active, "#10") || strings.Contains(waiting, "#12") {
 		t.Fatalf("unexpected assignments: active %s, waiting %s", active, waiting)
 	}
-	for _, want := range []string{run.RunID, "#10", `href="` + run.PRURL + `"`, "waiting_merge", "2026-12-18T10:29:00Z"} {
+	for _, want := range []string{
+		run.RunID, "#10", `href="` + run.PRURL + `"`, `data-cycle="cycle-10"`, "waiting for merge",
+		`data-stage="merge" data-state="active" aria-current="step"`, "2026-12-18T10:29:00Z",
+	} {
 		if !strings.Contains(waiting, want) {
 			t.Errorf("waiting section missing %q", want)
 		}
@@ -122,13 +124,24 @@ func TestWaitingPRAfterSlotReuse(t *testing.T) {
 	}
 	run.SlotTransitions = append(run.SlotTransitions, store.SlotTransition{Slot: 2, Time: t0})
 	run.Stage = store.StageFixing
-	repair := &store.Snapshot{Active: append([]store.RunSummary{run}, snap.Active...), Aggregates: snap.Aggregates}
+	repair := groupedSnapshot(t0, []store.RunSummary{run, current})
 	server.Publish(repair)
 	for _, page := range []string{render(t, Input{Slots: 2, Snapshot: repair}), liveResponse(t, server, "/")} {
-		if strings.Contains(page, `id="waiting"`) || !strings.Contains(dashboardSection(t, page, "active"), "<td>#10</td>\n<td>2</td>") {
+		active := dashboardSection(t, page, "active")
+		if strings.Contains(page, `id="waiting"`) || !strings.Contains(slotArticle(t, active, 2), "#10") || strings.Contains(slotArticle(t, active, 1), "#10") {
 			t.Error("reassigned repair should appear only in slot 2")
 		}
 	}
+}
+
+func slotArticle(t *testing.T, section string, slot int) string {
+	t.Helper()
+	_, after, ok := strings.Cut(section, fmt.Sprintf(`data-slot="%d"`, slot))
+	card, _, closed := strings.Cut(after, "</article>")
+	if !ok || !closed {
+		t.Fatalf("missing slot %d in %s", slot, section)
+	}
+	return card
 }
 
 func dashboardSection(t *testing.T, page, id string) string {
@@ -323,7 +336,7 @@ func TestRenderShowsActiveSlotsHistoryAndPRs(t *testing.T) {
 	done.DurationMS = 90_500
 	out := render(t, Input{Repository: "o/r", Slots: 3, Snapshot: groupedSnapshot(t0, []store.RunSummary{active, done})})
 	for _, want := range []string{
-		"o/r", "1 / 3", "#42", "fixing", "agy", "editing files", "(turn 3)", "/logs/a.log",
+		"o/r", "1 / 3", "1 of 3 busy.", "#42", "feat/issue-42", "agy", "editing files", "(turn 3)", "/logs/a.log",
 		"https://github.com/o/r/pull/43", "https://github.com/o/r/pull/50", "#1001", "1m31s",
 	} {
 		if !strings.Contains(out, want) {

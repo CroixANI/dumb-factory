@@ -12,20 +12,22 @@
 <body class="fp"{{if .Live}} data-live="1" data-instance-id="{{.InstanceID}}" data-repository="{{.Repository}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
 {{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
 {{define "metric"}}<span class="{{.State}}">{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
-{{define "run"}}<tr>
-<td><code>{{.RunID}}</code></td>
-<td>{{.Target}}</td>
-<td>{{.Slot}}</td>
-<td>{{.Stage}}</td>
-<td class="status-{{.Status}}">{{.Status}}</td>
-<td>{{.Provider}}</td>
-<td>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}{{if .Branch}}<div class="cov"><code>{{.Branch}}</code></div>{{end}}</td>
-<td>{{template "time" .Started}}{{if .Duration}}<div class="cov">{{.Duration}}</div>{{end}}</td>
-<td>{{template "metric" .Cost}}<div class="cov">{{.Tokens}}</div></td>
-<td>{{if .Progress}}<div>{{.Progress}}{{if .Turn}} <span class="cov">(turn {{.Turn}})</span>{{end}}</div>{{end}}{{if .Summary}}<div class="cov">{{.Summary}}</div>{{end}}</td>
-<td>{{range .Logs}}<div><code>{{.}}</code></div>{{end}}</td>
-</tr>{{end}}
-{{define "runhead"}}<tr><th>Run</th><th>Target</th><th>Slot</th><th>Stage</th><th>Status</th><th>Provider</th><th>PR / branch</th><th>Started</th><th>Cost</th><th>Activity</th><th>Log files</th></tr>{{end}}
+{{define "rail"}}<div class="rail-scroll" data-rail="{{.Key}}" data-focus="{{.Focus}}"><ol class="rail" aria-label="Workflow stages">{{range .Stages}}<li class="rail-stage stage-{{.State}}" data-stage="{{.Key}}" data-state="{{.State}}"{{if .Current}} aria-current="step"{{end}}><span aria-hidden="true">{{.Glyph}}</span>{{.Label}}{{if .Count}} <span class="rail-count">{{.Count}}</span>{{end}}<span class="sr-only"> {{.State}}</span></li>{{end}}</ol></div>
+{{if .CI}}<p class="cov rail-ci" data-ci="{{.CI}}">CI {{.CI}} on the current head</p>
+{{end}}{{end}}
+{{define "target"}}{{if .TargetURL}}<a class="mono" href="{{.TargetURL}}">{{.Target}}</a>{{else}}<span class="mono">{{.Target}}</span>{{end}}{{if .Title}} <span class="text-2">{{.Title}}</span>{{end}}{{end}}
+{{define "slot"}}<article class="slot{{if ne .State "running"}} is-{{.State}}{{end}}" data-slot="{{.Slot}}" data-state="{{.State}}"{{if .CycleID}} data-cycle="{{.CycleID}}"{{end}}>
+<div class="slot-head"><span class="label">Slot {{.Slot}}</span><span class="chip is-{{.State}}"><span aria-hidden="true">{{.Glyph}}</span>{{.StateLabel}}</span></div>
+{{if eq .State "free"}}<p class="muted slot-free">Free. Picks up the next labeled issue.</p>
+{{else}}<div class="slot-title">{{template "target" .}}</div>
+<dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Worker</dt><dd class="mono">{{if .Worker}}{{.Worker}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Elapsed</dt><dd class="mono"{{if .Started.ISO}} data-since="{{.Started.ISO}}"{{end}}>{{if .Elapsed}}{{.Elapsed}}{{else}}<span class="unknown">unknown</span>{{end}}</dd>{{if .PRURL}}<dt>PR</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a></dd>{{end}}{{if .Branch}}<dt>Branch</dt><dd><code>{{.Branch}}</code></dd>{{end}}{{if .Log}}<dt>Log file</dt><dd><code>{{.Log}}</code></dd>{{end}}</dl>
+{{if or .PausedBy .Repair .Activity}}<p class="slot-msg">{{if .PausedBy}}Waiting for {{.PausedBy}}. {{end}}{{if .Repair}}<span class="label" data-repair>{{.Repair}}</span> {{end}}{{.Activity}}{{if .Turn}} <span class="cov">(turn {{.Turn}})</span>{{end}}</p>
+{{end}}{{with .Rail}}{{template "rail" .}}{{end}}{{end}}</article>{{end}}
+{{define "waiting-pr"}}<article class="slot is-waiting waiting-pr" data-cycle="{{.CycleID}}"{{if .RunID}} data-run="{{.RunID}}"{{end}}>
+<div class="slot-head"><span class="label">Merge monitoring</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
+<div class="slot-title">{{template "target" .}}</div>
+<dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>PR</dt><dd>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Waiting since</dt><dd>{{template "time" .Since}}</dd>{{if .RunID}}<dt>Run</dt><dd><code>{{.RunID}}</code></dd>{{end}}</dl>
+{{template "rail" .Rail}}</article>{{end}}
 {{define "usage-table"}}<div class="scroll"><table><tr><th>{{.Title}}</th><th>Steps</th><th>Avg step</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th></tr>
 {{range .Rows}}<tr><td>{{.Key}}</td><td>{{.Steps}}</td><td>{{.AvgTime}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td></tr>
 {{else}}<tr><td colspan="6" class="muted">No steps recorded.</td></tr>{{end}}</table></div>{{end}}
@@ -135,15 +137,17 @@
 </section>{{end}}
 {{define "slots"}}<section id="active">
 <h2>Active slots</h2>
-<div class="scroll"><table>{{template "runhead"}}
-{{range .Active}}{{template "run" .}}
-{{else}}<tr><td colspan="11" class="muted">No active runs.</td></tr>{{end}}</table></div>
-</section>{{end}}
-{{define "waiting"}}{{if .Waiting}}<section id="waiting">
+<p class="muted">{{.Busy}}{{if .Slots}} of {{.Slots}}{{end}} busy.{{if not .Busy}} No active runs.{{end}}</p>
+{{if .SlotCards}}<div class="slots">
+{{range .SlotCards}}{{template "slot" .}}
+{{end}}</div>
+{{end}}</section>{{end}}
+{{define "waiting"}}{{if .WaitingPRs}}<section id="waiting">
 <h2>Waiting PRs</h2>
-<div class="scroll"><table><tr><th>Run</th><th>Target</th><th>PR</th><th>Stage</th><th>Waiting since</th></tr>
-{{range .Waiting}}<tr><td><code>{{.RunID}}</code></td><td>{{.Target}}</td><td>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}</td><td>{{.Stage}}</td><td>{{template "time" .Since}}</td></tr>
-{{end}}</table></div>
+<p class="muted">Ready PRs under merge monitoring. Their slots are free for other work.</p>
+<div class="slots waiting-prs">
+{{range .WaitingPRs}}{{template "waiting-pr" .}}
+{{end}}</div>
 </section>{{end}}{{end}}
 {{define "open-tasks"}}<section id="tasks">
 <h2>Open tasks</h2>
@@ -221,6 +225,7 @@
 <script>
 (function(){
 {{template "localize.js"}}
+{{template "rail.js"}}
 {{- if .Live}}{{template "live.js"}}{{end -}}
 })();
 </script>

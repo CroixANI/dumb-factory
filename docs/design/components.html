@@ -66,13 +66,21 @@
 .pause .big{font:600 var(--fs-display) var(--font-mono);font-variant-numeric:tabular-nums}
 
 .slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:var(--s-3)}
-.slot{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3)}
+.slot{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
 .slot.is-waiting{border-color:var(--warn);color:inherit}
 .slot.is-free{border-style:dashed;background:transparent;color:inherit}
 .slot-head{display:flex;justify-content:space-between;align-items:center}
 .slot dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:var(--s-1) var(--s-3);font-size:var(--fs-data)}
-.slot dt{color:var(--muted)}.slot dd{margin:0}
+.slot dt{color:var(--muted)}.slot dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .slot-msg{margin:0;font:12px/1.5 var(--font-mono);color:var(--text-2);border-top:1px solid var(--line-soft);padding-top:var(--s-2)}
+.rail-scroll{position:relative;overflow-x:auto;max-width:100%;min-width:0;padding-bottom:var(--s-1)}
+.rail{display:flex;flex-wrap:nowrap;align-items:center;width:max-content;margin:0;padding:0;list-style:none;white-space:nowrap;font:12px var(--font-mono)}
+.rail-stage{display:inline-flex;flex:none;align-items:center;gap:4px}
+.rail-stage+.rail-stage::before{content:"";width:var(--s-6);border-top:2px solid var(--line);margin:0 var(--s-2)}
+.rail-count{font-weight:600}
+.stage-done{color:var(--ok)}.stage-active{color:var(--info);font-weight:600}.stage-waiting{color:var(--warn)}
+.stage-failed{color:var(--bad)}.stage-stopped{color:var(--warn-text)}
+.stage-pending,.stage-skipped{color:var(--muted)}.stage-unknown{color:var(--muted);font-style:italic}
 
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));border:1px solid var(--line)}
 .stat{padding:var(--s-4);display:flex;flex-direction:column;gap:6px;border-right:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
@@ -130,7 +138,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <body class="fp">
 <div class="demo-bar"><span class="label">Factory Panel v0.1</span><div class="seg" role="group" aria-label="Theme" style="margin-left:auto"><button class="btn" data-t="dark" aria-pressed="true">Dark</button><button class="btn" data-t="light" aria-pressed="false">Light</button></div></div>
 <div class="lib">
-<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c6">Stat tiles</a><a href="#c7">Run bar</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">History table</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
+<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Run bar</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">History table</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
 <main>
 <header style="display:flex;flex-direction:column;gap:10px">
 <span class="label">dumb-factory · design system</span>
@@ -231,6 +239,45 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
   &lt;article class=&quot;slot is-free&quot;&gt;
     &lt;div class=&quot;slot-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Slot 4&lt;/span&gt;&lt;span class=&quot;chip is-free&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;○&lt;/span&gt;free&lt;/span&gt;&lt;/div&gt;
     &lt;p class=&quot;muted&quot; style=&quot;margin:0&quot;&gt;Free. Picks up the next labeled issue.&lt;/p&gt;
+  &lt;/article&gt;
+&lt;/div&gt;</code></pre></details></section><section id="c13" class="ex"><div><h2>Stage rail</h2><p class="muted">One line below the progress message. Scrolls inside the card and never wraps. Glyph and hidden word per stage. Counts from two: Code (2), Review ×2. A requested fix keeps Review active.</p></div>
+<div class="preview"><div class="slots">
+  <article class="slot">
+    <div class="slot-head"><span class="label">Slot 1</span><span class="chip is-running"><span aria-hidden="true">●</span>running</span></div>
+    <div><a class="mono" href="#">#142</a> <span class="text-2">Add retry budget to fetcher</span></div>
+    <p class="slot-msg"><span class="label">Review fix</span> Running go test ./internal/fetch/...</p>
+    <div class="rail-scroll" data-rail="slot:1:cycle-142" data-focus="review"><ol class="rail" aria-label="Workflow stages"><li class="rail-stage stage-done" data-stage="prepare" data-state="done"><span aria-hidden="true">✓</span>Prepare<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="code" data-state="done"><span aria-hidden="true">✓</span>Code <span class="rail-count">(2)</span><span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="pr" data-state="done"><span aria-hidden="true">✓</span>PR<span class="sr-only"> done</span></li><li class="rail-stage stage-active" data-stage="review" data-state="active" aria-current="step"><span aria-hidden="true">●</span>Review<span class="sr-only"> active</span></li><li class="rail-stage stage-pending" data-stage="ready" data-state="pending"><span aria-hidden="true">○</span>Ready<span class="sr-only"> pending</span></li><li class="rail-stage stage-pending" data-stage="merge" data-state="pending"><span aria-hidden="true">○</span>Merge<span class="sr-only"> pending</span></li></ol></div>
+  </article>
+  <article class="slot is-waiting">
+    <div class="slot-head"><span class="label">Slot 2</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>
+    <div><span class="mono">archive release/0.0.10</span> <span class="text-2">change-a</span></div>
+    <p class="slot-msg">Waiting for claude. <span class="label">Conflict repair</span> Rebasing onto main</p>
+    <div class="rail-scroll" data-rail="slot:2:cycle-archive" data-focus="archive"><ol class="rail" aria-label="Workflow stages"><li class="rail-stage stage-done" data-stage="prepare" data-state="done"><span aria-hidden="true">✓</span>Prepare<span class="sr-only"> done</span></li><li class="rail-stage stage-waiting" data-stage="archive" data-state="waiting" aria-current="step"><span aria-hidden="true">‖</span>Archive <span class="rail-count">(2)</span><span class="sr-only"> waiting</span></li><li class="rail-stage stage-done" data-stage="pr" data-state="done"><span aria-hidden="true">✓</span>PR<span class="sr-only"> done</span></li><li class="rail-stage stage-pending" data-stage="merge" data-state="pending"><span aria-hidden="true">○</span>Merge<span class="sr-only"> pending</span></li></ol></div>
+  </article>
+</div>
+<div class="rail-scroll"><ol class="rail" aria-label="Other stage states"><li class="rail-stage stage-failed"><span aria-hidden="true">✕</span>failed<span class="sr-only"> failed</span></li><li class="rail-stage stage-stopped"><span aria-hidden="true">■</span>stopped<span class="sr-only"> stopped</span></li><li class="rail-stage stage-skipped"><span aria-hidden="true">–</span>skipped<span class="sr-only"> skipped</span></li><li class="rail-stage stage-unknown"><span aria-hidden="true">?</span>unknown<span class="sr-only"> unknown</span></li></ol></div></div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;rail-scroll&quot; data-rail=&quot;slot:1:cycle-142&quot; data-focus=&quot;review&quot;&gt;&lt;ol class=&quot;rail&quot; aria-label=&quot;Workflow stages&quot;&gt;
+  &lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;prepare&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Prepare&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;
+  &lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;code&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Code &lt;span class=&quot;rail-count&quot;&gt;(2)&lt;/span&gt;&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;
+  &lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;pr&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;PR&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;
+  &lt;li class=&quot;rail-stage stage-active&quot; data-stage=&quot;review&quot; data-state=&quot;active&quot; aria-current=&quot;step&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;Review &lt;span class=&quot;rail-count&quot;&gt;×2&lt;/span&gt;&lt;span class=&quot;sr-only&quot;&gt; active&lt;/span&gt;&lt;/li&gt;
+  &lt;li class=&quot;rail-stage stage-pending&quot; data-stage=&quot;ready&quot; data-state=&quot;pending&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;○&lt;/span&gt;Ready&lt;span class=&quot;sr-only&quot;&gt; pending&lt;/span&gt;&lt;/li&gt;
+  &lt;li class=&quot;rail-stage stage-pending&quot; data-stage=&quot;merge&quot; data-state=&quot;pending&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;○&lt;/span&gt;Merge&lt;span class=&quot;sr-only&quot;&gt; pending&lt;/span&gt;&lt;/li&gt;
+&lt;/ol&gt;&lt;/div&gt;</code></pre></details></section><section id="c14" class="ex"><div><h2>Waiting PRs</h2><p class="muted">Ready PRs under merge monitoring, outside the slots. Merge is active right after Ready on the same line, and earlier counts persist.</p></div>
+<div class="preview"><div class="slots">
+  <article class="slot is-waiting waiting-pr" data-cycle="cycle-141">
+    <div class="slot-head"><span class="label">Merge monitoring</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
+    <div><a class="mono" href="#">#141</a> <span class="text-2">Cache release metadata</span></div>
+    <dl><dt>Workflow</dt><dd>issue</dd><dt>PR</dt><dd><a href="#">https://github.com/o/r/pull/150</a></dd><dt>Waiting since</dt><dd class="mono">12:02:11</dd></dl>
+    <div class="rail-scroll" data-rail="waiting:cycle-141" data-focus="merge"><ol class="rail" aria-label="Workflow stages"><li class="rail-stage stage-done" data-stage="prepare" data-state="done"><span aria-hidden="true">✓</span>Prepare<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="code" data-state="done"><span aria-hidden="true">✓</span>Code <span class="rail-count">(2)</span><span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="pr" data-state="done"><span aria-hidden="true">✓</span>PR<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="review" data-state="done"><span aria-hidden="true">✓</span>Review <span class="rail-count">×2</span><span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="ready" data-state="done"><span aria-hidden="true">✓</span>Ready<span class="sr-only"> done</span></li><li class="rail-stage stage-active" data-stage="merge" data-state="active" aria-current="step"><span aria-hidden="true">●</span>Merge<span class="sr-only"> active</span></li></ol></div>
+  </article>
+</div></div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;slots&quot;&gt;
+  &lt;article class=&quot;slot is-waiting waiting-pr&quot; data-cycle=&quot;cycle-141&quot;&gt;
+    &lt;div class=&quot;slot-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Merge monitoring&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting for merge&lt;/span&gt;&lt;/div&gt;
+    &lt;div&gt;&lt;a class=&quot;mono&quot; href=&quot;#&quot;&gt;#141&lt;/a&gt; &lt;span class=&quot;text-2&quot;&gt;Cache release metadata&lt;/span&gt;&lt;/div&gt;
+    &lt;dl&gt;&lt;dt&gt;Workflow&lt;/dt&gt;&lt;dd&gt;issue&lt;/dd&gt;&lt;dt&gt;PR&lt;/dt&gt;&lt;dd&gt;&lt;a href=&quot;#&quot;&gt;https://github.com/o/r/pull/150&lt;/a&gt;&lt;/dd&gt;&lt;dt&gt;Waiting since&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;12:02:11&lt;/dd&gt;&lt;/dl&gt;
+    &lt;div class=&quot;rail-scroll&quot; data-rail=&quot;waiting:cycle-141&quot; data-focus=&quot;merge&quot;&gt;…&lt;/div&gt;
   &lt;/article&gt;
 &lt;/div&gt;</code></pre></details></section><section id="c6" class="ex"><div><h2>Stat tiles</h2><p class="muted">A value always comes with its coverage. Unknown ≠ $0.00 ≠ no data.</p></div>
 <div class="preview"><section class="stats" aria-label="Summary">

@@ -1,0 +1,219 @@
+package dashboard
+
+import (
+	"strconv"
+	"time"
+
+	"dumb-factory/internal/store"
+)
+
+type railStageView struct {
+	Key     string
+	Label   string
+	State   string
+	Glyph   string
+	Count   string
+	Current bool
+}
+
+type railView struct {
+	Key    string
+	Focus  string
+	Stages []railStageView
+	CI     string
+}
+
+type slotView struct {
+	Slot       int
+	State      string
+	Glyph      string
+	StateLabel string
+	PausedBy   string
+	RunID      string
+	CycleID    string
+	Target     string
+	TargetURL  string
+	Title      string
+	Workflow   string
+	Worker     string
+	PRURL      string
+	Branch     string
+	Log        string
+	Turn       int
+	Started    timeView
+	Elapsed    string
+	Activity   string
+	Repair     string
+	Rail       *railView
+}
+
+type waitingView struct {
+	RunID     string
+	CycleID   string
+	Target    string
+	TargetURL string
+	Title     string
+	Workflow  string
+	PRURL     string
+	Since     timeView
+	Rail      railView
+}
+
+var railLabels = map[store.RailStageKey]string{
+	store.RailPrepare: "Prepare",
+	store.RailCode:    "Code",
+	store.RailArchive: "Archive",
+	store.RailPR:      "PR",
+	store.RailReview:  "Review",
+	store.RailReady:   "Ready",
+	store.RailMerge:   "Merge",
+}
+
+var railGlyphs = map[store.RailState]string{
+	store.RailPending: "○",
+	store.RailActive:  "●",
+	store.RailWaiting: "‖",
+	store.RailDone:    "✓",
+	store.RailFailed:  "✕",
+	store.RailStopped: "■",
+	store.RailSkipped: "–",
+	store.RailUnknown: "?",
+}
+
+var repairLabels = map[string]string{
+	store.RepairReviewFeedback: "Review fix",
+	store.RepairConflict:       "Conflict repair",
+}
+
+func newRail(key string, r store.StageRail) railView {
+	v := railView{Key: key, Focus: string(r.Active)}
+	if v.Focus == "" {
+		v.Focus = string(r.LastStage)
+	}
+	for _, s := range r.Stages {
+		state := s.State
+		if railGlyphs[state] == "" {
+			state = store.RailUnknown
+		}
+		label := railLabels[s.Key]
+		if label == "" {
+			label = string(s.Key)
+		}
+		st := railStageView{
+			Key: string(s.Key), Label: label, State: string(state), Glyph: railGlyphs[state],
+			Current: r.Active != "" && s.Key == r.Active,
+		}
+		if s.Count > 1 {
+			st.Count = "(" + strconv.Itoa(s.Count) + ")"
+			if s.Key == store.RailReview {
+				st.Count = "×" + strconv.Itoa(s.Count)
+			}
+		}
+		v.Stages = append(v.Stages, st)
+	}
+	if r.CI != nil && r.CI.Conclusion != "" {
+		v.CI = r.CI.Conclusion
+	}
+	return v
+}
+
+func cardCycle(snap *store.Snapshot, id string, issue int, workflow string) store.CycleOutcome {
+	if c, ok := snap.Tasks.Cycle(id); ok {
+		return c
+	}
+	return store.CycleOutcome{CycleID: id, IssueNumber: issue, Kind: workflow}
+}
+
+func cardTitle(title, archive string) string {
+	if title != "" {
+		return title
+	}
+	return archive
+}
+
+func newSlots(snap *store.Snapshot, slots int) []slotView {
+	cards := store.ProjectSlots(snap, slots)
+	out := make([]slotView, 0, len(cards))
+	for _, c := range cards {
+		out = append(out, newSlot(snap, c))
+	}
+	return out
+}
+
+func newSlot(snap *store.Snapshot, c store.SlotCard) slotView {
+	v := slotView{Slot: c.Slot, State: "free", Glyph: "○", StateLabel: "free"}
+	if !c.Busy {
+		return v
+	}
+	v.State, v.Glyph, v.StateLabel = "running", "●", "running"
+	if c.PausedBy != "" {
+		v.State, v.Glyph, v.StateLabel = "waiting", "‖", "waiting"
+	}
+	cycle := cardCycle(snap, c.CycleID, c.IssueNumber, c.Workflow)
+	v.PausedBy, v.RunID, v.CycleID, v.PRURL = c.PausedBy, c.RunID, c.CycleID, c.PRURL
+	v.Workflow, v.Activity, v.TargetURL = c.Workflow, c.Activity, cycle.IssueURL
+	v.Target, v.Title = cycleTarget(cycle), cardTitle(c.Title, c.ArchiveChange)
+	v.Worker = c.Provider
+	if c.Model != "" {
+		v.Worker += " / " + c.Model
+	}
+	if c.StartedAt != nil {
+		v.Started = newTime(*c.StartedAt)
+		v.Elapsed = elapsedText(*c.StartedAt, snap.GeneratedAt)
+	}
+	if r := activeRun(snap, c.RunID); r != nil {
+		v.Turn, v.Branch, v.Log = r.CurrentTurn, r.Branch, currentLog(r)
+	}
+	if c.Rail != nil {
+		rail := newRail("slot:"+strconv.Itoa(c.Slot)+":"+c.CycleID, *c.Rail)
+		v.Rail = &rail
+		v.Repair = repairLabels[c.Rail.Repair]
+	}
+	return v
+}
+
+func newWaitingPRs(snap *store.Snapshot) []waitingView {
+	cards := store.ProjectWaiting(snap)
+	out := make([]waitingView, 0, len(cards))
+	for _, c := range cards {
+		cycle := cardCycle(snap, c.CycleID, c.IssueNumber, c.Workflow)
+		v := waitingView{
+			RunID: c.RunID, CycleID: c.CycleID, Workflow: c.Workflow, PRURL: c.PRURL,
+			Title:     cardTitle(c.Title, cycle.ArchiveChange),
+			Target:    cycleTarget(cycle),
+			TargetURL: cycle.IssueURL,
+			Since:     newTimePtr(c.WaitingSince),
+			Rail:      newRail("waiting:"+c.CycleID, c.Rail),
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func activeRun(snap *store.Snapshot, runID string) *store.RunSummary {
+	for i := range snap.Active {
+		if snap.Active[i].RunID == runID {
+			return &snap.Active[i]
+		}
+	}
+	return nil
+}
+
+func currentLog(r *store.RunSummary) string {
+	if r.ActiveStep != nil && r.ActiveStep.LogFile != "" {
+		return r.ActiveStep.LogFile
+	}
+	for i := len(r.Steps) - 1; i >= 0; i-- {
+		if r.Steps[i].LogFile != "" {
+			return r.Steps[i].LogFile
+		}
+	}
+	return ""
+}
+
+func elapsedText(start, now time.Time) string {
+	if now.IsZero() || now.Before(start) {
+		return ""
+	}
+	return formatDuration(now.Sub(start).Milliseconds())
+}
