@@ -48,12 +48,12 @@ func readyRun(t *testing.T, w *Writer, r RunSummary) RunSummary {
 func TestReduceCycleClosedWithoutMerge(t *testing.T) {
 	ready := finishedRun("r1", "c", 1, 0, StatusSucceeded, SummaryReady)
 	ready.Stage, ready.PRURL = StageCompleted, cyclePR1
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{ready}, nil), "c"); got.Status != TaskWaiting {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{ready}, nil, t0), "c"); got.Status != TaskWaiting {
 		t.Fatalf("ready cycle = %s, want waiting", got.Status)
 	}
 	closedAt := t0.Add(5 * time.Hour)
 	ready.PRClosure = &DeliveryEvidence{Kind: DeliveryClosed, At: closedAt, PRURL: cyclePR1}
-	got := outcomeOf(t, ReduceCycles([]RunSummary{ready}, nil), "c")
+	got := outcomeOf(t, ReduceCycles([]RunSummary{ready}, nil, t0), "c")
 	if got.Status != TaskFailed || got.Reason != DeliveryClosed || !got.EffectiveAt.Equal(closedAt) || got.Runs.Succeeded != 1 {
 		t.Errorf("closed cycle = %+v, want failure at closure with the physical run kept", got)
 	}
@@ -62,20 +62,20 @@ func TestReduceCycleClosedWithoutMerge(t *testing.T) {
 	}
 
 	after := finishedRun("r2", "c", 2, 6*time.Hour, StatusInterrupted, "")
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{ready, after}, nil), "c"); got.Status != TaskInterrupted || got.Reason != "" {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{ready, after}, nil, t0), "c"); got.Status != TaskInterrupted || got.Reason != "" {
 		t.Errorf("work after closure = %s/%q, want the later run to decide", got.Status, got.Reason)
 	}
 
 	before := finishedRun("r0", "c", 0, -time.Hour, StatusEscalated, "escalated")
 	before.RunSequence = 0
 	ready.RunSequence = 0
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{before, ready}, nil), "c"); got.Status != TaskFailed {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{before, ready}, nil, t0), "c"); got.Status != TaskFailed {
 		t.Errorf("closure after the last run = %s, want failed", got.Status)
 	}
 
 	other := ready
 	other.PRClosure = &DeliveryEvidence{Kind: DeliveryClosed, At: closedAt, PRURL: cyclePR2}
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{other}, nil), "c"); got.Status != TaskWaiting {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{other}, nil, t0), "c"); got.Status != TaskWaiting {
 		t.Errorf("closure of another PR = %s, want waiting", got.Status)
 	}
 }
@@ -87,7 +87,7 @@ func TestReduceCycleDefersNoWorkUntilPRChecked(t *testing.T) {
 	noWork.Kind, noWork.IssueNumber, noWork.MilestoneNumber = KindArchive, 0, 4
 	noWork.Delivery = &DeliveryEvidence{Kind: DeliveryNoWork, At: t0.Add(2 * time.Hour)}
 
-	got := outcomeOf(t, ReduceCycles([]RunSummary{bound, noWork}, nil), "c")
+	got := outcomeOf(t, ReduceCycles([]RunSummary{bound, noWork}, nil, t0), "c")
 	if got.Status != TaskFailed || got.Reason != "" {
 		t.Errorf("unchecked PR = %s/%q, want no-work deferred", got.Status, got.Reason)
 	}
@@ -97,7 +97,7 @@ func TestReduceCycleDefersNoWorkUntilPRChecked(t *testing.T) {
 
 	closed := bound
 	closed.PRClosure = &DeliveryEvidence{Kind: DeliveryClosed, At: t0.Add(30 * time.Minute), PRURL: cyclePR1}
-	got = outcomeOf(t, ReduceCycles([]RunSummary{closed, noWork}, nil), "c")
+	got = outcomeOf(t, ReduceCycles([]RunSummary{closed, noWork}, nil, t0), "c")
 	if got.Status != TaskSucceeded || got.Reason != DeliveryNoWork || !got.EffectiveAt.Equal(t0.Add(2*time.Hour)) {
 		t.Errorf("checked PR = %+v, want no-work success", got)
 	}
@@ -105,7 +105,7 @@ func TestReduceCycleDefersNoWorkUntilPRChecked(t *testing.T) {
 	merged := bound
 	mergedAt := t0.Add(45 * time.Minute)
 	merged.Delivery = &DeliveryEvidence{Kind: DeliveryMerged, At: mergedAt, PRURL: cyclePR1}
-	got = outcomeOf(t, ReduceCycles([]RunSummary{merged, noWork}, nil), "c")
+	got = outcomeOf(t, ReduceCycles([]RunSummary{merged, noWork}, nil, t0), "c")
 	if got.Status != TaskSucceeded || got.Reason != DeliveryMerged || !got.EffectiveAt.Equal(mergedAt) || got.PRURL != cyclePR1 {
 		t.Errorf("merged PR = %+v, want merge to win over no-work", got)
 	}

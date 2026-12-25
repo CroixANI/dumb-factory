@@ -161,23 +161,37 @@ func (r *RunSummary) ReadyIntervals(now time.Time) []Interval {
 	if r.FinishedAt != nil {
 		end = r.FinishedAt.UTC()
 	}
-	var waits []Interval
-	var open *time.Time
-	for _, m := range r.DeliveryMilestones {
+	tagged, _ := r.readyWaits(end)
+	waits := make([]Interval, 0, len(tagged))
+	for _, w := range tagged {
+		waits = append(waits, w.Interval)
+	}
+	return subtractIntervals(MergeIntervals(waits), r.workerIntervals())
+}
+
+type readyWait struct {
+	Interval
+	pr string
+}
+
+func (r *RunSummary) readyWaits(openEnd time.Time) ([]readyWait, bool) {
+	var waits []readyWait
+	var open *DeliveryMilestone
+	for i := range r.DeliveryMilestones {
+		m := &r.DeliveryMilestones[i]
 		switch {
 		case m.Kind == MilestoneReady && open == nil:
-			start := m.Time
-			open = &start
+			open = m
 		case open == nil:
 		case m.Kind == MilestoneRepairStarted, terminalMilestone(m.Kind):
-			waits = append(waits, Interval{Start: *open, End: m.Time})
+			waits = append(waits, readyWait{Interval: Interval{Start: open.Time, End: m.Time}, pr: open.PRURL})
 			open = nil
 		}
 	}
-	if open != nil {
-		waits = append(waits, Interval{Start: *open, End: end})
+	if open == nil {
+		return waits, false
 	}
-	return subtractIntervals(MergeIntervals(waits), r.workerIntervals())
+	return append(waits, readyWait{Interval: Interval{Start: open.Time, End: openEnd}, pr: open.PRURL}), true
 }
 
 func (r *RunSummary) ReadyWait(now time.Time) time.Duration {

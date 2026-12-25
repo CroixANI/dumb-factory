@@ -916,6 +916,7 @@ func (w *Writer) publish() {
 		Providers: make([]ProviderEvent, 0, len(w.providers)),
 		Tasks:     cloneTaskSummary(w.tasks),
 	}
+	snap.Tasks.advance(snap.GeneratedAt)
 	for _, e := range w.providers {
 		snap.Providers = append(snap.Providers, cloneProviderEvent(e))
 	}
@@ -949,7 +950,7 @@ func (w *Writer) rebuildRuns() {
 		}
 	}
 	w.agg = Aggregate(all)
-	outcomes := ReduceCycles(all, w.cycles.cycleOf)
+	outcomes := ReduceCycles(all, w.cycles.cycleOf, w.opts.Now().UTC())
 	w.unresolved = UnresolvedDeliveries(outcomes)
 	w.targets = reviewTargets(w.runs, normalizedRepo(w.opts.Repository))
 	w.tasks = SummarizeTasks(outcomes, w.opts.RecentLimit)
