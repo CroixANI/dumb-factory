@@ -1,0 +1,62 @@
+[
+  {
+    "url": "https://api.github.com/repos/o/r/releases/301",
+    "html_url": "https://github.com/o/r/releases/tag/untagged-5f1c2a",
+    "id": 301,
+    "node_id": "RE_kwDOAAABLc4AAAEt",
+    "tag_name": "release/0.0.10",
+    "target_commitish": "c0ffee10c0ffee10c0ffee10c0ffee10c0ffee10",
+    "name": "0.0.10",
+    "draft": true,
+    "prerelease": false,
+    "created_at": "2026-12-22T10:05:00Z",
+    "published_at": null,
+    "author": {"login": "github-actions[bot]", "type": "Bot"},
+    "assets": []
+  },
+  {
+    "url": "https://api.github.com/repos/o/r/releases/290",
+    "html_url": "https://github.com/o/r/releases/tag/release/0.0.9",
+    "id": 290,
+    "node_id": "RE_kwDOAAABLc4AAAEi",
+    "tag_name": "release/0.0.9",
+    "target_commitish": "b0b0b009b0b0b009b0b0b009b0b0b009b0b0b009",
+    "name": "0.0.9",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-12-15T12:36:00Z",
+    "published_at": "2026-12-15T12:40:00Z",
+    "author": {"login": "github-actions[bot]", "type": "Bot"},
+    "assets": [{"name": "dumb-factory-linux-amd64", "state": "uploaded"}]
+  },
+  {
+    "url": "https://api.github.com/repos/o/r/releases/280",
+    "html_url": "https://github.com/o/r/releases/tag/release/0.0.8",
+    "id": 280,
+    "node_id": "RE_kwDOAAABLc4AAAEY",
+    "tag_name": "release/0.0.8",
+    "target_commitish": "aaaa0008aaaa0008aaaa0008aaaa0008aaaa0008",
+    "name": "0.0.8",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-12-01T09:06:00Z",
+    "published_at": "2026-12-01T09:10:00Z",
+    "author": {"login": "github-actions[bot]", "type": "Bot"},
+    "assets": [{"name": "dumb-factory-linux-amd64", "state": "uploaded"}]
+  },
+  {
+    "url": "https://api.github.com/repos/o/r/releases/270",
+    "html_url": "https://github.com/o/r/releases/tag/release/0.0.7",
+    "id": 270,
+    "node_id": "RE_kwDOAAABLc4AAAEO",
+    "tag_name": "release/0.0.7",
+    "target_commitish": "main",
+    "name": "0.0.7",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-11-01T08:58:00Z",
+    "published_at": "2026-11-01T09:00:00Z",
+    "author": {"login": "github-actions[bot]", "type": "Bot"},
+    "assets": [{"name": "dumb-factory-linux-amd64", "state": "uploaded"}]
+  }
+]

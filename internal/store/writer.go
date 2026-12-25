@@ -391,6 +391,14 @@ func (w *Writer) ReleaseObservation() (ReleaseObservation, bool) {
 	return cloneReleaseObservation(*o), true
 }
 
+func (w *Writer) ReleaseOutcomes() (ReleaseOutcomes, bool) {
+	o := w.releases.Load()
+	if o == nil {
+		return ReleaseOutcomes{}, false
+	}
+	return ReconcileReleases(*o), true
+}
+
 func (w *Writer) RecordReviews(o ReviewObservation) bool {
 	if o.ObservedAt.IsZero() {
 		o.ObservedAt = w.opts.Now()
