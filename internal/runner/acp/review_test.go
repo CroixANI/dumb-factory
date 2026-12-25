@@ -127,7 +127,8 @@ func TestScopedReview(t *testing.T) {
 					t.Fatalf("partial usage: %+v", report.Metrics)
 				}
 			case "approved", "exit", "incomplete", "stale":
-				if report.Metrics.InputTokens == nil || *report.Metrics.InputTokens != 8 || report.Metrics.OutputTokens == nil || *report.Metrics.OutputTokens != 0 || report.Attempt.TotalTokens == nil || *report.Attempt.TotalTokens != 12 || report.Attempt.Allowed != 2 || report.Attempt.TurnID == "" {
+				if report.Metrics.InputTokens == nil || *report.Metrics.InputTokens != 8 || report.Metrics.OutputTokens == nil || *report.Metrics.OutputTokens != 0 || report.Attempt.TotalTokens == nil || *report.Attempt.TotalTokens != 12 || report.Attempt.Allowed != 2 || report.Attempt.TurnID == "" ||
+					report.Metrics.ReasoningTokens == nil || *report.Metrics.ReasoningTokens != 2 || report.Metrics.CacheReadTokens != nil || report.Metrics.CacheWriteTokens != nil {
 					t.Fatalf("terminal report: %+v", report)
 				}
 			case "denied":

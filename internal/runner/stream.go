@@ -26,21 +26,29 @@ type Progress struct {
 type ProgressFunc func(Progress)
 
 type Metrics struct {
-	NumTurns     *int
-	InputTokens  *int64
-	OutputTokens *int64
-	CostUSD      *float64
+	NumTurns         *int
+	InputTokens      *int64
+	OutputTokens     *int64
+	CacheReadTokens  *int64
+	CacheWriteTokens *int64
+	ReasoningTokens  *int64
+	CostUSD          *float64
 }
 
 func (m Metrics) orElse(other Metrics) Metrics {
 	if m.NumTurns == nil {
 		m.NumTurns = other.NumTurns
 	}
-	if m.InputTokens == nil {
-		m.InputTokens = other.InputTokens
-	}
-	if m.OutputTokens == nil {
-		m.OutputTokens = other.OutputTokens
+	for _, pair := range []struct{ dst, src **int64 }{
+		{&m.InputTokens, &other.InputTokens},
+		{&m.OutputTokens, &other.OutputTokens},
+		{&m.CacheReadTokens, &other.CacheReadTokens},
+		{&m.CacheWriteTokens, &other.CacheWriteTokens},
+		{&m.ReasoningTokens, &other.ReasoningTokens},
+	} {
+		if *pair.dst == nil {
+			*pair.dst = *pair.src
+		}
 	}
 	if m.CostUSD == nil {
 		m.CostUSD = other.CostUSD
@@ -83,17 +91,88 @@ func addCount(total, n *int64) *int64 {
 	}
 }
 
-func usageMetrics(raw json.RawMessage) Metrics {
+func decodeUsage(raw json.RawMessage) map[string]json.RawMessage {
 	var usage map[string]json.RawMessage
 	if len(raw) == 0 || json.Unmarshal(raw, &usage) != nil {
+		return nil
+	}
+	return usage
+}
+
+func includedCount(subset, total *int64) *int64 {
+	if subset == nil || (total != nil && *subset > *total) {
+		return nil
+	}
+	return subset
+}
+
+func usageMetrics(raw json.RawMessage) Metrics {
+	usage := decodeUsage(raw)
+	if usage == nil {
 		return Metrics{}
 	}
-	var m Metrics
-	for _, key := range []string{"input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"} {
-		m.InputTokens = addCount(m.InputTokens, optionalCount(usage[key]))
+	m := Metrics{
+		CacheWriteTokens: optionalCount(usage["cache_creation_input_tokens"]),
+		CacheReadTokens:  optionalCount(usage["cache_read_input_tokens"]),
+		OutputTokens:     optionalCount(usage["output_tokens"]),
 	}
-	m.OutputTokens = optionalCount(usage["output_tokens"])
+	if base := optionalCount(usage["input_tokens"]); base != nil {
+		m.InputTokens = addCount(addCount(base, m.CacheWriteTokens), m.CacheReadTokens)
+	}
 	return m
+}
+
+func codexUsageMetrics(raw json.RawMessage) Metrics {
+	usage := decodeUsage(raw)
+	if usage == nil {
+		return Metrics{}
+	}
+	m := Metrics{InputTokens: optionalCount(usage["input_tokens"]), OutputTokens: optionalCount(usage["output_tokens"])}
+	m.CacheReadTokens = includedCount(optionalCount(usage["cached_input_tokens"]), m.InputTokens)
+	m.ReasoningTokens = includedCount(optionalCount(usage["reasoning_output_tokens"]), m.OutputTokens)
+	return m
+}
+
+type cumulativeCount struct {
+	latest *int64
+	reset  bool
+}
+
+func (c *cumulativeCount) observe(n *int64) {
+	if n == nil {
+		return
+	}
+	if c.latest != nil && *n < *c.latest {
+		c.reset = true
+	}
+	c.latest = n
+}
+
+func (c *cumulativeCount) value() *int64 {
+	if c.reset {
+		return nil
+	}
+	return c.latest
+}
+
+type cumulativeUsage struct {
+	input, output, cacheRead, reasoning cumulativeCount
+}
+
+func (u *cumulativeUsage) observe(m Metrics) {
+	u.input.observe(m.InputTokens)
+	u.output.observe(m.OutputTokens)
+	u.cacheRead.observe(m.CacheReadTokens)
+	u.reasoning.observe(m.ReasoningTokens)
+}
+
+func (u *cumulativeUsage) metrics() Metrics {
+	return Metrics{
+		InputTokens:     u.input.value(),
+		OutputTokens:    u.output.value(),
+		CacheReadTokens: u.cacheRead.value(),
+		ReasoningTokens: u.reasoning.value(),
+	}
 }
 
 func envelopeMetrics(top map[string]json.RawMessage) Metrics {
@@ -332,7 +411,7 @@ func (d *claudeDecoder) quotaSignal() quotaSignal { return d.rateLimit }
 type codexDecoder struct {
 	progress *progressEmitter
 	turn     int
-	usage    Metrics
+	usage    cumulativeUsage
 	failed   bool
 }
 
@@ -356,9 +435,7 @@ func (d *codexDecoder) line(b []byte) {
 			d.progress.emit(strings.ReplaceAll(ev.Item.Type, "_", " "), d.turn)
 		}
 	case "turn.completed":
-		u := usageMetrics(ev.Usage)
-		d.usage.InputTokens = addCount(d.usage.InputTokens, u.InputTokens)
-		d.usage.OutputTokens = addCount(d.usage.OutputTokens, u.OutputTokens)
+		d.usage.observe(codexUsageMetrics(ev.Usage))
 	case "turn.failed":
 		d.failed = true
 	}
@@ -375,4 +452,4 @@ func (d *codexDecoder) result() ([]byte, bool, error) {
 	return nil, false, nil
 }
 
-func (d *codexDecoder) metrics() Metrics { return d.usage }
+func (d *codexDecoder) metrics() Metrics { return d.usage.metrics() }
