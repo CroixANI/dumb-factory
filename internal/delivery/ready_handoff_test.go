@@ -167,11 +167,25 @@ func wantWorkerMilestones(t *testing.T, env *teleEnv, name, head string) {
 	if !slices.Equal(got, want) {
 		t.Errorf("milestones = %v, want %v", got, want)
 	}
-	if name == "with review" {
-		if approval, ok := r.CurrentApproval(); !ok || approval.HeadSHA != strings.ToLower(head) {
-			t.Errorf("current approval = %+v, %v", approval, ok)
-		}
+	if approval, ok := r.CurrentApproval(); ok != (name == "with review") || ok && approval.HeadSHA != strings.ToLower(head) {
+		t.Errorf("current approval = %+v, %v", approval, ok)
 	}
+	if ready, ok := r.CurrentReady(); !ok || ready.HeadSHA != strings.ToLower(head) {
+		t.Errorf("confirmed Ready = %+v, %v", ready, ok)
+	}
+	labels := transitionLabels(r)
+	reviewed := slices.ContainsFunc(r.StageTransitions, func(t store.StageTransition) bool { return t.Stage == store.StageReviewing })
+	if reviewed && name != "with review" || len(labels) < 3 || labels[0] != string(store.StagePreparingWorktree) || !slices.Contains(labels, "coding/"+stageIDImplementation) {
+		t.Errorf("transitions = %v", labels)
+	}
+	last := "completed=succeeded"
+	if name == "canceled before activation" {
+		last = "waiting_merge=interrupted(interruption)"
+	}
+	if labels[len(labels)-1] != last {
+		t.Errorf("final transition = %v, want %s", labels, last)
+	}
+	checkTransitionOrder(t, r)
 	if r.RetryCause != "" {
 		t.Errorf("first run marked as retry: %q", r.RetryCause)
 	}

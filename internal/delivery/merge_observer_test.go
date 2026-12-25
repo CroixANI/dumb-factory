@@ -18,6 +18,16 @@ func readyObserverFixture() *readyPRObserver {
 	return newReadyPRObserver(pr, &prRepairState{expectedHead: publishedSHA(0)}, 25*time.Second, github.NewClient(nil))
 }
 
+func failedRunStatus(read func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error)) func(context.Context, string, github.PRSnapshot) (github.CIStatus, error) {
+	return func(ctx context.Context, repo string, s github.PRSnapshot) (github.CIStatus, error) {
+		failed, err := read(ctx, repo, s)
+		if failed == nil {
+			return github.CIStatus{}, err
+		}
+		return github.CIStatus{Conclusion: github.CIFailed, Failed: failed}, err
+	}
+}
+
 func TestReadyObservationRetryTimeline(t *testing.T) {
 	ready := snap("MERGEABLE", "OPEN", publishedSHA(0))
 	old := snap("CONFLICTING", "OPEN", publishedSHA(1))
@@ -56,10 +66,10 @@ func TestReadyObservationRetryTimeline(t *testing.T) {
 			reads++
 			return step.snapshot, step.readErr
 		}
-		m.failedRun = func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
+		m.ciStatus = failedRunStatus(func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
 			checks++
 			return nil, step.checkErr
-		}
+		})
 		got := m.observe(context.Background())
 		if reads != 1 || checks > 1 || (checks == 1) != step.check || got.terminal != step.terminal || got.failed != nil || got.conflict {
 			t.Fatalf("at %ds: %+v, reads=%d checks=%d", step.at, got, reads, checks)
@@ -94,12 +104,12 @@ func TestReadyObservationConfirmsConflictOnEligibleHead(t *testing.T) {
 			interruption := conflict
 			tc.change(&interruption)
 			evidence := &github.FailedRunAttempt{RunID: 73, Attempt: 2}
-			m.failedRun = func(_ context.Context, repo string, s github.PRSnapshot) (*github.FailedRunAttempt, error) {
+			m.ciStatus = failedRunStatus(func(_ context.Context, repo string, s github.PRSnapshot) (*github.FailedRunAttempt, error) {
 				if repo != "o/r" || s.Number != 9 || s.HeadSHA != conflict.HeadSHA {
 					t.Fatalf("unexpected CI read for %s %+v", repo, s)
 				}
 				return evidence, nil
-			}
+			})
 			for i, current := range []github.PRSnapshot{conflict, interruption, conflict, conflict} {
 				m.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil }
 				got := m.observe(context.Background())
@@ -141,13 +151,13 @@ func TestReadyObservationShutdown(t *testing.T) {
 				s.URLVerified = tc.name != "unverified closure"
 				return s, nil
 			}
-			m.failedRun = func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
+			m.ciStatus = failedRunStatus(func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
 				if tc.name != "during CI read" {
 					t.Fatal("unexpected CI read")
 				}
 				cancel()
 				return &github.FailedRunAttempt{RunID: 1, Attempt: 1}, nil
-			}
+			})
 			got := m.observe(ctx)
 			if got.terminal != tc.want || got.failed != nil || got.conflict || got.after != 0 {
 				t.Fatalf("got %+v", got)
@@ -180,13 +190,13 @@ func TestPendingRepairPrefersConflictAndDropsPreviousHeadCI(t *testing.T) {
 	observer.snapshot = func(context.Context, string, string) (github.PRSnapshot, error) { return current, nil }
 	oldRun := &github.FailedRunAttempt{RunID: 7, Attempt: 2}
 	checks := 0
-	observer.failedRun = func(_ context.Context, _ string, s github.PRSnapshot) (*github.FailedRunAttempt, error) {
+	observer.ciStatus = failedRunStatus(func(_ context.Context, _ string, s github.PRSnapshot) (*github.FailedRunAttempt, error) {
 		checks++
 		if s.HeadSHA == head {
 			return oldRun, nil
 		}
 		return nil, nil
-	}
+	})
 	p := &PendingReadyPR{observer: observer, repair: func(_ context.Context, slot int, p *PendingReadyPR, request readypr.Repair) readypr.Outcome {
 		if slot != 2 || request.Head != head || !request.Conflict || request.Failed != nil {
 			t.Fatalf("repair in slot %d with %+v", slot, request)

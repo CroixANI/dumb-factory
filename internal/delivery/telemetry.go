@@ -320,11 +320,17 @@ func (tr *runTrace) slotIfUsing(provider string) (int, bool) {
 	return tr.sum.CurrentSlot(), true
 }
 
-func (tr *runTrace) setStage(s store.Stage, ev store.Event) {
+func (tr *runTrace) transitionLocked(at time.Time, t store.StageTransition) {
+	t.Time = at
+	tr.sum.RecordTransition(t)
+}
+
+func (tr *runTrace) setStage(s store.Stage, ev store.Event, reason string) {
 	if tr.sum.Stage == s && ev.StageID == "" {
 		return
 	}
 	tr.sum.Stage = s
+	tr.transitionLocked(tr.t.w.Now(), store.StageTransition{Stage: s, StageID: ev.StageID, Attempt: ev.Attempt, Reason: reason})
 	ev.Type = store.EventStage
 	ev.Stage = s
 	ev.Status = store.StatusRunning
@@ -341,7 +347,7 @@ func (tr *runTrace) stage(s store.Stage) {
 	if tr.finished {
 		return
 	}
-	tr.setStage(s, store.Event{})
+	tr.setStage(s, store.Event{}, "")
 }
 
 func (tr *runTrace) published(prURL, branch string) {
@@ -496,8 +502,18 @@ func (tr *runTrace) startStep(kind stepKind, provider, model string, round int) 
 	tr.provider = provider
 	active := sr.activeStep(tr.blueprint)
 	tr.active, tr.sum.ActiveStep = sr, &active
-	tr.setStage(kind.stage, store.Event{StageID: kind.stageID, WorkerID: kind.worker, Attempt: sr.attempt})
+	tr.setStage(kind.stage, store.Event{StageID: kind.stageID, WorkerID: kind.worker, Attempt: sr.attempt}, stepReason(kind, round))
 	return sr
+}
+
+func stepReason(kind stepKind, round int) string {
+	switch {
+	case kind.stageID == stageIDConflictRepair:
+		return store.RetryCauseConflict
+	case kind.stageID == stageIDFix && round > 0:
+		return store.RetryCauseReviewFeedback
+	}
+	return ""
 }
 
 func (sr *stepRun) activeStep(blueprint string) store.Step {
@@ -632,6 +648,7 @@ func (tr *runTrace) finishLocked(status store.Status, stage store.Stage, summary
 	tr.sum.DurationMS = max(now.Sub(tr.sum.StartedAt).Milliseconds(), 0)
 	tr.sum.ProgressNote = ""
 	tr.sum.CurrentTurn = 0
+	tr.transitionLocked(now, store.StageTransition{Stage: tr.sum.Stage, Outcome: status, Reason: tr.sum.FailureCause})
 	ev.Stage, ev.Status, ev.BlueprintID, ev.Note = tr.sum.Stage, status, tr.blueprint, tr.sum.Summary
 	tr.send(&ev)
 	tr.t.forget(tr)
@@ -651,6 +668,38 @@ func (tr *runTrace) observeMerge(snap github.PRSnapshot) {
 		at = tr.t.w.Now()
 	}
 	tr.merge = &store.DeliveryEvidence{Kind: store.DeliveryMerged, At: at.UTC(), PRURL: snap.URL}
+}
+
+func (tr *runTrace) observeCI(snap github.PRSnapshot, status github.CIStatus) {
+	if tr == nil || status.Conclusion == "" {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished || tr.sum.PRURL != "" && !store.SamePR(tr.sum.PRURL, snap.URL) {
+		return
+	}
+	o := store.CIObservation{Time: tr.t.w.Now(), PRURL: snap.URL, PR: snap.Number, HeadSHA: snap.HeadSHA, Conclusion: status.Conclusion}
+	if f := status.Failed; f != nil {
+		o.RunID, o.RunAttempt = f.RunID, f.Attempt
+	}
+	got, ok := tr.sum.RecordCIObservation(o)
+	if !ok {
+		return
+	}
+	tr.send(&store.Event{Time: got.Time, Type: store.EventCI, Stage: tr.sum.Stage, Status: tr.sum.Status, BlueprintID: tr.blueprint, CI: &got})
+}
+
+func observeFailedCI(ctx context.Context, client *github.Client, repo string, s github.PRSnapshot) (*github.CIFailure, error) {
+	status, err := client.CIStatus(ctx, repo, s)
+	if err != nil {
+		return nil, err
+	}
+	traceFrom(ctx).observeCI(s, status)
+	if status.Failed == nil {
+		return nil, nil
+	}
+	return client.DiagnoseCI(ctx, repo, *status.Failed)
 }
 
 func (tr *runTrace) finishMerged(summary string) {
