@@ -24,6 +24,7 @@ type RunAttempt struct {
 	RetryStage   Stage         `json:"retry_stage,omitempty"`
 	Usage        Usage         `json:"usage"`
 	Steps        []StepAttempt `json:"steps"`
+	Active       *StepAttempt  `json:"active,omitempty"`
 }
 
 type StepAttempt struct {
@@ -73,7 +74,27 @@ func newRunAttempt(r *RunSummary) RunAttempt {
 }
 
 func (a *RunAttempt) addStep(executionID string, st *Step) {
-	s := StepAttempt{
+	s := newStepAttempt(executionID, st)
+	s.Usage.add(st)
+	a.Usage.merge(s.Usage)
+	a.Steps = append(a.Steps, s)
+}
+
+func (a *RunAttempt) setActive(executionID string, st *Step) {
+	s := newStepAttempt(executionID, st)
+	a.Active = &s
+}
+
+func cloneStepAttempt(s StepAttempt) StepAttempt {
+	s.StartedAt = clonePtr(s.StartedAt)
+	s.FinishedAt = clonePtr(s.FinishedAt)
+	s.NumTurns = clonePtr(s.NumTurns)
+	s.Usage = cloneUsage(s.Usage)
+	return s
+}
+
+func newStepAttempt(executionID string, st *Step) StepAttempt {
+	return StepAttempt{
 		ExecutionID:  executionID,
 		OccurrenceID: st.OccurrenceID,
 		BlueprintID:  st.BlueprintID,
@@ -95,9 +116,6 @@ func (a *RunAttempt) addStep(executionID string, st *Step) {
 		NumTurns:     clonePtr(st.NumTurns),
 		LogFile:      st.LogFile,
 	}
-	s.Usage.add(st)
-	a.Usage.merge(s.Usage)
-	a.Steps = append(a.Steps, s)
 }
 
 func cloneRunAttempts(in []RunAttempt) []RunAttempt {
@@ -110,12 +128,13 @@ func cloneRunAttempts(in []RunAttempt) []RunAttempt {
 		a.Usage = cloneUsage(a.Usage)
 		steps := slices.Clone(a.Steps)
 		for j := range steps {
-			steps[j].StartedAt = clonePtr(steps[j].StartedAt)
-			steps[j].FinishedAt = clonePtr(steps[j].FinishedAt)
-			steps[j].NumTurns = clonePtr(steps[j].NumTurns)
-			steps[j].Usage = cloneUsage(steps[j].Usage)
+			steps[j] = cloneStepAttempt(steps[j])
 		}
 		a.Steps = steps
+		if a.Active != nil {
+			active := cloneStepAttempt(*a.Active)
+			a.Active = &active
+		}
 		out[i] = a
 	}
 	return out
