@@ -46,7 +46,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 - [x] 6.1 Blocked by 3.3, 4.3 and 5.5. Move Factory Panel tokens and component classes into embedded assets and rebuild the page shell with one template per block: header, mode badge, connection banner, block order and footer. Test both themes, forced themes, offline self-containment and escaping.
 - [x] 6.2 Blocked by 6.1. Connect detailed slot cards, stage rails and the waiting PR block to the shared projection. Test free slots, active-stage visibility and scroll retention on narrow single-line rails, issue and archive conflict repair counters and resets, initial coding, Code (2) during a fix, Review ×2 and inline Merge.
 - [x] 6.3 Blocked by 6.2. Restyle the provider pause notice, task outcome summary and distribution. Test retry deduplication, coverage labels, unknown versus zero and the empty, disconnected and quota-paused states.
-- [ ] 6.4 Blocked by 6.3. Restyle grouped history and add the status filter and start time sorting with expansion. Preserve focus, scroll, filter, sorting and expansion across live updates. Test entries that disappear and the offline report.
+- [x] 6.4 Blocked by 6.3. Restyle grouped history and add the status filter and start time sorting with expansion. Preserve focus, scroll, filter, sorting and expansion across live updates. Test entries that disappear and the offline report.
 - [ ] 6.5 Blocked by 6.4. Add the Provider, Provider / model and Role usage tabs and restyle release outcomes. Preserve the selected tab across live updates. Test unknown values, coverage labels and the offline report.
 
 ## 7. Task pages and verification in 0.0.10

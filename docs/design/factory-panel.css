@@ -119,6 +119,27 @@
 .bar-track{flex:1;height:6px;background:var(--line-faint)}
 .bar-fill{height:6px;background:var(--info)}
 
+.history-tools{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);align-items:center;justify-content:space-between;margin:0 0 var(--s-3)}
+.history{border:1px solid var(--line);background:var(--surface);font-size:var(--fs-data);min-width:0}
+.history-head,.history>details.task>summary{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1.4fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,1.5fr) minmax(0,.9fr) minmax(0,1.4fr);gap:var(--s-2) var(--s-3);align-items:baseline;padding:8px 12px}
+.history-head{border-bottom:1px solid var(--line)}
+.history-head>*,.history>details.task>summary>*{min-width:0;overflow-wrap:anywhere}
+.history>details.task{border:0;border-bottom:1px solid var(--line-faint);background:transparent}
+.history>details.task:last-of-type{border-bottom:0}
+.history>details.task>summary{list-style:none;cursor:pointer}
+.history>details.task>summary::-webkit-details-marker{display:none}
+.history>details.task>summary:hover{background:var(--hover)}
+.history>details.task[open]>summary,.history>details.task>.detail{background:var(--surface-2)}
+.history>details.task>.detail{padding:var(--s-3)}
+.history-name{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:baseline}
+.history-toggle::before{content:"▸"}
+.history>details.task[open]>summary .history-toggle::before{content:"▾"}
+.history-sort{display:inline-flex;align-items:center;gap:4px}
+.sort-arrow::after{content:"↕"}
+.history-sort[data-dir="desc"]>.sort-arrow::after{content:"↓"}
+.history-sort[data-dir="asc"]>.sort-arrow::after{content:"↑"}
+@media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}.history>details.task>summary{display:flex;flex-wrap:wrap}.history-name{flex-basis:100%}}
+
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .demo-bar{border-bottom:1px dashed var(--demo-line);background:var(--demo-bg);padding:10px var(--s-6);display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}

@@ -124,6 +124,27 @@
 .bar-track{flex:1;height:6px;background:var(--line-faint)}
 .bar-fill{height:6px;background:var(--info)}
 
+.history-tools{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);align-items:center;justify-content:space-between;margin:0 0 var(--s-3)}
+.history{border:1px solid var(--line);background:var(--surface);font-size:var(--fs-data);min-width:0}
+.history-head,.history>details.task>summary{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,1.4fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,1.5fr) minmax(0,.9fr) minmax(0,1.4fr);gap:var(--s-2) var(--s-3);align-items:baseline;padding:8px 12px}
+.history-head{border-bottom:1px solid var(--line)}
+.history-head>*,.history>details.task>summary>*{min-width:0;overflow-wrap:anywhere}
+.history>details.task{border:0;border-bottom:1px solid var(--line-faint);background:transparent}
+.history>details.task:last-of-type{border-bottom:0}
+.history>details.task>summary{list-style:none;cursor:pointer}
+.history>details.task>summary::-webkit-details-marker{display:none}
+.history>details.task>summary:hover{background:var(--hover)}
+.history>details.task[open]>summary,.history>details.task>.detail{background:var(--surface-2)}
+.history>details.task>.detail{padding:var(--s-3)}
+.history-name{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:baseline}
+.history-toggle::before{content:"▸"}
+.history>details.task[open]>summary .history-toggle::before{content:"▾"}
+.history-sort{display:inline-flex;align-items:center;gap:4px}
+.sort-arrow::after{content:"↕"}
+.history-sort[data-dir="desc"]>.sort-arrow::after{content:"↓"}
+.history-sort[data-dir="asc"]>.sort-arrow::after{content:"↑"}
+@media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}.history>details.task>summary{display:flex;flex-wrap:wrap}.history-name{flex-basis:100%}}
+
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .demo-bar{border-bottom:1px dashed var(--demo-line);background:var(--demo-bg);padding:10px var(--s-6);display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -137,7 +158,7 @@
 .ex{display:flex;flex-direction:column;gap:16px;border-top:1px solid var(--line);padding-top:24px}
 .ex h2{margin:0;font-size:20px;font-weight:600}.ex p{margin:4px 0 0}
 .preview{display:flex;flex-direction:column;gap:12px;align-items:flex-start;padding:24px;border:1px solid var(--line-soft);background:var(--bg)}
-.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty,.preview>.pauses,.preview>.provider-list,.preview>.distribution{width:100%;box-sizing:border-box}
+.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty,.preview>.pauses,.preview>.provider-list,.preview>.distribution,.preview>.history-tools,.preview>.history{width:100%;box-sizing:border-box}
 .preview .chip,.preview .badge{margin:0 6px 6px 0}
 details summary{cursor:pointer;font:12px var(--font-mono);color:var(--muted)}
 pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border:1px solid var(--line-soft);font:12px/1.55 var(--font-mono);color:var(--text-2)}
@@ -149,7 +170,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <body class="fp">
 <div class="demo-bar"><span class="label">Factory Panel v0.1</span><div class="seg" role="group" aria-label="Theme" style="margin-left:auto"><button class="btn" data-t="dark" aria-pressed="true">Dark</button><button class="btn" data-t="light" aria-pressed="false">Light</button></div></div>
 <div class="lib">
-<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Task outcome distribution</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">History table</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
+<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Task outcome distribution</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">Task history</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
 <main>
 <header style="display:flex;flex-direction:column;gap:10px">
 <span class="label">dumb-factory · design system</span>
@@ -342,29 +363,25 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
   &lt;/div&gt;
   &lt;button class=&quot;btn&quot;&gt;Copy path&lt;/button&gt;
   &lt;button class=&quot;btn btn-icon&quot; aria-expanded=&quot;false&quot; aria-label=&quot;Show details&quot;&gt;▸&lt;/button&gt;
-&lt;/div&gt;</code></pre></details></section><section id="c9" class="ex"><div><h2>History table</h2><p class="muted">Dense rows, expandable details, PR links, transcript path without content.</p></div>
-<div class="preview"><div class="table-wrap"><table class="table" style="min-width:860px">
-  <thead><tr><th class="label">Run</th><th class="label">Target</th><th class="label">Status</th><th class="label">Provider</th><th class="label">PR / branch</th><th class="label"><button class="btn-link">Started ↓</button></th><th class="label num">Duration</th><th class="label num">Cost</th><th><span class="sr-only">Details</span></th></tr></thead>
-  <tbody>
-    <tr><td class="mono">20261220T104511Z-7f3a21c0</td><td class="mono"><a href="#">#139</a></td><td><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></td><td class="mono">claude</td><td class="mono"><a href="#">PR #57</a></td><td class="mono">10:45</td><td class="mono num">4m 12s</td><td class="mono num">$0.48</td><td><button class="btn btn-icon" aria-expanded="false" aria-label="Show details">▸</button></td></tr>
-    <tr><td class="mono">20261220T101233Z-e2b8f711</td><td class="mono"><a href="#">#137</a></td><td><span class="chip is-interrupted"><span aria-hidden="true">⊘</span>interrupted</span></td><td class="mono">antigravity</td><td class="mono truncate" title="df/137-migrate-config-loader-to-typed-env-schema-with-defaults">df/137-migrate-config-loader-to-typed-env-schema-with-defaults</td><td class="mono">10:12</td><td class="mono num">2m 05s</td><td class="mono num unknown">unknown</td><td><button class="btn btn-icon" aria-expanded="true" aria-label="Hide details">▾</button></td></tr>
-    <tr class="details"><td colspan="9"><dl>
-      <dt class="label">PR / branch</dt><dd class="mono">df/137-migrate-config-loader-to-typed-env-schema-with-defaults</dd><dd><button class="btn">Copy</button></dd>
-      <dt class="label">Transcript</dt><dd class="mono">~/.local/state/dumb-factory/example/worker-tools/runs/20261220T101233Z-e2b8f711/transcript.jsonl</dd><dd><button class="btn">Copy path</button></dd>
-    </dl></td></tr>
-  </tbody>
-</table></div></div>
-<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table&quot; style=&quot;min-width:860px&quot;&gt;
-  &lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot;&gt;Run&lt;/th&gt;&lt;th class=&quot;label&quot;&gt;Target&lt;/th&gt;&lt;th class=&quot;label&quot;&gt;Status&lt;/th&gt;&lt;th class=&quot;label&quot;&gt;Provider&lt;/th&gt;&lt;th class=&quot;label&quot;&gt;PR / branch&lt;/th&gt;&lt;th class=&quot;label&quot;&gt;&lt;button class=&quot;btn-link&quot;&gt;Started ↓&lt;/button&gt;&lt;/th&gt;&lt;th class=&quot;label num&quot;&gt;Duration&lt;/th&gt;&lt;th class=&quot;label num&quot;&gt;Cost&lt;/th&gt;&lt;th&gt;&lt;span class=&quot;sr-only&quot;&gt;Details&lt;/span&gt;&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
-  &lt;tbody&gt;
-    &lt;tr&gt;&lt;td class=&quot;mono&quot;&gt;20261220T104511Z-7f3a21c0&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;a href=&quot;#&quot;&gt;#139&lt;/a&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;succeeded&lt;/span&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;claude&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;a href=&quot;#&quot;&gt;PR #57&lt;/a&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;10:45&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;4m 12s&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;$0.48&lt;/td&gt;&lt;td&gt;&lt;button class=&quot;btn btn-icon&quot; aria-expanded=&quot;false&quot; aria-label=&quot;Show details&quot;&gt;▸&lt;/button&gt;&lt;/td&gt;&lt;/tr&gt;
-    &lt;tr&gt;&lt;td class=&quot;mono&quot;&gt;20261220T101233Z-e2b8f711&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;a href=&quot;#&quot;&gt;#137&lt;/a&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;chip is-interrupted&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;⊘&lt;/span&gt;interrupted&lt;/span&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;antigravity&lt;/td&gt;&lt;td class=&quot;mono truncate&quot; title=&quot;df/137-migrate-config-loader-to-typed-env-schema-with-defaults&quot;&gt;df/137-migrate-config-loader-to-typed-env-schema-with-defaults&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;10:12&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;2m 05s&lt;/td&gt;&lt;td class=&quot;mono num unknown&quot;&gt;unknown&lt;/td&gt;&lt;td&gt;&lt;button class=&quot;btn btn-icon&quot; aria-expanded=&quot;true&quot; aria-label=&quot;Hide details&quot;&gt;▾&lt;/button&gt;&lt;/td&gt;&lt;/tr&gt;
-    &lt;tr class=&quot;details&quot;&gt;&lt;td colspan=&quot;9&quot;&gt;&lt;dl&gt;
-      &lt;dt class=&quot;label&quot;&gt;PR / branch&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;df/137-migrate-config-loader-to-typed-env-schema-with-defaults&lt;/dd&gt;&lt;dd&gt;&lt;button class=&quot;btn&quot;&gt;Copy&lt;/button&gt;&lt;/dd&gt;
-      &lt;dt class=&quot;label&quot;&gt;Transcript&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;~/.local/state/dumb-factory/example/worker-tools/runs/20261220T101233Z-e2b8f711/transcript.jsonl&lt;/dd&gt;&lt;dd&gt;&lt;button class=&quot;btn&quot;&gt;Copy path&lt;/button&gt;&lt;/dd&gt;
-    &lt;/dl&gt;&lt;/td&gt;&lt;/tr&gt;
-  &lt;/tbody&gt;
-&lt;/table&gt;&lt;/div&gt;</code></pre></details></section><section id="c10" class="ex"><div><h2>Usage row with inline bars</h2><p class="muted">Bars share a scale within a column and never replace the exact value.</p></div>
+&lt;/div&gt;</code></pre></details></section><section id="c9" class="ex"><div><h2>Task history</h2><p class="muted">One row per task, newest update first. The status filter (All, Succeeded, Failed) applies to the task outcome and never changes summary totals; escalated and other outcomes appear only under All. The Started header sorts by start time and a second activation reverses the order; unknown start times stay last. Rows expand natively into runs and steps and keep <code>data-key</code> for view state.</p></div>
+<div class="preview">
+  <div class="history-tools"><div class="seg" role="group" aria-label="Filter by status"><button class="btn" type="button" data-filter="all" aria-pressed="true">All</button><button class="btn" type="button" data-filter="succeeded" aria-pressed="false">Succeeded</button><button class="btn" type="button" data-filter="failed" aria-pressed="false">Failed</button></div><span class="stat-sub" role="status">Start time, newest first</span></div>
+  <div class="history">
+    <div class="history-head"><span class="label">Task</span><span class="label">Status</span><span class="label">Runs</span><span class="label">PR</span><span class="label history-sort-cell"><button class="btn-link history-sort" type="button" data-sort="started" data-dir="desc">Started<span class="sort-arrow" aria-hidden="true"></span></button></span><span class="label num">Elapsed</span><span class="label num">Cost</span></div>
+    <details class="task" data-key="task:cycle-139" data-group="succeeded"><summary><span class="history-name"><span class="history-toggle" aria-hidden="true"></span><strong class="mono">archive release/0.0.9</strong></span><span><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></span><span><span class="runs">27 runs</span></span><span class="mono"><a href="#">PR #57</a></span><span class="mono">10:45</span><span class="mono num">2h4m12s</span><span class="mono num">$0.4800</span></summary><div class="detail"><p class="stat-sub">26 failed · 1 succeeded · runs and steps follow</p></div></details>
+    <details class="task" data-key="task:cycle-137" data-group="other" open><summary><span class="history-name"><span class="history-toggle" aria-hidden="true"></span><strong class="mono">#137</strong> <span class="text-2">Migrate the config loader</span></span><span><span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span></span><span><span class="stat-sub">1 run</span></span><span class="mono"><span class="stat-sub">no PR</span></span><span class="mono">10:12</span><span class="mono num">2m5s</span><span class="mono num"><span class="unknown">unknown</span></span></summary><div class="detail"><p class="stat-sub">Transcript ~/.local/state/dumb-factory/example/worker-tools/runs/20261220T101233Z-e2b8f711/transcript.jsonl</p></div></details>
+  </div>
+  <p class="empty" hidden>No tasks match this filter. Summary totals still count every task.</p>
+</div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;history-tools&quot;&gt;&lt;div class=&quot;seg&quot; role=&quot;group&quot; aria-label=&quot;Filter by status&quot;&gt;&lt;button class=&quot;btn&quot; type=&quot;button&quot; data-filter=&quot;all&quot; aria-pressed=&quot;true&quot;&gt;All&lt;/button&gt;…&lt;/div&gt;&lt;span class=&quot;cov&quot; id=&quot;history-order&quot; role=&quot;status&quot;&gt;Latest update first&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;history&quot; id=&quot;history-list&quot;&gt;
+  &lt;div class=&quot;history-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Task&lt;/span&gt;…&lt;span class=&quot;label history-sort-cell&quot;&gt;&lt;button class=&quot;btn-link history-sort&quot; type=&quot;button&quot; data-sort=&quot;started&quot; data-dir=&quot;&quot;&gt;Started&lt;span class=&quot;sort-arrow&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;/button&gt;&lt;/span&gt;…&lt;/div&gt;
+  &lt;details class=&quot;task&quot; data-key=&quot;task:&lt;cycle_id&gt;&quot; data-cycle=&quot;&lt;cycle_id&gt;&quot; data-group=&quot;succeeded&quot; data-order=&quot;1&quot; data-start-rank=&quot;2&quot;&gt;
+    &lt;summary&gt;&lt;span class=&quot;history-name&quot;&gt;&lt;span class=&quot;history-toggle&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;strong class=&quot;mono&quot;&gt;#139&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;history-status&quot;&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;…&lt;/span&gt;&lt;/span&gt;…&lt;/summary&gt;
+    &lt;div class=&quot;detail&quot;&gt;…&lt;/div&gt;
+  &lt;/details&gt;
+&lt;/div&gt;
+&lt;p class=&quot;empty&quot; id=&quot;history-empty&quot; hidden&gt;No tasks match this filter. Summary totals still count every task.&lt;/p&gt;</code></pre></details></section><section id="c10" class="ex"><div><h2>Usage row with inline bars</h2><p class="muted">Bars share a scale within a column and never replace the exact value.</p></div>
 <div class="preview"><div class="table-wrap"><table class="table" style="min-width:720px">
   <thead><tr><th class="label">Provider</th><th class="label">Steps</th><th class="label">Cost (USD)</th><th class="label num">Input tokens</th></tr></thead>
   <tbody>
