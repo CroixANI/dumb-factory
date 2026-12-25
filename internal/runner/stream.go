@@ -366,8 +366,8 @@ type claudeDecoder struct {
 	payload       []byte
 	totals        resultTotals
 	sessionID     string
-	unattributed  bool
-	lastFailed    bool
+	contradiction string
+	failed        bool
 	structured    bool
 	unfinished    bool
 	sawEvent      bool
@@ -441,26 +441,78 @@ func (d *claudeDecoder) terminalResult(b []byte) {
 	_ = json.Unmarshal(b, &top)
 	var env agentEnvelope
 	envelopeErr := decodeEnvelope(top, &env)
-	var origin struct {
-		Kind string `json:"kind"`
-	}
-	_ = json.Unmarshal(top["origin"], &origin)
 
-	if d.totals.results > 0 {
-		newPrompt := origin.Kind == "" || origin.Kind == "human"
-		otherSession := env.SessionID != "" && d.sessionID != "" && env.SessionID != d.sessionID
-		d.unattributed = d.unattributed || newPrompt || otherSession
-	}
-	if env.SessionID != "" {
+	first := d.totals.results == 0
+	if first {
 		d.sessionID = env.SessionID
 	}
+	switch {
+	case !resultInSequence(top["result_index"], d.totals.results):
+		d.contradict("a result is missing or out of order")
+	case first && !promptOrigin(top["origin"]):
+		d.contradict("the first result does not answer the factory prompt")
+	case !first && !followUpOrigin(top["origin"]):
+		d.contradict("a further result is not from a follow-up turn")
+	case !first && (env.SessionID == "" || env.SessionID != d.sessionID):
+		d.contradict("a further result is not from the same session")
+	}
 	d.totals.add(env)
-	d.payload = append(d.payload[:0], b...)
 	d.unfinished = false
-	d.lastFailed = envelopeErr != nil || env.IsError || hasErrorPrefix(env.Subtype)
+	failed := envelopeErr != nil || env.IsError || hasErrorPrefix(env.Subtype)
+	if failed || !d.failed {
+		d.payload = append(d.payload[:0], b...)
+	}
+	d.failed = d.failed || failed
 	d.structured = len(env.StructuredOutput) > 0 && !isJSONNull(env.StructuredOutput)
-	if !d.lastFailed {
+	if !d.failed && env.NumTurns > 0 {
 		d.rateLimit = quotaSignal{}
+	}
+}
+
+func (d *claudeDecoder) contradict(reason string) {
+	if d.contradiction == "" {
+		d.contradiction = reason
+	}
+}
+
+func resultInSequence(raw json.RawMessage, position int) bool {
+	if len(raw) == 0 || isJSONNull(raw) {
+		return true
+	}
+	index := optionalCount(raw)
+	return index != nil && *index == int64(position)
+}
+
+type resultOrigin struct {
+	Kind         string          `json:"kind"`
+	Subkind      json.RawMessage `json:"subkind"`
+	SenderTaskID string          `json:"senderTaskId"`
+	FromSession  json.RawMessage `json:"fromSession"`
+	PeerPID      json.RawMessage `json:"verifiedPeerPid"`
+}
+
+func promptOrigin(raw json.RawMessage) bool {
+	if len(raw) == 0 || isJSONNull(raw) {
+		return true
+	}
+	var origin resultOrigin
+	return json.Unmarshal(raw, &origin) == nil && origin.Kind == "human"
+}
+
+func followUpOrigin(raw json.RawMessage) bool {
+	var origin resultOrigin
+	if len(raw) == 0 || json.Unmarshal(raw, &origin) != nil {
+		return false
+	}
+	switch origin.Kind {
+	case "task-notification":
+		return origin.Subkind == nil
+	case "auto-continuation":
+		return true
+	case "peer":
+		return origin.SenderTaskID != "" && origin.FromSession == nil && origin.PeerPID == nil
+	default:
+		return false
 	}
 }
 
@@ -480,11 +532,13 @@ func (d *claudeDecoder) result() ([]byte, bool, error) {
 	switch {
 	case d.ambiguous && d.totals.results > 0:
 		return nil, false, fmt.Errorf("ambiguous claude terminal result: %w", errOutputTooLarge)
+	case d.failed:
+		return d.payload, false, nil
 	case d.unfinished && d.totals.results > 0:
 		return nil, false, fmt.Errorf("claude started another turn after result %d: %w", d.totals.results, errNoTerminalResult)
-	case d.unattributed && !d.lastFailed:
-		return nil, false, fmt.Errorf("contradictory claude stream: %d terminal results, not all from follow-up turns of one session", d.totals.results)
-	case d.totals.results > 1 && !d.lastFailed && !d.structured:
+	case d.contradiction != "":
+		return nil, false, fmt.Errorf("contradictory claude stream with %d terminal results: %s", d.totals.results, d.contradiction)
+	case d.totals.results > 1 && !d.structured:
 		return nil, false, fmt.Errorf("the last of %d claude terminal results has no structured output", d.totals.results)
 	case d.totals.results > 0:
 		return d.payload, false, nil

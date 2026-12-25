@@ -24,7 +24,7 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 
 #### Scenario: Claude (`claude`) read-only review invocation
 - **WHEN** headless reviewer provider is `claude`
-- **THEN** the reviewer runs `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50` (adding `--model` and `--effort` when configured) with the review prompt on stdin. The review instructions require read-only inspection
+- **THEN** the reviewer runs `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 --settings '{"crossSessionInbound":"refuse"}'` (adding `--model` and `--effort` when configured) with the review prompt on stdin. The review instructions require read-only inspection
 
 #### Scenario: Claude and Antigravity streamed verdicts
 - **WHEN** the headless reviewer emits stream events
@@ -35,7 +35,7 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 #### Scenario: Claude verdicts disagree across follow-up turns
 - **WHEN** Claude returns a verdict and a follow-up turn of the same session returns a different one
 - **THEN** the last verdict decides the round in either direction, after the same validation as a single verdict
-- **AND** an error, an unfinished turn or a missing or invalid verdict in the follow-up fails the review even if the earlier verdict was valid
+- **AND** an error in any turn, an unfinished turn or a missing or invalid verdict in the follow-up fails the review even if another verdict was valid
 
 #### Scenario: Structured review output parsing and transcript logging
 - **WHEN** a headless reviewer harness exits

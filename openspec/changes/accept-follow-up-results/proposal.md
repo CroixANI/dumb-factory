@@ -7,10 +7,11 @@ Claude Code can return several terminal results from one `claude -p` run. When a
 ## What Changes
 
 - Use the last terminal result of a Claude stream for every headless role.
-- Fail when the last result is an error, lacks a valid structured output, or is followed by a turn that never returned a result.
-- Keep rejecting repeated results that Claude Code does not attribute to a follow-up turn of the same session.
+- Fail when any result is an error, or when the last one lacks a valid structured output or is followed by a turn that never returned a result.
+- Accept further results only from follow-up turns that the session started itself, in an unbroken sequence.
+- Start Claude with messages from other sessions refused.
 - Sum tokens, turns and duration across results and take the cost from the running total.
-- Base quota detection on the last result.
+- Base quota detection on the latest failed result.
 
 ## Capabilities
 
@@ -23,8 +24,8 @@ None.
 - `multi-harness-coder` defines which Claude result counts for coder roles.
 - `automated-pr-review` defines the verdict when results disagree.
 - `run-telemetry-store` defines usage across several results.
-- `harness-rate-limit-pause` limits quota evidence to the last result.
+- `harness-rate-limit-pause` defines quota evidence across several results.
 
 ## Impact
 
-The Claude stream decoder in `internal/runner` and its documentation change. CLI arguments, other providers and stored record formats stay unchanged.
+The Claude stream decoder in `internal/runner` and its documentation change. Claude gets one more CLI argument. Other providers and stored record formats stay unchanged.

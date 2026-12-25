@@ -185,7 +185,7 @@ After creating a PR, delivery attaches `agent:<provider>` and any explicit `mode
 
 | Provider | Read-only invocation without optional settings | Structured result |
 |---|---|---|
-| Claude | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools <inspection-tools> --max-turns 50` | Stream result envelope |
+| Claude | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools <inspection-tools> --max-turns 50 --settings <session-settings>` | Stream result envelope |
 | Antigravity ACP (opt-in) | `agy acp --sandbox --include-default-customizations=false` with verified plan mode | Attempt-scoped MCP submission |
 | Antigravity headless | `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox -p=<prompt>` for inline input | Stream result envelope |
 | Codex | `codex exec --json -s read-only --ephemeral --output-schema <schema-file> -o <result-file> -C <worktree> -` | Schema-checked output file |
@@ -200,7 +200,7 @@ The host accepts one validated `submit_review` after verified tool completion, `
 
 ### Streaming progress and usage metrics
 
-The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Headless Claude and Antigravity read a terminal result from their stream and can parse supported legacy JSON on non-stream runs. A Claude run can return several results when background work finishes after an answer and starts another turn. The last result decides, and an earlier one never replaces a failed or unfinished later turn. Token and turn counts are summed, while cost is already a running total. Repeated results without a follow-up origin fail the run. Codex reads progress and usage from stdout and takes the structured result from its output file. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
+The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Headless Claude and Antigravity read a terminal result from their stream and can parse supported legacy JSON on non-stream runs. A Claude run can return several results when background work finishes after an answer and starts another turn. The last result decides if no result failed and no turn stayed unfinished. Token and turn counts are summed, while cost is already a running total. Results from outside the session, repeated results and gaps in their numbering fail the run. Claude also starts with messages from other sessions refused. Codex reads progress and usage from stdout and takes the structured result from its output file. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
 
 ### Draft PR Review/Fix Loop
 

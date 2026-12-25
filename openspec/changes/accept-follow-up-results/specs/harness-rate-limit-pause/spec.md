@@ -13,7 +13,8 @@ The factory SHALL distinguish verified quota failures from authentication, permi
 
 #### Scenario: Several Claude results
 - **WHEN** one Claude invocation returns several terminal results
-- **THEN** only the last result can establish a quota failure, and a limit event seen before an earlier successful result is not evidence for a later failure
+- **THEN** the latest failed result establishes whether this is a quota failure, even if a later result is successful
+- **AND** a limit event seen before a successful result with at least one turn is not evidence for a later failure, while an empty result with no turns leaves that evidence in place
 
 #### Scenario: Unknown reset time
 - **WHEN** a verified quota error lacks a reliable future reset time

@@ -248,6 +248,7 @@ func (s *SubprocessCoder) buildArgs() []string {
 		"--permission-mode", "acceptEdits",
 		"--allowedTools", allowedTools,
 		"--max-turns", "200",
+		"--settings", claudeSessionSettings,
 	}
 	if s.BeginEdits != nil || s.EditOnly {
 		args = append(args, "--disallowedTools", deniedEditTools)

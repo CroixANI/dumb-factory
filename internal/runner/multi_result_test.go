@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -83,7 +84,13 @@ func TestCoderCommitsOnlyTheLastBackgroundResult(t *testing.T) {
 func TestClaudeLastTerminalResultDecides(t *testing.T) {
 	approve, changes := claudeResult("", approvePayload), claudeResult("", changesPayload)
 	laterApprove, laterChanges := claudeResult(backgroundOrigin, approvePayload), claudeResult(backgroundOrigin, changesPayload)
-	laterEmpty := `{"type":"result","subtype":"success","is_error":false,"num_turns":0,"result":"",` + strings.TrimSuffix(backgroundOrigin, ",") + `}`
+	laterEmpty := `{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":0,"result":"",` + strings.TrimSuffix(backgroundOrigin, ",") + `}`
+	fromOrigin := func(origin string) string {
+		return strings.Replace(laterApprove, `{"kind":"task-notification"}`, origin, 1)
+	}
+	indexed := func(result, index string) string {
+		return strings.Replace(result, `"type":"result",`, `"type":"result","result_index":`+index+`,`, 1)
+	}
 	subagentMessage := strings.Replace(mainTurnMessage, `"parent_tool_use_id":null`, `"parent_tool_use_id":"tool1"`, 1)
 	for _, tc := range []struct {
 		name    string
@@ -95,14 +102,35 @@ func TestClaudeLastTerminalResultDecides(t *testing.T) {
 		{"changes resolved", []string{changes, laterApprove}, VerdictApprove, ""},
 		{"three results", []string{approve, laterApprove, laterChanges}, VerdictRequestChanges, ""},
 		{"batched empty result before the answer", []string{approve, laterEmpty, laterChanges}, VerdictRequestChanges, ""},
-		{"earlier error recovered", []string{`{"type":"result","subtype":"error_during_execution","is_error":true}`, laterApprove}, VerdictApprove, ""},
+		{"report of an own subagent", []string{changes, fromOrigin(`{"kind":"peer","from":"helper","senderTaskId":"a1"}`)}, VerdictApprove, ""},
+		{"indexes in order", []string{indexed(changes, "0"), indexed(laterApprove, "1")}, VerdictApprove, ""},
+		{"earlier turn limit", []string{`{"type":"result","subtype":"error_max_turns","is_error":true,"session_id":"s1"}`, laterApprove}, "", "error_max_turns"},
+		{"error between two successes", []string{approve, strings.Replace(laterApprove, `"is_error":false`, `"is_error":true`, 1), laterApprove}, "", "error envelope"},
+		{"message from another session", []string{changes, fromOrigin(`{"kind":"peer","from":"uds:x","verifiedPeerPid":7}`)}, "", "contradictory"},
+		{"peer that names a task and a session", []string{changes, fromOrigin(`{"kind":"peer","from":"x","senderTaskId":"a1","fromSession":"s9"}`)}, "", "contradictory"},
+		{"peer that names a task and a process", []string{changes, fromOrigin(`{"kind":"peer","from":"x","senderTaskId":"a1","verifiedPeerPid":7}`)}, "", "contradictory"},
+		{"channel message", []string{changes, fromOrigin(`{"kind":"channel","server":"x"}`)}, "", "contradictory"},
+		{"coordinator message", []string{changes, fromOrigin(`{"kind":"coordinator"}`)}, "", "contradictory"},
+		{"unclassified message", []string{changes, fromOrigin(`{"kind":"unclassified"}`)}, "", "contradictory"},
+		{"unknown origin", []string{changes, fromOrigin(`{"kind":"new-kind"}`)}, "", "contradictory"},
+		{"unreadable origin", []string{changes, fromOrigin(`"task-notification"`)}, "", "contradictory"},
+		{"external event", []string{changes, fromOrigin(`{"kind":"task-notification","subkind":"external-event"}`)}, "", "contradictory"},
+		{"scheduled trigger", []string{changes, fromOrigin(`{"kind":"task-notification","subkind":"scheduled-trigger"}`)}, "", "contradictory"},
+		{"notification from another session", []string{changes, fromOrigin(`{"kind":"task-notification","subkind":"peer-send-message"}`)}, "", "contradictory"},
+		{"first result of a foreign turn", []string{fromOrigin(`{"kind":"peer","from":"uds:x"}`)}, "", "contradictory"},
+		{"follow-up without a session", []string{changes, strings.Replace(laterApprove, `"session_id":"s1",`, "", 1)}, "", "contradictory"},
+		{"first result without a session", []string{strings.Replace(changes, `"session_id":"s1",`, "", 1), laterApprove}, "", "contradictory"},
+		{"repeated index", []string{indexed(approve, "0"), indexed(laterChanges, "1"), indexed(laterApprove, "0")}, "", "contradictory"},
+		{"lost result between two", []string{indexed(approve, "0"), indexed(laterApprove, "2")}, "", "contradictory"},
+		{"lost first result", []string{indexed(approve, "1")}, "", "contradictory"},
+		{"unreadable index", []string{indexed(approve, `"0"`)}, "", "contradictory"},
 		{"automatic continuation", []string{approve, strings.Replace(laterChanges, "task-notification", "auto-continuation", 1)}, VerdictRequestChanges, ""},
 		{"subagent message after the result", []string{approve, subagentMessage}, VerdictApprove, ""},
 		{"task events after the result", []string{approve, `{"type":"system","subtype":"task_notification","status":"stopped"}`}, VerdictApprove, ""},
 		{"later error", []string{approve, strings.Replace(laterApprove, `"is_error":false`, `"is_error":true`, 1)}, "", "error envelope"},
 		{"later error subtype", []string{approve, `{"type":"result","subtype":"error_max_structured_output_retries","is_error":false,"origin":{"kind":"task-notification"}}`}, "", "error envelope"},
 		{"later result without output", []string{approve, laterEmpty}, "", "no structured output"},
-		{"later result quoting a verdict", []string{approve, `{"type":"result","is_error":false,"origin":{"kind":"task-notification"},"result":"{\"verdict\":\"approve\",\"summary\":\"x\",\"comments\":[]}"}`}, "", "no structured output"},
+		{"later result quoting a verdict", []string{approve, `{"type":"result","is_error":false,"session_id":"s1","origin":{"kind":"task-notification"},"result":"{\"verdict\":\"approve\",\"summary\":\"x\",\"comments\":[]}"}`}, "", "no structured output"},
 		{"later invalid verdict", []string{approve, strings.Replace(laterApprove, `"approve"`, `"maybe"`, 1)}, "", "maybe"},
 		{"later turn without a result", []string{approve, mainTurnMessage}, "", "another turn"},
 		{"later turn only started", []string{approve, `{"type":"system","subtype":"init"}`}, "", "another turn"},
@@ -173,7 +201,8 @@ func equalPtr[T comparable](a, b *T) bool {
 func TestQuotaFollowsTheLastClaudeResult(t *testing.T) {
 	reset := time.Now().Add(2 * time.Hour).Truncate(time.Second)
 	rejected := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d}}`, reset.Unix())
-	success := claudeResult("", approvePayload)
+	success := claudeResult(`"num_turns":3,`, approvePayload)
+	empty := `{"type":"result","subtype":"success","is_error":false,"session_id":"s1","num_turns":0,"result":"","origin":{"kind":"task-notification"}}`
 	limit := `{"type":"result","subtype":"success","is_error":true,"session_id":"s1","result":"You've hit your 5-hour limit"}`
 	attributed := strings.Replace(limit, `"result":"You`, backgroundOrigin+`"result":"You`, 1)
 	unrelated := strings.Replace(attributed, "You've hit your 5-hour limit", "Connection lost", 1)
@@ -185,7 +214,8 @@ func TestQuotaFollowsTheLastClaudeResult(t *testing.T) {
 		{"limit in the follow-up", []string{success, rejected, attributed}, true},
 		{"limit without origin", []string{success, rejected, limit}, true},
 		{"limit before an unrelated failure", []string{rejected, success, unrelated}, false},
-		{"limit before a success", []string{rejected, limit, claudeResult(backgroundOrigin, approvePayload)}, false},
+		{"limit before a success", []string{rejected, limit, claudeResult(backgroundOrigin+`"num_turns":1,`, approvePayload)}, true},
+		{"limit before an empty result and a failure", []string{success, rejected, empty, unrelated}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -196,5 +226,58 @@ func TestQuotaFollowsTheLastClaudeResult(t *testing.T) {
 				t.Fatalf("quota = %v, error = %v", ok, err)
 			}
 		})
+	}
+}
+
+func TestCoderNeverCommitsARejectedStream(t *testing.T) {
+	payload := `{"status":"success","prUrl":null,"branch":"feat/x","summary":"s","files":["a.go"]}`
+	first, later := claudeResult("", payload), claudeResult(backgroundOrigin, payload)
+	lateError := strings.Replace(later, `"is_error":false`, `"is_error":true`, 1)
+	for _, tc := range []struct {
+		name, mode string
+		lines      []string
+		wantErr    string
+		accepted   bool
+	}{
+		{"accepted follow-up", "claude-stream", []string{first, later}, "", true},
+		{"late error", "claude-stream", []string{first, lateError}, "error envelope", false},
+		{"early error", "claude-stream", []string{strings.Replace(first, `"is_error":false`, `"is_error":true`, 1), later}, "error envelope", false},
+		{"unfinished turn", "claude-stream", []string{first, mainTurnMessage}, "another turn", false},
+		{"contradiction", "claude-stream", []string{first, first}, "contradictory", false},
+		{"failed process", "claude-stream-failed", []string{first, later}, "exited after", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			var logs strings.Builder
+			commits := 0
+			c := &SubprocessCoder{Binary: writeFakeBinary(t, dir, "claude", tc.mode, strings.Join(tc.lines, "\n")), SuppressStderr: true,
+				Logger: slog.New(slog.NewTextHandler(&logs, nil)),
+				BeginEdits: func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
+					return "feat/x", func(context.Context, []string, string) error {
+						commits++
+						return nil
+					}, nil
+				}}
+			_, err := c.Run(context.Background(), "p", dir)
+			if tc.accepted != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			}
+			if tc.accepted != (commits == 1) || commits > 1 {
+				t.Fatalf("commits = %d", commits)
+			}
+			several := tc.name != "unfinished turn"
+			if strings.Contains(logs.String(), "the last one was accepted") != tc.accepted ||
+				strings.Contains(logs.String(), "none was accepted") != (several && !tc.accepted) {
+				t.Fatalf("misleading log: %s", logs.String())
+			}
+		})
+	}
+}
+
+func TestReviewerRejectsFailedProcessWithSeveralResults(t *testing.T) {
+	dir := t.TempDir()
+	r := &SubprocessReviewer{Binary: writeFakeBinary(t, dir, "claude", "claude-stream-failed", claudeBackgroundResultJSONL), SuppressStderr: true}
+	if res, err := r.Review(context.Background(), "p", dir); err == nil || !strings.Contains(err.Error(), "exited after") {
+		t.Fatalf("result = %+v, error = %v", res, err)
 	}
 }

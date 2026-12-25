@@ -90,6 +90,7 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 			"--json-schema", reviewJSONSchema,
 			"--allowedTools", ReadOnlyReviewerTools,
 			"--max-turns", "50",
+			"--settings", claudeSessionSettings,
 		}, r.Model, r.Effort)
 	case ProviderAntigravity:
 		inv.args = appendModelEffort([]string{

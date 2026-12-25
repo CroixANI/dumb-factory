@@ -124,6 +124,16 @@ func parseHarnessOutput[T any](run *harnessRun, fn func([]byte) (T, error)) (T, 
 	return fn(run.output)
 }
 
+func (r *harnessRun) logSeveralResults(parseErr error) {
+	switch {
+	case r.totals.results < 2:
+	case r.runErr != nil || parseErr != nil:
+		r.logger.Warn(r.role+" returned several results and none was accepted", "results", r.totals.results)
+	default:
+		r.logger.Info(r.role+" returned several results, the last one was accepted", "results", r.totals.results)
+	}
+}
+
 func (r *harnessRun) measurements(metrics Metrics, durationMS int64) (Metrics, int64) {
 	if r.totals.results > 1 {
 		metrics, durationMS = r.totals.metrics, r.totals.durationMS
@@ -135,6 +145,7 @@ func (r *harnessRun) measurements(metrics Metrics, durationMS int64) (Metrics, i
 }
 
 func (r *harnessRun) finish(parseErr error) string {
+	r.logSeveralResults(parseErr)
 	if r.transcript == nil {
 		return ""
 	}
@@ -146,6 +157,8 @@ func (r *harnessRun) finish(parseErr error) string {
 	}
 	return path
 }
+
+const claudeSessionSettings = `{"crossSessionInbound":"refuse"}`
 
 func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, inv.binary, inv.args...)
@@ -260,10 +273,6 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	}
 	if rt, ok := dec.(resultTotaler); ok {
 		res.totals = rt.resultTotals()
-	}
-	if res.totals.results > 1 {
-		logger.Info(role+" returned several results, only the last one counts",
-			"provider", inv.provider, "label", label, "results", res.totals.results)
 	}
 	if inv.outPath != "" {
 		res.selectOutputFile(inv.outPath, dec, limits.output)
