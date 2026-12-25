@@ -128,6 +128,7 @@ type Writer struct {
 	startedAt       time.Time
 
 	runs          map[string]*runState
+	cycles        *cycleIndex
 	agg           Aggregates
 	runDirty      bool
 	active        []*runState
@@ -197,6 +198,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		reserved: make(map[string]struct{}, len(ids)+len(runs)),
 		progress: map[string]progressUpdate{},
 		runs:     make(map[string]*runState, len(runs)),
+		cycles:   newCycleIndex(opts.Repository, runs),
 		runDirty: true,
 	}
 	w.startedAt = opts.Now().UTC()
@@ -523,11 +525,31 @@ func (w *Writer) apply(u update) {
 	if assignmentChanged || u.sum.Stage != rs.sum.Stage {
 		rs.stageSince = u.sum.UpdatedAt
 	}
+	w.identify(&rs.sum, &u.sum, u.ev)
 	u.sum.Revision = nextRevision(rs.sum.Revision, u.sum.Revision)
 	rs.sum = u.sum
 	w.runDirty = true
 	w.stateDirty = true
 	w.persist(rs, u.ev)
+}
+
+func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
+	if prev.CycleID != "" {
+		next.CycleID, next.RunSequence = prev.CycleID, prev.RunSequence
+	}
+	if next.MilestoneNumber <= 0 {
+		next.MilestoneNumber = prev.MilestoneNumber
+	}
+	if changes := canonicalChanges(next.ArchiveChanges); len(changes) > 0 {
+		next.ArchiveChanges = changes
+	} else {
+		next.ArchiveChanges = slices.Clone(prev.ArchiveChanges)
+	}
+	w.cycles.identify(next)
+	assignStepIdentities(next)
+	if ev != nil {
+		stepIdentityFor(next, ev.Step)
+	}
 }
 
 func (w *Writer) applyProvider(e ProviderEvent) {
