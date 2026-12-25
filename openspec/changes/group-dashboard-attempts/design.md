@@ -2,11 +2,11 @@
 
 ## Context
 
-Writer.rebuildRuns aggregates by RunID and limits finished runs before rendering. Step.Attempt is local to a run. The Ready watcher planned for 0.0.9 can release a slot while the same work continues. ACP already records CachedReadTokens, CachedWriteTokens and ThoughtTokens on attempts.
+Writer.rebuildRuns aggregates by RunID and limits finished runs before rendering. Step.Attempt is local to a run. The Ready watcher released in 0.0.9 can release a slot while the same work continues. ACP already records CachedReadTokens, CachedWriteTokens and ThoughtTokens on attempts.
 
 ## Goals / Non-Goals
 
-Deliver consistent task outcomes, timing and measured usage before Factory Panel. Keep scheduler behavior, pricing estimates, tool tracing and cross-provider quality comparisons outside this change.
+Deliver consistent task outcomes, timing and measured usage, then present them with Factory Panel in the same release. Keep scheduler behavior, pricing estimates, tool tracing and cross-provider quality comparisons outside this change.
 
 ## Decisions
 
@@ -56,10 +56,22 @@ Use a cycle fragment in the embedded HTML so a saved report can navigate without
 
 Use bounded pause codes for quota, rate limit, authentication and unknown causes. Associate waits with current cycles and slots. A configured provider without a known state remains unknown. Derive live elapsed time from timestamps in the client. A successful poll updates last check locally without rewriting the report.
 
+### Factory Panel redesign
+
+Treat `docs/design` as the visual reference and the progress-dashboard delta as the acceptance criteria. Move the tokens and component classes into embedded assets next to `internal/dashboard`, without comments, and use one named template per block. Choose status styles with classes and pass external content only as data. Do not add inline colours or `template.HTML`.
+
+`docs/design` has no component for the stage rail, waiting PRs, the task page, review rounds, the execution timeline or release outcomes. For these blocks the progress-dashboard delta and the rail diagrams above are the only reference. Compose them from the existing tokens and components, and add each new component to `docs/design/components.html` in the task that introduces it. The external prototype linked from the design README is not normative.
+
+Coder tasks verify presentation with Go tests of rendered markup, classes, `data-*` attributes, embedded CSS rules such as theme selectors, breakpoints and overflow containers, and the script hooks that save and restore view state. They add no browser harness and claim no visual verification. The maintainer checks rendering, narrow screens and live behaviour in a browser in a separate manual issue that keeps the milestone open until then.
+
+Follow `prefers-color-scheme` for the theme and honor an explicit `data-theme` attribute. Add no theme switch and no trend charts in this release. Keep the current polling contract: compare versions from `/api/status`, replace only the main content and restore view state around the swap. Use system fonts.
+
+The redesign tasks share the templates, styles and client script, so they run one after another.
+
 ## Risks / Trade-offs
 
 Legacy records may conflate reopenings. Mark inferred groups, order runs by start time then RunID and use the latest summary per run. Group legacy steps only with reliable occurrence evidence. Avoid inferring time or causes from free text. Bound history by group and keep attempt details compact to limit HTML growth.
 
 ## Migration Plan
 
-Keep run.json SchemaVersion at 1 and add optional fields only. Test old-reader acceptance because higher versions are rejected. Older writers may discard new fields on rewrite. Rebuild projections from valid summaries without rewriting old files. On upgrade, persist the inferred link for a continued cycle. Preserve raw run views for compatibility and rollback. Validate offline and live parity before the redesign.
+Keep run.json SchemaVersion at 1 and add optional fields only. Test old-reader acceptance because higher versions are rejected. Older writers may discard new fields on rewrite. Rebuild projections from valid summaries without rewriting old files. On upgrade, persist the inferred link for a continued cycle. Preserve raw run views for compatibility and rollback. Validate offline and live parity before the redesign. The redesign changes rendering only, so rolling it back leaves records and the status API intact.

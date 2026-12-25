@@ -10,7 +10,7 @@ See the [roadmap](roadmap.md#phase-5-backlog) for all five items. Keep these bri
 
 **Promotion criteria.** Record an archive wait that delays eligible work for a later release. Record when that work became eligible, when dispatch resumed and what held it up. Agree on idle admission and `--once` behavior before writing a spec.
 
-**Non-goals.** Ordinary issue PR slot reuse belongs to [release-slots-for-ready-prs](../openspec/changes/release-slots-for-ready-prs/proposal.md). Preserve human merge authority and the checks before milestone closure.
+**Non-goals.** Ordinary issue PR slot reuse belongs to [release-slots-for-ready-prs](../openspec/changes/archive/2026-12-24-release-slots-for-ready-prs/proposal.md). Preserve human merge authority and the checks before milestone closure.
 
 **Open decisions.** When can dispatch resume during archive preparation or while the PR is open? When does the next pass check the PR again? What does `--once` report for a pending or failed archive? How does reconciliation recover after cancellation or restart?
 

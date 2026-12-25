@@ -1,6 +1,6 @@
 # How long do Ready PRs occupy worker slots?
 
-A worker currently keeps its slot and checkout while a human decides when to merge. With two slots, two Ready PRs can stop new work even if another issue is independent. The [OpenSpec proposal](../openspec/changes/release-slots-for-ready-prs/proposal.md) describes an opt-in alternative.
+A worker currently keeps its slot and checkout while a human decides when to merge. With two slots, two Ready PRs can stop new work even if another issue is independent. The [OpenSpec proposal](../openspec/changes/archive/2026-12-24-release-slots-for-ready-prs/proposal.md) describes an opt-in alternative.
 
 ## Observations
 

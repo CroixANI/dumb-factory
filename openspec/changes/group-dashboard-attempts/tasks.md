@@ -1,8 +1,8 @@
 # Tasks
 
-Start after the 0.0.9 Ready handoff. Complete sections 1–5 before the redesign without an intermediate release. Deliver section 6 with Factory Panel in 0.0.10. Create all Tasks in sections 1–6 and all remaining Factory Panel checklist items from the roadmap in the same release/0.0.10 milestone before dispatch or the first closure. Confirm the full inventory before enabling work. Archive and close only after both phases finish.
+Build on the Ready handoff released in 0.0.9. Complete sections 1–5 before the redesign without an intermediate release. Deliver sections 6 and 7 with Factory Panel in 0.0.10. Create all Tasks in sections 1–7 and the tasks of `milestone-retry-backoff` in the same release/0.0.10 milestone before dispatch or the first closure. Name both `openspec/changes/group-dashboard-attempts` and `openspec/changes/milestone-retry-backoff` in the milestone description. Create task 7.4 without `agent:ready`, because the maintainer performs it. Confirm the full inventory before enabling work. Archive and close only after both phases finish.
 
-When creating GitHub issues, resolve each listed prerequisite to its real issue number. Write one standalone `Blocked by #NNN` line per dependency. Verify the parsed set against this plan, including cross-release links. Never combine numbers on one line. For every additional Factory Panel roadmap issue require separate blockers for 3.3, 4.3 and 5.5 or a dependency on a section 6 task that transitively includes all three. Verify this before dispatch.
+When creating GitHub issues, resolve each listed prerequisite to its real issue number. Write one standalone `Blocked by #NNN` line per dependency. Verify the parsed set against this plan, including cross-release links. Never combine numbers on one line.
 
 Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0 and .golangci.yml. Run `gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
@@ -41,8 +41,17 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 - [ ] 5.4 Blocked by 3.1. Expose pause reasons, affected cycles, provider availability and last material update. Test unchanged polls, unknown providers and offline timestamps.
 - [ ] 5.5 Blocked by 3.1, 5.3 and 5.4. Build shared task and fixed stage projections in Go. Test issue, archive, resume, partial legacy data and waiting work.
 
-## 6. Factory Panel integration in 0.0.10
+## 6. Factory Panel foundation in 0.0.10
 
-- [ ] 6.1 Blocked by 3.3, 4.3 and 5.5. Connect detailed slot cards, stage rails, provider banner and task outcome distribution to the shared projection. Test active-stage visibility and scroll retention on narrow single-line rails, issue and archive conflict repair counters and resets, initial coding, Code (2) during a fix, Review ×2, retry deduplication and inline Merge. Verify empty, disconnected and quota-paused states.
-- [ ] 6.2 Blocked by 6.1. Add cycle navigation from slots, waiting PRs and history. Test slot reuse, missing cycles, back navigation and refresh with a selected task.
-- [ ] 6.3 Blocked by 6.2. Render task totals, workflow loops, review cards and execution timeline in both views. Verify coverage, privacy, narrow layouts, both themes and offline navigation.
+- [ ] 6.1 Blocked by 3.3, 4.3 and 5.5. Move Factory Panel tokens and component classes into embedded assets and rebuild the page shell with one template per block: header, mode badge, connection banner, block order and footer. Test both themes, forced themes, offline self-containment and escaping.
+- [ ] 6.2 Blocked by 6.1. Connect detailed slot cards, stage rails and the waiting PR block to the shared projection. Test free slots, active-stage visibility and scroll retention on narrow single-line rails, issue and archive conflict repair counters and resets, initial coding, Code (2) during a fix, Review ×2 and inline Merge.
+- [ ] 6.3 Blocked by 6.2. Restyle the provider pause notice, task outcome summary and distribution. Test retry deduplication, coverage labels, unknown versus zero and the empty, disconnected and quota-paused states.
+- [ ] 6.4 Blocked by 6.3. Restyle grouped history and add the status filter and start time sorting with expansion. Preserve focus, scroll, filter, sorting and expansion across live updates. Test entries that disappear and the offline report.
+- [ ] 6.5 Blocked by 6.4. Add the Provider, Provider / model and Role usage tabs and restyle release outcomes. Preserve the selected tab across live updates. Test unknown values, coverage labels and the offline report.
+
+## 7. Task pages and verification in 0.0.10
+
+- [ ] 7.1 Blocked by 6.5. Add cycle navigation from slots, waiting PRs and history. Test slot reuse, missing cycles, back navigation and refresh with a selected task.
+- [ ] 7.2 Blocked by 7.1. Render task totals, workflow loops, review cards and execution timeline in both views. Test coverage, privacy, narrow layout rules, theme selectors and offline navigation.
+- [ ] 7.3 Blocked by 7.2. Add tests that render both views from one full snapshot and check every block, self-containment and theme selectors. Update the design README, operations and the project README to match the shipped dashboard.
+- [ ] 7.4 Blocked by 7.3. Maintainer acceptance, not for an agent: in a browser, check both views in light and dark themes at 360 pixels and on a wide screen, with and without network access. Exercise every scenario of the Factory Panel presentation, readable states, history and usage controls, view state, detailed slots and task page requirements, including the status filter, sorting, usage tabs, task page and back navigation, a missing cycle, narrow rail reveal, the live countdown, a lost connection and view state across live updates. A scenario that cannot be produced on demand counts as covered by its Go tests; record which ones in the issue. File defects in the milestone before closing this issue.
