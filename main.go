@@ -273,6 +273,7 @@ func run() int {
 	if !*onceFlag {
 		p.Resume = resumeOptions(ownership, d, logger)
 	}
+	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo)
 	idle := []func(context.Context) factory.IdleResult{
 		func(ctx context.Context) factory.IdleResult { return idleResult(d.ReconcileIdle(ctx)) },
 	}
@@ -432,6 +433,14 @@ func (t *telemetry) recorder() *delivery.Telemetry {
 		return nil
 	}
 	return t.rec
+}
+
+func (t *telemetry) outcomeSettler(repo string) func(context.Context) {
+	if t == nil {
+		return nil
+	}
+	o := delivery.NewOutcomeReconciler(repo, t.w, github.FetchPRSnapshot, nil, t.logger)
+	return func(ctx context.Context) { o.Reconcile(ctx) }
 }
 
 func (t *telemetry) close(timeout time.Duration) *store.Writer {

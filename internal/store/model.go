@@ -154,7 +154,8 @@ type RunSummary struct {
 	RetryStage         Stage               `json:"retry_stage,omitempty"`
 	DeliveryMilestones []DeliveryMilestone `json:"delivery_milestones,omitempty"`
 
-	Delivery *DeliveryEvidence `json:"delivery,omitempty"`
+	Delivery  *DeliveryEvidence `json:"delivery,omitempty"`
+	PRClosure *DeliveryEvidence `json:"pr_closure,omitempty"`
 }
 
 func nextRevision(stored, proposed uint64) uint64 {

@@ -123,6 +123,8 @@ type Pool struct {
 	FetchIssues      func(ctx context.Context, exclude map[int]bool, limit int) ([]github.Issue, error)
 	Work             WorkFunc
 	OnIdle           func(ctx context.Context) IdleResult
+	SettleOutcomes   func(ctx context.Context)
+	SettleEvery      time.Duration
 	Now              func() time.Time
 	Gate             Gate
 	Resume           *ResumeOptions
@@ -177,6 +179,7 @@ func (p *Pool) Run(ctx context.Context) Result {
 			logger.Error("Ready handoff cleanup failed; stopping dispatch", "err", err)
 		}
 	}
+	defer p.startOutcomeSettlement(ctx)()
 	run := poolRun{claims: claims, cooldowns: make(map[int]time.Time)}
 	doneCh := make(chan claimCompletion, slots)
 	var resumeDone <-chan struct{}
@@ -383,6 +386,46 @@ func (p *Pool) finish(run *poolRun, d claimCompletion, logger *slog.Logger, now 
 	}
 	logger.Info(message, "slot", claim.slot, "issue", d.owner.issue,
 		"result", d.result.String(), "failed", d.result.Failed(), "active", run.claims.active())
+}
+
+const defaultSettleEvery = time.Minute
+
+func (p *Pool) startOutcomeSettlement(parent context.Context) func() {
+	if p.SettleOutcomes == nil {
+		return func() {}
+	}
+	every := p.SettleEvery
+	if every <= 0 {
+		every = p.Poll
+	}
+	if every <= 0 {
+		every = defaultSettleEvery
+	}
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(every)
+		defer ticker.Stop()
+		for {
+			p.SettleOutcomes(ctx)
+			if p.Once {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	return func() {
+		if !p.Once {
+			cancel()
+		}
+		<-done
+		cancel()
+	}
 }
 
 func (p *Pool) idle(ctx context.Context, slots *slotClaims) IdleResult {

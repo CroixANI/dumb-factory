@@ -533,7 +533,7 @@ func TestWriterRejectsDeliveryForMissingOrMismatchedTargets(t *testing.T) {
 	w.RecordDelivery("20261218-020702-missing", DeliveryEvidence{Kind: DeliveryMerged})
 	w.RecordDelivery(issue.RunID, DeliveryEvidence{Kind: DeliveryMerged, PRURL: cyclePR2})
 	w.RecordDelivery(issue.RunID, DeliveryEvidence{Kind: DeliveryNoWork})
-	w.RecordDelivery(issue.RunID, DeliveryEvidence{Kind: "closed"})
+	w.RecordDelivery(issue.RunID, DeliveryEvidence{Kind: "abandoned"})
 	closeWriter(t, w)
 
 	if ws.matching("unknown run") != 1 || ws.matching(ErrStaleDelivery.Error()) != 1 || ws.matching(ErrUnsupportedDelivery.Error()) != 2 {
