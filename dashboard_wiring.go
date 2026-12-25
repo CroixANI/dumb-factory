@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/dashboard"
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
@@ -77,7 +78,7 @@ func (d *dashboardFeed) publish(snap *store.Snapshot) {
 	}
 }
 
-func (d *dashboardFeed) observePause(ev runner.PauseEvent, slots []int) {
+func (d *dashboardFeed) observePause(ev runner.PauseEvent, impact delivery.PauseImpact) {
 	p := dashboard.ProviderPause{
 		Provider:   ev.Provider,
 		Paused:     ev.Kind != runner.PauseEventRecovered,
@@ -85,7 +86,8 @@ func (d *dashboardFeed) observePause(ev runner.PauseEvent, slots []int) {
 		Reason:     ev.Reason,
 		ObservedAt: ev.Time,
 		ResetAt:    ev.ResetAt,
-		Slots:      append([]int(nil), slots...),
+		Slots:      append([]int(nil), impact.Slots...),
+		Runs:       append([]string(nil), impact.Runs...),
 	}
 	if p.Paused {
 		p.NextAttempt = ev.NextAttempt

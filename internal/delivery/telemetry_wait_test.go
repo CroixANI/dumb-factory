@@ -33,7 +33,7 @@ func TestWaitingRunUsesRepairSlotAndCountsIntervalsOnce(t *testing.T) {
 	tr.releaseSlot()
 	inline("stale")
 	tr.assignRepairSlot(0)
-	if slots := env.tele.slotsUsing("claude"); len(slots) != 0 {
+	if slots := env.tele.affectedBy("claude").Slots; len(slots) != 0 {
 		t.Fatalf("released slot still using provider: %v", slots)
 	}
 	other := env.tele.beginIssue(1, &github.Issue{Number: 12})
@@ -46,7 +46,7 @@ func TestWaitingRunUsesRepairSlotAndCountsIntervalsOnce(t *testing.T) {
 	tr.assignRepairSlot(2)
 	tr.assignRepairSlot(1)
 	repair := tr.startStep(stepConflict, "claude", "", 0)
-	if slots := env.tele.slotsUsing("claude"); !slices.Equal(slots, []int{2}) {
+	if slots := env.tele.affectedBy("claude").Slots; !slices.Equal(slots, []int{2}) {
 		t.Fatalf("repair provider slots = %v", slots)
 	}
 	waitFor(t, "repair in slot 2", func() bool {

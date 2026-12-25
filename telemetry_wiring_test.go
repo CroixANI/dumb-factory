@@ -40,7 +40,7 @@ func startTeleEnvAt(t *testing.T, root string, slots int, now func() time.Time) 
 	}
 	logs := &syncBuffer{}
 	env := &teleEnv{t: t, root: root, logs: logs, logger: slog.New(slog.NewTextHandler(logs, nil)), ticker: newManualTicker()}
-	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", slots, "", now, func(time.Duration) store.Ticker { return env.ticker })
+	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", slots, nil, "", now, func(time.Duration) store.Ticker { return env.ticker })
 	if env.tele == nil {
 		t.Fatalf("telemetry did not start:\n%s", logText(logs))
 	}
@@ -201,7 +201,7 @@ func TestStartTelemetryFailureDisablesRecording(t *testing.T) {
 	for name, root := range cases {
 		t.Run(name, func(t *testing.T) {
 			logs := &syncBuffer{}
-			tele := startTelemetry(slog.New(slog.NewTextHandler(logs, nil)), root, "o", "r", 1, "", time.Now, nil)
+			tele := startTelemetry(slog.New(slog.NewTextHandler(logs, nil)), root, "o", "r", 1, nil, "", time.Now, nil)
 			if tele != nil {
 				t.Fatal("telemetry started on an unusable state directory")
 			}

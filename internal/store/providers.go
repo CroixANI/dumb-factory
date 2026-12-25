@@ -27,6 +27,7 @@ type ProviderEvent struct {
 	NextAttempt *time.Time `json:"next_attempt,omitempty"`
 	ResetAt     *time.Time `json:"reset_at,omitempty"`
 	Slots       []int      `json:"slots,omitempty"`
+	Runs        []string   `json:"runs,omitempty"`
 }
 
 func cloneProviderEvent(e ProviderEvent) ProviderEvent {
@@ -35,6 +36,9 @@ func cloneProviderEvent(e ProviderEvent) ProviderEvent {
 	e.ResetAt = utcPtr(e.ResetAt)
 	if e.Slots != nil {
 		e.Slots = append([]int(nil), e.Slots...)
+	}
+	if e.Runs != nil {
+		e.Runs = append([]string(nil), e.Runs...)
 	}
 	return e
 }

@@ -32,6 +32,7 @@ type SlotState struct {
 	Stage         Stage      `json:"stage,omitempty"`
 	StartedAt     *time.Time `json:"started_at,omitempty"`
 	StageSince    *time.Time `json:"stage_since,omitempty"`
+	PausedBy      string     `json:"paused_by,omitempty"`
 }
 
 type WaitingPR struct {
@@ -44,17 +45,19 @@ type WaitingPR struct {
 }
 
 type FactoryState struct {
-	SchemaVersion int           `json:"schema_version"`
-	Repository    string        `json:"repository"`
-	PID           int           `json:"pid"`
-	StartedAt     time.Time     `json:"started_at"`
-	HeartbeatAt   time.Time     `json:"heartbeat_at"`
-	Status        ProcessStatus `json:"status"`
-	Slots         int           `json:"slots"`
-	BusySlots     int           `json:"busy_slots"`
-	SlotActivity  []SlotState   `json:"slot_activity"`
-	Waiting       []WaitingPR   `json:"waiting,omitempty"`
-	DashboardAddr string        `json:"dashboard_addr,omitempty"`
+	SchemaVersion int                    `json:"schema_version"`
+	Repository    string                 `json:"repository"`
+	PID           int                    `json:"pid"`
+	StartedAt     time.Time              `json:"started_at"`
+	HeartbeatAt   time.Time              `json:"heartbeat_at"`
+	UpdatedAt     *time.Time             `json:"updated_at,omitempty"`
+	Status        ProcessStatus          `json:"status"`
+	Slots         int                    `json:"slots"`
+	BusySlots     int                    `json:"busy_slots"`
+	SlotActivity  []SlotState            `json:"slot_activity"`
+	Waiting       []WaitingPR            `json:"waiting,omitempty"`
+	Providers     []ProviderAvailability `json:"providers,omitempty"`
+	DashboardAddr string                 `json:"dashboard_addr,omitempty"`
 }
 
 func (s *Store) StatePath() string { return filepath.Join(s.dir, StateFileName) }
@@ -76,6 +79,23 @@ func buildState(info FactoryState, snap *Snapshot, stageSince map[string]time.Ti
 	st.SchemaVersion = StateSchemaVersion
 	if st.Slots < 0 {
 		st.Slots = 0
+	}
+	if !snap.UpdatedAt.IsZero() {
+		st.UpdatedAt = utcPtr(&snap.UpdatedAt)
+	}
+	if len(snap.Availability) > 0 {
+		st.Providers = cloneAvailability(snap.Availability)
+	}
+	pausedBy := map[int]string{}
+	for _, a := range snap.Availability {
+		if a.Status != ProviderPaused && a.Status != ProviderProbing {
+			continue
+		}
+		for _, slot := range a.Slots {
+			if _, seen := pausedBy[slot]; !seen {
+				pausedBy[slot] = a.Provider
+			}
+		}
 	}
 	bySlot := map[int]SlotState{}
 	maxSlot := st.Slots
@@ -100,6 +120,7 @@ func buildState(info FactoryState, snap *Snapshot, stageSince map[string]time.Ti
 			ArchiveChange: r.ArchiveChange,
 			Provider:      lastProvider(r.Steps),
 			Stage:         r.Stage,
+			PausedBy:      pausedBy[slot],
 		}
 		if !r.StartedAt.IsZero() {
 			started := r.StartedAt.UTC()
