@@ -3,6 +3,7 @@ package dashboard
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -298,17 +299,15 @@ func TestSummaryAndPauseStylesUseComponentClasses(t *testing.T) {
 	panel := pageAsset(t, "factory-panel.css")
 	for _, rule := range []string{
 		".stats{", ".stat-value.unknown,.stat-value.nodata{", ".stat-sub.partial{", ".distribution{", ".distribution-head{",
-		".runbar>span{background:currentColor;flex:1 1 0", ".legend>span{", ".pauses{", ".pause>.pause-note{grid-column:1/-1",
+		".runbar>span{background:currentColor;flex-basis:0", ".legend>span{", ".pauses{", ".pause>.pause-note{grid-column:1/-1",
 		".pause-provider{", ".pause .chip{", ".provider-list{", ".provider-list li{", ".empty{",
 	} {
 		if !strings.Contains(panel, rule) {
 			t.Errorf("factory-panel.css missing %q", rule)
 		}
 	}
-	for share := 1; share <= distributionShares; share++ {
-		if rule := fmt.Sprintf(".share-%d{flex-grow:%d}", share, share); !strings.Contains(panel, rule) {
-			t.Errorf("factory-panel.css missing %q", rule)
-		}
+	for _, problem := range runbarShareProblems(panel) {
+		t.Errorf("factory-panel.css: %s", problem)
 	}
 	states := []string{"available", "recovered", "paused", "probing", "unknown"}
 	for _, o := range newDistribution(store.TaskCounts{Total: 1, Unknown: 1}, 0).Outcomes {
@@ -332,5 +331,64 @@ func TestSummaryAndPauseStylesUseComponentClasses(t *testing.T) {
 	}
 	if odd := newPause(providerEntry{Provider: "p", Status: "mystery"}); odd.Glyph != "?" || odd.ReasonLabel != "Cause unknown" {
 		t.Errorf("unexpected status = %+v, want the unknown glyph and cause", odd)
+	}
+}
+
+var cssRule = regexp.MustCompile(`([^{}]+)\{([^{}]*)\}`)
+
+var runbarShareSelector = regexp.MustCompile(`^\.runbar>\.share-(\d+)$`)
+
+func runbarShareProblems(css string) []string {
+	var problems []string
+	shares := map[int]bool{}
+	for _, rule := range cssRule.FindAllStringSubmatch(css, -1) {
+		declarations := rule[2]
+		for _, selector := range strings.Split(rule[1], ",") {
+			selector = strings.TrimSpace(selector)
+			if selector == ".runbar>span" && (strings.Contains(declarations, "flex:") || strings.Contains(declarations, "flex-grow:")) {
+				problems = append(problems, fmt.Sprintf("%s{%s} sets flex-grow and overrides the share classes", selector, declarations))
+			}
+			if !strings.Contains(selector, "share-") {
+				continue
+			}
+			match := runbarShareSelector.FindStringSubmatch(selector)
+			if match == nil {
+				problems = append(problems, fmt.Sprintf("%s is weaker than .runbar>span; use .runbar>.share-N", selector))
+				continue
+			}
+			share, err := strconv.Atoi(match[1])
+			if err != nil || declarations != fmt.Sprintf("flex-grow:%d", share) {
+				problems = append(problems, fmt.Sprintf("%s{%s} must only set flex-grow:%s", selector, declarations, match[1]))
+				continue
+			}
+			shares[share] = true
+		}
+	}
+	for share := 1; share <= distributionShares; share++ {
+		if !shares[share] {
+			problems = append(problems, fmt.Sprintf("missing .runbar>.share-%d{flex-grow:%d}", share, share))
+		}
+	}
+	return problems
+}
+
+func TestRunbarShareCheckRejectsEqualWidthSegments(t *testing.T) {
+	var rules []string
+	for share := 1; share <= distributionShares; share++ {
+		rules = append(rules, fmt.Sprintf(".runbar>.share-%d{flex-grow:%d}", share, share))
+	}
+	shares := strings.Join(rules, "")
+	for name, css := range map[string]string{
+		"base flex shorthand":   ".runbar>span{background:currentColor;flex:1 1 0;min-width:2px}" + shares,
+		"base flex-grow":        ".runbar>span{flex-grow:1;flex-basis:0}" + shares,
+		"weak share selector":   ".runbar>span{flex-basis:0}" + strings.ReplaceAll(shares, ".runbar>.share-", ".share-"),
+		"missing share classes": ".runbar>span{flex-basis:0}",
+	} {
+		if len(runbarShareProblems(css)) == 0 {
+			t.Errorf("%s: the check accepted a bar with equal-width segments", name)
+		}
+	}
+	if problems := runbarShareProblems(".runbar>span{flex-basis:0}" + shares); len(problems) != 0 {
+		t.Errorf("proportional bar rejected: %v", problems)
 	}
 }

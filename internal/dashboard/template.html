@@ -112,6 +112,7 @@
 {{else}}<p class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</p>
 {{end}}{{end}}
 {{define "steps"}}{{.}} {{if eq . 1}}step{{else}}steps{{end}}{{end}}
+{{define "prs"}}{{.}} {{if eq . 1}}PR{{else}}PRs{{end}}{{end}}
 {{define "stat"}}<div class="stat"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}">{{.Value}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Coverage}}{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}{{else}}{{template "steps" .Steps}}{{end}}</span></div>
 {{end}}
 {{define "distribution"}}<div class="distribution" id="task-counts" data-total="{{.Total}}"><div class="distribution-head"><span class="label">Task outcomes</span><span class="stat-sub">One entry per task. Retries add physical runs, not tasks.</span></div>{{if .Total}}<div class="runbar" aria-hidden="true">{{range .Outcomes}}{{if .Count}}<span class="is-{{.Outcome}} share-{{.Share}}"></span>{{end}}{{end}}</div><div class="legend">{{range .Outcomes}}<span data-outcome="{{.Outcome}}" data-count="{{.Count}}"><span class="is-{{.Outcome}}" aria-hidden="true">{{.Glyph}}</span>{{.Count}} {{.Outcome}}</span>{{end}}</div>{{else}}<p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p>{{end}}</div>
@@ -119,7 +120,7 @@
 {{define "summary"}}<section id="summary">
 <h2>Summary</h2>
 <div class="stats">
-<div class="stat"><span class="label">Active slots</span><span class="stat-value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</span><span class="stat-sub">{{len .WaitingPRs}} PRs waiting for merge</span></div>
+<div class="stat"><span class="label">Active slots</span><span class="stat-value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</span><span class="stat-sub">{{template "prs" (len .WaitingPRs)}} waiting for merge</span></div>
 <div class="stat" id="task-total"><span class="label">Tasks</span><span class="stat-value">{{.Outcomes.Total}}</span><span class="stat-sub">{{.Outcomes.Finished}} finished · {{.Outcomes.Open}} open</span></div>
 <div class="stat" id="run-counts"><span class="label">Physical runs</span><span class="stat-value">{{.Runs.Total}}</span><span class="stat-sub">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</span></div>
 <div class="stat" id="release-counts"><span class="label">Release versions</span>{{if .Releases.Measured}}<span class="stat-value">{{.Releases.Counts.Published}} published</span><span class="stat-sub">{{.Releases.Counts.Failed}} failed · {{.Releases.Counts.InProgress}} in progress · {{.Releases.Counts.Unknown}} unresolved · {{.Releases.Counts.Recovered}} recovered{{if eq .Releases.State "stale"}} · <span class="partial">stale</span>{{end}}</span>{{else}}<span class="stat-value unknown">unknown</span><span class="stat-sub">Release data unavailable</span>{{end}}</div>
