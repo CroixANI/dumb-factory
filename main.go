@@ -273,7 +273,7 @@ func run() int {
 	if !*onceFlag {
 		p.Resume = resumeOptions(ownership, d, logger)
 	}
-	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo)
+	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo, cfg.HumanReviewLogins)
 	idle := []func(context.Context) factory.IdleResult{
 		func(ctx context.Context) factory.IdleResult { return idleResult(d.ReconcileIdle(ctx)) },
 	}
@@ -435,12 +435,17 @@ func (t *telemetry) recorder() *delivery.Telemetry {
 	return t.rec
 }
 
-func (t *telemetry) outcomeSettler(repo string) func(context.Context) {
+func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string) func(context.Context) {
 	if t == nil {
 		return nil
 	}
-	o := delivery.NewOutcomeReconciler(repo, t.w, github.FetchPRSnapshot, nil, t.logger)
-	return func(ctx context.Context) { o.Reconcile(ctx) }
+	budget := delivery.NewRequestBudget(0, 0)
+	o := delivery.NewOutcomeReconciler(repo, t.w, github.FetchPRSnapshot, nil, t.logger).ShareBudget(budget)
+	reviews := delivery.NewReviewCollector(repo, humanReviewLogins, t.w, github.FetchPRReviews, budget, nil, t.logger)
+	return func(ctx context.Context) {
+		o.Reconcile(ctx)
+		reviews.Collect(ctx)
+	}
 }
 
 func (t *telemetry) close(timeout time.Duration) *store.Writer {

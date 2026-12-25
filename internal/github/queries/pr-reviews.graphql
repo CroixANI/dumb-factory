@@ -1,0 +1,15 @@
+query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
+  viewer{login}
+  rateLimit{remaining resetAt}
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      number url headRefOid
+      repository{nameWithOwner}
+      reviews(first:100,after:$endCursor){
+        totalCount
+        pageInfo{hasNextPage endCursor}
+        nodes{databaseId state submittedAt commit{oid} author{__typename login}}
+      }
+    }
+  }
+}

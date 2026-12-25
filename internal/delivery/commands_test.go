@@ -50,6 +50,22 @@ func runDeliveryCommand(c testcmd.Command) int {
 			return 1
 		}
 		fmt.Print(env("OUTCOME_PR_" + c.Arg(2)))
+	case "reviews-gh":
+		number := ""
+		for _, a := range c.Args {
+			if v, ok := strings.CutPrefix(a, "number="); ok {
+				number = v
+			}
+		}
+		testcmd.Append(env("REVIEWS_CALLS"), number+"\n")
+		if testcmd.Exists(env("REVIEWS_FAIL")) {
+			fmt.Fprintln(os.Stderr, "gh: API rate limit exceeded for user ID 1")
+			return 1
+		}
+		if c.Arg(0)+" "+c.Arg(1) != "api graphql" || env("REVIEWS_PR_"+number) == "" {
+			return 1
+		}
+		fmt.Print(env("REVIEWS_PR_" + number))
 	case "approving-reviewer":
 		c.Input()
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)

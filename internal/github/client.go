@@ -82,6 +82,10 @@ func FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSnapshot, error
 	return NewClient(nil).FetchPRSnapshot(ctx, repo, prURL)
 }
 
+func FetchPRReviews(ctx context.Context, repo string, number int) (PRReviews, error) {
+	return NewClient(nil).FetchPRReviews(ctx, repo, number)
+}
+
 func DraftPR(ctx context.Context, repo, prURL string) error {
 	return NewClient(nil).DraftPR(ctx, repo, prURL)
 }

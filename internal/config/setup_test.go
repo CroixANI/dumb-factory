@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -90,11 +91,11 @@ func TestRunSetupCompleteInput(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "config.json")
 			got, err := runSetup(path, strings.NewReader(tc.input))
-			if err != nil || got == nil || *got != tc.want {
+			if err != nil || got == nil || !reflect.DeepEqual(*got, tc.want) {
 				t.Fatalf("runSetup = (%+v, %v), want %+v", got, err, tc.want)
 			}
 			saved, err := Load(path)
-			if err != nil || saved == nil || *saved != tc.want {
+			if err != nil || saved == nil || !reflect.DeepEqual(*saved, tc.want) {
 				t.Fatalf("Load = (%+v, %v), want %+v", saved, err, tc.want)
 			}
 		})

@@ -34,7 +34,9 @@ func classifyAPIError(err error) error {
 func apiErrorKind(msg string) error {
 	switch {
 	case strings.Contains(msg, "(http 429)"),
-		strings.Contains(msg, "(http 403)") && strings.Contains(msg, "rate limit"):
+		strings.Contains(msg, "(http 403)") && strings.Contains(msg, "rate limit"),
+		strings.Contains(msg, "api rate limit exceeded"),
+		strings.Contains(msg, "secondary rate limit"):
 		return ErrRateLimited
 	case strings.Contains(msg, "(http 401)"), strings.Contains(msg, "(http 403)"):
 		return ErrForbidden
