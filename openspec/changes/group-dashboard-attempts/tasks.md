@@ -9,7 +9,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 ## 1. Identity and recovery
 
 - [x] 1.1 Blocked by release-slots-for-ready-prs task 3.4 (0.0.9 integration). Extend schema v1 summaries and snapshot cloning with cycle, milestone, occurrence, execution and ordering fields. Test legacy reads, older reader compatibility and immutable copies.
-- [ ] 1.2 Blocked by 1.1. Assign and restore cycle and occurrence identities in issue and archive tracing. Test restart, resume, Ready handoff, reopening, empty and changed archive sets, PR reuse, remaining work after merge, distinct legacy PRs sharing a branch, repair linkage and review rounds.
+- [x] 1.2 Blocked by 1.1. Assign and restore cycle and occurrence identities in issue and archive tracing. Test restart, resume, Ready handoff, reopening, empty and changed archive sets, PR reuse, remaining work after merge, distinct legacy PRs sharing a branch, repair linkage and review rounds.
 - [ ] 1.3 Blocked by 1.2. Emit typed merge and revalidated no-work evidence from delivery and release reconciliation. Reduce cycle outcomes and grouped history in the writer before limits. Test verified merges, revalidated no-work archives, intermediate resume and repair success, legacy inference, missing targets, duplicate updates, repeated successes, stale failures and UTC boundaries.
 - [ ] 1.4 Blocked by 1.3. Reconcile unresolved issue and archive PRs at startup and on throttled refresh through the writer. Test offline merge versus no-work, closure without merge, stale responses, repeated reads and GitHub failures.
 

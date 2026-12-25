@@ -389,6 +389,7 @@ func (l archiveCoderLoop) run(ctx context.Context, changes []string) (archiveCod
 		if prompt, err = l.build(plan.Changes); err != nil {
 			return archiveCoderResult{}, err
 		}
+		traceFrom(ctx).archiveChanges(plan.Changes)
 		resumed = resumed || interrupted
 		attemptPrompt = prompt
 		if resumed {
