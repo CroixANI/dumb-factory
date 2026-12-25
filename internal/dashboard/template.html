@@ -84,6 +84,17 @@
 {{end}}</div>
 </div>
 </details>{{end}}
+{{define "source"}}<span class="coverage-{{.State}}">{{.State}}</span>{{if .Reason}} ({{.Reason}}){{end}}, checked {{template "time" .Checked}}, last complete {{template "time" .Complete}}{{end}}
+{{define "publications"}}<div class="scroll"><table class="publications"><tr><th>Workflow run</th><th>Attempt</th><th>Event</th><th>Title</th><th>Outcome</th><th>Started</th><th>Updated</th></tr>
+{{range .}}<tr class="publication" data-run="{{.RunID}}" data-attempt="{{.Attempt}}"><td>{{if .URL}}<a href="{{.URL}}">{{.RunID}}</a>{{else}}{{.RunID}}{{end}}</td><td>{{.Attempt}}</td><td>{{.Event}}</td><td>{{.Title}}</td><td class="status-{{.Outcome}}">{{.Outcome}}</td><td>{{template "time" .Started}}</td><td>{{template "time" .Updated}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">No publication attempt observed.</td></tr>{{end}}</table></div>{{end}}
+{{define "release"}}<details class="release" data-key="{{.Key}}" data-tag="{{.Tag}}">
+<summary><strong>{{.Tag}}</strong> <span class="status-{{.State}}">{{.Label}}</span>{{if .Recovered}} <span class="runs">recovered</span>{{end}}{{if .Prerelease}} <span class="cov">prerelease</span>{{end}}{{if .Draft}} <span class="cov">draft</span>{{end}} · {{len .Attempts}} attempts{{if .FailedAttempts}} · <span class="status-failed">{{.FailedAttempts}} failed</span>{{end}}{{if .Published.ISO}} · published {{template "time" .Published}}{{end}}{{if .URL}} · <a href="{{.URL}}">release page</a>{{end}}</summary>
+<div class="detail">
+<p class="cov">Latest activity {{template "time" .Latest}}</p>
+{{template "publications" .Attempts}}
+</div>
+</details>{{end}}
 
 <header>
 <h1>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</h1>
@@ -97,6 +108,7 @@
 <div class="card"><div class="label">Active slots</div><div class="value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</div></div>
 <div class="card" id="task-counts"><div class="label">Tasks</div><div class="value">{{.Tasks.Counts.Total}}</div><div class="cov">{{.Tasks.Counts.Succeeded}} succeeded · {{.Tasks.Counts.Failed}} failed · {{.Tasks.Counts.Escalated}} escalated · {{.Tasks.Counts.Interrupted}} interrupted · {{.Tasks.Counts.Waiting}} waiting · {{.Tasks.Counts.Running}} running{{if .Tasks.Counts.Unknown}} · {{.Tasks.Counts.Unknown}} unknown{{end}}</div></div>
 <div class="card" id="run-counts"><div class="label">Physical runs</div><div class="value">{{.Runs.Total}}</div><div class="cov">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</div></div>
+<div class="card" id="release-counts"><div class="label">Release versions</div>{{if .Releases.Measured}}<div class="value">{{.Releases.Counts.Published}} published</div><div class="cov">{{.Releases.Counts.Failed}} failed · {{.Releases.Counts.InProgress}} in progress · {{.Releases.Counts.Unknown}} unresolved · {{.Releases.Counts.Recovered}} recovered{{if eq .Releases.State "stale"}} · <span class="partial">stale</span>{{end}}</div>{{else}}<div class="value"><span class="unknown">unknown</span></div><div class="cov">Release data unavailable</div>{{end}}</div>
 <div class="card"><div class="label">Cost (USD)</div><div class="value">{{template "metric" .Total.Cost}}</div></div>
 <div class="card"><div class="label">Input tokens</div><div class="value">{{template "metric" .Total.Input}}</div></div>
 <div class="card"><div class="label">Output tokens</div><div class="value">{{template "metric" .Total.Output}}</div></div>
@@ -153,6 +165,26 @@
 {{else}}<p class="muted">No finished tasks.</p>
 {{end}}</div>
 </section>
+
+<section id="releases" data-state="{{.Releases.State}}">
+<h2>Release outcomes</h2>
+{{with .Releases}}{{if eq .State "unavailable"}}<p class="release-notice" id="release-state">Release data unavailable. GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</p>
+{{else if eq .State "stale"}}<p class="release-notice" id="release-state">Stale release data. The last GitHub check at {{template "time" .Observed}} failed; showing data last read completely at {{template "time" .LastComplete}}.</p>
+{{else}}<p class="cov" id="release-state">Observed at {{template "time" .Observed}}.</p>
+{{end}}<p class="cov">Releases: {{template "source" .Releases}} · Publication attempts: {{template "source" .Attempts}}{{if .HistoryStart.ISO}} · attempt history from {{template "time" .HistoryStart}}{{end}}{{if .Expired}} · {{.Expired}} attempts expired{{end}}{{if eq .Assignment "partial"}} · {{.Counts.Unassigned}} attempts not assigned to a version{{end}}{{if .Counts.Ignored}} · {{.Counts.Ignored}} skipped{{end}}</p>
+{{if .Measured}}<p class="muted">{{.Counts.Versions}} versions: {{.Counts.Published}} published ({{.Counts.Recovered}} recovered after a failed attempt) · {{.Counts.Failed}} failed · {{.Counts.InProgress}} in progress · {{.Counts.Unknown}} unresolved · {{.Counts.Attempts}} attempts, {{.Counts.FailedAttempts}} failed. Release versions are counted separately from tasks. Showing {{len .Versions}} of {{.Counts.Versions}}.</p>
+{{end}}<div class="releases">
+{{range .Versions}}{{template "release" .}}
+{{else}}<p class="muted">No release versions observed.</p>
+{{end}}</div>
+{{if .Unassigned}}<details class="release" data-key="release-unassigned">
+<summary>Attempts not assigned to a version · {{len .Unassigned}} of {{.Counts.Unassigned}}</summary>
+<div class="detail">
+<p class="cov">These attempts lack a structured title or tag that names their version.</p>
+{{template "publications" .Unassigned}}
+</div>
+</details>
+{{end}}{{end}}</section>
 
 <section id="usage">
 <h2>Usage by provider</h2>

@@ -55,6 +55,7 @@ type Status struct {
 	Recent      []store.RunSummary    `json:"recent"`
 	Aggregates  store.Aggregates      `json:"aggregates"`
 	Tasks       store.TaskSummary     `json:"tasks"`
+	Releases    ReleaseStatus         `json:"releases"`
 	Telemetry   store.TelemetryHealth `json:"telemetry"`
 	Providers   []ProviderStatus      `json:"providers"`
 }
@@ -167,10 +168,12 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		Waiting:    []store.RunSummary{},
 		Recent:     []store.RunSummary{},
 		Tasks:      statusTasks(store.TaskSummary{}, in.HistoryLimit),
+		Releases:   statusReleases(nil, in.HistoryLimit),
 		Providers:  []ProviderStatus{},
 	}
 	if snap := in.Snapshot; snap != nil {
 		st.Tasks = statusTasks(snap.Tasks, in.HistoryLimit)
+		st.Releases = statusReleases(snap.Releases, in.HistoryLimit)
 		st.GeneratedAt = timePtr(snap.GeneratedAt)
 		st.Active = append(st.Active, snap.Active...)
 		st.Waiting = append(st.Waiting, snap.Waiting...)

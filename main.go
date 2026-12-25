@@ -273,7 +273,7 @@ func run() int {
 	if !*onceFlag {
 		p.Resume = resumeOptions(ownership, d, logger)
 	}
-	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo, cfg.HumanReviewLogins)
+	p.SettleOutcomes = tele.outcomeSettler(cfg.Repo, cfg.HumanReviewLogins, tele.publicationCollector(owner, repo))
 	idle := []func(context.Context) factory.IdleResult{
 		func(ctx context.Context) factory.IdleResult { return idleResult(d.ReconcileIdle(ctx)) },
 	}
@@ -435,7 +435,7 @@ func (t *telemetry) recorder() *delivery.Telemetry {
 	return t.rec
 }
 
-func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string) func(context.Context) {
+func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string, publications *release.PublicationCollector) func(context.Context) {
 	if t == nil {
 		return nil
 	}
@@ -445,6 +445,23 @@ func (t *telemetry) outcomeSettler(repo string, humanReviewLogins []string) func
 	return func(ctx context.Context) {
 		o.Reconcile(ctx)
 		reviews.Collect(ctx)
+		refreshPublications(ctx, publications, t.logger)
+	}
+}
+
+func (t *telemetry) publicationCollector(owner, repo string) *release.PublicationCollector {
+	if t == nil {
+		return nil
+	}
+	return release.NewPublicationCollector(release.PublicationOptions{Owner: owner, Repo: repo, Cache: t.w})
+}
+
+func refreshPublications(ctx context.Context, c *release.PublicationCollector, logger *slog.Logger) {
+	if c == nil {
+		return
+	}
+	if _, err := c.Refresh(ctx); err != nil && ctx.Err() == nil {
+		logger.Debug("release outcome refresh incomplete", "err", err)
 	}
 }
 

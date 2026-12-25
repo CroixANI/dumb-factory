@@ -206,7 +206,7 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		gh.Draft = false
 		gh.Timeline = append(gh.Timeline, resumeE2EEvent("RE_ready", "ReadyForReviewEvent", "", time.Now().UTC().Truncate(time.Second)))
 	default:
-		kind = "unexpected"
+		kind, response = releaseE2EResponse(args)
 	}
 	appendResumeE2E(t, filepath.Join(dir, "gh-operations"), kind+"\n")
 	switch kind {
@@ -223,6 +223,16 @@ func (gh *resumeE2EGitHub) run(t *testing.T, dir, head string, args []string) an
 		t.Fatalf("unexpected gh arguments: %q", args)
 	}
 	return response
+}
+
+func releaseE2EResponse(args []string) (string, any) {
+	switch {
+	case slices.Equal(args, []string{"api", "repos/o/r/releases?per_page=100&page=1"}):
+		return "releases", []e2eJSON{}
+	case slices.Equal(args, []string{"api", "repos/o/r/actions/workflows/release.yml/runs?per_page=100&page=1"}):
+		return "publication-runs", e2eJSON{"total_count": 0, "workflow_runs": []e2eJSON{}}
+	}
+	return "unexpected", nil
 }
 
 var resumeE2EClosingIDs = regexp.MustCompile(`nodes\(ids: \[(.*?)\]\)`)
