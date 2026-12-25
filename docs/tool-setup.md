@@ -373,4 +373,6 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 - **`403 Resource not accessible by personal access token` on `gh issue list`**: add `Issues: Read and write` to your GitHub PAT.
 - **`read skill file ...: no such file or directory`**: check `workflow_skill` in `config.json` matches the repo path (e.g. `.agents/skills/implement-issue/SKILL.md`) and that `dumb-factory` is launched inside the target git repository.
 - **`no workable open issues`**: run with `--debug` to see why each open issue was skipped (`type:feature`, missing `issue_label`, or `Blocked by #NNN`).
+- **`returned several results, the last one was accepted`**: Claude finished background work after its first answer and answered again. This is informational. The transcript contains every result.
+- **`returned several results and none was accepted`**: one of the results failed, a turn stayed unfinished, or a result did not belong to the run. The run error names the reason, or the provider pauses if the failure was a usage limit.
 - For a headless coder timeout or failure, inspect the transcript at `log_file`. If a large task needs more time, raise `coder_timeout` and restart. For an ACP coder, check the attempt and failure phase in the [run history](operations.md#acp-coder-recovery-and-rollback).

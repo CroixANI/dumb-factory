@@ -90,6 +90,7 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 			"--json-schema", reviewJSONSchema,
 			"--allowedTools", ReadOnlyReviewerTools,
 			"--max-turns", "50",
+			"--settings", claudeSessionSettings,
 		}, r.Model, r.Effort)
 	case ProviderAntigravity:
 		inv.args = appendModelEffort([]string{
@@ -181,10 +182,9 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	}
 
 	res.LogFile = logPath
-	res.setMetrics(res.Metrics.orElse(run.streamMetrics))
-	if res.DurationMS == 0 {
-		res.DurationMS = run.elapsed.Milliseconds()
-	}
+	metrics, durationMS := run.measurements(res.Metrics, res.DurationMS)
+	res.setMetrics(metrics)
+	res.DurationMS = durationMS
 	return res, nil
 }
 

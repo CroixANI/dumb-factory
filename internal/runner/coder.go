@@ -209,10 +209,9 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		}
 	}
 	resp.LogFile = logPath
-	resp.setMetrics(resp.Metrics.orElse(run.streamMetrics))
-	if resp.DurationMS == 0 {
-		resp.DurationMS = run.elapsed.Milliseconds()
-	}
+	metrics, durationMS := run.measurements(resp.Metrics, resp.DurationMS)
+	resp.setMetrics(metrics)
+	resp.DurationMS = durationMS
 	return resp, nil
 }
 
@@ -249,6 +248,7 @@ func (s *SubprocessCoder) buildArgs() []string {
 		"--permission-mode", "acceptEdits",
 		"--allowedTools", allowedTools,
 		"--max-turns", "200",
+		"--settings", claudeSessionSettings,
 	}
 	if s.BeginEdits != nil || s.EditOnly {
 		args = append(args, "--disallowedTools", deniedEditTools)

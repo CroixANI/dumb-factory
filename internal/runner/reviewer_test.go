@@ -70,6 +70,7 @@ func TestReviewerBuildInvocationClaude(t *testing.T) {
 		{"--json-schema", reviewJSONSchema},
 		{"--allowedTools", ReadOnlyReviewerTools},
 		{"--max-turns", "50"},
+		{"--settings", claudeSessionSettings},
 		{"--model", "opus"},
 		{"--effort", "high"},
 	} {

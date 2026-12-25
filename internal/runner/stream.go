@@ -185,6 +185,49 @@ func envelopeMetrics(top map[string]json.RawMessage) Metrics {
 	return m
 }
 
+type resultTotals struct {
+	results    int
+	metrics    Metrics
+	durationMS int64
+}
+
+type resultTotaler interface {
+	resultTotals() resultTotals
+}
+
+func (t *resultTotals) add(env agentEnvelope) {
+	t.results++
+	t.durationMS += env.DurationMS
+	next := env.metrics
+	if t.results == 1 {
+		t.metrics = next
+		return
+	}
+	total := &t.metrics
+	if total.NumTurns != nil && next.NumTurns != nil {
+		turns := *total.NumTurns + *next.NumTurns
+		total.NumTurns = &turns
+	} else {
+		total.NumTurns = nil
+	}
+	for _, pair := range []struct{ total, next **int64 }{
+		{&total.InputTokens, &next.InputTokens},
+		{&total.OutputTokens, &next.OutputTokens},
+		{&total.CacheReadTokens, &next.CacheReadTokens},
+		{&total.CacheWriteTokens, &next.CacheWriteTokens},
+		{&total.ReasoningTokens, &next.ReasoningTokens},
+	} {
+		if *pair.total == nil || *pair.next == nil {
+			*pair.total = nil
+		} else {
+			*pair.total = addCount(*pair.total, *pair.next)
+		}
+	}
+	if next.CostUSD == nil || *next.CostUSD > 0 || total.CostUSD == nil {
+		total.CostUSD = next.CostUSD
+	}
+}
+
 func sanitizeProgressLabel(s string) string {
 	var sb strings.Builder
 	space := false
@@ -321,7 +364,12 @@ func missingResultErr(provider string, exceededLimit int) error {
 type claudeDecoder struct {
 	progress      *progressEmitter
 	payload       []byte
-	results       int
+	totals        resultTotals
+	sessionID     string
+	contradiction string
+	failed        bool
+	structured    bool
+	unfinished    bool
 	sawEvent      bool
 	exceededLimit int
 	ambiguous     bool
@@ -335,24 +383,32 @@ func (d *claudeDecoder) line(b []byte) {
 		Type    string          `json:"type"`
 		Subtype string          `json:"subtype"`
 		Message json.RawMessage `json:"message"`
+		Parent  json.RawMessage `json:"parent_tool_use_id"`
 	}
-	if json.Unmarshal(b, &ev) != nil || ev.Type == "" {
+	if json.Unmarshal(b, &ev) != nil {
+		d.unfinished = d.unfinished || b[0] == '{'
+		return
+	}
+	if ev.Type == "" {
 		return
 	}
 	d.sawEvent = true
 	switch ev.Type {
 	case "result":
-		d.results++
-		d.payload = append(d.payload[:0], b...)
+		d.terminalResult(b)
 	case "rate_limit_event":
 		if sig, ok := decodeClaudeRateLimit(b); ok {
 			d.rateLimit = sig
 		}
 	case "system":
 		if ev.Subtype == "init" {
+			d.unfinished = true
 			d.progress.emit("started", d.turn)
 		}
 	case "assistant":
+		if len(ev.Parent) == 0 || isJSONNull(ev.Parent) {
+			d.unfinished = true
+		}
 		var msg struct {
 			ID      string `json:"id"`
 			Content []struct {
@@ -380,6 +436,86 @@ func (d *claudeDecoder) line(b []byte) {
 	}
 }
 
+func (d *claudeDecoder) terminalResult(b []byte) {
+	var top map[string]json.RawMessage
+	_ = json.Unmarshal(b, &top)
+	var env agentEnvelope
+	envelopeErr := decodeEnvelope(top, &env)
+
+	first := d.totals.results == 0
+	if first {
+		d.sessionID = env.SessionID
+	}
+	switch {
+	case !resultInSequence(top["result_index"], d.totals.results):
+		d.contradict("a result is missing or out of order")
+	case first && !promptOrigin(top["origin"]):
+		d.contradict("the first result does not answer the factory prompt")
+	case !first && !followUpOrigin(top["origin"]):
+		d.contradict("a further result is not from a follow-up turn")
+	case !first && (env.SessionID == "" || env.SessionID != d.sessionID):
+		d.contradict("a further result is not from the same session")
+	}
+	d.totals.add(env)
+	d.unfinished = false
+	failed := envelopeErr != nil || env.IsError || hasErrorPrefix(env.Subtype)
+	if failed || !d.failed {
+		d.payload = append(d.payload[:0], b...)
+	}
+	d.failed = d.failed || failed
+	d.structured = len(env.StructuredOutput) > 0 && !isJSONNull(env.StructuredOutput)
+	if !d.failed && env.NumTurns > 0 {
+		d.rateLimit = quotaSignal{}
+	}
+}
+
+func (d *claudeDecoder) contradict(reason string) {
+	if d.contradiction == "" {
+		d.contradiction = reason
+	}
+}
+
+func resultInSequence(raw json.RawMessage, position int) bool {
+	if len(raw) == 0 || isJSONNull(raw) {
+		return true
+	}
+	index := optionalCount(raw)
+	return index != nil && *index == int64(position)
+}
+
+type resultOrigin struct {
+	Kind         string          `json:"kind"`
+	Subkind      json.RawMessage `json:"subkind"`
+	SenderTaskID string          `json:"senderTaskId"`
+	FromSession  json.RawMessage `json:"fromSession"`
+	PeerPID      json.RawMessage `json:"verifiedPeerPid"`
+}
+
+func promptOrigin(raw json.RawMessage) bool {
+	if len(raw) == 0 || isJSONNull(raw) {
+		return true
+	}
+	var origin resultOrigin
+	return json.Unmarshal(raw, &origin) == nil && origin.Kind == "human"
+}
+
+func followUpOrigin(raw json.RawMessage) bool {
+	var origin resultOrigin
+	if len(raw) == 0 || json.Unmarshal(raw, &origin) != nil {
+		return false
+	}
+	switch origin.Kind {
+	case "task-notification":
+		return origin.Subkind == nil
+	case "auto-continuation":
+		return true
+	case "peer":
+		return origin.SenderTaskID != "" && origin.FromSession == nil && origin.PeerPID == nil
+	default:
+		return false
+	}
+}
+
 func (*claudeDecoder) discriminator() string { return "type" }
 
 func (d *claudeDecoder) oversized(limit int, record *oversizedRecord) {
@@ -387,15 +523,24 @@ func (d *claudeDecoder) oversized(limit int, record *oversizedRecord) {
 	if !record.plainText && !record.progress() {
 		d.ambiguous = true
 	}
+	if record.kind == "assistant" {
+		d.unfinished = true
+	}
 }
 
 func (d *claudeDecoder) result() ([]byte, bool, error) {
 	switch {
-	case d.results > 1:
-		return nil, false, fmt.Errorf("contradictory claude stream: %d terminal results", d.results)
-	case d.ambiguous && d.results != 0:
+	case d.ambiguous && d.totals.results > 0:
 		return nil, false, fmt.Errorf("ambiguous claude terminal result: %w", errOutputTooLarge)
-	case d.results == 1:
+	case d.failed:
+		return d.payload, false, nil
+	case d.unfinished && d.totals.results > 0:
+		return nil, false, fmt.Errorf("claude started another turn after result %d: %w", d.totals.results, errNoTerminalResult)
+	case d.contradiction != "":
+		return nil, false, fmt.Errorf("contradictory claude stream with %d terminal results: %s", d.totals.results, d.contradiction)
+	case d.totals.results > 1 && !d.structured:
+		return nil, false, fmt.Errorf("the last of %d claude terminal results has no structured output", d.totals.results)
+	case d.totals.results > 0:
 		return d.payload, false, nil
 	case !d.sawEvent && d.exceededLimit == 0:
 		return nil, true, nil
@@ -407,6 +552,8 @@ func (d *claudeDecoder) result() ([]byte, bool, error) {
 func (d *claudeDecoder) metrics() Metrics { return Metrics{} }
 
 func (d *claudeDecoder) quotaSignal() quotaSignal { return d.rateLimit }
+
+func (d *claudeDecoder) resultTotals() resultTotals { return d.totals }
 
 type codexDecoder struct {
 	progress *progressEmitter

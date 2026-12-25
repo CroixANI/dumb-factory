@@ -91,7 +91,7 @@ func TestCoderBuildInvocationClaude(t *testing.T) {
 	want := []string{
 		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", coderJSONSchema,
 		"--permission-mode", "acceptEdits", "--allowedTools", DefaultAllowedTools,
-		"--max-turns", "200", "--model", "opus", "--effort", "high",
+		"--max-turns", "200", "--settings", claudeSessionSettings, "--model", "opus", "--effort", "high",
 	}
 	if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args = %v\nwant   %v", inv.args, want)

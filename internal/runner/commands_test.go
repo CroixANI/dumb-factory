@@ -112,6 +112,9 @@ func runFixture(c testcmd.Command) int {
 	case "claude-stream":
 		testcmd.Write("args", strings.Join(c.Args, "\n")+"\n")
 		fmt.Print(c.Data[0])
+	case "claude-stream-failed":
+		fmt.Print(c.Data[0])
+		return 1
 	case "cancel-drain":
 		fmt.Println(`{"type":"system","subtype":"init"}`)
 		retainPipes(c)
