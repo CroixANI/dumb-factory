@@ -200,7 +200,7 @@ The host accepts one validated `submit_review` after verified tool completion, `
 
 ### Streaming progress and usage metrics
 
-The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Headless Claude and Antigravity read a terminal result from their stream and can parse supported legacy JSON on non-stream runs. Codex reads progress and usage from stdout and takes the structured result from its output file. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
+The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Headless Claude and Antigravity read a terminal result from their stream and can parse supported legacy JSON on non-stream runs. A Claude run can return several results when background work finishes after an answer and starts another turn. The last result decides, and an earlier one never replaces a failed or unfinished later turn. Token and turn counts are summed, while cost is already a running total. Repeated results without a follow-up origin fail the run. Codex reads progress and usage from stdout and takes the structured result from its output file. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
 
 ### Draft PR Review/Fix Loop
 

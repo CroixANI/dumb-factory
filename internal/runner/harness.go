@@ -80,6 +80,7 @@ type harnessRun struct {
 	outputErr       error
 	outputFile      []byte
 	streamMetrics   Metrics
+	totals          resultTotals
 	quota           quotaSignal
 	runErr          error
 	drainIncomplete bool
@@ -121,6 +122,16 @@ func parseHarnessOutput[T any](run *harnessRun, fn func([]byte) (T, error)) (T, 
 		return zero, run.outputErr
 	}
 	return fn(run.output)
+}
+
+func (r *harnessRun) measurements(metrics Metrics, durationMS int64) (Metrics, int64) {
+	if r.totals.results > 1 {
+		metrics, durationMS = r.totals.metrics, r.totals.durationMS
+	}
+	if durationMS == 0 {
+		durationMS = r.elapsed.Milliseconds()
+	}
+	return metrics.orElse(r.streamMetrics), durationMS
 }
 
 func (r *harnessRun) finish(parseErr error) string {
@@ -246,6 +257,13 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	res.streamMetrics = dec.metrics()
 	if qs, ok := dec.(quotaSignaler); ok {
 		res.quota = qs.quotaSignal()
+	}
+	if rt, ok := dec.(resultTotaler); ok {
+		res.totals = rt.resultTotals()
+	}
+	if res.totals.results > 1 {
+		logger.Info(role+" returned several results, only the last one counts",
+			"provider", inv.provider, "label", label, "results", res.totals.results)
 	}
 	if inv.outPath != "" {
 		res.selectOutputFile(inv.outPath, dec, limits.output)
