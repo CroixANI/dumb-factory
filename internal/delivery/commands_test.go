@@ -81,6 +81,10 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return repairAgent(c)
 	case "quota-recovery":
 		return quotaAgent(c)
+	case "failed-agent":
+		c.Input()
+		fmt.Print(c.Data[0])
+		return 1
 	case "conflicting-verdict":
 		c.Input()
 		fmt.Printf(`{"type":"result","structured_output":{"verdict":"request_changes","summary":"%s","comments":[]}}`+"\n", strings.Repeat(" ", (1<<24)-7)+"changes")

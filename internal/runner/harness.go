@@ -148,6 +148,30 @@ func (r *harnessRun) measurements(metrics Metrics, durationMS int64) (Metrics, i
 	return metrics.orElse(r.streamMetrics), durationMS
 }
 
+func (r *harnessRun) reportedMeasurements() (Metrics, int64) {
+	if r.totals.results > 0 {
+		return r.measurements(r.totals.metrics, r.totals.durationMS)
+	}
+	return r.measurements(outputEnvelopeMeasurements(r.output))
+}
+
+func outputEnvelopeMeasurements(raw []byte) (Metrics, int64) {
+	trimmed := bytes.TrimSpace(raw)
+	idx := bytes.IndexByte(trimmed, '{')
+	if idx < 0 {
+		return Metrics{}, 0
+	}
+	var top map[string]json.RawMessage
+	if json.NewDecoder(bytes.NewReader(trimmed[idx:])).Decode(&top) != nil {
+		return Metrics{}, 0
+	}
+	var durationMS int64
+	if d := optionalCount(top["duration_ms"]); d != nil {
+		durationMS = *d
+	}
+	return envelopeMetrics(top), durationMS
+}
+
 func (r *harnessRun) finish(parseErr error) string {
 	r.logSeveralResults(parseErr)
 	if r.transcript == nil {
