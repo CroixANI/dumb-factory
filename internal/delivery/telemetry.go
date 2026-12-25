@@ -182,6 +182,13 @@ func (a *ArchiveTrace) Finish(outcome PROutcome, err error) {
 	a.tr.finishArchive(outcome, err)
 }
 
+func (a *ArchiveTrace) ConfirmNoWork() {
+	if a == nil {
+		return
+	}
+	a.tr.confirmNoWork()
+}
+
 func (t *Telemetry) beginRepair(snap github.PRSnapshot) *runTrace {
 	if t == nil {
 		return nil
@@ -269,6 +276,7 @@ type runTrace struct {
 	finished       bool
 	mergeWait      *mergeWaitInterval
 	resumeReported bool
+	merge          *store.DeliveryEvidence
 }
 
 type traceKey struct{}
@@ -588,11 +596,56 @@ func (tr *runTrace) finishLocked(status store.Status, stage store.Stage, summary
 	tr.t.forget(tr)
 }
 
+func (tr *runTrace) observeMerge(snap github.PRSnapshot) {
+	if tr == nil || !snap.IsMerged() {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished || tr.sum.PRURL != "" && !store.SamePR(tr.sum.PRURL, snap.URL) {
+		return
+	}
+	at := snap.MergedAt
+	if at.IsZero() {
+		at = tr.t.w.Now()
+	}
+	tr.merge = &store.DeliveryEvidence{Kind: store.DeliveryMerged, At: at.UTC(), PRURL: snap.URL}
+}
+
+func (tr *runTrace) finishMerged(summary string) {
+	if tr == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if tr.finished {
+		return
+	}
+	evidence := store.DeliveryEvidence{Kind: store.DeliveryMerged, At: tr.t.w.Now(), PRURL: tr.sum.PRURL}
+	if tr.merge != nil && (tr.sum.PRURL == "" || store.SamePR(tr.sum.PRURL, tr.merge.PRURL)) {
+		evidence = *tr.merge
+	}
+	tr.sum.Delivery = &evidence
+	tr.finishLocked(store.StatusSucceeded, store.StageCompleted, summary, store.Event{Type: store.EventStage})
+}
+
+func (tr *runTrace) confirmNoWork() {
+	if tr == nil {
+		return
+	}
+	tr.mu.Lock()
+	id := tr.sum.RunID
+	tr.mu.Unlock()
+	if !tr.t.w.RecordDelivery(id, store.DeliveryEvidence{Kind: store.DeliveryNoWork, At: tr.t.w.Now()}) {
+		tr.t.logger.Warn("telemetry: dropped archive no-work evidence", "run_id", id)
+	}
+}
+
 func (tr *runTrace) finishIssue(res Result) {
 	switch res {
 	case ResultMerged:
 		tr.deliveryOutcome(string(PRMerged))
-		tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryMerged)
+		tr.finishMerged(store.SummaryMerged)
 	case ResultHandoff:
 		tr.finish(store.StatusEscalated, store.StageEscalated, "handed off to a human after review")
 	case ResultEscalated:
@@ -615,13 +668,15 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 		tr.finish(store.StatusFailed, store.StageFailed, "conflict repair did not run")
 	case action.stop && (action.outcome == monitorEscalated || action.outcome == monitorHandoff):
 		tr.finish(store.StatusEscalated, store.StageEscalated, "conflict repair escalated to a human")
+	case action.stop && action.outcome == monitorMerged:
+		tr.finishMerged(store.SummaryMerged)
 	case action.stop && action.outcome == monitorClosed:
 		tr.finish(store.StatusFailed, store.StageFailed, "PR closed without merge during conflict repair")
 	case action.stop && action.outcome == monitorCanceled,
 		canceled && !action.stop && action.head == "":
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	default:
-		tr.finish(store.StatusSucceeded, store.StageCompleted, "conflict repair finished")
+		tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryConflictRepaired)
 	}
 }
 
@@ -631,7 +686,7 @@ func (tr *runTrace) finishArchive(outcome PROutcome, err error) {
 	}
 	switch {
 	case err == nil && outcome == PRMerged:
-		tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryArchiveMerged)
+		tr.finishMerged(store.SummaryArchiveMerged)
 	case errors.Is(err, context.Canceled), outcome == PRCanceled:
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
 	case err != nil:

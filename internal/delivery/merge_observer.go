@@ -92,6 +92,7 @@ func (m *mergeObserver) read(ctx context.Context) mergeObservation {
 	switch {
 	case snap.IsMerged():
 		o.kind = observedMerged
+		traceFrom(ctx).observeMerge(snap)
 	case snap.IsClosed():
 		o.kind = observedClosed
 	case ctx.Err() != nil:

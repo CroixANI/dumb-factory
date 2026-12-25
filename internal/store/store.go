@@ -184,6 +184,7 @@ func (*Store) normalized(r RunSummary) RunSummary {
 	r.StartedAt = r.StartedAt.UTC()
 	r.UpdatedAt = r.UpdatedAt.UTC()
 	r.FinishedAt = utcPtr(r.FinishedAt)
+	r.Delivery = cloneDelivery(r.Delivery)
 	if r.Steps != nil {
 		steps := make([]Step, len(r.Steps))
 		for i, st := range r.Steps {
