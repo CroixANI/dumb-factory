@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 const (
@@ -445,6 +446,7 @@ func (r *conflictRepairer) pushResolution(ctx context.Context, logger *slog.Logg
 		return r.fail(conflictPushFailed)
 	}
 	r.recordPush(previous, pushed)
+	traceFrom(ctx).milestone(store.MilestoneHeadChanged, r.prURL, pushed)
 	logger.Info("pushed conflict resolution", "branch", r.branch, "new_head", pushed)
 	return gateRepaired
 }

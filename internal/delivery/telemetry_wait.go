@@ -39,9 +39,14 @@ func (tr *runTrace) waitMerge() func(outcome string) {
 	return func(outcome string) {
 		tr.mu.Lock()
 		defer tr.mu.Unlock()
-		if tr.mergeWait == wait {
-			tr.endMergeWaitLocked(tr.t.w.Now(), outcome)
+		if tr.finished {
+			return
 		}
+		now := tr.t.w.Now()
+		if tr.mergeWait == wait {
+			tr.endMergeWaitLocked(now, outcome)
+		}
+		tr.deliveryOutcomeLocked(now, outcome)
 	}
 }
 
@@ -112,7 +117,18 @@ func (t *Telemetry) beginRecovered(claim github.PRIssueClaim) *runTrace {
 	if tr != nil {
 		tr.mu.Lock()
 		tr.beginMergeWaitLocked(now)
+		tr.milestoneLocked(now, store.MilestoneReady, claim.PRURL, claim.HeadSHA)
 		tr.mu.Unlock()
 	}
 	return tr
+}
+
+func (tr *runTrace) repairStarted(slot int, prURL, head string) {
+	tr.milestone(store.MilestoneRepairStarted, prURL, head)
+	tr.assignRepairSlot(slot)
+}
+
+func (tr *runTrace) readyAgain(prURL, head string) {
+	tr.milestone(store.MilestoneReady, prURL, head)
+	tr.releaseSlot()
 }

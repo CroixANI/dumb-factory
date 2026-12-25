@@ -7,6 +7,7 @@ import (
 	"os"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +28,7 @@ type backend interface {
 	AppendEvent(runID string, e Event) error
 	WriteState(st FactoryState) error
 	AppendProviderEvent(e ProviderEvent) error
+	WriteReleases(o ReleaseObservation) error
 }
 
 type Ticker interface {
@@ -56,6 +58,7 @@ type WriterOptions struct {
 	ProviderHistory      []ProviderEvent
 	ProviderHistoryLimit int
 	OnSnapshot           func(*Snapshot)
+	Releases             *ReleaseObservation
 }
 
 type TelemetryHealth struct {
@@ -80,6 +83,7 @@ type update struct {
 	sum      RunSummary
 	ev       *Event
 	prov     *ProviderEvent
+	releases *ReleaseObservation
 	delivery *deliveryUpdate
 	terminal bool
 }
@@ -131,6 +135,7 @@ type Writer struct {
 	droppedTerminal atomic.Int64
 	coalesced       atomic.Int64
 	snap            atomic.Pointer[Snapshot]
+	releases        atomic.Pointer[ReleaseObservation]
 	state           atomic.Pointer[FactoryState]
 	startedAt       time.Time
 
@@ -169,6 +174,13 @@ func NewWriter(st *Store, rec Recovery, opts WriterOptions) (*Writer, error) {
 		if skipped > 0 && opts.Warn != nil {
 			opts.Warn(fmt.Errorf("telemetry provider history: ignored %d unreadable lines", skipped))
 		}
+	}
+	if opts.Releases == nil {
+		cached, rerr := st.ReadReleases()
+		if rerr != nil && opts.Warn != nil {
+			opts.Warn(fmt.Errorf("telemetry release observations unreadable, starting without them: %w", rerr))
+		}
+		opts.Releases = cached
 	}
 	return newWriter(st, st, ids, rec.Runs, opts), nil
 }
@@ -212,6 +224,10 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 	w.startedAt = opts.Now().UTC()
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
 		w.providers = append(w.providers, cloneProviderEvent(e))
+	}
+	if opts.Releases != nil {
+		cached := cloneReleaseObservation(*opts.Releases)
+		w.releases.Store(&cached)
 	}
 	w.ticker = opts.NewTicker(opts.HeartbeatInterval)
 	for _, id := range ids {
@@ -289,6 +305,11 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 			resume := *e.Resume
 			e.Resume = &resume
 		}
+		if e.Milestone != nil {
+			m := *e.Milestone
+			m.Time = m.Time.UTC()
+			e.Milestone = &m
+		}
 		e.Delivery = cloneDelivery(e.Delivery)
 		if e.Time.IsZero() {
 			e.Time = now
@@ -314,6 +335,22 @@ func (w *Writer) RecordDelivery(runID string, e DeliveryEvidence) bool {
 	}
 	e.At = e.At.UTC()
 	return w.sendUpdate(update{delivery: &deliveryUpdate{runID: runID, evidence: e}, terminal: true})
+}
+
+func (w *Writer) RecordReleases(o ReleaseObservation) bool {
+	if o.ObservedAt.IsZero() {
+		o.ObservedAt = w.opts.Now()
+	}
+	o = cloneReleaseObservation(o)
+	return w.sendUpdate(update{releases: &o})
+}
+
+func (w *Writer) ReleaseObservation() (ReleaseObservation, bool) {
+	o := w.releases.Load()
+	if o == nil {
+		return ReleaseObservation{}, false
+	}
+	return cloneReleaseObservation(*o), true
 }
 
 func (w *Writer) send(r RunSummary, ev *Event) bool {
@@ -521,6 +558,10 @@ func (w *Writer) apply(u update) {
 		w.applyDelivery(*u.delivery)
 		return
 	}
+	if u.releases != nil {
+		w.applyReleases(*u.releases)
+		return
+	}
 	id := u.sum.RunID
 	rs := w.runs[id]
 	if rs == nil {
@@ -558,6 +599,9 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	if prev.CycleID != "" {
 		next.CycleID, next.RunSequence = prev.CycleID, prev.RunSequence
 	}
+	if next.RetryCause == "" {
+		next.RetryCause, next.RetryStage = prev.RetryCause, prev.RetryStage
+	}
 	if next.MilestoneNumber <= 0 {
 		next.MilestoneNumber = prev.MilestoneNumber
 	}
@@ -568,6 +612,7 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	}
 	w.cycles.identify(next)
 	assignStepIdentities(next)
+	assignStepRetryCauses(next)
 	if ev != nil {
 		stepIdentityFor(next, ev.Step)
 	}
@@ -617,6 +662,23 @@ func (w *Writer) applyProvider(e ProviderEvent) {
 		w.providers = append([]ProviderEvent(nil), w.providers[n:]...)
 	}
 	if err := w.be.AppendProviderEvent(e); err != nil {
+		w.storageFailed(err)
+		return
+	}
+	w.storageOK()
+}
+
+func (w *Writer) applyReleases(o ReleaseObservation) {
+	if o.Repository == "" {
+		o.Repository = w.opts.Repository
+	}
+	if w.opts.Repository != "" && !strings.EqualFold(o.Repository, w.opts.Repository) {
+		w.warn(fmt.Errorf("telemetry: ignore release observations for repository %q", o.Repository))
+		return
+	}
+	merged := mergeReleaseObservation(w.releases.Load(), o)
+	w.releases.Store(&merged)
+	if err := w.be.WriteReleases(cloneReleaseObservation(merged)); err != nil {
 		w.storageFailed(err)
 		return
 	}
@@ -783,6 +845,7 @@ func (w *Writer) rebuildRuns() {
 func cloneSummary(r RunSummary) RunSummary {
 	r.SlotTransitions = slices.Clone(r.SlotTransitions)
 	r.ArchiveChanges = slices.Clone(r.ArchiveChanges)
+	r.DeliveryMilestones = slices.Clone(r.DeliveryMilestones)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	r.Delivery = clonePtr(r.Delivery)
 	if r.Steps != nil {

@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -98,12 +100,14 @@ func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 				if got != ResultMerged || handoff.Monitor != nil || e.registry.watched(testPRURL) {
 					t.Fatal("refusal did not continue inline through merge")
 				}
+				wantWorkerMilestones(t, env, name, gitFixture(t, e.remote, "rev-parse", "refs/heads/"+fixtureBranch()))
 				return
 			}
 			if got != ResultTransferred || handoff.Monitor == nil || e.registry.acquire(testPRURL) != nil {
 				t.Fatal("worker failed to transfer exclusive ownership")
 			}
 			pending := handoff.Monitor.(*PendingReadyPR)
+			head := gitFixture(t, e.remote, "rev-parse", "refs/heads/"+fixtureBranch())
 			if name == "canceled before activation" {
 				cancel()
 				if o := pending.Observe(ctx); o.Terminal != readypr.Canceled {
@@ -135,7 +139,41 @@ func TestVerifiedReadyWorkerHandoff(t *testing.T) {
 			if e.registry.watched(testPRURL) {
 				t.Fatal("terminal outcome did not retire the registry entry exactly once")
 			}
+			wantWorkerMilestones(t, env, name, head)
 		})
+	}
+}
+
+func wantWorkerMilestones(t *testing.T, env *teleEnv, name, head string) {
+	t.Helper()
+	want := []string{store.MilestoneClaimed, store.MilestonePublished, store.MilestoneReady, store.MilestoneMerged}
+	switch name {
+	case "with review":
+		want = []string{store.MilestoneClaimed, store.MilestonePublished, store.MilestoneApproved, store.MilestoneReady, store.MilestoneMerged}
+	case "canceled before activation":
+		want = want[:3]
+	}
+	r := runForIssue(t, env.runs(), matrixIssue)
+	var got []string
+	for _, m := range r.DeliveryMilestones {
+		got = append(got, m.Kind)
+		if m.Kind != store.MilestoneClaimed && (m.PR != 9 || m.PRURL != testPRURL) {
+			t.Errorf("milestone without PR identity: %+v", m)
+		}
+		if (m.Kind == store.MilestoneApproved || m.Kind == store.MilestoneReady) && m.HeadSHA != strings.ToLower(head) {
+			t.Errorf("%s milestone on head %q, want %q", m.Kind, m.HeadSHA, head)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("milestones = %v, want %v", got, want)
+	}
+	if name == "with review" {
+		if approval, ok := r.CurrentApproval(); !ok || approval.HeadSHA != strings.ToLower(head) {
+			t.Errorf("current approval = %+v, %v", approval, ok)
+		}
+	}
+	if r.RetryCause != "" {
+		t.Errorf("first run marked as retry: %q", r.RetryCause)
 	}
 }
 

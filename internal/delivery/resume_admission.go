@@ -165,6 +165,7 @@ func (p *PreparedResume) transferReady(ctx context.Context, result ResumeResult)
 		previous = result.previousHead
 	}
 	p.state.recordPush(previous, result.Target.Head)
+	traceFrom(ctx).milestone(store.MilestoneHeadChanged, result.PRURL, result.Target.Head)
 	pr := publishedPR{repo: result.Target.Repo, url: result.PRURL, branch: result.Branch}
 	return w.transferReady(ctx, result.Issue, pr, p.state, true, p.claimSnapshot, func() error { return nil })
 }

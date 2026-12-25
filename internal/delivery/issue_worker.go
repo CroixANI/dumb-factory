@@ -139,6 +139,10 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	}
 	prURL, branch, repairer := pub.prURL, pub.branch, pub.repairer
 	tr.published(prURL, branch)
+	tr.milestone(store.MilestonePublished, prURL, repairer.currentHead())
+	if !reviewEnabled(w.cfg) {
+		tr.milestone(store.MilestoneReady, prURL, repairer.currentHead())
+	}
 
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
 		loop.conflicts = repairer

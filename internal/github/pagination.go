@@ -52,7 +52,7 @@ func restList[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 		url := fmt.Sprintf("%s%sper_page=%d&page=%d", path, sep, restPerPage, page)
 		out, err := c.run(ctx, "api", url)
 		if err != nil {
-			return nil, fmt.Errorf("gh api %s: %w", url, err)
+			return nil, fmt.Errorf("gh api %s: %w", url, classifyAPIError(err))
 		}
 		var items []T
 		if err := json.Unmarshal([]byte(out), &items); err != nil {
@@ -63,6 +63,56 @@ func restList[T any](ctx context.Context, c *Client, path string) ([]T, error) {
 		}
 		all = append(all, items...)
 		if len(items) < restPerPage {
+			return all, nil
+		}
+	}
+	return nil, fmt.Errorf("%s: more than %d pages: %w", path, maxPages, ErrIncomplete)
+}
+
+type restObjectPage[T any] interface {
+	items() []T
+	total() (int, bool)
+}
+
+func restPages[T any, P restObjectPage[T]](ctx context.Context, c *Client, path string, id func(T) int64) ([]T, error) {
+	sep := "?"
+	if strings.Contains(path, "?") {
+		sep = "&"
+	}
+	seen := map[int64]bool{}
+	var all []T
+	for page := 1; page <= maxPages; page++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		url := fmt.Sprintf("%s%sper_page=%d&page=%d", path, sep, restPerPage, page)
+		out, err := c.run(ctx, "api", url)
+		if err != nil {
+			return nil, fmt.Errorf("gh api %s: %w", url, classifyAPIError(err))
+		}
+		var body P
+		if err := json.Unmarshal([]byte(out), &body); err != nil {
+			return nil, fmt.Errorf("parse %s: %w: %w", url, ErrIncomplete, err)
+		}
+		items := body.items()
+		total, ok := body.total()
+		if items == nil || !ok {
+			return nil, fmt.Errorf("parse %s: missing list: %w", url, ErrIncomplete)
+		}
+		for _, item := range items {
+			key := id(item)
+			if key <= 0 {
+				return nil, fmt.Errorf("parse %s: item without id: %w", url, ErrIncomplete)
+			}
+			if !seen[key] {
+				seen[key] = true
+				all = append(all, item)
+			}
+		}
+		if len(items) < restPerPage {
+			if len(all) != total {
+				return nil, fmt.Errorf("%s: read %d of %d items: %w", path, len(all), total, ErrIncomplete)
+			}
 			return all, nil
 		}
 	}
