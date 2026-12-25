@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,7 +92,7 @@ func TestCoderBuildInvocationClaude(t *testing.T) {
 	want := []string{
 		"-p", "--output-format", "stream-json", "--verbose", "--json-schema", coderJSONSchema,
 		"--permission-mode", "acceptEdits", "--allowedTools", DefaultAllowedTools,
-		"--max-turns", "200", "--settings", claudeSessionSettings, "--model", "opus", "--effort", "high",
+		"--disallowedTools", deniedSchedulingTools, "--max-turns", "200", "--settings", claudeSessionSettings, "--model", "opus", "--effort", "high",
 	}
 	if strings.Join(inv.args, "\x00") != strings.Join(want, "\x00") {
 		t.Errorf("args = %v\nwant   %v", inv.args, want)
@@ -625,5 +626,78 @@ func TestConflictClaudeTools(t *testing.T) {
 	args := strings.Join(coder.buildArgs(), " ")
 	if !strings.Contains(args, "--allowedTools "+editTools) || !strings.Contains(args, "--disallowedTools "+deniedEditTools) {
 		t.Fatal("conflict repair requires edit-only permissions")
+	}
+}
+
+func TestClaudeRunsDenySchedulingTools(t *testing.T) {
+	hostCommit := func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
+		return "", nil, nil
+	}
+	coders := map[string]*SubprocessCoder{
+		"coder":          {},
+		"custom tools":   {AllowedTools: "Read,Bash(*)"},
+		"edit only":      {EditOnly: true},
+		"host commit":    {BeginEdits: hostCommit},
+		"edit only fix":  {EditOnly: true, AllowedTools: "Read,Edit"},
+		"model override": {Model: "sonnet", Effort: "low"},
+	}
+	invocations := map[string][]string{}
+	for name, coder := range coders {
+		inv, err := coder.buildInvocation(t.TempDir())
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		invocations[name] = inv.args
+	}
+	inv, err := (&SubprocessReviewer{Provider: ProviderClaude}).buildInvocation(t.TempDir())
+	if err != nil {
+		t.Fatalf("reviewer: %v", err)
+	}
+	invocations["reviewer"] = inv.args
+
+	for name, args := range invocations {
+		i := slices.Index(args, "--disallowedTools")
+		if i == -1 || i+1 == len(args) || slices.Index(args[i+1:], "--disallowedTools") != -1 {
+			t.Errorf("%s: want exactly one --disallowedTools flag in %v", name, args)
+			continue
+		}
+		denied := strings.Split(args[i+1], ",")
+		for _, tool := range []string{"ScheduleWakeup", "CronCreate"} {
+			if !slices.Contains(denied, tool) {
+				t.Errorf("%s: %s is not denied in %q", name, tool, args[i+1])
+			}
+		}
+	}
+}
+
+func TestEditOnlyClaudeRunsKeepDeniedGitCommands(t *testing.T) {
+	gitCommands := []string{
+		"Bash(git add *)", "Bash(git mv *)", "Bash(git rm *)", "Bash(git commit *)", "Bash(git push *)",
+		"Bash(git checkout *)", "Bash(git switch *)", "Bash(git reset *)", "Bash(git merge *)",
+	}
+	hostCommit := func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
+		return "", nil, nil
+	}
+	for name, coder := range map[string]*SubprocessCoder{
+		"edit only":   {EditOnly: true},
+		"host commit": {BeginEdits: hostCommit},
+	} {
+		args := coder.buildArgs()
+		i := slices.Index(args, "--disallowedTools")
+		if i == -1 || i+1 == len(args) {
+			t.Fatalf("%s: missing --disallowedTools in %v", name, args)
+		}
+		denied := strings.Split(args[i+1], ",")
+		for _, command := range gitCommands {
+			if !slices.Contains(denied, command) {
+				t.Errorf("%s: %s is not denied in %q", name, command, args[i+1])
+			}
+		}
+	}
+
+	args := (&SubprocessCoder{}).buildArgs()
+	i := slices.Index(args, "--disallowedTools")
+	if i == -1 || i+1 == len(args) || args[i+1] != deniedSchedulingTools {
+		t.Errorf("pull request coder must deny only scheduling tools: %v", args)
 	}
 }
