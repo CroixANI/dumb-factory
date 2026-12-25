@@ -318,8 +318,8 @@ func TestAdjacentTaskConflictLostCompletionWithheld(t *testing.T) {
 	coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5")}
 	var pushes []string
 	r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
-	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictAmbiguous {
-		t.Fatalf("gate = %v (%s), want ambiguous", got, r.failure)
+	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictVerifyRejected {
+		t.Fatalf("gate = %v (%s), want a rejected resolution", got, r.failure)
 	}
 	if len(pushes) != 0 {
 		t.Fatalf("unsafe resolution pushed: %v", pushes)
@@ -422,8 +422,12 @@ func TestHostRepairerChecksPinnedMain(t *testing.T) {
 }
 
 func TestHostMergeRejectsUnexpectedEdits(t *testing.T) {
-	for _, kind := range []string{"index", "hidden edit", "tracked", "untracked", "merge head", "detached", "branch", "origin", "abort", "agent commit"} {
+	for _, kind := range []string{"index", "hidden edit", "untracked", "merge head", "detached", "branch", "origin", "abort", "agent commit"} {
 		t.Run(kind, func(t *testing.T) {
+			want := conflictStateChanged
+			if kind == "untracked" {
+				want = conflictEditsRejected
+			}
 			branch := "feat/issue-70-x"
 			dir, head, _ := newAdjacentTaskRepo(t, branch)
 			coder := &mergingCoder{t: t, branch: branch, resolved: fixtureTaskList("3.5", "3.6"), tamper: func(dir string) {
@@ -432,8 +436,6 @@ func TestHostMergeRejectsUnexpectedEdits(t *testing.T) {
 					gitFixture(t, dir, "add", fixtureTasks)
 				case "hidden edit":
 					gitFixture(t, dir, "update-index", "--assume-unchanged", "feature.txt")
-					writeFixture(t, dir, "feature.txt", "unexpected")
-				case "tracked":
 					writeFixture(t, dir, "feature.txt", "unexpected")
 				case "untracked":
 					writeFixture(t, dir, "extra", "unexpected")
@@ -455,7 +457,7 @@ func TestHostMergeRejectsUnexpectedEdits(t *testing.T) {
 			}}
 			var pushes []string
 			r := realRepairer(t, dir, branch, "https://github.com/o/r/pull/70", coder, &pushes)
-			if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe || len(pushes) != 0 || len(coder.prompts) != 1 {
+			if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != want || len(pushes) != 0 || len(coder.prompts) != 1 {
 				t.Fatalf("gate=%v failure=%s pushes=%v", got, r.failure, pushes)
 			}
 			if kind != "agent commit" && gitFixture(t, dir, "rev-parse", "HEAD") != head {
@@ -511,7 +513,7 @@ func TestConflictPathHandling(t *testing.T) {
 			got := r.ensureClean(context.Background(), nil)
 			switch kind {
 			case "protected", "symlink":
-				if got != gateFailed || r.failure != conflictMergeFailed || len(coder.prompts) != 0 {
+				if got != gateFailed || r.failure != conflictUnsupported || len(coder.prompts) != 0 {
 					t.Fatalf("gate=%v failure=%s", got, r.failure)
 				}
 				assertReusableConflictCheckout(t, dir, branch, head)

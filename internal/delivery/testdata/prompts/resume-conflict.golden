@@ -6,4 +6,4 @@
 
 A previous run of this conflict repair was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including a merge in progress, partial conflict resolutions and uncommitted edits.
 
-The host verified the retained merge of `base` at `head`. Inspect `git log --oneline head..HEAD` and the unmerged files. Preserve partial edits, finish only the file resolutions and rerun required checks. Leave staging and committing to the host.
+The host verified the retained merge of `base` at `head`. Inspect `git log --oneline head..HEAD` and the unmerged files. Preserve partial edits, finish the file resolutions and any needed fixes to cleanly merged files within the limits above, then rerun required checks. Leave staging and committing to the host.

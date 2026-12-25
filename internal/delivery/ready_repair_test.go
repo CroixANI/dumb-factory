@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -372,6 +373,36 @@ func TestReadyRepairReportsWorkspaceChange(t *testing.T) {
 			actual := testcmd.Read(writes)
 			if got != readypr.Escalated || actual != tc.want || f.remoteHead() != external {
 				t.Fatalf("outcome %s, writes %q", got, actual)
+			}
+		})
+	}
+}
+
+func TestReadyRepairReportsDivergedBranch(t *testing.T) {
+	for _, rewritten := range []bool{false, true} {
+		t.Run(fmt.Sprintf("rewritten=%v", rewritten), func(t *testing.T) {
+			f := newReadyRepairFixture(t)
+			bin := t.TempDir()
+			testcmd.Install(t, filepath.Join(bin, "gh"), "archive-escalation-gh")
+			t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+			t.Setenv("ARCHIVE_CALLS", filepath.Join(bin, "calls"))
+			t.Setenv("ARCHIVE_COMMENTED", filepath.Join(bin, "comment"))
+			tree := gitFixture(t, f.clone, "rev-parse", f.head+"^{tree}")
+			parent := f.head
+			if rewritten {
+				parent += "^"
+			}
+			other := gitFixture(t, f.clone, "commit-tree", tree, "-p", parent, "-m", "other history")
+			gitFixture(t, f.clone, "update-ref", "refs/heads/"+rsBranch, other)
+			f.snapshot.Mergeable = "CONFLICTING"
+			if got := f.repair(readypr.Repair{Head: f.head, Conflict: true}); got != readypr.Escalated {
+				t.Fatalf("outcome = %s", got)
+			}
+			if comment := testcmd.Read(filepath.Join(bin, "comment")); !strings.Contains(comment, string(conflictLocalDiverged)) {
+				t.Fatalf("comment = %q", comment)
+			}
+			if got := gitFixture(t, f.clone, "rev-parse", "refs/heads/"+rsBranch); got != other {
+				t.Fatalf("local branch moved to %s", got)
 			}
 		})
 	}

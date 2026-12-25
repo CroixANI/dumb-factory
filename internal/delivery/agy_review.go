@@ -63,6 +63,9 @@ func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, err
 	if err := git("Commits", "log", "--oneline", "origin/main..HEAD"); err != nil {
 		return "", err
 	}
+	if err := git("Merge commits", "log", "--merges", "--format=%H%n%B", "origin/main..HEAD"); err != nil {
+		return "", err
+	}
 	paths := []string{"AGENTS.md", "openspec/config.yaml"}
 	paths = append(paths, reviewSpecPath.FindAllString(body, -1)...)
 	seen := map[string]bool{}

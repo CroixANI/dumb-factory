@@ -268,9 +268,9 @@ func TestRepairerUnsafeCases(t *testing.T) {
 		coder  int
 	}{
 		{"external head change", func(e *repairEnv) { e.remoteHead = publishedSHA(5) }, conflictUnsafe, 0},
-		{"ambiguous resolution", func(e *repairEnv) {
+		{"rejected resolution", func(e *repairEnv) {
 			e.resolutionErr = git.ErrUnsafeResolution
-		}, conflictAmbiguous, 1},
+		}, conflictVerifyRejected, 1},
 		{"coder needs human", func(e *repairEnv) { e.coderStatus = "failed" }, conflictAmbiguous, 1},
 		{"coder crashed", func(e *repairEnv) { e.coderErr = errors.New("exit 1") }, conflictRepairFailed, 1},
 		{"push rejected", func(e *repairEnv) { e.pushErr = errors.New("non-fast-forward") }, conflictPushFailed, 1},

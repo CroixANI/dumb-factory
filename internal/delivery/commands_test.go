@@ -144,7 +144,7 @@ func archiveCommand(c testcmd.Command) int {
 		}
 		fmt.Println(env(key))
 	case "pr comment":
-		testcmd.Write(commented, "")
+		testcmd.Write(commented, strings.Join(c.Args, "\n"))
 	case "label list":
 		fmt.Println("[]")
 	case "label create", "pr edit":

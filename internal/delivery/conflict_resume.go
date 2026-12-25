@@ -191,7 +191,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 		}
 		if n == 0 {
 			logger.Error("cannot determine the issue of a conflicting factory PR")
-			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+			return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictIssueUnknown}, nil
 		}
 		iss, err := p.issue(ctx, n)
 		if err != nil {
@@ -218,14 +218,14 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 			return conflictAction{}, errRepairSkipped
 		case errors.Is(err, git.ErrBranchDiverged):
 			logger.Error("local branch has unpublished commits; not repairing", "err", err)
-			return p.reportWorkspaceChange(ctx, logger, pr)
+			return p.reportWorkspaceChange(ctx, logger, pr, conflictLocalDiverged)
 		}
 		return conflictAction{}, fmt.Errorf("prepare branch worktree: %w", err)
 	}
 	defer release()
 	if !strings.EqualFold(head, snap.HeadSHA) {
 		logger.Error("PR head changed before repair; not repairing", "expected", snap.HeadSHA, "fetched", head)
-		return p.reportWorkspaceChange(ctx, logger, pr)
+		return p.reportWorkspaceChange(ctx, logger, pr, conflictUnsafe)
 	}
 	if state.expectedHead == "" {
 		state.expectedHead = head
@@ -260,7 +260,7 @@ func (p *publishedRepair) repair(ctx context.Context, snap github.PRSnapshot, st
 	return action, err
 }
 
-func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slog.Logger, pr publishedPR) (conflictAction, error) {
+func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slog.Logger, pr publishedPR, reason escalationReason) (conflictAction, error) {
 	err := pr.escalationCheck(p.snapshot, "", true)(ctx)
 	if ctx.Err() != nil {
 		return conflictAction{stop: true, outcome: monitorCanceled}, nil
@@ -275,7 +275,7 @@ func (p *publishedRepair) reportWorkspaceChange(ctx context.Context, logger *slo
 		}
 		return conflictAction{stop: true, outcome: monitorEscalated}, nil
 	}
-	return conflictAction{stop: true, outcome: monitorEscalated, escalate: conflictUnsafe}, nil
+	return conflictAction{stop: true, outcome: monitorEscalated, escalate: reason}, nil
 }
 
 type conflictReconciler struct {
