@@ -277,6 +277,13 @@ func (s *prRepairState) confirmHead(head string) {
 	}
 }
 
+func (s *prRepairState) currentHead() string {
+	if s == nil {
+		return ""
+	}
+	return s.expectedHead
+}
+
 func (s *prRepairState) isExpectedHead(head string) bool {
 	return s.expectedHead != "" && strings.EqualFold(head, s.expectedHead)
 }

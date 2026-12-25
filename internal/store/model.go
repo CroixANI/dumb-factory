@@ -52,6 +52,7 @@ const (
 	EventRepairAssigned = "repair_assigned"
 	EventResumeAccepted = "resume_accepted"
 	EventResumeOutcome  = "resume_outcome"
+	EventMilestone      = "delivery_milestone"
 )
 
 const WorkerHost = "host"
@@ -104,6 +105,7 @@ type Step struct {
 
 	OccurrenceID string `json:"occurrence_id,omitempty"`
 	ExecutionID  string `json:"execution_id,omitempty"`
+	RetryCause   string `json:"retry_cause,omitempty"`
 
 	Transport string      `json:"transport,omitempty"`
 	ACP       *ACPAttempt `json:"acp,omitempty"`
@@ -144,6 +146,12 @@ type RunSummary struct {
 	Revision        uint64   `json:"revision,omitempty"`
 	MilestoneNumber int      `json:"milestone_number,omitempty"`
 	ArchiveChanges  []string `json:"archive_changes,omitempty"`
+
+	FailureCause       string              `json:"failure_cause,omitempty"`
+	FailureStage       Stage               `json:"failure_stage,omitempty"`
+	RetryCause         string              `json:"retry_cause,omitempty"`
+	RetryStage         Stage               `json:"retry_stage,omitempty"`
+	DeliveryMilestones []DeliveryMilestone `json:"delivery_milestones,omitempty"`
 }
 
 func nextRevision(stored, proposed uint64) uint64 {
@@ -208,6 +216,8 @@ type Event struct {
 	Turn        int          `json:"turn,omitempty"`
 	Step        *Step        `json:"step,omitempty"`
 	Resume      *ResumeEvent `json:"resume,omitempty"`
+
+	Milestone *DeliveryMilestone `json:"milestone,omitempty"`
 }
 
 type ResumeEvent struct {

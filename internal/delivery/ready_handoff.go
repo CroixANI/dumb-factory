@@ -35,14 +35,14 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 }
 
 func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.Repair) readypr.Outcome {
-	p.trace.assignRepairSlot(slot)
+	p.trace.repairStarted(slot, p.observer.pr.url, request.Head)
 	outcome := p.repair(ctx, slot, p, request)
 	if outcome == "" {
 		p.observer.conflictHead = ""
 		if request.Failed != nil && p.observer.state.isExpectedHead(request.Head) {
 			p.lastCI = *request.Failed
 		}
-		p.trace.releaseSlot()
+		p.trace.readyAgain(p.observer.pr.url, p.observer.state.currentHead())
 	}
 	return outcome
 }
@@ -60,6 +60,7 @@ func (p *PendingReadyPR) Finish(outcome readypr.Outcome) {
 		case readypr.Canceled:
 			result = ResultCanceled
 		}
+		p.trace.deliveryOutcome(string(outcome))
 		p.trace.finishIssue(result)
 		p.registry.release(p.observer.pr.url)
 	})

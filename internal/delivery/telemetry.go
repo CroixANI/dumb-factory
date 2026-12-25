@@ -35,9 +35,9 @@ const (
 )
 
 const (
-	stepStatusError    = "error"
-	stepStatusQuota    = "quota"
-	stepStatusCanceled = "canceled"
+	stepStatusError    = store.StepStatusError
+	stepStatusQuota    = store.StepStatusQuota
+	stepStatusCanceled = store.StepStatusCanceled
 )
 
 const maxStepSummaryBytes = 512
@@ -119,12 +119,18 @@ func (t *Telemetry) beginIssue(slot int, issue *github.Issue) *runTrace {
 	if t == nil || issue == nil {
 		return nil
 	}
-	return t.begin(store.BlueprintIssue, store.RunSummary{
+	tr := t.begin(store.BlueprintIssue, store.RunSummary{
 		Kind:        store.KindIssue,
 		IssueNumber: issue.Number,
 		Milestone:   issue.MilestoneTitle(),
 		Slot:        slot,
 	})
+	if tr != nil {
+		tr.mu.Lock()
+		tr.milestoneLocked(tr.sum.StartedAt, store.MilestoneClaimed, "", "")
+		tr.mu.Unlock()
+	}
+	return tr
 }
 
 func (t *Telemetry) beginArchive(ms github.MilestoneInfo, changes []string) *runTrace {
@@ -185,7 +191,13 @@ func (t *Telemetry) beginRepair(snap github.PRSnapshot) *runTrace {
 	if isArchiveBranch(snap.HeadRefName) {
 		r.Kind, r.IssueNumber, blueprint = store.KindArchive, 0, store.BlueprintArchive
 	}
-	return t.begin(blueprint, r)
+	tr := t.begin(blueprint, r)
+	if tr != nil {
+		tr.mu.Lock()
+		tr.milestoneLocked(tr.sum.StartedAt, store.MilestoneRepairStarted, snap.URL, snap.HeadSHA)
+		tr.mu.Unlock()
+	}
+	return tr
 }
 
 func (t *Telemetry) observePause(ev runner.PauseEvent) {
@@ -350,6 +362,47 @@ func (tr *runTrace) publishedArchive(pr github.ArchivePR) {
 	}
 	tr.mu.Unlock()
 	tr.published(pr.URL, pr.Branch)
+	tr.milestone(store.MilestonePublished, pr.URL, pr.HeadSHA)
+	tr.milestone(store.MilestoneReady, pr.URL, pr.HeadSHA)
+}
+
+func (tr *runTrace) milestone(kind, prURL, head string) {
+	if tr == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if !tr.finished {
+		tr.milestoneLocked(tr.t.w.Now(), kind, prURL, head)
+	}
+}
+
+func (tr *runTrace) milestoneLocked(at time.Time, kind, prURL, head string) {
+	m, ok := tr.sum.RecordMilestone(store.DeliveryMilestone{Kind: kind, Time: at, PRURL: prURL, HeadSHA: head})
+	if !ok {
+		return
+	}
+	tr.send(&store.Event{Time: m.Time, Type: store.EventMilestone, Stage: tr.sum.Stage, Status: tr.sum.Status, BlueprintID: tr.blueprint, Milestone: &m})
+}
+
+func (tr *runTrace) deliveryOutcomeLocked(at time.Time, outcome string) {
+	switch outcome {
+	case string(PRMerged):
+		tr.milestoneLocked(at, store.MilestoneMerged, "", "")
+	case string(PRClosed):
+		tr.milestoneLocked(at, store.MilestoneClosed, "", "")
+	}
+}
+
+func (tr *runTrace) deliveryOutcome(outcome string) {
+	if tr == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if !tr.finished {
+		tr.deliveryOutcomeLocked(tr.t.w.Now(), outcome)
+	}
 }
 
 func (tr *runTrace) archiveChanges(changes []string) {
@@ -517,6 +570,9 @@ func (tr *runTrace) finish(status store.Status, stage store.Stage, summary strin
 func (tr *runTrace) finishLocked(status store.Status, stage store.Stage, summary string, ev store.Event) {
 	now := tr.t.w.Now()
 	tr.endMergeWaitLocked(now, string(status))
+	if tr.sum.FailureCause == "" {
+		tr.sum.FailureCause, tr.sum.FailureStage = store.FailureAttribution(&tr.sum, status)
+	}
 	tr.finished = true
 	tr.sum.Status = status
 	if stage != "" {
@@ -535,6 +591,7 @@ func (tr *runTrace) finishLocked(status store.Status, stage store.Stage, summary
 func (tr *runTrace) finishIssue(res Result) {
 	switch res {
 	case ResultMerged:
+		tr.deliveryOutcome(string(PRMerged))
 		tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryMerged)
 	case ResultHandoff:
 		tr.finish(store.StatusEscalated, store.StageEscalated, "handed off to a human after review")
@@ -548,6 +605,9 @@ func (tr *runTrace) finishIssue(res Result) {
 }
 
 func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error) {
+	if err == nil && action.stop {
+		tr.deliveryOutcome(action.outcome.String())
+	}
 	switch {
 	case errors.Is(err, context.Canceled):
 		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
@@ -566,6 +626,9 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 }
 
 func (tr *runTrace) finishArchive(outcome PROutcome, err error) {
+	if err == nil {
+		tr.deliveryOutcome(string(outcome))
+	}
 	switch {
 	case err == nil && outcome == PRMerged:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryArchiveMerged)
