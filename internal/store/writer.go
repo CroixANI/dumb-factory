@@ -29,6 +29,7 @@ type backend interface {
 	WriteState(st FactoryState) error
 	AppendProviderEvent(e ProviderEvent) error
 	WriteReleases(o ReleaseObservation) error
+	WriteReviews(o ReviewObservation) error
 }
 
 type Ticker interface {
@@ -59,6 +60,7 @@ type WriterOptions struct {
 	ProviderHistoryLimit int
 	OnSnapshot           func(*Snapshot)
 	Releases             *ReleaseObservation
+	Reviews              *ReviewObservation
 }
 
 type TelemetryHealth struct {
@@ -84,6 +86,7 @@ type update struct {
 	ev       *Event
 	prov     *ProviderEvent
 	releases *ReleaseObservation
+	reviews  *ReviewObservation
 	delivery *deliveryUpdate
 	settle   *settleUpdate
 	terminal bool
@@ -143,6 +146,8 @@ type Writer struct {
 	snap            atomic.Pointer[Snapshot]
 	unresolvedSnap  atomic.Pointer[[]UnresolvedDelivery]
 	releases        atomic.Pointer[ReleaseObservation]
+	reviews         atomic.Pointer[ReviewObservation]
+	targetsSnap     atomic.Pointer[[]ReviewTarget]
 	state           atomic.Pointer[FactoryState]
 	startedAt       time.Time
 
@@ -151,6 +156,7 @@ type Writer struct {
 	agg           Aggregates
 	tasks         TaskSummary
 	unresolved    []UnresolvedDelivery
+	targets       []ReviewTarget
 	runDirty      bool
 	active        []*runState
 	recent        []*runState
@@ -189,6 +195,13 @@ func NewWriter(st *Store, rec Recovery, opts WriterOptions) (*Writer, error) {
 			opts.Warn(fmt.Errorf("telemetry release observations unreadable, starting without them: %w", rerr))
 		}
 		opts.Releases = cached
+	}
+	if opts.Reviews == nil {
+		cached, rerr := st.ReadReviews()
+		if rerr != nil && opts.Warn != nil {
+			opts.Warn(fmt.Errorf("telemetry review observations unreadable, starting without them: %w", rerr))
+		}
+		opts.Reviews = cached
 	}
 	return newWriter(st, st, ids, rec.Runs, opts), nil
 }
@@ -236,6 +249,10 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 	if opts.Releases != nil {
 		cached := cloneReleaseObservation(*opts.Releases)
 		w.releases.Store(&cached)
+	}
+	if opts.Reviews != nil {
+		cached := cloneReviewObservation(*opts.Reviews)
+		w.reviews.Store(&cached)
 	}
 	w.ticker = opts.NewTicker(opts.HeartbeatInterval)
 	for _, id := range ids {
@@ -372,6 +389,34 @@ func (w *Writer) ReleaseObservation() (ReleaseObservation, bool) {
 		return ReleaseObservation{}, false
 	}
 	return cloneReleaseObservation(*o), true
+}
+
+func (w *Writer) RecordReviews(o ReviewObservation) bool {
+	if o.ObservedAt.IsZero() {
+		o.ObservedAt = w.opts.Now()
+	}
+	o = cloneReviewObservation(o)
+	return w.sendUpdate(update{reviews: &o})
+}
+
+func (w *Writer) ReviewObservation() (ReviewObservation, bool) {
+	o := w.reviews.Load()
+	if o == nil {
+		return ReviewObservation{}, false
+	}
+	return cloneReviewObservation(*o), true
+}
+
+func (w *Writer) ReviewTargets() []ReviewTarget {
+	p := w.targetsSnap.Load()
+	if p == nil {
+		return nil
+	}
+	out := slices.Clone(*p)
+	for i := range out {
+		out[i].ClosedAt = utcPtr(out[i].ClosedAt)
+	}
+	return out
 }
 
 func (w *Writer) send(r RunSummary, ev *Event) bool {
@@ -587,6 +632,10 @@ func (w *Writer) apply(u update) {
 		w.applyReleases(*u.releases)
 		return
 	}
+	if u.reviews != nil {
+		w.applyReviews(*u.reviews)
+		return
+	}
 	id := u.sum.RunID
 	rs := w.runs[id]
 	if rs == nil {
@@ -747,6 +796,23 @@ func (w *Writer) applyReleases(o ReleaseObservation) {
 	w.storageOK()
 }
 
+func (w *Writer) applyReviews(o ReviewObservation) {
+	if o.Repository == "" {
+		o.Repository = w.opts.Repository
+	}
+	if w.opts.Repository != "" && !strings.EqualFold(o.Repository, w.opts.Repository) {
+		w.warn(fmt.Errorf("telemetry: ignore review observations for repository %q", o.Repository))
+		return
+	}
+	merged := mergeReviewObservation(w.reviews.Load(), o)
+	w.reviews.Store(&merged)
+	if err := w.be.WriteReviews(cloneReviewObservation(merged)); err != nil {
+		w.storageFailed(err)
+		return
+	}
+	w.storageOK()
+}
+
 func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 	ids := make([]string, 0, len(pending))
 	for id := range pending {
@@ -865,6 +931,8 @@ func (w *Writer) publish() {
 	}
 	unresolved := slices.Clone(w.unresolved)
 	w.unresolvedSnap.Store(&unresolved)
+	targets := slices.Clone(w.targets)
+	w.targetsSnap.Store(&targets)
 	w.snap.Store(snap)
 }
 
@@ -883,6 +951,7 @@ func (w *Writer) rebuildRuns() {
 	w.agg = Aggregate(all)
 	outcomes := ReduceCycles(all, w.cycles.cycleOf)
 	w.unresolved = UnresolvedDeliveries(outcomes)
+	w.targets = reviewTargets(w.runs, normalizedRepo(w.opts.Repository))
 	w.tasks = SummarizeTasks(outcomes, w.opts.RecentLimit)
 	sort.Slice(w.active, func(i, j int) bool {
 		a, b := &w.active[i].sum, &w.active[j].sum

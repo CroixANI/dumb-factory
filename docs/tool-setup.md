@@ -125,6 +125,7 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
+| `human_review_logins` | No | `[]` | GitHub user logins of people who review PRs in this repository by hand. Only submitted reviews by these accounts count as [human review times](operations.md#human-review-times). Matching ignores case. Up to 100 logins. A value that is not a GitHub user login, including a `[bot]` account, stops startup and `resume`. Empty or omitted collects no review times. |
 | `archive_skill` | No | `.agents/skills/archive-milestone/SKILL.md` | Relative path inside the target repo to the skill file used to archive OpenSpec changes for a completed Milestone. Empty or whitespace falls back to the default. |
 
 All lifecycle flags default to `false`, so existing `config.json` files keep working unchanged. Example enabling them:
