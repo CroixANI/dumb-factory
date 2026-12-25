@@ -111,30 +111,37 @@
 {{define "snapshot"}}{{if .Live}}<p class="muted" id="snapshot">Live view of snapshot observed at {{template "time" .GeneratedAt}}. The page refreshes while the factory runs.</p>
 {{else}}<p class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</p>
 {{end}}{{end}}
+{{define "steps"}}{{.}} {{if eq . 1}}step{{else}}steps{{end}}{{end}}
+{{define "prs"}}{{.}} {{if eq . 1}}PR{{else}}PRs{{end}}{{end}}
+{{define "stat"}}<div class="stat"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}">{{.Value}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Coverage}}{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}{{else}}{{template "steps" .Steps}}{{end}}</span></div>
+{{end}}
+{{define "distribution"}}<div class="distribution" id="task-counts" data-total="{{.Total}}"><div class="distribution-head"><span class="label">Task outcomes</span><span class="stat-sub">One entry per task. Retries add physical runs, not tasks.</span></div>{{if .Total}}<div class="runbar" aria-hidden="true">{{range .Outcomes}}{{if .Count}}<span class="is-{{.Outcome}} share-{{.Share}}"></span>{{end}}{{end}}</div><div class="legend">{{range .Outcomes}}<span data-outcome="{{.Outcome}}" data-count="{{.Count}}"><span class="is-{{.Outcome}}" aria-hidden="true">{{.Glyph}}</span>{{.Count}} {{.Outcome}}</span>{{end}}</div>{{else}}<p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p>{{end}}</div>
+{{end}}
 {{define "summary"}}<section id="summary">
 <h2>Summary</h2>
-<div class="cards">
-<div class="card"><div class="label">Active slots</div><div class="value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</div></div>
-<div class="card" id="task-counts"><div class="label">Tasks</div><div class="value">{{.Tasks.Counts.Total}}</div><div class="cov">{{.Tasks.Counts.Succeeded}} succeeded · {{.Tasks.Counts.Failed}} failed · {{.Tasks.Counts.Escalated}} escalated · {{.Tasks.Counts.Interrupted}} interrupted · {{.Tasks.Counts.Waiting}} waiting · {{.Tasks.Counts.Running}} running{{if .Tasks.Counts.Unknown}} · {{.Tasks.Counts.Unknown}} unknown{{end}}</div></div>
-<div class="card" id="run-counts"><div class="label">Physical runs</div><div class="value">{{.Runs.Total}}</div><div class="cov">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</div></div>
-<div class="card" id="release-counts"><div class="label">Release versions</div>{{if .Releases.Measured}}<div class="value">{{.Releases.Counts.Published}} published</div><div class="cov">{{.Releases.Counts.Failed}} failed · {{.Releases.Counts.InProgress}} in progress · {{.Releases.Counts.Unknown}} unresolved · {{.Releases.Counts.Recovered}} recovered{{if eq .Releases.State "stale"}} · <span class="partial">stale</span>{{end}}</div>{{else}}<div class="value"><span class="unknown">unknown</span></div><div class="cov">Release data unavailable</div>{{end}}</div>
-<div class="card"><div class="label">Cost (USD)</div><div class="value">{{template "metric" .Total.Cost}}</div></div>
-<div class="card"><div class="label">Input tokens</div><div class="value">{{template "metric" .Total.Input}}</div></div>
-<div class="card"><div class="label">Output tokens</div><div class="value">{{template "metric" .Total.Output}}</div></div>
-<div class="card"><div class="label">Avg step duration</div><div class="value">{{.Total.AvgTime}}</div><div class="cov">{{.Total.Steps}} steps</div></div>
-</div>
-</section>{{end}}
+<div class="stats">
+<div class="stat"><span class="label">Active slots</span><span class="stat-value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</span><span class="stat-sub">{{template "prs" (len .WaitingPRs)}} waiting for merge</span></div>
+<div class="stat" id="task-total"><span class="label">Tasks</span><span class="stat-value">{{.Outcomes.Total}}</span><span class="stat-sub">{{.Outcomes.Finished}} finished · {{.Outcomes.Open}} open</span></div>
+<div class="stat" id="run-counts"><span class="label">Physical runs</span><span class="stat-value">{{.Runs.Total}}</span><span class="stat-sub">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</span></div>
+<div class="stat" id="release-counts"><span class="label">Release versions</span>{{if .Releases.Measured}}<span class="stat-value">{{.Releases.Counts.Published}} published</span><span class="stat-sub">{{.Releases.Counts.Failed}} failed · {{.Releases.Counts.InProgress}} in progress · {{.Releases.Counts.Unknown}} unresolved · {{.Releases.Counts.Recovered}} recovered{{if eq .Releases.State "stale"}} · <span class="partial">stale</span>{{end}}</span>{{else}}<span class="stat-value unknown">unknown</span><span class="stat-sub">Release data unavailable</span>{{end}}</div>
+{{range .Stats}}{{template "stat" .}}{{end}}{{template "stat" .AvgStep}}</div>
+{{template "distribution" .Outcomes}}</section>{{end}}
 {{define "providers"}}<section id="providers">
 <h2>Provider availability</h2>
-{{range .Paused}}<div class="notice" data-provider="{{.Provider}}" data-status="{{.Status}}" data-reason="{{.ReasonCode}}"><strong>{{.Provider}}</strong> {{.Status}}{{if .Reason}} ({{.Reason}}){{end}}{{if .Slots}} · affected slots: {{.Slots}}{{end}}{{if .Cycles}} · affected cycles: {{.Cycles}}{{end}}
-{{if $.Live}}{{if .NextAttempt.ISO}}<div>Next attempt <span class="eta" data-deadline="{{.NextAttempt.ISO}}">at {{.NextAttempt.Text}}</span></div>{{end}}{{end}}
-<div class="cov">Next attempt at {{template "time" .NextAttempt}} · provider reset {{template "time" .ResetAt}} · observed at {{template "time" .Observed}}. Recovery is pending until reported by a running factory.</div></div>
-{{else}}<p class="muted">No provider pause observed in this snapshot.</p>{{end}}
-{{range .Recovered}}<div class="cov" data-provider="{{.Provider}}" data-status="{{.Status}}"><strong>{{.Provider}}</strong> {{.Status}}, observed at {{template "time" .Observed}}{{if .Slots}} · slots {{.Slots}}{{end}}</div>
-{{end}}
-{{range .Unknown}}<div class="cov" data-provider="{{.Provider}}" data-status="unknown"><strong>{{.Provider}}</strong> <span class="unknown">unknown</span>: no availability evidence yet</div>
-{{end}}
-</section>{{end}}
+{{if .Paused}}<div class="pauses">
+{{range .Paused}}<div class="pause" data-provider="{{.Provider}}" data-status="{{.Status}}" data-reason="{{.ReasonCode}}"{{if .NextAttempt.ISO}} data-retry-at="{{.NextAttempt.ISO}}"{{end}}>
+<div><span class="label">Provider</span><span class="pause-provider">{{.Provider}}</span><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span><span class="text-2">{{.ReasonLabel}}{{if .Reason}} · {{.Reason}}{{end}}</span></div>
+<div><span class="label">Next retry</span>{{if and $.Live .NextAttempt.ISO}}<span class="big" data-deadline="{{.NextAttempt.ISO}}">at {{.NextAttempt.Text}}</span>{{end}}<span class="text-2">Next attempt at {{template "time" .NextAttempt}}</span></div>
+<div><span class="label">Waiting on it</span>{{if .Slots}}<span class="mono">affected slots: {{.Slots}}</span>{{end}}{{if .Cycles}}<span class="mono">affected cycles: {{.Cycles}}</span>{{end}}{{if not (or .Slots .Cycles)}}<span class="unknown">no affected work recorded</span>{{end}}</div>
+<div class="pause-note">Provider reset {{template "time" .ResetAt}} · last observed at {{template "time" .Observed}}. Recovery is pending until reported by a running factory.</div>
+</div>
+{{end}}</div>
+{{else}}<p class="muted">No provider pause observed in this snapshot.</p>
+{{end}}{{if or .Recovered .Unknown}}<ul class="provider-list">
+{{range .Recovered}}<li data-provider="{{.Provider}}" data-status="{{.Status}}"><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span><span class="mono">{{.Provider}}</span><span class="cov">observed at {{template "time" .Observed}}{{if .Slots}} · slots {{.Slots}}{{end}}</span></li>
+{{end}}{{range .Unknown}}<li data-provider="{{.Provider}}" data-status="unknown"><span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span><span class="mono">{{.Provider}}</span><span class="cov">no availability evidence yet</span></li>
+{{end}}</ul>
+{{end}}</section>{{end}}
 {{define "slots"}}<section id="active">
 <h2>Active slots</h2>
 <p class="muted">{{.Busy}}{{if .Slots}} of {{.Slots}}{{end}} busy.{{if not .Busy}} No active runs.{{end}}</p>

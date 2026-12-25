@@ -216,7 +216,7 @@ func TestRenderShowsTimesAsObserved(t *testing.T) {
 		`Static snapshot observed at <time datetime="2026-12-18T10:30:00Z">2026-12-18 10:30:00 UTC</time>`,
 		`Next attempt at <time datetime="2026-12-18T08:00:00Z">`,
 		`observed at <time datetime="2026-12-18T10:28:00Z">`,
-		`provider reset <span class="unknown">unknown</span>`,
+		`Provider reset <span class="unknown">unknown</span>`,
 		"Recovery is pending until reported",
 		"affected slots: 1, 2",
 	} {
@@ -224,7 +224,7 @@ func TestRenderShowsTimesAsObserved(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if n := strings.Count(out, `class="notice"`); n != 1 {
+	if n := strings.Count(out, `class="pause"`); n != 1 {
 		t.Errorf("notices = %d, want 1", n)
 	}
 	if strings.Contains(strings.ToLower(out), "countdown") || strings.Contains(out, "setInterval") || strings.Contains(out, "Date.now") {
@@ -234,7 +234,7 @@ func TestRenderShowsTimesAsObserved(t *testing.T) {
 
 func TestRenderRecoveredProviderIsNotPaused(t *testing.T) {
 	out := render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0}, Providers: []ProviderPause{{Provider: "codex", ObservedAt: t0}}})
-	if strings.Contains(out, `class="notice"`) || !strings.Contains(out, "codex</strong> recovered") {
+	if strings.Contains(out, `class="pause"`) || !strings.Contains(out, recoveredCodex) {
 		t.Fatalf("recovered provider rendered wrongly")
 	}
 }
@@ -315,7 +315,7 @@ func TestRenderMetricCoverage(t *testing.T) {
 		t.Errorf("codex cost = %+v", codex.Cost)
 	}
 	out := render(t, Input{Snapshot: snap})
-	if !strings.Contains(out, "partial, 1/2 measured") {
+	if !strings.Contains(out, `<span class="stat-sub partial">partial, measured on 1 of 2 steps</span>`) {
 		t.Errorf("partial coverage not shown")
 	}
 

@@ -90,7 +90,7 @@ func TestTaskHistoryShowsManyRetriesAlongsideOtherTasks(t *testing.T) {
 	if len(st.Tasks.History) != 50 || len(st.Recent) != 50 || st.Aggregates.Runs.Total != 100 {
 		t.Errorf("status history = %d tasks, %d recent runs, %d runs", len(st.Tasks.History), len(st.Recent), st.Aggregates.Runs.Total)
 	}
-	if !strings.Contains(pages["offline"], "<div class=\"value\">50</div>") || !strings.Contains(pages["offline"], "<div class=\"value\">100</div>") {
+	if !strings.Contains(countCard(t, pages["offline"], "task-total"), `<span class="stat-value">50</span>`) || !strings.Contains(countCard(t, pages["offline"], "run-counts"), `<span class="stat-value">100</span>`) {
 		t.Errorf("cards do not show 50 tasks and 100 physical runs")
 	}
 }
@@ -117,16 +117,16 @@ func TestTaskSectionsMatchBetweenOfflineAndLive(t *testing.T) {
 			t.Errorf("section %s differs between offline and live views", id)
 		}
 	}
-	card := func(page string) string {
-		_, after, _ := strings.Cut(page, `id="task-counts"`)
-		c, _, _ := strings.Cut(after, "</div></div>")
-		return c
+	for _, id := range []string{"task-total", "task-counts"} {
+		if countCard(t, offline, id) != countCard(t, live, id) {
+			t.Errorf("%s differs: offline %q live %q", id, countCard(t, offline, id), countCard(t, live, id))
+		}
 	}
-	if card(offline) != card(live) || !strings.Contains(card(offline), "<div class=\"value\">4</div>") {
-		t.Errorf("task cards differ or miss totals: offline %q live %q", card(offline), card(live))
+	if !strings.Contains(countCard(t, offline, "task-total"), `<span class="stat-value">4</span><span class="stat-sub">2 finished · 2 open</span>`) {
+		t.Errorf("task total = %q", countCard(t, offline, "task-total"))
 	}
-	if !strings.Contains(card(offline), "1 failed · 1 escalated · 0 interrupted · 1 waiting · 1 running") {
-		t.Errorf("task card counts = %q", card(offline))
+	if got := taskOutcomes(t, offline); got != "succeeded=0 failed=1 escalated=1 interrupted=0 waiting=1 running=1" {
+		t.Errorf("task outcomes = %q", got)
 	}
 	tasks := dashboardSection(t, offline, "tasks")
 	open := taskBlocks(t, tasks)

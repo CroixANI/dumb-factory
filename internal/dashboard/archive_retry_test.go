@@ -167,7 +167,7 @@ func onlyTask(t *testing.T, name, page string) string {
 func countCard(t *testing.T, page, id string) string {
 	t.Helper()
 	_, after, ok := strings.Cut(page, `id="`+id+`"`)
-	card, _, closed := strings.Cut(after, "</div></div>")
+	card, _, closed := strings.Cut(after, "</div>\n")
 	if !ok || !closed {
 		t.Fatalf("missing card %s", id)
 	}
@@ -219,8 +219,8 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 		if n := strings.Count(block, "failure preparation at preparing_worktree"); n != 26 {
 			t.Errorf("%s: early failures shown = %d, want 26", name, n)
 		}
-		if !strings.Contains(countCard(t, page, "task-counts"), "0 succeeded · 1 failed") || !strings.Contains(countCard(t, page, "run-counts"), "0 succeeded · 26 failed") {
-			t.Errorf("%s: cards = %q / %q, want one failed task over 26 failed runs", name, countCard(t, page, "task-counts"), countCard(t, page, "run-counts"))
+		if !strings.HasPrefix(taskOutcomes(t, page), "succeeded=0 failed=1 ") || !strings.Contains(countCard(t, page, "run-counts"), "0 succeeded · 26 failed") {
+			t.Errorf("%s: cards = %q / %q, want one failed task over 26 failed runs", name, taskOutcomes(t, page), countCard(t, page, "run-counts"))
 		}
 		if strings.Count(block, "No steps recorded.") != 26 || strings.Contains(block, `<tr class="step"`) {
 			t.Errorf("%s: early failures must not invent steps", name)
@@ -270,8 +270,8 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 		if n := strings.Count(block, `<tr class="step"`); n != 1 {
 			t.Errorf("%s: step rows = %d, want only the successful archive execution", name, n)
 		}
-		if !strings.Contains(countCard(t, page, "task-counts"), "1 succeeded · 0 failed") || !strings.Contains(countCard(t, page, "run-counts"), "1 succeeded · 26 failed") {
-			t.Errorf("%s: cards = %q / %q, want one succeeded task over 27 runs", name, countCard(t, page, "task-counts"), countCard(t, page, "run-counts"))
+		if !strings.HasPrefix(taskOutcomes(t, page), "succeeded=1 failed=0 ") || !strings.Contains(countCard(t, page, "run-counts"), "1 succeeded · 26 failed") {
+			t.Errorf("%s: cards = %q / %q, want one succeeded task over 27 runs", name, taskOutcomes(t, page), countCard(t, page, "run-counts"))
 		}
 	}
 
