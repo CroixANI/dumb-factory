@@ -147,6 +147,7 @@ type client struct {
 	policy      sessionPolicy
 	checkout    os.FileInfo
 	editsActive bool
+	usage       sessionUsage
 }
 
 func (c *client) finishPermissions() {
@@ -211,8 +212,7 @@ func (c *client) call(method string, params object, result any) error {
 						}
 					}
 					if json.Unmarshal(f.Error, &failure) == nil {
-						c.report.usage(failure.Data.Usage)
-						c.report.cost(failure.Data.Cost)
+						c.report.usage(failure.Data.Usage, failure.Data.Cost)
 					}
 					if providerQuota(f.Error) {
 						return &runner.QuotaError{Provider: runner.ProviderAntigravity, Role: c.policy.role(), Reason: runner.QuotaReasonUsageLimit, ObservedAt: time.Now()}
@@ -288,8 +288,7 @@ func (c *client) validateUpdate(f frame) error {
 	case "available_commands_update", "session_info_update":
 	case "usage_update":
 		if c.report.Attempt.FailurePhase == "session/prompt" {
-			c.report.usage(p.Update.Usage)
-			c.report.cost(p.Update.Cost)
+			c.report.observe(c.usage.observe(newReading(p.Update.Usage, p.Update.Cost)))
 		}
 	case "tool_call_update":
 		if c.gate != nil {
@@ -459,6 +458,7 @@ func (c *client) handshake() error {
 }
 
 func (c *client) turn(assignment string) (err error) {
+	c.usage.startTurn()
 	if c.gate != nil {
 		defer func() { err = c.gate.finish(err) }()
 	}
@@ -477,8 +477,7 @@ func (c *client) turn(assignment string) (err error) {
 	if err := c.call("session/prompt", object{"sessionId": c.session, "prompt": []object{{"type": "text", "text": assignment}}}, &result); err != nil {
 		return err
 	}
-	c.report.usage(result.Usage)
-	c.report.cost(result.Cost)
+	c.report.usage(result.Usage, result.Cost)
 	c.report.Attempt.TurnID = correlationID(result.TurnID)
 	if result.StopReason != "end_turn" {
 		return errors.New("incomplete ACP turn")

@@ -447,6 +447,10 @@ func (tr *runTrace) finishStep(sr *stepRun, out stepOutcome) {
 		Status:       out.status,
 		LogFile:      out.logFile,
 		Summary:      truncateText(out.summary, maxStepSummaryBytes),
+
+		CacheReadTokens:  out.metrics.CacheReadTokens,
+		CacheWriteTokens: out.metrics.CacheWriteTokens,
+		ReasoningTokens:  out.metrics.ReasoningTokens,
 	}
 	if out.acp != nil {
 		step.Transport = "acp"

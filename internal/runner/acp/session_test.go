@@ -69,7 +69,12 @@ func runSessionPeer(c testcmd.Command) int {
 				continue
 			}
 			result = object{"stopReason": "end_turn", "turnId": strconv.Itoa(turns)}
-			if turns == 1 {
+			if mode == "cumulative" {
+				for _, update := range cumulativeUpdates[turns-1] {
+					update["sessionUpdate"] = "usage_update"
+					testcmd.Must(out.Encode(object{"jsonrpc": "2.0", "method": "session/update", "params": object{"sessionId": "retained", "update": update}}))
+				}
+			} else if turns == 1 {
 				result["usage"] = object{"inputTokens": 10}
 			}
 		default:

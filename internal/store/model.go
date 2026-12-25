@@ -98,6 +98,10 @@ type Step struct {
 	LogFile      string     `json:"log_file,omitempty"`
 	Summary      string     `json:"summary,omitempty"`
 
+	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
+	ReasoningTokens  *int64 `json:"reasoning_tokens,omitempty"`
+
 	OccurrenceID string `json:"occurrence_id,omitempty"`
 	ExecutionID  string `json:"execution_id,omitempty"`
 

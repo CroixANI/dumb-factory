@@ -32,12 +32,15 @@ func (m *Metric[T]) add(v *T) {
 }
 
 type Usage struct {
-	Steps         int             `json:"steps"`
-	DurationMS    int64           `json:"duration_ms"`
-	AvgDurationMS int64           `json:"avg_duration_ms"`
-	InputTokens   Metric[int64]   `json:"input_tokens"`
-	OutputTokens  Metric[int64]   `json:"output_tokens"`
-	CostUSD       Metric[float64] `json:"cost_usd"`
+	Steps            int             `json:"steps"`
+	DurationMS       int64           `json:"duration_ms"`
+	AvgDurationMS    int64           `json:"avg_duration_ms"`
+	InputTokens      Metric[int64]   `json:"input_tokens"`
+	OutputTokens     Metric[int64]   `json:"output_tokens"`
+	CacheReadTokens  Metric[int64]   `json:"cache_read_tokens"`
+	CacheWriteTokens Metric[int64]   `json:"cache_write_tokens"`
+	ReasoningTokens  Metric[int64]   `json:"reasoning_tokens"`
+	CostUSD          Metric[float64] `json:"cost_usd"`
 }
 
 func (u *Usage) add(st *Step) {
@@ -49,9 +52,31 @@ func (u *Usage) add(st *Step) {
 	if st.WorkerID == WorkerHost {
 		return
 	}
+	cacheRead, cacheWrite, reasoning := st.detailCounts()
 	u.InputTokens.add(validCount(st.InputTokens))
 	u.OutputTokens.add(validCount(st.OutputTokens))
+	u.CacheReadTokens.add(validCount(cacheRead))
+	u.CacheWriteTokens.add(validCount(cacheWrite))
+	u.ReasoningTokens.add(validCount(reasoning))
 	u.CostUSD.add(validCost(st.CostUSD))
+}
+
+func (st *Step) detailCounts() (cacheRead, cacheWrite, reasoning *int64) {
+	cacheRead, cacheWrite, reasoning = st.CacheReadTokens, st.CacheWriteTokens, st.ReasoningTokens
+	legacy := st.ACP
+	if legacy == nil || legacy.Continuation == "reused" {
+		return cacheRead, cacheWrite, reasoning
+	}
+	if cacheRead == nil {
+		cacheRead = legacy.CachedReadTokens
+	}
+	if cacheWrite == nil {
+		cacheWrite = legacy.CachedWriteTokens
+	}
+	if reasoning == nil {
+		reasoning = legacy.ThoughtTokens
+	}
+	return cacheRead, cacheWrite, reasoning
 }
 
 func validCount(v *int64) *int64 {
