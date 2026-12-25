@@ -288,8 +288,7 @@ type page struct {
 	Busy        int
 	Active      []runView
 	Waiting     []waitingView
-	Recent      []runView
-	Finished    int
+	Tasks       tasksView
 	Runs        store.RunCounts
 	Total       usageView
 	ByProvider  usageTable
@@ -320,15 +319,12 @@ func buildPage(in Input) page {
 		Slots:       in.Slots,
 		Busy:        len(snap.Active),
 		Runs:        snap.Aggregates.Runs,
-		Finished:    snap.Aggregates.Runs.Total - snap.Aggregates.Runs.Running,
+		Tasks:       newTasks(snap.Tasks, limit),
 		Total:       newUsage("all steps", snap.Aggregates.Usage),
 		Health:      snap.Health,
 		ByProvider:  usageTable{Title: "Provider"},
 		ByModel:     usageTable{Title: "Provider / model"},
 		ByRole:      usageTable{Title: "Role"},
-	}
-	if p.Finished < len(snap.Recent) {
-		p.Finished = len(snap.Recent)
 	}
 	for _, r := range snap.Active {
 		p.Active = append(p.Active, newRun(r, r.CurrentSlot()))
@@ -338,12 +334,6 @@ func buildPage(in Input) page {
 			RunID: r.RunID, Target: target(r), PRURL: r.PRURL,
 			Stage: r.Stage, Since: newTime(r.WaitingSince()),
 		})
-	}
-	for i, r := range snap.Recent {
-		if i >= limit {
-			break
-		}
-		p.Recent = append(p.Recent, newRun(r, r.Slot))
 	}
 	for _, k := range snap.Aggregates.ByProvider {
 		p.ByProvider.Rows = append(p.ByProvider.Rows, newUsage(k.Key, k.Usage))

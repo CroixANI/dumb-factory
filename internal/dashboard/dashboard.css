@@ -20,3 +20,12 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;word-break:b
 .status-failed,.status-escalated{color:var(--bad)}
 .status-succeeded{color:var(--ok)}
 .status-interrupted{color:var(--warn)}
+h3{font-size:.95rem;margin:1rem 0 .4rem}
+.scroll{overflow-x:auto;max-width:100%;margin:.4rem 0}
+.tasks{display:flex;flex-direction:column;gap:.4rem}
+details.task,details.attempt{background:var(--card);border:1px solid var(--line);border-radius:6px}
+details.attempt{margin:.4rem 0}
+details>summary{cursor:pointer;padding:.4rem .6rem;overflow-wrap:anywhere}
+details>.detail{padding:0 .6rem .6rem}
+.runs{font-weight:600;border:1px solid var(--line);border-radius:4px;padding:0 .3rem}
+.retry{color:var(--warn)}

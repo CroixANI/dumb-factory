@@ -29,6 +29,61 @@
 {{define "usage"}}<table><tr><th>{{.Title}}</th><th>Steps</th><th>Avg step</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th></tr>
 {{range .Rows}}<tr><td>{{.Key}}</td><td>{{.Steps}}</td><td>{{.AvgTime}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td></tr>
 {{else}}<tr><td colspan="6" class="muted">No steps recorded.</td></tr>{{end}}</table>{{end}}
+{{define "value"}}<span class="{{.State}}">{{.Text}}</span>{{end}}
+{{define "usagehead"}}<th>Steps</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th><th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>{{end}}
+{{define "usagecells"}}<td>{{.Steps}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td><td>{{template "metric" .CacheRead}}</td><td>{{template "metric" .CacheWrite}}</td><td>{{template "metric" .Reasoning}}</td>{{end}}
+{{define "readywait"}}{{.ReadyWait}}{{if .ReadyOpen}} <span class="cov">(still waiting)</span>{{end}}{{end}}
+{{define "step"}}<tr class="step" data-execution="{{.ExecutionID}}">
+<td>{{.Stage}}</td>
+<td>{{if .Attempt}}{{.Attempt}}{{end}}</td>
+<td>{{if .Round}}{{.Round}}{{end}}</td>
+<td>{{.Role}}</td>
+<td>{{.Provider}}{{if .Model}}<div class="cov">{{.Model}}</div>{{end}}</td>
+<td class="status-{{.Status}}">{{.Status}}</td>
+<td>{{.RetryCause}}</td>
+<td>{{template "time" .Started}}</td>
+<td>{{.Duration}}{{if .Wait}}<div class="cov">quota pause {{.Wait}}</div>{{end}}</td>
+<td>{{.Turns}}</td>
+<td>{{template "value" .Usage.Cost}}</td>
+<td>{{template "value" .Usage.Input}}</td>
+<td>{{template "value" .Usage.Output}}</td>
+<td>{{template "value" .Usage.CacheRead}}</td>
+<td>{{template "value" .Usage.CacheWrite}}</td>
+<td>{{template "value" .Usage.Reasoning}}</td>
+<td>{{if .Log}}<code>{{.Log}}</code>{{end}}</td>
+</tr>{{end}}
+{{define "attempt"}}<details class="attempt" data-key="{{.Key}}" data-run="{{.RunID}}">
+<summary>Run {{.Number}} · <code>{{.RunID}}</code> · <span class="status-{{.Status}}">{{.Status}}</span>{{if .Stage}} at {{.Stage}}{{end}} · started {{template "time" .Started}}{{if .Duration}} · {{.Duration}}{{end}} · {{template "metric" .Usage.Cost}}</summary>
+<div class="detail">
+<p class="cov">{{if .Kind}}Kind {{.Kind}}{{end}}{{if .Slot}} · slot {{.Slot}}{{end}} · finished {{template "time" .Finished}}{{if .FailureCause}} · failure {{.FailureCause}}{{if .FailureStage}} at {{.FailureStage}}{{end}}{{end}}{{if .RetryCause}} · retry cause {{.RetryCause}}{{if .RetryStage}} at {{.RetryStage}}{{end}}{{end}}{{if .Branch}} · branch <code>{{.Branch}}</code>{{end}}{{if .PRURL}} · <a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}</p>
+<div class="scroll"><table><tr><th>Stage</th><th>Attempt</th><th>Round</th><th>Role</th><th>Provider / model</th><th>Status</th><th>Retry cause</th><th>Started</th><th>Duration</th><th>Turns</th><th>Cost (USD)</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th><th>Reasoning</th><th>Log file</th></tr>
+{{range .Steps}}{{template "step" .}}
+{{else}}<tr><td colspan="17" class="muted">No steps recorded.</td></tr>{{end}}</table></div>
+</div>
+</details>{{end}}
+{{define "task"}}<details class="task" data-key="{{.Key}}" data-cycle="{{.CycleID}}">
+<summary><strong>{{.Target}}</strong> <span class="status-{{.Status}}">{{.Status}}</span>{{if .Reason}} <span class="cov">({{.Reason}})</span>{{end}}{{if .Inferred}} <span class="cov">inferred</span>{{end}}{{if gt .Runs 1}} <span class="runs">{{.Runs}} runs</span>{{end}}{{if .PRURL}} · <a href="{{.PRURL}}">{{.PRURL}}</a>{{end}} · started {{template "time" .Started}} · {{.Elapsed}}{{if .ElapsedOpen}} so far{{end}} · {{template "metric" .Usage.Cost}}</summary>
+<div class="detail">
+<p class="cov">Cycle <code>{{.CycleID}}</code> · updated {{template "time" .Effective}} · {{.RunCounts.Succeeded}} succeeded · {{.RunCounts.Failed}} failed · {{.RunCounts.Escalated}} escalated · {{.RunCounts.Interrupted}} interrupted · {{.RunCounts.Running}} running · {{.Executions}} executions · {{.Occurrences}} logical steps</p>
+<div class="scroll"><table class="timing"><tr><th>Elapsed</th><th>Worker time</th><th>Host time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
+<tr><td>{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">(open)</span>{{end}}</td><td>{{.Durations.Worker}}</td><td>{{.Durations.Host}}</td><td>{{.Durations.QuotaWait}}</td><td>{{template "readywait" .Durations}}</td></tr></table></div>
+<p class="cov">Elapsed Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it.</p>
+{{if .RetryCauses}}<p class="retry">Retry causes: {{range $i, $c := .RetryCauses}}{{if $i}}, {{end}}{{$c.Cause}}{{if gt $c.Count 1}} ×{{$c.Count}}{{end}}{{end}}</p>
+{{else}}<p class="cov">No retry cause recorded.</p>
+{{end}}<div class="scroll"><table class="usage"><tr><th>Usage</th>{{template "usagehead"}}</tr>
+<tr><td>Task total</td>{{template "usagecells" .Usage}}</tr>
+<tr><td>Unattributed</td>{{template "usagecells" .Unattributed}}</tr>
+{{range .PRs}}<tr><td>PR #{{.Number}}</td>{{template "usagecells" .Usage}}</tr>
+{{end}}</table></div>
+{{if .PRs}}<div class="scroll"><table class="prs"><tr><th>PR</th><th>Merge state</th><th>Resolved</th><th>Executions</th><th>Worker time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
+{{range .PRs}}<tr class="pr-{{.Status}}"><td>{{if .URL}}<a href="{{.URL}}">{{.URL}}</a>{{else}}#{{.Number}}{{end}}</td><td>{{.Merge}}</td><td>{{template "time" .Resolved}}</td><td>{{.Executions}}</td><td>{{.Durations.Worker}}</td><td>{{.Durations.QuotaWait}}</td><td>{{template "readywait" .Durations}}</td></tr>
+{{end}}</table></div>
+{{else}}<p class="cov">No pull request recorded.</p>
+{{end}}<div class="attempts">
+{{range .Attempts}}{{template "attempt" .}}
+{{end}}</div>
+</div>
+</details>{{end}}
 
 <header>
 <h1>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</h1>
@@ -40,7 +95,8 @@
 {{end}}
 <div class="cards">
 <div class="card"><div class="label">Active slots</div><div class="value">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</div></div>
-<div class="card"><div class="label">Runs</div><div class="value">{{.Runs.Total}}</div><div class="cov">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</div></div>
+<div class="card" id="task-counts"><div class="label">Tasks</div><div class="value">{{.Tasks.Counts.Total}}</div><div class="cov">{{.Tasks.Counts.Succeeded}} succeeded · {{.Tasks.Counts.Failed}} failed · {{.Tasks.Counts.Escalated}} escalated · {{.Tasks.Counts.Interrupted}} interrupted · {{.Tasks.Counts.Waiting}} waiting · {{.Tasks.Counts.Running}} running{{if .Tasks.Counts.Unknown}} · {{.Tasks.Counts.Unknown}} unknown{{end}}</div></div>
+<div class="card" id="run-counts"><div class="label">Physical runs</div><div class="value">{{.Runs.Total}}</div><div class="cov">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</div></div>
 <div class="card"><div class="label">Cost (USD)</div><div class="value">{{template "metric" .Total.Cost}}</div></div>
 <div class="card"><div class="label">Input tokens</div><div class="value">{{template "metric" .Total.Input}}</div></div>
 <div class="card"><div class="label">Output tokens</div><div class="value">{{template "metric" .Total.Output}}</div></div>
@@ -71,12 +127,31 @@
 {{end}}</table>
 </section>{{end}}
 
+<section id="tasks">
+<h2>Open tasks</h2>
+{{if .Tasks.Active}}<h3>In progress</h3>
+<div class="tasks">
+{{range .Tasks.Active}}{{template "task" .}}
+{{end}}</div>
+{{end}}{{if .Tasks.Waiting}}<h3>Waiting for merge</h3>
+<div class="tasks">
+{{range .Tasks.Waiting}}{{template "task" .}}
+{{end}}</div>
+{{end}}{{if not (or .Tasks.Active .Tasks.Waiting)}}<p class="muted">No open tasks.</p>
+{{end}}<div class="scroll"><table class="usage"><tr><th>Task usage</th>{{template "usagehead"}}</tr>
+<tr><td>All tasks</td>{{template "usagecells" .Tasks.Usage}}</tr>
+<tr><td>Attributed to PRs</td>{{template "usagecells" .Tasks.Attributed}}</tr>
+<tr><td>Unattributed</td>{{template "usagecells" .Tasks.Unattributed}}</tr>
+</table></div>
+</section>
+
 <section id="history">
-<h2>Recent history</h2>
-<p class="muted">Showing {{len .Recent}} of {{.Finished}} finished runs. Full history stays on disk.</p>
-<table>{{template "runhead"}}
-{{range .Recent}}{{template "run" .}}
-{{else}}<tr><td colspan="11" class="muted">No finished runs.</td></tr>{{end}}</table>
+<h2>Task history</h2>
+<p class="muted">Showing {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks. Full history stays on disk.</p>
+<div class="tasks">
+{{range .Tasks.History}}{{template "task" .}}
+{{else}}<p class="muted">No finished tasks.</p>
+{{end}}</div>
 </section>
 
 <section id="usage">

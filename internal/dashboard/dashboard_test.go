@@ -66,6 +66,7 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 		Health: store.TelemetryHealth{LastError: evil},
 	}
 	snap.Aggregates = store.Aggregate(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...))
+	snap.Tasks = store.SummarizeTasks(store.ReduceCycles(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...), nil, t0), 0)
 	out := render(t, Input{
 		Repository: "o/r" + evil,
 		Snapshot:   snap,
@@ -151,13 +152,10 @@ func TestDashboardMatchesRepositoryIcon(t *testing.T) {
 }
 
 func TestRenderIsOfflineAndSelfContained(t *testing.T) {
-	snap := &store.Snapshot{
-		GeneratedAt: t0,
-		Recent: []store.RunSummary{{
-			RunID: "run-1", IssueNumber: 5, Status: store.StatusSucceeded,
-			PRURL: "https://github.com/o/r/pull/9",
-		}},
-	}
+	snap := groupedSnapshot(t0, []store.RunSummary{{
+		RunID: "run-1", IssueNumber: 5, Status: store.StatusSucceeded,
+		PRURL: "https://github.com/o/r/pull/9",
+	}})
 	out := render(t, Input{Repository: "o/r", Snapshot: snap})
 	out = html.UnescapeString(out)
 	icon := regexp.MustCompile(`<link rel="icon" type="image/svg\+xml" href="data:image/svg\+xml;base64,([^"]+)">`).FindStringSubmatch(out)
@@ -233,16 +231,15 @@ func TestRenderBoundsHistory(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		recent = append(recent, finishedRun(i))
 	}
-	snap := &store.Snapshot{GeneratedAt: t0, Recent: recent}
-	snap.Aggregates.Runs = store.RunCounts{Total: 120, Succeeded: 118, Running: 2}
-	out := render(t, Input{Snapshot: snap, HistoryLimit: 3})
+	out := render(t, Input{Snapshot: groupedSnapshot(t0, recent), HistoryLimit: 3})
+	history := dashboardSection(t, out, "history")
 	for i := 0; i < 10; i++ {
-		has := strings.Contains(out, fmt.Sprintf("run-%03d", i))
+		has := strings.Contains(history, fmt.Sprintf(`data-cycle="cycle-run-%03d"`, i))
 		if has != (i < 3) {
-			t.Errorf("run-%03d shown = %v", i, has)
+			t.Errorf("cycle-run-%03d shown = %v", i, has)
 		}
 	}
-	if !strings.Contains(out, "Showing 3 of 118 finished runs") {
+	if !strings.Contains(history, "Showing 3 of 10 finished tasks") {
 		t.Errorf("history count missing")
 	}
 
@@ -250,9 +247,9 @@ func TestRenderBoundsHistory(t *testing.T) {
 	for i := 0; i < DefaultHistoryLimit+5; i++ {
 		many = append(many, finishedRun(i))
 	}
-	p := buildPage(Input{Snapshot: &store.Snapshot{Recent: many}})
-	if len(p.Recent) != DefaultHistoryLimit {
-		t.Errorf("default history = %d, want %d", len(p.Recent), DefaultHistoryLimit)
+	p := buildPage(Input{Snapshot: groupedSnapshot(t0, many)})
+	if len(p.Tasks.History) != DefaultHistoryLimit || p.Tasks.Finished != DefaultHistoryLimit+5 {
+		t.Errorf("default history = %d of %d, want %d of %d", len(p.Tasks.History), p.Tasks.Finished, DefaultHistoryLimit, DefaultHistoryLimit+5)
 	}
 }
 
@@ -324,9 +321,7 @@ func TestRenderShowsActiveSlotsHistoryAndPRs(t *testing.T) {
 	done := finishedRun(1)
 	done.PRURL = "https://github.com/o/r/pull/50"
 	done.DurationMS = 90_500
-	out := render(t, Input{Repository: "o/r", Slots: 3, Snapshot: &store.Snapshot{
-		GeneratedAt: t0, Active: []store.RunSummary{active}, Recent: []store.RunSummary{done},
-	}})
+	out := render(t, Input{Repository: "o/r", Slots: 3, Snapshot: groupedSnapshot(t0, []store.RunSummary{active, done})})
 	for _, want := range []string{
 		"o/r", "1 / 3", "#42", "fixing", "agy", "editing files", "(turn 3)", "/logs/a.log",
 		"https://github.com/o/r/pull/43", "https://github.com/o/r/pull/50", "#1001", "1m31s",
