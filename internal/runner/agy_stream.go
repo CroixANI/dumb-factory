@@ -129,3 +129,32 @@ func (d *agyDecoder) result() ([]byte, bool, error) {
 }
 
 func (d *agyDecoder) metrics() Metrics { return Metrics{} }
+
+func (*agyDecoder) outputUsage(output []byte) Metrics {
+	trimmed := bytes.TrimSpace(output)
+	idx := bytes.IndexByte(trimmed, '{')
+	if idx < 0 {
+		return Metrics{}
+	}
+	var top map[string]json.RawMessage
+	if err := json.NewDecoder(bytes.NewReader(trimmed[idx:])).Decode(&top); err != nil {
+		return Metrics{}
+	}
+	return agyUsageMetrics(top["usage"])
+}
+
+func agyUsageMetrics(raw json.RawMessage) Metrics {
+	usage := decodeUsage(raw)
+	if usage == nil {
+		return Metrics{}
+	}
+	m := Metrics{
+		CacheReadTokens: optionalCount(usage["cache_read_tokens"]),
+		OutputTokens:    optionalCount(usage["output_tokens"]),
+	}
+	m.ReasoningTokens = includedCount(optionalCount(usage["thinking_tokens"]), m.OutputTokens)
+	if base := optionalCount(usage["input_tokens"]); base != nil {
+		m.InputTokens = addCount(base, m.CacheReadTokens)
+	}
+	return m
+}

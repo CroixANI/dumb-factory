@@ -122,6 +122,10 @@ The store SHALL aggregate measured cost, input, output, cache read, cache write 
 - **WHEN** a provider reports 100 input including 60 cached reads and 40 output including 15 reasoning tokens
 - **THEN** input remains 100 and output remains 40 with separate counts of 60 and 15 and unknown cache writes
 
+#### Scenario: Cache reads reported beside input
+- **WHEN** an Antigravity headless result reports 38176 input, 68596 cache read, 1191 output and 112 thinking tokens
+- **THEN** input is 106772, cache read is 68596, output remains 1191 with 112 reasoning tokens and absent or invalid counters stay unknown
+
 #### Scenario: Cumulative session
 - **WHEN** successive readings for a resumed session move from a known baseline of 100 to 130 and then 150
 - **THEN** the interval contributes 50 and a missing baseline or unexplained reset leaves that interval unknown

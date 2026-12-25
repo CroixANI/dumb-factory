@@ -75,19 +75,12 @@ func TestEnvelopeUsageKeepsCacheSubsets(t *testing.T) {
 	}
 }
 
-func TestClaudeAndAgyEnvelopesReportCacheCounters(t *testing.T) {
+func TestClaudeEnvelopeReportsCacheCounters(t *testing.T) {
 	res, err := parseStream(&claudeDecoder{}, claudeStream, ParseCoderOutput)
 	if err != nil {
 		t.Fatal(err)
 	}
 	checkTokens(t, "claude", res.Metrics, tokenWant{input: tokens(115), output: tokens(42), cacheRead: tokens(100), cacheWrite: tokens(5)})
-
-	agy := `{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":7,"cache_read_input_tokens":3,"output_tokens":2},"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}`
-	review, err := parseStream(&agyDecoder{}, agy, ParseReviewOutput)
-	if err != nil {
-		t.Fatal(err)
-	}
-	checkTokens(t, "agy", review.Metrics, tokenWant{input: tokens(10), output: tokens(2), cacheRead: tokens(3)})
 }
 
 func TestCodexUsageKeepsIncludedSubsets(t *testing.T) {

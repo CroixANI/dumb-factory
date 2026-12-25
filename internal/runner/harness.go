@@ -80,6 +80,7 @@ type harnessRun struct {
 	outputErr       error
 	outputFile      []byte
 	streamMetrics   Metrics
+	adapterTokens   *Metrics
 	totals          resultTotals
 	quota           quotaSignal
 	runErr          error
@@ -140,6 +141,9 @@ func (r *harnessRun) measurements(metrics Metrics, durationMS int64) (Metrics, i
 	}
 	if durationMS == 0 {
 		durationMS = r.elapsed.Milliseconds()
+	}
+	if r.adapterTokens != nil {
+		metrics = metrics.withTokens(*r.adapterTokens)
 	}
 	return metrics.orElse(r.streamMetrics), durationMS
 }
@@ -278,6 +282,10 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		res.selectOutputFile(inv.outPath, dec, limits.output)
 	} else {
 		res.selectStreamOutput(dec, stdoutBuf.truncated, limits.output)
+	}
+	if adapter, ok := dec.(usageAdapter); ok && res.outputErr == nil {
+		tokens := adapter.outputUsage(res.output)
+		res.adapterTokens = &tokens
 	}
 	return res
 }
