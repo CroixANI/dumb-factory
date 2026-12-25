@@ -1,6 +1,9 @@
 package store
 
-import "time"
+import (
+	"math"
+	"time"
+)
 
 const SchemaVersion = 1
 
@@ -95,6 +98,9 @@ type Step struct {
 	LogFile      string     `json:"log_file,omitempty"`
 	Summary      string     `json:"summary,omitempty"`
 
+	OccurrenceID string `json:"occurrence_id,omitempty"`
+	ExecutionID  string `json:"execution_id,omitempty"`
+
 	Transport string      `json:"transport,omitempty"`
 	ACP       *ACPAttempt `json:"acp,omitempty"`
 }
@@ -128,6 +134,20 @@ type RunSummary struct {
 	Steps         []Step     `json:"steps,omitempty"`
 
 	SlotTransitions []SlotTransition `json:"slot_transitions,omitempty"`
+
+	CycleID         string   `json:"cycle_id,omitempty"`
+	RunSequence     int      `json:"run_sequence,omitempty"`
+	Revision        uint64   `json:"revision,omitempty"`
+	MilestoneNumber int      `json:"milestone_number,omitempty"`
+	ArchiveChanges  []string `json:"archive_changes,omitempty"`
+}
+
+func nextRevision(stored, proposed uint64) uint64 {
+	base := max(stored, proposed)
+	if base == math.MaxUint64 {
+		return base
+	}
+	return base + 1
 }
 
 func (r *RunSummary) CurrentSlot() int {

@@ -125,6 +125,9 @@ type Aggregates struct {
 func Aggregate(runs []RunSummary) Aggregates {
 	last := make(map[string]int, len(runs))
 	for i := range runs {
+		if j, seen := last[runs[i].RunID]; seen && runs[j].Revision > runs[i].Revision {
+			continue
+		}
 		last[runs[i].RunID] = i
 	}
 	type modelKey struct{ provider, model string }
