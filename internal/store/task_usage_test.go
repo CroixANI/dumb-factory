@@ -289,12 +289,12 @@ func TestTaskSummaryAdvancesOpenIntervalsWithoutSharing(t *testing.T) {
 		PRURL: deliveryPR, StartedAt: at(0), UpdatedAt: at(5), SlotTransitions: []SlotTransition{{Time: at(5), Slot: 0}}}
 	record(t, &run, milestone(MilestoneReady, 5, "aaa"))
 	sum := SummarizeTasks(ReduceCycles([]RunSummary{run}, nil, at(10)), 0)
-	if len(sum.Active) != 1 || len(sum.History) != 0 {
-		t.Fatalf("summary = %+v, want one active cycle", sum)
+	if len(sum.Waiting) != 1 || len(sum.History) != 0 {
+		t.Fatalf("summary = %+v, want one waiting cycle", sum)
 	}
 	cp := cloneTaskSummary(sum)
 	cp.advance(at(30))
-	got := cp.Active[0]
+	got := cp.Waiting[0]
 	if got.Timing.ElapsedMS != (30*time.Minute).Milliseconds() || got.Timing.ReadyWaitMS != (25*time.Minute).Milliseconds() {
 		t.Errorf("advanced timing = %+v", got.Timing)
 	}
@@ -302,17 +302,17 @@ func TestTaskSummaryAdvancesOpenIntervalsWithoutSharing(t *testing.T) {
 		t.Errorf("advanced PR = %+v", got.PRs[0].Durations)
 	}
 	cp.advance(at(20))
-	if cp.Active[0].Timing.ElapsedMS != (30 * time.Minute).Milliseconds() {
-		t.Errorf("advance went backwards: %+v", cp.Active[0].Timing)
+	if cp.Waiting[0].Timing.ElapsedMS != (30 * time.Minute).Milliseconds() {
+		t.Errorf("advance went backwards: %+v", cp.Waiting[0].Timing)
 	}
-	if orig := sum.Active[0]; orig.Timing.ElapsedMS != (10*time.Minute).Milliseconds() || orig.PRs[0].Durations.ReadyWaitMS != (5*time.Minute).Milliseconds() {
+	if orig := sum.Waiting[0]; orig.Timing.ElapsedMS != (10*time.Minute).Milliseconds() || orig.PRs[0].Durations.ReadyWaitMS != (5*time.Minute).Milliseconds() {
 		t.Errorf("advance changed the shared summary: %+v %+v", orig.Timing, orig.PRs[0].Durations)
 	}
-	cp.Active[0].PRs[0].Number = 99
-	if sum.Active[0].PRs[0].Number != 42 {
+	cp.Waiting[0].PRs[0].Number = 99
+	if sum.Waiting[0].PRs[0].Number != 42 {
 		t.Errorf("clone shares PR rows")
 	}
-	data := jsonString(t, sum.Active[0])
+	data := jsonString(t, sum.Waiting[0])
 	for _, want := range []string{`"unattributed":{`, `"prs":[{"repository":"o/r","number":42`, `"timing":{"elapsed_ms":600000,"elapsed_open":true`, `"ready_wait_open":true`} {
 		if !strings.Contains(data, want) {
 			t.Errorf("encoded outcome %s missing %s", data, want)
@@ -351,8 +351,8 @@ func TestWriterPublishesTaskTimingAtSnapshotTime(t *testing.T) {
 	record(t, &r, DeliveryMilestone{Kind: MilestoneReady, Time: at(5), PRURL: cyclePR1})
 	clock.set(at(10))
 	w.Update(r, nil)
-	snap := waitFor(t, w, "waiting task", func(s *Snapshot) bool { return len(s.Tasks.Active) == 1 && len(s.Tasks.Active[0].PRs) == 1 })
-	got := snap.Tasks.Active[0]
+	snap := waitFor(t, w, "waiting task", func(s *Snapshot) bool { return len(s.Tasks.Waiting) == 1 && len(s.Tasks.Waiting[0].PRs) == 1 })
+	got := snap.Tasks.Waiting[0]
 	if got.Timing.ReadyWaitMS != (5*time.Minute).Milliseconds() || !got.Timing.ReadyWaitOpen || got.Timing.WorkerMS != (4*time.Minute).Milliseconds() {
 		t.Errorf("timing = %+v", got.Timing)
 	}
@@ -365,11 +365,11 @@ func TestWriterPublishesTaskTimingAtSnapshotTime(t *testing.T) {
 	clock.set(at(25))
 	w.RecordProvider(ProviderEvent{Time: at(25), Kind: "available", Provider: "claude"})
 	next := waitFor(t, w, "republished", func(s *Snapshot) bool { return s != snap && len(s.Providers) == 1 })
-	if got := next.Tasks.Active[0].Timing; got.ReadyWaitMS != (20*time.Minute).Milliseconds() || got.ElapsedMS != (25*time.Minute).Milliseconds() {
+	if got := next.Tasks.Waiting[0].Timing; got.ReadyWaitMS != (20*time.Minute).Milliseconds() || got.ElapsedMS != (25*time.Minute).Milliseconds() {
 		t.Errorf("timing at snapshot = %+v, want open intervals measured at %s", got, next.GeneratedAt)
 	}
-	if snap.Tasks.Active[0].Timing.ReadyWaitMS != (5 * time.Minute).Milliseconds() {
-		t.Errorf("earlier snapshot changed: %+v", snap.Tasks.Active[0].Timing)
+	if snap.Tasks.Waiting[0].Timing.ReadyWaitMS != (5 * time.Minute).Milliseconds() {
+		t.Errorf("earlier snapshot changed: %+v", snap.Tasks.Waiting[0].Timing)
 	}
 	if _, err := json.Marshal(next); err != nil {
 		t.Fatal(err)

@@ -70,6 +70,7 @@ type CycleOutcome struct {
 	Unattributed    Usage        `json:"unattributed"`
 	PRs             []PRUsage    `json:"prs"`
 	Timing          TaskTiming   `json:"timing"`
+	Attempts        []RunAttempt `json:"attempts"`
 
 	prChecked  bool
 	measuredAt time.Time
@@ -77,10 +78,14 @@ type CycleOutcome struct {
 
 func cloneCycleOutcome(c CycleOutcome) CycleOutcome {
 	c.RunIDs = slices.Clone(c.RunIDs)
+	c.Usage = cloneUsage(c.Usage)
+	c.Unattributed = cloneUsage(c.Unattributed)
+	c.Attempts = cloneRunAttempts(c.Attempts)
 	if c.PRs != nil {
 		prs := make([]PRUsage, len(c.PRs))
 		for i, p := range c.PRs {
 			p.ResolvedAt = clonePtr(p.ResolvedAt)
+			p.Usage = cloneUsage(p.Usage)
 			prs[i] = p
 		}
 		c.PRs = prs
@@ -123,12 +128,17 @@ type TaskSummary struct {
 	Attributed   Usage          `json:"attributed"`
 	Unattributed Usage          `json:"unattributed"`
 	Active       []CycleOutcome `json:"active"`
+	Waiting      []CycleOutcome `json:"waiting"`
 	History      []CycleOutcome `json:"history"`
 }
 
 func cloneTaskSummary(s TaskSummary) TaskSummary {
 	s.ByDay = slices.Clone(s.ByDay)
+	s.Usage = cloneUsage(s.Usage)
+	s.Attributed = cloneUsage(s.Attributed)
+	s.Unattributed = cloneUsage(s.Unattributed)
 	s.Active = cloneCycleOutcomes(s.Active)
+	s.Waiting = cloneCycleOutcomes(s.Waiting)
 	s.History = cloneCycleOutcomes(s.History)
 	return s
 }
@@ -145,16 +155,15 @@ func cloneCycleOutcomes(in []CycleOutcome) []CycleOutcome {
 }
 
 func (s *TaskSummary) advance(now time.Time) {
-	for i := range s.Active {
-		s.Active[i].advance(now)
-	}
-	for i := range s.History {
-		s.History[i].advance(now)
+	for _, group := range [][]CycleOutcome{s.Active, s.Waiting, s.History} {
+		for i := range group {
+			group[i].advance(now)
+		}
 	}
 }
 
 func SummarizeTasks(outcomes []CycleOutcome, historyLimit int) TaskSummary {
-	sum := TaskSummary{ByDay: []DayTasks{}, Active: []CycleOutcome{}, History: []CycleOutcome{}}
+	sum := TaskSummary{ByDay: []DayTasks{}, Active: []CycleOutcome{}, Waiting: []CycleOutcome{}, History: []CycleOutcome{}}
 	days := map[string]*DayTasks{}
 	for i := range outcomes {
 		c := &outcomes[i]
@@ -171,19 +180,17 @@ func SummarizeTasks(outcomes []CycleOutcome, historyLimit int) TaskSummary {
 			days[k] = d
 		}
 		d.Tasks.add(c.Status)
-		if c.active() {
+		switch {
+		case c.Status == TaskWaiting:
+			sum.Waiting = append(sum.Waiting, cloneCycleOutcome(*c))
+		case c.active():
 			sum.Active = append(sum.Active, cloneCycleOutcome(*c))
-		} else {
+		default:
 			sum.History = append(sum.History, cloneCycleOutcome(*c))
 		}
 	}
-	sort.SliceStable(sum.Active, func(i, j int) bool {
-		a, b := &sum.Active[i], &sum.Active[j]
-		if !a.StartedAt.Equal(b.StartedAt) {
-			return a.StartedAt.Before(b.StartedAt)
-		}
-		return a.CycleID < b.CycleID
-	})
+	sortByStart(sum.Active)
+	sortByStart(sum.Waiting)
 	for _, d := range days {
 		sum.ByDay = append(sum.ByDay, *d)
 	}
@@ -199,6 +206,16 @@ func SummarizeTasks(outcomes []CycleOutcome, historyLimit int) TaskSummary {
 		sum.History = sum.History[:historyLimit]
 	}
 	return sum
+}
+
+func sortByStart(cycles []CycleOutcome) {
+	sort.SliceStable(cycles, func(i, j int) bool {
+		a, b := &cycles[i], &cycles[j]
+		if !a.StartedAt.Equal(b.StartedAt) {
+			return a.StartedAt.Before(b.StartedAt)
+		}
+		return a.CycleID < b.CycleID
+	})
 }
 
 func ReduceCycles(runs []RunSummary, cycleOf func(runID string) string, now time.Time) []CycleOutcome {
@@ -280,7 +297,7 @@ func orderCycleRuns(runs []*RunSummary) {
 
 func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 	orderCycleRuns(runs)
-	c := CycleOutcome{CycleID: id, Status: TaskUnknown, RunIDs: make([]string, 0, len(runs))}
+	c := CycleOutcome{CycleID: id, Status: TaskUnknown, RunIDs: make([]string, 0, len(runs)), Attempts: make([]RunAttempt, 0, len(runs))}
 	var evidence *DeliveryEvidence
 	legacyEvidence := false
 	executions := map[string]bool{}
@@ -295,6 +312,7 @@ func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 		if preferred := preferDelivery(evidence, ev); preferred != evidence {
 			evidence, legacyEvidence = preferred, legacy
 		}
+		attempt := newRunAttempt(r)
 		for i := range r.Steps {
 			st := &r.Steps[i]
 			key := executionKey(r.RunID, i, st)
@@ -303,6 +321,7 @@ func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 			}
 			executions[key] = true
 			ledger.addStep(r, st)
+			attempt.addStep(key, st)
 			if st.OccurrenceID != "" {
 				occurrences[st.OccurrenceID] = true
 			}
@@ -313,6 +332,7 @@ func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 				occurrences[a.OccurrenceID] = true
 			}
 		}
+		c.Attempts = append(c.Attempts, attempt)
 	}
 	c.Executions, c.Occurrences = len(executions), len(occurrences)
 	c.settle(runs, evidence, legacyEvidence)
