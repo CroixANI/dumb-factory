@@ -24,6 +24,7 @@ type SlotState struct {
 	Slot          int        `json:"slot"`
 	Busy          bool       `json:"busy"`
 	RunID         string     `json:"run_id,omitempty"`
+	CycleID       string     `json:"cycle_id,omitempty"`
 	Kind          string     `json:"kind,omitempty"`
 	IssueNumber   int        `json:"issue_number,omitempty"`
 	ArchiveChange string     `json:"archive_change,omitempty"`
@@ -35,6 +36,7 @@ type SlotState struct {
 
 type WaitingPR struct {
 	RunID        string    `json:"run_id"`
+	CycleID      string    `json:"cycle_id,omitempty"`
 	IssueNumber  int       `json:"issue_number"`
 	PRURL        string    `json:"pr_url"`
 	Stage        Stage     `json:"stage"`
@@ -79,7 +81,7 @@ func buildState(info FactoryState, snap *Snapshot, stageSince map[string]time.Ti
 	maxSlot := st.Slots
 	for _, r := range snap.Waiting {
 		st.Waiting = append(st.Waiting, WaitingPR{
-			RunID: r.RunID, IssueNumber: r.IssueNumber, PRURL: r.PRURL,
+			RunID: r.RunID, CycleID: r.CycleID, IssueNumber: r.IssueNumber, PRURL: r.PRURL,
 			Stage: r.Stage, WaitingSince: r.WaitingSince(),
 		})
 	}
@@ -92,6 +94,7 @@ func buildState(info FactoryState, snap *Snapshot, stageSince map[string]time.Ti
 			Slot:          slot,
 			Busy:          true,
 			RunID:         r.RunID,
+			CycleID:       r.CycleID,
 			Kind:          r.Kind,
 			IssueNumber:   r.IssueNumber,
 			ArchiveChange: r.ArchiveChange,

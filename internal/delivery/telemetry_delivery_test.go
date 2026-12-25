@@ -389,13 +389,16 @@ func waitTasks(t *testing.T, env *teleEnv, runID string, want store.TaskStatus) 
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		for _, c := range env.w.Snapshot().Tasks.History {
-			if slices.Contains(c.RunIDs, runID) && c.Status == want {
-				return c
+		tasks := env.w.Snapshot().Tasks
+		for _, group := range [][]store.CycleOutcome{tasks.Active, tasks.Waiting, tasks.History} {
+			for _, c := range group {
+				if slices.Contains(c.RunIDs, runID) && c.Status == want {
+					return c
+				}
 			}
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("run %s never reached %s: %+v", runID, want, env.w.Snapshot().Tasks.History)
+			t.Fatalf("run %s never reached %s: %+v", runID, want, tasks)
 		}
 		time.Sleep(time.Millisecond)
 	}
