@@ -80,6 +80,8 @@ type metricView struct {
 	Text     string
 	Coverage string
 	State    string
+	Measured int
+	Eligible int
 }
 
 func costMetric(m store.Metric[float64]) metricView {
@@ -99,7 +101,7 @@ func countMetric(m store.Metric[int64]) metricView {
 }
 
 func coverage(measured, eligible int) metricView {
-	v := metricView{Text: "unknown", Coverage: fmt.Sprintf("%d/%d measured", measured, eligible)}
+	v := metricView{Text: "unknown", Coverage: fmt.Sprintf("%d/%d measured", measured, eligible), Measured: measured, Eligible: eligible}
 	switch {
 	case measured == 0:
 		v.State = "unknown"
@@ -153,6 +155,9 @@ type page struct {
 	Releases    releasesView
 	Runs        store.RunCounts
 	Total       usageView
+	Stats       []statView
+	AvgStep     statView
+	Outcomes    distributionView
 	ByProvider  usageTable
 	ByModel     usageTable
 	ByRole      usageTable
@@ -194,6 +199,13 @@ func buildPage(in Input) page {
 		SlotCards:   newSlots(snap, in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
 	}
+	p.Stats = []statView{
+		metricStat("Cost (USD)", p.Total.Cost),
+		metricStat("Input tokens", p.Total.Input),
+		metricStat("Output tokens", p.Total.Output),
+	}
+	p.AvgStep = durationStat("Avg step duration", p.Total)
+	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
 	for _, k := range snap.Aggregates.ByProvider {
 		p.ByProvider.Rows = append(p.ByProvider.Rows, newUsage(k.Key, k.Usage))
 	}

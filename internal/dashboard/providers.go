@@ -130,11 +130,27 @@ func newProviderStatus(e providerEntry) ProviderStatus {
 	return ps
 }
 
+var providerGlyphs = map[string]string{
+	store.ProviderAvailable: "✓",
+	providerRecovered:       "✓",
+	store.ProviderPaused:    "‖",
+	store.ProviderProbing:   "↻",
+	store.ProviderUnknown:   "?",
+}
+
+var pauseReasonLabels = map[string]string{
+	store.PauseReasonQuota:          "Quota exhausted",
+	store.PauseReasonRateLimit:      "Rate limited",
+	store.PauseReasonAuthentication: "Authentication required",
+}
+
 type pauseView struct {
 	Provider    string
 	Status      string
+	Glyph       string
 	Reason      string
 	ReasonCode  string
+	ReasonLabel string
 	Observed    timeView
 	NextAttempt timeView
 	ResetAt     timeView
@@ -150,11 +166,21 @@ func newPause(e providerEntry) pauseView {
 	for _, s := range slots {
 		parts = append(parts, strconv.Itoa(s))
 	}
+	glyph, ok := providerGlyphs[e.Status]
+	if !ok {
+		glyph = providerGlyphs[store.ProviderUnknown]
+	}
+	label, ok := pauseReasonLabels[e.ReasonCode]
+	if !ok {
+		label = "Cause unknown"
+	}
 	return pauseView{
 		Provider:    e.Provider,
 		Status:      e.Status,
+		Glyph:       glyph,
 		Reason:      e.Reason,
 		ReasonCode:  e.ReasonCode,
+		ReasonLabel: label,
 		Observed:    newTime(e.ObservedAt),
 		NextAttempt: newTime(e.NextAttempt),
 		ResetAt:     newTime(e.ResetAt),

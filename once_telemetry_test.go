@@ -130,12 +130,13 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 	if err != nil || skipped != 0 {
 		t.Fatalf("provider events = %+v, skipped %d, %v", events, skipped, err)
 	}
+	pauseNotice := `<div class="pause" data-provider="claude" data-status="paused" data-reason="quota"`
 	if paused {
 		if len(events) != 1 || events[0].Kind != "paused" || events[0].Provider != "claude" ||
-			!strings.Contains(string(page), "<strong>claude</strong> paused") {
+			!strings.Contains(string(page), pauseNotice) {
 			t.Errorf("quota pause not persisted and shown offline: %+v\n%s", events, page)
 		}
-	} else if len(events) != 0 || strings.Contains(string(page), "<strong>claude</strong> paused") {
+	} else if len(events) != 0 || strings.Contains(string(page), pauseNotice) {
 		t.Errorf("unexpected provider pause: %+v", events)
 	}
 

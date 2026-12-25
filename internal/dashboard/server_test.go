@@ -212,7 +212,7 @@ func TestServerCountdownFollowsDeadlineChanges(t *testing.T) {
 	if strings.Contains(page, first.Format(time.RFC3339)) || !strings.Contains(page, `data-deadline="`+extended.Format(time.RFC3339)+`"`) {
 		t.Fatalf("countdown did not follow the extended deadline:\n%s", page)
 	}
-	if n := strings.Count(page, `class="notice"`); n != 1 {
+	if n := strings.Count(page, `class="pause"`); n != 1 {
 		t.Errorf("notices = %d, want one shared notice", n)
 	}
 	st := getStatus(t, base)
@@ -235,7 +235,7 @@ func TestServerExpiredDeadlineIsNotRecovery(t *testing.T) {
 		t.Fatalf("expired deadline changed provider state: %+v", st.Providers)
 	}
 	_, page := get(t, base+"/")
-	if !strings.Contains(page, `class="notice"`) || strings.Contains(page, "codex</strong> recovered") {
+	if !strings.Contains(page, `class="pause"`) || strings.Contains(page, recoveredCodex) {
 		t.Fatalf("expired countdown implied recovery:\n%s", page)
 	}
 	if !strings.Contains(page, "waiting for the factory to report recovery") {
@@ -248,7 +248,7 @@ func TestServerExpiredDeadlineIsNotRecovery(t *testing.T) {
 		t.Fatalf("reported recovery not served: %+v", st.Providers[0])
 	}
 	_, page = get(t, base+"/")
-	if strings.Contains(page, `class="notice"`) || strings.Contains(page, `data-deadline="`) || !strings.Contains(page, "codex</strong> recovered") {
+	if strings.Contains(page, `class="pause"`) || strings.Contains(page, `data-deadline="`) || !strings.Contains(page, recoveredCodex) {
 		t.Fatalf("recovered provider still shown as paused:\n%s", page)
 	}
 }

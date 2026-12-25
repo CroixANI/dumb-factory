@@ -53,17 +53,23 @@
 
 .badge{font:600 var(--fs-data) var(--font-mono);border:1px solid currentColor;padding:6px 12px;display:inline-flex;gap:6px}
 .chip{font:12px var(--font-mono);border:1px solid currentColor;padding:2px 8px;white-space:nowrap;display:inline-flex;gap:4px}
-.is-live,.is-succeeded{color:var(--ok)}
+.is-live,.is-succeeded,.is-available,.is-recovered{color:var(--ok)}
 .is-running{color:var(--info)}
-.is-waiting,.is-escalated,.is-lost{color:var(--warn)}
+.is-waiting,.is-escalated,.is-paused,.is-probing,.is-lost{color:var(--warn)}
 .is-failed{color:var(--bad)}
-.is-interrupted,.is-free,.is-offline{color:var(--muted)}
+.is-unknown,.is-interrupted,.is-free,.is-offline{color:var(--muted)}
 
 .banner{border:1px solid var(--warn-line);background:var(--warn-bg);padding:var(--s-3) var(--s-4);display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);align-items:center}
 .banner strong{color:var(--warn-text)}
 .pause{border:1px solid var(--warn);background:var(--warn-bg);display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
 .pause>div{padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-1)}
 .pause .big{font:600 var(--fs-display) var(--font-mono);font-variant-numeric:tabular-nums}
+.pause .chip{align-self:flex-start}
+.pause-provider{font:600 var(--fs-h2) var(--font-mono);overflow-wrap:anywhere}
+.pause>.pause-note{grid-column:1/-1;display:block;padding:var(--s-2) var(--s-4);border-top:1px solid var(--warn-line);font-size:12px;color:var(--muted)}
+.pauses{display:flex;flex-direction:column;gap:var(--s-3)}
+.provider-list{list-style:none;margin:var(--s-3) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--s-2);font-size:var(--fs-data)}
+.provider-list li{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-2);min-width:0}
 
 .slots{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:var(--s-3)}
 .slot{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
@@ -88,8 +94,13 @@
 .stat-value.unknown,.stat-value.nodata{font-size:var(--fs-h2);font-weight:400;font-style:italic;color:var(--muted)}
 .stat-sub{font-size:12px;color:var(--muted)}.stat-sub.partial{color:var(--warn-text)}
 
-.runbar{display:flex;height:8px;gap:2px}.runbar>span{background:currentColor}
+.runbar{display:flex;height:8px;gap:2px}.runbar>span{background:currentColor;flex:1 1 0;min-width:2px}
+.share-1{flex-grow:1}.share-2{flex-grow:2}.share-3{flex-grow:3}.share-4{flex-grow:4}.share-5{flex-grow:5}.share-6{flex-grow:6}.share-7{flex-grow:7}.share-8{flex-grow:8}.share-9{flex-grow:9}.share-10{flex-grow:10}
+.share-11{flex-grow:11}.share-12{flex-grow:12}.share-13{flex-grow:13}.share-14{flex-grow:14}.share-15{flex-grow:15}.share-16{flex-grow:16}.share-17{flex-grow:17}.share-18{flex-grow:18}.share-19{flex-grow:19}.share-20{flex-grow:20}
 .legend{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-4);font-size:12px;color:var(--text-2)}
+.legend>span{display:inline-flex;gap:4px;white-space:nowrap}
+.distribution{border:1px solid var(--line);border-top:0;padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3)}
+.distribution-head{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);align-items:baseline;justify-content:space-between}
 
 .btn{font:var(--fs-data) var(--font-sans);color:var(--text);background:transparent;border:1px solid var(--line);padding:6px 12px;min-height:var(--target);cursor:pointer}
 .btn:hover{border-color:var(--line-strong)}
@@ -126,7 +137,7 @@
 .ex{display:flex;flex-direction:column;gap:16px;border-top:1px solid var(--line);padding-top:24px}
 .ex h2{margin:0;font-size:20px;font-weight:600}.ex p{margin:4px 0 0}
 .preview{display:flex;flex-direction:column;gap:12px;align-items:flex-start;padding:24px;border:1px solid var(--line-soft);background:var(--bg)}
-.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty{width:100%;box-sizing:border-box}
+.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty,.preview>.pauses,.preview>.provider-list,.preview>.distribution{width:100%;box-sizing:border-box}
 .preview .chip,.preview .badge{margin:0 6px 6px 0}
 details summary{cursor:pointer;font:12px var(--font-mono);color:var(--muted)}
 pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border:1px solid var(--line-soft);font:12px/1.55 var(--font-mono);color:var(--text-2)}
@@ -138,7 +149,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <body class="fp">
 <div class="demo-bar"><span class="label">Factory Panel v0.1</span><div class="seg" role="group" aria-label="Theme" style="margin-left:auto"><button class="btn" data-t="dark" aria-pressed="true">Dark</button><button class="btn" data-t="light" aria-pressed="false">Light</button></div></div>
 <div class="lib">
-<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Run bar</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">History table</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
+<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Task outcome distribution</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">History table</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
 <main>
 <header style="display:flex;flex-direction:column;gap:10px">
 <span class="label">dumb-factory · design system</span>
@@ -192,17 +203,27 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     &lt;div class=&quot;meta&quot;&gt;&lt;span class=&quot;label&quot;&gt;Data changed&lt;/span&gt;12:19:52&lt;/div&gt;
     &lt;div class=&quot;meta&quot;&gt;&lt;span class=&quot;label&quot;&gt;Last check&lt;/span&gt;3s ago&lt;/div&gt;
   &lt;/div&gt;
-&lt;/header&gt;</code></pre></details></section><section id="c3" class="ex"><div><h2>Provider pause</h2><p class="muted">Live: ticking countdown from data-retry-at. Offline: absolute time only.</p></div>
-<div class="preview"><section class="pause" aria-label="Provider availability" data-retry-at="2026-12-20T12:34:00+01:00">
-  <div><span class="label" style="color:var(--warn-text)">Provider paused</span><span class="mono" style="font-size:20px;font-weight:600">antigravity</span><span class="text-2">Quota exhausted · 429 usage limit</span></div>
-  <div><span class="label">Next retry in</span><span class="big">13:42</span><span class="text-2">Next attempt at 12:34:00</span></div>
-  <div><span class="label">Waiting on it</span><span>Slot 3 · #145 · coding</span></div>
-</section></div>
-<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;section class=&quot;pause&quot; aria-label=&quot;Provider availability&quot; data-retry-at=&quot;2026-12-20T12:34:00+01:00&quot;&gt;
-  &lt;div&gt;&lt;span class=&quot;label&quot; style=&quot;color:var(--warn-text)&quot;&gt;Provider paused&lt;/span&gt;&lt;span class=&quot;mono&quot; style=&quot;font-size:20px;font-weight:600&quot;&gt;antigravity&lt;/span&gt;&lt;span class=&quot;text-2&quot;&gt;Quota exhausted · 429 usage limit&lt;/span&gt;&lt;/div&gt;
-  &lt;div&gt;&lt;span class=&quot;label&quot;&gt;Next retry in&lt;/span&gt;&lt;span class=&quot;big&quot;&gt;13:42&lt;/span&gt;&lt;span class=&quot;text-2&quot;&gt;Next attempt at 12:34:00&lt;/span&gt;&lt;/div&gt;
-  &lt;div&gt;&lt;span class=&quot;label&quot;&gt;Waiting on it&lt;/span&gt;&lt;span&gt;Slot 3 · #145 · coding&lt;/span&gt;&lt;/div&gt;
-&lt;/section&gt;</code></pre></details></section><section id="c4" class="ex"><div><h2>Connection banner</h2><p class="muted">Shown when a poll fails; the last snapshot stays on screen.</p></div>
+&lt;/header&gt;</code></pre></details></section><section id="c3" class="ex"><div><h2>Provider pause</h2><p class="muted">One block per paused or probing provider, with reason, retry time and affected work. Live: <code>.big[data-deadline]</code> ticks the countdown. Offline: absolute time only, no countdown element. Providers that are available, recovered or unknown follow as a compact list.</p></div>
+<div class="preview"><div class="pauses"><div class="pause" data-provider="antigravity" data-status="paused" data-reason="quota" data-retry-at="2026-12-20T11:34:00Z">
+  <div><span class="label">Provider</span><span class="pause-provider">antigravity</span><span class="chip is-paused"><span aria-hidden="true">‖</span>paused</span><span class="text-2">Quota exhausted · 429 usage limit</span></div>
+  <div><span class="label">Next retry</span><span class="big" data-deadline="2026-12-20T11:34:00Z">in 13m42s</span><span class="text-2">Next attempt at <time datetime="2026-12-20T11:34:00Z">2026-12-20 11:34:00 UTC</time></span></div>
+  <div><span class="label">Waiting on it</span><span class="mono">affected slots: 3</span><span class="mono">affected cycles: cycle-145</span></div>
+  <div class="pause-note">Provider reset <span class="unknown">unknown</span> · last observed at <time datetime="2026-12-20T11:20:00Z">2026-12-20 11:20:00 UTC</time>. Recovery is pending until reported by a running factory.</div>
+</div></div>
+<ul class="provider-list">
+  <li data-provider="claude" data-status="available"><span class="chip is-available"><span aria-hidden="true">✓</span>available</span><span class="mono">claude</span><span class="cov">observed at 2026-12-20 11:19:00 UTC</span></li>
+  <li data-provider="codex" data-status="unknown"><span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span><span class="mono">codex</span><span class="cov">no availability evidence yet</span></li>
+</ul></div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;pauses&quot;&gt;&lt;div class=&quot;pause&quot; data-provider=&quot;antigravity&quot; data-status=&quot;paused&quot; data-reason=&quot;quota&quot; data-retry-at=&quot;2026-12-20T11:34:00Z&quot;&gt;
+  &lt;div&gt;&lt;span class=&quot;label&quot;&gt;Provider&lt;/span&gt;&lt;span class=&quot;pause-provider&quot;&gt;antigravity&lt;/span&gt;&lt;span class=&quot;chip is-paused&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;paused&lt;/span&gt;&lt;span class=&quot;text-2&quot;&gt;Quota exhausted · 429 usage limit&lt;/span&gt;&lt;/div&gt;
+  &lt;div&gt;&lt;span class=&quot;label&quot;&gt;Next retry&lt;/span&gt;&lt;span class=&quot;big&quot; data-deadline=&quot;2026-12-20T11:34:00Z&quot;&gt;in 13m42s&lt;/span&gt;&lt;span class=&quot;text-2&quot;&gt;Next attempt at &lt;time datetime=&quot;2026-12-20T11:34:00Z&quot;&gt;2026-12-20 11:34:00 UTC&lt;/time&gt;&lt;/span&gt;&lt;/div&gt;
+  &lt;div&gt;&lt;span class=&quot;label&quot;&gt;Waiting on it&lt;/span&gt;&lt;span class=&quot;mono&quot;&gt;affected slots: 3&lt;/span&gt;&lt;span class=&quot;mono&quot;&gt;affected cycles: cycle-145&lt;/span&gt;&lt;/div&gt;
+  &lt;div class=&quot;pause-note&quot;&gt;Provider reset &lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; · last observed at &lt;time datetime=&quot;2026-12-20T11:20:00Z&quot;&gt;2026-12-20 11:20:00 UTC&lt;/time&gt;. Recovery is pending until reported by a running factory.&lt;/div&gt;
+&lt;/div&gt;&lt;/div&gt;
+&lt;ul class=&quot;provider-list&quot;&gt;
+  &lt;li data-provider=&quot;claude&quot; data-status=&quot;available&quot;&gt;&lt;span class=&quot;chip is-available&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;available&lt;/span&gt;&lt;span class=&quot;mono&quot;&gt;claude&lt;/span&gt;&lt;span class=&quot;cov&quot;&gt;observed at 2026-12-20 11:19:00 UTC&lt;/span&gt;&lt;/li&gt;
+  &lt;li data-provider=&quot;codex&quot; data-status=&quot;unknown&quot;&gt;&lt;span class=&quot;chip is-unknown&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;?&lt;/span&gt;unknown&lt;/span&gt;&lt;span class=&quot;mono&quot;&gt;codex&lt;/span&gt;&lt;span class=&quot;cov&quot;&gt;no availability evidence yet&lt;/span&gt;&lt;/li&gt;
+&lt;/ul&gt;</code></pre></details></section><section id="c4" class="ex"><div><h2>Connection banner</h2><p class="muted">Shown when a poll fails; the last snapshot stays on screen.</p></div>
 <div class="preview"><div class="banner" role="status"><strong>⚠ Connection lost</strong><span>Showing the last snapshot. Last successful check 12:19:40.</span></div></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;banner&quot; role=&quot;status&quot;&gt;&lt;strong&gt;⚠ Connection lost&lt;/strong&gt;&lt;span&gt;Showing the last snapshot. Last successful check 12:19:40.&lt;/span&gt;&lt;/div&gt;</code></pre></details></section><section id="c5" class="ex"><div><h2>Slot cards</h2><p class="muted">Running, waiting, free. No invented progress percentage.</p></div>
 <div class="preview"><div class="slots">
@@ -281,23 +302,27 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
   &lt;/article&gt;
 &lt;/div&gt;</code></pre></details></section><section id="c6" class="ex"><div><h2>Stat tiles</h2><p class="muted">A value always comes with its coverage. Unknown ≠ $0.00 ≠ no data.</p></div>
 <div class="preview"><section class="stats" aria-label="Summary">
-  <div class="stat"><span class="label">Cost (USD)</span><span class="stat-value">$4.87</span><span class="stat-sub partial">measured on 12 of 18 steps</span></div>
+  <div class="stat"><span class="label">Cost (USD)</span><span class="stat-value">$4.87</span><span class="stat-sub partial">partial, measured on 12 of 18 steps</span></div>
   <div class="stat"><span class="label">Output tokens</span><span class="stat-value">186K</span><span class="stat-sub">measured on 18 of 18 steps</span></div>
   <div class="stat"><span class="label">Cost (USD)</span><span class="stat-value unknown">unknown</span><span class="stat-sub">measured on 0 of 6 steps</span></div>
   <div class="stat"><span class="label">Cost (USD)</span><span class="stat-value">$0.00</span><span class="stat-sub">measured on 3 of 3 steps</span></div>
   <div class="stat"><span class="label">Avg step duration</span><span class="stat-value nodata">no data</span><span class="stat-sub">0 steps</span></div>
 </section></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;section class=&quot;stats&quot; aria-label=&quot;Summary&quot;&gt;
-  &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Cost (USD)&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;$4.87&lt;/span&gt;&lt;span class=&quot;stat-sub partial&quot;&gt;measured on 12 of 18 steps&lt;/span&gt;&lt;/div&gt;
+  &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Cost (USD)&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;$4.87&lt;/span&gt;&lt;span class=&quot;stat-sub partial&quot;&gt;partial, measured on 12 of 18 steps&lt;/span&gt;&lt;/div&gt;
   &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Output tokens&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;186K&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;measured on 18 of 18 steps&lt;/span&gt;&lt;/div&gt;
   &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Cost (USD)&lt;/span&gt;&lt;span class=&quot;stat-value unknown&quot;&gt;unknown&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;measured on 0 of 6 steps&lt;/span&gt;&lt;/div&gt;
   &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Cost (USD)&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;$0.00&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;measured on 3 of 3 steps&lt;/span&gt;&lt;/div&gt;
   &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Avg step duration&lt;/span&gt;&lt;span class=&quot;stat-value nodata&quot;&gt;no data&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;0 steps&lt;/span&gt;&lt;/div&gt;
-&lt;/section&gt;</code></pre></details></section><section id="c7" class="ex"><div><h2>Run bar</h2><p class="muted">Proportions of finished runs, with a text legend.</p></div>
-<div class="preview"><div class="runbar" aria-hidden="true"><span class="is-succeeded" style="flex:7"></span><span class="is-failed" style="flex:2"></span><span class="is-escalated" style="flex:1"></span><span class="is-interrupted" style="flex:2"></span></div>
-<div class="legend"><span>7 succeeded</span><span>2 failed</span><span>1 escalated</span><span>2 interrupted</span></div></div>
-<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;runbar&quot; aria-hidden=&quot;true&quot;&gt;&lt;span class=&quot;is-succeeded&quot; style=&quot;flex:7&quot;&gt;&lt;/span&gt;&lt;span class=&quot;is-failed&quot; style=&quot;flex:2&quot;&gt;&lt;/span&gt;&lt;span class=&quot;is-escalated&quot; style=&quot;flex:1&quot;&gt;&lt;/span&gt;&lt;span class=&quot;is-interrupted&quot; style=&quot;flex:2&quot;&gt;&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;legend&quot;&gt;&lt;span&gt;7 succeeded&lt;/span&gt;&lt;span&gt;2 failed&lt;/span&gt;&lt;span&gt;1 escalated&lt;/span&gt;&lt;span&gt;2 interrupted&lt;/span&gt;&lt;/div&gt;</code></pre></details></section><section id="c8" class="ex"><div><h2>Buttons, segmented control, tabs</h2><p class="muted">Local filters only. Pressed state uses aria-pressed / aria-selected.</p></div>
+&lt;/section&gt;</code></pre></details></section><section id="c7" class="ex"><div><h2>Task outcome distribution</h2><p class="muted">Sits under the stat tiles. Counts tasks, not runs. Segment widths come from <code>share-1</code>…<code>share-20</code> classes (twentieths, at least one for a non-zero count), never inline styles. The legend lists every outcome with a glyph and an exact count, including measured zeros. With no tasks it shows the empty state instead of a bar.</p></div>
+<div class="preview"><div class="distribution" data-total="12"><div class="distribution-head"><span class="label">Task outcomes</span><span class="stat-sub">One entry per task. Retries add physical runs, not tasks.</span></div><div class="runbar" aria-hidden="true"><span class="is-succeeded share-12"></span><span class="is-failed share-3"></span><span class="is-escalated share-2"></span><span class="is-interrupted share-3"></span></div><div class="legend"><span data-outcome="succeeded" data-count="7"><span class="is-succeeded" aria-hidden="true">✓</span>7 succeeded</span><span data-outcome="failed" data-count="2"><span class="is-failed" aria-hidden="true">✕</span>2 failed</span><span data-outcome="escalated" data-count="1"><span class="is-escalated" aria-hidden="true">↑</span>1 escalated</span><span data-outcome="interrupted" data-count="2"><span class="is-interrupted" aria-hidden="true">⊘</span>2 interrupted</span><span data-outcome="waiting" data-count="0"><span class="is-waiting" aria-hidden="true">‖</span>0 waiting</span><span data-outcome="running" data-count="0"><span class="is-running" aria-hidden="true">●</span>0 running</span></div></div>
+<div class="distribution" data-total="0"><div class="distribution-head"><span class="label">Task outcomes</span><span class="stat-sub">One entry per task. Retries add physical runs, not tasks.</span></div><p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p></div></div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;distribution&quot; data-total=&quot;12&quot;&gt;
+  &lt;div class=&quot;distribution-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Task outcomes&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;One entry per task. Retries add physical runs, not tasks.&lt;/span&gt;&lt;/div&gt;
+  &lt;div class=&quot;runbar&quot; aria-hidden=&quot;true&quot;&gt;&lt;span class=&quot;is-succeeded share-12&quot;&gt;&lt;/span&gt;&lt;span class=&quot;is-failed share-3&quot;&gt;&lt;/span&gt;&lt;span class=&quot;is-escalated share-2&quot;&gt;&lt;/span&gt;&lt;span class=&quot;is-interrupted share-3&quot;&gt;&lt;/span&gt;&lt;/div&gt;
+  &lt;div class=&quot;legend&quot;&gt;&lt;span data-outcome=&quot;succeeded&quot; data-count=&quot;7&quot;&gt;&lt;span class=&quot;is-succeeded&quot; aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;7 succeeded&lt;/span&gt;…&lt;/div&gt;
+&lt;/div&gt;
+&lt;div class=&quot;distribution&quot; data-total=&quot;0&quot;&gt;…&lt;p class=&quot;empty&quot;&gt;No tasks recorded yet. Outcomes appear here when a slot picks up an issue.&lt;/p&gt;&lt;/div&gt;</code></pre></details></section><section id="c8" class="ex"><div><h2>Buttons, segmented control, tabs</h2><p class="muted">Local filters only. Pressed state uses aria-pressed / aria-selected.</p></div>
 <div class="preview"><div style="display:flex;flex-wrap:wrap;gap:24px;align-items:center">
   <div class="seg" role="group" aria-label="Filter by status">
     <button class="btn" aria-pressed="true">All</button><button class="btn" aria-pressed="false">Succeeded</button><button class="btn" aria-pressed="false">Failed</button>

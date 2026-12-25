@@ -120,7 +120,7 @@ func element(t *testing.T, html, id string) string {
 	if start < 0 {
 		t.Fatalf("no element %s in\n%s", id, html)
 	}
-	end := strings.Index(html[start:], "</div></div>")
+	end := strings.Index(html[start:], "</div>\n")
 	if end < 0 {
 		t.Fatalf("unterminated element %s", id)
 	}
@@ -323,7 +323,7 @@ func TestReportsShowStaleAndUnavailableReleaseData(t *testing.T) {
 	}
 	for mode, html := range liveAndOffline(t, releaseSnapshot(nil)) {
 		card := element(t, html, "release-counts")
-		if !strings.Contains(card, `<span class="unknown">unknown</span>`) || strings.Contains(card, "0 published") {
+		if !strings.Contains(card, `<span class="stat-value unknown">unknown</span>`) || strings.Contains(card, "0 published") {
 			t.Errorf("%s: unavailable card = %s", mode, card)
 		}
 		rel := section(t, html, "releases")

@@ -208,7 +208,7 @@ func TestShellBlockOrder(t *testing.T) {
 			}
 			last = i
 		}
-		if n := strings.Count(dashboardSection(t, page, "providers"), `class="notice"`); n != 1 {
+		if n := strings.Count(dashboardSection(t, page, "providers"), `class="pause"`); n != 1 {
 			t.Errorf("%s: pause notices = %d, want 1", mode, n)
 		}
 	}
