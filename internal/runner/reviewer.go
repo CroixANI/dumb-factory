@@ -155,19 +155,22 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 
 	res, parseErr := parseHarnessOutput(run, ParseReviewOutput)
 	logPath := run.finish(parseErr)
+	failed := func(err error) (*ReviewResult, error) {
+		return failedReviewResult(run, logPath), err
+	}
 
 	switch {
 	case errors.Is(run.runErr, context.Canceled):
-		return nil, fmt.Errorf("reviewer %s canceled (log=%s): %w", inv.binary, logPath, run.runErr)
+		return failed(fmt.Errorf("reviewer %s canceled (log=%s): %w", inv.binary, logPath, run.runErr))
 	case errors.Is(run.runErr, context.DeadlineExceeded):
-		return nil, fmt.Errorf("reviewer %s timed out after %s (log=%s): %w", inv.binary, ReviewerTimeout, logPath, run.runErr)
+		return failed(fmt.Errorf("reviewer %s timed out after %s (log=%s): %w", inv.binary, ReviewerTimeout, logPath, run.runErr))
 	}
 
 	if qe := detectQuota(inv.provider, "reviewer", run, time.Now()); qe != nil {
 		qe.LogFile = logPath
 		logger.Warn("reviewer quota reached", "provider", qe.Provider, "reason", qe.Reason,
 			"reset_known", qe.ResetKnown(), "reset_at", qe.ResetAt, "log_file", logPath)
-		return nil, qe
+		return failed(qe)
 	}
 
 	if run.runErr != nil {
@@ -175,10 +178,10 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 			return nil, &NotStartedError{Err: fmt.Errorf("reviewer %s could not be started (log=%s): %w", inv.binary, logPath, run.runErr)}
 		}
 		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)
-		return nil, fmt.Errorf("reviewer %s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr)
+		return failed(fmt.Errorf("reviewer %s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr))
 	}
 	if parseErr != nil {
-		return nil, fmt.Errorf("parse reviewer output (log=%s): %w", logPath, parseErr)
+		return failed(fmt.Errorf("parse reviewer output (log=%s): %w", logPath, parseErr))
 	}
 
 	res.LogFile = logPath
@@ -186,6 +189,16 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 	res.setMetrics(metrics)
 	res.DurationMS = durationMS
 	return res, nil
+}
+
+func failedReviewResult(run *harnessRun, logPath string) *ReviewResult {
+	if run.notStarted {
+		return nil
+	}
+	metrics, durationMS := run.reportedMeasurements()
+	res := &ReviewResult{LogFile: logPath, DurationMS: durationMS}
+	res.setMetrics(metrics)
+	return res
 }
 
 const (

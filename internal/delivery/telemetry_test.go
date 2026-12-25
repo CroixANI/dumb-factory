@@ -230,6 +230,17 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 	if r2.Steps[1].WaitMS != time.Hour.Milliseconds() || r2.Steps[2].WaitMS != 0 {
 		t.Errorf("slot 2 waits = %d, %d ms", r2.Steps[1].WaitMS, r2.Steps[2].WaitMS)
 	}
+	for _, s := range []store.Step{r1.Steps[0], r2.Steps[0]} {
+		if s.CostUSD == nil || *s.CostUSD != 0.25 || s.InputTokens == nil || *s.InputTokens != 40 ||
+			s.OutputTokens == nil || *s.OutputTokens != 6 || s.NumTurns == nil || *s.NumTurns != 1 {
+			t.Errorf("quota step %s kept cost %v, tokens %v/%v, turns %v", stepSummary(s), s.CostUSD, s.InputTokens, s.OutputTokens, s.NumTurns)
+		}
+	}
+	for _, s := range []store.Step{r1.Steps[1], r2.Steps[1], r2.Steps[2]} {
+		if s.CostUSD == nil || *s.CostUSD != 0 || s.InputTokens != nil {
+			t.Errorf("retried step %s took usage %v/%v from another attempt", stepSummary(s), s.CostUSD, s.InputTokens)
+		}
+	}
 
 	evs, err := env.store().ReadEvents(r2.RunID)
 	if err != nil {
@@ -253,6 +264,9 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 	snap := env.tele.w.Snapshot()
 	if snap.Aggregates.Usage.Steps != 5 || snap.Aggregates.Runs.Succeeded != 2 {
 		t.Errorf("aggregates = %d steps, %d succeeded; want 5 and 2", snap.Aggregates.Usage.Steps, snap.Aggregates.Runs.Succeeded)
+	}
+	if cost := snap.Aggregates.Usage.CostUSD; !cost.Known() || *cost.Total != 0.5 || cost.Measured != 5 {
+		t.Errorf("cost = %+v, want each quota attempt counted once", cost)
 	}
 	if again := store.Aggregate(runs); again.Usage.Steps != 5 || again.Runs.Total != 2 {
 		t.Errorf("restart aggregates = %d steps, %d runs", again.Usage.Steps, again.Runs.Total)

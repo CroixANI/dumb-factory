@@ -176,19 +176,22 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		return parseCoderOutput(raw, commit != nil)
 	})
 	logPath := run.finish(parseErr)
+	failed := func(err error) (*CoderResult, error) {
+		return failedCoderResult(run, logPath), err
+	}
 
 	switch {
 	case errors.Is(run.runErr, context.Canceled):
-		return nil, fmt.Errorf("%s canceled (log=%s): %w", inv.binary, logPath, run.runErr)
+		return failed(fmt.Errorf("%s canceled (log=%s): %w", inv.binary, logPath, run.runErr))
 	case errors.Is(run.runErr, context.DeadlineExceeded):
-		return nil, fmt.Errorf("%s timed out after %s (log=%s): %w", inv.binary, timeout, logPath, run.runErr)
+		return failed(fmt.Errorf("%s timed out after %s (log=%s): %w", inv.binary, timeout, logPath, run.runErr))
 	}
 
 	if qe := detectQuota(inv.provider, "coder", run, time.Now()); qe != nil {
 		qe.LogFile = logPath
 		logger.Warn("coder quota reached", "provider", qe.Provider, "reason", qe.Reason,
 			"reset_known", qe.ResetKnown(), "reset_at", qe.ResetAt, "log_file", logPath)
-		return nil, qe
+		return failed(qe)
 	}
 
 	if run.runErr != nil {
@@ -196,16 +199,16 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 			return nil, &NotStartedError{Err: fmt.Errorf("%s could not be started (log=%s): %w", inv.binary, logPath, run.runErr)}
 		}
 		snippet := truncate(strings.TrimSpace(string(run.stdout)), 400)
-		return nil, fmt.Errorf("%s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr)
+		return failed(fmt.Errorf("%s exited after %s (log=%s, stdout=%q): %w", inv.binary, run.elapsed.Round(time.Millisecond), logPath, snippet, run.runErr))
 	}
 
 	if parseErr != nil {
-		return nil, fmt.Errorf("parse coder output (log=%s): %w", logPath, parseErr)
+		return failed(fmt.Errorf("parse coder output (log=%s): %w", logPath, parseErr))
 	}
 
 	if commit != nil {
 		if err := resp.CommitEdits(ctx, branch, commit); err != nil {
-			return nil, err
+			return failed(err)
 		}
 	}
 	resp.LogFile = logPath
@@ -213,6 +216,16 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 	resp.setMetrics(metrics)
 	resp.DurationMS = durationMS
 	return resp, nil
+}
+
+func failedCoderResult(run *harnessRun, logPath string) *CoderResult {
+	if run.notStarted {
+		return nil
+	}
+	metrics, durationMS := run.reportedMeasurements()
+	res := &CoderResult{LogFile: logPath, DurationMS: durationMS}
+	res.setMetrics(metrics)
+	return res
 }
 
 func (r *CoderResult) CommitEdits(ctx context.Context, branch string, commit func(context.Context, []string, string) error) error {

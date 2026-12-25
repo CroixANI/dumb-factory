@@ -130,6 +130,10 @@ The store SHALL aggregate measured cost, input, output, cache read, cache write 
 - **WHEN** a cycle spends $1 on each of two PRs and $2 without a known PR association
 - **THEN** each PR shows $1, the unattributed amount remains visible and the cycle shows $4
 
+#### Scenario: Failed execution
+- **WHEN** a started coder or reviewer execution reports usage and then ends with a quota limit, parse error, non-zero exit, timeout or failed commit
+- **THEN** its failed step keeps the reported tokens, cost, turns and log file, counts once per attempt including attempts repeated after a quota pause, and leaves unreported values unknown
+
 ### Requirement: Associate publication attempts with tags
 The collector SHALL require verified workflow and trigger identity and a valid tag. Attempts without evidence SHALL remain unassigned with partial coverage.
 
