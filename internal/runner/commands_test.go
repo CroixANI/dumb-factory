@@ -213,9 +213,12 @@ func runAgyFixture(c testcmd.Command, input string) int {
 	default:
 		testcmd.Write("args", strings.Join(c.Args, "\n")+"\n")
 		testcmd.Write("input", input)
-		if c.Mode == "agy-stream-review" {
+		switch {
+		case len(c.Data) > 0:
+			fmt.Print(c.Data[0])
+		case c.Mode == "agy-stream-review":
 			fmt.Println(agyReviewJSONL)
-		} else {
+		default:
 			fmt.Println(agyCoderJSONL)
 		}
 	}

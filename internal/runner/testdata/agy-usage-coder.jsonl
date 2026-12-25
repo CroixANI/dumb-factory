@@ -1,0 +1,3 @@
+{"event":"init"}
+{"event":"tool_call","name":"read_file"}
+{"event":"result","result":{"status":"SUCCESS","num_turns":6,"total_cost_usd":0.25,"usage":{"input_tokens":38176,"output_tokens":1191,"thinking_tokens":112,"cache_read_tokens":68596,"total_tokens":39367},"structured_output":{"status":"success","prUrl":null,"summary":"ok"}}}

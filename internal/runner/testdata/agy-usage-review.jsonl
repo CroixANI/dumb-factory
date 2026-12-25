@@ -1,0 +1,2 @@
+{"event":"init"}
+{"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":38176,"output_tokens":1191,"thinking_tokens":112,"cache_read_tokens":68596,"total_tokens":39367},"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}}

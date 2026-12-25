@@ -195,6 +195,19 @@ type resultTotaler interface {
 	resultTotals() resultTotals
 }
 
+type usageAdapter interface {
+	outputUsage(output []byte) Metrics
+}
+
+func (m Metrics) withTokens(tokens Metrics) Metrics {
+	m.InputTokens = tokens.InputTokens
+	m.OutputTokens = tokens.OutputTokens
+	m.CacheReadTokens = tokens.CacheReadTokens
+	m.CacheWriteTokens = tokens.CacheWriteTokens
+	m.ReasoningTokens = tokens.ReasoningTokens
+	return m
+}
+
 func (t *resultTotals) add(env agentEnvelope) {
 	t.results++
 	t.durationMS += env.DurationMS
