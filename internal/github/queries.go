@@ -40,6 +40,9 @@ var commentReconcileQuery string
 //go:embed queries/dispatch-state.graphql
 var dispatchStateQuery string
 
+//go:embed queries/pr-reviews.graphql
+var prReviewsQuery string
+
 //go:embed queries/*.graphql.tmpl
 var queryFiles embed.FS
 

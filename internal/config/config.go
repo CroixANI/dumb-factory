@@ -259,6 +259,8 @@ type Config struct {
 	AutoCloseMilestone  bool   `json:"auto_close_milestone,omitempty"`
 	AutoArchiveOpenSpec bool   `json:"auto_archive_openspec,omitempty"`
 	ArchiveSkill        string `json:"archive_skill,omitempty"`
+
+	HumanReviewLogins []string `json:"human_review_logins,omitempty"`
 }
 
 func (c *Config) EffectiveArchiveSkill() string {
@@ -314,6 +316,9 @@ func Load(path string) (*Config, error) {
 	}
 	if cfg.CoderTimeout < 0 || cfg.CoderTimeout > maxCoderTimeoutMinutes {
 		return nil, fmt.Errorf("coder_timeout must be between 0 and %d minutes, got %d", maxCoderTimeoutMinutes, cfg.CoderTimeout)
+	}
+	if err := validateHumanReviewLogins(cfg.HumanReviewLogins); err != nil {
+		return nil, err
 	}
 	return &cfg, nil
 }

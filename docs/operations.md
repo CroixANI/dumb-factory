@@ -180,6 +180,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `runs/<run-id>/events.jsonl` | Timestamped stage, progress and step events of that run. |
 | `provider-events.jsonl` | Sanitized provider quota transitions (`paused`, `deadline_extended`, `probe`, `recovered`) with the affected slots. |
 | `state.json` | Heartbeat snapshot of the process, its slots and waiting PRs. Refreshed every 10 seconds, also while idle. |
+| `reviews.json` | Cached human review times per PR and commit, with coverage. See [Human review times](#human-review-times). |
 | `dashboard.html` | Offline dashboard. See [Dashboard](#dashboard). |
 
 - **One run per attempt.** Each attempt on an issue has its own run ID. This includes a retry of the same issue and a reused slot. A run moves through `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving`. The last stage is `completed`, `escalated` or `failed`. The run `status` is separate from its stage: `running`, `succeeded`, `failed`, `escalated` or `interrupted`. A run in stage `completed` has status `succeeded`. A run stopped by shutdown, or found unfinished after a crash, has status `interrupted`. It keeps the last stage it reached, so `interrupted` is a status and never a stage.
@@ -191,6 +192,21 @@ After it takes the lock and before the first dispatch, the factory starts one te
 - **Telemetry never blocks work.** The writer uses a bounded queue and merges progress events. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start, the factory logs `telemetry disabled` and runs without history.
 - **Final summaries have their own reserve.** A run's finished summary is sent once, so it is admitted against a bounded reserve that running updates and progress cannot fill. Accepted means queued, not yet stored: the writer stores it asynchronously and counts storage failures. Only a full reserve rejects a final summary. The factory then logs a separate `terminal reserve full` warning, counts it in the dropped updates, and leaves the Issue result unchanged. That run can stay `running` until the next start marks it `interrupted`. Once a run is finished, later running updates and progress for it are ignored.
 - **Shutdown.** The workers stop first. Then the writer attempts every accepted update, final summaries included, and publishes a final `stopped` snapshot. A storage failure is counted but does not stop the drain. Only after that, the factory removes the runtime directory and releases the lock. Waiting for the writer is bounded (10 seconds): if storage is stuck, the factory logs `telemetry did not drain before shutdown` and continues. A process that stays alive then keeps the lock until the writer has finished and releases it in the background, so no second factory writes the same history while the first still writes. The process itself exits without waiting, and the OS releases the lock.
+
+### Human review times
+
+The factory records when a person reviewed a PR only for the logins in `human_review_logins`. The list is empty by default. It belongs to the configuration of one repository and applies only to that repository's PRs. With an empty list, the factory reads no reviews, and human review time stays unknown. GitHub account type alone cannot prove that a person reviewed a PR.
+
+```json
+{
+  "human_review_logins": ["alice", "bob"]
+}
+```
+
+- **What counts.** Only a submitted review by a `User` account in the list counts. Pending reviews never count. Bots, `[bot]` logins and the account `gh` is signed in as count as automated, even when they appear in the list. The factory, its reviewer and its coder use that shared account, so its reviews never count as human. A review by any other account, a deleted account, or without a known commit leaves authorship unknown.
+- **Per commit.** For each PR and commit, the factory keeps the earliest submission time of a counted review. A review on an earlier head stays with that commit, so a new head has no human review until someone reviews it. Review text is never read or stored.
+- **Collection.** After the PR outcome check, the same background pass reads the reviews of tracked PRs through paginated GraphQL requests. A pass checks up to 10 PRs. Each PR is read at most once per minute, and a closed or merged PR stops being read after one complete read following its closure. Both checks share a budget of 30 GitHub requests per minute. If GitHub reports a rate limit, both checks pause for one minute, and the pause doubles up to one hour while the limit continues. When fewer than 100 GraphQL points remain, they wait for GitHub's reset time.
+- **Coverage.** A PR's entry in `reviews.json` records its last check and its last complete read. An incomplete page, a head change during the read, missing permissions or a rate limit leaves the last complete observation in place and marks the entry `partial` or `unavailable` with a reason. A change to `human_review_logins` discards the cached entries, and the next passes read them again.
 
 ## Review records
 

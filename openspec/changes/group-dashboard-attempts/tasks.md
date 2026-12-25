@@ -16,7 +16,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 ## 2. Measurements
 
 - [x] 2.1 Blocked by 1.2. Record retry causes and delivery milestones with PR identity. Test early failures, changed heads, quota pauses and repair intervals.
-- [ ] 2.4 Blocked by 2.1 and 1.4. Configure and document an optional human-only login allowlist. Collect submitted review times through cached, rate-limited pagination. Test the empty default, shared logins, head changes, partial pages and backoff.
+- [x] 2.4 Blocked by 2.1 and 1.4. Configure and document an optional human-only login allowlist. Collect submitted review times through cached, rate-limited pagination. Test the empty default, shared logins, head changes, partial pages and backoff.
 - [x] 2.2 Blocked by 1.1. Normalize available cache and reasoning counters from supported adapters. Test ACP, unknown values, included subsets, cumulative resets and duplicate reports.
 - [ ] 2.3 Blocked by 1.4, 2.1, 2.2 and 2.4. Aggregate durations and usage by task and PR. Reconcile attributed and unattributed spend with existing totals across partial coverage and host waits.
 
@@ -29,7 +29,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 ## 4. GitHub release outcomes
 
 - [x] 4.1 Blocked by 1.1. Collect and cache read-only release and publication attempt metadata. Test pagination, missing permissions, retention gaps and refresh throttling with fake gh responses.
-- [ ] 4.4 Blocked by 1.1. Implement the release-publication delta by adding a structured run-name to release.yml for milestone and tag events. Test names for early failures and preserve existing triggers and publication checks.
+- [x] 4.4 Blocked by 1.1. Implement the release-publication delta by adding a structured run-name to release.yml for milestone and tag events. Test names for early failures and preserve existing triggers and publication checks.
 - [ ] 4.2 Blocked by 4.1 and 4.4. Reconcile tagged outcomes and recovered versions. Test realistic gh fixtures for generic legacy titles, structured milestone and tag triggers, ambiguous commits, reruns, drafts, cancelled jobs and failures after publication.
 - [ ] 4.3 Blocked by 4.2 and 3.2. Add release counts and expandable attempt details to the status API and both reports. Document coverage and test stale snapshots, unavailable data and unchanged task totals.
 

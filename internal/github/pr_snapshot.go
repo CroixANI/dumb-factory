@@ -77,7 +77,7 @@ func (c *Client) FetchPRSnapshot(ctx context.Context, repo, prURL string) (PRSna
 	}
 	out, err := c.run(ctx, "pr", "view", strconv.Itoa(number), "--repo", repo, "--json", prSnapshotFields)
 	if err != nil {
-		return PRSnapshot{}, fmt.Errorf("gh pr view %s: %w", prURL, err)
+		return PRSnapshot{}, fmt.Errorf("gh pr view %s: %w", prURL, classifyAPIError(err))
 	}
 	return parsePRSnapshot(out, repo, prURL, number)
 }

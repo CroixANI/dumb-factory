@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sort"
 	"strings"
@@ -32,6 +33,7 @@ type OutcomeReconciler struct {
 	logger   *slog.Logger
 	recheck  time.Duration
 	batch    int
+	budget   *RequestBudget
 
 	mu      sync.Mutex
 	checked map[string]time.Time
@@ -57,6 +59,11 @@ func NewOutcomeReconciler(repo string, ledger OutcomeLedger, snapshot PRSnapshot
 	}
 }
 
+func (o *OutcomeReconciler) ShareBudget(b *RequestBudget) *OutcomeReconciler {
+	o.budget = b
+	return o
+}
+
 func (o *OutcomeReconciler) Reconcile(ctx context.Context) OutcomeReport {
 	var rep OutcomeReport
 	if o == nil || o.ledger == nil || o.snapshot == nil {
@@ -69,7 +76,7 @@ func (o *OutcomeReconciler) Reconcile(ctx context.Context) OutcomeReport {
 		return rep
 	}
 	for _, c := range o.due(now) {
-		if ctx.Err() != nil || rep.Checked >= o.batch {
+		if ctx.Err() != nil || rep.Checked >= o.batch || !o.budget.Take(now) {
 			break
 		}
 		rep.Checked++
@@ -81,10 +88,14 @@ func (o *OutcomeReconciler) Reconcile(ctx context.Context) OutcomeReport {
 			}
 			rep.Failed = true
 			o.backoff = now.Add(o.recheck)
+			if errors.Is(err, github.ErrRateLimited) {
+				o.backoff = maxTime(o.backoff, o.budget.RateLimited(now))
+			}
 			o.logger.Warn("delivery reconciliation deferred: PR lookup failed",
 				"cycle_id", c.CycleID, "pr_url", c.PRURL, "retry_after", o.backoff.UTC().Format(time.RFC3339), "err", err)
 			break
 		}
+		o.budget.Succeeded()
 		ev, ok := terminalEvidence(snap, c.PRURL)
 		if !ok {
 			continue
@@ -154,6 +165,13 @@ func terminalEvidence(snap github.PRSnapshot, prURL string) (store.DeliveryEvide
 		return store.DeliveryEvidence{Kind: store.DeliveryClosed, At: snap.ClosedAt.UTC(), PRURL: prURL}, true
 	}
 	return store.DeliveryEvidence{}, false
+}
+
+func maxTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func prKey(prURL string) string {

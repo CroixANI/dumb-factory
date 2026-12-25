@@ -29,6 +29,8 @@ type fakeBackend struct {
 
 	releases     []ReleaseObservation
 	failReleases error
+	reviews      []ReviewObservation
+	failReviews  error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -113,6 +115,16 @@ func (f *fakeBackend) WriteReleases(o ReleaseObservation) error {
 		return f.failReleases
 	}
 	f.releases = append(f.releases, o)
+	return nil
+}
+
+func (f *fakeBackend) WriteReviews(o ReviewObservation) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failReviews != nil {
+		return f.failReviews
+	}
+	f.reviews = append(f.reviews, o)
 	return nil
 }
 
