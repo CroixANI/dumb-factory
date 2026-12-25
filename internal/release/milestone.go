@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -23,9 +24,7 @@ func (m *Reconciler) closeCompletedMilestones(ctx context.Context) IdleResult {
 		logger.Error("lifecycle: milestone listing failed", "err", err)
 		return IdleResult{Failed: true}
 	}
-	if m.cooldowns == nil {
-		m.cooldowns = make(map[int]time.Time)
-	}
+	m.forgetClosedMilestones(milestones)
 
 	var result IdleResult
 	var openPRBranches map[string]bool
@@ -191,9 +190,11 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 			return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms.Number)
 		}
 		logger.Info("lifecycle: close request returned an error, but GitHub confirms the milestone is closed", "err", err)
+		m.forgetMilestone(ms.Number)
 		return IdleResult{Changed: true}
 	}
 	logger.Info("lifecycle: closed completed milestone")
+	m.forgetMilestone(ms.Number)
 	return IdleResult{Changed: true}
 }
 
@@ -370,9 +371,55 @@ func unionStrings(a, b []string) []string {
 	return out
 }
 
+const maxMilestoneRetryDelay = time.Hour
+
 func (m *Reconciler) failMilestone(logger *slog.Logger, msg string, err error, number int) IdleResult {
-	until := m.clock().Add(m.poll)
+	if m.cooldowns == nil {
+		m.cooldowns = make(map[int]time.Time)
+	}
+	if m.failures == nil {
+		m.failures = make(map[int]int)
+	}
+	failures := m.failures[number]
+	if failures < math.MaxInt {
+		failures++
+	}
+	m.failures[number] = failures
+	until := m.clock().Add(milestoneRetryDelay(m.poll, failures))
 	m.cooldowns[number] = until
-	logger.Warn(msg, "err", err, "cooldown_until", until.Format(time.RFC3339))
+	logger.Warn(msg, "err", err, "consecutive_failures", failures, "cooldown_until", until.Format(time.RFC3339))
 	return IdleResult{Failed: true}
+}
+
+func milestoneRetryDelay(poll time.Duration, failures int) time.Duration {
+	if poll <= 0 || poll >= maxMilestoneRetryDelay {
+		return poll
+	}
+	delay := poll
+	for doublings := 1; doublings < failures && delay < maxMilestoneRetryDelay; doublings++ {
+		delay *= 2
+	}
+	return min(delay, maxMilestoneRetryDelay)
+}
+
+func (m *Reconciler) forgetClosedMilestones(open []github.MilestoneInfo) {
+	listed := make(map[int]bool, len(open))
+	for _, ms := range open {
+		listed[ms.Number] = true
+	}
+	for number := range m.failures {
+		if !listed[number] {
+			m.forgetMilestone(number)
+		}
+	}
+	for number := range m.cooldowns {
+		if !listed[number] {
+			m.forgetMilestone(number)
+		}
+	}
+}
+
+func (m *Reconciler) forgetMilestone(number int) {
+	delete(m.failures, number)
+	delete(m.cooldowns, number)
 }

@@ -142,6 +142,34 @@ head, run ID, workflow attempt, recovery count and reason. It omits CI logs.
 Removing the label alone does not reset the local budget. Investigate the
 run and resolve the blocker manually before clearing the hold.
 
+## Milestone completion retries
+
+When `auto_close_milestone` is enabled, a failed attempt to complete a
+release Milestone leaves it open and delays the next attempt. Failures
+include a failed archive coder or PR publication, an archive PR closed
+without merging, OpenSpec changes that remain after the archive, a failed
+refresh and a failed closure, including a closure that fails after the
+archive PR merged.
+
+- The first failure delays the next attempt by `poll_interval`. Each
+  consecutive failure doubles the delay, up to one hour. With a
+  `poll_interval` of 30 seconds the delays are 30 seconds, 1, 2, 4, 8, 16
+  and 32 minutes and then one hour. A `poll_interval` above one hour is
+  used unchanged.
+- Each Milestone has its own count. The warning log shows
+  `consecutive_failures` with `cooldown_until`, the time of the next
+  attempt.
+- The count and the pending delay reset when the factory closes the
+  Milestone, or when a successful listing of open release Milestones no
+  longer contains it because it was closed by hand, renamed away from
+  `release/` or deleted. A reopened Milestone is attempted without waiting.
+- A failed listing of open Milestones, a canceled attempt, a quota pause
+  and a listed Milestone that is not eligible change neither the count nor
+  the delay.
+- The count is kept in memory. After fixing the cause, restart the factory
+  to retry at once, or close the Milestone and reopen it after the next
+  idle pass.
+
 ## Run history and recovery
 
 After it takes the lock and before the first dispatch, the factory starts one telemetry writer for the repository. Every worker slot, review round, fix, conflict repair, merge wait and archive sends updates to this writer. The writer stores them next to `factory.lock`, under `<owner>/<repo>/` of the state directory. Directories use mode `0700` and files use mode `0600`.
