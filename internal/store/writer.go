@@ -347,6 +347,10 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 			ci.Time = ci.Time.UTC()
 			e.CI = &ci
 		}
+		if e.ReviewRound != nil {
+			rr := cloneReviewRound(*e.ReviewRound)
+			e.ReviewRound = &rr
+		}
 		e.Delivery = cloneDelivery(e.Delivery)
 		if e.Time.IsZero() {
 			e.Time = now
@@ -715,6 +719,7 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	assignStepRetryCauses(next)
 	assignActiveIdentity(next)
 	assignTransitionOccurrences(next)
+	reconcileReviewRounds(next)
 	if ev != nil {
 		stepIdentityFor(next, ev.Step)
 	}
@@ -1014,6 +1019,7 @@ func cloneSummary(r RunSummary) RunSummary {
 	r.DeliveryMilestones = slices.Clone(r.DeliveryMilestones)
 	r.StageTransitions = slices.Clone(r.StageTransitions)
 	r.CIObservations = slices.Clone(r.CIObservations)
+	r.ReviewRounds = cloneReviewRounds(r.ReviewRounds)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	r.Delivery = clonePtr(r.Delivery)
 	r.PRClosure = clonePtr(r.PRClosure)

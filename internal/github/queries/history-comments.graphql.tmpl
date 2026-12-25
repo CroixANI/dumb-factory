@@ -6,7 +6,7 @@ query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
       comments(first:100,after:$endCursor){
         totalCount
         pageInfo{hasNextPage endCursor}
-        nodes{id body createdAt lastEditedAt author{__typename login}}
+        nodes{id url body createdAt lastEditedAt author{__typename login}}
       }
     }
   }

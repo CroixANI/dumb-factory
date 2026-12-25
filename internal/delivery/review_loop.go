@@ -92,6 +92,9 @@ type reviewLoop struct {
 }
 
 func (l *reviewLoop) run(ctx context.Context) reviewOutcome {
+	if tr := traceFrom(ctx); tr != nil {
+		l.checkpoint.observeRounds(tr.reviewRound)
+	}
 	outcome := l.rounds(ctx)
 	l.checkpoint.finish(outcome)
 	return outcome
