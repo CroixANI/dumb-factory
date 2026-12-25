@@ -62,11 +62,19 @@ func TestLiveInstanceSurvivesPublishButChangesOnRestart(t *testing.T) {
 			t.Errorf("restart with %s did not distinguish equal versions", repository)
 		}
 	}
+	published := s.Version()
+	s.SetProviders([]ProviderPause{{Provider: "claude", Paused: true, ObservedAt: t0, Slots: []int{1}}})
+	if s.Version() <= published {
+		t.Fatalf("SetProviders kept version %d, want above %d", s.Version(), published)
+	}
+	if liveInstance(t, s, repo) != id {
+		t.Fatal("SetProviders changed the server identity")
+	}
 }
 
 func TestOfflinePageExcludesLivePolling(t *testing.T) {
 	page := render(t, Input{Repository: "owner/repo"})
-	for _, live := range []string{"data-instance-id", "data-repository", "data-version", "fetch(", "AbortController", "setTimeout", "setInterval"} {
+	for _, live := range []string{"data-live", "data-refresh", "data-instance-id", "data-repository", "data-version", "fetch(", "AbortController", "setTimeout", "setInterval"} {
 		if strings.Contains(page, live) {
 			t.Errorf("offline page contains %q", live)
 		}
@@ -90,10 +98,11 @@ func TestLivePageRefreshesRepositoryAndSnapshotTogether(t *testing.T) {
 func TestLivePollDeadlineCoversBothResponseBodies(t *testing.T) {
 	page := liveResponse(t, NewServer(ServerOptions{}), "/")
 	for _, step := range []string{
-		"new AbortController()", "controller.abort()", "signal:controller.signal",
+		"new AbortController()", "setTimeout(function(){controller.abort();},10000)", "signal:controller.signal",
 		`await fetch("api/status",options)`, "await response.json()",
 		`await fetch("./",options)`, "swap(await page.text())",
-		"Connected", "Factory unreachable", "finally", "clearTimeout(timeout)", "schedule()",
+		"Connected", "catch(err){", "controller.abort();", `status("Factory unreachable`,
+		"finally", "clearTimeout(timeout)", "schedule()",
 	} {
 		var found bool
 		_, page, found = strings.Cut(page, step)

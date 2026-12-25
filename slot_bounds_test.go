@@ -46,13 +46,14 @@ func TestSlotBoundsStartup(t *testing.T) {
 		input     string
 		args      []string
 		wantSaved int
+		wantError string
 	}{
 		{name: "config above limit", json: `{"repo":"o/r","slots":65}`},
 		{name: "config max int", json: `{"repo":"o/r","slots":` + strconv.Itoa(math.MaxInt) + `}`},
 		{name: "valid override", json: `{"repo":"o/r","slots":65}`, args: []string{"--slots", "3"}, wantSaved: 65},
 		{name: "setup above limit", input: "65"},
 		{name: "setup zero", input: "0"},
-		{name: "setup non-numeric", input: "two"},
+		{name: "setup non-numeric", input: "two", wantError: `invalid slots \"two\"`},
 		{name: "setup default", wantSaved: 1},
 		{name: "setup maximum", input: "64", wantSaved: 64},
 	} {
@@ -75,6 +76,9 @@ func TestSlotBoundsStartup(t *testing.T) {
 			if tc.wantSaved == 0 {
 				if !strings.Contains(string(out), "slots") || !strings.Contains(string(out), "64") {
 					t.Errorf("missing slot limit diagnostic:\n%s", out)
+				}
+				if !strings.Contains(string(out), tc.wantError) {
+					t.Errorf("missing %q diagnostic:\n%s", tc.wantError, out)
 				}
 				if _, err := os.Stat(path); tc.json == "" && !os.IsNotExist(err) {
 					t.Errorf("invalid setup wrote config: %v", err)
