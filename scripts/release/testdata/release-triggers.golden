@@ -1,0 +1,9 @@
+on:
+  push:
+    tags:
+      - 'release/*'
+  milestone:
+    types: [closed]
+
+permissions:
+  contents: read
