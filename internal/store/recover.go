@@ -49,6 +49,9 @@ func (s *Store) Recover(now time.Time) (Recovery, error) {
 }
 
 func (s *Store) interrupt(r RunSummary, now time.Time, rec *Recovery) RunSummary {
+	if r.FailureCause == "" {
+		r.FailureCause, r.FailureStage = FailureAttribution(&r, StatusInterrupted)
+	}
 	r.Status = StatusInterrupted
 	r.UpdatedAt = now
 	r.Revision = nextRevision(r.Revision, 0)

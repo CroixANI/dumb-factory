@@ -15,7 +15,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 
 ## 2. Measurements
 
-- [ ] 2.1 Blocked by 1.2. Record retry causes and delivery milestones with PR identity. Test early failures, changed heads, quota pauses and repair intervals.
+- [x] 2.1 Blocked by 1.2. Record retry causes and delivery milestones with PR identity. Test early failures, changed heads, quota pauses and repair intervals.
 - [ ] 2.4 Blocked by 2.1 and 1.4. Configure and document an optional human-only login allowlist. Collect submitted review times through cached, rate-limited pagination. Test the empty default, shared logins, head changes, partial pages and backoff.
 - [x] 2.2 Blocked by 1.1. Normalize available cache and reasoning counters from supported adapters. Test ACP, unknown values, included subsets, cumulative resets and duplicate reports.
 - [ ] 2.3 Blocked by 1.4, 2.1, 2.2 and 2.4. Aggregate durations and usage by task and PR. Reconcile attributed and unattributed spend with existing totals across partial coverage and host waits.

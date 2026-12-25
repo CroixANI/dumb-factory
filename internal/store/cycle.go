@@ -46,6 +46,14 @@ type cycleInfo struct {
 	isolated bool
 	runs     int
 	touched  int
+	last     runOutcome
+}
+
+type runOutcome struct {
+	run    string
+	status Status
+	cause  string
+	stage  Stage
 }
 
 type cycleIndex struct {
@@ -112,6 +120,7 @@ func (idx *cycleIndex) adopt(r *RunSummary) {
 			r.RunSequence = c.runs
 		}
 		idx.touch(c)
+		c.attributeRetry(r)
 	}
 	idx.observe(c, r, idx.evidence(r))
 }
@@ -133,6 +142,7 @@ func (idx *cycleIndex) resolve(r *RunSummary) *cycleInfo {
 	}
 	c.runs++
 	idx.touch(c)
+	c.attributeRetry(r)
 	idx.observe(c, r, ev)
 	return c
 }
@@ -241,6 +251,9 @@ func (idx *cycleIndex) observe(c *cycleInfo, r *RunSummary, ev cycleEvidence) {
 	if r.deliveredMerge() || r.Delivery.strength() > 0 {
 		c.closed = true
 	}
+	if r.Finished() {
+		c.last = runOutcome{run: r.RunID, status: r.Status, cause: r.FailureCause, stage: r.FailureStage}
+	}
 }
 
 func (idx *cycleIndex) delivered(r *RunSummary) {
@@ -250,6 +263,19 @@ func (idx *cycleIndex) delivered(r *RunSummary) {
 	}
 	if c := idx.cycles[id]; c != nil {
 		c.closed = true
+	}
+}
+
+func (c *cycleInfo) attributeRetry(r *RunSummary) {
+	prev := c.last
+	switch {
+	case r.RetryCause != "", prev.run == "", prev.run == r.RunID, prev.status == StatusSucceeded:
+	case r.Kind == KindResume:
+		r.RetryCause, r.RetryStage = RetryCauseManual, prev.stage
+	case prev.cause != "":
+		r.RetryCause, r.RetryStage = prev.cause, prev.stage
+	default:
+		r.RetryCause = RetryCauseUnknown
 	}
 }
 
@@ -393,6 +419,9 @@ func stepIdentityFor(r *RunSummary, s *Step) {
 			}
 			if s.OccurrenceID == "" {
 				s.OccurrenceID = got.OccurrenceID
+			}
+			if s.RetryCause == "" {
+				s.RetryCause = got.RetryCause
 			}
 			return
 		}
