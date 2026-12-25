@@ -72,6 +72,15 @@ type CycleOutcome struct {
 	Timing          TaskTiming   `json:"timing"`
 	Attempts        []RunAttempt `json:"attempts"`
 
+	Title         string             `json:"title,omitempty"`
+	IssueURL      string             `json:"issue_url,omitempty"`
+	Branch        string             `json:"branch,omitempty"`
+	ArchiveChange string             `json:"archive_change,omitempty"`
+	Rail          StageRail          `json:"rail"`
+	Steps         StepCounts         `json:"steps"`
+	Transitions   []CycleTransition  `json:"transitions"`
+	ReviewRounds  []CycleReviewRound `json:"review_rounds"`
+
 	prChecked  bool
 	measuredAt time.Time
 }
@@ -81,6 +90,9 @@ func cloneCycleOutcome(c CycleOutcome) CycleOutcome {
 	c.Usage = cloneUsage(c.Usage)
 	c.Unattributed = cloneUsage(c.Unattributed)
 	c.Attempts = cloneRunAttempts(c.Attempts)
+	c.Rail = cloneStageRail(c.Rail)
+	c.Transitions = slices.Clone(c.Transitions)
+	c.ReviewRounds = cloneCycleReviewRounds(c.ReviewRounds)
 	if c.PRs != nil {
 		prs := make([]PRUsage, len(c.PRs))
 		for i, p := range c.PRs {
@@ -327,7 +339,11 @@ func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 			}
 		}
 		if a := r.ActiveStep; a != nil {
-			executions[executionKey(r.RunID, len(r.Steps), a)] = true
+			key := executionKey(r.RunID, len(r.Steps), a)
+			if !executions[key] && r.Status == StatusRunning {
+				attempt.setActive(key, a)
+			}
+			executions[key] = true
 			if a.OccurrenceID != "" {
 				occurrences[a.OccurrenceID] = true
 			}
@@ -337,6 +353,7 @@ func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 	c.Executions, c.Occurrences = len(executions), len(occurrences)
 	c.settle(runs, evidence, legacyEvidence)
 	c.measure(runs, ledger, now)
+	c.project(runs)
 	return c
 }
 

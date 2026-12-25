@@ -39,7 +39,7 @@ Each task includes unit tests and the AGENTS.md checks with golangci-lint 2.16.0
 - [x] 5.2 Blocked by 2.1 and 5.1. Preserve ordered workflow transitions, confirmed Ready and available CI observations by head. Test missing evidence, disabled review and post-Ready conflict repair followed by fresh approval.
 - [x] 5.3 Blocked by 5.2. Project safe per-round review summaries and fix links. Test retry versus round counts, changed heads, severity and file totals, link availability and redaction.
 - [x] 5.4 Blocked by 3.1. Expose pause reasons, affected cycles, provider availability and last material update. Test unchanged polls, unknown providers and offline timestamps.
-- [ ] 5.5 Blocked by 3.1, 5.3 and 5.4. Build shared task and fixed stage projections in Go. Test issue, archive, resume, partial legacy data and waiting work.
+- [x] 5.5 Blocked by 3.1, 5.3 and 5.4. Build shared task and fixed stage projections in Go. Test issue, archive, resume, partial legacy data and waiting work.
 
 ## 6. Factory Panel foundation in 0.0.10
 

@@ -58,6 +58,10 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Attempts per task, cost per successful task | `tasks.*.runs`, `tasks.*.attempts`, `tasks.*.usage` |
 | Cache and reasoning tokens | `cache_read_tokens`, `cache_write_tokens` and `reasoning_tokens` in every usage object |
 | Per-day aggregates | `aggregates.by_day` (runs and usage) and `tasks.by_day` (task outcomes) |
+| Slot cards | `slot_cards[]`: one entry per slot, free or busy, with `cycle_id`, `title`, `workflow`, `provider`, `model`, `activity`, `paused_by` and `rail` |
+| Waiting PR block | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) |
+| Stage rail | `rail` on slot cards, waiting PRs and every task: fixed `stages[]` (`key`, `state`, `count`), `active`, `last_stage`, `outcome`, `repair` and `ci` |
+| Task page | `tasks.*` keyed by `cycle_id`: `title`, `issue_url`, `branch`, `steps` (started, finished, active, code passes, review rounds, change requests), `transitions`, `review_rounds` and `attempts[].active` |
 
 Still proposed, not required by the design:
 

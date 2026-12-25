@@ -53,6 +53,8 @@ type Status struct {
 	GeneratedAt *time.Time            `json:"generated_at,omitempty"`
 	UpdatedAt   *time.Time            `json:"updated_at,omitempty"`
 	Slots       int                   `json:"slots"`
+	SlotCards   []store.SlotCard      `json:"slot_cards"`
+	WaitingPRs  []store.WaitingCard   `json:"waiting_prs"`
 	Active      []store.RunSummary    `json:"active"`
 	Waiting     []store.RunSummary    `json:"waiting"`
 	Recent      []store.RunSummary    `json:"recent"`
@@ -167,6 +169,8 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		Repository: in.Repository,
 		Version:    version,
 		Slots:      in.Slots,
+		SlotCards:  store.ProjectSlots(in.Snapshot, in.Slots),
+		WaitingPRs: store.ProjectWaiting(in.Snapshot),
 		Active:     []store.RunSummary{},
 		Waiting:    []store.RunSummary{},
 		Recent:     []store.RunSummary{},

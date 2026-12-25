@@ -86,17 +86,7 @@ func buildState(info FactoryState, snap *Snapshot, stageSince map[string]time.Ti
 	if len(snap.Availability) > 0 {
 		st.Providers = cloneAvailability(snap.Availability)
 	}
-	pausedBy := map[int]string{}
-	for _, a := range snap.Availability {
-		if a.Status != ProviderPaused && a.Status != ProviderProbing {
-			continue
-		}
-		for _, slot := range a.Slots {
-			if _, seen := pausedBy[slot]; !seen {
-				pausedBy[slot] = a.Provider
-			}
-		}
-	}
+	pausedBy := pausedSlots(snap.Availability)
 	bySlot := map[int]SlotState{}
 	maxSlot := st.Slots
 	for _, r := range snap.Waiting {
