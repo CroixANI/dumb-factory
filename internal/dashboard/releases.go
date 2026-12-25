@@ -103,12 +103,64 @@ func newSourceCoverage(c store.SourceCoverage) sourceCoverageView {
 	return v
 }
 
+type chipView struct {
+	Class string
+	Glyph string
+}
+
+var (
+	chipSucceeded   = chipView{Class: "succeeded", Glyph: "✓"}
+	chipFailed      = chipView{Class: "failed", Glyph: "✕"}
+	chipRunning     = chipView{Class: "running", Glyph: "●"}
+	chipWaiting     = chipView{Class: "waiting", Glyph: "‖"}
+	chipInterrupted = chipView{Class: "interrupted", Glyph: "⊘"}
+	chipSkipped     = chipView{Class: "unknown", Glyph: "–"}
+	chipUnknown     = chipView{Class: "unknown", Glyph: "?"}
+)
+
+var outcomeChips = map[string]chipView{
+	"success":         chipSucceeded,
+	"failure":         chipFailed,
+	"timed_out":       chipFailed,
+	"startup_failure": chipFailed,
+	"cancelled":       chipInterrupted,
+	"skipped":         chipSkipped,
+	"neutral":         chipSkipped,
+	"stale":           chipSkipped,
+	"action_required": chipWaiting,
+	"in_progress":     chipRunning,
+	"queued":          chipRunning,
+	"requested":       chipRunning,
+	"waiting":         chipWaiting,
+	"pending":         chipRunning,
+}
+
+func outcomeChip(outcome string) chipView {
+	if c, ok := outcomeChips[outcome]; ok {
+		return c
+	}
+	return chipUnknown
+}
+
+func releaseChip(state string) chipView {
+	switch state {
+	case store.ReleaseStatePublished:
+		return chipSucceeded
+	case store.ReleaseStateFailed:
+		return chipFailed
+	case store.ReleaseStateInProgress:
+		return chipRunning
+	}
+	return chipUnknown
+}
+
 type publicationView struct {
 	RunID   string
 	Attempt int
 	Event   string
 	Title   string
 	Outcome string
+	Chip    chipView
 	Started timeView
 	Updated timeView
 	URL     string
@@ -135,6 +187,7 @@ func newPublication(a store.PublicationAttempt) publicationView {
 	if v.Outcome == "" {
 		v.Outcome = "unknown"
 	}
+	v.Chip = outcomeChip(v.Outcome)
 	return v
 }
 
@@ -151,6 +204,7 @@ type releaseVersionView struct {
 	Tag            string
 	State          string
 	Label          string
+	Chip           chipView
 	Recovered      bool
 	Prerelease     bool
 	Draft          bool
@@ -187,6 +241,7 @@ func newReleaseVersion(r store.ReleaseVersion) releaseVersionView {
 	if v.State == "" {
 		v.State = store.ReleaseStateUnknown
 	}
+	v.Chip = releaseChip(v.State)
 	if r.Release != nil {
 		v.Prerelease, v.Draft, v.URL = r.Release.Prerelease, r.Release.Draft, r.Release.URL
 		v.Published = newTimePtr(r.Release.PublishedAt)
@@ -194,9 +249,30 @@ func newReleaseVersion(r store.ReleaseVersion) releaseVersionView {
 	return v
 }
 
+type releaseStatView struct {
+	Key         string
+	Label       string
+	Count       int
+	Detail      int
+	DetailLabel string
+	Note        string
+}
+
+func releaseStats(c store.ReleaseCounts) []releaseStatView {
+	return []releaseStatView{
+		{Key: "versions", Label: "Versions", Count: c.Versions, Note: "counted separately from tasks"},
+		{Key: "published", Label: "Published", Count: c.Published, Detail: c.Recovered, DetailLabel: "recovered after a failed attempt"},
+		{Key: "failed", Label: "Failed", Count: c.Failed, Note: "no release published"},
+		{Key: "in_progress", Label: "In progress", Count: c.InProgress, Note: "publication still running"},
+		{Key: "unknown", Label: "Unresolved", Count: c.Unknown, Note: "outcome not confirmed"},
+		{Key: "attempts", Label: "Attempts", Count: c.Attempts, Detail: c.FailedAttempts, DetailLabel: "failed"},
+	}
+}
+
 type releasesView struct {
 	State        string
 	Measured     bool
+	Stats        []releaseStatView
 	Observed     timeView
 	LastComplete timeView
 	Releases     sourceCoverageView
@@ -227,6 +303,9 @@ func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 	v.HistoryStart = newTimePtr(o.Coverage.HistoryStart)
 	v.Expired = o.Coverage.ExpiredAttempts
 	v.Counts = o.Counts
+	if v.Measured {
+		v.Stats = releaseStats(o.Counts)
+	}
 	for _, r := range limited(o.Versions, limit) {
 		v.Versions = append(v.Versions, newReleaseVersion(r))
 	}

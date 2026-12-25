@@ -18,7 +18,7 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html factory-panel.css dashboard.css localize.js rail.js history.js live.js
+//go:embed template.html factory-panel.css dashboard.css localize.js rail.js history.js usage.js live.js
 var pageFiles embed.FS
 
 //go:embed favicon.svg
@@ -114,33 +114,38 @@ func coverage(measured, eligible int) metricView {
 }
 
 type usageView struct {
-	Key      string
-	Steps    int
-	AvgTime  string
-	Cost     metricView
-	Input    metricView
-	Output   metricView
-	Duration string
+	Key        string
+	KeyUnknown bool
+	Steps      int
+	StepsShare int
+	AvgTime    string
+	Cost       metricView
+	CostShare  int
+	Input      metricView
+	Output     metricView
+	CacheRead  metricView
+	CacheWrite metricView
+	Reasoning  metricView
+	Duration   string
+	cost       *float64
 }
 
 func newUsage(key string, u store.Usage) usageView {
-	if key == "" {
-		key = "(unknown)"
-	}
+	key, unknown := usageKey(key)
 	return usageView{
-		Key:      key,
-		Steps:    u.Steps,
-		AvgTime:  formatDuration(u.AvgDurationMS),
-		Duration: formatDuration(u.DurationMS),
-		Cost:     costMetric(u.CostUSD),
-		Input:    countMetric(u.InputTokens),
-		Output:   countMetric(u.OutputTokens),
+		Key:        key,
+		KeyUnknown: unknown,
+		Steps:      u.Steps,
+		AvgTime:    formatDuration(u.AvgDurationMS),
+		Duration:   formatDuration(u.DurationMS),
+		Cost:       costMetric(u.CostUSD),
+		Input:      countMetric(u.InputTokens),
+		Output:     countMetric(u.OutputTokens),
+		CacheRead:  countMetric(u.CacheReadTokens),
+		CacheWrite: countMetric(u.CacheWriteTokens),
+		Reasoning:  countMetric(u.ReasoningTokens),
+		cost:       u.CostUSD.Total,
 	}
-}
-
-type usageTable struct {
-	Title string
-	Rows  []usageView
 }
 
 type page struct {
@@ -158,9 +163,7 @@ type page struct {
 	Stats       []statView
 	AvgStep     statView
 	Outcomes    distributionView
-	ByProvider  usageTable
-	ByModel     usageTable
-	ByRole      usageTable
+	Usage       []usageTab
 	Paused      []pauseView
 	Recovered   []pauseView
 	Unknown     []pauseView
@@ -193,9 +196,7 @@ func buildPage(in Input) page {
 		Releases:    newReleases(snap.Releases, limit),
 		Total:       newUsage("all steps", snap.Aggregates.Usage),
 		Health:      snap.Health,
-		ByProvider:  usageTable{Title: "Provider"},
-		ByModel:     usageTable{Title: "Provider / model"},
-		ByRole:      usageTable{Title: "Role"},
+		Usage:       newUsageTabs(snap.Aggregates),
 		SlotCards:   newSlots(snap, in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
 	}
@@ -206,19 +207,6 @@ func buildPage(in Input) page {
 	}
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
-	for _, k := range snap.Aggregates.ByProvider {
-		p.ByProvider.Rows = append(p.ByProvider.Rows, newUsage(k.Key, k.Usage))
-	}
-	for _, m := range snap.Aggregates.ByModel {
-		key := m.Provider + " / " + m.Model
-		if m.Provider == "" && m.Model == "" {
-			key = ""
-		}
-		p.ByModel.Rows = append(p.ByModel.Rows, newUsage(key, m.Usage))
-	}
-	for _, k := range snap.Aggregates.ByRole {
-		p.ByRole.Rows = append(p.ByRole.Rows, newUsage(k.Key, k.Usage))
-	}
 	for _, e := range providerEntries(in) {
 		switch {
 		case e.waiting():

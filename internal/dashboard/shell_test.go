@@ -330,15 +330,19 @@ func TestShellEscapesUntrustedText(t *testing.T) {
 
 func TestShellHasNoInlineStylesAndFitsNarrowScreens(t *testing.T) {
 	inline := regexp.MustCompile(`(?i)\sstyle\s*=`)
+	scrolled := regexp.MustCompile(`<div class="(?:scroll|table-wrap)(?: [^"]*)?"[^>]*><table`)
 	pauses := []ProviderPause{{Provider: "claude", Paused: true, ObservedAt: t0, Slots: []int{1}}}
 	for mode, page := range shellPages(t, "o/r", shellSnapshot(), pauses) {
 		if inline.MatchString(page) {
 			t.Errorf("%s: page uses inline styles", mode)
 		}
-		tables := strings.Count(page, "<table")
-		if tables == 0 || tables != strings.Count(page, `<div class="scroll"><table`) {
-			t.Errorf("%s: %d tables, %d inside scroll containers", mode, tables, strings.Count(page, `<div class="scroll"><table`))
+		tables, wrapped := strings.Count(page, "<table"), len(scrolled.FindAllString(page, -1))
+		if tables == 0 || tables != wrapped {
+			t.Errorf("%s: %d tables, %d inside scroll containers", mode, tables, wrapped)
 		}
+	}
+	if !strings.Contains(pageAsset(t, "factory-panel.css"), ".table-wrap{overflow-x:auto;") {
+		t.Error("factory-panel.css lost the scrolling table wrapper")
 	}
 	blocks := pageAsset(t, "dashboard.css")
 	for _, rule := range []string{
