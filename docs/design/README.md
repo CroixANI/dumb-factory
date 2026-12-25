@@ -38,12 +38,29 @@ The theme follows `prefers-color-scheme`. Set `data-theme="dark"` or `data-theme
 3. Before the swap, save scroll position, focused element id, usage tab, status filter, sort, and open run ids (`data-run-id`). Restore them after.
 4. A failed poll switches the badge to `Connection lost` and keeps the last DOM. `Last good check` is the client time of the last successful poll.
 
-## Proposed future fields (not required by the design)
+## Tasks and metrics
+
+The metric definitions, coverage rules and legacy limits are in [Dashboard metrics](../operations.md#dashboard-metrics). Factory Panel blocks follow them:
+
+- Count tasks, not runs. The summary and history show one entry per task (`tasks` in `/api/status`, keyed by `cycle_id`). Physical runs are a secondary count, and a task shows `N runs` only when it has more than one.
+- The status filter applies to the task outcome. Retries never add history rows: an archive with 26 early failures and one merged run is one succeeded task with 27 runs.
+- Expanded tasks list their runs and steps with status, retry cause, timing, provider, usage and log path. Use `data-key` for expansion state: `task:<cycle_id>` for tasks and `run:<cycle_id>:<run_id>` for runs.
+- Show coverage next to every usage value, including cache read, cache write and reasoning tokens, and keep `unknown` distinct from a measured zero.
+- Label the Ready interval as elapsed Ready wait. CI and review may overlap it, so never call it review time.
+
+## Data available to the redesign
+
+| Need | Source in `/api/status` |
+| --- | --- |
+| Model for active slots | `active[].steps` and `active[].active_step` (`provider`, `model`) |
+| Issue title for active slots | `active[].issue_title` when the run recorded one |
+| PR merged state, cost per merged PR | `tasks.*.prs[]` (`status`, `inferred`, `usage`) |
+| Attempts per task, cost per successful task | `tasks.*.runs`, `tasks.*.attempts`, `tasks.*.usage` |
+| Cache and reasoning tokens | `cache_read_tokens`, `cache_write_tokens` and `reasoning_tokens` in every usage object |
+| Per-day aggregates | `aggregates.by_day` (runs and usage) and `tasks.by_day` (task outcomes) |
+
+Still proposed, not required by the design:
 
 - `data_changed_at` separate from `checked_at` in `/api/status`
-- Issue title and model for active slots
 - Pause reason code (`quota`, `rate_limit`, `auth`)
-- PR merged state, to show cost per merged PR
-- Attempts per issue, to show cost per successful task
-- Cache-read tokens
-- Per-day aggregates, which would allow trend charts
+- Trend charts over the per-day aggregates
