@@ -2,6 +2,7 @@ package store
 
 import (
 	"math"
+	"slices"
 	"time"
 )
 
@@ -123,6 +124,7 @@ type RunSummary struct {
 	Repository    string     `json:"repository,omitempty"`
 	Kind          string     `json:"kind,omitempty"`
 	IssueNumber   int        `json:"issue_number,omitempty"`
+	IssueTitle    string     `json:"issue_title,omitempty"`
 	ArchiveChange string     `json:"archive_change,omitempty"`
 	Milestone     string     `json:"milestone,omitempty"`
 	Slot          int        `json:"slot,omitempty"`
@@ -139,6 +141,7 @@ type RunSummary struct {
 	ProgressNote  string     `json:"progress_note,omitempty"`
 	CurrentTurn   int        `json:"current_turn,omitempty"`
 	Steps         []Step     `json:"steps,omitempty"`
+	ActiveStep    *Step      `json:"active_step,omitempty"`
 
 	SlotTransitions []SlotTransition `json:"slot_transitions,omitempty"`
 
@@ -197,7 +200,11 @@ func (r *RunSummary) Finished() bool {
 
 func (r *RunSummary) NextAttempt(stageID string) int {
 	next := 1
-	for _, s := range r.Steps {
+	steps := r.Steps
+	if r.ActiveStep != nil {
+		steps = append(slices.Clip(steps), *r.ActiveStep)
+	}
+	for _, s := range steps {
 		if stageID != "" && s.StageID == stageID && s.Attempt >= next {
 			next = s.Attempt + 1
 		}

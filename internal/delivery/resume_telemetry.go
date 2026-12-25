@@ -24,7 +24,7 @@ func (t *Telemetry) beginResume(req store.ResumeRequest, p *PreparedResume, slot
 		stage = store.StageReviewing
 	}
 	tr := t.begin(store.BlueprintIssue, store.RunSummary{
-		Kind: store.KindResume, Slot: slot, IssueNumber: p.Issue.Number,
+		Kind: store.KindResume, Slot: slot, IssueNumber: p.Issue.Number, IssueTitle: p.Issue.Title,
 		PRURL: p.PRURL, Branch: p.auth.binding().branch, Stage: stage,
 	})
 	if tr != nil {

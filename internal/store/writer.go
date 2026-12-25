@@ -283,6 +283,7 @@ func (w *Writer) Begin(r RunSummary) (RunSummary, error) {
 		return RunSummary{}, err
 	}
 	r.RunID = id
+	r.IssueTitle = boundIssueTitle(r.IssueTitle)
 	r = w.st.normalized(cloneSummary(r))
 	var ev *Event
 	if r.Stage != "" {
@@ -692,9 +693,16 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	} else {
 		next.ArchiveChanges = slices.Clone(prev.ArchiveChanges)
 	}
+	if next.IssueTitle == "" {
+		next.IssueTitle = prev.IssueTitle
+	}
+	next.IssueTitle = boundIssueTitle(next.IssueTitle)
 	w.cycles.identify(next)
 	assignStepIdentities(next)
+	settleActiveStep(prev, next)
+	assignStepIdentities(next)
 	assignStepRetryCauses(next)
+	assignActiveIdentity(next)
 	if ev != nil {
 		stepIdentityFor(next, ev.Step)
 	}
@@ -999,6 +1007,10 @@ func cloneSummary(r RunSummary) RunSummary {
 			steps[i] = cloneStep(r.Steps[i])
 		}
 		r.Steps = steps
+	}
+	if r.ActiveStep != nil {
+		active := cloneStep(*r.ActiveStep)
+		r.ActiveStep = &active
 	}
 	return r
 }

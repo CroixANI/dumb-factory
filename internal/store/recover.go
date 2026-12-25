@@ -49,6 +49,10 @@ func (s *Store) Recover(now time.Time) (Recovery, error) {
 }
 
 func (s *Store) interrupt(r RunSummary, now time.Time, rec *Recovery) RunSummary {
+	if r.ActiveStep != nil {
+		r.closeActiveStep(StepStatusInterrupted, r.UpdatedAt)
+		assignStepIdentities(&r)
+	}
 	if r.FailureCause == "" {
 		r.FailureCause, r.FailureStage = FailureAttribution(&r, StatusInterrupted)
 	}

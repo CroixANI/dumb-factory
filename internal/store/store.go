@@ -195,6 +195,12 @@ func (*Store) normalized(r RunSummary) RunSummary {
 		}
 		r.Steps = steps
 	}
+	if r.ActiveStep != nil {
+		active := *r.ActiveStep
+		active.StartedAt = utcPtr(active.StartedAt)
+		active.FinishedAt = utcPtr(active.FinishedAt)
+		r.ActiveStep = &active
+	}
 	if r.DeliveryMilestones != nil {
 		milestones := make([]DeliveryMilestone, len(r.DeliveryMilestones))
 		for i, m := range r.DeliveryMilestones {
