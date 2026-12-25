@@ -19,7 +19,7 @@ const DefaultAllowedTools = "Read,Edit,Write,Glob,Grep,Bash(git *),Bash(gh *),Ba
 
 const editTools = "Read,Edit,Write,Glob,Grep,Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git rev-parse *),Bash(git branch --show-current),Bash(go *),Bash(gofmt *),Bash(golangci-lint *)"
 
-const deniedEditTools = "Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push *),Bash(git checkout *),Bash(git switch *),Bash(git reset *),Bash(git merge *)"
+const deniedEditTools = deniedSchedulingTools + ",Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push *),Bash(git checkout *),Bash(git switch *),Bash(git reset *),Bash(git merge *)"
 
 type CoderResult struct {
 	Status     string  `json:"status"`
@@ -246,12 +246,17 @@ func (r *CoderResult) CommitEdits(ctx context.Context, branch string, commit fun
 }
 
 func (s *SubprocessCoder) buildArgs() []string {
+	editOnly := s.BeginEdits != nil || s.EditOnly
 	allowedTools := s.AllowedTools
 	if allowedTools == "" {
 		allowedTools = DefaultAllowedTools
-		if s.BeginEdits != nil || s.EditOnly {
+		if editOnly {
 			allowedTools = editTools
 		}
+	}
+	deniedTools := deniedSchedulingTools
+	if editOnly {
+		deniedTools = deniedEditTools
 	}
 	args := []string{
 		"-p",
@@ -260,11 +265,9 @@ func (s *SubprocessCoder) buildArgs() []string {
 		"--json-schema", s.resultSchema(false),
 		"--permission-mode", "acceptEdits",
 		"--allowedTools", allowedTools,
+		"--disallowedTools", deniedTools,
 		"--max-turns", "200",
 		"--settings", claudeSessionSettings,
-	}
-	if s.BeginEdits != nil || s.EditOnly {
-		args = append(args, "--disallowedTools", deniedEditTools)
 	}
 	return appendModelEffort(args, s.Model, s.Effort)
 }

@@ -188,6 +188,8 @@ func (r *harnessRun) finish(parseErr error) string {
 
 const claudeSessionSettings = `{"crossSessionInbound":"refuse"}`
 
+const deniedSchedulingTools = "ScheduleWakeup,CronCreate"
+
 func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, inv.binary, inv.args...)
 	if inv.provider == ProviderAntigravity && !inv.agyStream {

@@ -69,6 +69,7 @@ func TestReviewerBuildInvocationClaude(t *testing.T) {
 		{"--output-format", "stream-json"},
 		{"--json-schema", reviewJSONSchema},
 		{"--allowedTools", ReadOnlyReviewerTools},
+		{"--disallowedTools", deniedSchedulingTools},
 		{"--max-turns", "50"},
 		{"--settings", claudeSessionSettings},
 		{"--model", "opus"},

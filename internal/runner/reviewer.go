@@ -89,6 +89,7 @@ func (r *SubprocessReviewer) buildInvocation(workDir string) (*harnessInvocation
 			"--verbose",
 			"--json-schema", reviewJSONSchema,
 			"--allowedTools", ReadOnlyReviewerTools,
+			"--disallowedTools", deniedSchedulingTools,
 			"--max-turns", "50",
 			"--settings", claudeSessionSettings,
 		}, r.Model, r.Effort)

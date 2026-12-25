@@ -164,9 +164,11 @@ The coder settings also apply to review fixes, conflict repairs and archive runs
 
 The coder works locally. It applies changes on the assigned branch, runs checks and reports every unstaged path. The host handles publication. The runner requires a valid `status`, an explicit `prUrl` that can be null, and a non-empty `summary`. See [coder adapter code](../internal/runner/coder.go) and [workflow skill setup](repo-setup.md#what-implement-issueskillmd-should-cover).
 
+Every Claude coder, fix, conflict repair, archive and reviewer run denies `ScheduleWakeup` and `CronCreate` through `--disallowedTools`. A delayed wakeup would otherwise add a second result after the run ends. Edit-only runs also deny Git commands that stage, commit, push or switch branches.
+
 | Provider | Default binary | Write mode | Explicit model and effort |
 |---|---|---|---|
-| `claude` | `claude` | Print mode with `acceptEdits` and an allowed-tools list | `--model`, `--effort` |
+| `claude` | `claude` | Print mode with `acceptEdits`, an allowed-tools list and denied scheduling tools | `--model`, `--effort` |
 | Antigravity headless (default) | `agy` | `--mode accept-edits --sandbox` | `--model`, `--effort` |
 | Antigravity ACP (opt-in) | `agy` | `acp --sandbox --include-default-customizations=false` with verified `accept-edits` | ACP session settings |
 | `codex` | `codex` | `codex exec -s workspace-write --ephemeral` | `--model`, `-c model_reasoning_effort="<level>"` |
@@ -185,7 +187,7 @@ After creating a PR, delivery attaches `agent:<provider>` and any explicit `mode
 
 | Provider | Read-only invocation without optional settings | Structured result |
 |---|---|---|
-| Claude | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools <inspection-tools> --max-turns 50 --settings <session-settings>` | Stream result envelope |
+| Claude | `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools <inspection-tools> --disallowedTools ScheduleWakeup,CronCreate --max-turns 50 --settings <session-settings>` | Stream result envelope |
 | Antigravity ACP (opt-in) | `agy acp --sandbox --include-default-customizations=false` with verified plan mode | Attempt-scoped MCP submission |
 | Antigravity headless | `agy --output-format stream-json --json-schema <schema> --mode plan --sandbox -p=<prompt>` for inline input | Stream result envelope |
 | Codex | `codex exec --json -s read-only --ephemeral --output-schema <schema-file> -o <result-file> -C <worktree> -` | Schema-checked output file |
