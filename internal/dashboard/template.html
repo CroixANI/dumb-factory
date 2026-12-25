@@ -28,9 +28,12 @@
 <div class="slot-title">{{template "target" .}}</div>
 <dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>PR</dt><dd>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Waiting since</dt><dd>{{template "time" .Since}}</dd>{{if .RunID}}<dt>Run</dt><dd><code>{{.RunID}}</code></dd>{{end}}</dl>
 {{template "rail" .Rail}}</article>{{end}}
-{{define "usage-table"}}<div class="scroll"><table><tr><th>{{.Title}}</th><th>Steps</th><th>Avg step</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th></tr>
-{{range .Rows}}<tr><td>{{.Key}}</td><td>{{.Steps}}</td><td>{{.AvgTime}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td></tr>
-{{else}}<tr><td colspan="6" class="muted">No steps recorded.</td></tr>{{end}}</table></div>{{end}}
+{{define "usage-panel"}}<div class="table-wrap usage-panel" role="tabpanel" id="usage-panel-{{.Key}}" data-usage-panel="{{.Key}}" aria-labelledby="usage-tab-{{.Key}}"{{if not .Selected}} hidden{{end}}><table class="table usage-table">
+<thead><tr><th class="label" scope="col">{{.Label}}</th><th class="label" scope="col">Steps</th><th class="label num" scope="col">Avg step</th><th class="label" scope="col">Cost (USD)</th><th class="label num" scope="col">Input tokens</th><th class="label num" scope="col">Output tokens</th><th class="label num" scope="col">Cache read</th><th class="label num" scope="col">Cache write</th><th class="label num" scope="col">Reasoning</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr data-usage-key="{{.Key}}"><th scope="row" class="mono{{if .KeyUnknown}} unknown{{end}}">{{.Key}}</th><td><div class="bar"><span class="mono">{{.Steps}}</span><div class="bar-track"><div class="bar-fill fill-{{.StepsShare}}"></div></div></div></td><td class="mono num">{{.AvgTime}}</td><td><div class="bar"><span class="mono {{.Cost.State}}">{{.Cost.Text}}</span><div class="bar-track"><div class="bar-fill fill-{{.CostShare}}"></div></div><span class="cov">{{if eq .Cost.State "partial"}}partial, {{end}}{{.Cost.Coverage}}</span></div></td><td class="mono num">{{template "metric" .Input}}</td><td class="mono num">{{template "metric" .Output}}</td><td class="mono num">{{template "metric" .CacheRead}}</td><td class="mono num">{{template "metric" .CacheWrite}}</td><td class="mono num">{{template "metric" .Reasoning}}</td></tr>
+{{else}}<tr><td colspan="9" class="muted">No steps recorded.</td></tr>
+{{end}}</tbody></table></div>{{end}}
 {{define "value"}}<span class="{{.State}}">{{.Text}}</span>{{end}}
 {{define "usagehead"}}<th>Steps</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th><th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>{{end}}
 {{define "usagecells"}}<td>{{.Steps}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td><td>{{template "metric" .CacheRead}}</td><td>{{template "metric" .CacheWrite}}</td><td>{{template "metric" .Reasoning}}</td>{{end}}
@@ -92,16 +95,20 @@
 {{end}}</div>
 </div>{{end}}
 {{define "source"}}<span class="coverage-{{.State}}">{{.State}}</span>{{if .Reason}} ({{.Reason}}){{end}}, checked {{template "time" .Checked}}, last complete {{template "time" .Complete}}{{end}}
-{{define "publications"}}<div class="scroll"><table class="publications"><tr><th>Workflow run</th><th>Attempt</th><th>Event</th><th>Title</th><th>Outcome</th><th>Started</th><th>Updated</th></tr>
-{{range .}}<tr class="publication" data-run="{{.RunID}}" data-attempt="{{.Attempt}}"><td>{{if .URL}}<a href="{{.URL}}">{{.RunID}}</a>{{else}}{{.RunID}}{{end}}</td><td>{{.Attempt}}</td><td>{{.Event}}</td><td>{{.Title}}</td><td class="status-{{.Outcome}}">{{.Outcome}}</td><td>{{template "time" .Started}}</td><td>{{template "time" .Updated}}</td></tr>
-{{else}}<tr><td colspan="7" class="muted">No publication attempt observed.</td></tr>{{end}}</table></div>{{end}}
-{{define "release"}}<details class="release" data-key="{{.Key}}" data-tag="{{.Tag}}">
-<summary><strong>{{.Tag}}</strong> <span class="status-{{.State}}">{{.Label}}</span>{{if .Recovered}} <span class="runs">recovered</span>{{end}}{{if .Prerelease}} <span class="cov">prerelease</span>{{end}}{{if .Draft}} <span class="cov">draft</span>{{end}} · {{len .Attempts}} attempts{{if .FailedAttempts}} · <span class="status-failed">{{.FailedAttempts}} failed</span>{{end}}{{if .Published.ISO}} · published {{template "time" .Published}}{{end}}{{if .URL}} · <a href="{{.URL}}">release page</a>{{end}}</summary>
+{{define "publications"}}<div class="table-wrap"><table class="table publications">
+<thead><tr><th class="label" scope="col">Workflow run</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Event</th><th class="label" scope="col">Title</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Started</th><th class="label" scope="col">Updated</th></tr></thead>
+<tbody>
+{{range .}}<tr class="publication" data-run="{{.RunID}}" data-attempt="{{.Attempt}}" data-outcome="{{.Outcome}}"><td class="mono">{{if .URL}}<a href="{{.URL}}">{{.RunID}}</a>{{else}}{{.RunID}}{{end}}</td><td class="mono num">{{.Attempt}}</td><td class="mono">{{if .Event}}{{.Event}}{{else}}<span class="unknown">unknown</span>{{end}}</td><td>{{.Title}}</td><td><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Outcome}}</span></td><td class="mono">{{template "time" .Started}}</td><td class="mono">{{template "time" .Updated}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">No publication attempt observed.</td></tr>
+{{end}}</tbody></table></div>{{end}}
+{{define "release"}}<details class="release" data-key="{{.Key}}" data-tag="{{.Tag}}" data-state="{{.State}}">
+<summary><span class="release-name"><span class="release-toggle" aria-hidden="true"></span><strong class="mono">{{.Tag}}</strong>{{if .Prerelease}} <span class="cov">prerelease</span>{{end}}{{if .Draft}} <span class="cov">draft</span>{{end}}</span><span class="release-status"><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span>{{if .Recovered}} <span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span>{{end}}</span><span class="release-attempts mono">{{len .Attempts}} {{if eq (len .Attempts) 1}}attempt{{else}}attempts{{end}}{{if .FailedAttempts}} · <span class="is-failed">{{.FailedAttempts}} failed</span>{{end}}</span><span class="release-published mono">{{if .Published.ISO}}{{template "time" .Published}}{{else}}<span class="cov">not published</span>{{end}}</span><span class="release-link mono">{{if .URL}}<a href="{{.URL}}">release page</a>{{else}}<span class="cov">no release page</span>{{end}}</span></summary>
 <div class="detail">
 <p class="cov">Latest activity {{template "time" .Latest}}</p>
 {{template "publications" .Attempts}}
 </div>
 </details>{{end}}
+{{define "release-stat"}}<div class="stat" data-release-count="{{.Key}}" data-count="{{.Count}}"><span class="label">{{.Label}}</span><span class="stat-value">{{.Count}}</span><span class="stat-sub">{{if .DetailLabel}}{{.Detail}} {{.DetailLabel}}{{else}}{{.Note}}{{end}}</span></div>{{end}}
 
 {{define "mode"}}{{if .Live}}<span class="badge is-live" data-mode="live"><span aria-hidden="true">●</span>Live</span><span class="badge is-lost" data-mode="lost" hidden><span aria-hidden="true">⚠</span>Connection lost</span>{{else}}<span class="badge is-offline" data-mode="offline"><span aria-hidden="true">◼</span>Offline snapshot</span>{{end}}{{end}}
 {{define "header"}}<header class="fp-header">
@@ -194,16 +201,18 @@
 {{end}}</section>{{end}}
 {{define "releases"}}<section id="releases" data-state="{{.Releases.State}}">
 <h2>Release outcomes</h2>
-{{with .Releases}}{{if eq .State "unavailable"}}<p class="release-notice" id="release-state">Release data unavailable. GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</p>
-{{else if eq .State "stale"}}<p class="release-notice" id="release-state">Stale release data. The last GitHub check at {{template "time" .Observed}} failed; showing data last read completely at {{template "time" .LastComplete}}.</p>
+{{with .Releases}}{{if eq .State "unavailable"}}<div class="banner release-notice" id="release-state"><strong>⚠ Release data unavailable</strong><span>GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</span></div>
+{{else if eq .State "stale"}}<div class="banner release-notice" id="release-state"><strong>⚠ Stale release data</strong><span>The last GitHub check at {{template "time" .Observed}} failed; showing data last read completely at {{template "time" .LastComplete}}.</span></div>
 {{else}}<p class="cov" id="release-state">Observed at {{template "time" .Observed}}.</p>
-{{end}}<p class="cov">Releases: {{template "source" .Releases}} · Publication attempts: {{template "source" .Attempts}}{{if .HistoryStart.ISO}} · attempt history from {{template "time" .HistoryStart}}{{end}}{{if .Expired}} · {{.Expired}} attempts expired{{end}}{{if eq .Assignment "partial"}} · {{.Counts.Unassigned}} attempts not assigned to a version{{end}}{{if .Counts.Ignored}} · {{.Counts.Ignored}} skipped{{end}}</p>
-{{if .Measured}}<p class="muted">{{.Counts.Versions}} versions: {{.Counts.Published}} published ({{.Counts.Recovered}} recovered after a failed attempt) · {{.Counts.Failed}} failed · {{.Counts.InProgress}} in progress · {{.Counts.Unknown}} unresolved · {{.Counts.Attempts}} attempts, {{.Counts.FailedAttempts}} failed. Release versions are counted separately from tasks. Showing {{len .Versions}} of {{.Counts.Versions}}.</p>
-{{end}}<div class="releases">
+{{end}}<p class="cov" id="release-coverage">Releases: {{template "source" .Releases}} · Publication attempts: {{template "source" .Attempts}}{{if .HistoryStart.ISO}} · attempt history from {{template "time" .HistoryStart}}{{end}}{{if .Expired}} · {{.Expired}} attempts expired{{end}}{{if eq .Assignment "partial"}} · {{.Counts.Unassigned}} attempts not assigned to a version{{end}}{{if .Counts.Ignored}} · {{.Counts.Ignored}} skipped{{end}}</p>
+{{if .Measured}}<div class="stats release-stats" id="release-tiles">{{range .Stats}}{{template "release-stat" .}}{{end}}</div>
+<p class="cov">Release versions are counted separately from tasks. Recovered versions are published versions with a confirmed earlier failure. Showing {{len .Versions}} of {{.Counts.Versions}}.</p>
+{{end}}{{if .Versions}}<div class="release-list" id="release-list">
+<div class="release-head"><span class="label">Version</span><span class="label">Outcome</span><span class="label">Attempts</span><span class="label">Published</span><span class="label">Release</span></div>
 {{range .Versions}}{{template "release" .}}
-{{else}}<p class="muted">No release versions observed.</p>
 {{end}}</div>
-{{if .Unassigned}}<details class="release" data-key="release-unassigned">
+{{else}}<p class="empty">No release versions observed.</p>
+{{end}}{{if .Unassigned}}<details class="release release-unassigned" data-key="release-unassigned">
 <summary>Attempts not assigned to a version · {{len .Unassigned}} of {{.Counts.Unassigned}}</summary>
 <div class="detail">
 <p class="cov">These attempts lack a structured title or tag that names their version.</p>
@@ -212,13 +221,10 @@
 </details>
 {{end}}{{end}}</section>{{end}}
 {{define "usage"}}<section id="usage">
-<h2>Usage by provider</h2>
-{{template "usage-table" .ByProvider}}
-<h2>Usage by provider and model</h2>
-{{template "usage-table" .ByModel}}
-<h2>Usage by role</h2>
-{{template "usage-table" .ByRole}}
-<p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples.</p>
+<h2>Usage</h2>
+<div class="usage-tools"><div class="seg" role="tablist" aria-label="Group usage by">{{range .Usage}}<button class="btn" type="button" role="tab" id="usage-tab-{{.Key}}" data-usage-tab="{{.Key}}" aria-controls="usage-panel-{{.Key}}" aria-selected="{{.Selected}}" tabindex="{{if .Selected}}0{{else}}-1{{end}}">{{.Label}}</button>{{end}}</div></div>
+{{range .Usage}}{{template "usage-panel" .}}
+{{end}}<p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples. Bars share a scale within a column and never replace the exact value.</p>
 </section>{{end}}
 {{define "footer"}}<footer class="fp-footer" id="footer">
 <p>Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
@@ -245,6 +251,7 @@
 {{template "localize.js"}}
 {{template "rail.js"}}
 {{template "history.js"}}
+{{template "usage.js"}}
 {{- if .Live}}{{template "live.js"}}{{end -}}
 })();
 </script>

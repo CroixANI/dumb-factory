@@ -123,6 +123,13 @@
 .bar{display:flex;align-items:center;gap:10px}
 .bar-track{flex:1;height:6px;background:var(--line-faint)}
 .bar-fill{height:6px;background:var(--info)}
+.bar-fill.fill-0{width:0}.bar-fill.fill-1{width:5%}.bar-fill.fill-2{width:10%}.bar-fill.fill-3{width:15%}.bar-fill.fill-4{width:20%}.bar-fill.fill-5{width:25%}.bar-fill.fill-6{width:30%}.bar-fill.fill-7{width:35%}.bar-fill.fill-8{width:40%}.bar-fill.fill-9{width:45%}.bar-fill.fill-10{width:50%}
+.bar-fill.fill-11{width:55%}.bar-fill.fill-12{width:60%}.bar-fill.fill-13{width:65%}.bar-fill.fill-14{width:70%}.bar-fill.fill-15{width:75%}.bar-fill.fill-16{width:80%}.bar-fill.fill-17{width:85%}.bar-fill.fill-18{width:90%}.bar-fill.fill-19{width:95%}.bar-fill.fill-20{width:100%}
+.table .num{text-align:right}
+
+.usage-tools{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);align-items:center;margin:0 0 var(--s-3)}
+.usage-table{min-width:960px}
+.usage-table .bar{min-width:140px}
 
 .history-tools{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);align-items:center;justify-content:space-between;margin:0 0 var(--s-3)}
 .history{border:1px solid var(--line);background:var(--surface);font-size:var(--fs-data);min-width:0}
@@ -145,6 +152,24 @@
 .history-sort[data-dir="asc"]>.sort-arrow::after{content:"↑"}
 @media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}.history>details.task>summary{display:flex;flex-wrap:wrap}.history-name{flex-basis:100%}}
 
+.release-notice{margin:0 0 var(--s-3)}
+.release-stats{margin:0 0 var(--s-3)}
+.release-list{border:1px solid var(--line);background:var(--surface);font-size:var(--fs-data);min-width:0;margin:0 0 var(--s-3)}
+.release-head,.release-list>details.release>summary{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1.8fr) minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,1fr);gap:var(--s-2) var(--s-3);align-items:baseline;padding:8px 12px}
+.release-head{border-bottom:1px solid var(--line)}
+.release-head>*,.release-list>details.release>summary>*{min-width:0;overflow-wrap:anywhere}
+.release-list>details.release{border:0;border-bottom:1px solid var(--line-faint);background:transparent;margin:0}
+.release-list>details.release:last-of-type{border-bottom:0}
+.release-list>details.release>summary{list-style:none;cursor:pointer}
+.release-list>details.release>summary::-webkit-details-marker{display:none}
+.release-list>details.release>summary:hover{background:var(--hover)}
+.release-list>details.release[open]>summary,.release-list>details.release>.detail{background:var(--surface-2)}
+.release-list>details.release>.detail{padding:var(--s-3)}
+.release-name,.release-status{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:baseline}
+.release-toggle::before{content:"▸"}
+.release-list>details.release[open]>summary .release-toggle::before{content:"▾"}
+@media (max-width:700px){.release-head{display:none}.release-list>details.release>summary{display:flex;flex-wrap:wrap}.release-name{flex-basis:100%}}
+
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .demo-bar{border-bottom:1px dashed var(--demo-line);background:var(--demo-bg);padding:10px var(--s-6);display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -158,7 +183,7 @@
 .ex{display:flex;flex-direction:column;gap:16px;border-top:1px solid var(--line);padding-top:24px}
 .ex h2{margin:0;font-size:20px;font-weight:600}.ex p{margin:4px 0 0}
 .preview{display:flex;flex-direction:column;gap:12px;align-items:flex-start;padding:24px;border:1px solid var(--line-soft);background:var(--bg)}
-.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty,.preview>.pauses,.preview>.provider-list,.preview>.distribution,.preview>.history-tools,.preview>.history{width:100%;box-sizing:border-box}
+.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty,.preview>.pauses,.preview>.provider-list,.preview>.distribution,.preview>.history-tools,.preview>.history,.preview>.usage-tools,.preview>.release-list{width:100%;box-sizing:border-box}
 .preview .chip,.preview .badge{margin:0 6px 6px 0}
 details summary{cursor:pointer;font:12px var(--font-mono);color:var(--muted)}
 pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border:1px solid var(--line-soft);font:12px/1.55 var(--font-mono);color:var(--text-2)}
@@ -170,7 +195,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <body class="fp">
 <div class="demo-bar"><span class="label">Factory Panel v0.1</span><div class="seg" role="group" aria-label="Theme" style="margin-left:auto"><button class="btn" data-t="dark" aria-pressed="true">Dark</button><button class="btn" data-t="light" aria-pressed="false">Light</button></div></div>
 <div class="lib">
-<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Task outcome distribution</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">Task history</a><a href="#c10">Usage row with inline bars</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
+<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Task outcome distribution</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">Task history</a><a href="#c10">Usage tabs with inline bars</a><a href="#c15">Release outcomes</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
 <main>
 <header style="display:flex;flex-direction:column;gap:10px">
 <span class="label">dumb-factory · design system</span>
@@ -381,21 +406,42 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     &lt;div class=&quot;detail&quot;&gt;…&lt;/div&gt;
   &lt;/details&gt;
 &lt;/div&gt;
-&lt;p class=&quot;empty&quot; id=&quot;history-empty&quot; hidden&gt;No tasks match this filter. Summary totals still count every task.&lt;/p&gt;</code></pre></details></section><section id="c10" class="ex"><div><h2>Usage row with inline bars</h2><p class="muted">Bars share a scale within a column and never replace the exact value.</p></div>
-<div class="preview"><div class="table-wrap"><table class="table" style="min-width:720px">
-  <thead><tr><th class="label">Provider</th><th class="label">Steps</th><th class="label">Cost (USD)</th><th class="label num">Input tokens</th></tr></thead>
+&lt;p class=&quot;empty&quot; id=&quot;history-empty&quot; hidden&gt;No tasks match this filter. Summary totals still count every task.&lt;/p&gt;</code></pre></details></section><section id="c10" class="ex"><div><h2>Usage tabs with inline bars</h2><p class="muted">One usage block with Provider, Provider / model and Role tabs, Provider selected by default. Every tab is rendered; the script only toggles <code>hidden</code> and <code>aria-selected</code>, so a saved report switches tabs without requests. Bars share a scale within a column through <code>fill-0</code>…<code>fill-20</code> (twentieths, at least one for a non-zero value) and never replace the exact value. An unreported key reads <code>(unknown)</code>.</p></div>
+<div class="preview"><div class="usage-tools"><div class="seg" role="tablist" aria-label="Group usage by"><button class="btn" type="button" role="tab" aria-selected="true">Provider</button><button class="btn" type="button" role="tab" aria-selected="false">Provider / model</button><button class="btn" type="button" role="tab" aria-selected="false">Role</button></div></div>
+<div class="table-wrap usage-panel" role="tabpanel"><table class="table usage-table">
+  <thead><tr><th class="label" scope="col">Provider</th><th class="label" scope="col">Steps</th><th class="label" scope="col">Cost (USD)</th><th class="label num" scope="col">Input tokens</th></tr></thead>
   <tbody>
-    <tr><th scope="row" class="mono">claude</th><td><div class="bar"><span class="mono">6</span><div class="bar-track"><div class="bar-fill" style="width:50%"></div></div></div></td><td><div class="bar"><span class="mono">$2.56</span><div class="bar-track"><div class="bar-fill" style="width:100%"></div></div><span class="muted" style="font-size:11px">4/6 measured</span></div></td><td class="mono num">1.29M</td></tr>
-    <tr><th scope="row" class="mono">antigravity</th><td><div class="bar"><span class="mono">4</span><div class="bar-track"><div class="bar-fill" style="width:33%"></div></div></div></td><td><div class="bar"><span class="mono unknown">unknown</span><div class="bar-track"></div><span class="muted" style="font-size:11px">0/4 measured</span></div></td><td class="mono num unknown">unknown</td></tr>
+    <tr><th scope="row" class="mono">claude</th><td><div class="bar"><span class="mono">6</span><div class="bar-track"><div class="bar-fill fill-20"></div></div></div></td><td><div class="bar"><span class="mono partial">$2.5600</span><div class="bar-track"><div class="bar-fill fill-20"></div></div><span class="cov">partial, 4/6 measured</span></div></td><td class="mono num"><span class="complete">1290000</span> <span class="cov">6/6 measured</span></td></tr>
+    <tr><th scope="row" class="mono unknown">(unknown)</th><td><div class="bar"><span class="mono">4</span><div class="bar-track"><div class="bar-fill fill-14"></div></div></div></td><td><div class="bar"><span class="mono unknown">unknown</span><div class="bar-track"><div class="bar-fill fill-0"></div></div><span class="cov">0/4 measured</span></div></td><td class="mono num"><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td></tr>
   </tbody>
 </table></div></div>
-<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table&quot; style=&quot;min-width:720px&quot;&gt;
-  &lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot;&gt;Provider&lt;/th&gt;&lt;th class=&quot;label&quot;&gt;Steps&lt;/th&gt;&lt;th class=&quot;label&quot;&gt;Cost (USD)&lt;/th&gt;&lt;th class=&quot;label num&quot;&gt;Input tokens&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;usage-tools&quot;&gt;&lt;div class=&quot;seg&quot; role=&quot;tablist&quot; aria-label=&quot;Group usage by&quot;&gt;
+  &lt;button class=&quot;btn&quot; type=&quot;button&quot; role=&quot;tab&quot; id=&quot;usage-tab-provider&quot; data-usage-tab=&quot;provider&quot; aria-controls=&quot;usage-panel-provider&quot; aria-selected=&quot;true&quot; tabindex=&quot;0&quot;&gt;Provider&lt;/button&gt;…
+&lt;/div&gt;&lt;/div&gt;
+&lt;div class=&quot;table-wrap usage-panel&quot; role=&quot;tabpanel&quot; id=&quot;usage-panel-provider&quot; data-usage-panel=&quot;provider&quot; aria-labelledby=&quot;usage-tab-provider&quot;&gt;&lt;table class=&quot;table usage-table&quot;&gt;
+  &lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Provider&lt;/th&gt;…&lt;/tr&gt;&lt;/thead&gt;
   &lt;tbody&gt;
-    &lt;tr&gt;&lt;th scope=&quot;row&quot; class=&quot;mono&quot;&gt;claude&lt;/th&gt;&lt;td&gt;&lt;div class=&quot;bar&quot;&gt;&lt;span class=&quot;mono&quot;&gt;6&lt;/span&gt;&lt;div class=&quot;bar-track&quot;&gt;&lt;div class=&quot;bar-fill&quot; style=&quot;width:50%&quot;&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;&lt;/td&gt;&lt;td&gt;&lt;div class=&quot;bar&quot;&gt;&lt;span class=&quot;mono&quot;&gt;$2.56&lt;/span&gt;&lt;div class=&quot;bar-track&quot;&gt;&lt;div class=&quot;bar-fill&quot; style=&quot;width:100%&quot;&gt;&lt;/div&gt;&lt;/div&gt;&lt;span class=&quot;muted&quot; style=&quot;font-size:11px&quot;&gt;4/6 measured&lt;/span&gt;&lt;/div&gt;&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;1.29M&lt;/td&gt;&lt;/tr&gt;
-    &lt;tr&gt;&lt;th scope=&quot;row&quot; class=&quot;mono&quot;&gt;antigravity&lt;/th&gt;&lt;td&gt;&lt;div class=&quot;bar&quot;&gt;&lt;span class=&quot;mono&quot;&gt;4&lt;/span&gt;&lt;div class=&quot;bar-track&quot;&gt;&lt;div class=&quot;bar-fill&quot; style=&quot;width:33%&quot;&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;&lt;/td&gt;&lt;td&gt;&lt;div class=&quot;bar&quot;&gt;&lt;span class=&quot;mono unknown&quot;&gt;unknown&lt;/span&gt;&lt;div class=&quot;bar-track&quot;&gt;&lt;/div&gt;&lt;span class=&quot;muted&quot; style=&quot;font-size:11px&quot;&gt;0/4 measured&lt;/span&gt;&lt;/div&gt;&lt;/td&gt;&lt;td class=&quot;mono num unknown&quot;&gt;unknown&lt;/td&gt;&lt;/tr&gt;
+    &lt;tr data-usage-key=&quot;claude&quot;&gt;&lt;th scope=&quot;row&quot; class=&quot;mono&quot;&gt;claude&lt;/th&gt;&lt;td&gt;&lt;div class=&quot;bar&quot;&gt;&lt;span class=&quot;mono&quot;&gt;6&lt;/span&gt;&lt;div class=&quot;bar-track&quot;&gt;&lt;div class=&quot;bar-fill fill-20&quot;&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;&lt;/td&gt;…&lt;/tr&gt;
   &lt;/tbody&gt;
-&lt;/table&gt;&lt;/div&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty or not part of the product.</p></div>
+&lt;/table&gt;&lt;/div&gt;
+&lt;div class=&quot;table-wrap usage-panel&quot; role=&quot;tabpanel&quot; id=&quot;usage-panel-model&quot; data-usage-panel=&quot;model&quot; aria-labelledby=&quot;usage-tab-model&quot; hidden&gt;…&lt;/div&gt;</code></pre></details></section><section id="c15" class="ex"><div><h2>Release outcomes</h2><p class="muted">Release versions are counted apart from tasks. Tiles appear only after a successful GitHub read; without one a notice says the counts are unknown, never zero. Stale data keeps the last counts under a notice with the failed check and last complete read. Each version is a native row with a state chip (<code>✓ published</code>, <code>✕ failed</code>, <code>● in progress</code>, <code>? unresolved</code>) and <code>↻ recovered</code> only for a published version with a confirmed earlier failure. Rows expand into publication attempts with outcome chips and GitHub links.</p></div>
+<div class="preview">
+  <div class="banner release-notice"><strong>⚠ Stale release data</strong><span>The last GitHub check at 12:00 failed; showing data last read completely at 11:10.</span></div>
+  <div class="stats release-stats"><div class="stat"><span class="label">Versions</span><span class="stat-value">4</span><span class="stat-sub">counted separately from tasks</span></div><div class="stat"><span class="label">Published</span><span class="stat-value">2</span><span class="stat-sub">1 recovered after a failed attempt</span></div><div class="stat"><span class="label">Unresolved</span><span class="stat-value">1</span><span class="stat-sub">outcome not confirmed</span></div></div>
+  <div class="release-list">
+    <div class="release-head"><span class="label">Version</span><span class="label">Outcome</span><span class="label">Attempts</span><span class="label">Published</span><span class="label">Release</span></div>
+    <details class="release" data-key="release:release/0.0.2" data-state="published"><summary><span class="release-name"><span class="release-toggle" aria-hidden="true"></span><strong class="mono">release/0.0.2</strong></span><span class="release-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>published</span> <span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span></span><span class="release-attempts mono">2 attempts · <span class="is-failed">1 failed</span></span><span class="release-published mono">10:50</span><span class="release-link mono"><a href="#">release page</a></span></summary><div class="detail"><div class="table-wrap"><table class="table publications"><thead><tr><th class="label" scope="col">Workflow run</th><th class="label" scope="col">Outcome</th></tr></thead><tbody><tr><td class="mono"><a href="#">11</a></td><td><span class="chip is-failed"><span aria-hidden="true">✕</span>failure</span></td></tr><tr><td class="mono"><a href="#">11</a></td><td><span class="chip is-succeeded"><span aria-hidden="true">✓</span>success</span></td></tr></tbody></table></div></div></details>
+    <details class="release" data-key="release:release/0.0.5" data-state="unknown"><summary><span class="release-name"><span class="release-toggle" aria-hidden="true"></span><strong class="mono">release/0.0.5</strong></span><span class="release-status"><span class="chip is-unknown"><span aria-hidden="true">?</span>unresolved</span></span><span class="release-attempts mono">1 attempt</span><span class="release-published mono"><span class="cov">not published</span></span><span class="release-link mono"><span class="cov">no release page</span></span></summary><div class="detail"><p class="cov">Attempt outcome not confirmed.</p></div></details>
+  </div>
+</div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;stats release-stats&quot; id=&quot;release-tiles&quot;&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;published&quot; data-count=&quot;2&quot;&gt;…&lt;/div&gt;…&lt;/div&gt;
+&lt;div class=&quot;release-list&quot; id=&quot;release-list&quot;&gt;
+  &lt;div class=&quot;release-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Version&lt;/span&gt;…&lt;/div&gt;
+  &lt;details class=&quot;release&quot; data-key=&quot;release:&lt;tag&gt;&quot; data-tag=&quot;&lt;tag&gt;&quot; data-state=&quot;published&quot;&gt;
+    &lt;summary&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;span class=&quot;release-toggle&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;strong class=&quot;mono&quot;&gt;&lt;tag&gt;&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-status&quot;&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;…&lt;/span&gt;&lt;/span&gt;…&lt;/summary&gt;
+    &lt;div class=&quot;detail&quot;&gt;&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table publications&quot;&gt;…&lt;/table&gt;&lt;/div&gt;&lt;/div&gt;
+  &lt;/details&gt;
+&lt;/div&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty or not part of the product.</p></div>
 <div class="preview"><p class="empty">No finished runs yet. Runs appear here when a slot finishes a step.</p></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;p class=&quot;empty&quot;&gt;No finished runs yet. Runs appear here when a slot finishes a step.&lt;/p&gt;</code></pre></details></section>
 <section id="c12" class="ex"><div><h2>Footer</h2><p class="muted">Telemetry health below every other block.</p></div>

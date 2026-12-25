@@ -306,7 +306,7 @@ func TestRenderMetricCoverage(t *testing.T) {
 		t.Errorf("input tokens = %+v", c)
 	}
 	var codex usageView
-	for _, r := range p.ByProvider.Rows {
+	for _, r := range p.Usage[0].Rows {
 		if r.Key == "codex" {
 			codex = r
 		}

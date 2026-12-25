@@ -102,6 +102,7 @@
     }
     keepExpanded(next);
     applyHistory(next);
+    applyUsage(next);
     localize(next);
     localize(changed);
     var rails=railStates(document.getElementById("view"));
