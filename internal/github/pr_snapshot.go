@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -20,6 +21,7 @@ type PRSnapshot struct {
 	Number           int
 	State            string
 	Merged           bool
+	MergedAt         time.Time
 	IsDraft          bool
 	DraftKnown       bool
 	SameRepo         bool
@@ -140,6 +142,9 @@ func parsePRSnapshot(raw, repo, prURL string, number int) (PRSnapshot, error) {
 	}
 	if v.Milestone != nil {
 		s.MilestoneNumber = v.Milestone.Number
+	}
+	if at, err := time.Parse(time.RFC3339, strings.TrimSpace(v.MergedAt)); err == nil {
+		s.MergedAt = at.UTC()
 	}
 	return s, nil
 }

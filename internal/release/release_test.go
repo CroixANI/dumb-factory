@@ -1626,6 +1626,58 @@ func TestLifecycleArchivePauseNothingLeftVerifiesBeforeClosure(t *testing.T) {
 	}
 }
 
+func TestLifecycleArchiveDeliveryEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		notNeeded bool
+		remains   bool
+		want      store.DeliveryKind
+		status    store.Status
+	}{
+		{name: "revalidated no work", notNeeded: true, want: store.DeliveryNoWork, status: store.StatusFailed},
+		{name: "changes remain after no work", notNeeded: true, remains: true, status: store.StatusFailed},
+		{name: "verified merge", want: store.DeliveryMerged, status: store.StatusSucceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeLifecycle{
+				milestones: []github.MilestoneInfo{completeMilestone()},
+				existing:   map[string]bool{"lifecycle-auto": true},
+				outcome:    delivery.PRMerged,
+			}
+			if tc.notNeeded {
+				f.onArchive = pauseThenResume(t, func() {
+					if !tc.remains {
+						delete(f.existing, "lifecycle-auto")
+					}
+				}, func(delivery.ArchiveResumePlan) (github.ArchivePR, error) {
+					return github.ArchivePR{}, delivery.ErrArchiveNotNeeded
+				})
+			}
+			m := f.manager(t, false, true, true)
+			tele, storedRuns := startTelemetry(t)
+			m.tele = tele
+			result := m.Reconcile(context.Background())
+			if result.Changed == tc.remains {
+				t.Errorf("idle result = %+v", result)
+			}
+			runs := storedRuns()
+			if len(runs) != 1 {
+				t.Fatalf("runs = %+v, want one archive run", runs)
+			}
+			r := runs[0]
+			if r.Status != tc.status {
+				t.Errorf("physical status = %s, want %s", r.Status, tc.status)
+			}
+			switch {
+			case tc.want == "" && r.Delivery != nil:
+				t.Errorf("evidence = %+v, want none before revalidation succeeds", r.Delivery)
+			case tc.want != "" && (r.Delivery == nil || r.Delivery.Kind != tc.want):
+				t.Errorf("evidence = %+v, want %s", r.Delivery, tc.want)
+			}
+		})
+	}
+}
+
 func TestLifecycleArchivePauseRetriesTransientRecheckErrors(t *testing.T) {
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},

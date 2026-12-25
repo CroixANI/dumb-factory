@@ -52,6 +52,7 @@ const (
 	EventRepairAssigned = "repair_assigned"
 	EventResumeAccepted = "resume_accepted"
 	EventResumeOutcome  = "resume_outcome"
+	EventDelivery       = "delivery"
 )
 
 const WorkerHost = "host"
@@ -144,6 +145,8 @@ type RunSummary struct {
 	Revision        uint64   `json:"revision,omitempty"`
 	MilestoneNumber int      `json:"milestone_number,omitempty"`
 	ArchiveChanges  []string `json:"archive_changes,omitempty"`
+
+	Delivery *DeliveryEvidence `json:"delivery,omitempty"`
 }
 
 func nextRevision(stored, proposed uint64) uint64 {
@@ -194,20 +197,21 @@ func (r *RunSummary) NextAttempt(stageID string) int {
 }
 
 type Event struct {
-	Time        time.Time    `json:"ts"`
-	RunID       string       `json:"run_id"`
-	Type        string       `json:"type"`
-	Slot        int          `json:"slot,omitempty"`
-	Stage       Stage        `json:"stage,omitempty"`
-	Status      Status       `json:"status,omitempty"`
-	BlueprintID string       `json:"blueprint_id,omitempty"`
-	StageID     string       `json:"stage_id,omitempty"`
-	WorkerID    string       `json:"worker_id,omitempty"`
-	Attempt     int          `json:"attempt,omitempty"`
-	Note        string       `json:"note,omitempty"`
-	Turn        int          `json:"turn,omitempty"`
-	Step        *Step        `json:"step,omitempty"`
-	Resume      *ResumeEvent `json:"resume,omitempty"`
+	Time        time.Time         `json:"ts"`
+	RunID       string            `json:"run_id"`
+	Type        string            `json:"type"`
+	Slot        int               `json:"slot,omitempty"`
+	Stage       Stage             `json:"stage,omitempty"`
+	Status      Status            `json:"status,omitempty"`
+	BlueprintID string            `json:"blueprint_id,omitempty"`
+	StageID     string            `json:"stage_id,omitempty"`
+	WorkerID    string            `json:"worker_id,omitempty"`
+	Attempt     int               `json:"attempt,omitempty"`
+	Note        string            `json:"note,omitempty"`
+	Turn        int               `json:"turn,omitempty"`
+	Step        *Step             `json:"step,omitempty"`
+	Resume      *ResumeEvent      `json:"resume,omitempty"`
+	Delivery    *DeliveryEvidence `json:"delivery,omitempty"`
 }
 
 type ResumeEvent struct {

@@ -77,6 +77,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 
 	var referenced []string
 	archived := false
+	var notNeeded *delivery.ArchiveTrace
 	if m.autoArchiveOpenSpec {
 		fresh, issues, pr, err := m.refreshArchiveMilestone(ctx, ms, reuseOnly)
 		switch {
@@ -110,7 +111,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 			}
 		}
 		if pr.Number != 0 || len(active) > 0 {
-			outcome, err := m.archive(ctx, logger, fresh, pr, active, m.archiveResume(logger, fresh, &referenced))
+			trace, outcome, err := m.archive(ctx, logger, fresh, pr, active, m.archiveResume(logger, fresh, &referenced))
 			switch {
 			case err == nil:
 			case errors.Is(err, context.Canceled):
@@ -120,7 +121,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				return IdleResult{}
 			case errors.Is(err, delivery.ErrArchiveNotNeeded):
 				logger.Info("lifecycle: no active OpenSpec changes remain after quota pause; verifying before closure")
-				outcome = delivery.PRMerged
+				outcome, notNeeded = delivery.PRMerged, trace
 			default:
 				return m.failMilestone(logger, "lifecycle: OpenSpec archive failed", err, ms.Number)
 			}
@@ -172,6 +173,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				logger.Info("lifecycle: OpenSpec references changed during verification; leaving milestone open")
 				return IdleResult{}
 			}
+			notNeeded.ConfirmNoWork()
 		}
 	}
 
