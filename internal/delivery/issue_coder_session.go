@@ -95,9 +95,7 @@ func (s *issueCoderSession) run(ctx context.Context, kind stepKind, issue int, d
 				s.branch, s.head = deref(result.Branch), edits.CommittedHead()
 			}
 		}
-		if step != nil {
-			step.model = report.Model
-		}
+		tr.stepModel(step, report.Model)
 		tr.finishStep(step, out)
 		if err != nil && report.Attempt.FailurePhase == "commit" {
 			return errors.Join(errACPCommit, err)

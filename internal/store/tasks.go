@@ -326,6 +326,12 @@ func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 				occurrences[st.OccurrenceID] = true
 			}
 		}
+		if a := r.ActiveStep; a != nil {
+			executions[executionKey(r.RunID, len(r.Steps), a)] = true
+			if a.OccurrenceID != "" {
+				occurrences[a.OccurrenceID] = true
+			}
+		}
 		c.Attempts = append(c.Attempts, attempt)
 	}
 	c.Executions, c.Occurrences = len(executions), len(occurrences)

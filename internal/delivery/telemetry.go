@@ -122,6 +122,7 @@ func (t *Telemetry) beginIssue(slot int, issue *github.Issue) *runTrace {
 	tr := t.begin(store.BlueprintIssue, store.RunSummary{
 		Kind:        store.KindIssue,
 		IssueNumber: issue.Number,
+		IssueTitle:  issue.Title,
 		Milestone:   issue.MilestoneTitle(),
 		Slot:        slot,
 	})
@@ -275,6 +276,7 @@ type runTrace struct {
 	pendingWait    time.Duration
 	finished       bool
 	mergeWait      *mergeWaitInterval
+	active         *stepRun
 	resumeReported bool
 	merge          *store.DeliveryEvidence
 }
@@ -492,8 +494,28 @@ func (tr *runTrace) startStep(kind stepKind, provider, model string, round int) 
 	}
 	tr.pendingWait = 0
 	tr.provider = provider
+	active := sr.activeStep(tr.blueprint)
+	tr.active, tr.sum.ActiveStep = sr, &active
 	tr.setStage(kind.stage, store.Event{StageID: kind.stageID, WorkerID: kind.worker, Attempt: sr.attempt})
 	return sr
+}
+
+func (sr *stepRun) activeStep(blueprint string) store.Step {
+	started := sr.started
+	return store.Step{
+		Slot:        sr.slot,
+		BlueprintID: blueprint,
+		StageID:     sr.kind.stageID,
+		WorkerID:    sr.kind.worker,
+		Attempt:     sr.attempt,
+		Role:        sr.kind.role,
+		Provider:    sr.provider,
+		Model:       sr.model,
+		Round:       sr.round,
+		StartedAt:   &started,
+		WaitMS:      sr.wait.Milliseconds(),
+		Status:      store.StepStatusRunning,
+	}
 }
 
 type stepOutcome struct {
@@ -502,6 +524,28 @@ type stepOutcome struct {
 	logFile string
 	metrics runner.Metrics
 	acp     *store.ACPAttempt
+}
+
+func (sr *stepRun) completedStep(blueprint string, end time.Time, out stepOutcome) store.Step {
+	step := sr.activeStep(blueprint)
+	finished := end
+	step.FinishedAt = &finished
+	step.DurationMS = max(end.Sub(sr.started).Milliseconds(), 0)
+	step.NumTurns = out.metrics.NumTurns
+	step.InputTokens = out.metrics.InputTokens
+	step.OutputTokens = out.metrics.OutputTokens
+	step.CostUSD = out.metrics.CostUSD
+	step.Status = out.status
+	step.LogFile = out.logFile
+	step.Summary = truncateText(out.summary, maxStepSummaryBytes)
+	step.CacheReadTokens = out.metrics.CacheReadTokens
+	step.CacheWriteTokens = out.metrics.CacheWriteTokens
+	step.ReasoningTokens = out.metrics.ReasoningTokens
+	if out.acp != nil {
+		step.Transport = "acp"
+		step.ACP = out.acp
+	}
+	return step
 }
 
 func (tr *runTrace) finishStep(sr *stepRun, out stepOutcome) {
@@ -513,40 +557,36 @@ func (tr *runTrace) finishStep(sr *stepRun, out stepOutcome) {
 	if tr.finished || sr.finished {
 		return
 	}
-	sr.finished = true
-	end := tr.t.w.Now()
-	started, finished := sr.started, end
-	step := store.Step{
-		Slot:         sr.slot,
-		BlueprintID:  tr.blueprint,
-		StageID:      sr.kind.stageID,
-		WorkerID:     sr.kind.worker,
-		Attempt:      sr.attempt,
-		Role:         sr.kind.role,
-		Provider:     sr.provider,
-		Model:        sr.model,
-		Round:        sr.round,
-		StartedAt:    &started,
-		FinishedAt:   &finished,
-		DurationMS:   max(end.Sub(sr.started).Milliseconds(), 0),
-		WaitMS:       sr.wait.Milliseconds(),
-		NumTurns:     out.metrics.NumTurns,
-		InputTokens:  out.metrics.InputTokens,
-		OutputTokens: out.metrics.OutputTokens,
-		CostUSD:      out.metrics.CostUSD,
-		Status:       out.status,
-		LogFile:      out.logFile,
-		Summary:      truncateText(out.summary, maxStepSummaryBytes),
+	tr.completeStepLocked(sr, tr.t.w.Now(), out)
+}
 
-		CacheReadTokens:  out.metrics.CacheReadTokens,
-		CacheWriteTokens: out.metrics.CacheWriteTokens,
-		ReasoningTokens:  out.metrics.ReasoningTokens,
+func (tr *runTrace) completeStepLocked(sr *stepRun, end time.Time, out stepOutcome) {
+	sr.finished = true
+	if tr.active == sr {
+		tr.active, tr.sum.ActiveStep = nil, nil
 	}
-	if out.acp != nil {
-		step.Transport = "acp"
-		step.ACP = out.acp
+	tr.appendStepLocked(sr.completedStep(tr.blueprint, end, out))
+}
+
+func (tr *runTrace) stepModel(sr *stepRun, model string) {
+	if tr == nil || sr == nil {
+		return
 	}
-	tr.appendStepLocked(step)
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if sr.finished {
+		return
+	}
+	sr.model = model
+	if tr.active == sr && tr.sum.ActiveStep != nil {
+		tr.sum.ActiveStep.Model = model
+	}
+}
+
+func (tr *runTrace) interruptActiveLocked(end time.Time) {
+	if sr := tr.active; sr != nil && !sr.finished {
+		tr.completeStepLocked(sr, end, stepOutcome{status: store.StepStatusInterrupted})
+	}
 }
 
 func (tr *runTrace) appendStepLocked(step store.Step) {
@@ -577,6 +617,7 @@ func (tr *runTrace) finish(status store.Status, stage store.Stage, summary strin
 
 func (tr *runTrace) finishLocked(status store.Status, stage store.Stage, summary string, ev store.Event) {
 	now := tr.t.w.Now()
+	tr.interruptActiveLocked(now)
 	tr.endMergeWaitLocked(now, string(status))
 	if tr.sum.FailureCause == "" {
 		tr.sum.FailureCause, tr.sum.FailureStage = store.FailureAttribution(&tr.sum, status)
@@ -777,9 +818,7 @@ func (p preparedReview) reviewACP(ctx context.Context, g *providerGate, runtimeR
 		if result != nil {
 			out.status = result.Verdict
 		}
-		if step != nil {
-			step.model = report.Model
-		}
+		tr.stepModel(step, report.Model)
 		tr.finishStep(step, out)
 		return err
 	})

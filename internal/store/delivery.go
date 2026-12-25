@@ -38,6 +38,8 @@ const (
 	StepStatusQuota            = "quota"
 	StepStatusCanceled         = "canceled"
 	StepStatusChangesRequested = "request_changes"
+	StepStatusRunning          = "running"
+	StepStatusInterrupted      = "interrupted"
 )
 
 const MaxDeliveryMilestones = 256
@@ -300,7 +302,7 @@ func stepFailureCause(s Step) string {
 	switch {
 	case s.Status == StepStatusQuota:
 		return RetryCauseQuota
-	case s.Status == StepStatusCanceled:
+	case s.Status == StepStatusCanceled, s.Status == StepStatusInterrupted:
 		return RetryCauseInterruption
 	case s.StageID == StageIDConflictRepair:
 		return RetryCauseConflict
