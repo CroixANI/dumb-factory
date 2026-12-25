@@ -96,8 +96,8 @@ func TestRetainedRepairRefusesDivergedBranch(t *testing.T) {
 		gitFixture(t, dir, "reset", "-q", "--hard", main)
 		return nil
 	}
-	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe {
-		t.Fatalf("gate = %v (%s), want unsafe", got, r.failure)
+	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictStateChanged {
+		t.Fatalf("gate = %v (%s), want a changed local state", got, r.failure)
 	}
 	if len(coder.prompts) != 1 || len(pushes) != 0 {
 		t.Fatalf("coder runs=%d pushes=%v", len(coder.prompts), pushes)

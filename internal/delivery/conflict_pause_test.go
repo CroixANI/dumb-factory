@@ -178,7 +178,7 @@ func TestRepairerStopsOnUnexpectedStateAfterPause(t *testing.T) {
 				return s, nil
 			}
 		}, gateBlocked, prWriteBlocked, 0},
-		{"local state diverged", func(p *pausedRepair) { p.local = errors.New("branch moved") }, gateFailed, conflictUnsafe, 0},
+		{"local state diverged", func(p *pausedRepair) { p.local = errors.New("branch moved") }, gateFailed, conflictStateChanged, 0},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

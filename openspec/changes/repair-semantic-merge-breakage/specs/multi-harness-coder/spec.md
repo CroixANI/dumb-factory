@@ -37,10 +37,14 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 
 #### Scenario: Clean automatic merge breaks the build
 - **WHEN** a conflict merge also contains a cleanly merged file that breaks the build or tests, and the coder fixes it within the accepted set
-- **THEN** the host SHALL commit the fix in the same merge and log the files adjusted outside the conflict
+- **THEN** the host SHALL commit the fix in the same merge and list the files adjusted outside the conflict in the commit message and the log
 
 #### Scenario: Edit outside the accepted set
 - **WHEN** the coder changes a file that is identical on both sides, or adds, deletes, changes the mode of or edits a protected path outside the conflict paths
+- **THEN** the host SHALL refuse to commit or push and SHALL retain the worktree
+
+#### Scenario: Cleanly merged file restored to an earlier version
+- **WHEN** the coder leaves an accepted file outside the conflict paths identical to its version at the original head, the pinned base or any merge base
 - **THEN** the host SHALL refuse to commit or push and SHALL retain the worktree
 
 #### Scenario: Unsupported coder provider fails fast

@@ -2,6 +2,7 @@ package delivery
 
 import (
 	"context"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -187,6 +188,12 @@ func TestSemanticMergeBreakageRepaired(t *testing.T) {
 			if parents := gitFixture(t, dir, "show", "-s", "--format=%P", "HEAD"); parents != head+" "+main {
 				t.Fatalf("parents = %s", parents)
 			}
+			for path := range tc.fix {
+				if message := gitFixture(t, dir, "show", "-s", "--format=%B", "HEAD"); !strings.Contains(message, `- "`+path+`"`) ||
+					!strings.HasSuffix(message, "Co-Authored-By: Codex <noreply@openai.com>") {
+					t.Fatalf("merge message = %q", message)
+				}
+			}
 			if !compiles(t, dir) || gitFixture(t, dir, "status", "--porcelain") != "" {
 				t.Fatal("committed merge is broken or incomplete")
 			}
@@ -197,14 +204,25 @@ func TestSemanticMergeBreakageRepaired(t *testing.T) {
 func TestCleanlyMergedFileProtection(t *testing.T) {
 	const completed = "openspec/changes/other/tasks.md"
 	base := fileSet{"shared.txt": "base\n", "untouched.txt": "base\n", "merged.txt": "base\n"}
-	ours := fileSet{"shared.txt": "ours\n", ".env.example": "A=1\n", completed: fixtureTaskList("3.5")}
-	theirs := fileSet{"shared.txt": "theirs\n", "merged.txt": "theirs\n"}
+	const workflow = ".github/workflows/ci.yml"
+	both := strings.Repeat("line\n", 9)
+	base["both.txt"] = "a\n" + both + "b\n"
+	base[workflow] = "base\n"
+	ours := fileSet{"shared.txt": "ours\n", "mine.txt": "mine\n", "both.txt": "ours\n" + both + "b\n", ".env.example": "A=1\n", completed: fixtureTaskList("3.5")}
+	theirs := fileSet{"shared.txt": "theirs\n", "merged.txt": "theirs\n", "both.txt": "a\n" + both + "theirs\n", workflow: "theirs\n"}
+	base["mine.txt"] = "base\n"
 	for _, tc := range []struct {
 		name   string
 		edit   func(t *testing.T, dir string)
 		reason escalationReason
 	}{
 		{"file neither slot changed", func(t *testing.T, dir string) { writeFixture(t, dir, "untouched.txt", "edited\n") }, conflictEditsRejected},
+		{"our change reverted", func(t *testing.T, dir string) { writeFixture(t, dir, "mine.txt", "base\n") }, conflictEditsRejected},
+		{"their change reverted", func(t *testing.T, dir string) { writeFixture(t, dir, "merged.txt", "base\n") }, conflictEditsRejected},
+		{"their workflow change reverted", func(t *testing.T, dir string) { writeFixture(t, dir, workflow, "base\n") }, conflictEditsRejected},
+		{"only our side kept", func(t *testing.T, dir string) { writeFixture(t, dir, "both.txt", ours["both.txt"]) }, conflictEditsRejected},
+		{"only their side kept", func(t *testing.T, dir string) { writeFixture(t, dir, "both.txt", theirs["both.txt"]) }, conflictEditsRejected},
+		{"both sides reverted", func(t *testing.T, dir string) { writeFixture(t, dir, "both.txt", base["both.txt"]) }, conflictEditsRejected},
 		{"new file", func(t *testing.T, dir string) { writeFixture(t, dir, "extra.txt", "new\n") }, conflictEditsRejected},
 		{"deletion", func(t *testing.T, dir string) { removeFixture(t, dir, "merged.txt") }, conflictEditsRejected},
 		{"protected path", func(t *testing.T, dir string) { writeFixture(t, dir, ".env.example", "A=2\n") }, conflictEditsRejected},
@@ -389,15 +407,15 @@ func TestCleanlyMergedEditsSurviveQuotaPause(t *testing.T) {
 	}
 }
 
-func TestLocalChangeBeforeMergeIsReportedAsOutside(t *testing.T) {
+func TestMergeFailureReasons(t *testing.T) {
 	r := &conflictRepairer{logger: discardLogger()}
 	for _, tc := range []struct {
 		err     error
 		started bool
 		want    escalationReason
 	}{
-		{git.ErrUnsafeResolution, false, conflictUnsafe},
-		{git.ErrRejectedEdits, false, conflictUnsafe},
+		{git.ErrUnsafeResolution, false, conflictCheckoutNotReady},
+		{git.ErrRejectedEdits, false, conflictCheckoutNotReady},
 		{git.ErrUnsafeResolution, true, conflictStateChanged},
 		{git.ErrRejectedEdits, true, conflictEditsRejected},
 		{git.ErrUnsupportedConflict, false, conflictUnsupported},
@@ -406,5 +424,99 @@ func TestLocalChangeBeforeMergeIsReportedAsOutside(t *testing.T) {
 		if got := r.mergeFailure(context.Background(), tc.started, tc.err); got != gateFailed || r.failure != tc.want {
 			t.Errorf("mergeFailure(%v, %v) = %s, want %s", tc.started, tc.err, r.failure, tc.want)
 		}
+	}
+}
+
+func TestRejectedEditFoundOnResume(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		edit func(dir string)
+		want escalationReason
+	}{
+		{"unrelated file", func(dir string) { writeFixture(t, dir, "untouched.txt", "edited\n") }, conflictEditsRejected},
+		{"detached HEAD", func(dir string) { gitFixture(t, dir, "update-ref", "--no-deref", "HEAD", "HEAD") }, conflictStateChanged},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _, _ := newCollision(t, fileSet{"shared.txt": "base\n", "untouched.txt": "base\n"}, fileSet{"shared.txt": "ours\n"}, fileSet{"shared.txt": "theirs\n"})
+			runs := 0
+			coder := coderFunc(func(_ context.Context, _, dir string) (*runner.CoderResult, error) {
+				runs++
+				tc.edit(dir)
+				return nil, quotaErr(time.Time{})
+			})
+			var pushes []string
+			r := realRepairer(t, dir, collisionBranch, collisionPRURL, coder, &pushes)
+			r.waitProvider = func(context.Context, string) error { return nil }
+			if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != tc.want || runs != 1 || len(pushes) != 0 {
+				t.Fatalf("gate = %v (%s), runs = %d, pushes = %v", got, r.failure, runs, pushes)
+			}
+		})
+	}
+}
+
+func TestNewlyUntrackedArtifactStopsBeforeCoder(t *testing.T) {
+	dir, _, _ := newCollision(t, fileSet{"shared.txt": "base\n", ".gitignore": "artifact\n"}, fileSet{"shared.txt": "ours\n"},
+		fileSet{"shared.txt": "theirs\n", ".gitignore": "other\n"})
+	writeFixture(t, dir, "artifact", "build output\n")
+	coder := &editingCoder{t: t}
+	var pushes []string
+	r := realRepairer(t, dir, collisionBranch, collisionPRURL, coder, &pushes)
+	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictCheckoutNotReady || coder.runs != 0 {
+		t.Fatalf("gate = %v (%s), coder runs = %d", got, r.failure, coder.runs)
+	}
+}
+
+func TestUnsupportedConflictsStopBeforeCoder(t *testing.T) {
+	stopsBeforeCoder := func(t *testing.T, dir, head string) {
+		t.Helper()
+		coder := &editingCoder{t: t}
+		var pushes []string
+		r := realRepairer(t, dir, collisionBranch, collisionPRURL, coder, &pushes)
+		if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsupported || coder.runs != 0 {
+			t.Fatalf("gate = %v (%s), coder runs = %d", got, r.failure, coder.runs)
+		}
+		assertReusableConflictCheckout(t, dir, collisionBranch, head)
+	}
+	t.Run("more than 512 files", func(t *testing.T) {
+		ours, theirs := fileSet{}, fileSet{}
+		for i := 0; i < 513; i++ {
+			path := fmt.Sprintf("many/%d.txt", i)
+			ours[path], theirs[path] = "ours\n", "theirs\n"
+		}
+		dir, head, _ := newCollision(t, fileSet{"a.txt": "a\n"}, ours, theirs)
+		stopsBeforeCoder(t, dir, head)
+	})
+	t.Run("submodule", func(t *testing.T) {
+		dir, base, _ := newCollision(t, fileSet{"a.txt": "a\n"}, fileSet{"b.txt": "b\n"}, fileSet{"c.txt": "c\n"})
+		link := func(commit string) string {
+			gitFixture(t, dir, "update-index", "--add", "--cacheinfo", "160000,"+commit+",module")
+			gitFixture(t, dir, "commit", "-q", "-m", "set module")
+			return gitFixture(t, dir, "rev-parse", "HEAD")
+		}
+		theirs := link(strings.Repeat("1", 40))
+		gitFixture(t, dir, "reset", "-q", "--hard", base)
+		head := link(strings.Repeat("2", 40))
+		gitFixture(t, dir, "update-ref", "refs/remotes/origin/main", theirs)
+		if err := os.MkdirAll(filepath.Join(dir, "module"), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		stopsBeforeCoder(t, dir, head)
+	})
+}
+
+func TestReviewContextNamesAdjustedFiles(t *testing.T) {
+	dir, _, _ := newCollision(t, fileSet{"shared.txt": "base\n", "AGENTS.md": "rules\n", "openspec/config.yaml": "schema: x\n"},
+		fileSet{"shared.txt": "ours\n", "mine.txt": "mine\n"}, fileSet{"shared.txt": "theirs\n"})
+	coder := &editingCoder{t: t, edits: []func(string){func(dir string) {
+		applyFiles(t, dir, fileSet{"shared.txt": "both\n", "mine.txt": "adjusted\n"})
+	}}}
+	var pushes []string
+	r := realRepairer(t, dir, collisionBranch, collisionPRURL, coder, &pushes)
+	if got := r.ensureClean(context.Background(), nil); got != gateRepaired {
+		t.Fatalf("gate = %v (%s)", got, r.failure)
+	}
+	prompt, err := agyReviewPrompt(context.Background(), dir, "review", "")
+	if err != nil || !strings.Contains(prompt, `- "mine.txt"`) {
+		t.Fatalf("review context misses the adjusted file: %v", err)
 	}
 }

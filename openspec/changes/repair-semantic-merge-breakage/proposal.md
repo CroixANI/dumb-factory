@@ -8,7 +8,8 @@ Two slots can finish overlapping tasks in parallel. When one PR merges, the othe
 
 - Accept content edits to existing regular files that differ between the previous head and the pinned base, in addition to the conflicted files.
 - Keep refusing other files, additions, deletions, mode changes and protected paths outside the conflicted files.
-- Report rejected edits, a changed local merge state, a failed verification, an unsupported conflict, unpublished local commits and an unknown issue with their own escalation reasons.
+- Refuse to restore a cleanly merged file to an earlier version, and list adjusted files in the merge commit message.
+- Report rejected edits, a local checkout that was not ready, a changed local merge state, a failed verification, an unsupported conflict, diverged branches and an unknown issue with their own escalation reasons.
 - Tell the coder the same limits in the conflict and resume prompts.
 
 ## Capabilities

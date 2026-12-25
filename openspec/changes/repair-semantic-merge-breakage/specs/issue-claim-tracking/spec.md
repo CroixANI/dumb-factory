@@ -23,5 +23,5 @@ The host SHALL monitor open factory PRs during merge waiting and resume monitori
 #### Scenario: Escalation names the cause
 - **WHEN** a conflict repair stops
 - **THEN** the host SHALL report an outside change only for a changed PR, remote branch or checkout that the repair did not cause
-- **AND** it SHALL report rejected coder edits, a changed local merge state, a resolution that failed verification, an unsupported conflict and unpublished local commits as separate causes
+- **AND** it SHALL report rejected coder edits, a local checkout that was not ready, a changed local merge state, a resolution that failed verification, an unsupported conflict and diverged local and PR branches as separate causes
 - **AND** a stored review escalation SHALL carry the same reason and require a human handoff for each of these causes

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
@@ -55,6 +56,12 @@ func TestArchiveRepairEligibility(t *testing.T) {
 	}
 }
 
+type rejectingMerge struct{ err error }
+
+func (rejectingMerge) AbortUntouched() error                    { return nil }
+func (m rejectingMerge) Validate(context.Context) error         { return m.err }
+func (m rejectingMerge) Commit(context.Context) (string, error) { return "", m.err }
+
 func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 	requireFullSuite(t)
 
@@ -77,9 +84,14 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 		duringRepair string
 		afterComment string
 		draft        bool
+		mergeErr     error
+		prepareErr   error
+		wantReason   escalationReason
 		wantCalls    string
 	}{
 		{name: "eligible for both writes", wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\npr edit\n"},
+		{name: "rejected edit", mergeErr: git.ErrRejectedEdits, wantReason: conflictEditsRejected, wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\npr edit\n"},
+		{name: "diverged branch", prepareErr: git.ErrBranchDiverged, wantReason: conflictLocalDiverged, wantCalls: "pr view\npr view\npr comment\nlabel list\nlabel create\npr view\npr edit\n"},
 		{name: "manual hold added during repair", duringRepair: snapshotJSON(2, held), wantCalls: "pr view\npr view\n"},
 		{name: "milestone changed during repair", duringRepair: snapshotJSON(3, attributed), wantCalls: "pr view\npr view\n"},
 		{name: "attribution removed during repair", duringRepair: snapshotJSON(2, "[]"), wantCalls: "pr view\npr view\n"},
@@ -108,7 +120,12 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 			t.Setenv("ARCHIVE_TERMINAL", terminal)
 			e := newRepairEnv(pr.HeadSHA, pr.HeadSHA)
 			e.coderBranch, e.publishedBranch = pr.Branch, pr.Branch
-			e.coderErr = errors.New("repair failed")
+			if tt.mergeErr == nil {
+				e.coderErr = errors.New("repair failed")
+			}
+			if tt.prepareErr != nil {
+				wantAttempts = 0
+			}
 			e.onCoder = func(context.Context) {
 				if tt.duringRepair != "" {
 					t.Setenv("ARCHIVE_SNAPSHOT", tt.duringRepair)
@@ -117,12 +134,22 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 			repair := &publishedRepair{
 				repo:   "o/r",
 				logger: discardLogger(),
+				snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
+					s := snap("CONFLICTING", "OPEN", pr.HeadSHA)
+					s.HeadRefName, s.MilestoneNumber, s.Labels = pr.Branch, pr.MilestoneNumber, []string{"agent:claude"}
+					return s, nil
+				},
 				prepare: func(context.Context, int, string) (string, string, func(), error) {
-					return dir, pr.HeadSHA, func() {}, nil
+					return dir, pr.HeadSHA, func() {}, tt.prepareErr
 				},
 				newRepairer: func(_, _, prURL, _, _ string, _ *slog.Logger) *conflictRepairer {
 					r := e.repairer(prURL)
 					r.branch = pr.Branch
+					if tt.mergeErr != nil {
+						r.beginMerge = func(context.Context, string, git.MergeCheck) (conflictMerge, error) {
+							return rejectingMerge{tt.mergeErr}, nil
+						}
+					}
 					r.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
 						s, err := e.snapshot(ctx, repo, url)
 						s.Labels = []string{"agent:claude"}
@@ -138,6 +165,9 @@ func TestArchiveMonitorRechecksEscalationWrites(t *testing.T) {
 			}
 			if len(e.coderPrompts) != wantAttempts || len(e.pushes) != 0 {
 				t.Errorf("coder attempts = %d, pushes = %v, want %d attempts and no push", len(e.coderPrompts), e.pushes, wantAttempts)
+			}
+			if tt.wantReason != "" && !strings.Contains(testcmd.Read(filepath.Join(dir, "commented")), string(tt.wantReason)) {
+				t.Errorf("escalation comment does not name %q", tt.wantReason)
 			}
 			raw, err := os.ReadFile(calls)
 			if err != nil {

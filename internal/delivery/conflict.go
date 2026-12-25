@@ -30,9 +30,10 @@ const (
 	conflictUnsafe           escalationReason = "the branch or pull request changed outside dumb-factory, so conflicts with main need a human"
 	conflictUnsupported      escalationReason = "the merge conflict with main involves paths or file types that dumb-factory does not repair automatically"
 	conflictEditsRejected    escalationReason = "the conflict repair changed files outside the merge or in a way dumb-factory does not accept, so the resolution was not committed"
+	conflictCheckoutNotReady escalationReason = "the local checkout changed or contained unexpected files before the conflict repair started"
 	conflictStateChanged     escalationReason = "the local merge state changed during the conflict repair, so the resolution was not committed"
 	conflictVerifyRejected   escalationReason = "the conflict resolution failed verification, so it was not pushed"
-	conflictLocalDiverged    escalationReason = "the local branch has commits that are not on the pull request, so conflicts with main need a human"
+	conflictLocalDiverged    escalationReason = "the local branch and the pull request branch have diverged, so conflicts with main need a human"
 	conflictIssueUnknown     escalationReason = "the issue of the conflicting pull request could not be determined"
 	conflictDraftFailed      escalationReason = "returning the conflicting PR to Draft failed"
 	conflictPushFailed       escalationReason = "pushing the conflict resolution failed"
@@ -417,7 +418,7 @@ func (r *conflictRepairer) mergeFailure(ctx context.Context, started bool, err e
 	case !errors.Is(err, git.ErrUnsafeResolution):
 		return r.fail(conflictMergeFailed)
 	case !started:
-		return r.fail(conflictUnsafe)
+		return r.fail(conflictCheckoutNotReady)
 	case errors.Is(err, git.ErrRejectedEdits):
 		return r.fail(conflictEditsRejected)
 	}
@@ -591,7 +592,7 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 					return gateCanceled
 				}
 				logger.Error("retained conflict repair no longer matches the expected local state", "err", err)
-				return r.fail(conflictUnsafe)
+				return r.fail(conflictStateChanged)
 			}
 		}
 		if r.prURL == "" && r.revalidate != nil {

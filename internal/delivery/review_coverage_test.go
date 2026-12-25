@@ -210,7 +210,7 @@ func TestReviewEscalationClassesFailClosed(t *testing.T) {
 		pauseHeadMoved: store.ReviewEscalationHandoff, conflictRepairsExhausted: store.ReviewEscalationHandoff,
 		conflictAmbiguous: store.ReviewEscalationHandoff, conflictUnsafe: store.ReviewEscalationHandoff,
 		conflictUnsupported: store.ReviewEscalationHandoff, conflictEditsRejected: store.ReviewEscalationHandoff,
-		conflictStateChanged: store.ReviewEscalationHandoff, conflictVerifyRejected: store.ReviewEscalationHandoff,
+		conflictStateChanged: store.ReviewEscalationHandoff, conflictCheckoutNotReady: store.ReviewEscalationHandoff, conflictVerifyRejected: store.ReviewEscalationHandoff,
 		conflictLocalDiverged: store.ReviewEscalationHandoff, conflictIssueUnknown: store.ReviewEscalationHandoff,
 		"a reason added later": store.ReviewEscalationHandoff,
 	} {

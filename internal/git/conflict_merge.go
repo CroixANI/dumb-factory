@@ -309,11 +309,18 @@ func (s *ConflictMerge) Commit(ctx context.Context) (string, error) {
 	if err = s.verifyStaged(staged, adjusted); err != nil {
 		return "", err
 	}
+	if err = s.rejectRestoredVersions(ctx, staged, adjusted); err != nil {
+		return "", err
+	}
 	tree, err := run("write-tree")
 	if err != nil {
 		return "", err
 	}
-	if _, err = run("commit", "-m", "Merge verified main into "+s.branch, "-m", s.trailer); err != nil {
+	message := []string{"commit", "-m", "Merge verified main into " + s.branch}
+	if len(adjusted) > 0 {
+		message = append(message, "-m", adjustedFilesHeading+quotedList(adjusted))
+	}
+	if _, err = run(append(message, "-m", s.trailer)...); err != nil {
 		return "", err
 	}
 	co, err := NewChecker(m.runGit).VerifyCheckout(ctx, s.dir, s.repo, s.branch)
@@ -334,6 +341,47 @@ func (s *ConflictMerge) Commit(ctx context.Context) (string, error) {
 		slog.Info("conflict resolution adjusted cleanly merged files", "branch", s.branch, "head", co.HeadSHA, "files", adjusted)
 	}
 	return co.HeadSHA, nil
+}
+
+const adjustedFilesHeading = "Files adjusted outside the textual conflicts:\n"
+
+func quotedList(paths []string) string {
+	items := make([]string, len(paths))
+	for i, path := range paths {
+		items[i] = fmt.Sprintf("- %q", path)
+	}
+	return strings.Join(items, "\n")
+}
+
+func (s *ConflictMerge) rejectRestoredVersions(ctx context.Context, staged string, adjusted []string) error {
+	if len(adjusted) == 0 {
+		return nil
+	}
+	run := func(args ...string) (string, error) { return s.manager.runGit(ctx, s.dir, args...) }
+	ancestors, err := run("merge-base", "--all", s.check.HeadSHA, s.check.BaseSHA)
+	if err != nil {
+		return err
+	}
+	earlier := make(map[string]bool)
+	for _, revision := range append([]string{s.check.HeadSHA, s.check.BaseSHA}, strings.Fields(ancestors)...) {
+		tree, err := run(append([]string{"--literal-pathspecs", "ls-tree", "-r", "-z", revision, "--"}, adjusted...)...)
+		if err != nil {
+			return err
+		}
+		for _, entry := range splitNames(tree) {
+			meta, path, _ := strings.Cut(entry, "\t")
+			if fields := strings.Fields(meta); len(fields) == 3 {
+				earlier[fields[2]+"\t"+path] = true
+			}
+		}
+	}
+	for _, entry := range splitNames(staged) {
+		meta, path, _ := strings.Cut(entry, "\t")
+		if fields := strings.Fields(meta); len(fields) == 4 && slices.Contains(adjusted, path) && earlier[fields[2]+"\t"+path] {
+			return fmt.Errorf("%w: earlier version of a cleanly merged file restored: %q", ErrRejectedEdits, path)
+		}
+	}
+	return nil
 }
 
 func (s *ConflictMerge) verifyStaged(staged string, adjusted []string) error {
