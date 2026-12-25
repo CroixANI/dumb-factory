@@ -15,6 +15,7 @@ import (
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/store"
 )
 
 const (
@@ -190,6 +191,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 				return reviewCanceled
 			}
 			l.checkpoint.approvalIntent(round, headSHA)
+			traceFrom(ctx).milestone(store.MilestoneApproved, l.prURL, headSHA)
 			if err := l.ready(ctx, l.repo, l.prURL); err != nil {
 				if ctx.Err() != nil {
 					l.checkpoint.readyUnproven(ctx)
@@ -200,6 +202,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 				}
 			}
 			l.checkpoint.readyConfirmed()
+			traceFrom(ctx).milestone(store.MilestoneReady, l.prURL, headSHA)
 			if l.conflicts != nil {
 				l.conflicts.draft = false
 			}
@@ -437,6 +440,7 @@ func (l *reviewLoop) fix(ctx context.Context, logger *slog.Logger, round, maxRou
 	if l.conflicts != nil {
 		l.conflicts.recordPush(publishedSHA, fixHead)
 	}
+	traceFrom(ctx).milestone(store.MilestoneHeadChanged, l.prURL, fixHead)
 	logger.Info("pushed review fixes", "branch", l.branch)
 	return 0, true
 }

@@ -195,6 +195,14 @@ func (*Store) normalized(r RunSummary) RunSummary {
 		}
 		r.Steps = steps
 	}
+	if r.DeliveryMilestones != nil {
+		milestones := make([]DeliveryMilestone, len(r.DeliveryMilestones))
+		for i, m := range r.DeliveryMilestones {
+			m.Time = m.Time.UTC()
+			milestones[i] = m
+		}
+		r.DeliveryMilestones = milestones
+	}
 	return r
 }
 

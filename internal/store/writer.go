@@ -297,6 +297,11 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 			resume := *e.Resume
 			e.Resume = &resume
 		}
+		if e.Milestone != nil {
+			m := *e.Milestone
+			m.Time = m.Time.UTC()
+			e.Milestone = &m
+		}
 		e.Delivery = cloneDelivery(e.Delivery)
 		if e.Time.IsZero() {
 			e.Time = now
@@ -583,6 +588,9 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	if prev.CycleID != "" {
 		next.CycleID, next.RunSequence = prev.CycleID, prev.RunSequence
 	}
+	if next.RetryCause == "" {
+		next.RetryCause, next.RetryStage = prev.RetryCause, prev.RetryStage
+	}
 	if next.MilestoneNumber <= 0 {
 		next.MilestoneNumber = prev.MilestoneNumber
 	}
@@ -593,6 +601,7 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	}
 	w.cycles.identify(next)
 	assignStepIdentities(next)
+	assignStepRetryCauses(next)
 	if ev != nil {
 		stepIdentityFor(next, ev.Step)
 	}
@@ -849,6 +858,7 @@ func (w *Writer) rebuildRuns() {
 func cloneSummary(r RunSummary) RunSummary {
 	r.SlotTransitions = slices.Clone(r.SlotTransitions)
 	r.ArchiveChanges = slices.Clone(r.ArchiveChanges)
+	r.DeliveryMilestones = slices.Clone(r.DeliveryMilestones)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	r.Delivery = clonePtr(r.Delivery)
 	r.PRClosure = clonePtr(r.PRClosure)
