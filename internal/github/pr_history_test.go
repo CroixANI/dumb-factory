@@ -274,6 +274,21 @@ func TestFetchPRHistoryDoesNotReadOrNeedNumericCommentIDs(t *testing.T) {
 	}
 }
 
+func TestFetchPRHistoryCarriesOptionalCommentLinks(t *testing.T) {
+	f := newHistoryFake(t, 2, 0)
+	f.comments[0]["url"] = "https://github.com/o/r/pull/7#issuecomment-11"
+	h, err := f.fetch()
+	if err != nil || len(h.Comments) != 2 {
+		t.Fatalf("history = %+v, %v", h, err)
+	}
+	if h.Comments[0].URL != "https://github.com/o/r/pull/7#issuecomment-11" || h.Comments[1].URL != "" {
+		t.Errorf("comment links = %q, %q", h.Comments[0].URL, h.Comments[1].URL)
+	}
+	if q := strings.Join(strings.Fields(argValue(f.calls[0], "query")), ""); !strings.Contains(q, "nodes{idurlbody") {
+		t.Errorf("comments query does not read links: %s", q)
+	}
+}
+
 func TestFetchPRHistoryStopsReadingAtTheByteCap(t *testing.T) {
 	for _, tc := range []struct {
 		kind, field string

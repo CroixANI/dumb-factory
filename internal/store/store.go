@@ -225,6 +225,7 @@ func (*Store) normalized(r RunSummary) RunSummary {
 		}
 		r.CIObservations = observations
 	}
+	r.ReviewRounds = cloneReviewRounds(r.ReviewRounds)
 	return r
 }
 

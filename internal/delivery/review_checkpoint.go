@@ -31,6 +31,10 @@ type reviewCheckpoint struct {
 	superseded bool
 	warned     bool
 	changed    bool
+
+	observe      func(store.ReviewRound)
+	started      map[reviewedHead]bool
+	commentLinks map[string]string
 }
 
 func newReviewCheckpoint(records *store.ReviewRecords, issue int, prURL, branch string, logger *slog.Logger) *reviewCheckpoint {
@@ -57,6 +61,7 @@ func (c *reviewCheckpoint) roundStarted(round, maxRounds int, head string) {
 		return
 	}
 	c.superseded = false
+	c.markStarted(round, head)
 	c.save(store.ReviewRecord{
 		HeadSHA:   strings.ToLower(head),
 		Round:     round,
@@ -613,6 +618,11 @@ func (c *reviewCheckpoint) findComment(ctx context.Context, p *pendingComment, e
 	id, err := FindReviewMarker(h, ev.Viewer, p.marker, p.body)
 	switch {
 	case err == nil:
+		for _, cm := range h.Comments {
+			if cm.ID == id {
+				c.noteCommentLink(id, cm.URL)
+			}
+		}
 		return id, ""
 	case errors.Is(err, ErrReviewMarkerAbsent):
 		return "", reasonAbsent
@@ -659,6 +669,7 @@ func (c *reviewCheckpoint) save(rec store.ReviewRecord) {
 		return
 	}
 	c.rec = saved
+	c.project(saved)
 }
 
 func (c *reviewCheckpoint) warn(message string, err error) {

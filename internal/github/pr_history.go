@@ -30,6 +30,7 @@ type PRActor struct {
 
 type PRComment struct {
 	ID           string
+	URL          string
 	Author       PRActor
 	Body         string
 	CreatedAt    time.Time
@@ -243,6 +244,7 @@ func parseHistoryTime(s, what string) (time.Time, error) {
 func (r *historyRead) decodeComment(raw json.RawMessage) (PRComment, error) {
 	var n struct {
 		ID           *string         `json:"id"`
+		URL          string          `json:"url"`
 		Body         *string         `json:"body"`
 		CreatedAt    string          `json:"createdAt"`
 		LastEditedAt json.RawMessage `json:"lastEditedAt"`
@@ -262,7 +264,7 @@ func (r *historyRead) decodeComment(raw json.RawMessage) (PRComment, error) {
 	if err != nil {
 		return PRComment{}, err
 	}
-	c := PRComment{ID: *n.ID, Author: author, Body: *n.Body, CreatedAt: created}
+	c := PRComment{ID: *n.ID, URL: n.URL, Author: author, Body: *n.Body, CreatedAt: created}
 	if string(n.LastEditedAt) != "null" {
 		var s string
 		if err := json.Unmarshal(n.LastEditedAt, &s); err != nil {
