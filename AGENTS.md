@@ -37,7 +37,8 @@ A terminal agent written in Go. It picks an unblocked GitHub issue, launches a c
 - Do not add comments in Go, JavaScript, HTML or CSS, including tests and embedded code. This includes GoDoc, TODOs, FIXMEs, linter suppressions and commented-out code.
 - Keep only necessary `//go:build` and `//go:embed` directives.
 - Choose descriptive names. Simplify complex logic or extract a function when it needs explanation.
-- Record architectural decisions in OpenSpec and cover expected behavior with tests.
+- Use OpenSpec only for large changes: work that spans several pull requests or makes a new architectural decision. Describe smaller work in its issue.
+- Cover expected behavior with tests.
 
 ## Before opening a pull request
 
