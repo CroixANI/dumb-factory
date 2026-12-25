@@ -1,0 +1,22 @@
+{
+  "id": 1002,
+  "name": "Release",
+  "node_id": "WFR_kwLOAAABLc8AAAABOIf",
+  "head_branch": "release/0.0.8",
+  "head_sha": "aaaa0008aaaa0008aaaa0008aaaa0008aaaa0008",
+  "path": ".github/workflows/release.yml",
+  "display_title": "fix: keep release drafts resumable (#380)",
+  "run_number": 36,
+  "event": "push",
+  "status": "completed",
+  "conclusion": "success",
+  "workflow_id": 9,
+  "check_suite_id": 81000,
+  "url": "https://api.github.com/repos/o/r/actions/runs/1002",
+  "html_url": "https://github.com/o/r/actions/runs/1002/attempts/1",
+  "created_at": "2026-12-01T09:00:00Z",
+  "updated_at": "2026-12-01T09:15:00Z",
+  "run_attempt": 1,
+  "run_started_at": "2026-12-01T09:00:00Z",
+  "actor": {"login": "maintainer", "type": "User"}
+}
