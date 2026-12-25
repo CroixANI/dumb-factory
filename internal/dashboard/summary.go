@@ -49,21 +49,21 @@ type distributionView struct {
 
 func newDistribution(c store.TaskCounts, finished int) distributionView {
 	d := distributionView{Total: c.Total, Finished: finished, Open: c.Running + c.Waiting}
-	add := func(outcome store.TaskStatus, glyph string, count int) {
-		o := outcomeView{Outcome: string(outcome), Glyph: glyph, Count: count}
+	add := func(outcome store.TaskStatus, count int) {
+		o := outcomeView{Outcome: string(outcome), Glyph: outcomeGlyph(string(outcome)), Count: count}
 		if count > 0 && c.Total > 0 {
 			o.Share = max(1, (count*distributionShares+c.Total/2)/c.Total)
 		}
 		d.Outcomes = append(d.Outcomes, o)
 	}
-	add(store.TaskSucceeded, "✓", c.Succeeded)
-	add(store.TaskFailed, "✕", c.Failed)
-	add(store.TaskEscalated, "↑", c.Escalated)
-	add(store.TaskInterrupted, "⊘", c.Interrupted)
-	add(store.TaskWaiting, "‖", c.Waiting)
-	add(store.TaskRunning, "●", c.Running)
+	add(store.TaskSucceeded, c.Succeeded)
+	add(store.TaskFailed, c.Failed)
+	add(store.TaskEscalated, c.Escalated)
+	add(store.TaskInterrupted, c.Interrupted)
+	add(store.TaskWaiting, c.Waiting)
+	add(store.TaskRunning, c.Running)
 	if c.Unknown > 0 {
-		add(store.TaskUnknown, "?", c.Unknown)
+		add(store.TaskUnknown, c.Unknown)
 	}
 	return d
 }

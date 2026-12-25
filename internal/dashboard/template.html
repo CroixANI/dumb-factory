@@ -65,7 +65,13 @@
 </details>{{end}}
 {{define "task"}}<details class="task" data-key="{{.Key}}" data-cycle="{{.CycleID}}">
 <summary><strong>{{.Target}}</strong> <span class="status-{{.Status}}">{{.Status}}</span>{{if .Reason}} <span class="cov">({{.Reason}})</span>{{end}}{{if .Inferred}} <span class="cov">inferred</span>{{end}}{{if gt .Runs 1}} <span class="runs">{{.Runs}} runs</span>{{end}}{{if .PRURL}} · <a href="{{.PRURL}}">{{.PRURL}}</a>{{end}} · started {{template "time" .Started}} · {{.Elapsed}}{{if .ElapsedOpen}} so far{{end}} · {{template "metric" .Usage.Cost}}</summary>
-<div class="detail">
+{{template "task-detail" .}}
+</details>{{end}}
+{{define "history-task"}}<details class="task" data-key="{{.Key}}" data-cycle="{{.CycleID}}" data-group="{{.Group}}" data-order="{{.Order}}" data-start-rank="{{.StartRank}}">
+<summary><span class="history-name"><span class="history-toggle" aria-hidden="true"></span><strong class="mono">{{.Target}}</strong>{{if .Title}} <span class="text-2">{{.Title}}</span>{{end}}{{if .Inferred}} <span class="cov">inferred</span>{{end}}</span><span class="history-status"><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{if .Reason}} <span class="cov">({{.Reason}})</span>{{end}}</span><span class="history-runs">{{if gt .Runs 1}}<span class="runs">{{.Runs}} runs</span>{{else}}<span class="cov">{{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</span>{{end}}</span><span class="history-pr mono">{{if .PRURL}}<a href="{{.PRURL}}">{{.PRLabel}}</a>{{else}}<span class="cov">no PR</span>{{end}}</span><span class="history-started mono">{{template "time" .Started}}</span><span class="history-elapsed mono num">{{.Elapsed}}</span><span class="history-cost mono num">{{template "metric" .Usage.Cost}}</span></summary>
+{{template "task-detail" .}}
+</details>{{end}}
+{{define "task-detail"}}<div class="detail">
 <p class="cov">Cycle <code>{{.CycleID}}</code> · updated {{template "time" .Effective}} · {{.RunCounts.Succeeded}} succeeded · {{.RunCounts.Failed}} failed · {{.RunCounts.Escalated}} escalated · {{.RunCounts.Interrupted}} interrupted · {{.RunCounts.Running}} running · {{.Executions}} executions · {{.Occurrences}} logical steps</p>
 <div class="scroll"><table class="timing"><tr><th>Elapsed</th><th>Worker time</th><th>Host time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
 <tr><td>{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">(open)</span>{{end}}</td><td>{{.Durations.Worker}}</td><td>{{.Durations.Host}}</td><td>{{.Durations.QuotaWait}}</td><td>{{template "readywait" .Durations}}</td></tr></table></div>
@@ -84,8 +90,7 @@
 {{end}}<div class="attempts">
 {{range .Attempts}}{{template "attempt" .}}
 {{end}}</div>
-</div>
-</details>{{end}}
+</div>{{end}}
 {{define "source"}}<span class="coverage-{{.State}}">{{.State}}</span>{{if .Reason}} ({{.Reason}}){{end}}, checked {{template "time" .Checked}}, last complete {{template "time" .Complete}}{{end}}
 {{define "publications"}}<div class="scroll"><table class="publications"><tr><th>Workflow run</th><th>Attempt</th><th>Event</th><th>Title</th><th>Outcome</th><th>Started</th><th>Updated</th></tr>
 {{range .}}<tr class="publication" data-run="{{.RunID}}" data-attempt="{{.Attempt}}"><td>{{if .URL}}<a href="{{.URL}}">{{.RunID}}</a>{{else}}{{.RunID}}{{end}}</td><td>{{.Attempt}}</td><td>{{.Event}}</td><td>{{.Title}}</td><td class="status-{{.Outcome}}">{{.Outcome}}</td><td>{{template "time" .Started}}</td><td>{{template "time" .Updated}}</td></tr>
@@ -176,11 +181,17 @@
 {{define "history"}}<section id="history">
 <h2>Task history</h2>
 <p class="muted">Showing {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks. Full history stays on disk.</p>
-<div class="tasks">
-{{range .Tasks.History}}{{template "task" .}}
-{{else}}<p class="muted">No finished tasks.</p>
+{{if .Tasks.History}}<div class="history-tools">
+<div class="seg" role="group" aria-label="Filter by status">{{range .Tasks.Filters}}<button class="btn" type="button" id="history-filter-{{.Key}}" data-filter="{{.Key}}" aria-pressed="{{.Pressed}}">{{.Label}}</button>{{end}}</div>
+<span class="cov" id="history-order" role="status" data-order-none="Latest update first" data-order-desc="Start time, newest first" data-order-asc="Start time, oldest first">Latest update first</span>
+</div>
+<div class="history" id="history-list">
+<div class="history-head"><span class="label">Task</span><span class="label">Status</span><span class="label">Runs</span><span class="label">PR</span><span class="label history-sort-cell"><button class="btn-link history-sort" type="button" id="history-sort" data-sort="started" data-dir="" aria-describedby="history-order">Started<span class="sort-arrow" aria-hidden="true"></span></button></span><span class="label num">Elapsed</span><span class="label num">Cost</span></div>
+{{range .Tasks.History}}{{template "history-task" .}}
 {{end}}</div>
-</section>{{end}}
+<p class="empty" id="history-empty" hidden>No tasks match this filter. Summary totals still count every task.</p>
+{{else}}<p class="empty">No finished tasks.</p>
+{{end}}</section>{{end}}
 {{define "releases"}}<section id="releases" data-state="{{.Releases.State}}">
 <h2>Release outcomes</h2>
 {{with .Releases}}{{if eq .State "unavailable"}}<p class="release-notice" id="release-state">Release data unavailable. GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</p>
@@ -233,6 +244,7 @@
 (function(){
 {{template "localize.js"}}
 {{template "rail.js"}}
+{{template "history.js"}}
 {{- if .Live}}{{template "live.js"}}{{end -}}
 })();
 </script>

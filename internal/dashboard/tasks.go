@@ -193,10 +193,16 @@ type taskView struct {
 	Key          string
 	CycleID      string
 	Target       string
+	Title        string
 	Status       string
+	Glyph        string
+	Group        string
+	Order        int
+	StartRank    int
 	Reason       string
 	Inferred     bool
 	Runs         int
+	PRLabel      string
 	RunCounts    store.RunCounts
 	Executions   int
 	Occurrences  int
@@ -218,7 +224,9 @@ func newTask(c store.CycleOutcome) taskView {
 		Key:          "task:" + c.CycleID,
 		CycleID:      c.CycleID,
 		Target:       cycleTarget(c),
+		Title:        c.Title,
 		Status:       string(c.Status),
+		PRLabel:      prLabel(c),
 		Reason:       string(c.Reason),
 		Inferred:     c.Inferred,
 		Runs:         len(c.Attempts),
@@ -238,6 +246,7 @@ func newTask(c store.CycleOutcome) taskView {
 	if v.Status == "" {
 		v.Status = string(store.TaskUnknown)
 	}
+	v.Glyph = outcomeGlyph(v.Status)
 	if len(c.RunIDs) > v.Runs {
 		v.Runs = len(c.RunIDs)
 	}
@@ -299,6 +308,7 @@ type tasksView struct {
 	Active       []taskView
 	Waiting      []taskView
 	History      []taskView
+	Filters      []historyFilterView
 }
 
 func newTasks(t store.TaskSummary, limit int) tasksView {
@@ -308,18 +318,14 @@ func newTasks(t store.TaskSummary, limit int) tasksView {
 		Usage:        newDetailUsage(t.Usage),
 		Attributed:   newDetailUsage(t.Attributed),
 		Unattributed: newDetailUsage(t.Unattributed),
+		History:      historyEntries(t.History, limit),
+		Filters:      historyFilters(),
 	}
 	for _, c := range t.Active {
 		v.Active = append(v.Active, newTask(c))
 	}
 	for _, c := range t.Waiting {
 		v.Waiting = append(v.Waiting, newTask(c))
-	}
-	for i, c := range t.History {
-		if i >= limit {
-			break
-		}
-		v.History = append(v.History, newTask(c))
 	}
 	if v.Finished < len(t.History) {
 		v.Finished = len(t.History)

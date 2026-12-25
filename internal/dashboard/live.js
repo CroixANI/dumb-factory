@@ -67,6 +67,33 @@
       if(keys[ds[i].getAttribute("data-key")]===true){ds[i].open=true;}
     }
   }
+  function keyed(root,key){
+    var ks=root.querySelectorAll("[data-key]");
+    for(var i=0;i<ks.length;i++){
+      if(ks[i].getAttribute("data-key")===key){return ks[i];}
+    }
+    return null;
+  }
+  function focusPath(view){
+    var el=document.activeElement;
+    if(!el||el===view||!view.contains(el)){return null;}
+    if(el.id){return {id:el.id};}
+    var owner=el.closest("[data-key],[id]");
+    if(!owner||!view.contains(owner)){return null;}
+    var tag=el.tagName.toLowerCase();
+    return {key:owner.getAttribute("data-key"),owner:owner.id,tag:tag,index:Array.prototype.indexOf.call(owner.querySelectorAll(tag),el)};
+  }
+  function keepFocus(path,root){
+    if(!path){return;}
+    var target=null;
+    if(path.id){
+      target=document.getElementById(path.id);
+    }else{
+      var owner=path.key?keyed(root,path.key):path.owner===root.id?root:document.getElementById(path.owner);
+      if(owner&&path.index>=0){target=owner.querySelectorAll(path.tag)[path.index]||null;}
+    }
+    if(target&&root.contains(target)&&typeof target.focus==="function"){target.focus({preventScroll:true});}
+  }
   function swap(html){
     var doc=new DOMParser().parseFromString(html,"text/html");
     var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),changed=doc.getElementById("data-change"),data=doc.body.dataset;
@@ -74,11 +101,15 @@
       throw new Error("Invalid dashboard");
     }
     keepExpanded(next);
+    applyHistory(next);
     localize(next);
     localize(changed);
     var rails=railStates(document.getElementById("view"));
+    var focus=focusPath(document.getElementById("view")),left=window.scrollX,top=window.scrollY;
     document.getElementById("view").replaceWith(next);
     keepRails(rails,next);
+    keepFocus(focus,next);
+    window.scrollTo(left,top);
     document.getElementById("data-change").replaceWith(changed);
     document.querySelector("header h1").textContent=heading.textContent;
     document.title=doc.title;
