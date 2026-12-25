@@ -27,6 +27,12 @@ const (
 	conflictRepairFailed     escalationReason = "the coder could not resolve merge conflicts with main"
 	conflictAmbiguous        escalationReason = "the conflict resolution needs human judgment"
 	conflictUnsafe           escalationReason = "the branch or pull request changed outside dumb-factory, so conflicts with main need a human"
+	conflictUnsupported      escalationReason = "the merge conflict with main involves paths or file types that dumb-factory does not repair automatically"
+	conflictEditsRejected    escalationReason = "the conflict repair changed files outside the merge or in a way dumb-factory does not accept, so the resolution was not committed"
+	conflictStateChanged     escalationReason = "the local merge state changed during the conflict repair, so the resolution was not committed"
+	conflictVerifyRejected   escalationReason = "the conflict resolution failed verification, so it was not pushed"
+	conflictLocalDiverged    escalationReason = "the local branch has commits that are not on the pull request, so conflicts with main need a human"
+	conflictIssueUnknown     escalationReason = "the issue of the conflicting pull request could not be determined"
 	conflictDraftFailed      escalationReason = "returning the conflicting PR to Draft failed"
 	conflictPushFailed       escalationReason = "pushing the conflict resolution failed"
 	prWriteBlocked           escalationReason = "the published pull request is not eligible for automated writes"
@@ -359,11 +365,11 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	ready = true
 	committed, err := merge.Commit(ctx)
 	if err != nil {
-		return r.mergeFailure(ctx, err)
+		return r.mergeFailure(ctx, true, err)
 	}
 	co, err := r.verifyCheckout(ctx, r.workDir, r.repo, r.branch)
 	if err != nil {
-		return r.mergeFailure(ctx, err)
+		return r.mergeFailure(ctx, true, err)
 	}
 	if co.HeadSHA != committed {
 		if ctx.Err() != nil {
@@ -378,7 +384,7 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 		}
 		logger.Error("refusing conflict resolution", "new_head", co.HeadSHA, "err", err)
 		if errors.Is(err, git.ErrUnsafeResolution) {
-			return r.fail(conflictAmbiguous)
+			return r.fail(conflictVerifyRejected)
 		}
 		return r.fail(conflictCheckFailed)
 	}
@@ -399,15 +405,22 @@ func (r *conflictRepairer) repair(ctx context.Context, mc git.MergeCheck) gateRe
 	return r.pushResolution(ctx, logger, mc.HeadSHA, co.HeadSHA)
 }
 
-func (r *conflictRepairer) mergeFailure(ctx context.Context, err error) gateResult {
+func (r *conflictRepairer) mergeFailure(ctx context.Context, started bool, err error) gateResult {
 	if ctx.Err() != nil {
 		return gateCanceled
 	}
 	r.log().Error("refusing local conflict merge", "err", err)
-	if errors.Is(err, git.ErrUnsafeResolution) {
+	switch {
+	case errors.Is(err, git.ErrUnsupportedConflict):
+		return r.fail(conflictUnsupported)
+	case !errors.Is(err, git.ErrUnsafeResolution):
+		return r.fail(conflictMergeFailed)
+	case !started:
 		return r.fail(conflictUnsafe)
+	case errors.Is(err, git.ErrRejectedEdits):
+		return r.fail(conflictEditsRejected)
 	}
-	return r.fail(conflictMergeFailed)
+	return r.fail(conflictStateChanged)
 }
 
 type repairPushHook func(ctx context.Context, previous, head string) func(ctx context.Context, pushed string, err error)
@@ -493,7 +506,7 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 			resp, err = coder.Run(ctx, attemptPrompt, r.workDir)
 		}
 		if prepareErr != nil {
-			return nil, nil, r.mergeFailure(ctx, prepareErr)
+			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
 		}
 		skipped := errors.Is(err, errProviderPaused)
 		if skipped && !resumed {

@@ -209,6 +209,9 @@ func TestReviewEscalationClassesFailClosed(t *testing.T) {
 		roundsExhausted: store.ReviewEscalationHandoff, headChanged: store.ReviewEscalationHandoff,
 		pauseHeadMoved: store.ReviewEscalationHandoff, conflictRepairsExhausted: store.ReviewEscalationHandoff,
 		conflictAmbiguous: store.ReviewEscalationHandoff, conflictUnsafe: store.ReviewEscalationHandoff,
+		conflictUnsupported: store.ReviewEscalationHandoff, conflictEditsRejected: store.ReviewEscalationHandoff,
+		conflictStateChanged: store.ReviewEscalationHandoff, conflictVerifyRejected: store.ReviewEscalationHandoff,
+		conflictLocalDiverged: store.ReviewEscalationHandoff, conflictIssueUnknown: store.ReviewEscalationHandoff,
 		"a reason added later": store.ReviewEscalationHandoff,
 	} {
 		if got := escalationKind(reason); got != want {

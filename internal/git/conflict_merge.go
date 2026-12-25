@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,7 +18,12 @@ type ConflictMerge struct {
 	dir, private, repo, branch, trailer, index string
 	check                                      MergeCheck
 	files                                      []string
+	mergeable                                  map[string]bool
 }
+
+var ErrRejectedEdits = fmt.Errorf("%w: rejected coder edits", ErrUnsafeResolution)
+
+var ErrUnsupportedConflict = errors.New("unsupported merge conflict")
 
 func (m *WorktreeManager) BeginConflict(ctx context.Context, dir, repo, branch, provider string, mc MergeCheck) (*ConflictMerge, error) {
 	if err := m.lock(ctx); err != nil {
@@ -111,22 +117,47 @@ func (s *ConflictMerge) abortUntouched() error {
 }
 
 func (s *ConflictMerge) prepare(ctx context.Context) error {
+	regular := make(map[string]bool)
 	for _, entry := range strings.Split(strings.TrimSuffix(s.index, "\x00"), "\x00") {
 		meta, path, ok := strings.Cut(entry, "\t")
 		if !ok {
 			return errors.New("invalid merge index")
 		}
 		if strings.HasSuffix(meta, " 0") {
+			if strings.HasPrefix(meta, "H 100644 ") || strings.HasPrefix(meta, "H 100755 ") {
+				regular[path] = true
+			}
 			continue
 		}
 		if !strings.HasPrefix(meta, "M 100644 ") && !strings.HasPrefix(meta, "M 100755 ") {
-			return errors.New("unsupported conflict mode")
+			return fmt.Errorf("%w: only regular files are supported: %q", ErrUnsupportedConflict, path)
 		}
 		if len(s.files) == 0 || s.files[len(s.files)-1] != path {
 			s.files = append(s.files, path)
 		}
 	}
-	return s.validate(ctx, false)
+	if _, err := editPaths(s.dir, s.files); err != nil {
+		return fmt.Errorf("%w: %w", ErrUnsupportedConflict, err)
+	}
+	differing, err := s.manager.runGit(ctx, s.dir, "diff-tree", "-r", "--no-renames", "--name-only", "-z", s.check.HeadSHA, s.check.BaseSHA)
+	if err != nil {
+		return err
+	}
+	s.mergeable = make(map[string]bool)
+	for _, path := range splitNames(differing) {
+		if regular[path] {
+			s.mergeable[path] = true
+		}
+	}
+	_, err = s.validate(ctx)
+	return err
+}
+
+func splitNames(raw string) []string {
+	if raw == "" {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(raw, "\x00"), "\x00")
 }
 
 func (s *ConflictMerge) identity(ctx context.Context) error {
@@ -165,7 +196,8 @@ func (s *ConflictMerge) Validate(ctx context.Context) error {
 		return err
 	}
 	defer s.manager.mu.Unlock()
-	return s.validate(ctx, true)
+	_, err := s.validate(ctx)
+	return err
 }
 
 func (s *ConflictMerge) verifyState(ctx context.Context) error {
@@ -217,35 +249,43 @@ func (s *ConflictMerge) verifyState(ctx context.Context) error {
 	return nil
 }
 
-func (s *ConflictMerge) validate(ctx context.Context, resumed bool) error {
+func (s *ConflictMerge) validate(ctx context.Context) ([]string, error) {
 	if err := s.verifyState(ctx); err != nil {
-		return err
+		return nil, err
 	}
 	run := func(args ...string) (string, error) { return s.manager.runGit(ctx, s.dir, args...) }
-	wanted, err := editPaths(s.dir, s.files)
-	if err != nil {
-		if resumed {
-			return fmt.Errorf("%w: %w", ErrUnsafeResolution, err)
-		}
-		return err
-	}
 	others, err := run("ls-files", "--others", "--exclude-standard", "-z")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if others != "" {
-		return fmt.Errorf("%w: unexpected untracked merge files", ErrUnsafeResolution)
+		return nil, fmt.Errorf("%w: unexpected untracked merge files %q", ErrRejectedEdits, splitNames(others))
 	}
 	modified, err := run("ls-files", "--modified", "--deduplicate", "-z")
 	if err != nil {
-		return err
+		return nil, err
 	}
-	for _, name := range strings.Split(strings.TrimSuffix(modified, "\x00"), "\x00") {
-		if name != "" && !wanted[name] {
-			return fmt.Errorf("%w: edit outside conflict paths", ErrUnsafeResolution)
+	deleted, err := run("ls-files", "--deleted", "--deduplicate", "-z")
+	if err != nil {
+		return nil, err
+	}
+	removed := splitNames(deleted)
+	var adjusted []string
+	for _, name := range splitNames(modified) {
+		switch {
+		case slices.Contains(s.files, name):
+		case !s.mergeable[name]:
+			return nil, fmt.Errorf("%w: edit outside the merged paths: %q", ErrRejectedEdits, name)
+		case slices.Contains(removed, name):
+			return nil, fmt.Errorf("%w: deletion of a cleanly merged file: %q", ErrRejectedEdits, name)
+		default:
+			adjusted = append(adjusted, name)
 		}
 	}
-	return nil
+	if _, err := editPaths(s.dir, append(slices.Clone(s.files), adjusted...)); err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrRejectedEdits, err)
+	}
+	return adjusted, nil
 }
 
 func (s *ConflictMerge) Commit(ctx context.Context) (string, error) {
@@ -254,18 +294,19 @@ func (s *ConflictMerge) Commit(ctx context.Context) (string, error) {
 		return "", err
 	}
 	defer m.mu.Unlock()
-	if err := s.validate(ctx, true); err != nil {
+	adjusted, err := s.validate(ctx)
+	if err != nil {
 		return "", err
 	}
 	run := func(args ...string) (string, error) { return m.runGit(ctx, s.dir, args...) }
-	if _, err := run(append([]string{"--literal-pathspecs", "add", "-u", "--"}, s.files...)...); err != nil {
+	if _, err := run(append([]string{"--literal-pathspecs", "add", "-u", "--"}, append(slices.Clone(s.files), adjusted...)...)...); err != nil {
 		return "", err
 	}
 	staged, err := run("ls-files", "-v", "--stage", "-z")
 	if err != nil {
 		return "", err
 	}
-	if err = s.verifyStaged(staged); err != nil {
+	if err = s.verifyStaged(staged, adjusted); err != nil {
 		return "", err
 	}
 	tree, err := run("write-tree")
@@ -289,29 +330,29 @@ func (s *ConflictMerge) Commit(ctx context.Context) (string, error) {
 	if s.ownedSession != nil && m.editDirs[s.dir] == s.ownedSession {
 		s.ownedSession.strict = false
 	}
+	if len(adjusted) > 0 {
+		slog.Info("conflict resolution adjusted cleanly merged files", "branch", s.branch, "head", co.HeadSHA, "files", adjusted)
+	}
 	return co.HeadSHA, nil
 }
 
-func (s *ConflictMerge) verifyStaged(staged string) error {
-	allowed := make(map[string]bool, len(s.files))
-	for _, path := range s.files {
-		allowed[path] = true
-	}
-	unchanged := func(index string) []string {
+func (s *ConflictMerge) verifyStaged(staged string, adjusted []string) error {
+	outsideConflict := func(index string) []string {
 		var entries []string
-		for _, entry := range strings.Split(strings.TrimSuffix(index, "\x00"), "\x00") {
-			if entry == "" {
+		for _, entry := range splitNames(index) {
+			meta, path, _ := strings.Cut(entry, "\t")
+			if slices.Contains(s.files, path) {
 				continue
 			}
-			_, path, _ := strings.Cut(entry, "\t")
-			if !allowed[path] {
-				entries = append(entries, entry)
+			if fields := strings.Fields(meta); len(fields) == 4 && slices.Contains(adjusted, path) {
+				entry = strings.Join([]string{fields[0], fields[1], fields[3]}, " ") + "\t" + path
 			}
+			entries = append(entries, entry)
 		}
 		return entries
 	}
-	if !slices.Equal(unchanged(s.index), unchanged(staged)) {
-		return fmt.Errorf("%w: staged changes outside conflict paths", ErrUnsafeResolution)
+	if !slices.Equal(outsideConflict(s.index), outsideConflict(staged)) {
+		return fmt.Errorf("%w: staged changes beyond the accepted contents", ErrRejectedEdits)
 	}
 	return nil
 }

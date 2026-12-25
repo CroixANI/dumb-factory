@@ -114,7 +114,7 @@ func TestConflictIndexChangedBeforeResume(t *testing.T) {
 		gitFixture(t, dir, "add", fixtureTasks)
 		return nil
 	}
-	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictUnsafe || len(coder.prompts) != 1 || len(pushes) != 0 {
+	if got := r.ensureClean(context.Background(), nil); got != gateFailed || r.failure != conflictStateChanged || len(coder.prompts) != 1 || len(pushes) != 0 {
 		t.Fatalf("gate=%v failure=%s calls=%d pushes=%v", got, r.failure, len(coder.prompts), pushes)
 	}
 	if gitFixture(t, dir, "show", ":"+fixtureTasks) != "partial resolution" {

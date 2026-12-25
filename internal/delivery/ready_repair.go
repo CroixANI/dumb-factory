@@ -80,7 +80,11 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 			if errors.Is(err, git.ErrWorktreeRetained) {
 				return readypr.Escalated, err
 			}
-			return w.checkoutFailure(ctx, logger, o, *issue, *s, request.Conflict), err
+			reason := conflictUnsafe
+			if errors.Is(err, git.ErrBranchDiverged) {
+				reason = conflictLocalDiverged
+			}
+			return w.checkoutFailure(ctx, logger, o, *issue, *s, request.Conflict, reason), err
 		}
 		return "", err
 	}
@@ -145,7 +149,7 @@ func (w readyRepairWorker) repairReady(ctx context.Context, logger *slog.Logger,
 	}
 }
 
-func (w readyRepairWorker) checkoutFailure(ctx context.Context, logger *slog.Logger, o *readyPRObserver, issue github.Issue, initial github.PRSnapshot, conflict bool) readypr.Outcome {
+func (w readyRepairWorker) checkoutFailure(ctx context.Context, logger *slog.Logger, o *readyPRObserver, issue github.Issue, initial github.PRSnapshot, conflict bool, reason escalationReason) readypr.Outcome {
 	pr := o.pr
 	read := w.checkedSnapshot(o, issue, initial.Number)
 	outcome := readypr.Escalated
@@ -170,7 +174,7 @@ func (w readyRepairWorker) checkoutFailure(ctx context.Context, logger *slog.Log
 	if conflict {
 		writes := hostPRWrites()
 		writes.snapshot = observe
-		newConflictReporter(logger, writes)(ctx, pr, initial.HeadSHA, conflictUnsafe)
+		newConflictReporter(logger, writes)(ctx, pr, initial.HeadSHA, reason)
 	} else if _, err := readPRSnapshot(ctx, pr, observe); err != nil {
 		logger.Warn("could not confirm PR state after CI checkout failure", "err", err)
 	}

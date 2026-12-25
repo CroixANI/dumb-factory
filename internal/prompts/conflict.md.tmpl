@@ -10,8 +10,9 @@
 
 **Instructions (override the branch, staging, commit and files instructions above for this merge only):**
 
-- The host started the merge of `{{.Base}}` on `{{.Branch}}`. Edit only files listed as unmerged by `git diff --name-only --diff-filter=U`. Leave the index and Git metadata untouched.
+- The host started the merge of `{{.Base}}` on `{{.Branch}}`. Resolve every file listed as unmerged by `git diff --name-only --diff-filter=U`. Leave the index and Git metadata untouched.
+- Git can also merge a file without a conflict and still break the build or tests. When the combined result needs it, make the smallest fix in existing files listed by `git diff --name-only --no-renames {{.Head}} {{.Base}}`. Outside the unmerged files, do not add, delete or rename files, change file modes or edit files missing from that list. Remove files your checks create. If a correct fix needs more than this, return "status": "failed" and name the files.
 - Do NOT push, open a PR, fetch, merge, abort, stage, commit, switch branches or change refs. The host stages, commits and verifies the resolution.
-- Resolve every conflict so that both sides' independent changes survive. For example, when both sides mark different OpenSpec tasks complete (`- [x]`), keep every completion.
+- Resolve every conflict and fix so that both sides' independent changes survive. For example, when both sides mark different OpenSpec tasks complete (`- [x]`), keep every completion.
 - If a correct resolution needs human judgment, leave the merge in place and return "status": "failed" with the reason.
 {{template "repair-checks.md.tmpl" .}}- Return the structured JSON response with `"branch": "{{.Branch}}"` and `"prUrl": null`.

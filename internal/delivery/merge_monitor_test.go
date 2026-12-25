@@ -727,13 +727,13 @@ func TestPublishedRepairUnsafeOrBusy(t *testing.T) {
 	}
 
 	p, _ = fakePublished(e, false, git.ErrBranchDiverged, "")
-	if action, _ := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)), &prRepairState{}); action.escalate != conflictUnsafe {
+	if action, _ := p.repair(context.Background(), snap("CONFLICTING", "OPEN", publishedSHA(0)), &prRepairState{}); action.escalate != conflictLocalDiverged {
 		t.Fatalf("diverged branch: action = %+v", action)
 	}
 
 	unknown := snap("CONFLICTING", "OPEN", publishedSHA(0))
 	unknown.HeadRefName = "feat/no-number"
-	if action, _ := p.repair(context.Background(), unknown, &prRepairState{}); action.escalate != conflictUnsafe {
+	if action, _ := p.repair(context.Background(), unknown, &prRepairState{}); action.escalate != conflictIssueUnknown {
 		t.Fatalf("unknown issue: action = %+v", action)
 	}
 	if len(e.coderPrompts) != 0 {
