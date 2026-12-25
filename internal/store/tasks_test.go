@@ -41,7 +41,7 @@ func TestReduceCycleVerifiedMergeStaysSucceeded(t *testing.T) {
 		{escalated, resumed, stale},
 		{escalated, resumed, stale, repeat},
 	} {
-		got := outcomeOf(t, ReduceCycles(runs, nil), "c")
+		got := outcomeOf(t, ReduceCycles(runs, nil, t0), "c")
 		want := TaskSucceeded
 		switch len(runs) {
 		case 1:
@@ -75,7 +75,7 @@ func TestReduceCycleIntermediateSuccessKeepsWaiting(t *testing.T) {
 		{[]RunSummary{run, ready, repair}, TaskWaiting},
 		{[]RunSummary{run, ready, repair, later}, TaskFailed},
 	} {
-		if got := outcomeOf(t, ReduceCycles(tc.runs, nil), "c"); got.Status != tc.want || got.Reason != "" {
+		if got := outcomeOf(t, ReduceCycles(tc.runs, nil, t0), "c"); got.Status != tc.want || got.Reason != "" {
 			t.Errorf("%d runs: outcome = %s/%q, want %s", len(tc.runs), got.Status, got.Reason, tc.want)
 		}
 	}
@@ -86,7 +86,7 @@ func TestReduceCycleNoWorkArchive(t *testing.T) {
 	failed.Kind, failed.IssueNumber, failed.MilestoneNumber = KindArchive, 0, 4
 	confirmed := t0.Add(time.Hour)
 	failed.Delivery = &DeliveryEvidence{Kind: DeliveryNoWork, At: confirmed}
-	got := outcomeOf(t, ReduceCycles([]RunSummary{failed}, nil), "c")
+	got := outcomeOf(t, ReduceCycles([]RunSummary{failed}, nil, t0), "c")
 	if got.Status != TaskSucceeded || got.Reason != DeliveryNoWork || !got.EffectiveAt.Equal(confirmed) || got.PRURL != "" {
 		t.Errorf("no-work archive = %+v, want succeeded with no-work reason and no PR", got)
 	}
@@ -96,7 +96,7 @@ func TestReduceCycleNoWorkArchive(t *testing.T) {
 
 	issue := finishedRun("i1", "d", 1, 0, StatusFailed, "failed")
 	issue.Delivery = &DeliveryEvidence{Kind: DeliveryNoWork, At: confirmed}
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{issue}, nil), "d"); got.Status != TaskFailed {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{issue}, nil, t0), "d"); got.Status != TaskFailed {
 		t.Errorf("issue with no-work evidence = %s, want failed", got.Status)
 	}
 }
@@ -108,7 +108,7 @@ func TestReduceCycleMergeOutranksNoWork(t *testing.T) {
 	merged := finishedRun("a2", "c", 2, time.Hour, StatusSucceeded, SummaryArchiveMerged)
 	merged.Kind, merged.Stage = KindArchive, StageCompleted
 	merged.Delivery = &DeliveryEvidence{Kind: DeliveryMerged, At: t0.Add(3 * time.Hour), PRURL: cyclePR2}
-	got := outcomeOf(t, ReduceCycles([]RunSummary{merged, noWork}, nil), "c")
+	got := outcomeOf(t, ReduceCycles([]RunSummary{merged, noWork}, nil, t0), "c")
 	if got.Reason != DeliveryMerged || got.PRURL != cyclePR2 || !got.EffectiveAt.Equal(t0.Add(3*time.Hour)) {
 		t.Errorf("outcome = %+v, want the verified merge to win", got)
 	}
@@ -123,7 +123,7 @@ func TestReduceCycleLegacyInference(t *testing.T) {
 	generic := finishedRun("g", "", 0, 2*time.Hour, StatusSucceeded, "")
 	generic.Stage, generic.IssueNumber = StageCompleted, 3
 	cycles := map[string]string{"m": "cycle-m", "w": "cycle-w", "g": "cycle-g"}
-	outcomes := ReduceCycles([]RunSummary{merged, waiting, generic}, func(id string) string { return cycles[id] })
+	outcomes := ReduceCycles([]RunSummary{merged, waiting, generic}, func(id string) string { return cycles[id] }, t0)
 	for id, want := range map[string]TaskStatus{"cycle-m": TaskSucceeded, "cycle-w": TaskWaiting, "cycle-g": TaskUnknown} {
 		got := outcomeOf(t, outcomes, id)
 		if got.Status != want || !got.Inferred {
@@ -139,7 +139,7 @@ func TestReduceCycleMissingTargetsStaySeparate(t *testing.T) {
 	a := finishedRun("x1", "", 0, 0, StatusFailed, "archive failed")
 	b := finishedRun("x2", "", 0, time.Hour, StatusFailed, "archive failed")
 	a.Kind, b.Kind = "", ""
-	outcomes := ReduceCycles([]RunSummary{a, b}, func(string) string { return "" })
+	outcomes := ReduceCycles([]RunSummary{a, b}, func(string) string { return "" }, t0)
 	if len(outcomes) != 2 {
 		t.Fatalf("outcomes = %+v, want two isolated groups", outcomes)
 	}
@@ -162,7 +162,7 @@ func TestReduceCycleUsesLatestRevisionAndCountsExecutionsOnce(t *testing.T) {
 	final.Summary, final.Stage = SummaryMerged, StageCompleted
 	final.Delivery = &DeliveryEvidence{Kind: DeliveryMerged, At: t0.Add(2 * time.Hour)}
 	final.Steps = []Step{{StageID: "implementation", Attempt: 1, OccurrenceID: "c/implementation/round-0", ExecutionID: "r2/implementation/1", CostUSD: ptr(2.0), Status: "success"}}
-	got := outcomeOf(t, ReduceCycles([]RunSummary{first, final, second, final}, nil), "c")
+	got := outcomeOf(t, ReduceCycles([]RunSummary{first, final, second, final}, nil, t0), "c")
 	if got.Status != TaskSucceeded || got.Runs.Total != 2 || got.Runs.Running != 0 {
 		t.Fatalf("outcome = %+v, want one success over two runs", got)
 	}
@@ -180,15 +180,15 @@ func TestReduceCycleUsesLatestRevisionAndCountsExecutionsOnce(t *testing.T) {
 func TestReduceCycleOrdersBySequenceThenStart(t *testing.T) {
 	early := finishedRun("z", "c", 1, time.Hour, StatusFailed, "failed")
 	late := finishedRun("a", "c", 2, 0, StatusEscalated, "escalated")
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{late, early}, nil), "c"); got.Status != TaskEscalated {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{late, early}, nil, t0), "c"); got.Status != TaskEscalated {
 		t.Errorf("sequenced status = %s, want the higher sequence to win", got.Status)
 	}
 	late.RunSequence = 0
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{late, early}, nil), "c"); got.Status != TaskFailed {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{late, early}, nil, t0), "c"); got.Status != TaskFailed {
 		t.Errorf("unsequenced status = %s, want the later start to win", got.Status)
 	}
 	tie := finishedRun("b", "c", 0, time.Hour, StatusEscalated, "escalated")
-	if got := outcomeOf(t, ReduceCycles([]RunSummary{tie, early}, nil), "c"); got.Status != TaskFailed {
+	if got := outcomeOf(t, ReduceCycles([]RunSummary{tie, early}, nil, t0), "c"); got.Status != TaskFailed {
 		t.Errorf("tied status = %s, want the higher run id to win", got.Status)
 	}
 }
@@ -206,7 +206,7 @@ func TestSummarizeTasksUsesLatestEffectiveUTCDate(t *testing.T) {
 	other := RunSummary{RunID: "r3", CycleID: "d", RunSequence: 1, Kind: KindIssue, Status: StatusFailed,
 		StartedAt: start, UpdatedAt: start, FinishedAt: ptr(time.Date(2026, 12, 25, 1, 0, 0, 0, zone))}
 
-	sum := SummarizeTasks(ReduceCycles([]RunSummary{run, merged, other}, nil), 0)
+	sum := SummarizeTasks(ReduceCycles([]RunSummary{run, merged, other}, nil, t0), 0)
 	want := []DayTasks{
 		{Day: "2026-12-24", Tasks: TaskCounts{Total: 2, Succeeded: 1, Failed: 1}},
 	}
@@ -218,7 +218,7 @@ func TestSummarizeTasksUsesLatestEffectiveUTCDate(t *testing.T) {
 	}
 
 	merged.Delivery.At = time.Date(2026, 12, 25, 3, 0, 0, 0, zone)
-	sum = SummarizeTasks(ReduceCycles([]RunSummary{run, merged, other}, nil), 0)
+	sum = SummarizeTasks(ReduceCycles([]RunSummary{run, merged, other}, nil, t0), 0)
 	want = []DayTasks{
 		{Day: "2026-12-24", Tasks: TaskCounts{Total: 1, Failed: 1}},
 		{Day: "2026-12-25", Tasks: TaskCounts{Total: 1, Succeeded: 1}},
@@ -241,7 +241,7 @@ func TestSummarizeTasksLimitsHistoryAfterCounting(t *testing.T) {
 	tie := finishedRun("g", "cycle-0", 1, 4*time.Hour, StatusFailed, "failed")
 	runs = append(runs, active, tie)
 
-	sum := SummarizeTasks(ReduceCycles(runs, nil), 3)
+	sum := SummarizeTasks(ReduceCycles(runs, nil, t0), 3)
 	if sum.Counts.Total != 7 || sum.Counts.Failed != 6 || sum.Counts.Running != 1 {
 		t.Errorf("counts = %+v, want every cycle before limits", sum.Counts)
 	}
@@ -255,7 +255,7 @@ func TestSummarizeTasksLimitsHistoryAfterCounting(t *testing.T) {
 }
 
 func TestCloneTaskSummaryIsIndependent(t *testing.T) {
-	orig := SummarizeTasks(ReduceCycles([]RunSummary{finishedRun("a", "c", 1, 0, StatusFailed, "failed")}, nil), 0)
+	orig := SummarizeTasks(ReduceCycles([]RunSummary{finishedRun("a", "c", 1, 0, StatusFailed, "failed")}, nil, t0), 0)
 	cp := cloneTaskSummary(orig)
 	cp.History[0].RunIDs[0] = "mutated"
 	cp.ByDay[0].Day = "mutated"

@@ -67,8 +67,25 @@ type CycleOutcome struct {
 	Executions      int          `json:"executions"`
 	Occurrences     int          `json:"occurrences"`
 	Usage           Usage        `json:"usage"`
+	Unattributed    Usage        `json:"unattributed"`
+	PRs             []PRUsage    `json:"prs"`
+	Timing          TaskTiming   `json:"timing"`
 
-	prChecked bool
+	prChecked  bool
+	measuredAt time.Time
+}
+
+func cloneCycleOutcome(c CycleOutcome) CycleOutcome {
+	c.RunIDs = slices.Clone(c.RunIDs)
+	if c.PRs != nil {
+		prs := make([]PRUsage, len(c.PRs))
+		for i, p := range c.PRs {
+			p.ResolvedAt = clonePtr(p.ResolvedAt)
+			prs[i] = p
+		}
+		c.PRs = prs
+	}
+	return c
 }
 
 type UnresolvedDelivery struct {
@@ -100,30 +117,53 @@ type DayTasks struct {
 }
 
 type TaskSummary struct {
-	Counts  TaskCounts     `json:"counts"`
-	ByDay   []DayTasks     `json:"by_day"`
-	History []CycleOutcome `json:"history"`
+	Counts       TaskCounts     `json:"counts"`
+	ByDay        []DayTasks     `json:"by_day"`
+	Usage        Usage          `json:"usage"`
+	Attributed   Usage          `json:"attributed"`
+	Unattributed Usage          `json:"unattributed"`
+	Active       []CycleOutcome `json:"active"`
+	History      []CycleOutcome `json:"history"`
 }
 
 func cloneTaskSummary(s TaskSummary) TaskSummary {
 	s.ByDay = slices.Clone(s.ByDay)
-	if s.History != nil {
-		history := make([]CycleOutcome, len(s.History))
-		for i, c := range s.History {
-			c.RunIDs = slices.Clone(c.RunIDs)
-			history[i] = c
-		}
-		s.History = history
-	}
+	s.Active = cloneCycleOutcomes(s.Active)
+	s.History = cloneCycleOutcomes(s.History)
 	return s
 }
 
+func cloneCycleOutcomes(in []CycleOutcome) []CycleOutcome {
+	if in == nil {
+		return nil
+	}
+	out := make([]CycleOutcome, len(in))
+	for i, c := range in {
+		out[i] = cloneCycleOutcome(c)
+	}
+	return out
+}
+
+func (s *TaskSummary) advance(now time.Time) {
+	for i := range s.Active {
+		s.Active[i].advance(now)
+	}
+	for i := range s.History {
+		s.History[i].advance(now)
+	}
+}
+
 func SummarizeTasks(outcomes []CycleOutcome, historyLimit int) TaskSummary {
-	sum := TaskSummary{ByDay: []DayTasks{}, History: []CycleOutcome{}}
+	sum := TaskSummary{ByDay: []DayTasks{}, Active: []CycleOutcome{}, History: []CycleOutcome{}}
 	days := map[string]*DayTasks{}
 	for i := range outcomes {
 		c := &outcomes[i]
 		sum.Counts.add(c.Status)
+		sum.Usage.merge(c.Usage)
+		sum.Unattributed.merge(c.Unattributed)
+		for _, p := range c.PRs {
+			sum.Attributed.merge(p.Usage)
+		}
 		k := c.EffectiveAt.UTC().Format(DayLayout)
 		d := days[k]
 		if d == nil {
@@ -131,10 +171,19 @@ func SummarizeTasks(outcomes []CycleOutcome, historyLimit int) TaskSummary {
 			days[k] = d
 		}
 		d.Tasks.add(c.Status)
-		if !c.active() {
-			sum.History = append(sum.History, *c)
+		if c.active() {
+			sum.Active = append(sum.Active, cloneCycleOutcome(*c))
+		} else {
+			sum.History = append(sum.History, cloneCycleOutcome(*c))
 		}
 	}
+	sort.SliceStable(sum.Active, func(i, j int) bool {
+		a, b := &sum.Active[i], &sum.Active[j]
+		if !a.StartedAt.Equal(b.StartedAt) {
+			return a.StartedAt.Before(b.StartedAt)
+		}
+		return a.CycleID < b.CycleID
+	})
 	for _, d := range days {
 		sum.ByDay = append(sum.ByDay, *d)
 	}
@@ -152,7 +201,7 @@ func SummarizeTasks(outcomes []CycleOutcome, historyLimit int) TaskSummary {
 	return sum
 }
 
-func ReduceCycles(runs []RunSummary, cycleOf func(runID string) string) []CycleOutcome {
+func ReduceCycles(runs []RunSummary, cycleOf func(runID string) string, now time.Time) []CycleOutcome {
 	latest := latestRuns(runs)
 	groups := map[string][]*RunSummary{}
 	inferred := map[string]bool{}
@@ -165,7 +214,7 @@ func ReduceCycles(runs []RunSummary, cycleOf func(runID string) string) []CycleO
 	}
 	out := make([]CycleOutcome, 0, len(groups))
 	for id, members := range groups {
-		c := reduceCycle(id, members)
+		c := reduceCycle(id, members, now)
 		c.Inferred = c.Inferred || inferred[id]
 		out = append(out, c)
 	}
@@ -229,38 +278,43 @@ func orderCycleRuns(runs []*RunSummary) {
 	})
 }
 
-func reduceCycle(id string, runs []*RunSummary) CycleOutcome {
+func reduceCycle(id string, runs []*RunSummary, now time.Time) CycleOutcome {
 	orderCycleRuns(runs)
 	c := CycleOutcome{CycleID: id, Status: TaskUnknown, RunIDs: make([]string, 0, len(runs))}
 	var evidence *DeliveryEvidence
 	legacyEvidence := false
 	executions := map[string]bool{}
 	occurrences := map[string]bool{}
+	ledger := newSpendLedger()
 	for _, r := range runs {
 		c.RunIDs = append(c.RunIDs, r.RunID)
 		c.Runs.add(r.Status)
 		c.describe(r)
+		ledger.addRun(r)
 		ev, legacy := runDelivery(r)
 		if preferred := preferDelivery(evidence, ev); preferred != evidence {
 			evidence, legacyEvidence = preferred, legacy
 		}
 		for i := range r.Steps {
 			st := &r.Steps[i]
-			key := st.ExecutionID
-			if key == "" {
-				key = executionID(r.RunID, i, *st)
-			}
+			key := executionKey(r.RunID, i, st)
 			if executions[key] {
 				continue
 			}
 			executions[key] = true
-			c.Usage.add(st)
+			ledger.addStep(r, st)
 			if st.OccurrenceID != "" {
 				occurrences[st.OccurrenceID] = true
 			}
 		}
 	}
 	c.Executions, c.Occurrences = len(executions), len(occurrences)
+	c.settle(runs, evidence, legacyEvidence)
+	c.measure(runs, ledger, now)
+	return c
+}
+
+func (c *CycleOutcome) settle(runs []*RunSummary, evidence *DeliveryEvidence, legacyEvidence bool) {
 	last := runs[len(runs)-1]
 	var closure *DeliveryEvidence
 	if bound := boundRun(runs); bound != nil && bound.PRClosure.closedPR(bound.PRURL) {
@@ -275,15 +329,14 @@ func reduceCycle(id string, runs []*RunSummary) CycleOutcome {
 		if evidence.PRURL != "" {
 			c.PRURL = evidence.PRURL
 		}
-		return c
+		return
 	}
 	if closure != nil && !closure.At.Before(last.StartedAt) {
 		c.Status, c.Reason, c.EffectiveAt = TaskFailed, DeliveryClosed, closure.At.UTC()
-		return c
+		return
 	}
 	c.Status = physicalTaskStatus(last)
 	c.EffectiveAt = effectiveRunTime(last)
-	return c
 }
 
 func (c *CycleOutcome) describe(r *RunSummary) {

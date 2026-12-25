@@ -31,6 +31,19 @@ func (m *Metric[T]) add(v *T) {
 	m.Total = &sum
 }
 
+func (m *Metric[T]) merge(o Metric[T]) {
+	m.Eligible += o.Eligible
+	m.Measured += o.Measured
+	if o.Total == nil {
+		return
+	}
+	sum := *o.Total
+	if m.Total != nil {
+		sum += *m.Total
+	}
+	m.Total = &sum
+}
+
 type Usage struct {
 	Steps            int             `json:"steps"`
 	DurationMS       int64           `json:"duration_ms"`
@@ -59,6 +72,20 @@ func (u *Usage) add(st *Step) {
 	u.CacheWriteTokens.add(validCount(cacheWrite))
 	u.ReasoningTokens.add(validCount(reasoning))
 	u.CostUSD.add(validCost(st.CostUSD))
+}
+
+func (u *Usage) merge(o Usage) {
+	u.Steps += o.Steps
+	u.DurationMS += o.DurationMS
+	if u.Steps > 0 {
+		u.AvgDurationMS = u.DurationMS / int64(u.Steps)
+	}
+	u.InputTokens.merge(o.InputTokens)
+	u.OutputTokens.merge(o.OutputTokens)
+	u.CacheReadTokens.merge(o.CacheReadTokens)
+	u.CacheWriteTokens.merge(o.CacheWriteTokens)
+	u.ReasoningTokens.merge(o.ReasoningTokens)
+	u.CostUSD.merge(o.CostUSD)
 }
 
 func (st *Step) detailCounts() (cacheRead, cacheWrite, reasoning *int64) {
@@ -178,8 +205,14 @@ func Aggregate(runs []RunSummary) Aggregates {
 		}
 		agg.Runs.add(r.Status)
 		day(r.StartedAt).Runs.add(r.Status)
+		executions := make(map[string]bool, len(r.Steps))
 		for j := range r.Steps {
 			st := &r.Steps[j]
+			key := executionKey(r.RunID, j, st)
+			if executions[key] {
+				continue
+			}
+			executions[key] = true
 			agg.Usage.add(st)
 			day(stepTime(r, st)).Usage.add(st)
 			getUsage(providers, st.Provider).add(st)
