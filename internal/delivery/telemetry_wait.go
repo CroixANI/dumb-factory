@@ -33,7 +33,7 @@ func (tr *runTrace) waitMerge() func(outcome string) {
 	}
 	if tr.mergeWait == nil {
 		wait := tr.beginMergeWaitLocked(tr.t.w.Now())
-		tr.setStage(store.StageWaitingMerge, store.Event{StageID: stageIDMergeWait, WorkerID: workerHost, Attempt: wait.attempt})
+		tr.setStage(store.StageWaitingMerge, store.Event{StageID: stageIDMergeWait, WorkerID: workerHost, Attempt: wait.attempt}, "")
 	}
 	wait := tr.mergeWait
 	return func(outcome string) {
@@ -79,11 +79,17 @@ func (tr *runTrace) releaseSlot() {
 	}
 	now := tr.t.w.Now()
 	tr.endMergeWaitLocked(now, "released")
+	tr.transitionLocked(now, store.StageTransition{Stage: store.StageWaitingMerge, StageID: stageIDMergeWait,
+		Attempt: tr.sum.NextAttempt(stageIDMergeWait), Reason: store.ReasonReady})
 	tr.recordSlotLocked(now, 0, store.StageWaitingMerge, store.EventSlotReleased)
 	tr.beginMergeWaitLocked(now)
 }
 
 func (tr *runTrace) assignRepairSlot(slot int) {
+	tr.assignRepairSlotFor(slot, "")
+}
+
+func (tr *runTrace) assignRepairSlotFor(slot int, reason string) {
 	if tr == nil || slot <= 0 {
 		return
 	}
@@ -94,6 +100,7 @@ func (tr *runTrace) assignRepairSlot(slot int) {
 	}
 	now := tr.t.w.Now()
 	tr.endMergeWaitLocked(now, "repair")
+	tr.transitionLocked(now, store.StageTransition{Stage: store.StageFixing, Reason: reason})
 	tr.recordSlotLocked(now, slot, store.StageFixing, store.EventRepairAssigned)
 }
 
@@ -123,9 +130,9 @@ func (t *Telemetry) beginRecovered(claim github.PRIssueClaim) *runTrace {
 	return tr
 }
 
-func (tr *runTrace) repairStarted(slot int, prURL, head string) {
+func (tr *runTrace) repairStarted(slot int, prURL, head, reason string) {
 	tr.milestone(store.MilestoneRepairStarted, prURL, head)
-	tr.assignRepairSlot(slot)
+	tr.assignRepairSlotFor(slot, reason)
 }
 
 func (tr *runTrace) readyAgain(prURL, head string) {

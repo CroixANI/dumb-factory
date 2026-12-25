@@ -7,6 +7,7 @@ import (
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/readypr"
+	"dumb-factory/internal/store"
 )
 
 type ReadyRepairFunc func(context.Context, int, *PendingReadyPR, readypr.Repair) readypr.Outcome
@@ -27,6 +28,9 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 	if o.terminal == PRMerged {
 		p.trace.observeMerge(o.snapshot)
 	}
+	if o.terminal == "" {
+		p.trace.observeCI(o.snapshot, o.ci)
+	}
 	switch {
 	case o.conflict:
 		result.Repair = readypr.Repair{Head: o.snapshot.HeadSHA, Conflict: true}
@@ -38,7 +42,7 @@ func (p *PendingReadyPR) Observe(ctx context.Context) readypr.Observation {
 }
 
 func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.Repair) readypr.Outcome {
-	p.trace.repairStarted(slot, p.observer.pr.url, request.Head)
+	p.trace.repairStarted(slot, p.observer.pr.url, request.Head, repairReason(request))
 	outcome := p.repair(ctx, slot, p, request)
 	if outcome == "" {
 		p.observer.conflictHead = ""
@@ -48,6 +52,16 @@ func (p *PendingReadyPR) Repair(ctx context.Context, slot int, request readypr.R
 		p.trace.readyAgain(p.observer.pr.url, p.observer.state.currentHead())
 	}
 	return outcome
+}
+
+func repairReason(request readypr.Repair) string {
+	switch {
+	case request.Conflict:
+		return store.RetryCauseConflict
+	case request.Failed != nil:
+		return store.ReasonCIFailure
+	}
+	return ""
 }
 
 func (p *PendingReadyPR) Finish(outcome readypr.Outcome) {

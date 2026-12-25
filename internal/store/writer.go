@@ -288,6 +288,9 @@ func (w *Writer) Begin(r RunSummary) (RunSummary, error) {
 	r.RunID = id
 	r.IssueTitle = boundIssueTitle(r.IssueTitle)
 	r = w.st.normalized(cloneSummary(r))
+	if len(r.StageTransitions) == 0 {
+		r.RecordTransition(StageTransition{Time: r.StartedAt, Stage: r.Stage, Outcome: r.Status})
+	}
 	var ev *Event
 	if r.Stage != "" {
 		ev = &Event{Time: now, Type: EventStage, Stage: r.Stage, Status: r.Status, BlueprintID: r.BlueprintID}
@@ -338,6 +341,11 @@ func (w *Writer) Update(r RunSummary, ev *Event) bool {
 			m := *e.Milestone
 			m.Time = m.Time.UTC()
 			e.Milestone = &m
+		}
+		if e.CI != nil {
+			ci := *e.CI
+			ci.Time = ci.Time.UTC()
+			e.CI = &ci
 		}
 		e.Delivery = cloneDelivery(e.Delivery)
 		if e.Time.IsZero() {
@@ -706,6 +714,7 @@ func (w *Writer) identify(prev, next *RunSummary, ev *Event) {
 	assignStepIdentities(next)
 	assignStepRetryCauses(next)
 	assignActiveIdentity(next)
+	assignTransitionOccurrences(next)
 	if ev != nil {
 		stepIdentityFor(next, ev.Step)
 	}
@@ -1003,6 +1012,8 @@ func cloneSummary(r RunSummary) RunSummary {
 	r.SlotTransitions = slices.Clone(r.SlotTransitions)
 	r.ArchiveChanges = slices.Clone(r.ArchiveChanges)
 	r.DeliveryMilestones = slices.Clone(r.DeliveryMilestones)
+	r.StageTransitions = slices.Clone(r.StageTransitions)
+	r.CIObservations = slices.Clone(r.CIObservations)
 	r.FinishedAt = clonePtr(r.FinishedAt)
 	r.Delivery = clonePtr(r.Delivery)
 	r.PRClosure = clonePtr(r.PRClosure)

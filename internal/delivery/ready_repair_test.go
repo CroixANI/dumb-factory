@@ -306,9 +306,9 @@ func TestReadyCIRerunRevalidatesAttemptAndReservesAcrossSlots(t *testing.T) {
 			t.Fatalf("outcome %s, reruns %d, state %+v", got, posts, state)
 		}
 	}
-	f.pending.observer.failedRun = func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
+	f.pending.observer.ciStatus = failedRunStatus(func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error) {
 		return req.Failed, nil
-	}
+	})
 	if o := f.pending.Observe(context.Background()); o.Repair.Failed != nil || o.After <= 0 {
 		t.Fatalf("immediately reclaimed slot for same attempt: %+v", o)
 	}

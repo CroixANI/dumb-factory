@@ -57,6 +57,9 @@ func (s *Store) interrupt(r RunSummary, now time.Time, rec *Recovery) RunSummary
 		r.FailureCause, r.FailureStage = FailureAttribution(&r, StatusInterrupted)
 	}
 	r.Status = StatusInterrupted
+	if len(r.StageTransitions) > 0 {
+		r.RecordTransition(StageTransition{Time: now, Stage: r.Stage, Outcome: StatusInterrupted, Reason: RetryCauseInterruption})
+	}
 	r.UpdatedAt = now
 	r.Revision = nextRevision(r.Revision, 0)
 	rec.Interrupted = append(rec.Interrupted, r.RunID)

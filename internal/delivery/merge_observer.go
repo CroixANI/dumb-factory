@@ -133,7 +133,7 @@ func (m *mergeObserver) matchesLiveSource(snap github.PRSnapshot) bool {
 type readyPRObserver struct {
 	mergeObserver
 	pr           publishedPR
-	failedRun    func(context.Context, string, github.PRSnapshot) (*github.FailedRunAttempt, error)
+	ciStatus     func(context.Context, string, github.PRSnapshot) (github.CIStatus, error)
 	conflictHead string
 }
 
@@ -142,6 +142,7 @@ type readyPRObservation struct {
 	terminal PROutcome
 	conflict bool
 	failed   *github.FailedRunAttempt
+	ci       github.CIStatus
 	after    time.Duration
 	err      error
 }
@@ -152,7 +153,7 @@ func newReadyPRObserver(pr publishedPR, state *prRepairState, poll time.Duration
 			repo: pr.repo, prURL: pr.url, branch: pr.branch, poll: poll, state: state,
 			snapshot: client.FetchPRSnapshot, validateSnapshot: pr.verifyIdentity,
 		},
-		pr: pr, failedRun: client.FailedRun,
+		pr: pr, ciStatus: client.CIStatus,
 	}
 }
 
@@ -182,7 +183,8 @@ func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
 			result.conflict = strings.EqualFold(previousConflict, snap.HeadSHA)
 			m.conflictHead = snap.HeadSHA
 		}
-		result.failed, result.err = m.failedRun(ctx, m.repo, snap)
+		result.ci, result.err = m.ciStatus(ctx, m.repo, snap)
+		result.failed = result.ci.Failed
 		if ctx.Err() != nil {
 			return readyPRObservation{terminal: PRCanceled}
 		}

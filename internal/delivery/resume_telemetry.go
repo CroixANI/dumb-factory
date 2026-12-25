@@ -97,6 +97,7 @@ func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, 
 			return
 		}
 		tr.sum.Stage = store.StageWaitingMerge
+		tr.transitionLocked(tr.t.w.Now(), store.StageTransition{Stage: store.StageWaitingMerge, Reason: store.ReasonReady})
 		ev.Stage, ev.Status, ev.BlueprintID = tr.sum.Stage, tr.sum.Status, tr.blueprint
 		tr.send(&ev)
 	case "canceled":

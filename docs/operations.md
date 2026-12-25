@@ -278,7 +278,7 @@ The running factory accepts local resume requests through `resume-mailbox/` next
 
 ## Dashboard
 
-The telemetry writer renders one self-contained dashboard from the same snapshots. It shows active slots with stage and progress, recent runs with PR links and transcript paths, cost, token and duration cards with metric coverage, provider quota pauses and release outcomes. HTML, CSS and JavaScript are embedded in the binary. The dashboard needs no network access, CDN or build step.
+The telemetry writer renders one self-contained dashboard from the same snapshots. It shows provider quota pauses, active slots with stage and progress, task and physical run count cards, open tasks, task history grouped by task with expandable runs and steps, usage by provider, model and role, and release outcomes. Every usage value shows its coverage. HTML, CSS and JavaScript are embedded in the binary. The dashboard needs no network access, CDN or build step.
 
 | View | How to get it | Content |
 |---|---|---|
@@ -294,3 +294,31 @@ The telemetry writer renders one self-contained dashboard from the same snapshot
 - **Private output.** Both views escape their text. They show the path of each transcript, never its content. They show no prompts and no raw harness output.
 - **Failures never stop work.** If the factory cannot write `dashboard.html` or cannot bind the `--ui` address (for example, the address is in use), it logs one warning per failure streak (an error for the bind failure) and keeps processing issues. Telemetry history is not affected. If telemetry is disabled, the factory ignores `--ui` and logs a warning.
 - **Shutdown.** On `SIGINT`, `SIGTERM` or the end of a `--once` batch, the workers stop first. Then the live server stops (in-flight requests get 5 seconds), the writer drains and writes the final snapshot and `dashboard.html`, and the factory removes the runtime directory and releases the lock.
+
+### Dashboard metrics
+
+The offline file, the live page and the `tasks` object of `GET /api/status` read the same snapshot. A saved file and the live page of the same revision therefore show the same tasks and totals. The API keeps its run fields (`active`, `waiting`, `recent` and `aggregates`) next to `tasks`.
+
+| Term | Definition |
+|---|---|
+| Task | One cycle of work on an issue or on a milestone archive, keyed by `cycle_id`. Retries, resumed runs, review rounds, fixes, conflict repairs and the merge wait of the same work belong to one task. New work starts a new task, for example a fresh archive run for changes that remain after a merge. |
+| Task outcome | `succeeded` requires verified delivery: a merged PR (`reason` `merged`) or, for an archive, revalidated no-work evidence (`no_work`). `failed` with `reason` `closed` means the PR was closed without a merge. Otherwise the outcome follows the latest run: `running`, `waiting` (a Ready PR monitored after its slot was released), `failed`, `escalated`, `interrupted` or `unknown`. |
+| Task counts | The **Tasks** card and `tasks.counts` count each task once. `tasks.by_day` counts it on the UTC day of its latest effective update. Usage stays on the days of its executions. |
+| Physical runs | One run summary (`run.json`) per attempt. The **Physical runs** card and `aggregates.runs` count runs. A task row shows `N runs` only when the task has more than one. |
+| History | Finished tasks, newest effective update first. Runs are grouped into tasks before the history limit (50 by default) applies, so one task with many retries uses one row. `recent` in the API stays a list of physical runs with the same limit. |
+| Executions | Distinct harness invocations of a task, including an active one. A retry or the first call after a quota pause is a new execution. |
+| Logical steps | Distinct occurrences: one stage and round of the task. A retry or resume within the same occurrence adds none. A new review round, fix or conflict repair adds one. |
+| Failure | The cause and stage at which a failed or interrupted run stopped. A run that fails before any harness step, for example while preparing the worktree, records `preparation` and has no steps. |
+| Retry cause | Why a run or step repeated earlier work: `preparation`, `worker_failure`, `quota`, `review_feedback`, `conflict`, `interruption`, `manual_retry` or `unknown`, with the stage where the previous attempt stopped. The task row lists each cause once with its count. A planned review round is not a retry. |
+| Elapsed | Wall-clock time from the start of the first run to the latest effective update. Open work counts to the snapshot time and reads `so far`. |
+| Worker time | Sum of coder and reviewer step durations. Overlapping work is summed, so worker time can exceed elapsed time. |
+| Host time | Sum of host step durations, such as the merge wait. |
+| Quota pauses | Union of the provider quota waits recorded before steps. Overlapping waits count once. |
+| Elapsed Ready wait | Wall-clock time from Ready to merge, closure, the start of a repair or the next run, excluding intervals in which a worker ran. CI and human review may overlap it, so it is never attributed to either. `(still waiting)` marks an interval open at the snapshot time. |
+| Merge state | `confirmed merged` from verified merge evidence or PR reconciliation. `merge inferred` from a legacy summary that reports a merge. `closed without merge`. `merge not confirmed` while the PR is unresolved. |
+| Usage | Steps, cost, and input, output, cache read, cache write and reasoning tokens summed over a task's executions. A step belongs to the PR of its run. When a run names several PRs, the step belongs to the PR the run was delivering when the step started. Other steps, such as work before any PR exists, stay **Unattributed**. The **Task usage** table splits all tasks the same way. |
+
+- **Coverage.** Each usage value shows `measured/eligible`. Coder and reviewer executions are eligible. Host steps never are. Each counter has its own coverage, so cost can be complete while reasoning tokens are partial. A value measured on every eligible execution is complete. A value measured on some is `partial` and sums only the measured executions. A value measured on none reads `unknown`. A measured `0` is a real zero and differs from `unknown`. Reported subsets, such as cache reads within input tokens, are never added to their totals.
+- **Counters by provider.** Cache read, cache write and reasoning counters come only from providers that report them. ACP thought tokens count as reasoning. Context occupancy is not usage. A resumed turn that updates the same execution replaces its counters, so a cumulative report is not counted twice.
+- **Legacy records.** Summaries written before cycle identities have no `cycle_id`. The writer infers a task from a bound PR first, and from the branch or title only when the match is unambiguous. Otherwise each such run is a task of its own. Inferred tasks show `inferred`. Steps without occurrence identities are not grouped into logical steps. Older summaries have no retry causes, delivery milestones, cache, reasoning or Ready timestamps. Those values stay unknown or are left out, and the factory never infers times or causes from summary text. A legacy merge counts as `merge inferred` until reconciliation confirms it. Projections are rebuilt from valid summaries without rewriting old files. An older build that rewrites a summary can drop the new optional fields.
+- **Example.** A milestone archive that fails 26 times while preparing the worktree and then merges its PR is one succeeded task with `27 runs`, retry cause `preparation at preparing_worktree ×26`, one execution and a confirmed merge. The **Physical runs** card shows 27 runs with 26 failed. Before the success, the same task is failed with `26 runs`.

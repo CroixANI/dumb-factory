@@ -25,7 +25,7 @@ const ciUnsafe escalationReason = "CI recovery could not safely continue"
 type ciHandler func(context.Context, github.PRSnapshot, *prRepairState) (conflictAction, error)
 
 func (p publishedRepair) checkCI(ctx context.Context, s github.PRSnapshot, state *prRepairState) (conflictAction, error) {
-	f, err := github.NewClient(nil).FailedCI(ctx, p.repo, s)
+	f, err := observeFailedCI(ctx, github.NewClient(nil), p.repo, s)
 	if err != nil || f == nil {
 		return conflictAction{}, err
 	}

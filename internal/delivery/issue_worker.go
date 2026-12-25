@@ -350,7 +350,7 @@ func (w *issueWorker) newMonitor(issue *github.Issue, workflowPrompt, dir, branc
 			if repairer.publication().admit(s, repairer.expectedHead) != nil {
 				return conflictAction{}, nil
 			}
-			f, err := github.NewClient(nil).FailedCI(ctx, repo, s)
+			f, err := observeFailedCI(ctx, github.NewClient(nil), repo, s)
 			if err != nil || f == nil {
 				return conflictAction{}, err
 			}

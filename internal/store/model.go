@@ -55,6 +55,7 @@ const (
 	EventResumeOutcome  = "resume_outcome"
 	EventMilestone      = "delivery_milestone"
 	EventDelivery       = "delivery"
+	EventCI             = "ci_observation"
 )
 
 const WorkerHost = "host"
@@ -157,6 +158,9 @@ type RunSummary struct {
 	RetryStage         Stage               `json:"retry_stage,omitempty"`
 	DeliveryMilestones []DeliveryMilestone `json:"delivery_milestones,omitempty"`
 
+	StageTransitions []StageTransition `json:"stage_transitions,omitempty"`
+	CIObservations   []CIObservation   `json:"ci_observations,omitempty"`
+
 	Delivery  *DeliveryEvidence `json:"delivery,omitempty"`
 	PRClosure *DeliveryEvidence `json:"pr_closure,omitempty"`
 }
@@ -230,6 +234,7 @@ type Event struct {
 	Delivery    *DeliveryEvidence `json:"delivery,omitempty"`
 
 	Milestone *DeliveryMilestone `json:"milestone,omitempty"`
+	CI        *CIObservation     `json:"ci,omitempty"`
 }
 
 type ResumeEvent struct {

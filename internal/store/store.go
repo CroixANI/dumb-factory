@@ -209,6 +209,22 @@ func (*Store) normalized(r RunSummary) RunSummary {
 		}
 		r.DeliveryMilestones = milestones
 	}
+	if r.StageTransitions != nil {
+		transitions := make([]StageTransition, len(r.StageTransitions))
+		for i, t := range r.StageTransitions {
+			t.Time = t.Time.UTC()
+			transitions[i] = t
+		}
+		r.StageTransitions = transitions
+	}
+	if r.CIObservations != nil {
+		observations := make([]CIObservation, len(r.CIObservations))
+		for i, o := range r.CIObservations {
+			o.Time = o.Time.UTC()
+			observations[i] = o
+		}
+		r.CIObservations = observations
+	}
 	return r
 }
 
