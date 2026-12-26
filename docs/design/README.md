@@ -24,7 +24,7 @@ Interactive prototype of the redesign (dark and light, six demo states) and the 
 - Days are UTC and the page says so where it names a day.
 - Read-only: section and task navigation, tabs, filters, sorting, pages, the trend switch, expanding rows, the theme switch and copying only.
 - Pages fit screens from 360 CSS pixels wide. Up to 340 pixels they also drop explanations, zero counts of Today, the age of an availability check, and the provider and start of a finished task row. Expanded rows and task pages keep the task facts. States, warnings, coverage and `no data yet` always stay. Wide tables and stage rails scroll inside their own block, never the page.
-- Charts draw only measured per-day data. They have no axes or external libraries, keep the exact value next to each bar and mark partial coverage.
+- Charts draw only measured per-day data. They have no axes or external libraries, keep the value next to each bar and mark partial coverage.
 
 ## Theme
 
@@ -43,7 +43,7 @@ The token blocks come in a fixed order: `:root,[data-theme="dark"]` (the default
 
 - `blocks` renders `now-page`, `history-page`, `usage-page`, `task-pages` and `footer` inside `<main>`. The header and the connection banner sit outside it. The Live badge, the hidden Connection lost badge and banner, and `data-last-check` exist only in the live page; the offline file shows the Offline snapshot badge. The footer names the snapshot observation time, the last data change and telemetry health.
 - Status colour comes from a class, e.g. `class="chip is-{{.Status}}"`, always with a glyph and a word. No inline colours, no `style=` attributes and no `template.HTML`. Exact proportions use inline SVG with percentage attributes.
-- `{{template "no-data-yet"}}` is the only label for uncollected data (`.no-data-yet`). `compact.go` formats the short amounts on Now and in the trend: cost with two decimals (`<$0.01` for a smaller non-zero sum) and tokens like `186K` or `2.41M`. The history, the totals and the breakdown keep exact values.
+- `{{template "no-data-yet"}}` is the only label for uncollected data (`.no-data-yet`). `compact.go` formats short amounts. Token counts have three significant digits everywhere, such as `950`, `1.5K`, `26.5M` or `3.12B`, with the exact number in the `title` (`270,768,051`). Now and the trend show cost with two decimals (`<$0.01` for a smaller non-zero sum). The history, the totals and the breakdown keep the full cost. `/api/status` always has exact numbers.
 - Both views render the same blocks. The offline page has no timers or requests; only the live page adds countdowns (`.ticker[data-deadline]`). Both views show times in the browser's local time when scripts run (`localize.js`) and keep UTC days.
 
 ### Sections and addresses
@@ -79,7 +79,7 @@ The token blocks come in a fixed order: `:root,[data-theme="dark"]` (the default
 ### Usage
 
 - `#trend` covers the seven UTC days ending on the snapshot day. A `Cost` or `Tokens` switch (`data-trend-metric`, `aria-pressed`) shows one of two `data-trend-panel` charts: the seven-day total with coverage, and one SVG bar per day with the value above it. A day has `data-state` `nowork`, `nodata`, `unknown`, `partial` (hatched, `◐`) or `complete`. Tokens are input plus output.
-- `#usage` is the Breakdown: Provider, Provider / model and Role tabs (`data-usage-tab`, `data-usage-panel`), each a `ul.breakdown` with a cost bar (`fill-0`…`fill-20`), exact values and coverage per row. Unreported keys read `(unknown)`. Its `.period` says `all recorded history` until `aggregates.last_7_days` is filled, then names those days.
+- `#usage` is the Breakdown: Provider, Provider / model and Role tabs (`data-usage-tab`, `data-usage-panel`), each a `ul.breakdown` with a cost bar (`fill-0`…`fill-20`), values and coverage per row. Unreported keys read `(unknown)`. Its `.period` says `all recorded history` until `aggregates.last_7_days` is filled, then names those days.
 - `#summary` holds the All-time totals (physical runs, cost, input and output tokens, average step) and `#task-usage` the table of All tasks, Attributed to PRs and Unattributed. A metric reads `measured on M of N steps`, `partial,` in amber, `unknown` when no step reports it and `no data` without steps.
 
 ### Task pages

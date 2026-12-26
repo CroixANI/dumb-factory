@@ -107,7 +107,7 @@
 <td>{{template "value" .Usage.Reasoning}}</td>
 <td>{{if .Log}}<code>{{.Log}}</code>{{end}}</td>
 </tr>{{end}}
-{{define "value"}}<span class="{{.State}}">{{.Text}}</span>{{end}}
+{{define "value"}}<span class="{{.State}}"{{with .Exact}} title="{{.}}"{{end}}>{{.Text}}</span>{{end}}
 {{define "releases"}}<section id="releases" data-state="{{.Releases.State}}">
 <h3>Release outcomes</h3>
 {{with .Releases}}{{if eq .State "unavailable"}}<div class="banner release-notice" id="release-state"><strong>⚠ Release data unavailable</strong><span>GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</span></div>

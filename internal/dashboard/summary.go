@@ -7,6 +7,7 @@ const distributionShares = 20
 type statView struct {
 	Label    string
 	Value    string
+	Exact    string
 	State    string
 	Steps    int
 	Measured int
@@ -15,7 +16,7 @@ type statView struct {
 }
 
 func metricStat(label string, m metricView) statView {
-	s := statView{Label: label, Value: m.Text, Steps: m.Eligible, Measured: m.Measured, Coverage: true, Partial: m.State == "partial"}
+	s := statView{Label: label, Value: m.Text, Exact: m.Exact, Steps: m.Eligible, Measured: m.Measured, Coverage: true, Partial: m.State == "partial"}
 	switch {
 	case m.Eligible == 0:
 		s.Value, s.State, s.Coverage = "no data", "nodata", false

@@ -78,6 +78,7 @@ func newTimePtr(t *time.Time) timeView {
 }
 
 type metricView struct {
+	Exact    string
 	Text     string
 	Coverage string
 	State    string
@@ -96,7 +97,7 @@ func costMetric(m store.Metric[float64]) metricView {
 func countMetric(m store.Metric[int64]) metricView {
 	v := coverage(m.Measured, m.Eligible)
 	if m.Total != nil {
-		v.Text = strconv.FormatInt(*m.Total, 10)
+		v.Text, v.Exact = compactCount(*m.Total), exactCount(*m.Total)
 	}
 	return v
 }
