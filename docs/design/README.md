@@ -1,15 +1,15 @@
 # Dashboard design system: Factory Panel
 
-Design reference for the dumb-factory dashboard (`internal/dashboard`). The binary embeds the tokens and component classes from `internal/dashboard/factory-panel.css`, which must equal `factory-panel.css` here without the `.demo-bar` rule. A test checks that the two files match. Change both together. Styles for blocks that are not restyled yet live in `internal/dashboard/dashboard.css` and use only these tokens.
+Design reference for the dumb-factory dashboard (`internal/dashboard`). The live page and the offline report both use Factory Panel. The binary embeds the tokens and component classes from `internal/dashboard/factory-panel.css`, which must equal `factory-panel.css` here without the `.demo-bar` rule. A test checks that the two files match. Change both together. Block layout rules, such as the slot grid, history rows, task pages and narrow-screen wrapping, live in `internal/dashboard/dashboard.css` and use only these tokens.
 
 ## Contents
 
 | File | What it is |
 | --- | --- |
 | `factory-panel.css` | Tokens (dark and light themes) and component classes. No dependencies, system fonts only. |
-| `components.html` | Static component library, with `factory-panel.css` inlined. Open it from disk: CSS is inlined, no network requests. Every component has a live example and copyable HTML. |
+| `components.html` | Static component library, with `factory-panel.css` inlined. Open it from disk: CSS is inlined, no network requests. Every component of the shipped dashboard has a live example and copyable HTML, including the stage rail, waiting PRs, release outcomes and the task page. |
 
-Interactive prototype of the redesigned dashboard (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic
+Interactive prototype of the redesign (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic. The prototype predates the stage rail, waiting PRs, release outcomes and task pages and is not normative. Where it differs, this README, `components.html` and the rendered templates describe the shipped dashboard.
 
 ## Principles
 
@@ -17,13 +17,14 @@ Interactive prototype of the redesigned dashboard (dark and light, six demo stat
 - Monospace for anything a machine wrote: IDs, paths, numbers. System sans for prose.
 - Colour only marks state, and every state also has a glyph and a word (`✓ succeeded`, `‖ waiting`).
 - A metric always shows its coverage: `$4.87 · measured on 12 of 18 steps`. `unknown` is italic and muted and is never shown as `$0.00`. Empty history says `no data`.
-- First screen: header, provider pause, active slots, summary. History and usage below.
-- Read-only: local filters, sorting, expanding rows and copying only.
+- First screen: header, provider pause, active slots, waiting PRs, summary. Open tasks, history, release outcomes and usage below.
+- Read-only: local filters, sorting, usage tabs, expanding rows, task page navigation and copying only.
+- Pages fit screens from 360 CSS pixels wide. Wide tables and stage rails scroll inside their own block, never the page.
 - No trend charts until telemetry has time series.
 
 ## Theme
 
-The theme follows `prefers-color-scheme`. Set `data-theme="dark"` or `data-theme="light"` on `<html>` to force one.
+The theme follows `prefers-color-scheme`. Set `data-theme="dark"` or `data-theme="light"` on `<html>` to force one. The rendered pages never set `data-theme` and have no theme switch. The token blocks come in a fixed order: `:root,[data-theme="dark"]` (the default), `[data-theme="light"]`, then `@media (prefers-color-scheme:light){:root:not([data-theme="dark"])}` with the same values as the forced light theme. Every colour outside these blocks is a token reference.
 
 ## Template integration
 
@@ -42,6 +43,17 @@ The theme follows `prefers-color-scheme`. Set `data-theme="dark"` or `data-theme
 - Task pages: `#task-view` follows the snapshot paragraph and holds the `#task-back` link, one hidden `article.task-page` per retained cycle (`data-task-page="<cycle_id>"`, `data-key="page:<cycle_id>"`, active, waiting and the shown history, deduplicated in Go) and the `#task-missing` notice. Busy slot cards, waiting PRs, open task details and history rows carry a `.task-link` to `#task=<cycle_id>` with `data-task-link` naming its origin (`slot:<n>:<cycle_id>`, `waiting:<cycle_id>`, `task:<cycle_id>`, `history:<cycle_id>`). The shared `task.js` runs in both views: it reads the fragment, shows the matching page, sets `data-view="task"` on `<main>` so the other sections hide, and otherwise shows `#task-missing` with the requested cycle instead of the current slot occupant. Back returns through browser history when a link opened the page and clears the fragment otherwise, then restores the dashboard scroll position and focuses the originating link. A reload keeps the fragment, so the same task stays open.
 - Task page content: below the header list each page repeats the cycle's stage rail (`data-rail="page:<cycle_id>"`, revealed when the page opens) and four `.task-block` parts with `data-task-block`. `totals` is a `.stats.task-totals` grid: steps started with finished and active counts at snapshot time (`data-started`, `data-finished`, `data-active`), logical steps (unknown when older runs lack occurrence identity) with executions and runs, code or archive passes with the number of workflow loops, review rounds with change requests, cost and token tiles with coverage and a `data-pending` note for active steps, and worker, host, quota and Ready wait time. `workflow` lists the ordered transitions in a `.table-wrap` table; a requested fix, a conflict repair or another return to a stage before the furthest one reached (Prepare, then Code or Archive, PR, Review and Merge) carries `data-loop` and a `↻ loop` chip, while a retry of the same stage does not. The return to Review after a fix continues that loop and is not counted again. `reviews` holds one `article.review-card` per round (`data-review-round`, `data-outcome`) with an outcome chip that separates `↺ changes requested` from `✕ review failed`, the reviewer, the short head SHA, the verdict, finding totals by severity and affected files, review and fix executions with cost coverage, and the review and fix links. Comment bodies stay on GitHub. `timeline` is an `ol.timeline` of `li.timeline-entry` items (`data-execution`, `data-result`, `data-active` and `.is-active` for the running step) with the stage, attempt, round, a result chip decided in Go, run, worker, start, duration, cost and the local log path. Active steps label duration and cost as pending. Transcript contents are never embedded. Each part shows an `.empty` state without data. Narrow screens stack the totals and review cards in one column, and every list wraps inside its block.
 
+## Verification
+
+Go tests check the rendered markup and claim no visual verification. `internal/dashboard/full_snapshot_test.go` renders the offline report and the live page from one full snapshot: an occupied slot paused by its provider with two review rounds, free slots, a waiting PR, finished tasks with retries and an unmeasured cost, release versions with a recovery and unassigned attempts, three usage tabs and a task page per retained cycle. The tests check that:
+
+- Every block renders with data and no empty state, and both views produce identical slots, waiting PRs, summary, open tasks, history, release outcomes, usage, task pages and footer. Only the live page counts down to a provider retry; both show its absolute time.
+- Both pages are self-contained: one inline `<style>` and `<script>`, the embedded favicon as the only `<link>`, no external assets, fonts or `url(`, and remote links only to the repository on GitHub. The offline report has no timers or requests. The live page requests only `api/status` and `./`.
+- The inline styles equal the embedded assets and contain the three theme selectors in order, the page forces no theme, and every state class (`is-*`, `stage-*`, `fill-*`, `share-*`) has a rule.
+- Every status chip and rail stage carries a glyph and a word, unknown cost reads `unknown`, and every table and rail sits inside its own scroll container.
+
+The same checks reject deliberately broken pages, such as a remote stylesheet, an offline timer, a forced theme, an unstyled state class or a colour-only chip. Block-specific behaviour has its own tests next to each template. A maintainer checks rendering in both themes, at 360 pixels and on a wide screen, live behaviour and offline use in a browser before the release.
+
 ## Live update behaviour (contract unchanged)
 
 1. Poll `GET /api/status` every 5s.
@@ -59,7 +71,7 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 - Show coverage next to every usage value, including cache read, cache write and reasoning tokens, and keep `unknown` distinct from a measured zero.
 - Label the Ready interval as elapsed Ready wait. CI and review may overlap it, so never call it review time.
 
-## Data available to the redesign
+## Data behind the dashboard
 
 | Need | Source in `/api/status` |
 | --- | --- |
@@ -73,8 +85,8 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Waiting PR block | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) |
 | Stage rail | `rail` on slot cards, waiting PRs and every task: fixed `stages[]` (`key`, `state`, `count`), `active`, `last_stage`, `outcome`, `repair` and `ci` |
 | Task page | `tasks.*` keyed by `cycle_id`: `title`, `issue_url`, `branch`, `steps` (started, finished, active, code passes, review rounds, change requests), `transitions`, `review_rounds` and `attempts[].active` |
+| Freshness | `updated_at` (last material data change) and `generated_at` (snapshot time). The live page keeps its own last check time in the client. |
+| Releases | `releases` (`state`, `counts`, `versions`, `unassigned`, `coverage`) |
+| Provider pauses | `providers[]` (`status`, `reason_code`, `next_attempt`, `slots`, `cycles`) |
 
-Still proposed, not required by the design:
-
-- `data_changed_at` separate from `checked_at` in `/api/status`
-- Trend charts over the per-day aggregates
+Deferred: trend charts over the per-day aggregates.
