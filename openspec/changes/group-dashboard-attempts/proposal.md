@@ -14,6 +14,7 @@ One milestone archive took 26 failed runs and a successful retry. Counting each 
 - Report published and failed release versions separately from GitHub Actions attempts. Add a structured release workflow run name for future attribution and flag incomplete historical coverage.
 - Capture active work, provider availability, review history and observed workflow transitions before the redesign.
 - Support detailed slot cards and a stable task page with fixed built-in stage sequences in 0.0.10.
+- Move task history, 10 tasks per page, and release outcomes from the main screen to their own pages in both views.
 - Redesign the live dashboard and offline report with the Factory Panel design system, including light and dark themes, narrow layouts and view state that survives live updates.
 
 ## Capabilities

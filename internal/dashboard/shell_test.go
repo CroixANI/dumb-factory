@@ -176,7 +176,7 @@ func mapsEqual(a, b map[string]string) bool {
 func TestShellUsesOneTemplatePerBlock(t *testing.T) {
 	for _, name := range []string{
 		"header", "mode", "connection", "blocks", "footer",
-		"snapshot", "providers", "slots", "waiting", "summary", "open-tasks", "history", "releases", "usage",
+		"snapshot", "page-links", "task-pages", "history", "releases", "providers", "slots", "waiting", "summary", "open-tasks", "usage",
 	} {
 		if pageTemplate.Lookup(name) == nil {
 			t.Errorf("missing block template %q", name)
@@ -190,8 +190,9 @@ func TestShellBlockOrder(t *testing.T) {
 	for mode, page := range pages {
 		order := []string{
 			`<header class="fp-header">`, `<main id="view" class="blocks">`, `id="snapshot"`,
+			`<nav class="page-links" id="page-links"`, `<section id="task-view"`, `<section id="history"`, `<section id="releases"`,
 			`<section id="providers">`, `<section id="active">`, `<section id="waiting">`, `<section id="summary">`,
-			`<section id="tasks">`, `<section id="history">`, `<section id="releases"`, `<section id="usage">`,
+			`<section id="tasks">`, `<section id="usage">`,
 			`<footer class="fp-footer" id="footer">`, "</main>",
 		}
 		if mode == "live" {
