@@ -26,6 +26,7 @@ type failedAgentRun struct {
 	role, mode, output string
 	ctx                context.Context
 	progress           ProgressFunc
+	limits             LimitsFunc
 	commit             func(context.Context, []string, string) error
 }
 
@@ -43,7 +44,7 @@ func (f failedAgentRun) run(t *testing.T) (*failedAgentResult, error) {
 	logs := filepath.Join(dir, "logs")
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	if f.role == "coder" {
-		c := &SubprocessCoder{Binary: binary, LogDir: logs, Logger: logger, SuppressStderr: true, OnProgress: f.progress}
+		c := &SubprocessCoder{Binary: binary, LogDir: logs, Logger: logger, SuppressStderr: true, OnProgress: f.progress, OnLimits: f.limits}
 		if f.commit != nil {
 			c.BeginEdits = func(context.Context, string) (string, func(context.Context, []string, string) error, error) {
 				return "feat/x", f.commit, nil
@@ -55,7 +56,7 @@ func (f failedAgentRun) run(t *testing.T) (*failedAgentResult, error) {
 		}
 		return &failedAgentResult{res.Metrics, res.DurationMS, res.LogFile, res.Status != "" || res.Summary != "" || res.Files != nil}, err
 	}
-	r := &SubprocessReviewer{Binary: binary, LogDir: logs, Logger: logger, SuppressStderr: true, OnProgress: f.progress}
+	r := &SubprocessReviewer{Binary: binary, LogDir: logs, Logger: logger, SuppressStderr: true, OnProgress: f.progress, OnLimits: f.limits}
 	res, err := r.Review(f.ctx, "p", dir)
 	if res == nil {
 		return nil, err

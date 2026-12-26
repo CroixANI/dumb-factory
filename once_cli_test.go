@@ -114,8 +114,11 @@ func TestOnceCLIFinalLine(t *testing.T) {
 				t.Fatalf("exit: %v\n%s", err, out)
 			}
 			assertOnceTelemetry(t, dir, onceCLIRuns[tc.name], tc.name == "quota", false)
-			if tc.name == "merged" {
-				assertClaudeLimits(t, dir)
+			switch tc.name {
+			case "merged":
+				assertClaudeLimits(t, dir, 15, `<span>5h 15%</span>`)
+			case "quota":
+				assertClaudeLimits(t, dir, 100, `<span class="limit-strong">5h 100%</span>`)
 			}
 			if tc.name == "canceled" {
 				events, readErr := os.ReadFile(filepath.Join(dir, "events"))

@@ -38,6 +38,10 @@ func TestDecodeClaudeLimits(t *testing.T) {
 			[]LimitWindow{limitWindow(LimitLength5h, ptr(0.0), fiveHourReset)}},
 		{"fully used", `{"five_hour":{"utilization":1,"resetsAt":1798175400}}`,
 			[]LimitWindow{limitWindow(LimitLength5h, ptr(100.0), fiveHourReset)}},
+		{"above the limit", `{"five_hour":{"utilization":1.01,"resetsAt":1798175400}}`,
+			[]LimitWindow{limitWindow(LimitLength5h, ptr(100.0), fiveHourReset)}},
+		{"twice the limit", `{"five_hour":{"utilization":2,"resetsAt":1798175400}}`,
+			[]LimitWindow{limitWindow(LimitLength5h, ptr(100.0), fiveHourReset)}},
 		{"no five-hour window", `{"seven_day":{"utilization":0.07,"resetsAt":1798160400}}`,
 			[]LimitWindow{limitWindow(LimitLengthWeekly, ptr(7.0), weeklyReset)}},
 		{"null five-hour window", `{"five_hour":null,"seven_day":{"utilization":0.07,"resetsAt":1798160400}}`,
@@ -58,21 +62,22 @@ func TestDecodeClaudeLimits(t *testing.T) {
 }
 
 var malformedLimitEvents = map[string]string{
-	"no information":           `{"type":"rate_limit_event"}`,
-	"null information":         `{"type":"rate_limit_event","rate_limit_info":null}`,
-	"text information":         `{"type":"rate_limit_event","rate_limit_info":"allowed"}`,
-	"no windows":               `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1798175400}}`,
-	"empty windows":            rateLimitEvent(`{}`),
-	"window list":              rateLimitEvent(`[{"utilization":0.5}]`),
-	"only unknown windows":     rateLimitEvent(`{"one_day":{"utilization":0.5}}`),
-	"no share in any window":   rateLimitEvent(`{"five_hour":{"resetsAt":1798175400},"seven_day":{}}`),
-	"text share":               rateLimitEvent(`{"five_hour":{"utilization":"0.5"},"seven_day":{"utilization":0.07}}`),
-	"negative share":           rateLimitEvent(`{"five_hour":{"utilization":-0.5},"seven_day":{"utilization":0.07}}`),
-	"percentage":               rateLimitEvent(`{"five_hour":{"utilization":15},"seven_day":{"utilization":0.07}}`),
-	"share out of float range": rateLimitEvent(`{"five_hour":{"utilization":1e999}}`),
-	"text reset":               rateLimitEvent(`{"five_hour":{"utilization":0.5,"resetsAt":"2026-12-26T12:00:00Z"}}`),
-	"negative reset":           rateLimitEvent(`{"five_hour":{"utilization":0.5,"resetsAt":-1}}`),
-	"reset in milliseconds":    rateLimitEvent(`{"five_hour":{"utilization":0.5,"resetsAt":1798175400000}}`),
+	"no information":            `{"type":"rate_limit_event"}`,
+	"null information":          `{"type":"rate_limit_event","rate_limit_info":null}`,
+	"text information":          `{"type":"rate_limit_event","rate_limit_info":"allowed"}`,
+	"no windows":                `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1798175400}}`,
+	"empty windows":             rateLimitEvent(`{}`),
+	"window list":               rateLimitEvent(`[{"utilization":0.5}]`),
+	"only unknown windows":      rateLimitEvent(`{"one_day":{"utilization":0.5}}`),
+	"no share in any window":    rateLimitEvent(`{"five_hour":{"resetsAt":1798175400},"seven_day":{}}`),
+	"text share":                rateLimitEvent(`{"five_hour":{"utilization":"0.5"},"seven_day":{"utilization":0.07}}`),
+	"negative share":            rateLimitEvent(`{"five_hour":{"utilization":-0.5},"seven_day":{"utilization":0.07}}`),
+	"more than twice the limit": rateLimitEvent(`{"five_hour":{"utilization":2.01},"seven_day":{"utilization":0.07}}`),
+	"percentage":                rateLimitEvent(`{"five_hour":{"utilization":15},"seven_day":{"utilization":0.07}}`),
+	"share out of float range":  rateLimitEvent(`{"five_hour":{"utilization":1e999}}`),
+	"text reset":                rateLimitEvent(`{"five_hour":{"utilization":0.5,"resetsAt":"2026-12-26T12:00:00Z"}}`),
+	"negative reset":            rateLimitEvent(`{"five_hour":{"utilization":0.5,"resetsAt":-1}}`),
+	"reset in milliseconds":     rateLimitEvent(`{"five_hour":{"utilization":0.5,"resetsAt":1798175400000}}`),
 }
 
 func TestMalformedClaudeLimitsRecordNothing(t *testing.T) {
@@ -133,17 +138,30 @@ func TestClaudeRunsReportLimits(t *testing.T) {
 func TestLimitsDoNotChangeQuotaDetection(t *testing.T) {
 	reset := time.Now().Add(2 * time.Hour).Unix()
 	limit := `{"type":"result","subtype":"success","is_error":true,"session_id":"s1","result":"You've hit your 5-hour limit"}`
-	windows := map[string]string{
-		"full window":      fmt.Sprintf(`{"five_hour":{"utilization":1,"resetsAt":%d}}`, reset+60),
-		"malformed window": `{"five_hour":{"utilization":"full"}}`,
-	}
-	for name, unified := range windows {
-		t.Run(name, func(t *testing.T) {
-			event := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d,"unifiedWindows":%s}}`, reset, unified)
-			_, err := failedAgentRun{role: "coder", mode: "claude-stream-failed", output: event + "\n" + limit + "\n", ctx: context.Background()}.run(t)
+	for _, tc := range []struct {
+		name, role, windows string
+		readings            int
+	}{
+		{"coder above the limit", "coder", fmt.Sprintf(`{"five_hour":{"utilization":1.01,"resetsAt":%d}}`, reset+60), 1},
+		{"reviewer above the limit", "reviewer", fmt.Sprintf(`{"five_hour":{"utilization":1.01,"resetsAt":%d}}`, reset+60), 1},
+		{"malformed window", "coder", `{"five_hour":{"utilization":"full"}}`, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var readings []LimitReading
+			event := fmt.Sprintf(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":%d,"unifiedWindows":%s}}`, reset, tc.windows)
+			_, err := failedAgentRun{role: tc.role, mode: "claude-stream-failed", output: event + "\n" + limit + "\n", ctx: context.Background(),
+				limits: func(r LimitReading) { readings = append(readings, r) }}.run(t)
 			quota, ok := AsQuotaError(err)
 			if !ok || quota.ResetAt.Unix() != reset {
 				t.Fatalf("error = %v, want a quota error with the reset of the rejection", err)
+			}
+			if len(readings) != tc.readings {
+				t.Fatalf("readings = %+v, want %d", readings, tc.readings)
+			}
+			for _, r := range readings {
+				if len(r.Windows) != 1 || *r.Windows[0].UsedPercent != 100 {
+					t.Errorf("windows = %+v, want a full five-hour window", r.Windows)
+				}
 			}
 		})
 	}

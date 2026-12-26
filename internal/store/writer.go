@@ -926,7 +926,7 @@ func (w *Writer) applyReviews(o ReviewObservation) {
 }
 
 func (w *Writer) applyLimits(reading []ProviderLimits) {
-	limits, newer := replaceLimits(w.limits, reading)
+	limits, newer := replaceLimits(w.limits, reading, w.opts.Now())
 	if !newer {
 		return
 	}

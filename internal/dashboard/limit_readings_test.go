@@ -35,6 +35,7 @@ func TestCollectedLimitsReachThePage(t *testing.T) {
 		want        []string
 	}{
 		"used": {15, 7, []string{`<span>5h 15%</span> · <span>wk 7%</span></span>`, `aria-valuenow="15"`}},
+		"full": {100, 7, []string{`<li class="limit limit-alert"`, `<span class="limit-strong">5h 100%</span> · <span>wk 7%</span></span>`, `aria-valuenow="100"`}},
 		"zero": {0, 0, []string{`<span>5h 0%</span> · <span>wk 0%</span></span>`, `aria-valuetext="0% used, 60% of the window elapsed"`}},
 	} {
 		t.Run(name, func(t *testing.T) {

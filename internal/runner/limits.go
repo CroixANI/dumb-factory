@@ -13,7 +13,10 @@ const (
 	LimitLengthWeekly = 7 * 24 * time.Hour
 )
 
-const maxResetUnixSeconds = 253402300799
+const (
+	maxResetUnixSeconds = 253402300799
+	maxUtilization      = 2
+)
 
 type LimitWindow struct {
 	Length      time.Duration
@@ -39,7 +42,7 @@ func (w *claudeLimitWindow) valid() bool {
 	if w == nil {
 		return true
 	}
-	validShare := w.Utilization == nil || *w.Utilization >= 0 && *w.Utilization <= 1
+	validShare := w.Utilization == nil || *w.Utilization >= 0 && *w.Utilization <= maxUtilization
 	validReset := w.ResetsAt == nil || *w.ResetsAt >= 0 && *w.ResetsAt <= maxResetUnixSeconds
 	return validShare && validReset
 }
@@ -47,7 +50,7 @@ func (w *claudeLimitWindow) valid() bool {
 func (w *claudeLimitWindow) window(length time.Duration) LimitWindow {
 	out := LimitWindow{Length: length}
 	if w.Utilization != nil {
-		percent := math.Round(*w.Utilization*1e6) / 1e4
+		percent := math.Min(math.Round(*w.Utilization*1e6)/1e4, 100)
 		out.UsedPercent = &percent
 	}
 	if w.ResetsAt != nil && *w.ResetsAt > 0 {

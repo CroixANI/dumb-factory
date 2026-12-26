@@ -197,7 +197,7 @@ func onceClaude(c testcmd.Command) int {
 	} else {
 		switch os.Getenv("BATCH") {
 		case "quota":
-			fmt.Println(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1997440400,"rateLimitType":"five_hour"}}`)
+			fmt.Println(claudeRejectedLimitEvent)
 			fmt.Println(`{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}`)
 			return 1
 		case "canceled":

@@ -81,7 +81,7 @@ The limit windows of Codex and Antigravity, and the group of a pause, need a sou
 
 **Path to the snapshot.** This path exists. A new source only has to call it:
 
-1. `Writer.RecordLimits(provider, observedAt, entries)` in `internal/store/writer.go` queues a reading. It replaces all entries of the provider. A reading older than the stored one is ignored, and a reading without a known window is not accepted.
+1. `Writer.RecordLimits(provider, observedAt, entries)` in `internal/store/writer.go` queues a reading. It replaces all entries of the provider. A reading older than the stored one is ignored, unless the stored time is later than the current time because the clock was corrected, and a reading without a known window is not accepted.
 2. `Writer.applyLimits` stores it in `limits.json` and `Writer.publish` copies the list into the snapshot. `internal/store/limit_readings.go` holds the file format and the merge.
 3. **Last data change** moves only when something other than `observed_at` changed.
 
@@ -91,7 +91,7 @@ For Claude, `decodeClaudeLimits` in `internal/runner/limits.go` reads each `rate
 
 | Provider | What the repository proves | Likely source, unverified |
 | --- | --- | --- |
-| `claude` | Collected. `rate_limit_event.rate_limit_info.unifiedWindows` in the headless stream holds `five_hour` and `seven_day`, each with `utilization` (a fraction from 0 to 1) and `resetsAt` (Unix seconds). Checked with Claude Code 2.1.346; the field is not documented. A window can be absent and is then unknown until the next event. An event without any share, or with a value of another type or range, records nothing. `decodeClaudeRateLimit` in `internal/runner/quota.go` still decides alone about quota pauses. | For an idle factory: `/usage` in headless mode. |
+| `claude` | Collected. `rate_limit_event.rate_limit_info.unifiedWindows` in the headless stream holds `five_hour` and `seven_day`, each with `utilization` (a fraction, 1 for a full window; rejected events also reported 1.01) and `resetsAt` (Unix seconds). Checked with Claude Code 2.1.346; the field is not documented. A window can be absent and is then unknown until the next event. A share above 1 is recorded as 100%. An event without any share, with a share above 2, which suggests another unit, or with a value of another type records nothing. `decodeClaudeRateLimit` in `internal/runner/quota.go` still decides alone about quota pauses. | For an idle factory: `/usage` in headless mode. |
 | `codex` | `codexDecoder` in `internal/runner/stream.go` reads `turn.completed` token usage. No fixture contains limits, and `detectQuota` has no Codex case. | The rate-limit snapshot of Codex. Check whether the headless JSON output the factory uses contains it. |
 | `antigravity` | The ACP client in `internal/runner/acp/client.go` recognizes an exhausted quota (`providerQuota`) without a reset time, group or percentage. `usage_update` carries tokens and cost, not limits. | `agy usage --json`, expected to report Gemini and Claude/GPT separately. |
 

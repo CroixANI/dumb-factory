@@ -3,12 +3,16 @@ package store
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
+
+func clockAt(minute int) func() time.Time { return func() time.Time { return limitTime(minute) } }
 
 func limitTime(minute int) time.Time { return t0.Add(time.Duration(minute) * time.Minute) }
 
@@ -47,7 +51,7 @@ func TestWriterReplacesAndRestoresLimits(t *testing.T) {
 	s, _ := openTest(t)
 	open := func() *Writer {
 		ws := &warnings{}
-		w, err := NewWriter(s, Recovery{}, WriterOptions{Now: fixedClock(), Warn: ws.add})
+		w, err := NewWriter(s, Recovery{}, WriterOptions{Now: clockAt(60), Warn: ws.add})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -80,6 +84,42 @@ func TestWriterReplacesAndRestoresLimits(t *testing.T) {
 	closeWriter(t, restored)
 	requireLimits(t, "older reading after a restart", restored.Snapshot().ProviderLimits,
 		append(want, observedLimits("codex", 1, usedLimits("", hours)))...)
+}
+
+func TestFutureLimitsDoNotBlockNewReadings(t *testing.T) {
+	hours := func(used float64) ProviderLimits { return usedLimits("", usedWindow(LimitWindow5h, used)) }
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart=%v", restart), func(t *testing.T) {
+			s, _ := openTest(t)
+			var minute atomic.Int64
+			minute.Store(60)
+			open := func() *Writer {
+				w, err := NewWriter(s, Recovery{}, WriterOptions{Now: func() time.Time { return limitTime(int(minute.Load())) }})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return w
+			}
+			w := open()
+			recordLimits(t, w, "claude", 60, hours(10))
+			recordLimits(t, w, "codex", 60, hours(20))
+			if restart {
+				closeWriter(t, w)
+				minute.Store(10)
+				w = open()
+				requireLimits(t, "restart with a corrected clock", w.Snapshot().ProviderLimits,
+					observedLimits("claude", 60, hours(10)), observedLimits("codex", 60, hours(20)))
+			} else {
+				waitFor(t, w, "readings of the fast clock", func(s *Snapshot) bool { return len(s.ProviderLimits) == 2 })
+				minute.Store(10)
+			}
+			recordLimits(t, w, "claude", 9, hours(11))
+			recordLimits(t, w, "claude", 8, hours(12))
+			closeWriter(t, w)
+			requireLimits(t, "corrected clock", w.Snapshot().ProviderLimits,
+				observedLimits("claude", 9, hours(11)), observedLimits("codex", 60, hours(20)))
+		})
+	}
 }
 
 func TestWriterIgnoresLimitsWithoutKnownWindows(t *testing.T) {

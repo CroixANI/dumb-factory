@@ -100,13 +100,13 @@ func knownWindows(in []LimitWindow) []LimitWindow {
 	return out
 }
 
-func replaceLimits(stored, reading []ProviderLimits) ([]ProviderLimits, bool) {
+func replaceLimits(stored, reading []ProviderLimits, now time.Time) ([]ProviderLimits, bool) {
 	provider, observedAt := reading[0].Provider, reading[0].ObservedAt
 	merged := make([]ProviderLimits, 0, len(stored)+len(reading))
 	for _, l := range stored {
 		if l.Provider != provider {
 			merged = append(merged, l)
-		} else if observedAt.Before(l.ObservedAt) {
+		} else if observedAt.Before(l.ObservedAt) && !l.ObservedAt.After(now) {
 			return stored, false
 		}
 	}
