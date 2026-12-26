@@ -39,6 +39,6 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 
 - [x] 6.1 Record requirements, decisions and the archive order in this OpenSpec change.
 - [x] 6.2 Blocked by 4.3 and 5.2. Update the design README, the component library, the sections design, the operations guide and the project README to match the shipped dashboard (pull request 2).
-- [ ] 6.3 Blocked by 4.3 and 5.2. Extend the full-snapshot tests to every section with collected and uncollected data in both views (pull request 2).
+- [x] 6.3 Blocked by 4.3 and 5.2. Extend the full-snapshot tests to every section with collected and uncollected data in both views (pull request 2).
 - [ ] 6.4 Blocked by 6.2 and 6.3. Maintainer acceptance, not for an agent: check both views in both themes at 360 pixels and on a wide screen, including the bottom bar, live updates, a lost connection and an offline report.
 - [ ] 6.5 Blocked by 6.4 and the archive of `group-dashboard-attempts`. Archive this change and check that every modified requirement matches the archived text it replaces.

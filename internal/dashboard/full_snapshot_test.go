@@ -245,6 +245,50 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 	}
 }
 
+func TestUncollectedDataIsLabelledInEverySectionUntilItArrives(t *testing.T) {
+	uncollected := func(page string) map[string]int {
+		return map[string]int{
+			"limits":       strings.Count(dashboardSection(t, page, "limits"), uncollectedLabel),
+			"distribution": strings.Count(countCard(t, page, "release-distribution"), uncollectedLabel),
+			"releases":     strings.Count(section(t, page, "releases"), uncollectedLabel),
+			"usage":        strings.Count(dashboardPage(t, page, "usage"), uncollectedLabel),
+		}
+	}
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		for name, labels := range uncollected(page) {
+			if labels == 0 && name != "usage" {
+				t.Errorf("%s: %s hides that its data is not collected", mode, name)
+			}
+		}
+	}
+	snap, pauses := fullSnapshot()
+	for _, provider := range []string{"codex", "gemini"} {
+		snap.ProviderLimits = append(snap.ProviderLimits, store.ProviderLimits{Provider: provider, ObservedAt: slotAt(60), Windows: limitPair(5, slotAt(237), 1, slotAt(4000))})
+	}
+	escalated := 0
+	snap.Releases.Counts.Escalated = &escalated
+	for i := range snap.Releases.Versions {
+		v := &snap.Releases.Versions[i]
+		v.Milestone = &store.ReleaseMilestone{Number: 4, Title: v.Tag, URL: "https://github.com/o/r/milestone/4"}
+		v.PullRequests = []store.ReleasePullRequest{{Number: 40, URL: "https://github.com/o/r/pull/40", MergedAt: *minutes(20)}}
+	}
+	snap.Aggregates.Last7Days = &store.UsageWindow{
+		From: "2026-12-12", To: "2026-12-18", ByProvider: snap.Aggregates.ByProvider, ByModel: snap.Aggregates.ByModel, ByRole: snap.Aggregates.ByRole,
+	}
+	for mode, page := range pausedPages(t, fullSlots, snap, pauses) {
+		for name, labels := range uncollected(page) {
+			if labels != 0 {
+				t.Errorf("%s: %s labels collected data as missing %d times", mode, name, labels)
+			}
+		}
+		if strings.Contains(withoutTaskView(t, page), `class="no-data-yet"`) {
+			t.Errorf("%s: a block outside the known gaps lacks collected data", mode)
+		}
+		requireAll(t, mode+" usage", dashboardPage(t, page, "usage"), "2026-12-12", "2026-12-18")
+	}
+}
+
 func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
 	_, pages := fullPages(t)
 	offline, live := pages["offline"], pages["live"]

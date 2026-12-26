@@ -9,7 +9,14 @@ func compactCost(usd float64) string {
 	if usd > 0 && usd < 0.01 {
 		return "<$0.01"
 	}
-	return "$" + strconv.FormatFloat(usd, 'f', 2, 64)
+	switch cents := math.Round(usd*100) / 100; {
+	case cents < 1000:
+		return "$" + strconv.FormatFloat(cents, 'f', 2, 64)
+	case math.Round(usd) < 10000:
+		return "$" + strconv.FormatFloat(usd, 'f', 0, 64)
+	default:
+		return "$" + compactCount(int64(math.Round(usd)))
+	}
 }
 
 func compactCount(n int64) string {

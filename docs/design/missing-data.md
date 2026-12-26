@@ -211,7 +211,7 @@ The prototype's example, a release notes check that fails twice, has no counterp
 
 - `number` is the number in the milestone URL, not the API ID.
 - `title` is the full title on GitHub. It can contain words after the tag.
-- `url` must be a `https://github.com/` link. Pass it through `safeLink`, as release links are.
+- `url` must be a `https://github.com/` link. Pass it through `store.SafeLink`, as release links are.
 
 **Path to the snapshot.** Collect it in `PublicationCollector.collect` (`internal/release/publications.go`) through a new method on `PublicationSource`. Add the milestones to `store.ReleaseObservation`, its merge and clone functions, and match them in `ReconcileReleases`.
 

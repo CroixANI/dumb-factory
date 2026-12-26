@@ -242,3 +242,9 @@ func TestHistoryPagination(t *testing.T) {
 	)
 	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"), ".pager{display:flex;flex-wrap:wrap;", `.btn[aria-disabled="true"]{`)
 }
+
+func TestHistoryLinksAreTappableOnNarrowScreens(t *testing.T) {
+	narrow := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:700px){\n.history{overflow-y:hidden}\n.history-name>.task-link", "\n}\n")
+	requireAll(t, "narrow history rules", narrow, "{min-width:var(--target);padding:15px", ".history-pr>a,.release-link>a{display:inline-block;padding:15px",
+		".release-fact>a{display:inline-block;min-width:var(--target);padding:15px", ".history-sort{min-height:var(--target);")
+}

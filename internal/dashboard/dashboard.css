@@ -4,7 +4,7 @@
 .blocks{display:flex;flex-direction:column;gap:var(--s-6);min-width:0}
 .fp .blocks h2,.fp .blocks h3{overflow-wrap:anywhere}
 .fp-header>div{min-width:0}
-.fp-header h1,.meta,.banner,.stat,.pause>div,.provider-list li,details>summary,.blocks p{overflow-wrap:anywhere}
+.fp-header h1,.meta,.banner,.stat,details>summary,.blocks p{overflow-wrap:anywhere}
 .fp h2{font:600 var(--fs-h2) var(--font-sans);margin:0 0 var(--s-3)}
 .fp h3,.fp h4{font:600 var(--fs-body) var(--font-sans);margin:var(--s-4) 0 var(--s-2)}
 table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--line);font-size:var(--fs-data)}
@@ -123,8 +123,8 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 }
 
 [data-page="history"]{gap:var(--s-4)}
-.fp [data-page="history"] .page-title,.fp [data-page="history"] h3,.fp [data-page="history"] h4{font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.fp [data-page="history"] .page-title{font-size:var(--fs-data)}
+.fp [data-page="history"] h3,.fp [data-page="history"] h4{font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.fp [data-page="history"] .page-title,.fp [data-page="usage"] .page-title{font:500 var(--fs-data) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .distribution>.empty{padding:var(--s-3)}
 .distribution>.cov{margin:0}
 .release-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
@@ -132,6 +132,14 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 .distributions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--s-3)}
 .distributions>.distribution{min-width:0;border-top:1px solid var(--line)}
 .distribution-total{margin:0;font:var(--fs-data) var(--font-mono);color:var(--text-2)}
+@media (max-width:700px){
+.history{overflow-y:hidden}
+.history-name>.task-link{min-width:var(--target);padding:15px 12px 15px 0;margin:-15px 0}
+.history-pr>a,.release-link>a{display:inline-block;padding:15px 8px;margin:-15px -8px}
+.release-facts{gap:var(--s-2) var(--s-3)}
+.release-fact>a{display:inline-block;min-width:var(--target);padding:15px 4px;margin:-15px 0;text-align:center}
+.history-sort{min-height:var(--target);min-width:var(--target)}
+}
 
 [data-page="usage"]{gap:var(--s-6)}
 [data-page="usage"] h3{margin:0 0 var(--s-3);font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
