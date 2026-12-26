@@ -41,6 +41,7 @@
 {{define "snapshot"}}{{if .Live}}<p class="muted" id="snapshot">Live view of snapshot observed at {{template "time" .GeneratedAt}}. The page refreshes while the factory runs.</p>
 {{else}}<p class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</p>
 {{end}}{{end}}
+{{define "no-data-yet"}}<span class="no-data-yet">no data yet</span>{{end}}
 {{define "steps"}}{{.}} {{if eq . 1}}step{{else}}steps{{end}}{{end}}
 {{define "stat"}}<div class="stat"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}">{{.Value}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Coverage}}{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}{{else}}{{template "steps" .Steps}}{{end}}</span></div>
 {{end}}

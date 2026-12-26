@@ -13,6 +13,7 @@ th{font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform
 code{font:12px var(--font-mono);word-break:break-all}
 .cov{font-size:12px;color:var(--muted)}
 .partial{color:var(--warn-text)}
+.no-data-yet{font:12px var(--font-mono);color:var(--muted);border:1px dashed var(--line-strong);padding:0 var(--s-1);white-space:nowrap}
 .status-failed,.status-escalated,.status-failure,.status-timed_out{color:var(--bad)}
 .status-succeeded,.status-published,.status-success{color:var(--ok)}
 .status-running{color:var(--info)}
