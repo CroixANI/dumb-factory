@@ -33,7 +33,7 @@ Item 6 needs no new source: the factory already records everything it takes. Ite
 
 **Missing.** How much of the five-hour and weekly quota each provider, or each model group with its own quota, has used and when the window resets.
 
-**Page meanwhile.** One row per configured provider with `0%`, an empty bar and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real.
+**Page meanwhile.** One row per configured provider with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real.
 
 **Type.** `ProviderLimits` and `LimitWindow` in `internal/store/limits.go`, in `Snapshot.ProviderLimits` and `dashboard.Status.ProviderLimits`. Always a list, `[]` without data.
 
@@ -150,7 +150,7 @@ Copies from `ProviderAvailability` and `ProviderPause` onwards are done.
 
 **Missing.** That a release was handed to a human, how many were, and why.
 
-**Page meanwhile.** The release distribution shows escalated as `0` with `no data yet`. No version has the escalated state or a reason. All other release counts are real.
+**Page meanwhile.** The release distribution and the Escalated tile show `0` with `no data yet`. No version has the escalated state or a reason. A version with that state and no reason would read `no escalation reason` with `no data yet`. All other release counts are real.
 
 **Type.** `ReleaseCounts.Escalated`, `ReleaseStateEscalated` and `ReleaseVersion.EscalationReason` in `internal/store/release_outcomes.go`.
 
@@ -201,7 +201,7 @@ The prototype's example, a release notes check that fails twice, has no counterp
 
 **Missing.** The GitHub milestone a release version belongs to.
 
-**Page meanwhile.** The version shows milestone `0` with `no data yet` and no link.
+**Page meanwhile.** The version row reads `milestone 0` with no link. It shares one `no data yet` label with the fields of item 5: `0 PRs merged · milestone 0 · 0m from first merge`.
 
 **Type.** `ReleaseMilestone` in `internal/store/release_outcomes.go`, in `ReleaseVersion.Milestone`. `null` while not collected or when no milestone matches.
 
@@ -228,7 +228,7 @@ Archive runs already record `milestone` and `milestone_number` (`Telemetry.begin
 
 **Missing.** The pull requests that a release contains and when they were merged.
 
-**Page meanwhile.** The version shows `0` pull requests and `0m` from the first merge, both with `no data yet`.
+**Page meanwhile.** The version row reads `0 PRs merged` and `0m from first merge` with `no data yet`. Once collected, an empty list reads `0 PRs merged`, and a time that cannot be derived reads `time from first merge unknown`.
 
 **Type.** `ReleasePullRequest` in `internal/store/release_outcomes.go`, in `ReleaseVersion.PullRequests`.
 
@@ -315,7 +315,7 @@ These parts of the design look new but use data that exists.
 | Task outcome distribution | `tasks.counts`, one entry per task, including waiting and running |
 | Release distribution apart from escalated | `releases.counts`. `unknown` is shown as unresolved. |
 | Release tag, outcome, publication time and attempts | `releases.versions[]`. A published version has its tag and GitHub release. |
-| Releases in the last seven days | Count `releases.versions[]` by `release.published_at`, or by `latest_at` for versions without a release. The list has the history limit. |
+| Releases in the last seven days | `releases.versions[]` counted by `release.published_at`. The page omits the line unless release data is current and the list, which has the history limit, holds every version. |
 | Slot title, task link, status and elapsed time | `slot_cards[]` |
 | Reason and next attempt of a waiting slot | The entry in `providers[]` that lists the slot in `slots` |
 | Provider status | `providers[]`. The status `unknown` means no evidence in this process. It is not missing collection. |

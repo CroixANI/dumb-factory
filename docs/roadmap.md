@@ -84,7 +84,7 @@ Create all telemetry, redesign and operations tasks together in one `release/0.0
 
 ### 0.0.10 phase 2 — Factory Panel dashboard redesign
 
-Apply the [Factory Panel design system](design/README.md) to the live dashboard and offline HTML report. Show provider pauses, active slots and the task summary first, followed by history and usage. Keep both views read-only and embed all assets in the binary. Requirements and tasks are part of the [dashboard change](../openspec/changes/group-dashboard-attempts/proposal.md).
+Apply the [Factory Panel design system](design/README.md) to the live dashboard and offline HTML report. Show current work first (slots, waiting PRs, provider status and today), with history and usage in their own sections. Keep both views read-only and embed all assets in the binary. Requirements and tasks are part of the [dashboard change](../openspec/changes/group-dashboard-attempts/proposal.md).
 
 ### 0.0.10 — Operations
 
