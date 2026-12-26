@@ -44,6 +44,11 @@ func (m MilestoneRecord) valid() bool {
 	return m.Number > 0 && (m.State == milestoneOpen || m.State == milestoneClosed) && m.OpenIssues >= 0 && m.ClosedIssues >= 0
 }
 
+func (m MilestoneRecord) OpenRelease() bool {
+	_, tagged := leadingReleaseTag(m.Title)
+	return tagged && m.State == milestoneOpen
+}
+
 func (o ReleaseObservation) MilestonesToRead(next ReleaseObservation) []MilestoneRecord {
 	return mergeReleaseObservation(&o, next).unreadMilestones()
 }
@@ -57,6 +62,9 @@ func (o ReleaseObservation) unreadMilestones() []MilestoneRecord {
 		if tag, ok := ReleaseTagOf(a); ok {
 			versions[tag] = true
 		}
+	}
+	for tag := range o.escalationsByTag() {
+		versions[tag] = true
 	}
 	var out []MilestoneRecord
 	for tag, m := range milestonesByTag(o.Milestones) {
@@ -95,8 +103,8 @@ func milestonesByTag(list []MilestoneRecord) map[string]MilestoneRecord {
 	return byTag
 }
 
-func mergeMilestones(prev *ReleaseObservation, next ReleaseObservation, out *ReleaseObservation) {
-	listing, contents := next.Coverage.Milestones, next.Coverage.PullRequests
+func mergeMilestones(prev *ReleaseObservation, next ReleaseObservation, out *ReleaseObservation) bool {
+	listing := next.Coverage.Milestones
 	limited := false
 	if listing.State == CoverageComplete {
 		var gap string
@@ -109,7 +117,7 @@ func mergeMilestones(prev *ReleaseObservation, next ReleaseObservation, out *Rel
 		out.Milestones, _, _ = normalizeMilestones(prev.Milestones)
 	}
 	out.Coverage.Milestones = mergeCoverage(prev.Coverage.Milestones, listing)
-	out.Coverage.PullRequests = mergeCoverage(prev.Coverage.PullRequests, out.pullRequestCoverage(contents, limited))
+	return limited
 }
 
 func keepPullRequests(milestones, previous []MilestoneRecord) {

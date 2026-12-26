@@ -114,7 +114,7 @@ func (m *mergeObserver) read(ctx context.Context) mergeObservation {
 }
 
 func (m *mergeObserver) retryPrevious(snap github.PRSnapshot) bool {
-	return m.state.externalHead == "" && m.matchesBranch(snap) && !automationHeld(snap)
+	return m.state.externalHead == "" && m.matchesBranch(snap) && !AutomationHeld(snap)
 }
 
 func (m *mergeObserver) matchesBranch(snap github.PRSnapshot) bool {
@@ -171,7 +171,7 @@ func (m *readyPRObserver) observe(ctx context.Context) readyPRObservation {
 	case observedClosed:
 		result.terminal = PRClosed
 	case observedClean, observedConflict:
-		if m.state.externalHead != "" || snap.IsDraft || automationHeld(snap) {
+		if m.state.externalHead != "" || snap.IsDraft || AutomationHeld(snap) {
 			result.after = m.delay(false)
 			return result
 		}

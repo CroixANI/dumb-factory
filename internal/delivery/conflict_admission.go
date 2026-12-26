@@ -17,7 +17,7 @@ func (w prWrites) reportExternalConflict(ctx context.Context, logger *slog.Logge
 ) bool {
 	return w.reportConflictWithAdmission(ctx, logger, repo, prURL, conflictUnsafe, func(snap github.PRSnapshot) bool {
 		current, eligible := readyRepairLabels(snap)
-		return eligible && !automationHeld(snap) && strings.EqualFold(snap.HeadSHA, head) &&
+		return eligible && !AutomationHeld(snap) && strings.EqualFold(snap.HeadSHA, head) &&
 			(labels == nil || maps.Equal(current, labels)) &&
 			matchesLivePRSource(repo, number, branch, snap)
 	})
@@ -40,7 +40,7 @@ const agentLabelPrefix = "agent:"
 func (c *conflictReconciler) tracked(pr github.PullRequest) bool {
 	if !pr.DraftKnown || pr.Draft || !strings.EqualFold(pr.HeadRepo, c.repo) ||
 		pr.BaseRef != "main" || !git.IsFullCommitSHA(pr.HeadSHA) ||
-		git.ValidateBranchName(pr.HeadRef) != nil || automationHeld(pr) ||
+		git.ValidateBranchName(pr.HeadRef) != nil || AutomationHeld(pr) ||
 		!idleArchiveMatchesMilestone(pr.HeadRef, pr.MilestoneNumber) {
 		return false
 	}
@@ -57,7 +57,7 @@ func matchesLivePRSource(repo string, number int, branch string, snap github.PRS
 func eligibleForIdleRepair(pr github.PullRequest, snap github.PRSnapshot) bool {
 	currentLabels, eligible := readyRepairLabels(snap)
 	listedLabels, _ := idleRepairLabels(pr.Labels)
-	return eligible && !automationHeld(snap) && maps.Equal(listedLabels, currentLabels)
+	return eligible && !AutomationHeld(snap) && maps.Equal(listedLabels, currentLabels)
 }
 
 func readyRepairLabels(snap github.PRSnapshot) (map[string]struct{}, bool) {

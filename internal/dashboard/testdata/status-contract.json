@@ -39,7 +39,8 @@
       "releases": {"state": "complete", "checked_at": "2026-12-18T10:30:00Z", "complete_at": "2026-12-18T10:30:00Z"},
       "attempts": {"state": "complete", "checked_at": "2026-12-18T10:30:00Z", "complete_at": "2026-12-18T10:30:00Z"},
       "milestones": {"state": "complete", "checked_at": "2026-12-18T10:30:00Z", "complete_at": "2026-12-18T10:30:00Z"},
-      "pull_requests": {"state": "partial", "reason": "incomplete", "checked_at": "2026-12-18T10:30:00Z"}
+      "pull_requests": {"state": "partial", "reason": "incomplete", "checked_at": "2026-12-18T10:30:00Z"},
+      "escalations": {"state": "complete", "checked_at": "2026-12-18T10:30:00Z", "complete_at": "2026-12-18T10:30:00Z"}
     },
     "counts": {
       "versions": 1, "published": 0, "failed": 0, "escalated": 1, "in_progress": 0, "unknown": 0,

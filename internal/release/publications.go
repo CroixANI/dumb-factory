@@ -4,11 +4,13 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/store"
 )
@@ -26,6 +28,7 @@ type PublicationSource interface {
 	GetWorkflowRunAttempt(ctx context.Context, owner, repo string, runID int64, attempt int) (github.WorkflowRunAttempt, error)
 	ListReleaseMilestones(ctx context.Context, owner, repo string) ([]github.ReleaseMilestone, error)
 	ListMergedMilestonePullRequests(ctx context.Context, owner, repo string, milestone, assignedItems int) ([]github.MergedPullRequest, error)
+	ListOpenPRs(ctx context.Context, owner, repo string) ([]github.PullRequest, error)
 }
 
 type PublicationCache interface {
@@ -214,6 +217,14 @@ func (c *PublicationCollector) collectMilestones(ctx context.Context, now time.T
 	}
 	obs.Milestones = milestoneRecords(milestones)
 	obs.Coverage.Milestones = complete(now)
+	holdsErr := c.collectHolds(ctx, now, obs)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if errors.Is(holdsErr, github.ErrRateLimited) {
+		obs.Coverage.PullRequests = unavailable(holdsErr, now)
+		return holdsErr
+	}
 	lists, postponed, err := c.pullRequests(ctx, cached.MilestonesToRead(*obs))
 	for i, m := range obs.Milestones {
 		obs.Milestones[i].PullRequests = lists[m.Number]
@@ -226,12 +237,70 @@ func (c *PublicationCollector) collectMilestones(ctx context.Context, now time.T
 	default:
 		obs.Coverage.PullRequests = complete(now)
 	}
-	return err
+	return errors.Join(holdsErr, err)
+}
+
+func (c *PublicationCollector) collectHolds(ctx context.Context, now time.Time, obs *store.ReleaseObservation) error {
+	open := map[int]store.MilestoneRecord{}
+	for _, m := range obs.Milestones {
+		if m.OpenRelease() {
+			open[m.Number] = m
+		}
+	}
+	holds, err := c.archiveHolds(ctx, now, open)
+	if err != nil {
+		obs.Coverage.Escalations = unavailable(err, now)
+		return err
+	}
+	obs.Escalations = holds
+	obs.Coverage.Escalations = complete(now)
+	return nil
+}
+
+func (c *PublicationCollector) archiveHolds(ctx context.Context, now time.Time, open map[int]store.MilestoneRecord) ([]store.ReleaseEscalation, error) {
+	if len(open) == 0 {
+		return nil, nil
+	}
+	prs, err := c.opts.Source.ListOpenPRs(ctx, c.opts.Owner, c.opts.Repo)
+	if err != nil {
+		return nil, err
+	}
+	var holds []store.ReleaseEscalation
+	for _, pr := range prs {
+		if pr.HeadRef == "" {
+			return nil, fmt.Errorf("open pull request #%d without head branch: %w", pr.Number, github.ErrIncomplete)
+		}
+		milestone, ok := open[github.ParseArchiveBranch(pr.HeadRef)]
+		if !ok {
+			continue
+		}
+		held, err := archiveHeld(pr, c.opts.Owner+"/"+c.opts.Repo)
+		if err != nil {
+			return nil, err
+		}
+		if held {
+			holds = append(holds, store.ReleaseEscalation{
+				MilestoneNumber: milestone.Number, MilestoneTitle: milestone.Title, Reason: store.EscalationArchiveHeld, At: now,
+			})
+		}
+	}
+	return holds, nil
+}
+
+func archiveHeld(pr github.PullRequest, repository string) (bool, error) {
+	switch {
+	case pr.HeadRepoKnown && !strings.EqualFold(pr.HeadRepo, repository), pr.BaseRef != "" && pr.BaseRef != "main":
+		return false, nil
+	case !pr.HeadRepoKnown, pr.BaseRef == "", !pr.LabelsKnown:
+		return false, fmt.Errorf("archive pull request #%d without head repository, base branch or labels: %w", pr.Number, github.ErrIncomplete)
+	}
+	return delivery.AutomationHeld(pr), nil
 }
 
 func skipMilestones(obs *store.ReleaseObservation, err error, now time.Time) {
 	obs.Coverage.Milestones = unavailable(err, now)
 	obs.Coverage.PullRequests = unavailable(err, now)
+	obs.Coverage.Escalations = unavailable(err, now)
 }
 
 var (

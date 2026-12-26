@@ -17,8 +17,10 @@ type PullRequest struct {
 	HeadRef         string
 	HeadSHA         string
 	HeadRepo        string
+	HeadRepoKnown   bool
 	BaseRef         string
 	Labels          []string
+	LabelsKnown     bool
 	MilestoneNumber int
 }
 
@@ -46,11 +48,9 @@ func (c *Client) ListOpenPRs(ctx context.Context, owner, repo string) ([]PullReq
 		HTMLURL string `json:"html_url"`
 		Draft   *bool  `json:"draft"`
 		Head    struct {
-			Ref  string `json:"ref"`
-			SHA  string `json:"sha"`
-			Repo *struct {
-				FullName string `json:"full_name"`
-			} `json:"repo"`
+			Ref  string          `json:"ref"`
+			SHA  string          `json:"sha"`
+			Repo json.RawMessage `json:"repo"`
 		} `json:"head"`
 		Base struct {
 			Ref string `json:"ref"`
@@ -67,22 +67,26 @@ func (c *Client) ListOpenPRs(ctx context.Context, owner, repo string) ([]PullReq
 	out := make([]PullRequest, 0, len(raw))
 	for _, r := range raw {
 		pr := PullRequest{
-			Number:     r.Number,
-			URL:        r.HTMLURL,
-			Draft:      r.Draft != nil && *r.Draft,
-			DraftKnown: r.Draft != nil,
-			HeadRef:    r.Head.Ref,
-			HeadSHA:    strings.ToLower(r.Head.SHA),
-			BaseRef:    r.Base.Ref,
+			Number:      r.Number,
+			URL:         r.HTMLURL,
+			Draft:       r.Draft != nil && *r.Draft,
+			DraftKnown:  r.Draft != nil,
+			HeadRef:     r.Head.Ref,
+			HeadSHA:     strings.ToLower(r.Head.SHA),
+			BaseRef:     r.Base.Ref,
+			LabelsKnown: r.Labels != nil,
 		}
-		if r.Head.Repo != nil {
-			pr.HeadRepo = r.Head.Repo.FullName
+		if string(r.Head.Repo) == "null" {
+			pr.HeadRepoKnown = true
+		} else {
+			pr.HeadRepo, pr.HeadRepoKnown = archiveRepoName(r.Head.Repo)
 		}
 		if r.Milestone != nil {
 			pr.MilestoneNumber = r.Milestone.Number
 		}
 		for _, l := range r.Labels {
 			pr.Labels = append(pr.Labels, l.Name)
+			pr.LabelsKnown = pr.LabelsKnown && l.Name != ""
 		}
 		out = append(out, pr)
 	}

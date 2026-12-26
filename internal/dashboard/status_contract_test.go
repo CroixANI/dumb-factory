@@ -61,6 +61,7 @@ func contractInput() Input {
 	coverage := store.ReleaseCoverage{
 		Releases: completeCoverage(0), Attempts: completeCoverage(0), Milestones: completeCoverage(0),
 		PullRequests: store.SourceCoverage{State: store.CoveragePartial, Reason: store.CoverageReasonIncomplete, CheckedAt: minutes(0)},
+		Escalations:  completeCoverage(0),
 	}
 	counts := store.ReleaseCounts{Versions: 1, Escalated: &escalated}
 	snap.Releases = &store.ReleaseOutcomes{ObservedAt: t0, Coverage: coverage, Counts: counts, Versions: []store.ReleaseVersion{{

@@ -2,6 +2,7 @@ package store
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -121,6 +122,9 @@ func ReconcileReleases(o ReleaseObservation) ReleaseOutcomes {
 		Versions:   []ReleaseVersion{},
 		Unassigned: []PublicationAttempt{},
 	}
+	if o.Coverage.Escalations.CompleteAt != nil {
+		out.Counts.Escalated = new(int)
+	}
 	byTag := map[string]*ReleaseVersion{}
 	version := func(tag string) *ReleaseVersion {
 		v := byTag[tag]
@@ -155,15 +159,19 @@ func ReconcileReleases(o ReleaseObservation) ReleaseOutcomes {
 		out.Assignment = CoveragePartial
 	}
 	conclusive := lookupConclusive(o.Coverage)
-	milestones, _, _ := normalizeMilestones(o.Milestones)
-	milestoneOf := milestonesByTag(milestones)
+	o.Milestones, _, _ = normalizeMilestones(o.Milestones)
+	o.Escalations, _ = normalizeEscalations(o.Escalations)
+	milestoneOf, escalationsOf := milestonesByTag(o.Milestones), o.escalationsByTag()
+	for tag := range escalationsOf {
+		version(tag)
+	}
 	for _, v := range byTag {
 		if m, ok := milestoneOf[v.Tag]; ok {
 			v.Milestone = &ReleaseMilestone{Number: m.Number, Title: m.Title, URL: m.URL}
 			v.PullRequests = m.PullRequests
 		}
 		sortReleaseAttempts(v.Attempts)
-		settleVersion(v, conclusive)
+		settleVersion(v, escalationsOf[v.Tag], conclusive)
 		out.Versions = append(out.Versions, *v)
 		out.Counts.add(*v)
 	}
@@ -190,6 +198,10 @@ func (c *ReleaseCounts) add(v ReleaseVersion) {
 		c.Published++
 	case ReleaseStateFailed:
 		c.Failed++
+	case ReleaseStateEscalated:
+		if c.Escalated != nil {
+			*c.Escalated++
+		}
 	case ReleaseStateInProgress:
 		c.InProgress++
 	default:
@@ -265,7 +277,7 @@ func laterAttempt(a, b PublicationAttempt) bool {
 	return attemptKeyLess(b.Key(), a.Key())
 }
 
-func settleVersion(v *ReleaseVersion, conclusive bool) {
+func settleVersion(v *ReleaseVersion, escalations []ReleaseEscalation, conclusive bool) {
 	var latest *PublicationAttempt
 	for i := range v.Attempts {
 		a := v.Attempts[i]
@@ -280,15 +292,21 @@ func settleVersion(v *ReleaseVersion, conclusive bool) {
 	if v.Release != nil {
 		v.LatestAt = laterTime(v.LatestAt, v.Release.CreatedAt)
 	}
+	lasting := slices.DeleteFunc(slices.Clone(escalations), func(e ReleaseEscalation) bool { return e.endedBy(latest) })
 	switch {
 	case publishedRelease(v.Release):
 		v.State = ReleaseStatePublished
 		v.LatestAt = laterTime(v.LatestAt, *v.Release.PublishedAt)
 		v.Recovered = failedBefore(v.Attempts, *v.Release.PublishedAt)
+	case latest != nil && !latest.Completed():
+		v.State = ReleaseStateInProgress
+	case len(lasting) > 0:
+		v.State, v.EscalationReason = ReleaseStateEscalated, lasting[0].description()
+		for _, e := range lasting {
+			v.LatestAt = laterTime(v.LatestAt, e.At)
+		}
 	case latest == nil:
 		v.State = ReleaseStateUnknown
-	case !latest.Completed():
-		v.State = ReleaseStateInProgress
 	case failedAttempt(*latest) && conclusive:
 		v.State = ReleaseStateFailed
 	default:

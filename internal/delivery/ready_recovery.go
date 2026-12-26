@@ -26,7 +26,7 @@ func (d *Delivery) recoverReady(ctx context.Context, gh *github.Client, listed g
 		return nil, err
 	}
 	if ev.State != "OPEN" || ev.Draft || ev.CrossRepository || !strings.EqualFold(ev.HeadRepo, repo) || ev.BaseRef != "main" ||
-		ev.Author != ev.Viewer || len(agentProviders(ev.Labels)) != 1 || automationHeld(ev) ||
+		ev.Author != ev.Viewer || len(agentProviders(ev.Labels)) != 1 || AutomationHeld(ev) ||
 		git.ValidateBranchName(ev.HeadRef) != nil || !idleArchiveMatchesMilestone(ev.HeadRef, 0) {
 		return nil, nil
 	}

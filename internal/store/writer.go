@@ -92,6 +92,7 @@ type update struct {
 	ev       *Event
 	prov     *ProviderEvent
 	releases *ReleaseObservation
+	stall    *stallUpdate
 	reviews  *ReviewObservation
 	delivery *deliveryUpdate
 	settle   *settleUpdate
@@ -409,6 +410,18 @@ func (w *Writer) RecordReleases(o ReleaseObservation) bool {
 	return w.sendUpdate(update{releases: &o})
 }
 
+func (w *Writer) RecordMilestoneStall(number int, title string, at time.Time) bool {
+	if at.IsZero() {
+		at = w.opts.Now()
+	}
+	stall := ReleaseEscalation{MilestoneNumber: number, MilestoneTitle: title, Reason: EscalationMilestoneStalled, At: at}
+	return w.sendUpdate(update{stall: &stallUpdate{milestone: number, stall: &stall}})
+}
+
+func (w *Writer) ClearMilestoneStall(number int) bool {
+	return w.sendUpdate(update{stall: &stallUpdate{milestone: number}})
+}
+
 func (w *Writer) ReleaseObservation() (ReleaseObservation, bool) {
 	o := w.releases.Load()
 	if o == nil {
@@ -666,6 +679,10 @@ func (w *Writer) apply(u update) {
 		w.applyReleases(*u.releases)
 		return
 	}
+	if u.stall != nil {
+		w.applyStall(*u.stall)
+		return
+	}
 	if u.reviews != nil {
 		w.applyReviews(*u.reviews)
 		return
@@ -835,7 +852,21 @@ func (w *Writer) applyReleases(o ReleaseObservation) {
 		w.warn(fmt.Errorf("telemetry: ignore release observations for repository %q", o.Repository))
 		return
 	}
-	merged := mergeReleaseObservation(w.releases.Load(), o)
+	w.storeReleases(mergeReleaseObservation(w.releases.Load(), o))
+}
+
+func (w *Writer) applyStall(u stallUpdate) {
+	merged, changed := applyStallUpdate(w.releases.Load(), u)
+	if !changed {
+		return
+	}
+	if merged.Repository == "" {
+		merged.Repository = w.opts.Repository
+	}
+	w.storeReleases(merged)
+}
+
+func (w *Writer) storeReleases(merged ReleaseObservation) {
 	w.releases.Store(&merged)
 	outcomes := reconcileOutcomes(merged)
 	if !sameReleaseOutcomes(w.releaseOutcomes, outcomes) {

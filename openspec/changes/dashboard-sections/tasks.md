@@ -1,6 +1,6 @@
 # Tasks
 
-Deliver this change in two pull requests. Pull request 2 is blocked by pull request 1. Archive it only after `group-dashboard-attempts`, which introduces most of the requirements modified here. Collecting the missing data is not part of these two pull requests. Release milestones and pull requests follow in a later one (section 7); `docs/design/missing-data.md` describes the rest.
+Deliver this change in two pull requests. Pull request 2 is blocked by pull request 1. Archive it only after `group-dashboard-attempts`, which introduces most of the requirements modified here. Collecting the missing data is not part of these two pull requests. Release milestones, pull requests and escalations follow in later ones (sections 7 and 8); `docs/design/missing-data.md` describes the rest.
 
 Each task includes unit tests. Before each pull request run the AGENTS.md checks with golangci-lint 2.16.0 and `.golangci.yml`: `gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
@@ -47,3 +47,8 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 
 - [x] 7.1 Collect milestones and their merged pull requests in the background collector and keep them in `releases.json`. Test matching by title, two matches, an empty milestone, failed and partial reads, the limit per refresh, an unchanged and a changed milestone, and files without the new fields.
 - [x] 7.2 Blocked by 7.1. Update the operations guide, the design documents and this change.
+
+## 8. Release escalations (later pull request)
+
+- [x] 8.1 Collect archive pull request holds in the background collector, record stalls from the lifecycle reconciler and keep both in `releases.json`. Test holds, the failure limit, every end condition, a failed read, the unknown and zero count, restarts and files without the new fields.
+- [x] 8.2 Blocked by 8.1. Update the operations guide, the design documents and this change.

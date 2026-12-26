@@ -1,6 +1,6 @@
 # Data the dashboard does not have yet
 
-Hand-off for the change that collects this data. The dashboard design needs four values that the factory does not collect. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Nothing fills them.
+Hand-off for the change that collects this data. The dashboard design needs three values that the factory does not collect. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Nothing fills them.
 
 This page is self-contained. The decisions behind it are in `openspec/changes/dashboard-sections/design.md`.
 
@@ -22,10 +22,9 @@ This page is self-contained. The decisions behind it are in `openspec/changes/da
 | --- | --- | --- | --- |
 | [Provider limit windows](#1-provider-limit-windows) | Now: Provider limits, Needs attention | `provider_limits[]` | `store.ProviderLimits` |
 | [Paused model group](#2-paused-model-group) | Now: Provider limits, Needs attention, waiting slots | `providers[].groups` | `store.ProviderAvailability`, `dashboard.ProviderPause` |
-| [Escalated releases](#3-escalated-releases) | History: release distribution and versions | `releases.counts.escalated`, `releases.versions[].state`, `releases.versions[].escalation_reason` | `store.ReleaseCounts`, `store.ReleaseVersion` |
 | [Usage breakdown of the last seven days](#6-usage-breakdown-of-the-last-seven-days) | Usage: breakdown | `aggregates.last_7_days` | `store.UsageWindow` |
 
-Item 6 needs no new source: the factory already records everything it takes. Items 1 to 3 need a source or an event that does not exist in the factory today.
+Item 6 needs no new source: the factory already records everything it takes. Items 1 and 2 need a source or an event that does not exist in the factory today.
 
 ## 1. Provider limit windows
 
@@ -144,57 +143,6 @@ Copies from `ProviderAvailability` and `ProviderPause` onwards are done.
 - `slot_cards[].paused_by` and `slot_activity[].paused_by` name only the provider. The page can find the group through the `slots` of the provider entry. That is ambiguous once two entries name the same slot.
 - Codex and headless Antigravity quota failures are treated as ordinary errors today, so these providers are never paused.
 
-## 3. Escalated releases
-
-**Missing.** That a release was handed to a human, how many were, and why.
-
-**Page meanwhile.** The release distribution and the Escalated tile show `0` with `no data yet`. No version has the escalated state or a reason. A version with that state and no reason would read `no escalation reason` with `no data yet`. All other release counts are real.
-
-**Type.** `ReleaseCounts.Escalated`, `ReleaseStateEscalated` and `ReleaseVersion.EscalationReason` in `internal/store/release_outcomes.go`.
-
-```json
-{
-  "counts": {
-    "versions": 3, "published": 2, "failed": 0, "escalated": 1, "in_progress": 0, "unknown": 0,
-    "recovered": 0, "attempts": 4, "failed_attempts": 2, "unassigned": 0, "ignored": 0
-  },
-  "versions": [
-    {
-      "tag": "release/0.0.6",
-      "state": "escalated",
-      "failed_attempts": 2,
-      "attempts": [],
-      "latest_at": "2026-12-24T17:40:00Z",
-      "milestone": null,
-      "pull_requests": null,
-      "escalation_reason": "archive conflict needs human judgment"
-    }
-  ]
-}
-```
-
-- `escalated` is a count of versions, or `null` while escalations are not collected. Once they are, report `0` when there are none.
-- Each version has one state, so `versions` equals the sum of `published`, `failed`, `escalated`, `in_progress` and `unknown`.
-- `escalation_reason` is a short sentence written by the factory. Never copy raw harness, workflow or GitHub text into it. It is absent for other states.
-- The example leaves out the attempts.
-
-**Path to the snapshot.** Release outcomes are rebuilt from a `ReleaseObservation` by `ReconcileReleases`. Add the observed escalations to that type, keep them in `mergeReleaseObservation` and `cloneReleaseObservation`, set the state in `settleVersion` and count it in `ReleaseCounts.add`, which now counts an unrecognized state as unknown. `releases.json` then keeps the observation. Check that `releaseLabel` and `releaseChip` in `internal/dashboard/releases.go` know the state.
-
-**Likely source.** None exists. The factory has no release escalation:
-
-- `Reconciler.failMilestone` (`internal/release/milestone.go`) logs a failure and retries after a growing delay of at most one hour. It never stops and records no event.
-- `release.yml` runs outside the factory. A failed attempt gives the version the state `failed`.
-- `finishArchive` (`internal/delivery/telemetry.go`) records an archive run as succeeded, failed or interrupted, never as escalated.
-- The closest signals concern the archive PR. `reportArchiveConflict` (`internal/delivery/archive_delivery.go`) reports a conflict to a human, and a separate conflict repair run can end as escalated (`finishRepair` in `telemetry.go`). Neither is linked to a release version.
-
-The prototype's example, a release notes check that fails twice, has no counterpart in the repository.
-
-**Open questions.**
-
-- When is a release escalated? One option: the factory asked for help on the archive PR. Another: a fixed number of failed publication attempts. The maintainer has to define it.
-- What ends an escalation? A published release should win over an earlier escalation. A new attempt could return the version to `in_progress`.
-- A milestone can be escalated before a tag, a release or a workflow run exists. The version would then need to be created from the milestone title.
-
 ## 6. Usage breakdown of the last seven days
 
 **Missing.** Usage by provider, model and role for the last seven UTC days. `aggregates.by_provider`, `by_model` and `by_role` cover all recorded history.
@@ -250,7 +198,8 @@ These parts of the design look new but use data that exists.
 | Today: cost, tokens and average step | `aggregates.by_day[].usage`. A step counts on the day it finished, so a run that crosses midnight can add usage to a day without adding a run. |
 | Coverage, such as `12 of 18 steps` | `measured` and `eligible` on every metric. An `unknown` cost is a measured metric without values, not missing collection. |
 | Task outcome distribution | `tasks.counts`, one entry per task, including waiting and running |
-| Release distribution apart from escalated | `releases.counts`. `unknown` is shown as unresolved. |
+| Release distribution | `releases.counts`. `unknown` is shown as unresolved. |
+| Escalated releases and their reason | `releases.counts.escalated`, version state and `escalation_reason` |
 | Release tag, outcome, publication time and attempts | `releases.versions[]`. A published version has its tag and GitHub release. |
 | Releases in the last seven days | `releases.versions[]` counted by `release.published_at`. The page omits the line unless release data is current and the list, which has the history limit, holds every version. |
 | Slot title, task link, status and elapsed time | `slot_cards[]` |
@@ -263,7 +212,7 @@ These parts of the design look new but use data that exists.
 ## Checklist for the collecting change
 
 1. Verify each source against the CLI version in use and record a sanitized fixture.
-2. Settle the open questions that change behaviour: pausing by group (item 2) and the meaning of an escalated release (item 3).
+2. Settle the open questions that change behaviour: pausing by group (item 2).
 3. Extend the store input and its clone and compare functions. Update the exact JSON tests in `internal/store/dashboard_contract_test.go` and `internal/dashboard/status_contract_test.go`.
 4. Test a failed, partial and stale read of each source. None may produce a zero.
 5. Check on the page that `no data yet` disappears for a measured zero.

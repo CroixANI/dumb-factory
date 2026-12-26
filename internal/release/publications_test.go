@@ -472,6 +472,10 @@ func (b *blockingSource) ListMergedMilestonePullRequests(context.Context, string
 	return nil, errors.New("unexpected pull request fetch")
 }
 
+func (b *blockingSource) ListOpenPRs(context.Context, string, string) ([]github.PullRequest, error) {
+	return nil, errors.New("unexpected open pull request listing")
+}
+
 func TestPublicationCollectorCoalescesConcurrentRefreshes(t *testing.T) {
 	src := &blockingSource{entered: make(chan struct{}), release: make(chan struct{})}
 	cache := newCache(t)

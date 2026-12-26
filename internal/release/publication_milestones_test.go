@@ -24,8 +24,12 @@ type milestoneSource struct {
 	merged     map[int][]github.MergedPullRequest
 	readErr    map[int]error
 	onRead     func()
+	openPRs    []github.PullRequest
+	openPRsErr error
+	onOpenPRs  func()
 	runs       int
 	listings   int
+	prListings int
 	reads      []int
 }
 
@@ -68,6 +72,17 @@ func (s *milestoneSource) ListMergedMilestonePullRequests(_ context.Context, own
 		return nil, err
 	}
 	return append([]github.MergedPullRequest{}, s.merged[milestone]...), nil
+}
+
+func (s *milestoneSource) ListOpenPRs(_ context.Context, owner, repo string) ([]github.PullRequest, error) {
+	if owner != "Example-Org" || repo != "Widget-App" {
+		return nil, errors.New("unexpected repository " + owner + "/" + repo)
+	}
+	s.prListings++
+	if s.onOpenPRs != nil {
+		s.onOpenPRs()
+	}
+	return s.openPRs, s.openPRsErr
 }
 
 func (s *milestoneSource) assignedItems(milestone int) int {
