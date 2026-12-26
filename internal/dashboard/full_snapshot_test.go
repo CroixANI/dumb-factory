@@ -206,11 +206,11 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		usage := dashboardSection(t, page, "usage")
 		for _, key := range []string{"provider", "model", "role"} {
 			panel := usagePanel(t, usage, key)
-			if strings.Count(panel, "<tr data-usage-key=") < 2 {
+			if strings.Count(panel, "<li data-usage-key=") < 2 {
 				t.Errorf("%s: usage tab %s has fewer than two rows", mode, key)
 			}
 		}
-		requireAll(t, mode+" usage", usage, `aria-selected="true"`, `<tr data-usage-key="claude">`, `<tr data-usage-key="codex">`)
+		requireAll(t, mode+" usage", usage, `aria-selected="true"`, `<li data-usage-key="claude">`, `<li data-usage-key="codex">`)
 
 		taskView := taskSection(t, page)
 		if n := strings.Count(taskView, `<article class="task-page"`); n != len(cycles) {

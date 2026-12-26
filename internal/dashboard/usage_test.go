@@ -24,7 +24,7 @@ func usageSnapshot() *store.Snapshot {
 func usagePanel(t *testing.T, usage, key string) string {
 	t.Helper()
 	start := indexOrFail(t, usage, `id="usage-panel-`+key+`"`)
-	end := strings.Index(usage[start:], "</table>")
+	end := strings.Index(usage[start:], "</ul>")
 	if end < 0 {
 		t.Fatalf("unterminated usage panel %s", key)
 	}
@@ -33,12 +33,16 @@ func usagePanel(t *testing.T, usage, key string) string {
 
 func usageRow(t *testing.T, panel, key string) string {
 	t.Helper()
-	start := indexOrFail(t, panel, `<tr data-usage-key="`+key+`">`)
-	end := strings.Index(panel[start:], "</tr>")
+	start := indexOrFail(t, panel, `<li data-usage-key="`+key+`">`)
+	end := strings.Index(panel[start:], "</li>")
 	if end < 0 {
 		t.Fatalf("unterminated usage row %s", key)
 	}
 	return panel[start : start+end]
+}
+
+func fact(label, value string) string {
+	return `<div><dt>` + label + `</dt><dd class="mono">` + value + `</dd></div>`
 }
 
 func TestUsageTabsGroupAggregatesInBothViews(t *testing.T) {
@@ -59,40 +63,47 @@ func TestUsageTabsGroupAggregatesInBothViews(t *testing.T) {
 			t.Errorf("%s: usage lacks the Provider, Provider / model and Role tabs: %s", mode, usage)
 		}
 		for _, panel := range []string{
-			`<div class="table-wrap usage-panel" role="tabpanel" id="usage-panel-provider" data-usage-panel="provider" aria-labelledby="usage-tab-provider"><table class="table usage-table">`,
-			`<div class="table-wrap usage-panel" role="tabpanel" id="usage-panel-model" data-usage-panel="model" aria-labelledby="usage-tab-model" hidden><table class="table usage-table">`,
-			`<div class="table-wrap usage-panel" role="tabpanel" id="usage-panel-role" data-usage-panel="role" aria-labelledby="usage-tab-role" hidden><table class="table usage-table">`,
+			`<div class="usage-panel" role="tabpanel" id="usage-panel-provider" data-usage-panel="provider" aria-labelledby="usage-tab-provider"><ul class="breakdown">`,
+			`<div class="usage-panel" role="tabpanel" id="usage-panel-model" data-usage-panel="model" aria-labelledby="usage-tab-model" hidden><ul class="breakdown">`,
+			`<div class="usage-panel" role="tabpanel" id="usage-panel-role" data-usage-panel="role" aria-labelledby="usage-tab-role" hidden><ul class="breakdown">`,
 		} {
 			if !strings.Contains(usage, panel) {
 				t.Errorf("%s: usage lacks panel %q", mode, panel)
 			}
 		}
-		if strings.Contains(usage, "Usage by provider") || strings.Count(usage, "<h3>") != 1 {
-			t.Errorf("%s: usage must be one block with tabs, not three tables: %s", mode, usage)
+		if strings.Contains(usage, "Usage by provider") || strings.Count(usage, "<h3>") != 1 || strings.Contains(usage, "<table") {
+			t.Errorf("%s: breakdown must be one list with tabs, not tables: %s", mode, usage)
+		}
+		if !strings.Contains(usage, `<h3>Breakdown <span class="period">all recorded history</span></h3>`) || strings.Contains(usage, "no-data-yet") {
+			t.Errorf("%s: uncollected seven days must show the measured history and say so: %s", mode, usage)
 		}
 
 		provider := usagePanel(t, usage, "provider")
-		if !strings.Contains(provider, `<th class="label" scope="col">Provider</th>`) {
-			t.Errorf("%s: provider panel lacks its column header", mode)
-		}
 		rows := map[string][]string{
 			"(unknown)": {
-				`<th scope="row" class="mono unknown">(unknown)</th>`,
-				`<span class="mono unknown">unknown</span><div class="bar-track"><div class="bar-fill fill-0"></div></div><span class="cov">0/1 measured</span>`,
-				`<td class="mono num"><span class="unknown">unknown</span> <span class="cov">0/1 measured</span></td>`,
-				`<span class="mono">1</span><div class="bar-track"><div class="bar-fill fill-10"></div></div>`,
+				`<span class="breakdown-name mono unknown">(unknown)</span>`,
+				`<span class="breakdown-amount mono unknown">unknown</span> <span class="cov">0/1 measured</span>`,
+				fact("Steps", "1"),
+				fact("Input tokens", `<span class="unknown">unknown</span> <span class="cov">0/1 measured</span>`),
+				`<div class="bar-fill fill-0"></div>`,
 			},
 			"claude": {
-				`<th scope="row" class="mono">claude</th>`,
-				`<span class="mono">2</span><div class="bar-track"><div class="bar-fill fill-20"></div></div>`,
-				`<span class="mono partial">$0.5000</span><div class="bar-track"><div class="bar-fill fill-20"></div></div><span class="cov">partial, 1/2 measured</span>`,
-				`<td class="mono num"><span class="complete">150</span> <span class="cov">2/2 measured</span></td>`,
-				`<td class="mono num"><span class="partial">40</span> <span class="cov">partial, 1/2 measured</span></td>`,
+				`<span class="breakdown-name mono">claude</span>`,
+				`<dt class="sr-only">Cost (USD)</dt><dd><span class="breakdown-amount mono partial">$0.5000</span> <span class="cov">partial, 1/2 measured</span></dd>`,
+				`<div class="bar" aria-hidden="true"><div class="bar-track"><div class="bar-fill fill-20"></div></div></div>`,
+				fact("Steps", "2"),
+				fact("Avg step", "0s"),
+				fact("Input tokens", `<span class="complete">150</span> <span class="cov">2/2 measured</span>`),
+				fact("Output tokens", `<span class="complete">15</span> <span class="cov">2/2 measured</span>`),
+				fact("Cache read", `<span class="partial">40</span> <span class="cov">partial, 1/2 measured</span>`),
+				fact("Cache write", `<span class="unknown">unknown</span> <span class="cov">0/2 measured</span>`),
+				fact("Reasoning", `<span class="unknown">unknown</span> <span class="cov">0/2 measured</span>`),
 			},
 			"codex": {
-				`<span class="mono complete">$0.0000</span><div class="bar-track"><div class="bar-fill fill-0"></div></div><span class="cov">1/1 measured</span>`,
-				`<td class="mono num"><span class="complete">20</span> <span class="cov">1/1 measured</span></td>`,
-				`<td class="mono num"><span class="unknown">unknown</span> <span class="cov">0/1 measured</span></td>`,
+				`<span class="breakdown-amount mono complete">$0.0000</span> <span class="cov">1/1 measured</span>`,
+				`<div class="bar-fill fill-0"></div>`,
+				fact("Input tokens", `<span class="complete">20</span> <span class="cov">1/1 measured</span>`),
+				fact("Output tokens", `<span class="unknown">unknown</span> <span class="cov">0/1 measured</span>`),
 			},
 		}
 		for key, wants := range rows {
@@ -113,7 +124,7 @@ func TestUsageTabsGroupAggregatesInBothViews(t *testing.T) {
 		}
 
 		role := usagePanel(t, usage, "role")
-		if !strings.Contains(usageRow(t, role, "coder"), `<span class="mono">2</span>`) || !strings.Contains(usageRow(t, role, "(unknown)"), `class="mono unknown"`) {
+		if !strings.Contains(usageRow(t, role, "coder"), fact("Steps", "2")) || !strings.Contains(usageRow(t, role, "(unknown)"), `class="breakdown-name mono unknown"`) {
 			t.Errorf("%s: role panel = %s", mode, role)
 		}
 		usageRow(t, role, "reviewer")
@@ -162,9 +173,9 @@ func TestUsageKeysAndBars(t *testing.T) {
 		newUsage("c", store.Usage{Steps: 2, CostUSD: store.Metric[float64]{Total: ptr(0.0), Measured: 2, Eligible: 2}}),
 	}
 	shareBars(rows)
-	for i, want := range [][2]int{{20, 20}, {5, 0}, {10, 0}} {
-		if rows[i].StepsShare != want[0] || rows[i].CostShare != want[1] {
-			t.Errorf("row %s shares = %d/%d, want %v", rows[i].Key, rows[i].StepsShare, rows[i].CostShare, want)
+	for i, want := range []int{20, 0, 0} {
+		if rows[i].CostShare != want {
+			t.Errorf("row %s cost share = %d, want %d", rows[i].Key, rows[i].CostShare, want)
 		}
 	}
 	shareBars(nil)
@@ -175,7 +186,7 @@ func TestUsageKeysAndBars(t *testing.T) {
 		t.Fatalf("tabs = %+v, want Provider selected by default", tabs)
 	}
 	usage := dashboardSection(t, render(t, Input{}), "usage")
-	if strings.Count(usage, `<tr><td colspan="9" class="muted">No steps recorded.</td></tr>`) != 3 || !strings.Contains(usage, `data-usage-tab="role"`) {
+	if strings.Count(usage, `<li class="breakdown-empty muted">No steps recorded.</li>`) != 3 || !strings.Contains(usage, `data-usage-tab="role"`) {
 		t.Errorf("empty usage = %s", usage)
 	}
 	css := pageAsset(t, "factory-panel.css")
@@ -198,13 +209,13 @@ func TestUsageOfflineReportSwitchesTabsWithoutRequests(t *testing.T) {
 		}
 	}
 	role := usagePanel(t, dashboardSection(t, page, "usage"), "role")
-	if !strings.Contains(role, `<th class="label" scope="col">Role</th>`) || !strings.Contains(role, `data-usage-key="coder"`) {
+	if !strings.Contains(role, `data-usage-key="coder"`) {
 		t.Errorf("offline report lacks role usage rows: %s", role)
 	}
 
 	usage := pageAsset(t, "usage.js")
 	for _, hook := range []string{
-		`var usageView={tab:"provider"};`,
+		`var usageView={tab:"provider",metric:"cost"};`,
 		`applyTabs(root,"usage",usageView.tab);`,
 		`listenTabs("usage",function(tab){`,
 		"usageView.tab=tab;",
@@ -251,5 +262,58 @@ func TestUsageTabSurvivesLiveUpdates(t *testing.T) {
 	}
 	if strings.Index(after, "var usageView=") > strings.Index(after, "function swap(html){") {
 		t.Error("usage state must be defined before the live script uses it")
+	}
+}
+
+func TestUsageBreakdownShowsTheCollectedSevenDays(t *testing.T) {
+	snap := usageSnapshot()
+	window := store.Aggregate([]store.RunSummary{{
+		RunID: "run-week", Status: store.StatusSucceeded, StartedAt: t0,
+		Steps: []store.Step{{Provider: "gemini", Model: "flash", Role: "planner", CostUSD: ptr(2.5)}},
+	}})
+	snap.Aggregates.Last7Days = &store.UsageWindow{
+		From: "2026-12-12", To: "2026-12-18",
+		ByProvider: window.ByProvider, ByModel: window.ByModel, ByRole: window.ByRole,
+	}
+	server := NewServer(ServerOptions{Repository: "o/r"})
+	server.Publish(snap)
+	for mode, page := range map[string]string{
+		"offline": render(t, Input{Repository: "o/r", Snapshot: snap}),
+		"live":    liveResponse(t, server, "/"),
+	} {
+		usage := dashboardSection(t, page, "usage")
+		if !strings.Contains(usage, `<h3>Breakdown <span class="period">last 7 days, Dec 12 – Dec 18 UTC</span></h3>`) {
+			t.Errorf("%s: seven-day breakdown is not headed with its dates: %s", mode, usage)
+		}
+		if strings.Contains(usage, "all recorded history") || strings.Contains(usage, `data-usage-key="claude"`) {
+			t.Errorf("%s: seven-day breakdown mixes in all recorded history", mode)
+		}
+		usageRow(t, usagePanel(t, usage, "provider"), "gemini")
+		usageRow(t, usagePanel(t, usage, "model"), "gemini / flash")
+		usageRow(t, usagePanel(t, usage, "role"), "planner")
+	}
+
+	snap.Aggregates.Last7Days = &store.UsageWindow{From: "2026-12-12", To: "2026-12-18"}
+	empty := dashboardSection(t, render(t, Input{Snapshot: snap}), "usage")
+	if strings.Count(empty, "No steps recorded.") != 3 || !strings.Contains(empty, "last 7 days, Dec 12 – Dec 18 UTC") {
+		t.Errorf("a collected week without work must stay empty: %s", empty)
+	}
+}
+
+func TestUsageSectionNamesEveryPeriodInOrder(t *testing.T) {
+	for mode, page := range shellPages(t, "o/r", usageSnapshot(), nil) {
+		last := -1
+		for _, marker := range []string{
+			`<h3>Daily trend <span class="period">last 7 days, `,
+			`<h3>Breakdown <span class="period">all recorded history</span></h3>`,
+			`<h3>All-time totals</h3>`,
+			`<h3>Task usage <span class="period">all recorded history</span></h3>`,
+		} {
+			i := indexOrFail(t, page, marker)
+			if i < last {
+				t.Errorf("%s: %q is out of order", mode, marker)
+			}
+			last = i
+		}
 	}
 }

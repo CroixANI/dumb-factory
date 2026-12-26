@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"math"
+	"time"
 
 	"dumb-factory/internal/store"
 )
@@ -13,6 +14,26 @@ const (
 	unknownKey    = "(unknown)"
 	barShares     = 20
 )
+
+type periodView struct {
+	From string
+	To   string
+}
+
+func newPeriod(w *store.UsageWindow) *periodView {
+	if w == nil {
+		return nil
+	}
+	return &periodView{From: shortDay(w.From), To: shortDay(w.To)}
+}
+
+func shortDay(day string) string {
+	t, err := time.Parse(store.DayLayout, day)
+	if err != nil {
+		return day
+	}
+	return t.Format(trendDateLayout)
+}
 
 type usageTab struct {
 	Key      string
@@ -46,14 +67,18 @@ func keyRows(in []store.KeyUsage) []usageView {
 }
 
 func newUsageTabs(agg store.Aggregates) []usageTab {
-	models := make([]usageView, 0, len(agg.ByModel))
-	for _, m := range agg.ByModel {
+	byProvider, byModel, byRole := agg.ByProvider, agg.ByModel, agg.ByRole
+	if w := agg.Last7Days; w != nil {
+		byProvider, byModel, byRole = w.ByProvider, w.ByModel, w.ByRole
+	}
+	models := make([]usageView, 0, len(byModel))
+	for _, m := range byModel {
 		models = append(models, newUsage(modelKey(m), m.Usage))
 	}
 	tabs := []usageTab{
-		{Key: usageProvider, Label: "Provider", Selected: true, Rows: keyRows(agg.ByProvider)},
+		{Key: usageProvider, Label: "Provider", Selected: true, Rows: keyRows(byProvider)},
 		{Key: usageModel, Label: "Provider / model", Rows: models},
-		{Key: usageRole, Label: "Role", Rows: keyRows(agg.ByRole)},
+		{Key: usageRole, Label: "Role", Rows: keyRows(byRole)},
 	}
 	for i := range tabs {
 		shareBars(tabs[i].Rows)
@@ -62,15 +87,13 @@ func newUsageTabs(agg store.Aggregates) []usageTab {
 }
 
 func shareBars(rows []usageView) {
-	maxSteps, maxCost := 0, 0.0
+	maxCost := 0.0
 	for _, r := range rows {
-		maxSteps = max(maxSteps, r.Steps)
 		if r.cost != nil {
 			maxCost = max(maxCost, *r.cost)
 		}
 	}
 	for i := range rows {
-		rows[i].StepsShare = share(float64(rows[i].Steps), float64(maxSteps))
 		if rows[i].cost != nil {
 			rows[i].CostShare = share(*rows[i].cost, maxCost)
 		}

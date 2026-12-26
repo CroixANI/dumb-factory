@@ -1,8 +1,9 @@
 {{define "usage-page"}}<section class="page blocks" id="page-usage" data-page="usage" aria-labelledby="usage-title" hidden>
 <h2 class="page-title" id="usage-title" tabindex="-1">Usage</h2>
+{{template "trend" .Trend}}
+{{template "usage" .}}
 {{template "summary" .}}
 {{template "task-usage" .}}
-{{template "usage" .}}
 </section>{{end}}
 {{define "summary"}}<section id="summary">
 <h3>All-time totals</h3>
@@ -11,7 +12,7 @@
 {{range .Stats}}{{template "stat" .}}{{end}}{{template "stat" .AvgStep}}</div>
 </section>{{end}}
 {{define "task-usage"}}<section id="task-usage">
-<h3>Task usage</h3>
+<h3>Task usage <span class="period">all recorded history</span></h3>
 <div class="scroll"><table class="usage"><tr><th>Task usage</th>{{template "usagehead"}}</tr>
 <tr><td>All tasks</td>{{template "usagecells" .Tasks.Usage}}</tr>
 <tr><td>Attributed to PRs</td>{{template "usagecells" .Tasks.Attributed}}</tr>
@@ -19,14 +20,29 @@
 </table></div>
 </section>{{end}}
 {{define "usage"}}<section id="usage">
-<h3>Breakdown</h3>
+<h3>Breakdown <span class="period">{{with .UsagePeriod}}last 7 days, {{.From}} – {{.To}} UTC{{else}}all recorded history{{end}}</span></h3>
 <div class="usage-tools"><div class="seg" role="tablist" aria-label="Group usage by">{{range .Usage}}<button class="btn" type="button" role="tab" id="usage-tab-{{.Key}}" data-usage-tab="{{.Key}}" aria-controls="usage-panel-{{.Key}}" aria-selected="{{.Selected}}" tabindex="{{if .Selected}}0{{else}}-1{{end}}">{{.Label}}</button>{{end}}</div></div>
 {{range .Usage}}{{template "usage-panel" .}}
-{{end}}<p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples. Bars share a scale within a column and never replace the exact value.</p>
+{{end}}<p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples. Bars compare each cost with the largest cost in the list and never replace the exact value.</p>
 </section>{{end}}
-{{define "usage-panel"}}<div class="table-wrap usage-panel" role="tabpanel" id="usage-panel-{{.Key}}" data-usage-panel="{{.Key}}" aria-labelledby="usage-tab-{{.Key}}"{{if not .Selected}} hidden{{end}}><table class="table usage-table">
-<thead><tr><th class="label" scope="col">{{.Label}}</th><th class="label" scope="col">Steps</th><th class="label num" scope="col">Avg step</th><th class="label" scope="col">Cost (USD)</th><th class="label num" scope="col">Input tokens</th><th class="label num" scope="col">Output tokens</th><th class="label num" scope="col">Cache read</th><th class="label num" scope="col">Cache write</th><th class="label num" scope="col">Reasoning</th></tr></thead>
-<tbody>
-{{range .Rows}}<tr data-usage-key="{{.Key}}"><th scope="row" class="mono{{if .KeyUnknown}} unknown{{end}}">{{.Key}}</th><td><div class="bar"><span class="mono">{{.Steps}}</span><div class="bar-track"><div class="bar-fill fill-{{.StepsShare}}"></div></div></div></td><td class="mono num">{{.AvgTime}}</td><td><div class="bar"><span class="mono {{.Cost.State}}">{{.Cost.Text}}</span><div class="bar-track"><div class="bar-fill fill-{{.CostShare}}"></div></div><span class="cov">{{if eq .Cost.State "partial"}}partial, {{end}}{{.Cost.Coverage}}</span></div></td><td class="mono num">{{template "metric" .Input}}</td><td class="mono num">{{template "metric" .Output}}</td><td class="mono num">{{template "metric" .CacheRead}}</td><td class="mono num">{{template "metric" .CacheWrite}}</td><td class="mono num">{{template "metric" .Reasoning}}</td></tr>
-{{else}}<tr><td colspan="9" class="muted">No steps recorded.</td></tr>
-{{end}}</tbody></table></div>{{end}}
+{{define "usage-panel"}}<div class="usage-panel" role="tabpanel" id="usage-panel-{{.Key}}" data-usage-panel="{{.Key}}" aria-labelledby="usage-tab-{{.Key}}"{{if not .Selected}} hidden{{end}}><ul class="breakdown">
+{{range .Rows}}<li data-usage-key="{{.Key}}"><div class="breakdown-head"><span class="breakdown-name mono{{if .KeyUnknown}} unknown{{end}}">{{.Key}}</span><dl class="breakdown-cost"><dt class="sr-only">Cost (USD)</dt><dd><span class="breakdown-amount mono {{.Cost.State}}">{{.Cost.Text}}</span> <span class="cov">{{if eq .Cost.State "partial"}}partial, {{end}}{{.Cost.Coverage}}</span></dd></dl></div><div class="bar" aria-hidden="true"><div class="bar-track"><div class="bar-fill fill-{{.CostShare}}"></div></div></div><dl class="breakdown-facts"><div><dt>Steps</dt><dd class="mono">{{.Steps}}</dd></div><div><dt>Avg step</dt><dd class="mono">{{.AvgTime}}</dd></div><div><dt>Input tokens</dt><dd class="mono">{{template "metric" .Input}}</dd></div><div><dt>Output tokens</dt><dd class="mono">{{template "metric" .Output}}</dd></div><div><dt>Cache read</dt><dd class="mono">{{template "metric" .CacheRead}}</dd></div><div><dt>Cache write</dt><dd class="mono">{{template "metric" .CacheWrite}}</dd></div><div><dt>Reasoning</dt><dd class="mono">{{template "metric" .Reasoning}}</dd></div></dl></li>
+{{else}}<li class="breakdown-empty muted">No steps recorded.</li>
+{{end}}</ul></div>{{end}}
+{{define "trend"}}<section id="trend">
+{{if .Known}}<div class="section-head"><h3>Daily trend <span class="period">last 7 days, {{.From}} – {{.To}} UTC</span></h3><div class="seg" role="group" aria-label="Trend metric">{{range .Charts}}<button class="btn" type="button" id="trend-metric-{{.Key}}" data-trend-metric="{{.Key}}" aria-pressed="{{.Selected}}">{{.Label}}</button>{{end}}</div></div>
+{{range .Charts}}{{template "trend-chart" .}}
+{{end}}{{else}}<h3>Daily trend <span class="period">last 7 days, UTC</span></h3>
+<p class="empty">No data: the snapshot time is unknown.</p>
+{{end}}</section>{{end}}
+{{define "trend-chart"}}<div class="trend" data-trend-panel="{{.Key}}"{{if not .Selected}} hidden{{end}}>
+<p class="trend-total"><span class="label">{{if .Total.Tokens}}Input + output tokens{{else}}Cost (USD){{end}}, 7-day total</span> {{template "trend-total" .Total}}</p>
+<div class="trend-days" role="img" aria-label="{{if .Total.Tokens}}Input plus output tokens{{else}}Cost in USD{{end}} per UTC day.{{range .Days}} {{.Month}} {{.Number}}: {{template "trend-spoken" .Amount}};{{end}}">
+{{range .Days}}<div class="trend-day" data-day="{{.Date}}" data-state="{{.Amount.State}}"><span class="trend-amount mono {{.Amount.State}}">{{template "trend-value" .Amount}}</span><span class="trend-plot">{{if .Bar}}<svg width="100%" height="100%" aria-hidden="true" focusable="false"><rect x="0" y="{{.Top}}%" width="100%" height="{{.Height}}%"/><line x1="0" y1="100%" x2="100%" y2="100%"/></svg>{{end}}</span><span class="trend-label mono"><span class="trend-month">{{.Month}} </span>{{.Number}}</span><span class="trend-mark">{{if eq .Amount.State "partial"}}◐{{end}}</span></div>
+{{end}}</div>
+<p class="cov">{{if .Total.Tokens}}Tokens are input plus output.{{else}}Cost as reported by the providers.{{end}} A day without a bar had no work, a measured zero or no measured value.{{if eq .Total.State "partial"}} ◐ marks a partly measured day. Partial values count measured steps only.{{end}}</p>
+</div>{{end}}
+{{define "trend-value"}}{{if .Measurable}}{{.Text}}{{else if eq .State "nowork"}}no work{{else if eq .State "nodata"}}no data{{else}}unknown{{end}}{{end}}
+{{define "trend-spoken"}}{{template "trend-value" .}}{{if eq .State "partial"}}, partial, {{template "trend-coverage" .}}{{end}}{{end}}
+{{define "trend-coverage"}}{{if not .Tokens}}measured on {{.Measured}} of {{template "steps" .Eligible}}{{else if .SameCoverage}}input and output each measured on {{.InputMeasured}} of {{template "steps" .Eligible}}{{else}}input measured on {{.InputMeasured}} and output on {{.OutputMeasured}} of {{template "steps" .Eligible}}{{end}}{{end}}
+{{define "trend-total"}}<span class="trend-value mono {{.State}}">{{if eq .State "nowork"}}no data{{else}}{{template "trend-value" .}}{{end}}</span> <span class="cov{{if eq .State "partial"}} partial{{end}}">{{if eq .State "partial"}}◐ partial, {{end}}{{if or .Measurable (eq .State "unknown")}}{{template "trend-coverage" .}}{{else}}{{template "steps" .Eligible}}{{end}}</span>{{end}}
