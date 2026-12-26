@@ -1255,3 +1255,12 @@ func TestWriterMovesTheSevenDaysAfterMidnight(t *testing.T) {
 		t.Errorf("window without work = %+v", got)
 	}
 }
+
+func TestWriterWithoutTheCurrentTimeHasNoSevenDays(t *testing.T) {
+	w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{Now: func() time.Time { return time.Time{} }})
+	w.RecordProvider(ProviderEvent{Provider: "claude"})
+	s := waitFor(t, w, "second publish", func(s *Snapshot) bool { return len(s.Providers) == 1 })
+	if s.Aggregates.Last7Days != nil {
+		t.Errorf("window = %+v, want none", s.Aggregates.Last7Days)
+	}
+}

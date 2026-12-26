@@ -259,6 +259,9 @@ func Aggregate(runs []RunSummary, now time.Time) Aggregates {
 	agg.ByProvider = keyUsages(all.providers)
 	agg.ByModel = modelUsages(all.models)
 	agg.ByRole = keyUsages(all.roles)
+	if now.IsZero() {
+		return agg
+	}
 	agg.Last7Days = &UsageWindow{
 		From:       from,
 		To:         to,
