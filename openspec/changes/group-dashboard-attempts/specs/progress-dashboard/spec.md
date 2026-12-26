@@ -73,7 +73,7 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **THEN** both views show its reason, affected work, known alternatives and absolute retry time when known, and only the live view counts down and updates the last check
 
 ### Requirement: Factory Panel presentation
-The live dashboard and the offline report SHALL use the Factory Panel design system with all styles, scripts and icons embedded in the binary and system fonts only. Both SHALL follow the system colour scheme, honor an explicit light or dark `data-theme` and show the header, provider pauses, active slots and task summary before history and usage. Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation and copying.
+The live dashboard and the offline report SHALL use the Factory Panel design system with all styles, scripts and icons embedded in the binary and system fonts only. Both SHALL follow the system colour scheme, honor an explicit light or dark `data-theme` and show the header, provider pauses, active slots and task summary before history and usage. Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching.
 
 #### Scenario: Light and dark themes
 - **WHEN** the system colour scheme is light or dark and no theme is forced
@@ -86,6 +86,17 @@ The live dashboard and the offline report SHALL use the Factory Panel design sys
 #### Scenario: Screen order
 - **WHEN** a provider is paused while slots are occupied
 - **THEN** the pause notice, slots and task summary precede history and usage
+
+### Requirement: Theme switch
+Both views SHALL offer a header button that switches between the light and dark themes. The choice SHALL be kept in browser storage and override the system colour scheme. Without a stored choice the system colour scheme SHALL apply.
+
+#### Scenario: Switching the theme
+- **WHEN** the viewer presses the theme button in either view
+- **THEN** the page changes to the other theme, keeps it across reloads and live updates, and applies it before the body renders
+
+#### Scenario: Browser storage unavailable
+- **WHEN** browser storage is unavailable or throws
+- **THEN** the page loads with the system theme and the button still switches the theme until reload
 
 ### Requirement: Readable states on every screen
 Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
