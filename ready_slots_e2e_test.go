@@ -360,7 +360,7 @@ func (f *resumeE2E) assertSlotsGitHub(variant string, limit int) {
 	if counts["create"] != 3 || counts["add-label"] != 3 || counts["rerun"] != wantReruns || counts["unexpected"] != 0 {
 		f.t.Fatalf("GitHub operations %v", counts)
 	}
-	if counts["releases"] == 0 || counts["publication-runs"] == 0 {
+	if counts["releases"] == 0 || counts["publication-runs"] == 0 || counts["release-milestones"] == 0 {
 		f.t.Fatalf("release outcomes were never refreshed: %v", counts)
 	}
 	if obs, err := f.store.ReadReleases(); err != nil || obs == nil || obs.Coverage.Releases.State != store.CoverageComplete {

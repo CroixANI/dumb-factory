@@ -58,7 +58,10 @@ func contractInput() Input {
 		From: "2026-12-12", To: "2026-12-18",
 		ByProvider: []store.KeyUsage{}, ByModel: []store.ModelUsage{}, ByRole: []store.KeyUsage{},
 	}
-	coverage := store.ReleaseCoverage{Releases: completeCoverage(0), Attempts: completeCoverage(0)}
+	coverage := store.ReleaseCoverage{
+		Releases: completeCoverage(0), Attempts: completeCoverage(0), Milestones: completeCoverage(0),
+		PullRequests: store.SourceCoverage{State: store.CoveragePartial, Reason: store.CoverageReasonIncomplete, CheckedAt: minutes(0)},
+	}
 	counts := store.ReleaseCounts{Versions: 1, Escalated: &escalated}
 	snap.Releases = &store.ReleaseOutcomes{ObservedAt: t0, Coverage: coverage, Counts: counts, Versions: []store.ReleaseVersion{{
 		Tag: "release/0.0.7", State: store.ReleaseStateEscalated, LatestAt: t0,
@@ -113,5 +116,52 @@ func TestStatusCopiesLimitsAndPausedGroups(t *testing.T) {
 	}
 	if got := *st.ProviderLimits[0].Windows[0].UsedPercent; got != 12 {
 		t.Errorf("status percent = %v, want the published value", got)
+	}
+}
+
+func TestStatusKeepsUnknownAndEmptyPullRequestsApart(t *testing.T) {
+	record := func(id int64, tag string) store.ReleaseRecord {
+		return store.ReleaseRecord{ID: id, Tag: tag, CreatedAt: t0, PublishedAt: minutes(1)}
+	}
+	unavailable := store.SourceCoverage{State: store.CoverageUnavailable, Reason: store.CoverageReasonForbidden, CheckedAt: minutes(0)}
+	out := store.ReconcileReleases(store.ReleaseObservation{
+		ObservedAt: t0,
+		Releases:   []store.ReleaseRecord{record(1, "release/0.0.1"), record(2, "release/0.0.2"), record(3, "release/0.0.3")},
+		Milestones: []store.MilestoneRecord{
+			{Number: 1, Title: "release/0.0.1", State: "closed", PullRequests: []store.ReleasePullRequest{}},
+			{Number: 2, Title: "release/0.0.2", State: "closed"},
+		},
+		Coverage: store.ReleaseCoverage{Releases: completeCoverage(0), Attempts: completeCoverage(0), Milestones: unavailable, PullRequests: unavailable},
+	})
+	s := NewServer(ServerOptions{Warn: func(err error) { t.Errorf("warn: %v", err) }})
+	s.Publish(&store.Snapshot{GeneratedAt: t0, Releases: &out})
+	var body struct {
+		Releases struct {
+			State    string `json:"state"`
+			Versions []struct {
+				Tag          string          `json:"tag"`
+				Milestone    json.RawMessage `json:"milestone"`
+				PullRequests json.RawMessage `json:"pull_requests"`
+			} `json:"versions"`
+		} `json:"releases"`
+	}
+	if err := json.Unmarshal(serve(t, s, StatusPath), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Releases.State != ReleaseDataCurrent {
+		t.Errorf("release state = %q, want it independent of milestone coverage", body.Releases.State)
+	}
+	want := map[string][2]string{
+		"release/0.0.1": {`{"number":1,"title":"release/0.0.1","url":""}`, "[]"},
+		"release/0.0.2": {`{"number":2,"title":"release/0.0.2","url":""}`, "null"},
+		"release/0.0.3": {"null", "null"},
+	}
+	if len(body.Releases.Versions) != len(want) {
+		t.Fatalf("versions = %+v", body.Releases.Versions)
+	}
+	for _, v := range body.Releases.Versions {
+		if got := [2]string{string(v.Milestone), string(v.PullRequests)}; got != want[v.Tag] {
+			t.Errorf("%s = %q, want %q", v.Tag, got, want[v.Tag])
+		}
 	}
 }

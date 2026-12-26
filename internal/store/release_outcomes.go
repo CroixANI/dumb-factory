@@ -89,11 +89,7 @@ func ReleaseTagOf(a PublicationAttempt) (string, bool) {
 		if !structured {
 			return "", false
 		}
-		fields := strings.Fields(title)
-		if len(fields) == 0 || !strings.HasPrefix(title, fields[0]) {
-			return "", false
-		}
-		return validReleaseTag(fields[0])
+		return leadingReleaseTag(title)
 	case "push":
 		tag, ok := validReleaseTag(a.HeadBranch)
 		if !ok || (structured && title != tag) {
@@ -159,7 +155,13 @@ func ReconcileReleases(o ReleaseObservation) ReleaseOutcomes {
 		out.Assignment = CoveragePartial
 	}
 	conclusive := lookupConclusive(o.Coverage)
+	milestones, _, _ := normalizeMilestones(o.Milestones)
+	milestoneOf := milestonesByTag(milestones)
 	for _, v := range byTag {
+		if m, ok := milestoneOf[v.Tag]; ok {
+			v.Milestone = &ReleaseMilestone{Number: m.Number, Title: m.Title, URL: m.URL}
+			v.PullRequests = m.PullRequests
+		}
 		sortReleaseAttempts(v.Attempts)
 		settleVersion(v, conclusive)
 		out.Versions = append(out.Versions, *v)

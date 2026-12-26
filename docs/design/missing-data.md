@@ -1,6 +1,6 @@
 # Data the dashboard does not have yet
 
-Hand-off for the change that collects this data. The dashboard design needs six values that the factory does not collect. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Nothing fills them.
+Hand-off for the change that collects this data. The dashboard design needs four values that the factory does not collect. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Nothing fills them.
 
 This page is self-contained. The decisions behind it are in `openspec/changes/dashboard-sections/design.md`.
 
@@ -23,11 +23,9 @@ This page is self-contained. The decisions behind it are in `openspec/changes/da
 | [Provider limit windows](#1-provider-limit-windows) | Now: Provider limits, Needs attention | `provider_limits[]` | `store.ProviderLimits` |
 | [Paused model group](#2-paused-model-group) | Now: Provider limits, Needs attention, waiting slots | `providers[].groups` | `store.ProviderAvailability`, `dashboard.ProviderPause` |
 | [Escalated releases](#3-escalated-releases) | History: release distribution and versions | `releases.counts.escalated`, `releases.versions[].state`, `releases.versions[].escalation_reason` | `store.ReleaseCounts`, `store.ReleaseVersion` |
-| [Release milestone](#4-release-milestone) | History: release versions | `releases.versions[].milestone` | `store.ReleaseMilestone` |
-| [Pull requests of a release](#5-pull-requests-of-a-release) | History: release versions, time from first merge | `releases.versions[].pull_requests` | `store.ReleasePullRequest` |
 | [Usage breakdown of the last seven days](#6-usage-breakdown-of-the-last-seven-days) | Usage: breakdown | `aggregates.last_7_days` | `store.UsageWindow` |
 
-Item 6 needs no new source: the factory already records everything it takes. Items 4 and 5 can be read from GitHub. Items 1 to 3 need a source or an event that does not exist in the factory today.
+Item 6 needs no new source: the factory already records everything it takes. Items 1 to 3 need a source or an event that does not exist in the factory today.
 
 ## 1. Provider limit windows
 
@@ -178,7 +176,7 @@ Copies from `ProviderAvailability` and `ProviderPause` onwards are done.
 - `escalated` is a count of versions, or `null` while escalations are not collected. Once they are, report `0` when there are none.
 - Each version has one state, so `versions` equals the sum of `published`, `failed`, `escalated`, `in_progress` and `unknown`.
 - `escalation_reason` is a short sentence written by the factory. Never copy raw harness, workflow or GitHub text into it. It is absent for other states.
-- The example leaves out the attempts and the uncollected fields of items 4 and 5.
+- The example leaves out the attempts.
 
 **Path to the snapshot.** Release outcomes are rebuilt from a `ReleaseObservation` by `ReconcileReleases`. Add the observed escalations to that type, keep them in `mergeReleaseObservation` and `cloneReleaseObservation`, set the state in `settleVersion` and count it in `ReleaseCounts.add`, which now counts an unrecognized state as unknown. `releases.json` then keeps the observation. Check that `releaseLabel` and `releaseChip` in `internal/dashboard/releases.go` know the state.
 
@@ -196,67 +194,6 @@ The prototype's example, a release notes check that fails twice, has no counterp
 - When is a release escalated? One option: the factory asked for help on the archive PR. Another: a fixed number of failed publication attempts. The maintainer has to define it.
 - What ends an escalation? A published release should win over an earlier escalation. A new attempt could return the version to `in_progress`.
 - A milestone can be escalated before a tag, a release or a workflow run exists. The version would then need to be created from the milestone title.
-
-## 4. Release milestone
-
-**Missing.** The GitHub milestone a release version belongs to.
-
-**Page meanwhile.** The version row reads `milestone 0` with no link. It shares one `no data yet` label with the fields of item 5: `0 PRs merged · milestone 0 · 0m from first merge`.
-
-**Type.** `ReleaseMilestone` in `internal/store/release_outcomes.go`, in `ReleaseVersion.Milestone`. `null` while not collected or when no milestone matches.
-
-```json
-{"milestone": {"number": 6, "title": "release/0.0.7", "url": "https://github.com/owner/repo/milestone/6"}}
-```
-
-- `number` is the number in the milestone URL, not the API ID.
-- `title` is the full title on GitHub. It can contain words after the tag.
-- `url` must be a `https://github.com/` link. Pass it through `store.SafeLink`, as release links are.
-
-**Path to the snapshot.** Collect it in `PublicationCollector.collect` (`internal/release/publications.go`) through a new method on `PublicationSource`. Add the milestones to `store.ReleaseObservation`, its merge and clone functions, and match them in `ReconcileReleases`.
-
-**Likely source.** GitHub milestones, read with `gh`. `github.MilestoneInfo` and the listing in `internal/github/lifecycle.go` already hold number and title, but only for open milestones and without a URL. A published release has a closed milestone. Match by the first word of the title, the rule that `release.yml` and `ReleaseTagOf` use.
-
-Archive runs already record `milestone` and `milestone_number` (`Telemetry.beginArchive`). They cover only milestones that had OpenSpec changes to archive.
-
-**Open questions.**
-
-- `null` cannot tell "not read yet" from "no such milestone", for example for a tag pushed by hand. Add a source to `ReleaseCoverage` if the page has to say which one it is.
-- Which milestone wins if two titles start with the same tag? Leave it `null` rather than guess.
-
-## 5. Pull requests of a release
-
-**Missing.** The pull requests that a release contains and when they were merged.
-
-**Page meanwhile.** The version row reads `0 PRs merged` and `0m from first merge` with `no data yet`. Once collected, an empty list reads `0 PRs merged`, and a time that cannot be derived reads `time from first merge unknown`.
-
-**Type.** `ReleasePullRequest` in `internal/store/release_outcomes.go`, in `ReleaseVersion.PullRequests`.
-
-```json
-{
-  "pull_requests": [
-    {"number": 53, "url": "https://github.com/owner/repo/pull/53", "merged_at": "2026-12-26T10:24:00Z"},
-    {"number": 57, "url": "https://github.com/owner/repo/pull/57", "merged_at": "2026-12-26T10:58:00Z"}
-  ]
-}
-```
-
-- `null` means not collected. An empty list means the release is known to contain none.
-- List merged pull requests only, ordered by `merged_at` and then `number`.
-- Report `null` after an incomplete read. A shortened list would look complete and could show a wrong first merge.
-
-**Time from first merge** is derived and not stored: `release.published_at` minus the earliest `pull_requests[].merged_at`. It is unknown without a publication, without pull requests or when the result is negative.
-
-**Path to the snapshot.** The same as item 4: `PublicationSource`, `ReleaseObservation`, then `ReconcileReleases`. `ReconcileReleases` must keep the difference between `null` and an empty list. `sameReleaseOutcomes` already treats the two as different.
-
-**Likely source.** GitHub, by milestone: merged pull requests in the milestone, or the pull requests that closed its issues. `ArchivePR` and `PRSnapshot` in `internal/github` already read the milestone number of a pull request. The factory's own records are not enough: an issue run stores the milestone title and verified merge evidence, but pull requests made by people are missing.
-
-**Open questions.**
-
-- Which pull requests belong to a release? The ones assigned to the milestone, the ones that close its issues, or all merges since the previous tag? These lists differ.
-- Does the archive pull request count?
-- How many requests may one refresh spend? Closed milestones rarely change, so read a complete list once and keep it, as completed workflow attempts are kept.
-- Does an incomplete read need its own coverage entry next to `releases` and `attempts`?
 
 ## 6. Usage breakdown of the last seven days
 

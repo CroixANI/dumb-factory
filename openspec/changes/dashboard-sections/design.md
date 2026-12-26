@@ -10,7 +10,7 @@ Both views render one self-contained document from one snapshot. The live page p
 
 **Goals:** show current state first on every screen size. Keep every fact and control the dashboard has today. Fix the format of the missing data, so collection can be built without changing the page. Keep the offline report complete in one file.
 
-**Non-Goals:** collecting provider limits, paused groups, release details or the seven-day breakdown. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
+**Non-Goals:** collecting provider limits, paused groups, escalations or the seven-day breakdown. The two pull requests of this change collect no release details either; a later one adds release milestones and pull requests. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
 
 ## Decisions
 
@@ -46,26 +46,37 @@ One `<nav id="sections">` in the header holds three links. Below the existing 70
 
 The maintainer asked to see the complete layout before collection exists. A block that disappears without data cannot be reviewed or tested on a real screen, so the page draws the new fields as zeros. A bare zero would claim a measurement: `0%` used reads as a free quota. Each such value therefore carries the visible words `no data yet`, and it never triggers needs attention, a warning colour or a projection.
 
-The exception covers only the fields listed under Data contract. Cost, tokens, durations and counts that the factory measures keep their rules: `unknown` when no step reports a value, `no data` without steps, coverage next to partial sums.
+The exception covers only the fields listed under Data contract. Release milestones and pull requests are collected now, and keep the label while a version has no value for them. Cost, tokens, durations and counts that the factory measures keep their rules: `unknown` when no step reports a value, `no data` without steps, coverage next to partial sums.
 
 The zeros exist only in the rendered page. `/api/status` and the snapshot carry `null`, an absent field or an empty list, so an API client never receives an invented value, and the page can always tell a collected zero from a missing one. When collection fills a field, its label disappears without a page change.
 
 ### Data contract
 
-The types live next to the existing store models. This change adds no writer input, parser or CLI call.
+The types live next to the existing store models. The first two pull requests add no writer input, parser or CLI call. A later pull request collects release milestones and pull requests, described below.
 
 | Need | Field | Without data |
 | --- | --- | --- |
 | Limit windows per provider or model group | `provider_limits[]` | `[]` |
 | Model group of a pause | `groups` on `providers[]`, `availability[]` and the providers in `state.json` | absent, meaning the whole provider |
 | Escalated releases | `releases.counts.escalated`, state `escalated`, `escalation_reason` on a version | `null`, absent |
-| Release milestone and pull requests | `milestone`, `pull_requests` on a version | `null`; an empty list means none |
+| Release milestone and pull requests | `milestone`, `pull_requests` on a version | `null` when not collected or not known; an empty list means the milestone holds no merged PR |
 | Usage of the last seven days | `aggregates.last_7_days` | `null` |
 
-- The new objects are optional additions, so schema versions stay the same. Snapshots and release outcomes are rebuilt in memory and never read back. Only `groups` reaches a file, `state.json`, which old readers accept because they ignore unknown fields.
+- The new objects are optional additions, so schema versions stay the same. Snapshots and release outcomes are rebuilt in memory and never read back. `groups` reaches `state.json`, and the later collection keeps milestones in `releases.json`. Both readers ignore unknown fields, and files without the new fields still load.
 - The time from the first merge to publication follows from `pull_requests[].merged_at` and the publication time. It is not stored.
 - Percentages are normalized when limits are copied into the status: a value that is not a finite, non-negative number becomes `null` and a value above 100 becomes 100. JSON cannot encode NaN, so one bad reading would otherwise stop the whole status response.
 - The page keeps showing the all-time breakdown, labelled as all recorded history, until `last_7_days` is set. The trend uses the measured `by_day` data and needs no new field.
+
+### Release milestones and pull requests
+
+This collection comes in a later pull request than the two that this change delivers. The existing background collector reads GitHub with read-only `gh` REST calls at most every 10 minutes.
+
+- A version's milestone is the one whose title has the tag as its first word. With no match or two matches, the milestone and its pull requests stay `null`: guessing could show the wrong release.
+- The pull requests are the merged ones assigned to the milestone, the archive pull request included, ordered by merge time. Pull requests that only closed an issue of the milestone are left out. Assigning them on GitHub adds them.
+- One refresh lists all milestones once and reads at most 5 matching milestones, one list each. A completely read milestone is not requested again while its state, issue counts and close time are unchanged.
+- A failed or partial read never yields an empty or shortened list. If a changed milestone cannot be read again, its list is `null` until a read succeeds. If the milestone listing fails, the last complete data stays.
+- `coverage` gains `milestones` and `pull_requests`, so an API client can tell an unread milestone from a missing one. They do not affect `releases.state`.
+- The time from the first merge stays derived by the page.
 
 ### Pace is projected in Go at render time
 
@@ -99,8 +110,8 @@ The Content Security Policy and the design rules exclude generated inline styles
 
 ## Migration Plan
 
-Deliver in two pull requests: contract, sections and Now first, then History, Usage and the design documents. Between them, History and Usage keep today's content inside the new sections. No stored record changes, so a rollback needs no cleanup. Archive this change after `group-dashboard-attempts`, which introduces the requirements it modifies.
+Deliver in two pull requests: contract, sections and Now first, then History, Usage and the design documents. Between them, History and Usage keep today's content inside the new sections. Neither changes a stored record, so a rollback needs no cleanup. The later release collection adds optional data to `releases.json`, which older builds ignore. Archive this change after `group-dashboard-attempts`, which introduces the requirements it modifies.
 
 ## Open Questions
 
-Sources, refresh rates and stale-data rules for each missing value are listed in `docs/design/missing-data.md`. They do not affect the page.
+Sources, refresh rates and stale-data rules for each value that is still missing are listed in `docs/design/missing-data.md`. They do not affect the page.

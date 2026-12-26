@@ -1,6 +1,6 @@
 # Tasks
 
-Deliver this change in two pull requests. Pull request 2 is blocked by pull request 1. Archive it only after `group-dashboard-attempts`, which introduces most of the requirements modified here. Collecting the missing data is not part of this change; `docs/design/missing-data.md` describes it.
+Deliver this change in two pull requests. Pull request 2 is blocked by pull request 1. Archive it only after `group-dashboard-attempts`, which introduces most of the requirements modified here. Collecting the missing data is not part of these two pull requests. Release milestones and pull requests follow in a later one (section 7); `docs/design/missing-data.md` describes the rest.
 
 Each task includes unit tests. Before each pull request run the AGENTS.md checks with golangci-lint 2.16.0 and `.golangci.yml`: `gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
@@ -42,3 +42,8 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 - [x] 6.3 Blocked by 4.3 and 5.2. Extend the full-snapshot tests to every section with collected and uncollected data in both views (pull request 2).
 - [ ] 6.4 Blocked by 6.2 and 6.3. Maintainer acceptance, not for an agent: check both views in both themes at 360 pixels and on a wide screen, including the bottom bar, live updates, a lost connection and an offline report.
 - [ ] 6.5 Blocked by 6.4 and the archive of `group-dashboard-attempts`. Archive this change and check that every modified requirement matches the archived text it replaces.
+
+## 7. Release milestones and pull requests (later pull request)
+
+- [x] 7.1 Collect milestones and their merged pull requests in the background collector and keep them in `releases.json`. Test matching by title, two matches, an empty milestone, failed and partial reads, the limit per refresh, an unchanged and a changed milestone, and files without the new fields.
+- [x] 7.2 Blocked by 7.1. Update the operations guide, the design documents and this change.

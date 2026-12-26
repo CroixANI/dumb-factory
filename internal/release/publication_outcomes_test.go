@@ -80,7 +80,7 @@ func TestPublicationOutcomesReconcileRealisticHistoryByTag(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)}
 	c := newTestCollector(w, clock, 10)
 	got := refreshOutcomes(t, c, w, clock)
-	if calls := gh.calls(); len(calls) != 4 {
+	if calls := gh.calls(); len(calls) != 5 {
 		t.Errorf("first refresh calls = %q", calls)
 	}
 
