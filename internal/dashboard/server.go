@@ -167,12 +167,13 @@ func (s *Server) render(version uint64) (*liveState, error) {
 }
 
 func newStatus(in Input, instanceID string, version uint64) Status {
+	entries := providerEntries(in)
 	st := Status{
 		InstanceID: instanceID,
 		Repository: in.Repository,
 		Version:    version,
 		Slots:      in.Slots,
-		SlotCards:  store.ProjectSlots(in.Snapshot, in.Slots),
+		SlotCards:  store.ProjectSlots(withLivePauses(in.Snapshot, entries), in.Slots),
 		WaitingPRs: store.ProjectWaiting(in.Snapshot),
 		Active:     []store.RunSummary{},
 		Waiting:    []store.RunSummary{},
@@ -199,7 +200,7 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		st.ProviderLimits = store.CloneProviderLimits(snap.ProviderLimits)
 	}
 	st.UpdatedAt = timePtr(lastDataChange(in))
-	for _, e := range providerEntries(in) {
+	for _, e := range entries {
 		st.Providers = append(st.Providers, newProviderStatus(e))
 	}
 	return st

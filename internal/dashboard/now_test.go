@@ -104,7 +104,7 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 	requireAll(t, "dashboard.css", css, ".slots-free,.row-task,.row-elapsed,.row-pr{display:none}")
 	narrow := between(t, css, "@media (max-width:700px){\n[data-page=\"now\"]", "\n}\n")
 	requireAll(t, "narrow rules", narrow,
-		`[data-page="now"] .slot.is-free,.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child{display:none}`,
+		`[data-page="now"] :is(.slot.is-free,.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}`,
 		".row-task{display:inline;", ".row-elapsed{display:inline;", ".row-pr{display:block;", ".slots-free{display:block;")
 }
 
@@ -141,7 +141,7 @@ func TestTodayShowsPartlyMeasuredDay(t *testing.T) {
 			`<span class="mono today-day" data-day="2026-12-18">2026-12-18 UTC</span>`,
 			`<a class="block-link" href="#view=usage" data-page-link="today-usage">Usage details`,
 			`<span class="label">Runs</span><span class="stat-value">1</span>`,
-			`<span data-outcome="failed" data-count="1"><span class="is-failed" aria-hidden="true">✕</span> 1 <span class="today-word">failed</span></span>`,
+			`<span data-outcome="failed" data-count="1"><span class="is-failed" aria-hidden="true">✕</span> 1 failed</span>`,
 			`<span data-outcome="succeeded" data-count="0">`, `<span data-outcome="escalated" data-count="0">`, `<span data-outcome="interrupted" data-count="0">`,
 			metricTile("Cost (USD)", "$4.87", "", "partial, measured on 12 of 18 steps", "stat-sub partial"),
 			`<span class="stat-value">2.41M <span class="stat-unit">in</span></span><span class="mono today-output"><span>186K</span> <span class="stat-unit">out</span></span><span class="stat-sub partial">partial, measured on 12 of 18 steps</span>`,
@@ -188,7 +188,7 @@ func TestTodayShowsRunningRunsAndSeparateTokenCoverage(t *testing.T) {
 	snap.Aggregates.ByDay[0].Usage.OutputTokens = store.Metric[int64]{Eligible: 1}
 	today := dashboardSection(t, render(t, Input{Snapshot: snap}), "today")
 	requireAll(t, "running runs", today,
-		`<span data-outcome="running" data-count="2"><span class="is-running" aria-hidden="true">●</span> 2 <span class="today-word">running</span></span>`,
+		`<span data-outcome="running" data-count="2"><span class="is-running" aria-hidden="true">●</span> 2 running</span>`,
 		`<span data-outcome="unknown" data-count="1">`, "measured on 1 of 1 step</span>", "measured on 0 of 1 step</span>")
 }
 
@@ -199,5 +199,81 @@ func TestLiveTimersKeepClockTimesReadable(t *testing.T) {
 	requireAll(t, "live.js", pageAsset(t, "live.js"), `document.querySelectorAll("[data-deadline]")`, `cs[i].textContent="in "+`)
 	if !strings.Contains(pageAsset(t, "dashboard.css"), `.ticker:not(:empty)::before{content:" · "}`) {
 		t.Error("the countdown must read as a continuation of the absolute time")
+	}
+}
+
+func TestNarrowSlotRowsLeaveTaskPagesAlone(t *testing.T) {
+	_, narrow, ok := strings.Cut(pageAsset(t, "dashboard.css"), "@media (max-width:700px){\n[data-page=\"now\"]")
+	narrow, _, closed := strings.Cut(narrow, "\n}\n")
+	if !ok || !closed {
+		t.Fatal("dashboard.css lacks the narrow rules of Now")
+	}
+	for _, line := range strings.Split(narrow, "\n") {
+		if strings.HasPrefix(line, ".slot") && !strings.HasPrefix(line, ".slots-free{") {
+			t.Errorf("narrow rule %q also changes the slot heads of task pages", line)
+		}
+	}
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<div class="slot-head"><span class="label">In progress</span>`, `<div class="slot-head"><span class="label">Round 1 of 3</span>`)
+	}
+}
+
+func TestNarrowLimitRowKeepsThePausedBackground(t *testing.T) {
+	css := pageAsset(t, "dashboard.css")
+	requireAll(t, "dashboard.css", css, ".limit-paused{background:var(--warn-bg)}")
+	for _, m := range regexp.MustCompile(`(?m)^\.limit(?:-paused)?\{([^}]*)\}`).FindAllStringSubmatch(css, -1) {
+		if strings.Contains(m[1], "background") && m[1] != "background:var(--warn-bg)" {
+			t.Errorf("a limit rule {%s} replaces the amber background", m[1])
+		}
+	}
+}
+
+func TestStatusAndPageAgreeOnWaitingSlots(t *testing.T) {
+	snap, pauses := waitingSlots(t)
+	recovered := []ProviderPause{{Provider: "antigravity", ObservedAt: slotAt(31)}}
+	paused := *snap
+	paused.Availability = []store.ProviderAvailability{{Provider: "antigravity", Status: store.ProviderPaused, Slots: []int{1, 2}}}
+	for name, c := range map[string]struct {
+		snap     *store.Snapshot
+		pauses   []ProviderPause
+		pausedBy string
+		state    string
+	}{
+		"pause before the next snapshot":    {snap, pauses, "antigravity", "waiting"},
+		"recovery before the next snapshot": {&paused, recovered, "", "running"},
+	} {
+		server := NewServer(ServerOptions{Repository: "o/r", Slots: 2})
+		server.Publish(c.snap)
+		server.SetProviders(c.pauses)
+		if got := statusBody(t, serve(t, server, StatusPath)).SlotCards[0].PausedBy; got != c.pausedBy {
+			t.Errorf("%s: status paused_by = %q, want %q", name, got, c.pausedBy)
+		}
+		card := slotArticle(t, dashboardSection(t, liveResponse(t, server, "/"), "active"), 1)
+		if !strings.HasPrefix(card, ` data-state="`+c.state+`"`) {
+			t.Errorf("%s: the page shows another state than %q: %.60s", name, c.state, card)
+		}
+	}
+}
+
+func TestTaskPageShowsTheWaitOfItsSlot(t *testing.T) {
+	snap, pauses := waitingSlots(t)
+	for mode, page := range pausedPages(t, 2, snap, pauses) {
+		task := taskPage(t, page, "cycle-7")
+		requireAll(t, mode+" waiting task", task,
+			`<span class="label">In progress</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>`,
+			`<p class="slot-wait">Waiting for antigravity Claude/GPT · Quota exhausted · resumes <time datetime="2026-12-18T09:40:00Z"`)
+		if strings.Contains(task, "data-deadline") {
+			t.Errorf("%s: a task page counts down", mode)
+		}
+	}
+}
+
+func TestSlotRowTicksWithoutAServerDuration(t *testing.T) {
+	run := slotCodingRun()
+	snap := groupedSnapshot(run.StartedAt.Add(-time.Second), []store.RunSummary{run})
+	for mode, page := range slotPages(t, 1, snap) {
+		requireAll(t, mode+" slot row", slotArticle(t, dashboardSection(t, page, "active"), 1),
+			`<span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z"><span class="unknown">unknown</span></span></span>`)
 	}
 }

@@ -23,6 +23,8 @@ type limitWindowView struct {
 	Name      string
 	Percent   string
 	NoData    bool
+	Reported  bool
+	Ended     bool
 	OutOfDate bool
 	Full      bool
 	Ahead     bool
@@ -48,6 +50,7 @@ type limitRowView struct {
 	Deadline   string
 	Alert      bool
 	NoData     bool
+	Reported   bool
 	Windows    []limitWindowView
 	Bar        limitBarView
 	ObservedAt clockView
@@ -179,10 +182,11 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, labels groupLabels, at
 			row.Bar = newLimitBar(row.Name, v, window, pace)
 		}
 		row.NoData = row.NoData && v.NoData
+		row.Reported = row.Reported || v.Reported
 		row.Alert = row.Alert || v.Full || v.Ahead
 		row.Windows = append(row.Windows, v)
 	}
-	if !row.NoData {
+	if row.Reported {
 		row.ObservedAt = newClock(l.ObservedAt, at)
 	}
 	return row
@@ -198,10 +202,11 @@ func findWindow(windows []store.LimitWindow, kind string) store.LimitWindow {
 }
 
 func newLimitWindow(w store.LimitWindow, pace store.LimitPace, at time.Time) limitWindowView {
-	v := limitWindowView{Percent: usedPercent(0), NoData: w.UsedPercent == nil}
+	v := limitWindowView{Percent: usedPercent(0), NoData: w.UsedPercent == nil, Reported: w.UsedPercent != nil || w.ResetsAt != nil}
 	if w.ResetsAt != nil {
 		v.ResetsAt = newClock(*w.ResetsAt, at)
-		v.OutOfDate = !v.NoData && !at.Before(*w.ResetsAt)
+		v.Ended = !at.Before(*w.ResetsAt)
+		v.OutOfDate = v.Ended && !v.NoData
 	}
 	if v.NoData {
 		return v
