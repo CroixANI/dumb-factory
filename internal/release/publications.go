@@ -1,8 +1,10 @@
 package release
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,12 +17,15 @@ const (
 	DefaultPublicationRefresh = 10 * time.Minute
 	MaxPublicationBackoff     = 2 * time.Hour
 	DefaultAttemptFetchBudget = 20
+	DefaultMilestoneBudget    = 5
 )
 
 type PublicationSource interface {
 	ListReleases(ctx context.Context, owner, repo string) ([]github.Release, error)
 	ListWorkflowRuns(ctx context.Context, owner, repo, workflow string) ([]github.WorkflowRunAttempt, error)
 	GetWorkflowRunAttempt(ctx context.Context, owner, repo string, runID int64, attempt int) (github.WorkflowRunAttempt, error)
+	ListReleaseMilestones(ctx context.Context, owner, repo string) ([]github.ReleaseMilestone, error)
+	ListMergedMilestonePullRequests(ctx context.Context, owner, repo string, milestone, assignedItems int) ([]github.MergedPullRequest, error)
 }
 
 type PublicationCache interface {
@@ -29,14 +34,15 @@ type PublicationCache interface {
 }
 
 type PublicationOptions struct {
-	Owner, Repo   string
-	Workflow      string
-	Source        PublicationSource
-	Cache         PublicationCache
-	Now           func() time.Time
-	Interval      time.Duration
-	MaxBackoff    time.Duration
-	AttemptBudget int
+	Owner, Repo     string
+	Workflow        string
+	Source          PublicationSource
+	Cache           PublicationCache
+	Now             func() time.Time
+	Interval        time.Duration
+	MaxBackoff      time.Duration
+	AttemptBudget   int
+	MilestoneBudget int
 }
 
 type PublicationCollector struct {
@@ -47,6 +53,8 @@ type PublicationCollector struct {
 	next        time.Time
 	rateLimited int
 	expired     map[store.AttemptKey]bool
+	tried       map[int]time.Time
+	oversized   map[int]store.MilestoneRecord
 }
 
 func NewPublicationCollector(opts PublicationOptions) *PublicationCollector {
@@ -68,7 +76,13 @@ func NewPublicationCollector(opts PublicationOptions) *PublicationCollector {
 	if opts.AttemptBudget <= 0 {
 		opts.AttemptBudget = DefaultAttemptFetchBudget
 	}
-	return &PublicationCollector{opts: opts, expired: map[store.AttemptKey]bool{}}
+	if opts.MilestoneBudget <= 0 {
+		opts.MilestoneBudget = DefaultMilestoneBudget
+	}
+	return &PublicationCollector{
+		opts: opts, expired: map[store.AttemptKey]bool{},
+		tried: map[int]time.Time{}, oversized: map[int]store.MilestoneRecord{},
+	}
 }
 
 func (c *PublicationCollector) NextRefresh() time.Time {
@@ -85,13 +99,13 @@ func (c *PublicationCollector) Refresh(ctx context.Context) (bool, error) {
 	if !c.begin(now) {
 		return false, nil
 	}
-	obs, limited, err := c.collect(ctx, now)
+	obs, err := c.collect(ctx, now)
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		c.abort()
 		return false, ctxErr
 	}
 	c.opts.Cache.RecordReleases(obs)
-	c.finish(now, limited)
+	c.finish(now, errors.Is(err, github.ErrRateLimited))
 	return true, err
 }
 
@@ -128,43 +142,150 @@ func (c *PublicationCollector) finish(now time.Time, limited bool) {
 	c.next = now.Add(delay)
 }
 
-func (c *PublicationCollector) collect(ctx context.Context, now time.Time) (store.ReleaseObservation, bool, error) {
-	owner, repo := c.opts.Owner, c.opts.Repo
+func (c *PublicationCollector) collect(ctx context.Context, now time.Time) (store.ReleaseObservation, error) {
 	obs := store.ReleaseObservation{
-		Repository: strings.ToLower(owner + "/" + repo),
+		Repository: strings.ToLower(c.opts.Owner + "/" + c.opts.Repo),
 		ObservedAt: now,
 	}
-	var errs []error
-	releases, err := c.opts.Source.ListReleases(ctx, owner, repo)
-	if err != nil {
-		errs = append(errs, err)
-		obs.Coverage.Releases = unavailable(err, now)
-	} else {
-		obs.Releases = releaseRecords(releases)
-		obs.Coverage.Releases = complete(now)
-	}
-	if errors.Is(err, github.ErrRateLimited) {
-		obs.Coverage.Attempts = unavailable(err, now)
-		return obs, true, errors.Join(errs...)
-	}
-	runs, err := c.opts.Source.ListWorkflowRuns(ctx, owner, repo, c.opts.Workflow)
-	if err != nil {
-		errs = append(errs, err)
-		obs.Coverage.Attempts = unavailable(err, now)
-		return obs, errors.Is(err, github.ErrRateLimited), errors.Join(errs...)
-	}
 	cached, _ := c.opts.Cache.ReleaseObservation()
-	attempts, expired, gapErr := c.attempts(ctx, runs, cached)
+	releasesErr := c.collectReleases(ctx, now, &obs)
+	if errors.Is(releasesErr, github.ErrRateLimited) {
+		obs.Coverage.Attempts = unavailable(releasesErr, now)
+		skipMilestones(&obs, releasesErr, now)
+		return obs, releasesErr
+	}
+	attemptsErr := c.collectAttempts(ctx, now, cached, &obs)
+	if errors.Is(attemptsErr, github.ErrRateLimited) {
+		skipMilestones(&obs, attemptsErr, now)
+		return obs, errors.Join(releasesErr, attemptsErr)
+	}
+	return obs, errors.Join(releasesErr, attemptsErr, c.collectMilestones(ctx, now, cached, &obs))
+}
+
+func (c *PublicationCollector) collectReleases(ctx context.Context, now time.Time, obs *store.ReleaseObservation) error {
+	releases, err := c.opts.Source.ListReleases(ctx, c.opts.Owner, c.opts.Repo)
+	if err != nil {
+		obs.Coverage.Releases = unavailable(err, now)
+		return err
+	}
+	obs.Releases = releaseRecords(releases)
+	obs.Coverage.Releases = complete(now)
+	return nil
+}
+
+func (c *PublicationCollector) collectAttempts(ctx context.Context, now time.Time, cached store.ReleaseObservation, obs *store.ReleaseObservation) error {
+	runs, err := c.opts.Source.ListWorkflowRuns(ctx, c.opts.Owner, c.opts.Repo, c.opts.Workflow)
+	if err != nil {
+		obs.Coverage.Attempts = unavailable(err, now)
+		return err
+	}
+	attempts, expired, gap := c.attempts(ctx, runs, cached)
 	obs.Attempts = attempts
 	obs.Coverage.ExpiredAttempts = expired
 	obs.Coverage.Attempts = complete(now)
-	if gapErr != nil {
-		if !errors.Is(gapErr, errAttemptBudget) {
-			errs = append(errs, gapErr)
-		}
-		obs.Coverage.Attempts = store.SourceCoverage{State: store.CoveragePartial, Reason: coverageReason(gapErr), CheckedAt: &now}
+	if gap != nil {
+		obs.Coverage.Attempts = partial(gap, now)
 	}
-	return obs, errors.Is(gapErr, github.ErrRateLimited), errors.Join(errs...)
+	if errors.Is(gap, errAttemptBudget) {
+		return nil
+	}
+	return gap
+}
+
+func (c *PublicationCollector) collectMilestones(ctx context.Context, now time.Time, cached store.ReleaseObservation, obs *store.ReleaseObservation) error {
+	milestones, err := c.opts.Source.ListReleaseMilestones(ctx, c.opts.Owner, c.opts.Repo)
+	if err != nil {
+		skipMilestones(obs, err, now)
+		return err
+	}
+	obs.Milestones = milestoneRecords(milestones)
+	obs.Coverage.Milestones = complete(now)
+	lists, postponed, err := c.pullRequests(ctx, now, cached.MilestonesToRead(*obs))
+	for i, m := range obs.Milestones {
+		obs.Milestones[i].PullRequests = lists[m.Number]
+	}
+	switch {
+	case err != nil:
+		obs.Coverage.PullRequests = partial(err, now)
+	case postponed != nil:
+		obs.Coverage.PullRequests = partial(postponed, now)
+	default:
+		obs.Coverage.PullRequests = complete(now)
+	}
+	return err
+}
+
+func skipMilestones(obs *store.ReleaseObservation, err error, now time.Time) {
+	obs.Coverage.Milestones = unavailable(err, now)
+	obs.Coverage.PullRequests = unavailable(err, now)
+}
+
+var (
+	errMilestoneBudget  = errors.New("release milestone budget exhausted")
+	errPullRequestLimit = errors.New("release milestone holds too many pull requests")
+)
+
+func (c *PublicationCollector) pullRequests(ctx context.Context, now time.Time, wanted []store.MilestoneRecord) (lists map[int][]store.ReleasePullRequest, postponed, failed error) {
+	lists = map[int][]store.ReleasePullRequest{}
+	budget := c.opts.MilestoneBudget
+	var failures []error
+	for _, m := range c.leastRecentlyTried(wanted) {
+		if c.isOversized(m) {
+			postponed = errPullRequestLimit
+			continue
+		}
+		if budget <= 0 {
+			postponed = errMilestoneBudget
+			break
+		}
+		budget--
+		merged, err := c.opts.Source.ListMergedMilestonePullRequests(ctx, c.opts.Owner, c.opts.Repo, m.Number, m.OpenIssues+m.ClosedIssues)
+		if ctx.Err() != nil {
+			return lists, postponed, ctx.Err()
+		}
+		c.markTried(m, now, len(merged) > store.MaxMilestonePullRequests)
+		switch {
+		case errors.Is(err, github.ErrRateLimited):
+			return lists, postponed, errors.Join(append(failures, err)...)
+		case err != nil:
+			failures = append(failures, err)
+		case len(merged) > store.MaxMilestonePullRequests:
+			postponed = errPullRequestLimit
+		default:
+			lists[m.Number] = releasePullRequests(merged)
+		}
+	}
+	return lists, postponed, errors.Join(failures...)
+}
+
+func (c *PublicationCollector) leastRecentlyTried(milestones []store.MilestoneRecord) []store.MilestoneRecord {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := slices.Clone(milestones)
+	slices.SortFunc(out, func(a, b store.MilestoneRecord) int {
+		if order := c.tried[a.Number].Compare(c.tried[b.Number]); order != 0 {
+			return order
+		}
+		return cmp.Compare(b.Number, a.Number)
+	})
+	return out
+}
+
+func (c *PublicationCollector) isOversized(m store.MilestoneRecord) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	known, ok := c.oversized[m.Number]
+	return ok && known.SameContent(m)
+}
+
+func (c *PublicationCollector) markTried(m store.MilestoneRecord, now time.Time, oversized bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.tried[m.Number] = now
+	delete(c.oversized, m.Number)
+	if oversized {
+		c.oversized[m.Number] = m
+	}
 }
 
 var errAttemptBudget = errors.New("publication attempt budget exhausted")
@@ -228,6 +349,10 @@ func unavailable(err error, now time.Time) store.SourceCoverage {
 	return store.SourceCoverage{State: store.CoverageUnavailable, Reason: coverageReason(err), CheckedAt: &now}
 }
 
+func partial(err error, now time.Time) store.SourceCoverage {
+	return store.SourceCoverage{State: store.CoveragePartial, Reason: coverageReason(err), CheckedAt: &now}
+}
+
 func coverageReason(err error) string {
 	switch {
 	case errors.Is(err, github.ErrRateLimited):
@@ -236,8 +361,10 @@ func coverageReason(err error) string {
 		return store.CoverageReasonForbidden
 	case errors.Is(err, github.ErrNotFound):
 		return store.CoverageReasonNotFound
-	case errors.Is(err, github.ErrIncomplete), errors.Is(err, errAttemptBudget):
+	case errors.Is(err, github.ErrIncomplete), errors.Is(err, errAttemptBudget), errors.Is(err, errMilestoneBudget):
 		return store.CoverageReasonIncomplete
+	case errors.Is(err, errPullRequestLimit):
+		return store.CoverageReasonLimit
 	}
 	return store.CoverageReasonError
 }
@@ -249,6 +376,25 @@ func releaseRecords(in []github.Release) []store.ReleaseRecord {
 			ID: r.ID, Tag: r.Tag, Draft: r.Draft, Prerelease: r.Prerelease,
 			CreatedAt: r.CreatedAt, PublishedAt: r.PublishedAt, URL: r.URL,
 		})
+	}
+	return out
+}
+
+func milestoneRecords(in []github.ReleaseMilestone) []store.MilestoneRecord {
+	out := make([]store.MilestoneRecord, 0, len(in))
+	for _, m := range in {
+		out = append(out, store.MilestoneRecord{
+			Number: m.Number, Title: m.Title, State: m.State, OpenIssues: m.OpenIssues, ClosedIssues: m.ClosedIssues,
+			ClosedAt: m.ClosedAt, URL: m.URL,
+		})
+	}
+	return out
+}
+
+func releasePullRequests(in []github.MergedPullRequest) []store.ReleasePullRequest {
+	out := make([]store.ReleasePullRequest, 0, len(in))
+	for _, p := range in {
+		out = append(out, store.ReleasePullRequest{Number: p.Number, URL: p.URL, MergedAt: p.MergedAt})
 	}
 	return out
 }

@@ -83,6 +83,8 @@ type SourceCoverage struct {
 type ReleaseCoverage struct {
 	Releases        SourceCoverage `json:"releases"`
 	Attempts        SourceCoverage `json:"attempts"`
+	Milestones      SourceCoverage `json:"milestones"`
+	PullRequests    SourceCoverage `json:"pull_requests"`
 	HistoryStart    *time.Time     `json:"history_start,omitempty"`
 	ExpiredAttempts int            `json:"expired_attempts,omitempty"`
 }
@@ -93,6 +95,7 @@ type ReleaseObservation struct {
 	ObservedAt    time.Time            `json:"observed_at"`
 	Releases      []ReleaseRecord      `json:"releases"`
 	Attempts      []PublicationAttempt `json:"attempts"`
+	Milestones    []MilestoneRecord    `json:"milestones"`
 	Coverage      ReleaseCoverage      `json:"coverage"`
 }
 
@@ -135,6 +138,13 @@ func (s *Store) ReadReleases() (*ReleaseObservation, error) {
 	o.Attempts, _ = unionAttempts(nil, o.Attempts)
 	o.Coverage.Releases = mergeCoverage(SourceCoverage{}, o.Coverage.Releases)
 	o.Coverage.Attempts = mergeCoverage(SourceCoverage{}, o.Coverage.Attempts)
+	milestones, gap, limited := normalizeMilestones(o.Milestones)
+	o.Milestones = milestones
+	if gap != "" && o.Coverage.Milestones.State == CoverageComplete {
+		o.Coverage.Milestones.State, o.Coverage.Milestones.Reason = CoveragePartial, gap
+	}
+	o.Coverage.Milestones = mergeCoverage(SourceCoverage{}, o.Coverage.Milestones)
+	o.Coverage.PullRequests = mergeCoverage(SourceCoverage{}, o.pullRequestCoverage(o.Coverage.PullRequests, limited))
 	o.Coverage.ExpiredAttempts = max(o.Coverage.ExpiredAttempts, 0)
 	o.Coverage.HistoryStart = historyStart(o.Attempts)
 	return &o, nil
@@ -177,6 +187,7 @@ func mergeReleaseObservation(prev *ReleaseObservation, next ReleaseObservation) 
 	case out.Coverage.Attempts.State == CoverageComplete && retentionGap(out):
 		out.Coverage.Attempts.State, out.Coverage.Attempts.Reason = CoveragePartial, CoverageReasonRetention
 	}
+	mergeMilestones(prev, next, &out)
 	return out
 }
 
@@ -357,8 +368,17 @@ func cloneReleaseObservation(o ReleaseObservation) ReleaseObservation {
 		}
 		o.Attempts = attempts
 	}
+	if o.Milestones != nil {
+		milestones := make([]MilestoneRecord, len(o.Milestones))
+		for i, m := range o.Milestones {
+			milestones[i] = cloneMilestoneRecord(m)
+		}
+		o.Milestones = milestones
+	}
 	o.Coverage.Releases = cloneSourceCoverage(o.Coverage.Releases)
 	o.Coverage.Attempts = cloneSourceCoverage(o.Coverage.Attempts)
+	o.Coverage.Milestones = cloneSourceCoverage(o.Coverage.Milestones)
+	o.Coverage.PullRequests = cloneSourceCoverage(o.Coverage.PullRequests)
 	o.Coverage.HistoryStart = utcPtr(o.Coverage.HistoryStart)
 	return o
 }

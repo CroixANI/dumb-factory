@@ -13,7 +13,7 @@ The dashboard puts slots, provider pauses, summary tiles, open tasks and usage o
 - Define the data format for values the factory does not collect yet: provider limit windows, paused model groups, release milestones, pull requests and escalations, and usage of the last seven days. `/api/status` reports them as `null`, absent or an empty list.
 - Draw uncollected values as zeros with a visible `no data yet` label. This is an exception for these new fields only. Metrics the factory measures keep telling `unknown` from a measured zero.
 
-Collecting the missing data is a separate change. `docs/design/missing-data.md` hands it off.
+Collecting the missing data is not part of the two pull requests that deliver this change. A later pull request collects release milestones and their merged pull requests from GitHub, with read-only calls in the existing background collector. `docs/design/missing-data.md` hands off the rest.
 
 ## Capabilities
 
@@ -27,6 +27,6 @@ None.
 
 ## Impact
 
-The store snapshot, `state.json` and the status API gain optional fields. Existing fields, record formats and addresses stay valid. The dashboard templates, scripts and styles change. Scheduling, quota handling, release publication and stored run records do not.
+The store snapshot, `state.json` and the status API gain optional fields. Existing fields, record formats and addresses stay valid. The dashboard templates, scripts and styles change. Scheduling, quota handling, release publication and stored run records do not. The later release collection adds read-only GitHub calls and keeps milestones in `releases.json`.
 
 Several modified requirements exist only in the unarchived change `group-dashboard-attempts`, including the theme-switch wording that pull request #482 adds to it. Archive this change after `group-dashboard-attempts`. The modified requirements here carry their full text, with the wording of #482.

@@ -154,7 +154,8 @@ func TestStartupRepositoryIdentity(t *testing.T) {
 }
 
 func isReleaseRefreshCall(call string) bool {
-	return strings.HasPrefix(call, "gh api repos/o/r/releases") || strings.HasPrefix(call, "gh api repos/o/r/actions/")
+	return strings.HasPrefix(call, "gh api repos/o/r/releases") || strings.HasPrefix(call, "gh api repos/o/r/actions/") ||
+		strings.HasPrefix(call, "gh api repos/o/r/milestones?state=all&")
 }
 
 func startupGitEnv(ceiling string) []string {

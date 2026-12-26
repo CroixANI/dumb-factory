@@ -153,23 +153,74 @@ Usage SHALL show a daily trend of the last seven UTC days, ending on the snapsho
 - **WHEN** the snapshot has no breakdown for the last seven days
 - **THEN** the page shows the measured breakdown of all recorded history and labels it as such
 
+### Requirement: Release milestone of a version
+The factory SHALL give a release version the GitHub milestone whose title has the version's tag as its first word. With no such milestone or with more than one, `milestone` and `pull_requests` SHALL be `null`.
+
+#### Scenario: Matching by title
+- **WHEN** the only milestone for `release/0.0.7` is titled `release/0.0.7` followed by more words
+- **THEN** the version has that milestone
+
+#### Scenario: Tag without a milestone
+- **WHEN** a release tag was pushed by hand and no milestone title starts with it
+- **THEN** `milestone` and `pull_requests` are `null` and the page reads `no data yet`
+
+#### Scenario: Two milestones for one tag
+- **WHEN** two milestone titles start with the same tag
+- **THEN** `milestone` and `pull_requests` are `null`
+
+### Requirement: Pull requests of a release
+The `pull_requests` of a version SHALL list the merged pull requests assigned to its milestone, including the archive pull request, ordered by merge time. Pull requests without the milestone SHALL NOT be listed, even if they closed one of its issues. The time from the first merge SHALL be derived by the page.
+
+#### Scenario: Pull request assigned later
+- **WHEN** a merged pull request is assigned to the milestone on GitHub and the milestone is read again
+- **THEN** the list includes it
+
+### Requirement: Unknown and empty pull request lists of a release
+For `pull_requests` of a release version, `null` SHALL mean not collected or not known. An empty list SHALL mean that the milestone was read completely and holds no merged pull request. A failed or partial read SHALL NOT give an empty or shortened list.
+
+#### Scenario: Milestone without merged pull requests
+- **WHEN** a complete read of the milestone finds no merged pull request
+- **THEN** `pull_requests` is an empty list and the page reads `0 PRs merged` without the label
+
+#### Scenario: Incomplete read
+- **WHEN** the read of a milestone's pull requests fails or is partial and no complete list is current
+- **THEN** `pull_requests` is `null`
+
+### Requirement: Release milestone collection
+The background collector SHALL read milestones with read-only `gh` REST calls at most every 10 minutes: one listing of all milestones, then one list read for each matching milestone, for at most 5 milestones per refresh. A completely read milestone SHALL NOT be requested again while its state, issue counts and close time stay the same.
+
+#### Scenario: Unchanged milestone
+- **WHEN** a completely read milestone has the same state, issue counts and close time at the next refresh
+- **THEN** its pull requests are not requested again
+
+#### Scenario: Changed milestone that cannot be read
+- **WHEN** one of these values changed and the new read fails
+- **THEN** `pull_requests` is `null` until a read succeeds
+
+### Requirement: Stored release milestones and their coverage
+`releases.json` SHALL keep the milestones, and files without the new fields SHALL still load. If the milestone listing fails, the last complete data SHALL stay. The release `coverage` SHALL report `milestones` and `pull_requests` next to `releases` and `attempts`, and they SHALL NOT affect `releases.state`.
+
+#### Scenario: Milestone listing fails
+- **WHEN** the listing of milestones fails after a complete read
+- **THEN** the last complete data stays and `coverage` reports the failure
+
 ### Requirement: Uncollected data in the status API
-The snapshot and the status API SHALL define fields for provider limit windows, paused model groups, escalated releases, release milestones and pull requests, and usage of the last seven days. Until a value is collected, the status API SHALL report `null`, an absent field or an empty list for it and never a zero. Records and state files written before these fields existed SHALL stay readable.
+The snapshot and the status API SHALL define fields for provider limit windows, paused model groups, escalated releases, release milestones and pull requests, and usage of the last seven days. While a value is not collected or not known, the status API SHALL report `null`, an absent field or an empty list for it and never a zero. Records and state files written before these fields existed SHALL stay readable.
 
 #### Scenario: Limits never read
 - **WHEN** no provider limit has been collected
 - **THEN** `provider_limits` is an empty list
 
-#### Scenario: Pull requests not collected
-- **WHEN** a release version has no collected pull requests
-- **THEN** the API reports `null`, and an empty list only when the release is known to contain none
+#### Scenario: Escalations not collected
+- **WHEN** release data is available and the factory does not collect escalations
+- **THEN** `releases.counts.escalated` is `null`
 
 #### Scenario: Older state file
 - **WHEN** the factory reads a `state.json` without paused model groups
 - **THEN** it accepts the file and treats each pause as covering the whole provider
 
 ### Requirement: Uncollected data on the page
-The page SHALL draw a value that the factory does not collect yet as zero with the visible label `no data yet`. This exception SHALL apply only to provider limit windows, escalated releases, release milestones and pull requests, and their derived values. Metrics that the factory measures SHALL keep distinguishing unknown values from measured zeros.
+The page SHALL draw a value that the factory does not collect yet, and a release milestone or pull request list without a value, as zero with the visible label `no data yet`. This exception SHALL apply only to provider limit windows, escalated releases, release milestones and pull requests, and their derived values. Metrics that the factory measures SHALL keep distinguishing unknown values from measured zeros.
 
 #### Scenario: Limits never read
 - **WHEN** no provider limit has been collected
@@ -257,7 +308,7 @@ The live dashboard and the offline report SHALL use the Factory Panel design sys
 - **THEN** Now shows needs attention first, then slots, the waiting PR, provider limits with the pause and Today, while task history, release outcomes and usage appear in their own sections
 
 ### Requirement: Readable states on every screen
-Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except that a finished or open task row in History SHALL show the coverage of a completely measured cost only in a tooltip and in the expanded row. Task rows in History SHALL show a short start time and SHALL offer the full time in a tooltip. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Values that the factory does not collect yet SHALL carry the visible label `no data yet`. Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except that a finished or open task row in History SHALL show the coverage of a completely measured cost only in a tooltip and in the expanded row. Task rows in History SHALL show a short start time and SHALL offer the full time in a tooltip. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Values that the factory does not collect yet, and a release milestone or pull request list without a value, SHALL carry the visible label `no data yet`. Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
 
 #### Scenario: Missing usage data
 - **WHEN** a task has no reported cost
