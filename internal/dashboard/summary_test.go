@@ -53,21 +53,22 @@ func TestSummaryEmptyState(t *testing.T) {
 	for mode, page := range pages {
 		summary := dashboardSection(t, page, "summary")
 		for _, want := range []string{
-			`<span class="stat-value">0 / 2</span><span class="stat-sub">0 PRs waiting for merge</span>`,
 			metricTile("Cost (USD)", "no data", "nodata", "0 steps", "stat-sub"),
 			metricTile("Input tokens", "no data", "nodata", "0 steps", "stat-sub"),
 			metricTile("Output tokens", "no data", "nodata", "0 steps", "stat-sub"),
 			metricTile("Avg step duration", "no data", "nodata", "0 steps", "stat-sub"),
-			`<span class="label">Tasks</span><span class="stat-value">0</span><span class="stat-sub">0 finished · 0 open</span>`,
 			`<span class="label">Physical runs</span><span class="stat-value">0</span>`,
-			`<p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p>`,
 		} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s: empty summary missing %q", mode, want)
 			}
 		}
+		distribution := countCard(t, page, "task-counts")
+		requireAll(t, mode+" empty distribution", distribution, `<strong>0</strong> tasks · 0 finished · 0 open</p>`,
+			`<p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p>`)
+		requireAll(t, mode+" idle slots", dashboardSection(t, page, "active"), "0 of 2 busy. No active runs.")
 		for _, unwanted := range []string{"$0.0000", `class="runbar"`, "data-outcome=", "measured on"} {
-			if strings.Contains(summary, unwanted) {
+			if strings.Contains(summary+distribution, unwanted) {
 				t.Errorf("%s: empty summary contains %q", mode, unwanted)
 			}
 		}
@@ -158,9 +159,9 @@ func TestTaskDistributionCountsTasksNotRetries(t *testing.T) {
 		if strings.Contains(dist, "data-outcome=\"unknown\"") || strings.Contains(dist, `class="empty"`) {
 			t.Errorf("%s: distribution shows an absent outcome or the empty state", mode)
 		}
-		if !strings.Contains(countCard(t, page, "task-total"), `<span class="stat-value">3</span>`) ||
+		if !strings.Contains(countCard(t, page, "task-counts"), `<strong>3</strong> tasks · 3 finished · 0 open`) ||
 			!strings.Contains(countCard(t, page, "run-counts"), `<span class="stat-value">5</span><span class="stat-sub">0 succeeded · 3 failed · 2 escalated · 0 interrupted</span>`) {
-			t.Errorf("%s: tiles = %s / %s, want 3 tasks over 5 runs", mode, countCard(t, page, "task-total"), countCard(t, page, "run-counts"))
+			t.Errorf("%s: tiles = %s / %s, want 3 tasks over 5 runs", mode, countCard(t, page, "task-counts"), countCard(t, page, "run-counts"))
 		}
 	}
 }

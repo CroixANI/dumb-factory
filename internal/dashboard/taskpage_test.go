@@ -196,27 +196,25 @@ func TestTaskPageUnavailableCycle(t *testing.T) {
 
 func TestTaskPageBackNavigation(t *testing.T) {
 	page := render(t, Input{Repository: "o/r", Snapshot: shellSnapshot()})
-	if !strings.Contains(taskSection(t, page), `<p class="task-nav"><a class="btn" href="#" id="task-back" data-back data-to-dashboard="← Back to dashboard" data-to-history="← Back to task history">← Back to dashboard</a></p>`) {
+	if !strings.Contains(taskSection(t, page), `<p class="task-nav"><a class="btn" href="#view=now" id="task-back" data-back data-to-now="← Back to Now" data-to-history="← Back to History" data-to-usage="← Back to Usage">← Back to Now</a></p>`) {
 		t.Error("task view lacks the back link")
 	}
 	script := pageAsset(t, "pages.js")
 	for _, want := range []string{
 		`window.addEventListener("hashchange",showPage);`,
-		`if(openedFrom()!==""){window.history.back();}else{window.location.hash="";}`,
+		"if(openedFrom()!==\"\"){\n        event.preventDefault();\n        window.history.back();\n      }",
 		`pagePositions[currentPage.name]={origin:linkOrigin(control),left:window.scrollX,top:window.scrollY};`,
-		`window.scrollTo(saved.left,saved.top);`,
-		`focusFirst([pageLink(saved.origin),target]);`,
-		`back.getAttribute(openedFrom()==="history"?"data-to-history":"data-to-dashboard")`,
+		`window.scrollTo(saved?saved.left:0,saved?saved.top:0);`,
+		`focusFirst([opened||!saved?null:pageLink(saved.origin),target]);`,
+		`opener=openedFrom()||"now"`, `back.textContent=back.getAttribute("data-to-"+opener);`, `back.setAttribute("href","#view="+opener);`,
+		`currentPage.name==="task"?openedFrom():currentPage.name`,
 		`event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey`,
 	} {
 		if !strings.Contains(script, want) {
 			t.Errorf("page script lacks %q", want)
 		}
 	}
-	css := pageAsset(t, "dashboard.css")
-	if !strings.Contains(css, `#view[data-view="task"]>:is(section,nav):not(#task-view),`) {
-		t.Error("dashboard.css does not hide the dashboard behind a task page")
-	}
+	requireAll(t, "pages.js", script, `pages[i].getAttribute("data-page")===currentPage.name`, "pages[i].hidden=!shown;")
 	for _, rule := range []string{".task-page{", ".task-link{", "@media (max-width:700px){.task-page dl{grid-template-columns:minmax(0,1fr)}"} {
 		if !strings.Contains(pageAsset(t, "factory-panel.css"), rule) {
 			t.Errorf("factory-panel.css missing %q", rule)

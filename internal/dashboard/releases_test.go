@@ -270,13 +270,16 @@ func TestReportsShowReleaseOutcomesWithExpandableAttempts(t *testing.T) {
 	o.Attempts[1].Event = "milestone"
 	o.Attempts[1].HeadBranch = "main"
 	for mode, html := range liveAndOffline(t, releaseSnapshot(releaseOutcomes(o))) {
-		card := element(t, html, "release-counts")
-		for _, want := range []string{"2 published", "1 failed", "1 in progress", "0 unresolved", "1 recovered"} {
-			if !strings.Contains(card, want) {
-				t.Errorf("%s: release card lacks %q: %s", mode, want, card)
+		rel := section(t, html, "releases")
+		tiles := element(t, rel, "release-tiles")
+		for _, want := range []string{
+			`data-release-count="published" data-count="2"`, `data-release-count="failed" data-count="1"`,
+			`data-release-count="in_progress" data-count="1"`, `data-release-count="unknown" data-count="0"`, "1 recovered",
+		} {
+			if !strings.Contains(tiles, want) {
+				t.Errorf("%s: release tiles lack %q: %s", mode, want, tiles)
 			}
 		}
-		rel := section(t, html, "releases")
 		for _, want := range []string{
 			`data-state="current"`,
 			`<details class="release" data-key="release:release/0.0.2" data-tag="release/0.0.2" data-state="published">`,
@@ -322,17 +325,13 @@ func TestReportsShowStaleAndUnavailableReleaseData(t *testing.T) {
 				t.Errorf("%s: stale section lacks %q:\n%s", mode, want, rel)
 			}
 		}
-		if card := element(t, html, "release-counts"); !strings.Contains(card, "2 published") || !strings.Contains(card, `<span class="partial">stale</span>`) {
-			t.Errorf("%s: stale card = %s", mode, card)
+		if tiles := element(t, rel, "release-tiles"); !strings.Contains(tiles, `data-release-count="published" data-count="2"`) {
+			t.Errorf("%s: stale tiles = %s", mode, tiles)
 		}
 	}
 	for mode, html := range liveAndOffline(t, releaseSnapshot(nil)) {
-		card := element(t, html, "release-counts")
-		if !strings.Contains(card, `<span class="stat-value unknown">unknown</span>`) || strings.Contains(card, "0 published") {
-			t.Errorf("%s: unavailable card = %s", mode, card)
-		}
 		rel := section(t, html, "releases")
-		if !strings.Contains(rel, `<strong>⚠ Release data unavailable</strong>`) || !strings.Contains(rel, `<p class="empty">No release versions observed.</p>`) ||
+		if !strings.Contains(rel, `<strong>⚠ Release data unavailable</strong>`) || !strings.Contains(rel, "counts stay unknown rather than zero") || !strings.Contains(rel, `<p class="empty">No release versions observed.</p>`) ||
 			strings.Contains(rel, "release-tiles") || strings.Contains(rel, "data-count") || strings.Contains(rel, "release-list") {
 			t.Errorf("%s: unavailable section = %s", mode, rel)
 		}

@@ -340,7 +340,7 @@ func TestWaitingPRShowsInlineMergeAndFreesTheSlot(t *testing.T) {
 		if strings.Index(page, `<section id="active">`) > strings.Index(page, `<section id="waiting">`) {
 			t.Errorf("%s: waiting PRs must follow the slots", mode)
 		}
-		if summary := dashboardSection(t, page, "summary"); !strings.Contains(summary, `<span class="stat-sub">1 PR waiting for merge</span>`) {
+		if summary := dashboardSection(t, page, "waiting"); !strings.Contains(summary, `<p class="muted">1 PR waiting for merge. `) {
 			t.Errorf("%s: a single waiting PR must read in the singular: %s", mode, summary)
 		}
 	}

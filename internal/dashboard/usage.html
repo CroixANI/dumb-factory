@@ -1,0 +1,32 @@
+{{define "usage-page"}}<section class="page blocks" id="page-usage" data-page="usage" aria-labelledby="usage-title" hidden>
+<h2 class="page-title" id="usage-title" tabindex="-1">Usage</h2>
+{{template "summary" .}}
+{{template "task-usage" .}}
+{{template "usage" .}}
+</section>{{end}}
+{{define "summary"}}<section id="summary">
+<h3>All-time totals</h3>
+<div class="stats">
+<div class="stat" id="run-counts"><span class="label">Physical runs</span><span class="stat-value">{{.Runs.Total}}</span><span class="stat-sub">{{.Runs.Succeeded}} succeeded · {{.Runs.Failed}} failed · {{.Runs.Escalated}} escalated · {{.Runs.Interrupted}} interrupted</span></div>
+{{range .Stats}}{{template "stat" .}}{{end}}{{template "stat" .AvgStep}}</div>
+</section>{{end}}
+{{define "task-usage"}}<section id="task-usage">
+<h3>Task usage</h3>
+<div class="scroll"><table class="usage"><tr><th>Task usage</th>{{template "usagehead"}}</tr>
+<tr><td>All tasks</td>{{template "usagecells" .Tasks.Usage}}</tr>
+<tr><td>Attributed to PRs</td>{{template "usagecells" .Tasks.Attributed}}</tr>
+<tr><td>Unattributed</td>{{template "usagecells" .Tasks.Unattributed}}</tr>
+</table></div>
+</section>{{end}}
+{{define "usage"}}<section id="usage">
+<h3>Breakdown</h3>
+<div class="usage-tools"><div class="seg" role="tablist" aria-label="Group usage by">{{range .Usage}}<button class="btn" type="button" role="tab" id="usage-tab-{{.Key}}" data-usage-tab="{{.Key}}" aria-controls="usage-panel-{{.Key}}" aria-selected="{{.Selected}}" tabindex="{{if .Selected}}0{{else}}-1{{end}}">{{.Label}}</button>{{end}}</div></div>
+{{range .Usage}}{{template "usage-panel" .}}
+{{end}}<p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples. Bars share a scale within a column and never replace the exact value.</p>
+</section>{{end}}
+{{define "usage-panel"}}<div class="table-wrap usage-panel" role="tabpanel" id="usage-panel-{{.Key}}" data-usage-panel="{{.Key}}" aria-labelledby="usage-tab-{{.Key}}"{{if not .Selected}} hidden{{end}}><table class="table usage-table">
+<thead><tr><th class="label" scope="col">{{.Label}}</th><th class="label" scope="col">Steps</th><th class="label num" scope="col">Avg step</th><th class="label" scope="col">Cost (USD)</th><th class="label num" scope="col">Input tokens</th><th class="label num" scope="col">Output tokens</th><th class="label num" scope="col">Cache read</th><th class="label num" scope="col">Cache write</th><th class="label num" scope="col">Reasoning</th></tr></thead>
+<tbody>
+{{range .Rows}}<tr data-usage-key="{{.Key}}"><th scope="row" class="mono{{if .KeyUnknown}} unknown{{end}}">{{.Key}}</th><td><div class="bar"><span class="mono">{{.Steps}}</span><div class="bar-track"><div class="bar-fill fill-{{.StepsShare}}"></div></div></div></td><td class="mono num">{{.AvgTime}}</td><td><div class="bar"><span class="mono {{.Cost.State}}">{{.Cost.Text}}</span><div class="bar-track"><div class="bar-fill fill-{{.CostShare}}"></div></div><span class="cov">{{if eq .Cost.State "partial"}}partial, {{end}}{{.Cost.Coverage}}</span></div></td><td class="mono num">{{template "metric" .Input}}</td><td class="mono num">{{template "metric" .Output}}</td><td class="mono num">{{template "metric" .CacheRead}}</td><td class="mono num">{{template "metric" .CacheWrite}}</td><td class="mono num">{{template "metric" .Reasoning}}</td></tr>
+{{else}}<tr><td colspan="9" class="muted">No steps recorded.</td></tr>
+{{end}}</tbody></table></div>{{end}}

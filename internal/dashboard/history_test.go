@@ -104,7 +104,7 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 				t.Errorf("%s: %s is not in filter group %s: %s", mode, id, group, historyOpening(t, blocks[id]))
 			}
 		}
-		if !strings.Contains(history, `<p class="empty" id="history-empty" hidden>No tasks match this filter. Summary totals still count every task.</p>`) {
+		if !strings.Contains(history, `<p class="empty" id="history-empty" hidden>No tasks match this filter. The totals above still count every task.</p>`) {
 			t.Errorf("%s: filtered empty state missing", mode)
 		}
 		if got := taskOutcomes(t, page); got != "succeeded=1 failed=1 escalated=1 interrupted=1 waiting=0 running=0 unknown=1" {
@@ -117,7 +117,7 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 
 	script := pageAsset(t, "history.js")
 	for _, hook := range []string{
-		`var historyView={filter:"all",dir:"",page:1};`,
+		`var historyView={tab:"tasks",filter:"all",dir:"",page:1};`,
 		`return historyView.filter==="all"||entry.getAttribute("data-group")===historyView.filter;`,
 		"entries[i].hidden=visible.indexOf(entries[i])<0;",
 		"if(empty){empty.hidden=matching.length>0;}",
