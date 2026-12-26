@@ -348,6 +348,19 @@ func TestClosureEndsTheStallAndItsCount(t *testing.T) {
 	}
 }
 
+func TestManualClosureEndsTheStallOfAReopenedMilestone(t *testing.T) {
+	h := newStallHarness(t)
+	h.fail(5)
+	reopened := h.f.milestones
+	h.f.milestones = nil
+	h.m.Reconcile(context.Background())
+	h.f.milestones = reopened
+	h.fail(1)
+	if got := h.recorded(); len(got) != 0 || h.m.failures[2] != 1 {
+		t.Errorf("escalations = %+v after %d failures", got, h.m.failures[2])
+	}
+}
+
 func TestStallIsNotReportedForUncountedFailures(t *testing.T) {
 	for name, attempt := range map[string]func(*stallHarness){
 		"cancellation": func(h *stallHarness) {

@@ -278,6 +278,20 @@ func TestEscalationFollowsARenamedMilestone(t *testing.T) {
 	}
 }
 
+func TestStallReportsItsUnreadPullRequests(t *testing.T) {
+	const title = "release/0.0.2"
+	prev := mergeReleaseObservation(nil, holdObservation(10, nil, openMilestone(5, title)))
+	if prev.Coverage.PullRequests.State != CoverageComplete {
+		t.Fatalf("coverage before the stall = %+v", prev.Coverage.PullRequests)
+	}
+	got := stalled(t, &prev, stall(5, title, 11)).Coverage.PullRequests
+	want := prev.Coverage.PullRequests
+	want.State, want.Reason = CoveragePartial, CoverageReasonIncomplete
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("coverage after the stall = %+v, want %+v", got, want)
+	}
+}
+
 func TestStallUpdatesChangeOnlyStalls(t *testing.T) {
 	const title = "release/0.0.2"
 	o := holdObservation(10, []ReleaseEscalation{hold(5, title, 10)}, openMilestone(5, title), openMilestone(6, "release/0.0.3"))

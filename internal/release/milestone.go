@@ -194,12 +194,10 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 		}
 		logger.Info("lifecycle: close request returned an error, but GitHub confirms the milestone is closed", "err", err)
 		m.forgetMilestone(ms.Number)
-		m.tele.MilestoneClosed(ms)
 		return IdleResult{Changed: true}
 	}
 	logger.Info("lifecycle: closed completed milestone")
 	m.forgetMilestone(ms.Number)
-	m.tele.MilestoneClosed(ms)
 	return IdleResult{Changed: true}
 }
 
@@ -431,4 +429,5 @@ func (m *Reconciler) forgetClosedMilestones(open []github.MilestoneInfo) {
 func (m *Reconciler) forgetMilestone(number int) {
 	delete(m.failures, number)
 	delete(m.cooldowns, number)
+	m.tele.MilestoneClosed(number)
 }

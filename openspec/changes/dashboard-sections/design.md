@@ -58,7 +58,7 @@ The types live next to the existing store models. The first two pull requests ad
 | --- | --- | --- |
 | Limit windows per provider or model group | `provider_limits[]` | `[]` |
 | Model group of a pause | `groups` on `providers[]`, `availability[]` and the providers in `state.json` | absent, meaning the whole provider |
-| Escalated releases | `releases.counts.escalated`, state `escalated`, `escalation_reason` on a version | count `null` until the open pull requests were read; reason absent unless escalated |
+| Escalated releases | `releases.counts.escalated`, state `escalated`, `escalation_reason` on a version | count `null` until archive PR holds were checked once; reason absent unless escalated |
 | Release milestone and pull requests | `milestone`, `pull_requests` on a version | `null` when not collected or not known; an empty list means the milestone holds no merged PR |
 | Usage of the last seven days | `aggregates.last_7_days` | `null` |
 
@@ -88,7 +88,7 @@ The factory had no release escalation, so the maintainer defined it. A version t
 - The reason is a fixed sentence of the factory. Raw GitHub or harness text could leak private output.
 - The publication collector lists the open pull requests, one request per 100, only while a release milestone is open. Stalls come from the lifecycle reconciler and need no request. Without `auto_close_milestone` or with `--once` no stall occurs.
 - `releases.json` keeps the escalations: milestone, title, reason code and time. The failure count stays in memory and starts again after a restart. Older files still load.
-- `counts.escalated` is `null` until the open pull requests were read completely once. A failed read keeps the last known holds. `coverage` gains `escalations`.
+- `counts.escalated` is `null` until archive PR holds were checked completely once. A failed read keeps the last known holds. `coverage` gains `escalations`.
 
 ### Pace is projected in Go at render time
 

@@ -126,9 +126,9 @@ func (t *Telemetry) MilestoneStalled(ms github.MilestoneInfo, at time.Time) {
 	}
 }
 
-func (t *Telemetry) MilestoneClosed(ms github.MilestoneInfo) {
+func (t *Telemetry) MilestoneClosed(number int) {
 	if t != nil {
-		t.w.ClearMilestoneStall(ms.Number)
+		t.w.ClearMilestoneStall(number)
 	}
 }
 

@@ -213,13 +213,13 @@ func TestReleaseEscalationSurvivesFailedRead(t *testing.T) {
 }
 
 func TestReleaseEscalationEnds(t *testing.T) {
-	closed := func(c *contentsReports) {
+	closed := func(c *contentsReports, stalled bool) {
 		m := c.openMilestone()
 		m.State, m.OpenIssues, m.ClosedAt = "closed", 0, minutes(39)
-		c.session(c.escalations(40, false, m))
+		c.session(c.escalations(40, !stalled, m))
 	}
-	published := func(c *contentsReports) {
-		o := c.escalations(40, false, c.openMilestone())
+	published := func(c *contentsReports, stalled bool) {
+		o := c.escalations(40, !stalled, c.openMilestone())
 		release := publishedRelease(2, escalatedTag, 38)
 		release.URL = c.link("releases/tag/" + escalatedTag)
 		o.Releases = append(o.Releases, release)
@@ -227,17 +227,17 @@ func TestReleaseEscalationEnds(t *testing.T) {
 	}
 	for name, tc := range map[string]struct {
 		stalled bool
-		end     func(*contentsReports)
+		end     func(c *contentsReports, stalled bool)
 		state   string
 	}{
-		"label removed": {end: func(c *contentsReports) { c.session(c.escalations(40, false, c.openMilestone())) }},
+		"label removed": {end: func(c *contentsReports, _ bool) { c.session(c.escalations(40, false, c.openMilestone())) }},
 		"held milestone closed": {
 			end: closed,
 		},
 		"stalled milestone closed": {stalled: true, end: closed},
 		"held published":           {end: published, state: store.ReleaseStatePublished},
 		"stalled published":        {stalled: true, end: published, state: store.ReleaseStatePublished},
-		"stall cleared": {stalled: true, end: func(c *contentsReports) {
+		"stall cleared": {stalled: true, end: func(c *contentsReports, _ bool) {
 			c.write(func(w *store.Writer) {
 				if !w.ClearMilestoneStall(7) {
 					c.t.Error("cleared stall was not accepted")
@@ -254,7 +254,7 @@ func TestReleaseEscalationEnds(t *testing.T) {
 				reason = stalledSentence
 			}
 			c.requireEscalated("before", reason)
-			tc.end(c)
+			tc.end(c, tc.stalled)
 			c.requireDropped(name, tc.state)
 			c.restart()
 			c.requireDropped(name+" restart", tc.state)

@@ -131,6 +131,7 @@ func applyStallUpdate(prev *ReleaseObservation, u stallUpdate) (ReleaseObservati
 		stalls, _ = escalationsWithReason(append(stalls, added...), EscalationMilestoneStalled)
 	}
 	out.Escalations = append(holds, stalls...)
+	out.Coverage.PullRequests = out.pullRequestCoverage(out.Coverage.PullRequests, false)
 	return out, true
 }
 
