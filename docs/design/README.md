@@ -18,13 +18,20 @@ Interactive prototype of the redesign (dark and light, six demo states) and the 
 - Colour only marks state, and every state also has a glyph and a word (`✓ succeeded`, `‖ waiting`).
 - A metric always shows its coverage: `$4.87 · measured on 12 of 18 steps`. `unknown` is italic and muted and is never shown as `$0.00`. Empty history says `no data`.
 - First screen: header, provider pause, active slots, waiting PRs, summary. Open tasks, history, release outcomes and usage below.
-- Read-only: local filters, sorting, usage tabs, expanding rows, task page navigation and copying only.
+- Read-only: local filters, sorting, usage tabs, expanding rows, task page navigation, the theme switch and copying only.
 - Pages fit screens from 360 CSS pixels wide. Wide tables and stage rails scroll inside their own block, never the page.
 - No trend charts until telemetry has time series.
 
 ## Theme
 
-The theme follows `prefers-color-scheme`. Set `data-theme="dark"` or `data-theme="light"` on `<html>` to force one. The rendered pages never set `data-theme` and have no theme switch. The token blocks come in a fixed order: `:root,[data-theme="dark"]` (the default), `[data-theme="light"]`, then `@media (prefers-color-scheme:light){:root:not([data-theme="dark"])}` with the same values as the forced light theme. Every colour outside these blocks is a token reference.
+Without a stored choice the theme follows `prefers-color-scheme`, also when the system theme changes while the page is open. `data-theme="dark"` or `data-theme="light"` on `<html>` forces one. The server-rendered HTML never sets `data-theme`. Only the theme script does.
+
+- The `theme-switch` template renders the `#theme-switch` icon button at the end of the header in both views. The header sits outside `<main>`, so the button stays on task pages and live updates never replace it. It shows a moon in the dark theme and a sun in the light theme. CSS picks the icon with the same selectors as the token blocks. The script keeps `title` and `aria-label` naming the action, e.g. `Switch to light theme`.
+- A click forces the other theme and stores `light` or `dark` in `localStorage` under `dumb-factory.theme`. Other stored values are ignored. When storage is unavailable or throws, the switch still works until the page is reloaded.
+- `theme.js` runs in its own inline `<script>` at the end of `<head>` and applies the stored choice before the body renders, so the wrong theme never flashes.
+- The button is `--target` wide and high, uses the shared focus outline and wraps with the rest of the header on narrow screens.
+
+The token blocks come in a fixed order: `:root,[data-theme="dark"]` (the default), `[data-theme="light"]`, then `@media (prefers-color-scheme:light){:root:not([data-theme="dark"])}` with the same values as the forced light theme. Every colour outside these blocks is a token reference.
 
 ## Template integration
 
@@ -48,8 +55,8 @@ The theme follows `prefers-color-scheme`. Set `data-theme="dark"` or `data-theme
 Go tests check the rendered markup and claim no visual verification. `internal/dashboard/full_snapshot_test.go` renders the offline report and the live page from one full snapshot: an occupied slot paused by its provider with two review rounds, free slots, a waiting PR, finished tasks with retries and an unmeasured cost, release versions with a recovery and unassigned attempts, three usage tabs and a task page per retained cycle. The tests check that:
 
 - Every block renders with data and no empty state, and both views produce identical slots, waiting PRs, summary, open tasks, history, release outcomes, usage, task pages and footer. Only the live page counts down to a provider retry; both show its absolute time.
-- Both pages are self-contained: one inline `<style>` and `<script>`, the embedded favicon as the only `<link>`, no external assets, fonts or `url(`, and remote links only to the repository on GitHub. The offline report has no timers or requests. The live page requests only `api/status` and `./`.
-- The inline styles equal the embedded assets and contain the three theme selectors in order, the page forces no theme, and every state class (`is-*`, `stage-*`, `fill-*`, `share-*`) has a rule.
+- Both pages are self-contained: one inline `<style>`, two inline `<script>` elements (the theme script in `<head>` and the page script), the embedded favicon as the only `<link>`, no external assets, fonts or `url(`, and remote links only to the repository on GitHub. The offline report has no timers or requests. The live page requests only `api/status` and `./`.
+- The inline styles equal the embedded assets and contain the three theme selectors in order, the rendered HTML forces no theme, and every state class (`is-*`, `stage-*`, `fill-*`, `share-*`) has a rule.
 - Every status chip and rail stage carries a glyph and a word, unknown cost reads `unknown`, and every table and rail sits inside its own scroll container.
 
 The same checks reject deliberately broken pages, such as a remote stylesheet, an offline timer, a forced theme, an unstyled state class or a colour-only chip. Block-specific behaviour has its own tests next to each template. A maintainer checks rendering in both themes, at 360 pixels and on a wide screen, live behaviour and offline use in a browser before the release.

@@ -116,8 +116,8 @@ func TestServerServesPageAndStatus(t *testing.T) {
 	if strings.Contains(page, "http://") || strings.Contains(page, "https://") {
 		t.Errorf("page references an external resource")
 	}
-	if n := strings.Count(page, "<script"); n != 1 {
-		t.Errorf("script elements = %d, want 1", n)
+	if n := strings.Count(page, "<script"); n != 2 {
+		t.Errorf("script elements = %d, want 2", n)
 	}
 
 	st := getStatus(t, base)

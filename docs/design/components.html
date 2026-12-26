@@ -105,6 +105,11 @@
 .btn{font:var(--fs-data) var(--font-sans);color:var(--text);background:transparent;border:1px solid var(--line);padding:6px 12px;min-height:var(--target);cursor:pointer}
 .btn:hover{border-color:var(--line-strong)}
 .btn-icon{padding:4px 8px;min-height:28px}
+.theme-switch{display:inline-flex;flex:none;align-items:center;justify-content:center;width:var(--target);height:var(--target);margin-left:auto;padding:0}
+.theme-switch svg{width:20px;height:20px}
+.theme-switch .icon-sun,[data-theme="light"] .theme-switch .icon-moon{display:none}
+[data-theme="light"] .theme-switch .icon-sun{display:inline}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]) .theme-switch .icon-moon{display:none}:root:not([data-theme="dark"]) .theme-switch .icon-sun{display:inline}}
 .seg{display:flex;flex-wrap:wrap}.seg .btn+.btn{margin-left:-1px}
 .seg .btn[aria-pressed="true"],.seg .btn[aria-selected="true"]{background:var(--text);color:var(--bg);border-color:var(--text)}
 .btn-link{border:0;padding:0;min-height:0;font:inherit;color:inherit;letter-spacing:inherit;text-transform:inherit;background:none;cursor:pointer}
@@ -222,7 +227,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <header style="display:flex;flex-direction:column;gap:10px">
 <span class="label">dumb-factory · design system</span>
 <h1 style="margin:0;font-size:44px;font-weight:600;letter-spacing:-.02em">Factory Panel</h1>
-<p class="text-2" style="margin:0;max-width:720px">Components and styles for the dumb-factory dashboard. One CSS file, no dependencies, system fonts. Theme follows the OS, or set <code class="mono">data-theme="dark|light"</code> on &lt;html&gt;. Source: docs/design/factory-panel.css.</p>
+<p class="text-2" style="margin:0;max-width:720px">Components and styles for the dumb-factory dashboard. One CSS file, no dependencies, system fonts. Theme follows the OS until the header switch is used, or set <code class="mono">data-theme="dark|light"</code> on &lt;html&gt;. Source: docs/design/factory-panel.css.</p>
 </header>
 <section id="tokens" class="ex"><h2>Colour tokens</h2><div class="swatches"><div class="sw"><div style="height:44px;background:var(--bg);border:1px solid var(--line)"></div><code class="mono">--bg</code><span class="muted">Page ground</span></div><div class="sw"><div style="height:44px;background:var(--surface);border:1px solid var(--line)"></div><code class="mono">--surface</code><span class="muted">Cards</span></div><div class="sw"><div style="height:44px;background:var(--line);border:1px solid var(--line)"></div><code class="mono">--line</code><span class="muted">Borders</span></div><div class="sw"><div style="height:44px;background:var(--text);border:1px solid var(--line)"></div><code class="mono">--text</code><span class="muted">Text</span></div><div class="sw"><div style="height:44px;background:var(--text-2);border:1px solid var(--line)"></div><code class="mono">--text-2</code><span class="muted">Secondary</span></div><div class="sw"><div style="height:44px;background:var(--muted);border:1px solid var(--line)"></div><code class="mono">--muted</code><span class="muted">Labels, unknown</span></div><div class="sw"><div style="height:44px;background:var(--info);border:1px solid var(--line)"></div><code class="mono">--info</code><span class="muted">Running, links, bars</span></div><div class="sw"><div style="height:44px;background:var(--ok);border:1px solid var(--line)"></div><code class="mono">--ok</code><span class="muted">Succeeded, Live</span></div><div class="sw"><div style="height:44px;background:var(--warn);border:1px solid var(--line)"></div><code class="mono">--warn</code><span class="muted">Paused, escalated</span></div><div class="sw"><div style="height:44px;background:var(--bad);border:1px solid var(--line)"></div><code class="mono">--bad</code><span class="muted">Failed</span></div></div></section>
 <section id="type" class="ex"><h2>Type &amp; space</h2>
@@ -255,13 +260,14 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <span class="badge is-lost"><span aria-hidden="true">⚠</span>Connection lost</span></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;span class=&quot;badge is-live&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;Live&lt;/span&gt;
 &lt;span class=&quot;badge is-offline&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;◼&lt;/span&gt;Offline snapshot&lt;/span&gt;
-&lt;span class=&quot;badge is-lost&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;⚠&lt;/span&gt;Connection lost&lt;/span&gt;</code></pre></details></section><section id="c2" class="ex"><div><h2>Header</h2><p class="muted">Data changed and last check are separate facts.</p></div>
+&lt;span class=&quot;badge is-lost&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;⚠&lt;/span&gt;Connection lost&lt;/span&gt;</code></pre></details></section><section id="c2" class="ex"><div><h2>Header</h2><p class="muted">Data changed and last check are separate facts. The theme switch shows the current theme as a moon or sun, and its label names the action.</p></div>
 <div class="preview"><header class="fp-header">
   <div><span class="label">dumb-factory</span><h1>example/worker-tools</h1></div>
   <div class="header-meta">
     <span class="badge is-live"><span aria-hidden="true">●</span>Live</span>
     <div class="meta"><span class="label">Data changed</span>12:19:52</div>
     <div class="meta"><span class="label">Last check</span>3s ago</div>
+    <button class="btn theme-switch" id="theme-switch" type="button" aria-label="Switch theme" title="Switch theme"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><g class="icon-moon"><path d="M20.7 14.3A9 9 0 0 1 9.7 3.2a9 9 0 1 0 11 11.1Z"/><path d="M16 2v5m-2.5-2.5h5M20 8v3m-1.5-1.5h3"/></g><g class="icon-sun"><circle cx="12" cy="12" r="4.3"/><path d="M12 1.5v3m0 15v3M1.5 12h3m15 0h3M4.6 4.6l2.1 2.1m10.6 10.6 2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g></svg></button>
   </div>
 </header></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;header class=&quot;fp-header&quot;&gt;
@@ -270,6 +276,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     &lt;span class=&quot;badge is-live&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;Live&lt;/span&gt;
     &lt;div class=&quot;meta&quot;&gt;&lt;span class=&quot;label&quot;&gt;Data changed&lt;/span&gt;12:19:52&lt;/div&gt;
     &lt;div class=&quot;meta&quot;&gt;&lt;span class=&quot;label&quot;&gt;Last check&lt;/span&gt;3s ago&lt;/div&gt;
+    &lt;button class=&quot;btn theme-switch&quot; id=&quot;theme-switch&quot; type=&quot;button&quot; aria-label=&quot;Switch theme&quot; title=&quot;Switch theme&quot;&gt;&lt;svg viewBox=&quot;0 0 24 24&quot; aria-hidden=&quot;true&quot; fill=&quot;none&quot; stroke=&quot;currentColor&quot; stroke-width=&quot;1.7&quot; stroke-linecap=&quot;round&quot; stroke-linejoin=&quot;round&quot;&gt;&lt;g class=&quot;icon-moon&quot;&gt;&lt;path d=&quot;M20.7 14.3A9 9 0 0 1 9.7 3.2a9 9 0 1 0 11 11.1Z&quot;/&gt;&lt;path d=&quot;M16 2v5m-2.5-2.5h5M20 8v3m-1.5-1.5h3&quot;/&gt;&lt;/g&gt;&lt;g class=&quot;icon-sun&quot;&gt;&lt;circle cx=&quot;12&quot; cy=&quot;12&quot; r=&quot;4.3&quot;/&gt;&lt;path d=&quot;M12 1.5v3m0 15v3M1.5 12h3m15 0h3M4.6 4.6l2.1 2.1m10.6 10.6 2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1&quot;/&gt;&lt;/g&gt;&lt;/svg&gt;&lt;/button&gt;
   &lt;/div&gt;
 &lt;/header&gt;</code></pre></details></section><section id="c3" class="ex"><div><h2>Provider pause</h2><p class="muted">One block per paused or probing provider, with reason, retry time and affected work. Live: <code>.big[data-deadline]</code> ticks the countdown. Offline: absolute time only, no countdown element. Providers that are available, recovered or unknown follow as a compact list.</p></div>
 <div class="preview"><div class="pauses"><div class="pause" data-provider="antigravity" data-status="paused" data-reason="quota" data-retry-at="2026-12-20T11:34:00Z">
@@ -504,11 +511,12 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 </main></div>
 <script>
 (function(){
-  var root=document.documentElement,btns=document.querySelectorAll('[data-t]');
+  var root=document.documentElement,btns=document.querySelectorAll('[data-t]'),toggle=document.getElementById('theme-switch');
   var saved=null;try{saved=localStorage.getItem('fp-theme')}catch(e){}
-  function set(t){root.setAttribute('data-theme',t);btns.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.t===t))});try{localStorage.setItem('fp-theme',t)}catch(e){}}
+  function set(t){var action='Switch to '+(t==='light'?'dark':'light')+' theme';root.setAttribute('data-theme',t);toggle.title=action;toggle.setAttribute('aria-label',action);btns.forEach(function(b){b.setAttribute('aria-pressed',String(b.dataset.t===t))});try{localStorage.setItem('fp-theme',t)}catch(e){}}
   set(saved||(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'));
   btns.forEach(function(b){b.addEventListener('click',function(){set(b.dataset.t)})});
+  toggle.addEventListener('click',function(){set(root.getAttribute('data-theme')==='light'?'dark':'light')});
   document.querySelectorAll('.copy').forEach(function(b){b.addEventListener('click',function(){
     var code=b.closest('details').querySelector('code').textContent;
     try{navigator.clipboard.writeText(code);b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)}catch(e){}

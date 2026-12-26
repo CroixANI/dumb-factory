@@ -319,8 +319,8 @@ func TestShellEscapesUntrustedText(t *testing.T) {
 				t.Errorf("%s: missing escaped %q", mode, want)
 			}
 		}
-		if n := strings.Count(page, "<script"); n != 1 {
-			t.Errorf("%s: script elements = %d, want 1", mode, n)
+		if n := strings.Count(page, "<script"); n != 2 {
+			t.Errorf("%s: script elements = %d, want 2", mode, n)
 		}
 	}
 	if !strings.Contains(pages["live"], `data-repository="o/r&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;"`) {

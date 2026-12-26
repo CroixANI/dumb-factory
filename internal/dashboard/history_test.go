@@ -352,7 +352,7 @@ func TestHistoryEntriesThatDisappear(t *testing.T) {
 
 func TestHistoryOfflineReportOffersControls(t *testing.T) {
 	page := render(t, Input{Repository: "o/r", Snapshot: mixedHistory()})
-	script := between(t, page, "<script>\n", "</script>")
+	script := between(t, page, "</head>", "</body>")
 	if !strings.Contains(script, pageAsset(t, "history.js")) {
 		t.Error("offline report lacks the history script")
 	}
