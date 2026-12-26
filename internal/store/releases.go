@@ -315,7 +315,7 @@ func attemptKeyLess(a, b AttemptKey) bool {
 func cloneReleaseRecord(r ReleaseRecord) ReleaseRecord {
 	r.CreatedAt = r.CreatedAt.UTC()
 	r.PublishedAt = utcPtr(r.PublishedAt)
-	r.URL = safeLink(r.URL)
+	r.URL = SafeLink(r.URL)
 	return r
 }
 
@@ -324,11 +324,11 @@ func clonePublicationAttempt(a PublicationAttempt) PublicationAttempt {
 	a.UpdatedAt = a.UpdatedAt.UTC()
 	a.StartedAt = utcPtr(a.StartedAt)
 	a.DisplayTitle = truncateUTF8(a.DisplayTitle, MaxDisplayTitleBytes)
-	a.URL = safeLink(a.URL)
+	a.URL = SafeLink(a.URL)
 	return a
 }
 
-func safeLink(link string) string {
+func SafeLink(link string) string {
 	if strings.HasPrefix(link, githubLinkPrefix) {
 		return link
 	}

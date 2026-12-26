@@ -1,17 +1,17 @@
 # Dashboard design system: Factory Panel
 
-Design reference for the dumb-factory dashboard (`internal/dashboard`). The live page and the offline report both use Factory Panel. The binary embeds the tokens and component classes from `internal/dashboard/factory-panel.css`, which must equal `factory-panel.css` here without the `.demo-bar` rule. A test checks that the two files match. Change both together. Block layout rules, such as the slot grid, history rows, task pages and narrow-screen wrapping, live in `internal/dashboard/dashboard.css` and use only these tokens.
+Design reference for the dumb-factory dashboard (`internal/dashboard`). The live page and the offline report both use Factory Panel. The binary embeds the tokens and component classes from `internal/dashboard/factory-panel.css`, which must equal `factory-panel.css` here without the `.demo-bar` rule. A test checks that the two files match. Change both together. Block layout rules, such as the sections, the bottom bar, limit rows, the trend, the breakdown and narrow-screen rows, live in `internal/dashboard/dashboard.css` and use only these tokens.
 
 ## Contents
 
 | File | What it is |
 | --- | --- |
 | `factory-panel.css` | Tokens (dark and light themes) and component classes. No dependencies, system fonts only. |
-| `components.html` | Static component library, with `factory-panel.css` inlined. Open it from disk: CSS is inlined, no network requests. Every component of the shipped dashboard has a live example and copyable HTML, including the stage rail, waiting PRs, release outcomes and the task page. |
-| `missing-data.md` | Hand-off for data the design needs and the factory does not collect yet: exact formats, how each value reaches the page, likely sources and open questions. |
-| `sections-and-navigation.md` | Proposal, not shipped: Now, History and Usage sections, a bottom bar on narrow screens and provider limit windows. |
+| `components.html` | Static component library, with `factory-panel.css` and `dashboard.css` inlined. Open it from disk: no network requests. It has a live example and copyable HTML for each dashboard component, taken from rendered output, including both forms of the section navigation and the phone slot rows. |
+| `missing-data.md` | Hand-off for data the dashboard shows but the factory does not collect yet: exact formats, how each value reaches the page, likely sources and open questions. |
+| `sections-and-navigation.md` | Design record of the Now, History and Usage sections, the bottom bar and provider limits, with the deviations of the implementation. |
 
-Interactive prototype of the redesign (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic. The prototype predates the stage rail, waiting PRs, release outcomes and task pages and is not normative. Where it differs, this README, `components.html` and the rendered templates describe the shipped dashboard.
+Interactive prototype of the redesign (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic. The prototype shows demo data and is not normative. Where it differs, this README, `components.html` and the rendered templates describe the shipped dashboard.
 
 ## Principles
 
@@ -19,10 +19,12 @@ Interactive prototype of the redesign (dark and light, six demo states) and the 
 - Monospace for anything a machine wrote: IDs, paths, numbers. System sans for prose.
 - Colour only marks state, and every state also has a glyph and a word (`✓ succeeded`, `‖ waiting`).
 - A metric always shows its coverage: `$4.87 · measured on 12 of 18 steps`. `unknown` is italic and muted and is never shown as `$0.00`. Empty history says `no data`.
-- First screen: header, provider pause, active slots, waiting PRs, summary. Open tasks and usage below. Task history and release outcomes have their own pages, linked above the provider pause.
-- Read-only: local filters, sorting, usage tabs, expanding rows, task page navigation, the theme switch and copying only.
-- Pages fit screens from 360 CSS pixels wide. Wide tables and stage rails scroll inside their own block, never the page.
-- No trend charts until telemetry has time series.
+- Now is the first screen: what needs attention, then active slots, waiting PRs, provider limits and a short Today summary. History and Usage are separate sections.
+- Data the factory does not collect yet is drawn as zero with the visible label `no data yet`, never as a measurement. The exception covers only the fields in [missing-data.md](missing-data.md). It triggers no warning colour, projection or attention line, and `/api/status` reports `null`, no field or an empty list. Measured metrics keep `unknown`, `no data` and coverage.
+- Days are UTC and the page says so where it names a day.
+- Read-only: section and task navigation, tabs, filters, sorting, pages, the trend switch, expanding rows, the theme switch and copying only.
+- Pages fit screens from 360 CSS pixels wide. Up to 340 pixels they also drop explanations, zero counts of Today, the age of an availability check, and the provider and start of a finished task row. Expanded rows and task pages keep the task facts. States, warnings, coverage and `no data yet` always stay. Wide tables and stage rails scroll inside their own block, never the page.
+- Charts draw only measured per-day data. They have no axes or external libraries, keep the exact value next to each bar and mark partial coverage.
 
 ## Theme
 
@@ -31,51 +33,86 @@ Without a stored choice the theme follows `prefers-color-scheme`, also when the 
 - The `theme-switch` template renders the `#theme-switch` icon button at the end of the header in both views. The header sits outside `<main>`, so the button stays on task pages and live updates never replace it. It shows a moon in the dark theme and a sun in the light theme. CSS picks the icon with the same selectors as the token blocks. The script keeps `title` and `aria-label` naming the action, e.g. `Switch to light theme`.
 - A click forces the other theme and stores `light` or `dark` in `localStorage` under `dumb-factory.theme`. Other stored values are ignored. When storage is unavailable or throws, the switch still works until the page is reloaded.
 - `theme.js` runs in its own inline `<script>` at the end of `<head>` and applies the stored choice before the body renders, so the wrong theme never flashes.
-- The button is `--target` wide and high, uses the shared focus outline and wraps with the rest of the header on narrow screens.
+- The button is `--target` wide and high and uses the shared focus outline.
 
 The token blocks come in a fixed order: `:root,[data-theme="dark"]` (the default), `[data-theme="light"]`, then `@media (prefers-color-scheme:light){:root:not([data-theme="dark"])}` with the same values as the forced light theme. Every colour outside these blocks is a token reference.
 
 ## Template integration
 
-- One named template per block in `internal/dashboard/template.html`: `header`, `mode` (badge), `connection` (banner), `snapshot`, `page-links`, `task-pages`, `history`, `releases`, `providers`, `slots`, `waiting`, `summary`, `open-tasks`, `usage` and `footer`. The `blocks` template fixes their order inside `<main>`: the page links and the hidden pages come first, then provider pauses, slots, waiting PRs, the summary, open tasks and usage.
-- The header and the connection banner sit outside `<main>`. The Live badge, the hidden Connection lost badge and banner, and `data-last-check` exist only in the live page. The offline file shows the Offline snapshot badge.
-- Status colour comes from a class, e.g. `class="chip is-{{.Status}}"`. No inline colours and no `template.HTML`.
-- Slot cards and waiting PRs render the shared `slot_cards` and `waiting_prs` projections through the `slot`, `waiting-pr` and `rail` templates. Every configured slot gets a card: running (`slot`), paused (`slot is-waiting`) or free (`slot is-free`). Occupied cards and waiting PRs carry `data-cycle`.
-- Stage rail: `.rail-scroll` wraps one `<ol class="rail">` that never wraps and scrolls sideways inside the card. Each `li.rail-stage.stage-<state>` has `data-stage`, `data-state`, a glyph and a hidden state word: `✓` done, `●` active, `‖` waiting, `○` pending, `✕` failed, `■` stopped, `–` skipped, `?` unknown. The active stage has `aria-current="step"`. Code and Archive counts read `(N)` and Review rounds `×N`, both only from two. The wrapper's `data-rail` key (`slot:<n>:<cycle_id>` or `waiting:<cycle_id>`) and `data-focus` (active, else last stage) drive the scroll script: both views reveal the focused stage on load, and the live page keeps a rail's manual scroll across a swap unless its key or focus changed.
-- Elapsed time on a slot card carries `data-since` (RFC 3339). The live page counts it up. The offline snapshot shows the value at observation.
-- Provider pauses: each paused or probing provider gets one `.pause` block inside `.pauses`, with `data-provider`, `data-status`, the bounded `data-reason` code (`quota`, `rate_limit`, `authentication`, `unknown`) and `data-retry-at` (RFC 3339) when the next attempt is known. Its cells show the provider with a status chip (`‖ paused`, `↻ probing`) and the reason, the next retry and the affected slots and cycles, and a `.pause-note` row gives the provider reset and observation times. Only the live page adds the `.big[data-deadline]` countdown that the client ticks. Both views show the absolute `Next attempt at` time, and the offline snapshot runs no timers. Available, recovered and unknown providers follow as `.provider-list` items with chips (`✓ available`, `✓ recovered`, `? unknown`). Without a pause the block says so in words.
-- Summary: `.stats` tiles for active slots, tasks (`#task-total`), physical runs (`#run-counts`), release versions (`#release-counts`), cost, input and output tokens and average step duration. A metric tile reads `measured on M of N steps`, adds `partial,` and the `.partial` class when only some steps report, shows `unknown` (`.stat-value.unknown`) when none of the steps report and `no data` (`.stat-value.nodata`) when there are no steps. A measured zero stays a value such as `$0.0000`.
-- Pages: `#page-links.page-links` links to `#view=history` and `#view=releases` (`data-page-link`). Both pages are sections of the same document with `data-page` and `hidden`, like task pages, so the offline report stays one file. The shared `pages.js` runs in both views: it reads the fragment, shows the matching page and sets `data-view` on `<main>` (`dashboard`, `history`, `releases` or `task`), which hides the other sections and links. An unknown view shows the dashboard. A link stores the page it was opened from in `history.state`, so a `[data-back]` link returns through browser history, also after a reload, and clears the fragment when the page was opened directly. Returning restores the scroll position and focuses the link that was followed. Returning also reveals the active stage of every rail that has no scroll position, for example after an update replaced it, and keeps a rail the user scrolled.
-- Task history: a page of its own. `.history-tools` holds the `.seg` status filter (`data-filter` `all`, `succeeded`, `failed`, with `aria-pressed`, All by default) and the `#history-order` status text. `#history-list.history` starts with a `.history-head` row whose Started cell holds `#history-sort[data-sort="started"]`. Each finished task is a `details.task` row with `data-key`, `data-cycle`, `data-group` (`succeeded`, `failed` or `other`, decided in Go), `data-order` (server order, latest effective update first) and `data-start-rank` (1 for the earliest start, 0 when unknown). Its `<summary>` cells show the target and title, a status chip with glyph and reason, runs, PR, start, elapsed time and cost with coverage. The shared `history.js` runs in both views: the filter hides other rows and shows `#history-empty` when none match, and the Started header sorts newest first, then oldest first on the next activation, with unknown starts last. Both apply to every retained task before the script cuts the page: `data-page-size` on the list (10, set in Go) and the `#history-pager.pager` with `#history-prev`, `#history-next` and the `#history-position` text, e.g. `Page 2 of 5 · tasks 11–20 of 47`. A button at either end carries `aria-disabled` instead of `disabled`, so it keeps focus. A new filter or sort order starts at page 1. The fragment holds the state, e.g. `#view=history&page=2&status=failed&sort=desc`, and is replaced in place, so browser back leaves the history in one step. A page beyond the end becomes the last page. The pager is hidden when no task matches and absent when the history is empty. The filter never changes summary totals. Narrow screens hide the column labels except Started and wrap each row.
-- Task outcome distribution: `#task-counts.distribution` follows the tiles. It counts tasks, so retries never add entries. The run bar gets one segment per non-zero outcome, sized by `share-1`…`share-20` classes in twentieths, at least one each. The legend lists every outcome with a glyph and an exact count in `data-outcome` and `data-count`, including zeros. `unknown` appears only when present. Without tasks the block shows the `.empty` state instead of a bar.
-- Release outcomes: a page of its own. `#release-state` is a `.banner.release-notice` when release data is unavailable (no counts, never zeros) or stale (the failed check and the last complete read), else the observation time. `#release-coverage` lists source coverage. Measured data adds `#release-tiles.stats` with one `.stat` per count (`data-release-count` `versions`, `published`, `failed`, `in_progress`, `unknown`, `attempts` and `data-count`); recovered versions appear under Published as a subset. `#release-list.release-list` starts with a `.release-head` row, and each version is a `details.release` row with `data-key="release:<tag>"`, `data-tag` and `data-state`. Its `<summary>` cells show the tag, a state chip (`✓ published`, `✕ failed`, `● in progress`, `? unresolved`) with `↻ recovered` when it applies, attempts and failed attempts, the publication time and the release link. Expanded rows list publication attempts in a `.table` with outcome chips decided in Go; unknown outcomes and events read `unknown`. Attempts without a version follow in a separate `details.release-unassigned`. Narrow screens hide the column labels and wrap each row.
-- Usage: one `#usage` block with a `.seg[role="tablist"]` of Provider, Provider / model and Role tabs (`#usage-tab-<key>`, `data-usage-tab` `provider`, `model`, `role`, with `aria-selected` and `aria-controls`, Provider by default). Every tab renders its `.table-wrap.usage-panel[role="tabpanel"]` (`#usage-panel-<key>`, `data-usage-panel`); panels other than the selected one carry `hidden`. Rows carry `data-usage-key`; an unreported key reads `(unknown)` with the `.unknown` class, and a model row names the unknown part, e.g. `(unknown) / opus`. Steps and cost cells hold a `.bar` with `.bar-fill.fill-0`…`fill-20` (twentieths of the column maximum, at least one for a non-zero value, `fill-0` for zero or unknown) next to the exact value and coverage. Token, cache and reasoning cells show coverage. The shared `usage.js` runs in both views, toggles `hidden`, `aria-selected` and `tabindex`, and supports arrow, Home and End keys, so a saved report switches tabs without requests.
-- Task pages: `#task-view` follows the page links and holds the `#task-back` link, one hidden `article.task-page` per retained cycle (`data-task-page="<cycle_id>"`, `data-key="page:<cycle_id>"`, active, waiting and the shown history, deduplicated in Go) and the `#task-missing` notice. Busy slot cards, waiting PRs, open task details and history rows carry a `.task-link` to `#task=<cycle_id>` with `data-task-link` naming its origin (`slot:<n>:<cycle_id>`, `waiting:<cycle_id>`, `task:<cycle_id>`, `history:<cycle_id>`). The shared `task.js` runs in both views: it shows the page that matches the fragment and otherwise shows `#task-missing` with the requested cycle instead of the current slot occupant. `#task-back` returns to the page that opened the task and names it: `← Back to dashboard` or `← Back to task history`, which keeps its page, filter and sort order. A reload keeps the fragment, so the same task stays open.
-- Task page content: below the header list each page repeats the cycle's stage rail (`data-rail="page:<cycle_id>"`, revealed when the page opens) and four `.task-block` parts with `data-task-block`. `totals` is a `.stats.task-totals` grid: steps started with finished and active counts at snapshot time (`data-started`, `data-finished`, `data-active`), logical steps (unknown when older runs lack occurrence identity) with executions and runs, code or archive passes with the number of workflow loops, review rounds with change requests, cost and token tiles with coverage and a `data-pending` note for active steps, and worker, host, quota and Ready wait time. `workflow` lists the ordered transitions in a `.table-wrap` table; a requested fix, a conflict repair or another return to a stage before the furthest one reached (Prepare, then Code or Archive, PR, Review and Merge) carries `data-loop` and a `↻ loop` chip, while a retry of the same stage does not. The return to Review after a fix continues that loop and is not counted again. `reviews` holds one `article.review-card` per round (`data-review-round`, `data-outcome`) with an outcome chip that separates `↺ changes requested` from `✕ review failed`, the reviewer, the short head SHA, the verdict, finding totals by severity and affected files, review and fix executions with cost coverage, and the review and fix links. Comment bodies stay on GitHub. `timeline` is an `ol.timeline` of `li.timeline-entry` items (`data-execution`, `data-result`, `data-active` and `.is-active` for the running step) with the stage, attempt, round, a result chip decided in Go, run, worker, start, duration, cost and the local log path. Active steps label duration and cost as pending. Transcript contents are never embedded. Each part shows an `.empty` state without data. Narrow screens stack the totals and review cards in one column, and every list wraps inside its block.
+`template.html` holds the header, footer, task pages and shared pieces. `now.html`, `history.html` and `usage.html` hold one section each. Go views decide text, state and glyphs.
+
+- `blocks` renders `now-page`, `history-page`, `usage-page`, `task-pages` and `footer` inside `<main>`. The header and the connection banner sit outside it. The Live badge, the hidden Connection lost badge and banner, and `data-last-check` exist only in the live page; the offline file shows the Offline snapshot badge. The footer names the snapshot observation time, the last data change and telemetry health.
+- Status colour comes from a class, e.g. `class="chip is-{{.Status}}"`, always with a glyph and a word. No inline colours, no `style=` attributes and no `template.HTML`. Exact proportions use inline SVG with percentage attributes.
+- `{{template "no-data-yet"}}` is the only label for uncollected data (`.no-data-yet`). `compact.go` formats the short amounts on Now and in the trend: cost with two decimals (`<$0.01` for a smaller non-zero sum) and tokens like `186K` or `2.41M`. The history, the totals and the breakdown keep exact values.
+- Both views render the same blocks. The offline page has no timers or requests; only the live page adds countdowns (`.ticker[data-deadline]`). Both views show times in the browser's local time when scripts run (`localize.js`) and keep UTC days.
+
+### Sections and addresses
+
+`nav#sections` in the header holds three links (`data-section`, `data-page-link`) with `aria-current="page"` on the open section. Each section is a `.page` with `data-page` `now`, `history` or `usage`; all but the open one are `hidden`, so switching needs no request and the offline report stays one file. Below 700 px CSS turns the same element into a fixed bottom bar with a glyph (`◉`, `≡`, `▤`, hidden from screen readers) and a label per link, at least 56 px high with safe-area padding, and pads the page so nothing hides under it.
+
+| Address | Shows |
+| --- | --- |
+| none, `#view=now` or an unknown view | Now |
+| `#view=history` | History, Tasks tab |
+| `#view=history&tab=releases` or the older `#view=releases` | History, Release outcomes tab |
+| `#view=usage` | Usage |
+| `#task=<cycle_id>` | Task page |
+
+`page`, `status` and `sort` are parameters of the history address and are replaced in place, so browser back leaves History in one step. `pages.js` opens the matching section, keeps a scroll position per section, and on return restores it and focuses the link that was followed. Clicking the open section does nothing.
+
+### Now
+
+- `#attention` appears only while a slot waits for a provider or a limit window is ahead of pace, and is absent otherwise. `li[data-attention="slot"]` names the task, provider, reason and resume time and links to the task page; `li[data-attention="limit"]` names the row, window, used share and projected limit time.
+- `#active` shows `busy / slots` and one `article.slot` per configured slot with `data-state` (`running`, `is-waiting` or `is-free`), rendered by the `slot` template from `slot_cards` with the stage rail. A waiting card adds `.slot-wait` with provider, reason and resume time. Occupied cards carry `data-cycle`. Elapsed time carries `data-since` for the live counter.
+- On phones each busy slot is one row: task link (`.row-task`), status chip, title, elapsed time and the wait line. Workflow details, the rail and the Task page link are hidden, free cards are hidden and `.slots-free` names the free slots. The task page keeps everything.
+- `#waiting` follows the slots and appears only when a PR waits for merge. It states how many wait and uses the same card and rail.
+- `#limits` has one `li.limit` per provider or model group (`data-provider`, `data-group`, `data-status`), and replaces the former provider pause block. A row shows the 5-hour and weekly used percentages, an SVG meter for the 5-hour window with a tick at the elapsed share, reset and observation times, and the provider status chip (`✓ available`, `✓ recovered`, `‖ paused`, `↻ probing`, `? unknown`). A window ahead of pace or full turns the meter amber and names the projected limit time; a passed reset reads `out of date` and `window ended`. A paused or probing row (`.limit-paused`, `data-reason`, `data-retry-at`) adds the reason, the next attempt time and countdown, the provider reset and observation times, and the affected slots and cycles. Without limit data a window reads `0%` with `no data yet` and the meter is empty. A pause without groups covers every row of its provider. The pace rules are in [operations](../operations.md#dashboard).
+- `#today` covers the snapshot's UTC day (`.today-day`): runs by outcome, cost, tokens in and out with coverage and the average step, from `aggregates.by_day`. A day without steps reads `no data`. Its link opens Usage. Phones use two columns.
+
+### History
+
+- `.distributions` stands above the tabs on both of them. `#task-counts` counts tasks, so retries never add entries; `#release-distribution` counts release versions. Bar segments use `share-1`…`share-20` and only non-zero outcomes; legends keep zeros (`data-outcome`, `data-count`). `unknown` tasks and `unresolved` releases appear only when present. Unavailable release data shows no counts; stale data names the last complete read. The escalated release count reads `0` with `no data yet` until it is collected.
+- `.seg[role="tablist"]` holds Tasks (default) and Release outcomes (`data-history-tab`, `data-history-panel`, arrow, Home and End keys).
+- Tasks: `#tasks` lists open tasks (In progress, Waiting for merge) above `#history`. The status filter (`data-filter` `all`, `succeeded`, `failed`, `other`, where Other is every other outcome) applies to the task outcome, and `#history-sort` sorts by start time, unknown starts last. Both apply to every retained task before the script cuts pages of `data-page-size` rows (10) with `#history-pager`; a button at either end uses `aria-disabled` and keeps focus. Each task is a `details.task` with `data-key`, `data-cycle` and, when finished, `data-group`, showing stage, status, provider, runs, PR, start, duration and cost with coverage, then runs and steps. Phones drop the column labels except Started and wrap each row.
+- Release outcomes: `#releases` has the unavailable or stale notice (`#release-state`), source coverage, count tiles (`data-release-count`) and `#release-list` with one `details.release` per version (`data-key`, `data-tag`, `data-state`): tag, state chip with `↻ recovered`, attempts, publication time, release link and release facts (merged PRs, milestone, time from the first merge and, for an escalated version, the reason). Uncollected facts read `0 PRs merged`, `milestone 0`, `0m from first merge` or `no escalation reason` with `no data yet`. Opening a row lists publication attempts; attempts without a version follow in `.release-unassigned`.
+
+### Usage
+
+- `#trend` covers the seven UTC days ending on the snapshot day. A `Cost` or `Tokens` switch (`data-trend-metric`, `aria-pressed`) shows one of two `data-trend-panel` charts: the seven-day total with coverage, and one SVG bar per day with the value above it. A day has `data-state` `nowork`, `nodata`, `unknown`, `partial` (hatched, `◐`) or `complete`. Tokens are input plus output.
+- `#usage` is the Breakdown: Provider, Provider / model and Role tabs (`data-usage-tab`, `data-usage-panel`), each a `ul.breakdown` with a cost bar (`fill-0`…`fill-20`), exact values and coverage per row. Unreported keys read `(unknown)`. Its `.period` says `all recorded history` until `aggregates.last_7_days` is filled, then names those days.
+- `#summary` holds the All-time totals (physical runs, cost, input and output tokens, average step) and `#task-usage` the table of All tasks, Attributed to PRs and Unattributed. A metric reads `measured on M of N steps`, `partial,` in amber, `unknown` when no step reports it and `no data` without steps.
+
+### Task pages
+
+`#task-view` holds `#task-back`, one hidden `article.task-page` per retained cycle (`data-task-page`, `data-key="page:<cycle_id>"`) and `#task-missing`. Task links come from needs attention, slot cards and rows, waiting PRs, open tasks and history rows (`data-task-link`). `task.js` shows the page for the fragment, or the unavailable notice, never the current slot occupant. The back link names the section it was opened from (`← Back to Now`, `History` or `Usage`) and returns through browser history.
+
+Each page has the cycle's stage rail and four `.task-block` parts (`data-task-block`): `totals` (steps, logical steps, code or archive passes, review rounds, cost and tokens with coverage and pending active steps, worker, host, quota and Ready wait time), `workflow` (ordered transitions, `data-loop` with `↻ loop` for a return to an earlier stage), `reviews` (one `.review-card` per round with outcome, reviewer, head, verdict, findings, runs and links) and `timeline` (executions with result, worker, timing, cost and local log path). Each shows `.empty` without data. Transcript contents are never embedded.
+
+Stage rail: `.rail-scroll` wraps one `ol.rail` that never wraps. Each `li.rail-stage.stage-<state>` has `data-stage`, `data-state`, a glyph and a hidden state word (`✓` done, `●` active, `‖` waiting, `○` pending, `✕` failed, `■` stopped, `–` skipped, `?` unknown), and the active one `aria-current="step"`. Counts `(N)` and `×N` show from two. `data-rail` and `data-focus` let the script reveal the focused stage and keep a manual scroll across updates.
 
 ## Verification
 
-Go tests check the rendered markup and claim no visual verification. `internal/dashboard/full_snapshot_test.go` renders the offline report and the live page from one full snapshot: an occupied slot paused by its provider with two review rounds, free slots, a waiting PR, finished tasks with retries and an unmeasured cost, release versions with a recovery and unassigned attempts, three usage tabs and a task page per retained cycle. The tests check that:
+Go tests check the rendered markup and claim no visual verification. `internal/dashboard/full_snapshot_test.go` renders the offline report and the live page from one full snapshot: an occupied slot paused by its provider with two review rounds, free slots, a waiting PR, finished tasks with retries and an unmeasured cost, limit windows with a group, a window ahead of pace and a pause, release versions with a recovery, collected and uncollected facts and unassigned attempts, three usage tabs and a task page per retained cycle. The tests check that:
 
-- Every block renders with data and no empty state, and both views produce identical slots, waiting PRs, summary, open tasks, history, release outcomes, usage, task pages and footer. Only the live page counts down to a provider retry; both show its absolute time.
+- Every section renders with data and no empty state. Both views produce identical waiting PRs, Today, open tasks, history, release outcomes, usage, totals, task pages and footer; needs attention, slots and limits differ only by the live countdown.
 - Both pages are self-contained: one inline `<style>`, two inline `<script>` elements (the theme script in `<head>` and the page script), the embedded favicon as the only `<link>`, no external assets, fonts or `url(`, and remote links only to the repository on GitHub. The offline report has no timers or requests. The live page requests only `api/status` and `./`.
 - The inline styles equal the embedded assets and contain the three theme selectors in order, the rendered HTML forces no theme, and every state class (`is-*`, `stage-*`, `fill-*`, `share-*`) has a rule.
 - Every status chip and rail stage carries a glyph and a word, unknown cost reads `unknown`, and every table and rail sits inside its own scroll container.
 
 The same checks reject deliberately broken pages, such as a remote stylesheet, an offline timer, a forced theme, an unstyled state class or a colour-only chip. Block-specific behaviour has its own tests next to each template. A maintainer checks rendering in both themes, at 360 pixels and on a wide screen, live behaviour and offline use in a browser before the release.
 
-## Live update behaviour (contract unchanged)
+## Live update behaviour
 
-1. Poll `GET /api/status` every 5s.
-2. When `version` changes, fetch `GET /` and replace only `<main>`, the header title and the `Last data change` value.
-3. Before the swap, save scroll position, the focused control (its `id`, or the nearest `data-key` or `id` owner and its position inside it), usage tab, status filter, sort, history page, the open page and open tasks and runs (`data-key`). Restore them after. An entry missing from the update is skipped and the rest of the view state stays.
-4. A failed poll switches the badge to `Connection lost`, shows the connection banner and keeps the last DOM. `Last check` in the header and the banner is the client time of the last successful poll. The next successful poll restores the Live badge and hides the banner.
+1. Poll `GET /api/status` every 5s (`data-refresh`).
+2. When `instance_id`, `repository` or `version` changes, fetch `GET ./` and replace only `<main>`, the header title, the `Last data change` value and the document title.
+3. Before the swap the client keeps the open section or task, history tab, filter, sort and page, usage tab and trend metric, open tasks, runs and releases (`data-key`), rail and page scroll, and focus (its `id`, or the nearest `data-key` or `id` owner and the position inside it). Entries missing from the update are skipped.
+4. A failed poll shows `Connection lost` and the banner and keeps the last page. `Last check` is the client time of the last successful poll.
 
 ## Tasks and metrics
 
 The metric definitions, coverage rules and legacy limits are in [Dashboard metrics](../operations.md#dashboard-metrics). Factory Panel blocks follow them:
 
-- Count tasks, not runs. The summary and history show one entry per task (`tasks` in `/api/status`, keyed by `cycle_id`). Physical runs are a secondary count, and a task shows `N runs` only when it has more than one.
+- Count tasks, not runs. The task distribution and history show one entry per task (`tasks` in `/api/status`, keyed by `cycle_id`). Physical runs are a secondary count: the history row highlights `N runs` when there is more than one.
 - The status filter applies to the task outcome. Retries never add history rows: an archive with 26 early failures and one merged run is one succeeded task with 27 runs.
 - Expanded tasks list their runs and steps with status, retry cause, timing, provider, usage and log path. Use `data-key` for expansion state: `task:<cycle_id>` for tasks and `run:<cycle_id>:<run_id>` for runs.
 - Show coverage next to every usage value, including cache read, cache write and reasoning tokens, and keep `unknown` distinct from a measured zero.
@@ -83,20 +120,22 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 
 ## Data behind the dashboard
 
-| Need | Source in `/api/status` |
-| --- | --- |
-| Model for active slots | `active[].steps` and `active[].active_step` (`provider`, `model`) |
-| Issue title for active slots | `active[].issue_title` when the run recorded one |
-| PR merged state, cost per merged PR | `tasks.*.prs[]` (`status`, `inferred`, `usage`) |
-| Attempts per task, cost per successful task | `tasks.*.runs`, `tasks.*.attempts`, `tasks.*.usage` |
-| Cache and reasoning tokens | `cache_read_tokens`, `cache_write_tokens` and `reasoning_tokens` in every usage object |
-| Per-day aggregates | `aggregates.by_day` (runs and usage) and `tasks.by_day` (task outcomes) |
-| Slot cards | `slot_cards[]`: one entry per slot, free or busy, with `cycle_id`, `title`, `workflow`, `provider`, `model`, `activity`, `paused_by` and `rail` |
-| Waiting PR block | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) |
-| Stage rail | `rail` on slot cards, waiting PRs and every task: fixed `stages[]` (`key`, `state`, `count`), `active`, `last_stage`, `outcome`, `repair` and `ci` |
-| Task page | `tasks.*` keyed by `cycle_id`: `title`, `issue_url`, `branch`, `steps` (started, finished, active, code passes, review rounds, change requests), `transitions`, `review_rounds` and `attempts[].active` |
-| Freshness | `updated_at` (last material data change) and `generated_at` (snapshot time). The live page keeps its own last check time in the client. |
-| Releases | `releases` (`state`, `counts`, `versions`, `unassigned`, `coverage`) |
-| Provider pauses | `providers[]` (`status`, `reason_code`, `next_attempt`, `slots`, `cycles`) |
+| Need | Source in `/api/status` | Collected |
+| --- | --- | --- |
+| Slot cards and rows | `slot_cards[]`: `cycle_id`, `title`, `workflow`, `provider`, `model`, `activity`, `paused_by`, `rail` | yes |
+| Waiting PRs | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) | yes |
+| Provider status and pauses | `providers[]` (`status`, `reason_code`, `next_attempt`, `slots`, `cycles`) | yes |
+| Paused model group | `providers[].groups` | no |
+| Limit windows | `provider_limits[]` | no |
+| Today and daily trend | `aggregates.by_day` (runs and usage) | yes |
+| Task distribution, open and finished tasks | `tasks.counts`, `tasks.*` keyed by `cycle_id` | yes |
+| Stage rail and task page | `rail` on cards and tasks; `tasks.*` (`title`, `issue_url`, `branch`, `steps`, `transitions`, `review_rounds`, `attempts[]`) | yes |
+| Release distribution and versions | `releases` (`state`, `counts`, `versions`, `unassigned`, `coverage`) | yes |
+| Escalated releases and reason | `releases.counts.escalated`, version state and `escalation_reason` | no |
+| Release milestone and pull requests | `releases.versions[].milestone`, `pull_requests` | no |
+| Breakdown of the last seven days | `aggregates.last_7_days`; until then `by_provider`, `by_model`, `by_role` | no (all-time shown) |
+| All-time totals and task usage | `aggregates.usage`, `aggregates.runs`, `tasks.usage`, `attributed`, `unattributed` | yes |
+| Model and title for active slots, PR results, cache and reasoning tokens | `active[]`, `tasks.*.prs[]`, every usage object | yes |
+| Freshness | `updated_at` (last material data change), `generated_at`. The live page keeps its own last check time. | yes |
 
-Deferred: trend charts over the per-day aggregates.
+[missing-data.md](missing-data.md) specifies every uncollected field.

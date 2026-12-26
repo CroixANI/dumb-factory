@@ -26,19 +26,19 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 
 ## 4. History (pull request 2)
 
-- [ ] 4.1 Blocked by 2.1. Add task and release outcome distributions above the Tasks and Release outcomes tabs. Test zero counts, unresolved releases, unavailable release data and the uncollected escalated count.
-- [ ] 4.2 Blocked by 4.1. Move open tasks above the finished tasks and restyle the task rows for narrow screens. Add the Other choice to the status filter for escalated, interrupted and unknown outcomes. Test every filter choice, sorting, pages, expansion and addresses.
-- [ ] 4.3 Blocked by 1.3 and 4.1. Show milestone, pull requests, time from first merge and escalation reason on release versions. Test missing, empty and complete data.
+- [x] 4.1 Blocked by 2.1. Add task and release outcome distributions above the Tasks and Release outcomes tabs. Test zero counts, unresolved releases, unavailable release data and the uncollected escalated count.
+- [x] 4.2 Blocked by 4.1. Move open tasks above the finished tasks and restyle the task rows for narrow screens. Add the Other choice to the status filter for escalated, interrupted and unknown outcomes. Test every filter choice, sorting, pages, expansion and addresses.
+- [x] 4.3 Blocked by 1.3 and 4.1. Show milestone, pull requests, time from first merge and escalation reason on release versions. Test missing, empty and complete data.
 
 ## 5. Usage (pull request 2)
 
-- [ ] 5.1 Blocked by 2.1. Add the seven-day trend with a cost and token switch. Test days without work, partial coverage, unknown values, the UTC boundary and the offline report.
-- [ ] 5.2 Blocked by 1.3 and 5.1. Move the breakdown, all-time totals and the task usage table to Usage and name the period of each. Test all-time data, seven-day data and tab state.
+- [x] 5.1 Blocked by 2.1. Add the seven-day trend with a cost and token switch. Test days without work, partial coverage, unknown values, the UTC boundary and the offline report.
+- [x] 5.2 Blocked by 1.3 and 5.1. Move the breakdown, all-time totals and the task usage table to Usage and name the period of each. Test all-time data, seven-day data and tab state.
 
 ## 6. Documentation and verification
 
 - [x] 6.1 Record requirements, decisions and the archive order in this OpenSpec change.
-- [ ] 6.2 Blocked by 4.3 and 5.2. Update the design README, the component library, the sections design, the operations guide and the project README to match the shipped dashboard (pull request 2).
-- [ ] 6.3 Blocked by 4.3 and 5.2. Extend the full-snapshot tests to every section with collected and uncollected data in both views (pull request 2).
+- [x] 6.2 Blocked by 4.3 and 5.2. Update the design README, the component library, the sections design, the operations guide and the project README to match the shipped dashboard (pull request 2).
+- [x] 6.3 Blocked by 4.3 and 5.2. Extend the full-snapshot tests to every section with collected and uncollected data in both views (pull request 2).
 - [ ] 6.4 Blocked by 6.2 and 6.3. Maintainer acceptance, not for an agent: check both views in both themes at 360 pixels and on a wide screen, including the bottom bar, live updates, a lost connection and an offline report.
 - [ ] 6.5 Blocked by 6.4 and the archive of `group-dashboard-attempts`. Archive this change and check that every modified requirement matches the archived text it replaces.

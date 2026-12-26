@@ -3,7 +3,7 @@ package dashboard
 import "testing"
 
 func TestCompactCost(t *testing.T) {
-	for usd, want := range map[float64]string{0: "$0.00", 0.0004: "<$0.01", 0.01: "$0.01", 4.87: "$4.87", 1234.567: "$1234.57"} {
+	for usd, want := range map[float64]string{0: "$0.00", 0.0004: "<$0.01", 0.01: "$0.01", 4.87: "$4.87", 999.994: "$999.99", 999.995: "$1000", 1234.567: "$1235", 9999.5: "$10K", 306171.5: "$306K", 2410000: "$2.41M"} {
 		if got := compactCost(usd); got != want {
 			t.Errorf("compactCost(%v) = %q, want %q", usd, got, want)
 		}

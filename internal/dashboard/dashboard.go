@@ -118,7 +118,6 @@ type usageView struct {
 	Key        string
 	KeyUnknown bool
 	Steps      int
-	StepsShare int
 	AvgTime    string
 	Cost       metricView
 	CostShare  int
@@ -165,6 +164,8 @@ type page struct {
 	AvgStep     statView
 	Outcomes    distributionView
 	Usage       []usageTab
+	UsagePeriod *periodView
+	Trend       trendView
 	TaskPages   []taskPageView
 	Now         nowView
 	UpdatedAt   timeView
@@ -199,6 +200,8 @@ func buildPage(in Input) page {
 		Total:       newUsage("all steps", snap.Aggregates.Usage),
 		Health:      snap.Health,
 		Usage:       newUsageTabs(snap.Aggregates),
+		UsagePeriod: newPeriod(snap.Aggregates.Last7Days),
+		Trend:       newTrend(snap),
 		SlotCards:   newSlots(withLivePauses(snap, entries), in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
 		TaskPages:   newTaskPages(snap.Tasks, limit),
@@ -210,6 +213,7 @@ func buildPage(in Input) page {
 	}
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
+	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)
 	p.Now = newNow(snap, p.SlotCards, entries, in.live)
 	addTaskSlots(p.TaskPages, p.SlotCards)
 	return p

@@ -288,8 +288,7 @@ func TestSummaryAndPauseStylesUseComponentClasses(t *testing.T) {
 	panel := pageAsset(t, "factory-panel.css")
 	for _, rule := range []string{
 		".stats{", ".stat-value.unknown,.stat-value.nodata{", ".stat-sub.partial{", ".distribution{", ".distribution-head{",
-		".runbar>span{background:currentColor;flex-basis:0", ".legend>span{", ".pauses{", ".pause>.pause-note{grid-column:1/-1",
-		".pause-provider{", ".pause .chip{", ".provider-list{", ".provider-list li{", ".empty{",
+		".runbar>span{background:currentColor;flex-basis:0", ".legend>span{", ".empty{",
 	} {
 		if !strings.Contains(panel, rule) {
 			t.Errorf("factory-panel.css missing %q", rule)
@@ -308,9 +307,19 @@ func TestSummaryAndPauseStylesUseComponentClasses(t *testing.T) {
 		}
 	}
 	blocks := pageAsset(t, "dashboard.css")
+	for _, rule := range []string{".limits{", ".limit{", ".limit-paused{", ".limit-head{", ".limit-status{", ".limit-next{", ".limit-note,"} {
+		if !strings.Contains(blocks, rule) {
+			t.Errorf("dashboard.css missing %q", rule)
+		}
+	}
 	for _, stale := range []string{".notice{", ".card{", ".cards{"} {
 		if strings.Contains(blocks, stale) {
 			t.Errorf("dashboard.css keeps the replaced rule %q", stale)
+		}
+	}
+	for _, stale := range []string{".pause{", ".pauses{", ".provider-list{", ".page-links{", ".usage-table{"} {
+		if strings.Contains(panel, stale) {
+			t.Errorf("factory-panel.css keeps the replaced rule %q", stale)
 		}
 	}
 	for status := range providerGlyphs {

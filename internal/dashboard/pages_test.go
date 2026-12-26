@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestSectionsShareOneDocument(t *testing.T) {
 	contents := map[string][]string{
 		"now":     {"attention", "active", "waiting", "limits", "today"},
 		"history": {"tasks", "history", "releases"},
-		"usage":   {"summary", "task-usage", "usage"},
+		"usage":   {"trend", "summary", "task-usage", "usage"},
 	}
 	for mode, page := range pages {
 		if n := strings.Count(between(t, page, "</head>", "<script>"), "data-page="); n != len(contents) {
@@ -241,4 +242,36 @@ func TestHistoryPagination(t *testing.T) {
 		`window.history.replaceState(window.history.state,"",hash)`,
 	)
 	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"), ".pager{display:flex;flex-wrap:wrap;", `.btn[aria-disabled="true"]{`)
+}
+
+func TestHistoryLinksTakeTheirOwnSpaceOnNarrowScreens(t *testing.T) {
+	narrow := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:700px){\n.history>details.task>summary", "\n}\n")
+	requireAll(t, "narrow history rules", narrow,
+		".history-name>.task-link,.history-pr>a,.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}",
+		".history-sort{min-height:var(--target);")
+	if regexp.MustCompile(`margin[a-z-]*:[^;}]*-\d`).MatchString(narrow) {
+		t.Errorf("a negative margin lets one link cover another: %s", narrow)
+	}
+}
+
+func TestHistoryRowsSpanTheScrolledWidth(t *testing.T) {
+	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"),
+		".history-head,.history>details.task{min-width:940px}", ".history>details.task>.detail{position:sticky;left:0;max-width:100cqi}")
+}
+
+func TestTinyScreensDropOnlySecondaryFacts(t *testing.T) {
+	hidden := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:340px){\n", "{display:none}\n}\n")
+	requireAll(t, "tiny screen rules", hidden, "#history-list .history-provider", "#history-list .history-started", `.today-outcomes>[data-count="0"]`, ".limit:not(.limit-paused) .limit-status>.cov")
+	for _, kept := range []string{".chip", ".no-data-yet", ".partial", "#attention", ".slot-wait", ".limit-next", ".limit-note", "[data-mode]", ".history-status", ".history-cost", "#history>", ".trend"} {
+		if strings.Contains(hidden, kept) {
+			t.Errorf("tiny screens hide %s", kept)
+		}
+	}
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		row := between(t, page, `data-key="task:cycle-h"`, "</summary>")
+		attempts := between(t, page, `data-run="h-2">`, "</details>")
+		requireAll(t, mode+" row", row, `class="history-provider`, `class="history-started`)
+		requireAll(t, mode+" expanded row", attempts, "started <time", "<td>codex")
+	}
 }

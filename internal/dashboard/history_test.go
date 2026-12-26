@@ -86,7 +86,8 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 	controls := `<div class="seg" role="group" aria-label="Filter by status">` +
 		`<button class="btn" type="button" id="history-filter-all" data-filter="all" aria-pressed="true">All</button>` +
 		`<button class="btn" type="button" id="history-filter-succeeded" data-filter="succeeded" aria-pressed="false">Succeeded</button>` +
-		`<button class="btn" type="button" id="history-filter-failed" data-filter="failed" aria-pressed="false">Failed</button></div>`
+		`<button class="btn" type="button" id="history-filter-failed" data-filter="failed" aria-pressed="false">Failed</button>` +
+		`<button class="btn" type="button" id="history-filter-other" data-filter="other" aria-pressed="false">Other</button></div>`
 	groups := map[string]string{
 		"c-succeeded": "succeeded", "c-failed": "failed", "c-escalated": "other", "c-interrupted": "other", "c-unknown": "other",
 	}
@@ -146,7 +147,7 @@ func TestHistoryGroupDecisions(t *testing.T) {
 		}
 	}
 	filters := historyFilters()
-	if len(filters) != 3 || filters[0].Key != historyAll || !filters[0].Pressed || filters[1].Pressed || filters[2].Pressed {
+	if len(filters) != 4 || filters[0].Key != historyAll || !filters[0].Pressed || filters[1].Pressed || filters[2].Pressed || filters[3].Pressed || filters[3].Key != historyOther {
 		t.Errorf("filters = %+v, want All selected by default", filters)
 	}
 	for _, f := range filters[1:] {
@@ -389,7 +390,7 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 	blocks := taskBlocks(t, dashboardSection(t, page, "history"))
 	wants := map[string][]string{
 		"c-pr": {
-			`<span class="history-name"><span class="history-toggle" aria-hidden="true"></span><strong class="mono">#7</strong> <span class="text-2">Fix &lt;script&gt;`,
+			`<span class="history-name"><span class="history-toggle" aria-hidden="true"></span><a class="task-link" href="#task=c-pr" data-task-link="history:c-pr">#7<span class="sr-only"> task page</span></a></span> <span class="history-title text-2">Fix &lt;script&gt;`,
 			`<span class="history-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span> <span class="cov">(merged)</span></span>`,
 			`<span class="history-runs"><span class="runs">2 runs</span></span>`,
 			`<span class="history-pr mono"><a href="` + taskPR + `">PR #42</a></span>`,
@@ -403,7 +404,7 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 		},
 		"c-bare": {
 			`<span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span>`,
-			`<span class="history-pr mono"><span class="cov">no PR</span></span>`,
+			`<span class="history-pr mono history-absent"><span class="cov">no PR</span></span>`,
 		},
 	}
 	for id, list := range wants {
@@ -423,7 +424,7 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 		".history>details.task>summary{list-style:none;cursor:pointer}",
 		`.history>details.task[open]>summary .history-toggle::before{content:"▾"}`,
 		"@media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}",
-		".history-head>*,.history>details.task>summary>*{min-width:0;overflow-wrap:anywhere}",
+		".history-head>*,.history>details.task>summary>*,.history-facts>*{min-width:0;overflow-wrap:anywhere}",
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("factory-panel.css missing %q", rule)
@@ -434,12 +435,21 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 	}
 }
 
-func TestOpenTasksKeepCompactSummary(t *testing.T) {
+func TestOpenTasksShareHistoryRowsOutsideTheFilter(t *testing.T) {
 	running := cycleRun("r1", "cycle-open", 1, t0, store.StatusRunning)
 	running.Stage, running.Slot = store.StageCoding, 1
-	page := render(t, Input{Slots: 1, Snapshot: groupedSnapshot(t0.Add(time.Minute), []store.RunSummary{running})})
-	tasks := dashboardSection(t, page, "tasks")
-	if strings.Contains(tasks, "data-group=") || strings.Contains(tasks, "history-name") || !strings.Contains(tasks, `<summary><strong>#7</strong> <span class="status-running">running</span>`) {
-		t.Errorf("open tasks changed: %s", tasks)
+	for mode, page := range historyPages(t, groupedSnapshot(t0.Add(time.Minute), []store.RunSummary{running})) {
+		tasks := dashboardSection(t, page, "tasks")
+		for _, unwanted := range []string{"data-group=", "data-order=", `id="history-list"`, `id="history-sort"`, "data-filter"} {
+			if strings.Contains(tasks, unwanted) {
+				t.Errorf("%s: open tasks must stay outside the filter and sorting, found %q: %s", mode, unwanted, tasks)
+			}
+		}
+		requireAll(t, mode+" open tasks", tasks,
+			`<div class="history">`, `<div class="history-head history-head-open">`,
+			`<a class="task-link" href="#task=cycle-open" data-task-link="task:cycle-open">#7<span class="sr-only"> task page</span></a>`,
+			`<span class="chip is-running"><span aria-hidden="true">●</span>running</span>`,
+			`<span class="history-provider mono">claude</span>`,
+		)
 	}
 }

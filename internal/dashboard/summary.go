@@ -35,26 +35,67 @@ func durationStat(label string, u usageView) statView {
 
 type outcomeView struct {
 	Outcome string
+	Word    string
+	Class   string
 	Glyph   string
 	Count   int
 	Share   int
+	NoData  bool
+}
+
+type countedView struct {
+	Count int
+	Word  string
 }
 
 type distributionView struct {
-	Total    int
-	Finished int
-	Open     int
-	Outcomes []outcomeView
+	ID          string
+	TotalID     string
+	Label       string
+	Note        string
+	Empty       string
+	Unit        string
+	Unavailable bool
+	Stale       bool
+	CompleteAt  timeView
+	Total       int
+	Finished    int
+	Open        int
+	Details     []countedView
+	Outcomes    []outcomeView
+}
+
+func (d *distributionView) add(outcome, word string, chip chipView, count int) {
+	o := outcomeView{Outcome: outcome, Word: word, Class: chip.Class, Glyph: chip.Glyph, Count: count}
+	if count > 0 && d.Total > 0 {
+		o.Share = max(1, (count*distributionShares+d.Total/2)/d.Total)
+	}
+	d.Outcomes = append(d.Outcomes, o)
+}
+
+func plural(count int, one, many string) string {
+	if count == 1 {
+		return one
+	}
+	return many
 }
 
 func newDistribution(c store.TaskCounts, finished int) distributionView {
-	d := distributionView{Total: c.Total, Finished: finished, Open: c.Running + c.Waiting}
-	add := func(outcome store.TaskStatus, count int) {
-		o := outcomeView{Outcome: string(outcome), Glyph: outcomeGlyph(string(outcome)), Count: count}
-		if count > 0 && c.Total > 0 {
-			o.Share = max(1, (count*distributionShares+c.Total/2)/c.Total)
-		}
-		d.Outcomes = append(d.Outcomes, o)
+	d := distributionView{
+		ID:       "task-counts",
+		TotalID:  "task-total",
+		Label:    "Task outcomes",
+		Note:     "One entry per task. Retries add physical runs, not tasks.",
+		Empty:    "No tasks recorded yet. Outcomes appear here when a slot picks up an issue.",
+		Unit:     plural(c.Total, "task", "tasks"),
+		Total:    c.Total,
+		Finished: finished,
+		Open:     c.Running + c.Waiting,
+	}
+	d.Details = []countedView{{Count: d.Finished, Word: "finished"}, {Count: d.Open, Word: "open"}}
+	add := func(status store.TaskStatus, count int) {
+		word := string(status)
+		d.add(word, word, chipView{Class: word, Glyph: outcomeGlyph(word)}, count)
 	}
 	add(store.TaskSucceeded, c.Succeeded)
 	add(store.TaskFailed, c.Failed)

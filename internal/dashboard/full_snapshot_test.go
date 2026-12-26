@@ -34,7 +34,9 @@ func fullHistoryRuns() []store.RunSummary {
 	merged.Steps[0].Status, merged.Steps[0].Provider, merged.Steps[0].Model = "success", "codex", "gpt-5"
 	failed := cycleRun("f-1", "cycle-f", 1, slotAt(-90), store.StatusFailed)
 	failed.IssueNumber, failed.Steps[0].CostUSD = 8, nil
-	return []store.RunSummary{retried, merged, failed}
+	escalated := cycleRun("e-1", "cycle-e", 1, slotAt(-80), store.StatusEscalated)
+	escalated.IssueNumber, escalated.Stage, escalated.Steps[0].CostUSD = 9, store.StageEscalated, nil
+	return []store.RunSummary{retried, merged, failed, escalated}
 }
 
 func fullSnapshot() (*store.Snapshot, []ProviderPause) {
@@ -42,6 +44,12 @@ func fullSnapshot() (*store.Snapshot, []ProviderPause) {
 	snap := groupedSnapshot(slotAt(60), runs)
 	snap.UpdatedAt = slotAt(59)
 	snap.Releases = releaseOutcomes(releaseObservation())
+	for i, v := range snap.Releases.Versions {
+		if v.Tag == "release/0.0.4" {
+			snap.Releases.Versions[i].Milestone = &store.ReleaseMilestone{Number: 4, Title: v.Tag, URL: "https://github.com/o/r/milestone/4"}
+			snap.Releases.Versions[i].PullRequests = []store.ReleasePullRequest{{Number: 40, URL: "https://github.com/o/r/pull/40", MergedAt: *minutes(20)}}
+		}
+	}
 	observed := slotAt(50)
 	snap.Availability = []store.ProviderAvailability{
 		{Provider: "claude", Status: store.ProviderAvailable, ObservedAt: &observed, Slots: []int{}, Cycles: []string{}},
@@ -100,17 +108,17 @@ func withoutTaskView(t *testing.T, page string) string {
 
 func TestFullSnapshotFixtureCoversEveryWorkState(t *testing.T) {
 	snap, _ := fullSnapshot()
-	if len(snap.Active) != 1 || len(snap.Waiting) != 1 || len(snap.Recent) != 3 {
+	if len(snap.Active) != 1 || len(snap.Waiting) != 1 || len(snap.Recent) != 4 {
 		t.Fatalf("runs: %d active, %d waiting, %d recent", len(snap.Active), len(snap.Waiting), len(snap.Recent))
 	}
-	if len(snap.Tasks.Active) != 1 || len(snap.Tasks.Waiting) != 1 || len(snap.Tasks.History) != 2 {
+	if len(snap.Tasks.Active) != 1 || len(snap.Tasks.Waiting) != 1 || len(snap.Tasks.History) != 3 {
 		t.Fatalf("tasks: %d active, %d waiting, %d history", len(snap.Tasks.Active), len(snap.Tasks.Waiting), len(snap.Tasks.History))
 	}
 	statuses := map[store.TaskStatus]bool{}
 	for _, c := range snap.Tasks.History {
 		statuses[c.Status] = true
 	}
-	if !statuses[store.TaskFailed] || len(statuses) < 2 {
+	if !statuses[store.TaskFailed] || !statuses[store.TaskEscalated] || len(statuses) < 3 {
 		t.Errorf("history needs a failed and another outcome: %v", statuses)
 	}
 	if snap.Releases == nil || len(snap.Releases.Versions) == 0 || len(snap.Releases.Unassigned) == 0 {
@@ -164,7 +172,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 
 		summary := dashboardSection(t, page, "summary")
 		requireAll(t, mode+" summary", summary,
-			`<div class="stat" id="run-counts"><span class="label">Physical runs</span><span class="stat-value">5</span>`,
+			`<div class="stat" id="run-counts"><span class="label">Physical runs</span><span class="stat-value">6</span>`,
 		)
 		for _, moved := range []string{"Active slots", "Release versions", `id="task-counts"`} {
 			if strings.Contains(summary, moved) {
@@ -172,7 +180,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 			}
 		}
 		requireAll(t, mode+" task distribution", countCard(t, page, "task-counts"),
-			` data-total="4">`, `<strong>4</strong> tasks · 2 finished · 2 open</p>`, `<div class="runbar" aria-hidden="true">`)
+			` data-total="5">`, `<strong>5</strong> tasks · 3 finished · 2 open</p>`, `<div class="runbar" aria-hidden="true">`)
 
 		tasks := dashboardSection(t, page, "tasks")
 		requireAll(t, mode+" open tasks", tasks, "<h4>In progress</h4>", "<h4>Waiting for merge</h4>",
@@ -181,23 +189,30 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 
 		history := dashboardSection(t, page, "history")
 		requireAll(t, mode+" history", history, `<div class="history" id="history-list" data-page-size="10">`, `id="history-pager"`, `id="history-sort"`,
-			`data-filter="all"`, `data-filter="succeeded"`, `data-filter="failed"`,
+			`data-filter="all"`, `data-filter="succeeded"`, `data-filter="failed"`, `data-filter="other"`,
+			`data-key="task:cycle-e" data-cycle="cycle-e" data-group="other"`,
 			`data-key="task:cycle-h" data-cycle="cycle-h"`, `data-key="task:cycle-f" data-cycle="cycle-f"`, `<span class="runs">2 runs</span>`)
 
 		releases := section(t, page, "releases")
 		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current">`, `<p class="cov" id="release-state">Observed at`,
 			`<div class="stats release-stats" id="release-tiles">`, `<div class="release-list" id="release-list">`,
 			`data-key="release:release/0.0.2"`, `<span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span>`,
-			`data-key="release-unassigned"`)
+			`data-key="release-unassigned"`, `id="release-recent"`, `data-release-count="escalated"`,
+			`<a href="https://github.com/o/r/milestone/4" title="release/0.0.4">milestone 4</a>`,
+			`1 PR merged: <a href="https://github.com/o/r/pull/40">#40</a>`, "15m from first merge",
+			`0 PRs merged · milestone 0 · 0m from first merge `+uncollectedLabel)
+		requireAll(t, mode+" release distribution", countCard(t, page, "release-distribution"), ` data-total="4">`, "0 escalated "+uncollectedLabel)
+
+		requireAll(t, mode+" trend", dashboardSection(t, page, "trend"), `data-trend-panel="cost"`, `data-trend-panel="tokens"`, `data-day="2026-12-12"`, `data-day="2026-12-18"`)
 
 		usage := dashboardSection(t, page, "usage")
 		for _, key := range []string{"provider", "model", "role"} {
 			panel := usagePanel(t, usage, key)
-			if strings.Count(panel, "<tr data-usage-key=") < 2 {
+			if strings.Count(panel, "<li data-usage-key=") < 2 {
 				t.Errorf("%s: usage tab %s has fewer than two rows", mode, key)
 			}
 		}
-		requireAll(t, mode+" usage", usage, `aria-selected="true"`, `<tr data-usage-key="claude">`, `<tr data-usage-key="codex">`)
+		requireAll(t, mode+" usage", usage, `aria-selected="true"`, `<li data-usage-key="claude">`, `<li data-usage-key="codex">`)
 
 		taskView := taskSection(t, page)
 		if n := strings.Count(taskView, `<article class="task-page"`); n != len(cycles) {
@@ -232,10 +247,54 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 	}
 }
 
+func TestUncollectedDataIsLabelledInEverySectionUntilItArrives(t *testing.T) {
+	uncollected := func(page string) map[string]int {
+		return map[string]int{
+			"limits":       strings.Count(dashboardSection(t, page, "limits"), uncollectedLabel),
+			"distribution": strings.Count(countCard(t, page, "release-distribution"), uncollectedLabel),
+			"releases":     strings.Count(section(t, page, "releases"), uncollectedLabel),
+			"usage":        strings.Count(dashboardPage(t, page, "usage"), uncollectedLabel),
+		}
+	}
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		for name, labels := range uncollected(page) {
+			if labels == 0 && name != "usage" {
+				t.Errorf("%s: %s hides that its data is not collected", mode, name)
+			}
+		}
+	}
+	snap, pauses := fullSnapshot()
+	for _, provider := range []string{"codex", "gemini"} {
+		snap.ProviderLimits = append(snap.ProviderLimits, store.ProviderLimits{Provider: provider, ObservedAt: slotAt(60), Windows: limitPair(5, slotAt(237), 1, slotAt(4000))})
+	}
+	escalated := 0
+	snap.Releases.Counts.Escalated = &escalated
+	for i := range snap.Releases.Versions {
+		v := &snap.Releases.Versions[i]
+		v.Milestone = &store.ReleaseMilestone{Number: 4, Title: v.Tag, URL: "https://github.com/o/r/milestone/4"}
+		v.PullRequests = []store.ReleasePullRequest{{Number: 40, URL: "https://github.com/o/r/pull/40", MergedAt: *minutes(20)}}
+	}
+	snap.Aggregates.Last7Days = &store.UsageWindow{
+		From: "2026-12-12", To: "2026-12-18", ByProvider: snap.Aggregates.ByProvider, ByModel: snap.Aggregates.ByModel, ByRole: snap.Aggregates.ByRole,
+	}
+	for mode, page := range pausedPages(t, fullSlots, snap, pauses) {
+		for name, labels := range uncollected(page) {
+			if labels != 0 {
+				t.Errorf("%s: %s labels collected data as missing %d times", mode, name, labels)
+			}
+		}
+		if strings.Contains(withoutTaskView(t, page), `class="no-data-yet"`) {
+			t.Errorf("%s: a block outside the known gaps lacks collected data", mode)
+		}
+		requireAll(t, mode+" usage", dashboardSection(t, page, "usage"), `<h3>Breakdown <span class="period">last 7 days, Dec 12 – Dec 18 UTC</span></h3>`)
+	}
+}
+
 func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
 	_, pages := fullPages(t)
 	offline, live := pages["offline"], pages["live"]
-	for _, id := range []string{"waiting", "today", "summary", "tasks", "history", "task-usage", "usage"} {
+	for _, id := range []string{"waiting", "today", "summary", "tasks", "history", "task-usage", "usage", "trend"} {
 		if dashboardSection(t, offline, id) != dashboardSection(t, live, id) {
 			t.Errorf("block %s differs between the views", id)
 		}

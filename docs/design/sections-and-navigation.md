@@ -1,6 +1,13 @@
-# Proposal: dashboard sections and mobile navigation
+# Dashboard sections and mobile navigation
 
-Status: proposed. Nothing here is implemented yet. Where this page differs from [README.md](README.md), the README describes the shipped dashboard.
+Status: implemented by the [dashboard sections change](../../openspec/changes/dashboard-sections/proposal.md). This page is the design record; [README.md](README.md) describes the shipped dashboard.
+
+The implementation differs from the text below in these points:
+
+- Pace is computed in Go when the page is rendered, not in the client. Neither view stores it.
+- Waiting PRs stay on Now below the slots and appear only when there are any. Open tasks are on the History Tasks tab above the finished tasks. All-time totals and the task usage table are on Usage.
+- The status filter offers All, Succeeded, Failed and Other.
+- The breakdown covers all recorded history until `aggregates.last_7_days` is filled. Data that is not collected yet reads zero with `no data yet`; see [missing-data.md](missing-data.md).
 
 Interactive prototype: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic (artboard "App prototype — Now / History / Usage"). It switches between a desktop view and a 390 px mobile view.
 
@@ -51,6 +58,6 @@ Task pages stay as they are and open from any section.
 | Need | Note |
 | --- | --- |
 | Provider limit windows | Per provider or model group: used percent, window length and reset time for the 5-hour and weekly windows, plus when the value was read. Codex reports them in its rate-limit snapshot, Claude Code in its status line `rate_limits`, agy through `agy usage --json`. A missing window means no data, not 0%. |
-| Pace projection | Derived in the client from used percent and elapsed window time. Not stored. |
+| Pace projection | Derived from used percent and elapsed window time. Not stored. |
 
-Everything else in the prototype maps to fields already listed in the README's data table.
+Everything else in the prototype maps to fields listed in the README's data table.
