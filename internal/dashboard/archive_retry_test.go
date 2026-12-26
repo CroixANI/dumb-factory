@@ -242,7 +242,7 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 			`<span class="cov">(merged)</span>`,
 			`<span class="runs">27 runs</span>`,
 			`<a href="` + archivePR + `">PR #88</a>`,
-			`<span class="complete">$0.2500</span> <span class="cov">1/1 measured</span>`,
+			`<span class="complete" title="1/1 measured">$0.2500</span>`,
 		} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s: recovered archive summary lacks %q: %s", name, want, summary)

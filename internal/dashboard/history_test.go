@@ -394,8 +394,8 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 			`<span class="history-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span> <span class="cov">(merged)</span></span>`,
 			`<span class="history-runs"><span class="runs">2 runs</span></span>`,
 			`<span class="history-pr mono"><a href="` + taskPR + `">PR #42</a></span>`,
-			`<span class="history-started mono"><time datetime="2026-12-18T10:30:00Z">`,
-			`<span class="history-cost mono num"><span class="complete">$0.2500</span> <span class="cov">1/1 measured</span></span>`,
+			`<span class="history-started mono"><time datetime="2026-12-18T10:30:00Z" title="2026-12-18 10:30:00 UTC" data-short>Dec 18, 2026, 10:30 UTC</time></span>`,
+			`<span class="history-cost mono num"><span class="complete" title="1/1 measured">$0.2500</span></span>`,
 		},
 		"c-url": {
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
@@ -474,4 +474,35 @@ func TestPRLabelsIgnoreTheCaseOfTheRepositoryName(t *testing.T) {
 	if got := prLabel(store.CycleOutcome{PRURL: "https://example.com/change/7"}); got != "https://example.com/change/7" {
 		t.Errorf("label of an address without a number = %q", got)
 	}
+}
+
+func TestHistoryRowsStateCoverageOnlyWhenIncomplete(t *testing.T) {
+	cost := func(id string, metric store.Metric[float64]) store.CycleOutcome {
+		c := historyCycle(id, store.TaskSucceeded, t0, t0.Add(time.Minute))
+		c.Usage.CostUSD = metric
+		return c
+	}
+	page := render(t, Input{Snapshot: historySnapshot(
+		cost("c-complete", store.Metric[float64]{Total: ptr(0.5), Measured: 4, Eligible: 4}),
+		cost("c-partial", store.Metric[float64]{Total: ptr(0.5), Measured: 2, Eligible: 4}),
+		cost("c-unknown", store.Metric[float64]{Eligible: 4}),
+	)})
+	blocks := taskBlocks(t, dashboardSection(t, page, "history"))
+	for id, want := range map[string]string{
+		"c-complete": `<span class="complete" title="4/4 measured">$0.5000</span>`,
+		"c-partial":  `<span class="partial">$0.5000</span> <span class="cov">partial, 2/4 measured</span>`,
+		"c-unknown":  `<span class="unknown">unknown</span> <span class="cov">0/4 measured</span>`,
+	} {
+		row, detail, _ := strings.Cut(blocks[id], "</summary>")
+		requireAll(t, id+" row", row, `<span class="history-cost mono num">`+want+`</span>`)
+		if id == "c-complete" {
+			requireAll(t, id+" detail", detail, `<span class="complete">$0.5000</span> <span class="cov">4/4 measured</span>`)
+		}
+	}
+}
+
+func TestShortTimesKeepTheFullTimeInTheTooltip(t *testing.T) {
+	requireAll(t, "localize.js", pageAsset(t, "localize.js"),
+		`if(t.hasAttribute("data-short")){`, "t.title=d.toLocaleString();", "t.textContent=shortText(d,new Date());",
+		`if(date.getFullYear()!==today.getFullYear()){parts.year="numeric";}`)
 }

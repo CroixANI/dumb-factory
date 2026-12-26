@@ -122,7 +122,7 @@
 
 .history-tools{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);align-items:center;justify-content:space-between;margin:0 0 var(--s-3)}
 .history{border:1px solid var(--line);background:var(--surface);font-size:var(--fs-data);min-width:0;overflow-x:auto}
-.history-head,.history>details.task>summary{display:grid;grid-template-columns:minmax(0,2.4fr) minmax(0,.8fr) minmax(0,1.3fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,.7fr) minmax(0,1.3fr) minmax(0,.9fr) minmax(0,1.3fr);gap:var(--s-2) var(--s-3);align-items:baseline;padding:8px 12px}
+.history-head,.history>details.task>summary{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,.8fr) minmax(0,1.5fr) minmax(0,1fr) minmax(0,.6fr) minmax(0,.7fr) minmax(0,1.3fr) minmax(0,.8fr) minmax(0,.8fr);gap:var(--s-2) var(--s-3);align-items:baseline;padding:8px 12px}
 .history-head{border-bottom:1px solid var(--line)}
 .history-head>*,.history>details.task>summary>*,.history-facts>*{min-width:0;overflow-wrap:anywhere}
 .history>details.task{border:0;border-bottom:1px solid var(--line-faint);background:transparent}
