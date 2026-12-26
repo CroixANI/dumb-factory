@@ -144,6 +144,26 @@ func slotArticle(t *testing.T, section string, slot int) string {
 	return card
 }
 
+func dashboardPage(t *testing.T, page, name string) string {
+	t.Helper()
+	start := indexOrFail(t, page, `<section class="page blocks" id="page-`+name+`" data-page="`+name+`"`)
+	depth := 0
+	for _, tag := range sectionTag.FindAllStringIndex(page[start:], -1) {
+		if page[start+tag[0]+1] != '/' {
+			depth++
+			continue
+		}
+		depth--
+		if depth == 0 {
+			return page[start : start+tag[1]]
+		}
+	}
+	t.Fatalf("unterminated page %s", name)
+	return ""
+}
+
+var sectionTag = regexp.MustCompile(`</?section\b[^>]*>`)
+
 func dashboardSection(t *testing.T, page, id string) string {
 	t.Helper()
 	_, after, ok := strings.Cut(page, `<section id="`+id+`"`)
@@ -337,7 +357,7 @@ func TestRenderShowsActiveSlotsHistoryAndPRs(t *testing.T) {
 	done.DurationMS = 90_500
 	out := render(t, Input{Repository: "o/r", Slots: 3, Snapshot: groupedSnapshot(t0, []store.RunSummary{active, done})})
 	for _, want := range []string{
-		"o/r", "1 / 3", "1 of 3 busy.", "#42", "feat/issue-42", "agy", "editing files", "(turn 3)", "/logs/a.log",
+		"o/r", "1 of 3 busy.", "#42", "feat/issue-42", "agy", "editing files", "(turn 3)", "/logs/a.log",
 		"https://github.com/o/r/pull/43", "https://github.com/o/r/pull/50", "#1001", "1m31s",
 	} {
 		if !strings.Contains(out, want) {

@@ -113,7 +113,7 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 	}
 	wantPage := []string{
 		"No active runs.",
-		"0 / " + itoa(state.Slots),
+		"0 of " + itoa(state.Slots) + " busy.",
 		itoa(counts[store.StatusSucceeded]) + " succeeded · " + itoa(counts[store.StatusFailed]) + " failed · " +
 			itoa(counts[store.StatusEscalated]) + " escalated · " + itoa(counts[store.StatusInterrupted]) + " interrupted",
 	}

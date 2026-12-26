@@ -7,6 +7,7 @@ import (
 	"html"
 	"io/fs"
 	"os"
+	pathpkg "path"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -218,12 +219,16 @@ func dashboardComment(src string) int {
 
 const dashboardTemplate = "internal/dashboard/template.html"
 
+func isDashboardTemplate(path string) bool {
+	return pathpkg.Dir(filepath.ToSlash(path)) == pathpkg.Dir(dashboardTemplate)
+}
+
 func webComment(src, path string) int {
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext != ".html" && ext != ".htm" {
 		return scriptComment(src, ext == ".css")
 	}
-	if filepath.ToSlash(path) == dashboardTemplate {
+	if isDashboardTemplate(path) {
 		return dashboardComment(src)
 	}
 	return htmlComment(src)
@@ -417,6 +422,9 @@ var url = "https://example.org" // TODO
 		{".html", `<p style="color:red/* note */">`, true},
 		{".html", `<p onclick="go() // note">`, true},
 		{dashboardTemplate, "{{/* note */}}", true},
+		{"internal/dashboard/now.html", "{{/* note */}}", true},
+		{"internal/dashboard/history.html", "{{/* note */}}", true},
+		{"internal/dashboard/usage.html", "{{/* note */}}", true},
 		{".html", "<STYLE>p{} /* note */</STYLE>", true},
 		{".html", "<script defer>fetch('https://host'); // note</script>", true},
 		{".html", "<a href='https://host'>A // B</a>", false},

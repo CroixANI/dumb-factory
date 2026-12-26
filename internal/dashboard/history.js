@@ -1,13 +1,15 @@
-  var historyView={filter:"all",dir:"",page:1};
+  var historyView={tab:"tasks",filter:"all",dir:"",page:1};
   function readHistory(){
-    var params=new URLSearchParams(window.location.hash.slice(1)),dir=params.get("sort"),page=parseInt(params.get("page"),10);
+    var params=pageAddress(),dir=params.get("sort"),page=parseInt(params.get("page"),10);
+    historyView.tab=params.get("view")==="releases"||params.get("tab")==="releases"?"releases":"tasks";
     historyView.filter=params.get("status")||"all";
     historyView.dir=dir==="asc"||dir==="desc"?dir:"";
     historyView.page=page>0?page:1;
   }
   function writeHistory(){
-    if(new URLSearchParams(window.location.hash.slice(1)).get("view")!=="history"){return;}
+    if(readPage().name!=="history"){return;}
     var hash="#view=history";
+    if(historyView.tab!=="tasks"){hash+="&tab="+historyView.tab;}
     if(historyView.page>1){hash+="&page="+historyView.page;}
     if(historyView.filter!=="all"){hash+="&status="+encodeURIComponent(historyView.filter);}
     if(historyView.dir){hash+="&sort="+historyView.dir;}
@@ -52,7 +54,7 @@
     pager.querySelector("#history-prev").setAttribute("aria-disabled",String(historyView.page<=1));
     pager.querySelector("#history-next").setAttribute("aria-disabled",String(historyView.page>=pages));
   }
-  function applyHistory(root){
+  function applyHistoryList(root){
     var list=root.querySelector("#history-list");
     if(!list){return;}
     applyHistoryFilter(root);
@@ -75,8 +77,16 @@
     if(sort){sort.setAttribute("data-dir",historyView.dir);}
     var order=root.querySelector("#history-order");
     if(order){order.textContent=order.getAttribute("data-order-"+(historyView.dir||"none"));}
+  }
+  function applyHistory(root){
+    applyTabs(root,"history",historyView.tab);
+    applyHistoryList(root);
     writeHistory();
   }
+  listenTabs("history",function(tab){
+    historyView.tab=tab;
+    applyHistory(document);
+  });
   document.addEventListener("click",function(event){
     var control=event.target&&event.target.closest?event.target.closest("[data-filter],[data-sort],[data-history-step]"):null;
     if(!control||!control.closest("#history")||control.getAttribute("aria-disabled")==="true"){return;}

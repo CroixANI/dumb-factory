@@ -18,7 +18,7 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html factory-panel.css dashboard.css theme.js localize.js rail.js history.js usage.js task.js pages.js live.js
+//go:embed template.html now.html history.html usage.html factory-panel.css dashboard.css theme.js localize.js rail.js tabs.js history.js usage.js task.js pages.js live.js
 var pageFiles embed.FS
 
 //go:embed favicon.svg
@@ -26,7 +26,7 @@ var faviconSVG []byte
 
 var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(faviconSVG))
 
-var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "*.css", "*.js"))
+var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "now.html", "history.html", "usage.html", "*.css", "*.js"))
 
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 

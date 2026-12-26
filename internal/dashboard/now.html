@@ -1,0 +1,51 @@
+{{define "now-page"}}<section class="page blocks" id="page-now" data-page="now" aria-labelledby="now-title">
+<h2 class="page-title sr-only" id="now-title" tabindex="-1">Now</h2>
+{{template "providers" .}}
+{{template "slots" .}}
+{{template "waiting" .}}
+</section>{{end}}
+{{define "providers"}}<section id="providers">
+<h2>Provider availability</h2>
+{{if .Paused}}<div class="pauses">
+{{range .Paused}}<div class="pause" data-provider="{{.Provider}}" data-status="{{.Status}}" data-reason="{{.ReasonCode}}"{{if .NextAttempt.ISO}} data-retry-at="{{.NextAttempt.ISO}}"{{end}}>
+<div><span class="label">Provider</span><span class="pause-provider">{{.Provider}}</span><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span><span class="text-2">{{.ReasonLabel}}{{if .Reason}} · {{.Reason}}{{end}}</span></div>
+<div><span class="label">Next retry</span>{{if and $.Live .NextAttempt.ISO}}<span class="big" data-deadline="{{.NextAttempt.ISO}}">at {{.NextAttempt.Text}}</span>{{end}}<span class="text-2">Next attempt at {{template "time" .NextAttempt}}</span></div>
+<div><span class="label">Waiting on it</span>{{if .Slots}}<span class="mono">affected slots: {{.Slots}}</span>{{end}}{{if .Cycles}}<span class="mono">affected cycles: {{.Cycles}}</span>{{end}}{{if not (or .Slots .Cycles)}}<span class="unknown">no affected work recorded</span>{{end}}</div>
+<div class="pause-note">Provider reset {{template "time" .ResetAt}} · last observed at {{template "time" .Observed}}. Recovery is pending until reported by a running factory.</div>
+</div>
+{{end}}</div>
+{{else}}<p class="muted">No provider pause observed in this snapshot.</p>
+{{end}}{{if or .Recovered .Unknown}}<ul class="provider-list">
+{{range .Recovered}}<li data-provider="{{.Provider}}" data-status="{{.Status}}"><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span><span class="mono">{{.Provider}}</span><span class="cov">observed at {{template "time" .Observed}}{{if .Slots}} · slots {{.Slots}}{{end}}</span></li>
+{{end}}{{range .Unknown}}<li data-provider="{{.Provider}}" data-status="unknown"><span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span><span class="mono">{{.Provider}}</span><span class="cov">no availability evidence yet</span></li>
+{{end}}</ul>
+{{end}}</section>{{end}}
+{{define "slots"}}<section id="active">
+<h2>Active slots</h2>
+<p class="muted">{{.Busy}}{{if .Slots}} of {{.Slots}}{{end}} busy.{{if not .Busy}} No active runs.{{end}}</p>
+{{if .SlotCards}}<div class="slots">
+{{range .SlotCards}}{{template "slot" .}}
+{{end}}</div>
+{{end}}</section>{{end}}
+{{define "waiting"}}{{if .WaitingPRs}}<section id="waiting">
+<h2>Waiting PRs</h2>
+<p class="muted">{{template "prs" (len .WaitingPRs)}} waiting for merge. The slots of waiting PRs are free for other work.</p>
+<div class="slots waiting-prs">
+{{range .WaitingPRs}}{{template "waiting-pr" .}}
+{{end}}</div>
+</section>{{end}}{{end}}
+{{define "prs"}}{{.}} {{if eq . 1}}PR{{else}}PRs{{end}}{{end}}
+{{define "slot"}}<article class="slot{{if ne .State "running"}} is-{{.State}}{{end}}" data-slot="{{.Slot}}" data-state="{{.State}}"{{if .CycleID}} data-cycle="{{.CycleID}}"{{end}}>
+<div class="slot-head"><span class="label">Slot {{.Slot}}</span><span class="chip is-{{.State}}"><span aria-hidden="true">{{.Glyph}}</span>{{.StateLabel}}</span></div>
+{{if eq .State "free"}}<p class="muted slot-free">Free. Picks up the next labeled issue.</p>
+{{else}}<div class="slot-title">{{template "target" .}}</div>
+<dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Worker</dt><dd class="mono">{{if .Worker}}{{.Worker}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Elapsed</dt><dd class="mono"{{if .Started.ISO}} data-since="{{.Started.ISO}}"{{end}}>{{if .Elapsed}}{{.Elapsed}}{{else}}<span class="unknown">unknown</span>{{end}}</dd>{{if .PRURL}}<dt>PR</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a></dd>{{end}}{{if .Branch}}<dt>Branch</dt><dd><code>{{.Branch}}</code></dd>{{end}}{{if .Log}}<dt>Log file</dt><dd><code>{{.Log}}</code></dd>{{end}}</dl>
+{{if .CycleID}}<p class="task-link-row">{{template "task-link" .}}</p>
+{{end}}{{if or .PausedBy .Repair .Activity}}<p class="slot-msg">{{if .PausedBy}}Waiting for {{.PausedBy}}. {{end}}{{if .Repair}}<span class="label" data-repair>{{.Repair}}</span> {{end}}{{.Activity}}{{if .Turn}} <span class="cov">(turn {{.Turn}})</span>{{end}}</p>
+{{end}}{{with .Rail}}{{template "rail" .}}{{end}}{{end}}</article>{{end}}
+{{define "waiting-pr"}}<article class="slot is-waiting waiting-pr" data-cycle="{{.CycleID}}"{{if .RunID}} data-run="{{.RunID}}"{{end}}>
+<div class="slot-head"><span class="label">Merge monitoring</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
+<div class="slot-title">{{template "target" .}}</div>
+<dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>PR</dt><dd>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Waiting since</dt><dd>{{template "time" .Since}}</dd>{{if .RunID}}<dt>Run</dt><dd><code>{{.RunID}}</code></dd>{{end}}</dl>
+{{if .CycleID}}<p class="task-link-row">{{template "task-link" .}}</p>
+{{end}}{{template "rail" .Rail}}</article>{{end}}
