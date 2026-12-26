@@ -18,7 +18,7 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html factory-panel.css dashboard.css theme.js localize.js rail.js history.js usage.js task.js pages.js live.js
+//go:embed template.html now.html history.html usage.html factory-panel.css dashboard.css theme.js localize.js rail.js tabs.js history.js usage.js task.js pages.js live.js
 var pageFiles embed.FS
 
 //go:embed favicon.svg
@@ -26,7 +26,7 @@ var faviconSVG []byte
 
 var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(faviconSVG))
 
-var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "*.css", "*.js"))
+var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "now.html", "history.html", "usage.html", "*.css", "*.js"))
 
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 
@@ -36,6 +36,7 @@ type Input struct {
 	Snapshot     *store.Snapshot
 	Providers    []ProviderPause
 	HistoryLimit int
+	live         bool
 }
 
 func Render(w io.Writer, in Input) error {
@@ -165,9 +166,7 @@ type page struct {
 	Outcomes    distributionView
 	Usage       []usageTab
 	TaskPages   []taskPageView
-	Paused      []pauseView
-	Recovered   []pauseView
-	Unknown     []pauseView
+	Now         nowView
 	UpdatedAt   timeView
 	Health      store.TelemetryHealth
 	Live        bool
@@ -185,7 +184,9 @@ func buildPage(in Input) page {
 	if limit <= 0 {
 		limit = DefaultHistoryLimit
 	}
+	entries := providerEntries(in)
 	p := page{
+		Live:        in.live,
 		Favicon:     faviconURL,
 		Repository:  in.Repository,
 		GeneratedAt: newTime(snap.GeneratedAt),
@@ -198,7 +199,7 @@ func buildPage(in Input) page {
 		Total:       newUsage("all steps", snap.Aggregates.Usage),
 		Health:      snap.Health,
 		Usage:       newUsageTabs(snap.Aggregates),
-		SlotCards:   newSlots(snap, in.Slots),
+		SlotCards:   newSlots(withLivePauses(snap, entries), in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
 		TaskPages:   newTaskPages(snap.Tasks, limit),
 	}
@@ -209,16 +210,8 @@ func buildPage(in Input) page {
 	}
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
-	for _, e := range providerEntries(in) {
-		switch {
-		case e.waiting():
-			p.Paused = append(p.Paused, newPause(e))
-		case e.Status == store.ProviderUnknown:
-			p.Unknown = append(p.Unknown, newPause(e))
-		default:
-			p.Recovered = append(p.Recovered, newPause(e))
-		}
-	}
+	p.Now = newNow(snap, p.SlotCards, entries, in.live)
+	addTaskSlots(p.TaskPages, p.SlotCards)
 	return p
 }
 

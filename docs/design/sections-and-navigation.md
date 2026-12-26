@@ -15,7 +15,7 @@ The page splits into three sections. They are client-side views of the same serv
 | Section | Contents |
 | --- | --- |
 | **Now** (default) | Needs attention (only when something does), active slots, provider limits, and a short Today summary with a link to Usage. |
-| **History** | Task outcomes and Release outcomes distribution bars at the top, then two tabs: Tasks (finished task history with the status filter) and Release outcomes (versions). |
+| **History** | Task outcomes and Release outcomes distribution bars at the top, then two tabs: Tasks (finished task history with the status filter All, Succeeded, Failed and Other) and Release outcomes (versions). |
 | **Usage** | Daily trend for cost or tokens (switchable), then the Provider / Model / Role breakdown with coverage. |
 
 Task pages stay as they are and open from any section.
@@ -29,7 +29,7 @@ Task pages stay as they are and open from any section.
 ## Now
 
 - **Needs attention**: an amber block that appears only when a slot waits on a provider or a provider window is ahead of pace. Each line names the slot or provider, the reason and the time it resumes or the projected limit time. Without problems the block is absent, not empty.
-- **Active slots**: on a phone each slot is one row with the task link (`#id`), title, status chip and elapsed time. A waiting slot adds one line with the reason and the countdown. Free slots collapse to one line. The stage rail and the rest of the card stay on desktop and on the task page.
+- **Active slots**: on a phone each slot is one row with the task link (`#id`), title, status chip and elapsed time. A waiting slot adds one line with the reason and the countdown. Free slots collapse to one line. The stage rail and the rest of the card stay on desktop and on the task page. The live progress message stays on the desktop card only: task pages never contain free text from an agent.
 - **Provider limits**: one row per provider or model group (agy reports Gemini and Claude/GPT groups separately). Each row shows the 5-hour and weekly used percentages, a bar for the 5-hour window with a tick for elapsed time in the window, and the reset time. A paused group turns amber and shows the retry countdown. The paused state replaces today's separate pause banner.
 - **Today**: runs by outcome, cost and tokens with coverage, average step duration.
 

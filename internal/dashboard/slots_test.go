@@ -234,7 +234,7 @@ func TestSlotCardsShowFreeSlots(t *testing.T) {
 	run := slotCodingRun()
 	run.Slot = 2
 	active := slotSection(t, 3, groupedSnapshot(slotAt(30), []store.RunSummary{run}), "active")
-	if !strings.Contains(active, "1 of 3 busy.") || strings.Contains(active, "No active runs.") {
+	if !strings.Contains(active, `<strong class="slots-busy">1 / 3</strong> <span class="cov">busy</span>`) || strings.Contains(active, "No active runs.") {
 		t.Errorf("slot summary missing: %s", active)
 	}
 	for _, slot := range []int{1, 3} {
@@ -259,7 +259,7 @@ func TestSlotCardsShowFreeSlots(t *testing.T) {
 	}
 
 	empty := slotSection(t, 2, &store.Snapshot{GeneratedAt: slotAt(0)}, "active")
-	if !strings.Contains(empty, "0 of 2 busy. No active runs.") || strings.Count(empty, `class="slot is-free"`) != 2 {
+	if !strings.Contains(empty, `<strong class="slots-busy">0 / 2</strong> <span class="cov">busy</span></span><span class="cov">No active runs.</span>`) || strings.Count(empty, `class="slot is-free"`) != 2 {
 		t.Errorf("idle slots = %s", empty)
 	}
 	none := slotSection(t, 0, &store.Snapshot{}, "active")
@@ -337,10 +337,10 @@ func TestWaitingPRShowsInlineMergeAndFreesTheSlot(t *testing.T) {
 		}
 	}
 	for mode, page := range pages {
-		if strings.Index(page, `<section id="active">`) > strings.Index(page, `<section id="waiting">`) {
+		if indexOrFail(t, page, `<section id="active"`) > indexOrFail(t, page, `<section id="waiting"`) {
 			t.Errorf("%s: waiting PRs must follow the slots", mode)
 		}
-		if summary := dashboardSection(t, page, "summary"); !strings.Contains(summary, `<span class="stat-sub">1 PR waiting for merge</span>`) {
+		if summary := dashboardSection(t, page, "waiting"); !strings.Contains(summary, `<p class="muted">1 PR waiting for merge. `) {
 			t.Errorf("%s: a single waiting PR must read in the singular: %s", mode, summary)
 		}
 	}
@@ -423,7 +423,8 @@ func TestSlotCardPausedProvider(t *testing.T) {
 	wantOneRail(t, card, "Prepare:done Code:waiting* PR:pending Review:pending Ready:pending Merge:pending")
 	for _, want := range []string{
 		`data-state="waiting" data-cycle="cycle-7">`, `<span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span>`,
-		`<p class="slot-msg">Waiting for codex. editing files</p>`,
+		`<p class="slot-msg">editing files</p>`,
+		`<p class="slot-wait">Waiting for codex · Cause unknown · next attempt <span class="unknown">unknown</span></p>`,
 	} {
 		if !strings.Contains(card, want) {
 			t.Errorf("paused card missing %q:\n%s", want, card)

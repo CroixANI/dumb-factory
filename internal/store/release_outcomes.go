@@ -15,6 +15,7 @@ const (
 const (
 	ReleaseStatePublished  = "published"
 	ReleaseStateFailed     = "failed"
+	ReleaseStateEscalated  = "escalated"
 	ReleaseStateInProgress = "in_progress"
 	ReleaseStateUnknown    = "unknown"
 )
@@ -29,16 +30,29 @@ const (
 var releaseTagSyntax = regexp.MustCompile(`^release/[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 
 type ReleaseCounts struct {
-	Versions       int `json:"versions"`
-	Published      int `json:"published"`
-	Failed         int `json:"failed"`
-	InProgress     int `json:"in_progress"`
-	Unknown        int `json:"unknown"`
-	Recovered      int `json:"recovered"`
-	Attempts       int `json:"attempts"`
-	FailedAttempts int `json:"failed_attempts"`
-	Unassigned     int `json:"unassigned"`
-	Ignored        int `json:"ignored"`
+	Versions       int  `json:"versions"`
+	Published      int  `json:"published"`
+	Failed         int  `json:"failed"`
+	Escalated      *int `json:"escalated"`
+	InProgress     int  `json:"in_progress"`
+	Unknown        int  `json:"unknown"`
+	Recovered      int  `json:"recovered"`
+	Attempts       int  `json:"attempts"`
+	FailedAttempts int  `json:"failed_attempts"`
+	Unassigned     int  `json:"unassigned"`
+	Ignored        int  `json:"ignored"`
+}
+
+type ReleaseMilestone struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+}
+
+type ReleasePullRequest struct {
+	Number   int       `json:"number"`
+	URL      string    `json:"url"`
+	MergedAt time.Time `json:"merged_at"`
 }
 
 type ReleaseVersion struct {
@@ -49,6 +63,10 @@ type ReleaseVersion struct {
 	FailedAttempts int                  `json:"failed_attempts"`
 	Attempts       []PublicationAttempt `json:"attempts"`
 	LatestAt       time.Time            `json:"latest_at"`
+
+	Milestone        *ReleaseMilestone    `json:"milestone"`
+	PullRequests     []ReleasePullRequest `json:"pull_requests"`
+	EscalationReason string               `json:"escalation_reason,omitempty"`
 }
 
 type ReleaseOutcomes struct {

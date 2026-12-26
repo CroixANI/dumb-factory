@@ -7,6 +7,8 @@ import (
 	"dumb-factory/internal/store"
 )
 
+const slotFree = "free"
+
 type railStageView struct {
 	Key     string
 	Label   string
@@ -46,6 +48,20 @@ type slotView struct {
 	Activity   string
 	Repair     string
 	Rail       *railView
+	Wait       *slotWaitView
+}
+
+type elapsedView struct {
+	Since   string
+	Elapsed string
+}
+
+func (v slotView) Clock() elapsedView {
+	return elapsedView{Since: v.Started.ISO, Elapsed: v.Elapsed}
+}
+
+func (v waitingView) Clock() elapsedView {
+	return elapsedView{Since: v.Since.ISO, Elapsed: v.Elapsed}
 }
 
 type waitingView struct {
@@ -57,7 +73,9 @@ type waitingView struct {
 	Title     string
 	Workflow  string
 	PRURL     string
+	PRLabel   string
 	Since     timeView
+	Elapsed   string
 	Rail      railView
 }
 
@@ -143,7 +161,7 @@ func newSlots(snap *store.Snapshot, slots int) []slotView {
 }
 
 func newSlot(snap *store.Snapshot, c store.SlotCard) slotView {
-	v := slotView{Slot: c.Slot, State: "free", Glyph: "○", StateLabel: "free"}
+	v := slotView{Slot: c.Slot, State: slotFree, Glyph: "○", StateLabel: slotFree}
 	if !c.Busy {
 		return v
 	}
@@ -188,7 +206,11 @@ func newWaitingPRs(snap *store.Snapshot) []waitingView {
 			Target:    cycleTarget(cycle),
 			TargetURL: cycle.IssueURL,
 			Since:     newTimePtr(c.WaitingSince),
+			PRLabel:   prLabel(cycle),
 			Rail:      newRail("waiting:"+c.CycleID, c.Rail),
+		}
+		if c.WaitingSince != nil {
+			v.Elapsed = elapsedText(*c.WaitingSince, snap.GeneratedAt)
 		}
 		out = append(out, v)
 	}

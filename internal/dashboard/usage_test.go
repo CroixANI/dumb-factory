@@ -67,7 +67,7 @@ func TestUsageTabsGroupAggregatesInBothViews(t *testing.T) {
 				t.Errorf("%s: usage lacks panel %q", mode, panel)
 			}
 		}
-		if strings.Contains(usage, "Usage by provider") || strings.Count(usage, "<h2>") != 1 {
+		if strings.Contains(usage, "Usage by provider") || strings.Count(usage, "<h3>") != 1 {
 			t.Errorf("%s: usage must be one block with tabs, not three tables: %s", mode, usage)
 		}
 
@@ -205,14 +205,9 @@ func TestUsageOfflineReportSwitchesTabsWithoutRequests(t *testing.T) {
 	usage := pageAsset(t, "usage.js")
 	for _, hook := range []string{
 		`var usageView={tab:"provider"};`,
-		`tabs[j].setAttribute("aria-selected",String(selected));`,
-		"tabs[j].tabIndex=selected?0:-1;",
-		`panels[k].hidden=panels[k].getAttribute("data-usage-panel")!==usageView.tab;`,
-		`usageView.tab=tab.getAttribute("data-usage-tab");`,
-		`return tab&&tab.closest("#usage")?tab:null;`,
-		"if(!known){return;}",
-		`if(event.key==="ArrowRight")`, `else if(event.key==="ArrowLeft")`, `else if(event.key==="Home")`, `else if(event.key==="End")`,
-		"tabs[next].focus();",
+		`applyTabs(root,"usage",usageView.tab);`,
+		`listenTabs("usage",function(tab){`,
+		"usageView.tab=tab;",
 		"applyUsage(document);",
 	} {
 		if !strings.Contains(usage, hook) {
@@ -220,7 +215,7 @@ func TestUsageOfflineReportSwitchesTabsWithoutRequests(t *testing.T) {
 		}
 	}
 	for _, forbidden := range []string{"fetch(", "innerHTML", "localStorage", "summary"} {
-		if strings.Contains(usage, forbidden) {
+		if strings.Contains(usage+pageAsset(t, "tabs.js"), forbidden) {
 			t.Errorf("usage script must not use %q", forbidden)
 		}
 	}

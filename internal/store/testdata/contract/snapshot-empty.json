@@ -1,0 +1,31 @@
+{
+  "provider_limits": [],
+  "availability": [
+    {"provider": "claude", "status": "unknown", "slots": [], "cycles": []}
+  ],
+  "counts": {
+    "versions": 1, "published": 1, "failed": 0, "escalated": null, "in_progress": 0, "unknown": 0,
+    "recovered": 0, "attempts": 0, "failed_attempts": 0, "unassigned": 0, "ignored": 0
+  },
+  "versions": [
+    {
+      "tag": "release/0.0.2",
+      "state": "published",
+      "release": {
+        "id": 1,
+        "tag": "release/0.0.2",
+        "draft": false,
+        "prerelease": false,
+        "created_at": "2026-12-18T02:14:02Z",
+        "published_at": "2026-12-18T02:15:02Z",
+        "url": "https://github.com/o/r/releases/tag/release/0.0.2"
+      },
+      "failed_attempts": 0,
+      "attempts": [],
+      "latest_at": "2026-12-18T02:15:02Z",
+      "milestone": null,
+      "pull_requests": null
+    }
+  ],
+  "last_7_days": null
+}

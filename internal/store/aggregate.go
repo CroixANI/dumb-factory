@@ -165,6 +165,14 @@ type ModelUsage struct {
 	Usage    Usage  `json:"usage"`
 }
 
+type UsageWindow struct {
+	From       string       `json:"from"`
+	To         string       `json:"to"`
+	ByProvider []KeyUsage   `json:"by_provider"`
+	ByModel    []ModelUsage `json:"by_model"`
+	ByRole     []KeyUsage   `json:"by_role"`
+}
+
 type Aggregates struct {
 	Runs       RunCounts    `json:"runs"`
 	Usage      Usage        `json:"usage"`
@@ -172,6 +180,7 @@ type Aggregates struct {
 	ByProvider []KeyUsage   `json:"by_provider"`
 	ByModel    []ModelUsage `json:"by_model"`
 	ByRole     []KeyUsage   `json:"by_role"`
+	Last7Days  *UsageWindow `json:"last_7_days"`
 }
 
 func Aggregate(runs []RunSummary) Aggregates {

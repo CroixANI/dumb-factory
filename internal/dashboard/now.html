@@ -1,0 +1,84 @@
+{{define "now-page"}}<section class="page blocks" id="page-now" data-page="now" aria-labelledby="now-title">
+<h2 class="page-title sr-only" id="now-title" tabindex="-1">Now</h2>
+{{with .Now.Attention}}{{template "attention" .}}
+{{end}}{{template "slots" .}}
+{{template "waiting" .}}
+{{template "limits" .Now.Limits}}
+{{template "today" .Now.Today}}
+</section>{{end}}
+{{define "clock"}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.Full}}" data-clock="{{.Reference}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
+{{define "ticker"}}{{if .}}<span class="ticker" data-deadline="{{.}}"></span>{{end}}{{end}}
+{{define "slot-resumes"}}{{if .Resumes.ISO}}resumes {{template "clock" .Resumes}}{{template "ticker" .Deadline}}{{else}}next attempt <span class="unknown">unknown</span>{{end}}{{end}}
+{{define "attention"}}<section id="attention" aria-labelledby="attention-title">
+<h3 id="attention-title"><span aria-hidden="true">⚠</span> Needs attention</h3>
+<ul>
+{{range .Slots}}<li data-attention="slot" data-slot="{{.Slot}}" data-key="attention:slot:{{.Slot}}:{{.CycleID}}">{{if .TaskLink}}<a class="mono" href="#task={{.CycleID}}" data-task-link="attention:{{.TaskLink}}">{{.Target}}</a>{{else}}<span class="mono">{{.Target}}</span>{{end}} waiting on {{.Wait.Provider}} · {{.Wait.ReasonLabel}} · <span class="attention-time">{{template "slot-resumes" .Wait}}</span></li>
+{{end}}{{range .Ahead}}<li data-attention="limit"><span class="mono">{{.Name}}</span> {{.Window}} at {{.Percent}} · <span class="attention-time">limit ~{{template "clock" .LimitAt}} at this pace</span></li>
+{{end}}</ul>
+</section>{{end}}
+{{define "slots"}}<section id="active" aria-labelledby="active-title">
+<div class="block-head"><h3 id="active-title">Active slots</h3><span><strong class="slots-busy">{{.Busy}}{{if .Slots}} / {{.Slots}}{{end}}</strong> <span class="cov">busy</span></span>{{if not .Busy}}<span class="cov">No active runs.</span>{{end}}</div>
+{{if .SlotCards}}<div class="slots">
+{{range .SlotCards}}{{template "slot" .}}
+{{end}}</div>
+{{end}}{{with .Now.FreeSlots}}<p class="slots-free"><span aria-hidden="true">○</span> {{.}} free</p>
+{{end}}</section>{{end}}
+{{define "waiting"}}{{if .WaitingPRs}}<section id="waiting" aria-labelledby="waiting-title">
+<div class="block-head"><h3 id="waiting-title">Waiting PRs</h3></div>
+<p class="muted">{{template "prs" (len .WaitingPRs)}} waiting for merge. The slots of waiting PRs are free for other work.</p>
+<div class="slots waiting-prs">
+{{range .WaitingPRs}}{{template "waiting-pr" .}}
+{{end}}</div>
+</section>{{end}}{{end}}
+{{define "prs"}}{{.}} {{if eq . 1}}PR{{else}}PRs{{end}}{{end}}
+{{define "row-task"}}{{if .TaskLink}}<a class="mono row-task" href="#task={{.CycleID}}" data-task-link="row:{{.TaskLink}}">{{.Target}}</a>{{else}}<span class="mono row-task">{{.Target}}</span>{{end}}{{end}}
+{{define "row-elapsed"}}<span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span{{if .Since}} data-since="{{.Since}}"{{end}}>{{if .Elapsed}}{{.Elapsed}}{{else}}<span class="unknown">unknown</span>{{end}}</span></span>{{end}}
+{{define "slot-wait"}}{{with .Wait}}<p class="slot-wait">Waiting for {{.Provider}} · {{.ReasonLabel}} · {{template "slot-resumes" .}}</p>
+{{end}}{{end}}
+{{define "slot-msg"}}{{if or .Repair .Activity}}<p class="slot-msg">{{if .Repair}}<span class="label" data-repair>{{.Repair}}</span> {{end}}{{.Activity}}{{if .Turn}} <span class="cov">(turn {{.Turn}})</span>{{end}}</p>
+{{end}}{{end}}
+{{define "slot"}}<article class="slot{{if ne .State "running"}} is-{{.State}}{{end}}" data-slot="{{.Slot}}" data-state="{{.State}}"{{if .CycleID}} data-cycle="{{.CycleID}}"{{end}}>
+<div class="slot-head"><span class="label">Slot {{.Slot}}</span>{{if ne .State "free"}}{{template "row-task" .}}{{end}}<span class="chip is-{{.State}}"><span aria-hidden="true">{{.Glyph}}</span>{{.StateLabel}}</span></div>
+{{if eq .State "free"}}<p class="muted slot-free">Free. Picks up the next labeled issue.</p>
+{{else}}<div class="slot-title">{{template "target" .}}{{template "row-elapsed" .Clock}}</div>
+{{template "slot-wait" .}}<dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Worker</dt><dd class="mono">{{if .Worker}}{{.Worker}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Elapsed</dt><dd class="mono"{{if .Started.ISO}} data-since="{{.Started.ISO}}"{{end}}>{{if .Elapsed}}{{.Elapsed}}{{else}}<span class="unknown">unknown</span>{{end}}</dd>{{if .PRURL}}<dt>PR</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a></dd>{{end}}{{if .Branch}}<dt>Branch</dt><dd><code>{{.Branch}}</code></dd>{{end}}{{if .Log}}<dt>Log file</dt><dd><code>{{.Log}}</code></dd>{{end}}</dl>
+{{if .CycleID}}<p class="task-link-row">{{template "task-link" .}}</p>
+{{end}}{{template "slot-msg" .}}{{with .Rail}}{{template "rail" .}}{{end}}{{end}}</article>{{end}}
+{{define "waiting-pr"}}<article class="slot is-waiting waiting-pr" data-cycle="{{.CycleID}}"{{if .RunID}} data-run="{{.RunID}}"{{end}}>
+<div class="slot-head"><span class="label">Merge monitoring</span>{{template "row-task" .}}<span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
+<div class="slot-title">{{template "target" .}}{{template "row-elapsed" .Clock}}</div>
+{{if .PRURL}}<p class="row-pr"><a class="mono" href="{{.PRURL}}">{{.PRLabel}}</a></p>
+{{end}}<dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>PR</dt><dd>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Waiting since</dt><dd>{{template "time" .Since}}</dd>{{if .RunID}}<dt>Run</dt><dd><code>{{.RunID}}</code></dd>{{end}}</dl>
+{{if .CycleID}}<p class="task-link-row">{{template "task-link" .}}</p>
+{{end}}{{template "rail" .Rail}}</article>{{end}}
+{{define "limits"}}<section id="limits" aria-labelledby="limits-title">
+<div class="block-head"><h3 id="limits-title">Provider limits</h3></div>
+{{if .}}<ul class="limits">
+{{range .}}{{template "limit-row" .}}
+{{end}}</ul>
+{{else}}<p class="empty">No configured provider in this snapshot.</p>
+{{end}}</section>{{end}}
+{{define "limit-row"}}<li class="limit{{if .Alert}} limit-alert{{end}}{{if .Waiting}} limit-paused{{end}}" data-provider="{{.Provider}}"{{if .Group}} data-group="{{.Group}}"{{end}} data-status="{{.Status.Status}}"{{if .Waiting}} data-reason="{{.Status.ReasonCode}}"{{if .Status.NextAttempt.ISO}} data-retry-at="{{.Status.NextAttempt.ISO}}"{{end}}{{end}}>
+<div class="limit-head"><strong class="mono limit-name">{{.Name}}</strong><span class="mono limit-used">{{$bothMissing := .NoData}}{{range $index, $window := .Windows}}{{if $index}} · {{end}}{{template "limit-window" $window}}{{if and .NoData (not $bothMissing)}} {{template "no-data-yet"}}{{end}}{{end}}{{if .NoData}} {{template "no-data-yet"}}{{end}}</span></div>
+{{template "limit-bar" .Bar}}
+{{template "limit-note" .}}<p class="limit-status"><span class="chip is-{{.Status.Status}}"><span aria-hidden="true">{{.Status.Glyph}}</span>{{.Status.Status}}</span> {{if .Waiting}}<span class="limit-reason">{{.Status.ReasonLabel}}{{if .Status.Reason}} · {{.Status.Reason}}{{end}}</span>{{else if .StatusAt.ISO}}<span class="cov">observed at {{template "clock" .StatusAt}}{{if .Status.Slots}} · slots {{.Status.Slots}}{{end}}</span>{{else}}<span class="cov">no availability evidence yet</span>{{end}}</p>
+{{if .Waiting}}{{template "limit-pause" .}}{{end}}</li>{{end}}
+{{define "limit-window"}}<span{{if .Full}} class="limit-strong"{{else if .Ahead}} class="limit-strong"{{end}}>{{.Label}} {{.Percent}}</span>{{if .OutOfDate}} <span class="limit-old">out of date</span>{{end}}{{end}}
+{{define "limit-bar"}}<svg class="limit-bar" role="meter" aria-label="{{.Label}}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.Value}}" aria-valuetext="{{or .Text "no data yet"}}"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="{{.Fill}}" height="5"/>{{if .Tick}}<rect class="limit-tick" x="{{.Tick}}" width="2" height="11"/>{{end}}</svg>{{end}}
+{{define "limit-note"}}{{if .Reported}}<p class="limit-note">{{range .Windows}}{{if .Reported}}{{if .Ahead}}<span class="limit-strong">{{.Label}} limit ~{{template "clock" .LimitAt}} at this pace</span> · {{end}}{{.Label}} {{if .Ended}}window ended{{else}}resets{{end}} {{template "clock" .ResetsAt}} · {{end}}{{end}}read at {{template "clock" .ObservedAt}}</p>
+{{end}}{{end}}
+{{define "limit-pause"}}<p class="limit-next">Next attempt at {{template "time" .Status.NextAttempt}}{{template "ticker" .Deadline}}</p>
+<p class="limit-note">Provider reset {{template "time" .Status.ResetAt}} · last observed at {{template "time" .Status.Observed}}</p>
+<p class="limit-note">{{if .Status.Slots}}<span class="mono">affected slots: {{.Status.Slots}}</span>{{end}}{{if .Status.Cycles}}{{if .Status.Slots}} · {{end}}<span class="mono">affected cycles: {{.Status.Cycles}}</span>{{end}}{{if not (or .Status.Slots .Status.Cycles)}}<span class="unknown">no affected work recorded</span>{{end}}</p>
+<p class="limit-note">Recovery is pending until reported by a running factory.</p>
+{{end}}
+{{define "today"}}<section id="today" aria-labelledby="today-title">
+<div class="block-head"><h3 id="today-title">Today</h3>{{if .Day}}<span class="mono today-day" data-day="{{.Day}}">{{.Day}} UTC</span>{{else}}<span class="unknown">unknown UTC day</span>{{end}}<a class="block-link" href="#view=usage" data-page-link="today-usage">Usage details <span aria-hidden="true">→</span></a></div>
+<div class="stats">
+<div class="stat" id="today-runs"><span class="label">Runs</span><span class="stat-value">{{.Runs}}</span><span class="stat-sub today-outcomes">{{range .Outcomes}}<span data-outcome="{{.Outcome}}" data-count="{{.Count}}"><span class="is-{{.Outcome}}" aria-hidden="true">{{.Glyph}}</span> {{.Count}} {{.Outcome}}</span>{{end}}</span></div>
+{{template "stat" .Cost}}{{template "today-tokens" .}}{{template "stat" .AvgStep}}</div>
+</section>{{end}}
+{{define "today-coverage"}}<span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}</span>{{end}}
+{{define "today-tokens"}}{{if eq .Input.State "nodata"}}<div class="stat" id="today-tokens"><span class="label">Tokens in / out</span><span class="stat-value nodata">no data</span><span class="stat-sub">0 steps</span></div>
+{{else}}<div class="stat" id="today-tokens"><span class="label">Tokens in / out</span><span class="stat-value{{with .Input.State}} {{.}}{{end}}">{{.Input.Value}} <span class="stat-unit">in</span></span>{{if not .SameCoverage}}{{template "today-coverage" .Input}}{{end}}<span class="mono today-output"><span{{with .Output.State}} class="{{.}}"{{end}}>{{.Output.Value}}</span> <span class="stat-unit">out</span></span>{{template "today-coverage" .Output}}</div>
+{{end}}{{end}}

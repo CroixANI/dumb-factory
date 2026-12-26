@@ -48,6 +48,11 @@ func fullSnapshot() (*store.Snapshot, []ProviderPause) {
 		{Provider: "codex", Status: store.ProviderPaused, Reason: "usage_limit", ReasonCode: store.PauseReasonQuota, ObservedAt: &observed, Slots: []int{1}, Cycles: []string{"cycle-7"}},
 		{Provider: "gemini", Status: store.ProviderUnknown, Slots: []int{}, Cycles: []string{}},
 	}
+	snap.ProviderLimits = []store.ProviderLimits{
+		{Provider: "antigravity", Group: "claude-gpt", Label: "Claude/GPT", ObservedAt: slotAt(55), Windows: limitPair(100, slotAt(64), 50, slotAt(4000))},
+		{Provider: "antigravity", Group: "gemini", Label: "Gemini", ObservedAt: slotAt(55), Windows: limitPair(12, slotAt(200), 0, slotAt(4000))},
+		{Provider: "claude", ObservedAt: slotAt(60), Windows: limitPair(72, slotAt(237), 40, slotAt(4000))},
+	}
 	pauses := []ProviderPause{{
 		Provider: "codex", Paused: true, Reason: "usage_limit", ObservedAt: slotAt(55), NextAttempt: slotAt(115), Slots: []int{1},
 	}}
@@ -74,6 +79,13 @@ func fullCycles(snap *store.Snapshot) []string {
 		}
 	}
 	return ids
+}
+
+func sharedFooter(t *testing.T, page string) string {
+	t.Helper()
+	footer := between(t, page, `<footer class="fp-footer" id="footer">`, "</footer>")
+	footer = strings.Replace(footer, `<p class="muted" id="snapshot">`+between(t, footer, `<p class="muted" id="snapshot">`, "</p>")+"</p>", "", 1)
+	return strings.Replace(footer, " · Last check <span data-last-check>at page load</span>", "", 1)
 }
 
 func withoutTaskView(t *testing.T, page string) string {
@@ -114,16 +126,25 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" header", header, "<h1>o/r</h1>", `data-mode=`, `<div class="meta" id="data-change" data-updated="2026-12-18T09:59:00Z">`)
 		requireAll(t, mode+" snapshot", page, `<p class="muted" id="snapshot">`, `<time datetime="2026-12-18T10:00:00Z">2026-12-18 10:00:00 UTC</time>`)
 
-		providers := dashboardSection(t, page, "providers")
-		requireAll(t, mode+" providers", providers,
-			`<div class="pause" data-provider="codex" data-status="paused" data-reason="quota" data-retry-at="2026-12-18T10:55:00Z">`,
-			`<span class="mono">affected slots: 1</span><span class="mono">affected cycles: cycle-7</span>`,
-			`<li data-provider="claude" data-status="available">`,
-			`<li data-provider="gemini" data-status="unknown">`,
-		)
-		if n := strings.Count(providers, `<div class="pause"`); n != 1 {
-			t.Errorf("%s: pause notices = %d, want 1", mode, n)
+		attention := dashboardSection(t, page, "attention")
+		requireAll(t, mode+" attention", attention, `<a class="mono" href="#task=cycle-7" data-task-link="attention:slot:1:cycle-7">#7</a> waiting on codex`,
+			`<span class="mono">claude</span> 5h at 72% · <span class="attention-time">limit ~<time datetime="2026-12-18T10:47:50Z"`)
+		if n := strings.Count(attention, "<li "); n != 2 {
+			t.Errorf("%s: attention entries = %d, want 2", mode, n)
 		}
+
+		limits := dashboardSection(t, page, "limits")
+		requireAll(t, mode+" limits", limits,
+			`data-provider="antigravity" data-group="claude-gpt" data-status="unknown">`, `data-provider="antigravity" data-group="gemini" data-status="unknown">`,
+			`data-provider="codex" data-status="paused" data-reason="quota" data-retry-at="2026-12-18T10:55:00Z">`,
+			`<span class="mono">affected slots: 1</span> · <span class="mono">affected cycles: cycle-7</span>`,
+			`data-provider="claude" data-status="available">`,
+			`data-provider="gemini" data-status="unknown">`,
+		)
+		if rows, paused := strings.Count(limits, "<li "), pausedRows(limits); rows != 5 || paused != 1 {
+			t.Errorf("%s: %d limit rows with %d paused, want 5 with 1", mode, rows, paused)
+		}
+		requireAll(t, mode+" today", dashboardSection(t, page, "today"), `2026-12-18 UTC</span>`, `data-page-link="today-usage"`, `id="today-runs"`, `id="today-tokens"`)
 
 		active := dashboardSection(t, page, "active")
 		if n := strings.Count(active, `<article class="slot`); n != fullSlots {
@@ -132,27 +153,31 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" active", active,
 			`data-slot="1" data-state="waiting" data-cycle="cycle-7"`, `data-rail="slot:1:cycle-7"`,
 			`data-slot="2" data-state="free"`, `data-slot="3" data-state="free"`,
-			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`,
+			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`, `<strong class="slots-busy">1 / 3</strong>`, "Slots 2, 3 free",
 		)
 
 		waiting := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting", waiting,
 			`<article class="slot is-waiting waiting-pr" data-cycle="cycle-archive-w" data-run="archive-w">`,
-			`<a href="`+fullWaitingPR+`">`, `data-rail="waiting:cycle-archive-w"`, `data-task-link="waiting:cycle-archive-w"`,
+			"1 PR waiting for merge.", `<a href="`+fullWaitingPR+`">`, `data-rail="waiting:cycle-archive-w"`, `data-task-link="waiting:cycle-archive-w"`,
 		)
 
 		summary := dashboardSection(t, page, "summary")
 		requireAll(t, mode+" summary", summary,
-			`<span class="stat-value">1 / 3</span><span class="stat-sub">1 PR waiting for merge</span>`,
-			`<div class="stat" id="task-total"><span class="label">Tasks</span><span class="stat-value">4</span><span class="stat-sub">2 finished · 2 open</span>`,
 			`<div class="stat" id="run-counts"><span class="label">Physical runs</span><span class="stat-value">5</span>`,
-			`<div class="stat" id="release-counts"><span class="label">Release versions</span><span class="stat-value">2 published</span>`,
-			`<div class="distribution" id="task-counts" data-total="4">`, `<div class="runbar" aria-hidden="true">`,
 		)
+		for _, moved := range []string{"Active slots", "Release versions", `id="task-counts"`} {
+			if strings.Contains(summary, moved) {
+				t.Errorf("%s: usage totals repeat %q", mode, moved)
+			}
+		}
+		requireAll(t, mode+" task distribution", countCard(t, page, "task-counts"),
+			` data-total="4">`, `<strong>4</strong> tasks · 2 finished · 2 open</p>`, `<div class="runbar" aria-hidden="true">`)
 
 		tasks := dashboardSection(t, page, "tasks")
-		requireAll(t, mode+" open tasks", tasks, "<h3>In progress</h3>", "<h3>Waiting for merge</h3>",
-			`data-key="task:cycle-7"`, `data-key="task:cycle-archive-w"`, "<tr><td>Attributed to PRs</td>")
+		requireAll(t, mode+" open tasks", tasks, "<h4>In progress</h4>", "<h4>Waiting for merge</h4>",
+			`data-key="task:cycle-7"`, `data-key="task:cycle-archive-w"`)
+		requireAll(t, mode+" task usage", dashboardSection(t, page, "task-usage"), "<tr><td>All tasks</td>", "<tr><td>Attributed to PRs</td>", "<tr><td>Unattributed</td>")
 
 		history := dashboardSection(t, page, "history")
 		requireAll(t, mode+" history", history, `<div class="history" id="history-list" data-page-size="10">`, `id="history-pager"`, `id="history-sort"`,
@@ -160,7 +185,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 			`data-key="task:cycle-h" data-cycle="cycle-h"`, `data-key="task:cycle-f" data-cycle="cycle-f"`, `<span class="runs">2 runs</span>`)
 
 		releases := section(t, page, "releases")
-		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current" data-page="releases" hidden>`, `<p class="cov" id="release-state">Observed at`,
+		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current">`, `<p class="cov" id="release-state">Observed at`,
 			`<div class="stats release-stats" id="release-tiles">`, `<div class="release-list" id="release-list">`,
 			`data-key="release:release/0.0.2"`, `<span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span>`,
 			`data-key="release-unassigned"`)
@@ -193,11 +218,11 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" task view", taskView, `id="task-back"`, `id="task-missing"`)
 
 		footer := between(t, page, `<footer class="fp-footer" id="footer">`, "</footer>")
-		requireAll(t, mode+" footer", footer, "Telemetry: 0 dropped updates · 0 storage errors")
+		requireAll(t, mode+" footer", footer, `id="snapshot"`, `<p>Last data change <time datetime="2026-12-18T09:59:00Z">`, "Telemetry: 0 dropped updates · 0 storage errors")
 
 		dashboard := withoutTaskView(t, page)
 		for _, empty := range []string{
-			"No provider pause observed", "No active runs.", "No open tasks.", "No finished tasks.",
+			"No configured provider", "No active runs.", "No open tasks.", "No finished tasks.",
 			"No tasks recorded yet.", "No release versions observed.", "No steps recorded.", "Release data unavailable",
 		} {
 			if strings.Contains(dashboard, empty) {
@@ -210,7 +235,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
 	_, pages := fullPages(t)
 	offline, live := pages["offline"], pages["live"]
-	for _, id := range []string{"active", "waiting", "summary", "tasks", "history", "usage"} {
+	for _, id := range []string{"waiting", "today", "summary", "tasks", "history", "task-usage", "usage"} {
 		if dashboardSection(t, offline, id) != dashboardSection(t, live, id) {
 			t.Errorf("block %s differs between the views", id)
 		}
@@ -221,11 +246,16 @@ func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
 	if taskSection(t, offline) != taskSection(t, live) {
 		t.Error("task pages differ between the views")
 	}
-	if between(t, offline, `<footer class="fp-footer" id="footer">`, "</footer>") != between(t, live, `<footer class="fp-footer" id="footer">`, "</footer>") {
+	if sharedFooter(t, offline) != sharedFooter(t, live) {
 		t.Error("footer differs between the views")
 	}
-	offlinePause := dashboardSection(t, offline, "providers")
-	livePause := dashboardSection(t, live, "providers")
+	offlinePause := dashboardSection(t, offline, "limits")
+	livePause := dashboardSection(t, live, "limits")
+	for _, id := range []string{"attention", "active", "limits"} {
+		if ticker.ReplaceAllString(dashboardSection(t, live, id), "") != dashboardSection(t, offline, id) {
+			t.Errorf("block %s differs between the views beyond the countdown", id)
+		}
+	}
 	if strings.Contains(offlinePause, "data-deadline") || !strings.Contains(livePause, `data-deadline="2026-12-18T10:55:00Z"`) {
 		t.Error("only the live view may count down to the next attempt")
 	}
@@ -442,7 +472,7 @@ func TestFullSnapshotNarrowLayoutRules(t *testing.T) {
 	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "dashboard.css")
 	requireAll(t, "embedded styles", css,
 		".rail-scroll{", ".table-wrap{overflow-x:auto;", ".scroll{overflow-x:auto;max-width:100%",
-		"@media (max-width:700px){", "overflow-wrap:anywhere",
+		"@media (max-width:700px){", "overflow-wrap:anywhere", ".sections{position:fixed;",
 	)
 	wrapped := regexp.MustCompile(`<div class="(?:scroll|table-wrap)(?: [^"]*)?"[^>]*><table`)
 	for mode, page := range pages {

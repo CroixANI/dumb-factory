@@ -11,7 +11,9 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const recoveredCodex = `data-provider="codex" data-status="recovered"><span class="chip is-recovered"><span aria-hidden="true">✓</span>recovered</span><span class="mono">codex</span>`
+const recoveredChip = `<span class="chip is-recovered"><span aria-hidden="true">✓</span>recovered</span>`
+
+var ticker = regexp.MustCompile(`<span class="ticker" data-deadline="[^"]+"></span>`)
 
 var outcomeAttrs = regexp.MustCompile(`data-outcome="([a-z_]+)" data-count="(\d+)"`)
 
@@ -53,28 +55,28 @@ func TestSummaryEmptyState(t *testing.T) {
 	for mode, page := range pages {
 		summary := dashboardSection(t, page, "summary")
 		for _, want := range []string{
-			`<span class="stat-value">0 / 2</span><span class="stat-sub">0 PRs waiting for merge</span>`,
 			metricTile("Cost (USD)", "no data", "nodata", "0 steps", "stat-sub"),
 			metricTile("Input tokens", "no data", "nodata", "0 steps", "stat-sub"),
 			metricTile("Output tokens", "no data", "nodata", "0 steps", "stat-sub"),
 			metricTile("Avg step duration", "no data", "nodata", "0 steps", "stat-sub"),
-			`<span class="label">Tasks</span><span class="stat-value">0</span><span class="stat-sub">0 finished · 0 open</span>`,
 			`<span class="label">Physical runs</span><span class="stat-value">0</span>`,
-			`<p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p>`,
 		} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s: empty summary missing %q", mode, want)
 			}
 		}
+		distribution := countCard(t, page, "task-counts")
+		requireAll(t, mode+" empty distribution", distribution, `<strong>0</strong> tasks · 0 finished · 0 open</p>`,
+			`<p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p>`)
+		requireAll(t, mode+" idle slots", dashboardSection(t, page, "active"), `<strong class="slots-busy">0 / 2</strong>`, "No active runs.")
 		for _, unwanted := range []string{"$0.0000", `class="runbar"`, "data-outcome=", "measured on"} {
-			if strings.Contains(summary, unwanted) {
+			if strings.Contains(summary+distribution, unwanted) {
 				t.Errorf("%s: empty summary contains %q", mode, unwanted)
 			}
 		}
-		providers := dashboardSection(t, page, "providers")
-		if !strings.Contains(providers, `<p class="muted">No provider pause observed in this snapshot.</p>`) ||
-			strings.Contains(providers, `class="pause"`) || strings.Contains(providers, "provider-list") {
-			t.Errorf("%s: empty providers = %s", mode, providers)
+		limits := dashboardSection(t, page, "limits")
+		if !strings.Contains(limits, `<p class="empty">No configured provider in this snapshot.</p>`) || strings.Contains(limits, "<li") {
+			t.Errorf("%s: empty limits = %s", mode, limits)
 		}
 	}
 }
@@ -158,9 +160,9 @@ func TestTaskDistributionCountsTasksNotRetries(t *testing.T) {
 		if strings.Contains(dist, "data-outcome=\"unknown\"") || strings.Contains(dist, `class="empty"`) {
 			t.Errorf("%s: distribution shows an absent outcome or the empty state", mode)
 		}
-		if !strings.Contains(countCard(t, page, "task-total"), `<span class="stat-value">3</span>`) ||
+		if !strings.Contains(countCard(t, page, "task-counts"), `<strong>3</strong> tasks · 3 finished · 0 open`) ||
 			!strings.Contains(countCard(t, page, "run-counts"), `<span class="stat-value">5</span><span class="stat-sub">0 succeeded · 3 failed · 2 escalated · 0 interrupted</span>`) {
-			t.Errorf("%s: tiles = %s / %s, want 3 tasks over 5 runs", mode, countCard(t, page, "task-total"), countCard(t, page, "run-counts"))
+			t.Errorf("%s: tiles = %s / %s, want 3 tasks over 5 runs", mode, countCard(t, page, "task-counts"), countCard(t, page, "run-counts"))
 		}
 	}
 }
@@ -203,66 +205,52 @@ func quotaPauses() (*store.Snapshot, []ProviderPause) {
 	return snap, []ProviderPause{{Provider: "claude", Paused: true, Reason: "usage_limit", ObservedAt: t0, NextAttempt: t0.Add(time.Hour), Slots: []int{2, 1, 1}}}
 }
 
-func TestPauseNoticeShowsQuotaPause(t *testing.T) {
+func TestLimitRowKeepsEveryPauseFact(t *testing.T) {
 	snap, pauses := quotaPauses()
 	pages := shellPages(t, "o/r", snap, pauses)
 	for mode, page := range pages {
-		providers := dashboardSection(t, page, "providers")
-		if n := strings.Count(providers, `<div class="pause" `); n != 2 {
-			t.Fatalf("%s: pause blocks = %d, want claude and codex", mode, n)
+		if n := pausedRows(page); n != 2 {
+			t.Fatalf("%s: paused rows = %d, want claude and codex", mode, n)
 		}
-		claude, codex, _ := strings.Cut(between(t, providers, `data-provider="claude"`, `<ul class="provider-list">`), `data-provider="codex"`)
-		for _, want := range []string{
+		claude := limitRow(t, page, "claude", "")
+		requireAll(t, mode+" quota pause", claude,
 			` data-status="paused" data-reason="quota" data-retry-at="2026-12-18T11:30:00Z">`,
-			`<span class="label">Provider</span><span class="pause-provider">claude</span><span class="chip is-paused"><span aria-hidden="true">‖</span>paused</span><span class="text-2">Quota exhausted · usage_limit</span>`,
+			`<strong class="mono limit-name">claude</strong>`,
+			`<span class="chip is-paused"><span aria-hidden="true">‖</span>paused</span> <span class="limit-reason">Quota exhausted · usage_limit</span>`,
 			`Next attempt at <time datetime="2026-12-18T11:30:00Z">2026-12-18 11:30:00 UTC</time>`,
-			`<span class="label">Waiting on it</span><span class="mono">affected slots: 1, 2</span>`,
-			`<div class="pause-note">Provider reset <span class="unknown">unknown</span> · last observed at <time datetime="2026-12-18T10:30:00Z">`,
+			`<span class="mono">affected slots: 1, 2</span>`,
+			`Provider reset <span class="unknown">unknown</span> · last observed at <time datetime="2026-12-18T10:30:00Z">`,
 			"Recovery is pending until reported by a running factory.",
-		} {
-			if !strings.Contains(claude, want) {
-				t.Errorf("%s: quota pause missing %q", mode, want)
-			}
-		}
-		for _, want := range []string{
+		)
+		codex := limitRow(t, page, "codex", "")
+		requireAll(t, mode+" probing pause", codex,
 			` data-status="probing" data-reason="authentication">`,
-			`<span class="chip is-probing"><span aria-hidden="true">↻</span>probing</span><span class="text-2">Authentication required · authentication</span>`,
+			`<span class="chip is-probing"><span aria-hidden="true">↻</span>probing</span> <span class="limit-reason">Authentication required · authentication</span>`,
 			`Next attempt at <span class="unknown">unknown</span>`,
 			`<span class="mono">affected cycles: cycle-9</span>`,
-		} {
-			if !strings.Contains(codex, want) {
-				t.Errorf("%s: probing pause missing %q", mode, want)
-			}
-		}
+		)
 		if strings.Contains(codex, "data-retry-at") || strings.Contains(codex, "data-deadline") {
 			t.Errorf("%s: a pause without a known retry time must not count down", mode)
 		}
-		for _, want := range []string{
-			`<li data-provider="antigravity" data-status="available"><span class="chip is-available"><span aria-hidden="true">✓</span>available</span><span class="mono">antigravity</span><span class="cov">observed at <time datetime="2026-12-18T10:29:00Z">`,
-			`<li data-provider="gemini" data-status="unknown"><span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span><span class="mono">gemini</span><span class="cov">no availability evidence yet</span></li>`,
-		} {
-			if !strings.Contains(providers, want) {
-				t.Errorf("%s: provider list missing %q", mode, want)
-			}
-		}
-		if strings.Contains(providers, "No provider pause observed") {
-			t.Errorf("%s: a pause is shown together with the empty state", mode)
+		available, unknown := limitRow(t, page, "antigravity", ""), limitRow(t, page, "gemini", "")
+		requireAll(t, mode+" available provider", available, ` data-status="available">`,
+			`<span class="chip is-available"><span aria-hidden="true">✓</span>available</span> <span class="cov">observed at <time datetime="2026-12-18T10:29:00Z" title="2026-12-18 10:29:00 UTC" data-clock="2026-12-18T10:30:00Z">10:29 UTC</time>`)
+		requireAll(t, mode+" unknown provider", unknown, ` data-status="unknown">`,
+			`<span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span> <span class="cov">no availability evidence yet</span>`)
+		if strings.Contains(available+unknown, "Next attempt") {
+			t.Errorf("%s: a provider without a pause shows a next attempt", mode)
 		}
 	}
-	countdown := `<span class="big" data-deadline="2026-12-18T11:30:00Z">at 2026-12-18 11:30:00 UTC</span>`
-	if !strings.Contains(pages["live"], countdown) {
+	countdown := `UTC</time><span class="ticker" data-deadline="2026-12-18T11:30:00Z"></span></p>`
+	if !strings.Contains(limitRow(t, pages["live"], "claude", ""), countdown) {
 		t.Error("live pause lacks the countdown")
 	}
-	if strings.Contains(pages["offline"], `class="big"`) {
+	if strings.Contains(pages["offline"], `class="ticker"`) {
 		t.Error("offline pause shows a countdown element")
 	}
 
-	bare := render(t, Input{Providers: []ProviderPause{{Provider: "claude", Paused: true, Reason: "connection reset", ObservedAt: t0}}})
-	for _, want := range []string{`data-reason="unknown">`, "Cause unknown · connection reset", `<span class="unknown">no affected work recorded</span>`} {
-		if !strings.Contains(bare, want) {
-			t.Errorf("pause without affected work missing %q", want)
-		}
-	}
+	bare := limitRow(t, render(t, Input{Providers: []ProviderPause{{Provider: "claude", Paused: true, Reason: "connection reset", ObservedAt: t0}}}), "claude", "")
+	requireAll(t, "pause without affected work", bare, `data-reason="unknown">`, "Cause unknown · connection reset", `<span class="unknown">no affected work recorded</span>`)
 }
 
 func TestDisconnectedLiveViewKeepsPauseAndSummary(t *testing.T) {
@@ -277,9 +265,10 @@ func TestDisconnectedLiveViewKeepsPauseAndSummary(t *testing.T) {
 			t.Errorf("live page lacks the disconnected state %q", want)
 		}
 	}
-	ticker := regexp.MustCompile(`<span class="big" data-deadline="[^"]+">[^<]*</span>`)
-	if ticker.ReplaceAllString(dashboardSection(t, live, "providers"), "") != dashboardSection(t, offline, "providers") {
-		t.Error("live pause block differs from the offline report beyond the countdown")
+	for _, id := range []string{"attention", "active", "limits"} {
+		if ticker.ReplaceAllString(dashboardSection(t, live, id), "") != dashboardSection(t, offline, id) {
+			t.Errorf("live block %s differs from the offline report beyond the countdown", id)
+		}
 	}
 	if dashboardSection(t, live, "summary") != dashboardSection(t, offline, "summary") {
 		t.Error("live summary differs from the offline report")
