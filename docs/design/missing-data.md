@@ -98,7 +98,6 @@ There are two ways to bring a value in. A value in the harness stream travels wi
 - Does reading the limits consume quota or start a session? Which refresh interval is acceptable?
 - Does a CLI report the state of the whole account, so that use outside the factory is included?
 - Should limits survive a restart in a file, as `releases.json` does? A stored value is old but still shows its observation time.
-- After how long is a value too old for needs attention? Today only a passed reset makes it out of date. A value from hours ago can show a projected time that has already passed.
 - How are models mapped to a group ID? Item 2 needs the same mapping.
 - What should happen to quota kinds without a field here, such as a separate weekly window per model? They need a new group or a new `kind`.
 
