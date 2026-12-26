@@ -58,8 +58,9 @@ func WriteFile(path string, in Input) error {
 }
 
 type timeView struct {
-	ISO  string
-	Text string
+	ISO   string
+	Text  string
+	Short string
 }
 
 func newTime(t time.Time) timeView {
@@ -67,7 +68,7 @@ func newTime(t time.Time) timeView {
 		return timeView{}
 	}
 	u := t.UTC()
-	return timeView{ISO: u.Format(time.RFC3339), Text: u.Format("2006-01-02 15:04:05 UTC")}
+	return timeView{ISO: u.Format(time.RFC3339), Text: u.Format("2006-01-02 15:04:05 UTC"), Short: u.Format("Jan 2, 2006, 15:04 UTC")}
 }
 
 func newTimePtr(t *time.Time) timeView {
