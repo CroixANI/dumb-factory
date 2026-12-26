@@ -110,7 +110,7 @@ There are two ways to bring a value in. A value in the harness stream travels wi
 
 **Missing.** Which model group of a provider a pause affects. Today a pause always names a whole provider.
 
-**Page meanwhile.** The pause appears on the row of the provider, which is correct today. The dashboard cannot say `antigravity Claude/GPT`. A missing group is not labelled `no data yet`, because no `groups` means that the pause covers the whole provider.
+**Page meanwhile.** The pause appears on every row of the provider, which is correct today. Once `groups` is filled, only the rows of those groups show it, and a paused group without limit data gets a row of its own. The dashboard cannot say `antigravity Claude/GPT`. A missing group is not labelled `no data yet`, because no `groups` means that the pause covers the whole provider.
 
 **Type.** `Groups []string` on `store.ProviderAvailability` (`internal/store/availability.go`), `dashboard.ProviderPause` (`internal/dashboard/providers.go`) and `dashboard.ProviderStatus` (`internal/dashboard/server.go`). The values equal `provider_limits[].group`. The field also reaches `providers` in `state.json`.
 
