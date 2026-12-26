@@ -19,10 +19,10 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 
 ## 3. Now (pull request 1)
 
-- [ ] 3.1 Blocked by 1.1, 1.2 and 2.1. Replace the provider pause block with provider limits. Test every fact of the former pause block, model groups, missing data, expired windows and both views.
-- [ ] 3.2 Blocked by 3.1. Add needs attention for waiting slots and windows ahead of pace. Test that it is absent without a reason and ignores missing and expired data.
-- [ ] 3.3 Blocked by 2.1. Show compact slot rows on narrow screens and waiting PRs below the slots. Test waiting, running and free slots.
-- [ ] 3.4 Blocked by 2.1. Add the Today summary for the current UTC day. Test coverage, unknown cost, a day without work and the UTC boundary.
+- [x] 3.1 Blocked by 1.1, 1.2 and 2.1. Replace the provider pause block with provider limits. Test every fact of the former pause block, model groups, missing data, expired windows and both views.
+- [x] 3.2 Blocked by 3.1. Add needs attention for waiting slots and windows ahead of pace. Test that it is absent without a reason and ignores missing and expired data.
+- [x] 3.3 Blocked by 2.1. Show compact slot rows on narrow screens and waiting PRs below the slots. Test waiting, running and free slots.
+- [x] 3.4 Blocked by 2.1. Add the Today summary for the current UTC day. Test coverage, unknown cost, a day without work and the UTC boundary.
 
 ## 4. History (pull request 2)
 
