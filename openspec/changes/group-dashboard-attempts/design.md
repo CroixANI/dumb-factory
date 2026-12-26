@@ -64,7 +64,7 @@ Treat `docs/design` as the visual reference and the progress-dashboard delta as 
 
 Coder tasks verify presentation with Go tests of rendered markup, classes, `data-*` attributes, embedded CSS rules such as theme selectors, breakpoints and overflow containers, and the script hooks that save and restore view state. They add no browser harness and claim no visual verification. The maintainer checks rendering, narrow screens and live behaviour in a browser in a separate manual issue that keeps the milestone open until then.
 
-Follow `prefers-color-scheme` for the theme and honor an explicit `data-theme` attribute. Add no theme switch and no trend charts in this release. Keep the current polling contract: compare versions from `/api/status`, replace only the main content and restore view state around the swap. Use system fonts.
+Follow `prefers-color-scheme` for the theme and honor an explicit `data-theme` attribute. A header button switches between light and dark and keeps the choice in browser storage; without a stored choice the system theme applies. The maintainer asked for the switch during acceptance. Add no trend charts in this release. Keep the current polling contract: compare versions from `/api/status`, replace only the main content and restore view state around the swap. Use system fonts.
 
 The redesign tasks share the templates, styles and client script, so they run one after another.
 
