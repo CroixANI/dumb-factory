@@ -48,6 +48,11 @@ func fullSnapshot() (*store.Snapshot, []ProviderPause) {
 		{Provider: "codex", Status: store.ProviderPaused, Reason: "usage_limit", ReasonCode: store.PauseReasonQuota, ObservedAt: &observed, Slots: []int{1}, Cycles: []string{"cycle-7"}},
 		{Provider: "gemini", Status: store.ProviderUnknown, Slots: []int{}, Cycles: []string{}},
 	}
+	snap.ProviderLimits = []store.ProviderLimits{
+		{Provider: "antigravity", Group: "claude-gpt", Label: "Claude/GPT", ObservedAt: slotAt(55), Windows: limitPair(100, slotAt(64), 50, slotAt(4000))},
+		{Provider: "antigravity", Group: "gemini", Label: "Gemini", ObservedAt: slotAt(55), Windows: limitPair(12, slotAt(200), 0, slotAt(4000))},
+		{Provider: "claude", ObservedAt: slotAt(60), Windows: limitPair(72, slotAt(237), 40, slotAt(4000))},
+	}
 	pauses := []ProviderPause{{
 		Provider: "codex", Paused: true, Reason: "usage_limit", ObservedAt: slotAt(55), NextAttempt: slotAt(115), Slots: []int{1},
 	}}
@@ -121,16 +126,25 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" header", header, "<h1>o/r</h1>", `data-mode=`, `<div class="meta" id="data-change" data-updated="2026-12-18T09:59:00Z">`)
 		requireAll(t, mode+" snapshot", page, `<p class="muted" id="snapshot">`, `<time datetime="2026-12-18T10:00:00Z">2026-12-18 10:00:00 UTC</time>`)
 
-		providers := dashboardSection(t, page, "providers")
-		requireAll(t, mode+" providers", providers,
-			`<div class="pause" data-provider="codex" data-status="paused" data-reason="quota" data-retry-at="2026-12-18T10:55:00Z">`,
-			`<span class="mono">affected slots: 1</span><span class="mono">affected cycles: cycle-7</span>`,
-			`<li data-provider="claude" data-status="available">`,
-			`<li data-provider="gemini" data-status="unknown">`,
-		)
-		if n := strings.Count(providers, `<div class="pause"`); n != 1 {
-			t.Errorf("%s: pause notices = %d, want 1", mode, n)
+		attention := dashboardSection(t, page, "attention")
+		requireAll(t, mode+" attention", attention, `<a class="mono" href="#task=cycle-7" data-task-link="attention:slot:1:cycle-7">#7</a> waiting on codex`,
+			`<span class="mono">claude</span> 5h at 72% · <span class="attention-time">limit ~<time datetime="2026-12-18T10:47:50Z"`)
+		if n := strings.Count(attention, "<li "); n != 2 {
+			t.Errorf("%s: attention entries = %d, want 2", mode, n)
 		}
+
+		limits := dashboardSection(t, page, "limits")
+		requireAll(t, mode+" limits", limits,
+			`data-provider="antigravity" data-group="claude-gpt" data-status="unknown">`, `data-provider="antigravity" data-group="gemini" data-status="unknown">`,
+			`data-provider="codex" data-status="paused" data-reason="quota" data-retry-at="2026-12-18T10:55:00Z">`,
+			`<span class="mono">affected slots: 1</span> · <span class="mono">affected cycles: cycle-7</span>`,
+			`data-provider="claude" data-status="available">`,
+			`data-provider="gemini" data-status="unknown">`,
+		)
+		if rows, paused := strings.Count(limits, "<li "), pausedRows(limits); rows != 5 || paused != 1 {
+			t.Errorf("%s: %d limit rows with %d paused, want 5 with 1", mode, rows, paused)
+		}
+		requireAll(t, mode+" today", dashboardSection(t, page, "today"), `2026-12-18 UTC</span>`, `data-page-link="today-usage"`, `id="today-runs"`, `id="today-tokens"`)
 
 		active := dashboardSection(t, page, "active")
 		if n := strings.Count(active, `<article class="slot`); n != fullSlots {
@@ -139,7 +153,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" active", active,
 			`data-slot="1" data-state="waiting" data-cycle="cycle-7"`, `data-rail="slot:1:cycle-7"`,
 			`data-slot="2" data-state="free"`, `data-slot="3" data-state="free"`,
-			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`, "1 of 3 busy.",
+			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`, `<strong class="slots-busy">1 / 3</strong>`, "Slots 2, 3 free",
 		)
 
 		waiting := dashboardSection(t, page, "waiting")
@@ -208,7 +222,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 
 		dashboard := withoutTaskView(t, page)
 		for _, empty := range []string{
-			"No provider pause observed", "No active runs.", "No open tasks.", "No finished tasks.",
+			"No configured provider", "No active runs.", "No open tasks.", "No finished tasks.",
 			"No tasks recorded yet.", "No release versions observed.", "No steps recorded.", "Release data unavailable",
 		} {
 			if strings.Contains(dashboard, empty) {
@@ -221,7 +235,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
 	_, pages := fullPages(t)
 	offline, live := pages["offline"], pages["live"]
-	for _, id := range []string{"active", "waiting", "summary", "tasks", "history", "task-usage", "usage"} {
+	for _, id := range []string{"waiting", "today", "summary", "tasks", "history", "task-usage", "usage"} {
 		if dashboardSection(t, offline, id) != dashboardSection(t, live, id) {
 			t.Errorf("block %s differs between the views", id)
 		}
@@ -235,8 +249,13 @@ func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
 	if sharedFooter(t, offline) != sharedFooter(t, live) {
 		t.Error("footer differs between the views")
 	}
-	offlinePause := dashboardSection(t, offline, "providers")
-	livePause := dashboardSection(t, live, "providers")
+	offlinePause := dashboardSection(t, offline, "limits")
+	livePause := dashboardSection(t, live, "limits")
+	for _, id := range []string{"attention", "active", "limits"} {
+		if ticker.ReplaceAllString(dashboardSection(t, live, id), "") != dashboardSection(t, offline, id) {
+			t.Errorf("block %s differs between the views beyond the countdown", id)
+		}
+	}
 	if strings.Contains(offlinePause, "data-deadline") || !strings.Contains(livePause, `data-deadline="2026-12-18T10:55:00Z"`) {
 		t.Error("only the live view may count down to the next attempt")
 	}

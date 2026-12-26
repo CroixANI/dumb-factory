@@ -149,9 +149,9 @@ func (s *Server) render(version uint64) (*liveState, error) {
 		Snapshot:     s.snap,
 		Providers:    s.providers,
 		HistoryLimit: s.opts.HistoryLimit,
+		live:         true,
 	}
 	p := buildPage(in)
-	p.Live = true
 	p.InstanceID = s.instanceID
 	p.Version = version
 	p.RefreshMS = s.opts.RefreshInterval.Milliseconds()

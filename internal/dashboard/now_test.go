@@ -1,0 +1,203 @@
+package dashboard
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/store"
+)
+
+func waitingSlots(t *testing.T) (*store.Snapshot, []ProviderPause) {
+	t.Helper()
+	first, second := slotCodingRun(), slotCodingRun()
+	second.RunID, second.CycleID, second.IssueNumber, second.Slot, second.IssueTitle = "run-8", "cycle-8", 8, 2, "Second task"
+	snap := groupedSnapshot(slotAt(30), []store.RunSummary{first, second})
+	snap.ProviderLimits = []store.ProviderLimits{{Provider: "antigravity", Group: "claude-gpt", Label: "Claude/GPT", ObservedAt: slotAt(30)}}
+	return snap, []ProviderPause{{
+		Provider: "antigravity", Groups: []string{"claude-gpt"}, Paused: true, Reason: "usage_limit",
+		ObservedAt: slotAt(29), NextAttempt: slotAt(40), Slots: []int{1, 2}, Runs: []string{"run-7", "run-8"},
+	}}
+}
+
+func pausedPages(t *testing.T, slots int, snap *store.Snapshot, pauses []ProviderPause) map[string]string {
+	t.Helper()
+	server := NewServer(ServerOptions{Repository: "o/r", Slots: slots})
+	server.Publish(snap)
+	server.SetProviders(pauses)
+	return map[string]string{
+		"offline": render(t, Input{Repository: "o/r", Slots: slots, Snapshot: snap, Providers: pauses}),
+		"live":    liveResponse(t, server, "/"),
+	}
+}
+
+func TestAttentionNamesEveryWaitingSlot(t *testing.T) {
+	snap, pauses := waitingSlots(t)
+	resumes := `resumes <time datetime="2026-12-18T09:40:00Z" title="2026-12-18 09:40:00 UTC" data-clock="2026-12-18T09:30:00Z">09:40 UTC</time>`
+	for mode, page := range pausedPages(t, 4, snap, pauses) {
+		until := resumes
+		if mode == "live" {
+			until += `<span class="ticker" data-deadline="2026-12-18T09:40:00Z"></span>`
+		}
+		attention := dashboardSection(t, page, "attention")
+		requireAll(t, mode+" attention", attention,
+			`<a class="mono" href="#task=cycle-7" data-task-link="attention:slot:1:cycle-7">#7</a> waiting on antigravity Claude/GPT · Quota exhausted · <span class="attention-time">`+until+`</span></li>`,
+			`<a class="mono" href="#task=cycle-8" data-task-link="attention:slot:2:cycle-8">#8</a> waiting on antigravity Claude/GPT · Quota exhausted · <span class="attention-time">`+until+`</span></li>`)
+		if n := strings.Count(attention, "<li "); n != 2 {
+			t.Errorf("%s: attention lines = %d, want one per slot", mode, n)
+		}
+		active := dashboardSection(t, page, "active")
+		requireAll(t, mode+" waiting slot", slotArticle(t, active, 1), ` data-state="waiting"`,
+			`<p class="slot-wait">Waiting for antigravity Claude/GPT · Quota exhausted · `+until+`</p>`)
+		requireAll(t, mode+" free slots", active, `<p class="slots-free"><span aria-hidden="true">○</span> Slots 3, 4 free</p>`)
+		if strings.Contains(page, `data-deadline="`) != (mode == "live") {
+			t.Errorf("%s: only the live view may count down", mode)
+		}
+	}
+}
+
+func TestAttentionIsAbsentWithoutAReason(t *testing.T) {
+	recovered := []ProviderPause{{Provider: "claude", ObservedAt: t0, Slots: []int{1}}}
+	idle := []ProviderPause{{Provider: "claude", Paused: true, Reason: "usage_limit", ObservedAt: t0}}
+	for name, pauses := range map[string][]ProviderPause{"nothing": nil, "recovered": recovered, "pause without a slot": idle} {
+		snap := shellSnapshot()
+		if name == "recovered" {
+			snap.Availability = []store.ProviderAvailability{{Provider: "claude", Status: store.ProviderPaused, Slots: []int{1}}}
+		}
+		for mode, page := range shellPages(t, "o/r", snap, pauses) {
+			if strings.Contains(page, `id="attention"`) || strings.Contains(page, `class="slot-wait"`) {
+				t.Errorf("%s, %s: an attention block without a waiting slot", name, mode)
+			}
+		}
+	}
+	if strings.Contains(render(t, Input{}), `id="attention"`) {
+		t.Error("an empty page asks for attention")
+	}
+}
+
+func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
+	run := slotFixRun()
+	waiting := fullWaitingRun()
+	snap := groupedSnapshot(slotAt(30), []store.RunSummary{run, waiting})
+	for mode, page := range slotPages(t, 1, snap) {
+		card := slotArticle(t, dashboardSection(t, page, "active"), 1)
+		requireAll(t, mode+" slot row", card,
+			`<a class="mono row-task" href="#task=cycle-7" data-task-link="row:slot:1:cycle-7">#7</a>`,
+			`<span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">30m0s</span></span>`)
+		merge := dashboardSection(t, page, "waiting")
+		requireAll(t, mode+" waiting row", merge, `data-task-link="row:waiting:cycle-archive-w"`,
+			`<p class="row-pr"><a class="mono" href="`+fullWaitingPR+`">PR #43</a></p>`, `data-since="2026-12-18T09:07:00Z">23m0s</span>`)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<dt>Issue</dt><dd><a href="https://github.com/o/r/issues/7">`, `<dt>Slot</dt><dd>1</dd>`)
+		if strings.Contains(taskPage(t, page, "cycle-archive-w"), "<dt>Slot</dt>") {
+			t.Errorf("%s: a waiting PR occupies no slot", mode)
+		}
+		origins := map[string]bool{}
+		for _, m := range regexp.MustCompile(` data-(?:task|page)-link="([^"]+)"`).FindAllStringSubmatch(page, -1) {
+			if origins[m[1]] {
+				t.Errorf("%s: link origin %q is not unique", mode, m[1])
+			}
+			origins[m[1]] = true
+		}
+	}
+	css := pageAsset(t, "dashboard.css")
+	requireAll(t, "dashboard.css", css, ".slots-free,.row-task,.row-elapsed,.row-pr{display:none}")
+	narrow := between(t, css, "@media (max-width:700px){\n[data-page=\"now\"]", "\n}\n")
+	requireAll(t, "narrow rules", narrow,
+		`[data-page="now"] .slot.is-free,.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child{display:none}`,
+		".row-task{display:inline;", ".row-elapsed{display:inline;", ".row-pr{display:block;", ".slots-free{display:block;")
+}
+
+func TestFreeSlotLine(t *testing.T) {
+	for want, cards := range map[string][]slotView{
+		"":           {{Slot: 1, State: "running"}},
+		"Slot 2":     {{Slot: 1, State: "waiting"}, {Slot: 2, State: slotFree}},
+		"Slots 1, 2": {{Slot: 1, State: slotFree}, {Slot: 2, State: slotFree}},
+	} {
+		if got := freeSlots(cards); got != want {
+			t.Errorf("freeSlots = %q, want %q", got, want)
+		}
+	}
+}
+
+func todaySnapshot(at time.Time, steps, measured int) *store.Snapshot {
+	run := usageRun("today", "cycle-today")
+	run.StartedAt = at
+	for i := 0; i < steps; i++ {
+		finished := at
+		step := store.Step{Provider: "claude", Role: "coder", FinishedAt: &finished, DurationMS: 218_000}
+		if i < measured {
+			step.CostUSD, step.InputTokens, step.OutputTokens = ptr(0.40583), ptr[int64](200_833), ptr[int64](15_500)
+		}
+		run.Steps = append(run.Steps, step)
+	}
+	return &store.Snapshot{GeneratedAt: t0, Aggregates: store.Aggregate([]store.RunSummary{run})}
+}
+
+func TestTodayShowsPartlyMeasuredDay(t *testing.T) {
+	for mode, page := range shellPages(t, "o/r", todaySnapshot(t0, 18, 12), nil) {
+		today := dashboardSection(t, page, "today")
+		requireAll(t, mode+" today", today,
+			`<span class="mono today-day" data-day="2026-12-18">2026-12-18 UTC</span>`,
+			`<a class="block-link" href="#view=usage" data-page-link="today-usage">Usage details`,
+			`<span class="label">Runs</span><span class="stat-value">1</span>`,
+			`<span data-outcome="failed" data-count="1"><span class="is-failed" aria-hidden="true">✕</span> 1 <span class="today-word">failed</span></span>`,
+			`<span data-outcome="succeeded" data-count="0">`, `<span data-outcome="escalated" data-count="0">`, `<span data-outcome="interrupted" data-count="0">`,
+			metricTile("Cost (USD)", "$4.87", "", "partial, measured on 12 of 18 steps", "stat-sub partial"),
+			`<span class="stat-value">2.41M <span class="stat-unit">in</span></span><span class="mono today-output"><span>186K</span> <span class="stat-unit">out</span></span><span class="stat-sub partial">partial, measured on 12 of 18 steps</span>`,
+			metricTile("Average step", "3m38s", "", "18 steps", "stat-sub"),
+		)
+		if strings.Contains(today, `data-outcome="running"`) || strings.Contains(today, "no data yet") {
+			t.Errorf("%s: today shows an absent outcome or the label for uncollected data: %s", mode, today)
+		}
+	}
+}
+
+func TestTodayUsesTheUTCDayOfTheSnapshot(t *testing.T) {
+	yesterday := time.Date(2026, 12, 17, 23, 59, 59, 0, time.UTC)
+	midnight := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+	for at, runs := range map[time.Time]string{yesterday: "0", midnight: "1"} {
+		snap := todaySnapshot(at, 1, 1)
+		snap.GeneratedAt = midnight.In(time.FixedZone("west", -8*3600))
+		today := dashboardSection(t, render(t, Input{Snapshot: snap}), "today")
+		requireAll(t, "UTC boundary", today, "2026-12-18 UTC", `<span class="label">Runs</span><span class="stat-value">`+runs+`</span>`)
+	}
+	unknown := dashboardSection(t, render(t, Input{}), "today")
+	requireAll(t, "no snapshot", unknown, `<span class="unknown">unknown UTC day</span>`)
+}
+
+func TestTodayWithoutWorkOrMeasurements(t *testing.T) {
+	empty := dashboardSection(t, render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0}}), "today")
+	requireAll(t, "day without work", empty, `<span class="stat-value">0</span>`,
+		metricTile("Cost (USD)", "no data", "nodata", "0 steps", "stat-sub"),
+		`<span class="label">Tokens in / out</span><span class="stat-value nodata">no data</span><span class="stat-sub">0 steps</span>`,
+		metricTile("Average step", "no data", "nodata", "0 steps", "stat-sub"))
+	unmeasured := dashboardSection(t, render(t, Input{Snapshot: todaySnapshot(t0, 2, 0)}), "today")
+	requireAll(t, "unmeasured day", unmeasured, metricTile("Cost (USD)", "unknown", "unknown", "measured on 0 of 2 steps", "stat-sub"),
+		`<span class="stat-value unknown">unknown <span class="stat-unit">in</span></span><span class="mono today-output"><span class="unknown">unknown</span>`)
+	for name, today := range map[string]string{"empty": empty, "unmeasured": unmeasured} {
+		if strings.Contains(today, "$0") || strings.Contains(today, "no data yet") {
+			t.Errorf("%s: measured metrics read as zero or uncollected: %s", name, today)
+		}
+	}
+}
+
+func TestTodayShowsRunningRunsAndSeparateTokenCoverage(t *testing.T) {
+	snap := todaySnapshot(t0, 1, 1)
+	snap.Aggregates.ByDay[0].Runs = store.RunCounts{Total: 3, Running: 2, Other: 1}
+	snap.Aggregates.ByDay[0].Usage.OutputTokens = store.Metric[int64]{Eligible: 1}
+	today := dashboardSection(t, render(t, Input{Snapshot: snap}), "today")
+	requireAll(t, "running runs", today,
+		`<span data-outcome="running" data-count="2"><span class="is-running" aria-hidden="true">●</span> 2 <span class="today-word">running</span></span>`,
+		`<span data-outcome="unknown" data-count="1">`, "measured on 1 of 1 step</span>", "measured on 0 of 1 step</span>")
+}
+
+func TestLiveTimersKeepClockTimesReadable(t *testing.T) {
+	requireAll(t, "localize.js", pageAsset(t, "localize.js"),
+		`reference=t.getAttribute("data-clock");`, "t.textContent=clockText(d,new Date(reference));",
+		"if(date.toDateString()===reference.toDateString()){return date.toLocaleTimeString([],time);}")
+	requireAll(t, "live.js", pageAsset(t, "live.js"), `document.querySelectorAll("[data-deadline]")`, `cs[i].textContent="in "+`)
+	if !strings.Contains(pageAsset(t, "dashboard.css"), `.ticker:not(:empty)::before{content:" · "}`) {
+		t.Error("the countdown must read as a continuation of the absolute time")
+	}
+}

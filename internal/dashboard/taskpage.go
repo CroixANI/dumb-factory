@@ -104,6 +104,7 @@ type taskPageView struct {
 	Started      timeView
 	Elapsed      string
 	ElapsedOpen  bool
+	Slot         int
 	Rail         railView
 	Steps        store.StepCounts
 	PassLabel    string

@@ -25,7 +25,7 @@ func longHistory(n int) *store.Snapshot {
 func TestSectionsShareOneDocument(t *testing.T) {
 	_, pages := fullPages(t)
 	contents := map[string][]string{
-		"now":     {"providers", "active", "waiting"},
+		"now":     {"attention", "active", "waiting", "limits", "today"},
 		"history": {"tasks", "history", "releases"},
 		"usage":   {"summary", "task-usage", "usage"},
 	}

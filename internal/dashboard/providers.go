@@ -36,6 +36,8 @@ type providerEntry struct {
 	ResetAt     time.Time
 	Slots       []int
 	Cycles      []string
+
+	WaitingSlots []int
 }
 
 func (e providerEntry) waiting() bool {
@@ -71,7 +73,7 @@ func providerEntries(in Input) []providerEntry {
 		if e.waiting() {
 			e.ReasonCode = store.PauseReasonCode(p.Reason)
 			e.NextAttempt = p.NextAttempt
-			_, e.Cycles = store.PausedWork(active, p.Slots, p.Runs)
+			e.WaitingSlots, e.Cycles = store.PausedWork(active, p.Slots, p.Runs)
 		}
 		out = append(out, e)
 	}
@@ -90,6 +92,8 @@ func providerEntries(in Input) []providerEntry {
 			ResetAt:     deref(a.ResetAt),
 			Slots:       append([]int{}, a.Slots...),
 			Cycles:      append([]string{}, a.Cycles...),
+
+			WaitingSlots: slices.Clone(a.Slots),
 		})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Provider < out[j].Provider })

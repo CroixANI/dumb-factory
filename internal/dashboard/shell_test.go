@@ -177,7 +177,7 @@ func TestShellUsesOneTemplatePerBlock(t *testing.T) {
 	for _, name := range []string{
 		"header", "mode", "connection", "blocks", "footer",
 		"snapshot", "sections", "now-page", "history-page", "usage-page", "task-pages",
-		"distribution", "history", "releases", "providers", "slots", "waiting", "summary", "open-tasks", "task-usage", "usage",
+		"distribution", "history", "releases", "attention", "slots", "waiting", "limits", "today", "summary", "open-tasks", "task-usage", "usage",
 	} {
 		if pageTemplate.Lookup(name) == nil {
 			t.Errorf("missing block template %q", name)
@@ -191,7 +191,7 @@ func TestShellBlockOrder(t *testing.T) {
 	for mode, page := range pages {
 		order := []string{
 			`<header class="fp-header">`, `<nav class="seg sections" id="sections"`, "</header>", `<main id="view" class="blocks">`,
-			`id="page-now"`, `<section id="providers">`, `<section id="active">`, `<section id="waiting">`,
+			`id="page-now"`, `<section id="attention"`, `<section id="active"`, `<section id="waiting"`, `<section id="limits"`, `<section id="today"`,
 			`id="page-history"`, `id="task-counts"`, `aria-label="History view"`, `<section id="tasks">`, `<section id="history">`, `<section id="releases"`,
 			`id="page-usage"`, `<section id="summary">`, `<section id="task-usage">`, `<section id="usage">`,
 			`<section id="task-view"`, `<footer class="fp-footer" id="footer">`, `id="snapshot"`, "</main>",
@@ -210,11 +210,11 @@ func TestShellBlockOrder(t *testing.T) {
 			}
 			last = i
 		}
-		if n := strings.Count(dashboardSection(t, page, "providers"), `class="pause"`); n != 1 {
-			t.Errorf("%s: pause notices = %d, want 1", mode, n)
+		if n := pausedRows(dashboardSection(t, page, "limits")); n != 1 {
+			t.Errorf("%s: paused rows = %d, want 1", mode, n)
 		}
 	}
-	for _, id := range []string{"summary", "tasks", "history", "task-usage", "usage"} {
+	for _, id := range []string{"today", "summary", "tasks", "history", "task-usage", "usage"} {
 		if dashboardSection(t, pages["offline"], id) != dashboardSection(t, pages["live"], id) {
 			t.Errorf("block %s differs between live and offline views", id)
 		}

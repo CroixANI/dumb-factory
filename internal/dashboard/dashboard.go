@@ -36,6 +36,7 @@ type Input struct {
 	Snapshot     *store.Snapshot
 	Providers    []ProviderPause
 	HistoryLimit int
+	live         bool
 }
 
 func Render(w io.Writer, in Input) error {
@@ -165,9 +166,7 @@ type page struct {
 	Outcomes    distributionView
 	Usage       []usageTab
 	TaskPages   []taskPageView
-	Paused      []pauseView
-	Recovered   []pauseView
-	Unknown     []pauseView
+	Now         nowView
 	UpdatedAt   timeView
 	Health      store.TelemetryHealth
 	Live        bool
@@ -185,7 +184,9 @@ func buildPage(in Input) page {
 	if limit <= 0 {
 		limit = DefaultHistoryLimit
 	}
+	entries := providerEntries(in)
 	p := page{
+		Live:        in.live,
 		Favicon:     faviconURL,
 		Repository:  in.Repository,
 		GeneratedAt: newTime(snap.GeneratedAt),
@@ -198,7 +199,7 @@ func buildPage(in Input) page {
 		Total:       newUsage("all steps", snap.Aggregates.Usage),
 		Health:      snap.Health,
 		Usage:       newUsageTabs(snap.Aggregates),
-		SlotCards:   newSlots(snap, in.Slots),
+		SlotCards:   newSlots(withLivePauses(snap, entries), in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
 		TaskPages:   newTaskPages(snap.Tasks, limit),
 	}
@@ -209,16 +210,8 @@ func buildPage(in Input) page {
 	}
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
-	for _, e := range providerEntries(in) {
-		switch {
-		case e.waiting():
-			p.Paused = append(p.Paused, newPause(e))
-		case e.Status == store.ProviderUnknown:
-			p.Unknown = append(p.Unknown, newPause(e))
-		default:
-			p.Recovered = append(p.Recovered, newPause(e))
-		}
-	}
+	p.Now = newNow(snap, p.SlotCards, entries, in.live)
+	addTaskSlots(p.TaskPages, p.SlotCards)
 	return p
 }
 
