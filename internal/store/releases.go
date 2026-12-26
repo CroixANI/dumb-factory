@@ -149,6 +149,7 @@ func (s *Store) ReadReleases() (*ReleaseObservation, error) {
 	escalations, escalationsLimited := normalizeEscalations(o.Escalations)
 	o.Escalations = escalations
 	o.Coverage.Escalations = mergeCoverage(SourceCoverage{}, limitedCoverage(o.Coverage.Escalations, escalationsLimited))
+	o.Coverage.Milestones = o.milestoneCoverage()
 	o.Coverage.PullRequests = mergeCoverage(SourceCoverage{}, o.pullRequestCoverage(o.Coverage.PullRequests, limited))
 	o.Coverage.ExpiredAttempts = max(o.Coverage.ExpiredAttempts, 0)
 	o.Coverage.HistoryStart = historyStart(o.Attempts)
@@ -194,6 +195,7 @@ func mergeReleaseObservation(prev *ReleaseObservation, next ReleaseObservation) 
 	}
 	pullRequestsLimited := mergeMilestones(prev, next, &out)
 	mergeEscalations(prev, next, &out)
+	out.Coverage.Milestones = out.milestoneCoverage()
 	out.Coverage.PullRequests = mergeCoverage(prev.Coverage.PullRequests, out.pullRequestCoverage(next.Coverage.PullRequests, pullRequestsLimited))
 	return out
 }

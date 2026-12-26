@@ -241,8 +241,8 @@ An escalation SHALL end when the release is published, which wins over everythin
 ### Requirement: Escalation reason and count
 The `escalation_reason` of an escalated version SHALL be a short fixed sentence of the factory, never raw GitHub or harness text, and SHALL be absent in other states. `releases.counts.escalated` SHALL be `null` until archive PR holds were checked completely once, and then a number, 0 when no version is escalated. A failed read SHALL keep the last known holds and count.
 
-#### Scenario: Open pull requests never read
-- **WHEN** release data is available and the open pull requests were never read completely
+#### Scenario: Archive PR holds never checked
+- **WHEN** release data is available and archive PR holds were never checked completely
 - **THEN** `releases.counts.escalated` is `null` and the page reads `no data yet`
 
 #### Scenario: Nothing escalated

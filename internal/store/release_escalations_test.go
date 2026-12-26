@@ -292,6 +292,37 @@ func TestStallReportsItsUnreadPullRequests(t *testing.T) {
 	}
 }
 
+func TestStallOfAnUnlistedMilestoneMakesItsCoveragePartial(t *testing.T) {
+	const title = "release/0.0.2"
+	prev := mergeReleaseObservation(nil, holdObservation(10, nil, openMilestone(4, "release/0.0.1")))
+	complete := prev.Coverage.Milestones
+	partial := complete
+	partial.State, partial.Reason = CoveragePartial, CoverageReasonIncomplete
+	recorded := stalled(t, &prev, stall(5, title, 15))
+	st := &Store{dir: t.TempDir()}
+	if err := st.WriteReleases(recorded); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := st.ReadReleases()
+	if err != nil {
+		t.Fatal(err)
+	}
+	older := mergeReleaseObservation(&recorded, holdObservation(14, nil, openMilestone(4, "release/0.0.1")))
+	for stage, o := range map[string]ReleaseObservation{"stall": recorded, "restart": *restored, "older listing": older} {
+		if len(o.Escalations) != 1 || o.Coverage.Milestones.State != CoveragePartial ||
+			o.Coverage.Milestones.Reason != CoverageReasonIncomplete || o.Coverage.PullRequests.State != CoveragePartial {
+			t.Errorf("%s: escalations = %+v, coverage = %+v", stage, o.Escalations, o.Coverage)
+		}
+	}
+	if !reflect.DeepEqual(recorded.Coverage.Milestones, partial) {
+		t.Errorf("coverage after the stall = %+v, want %+v", recorded.Coverage.Milestones, partial)
+	}
+	listed := mergeReleaseObservation(&recorded, holdObservation(20, nil, openMilestone(5, title)))
+	if len(listed.Escalations) != 1 || listed.Coverage.Milestones.State != CoverageComplete {
+		t.Errorf("after the next listing: escalations = %+v, coverage = %+v", listed.Escalations, listed.Coverage)
+	}
+}
+
 func TestStallUpdatesChangeOnlyStalls(t *testing.T) {
 	const title = "release/0.0.2"
 	o := holdObservation(10, []ReleaseEscalation{hold(5, title, 10)}, openMilestone(5, title), openMilestone(6, "release/0.0.3"))

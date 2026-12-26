@@ -61,6 +61,20 @@ func (o ReleaseObservation) escalationsByTag() map[string][]ReleaseEscalation {
 	return byTag
 }
 
+func (o ReleaseObservation) milestoneCoverage() SourceCoverage {
+	c := o.Coverage.Milestones
+	if c.State != CoverageComplete {
+		return c
+	}
+	for _, e := range o.Escalations {
+		if !slices.ContainsFunc(o.Milestones, func(m MilestoneRecord) bool { return m.Number == e.MilestoneNumber }) {
+			c.State, c.Reason = CoveragePartial, CoverageReasonIncomplete
+			break
+		}
+	}
+	return c
+}
+
 func mergeEscalations(prev *ReleaseObservation, next ReleaseObservation, out *ReleaseObservation) {
 	read := next.Coverage.Escalations
 	holds, _ := escalationsWithReason(prev.Escalations, EscalationArchiveHeld)
@@ -131,6 +145,7 @@ func applyStallUpdate(prev *ReleaseObservation, u stallUpdate) (ReleaseObservati
 		stalls, _ = escalationsWithReason(append(stalls, added...), EscalationMilestoneStalled)
 	}
 	out.Escalations = append(holds, stalls...)
+	out.Coverage.Milestones = out.milestoneCoverage()
 	out.Coverage.PullRequests = out.pullRequestCoverage(out.Coverage.PullRequests, false)
 	return out, true
 }
