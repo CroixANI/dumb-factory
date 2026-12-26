@@ -23,7 +23,7 @@ const (
 	automationStoppedLabel = "automation-stopped"
 )
 
-func automationHeld(pr interface{ HasLabel(string) bool }) bool {
+func AutomationHeld(pr interface{ HasLabel(string) bool }) bool {
 	return pr.HasLabel(needsHumanReviewLabel) || pr.HasLabel(automationStoppedLabel)
 }
 

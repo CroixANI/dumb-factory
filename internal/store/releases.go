@@ -85,6 +85,7 @@ type ReleaseCoverage struct {
 	Attempts        SourceCoverage `json:"attempts"`
 	Milestones      SourceCoverage `json:"milestones"`
 	PullRequests    SourceCoverage `json:"pull_requests"`
+	Escalations     SourceCoverage `json:"escalations"`
 	HistoryStart    *time.Time     `json:"history_start,omitempty"`
 	ExpiredAttempts int            `json:"expired_attempts,omitempty"`
 }
@@ -96,6 +97,7 @@ type ReleaseObservation struct {
 	Releases      []ReleaseRecord      `json:"releases"`
 	Attempts      []PublicationAttempt `json:"attempts"`
 	Milestones    []MilestoneRecord    `json:"milestones"`
+	Escalations   []ReleaseEscalation  `json:"escalations"`
 	Coverage      ReleaseCoverage      `json:"coverage"`
 }
 
@@ -144,6 +146,9 @@ func (s *Store) ReadReleases() (*ReleaseObservation, error) {
 		o.Coverage.Milestones.State, o.Coverage.Milestones.Reason = CoveragePartial, gap
 	}
 	o.Coverage.Milestones = mergeCoverage(SourceCoverage{}, o.Coverage.Milestones)
+	escalations, escalationsLimited := normalizeEscalations(o.Escalations)
+	o.Escalations = escalations
+	o.Coverage.Escalations = mergeCoverage(SourceCoverage{}, limitedCoverage(o.Coverage.Escalations, escalationsLimited))
 	o.Coverage.PullRequests = mergeCoverage(SourceCoverage{}, o.pullRequestCoverage(o.Coverage.PullRequests, limited))
 	o.Coverage.ExpiredAttempts = max(o.Coverage.ExpiredAttempts, 0)
 	o.Coverage.HistoryStart = historyStart(o.Attempts)
@@ -187,7 +192,9 @@ func mergeReleaseObservation(prev *ReleaseObservation, next ReleaseObservation) 
 	case out.Coverage.Attempts.State == CoverageComplete && retentionGap(out):
 		out.Coverage.Attempts.State, out.Coverage.Attempts.Reason = CoveragePartial, CoverageReasonRetention
 	}
-	mergeMilestones(prev, next, &out)
+	pullRequestsLimited := mergeMilestones(prev, next, &out)
+	mergeEscalations(prev, next, &out)
+	out.Coverage.PullRequests = mergeCoverage(prev.Coverage.PullRequests, out.pullRequestCoverage(next.Coverage.PullRequests, pullRequestsLimited))
 	return out
 }
 
@@ -375,10 +382,18 @@ func cloneReleaseObservation(o ReleaseObservation) ReleaseObservation {
 		}
 		o.Milestones = milestones
 	}
+	if o.Escalations != nil {
+		escalations := make([]ReleaseEscalation, len(o.Escalations))
+		for i, e := range o.Escalations {
+			escalations[i] = cloneReleaseEscalation(e)
+		}
+		o.Escalations = escalations
+	}
 	o.Coverage.Releases = cloneSourceCoverage(o.Coverage.Releases)
 	o.Coverage.Attempts = cloneSourceCoverage(o.Coverage.Attempts)
 	o.Coverage.Milestones = cloneSourceCoverage(o.Coverage.Milestones)
 	o.Coverage.PullRequests = cloneSourceCoverage(o.Coverage.PullRequests)
+	o.Coverage.Escalations = cloneSourceCoverage(o.Coverage.Escalations)
 	o.Coverage.HistoryStart = utcPtr(o.Coverage.HistoryStart)
 	return o
 }

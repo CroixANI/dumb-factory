@@ -204,6 +204,69 @@ The background collector SHALL read milestones with read-only `gh` REST calls at
 - **WHEN** the listing of milestones fails after a complete read
 - **THEN** the last complete data stays and `coverage` reports the failure
 
+### Requirement: Escalated release version
+A release version that is not published SHALL be `escalated` while it has a hold or a stall. A hold is an open archive pull request `spec/archive-milestone-N` of its milestone, from the same repository into main, with the label `automation-stopped` or `needs-human-review`. A stall starts when the factory has failed to complete the milestone 5 times in a row. Retries SHALL continue. Labels on task pull requests SHALL NOT escalate a release.
+
+#### Scenario: Held archive pull request
+- **WHEN** the open archive pull request of a milestone gets the label `needs-human-review`
+- **THEN** the version of that milestone is `escalated`
+
+#### Scenario: Stalled milestone
+- **WHEN** the factory fails to complete a milestone for the fifth time in a row
+- **THEN** its version is `escalated` and the factory keeps retrying
+
+#### Scenario: No tag yet
+- **WHEN** a milestone is escalated before a tag, a release or a workflow run exists
+- **THEN** the version takes its name from the milestone title
+
+#### Scenario: Failed publication
+- **WHEN** a publication attempt fails and no hold or stall follows it
+- **THEN** the version is `failed` and not `escalated`
+
+### Requirement: End of a release escalation
+An escalation SHALL end when the release is published, which wins over everything, when the milestone is closed, also by hand, or when a new publication attempt starts, after which the version SHALL follow that attempt. A hold SHALL also end when the label is removed or the archive pull request is merged or closed. A stall SHALL otherwise stay, even if a later retry gets further.
+
+#### Scenario: Label removed
+- **WHEN** the hold label is removed from the archive pull request and the version has no stall
+- **THEN** the version is no longer `escalated`
+
+#### Scenario: Retry gets further
+- **WHEN** a stalled milestone's later retry publishes its archive pull request but does not close the milestone
+- **THEN** the version stays `escalated`
+
+#### Scenario: New attempt
+- **WHEN** a new publication attempt starts for an escalated version
+- **THEN** the version is `in_progress`
+
+### Requirement: Escalation reason and count
+The `escalation_reason` of an escalated version SHALL be a short fixed sentence of the factory, never raw GitHub or harness text, and SHALL be absent in other states. `releases.counts.escalated` SHALL be `null` until the open pull requests were read completely once, and then a number, 0 when no version is escalated. A failed read SHALL keep the last known holds and count.
+
+#### Scenario: Open pull requests never read
+- **WHEN** release data is available and the open pull requests were never read completely
+- **THEN** `releases.counts.escalated` is `null` and the page reads `no data yet`
+
+#### Scenario: Nothing escalated
+- **WHEN** the open pull requests were read completely and no version is escalated
+- **THEN** `releases.counts.escalated` is 0 and the page shows it without the label
+
+#### Scenario: Failed read
+- **WHEN** a later read of the open pull requests fails
+- **THEN** the known holds and the count stay and `coverage` reports the failure
+
+### Requirement: Release escalation collection
+The publication collector SHALL list the open pull requests only while a release milestone is open, one request per 100 pull requests. Stalls SHALL come from the lifecycle reconciler without a request. With `auto_close_milestone` off or in a `--once` run no stall SHALL occur, and holds SHALL still be read.
+
+#### Scenario: No open release milestone
+- **WHEN** no release milestone is open
+- **THEN** the open pull requests are not listed
+
+### Requirement: Stored release escalations
+`releases.json` SHALL keep each escalation with its milestone, title, reason code and time, and files without these fields SHALL still load. The count of consecutive failures SHALL stay in memory and start again after a restart. The release `coverage` SHALL report `escalations` with state, reason, check time and last complete time.
+
+#### Scenario: Restart
+- **WHEN** the factory restarts while a version is stalled
+- **THEN** the version is still `escalated`
+
 ### Requirement: Uncollected data in the status API
 The snapshot and the status API SHALL define fields for provider limit windows, paused model groups, escalated releases, release milestones and pull requests, and usage of the last seven days. While a value is not collected or not known, the status API SHALL report `null`, an absent field or an empty list for it and never a zero. Records and state files written before these fields existed SHALL stay readable.
 
@@ -211,16 +274,12 @@ The snapshot and the status API SHALL define fields for provider limit windows, 
 - **WHEN** no provider limit has been collected
 - **THEN** `provider_limits` is an empty list
 
-#### Scenario: Escalations not collected
-- **WHEN** release data is available and the factory does not collect escalations
-- **THEN** `releases.counts.escalated` is `null`
-
 #### Scenario: Older state file
 - **WHEN** the factory reads a `state.json` without paused model groups
 - **THEN** it accepts the file and treats each pause as covering the whole provider
 
 ### Requirement: Uncollected data on the page
-The page SHALL draw a value that the factory does not collect yet, and a release milestone or pull request list without a value, as zero with the visible label `no data yet`. This exception SHALL apply only to provider limit windows, escalated releases, release milestones and pull requests, and their derived values. Metrics that the factory measures SHALL keep distinguishing unknown values from measured zeros.
+The page SHALL draw a value that the factory does not collect yet, and a release milestone, pull request list or escalated count without a value, as zero with the visible label `no data yet`. This exception SHALL apply only to provider limit windows, escalated releases, release milestones and pull requests, and their derived values. Metrics that the factory measures SHALL keep distinguishing unknown values from measured zeros.
 
 #### Scenario: Limits never read
 - **WHEN** no provider limit has been collected
@@ -308,7 +367,7 @@ The live dashboard and the offline report SHALL use the Factory Panel design sys
 - **THEN** Now shows needs attention first, then slots, the waiting PR, provider limits with the pause and Today, while task history, release outcomes and usage appear in their own sections
 
 ### Requirement: Readable states on every screen
-Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except that a finished or open task row in History SHALL show the coverage of a completely measured cost only in a tooltip and in the expanded row. Task rows in History SHALL show a short start time and SHALL offer the full time in a tooltip. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Values that the factory does not collect yet, and a release milestone or pull request list without a value, SHALL carry the visible label `no data yet`. Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except that a finished or open task row in History SHALL show the coverage of a completely measured cost only in a tooltip and in the expanded row. Task rows in History SHALL show a short start time and SHALL offer the full time in a tooltip. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Values that the factory does not collect yet, and a release milestone, pull request list or escalated count without a value, SHALL carry the visible label `no data yet`. Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
 
 #### Scenario: Missing usage data
 - **WHEN** a task has no reported cost

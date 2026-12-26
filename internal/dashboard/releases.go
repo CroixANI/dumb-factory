@@ -217,6 +217,9 @@ type releaseVersionView struct {
 	FailedAttempts int
 	Attempts       []publicationView
 	Facts          releaseFactsView
+
+	ReleaseRead  bool
+	AttemptsRead bool
 }
 
 type releasePRView struct {
@@ -322,7 +325,11 @@ func releaseLabel(state string) string {
 	return "unresolved"
 }
 
-func newReleaseVersion(r store.ReleaseVersion) releaseVersionView {
+func sourceRead(c store.SourceCoverage) bool {
+	return c.CompleteAt != nil || c.State == store.CoverageComplete || c.State == store.CoveragePartial
+}
+
+func newReleaseVersion(r store.ReleaseVersion, c store.ReleaseCoverage) releaseVersionView {
 	v := releaseVersionView{
 		Key:            "release:" + r.Tag,
 		Tag:            r.Tag,
@@ -333,6 +340,8 @@ func newReleaseVersion(r store.ReleaseVersion) releaseVersionView {
 		FailedAttempts: r.FailedAttempts,
 		Attempts:       newPublications(r.Attempts),
 		Facts:          newReleaseFacts(r),
+		ReleaseRead:    r.Release != nil || sourceRead(c.Releases),
+		AttemptsRead:   len(r.Attempts) > 0 || sourceRead(c.Attempts),
 	}
 	if v.State == "" {
 		v.State = store.ReleaseStateUnknown
@@ -462,7 +471,7 @@ func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 		v.Stats = releaseStats(o.Counts)
 	}
 	for _, r := range limited(o.Versions, limit) {
-		v.Versions = append(v.Versions, newReleaseVersion(r))
+		v.Versions = append(v.Versions, newReleaseVersion(r, o.Coverage))
 	}
 	v.Unassigned = newPublications(limited(o.Unassigned, limit))
 	return v

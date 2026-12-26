@@ -166,7 +166,7 @@ func sameReleaseOutcomes(a, b *ReleaseOutcomes) bool {
 
 func withoutPollTimes(o ReleaseOutcomes) ReleaseOutcomes {
 	o.ObservedAt = time.Time{}
-	for _, c := range []*SourceCoverage{&o.Coverage.Releases, &o.Coverage.Attempts, &o.Coverage.Milestones, &o.Coverage.PullRequests} {
+	for _, c := range []*SourceCoverage{&o.Coverage.Releases, &o.Coverage.Attempts, &o.Coverage.Milestones, &o.Coverage.PullRequests, &o.Coverage.Escalations} {
 		c.CheckedAt, c.CompleteAt = nil, nil
 	}
 	return o

@@ -120,6 +120,18 @@ func (t *Telemetry) begin(blueprint string, r store.RunSummary) *runTrace {
 	return tr
 }
 
+func (t *Telemetry) MilestoneStalled(ms github.MilestoneInfo, at time.Time) {
+	if t != nil {
+		t.w.RecordMilestoneStall(ms.Number, ms.Title, at)
+	}
+}
+
+func (t *Telemetry) MilestoneClosed(ms github.MilestoneInfo) {
+	if t != nil {
+		t.w.ClearMilestoneStall(ms.Number)
+	}
+}
+
 func (t *Telemetry) beginIssue(slot int, issue *github.Issue) *runTrace {
 	if t == nil || issue == nil {
 		return nil

@@ -10,7 +10,7 @@ Both views render one self-contained document from one snapshot. The live page p
 
 **Goals:** show current state first on every screen size. Keep every fact and control the dashboard has today. Fix the format of the missing data, so collection can be built without changing the page. Keep the offline report complete in one file.
 
-**Non-Goals:** collecting provider limits, paused groups, escalations or the seven-day breakdown. The two pull requests of this change collect no release details either; a later one adds release milestones and pull requests. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
+**Non-Goals:** collecting provider limits, paused groups or the seven-day breakdown. The two pull requests of this change collect no release details either; later ones add release milestones, pull requests and escalations. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
 
 ## Decisions
 
@@ -46,23 +46,23 @@ One `<nav id="sections">` in the header holds three links. Below the existing 70
 
 The maintainer asked to see the complete layout before collection exists. A block that disappears without data cannot be reviewed or tested on a real screen, so the page draws the new fields as zeros. A bare zero would claim a measurement: `0%` used reads as a free quota. Each such value therefore carries the visible words `no data yet`, and it never triggers needs attention, a warning colour or a projection.
 
-The exception covers only the fields listed under Data contract. Release milestones and pull requests are collected now, and keep the label while a version has no value for them. Cost, tokens, durations and counts that the factory measures keep their rules: `unknown` when no step reports a value, `no data` without steps, coverage next to partial sums.
+The exception covers only the fields listed under Data contract. Release milestones, pull requests and escalations are collected now. They keep the label while a version has no milestone or pull request list, and while the escalated count is not known. Cost, tokens, durations and counts that the factory measures keep their rules: `unknown` when no step reports a value, `no data` without steps, coverage next to partial sums.
 
 The zeros exist only in the rendered page. `/api/status` and the snapshot carry `null`, an absent field or an empty list, so an API client never receives an invented value, and the page can always tell a collected zero from a missing one. When collection fills a field, its label disappears without a page change.
 
 ### Data contract
 
-The types live next to the existing store models. The first two pull requests add no writer input, parser or CLI call. A later pull request collects release milestones and pull requests, described below.
+The types live next to the existing store models. The first two pull requests add no writer input, parser or CLI call. Later pull requests collect release milestones, pull requests and escalations, described below.
 
 | Need | Field | Without data |
 | --- | --- | --- |
 | Limit windows per provider or model group | `provider_limits[]` | `[]` |
 | Model group of a pause | `groups` on `providers[]`, `availability[]` and the providers in `state.json` | absent, meaning the whole provider |
-| Escalated releases | `releases.counts.escalated`, state `escalated`, `escalation_reason` on a version | `null`, absent |
+| Escalated releases | `releases.counts.escalated`, state `escalated`, `escalation_reason` on a version | count `null` until the open pull requests were read; reason absent unless escalated |
 | Release milestone and pull requests | `milestone`, `pull_requests` on a version | `null` when not collected or not known; an empty list means the milestone holds no merged PR |
 | Usage of the last seven days | `aggregates.last_7_days` | `null` |
 
-- The new objects are optional additions, so schema versions stay the same. Snapshots and release outcomes are rebuilt in memory and never read back. `groups` reaches `state.json`, and the later collection keeps milestones in `releases.json`. Both readers ignore unknown fields, and files without the new fields still load.
+- The new objects are optional additions, so schema versions stay the same. Snapshots and release outcomes are rebuilt in memory and never read back. `groups` reaches `state.json`, and the later collection keeps milestones and escalations in `releases.json`. Both readers ignore unknown fields, and files without the new fields still load.
 - The time from the first merge to publication follows from `pull_requests[].merged_at` and the publication time. It is not stored.
 - Percentages are normalized when limits are copied into the status: a value that is not a finite, non-negative number becomes `null` and a value above 100 becomes 100. JSON cannot encode NaN, so one bad reading would otherwise stop the whole status response.
 - The page keeps showing the all-time breakdown, labelled as all recorded history, until `last_7_days` is set. The trend uses the measured `by_day` data and needs no new field.
@@ -77,6 +77,18 @@ This collection comes in a later pull request than the two that this change deli
 - A failed or partial read never yields an empty or shortened list. If a changed milestone cannot be read again, its list is `null` until a read succeeds. If the milestone listing fails, the last complete data stays.
 - `coverage` gains `milestones` and `pull_requests`, so an API client can tell an unread milestone from a missing one. They do not affect `releases.state`.
 - The time from the first merge stays derived by the page.
+
+### Release escalations
+
+The factory had no release escalation, so the maintainer defined it. A version that is not published is escalated in two cases. Its open archive pull request carries `automation-stopped` or `needs-human-review`, which is a hold. Or the factory failed to complete its milestone 5 times in a row, which is a stall. At the default `poll_interval` this is about 7.5 minutes of delays, so one transient error does not escalate a release. Retries continue.
+
+- A publication, a closed milestone or a new publication attempt ends an escalation. A hold also ends with its label or with its pull request. A stall stays until one of the three, even if a later retry gets further, so the state does not flap between retries.
+- A failed publication stays `failed`, and labels on task pull requests are ignored: neither hands a release to a human.
+- Without a tag, release or workflow run the version comes from the milestone title.
+- The reason is a fixed sentence of the factory. Raw GitHub or harness text could leak private output.
+- The publication collector lists the open pull requests, one request per 100, only while a release milestone is open. Stalls come from the lifecycle reconciler and need no request. Without `auto_close_milestone` or with `--once` no stall occurs.
+- `releases.json` keeps the escalations: milestone, title, reason code and time. The failure count stays in memory and starts again after a restart. Older files still load.
+- `counts.escalated` is `null` until the open pull requests were read completely once. A failed read keeps the last known holds. `coverage` gains `escalations`.
 
 ### Pace is projected in Go at render time
 

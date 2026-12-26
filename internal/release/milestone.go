@@ -12,6 +12,7 @@ import (
 
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/store"
 )
 
 func (m *Reconciler) closeCompletedMilestones(ctx context.Context) IdleResult {
@@ -87,7 +88,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 			logger.Info("lifecycle: milestone no longer eligible for archive; skipping", "reason", err)
 			return IdleResult{}
 		case err != nil:
-			return m.failMilestone(logger, "lifecycle: failed to refresh milestone before archive", err, ms.Number)
+			return m.failMilestone(logger, "lifecycle: failed to refresh milestone before archive", err, ms)
 		}
 
 		referenced = milestoneChangeReferences(fresh, issues)
@@ -98,7 +99,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				if errors.Is(err, context.Canceled) {
 					return IdleResult{}
 				}
-				return m.failMilestone(logger, "lifecycle: failed to resolve active OpenSpec changes", err, ms.Number)
+				return m.failMilestone(logger, "lifecycle: failed to resolve active OpenSpec changes", err, ms)
 			}
 		}
 		if pr.Number == 0 {
@@ -107,7 +108,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				return IdleResult{}
 			}
 			if err != nil {
-				return m.failMilestone(logger, "lifecycle: failed to find open archive PR", err, ms.Number)
+				return m.failMilestone(logger, "lifecycle: failed to find open archive PR", err, ms)
 			}
 		}
 		if pr.Number != 0 || len(active) > 0 {
@@ -123,7 +124,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				logger.Info("lifecycle: no active OpenSpec changes remain after quota pause; verifying before closure")
 				outcome, notNeeded = delivery.PRMerged, trace
 			default:
-				return m.failMilestone(logger, "lifecycle: OpenSpec archive failed", err, ms.Number)
+				return m.failMilestone(logger, "lifecycle: OpenSpec archive failed", err, ms)
 			}
 			switch outcome {
 			case delivery.PRMerged:
@@ -133,7 +134,7 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				return IdleResult{}
 			default:
 				return m.failMilestone(logger, "lifecycle: archive PR not merged; leaving milestone open",
-					fmt.Errorf("archive PR outcome %q", outcome), ms.Number)
+					fmt.Errorf("archive PR outcome %q", outcome), ms)
 			}
 		} else {
 			logger.Info("lifecycle: no active OpenSpec changes remain")
@@ -155,11 +156,11 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 				if ctx.Err() != nil {
 					return IdleResult{}
 				}
-				return m.failMilestone(logger, "lifecycle: failed to verify archived OpenSpec changes; leaving milestone open", err, ms.Number)
+				return m.failMilestone(logger, "lifecycle: failed to verify archived OpenSpec changes; leaving milestone open", err, ms)
 			}
 			if len(remaining) > 0 {
 				return m.failMilestone(logger, "lifecycle: OpenSpec changes remain after archive; leaving milestone open",
-					fmt.Errorf("active changes on origin/main: %s", strings.Join(remaining, ", ")), ms.Number)
+					fmt.Errorf("active changes on origin/main: %s", strings.Join(remaining, ", ")), ms)
 			}
 			if ctx.Err() != nil {
 				return IdleResult{}
@@ -189,14 +190,16 @@ func (m *Reconciler) reconcileMilestone(ctx context.Context, ms github.Milestone
 			return IdleResult{}
 		}
 		if !confirmed {
-			return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms.Number)
+			return m.failMilestone(logger, "lifecycle: failed to close milestone", err, ms)
 		}
 		logger.Info("lifecycle: close request returned an error, but GitHub confirms the milestone is closed", "err", err)
 		m.forgetMilestone(ms.Number)
+		m.tele.MilestoneClosed(ms)
 		return IdleResult{Changed: true}
 	}
 	logger.Info("lifecycle: closed completed milestone")
 	m.forgetMilestone(ms.Number)
+	m.tele.MilestoneClosed(ms)
 	return IdleResult{Changed: true}
 }
 
@@ -223,7 +226,7 @@ func (m *Reconciler) recheckFailure(ctx context.Context, logger *slog.Logger, ms
 		logger.Info("lifecycle: milestone changed before closure; leaving it open", "reason", err)
 		return IdleResult{}
 	}
-	return m.failMilestone(logger, "lifecycle: failed to refresh milestone before closure; leaving it open", err, ms.Number)
+	return m.failMilestone(logger, "lifecycle: failed to refresh milestone before closure; leaving it open", err, ms)
 }
 
 func (m *Reconciler) refreshMilestone(ctx context.Context, ms github.MilestoneInfo) (github.MilestoneInfo, []github.Issue, error) {
@@ -375,20 +378,24 @@ func unionStrings(a, b []string) []string {
 
 const maxMilestoneRetryDelay = time.Hour
 
-func (m *Reconciler) failMilestone(logger *slog.Logger, msg string, err error, number int) IdleResult {
+func (m *Reconciler) failMilestone(logger *slog.Logger, msg string, err error, ms github.MilestoneInfo) IdleResult {
 	if m.cooldowns == nil {
 		m.cooldowns = make(map[int]time.Time)
 	}
 	if m.failures == nil {
 		m.failures = make(map[int]int)
 	}
-	failures := m.failures[number]
+	failures := m.failures[ms.Number]
 	if failures < math.MaxInt {
 		failures++
 	}
-	m.failures[number] = failures
-	until := m.clock().Add(milestoneRetryDelay(m.poll, failures))
-	m.cooldowns[number] = until
+	m.failures[ms.Number] = failures
+	failedAt := m.clock()
+	until := failedAt.Add(milestoneRetryDelay(m.poll, failures))
+	m.cooldowns[ms.Number] = until
+	if failures >= store.StalledMilestoneFailures {
+		m.tele.MilestoneStalled(ms, failedAt)
+	}
 	logger.Warn(msg, "err", err, "consecutive_failures", failures, "cooldown_until", until.Format(time.RFC3339))
 	return IdleResult{Failed: true}
 }

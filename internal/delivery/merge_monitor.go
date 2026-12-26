@@ -154,7 +154,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			if snap.HeadSHA != "" && m.state.expectedHead != "" && !strings.EqualFold(snap.HeadSHA, m.state.expectedHead) {
 				logger.Info("PR head changed outside dumb-factory", "expected", m.state.expectedHead, "current", snap.HeadSHA)
 			}
-			if m.onCI != nil && m.state.externalHead == "" && m.state.isExpectedHead(snap.HeadSHA) && m.matchesLiveSource(snap) && !automationHeld(snap) && snap.DraftKnown && !snap.IsDraft {
+			if m.onCI != nil && m.state.externalHead == "" && m.state.isExpectedHead(snap.HeadSHA) && m.matchesLiveSource(snap) && !AutomationHeld(snap) && snap.DraftKnown && !snap.IsDraft {
 				action, ciErr := m.onCI(ctx, snap, m.state)
 				if ciErr != nil {
 					logger.Warn("CI recovery deferred", "err", ciErr)
@@ -172,7 +172,7 @@ func (m *mergeMonitor) run(ctx context.Context) monitorOutcome {
 			logger.Info("waiting for PR merge", "state", snap.State, "mergeable", snap.Mergeable,
 				"merge_state", snap.MergeStateStatus, "poll", wait.String())
 		case observedConflict:
-			if m.state.externalHead != "" || automationHeld(snap) {
+			if m.state.externalHead != "" || AutomationHeld(snap) {
 				if m.state.externalHead != "" && m.canEscalateExternalHead(ctx, snap) {
 					if ctx.Err() != nil {
 						return monitorCanceled

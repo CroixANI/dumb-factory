@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -85,10 +86,10 @@ func TestPublicationOutcomesReconcileRealisticHistoryByTag(t *testing.T) {
 	}
 
 	want := store.ReleaseCounts{
-		Versions: 5, Published: 3, Failed: 1, Unknown: 1, Recovered: 1,
+		Versions: 5, Published: 3, Failed: 1, Escalated: new(int), Unknown: 1, Recovered: 1,
 		Attempts: 7, FailedAttempts: 4, Unassigned: 1, Ignored: 1,
 	}
-	if got.Counts != want {
+	if !reflect.DeepEqual(got.Counts, want) {
 		t.Errorf("counts = %+v, want %+v", got.Counts, want)
 	}
 	if got.Coverage.Attempts.State != store.CoveragePartial || got.Coverage.Attempts.Reason != store.CoverageReasonRetention {

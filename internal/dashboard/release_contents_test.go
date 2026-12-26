@@ -70,6 +70,17 @@ func (c *contentsReports) now() time.Time {
 
 func (c *contentsReports) session(observations ...store.ReleaseObservation) {
 	c.t.Helper()
+	c.write(func(w *store.Writer) {
+		for _, o := range observations {
+			if !w.RecordReleases(o) {
+				c.t.Error("release observation was not accepted")
+			}
+		}
+	})
+}
+
+func (c *contentsReports) write(record func(*store.Writer)) {
+	c.t.Helper()
 	rec, err := c.st.Recover(c.now())
 	if err != nil {
 		c.t.Fatal(err)
@@ -84,11 +95,7 @@ func (c *contentsReports) session(observations ...store.ReleaseObservation) {
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	for _, o := range observations {
-		if !w.RecordReleases(o) {
-			c.t.Error("release observation was not accepted")
-		}
-	}
+	record(w)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := w.Close(ctx); err != nil {
