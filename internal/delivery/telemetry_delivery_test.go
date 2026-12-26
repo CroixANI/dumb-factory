@@ -166,7 +166,7 @@ func TestEarlyArchiveFailuresCarryPreparationCause(t *testing.T) {
 	if m := final.DeliveryMilestones[0]; m.PR != 50 || m.HeadSHA != "abc" {
 		t.Errorf("archive publication identity = %+v", m)
 	}
-	agg := store.Aggregate(runs)
+	agg := store.Aggregate(runs, time.Now())
 	if agg.Runs.Total != 27 || agg.Runs.Failed != 26 || agg.Runs.Succeeded != 1 || agg.Usage.InputTokens.Eligible != 0 {
 		t.Errorf("aggregates = %+v", agg)
 	}

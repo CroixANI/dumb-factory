@@ -186,7 +186,7 @@ func TestACPQuotaAttemptHistory(t *testing.T) {
 					}
 				}
 			}
-			u := store.Aggregate(runs).Usage
+			u := store.Aggregate(runs, time.Now()).Usage
 			want := int64(3)
 			if !once {
 				want += 7

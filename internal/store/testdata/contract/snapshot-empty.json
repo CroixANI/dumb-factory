@@ -27,5 +27,5 @@
       "pull_requests": null
     }
   ],
-  "last_7_days": null
+  "last_7_days": {"from": "2026-12-12", "to": "2026-12-18", "by_provider": [], "by_model": [], "by_role": []}
 }

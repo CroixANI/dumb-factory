@@ -226,7 +226,7 @@ func TestSummarizeTasksUsesLatestEffectiveUTCDate(t *testing.T) {
 	if !slices.Equal(sum.ByDay, want) {
 		t.Errorf("by day after midnight UTC = %+v, want %+v", sum.ByDay, want)
 	}
-	if got := Aggregate([]RunSummary{run, merged, other}).ByDay; len(got) != 1 || got[0].Day != "2026-12-24" {
+	if got := Aggregate([]RunSummary{run, merged, other}, t0).ByDay; len(got) != 1 || got[0].Day != "2026-12-24" {
 		t.Errorf("usage days = %+v, want usage on the execution date", got)
 	}
 }

@@ -72,7 +72,7 @@ func TestTaskUsageSplitsPRsAndUnattributedSpend(t *testing.T) {
 	reconcile(t, "cycle", c.Usage, closed.Usage, merged.Usage, c.Unattributed)
 
 	sum := SummarizeTasks([]CycleOutcome{c}, 0)
-	if got, want := jsonString(t, sum.Usage), jsonString(t, Aggregate(runs).Usage); got != want {
+	if got, want := jsonString(t, sum.Usage), jsonString(t, Aggregate(runs, t0).Usage); got != want {
 		t.Errorf("task usage = %s, want existing totals %s", got, want)
 	}
 	reconcile(t, "summary", sum.Usage, sum.Attributed, sum.Unattributed)
@@ -136,7 +136,7 @@ func TestTaskUsageCountsRepeatedSummaryOnce(t *testing.T) {
 	if c.Executions != 2 || c.Occurrences != 1 || prUsage(t, c, 1).Executions != 2 {
 		t.Errorf("executions = %d, occurrences = %d", c.Executions, c.Occurrences)
 	}
-	agg := Aggregate(runs)
+	agg := Aggregate(runs, t0)
 	checkMetric(t, "aggregate cost", agg.Usage.CostUSD, ptr(3.0), 2, 2)
 	if agg.Usage.Steps != 2 || findKey(t, agg.ByRole, "").Steps != 2 || agg.ByDay[0].Usage.Steps != 2 {
 		t.Errorf("aggregate counted a repeated execution: %+v", agg.Usage)

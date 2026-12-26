@@ -26,7 +26,7 @@ func measuredStep(cost float64, input, output int64) store.Step {
 }
 
 func trendSnapshot(at time.Time, runs ...store.RunSummary) *store.Snapshot {
-	return &store.Snapshot{GeneratedAt: at, Aggregates: store.Aggregate(runs)}
+	return &store.Snapshot{GeneratedAt: at, Aggregates: store.Aggregate(runs, at)}
 }
 
 func weekRuns() []store.RunSummary {
@@ -199,7 +199,7 @@ func TestTrendOfAnEmptySnapshot(t *testing.T) {
 		}
 	}
 
-	for _, in := range []Input{{}, {Snapshot: &store.Snapshot{Aggregates: store.Aggregate(weekRuns())}}} {
+	for _, in := range []Input{{}, {Snapshot: &store.Snapshot{Aggregates: store.Aggregate(weekRuns(), t0)}}} {
 		trend := dashboardSection(t, render(t, in), "trend")
 		requireAll(t, "unknown snapshot time", trend,
 			`<span class="period">last 7 days, UTC</span>`, `<p class="empty">No data: the snapshot time is unknown.</p>`)

@@ -184,7 +184,7 @@ func TestStartTelemetryReportsRecovery(t *testing.T) {
 	if len(runs) != 3 || interrupted != 1 || succeeded != 1 {
 		t.Errorf("runs = %d (interrupted %d, succeeded %d), want 3 with one retry beside one interrupted run", len(runs), interrupted, succeeded)
 	}
-	if agg := store.Aggregate(runs); agg.Runs.Total != 3 || agg.Usage.Steps != 1 {
+	if agg := store.Aggregate(runs, time.Now()); agg.Runs.Total != 3 || agg.Usage.Steps != 1 {
 		t.Errorf("rebuilt aggregates = %+v, steps %d", agg.Runs, agg.Usage.Steps)
 	}
 }

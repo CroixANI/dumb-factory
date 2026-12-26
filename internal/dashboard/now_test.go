@@ -131,7 +131,7 @@ func todaySnapshot(at time.Time, steps, measured int) *store.Snapshot {
 		}
 		run.Steps = append(run.Steps, step)
 	}
-	return &store.Snapshot{GeneratedAt: t0, Aggregates: store.Aggregate([]store.RunSummary{run})}
+	return &store.Snapshot{GeneratedAt: t0, Aggregates: store.Aggregate([]store.RunSummary{run}, t0)}
 }
 
 func TestTodayShowsPartlyMeasuredDay(t *testing.T) {

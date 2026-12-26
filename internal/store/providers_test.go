@@ -155,7 +155,7 @@ func TestHostStepsDoNotAffectMetricCoverage(t *testing.T) {
 			{Role: "waiting_merge", WorkerID: WorkerHost, DurationMS: 9000},
 		},
 	}}
-	agg := Aggregate(runs)
+	agg := Aggregate(runs, t0)
 	checkMetric(t, "cost", agg.Usage.CostUSD, ptr(1.5), 1, 1)
 	if agg.Usage.Steps != 2 || agg.Usage.DurationMS != 10000 {
 		t.Errorf("usage = %+v, want both steps counted for duration", agg.Usage)
