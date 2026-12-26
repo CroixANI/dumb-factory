@@ -248,3 +248,20 @@ func TestHistoryLinksAreTappableOnNarrowScreens(t *testing.T) {
 	requireAll(t, "narrow history rules", narrow, "{min-width:var(--target);padding:15px", ".history-pr>a,.release-link>a{display:inline-block;padding:15px",
 		".release-fact>a{display:inline-block;min-width:var(--target);padding:15px", ".history-sort{min-height:var(--target);")
 }
+
+func TestTinyScreensDropOnlySecondaryFacts(t *testing.T) {
+	hidden := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:340px){\n", "{display:none}\n}\n")
+	requireAll(t, "tiny screen rules", hidden, ".history-provider", ".history-started", `.today-outcomes>[data-count="0"]`, ".limit:not(.limit-paused) .limit-status>.cov")
+	for _, kept := range []string{".chip", ".no-data-yet", ".partial", "#attention", ".slot-wait", ".limit-next", ".limit-note", "[data-mode]", ".history-status", ".history-cost"} {
+		if strings.Contains(hidden, kept) {
+			t.Errorf("tiny screens hide %s", kept)
+		}
+	}
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		row := between(t, page, `data-key="task:cycle-h"`, "</summary>")
+		attempts := between(t, page, `data-run="h-2">`, "</details>")
+		requireAll(t, mode+" row", row, `class="history-provider`, `class="history-started`)
+		requireAll(t, mode+" expanded row", attempts, "started <time", "<td>codex")
+	}
+}

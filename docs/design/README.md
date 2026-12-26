@@ -23,7 +23,7 @@ Interactive prototype of the redesign (dark and light, six demo states) and the 
 - Data the factory does not collect yet is drawn as zero with the visible label `no data yet`, never as a measurement. The exception covers only the fields in [missing-data.md](missing-data.md). It triggers no warning colour, projection or attention line, and `/api/status` reports `null`, no field or an empty list. Measured metrics keep `unknown`, `no data` and coverage.
 - Days are UTC and the page says so where it names a day.
 - Read-only: section and task navigation, tabs, filters, sorting, pages, the trend switch, expanding rows, the theme switch and copying only.
-- Pages fit screens from 360 CSS pixels wide. Wide tables and stage rails scroll inside their own block, never the page.
+- Pages fit screens from 360 CSS pixels wide. Up to 340 pixels they also drop explanations, zero counts of Today, the age of an availability check, and the provider and start of a task row. Expanded rows and task pages keep the task facts. States, warnings, coverage and `no data yet` always stay. Wide tables and stage rails scroll inside their own block, never the page.
 - Charts draw only measured per-day data. They have no axes or external libraries, keep the exact value next to each bar and mark partial coverage.
 
 ## Theme

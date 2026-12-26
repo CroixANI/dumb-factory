@@ -191,3 +191,6 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 [data-page="usage"] .stat{flex:1 1 40%;max-width:100%}
 [data-page="usage"] .stat-value{overflow-wrap:break-word}
 }
+@media (max-width:340px){
+.fp-header>div:first-child>.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,.history-provider,.history-started,#history>.muted,.trend>.cov,#usage>.cov{display:none}
+}
