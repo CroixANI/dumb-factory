@@ -1,0 +1,56 @@
+# Proposal: dashboard sections and mobile navigation
+
+Status: proposed. Nothing here is implemented yet. Where this page differs from [README.md](README.md), the README describes the shipped dashboard.
+
+Interactive prototype: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic (artboard "App prototype — Now / History / Usage"). It switches between a desktop view and a 390 px mobile view.
+
+## Why
+
+The dashboard is one long page. On a phone, the things a developer checks most often (slots and provider limits) compete with long history and usage tables. With live updates every 5 seconds, a long page also makes it harder to keep scroll and focus stable.
+
+## Sections
+
+The page splits into three sections. They are client-side views of the same server-rendered document, like task pages today, so both views keep working offline and the live update contract stays unchanged.
+
+| Section | Contents |
+| --- | --- |
+| **Now** (default) | Needs attention (only when something does), active slots, provider limits, and a short Today summary with a link to Usage. |
+| **History** | Task outcomes and Release outcomes distribution bars at the top, then two tabs: Tasks (finished task history with the status filter) and Release outcomes (versions). |
+| **Usage** | Daily trend for cost or tokens (switchable), then the Provider / Model / Role breakdown with coverage. |
+
+Task pages stay as they are and open from any section.
+
+## Navigation
+
+- Desktop and tablet: a segmented control in the header with Now, History and Usage. The selected section has `aria-current="page"`.
+- Narrow screens (below 700 px): the same three items move to a bottom bar that stays visible at the bottom of the viewport. Each item has a glyph and a label and is at least 44 px high.
+- The selected section lives in the URL fragment, e.g. `#view=history`, so reload and the back button work. It joins the view state that survives a live swap, next to the usage tab, filter, sort and open rows.
+
+## Now
+
+- **Needs attention**: an amber block that appears only when a slot waits on a provider or a provider window is ahead of pace. Each line names the slot or provider, the reason and the time it resumes or the projected limit time. Without problems the block is absent, not empty.
+- **Active slots**: on a phone each slot is one row with the task link (`#id`), title, status chip and elapsed time. A waiting slot adds one line with the reason and the countdown. Free slots collapse to one line. The stage rail and the rest of the card stay on desktop and on the task page.
+- **Provider limits**: one row per provider or model group (agy reports Gemini and Claude/GPT groups separately). Each row shows the 5-hour and weekly used percentages, a bar for the 5-hour window with a tick for elapsed time in the window, and the reset time. A paused group turns amber and shows the retry countdown. The paused state replaces today's separate pause banner.
+- **Today**: runs by outcome, cost and tokens with coverage, average step duration.
+
+## History
+
+- Two distribution bars at the top, above the tabs, visible on both tabs:
+  - Task outcomes: one entry per task, so retries add runs, not tasks. Legend: succeeded, failed, escalated, interrupted, waiting, running.
+  - Release outcomes: one entry per milestone release, so retries add attempts, not releases. Legend: released, failed, escalated, in progress.
+- Both legends keep zero counts. Zero-count outcomes get no bar segment.
+- On a phone the task table becomes a list: target link and status chip, title, then stage, provider, start, duration and cost on one line.
+
+## Usage
+
+- The daily trend uses `aggregates.by_day`. Partial days say that cost counts measured steps only.
+- The breakdown keeps exact values, coverage and `unknown`, with a bar next to the value.
+
+## New data needed
+
+| Need | Note |
+| --- | --- |
+| Provider limit windows | Per provider or model group: used percent, window length and reset time for the 5-hour and weekly windows, plus when the value was read. Codex reports them in its rate-limit snapshot, Claude Code in its status line `rate_limits`, agy through `agy usage --json`. A missing window means no data, not 0%. |
+| Pace projection | Derived in the client from used percent and elapsed window time. Not stored. |
+
+Everything else in the prototype maps to fields already listed in the README's data table.
