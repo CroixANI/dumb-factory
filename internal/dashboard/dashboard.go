@@ -209,6 +209,7 @@ func buildPage(in Input) page {
 	}
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
+	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)
 	for _, e := range providerEntries(in) {
 		switch {
 		case e.waiting():

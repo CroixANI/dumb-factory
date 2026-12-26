@@ -109,6 +109,7 @@ type chipView struct {
 }
 
 var (
+	chipEscalated   = chipView{Class: "escalated", Glyph: "↑"}
 	chipSucceeded   = chipView{Class: "succeeded", Glyph: "✓"}
 	chipFailed      = chipView{Class: "failed", Glyph: "✕"}
 	chipRunning     = chipView{Class: "running", Glyph: "●"}
@@ -148,6 +149,8 @@ func releaseChip(state string) chipView {
 		return chipSucceeded
 	case store.ReleaseStateFailed:
 		return chipFailed
+	case store.ReleaseStateEscalated:
+		return chipEscalated
 	case store.ReleaseStateInProgress:
 		return chipRunning
 	}
@@ -213,6 +216,96 @@ type releaseVersionView struct {
 	Latest         timeView
 	FailedAttempts int
 	Attempts       []publicationView
+	Facts          releaseFactsView
+}
+
+type releasePRView struct {
+	Number int
+	URL    string
+}
+
+type releaseMilestoneView struct {
+	Number int
+	Title  string
+	URL    string
+}
+
+type releaseFactsView struct {
+	PRsCollected bool
+	PRs          []releasePRView
+	Milestone    *releaseMilestoneView
+	FromMerge    string
+	Escalation   string
+	Uncollected  []string
+}
+
+func newReleaseFacts(r store.ReleaseVersion) releaseFactsView {
+	v := releaseFactsView{PRsCollected: r.PullRequests != nil, FromMerge: timeFromFirstMerge(r)}
+	for _, p := range r.PullRequests {
+		v.PRs = append(v.PRs, releasePRView{Number: p.Number, URL: store.SafeLink(p.URL)})
+	}
+	if m := r.Milestone; m != nil {
+		v.Milestone = &releaseMilestoneView{Number: m.Number, Title: m.Title, URL: store.SafeLink(m.URL)}
+	}
+	if !v.PRsCollected {
+		v.Uncollected = append(v.Uncollected, "0 PRs merged")
+	}
+	if v.Milestone == nil {
+		v.Uncollected = append(v.Uncollected, "milestone 0")
+	}
+	if !v.PRsCollected {
+		v.Uncollected = append(v.Uncollected, "0m from first merge")
+	}
+	if r.State == store.ReleaseStateEscalated {
+		v.Escalation = r.EscalationReason
+		if v.Escalation == "" {
+			v.Uncollected = append(v.Uncollected, "no escalation reason")
+		}
+	}
+	return v
+}
+
+func publishedAt(r store.ReleaseVersion) (time.Time, bool) {
+	if r.Release == nil || r.Release.Draft || r.Release.PublishedAt == nil {
+		return time.Time{}, false
+	}
+	return *r.Release.PublishedAt, true
+}
+
+func timeFromFirstMerge(r store.ReleaseVersion) string {
+	published, ok := publishedAt(r)
+	if !ok || len(r.PullRequests) == 0 {
+		return ""
+	}
+	var first time.Time
+	for _, p := range r.PullRequests {
+		if p.MergedAt.IsZero() {
+			return ""
+		}
+		if first.IsZero() || p.MergedAt.Before(first) {
+			first = p.MergedAt
+		}
+	}
+	span := published.Sub(first)
+	if span < 0 {
+		return ""
+	}
+	return compactSpan(span)
+}
+
+func compactSpan(d time.Duration) string {
+	if d < time.Minute {
+		return formatDuration(d.Milliseconds())
+	}
+	minutes := int(d.Round(time.Minute) / time.Minute)
+	days, hours, minutes := minutes/(24*60), minutes/60%24, minutes%60
+	switch {
+	case days > 0:
+		return strconv.Itoa(days) + "d " + strconv.Itoa(hours) + "h"
+	case hours > 0:
+		return strconv.Itoa(hours) + "h " + strconv.Itoa(minutes) + "m"
+	}
+	return strconv.Itoa(minutes) + "m"
 }
 
 func releaseLabel(state string) string {
@@ -221,6 +314,8 @@ func releaseLabel(state string) string {
 		return "published"
 	case store.ReleaseStateFailed:
 		return "failed"
+	case store.ReleaseStateEscalated:
+		return "escalated"
 	case store.ReleaseStateInProgress:
 		return "in progress"
 	}
@@ -237,6 +332,7 @@ func newReleaseVersion(r store.ReleaseVersion) releaseVersionView {
 		Latest:         newTime(r.LatestAt),
 		FailedAttempts: r.FailedAttempts,
 		Attempts:       newPublications(r.Attempts),
+		Facts:          newReleaseFacts(r),
 	}
 	if v.State == "" {
 		v.State = store.ReleaseStateUnknown
@@ -256,20 +352,78 @@ type releaseStatView struct {
 	Detail      int
 	DetailLabel string
 	Note        string
+	NoData      bool
 }
 
 func releaseStats(c store.ReleaseCounts) []releaseStatView {
+	escalated := releaseStatView{Key: "escalated", Label: "Escalated", Note: "handed to a human", NoData: c.Escalated == nil}
+	if c.Escalated != nil {
+		escalated.Count = *c.Escalated
+	}
 	return []releaseStatView{
 		{Key: "versions", Label: "Versions", Count: c.Versions, Note: "counted separately from tasks"},
 		{Key: "published", Label: "Published", Count: c.Published, Detail: c.Recovered, DetailLabel: "recovered after a failed attempt"},
 		{Key: "failed", Label: "Failed", Count: c.Failed, Note: "no release published"},
+		escalated,
 		{Key: "in_progress", Label: "In progress", Count: c.InProgress, Note: "publication still running"},
 		{Key: "unknown", Label: "Unresolved", Count: c.Unknown, Note: "outcome not confirmed"},
 		{Key: "attempts", Label: "Attempts", Count: c.Attempts, Detail: c.FailedAttempts, DetailLabel: "failed"},
 	}
 }
 
+const recentReleaseWindow = 7 * 24 * time.Hour
+
+type recentReleasesView struct {
+	Count int
+	Until timeView
+}
+
+func recentReleases(o *store.ReleaseOutcomes, now time.Time) *recentReleasesView {
+	if now.IsZero() || releaseDataState(o) != ReleaseDataCurrent || len(o.Versions) < o.Counts.Versions {
+		return nil
+	}
+	v := &recentReleasesView{Until: newTime(now)}
+	for _, r := range o.Versions {
+		if at, ok := publishedAt(r); ok && !at.After(now) && at.After(now.Add(-recentReleaseWindow)) {
+			v.Count++
+		}
+	}
+	return v
+}
+
+func newReleaseDistribution(o *store.ReleaseOutcomes) distributionView {
+	d := distributionView{
+		ID:    "release-distribution",
+		Label: "Release outcomes",
+		Note:  "One entry per version. Retries add attempts, not releases.",
+		Empty: "No release versions yet. Outcomes appear here after the first release attempt.",
+	}
+	state := releaseDataState(o)
+	if state == ReleaseDataUnavailable {
+		d.Unavailable = true
+		return d
+	}
+	c := o.Counts
+	d.Total, d.Unit = c.Versions, plural(c.Versions, "release", "releases")
+	d.Stale, d.CompleteAt = state == ReleaseDataStale, newTimePtr(staleSince(o.Coverage))
+	d.add("released", "released", releaseChip(store.ReleaseStatePublished), c.Published)
+	d.add("failed", "failed", releaseChip(store.ReleaseStateFailed), c.Failed)
+	escalated := 0
+	if c.Escalated != nil {
+		escalated = *c.Escalated
+	}
+	d.add("escalated", "escalated", releaseChip(store.ReleaseStateEscalated), escalated)
+	d.Outcomes[len(d.Outcomes)-1].NoData = c.Escalated == nil
+	d.add("in_progress", releaseLabel(store.ReleaseStateInProgress), releaseChip(store.ReleaseStateInProgress), c.InProgress)
+	if c.Unknown > 0 {
+		d.add("unresolved", releaseLabel(store.ReleaseStateUnknown), releaseChip(store.ReleaseStateUnknown), c.Unknown)
+	}
+	return d
+}
+
 type releasesView struct {
+	Distribution distributionView
+	Recent       *recentReleasesView
 	State        string
 	Measured     bool
 	Stats        []releaseStatView
@@ -287,9 +441,10 @@ type releasesView struct {
 
 func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 	v := releasesView{
-		State:    releaseDataState(o),
-		Releases: newSourceCoverage(store.SourceCoverage{}),
-		Attempts: newSourceCoverage(store.SourceCoverage{}),
+		Distribution: newReleaseDistribution(o),
+		State:        releaseDataState(o),
+		Releases:     newSourceCoverage(store.SourceCoverage{}),
+		Attempts:     newSourceCoverage(store.SourceCoverage{}),
 	}
 	v.Measured = v.State != ReleaseDataUnavailable
 	if o == nil {

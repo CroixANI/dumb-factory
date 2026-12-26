@@ -58,6 +58,12 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 [data-page="now"]{gap:var(--s-6)}
 
 [data-page="history"]{gap:var(--s-4)}
+.fp [data-page="history"] .page-title,.fp [data-page="history"] h3,.fp [data-page="history"] h4{font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.fp [data-page="history"] .page-title{font-size:var(--fs-data)}
+.distribution>.empty{padding:var(--s-3)}
+.distribution>.cov{margin:0}
+.release-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.history .runs{white-space:nowrap}
 .distributions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--s-3)}
 .distributions>.distribution{min-width:0;border-top:1px solid var(--line)}
 .distribution-total{margin:0;font:var(--fs-data) var(--font-mono);color:var(--text-2)}

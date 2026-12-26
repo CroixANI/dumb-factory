@@ -195,6 +195,8 @@ type taskView struct {
 	TaskLink     string
 	Target       string
 	Title        string
+	Stage        string
+	Providers    []string
 	Status       string
 	Glyph        string
 	Group        string
@@ -227,6 +229,8 @@ func newTask(c store.CycleOutcome) taskView {
 		TaskLink:     "task:" + c.CycleID,
 		Target:       cycleTarget(c),
 		Title:        c.Title,
+		Stage:        taskStage(c),
+		Providers:    taskProviders(c),
 		Status:       string(c.Status),
 		PRLabel:      prLabel(c),
 		Reason:       string(c.Reason),
