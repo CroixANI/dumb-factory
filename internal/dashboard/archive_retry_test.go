@@ -202,7 +202,7 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 	for name, page := range pages {
 		block := onlyTask(t, name, page)
 		summary := taskSummary(t, block)
-		for _, want := range []string{`<strong class="mono">archive release/1</strong>`, `<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`, `<span class="runs">26 runs</span>`} {
+		for _, want := range []string{`>archive release/1<span class="sr-only"> task page</span></a>`, `<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`, `<span class="runs">26 runs</span>`} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s: failing archive summary lacks %q: %s", name, want, summary)
 			}
@@ -237,7 +237,7 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 		block := onlyTask(t, name, page)
 		summary := taskSummary(t, block)
 		for _, want := range []string{
-			`<strong class="mono">archive release/1</strong>`,
+			`>archive release/1<span class="sr-only"> task page</span></a>`,
 			`<span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span>`,
 			`<span class="cov">(merged)</span>`,
 			`<span class="runs">27 runs</span>`,

@@ -210,6 +210,7 @@ func buildPage(in Input) page {
 	}
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
+	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)
 	p.Now = newNow(snap, p.SlotCards, entries, in.live)
 	addTaskSlots(p.TaskPages, p.SlotCards)
 	return p
