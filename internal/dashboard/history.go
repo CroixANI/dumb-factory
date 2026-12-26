@@ -92,10 +92,8 @@ func prLabel(c store.CycleOutcome) string {
 	if c.PRURL == "" {
 		return ""
 	}
-	for _, p := range c.PRs {
-		if p.URL == c.PRURL && p.Number > 0 {
-			return "PR #" + strconv.Itoa(p.Number)
-		}
+	if number := store.PRNumber(c.PRURL); number > 0 {
+		return "PR #" + strconv.Itoa(number)
 	}
 	return c.PRURL
 }

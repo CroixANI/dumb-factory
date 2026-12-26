@@ -399,7 +399,7 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 		},
 		"c-url": {
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
-			`<a href="https://github.com/o/r/pull/9">https://github.com/o/r/pull/9</a>`,
+			`<a href="https://github.com/o/r/pull/9">PR #9</a>`,
 			`<span class="history-runs"><span class="cov">1 run</span></span>`,
 		},
 		"c-bare": {
@@ -451,5 +451,27 @@ func TestOpenTasksShareHistoryRowsOutsideTheFilter(t *testing.T) {
 			`<span class="chip is-running"><span aria-hidden="true">●</span>running</span>`,
 			`<span class="history-provider mono">claude</span>`,
 		)
+	}
+}
+
+func TestPRLabelsIgnoreTheCaseOfTheRepositoryName(t *testing.T) {
+	const url = "https://github.com/Octo-Org/Widget-App/pull/480"
+	run := cycleRun("r-1", "cycle-1", 1, slotAt(0), store.StatusSucceeded)
+	run.Repository, run.PRURL = "octo-org/widget-app", url
+	snap := groupedSnapshot(slotAt(60), []store.RunSummary{run})
+	cycle := snap.Tasks.History[0]
+	if len(cycle.PRs) != 1 || cycle.PRs[0].URL != url || cycle.PRs[0].Repository != "octo-org/widget-app" {
+		t.Fatalf("PRs = %+v, want the recorded address %q", cycle.PRs, url)
+	}
+	link := `<a href="` + url + `">PR #480</a>`
+	for mode, page := range historyPages(t, snap) {
+		requireAll(t, mode+" history row", taskSummary(t, taskBlocks(t, dashboardSection(t, page, "history"))["cycle-1"]), link)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-1"), link)
+		if strings.Contains(page, "octo-org/widget-app/pull/") {
+			t.Errorf("%s: the page changes the case of a pull request address", mode)
+		}
+	}
+	if got := prLabel(store.CycleOutcome{PRURL: "https://example.com/change/7"}); got != "https://example.com/change/7" {
+		t.Errorf("label of an address without a number = %q", got)
 	}
 }

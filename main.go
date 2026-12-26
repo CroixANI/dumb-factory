@@ -402,14 +402,14 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 	if len(rec.Interrupted) > 0 {
 		logger.Info("recovered interrupted runs from a previous process", "count", len(rec.Interrupted), "runs", rec.Interrupted)
 	}
-	repository := strings.ToLower(owner) + "/" + strings.ToLower(repo)
-	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), repository, slots)
+	displayName := owner + "/" + repo
+	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), displayName, slots)
 	boundAddr := ""
 	if uiAddr != "" {
-		boundAddr = dash.listen(uiAddr, repository, slots)
+		boundAddr = dash.listen(uiAddr, displayName, slots)
 	}
 	w, err := store.NewWriter(st, rec, store.WriterOptions{
-		Repository:    repository,
+		Repository:    strings.ToLower(displayName),
 		Slots:         slots,
 		Providers:     providers,
 		DashboardAddr: boundAddr,
