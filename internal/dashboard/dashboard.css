@@ -133,11 +133,14 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 .distributions>.distribution{min-width:0;border-top:1px solid var(--line)}
 .distribution-total{margin:0;font:var(--fs-data) var(--font-mono);color:var(--text-2)}
 @media (max-width:700px){
-.history{overflow-y:hidden}
-.history-name>.task-link{min-width:var(--target);padding:15px 12px 15px 0;margin:-15px 0}
-.history-pr>a,.release-link>a{display:inline-block;padding:15px 8px;margin:-15px -8px}
-.release-facts{gap:var(--s-2) var(--s-3)}
-.release-fact>a{display:inline-block;min-width:var(--target);padding:15px 4px;margin:-15px 0;text-align:center}
+.history>details.task>summary{row-gap:0;padding-top:0;padding-bottom:var(--s-2)}
+.history-name{align-items:center;min-height:var(--target)}
+.history-status{align-self:center}
+.history-name>.task-link,.history-pr>a,.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}
+.release-fact>a{justify-content:center}
+.release-facts{align-items:center}
+.history-facts>.history-pr:not(.history-absent){display:block}
+.history-facts>.history-pr:not(.history-absent)::before{content:none}
 .history-sort{min-height:var(--target);min-width:var(--target)}
 }
 
@@ -154,7 +157,7 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 [data-page="usage"] .trend-value{font-size:var(--fs-display);font-weight:600;font-variant-numeric:tabular-nums}
 [data-page="usage"] .trend-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--s-2)}
 [data-page="usage"] .trend-day{display:flex;flex-direction:column;align-items:center;gap:var(--s-1);min-width:0;text-align:center}
-[data-page="usage"] .trend-amount{max-width:100%;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+[data-page="usage"] .trend-amount{max-width:100%;margin-top:auto;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
 [data-page="usage"] .trend-amount.partial{color:var(--warn-text)}
 [data-page="usage"] .trend-amount.unknown,[data-page="usage"] .trend-amount.nowork,[data-page="usage"] .trend-amount.nodata{color:var(--muted)}
 [data-page="usage"] .trend-plot{display:block;width:100%;max-width:56px;height:112px;border-bottom:1px solid var(--line)}
@@ -192,5 +195,5 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 [data-page="usage"] .stat-value{overflow-wrap:break-word}
 }
 @media (max-width:340px){
-.fp-header>div:first-child>.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,.history-provider,.history-started,#history>.muted,.trend>.cov,#usage>.cov{display:none}
+.fp-header>div:first-child>.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,#history-list .history-provider,#history-list .history-started,#usage>.cov{display:none}
 }

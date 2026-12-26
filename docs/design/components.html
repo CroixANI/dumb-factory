@@ -148,7 +148,7 @@
 .sort-arrow::after{content:"↕"}
 .history-sort[data-dir="desc"]>.sort-arrow::after{content:"↓"}
 .history-sort[data-dir="asc"]>.sort-arrow::after{content:"↑"}
-@media (min-width:701px){.history-head,.history>details.task>summary{min-width:940px}}
+@media (min-width:701px){.history{container-type:inline-size}.history-head,.history>details.task{min-width:940px}.history>details.task[open]{background:var(--surface-2)}.history>details.task>.detail{position:sticky;left:0;max-width:100cqi}}
 @media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}.history-head-open{display:none}.history{border-width:1px 0 0;background:transparent}.history>details.task>summary{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s-1) var(--s-2);padding:var(--s-3) var(--s-1)}.history-cell{display:contents}.history-name{order:1;margin:0}.history-status{order:2;justify-self:end;text-align:right}.history-title{order:3;grid-column:1/-1;font-size:var(--fs-body)}.history-facts{display:block;order:4;grid-column:1/-1;font:12px var(--font-mono);color:var(--muted)}.history-facts>*+*::before{content:"\a0· "}.history-facts>.history-absent{display:none}.fact-label{display:inline}}
 .release-notice{margin:0 0 var(--s-3)}
 .release-stats{margin:0 0 var(--s-3)}
@@ -209,7 +209,7 @@
 .blocks{display:flex;flex-direction:column;gap:var(--s-6);min-width:0}
 .fp .blocks h2,.fp .blocks h3{overflow-wrap:anywhere}
 .fp-header>div{min-width:0}
-.fp-header h1,.meta,.banner,.stat,.pause>div,.provider-list li,details>summary,.blocks p{overflow-wrap:anywhere}
+.fp-header h1,.meta,.banner,.stat,details>summary,.blocks p{overflow-wrap:anywhere}
 .fp h2{font:600 var(--fs-h2) var(--font-sans);margin:0 0 var(--s-3)}
 .fp h3,.fp h4{font:600 var(--fs-body) var(--font-sans);margin:var(--s-4) 0 var(--s-2)}
 table{border-collapse:collapse;width:100%;background:var(--surface);border:1px solid var(--line);font-size:var(--fs-data)}
@@ -296,7 +296,7 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 .today-day{font-size:var(--fs-data);color:var(--text-2)}
 .today-outcomes{display:flex;flex-wrap:wrap;gap:0 var(--s-3)}
 .today-outcomes>span{white-space:nowrap}
-#today-tokens .stat-value{word-spacing:-.3em}
+#today-tokens .stat-value:not(.nodata){word-spacing:-.3em}
 .today-output{color:var(--text-2)}
 .stat-unit{word-spacing:normal;font:12px var(--font-mono);color:var(--muted)}
 @media (max-width:700px){
@@ -307,10 +307,10 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 .block-link{padding:14px 0;margin-top:-14px;margin-bottom:-14px}
 [data-page="now"] .slots{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--line)}
 [data-page="now"] .slot{gap:6px;padding:var(--s-3) 0;border:0;border-bottom:1px solid var(--line-faint);background:transparent}
-[data-page="now"] .slot.is-free,.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child{display:none}
-.slot-head{gap:var(--s-3)}
-.slot-head>.label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-.slot-head>.chip{margin-left:auto}
+[data-page="now"] :is(.slot.is-free,.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}
+[data-page="now"] .slot-head{gap:var(--s-3)}
+[data-page="now"] .slot-head>.label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+[data-page="now"] .slot-head>.chip{margin-left:auto}
 .row-task{display:inline;min-width:0;font-weight:600;overflow-wrap:anywhere}
 a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 [data-page="now"] .slot-title{display:flex;justify-content:space-between;gap:var(--s-3);align-items:baseline}
@@ -319,17 +319,17 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 .row-pr>a{display:inline-block;padding:12px 20px 12px 0;margin:-12px 0}
 .slots-free{display:block;margin:0;padding:var(--s-3) 0;border-bottom:1px solid var(--line-faint);font-size:var(--fs-data);color:var(--muted)}
 .limits{display:flex;flex-direction:column;border:0;border-top:1px solid var(--line)}
-.limit{padding:var(--s-3) 0;border-right:0;border-bottom:1px solid var(--line-faint);background:transparent}
+.limit{padding:var(--s-3) 0;border-right:0;border-bottom:1px solid var(--line-faint)}
+.limit-paused{padding:var(--s-3)}
 [data-page="now"] .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
 [data-page="now"] .stat{padding:var(--s-3)}
 [data-page="now"] .stat-value{font-size:var(--fs-h2)}
 [data-page="now"] .stat-value.unknown,[data-page="now"] .stat-value.nodata{font-size:16px}
-.today-word{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 }
 
 [data-page="history"]{gap:var(--s-4)}
-.fp [data-page="history"] .page-title,.fp [data-page="history"] h3,.fp [data-page="history"] h4{font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
-.fp [data-page="history"] .page-title{font-size:var(--fs-data)}
+.fp [data-page="history"] h3,.fp [data-page="history"] h4{font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.fp [data-page="history"] .page-title,.fp [data-page="usage"] .page-title{font:500 var(--fs-data) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .distribution>.empty{padding:var(--s-3)}
 .distribution>.cov{margin:0}
 .release-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
@@ -337,6 +337,17 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 .distributions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--s-3)}
 .distributions>.distribution{min-width:0;border-top:1px solid var(--line)}
 .distribution-total{margin:0;font:var(--fs-data) var(--font-mono);color:var(--text-2)}
+@media (max-width:700px){
+.history>details.task>summary{row-gap:0;padding-top:0;padding-bottom:var(--s-2)}
+.history-name{align-items:center;min-height:var(--target)}
+.history-status{align-self:center}
+.history-name>.task-link,.history-pr>a,.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}
+.release-fact>a{justify-content:center}
+.release-facts{align-items:center}
+.history-facts>.history-pr:not(.history-absent){display:block}
+.history-facts>.history-pr:not(.history-absent)::before{content:none}
+.history-sort{min-height:var(--target);min-width:var(--target)}
+}
 
 [data-page="usage"]{gap:var(--s-6)}
 [data-page="usage"] h3{margin:0 0 var(--s-3);font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
@@ -351,7 +362,7 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 [data-page="usage"] .trend-value{font-size:var(--fs-display);font-weight:600;font-variant-numeric:tabular-nums}
 [data-page="usage"] .trend-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:var(--s-2)}
 [data-page="usage"] .trend-day{display:flex;flex-direction:column;align-items:center;gap:var(--s-1);min-width:0;text-align:center}
-[data-page="usage"] .trend-amount{max-width:100%;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
+[data-page="usage"] .trend-amount{max-width:100%;margin-top:auto;font-size:12px;color:var(--text-2);font-variant-numeric:tabular-nums}
 [data-page="usage"] .trend-amount.partial{color:var(--warn-text)}
 [data-page="usage"] .trend-amount.unknown,[data-page="usage"] .trend-amount.nowork,[data-page="usage"] .trend-amount.nodata{color:var(--muted)}
 [data-page="usage"] .trend-plot{display:block;width:100%;max-width:56px;height:112px;border-bottom:1px solid var(--line)}
@@ -387,6 +398,9 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 [data-page="usage"] .stats{display:flex;flex-wrap:wrap}
 [data-page="usage"] .stat{flex:1 1 40%;max-width:100%}
 [data-page="usage"] .stat-value{overflow-wrap:break-word}
+}
+@media (max-width:340px){
+.fp-header>div:first-child>.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,#history-list .history-provider,#history-list .history-started,#usage>.cov{display:none}
 }
 </style>
 <style>
@@ -729,7 +743,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <section id="today" aria-labelledby="today-title">
 <div class="block-head"><h3 id="today-title">Today</h3><span class="mono today-day" data-day="2026-12-18">2026-12-18 UTC</span><a class="block-link" href="#view=usage" data-page-link="today-usage">Usage details <span aria-hidden="true">→</span></a></div>
 <div class="stats">
-<div class="stat" id="today-runs"><span class="label">Runs</span><span class="stat-value">6</span><span class="stat-sub today-outcomes"><span data-outcome="succeeded" data-count="1"><span class="is-succeeded" aria-hidden="true">✓</span> 1 <span class="today-word">succeeded</span></span><span data-outcome="failed" data-count="2"><span class="is-failed" aria-hidden="true">✕</span> 2 <span class="today-word">failed</span></span><span data-outcome="escalated" data-count="1"><span class="is-escalated" aria-hidden="true">↑</span> 1 <span class="today-word">escalated</span></span><span data-outcome="interrupted" data-count="0"><span class="is-interrupted" aria-hidden="true">⊘</span> 0 <span class="today-word">interrupted</span></span><span data-outcome="running" data-count="2"><span class="is-running" aria-hidden="true">●</span> 2 <span class="today-word">running</span></span></span></div>
+<div class="stat" id="today-runs"><span class="label">Runs</span><span class="stat-value">6</span><span class="stat-sub today-outcomes"><span data-outcome="succeeded" data-count="1"><span class="is-succeeded" aria-hidden="true">✓</span> 1 succeeded</span><span data-outcome="failed" data-count="2"><span class="is-failed" aria-hidden="true">✕</span> 2 failed</span><span data-outcome="escalated" data-count="1"><span class="is-escalated" aria-hidden="true">↑</span> 1 escalated</span><span data-outcome="interrupted" data-count="0"><span class="is-interrupted" aria-hidden="true">⊘</span> 0 interrupted</span><span data-outcome="running" data-count="2"><span class="is-running" aria-hidden="true">●</span> 2 running</span></span></div>
 <div class="stat"><span class="label">Cost (USD)</span><span class="stat-value">$2.70</span><span class="stat-sub partial">partial, measured on 7 of 9 steps</span></div>
 <div class="stat" id="today-tokens"><span class="label">Tokens in / out</span><span class="stat-value unknown">unknown <span class="stat-unit">in</span></span><span class="mono today-output"><span class="unknown">unknown</span> <span class="stat-unit">out</span></span><span class="stat-sub">measured on 0 of 9 steps</span></div>
 <div class="stat"><span class="label">Average step</span><span class="stat-value">2m47s</span><span class="stat-sub">9 steps</span></div>
@@ -739,7 +753,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;section id=&quot;today&quot; aria-labelledby=&quot;today-title&quot;&gt;
 &lt;div class=&quot;block-head&quot;&gt;&lt;h3 id=&quot;today-title&quot;&gt;Today&lt;/h3&gt;&lt;span class=&quot;mono today-day&quot; data-day=&quot;2026-12-18&quot;&gt;2026-12-18 UTC&lt;/span&gt;&lt;a class=&quot;block-link&quot; href=&quot;#view=usage&quot; data-page-link=&quot;today-usage&quot;&gt;Usage details &lt;span aria-hidden=&quot;true&quot;&gt;→&lt;/span&gt;&lt;/a&gt;&lt;/div&gt;
 &lt;div class=&quot;stats&quot;&gt;
-&lt;div class=&quot;stat&quot; id=&quot;today-runs&quot;&gt;&lt;span class=&quot;label&quot;&gt;Runs&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;6&lt;/span&gt;&lt;span class=&quot;stat-sub today-outcomes&quot;&gt;&lt;span data-outcome=&quot;succeeded&quot; data-count=&quot;1&quot;&gt;&lt;span class=&quot;is-succeeded&quot; aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt; 1 &lt;span class=&quot;today-word&quot;&gt;succeeded&lt;/span&gt;&lt;/span&gt;&lt;span data-outcome=&quot;failed&quot; data-count=&quot;2&quot;&gt;&lt;span class=&quot;is-failed&quot; aria-hidden=&quot;true&quot;&gt;✕&lt;/span&gt; 2 &lt;span class=&quot;today-word&quot;&gt;failed&lt;/span&gt;&lt;/span&gt;&lt;span data-outcome=&quot;escalated&quot; data-count=&quot;1&quot;&gt;&lt;span class=&quot;is-escalated&quot; aria-hidden=&quot;true&quot;&gt;↑&lt;/span&gt; 1 &lt;span class=&quot;today-word&quot;&gt;escalated&lt;/span&gt;&lt;/span&gt;&lt;span data-outcome=&quot;interrupted&quot; data-count=&quot;0&quot;&gt;&lt;span class=&quot;is-interrupted&quot; aria-hidden=&quot;true&quot;&gt;⊘&lt;/span&gt; 0 &lt;span class=&quot;today-word&quot;&gt;interrupted&lt;/span&gt;&lt;/span&gt;&lt;span data-outcome=&quot;running&quot; data-count=&quot;2&quot;&gt;&lt;span class=&quot;is-running&quot; aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt; 2 &lt;span class=&quot;today-word&quot;&gt;running&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;stat&quot; id=&quot;today-runs&quot;&gt;&lt;span class=&quot;label&quot;&gt;Runs&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;6&lt;/span&gt;&lt;span class=&quot;stat-sub today-outcomes&quot;&gt;&lt;span data-outcome=&quot;succeeded&quot; data-count=&quot;1&quot;&gt;&lt;span class=&quot;is-succeeded&quot; aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt; 1 succeeded&lt;/span&gt;&lt;span data-outcome=&quot;failed&quot; data-count=&quot;2&quot;&gt;&lt;span class=&quot;is-failed&quot; aria-hidden=&quot;true&quot;&gt;✕&lt;/span&gt; 2 failed&lt;/span&gt;&lt;span data-outcome=&quot;escalated&quot; data-count=&quot;1&quot;&gt;&lt;span class=&quot;is-escalated&quot; aria-hidden=&quot;true&quot;&gt;↑&lt;/span&gt; 1 escalated&lt;/span&gt;&lt;span data-outcome=&quot;interrupted&quot; data-count=&quot;0&quot;&gt;&lt;span class=&quot;is-interrupted&quot; aria-hidden=&quot;true&quot;&gt;⊘&lt;/span&gt; 0 interrupted&lt;/span&gt;&lt;span data-outcome=&quot;running&quot; data-count=&quot;2&quot;&gt;&lt;span class=&quot;is-running&quot; aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt; 2 running&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Cost (USD)&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;$2.70&lt;/span&gt;&lt;span class=&quot;stat-sub partial&quot;&gt;partial, measured on 7 of 9 steps&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;stat&quot; id=&quot;today-tokens&quot;&gt;&lt;span class=&quot;label&quot;&gt;Tokens in / out&lt;/span&gt;&lt;span class=&quot;stat-value unknown&quot;&gt;unknown &lt;span class=&quot;stat-unit&quot;&gt;in&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;mono today-output&quot;&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;stat-unit&quot;&gt;out&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;measured on 0 of 9 steps&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;stat&quot;&gt;&lt;span class=&quot;label&quot;&gt;Average step&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;2m47s&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;9 steps&lt;/span&gt;&lt;/div&gt;

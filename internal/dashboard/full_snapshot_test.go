@@ -203,6 +203,8 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 			`0 PRs merged · milestone 0 · 0m from first merge `+uncollectedLabel)
 		requireAll(t, mode+" release distribution", countCard(t, page, "release-distribution"), ` data-total="4">`, "0 escalated "+uncollectedLabel)
 
+		requireAll(t, mode+" trend", dashboardSection(t, page, "trend"), `data-trend-panel="cost"`, `data-trend-panel="tokens"`, `data-day="2026-12-12"`, `data-day="2026-12-18"`)
+
 		usage := dashboardSection(t, page, "usage")
 		for _, key := range []string{"provider", "model", "role"} {
 			panel := usagePanel(t, usage, key)
@@ -285,14 +287,14 @@ func TestUncollectedDataIsLabelledInEverySectionUntilItArrives(t *testing.T) {
 		if strings.Contains(withoutTaskView(t, page), `class="no-data-yet"`) {
 			t.Errorf("%s: a block outside the known gaps lacks collected data", mode)
 		}
-		requireAll(t, mode+" usage", dashboardPage(t, page, "usage"), "2026-12-12", "2026-12-18")
+		requireAll(t, mode+" usage", dashboardSection(t, page, "usage"), `<h3>Breakdown <span class="period">last 7 days, Dec 12 – Dec 18 UTC</span></h3>`)
 	}
 }
 
 func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
 	_, pages := fullPages(t)
 	offline, live := pages["offline"], pages["live"]
-	for _, id := range []string{"waiting", "today", "summary", "tasks", "history", "task-usage", "usage"} {
+	for _, id := range []string{"waiting", "today", "summary", "tasks", "history", "task-usage", "usage", "trend"} {
 		if dashboardSection(t, offline, id) != dashboardSection(t, live, id) {
 			t.Errorf("block %s differs between the views", id)
 		}
