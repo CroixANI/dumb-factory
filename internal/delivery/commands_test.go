@@ -81,6 +81,15 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return repairAgent(c)
 	case "quota-recovery":
 		return quotaAgent(c)
+	case "held-agent":
+		c.Input()
+		fmt.Print(c.Data[0])
+		for deadline := time.Now().Add(30 * time.Second); !testcmd.Exists(c.File("release")); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				return 1
+			}
+		}
+		fmt.Print(c.Data[1])
 	case "failed-agent":
 		c.Input()
 		fmt.Print(c.Data[0])

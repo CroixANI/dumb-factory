@@ -298,14 +298,14 @@ type streamDecoder interface {
 	metrics() Metrics
 }
 
-func newStreamDecoder(inv *harnessInvocation, progress *progressEmitter) streamDecoder {
+func newStreamDecoder(inv *harnessInvocation, progress *progressEmitter, onLimits LimitsFunc) streamDecoder {
 	switch inv.provider {
 	case ProviderAntigravity:
 		return &agyDecoder{progress: progress, allowLegacy: !inv.agyStream}
 	case ProviderCodex:
 		return &codexDecoder{progress: progress}
 	default:
-		return &claudeDecoder{progress: progress}
+		return &claudeDecoder{progress: progress, onLimits: onLimits}
 	}
 }
 
@@ -389,6 +389,7 @@ type claudeDecoder struct {
 	turn          int
 	lastMsgID     string
 	rateLimit     quotaSignal
+	onLimits      LimitsFunc
 }
 
 func (d *claudeDecoder) line(b []byte) {
@@ -413,6 +414,7 @@ func (d *claudeDecoder) line(b []byte) {
 		if sig, ok := decodeClaudeRateLimit(b); ok {
 			d.rateLimit = sig
 		}
+		d.reportLimits(b)
 	case "system":
 		if ev.Subtype == "init" {
 			d.unfinished = true
@@ -446,6 +448,15 @@ func (d *claudeDecoder) line(b []byte) {
 			}
 		}
 		d.progress.emit(label, d.turn)
+	}
+}
+
+func (d *claudeDecoder) reportLimits(b []byte) {
+	if d.onLimits == nil {
+		return
+	}
+	if windows, ok := decodeClaudeLimits(b); ok {
+		d.onLimits(LimitReading{Provider: ProviderClaude, Source: LimitSourceClaudeStream, ObservedAt: time.Now(), Windows: windows})
 	}
 }
 

@@ -61,6 +61,7 @@ type SubprocessReviewer struct {
 	Logger         *slog.Logger
 	SuppressStderr bool
 	OnProgress     ProgressFunc
+	OnLimits       LimitsFunc
 
 	execution harnessExecution
 }
@@ -151,6 +152,7 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		suppressStderr: r.SuppressStderr,
 		logger:         logger,
 		progress:       r.OnProgress,
+		onLimits:       r.OnLimits,
 		execution:      r.execution,
 	})
 

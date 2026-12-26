@@ -255,6 +255,27 @@ func (t *Telemetry) observePause(ev runner.PauseEvent) {
 	}
 }
 
+func (t *Telemetry) recordLimits(r runner.LimitReading) {
+	windows := make([]store.LimitWindow, 0, len(r.Windows))
+	for _, w := range r.Windows {
+		kind := ""
+		switch w.Length {
+		case runner.LimitLength5h:
+			kind = store.LimitWindow5h
+		case runner.LimitLengthWeekly:
+			kind = store.LimitWindowWeekly
+		default:
+			continue
+		}
+		windows = append(windows, store.LimitWindow{
+			Kind: kind, UsedPercent: w.UsedPercent, DurationSeconds: int64(w.Length / time.Second), ResetsAt: w.ResetsAt,
+		})
+	}
+	if !t.w.RecordLimits(r.Provider, r.ObservedAt, []store.ProviderLimits{{Source: r.Source, Windows: windows}}) {
+		t.logger.Debug("telemetry: limit reading dropped", "provider", r.Provider)
+	}
+}
+
 func (t *Telemetry) affectedBy(provider string) PauseImpact {
 	t.mu.Lock()
 	traces := make([]*runTrace, 0, len(t.active))
@@ -826,6 +847,7 @@ func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt,
 		model = sc.Model
 		cc := *sc
 		cc.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
+		cc.OnLimits = tr.t.recordLimits
 		c = &cc
 	}
 	sr := tr.startStep(stepKindForRole(role, tr.blueprint), provider, model, roundFrom(ctx))
@@ -850,6 +872,7 @@ func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt,
 		model = sr.Model
 		rc := *sr
 		rc.OnProgress = func(p runner.Progress) { tr.progress(p.Label, p.Turn) }
+		rc.OnLimits = tr.t.recordLimits
 		r = &rc
 	}
 	step := tr.startStep(stepReview, provider, model, roundFrom(ctx))

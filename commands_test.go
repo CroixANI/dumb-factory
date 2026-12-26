@@ -211,6 +211,7 @@ func onceClaude(c testcmd.Command) int {
 				return 1
 			}
 		case "merged":
+			fmt.Println(claudeRateLimitEvent)
 		default:
 			return 0
 		}

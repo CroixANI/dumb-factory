@@ -30,6 +30,7 @@ type backend interface {
 	AppendProviderEvent(e ProviderEvent) error
 	WriteReleases(o ReleaseObservation) error
 	WriteReviews(o ReviewObservation) error
+	WriteLimits(limits []ProviderLimits) error
 }
 
 type Ticker interface {
@@ -62,6 +63,7 @@ type WriterOptions struct {
 	OnSnapshot           func(*Snapshot)
 	Releases             *ReleaseObservation
 	Reviews              *ReviewObservation
+	Limits               []ProviderLimits
 }
 
 type TelemetryHealth struct {
@@ -94,6 +96,7 @@ type update struct {
 	releases *ReleaseObservation
 	stall    *stallUpdate
 	reviews  *ReviewObservation
+	limits   []ProviderLimits
 	delivery *deliveryUpdate
 	settle   *settleUpdate
 	terminal bool
@@ -163,6 +166,7 @@ type Writer struct {
 	agg             Aggregates
 	tasks           TaskSummary
 	releaseOutcomes *ReleaseOutcomes
+	limits          []ProviderLimits
 	unresolved      []UnresolvedDelivery
 	targets         []ReviewTarget
 	runDirty        bool
@@ -213,6 +217,13 @@ func NewWriter(st *Store, rec Recovery, opts WriterOptions) (*Writer, error) {
 			opts.Warn(fmt.Errorf("telemetry review observations unreadable, starting without them: %w", rerr))
 		}
 		opts.Reviews = cached
+	}
+	if opts.Limits == nil {
+		cached, lerr := st.ReadLimits()
+		if lerr != nil && opts.Warn != nil {
+			opts.Warn(fmt.Errorf("telemetry provider limits unreadable, starting without them: %w", lerr))
+		}
+		opts.Limits = cached
 	}
 	return newWriter(st, st, ids, rec.Runs, opts), nil
 }
@@ -268,6 +279,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		cached := cloneReviewObservation(*opts.Reviews)
 		w.reviews.Store(&cached)
 	}
+	w.limits = normalizeLimits(opts.Limits)
 	w.ticker = opts.NewTicker(opts.HeartbeatInterval)
 	for _, id := range ids {
 		w.reserved[id] = struct{}{}
@@ -444,6 +456,18 @@ func (w *Writer) RecordReviews(o ReviewObservation) bool {
 	}
 	o = cloneReviewObservation(o)
 	return w.sendUpdate(update{reviews: &o})
+}
+
+func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []ProviderLimits) bool {
+	if observedAt.IsZero() {
+		observedAt = w.opts.Now()
+	}
+	reading := CloneProviderLimits(entries)
+	for i := range reading {
+		reading[i].Provider, reading[i].ObservedAt = provider, observedAt
+	}
+	reading = normalizeLimits(reading)
+	return len(reading) > 0 && w.sendUpdate(update{limits: reading})
 }
 
 func (w *Writer) ReviewObservation() (ReviewObservation, bool) {
@@ -687,6 +711,10 @@ func (w *Writer) apply(u update) {
 		w.applyReviews(*u.reviews)
 		return
 	}
+	if u.limits != nil {
+		w.applyLimits(u.limits)
+		return
+	}
 	id := u.sum.RunID
 	rs := w.runs[id]
 	if rs == nil {
@@ -897,6 +925,22 @@ func (w *Writer) applyReviews(o ReviewObservation) {
 	w.storageOK()
 }
 
+func (w *Writer) applyLimits(reading []ProviderLimits) {
+	limits, newer := replaceLimits(w.limits, reading)
+	if !newer {
+		return
+	}
+	if !sameLimits(w.limits, limits) {
+		w.changed = true
+	}
+	w.limits = limits
+	if err := w.be.WriteLimits(CloneProviderLimits(limits)); err != nil {
+		w.storageFailed(err)
+		return
+	}
+	w.storageOK()
+}
+
 func (w *Writer) applyProgress(pending map[string]progressUpdate) {
 	ids := make([]string, 0, len(pending))
 	for id := range pending {
@@ -1009,7 +1053,7 @@ func (w *Writer) publish() {
 		Tasks:       cloneTaskSummary(w.tasks),
 		Releases:    w.releaseOutcomes,
 
-		ProviderLimits: []ProviderLimits{},
+		ProviderLimits: CloneProviderLimits(w.limits),
 	}
 	snap.Tasks.advance(snap.GeneratedAt)
 	for _, e := range w.providers {

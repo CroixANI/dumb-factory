@@ -340,6 +340,9 @@ func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
 		}
 		return
 	}
+	if role == "reviewer" {
+		fmt.Println(claudeRateLimitEvent)
+	}
 	readResumeE2EJSON(t, resumeE2ERecordPath(dir), &call.Record)
 	appendResumeE2E(t, filepath.Join(dir, "harness-calls"), role+"\n")
 	writeResumeE2EJSON(t, filepath.Join(dir, role+".json"), call)

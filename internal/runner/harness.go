@@ -101,6 +101,7 @@ type harnessOptions struct {
 	suppressStderr bool
 	logger         *slog.Logger
 	progress       ProgressFunc
+	onLimits       LimitsFunc
 	execution      harnessExecution
 }
 
@@ -246,7 +247,7 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 
 	stdoutBuf := &cappedBuffer{limit: limits.output}
 	stderrBuf := &tailBuffer{limit: limits.diagnostic}
-	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider})
+	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider}, opts.onLimits)
 	splitter := &lineSplitter{limit: limits.line, dec: dec}
 	stdoutSink := &streamSink{section: transcriptStdout, tr: tr, capture: io.MultiWriter(stdoutBuf, splitter)}
 	cmd.Stdout = stdoutSink
