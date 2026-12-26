@@ -68,7 +68,13 @@ func TestStaleRowKeepsThePause(t *testing.T) {
 	for mode, page := range pausedPages(t, 4, snap, pauses) {
 		row := limitRow(t, page, "antigravity", "claude-gpt")
 		requireAll(t, mode+" paused stale row", row, `<li class="limit limit-alert limit-paused"`, `data-status="paused"`, `data-reason="quota"`,
-			`data-retry-at="2026-12-18T09:40:00Z"`, staleMark, "Quota exhausted · usage_limit", "Next attempt at", "Provider reset", "affected slots: 1, 2", "Recovery is pending")
+			`data-retry-at="2026-12-18T09:40:00Z"`, staleMark, "Quota exhausted · usage_limit", "Next attempt at", "Provider reset", "affected slots: 1, 2", "Recovery is pending",
+			`aria-valuetext="100% used, stale"`)
+		for _, mark := range []string{"limit-strong", "limit-tick", "at this pace"} {
+			if strings.Contains(row, mark) {
+				t.Errorf("%s: a paused stale row has %q: %s", mode, mark, row)
+			}
+		}
 		attention := dashboardSection(t, page, "attention")
 		requireAll(t, mode+" paused attention", attention, `data-attention="slot"`, "waiting on antigravity Claude/GPT")
 		if strings.Contains(attention, `data-attention="limit"`) {
@@ -104,6 +110,6 @@ func TestStaleMarkNeedsAMeasuredReading(t *testing.T) {
 				t.Errorf("%s: a row without a percentage is stale: %s", mode, row)
 			}
 		}
-		requireAll(t, mode+" partial reading", limitRow(t, page, "partial", ""), staleMark, "no data yet")
+		requireAll(t, mode+" partial reading", limitRow(t, page, "partial", ""), staleMark, "no data yet", `aria-valuetext="no data yet"`)
 	}
 }
