@@ -1,0 +1,69 @@
+{
+  "providers": [
+    {
+      "provider": "antigravity",
+      "groups": ["claude-gpt"],
+      "status": "paused",
+      "reason": "usage_limit",
+      "reason_code": "quota",
+      "observed_at": "2026-12-18T10:30:00Z",
+      "next_attempt": "2026-12-18T11:30:00Z",
+      "slots": [1],
+      "cycles": ["cycle-7"]
+    },
+    {
+      "provider": "codex",
+      "groups": ["gpt"],
+      "status": "available",
+      "slots": [],
+      "cycles": []
+    }
+  ],
+  "provider_limits": [
+    {
+      "provider": "antigravity",
+      "group": "gemini",
+      "label": "Gemini",
+      "source": "agy_usage",
+      "observed_at": "2026-12-18T10:30:00Z",
+      "windows": [
+        {"kind": "5h", "used_percent": 12, "duration_seconds": 18000, "resets_at": "2026-12-18T11:30:00Z"},
+        {"kind": "weekly", "used_percent": null, "duration_seconds": 604800, "resets_at": null}
+      ]
+    }
+  ],
+  "releases": {
+    "state": "current",
+    "observed_at": "2026-12-18T10:30:00Z",
+    "coverage": {
+      "releases": {"state": "complete", "checked_at": "2026-12-18T10:30:00Z", "complete_at": "2026-12-18T10:30:00Z"},
+      "attempts": {"state": "complete", "checked_at": "2026-12-18T10:30:00Z", "complete_at": "2026-12-18T10:30:00Z"}
+    },
+    "counts": {
+      "versions": 1, "published": 0, "failed": 0, "escalated": 1, "in_progress": 0, "unknown": 0,
+      "recovered": 0, "attempts": 0, "failed_attempts": 0, "unassigned": 0, "ignored": 0
+    },
+    "versions": [
+      {
+        "tag": "release/0.0.7",
+        "state": "escalated",
+        "failed_attempts": 0,
+        "attempts": [],
+        "latest_at": "2026-12-18T10:30:00Z",
+        "milestone": {"number": 6, "title": "release/0.0.7", "url": "https://github.com/owner/repo/milestone/6"},
+        "pull_requests": [
+          {"number": 53, "url": "https://github.com/owner/repo/pull/53", "merged_at": "2026-12-18T10:30:00Z"}
+        ],
+        "escalation_reason": "Release notes check failed twice"
+      }
+    ],
+    "unassigned": []
+  },
+  "last_7_days": {
+    "from": "2026-12-12",
+    "to": "2026-12-18",
+    "by_provider": [],
+    "by_model": [],
+    "by_role": []
+  }
+}

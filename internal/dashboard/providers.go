@@ -14,6 +14,7 @@ const providerRecovered = "recovered"
 
 type ProviderPause struct {
 	Provider    string
+	Groups      []string
 	Paused      bool
 	Probing     bool
 	Reason      string
@@ -26,6 +27,7 @@ type ProviderPause struct {
 
 type providerEntry struct {
 	Provider    string
+	Groups      []string
 	Status      string
 	Reason      string
 	ReasonCode  string
@@ -52,6 +54,7 @@ func providerEntries(in Input) []providerEntry {
 		live[p.Provider] = true
 		e := providerEntry{
 			Provider:   p.Provider,
+			Groups:     slices.Clone(p.Groups),
 			Status:     store.ProviderPaused,
 			Reason:     p.Reason,
 			ObservedAt: p.ObservedAt,
@@ -78,6 +81,7 @@ func providerEntries(in Input) []providerEntry {
 		}
 		out = append(out, providerEntry{
 			Provider:    a.Provider,
+			Groups:      slices.Clone(a.Groups),
 			Status:      a.Status,
 			Reason:      a.Reason,
 			ReasonCode:  a.ReasonCode,
@@ -115,6 +119,7 @@ func lastDataChange(in Input) time.Time {
 func newProviderStatus(e providerEntry) ProviderStatus {
 	ps := ProviderStatus{
 		Provider:    e.Provider,
+		Groups:      slices.Clone(e.Groups),
 		Status:      e.Status,
 		Reason:      e.Reason,
 		ReasonCode:  e.ReasonCode,
@@ -193,6 +198,7 @@ func copyProviders(p []ProviderPause) []ProviderPause {
 	cp := make([]ProviderPause, len(p))
 	for i := range p {
 		cp[i] = p[i]
+		cp[i].Groups = slices.Clone(p[i].Groups)
 		cp[i].Slots = append([]int(nil), p[i].Slots...)
 		cp[i].Runs = append([]string(nil), p[i].Runs...)
 	}

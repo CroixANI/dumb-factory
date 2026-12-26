@@ -26,6 +26,7 @@ const (
 
 type ProviderAvailability struct {
 	Provider    string     `json:"provider"`
+	Groups      []string   `json:"groups,omitempty"`
 	Status      string     `json:"status"`
 	Reason      string     `json:"reason,omitempty"`
 	ReasonCode  string     `json:"reason_code,omitempty"`
@@ -175,6 +176,7 @@ func cloneAvailability(in []ProviderAvailability) []ProviderAvailability {
 	out := make([]ProviderAvailability, len(in))
 	for i, a := range in {
 		a.ObservedAt, a.NextAttempt, a.ResetAt = utcPtr(a.ObservedAt), utcPtr(a.NextAttempt), utcPtr(a.ResetAt)
+		a.Groups = slices.Clone(a.Groups)
 		a.Slots = append([]int{}, a.Slots...)
 		a.Cycles = append([]string{}, a.Cycles...)
 		out[i] = a

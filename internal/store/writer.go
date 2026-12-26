@@ -83,6 +83,8 @@ type Snapshot struct {
 	Availability []ProviderAvailability `json:"availability"`
 	Tasks        TaskSummary            `json:"tasks"`
 	Releases     *ReleaseOutcomes       `json:"releases,omitempty"`
+
+	ProviderLimits []ProviderLimits `json:"provider_limits"`
 }
 
 type update struct {
@@ -975,6 +977,8 @@ func (w *Writer) publish() {
 		Providers:   make([]ProviderEvent, 0, len(w.providers)),
 		Tasks:       cloneTaskSummary(w.tasks),
 		Releases:    w.releaseOutcomes,
+
+		ProviderLimits: []ProviderLimits{},
 	}
 	snap.Tasks.advance(snap.GeneratedAt)
 	for _, e := range w.providers {
