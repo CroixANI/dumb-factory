@@ -193,7 +193,7 @@ func TestShellBlockOrder(t *testing.T) {
 			`<header class="fp-header">`, `<nav class="seg sections" id="sections"`, "</header>", `<main id="view" class="blocks">`,
 			`id="page-now"`, `<section id="providers">`, `<section id="active">`, `<section id="waiting">`,
 			`id="page-history"`, `id="task-counts"`, `aria-label="History view"`, `<section id="tasks">`, `<section id="history">`, `<section id="releases"`,
-			`id="page-usage"`, `<section id="summary">`, `<section id="task-usage">`, `<section id="usage">`,
+			`id="page-usage"`, `<section id="trend">`, `<section id="usage">`, `<section id="summary">`, `<section id="task-usage">`,
 			`<section id="task-view"`, `<footer class="fp-footer" id="footer">`, `id="snapshot"`, "</main>",
 		}
 		if mode == "live" {
