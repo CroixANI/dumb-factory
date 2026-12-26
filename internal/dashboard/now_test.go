@@ -144,7 +144,7 @@ func TestTodayShowsPartlyMeasuredDay(t *testing.T) {
 			`<span data-outcome="failed" data-count="1"><span class="is-failed" aria-hidden="true">✕</span> 1 failed</span>`,
 			`<span data-outcome="succeeded" data-count="0">`, `<span data-outcome="escalated" data-count="0">`, `<span data-outcome="interrupted" data-count="0">`,
 			metricTile("Cost (USD)", "$4.87", "", "partial, measured on 12 of 18 steps", "stat-sub partial"),
-			`<span class="stat-value">2.41M <span class="stat-unit">in</span></span><span class="mono today-output"><span>186K</span> <span class="stat-unit">out</span></span><span class="stat-sub partial">partial, measured on 12 of 18 steps</span>`,
+			`<span class="stat-value" title="2,409,996">2.41M <span class="stat-unit">in</span></span><span class="mono today-output"><span title="186,000">186K</span> <span class="stat-unit">out</span></span><span class="stat-sub partial">partial, measured on 12 of 18 steps</span>`,
 			metricTile("Average step", "3m38s", "", "18 steps", "stat-sub"),
 		)
 		if strings.Contains(today, `data-outcome="running"`) || strings.Contains(today, "no data yet") {

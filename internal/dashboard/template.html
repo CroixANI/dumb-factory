@@ -15,7 +15,7 @@
 </head>
 <body class="fp"{{if .Live}} data-live="1" data-instance-id="{{.InstanceID}}" data-repository="{{.Repository}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
 {{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
-{{define "metric"}}<span class="{{.State}}">{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
+{{define "metric"}}<span class="{{.State}}"{{with .Exact}} title="{{.}}"{{end}}>{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
 {{define "rail"}}<div class="rail-scroll" data-rail="{{.Key}}" data-focus="{{.Focus}}"><ol class="rail" aria-label="Workflow stages">{{range .Stages}}<li class="rail-stage stage-{{.State}}" data-stage="{{.Key}}" data-state="{{.State}}"{{if .Current}} aria-current="step"{{end}}><span aria-hidden="true">{{.Glyph}}</span>{{.Label}}{{if .Count}} <span class="rail-count">{{.Count}}</span>{{end}}<span class="sr-only"> {{.State}}</span></li>{{end}}</ol></div>
 {{if .CI}}<p class="cov rail-ci" data-ci="{{.CI}}">CI {{.CI}} on the current head</p>
 {{end}}{{end}}
@@ -43,7 +43,7 @@
 {{end}}{{end}}
 {{define "no-data-yet"}}<span class="no-data-yet">no data yet</span>{{end}}
 {{define "steps"}}{{.}} {{if eq . 1}}step{{else}}steps{{end}}{{end}}
-{{define "stat"}}<div class="stat"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}">{{.Value}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Coverage}}{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}{{else}}{{template "steps" .Steps}}{{end}}</span></div>
+{{define "stat"}}<div class="stat"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}"{{with .Exact}} title="{{.}}"{{end}}>{{.Value}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Coverage}}{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}{{else}}{{template "steps" .Steps}}{{end}}</span></div>
 {{end}}
 {{define "task-page"}}<article class="task-page" data-task-page="{{.CycleID}}" data-key="page:{{.CycleID}}" data-status="{{.Status}}" hidden>
 <div class="slot-head"><span class="label">{{.Place}}</span>{{if and .Card .Card.PausedBy}}<span class="chip is-{{.Card.State}}"><span aria-hidden="true">{{.Card.Glyph}}</span>{{.Card.StateLabel}}</span>{{else}}<span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{end}}</div>
@@ -63,7 +63,7 @@
 <div class="stat" data-total="logical"{{if .LogicalKnown}} data-count="{{.Occurrences}}"{{end}}><span class="label">Logical steps</span>{{if .LogicalKnown}}<span class="stat-value">{{.Occurrences}}</span>{{else}}<span class="stat-value unknown">unknown</span>{{end}}<span class="stat-sub">{{template "executions" .Executions}} · {{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</span></div>
 <div class="stat" data-total="passes" data-count="{{.Steps.CodePasses}}"><span class="label">{{.PassLabel}}</span><span class="stat-value">{{.Steps.CodePasses}}</span><span class="stat-sub">{{.Loops}} workflow {{if eq .Loops 1}}loop{{else}}loops{{end}}</span></div>
 <div class="stat" data-total="reviews" data-count="{{.Steps.ReviewRounds}}"><span class="label">Review rounds</span><span class="stat-value">{{.Steps.ReviewRounds}}</span><span class="stat-sub" data-change-requests="{{.Steps.ChangeRequests}}">{{.Steps.ChangeRequests}} change {{if eq .Steps.ChangeRequests 1}}request{{else}}requests{{end}}</span></div>
-{{range .Usage}}<div class="stat" data-total="{{.Key}}" data-state="{{.Metric.State}}"><span class="label">{{.Label}}</span><span class="stat-value {{.Metric.State}}">{{.Metric.Text}}</span><span class="stat-sub{{if eq .Metric.State "partial"}} partial{{end}}">{{if eq .Metric.State "partial"}}partial, {{end}}{{.Metric.Coverage}}{{if $.Steps.Active}} · <span data-pending>{{$.Steps.Active}} active pending</span>{{end}}</span></div>
+{{range .Usage}}<div class="stat" data-total="{{.Key}}" data-state="{{.Metric.State}}"><span class="label">{{.Label}}</span><span class="stat-value {{.Metric.State}}"{{with .Metric.Exact}} title="{{.}}"{{end}}>{{.Metric.Text}}</span><span class="stat-sub{{if eq .Metric.State "partial"}} partial{{end}}">{{if eq .Metric.State "partial"}}partial, {{end}}{{.Metric.Coverage}}{{if $.Steps.Active}} · <span data-pending>{{$.Steps.Active}} active pending</span>{{end}}</span></div>
 {{end}}<div class="stat" data-total="time"><span class="label">Worker time</span><span class="stat-value">{{.Durations.Worker}}</span><span class="stat-sub">host {{.Durations.Host}} · quota pauses {{.Durations.QuotaWait}} · Ready wait {{template "readywait" .Durations}}</span></div>
 </div>
 <p class="cov">Steps count executions; logical steps merge retries of one step. Unknown values were not reported and differ from a measured zero.</p>

@@ -51,7 +51,7 @@ Task pages stay as they are and open from any section.
 ## Usage
 
 - The daily trend uses `aggregates.by_day`. Partial days say that cost counts measured steps only.
-- The breakdown keeps exact values, coverage and `unknown`, with a bar next to the value.
+- The breakdown keeps the full cost, short token counts, coverage and `unknown`, with a bar next to the value.
 
 ## New data needed
 

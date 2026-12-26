@@ -257,7 +257,7 @@ The live dashboard and the offline report SHALL use the Factory Panel design sys
 - **THEN** Now shows needs attention first, then slots, the waiting PR, provider limits with the pause and Today, while task history, release outcomes and usage appear in their own sections
 
 ### Requirement: Readable states on every screen
-Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, distinguish unknown values from measured zeros and show an explicit empty state. Values that the factory does not collect yet SHALL carry the visible label `no data yet`. Compact amounts SHALL not turn a non-zero cost into zero, and exact values SHALL stay available in the usage breakdown and task history. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, distinguish unknown values from measured zeros and show an explicit empty state. Values that the factory does not collect yet SHALL carry the visible label `no data yet`. Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
 
 #### Scenario: Missing usage data
 - **WHEN** a task has no reported cost
@@ -266,6 +266,10 @@ Factory Panel SHALL label every status with a word and a glyph so that colour is
 #### Scenario: Very small cost
 - **WHEN** a day cost less than one cent but more than zero
 - **THEN** its compact amount reads as less than one cent
+
+#### Scenario: Large token count
+- **WHEN** a provider used 270768051 input tokens
+- **THEN** the count reads 271M and its tooltip reads 270,768,051
 
 #### Scenario: Empty history
 - **WHEN** no run has been recorded

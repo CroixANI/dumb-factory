@@ -49,6 +49,7 @@ type trendDay struct {
 
 type trendAmount struct {
 	Text           string
+	Exact          string
 	State          string
 	Steps          int
 	Eligible       int
@@ -107,7 +108,7 @@ func tokenAmount(u store.Usage) trendAmount {
 	a.value = float64(total)
 	a.Measured = max(in.Measured, out.Measured)
 	a.State = amountState(u.Steps, a.Eligible, a.Measured, in.Measured < in.Eligible || out.Measured < out.Eligible)
-	a.Text = compactCount(total)
+	a.Text, a.Exact = compactCount(total), exactCount(total)
 	return a
 }
 

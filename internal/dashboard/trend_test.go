@@ -143,9 +143,9 @@ func TestTrendTokensCombineInputAndOutputHonestly(t *testing.T) {
 	tokens := trendPanel(t, page, trendTokens)
 	requireAll(t, "tokens", tokens,
 		`Input + output tokens, 7-day total`,
-		`<span class="trend-value mono partial">4.80M</span>`,
+		`>4.8M</span>`,
 		`◐ partial, input measured on 5 and output on 4 of 6 steps`,
-		`Dec 20: 1.60M; Dec 21: no work; Dec 22: 0; Dec 23: unknown; Dec 24: 2.6K, partial, input measured on 2 and output on 1 of 2 steps; Dec 25: no data; Dec 26: 3.20M;`,
+		`Dec 20: 1.6M; Dec 21: no work; Dec 22: 0; Dec 23: unknown; Dec 24: 2.6K, partial, input measured on 2 and output on 1 of 2 steps; Dec 25: no data; Dec 26: 3.2M;`,
 		"Tokens are input plus output.")
 
 	runs := []store.RunSummary{trendRun("r", trendNow,

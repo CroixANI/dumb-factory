@@ -3,6 +3,7 @@ package dashboard
 import (
 	"math"
 	"strconv"
+	"strings"
 )
 
 func compactCost(usd float64) string {
@@ -20,22 +21,31 @@ func compactCost(usd float64) string {
 }
 
 func compactCount(n int64) string {
-	value := float64(n)
-	switch {
-	case n < 1000:
+	if n < 1000 {
 		return strconv.FormatInt(n, 10)
-	case math.Round(value/1e3) < 1000:
-		return strconv.FormatFloat(value/1e3, 'f', compactDecimals(value/1e3), 64) + "K"
-	case math.Round(value/1e6*100)/100 < 1000:
-		return strconv.FormatFloat(value/1e6, 'f', 2, 64) + "M"
-	default:
-		return strconv.FormatFloat(value/1e9, 'f', 2, 64) + "B"
 	}
+	value, unit := float64(n)/1e3, "K"
+	for _, next := range []string{"M", "B"} {
+		if math.Round(value) < 1000 {
+			break
+		}
+		value, unit = value/1e3, next
+	}
+	if math.Round(value) >= 1000 {
+		return strconv.FormatFloat(value, 'f', 0, 64) + unit
+	}
+	return strconv.FormatFloat(value, 'g', 3, 64) + unit
 }
 
-func compactDecimals(thousands float64) int {
-	if math.Round(thousands*10)/10 < 10 {
-		return 1
+func exactCount(n int64) string {
+	if n < 1000 {
+		return ""
 	}
-	return 0
+	digits := strconv.FormatInt(n, 10)
+	groups := []string{}
+	for len(digits) > 3 {
+		groups = append([]string{digits[len(digits)-3:]}, groups...)
+		digits = digits[:len(digits)-3]
+	}
+	return strings.Join(append([]string{digits}, groups...), ",")
 }

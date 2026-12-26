@@ -163,12 +163,6 @@ func newToday(days []store.DayUsage, at time.Time) todayView {
 	if total := today.Usage.CostUSD.Total; total != nil {
 		cost.Text = compactCost(*total)
 	}
-	if total := today.Usage.InputTokens.Total; total != nil {
-		input.Text = compactCount(*total)
-	}
-	if total := today.Usage.OutputTokens.Total; total != nil {
-		output.Text = compactCount(*total)
-	}
 	return todayView{
 		Day:          today.Day,
 		Runs:         today.Runs.Total,
