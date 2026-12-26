@@ -13,7 +13,7 @@ The dashboard puts slots, provider pauses, summary tiles, open tasks and usage o
 - Define the data format for values the factory does not collect yet: provider limit windows, paused model groups, release milestones, pull requests and escalations, and usage of the last seven days. `/api/status` reports them as `null`, absent or an empty list.
 - Draw uncollected values as zeros with a visible `no data yet` label. This is an exception for these new fields only. Metrics the factory measures keep telling `unknown` from a measured zero.
 
-Collecting the missing data is not part of the two pull requests that deliver this change. Later pull requests collect release milestones with their merged pull requests, and escalated releases, with read-only GitHub calls in the existing background collector. `docs/design/missing-data.md` hands off the rest.
+Collecting the missing data is not part of the two pull requests that deliver this change. Later pull requests collect release milestones with their merged pull requests, and escalated releases, with read-only GitHub calls in the existing background collector. Another computes the seven-day breakdown from the recorded runs, without new calls or records. `docs/design/missing-data.md` hands off the rest.
 
 ## Capabilities
 

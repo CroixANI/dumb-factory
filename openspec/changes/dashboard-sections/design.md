@@ -10,7 +10,7 @@ Both views render one self-contained document from one snapshot. The live page p
 
 **Goals:** show current state first on every screen size. Keep every fact and control the dashboard has today. Fix the format of the missing data, so collection can be built without changing the page. Keep the offline report complete in one file.
 
-**Non-Goals:** collecting provider limits, paused groups or the seven-day breakdown. The two pull requests of this change collect no release details either; later ones add release milestones, pull requests, escalations and the seven-day breakdown. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
+**Non-Goals:** collecting provider limits or paused groups. The two pull requests of this change collect no release details or seven-day breakdown either; later ones add release milestones, pull requests, escalations and the breakdown. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
 
 ## Decisions
 
@@ -60,7 +60,7 @@ The types live next to the existing store models. The first two pull requests ad
 | Model group of a pause | `groups` on `providers[]`, `availability[]` and the providers in `state.json` | absent, meaning the whole provider |
 | Escalated releases | `releases.counts.escalated`, state `escalated`, `escalation_reason` on a version | count `null` until archive PR holds were checked once; reason absent unless escalated |
 | Release milestone and pull requests | `milestone`, `pull_requests` on a version | `null` when not collected or not known; an empty list means the milestone holds no merged PR |
-| Usage of the last seven days | `aggregates.last_7_days` | `null` |
+| Usage of the last seven days | `aggregates.last_7_days` | `null` without a snapshot or its time, and from builds that did not collect it; a collected week without work has empty lists |
 
 - The new objects are optional additions, so schema versions stay the same. Snapshots and release outcomes are rebuilt in memory and never read back. `groups` reaches `state.json`, and the later collection keeps milestones and escalations in `releases.json`. Both readers ignore unknown fields, and files without the new fields still load.
 - The time from the first merge to publication follows from `pull_requests[].merged_at` and the publication time. It is not stored.

@@ -1,6 +1,6 @@
 # Tasks
 
-Deliver this change in two pull requests. Pull request 2 is blocked by pull request 1. Archive it only after `group-dashboard-attempts`, which introduces most of the requirements modified here. Collecting the missing data is not part of these two pull requests. Release milestones, pull requests and escalations follow in later ones (sections 7 and 8); `docs/design/missing-data.md` describes the rest.
+Deliver this change in two pull requests. Pull request 2 is blocked by pull request 1. Archive it only after `group-dashboard-attempts`, which introduces most of the requirements modified here. Collecting the missing data is not part of these two pull requests. Release milestones, pull requests, escalations and the seven-day breakdown follow in later ones (sections 7 to 9); `docs/design/missing-data.md` describes the rest.
 
 Each task includes unit tests. Before each pull request run the AGENTS.md checks with golangci-lint 2.16.0 and `.golangci.yml`: `gofmt -l .`, `golangci-lint run ./...`, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
@@ -52,3 +52,8 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 
 - [x] 8.1 Collect archive pull request holds in the background collector, record stalls from the lifecycle reconciler and keep both in `releases.json`. Test holds, the failure limit, every end condition, a failed read, the unknown and zero count, restarts and files without the new fields.
 - [x] 8.2 Blocked by 8.1. Update the operations guide, the design documents and this change.
+
+## 9. Usage of the last seven days (later pull request)
+
+- [x] 9.1 Compute the breakdown by provider, model and role of the last seven UTC days from the recorded runs and move it on a new day. Test the window bounds, the totals against `by_day`, coverage, deduplication, a week without work, midnight, a missing time and the rendered page.
+- [x] 9.2 Blocked by 9.1. Update the operations guide, the design documents and this change.

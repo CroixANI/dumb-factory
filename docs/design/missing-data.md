@@ -149,6 +149,7 @@ These parts of the design look new but use data that exists.
 | Block | Source |
 | --- | --- |
 | Daily trend for cost and tokens | `aggregates.by_day[].usage`, one entry per UTC day with work. A day without an entry had no recorded work. It is not unknown. |
+| Usage breakdown of the last seven days | `aggregates.last_7_days` with `by_provider`, `by_model` and `by_role`. `from` and `to` are inclusive UTC days. |
 | Today: runs by outcome | `aggregates.by_day[].runs` for the UTC day of the snapshot. A run counts on the day it started. |
 | Today: cost, tokens and average step | `aggregates.by_day[].usage`. A step counts on the day it finished, so a run that crosses midnight can add usage to a day without adding a run. |
 | Coverage, such as `12 of 18 steps` | `measured` and `eligible` on every metric. An `unknown` cost is a measured metric without values, not missing collection. |

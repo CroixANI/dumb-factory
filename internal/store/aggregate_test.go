@@ -268,11 +268,17 @@ func TestAggregateCoversTheLastSevenUTCDays(t *testing.T) {
 			days.merge(d.Usage)
 		}
 	}
-	for name, list := range map[string][]KeyUsage{"provider": w.ByProvider, "role": w.ByRole} {
-		var total Usage
-		for _, k := range list {
-			total.merge(k.Usage)
-		}
+	var byProvider, byModel, byRole Usage
+	for _, k := range w.ByProvider {
+		byProvider.merge(k.Usage)
+	}
+	for _, m := range w.ByModel {
+		byModel.merge(m.Usage)
+	}
+	for _, k := range w.ByRole {
+		byRole.merge(k.Usage)
+	}
+	for name, total := range map[string]Usage{"provider": byProvider, "model": byModel, "role": byRole} {
 		if got, want := jsonString(t, total), jsonString(t, days); got != want {
 			t.Errorf("by %s = %s, want the by_day total %s", name, got, want)
 		}
@@ -286,6 +292,16 @@ func TestAggregateWeekWithoutWorkHasEmptyLists(t *testing.T) {
 		t.Errorf("window = %s, want %s", got, want)
 	}
 	if len(agg.ByProvider) != 2 {
+		t.Errorf("all-time providers = %+v", agg.ByProvider)
+	}
+}
+
+func TestAggregateWithoutTheCurrentTimeHasNoSevenDays(t *testing.T) {
+	agg := Aggregate([]RunSummary{{RunID: "undated", Status: StatusSucceeded, Steps: []Step{{Provider: "claude", Role: "coding"}}}}, time.Time{})
+	if agg.Last7Days != nil {
+		t.Errorf("window = %s, want none", jsonString(t, agg.Last7Days))
+	}
+	if findKey(t, agg.ByProvider, "claude").Steps != 1 {
 		t.Errorf("all-time providers = %+v", agg.ByProvider)
 	}
 }

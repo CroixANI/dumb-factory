@@ -985,7 +985,7 @@ func (w *Writer) warn(err error) {
 
 func (w *Writer) publish() {
 	now := w.opts.Now().UTC()
-	if w.runDirty || w.agg.Last7Days.To != now.Format(DayLayout) {
+	if w.runDirty || w.agg.Last7Days == nil || w.agg.Last7Days.To != now.Format(DayLayout) {
 		w.rebuildRuns(now)
 	}
 	health := TelemetryHealth{
