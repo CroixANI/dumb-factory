@@ -32,8 +32,8 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 
 ## 5. Usage (pull request 2)
 
-- [ ] 5.1 Blocked by 2.1. Add the seven-day trend with a cost and token switch. Test days without work, partial coverage, unknown values, the UTC boundary and the offline report.
-- [ ] 5.2 Blocked by 1.3 and 5.1. Move the breakdown, all-time totals and the task usage table to Usage and name the period of each. Test all-time data, seven-day data and tab state.
+- [x] 5.1 Blocked by 2.1. Add the seven-day trend with a cost and token switch. Test days without work, partial coverage, unknown values, the UTC boundary and the offline report.
+- [x] 5.2 Blocked by 1.3 and 5.1. Move the breakdown, all-time totals and the task usage table to Usage and name the period of each. Test all-time data, seven-day data and tab state.
 
 ## 6. Documentation and verification
 
