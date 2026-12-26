@@ -1,0 +1,106 @@
+# Design
+
+## Context
+
+Both views render one self-contained document from one snapshot. The live page polls `/api/status` and replaces `<main>`. Task history, release outcomes and task pages are already hidden parts of that document, addressed by the URL fragment. The visual reference is `docs/design/sections-and-navigation.md` with its prototype. The maintainer's decisions recorded here take precedence over both.
+
+`Aggregates` covers all recorded history, with one entry per UTC day in `by_day`. The provider breakdown has no time range. The factory learns about provider quotas only when a call is rejected.
+
+## Goals / Non-Goals
+
+**Goals:** show current state first on every screen size. Keep every fact and control the dashboard has today. Fix the format of the missing data, so collection can be built without changing the page. Keep the offline report complete in one file.
+
+**Non-Goals:** collecting provider limits, paused groups, release details or the seven-day breakdown. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
+
+## Decisions
+
+### Sections in one document
+
+Now, History and Usage are parts of the same server-rendered document, shown by fragment. Separate routes would break the single-file report and need a second refresh path. Switching sections needs no request.
+
+| Address | Shows |
+| --- | --- |
+| none, `#view=now` or an unknown view | Now |
+| `#view=history` | History, Tasks tab |
+| `#view=history&tab=releases` or the older `#view=releases` | History, Release outcomes tab |
+| `#view=usage` | Usage |
+| `#task=<cycle_id>` | Task page |
+
+`page`, `status` and `sort` stay parameters of the Tasks tab.
+
+One `<nav id="sections">` in the header holds three links. Below the existing 700 px breakpoint CSS turns the same element into a fixed bottom bar with a glyph and label per item. A second navigation element would duplicate links for screen readers and could show a different selection. The header sits outside `<main>`, so a live update does not replace the bar.
+
+### Nothing shipped is lost
+
+| Today | After this change |
+| --- | --- |
+| Provider pause block | Row of the provider or model group in Provider limits, with status chip, reason, absolute next attempt, live countdown, provider reset, observation time, affected slots and cycles |
+| Available, recovered and unknown providers | Status chip on their row |
+| Waiting PRs | Now, below the slots, when there are any |
+| Open tasks | History, Tasks tab, above the finished tasks |
+| All-time cost, tokens, average step, physical runs and task usage table | Usage |
+| Release tiles, coverage and stale or unavailable notices | History, Release outcomes tab |
+| Snapshot observation time | Footer |
+
+### Uncollected data is drawn as labelled zeros
+
+The maintainer asked to see the complete layout before collection exists. A block that disappears without data cannot be reviewed or tested on a real screen, so the page draws the new fields as zeros. A bare zero would claim a measurement: `0%` used reads as a free quota. Each such value therefore carries the visible words `no data yet`, and it never triggers needs attention, a warning colour or a projection.
+
+The exception covers only the fields listed under Data contract. Cost, tokens, durations and counts that the factory measures keep their rules: `unknown` when no step reports a value, `no data` without steps, coverage next to partial sums.
+
+The zeros exist only in the rendered page. `/api/status` and the snapshot carry `null`, an absent field or an empty list, so an API client never receives an invented value, and the page can always tell a collected zero from a missing one. When collection fills a field, its label disappears without a page change.
+
+### Data contract
+
+The types live next to the existing store models. This change adds no writer input, parser or CLI call.
+
+| Need | Field | Without data |
+| --- | --- | --- |
+| Limit windows per provider or model group | `provider_limits[]` | `[]` |
+| Model group of a pause | `groups` on `providers[]`, `availability[]` and the providers in `state.json` | absent, meaning the whole provider |
+| Escalated releases | `releases.counts.escalated`, state `escalated`, `escalation_reason` on a version | `null`, absent |
+| Release milestone and pull requests | `milestone`, `pull_requests` on a version | `null`; an empty list means none |
+| Usage of the last seven days | `aggregates.last_7_days` | `null` |
+
+- The new objects are optional additions, so schema versions stay the same. Snapshots and release outcomes are rebuilt in memory and never read back. Only `groups` reaches a file, `state.json`, which old readers accept because they ignore unknown fields.
+- The time from the first merge to publication follows from `pull_requests[].merged_at` and the publication time. It is not stored.
+- Percentages are normalized when limits are copied into the status: a value that is not a finite, non-negative number becomes `null` and a value above 100 becomes 100. JSON cannot encode NaN, so one bad reading would otherwise stop the whole status response.
+- The page keeps showing the all-time breakdown, labelled as all recorded history, until `last_7_days` is set. The trend uses the measured `by_day` data and needs no new field.
+
+### Pace is projected in Go at render time
+
+`sections-and-navigation.md` derives the projection in the client. This change computes it in Go while rendering, for three reasons. Go tests can cover the arithmetic and its edge cases, and the repository has no JavaScript test runner. Both views then show the same statement for the same snapshot. The result depends on when the value was observed, not on when someone opens a saved report.
+
+For a window of length L that resets at R and a used percentage U observed at T:
+
+- The window starts at R − L. The elapsed share is (T − start) / L.
+- The window is ahead of pace when U is above the elapsed share, at least 10 and below 100. Below 10 percent the projection is mostly noise. At 100 percent there is nothing left to project.
+- The projected limit time is start + (T − start) × 100 / U, shown only when it falls before R.
+- A window whose reset time has passed at render time is out of date. It is never ahead of pace.
+- Without a usable percentage, length or reset time, and for a value observed outside its window, there is no projection.
+
+The projection is not stored and not part of the API, so a later correction needs no migration.
+
+### Days are UTC
+
+`by_day` groups by UTC day, so Today and the trend use UTC days and say so. Browser-local days would need per-step times in the page and would make the two views disagree.
+
+### Proportions without inline styles
+
+The Content Security Policy and the design rules exclude generated inline styles. Exact proportions use inline SVG rectangles with percentage attributes. The existing twentieth classes remain where they are precise enough.
+
+## Risks / Trade-offs
+
+- A reader may take a labelled zero for a measurement → the label is visible text next to the value, tests check it on every uncollected field, and measured metrics never use it.
+- A value read long ago can look current → each row shows its observation time, and an expired window is marked out of date.
+- Two model groups of one provider cannot be paused with different deadlines, because the pause state has one entry per provider → `docs/design/missing-data.md` lists this as an open question for collection.
+- The breakdown and the trend cover different periods until `last_7_days` exists → each names its period.
+- Old links and saved tabs may point to `#view=releases` → the address stays supported.
+
+## Migration Plan
+
+Deliver in two pull requests: contract, sections and Now first, then History, Usage and the design documents. Between them, History and Usage keep today's content inside the new sections. No stored record changes, so a rollback needs no cleanup. Archive this change after `group-dashboard-attempts`, which introduces the requirements it modifies.
+
+## Open Questions
+
+Sources, refresh rates and stale-data rules for each missing value are listed in `docs/design/missing-data.md`. They do not affect the page.
