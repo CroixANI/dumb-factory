@@ -55,6 +55,12 @@ type PublicationCollector struct {
 	expired     map[store.AttemptKey]bool
 	tried       map[int]time.Time
 	oversized   map[int]store.MilestoneRecord
+	reads       []milestoneRead
+}
+
+type milestoneRead struct {
+	milestone store.MilestoneRecord
+	oversized bool
 }
 
 func NewPublicationCollector(opts PublicationOptions) *PublicationCollector {
@@ -123,12 +129,14 @@ func (c *PublicationCollector) abort() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.running = false
+	c.reads = nil
 }
 
 func (c *PublicationCollector) finish(now time.Time, limited bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.running = false
+	c.settleReads(now)
 	delay := c.opts.Interval
 	if limited {
 		c.rateLimited++
@@ -149,12 +157,18 @@ func (c *PublicationCollector) collect(ctx context.Context, now time.Time) (stor
 	}
 	cached, _ := c.opts.Cache.ReleaseObservation()
 	releasesErr := c.collectReleases(ctx, now, &obs)
+	if ctx.Err() != nil {
+		return obs, ctx.Err()
+	}
 	if errors.Is(releasesErr, github.ErrRateLimited) {
 		obs.Coverage.Attempts = unavailable(releasesErr, now)
 		skipMilestones(&obs, releasesErr, now)
 		return obs, releasesErr
 	}
 	attemptsErr := c.collectAttempts(ctx, now, cached, &obs)
+	if ctx.Err() != nil {
+		return obs, ctx.Err()
+	}
 	if errors.Is(attemptsErr, github.ErrRateLimited) {
 		skipMilestones(&obs, attemptsErr, now)
 		return obs, errors.Join(releasesErr, attemptsErr)
@@ -200,7 +214,7 @@ func (c *PublicationCollector) collectMilestones(ctx context.Context, now time.T
 	}
 	obs.Milestones = milestoneRecords(milestones)
 	obs.Coverage.Milestones = complete(now)
-	lists, postponed, err := c.pullRequests(ctx, now, cached.MilestonesToRead(*obs))
+	lists, postponed, err := c.pullRequests(ctx, cached.MilestonesToRead(*obs))
 	for i, m := range obs.Milestones {
 		obs.Milestones[i].PullRequests = lists[m.Number]
 	}
@@ -225,7 +239,7 @@ var (
 	errPullRequestLimit = errors.New("release milestone holds too many pull requests")
 )
 
-func (c *PublicationCollector) pullRequests(ctx context.Context, now time.Time, wanted []store.MilestoneRecord) (lists map[int][]store.ReleasePullRequest, postponed, failed error) {
+func (c *PublicationCollector) pullRequests(ctx context.Context, wanted []store.MilestoneRecord) (lists map[int][]store.ReleasePullRequest, postponed, failed error) {
 	lists = map[int][]store.ReleasePullRequest{}
 	budget := c.opts.MilestoneBudget
 	var failures []error
@@ -243,7 +257,7 @@ func (c *PublicationCollector) pullRequests(ctx context.Context, now time.Time, 
 		if ctx.Err() != nil {
 			return lists, postponed, ctx.Err()
 		}
-		c.markTried(m, now, len(merged) > store.MaxMilestonePullRequests)
+		c.recordRead(m, len(merged) > store.MaxMilestonePullRequests)
 		switch {
 		case errors.Is(err, github.ErrRateLimited):
 			return lists, postponed, errors.Join(append(failures, err)...)
@@ -278,14 +292,21 @@ func (c *PublicationCollector) isOversized(m store.MilestoneRecord) bool {
 	return ok && known.SameContent(m)
 }
 
-func (c *PublicationCollector) markTried(m store.MilestoneRecord, now time.Time, oversized bool) {
+func (c *PublicationCollector) recordRead(m store.MilestoneRecord, oversized bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.tried[m.Number] = now
-	delete(c.oversized, m.Number)
-	if oversized {
-		c.oversized[m.Number] = m
+	c.reads = append(c.reads, milestoneRead{milestone: m, oversized: oversized})
+}
+
+func (c *PublicationCollector) settleReads(now time.Time) {
+	for _, r := range c.reads {
+		c.tried[r.milestone.Number] = now
+		delete(c.oversized, r.milestone.Number)
+		if r.oversized {
+			c.oversized[r.milestone.Number] = r.milestone
+		}
 	}
+	c.reads = nil
 }
 
 var errAttemptBudget = errors.New("publication attempt budget exhausted")

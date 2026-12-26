@@ -30,8 +30,8 @@ type MilestoneRecord struct {
 }
 
 func (m MilestoneRecord) SameContent(other MilestoneRecord) bool {
-	if m.Number != other.Number || m.Title != other.Title || m.State != other.State ||
-		m.OpenIssues != other.OpenIssues || m.ClosedIssues != other.ClosedIssues {
+	if m.Number != other.Number || m.State != other.State || m.OpenIssues != other.OpenIssues ||
+		m.ClosedIssues != other.ClosedIssues {
 		return false
 	}
 	if m.ClosedAt == nil || other.ClosedAt == nil {
@@ -125,12 +125,17 @@ func keepPullRequests(milestones, previous []MilestoneRecord) {
 }
 
 func (o ReleaseObservation) pullRequestCoverage(c SourceCoverage, limited bool) SourceCoverage {
-	if c.State != CoverageComplete || len(o.unreadMilestones()) == 0 {
+	if c.State != CoverageComplete {
 		return c
 	}
-	c.State, c.Reason = CoveragePartial, CoverageReasonIncomplete
-	if limited {
-		c.Reason = CoverageReasonLimit
+	listing := o.Coverage.Milestones
+	switch {
+	case limited:
+		c.State, c.Reason = CoveragePartial, CoverageReasonLimit
+	case listing.State != CoverageComplete:
+		c.State, c.Reason = CoveragePartial, listing.Reason
+	case o.Coverage.Releases.CompleteAt == nil, len(o.unreadMilestones()) > 0:
+		c.State, c.Reason = CoveragePartial, CoverageReasonIncomplete
 	}
 	return c
 }

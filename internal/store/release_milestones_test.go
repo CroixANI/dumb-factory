@@ -106,7 +106,7 @@ func TestMergeKeepsPullRequestsOnlyWhileTheMilestoneIsUnchanged(t *testing.T) {
 		"closed count":  {func(m *MilestoneRecord) { m.ClosedIssues++ }, false},
 		"reopened":      {func(m *MilestoneRecord) { m.State, m.ClosedAt = "open", nil }, false},
 		"closed again":  {func(m *MilestoneRecord) { m.ClosedAt = relTime(12) }, false},
-		"renamed":       {func(m *MilestoneRecord) { m.Title += " Notes" }, false},
+		"renamed":       {func(m *MilestoneRecord) { m.Title += " Notes" }, true},
 		"other number":  {func(m *MilestoneRecord) { m.Number++ }, false},
 		"without close": {func(m *MilestoneRecord) { m.ClosedAt = nil }, false},
 	}
@@ -131,6 +131,32 @@ func TestMergeKeepsPullRequestsOnlyWhileTheMilestoneIsUnchanged(t *testing.T) {
 				t.Errorf("pull request coverage = %+v, want %s", got.Coverage.PullRequests, want)
 			}
 		})
+	}
+}
+
+func TestPullRequestCoverageIsNotCompleteWhileMilestonesOrVersionsAreUnknown(t *testing.T) {
+	invalid := testMilestone(5, "release/0.0.1", nil)
+	invalid.OpenIssues = -1
+	many := []MilestoneRecord{testMilestone(1, "release/0.0.1", nil)}
+	for i := 2; i <= MaxReleaseMilestones+1; i++ {
+		many = append(many, testMilestone(i, "release/1.0."+strconv.Itoa(i), nil))
+	}
+	unknownVersions := milestoneObservation(10, testMilestone(5, "release/0.0.1", nil))
+	unknownVersions.Releases = nil
+	unknownVersions.Coverage.Releases = SourceCoverage{State: CoverageUnavailable, Reason: CoverageReasonForbidden, CheckedAt: relTime(10)}
+	cases := map[string]struct {
+		observation ReleaseObservation
+		reason      string
+	}{
+		"invalid milestone": {milestoneObservation(10, invalid), CoverageReasonIncomplete},
+		"too many":          {milestoneObservation(10, many...), CoverageReasonLimit},
+		"unknown versions":  {unknownVersions, CoverageReasonIncomplete},
+	}
+	for name, tc := range cases {
+		got := mergeReleaseObservation(nil, tc.observation).Coverage.PullRequests
+		if got.State != CoveragePartial || got.Reason != tc.reason || got.CompleteAt != nil {
+			t.Errorf("%s: pull request coverage = %+v, want partial %s", name, got, tc.reason)
+		}
 	}
 }
 

@@ -3,6 +3,7 @@ package release
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strconv"
@@ -16,21 +17,27 @@ import (
 type milestoneSource struct {
 	releases   []github.Release
 	releaseErr error
+	onReleases func()
 	runsErr    error
 	milestones []github.ReleaseMilestone
 	listErr    error
 	merged     map[int][]github.MergedPullRequest
 	readErr    map[int]error
 	onRead     func()
+	runs       int
 	listings   int
 	reads      []int
 }
 
 func (s *milestoneSource) ListReleases(context.Context, string, string) ([]github.Release, error) {
+	if s.onReleases != nil {
+		s.onReleases()
+	}
 	return s.releases, s.releaseErr
 }
 
 func (s *milestoneSource) ListWorkflowRuns(context.Context, string, string, string) ([]github.WorkflowRunAttempt, error) {
+	s.runs++
 	return nil, s.runsErr
 }
 
@@ -46,7 +53,13 @@ func (s *milestoneSource) ListReleaseMilestones(_ context.Context, owner, repo s
 	return s.milestones, s.listErr
 }
 
-func (s *milestoneSource) ListMergedMilestonePullRequests(_ context.Context, _, _ string, milestone, _ int) ([]github.MergedPullRequest, error) {
+func (s *milestoneSource) ListMergedMilestonePullRequests(_ context.Context, owner, repo string, milestone, assignedItems int) ([]github.MergedPullRequest, error) {
+	if owner != "Example-Org" || repo != "Widget-App" {
+		return nil, errors.New("unexpected repository " + owner + "/" + repo)
+	}
+	if want := s.assignedItems(milestone); assignedItems != want {
+		return nil, fmt.Errorf("milestone %d read with %d assigned items, want %d", milestone, assignedItems, want)
+	}
 	s.reads = append(s.reads, milestone)
 	if s.onRead != nil {
 		s.onRead()
@@ -55,6 +68,15 @@ func (s *milestoneSource) ListMergedMilestonePullRequests(_ context.Context, _, 
 		return nil, err
 	}
 	return append([]github.MergedPullRequest{}, s.merged[milestone]...), nil
+}
+
+func (s *milestoneSource) assignedItems(milestone int) int {
+	for _, m := range s.milestones {
+		if m.Number == milestone {
+			return m.OpenIssues + m.ClosedIssues
+		}
+	}
+	return -1
 }
 
 func (s *milestoneSource) takeReads() []int {
@@ -333,21 +355,39 @@ func TestMilestoneCollectionDoesNotRetryOversizedLists(t *testing.T) {
 }
 
 func TestMilestoneCollectionDiscardsACancelledRead(t *testing.T) {
-	src := newMilestoneSource(3)
-	h := newMilestoneHarness(t, src, 0)
+	src := newMilestoneSource(4)
+	h := newMilestoneHarness(t, src, 2)
 	ctx, cancel := context.WithCancel(context.Background())
-	src.onRead = cancel
+	src.onRead = func() {
+		if len(src.reads) == 2 {
+			cancel()
+		}
+	}
 	if ran, err := h.c.Refresh(ctx); ran || !errors.Is(err, context.Canceled) {
 		t.Fatalf("Refresh = %v, %v", ran, err)
 	}
-	if reads := src.takeReads(); len(reads) != 1 {
-		t.Errorf("reads after cancellation = %v", reads)
+	if reads := src.takeReads(); !slices.Equal(reads, []int{4, 3}) {
+		t.Errorf("reads before cancellation = %v", reads)
 	}
 	if _, ok := h.w.ReleaseObservation(); ok || !h.c.NextRefresh().IsZero() {
 		t.Error("a cancelled refresh was recorded or throttled")
 	}
 	src.onRead = nil
-	if h.refresh(nil); !slices.Equal(src.takeReads(), []int{3, 2, 1}) {
-		t.Error("a cancelled read changed the read order")
+	h.refresh(nil)
+	if reads := src.takeReads(); !slices.Equal(reads, []int{4, 3}) {
+		t.Errorf("reads = %v, want the order of the cancelled refresh", reads)
+	}
+}
+
+func TestPublicationCollectionStopsBetweenStagesWhenCancelled(t *testing.T) {
+	src := newMilestoneSource(1)
+	h := newMilestoneHarness(t, src, 0)
+	ctx, cancel := context.WithCancel(context.Background())
+	src.onReleases = cancel
+	if ran, err := h.c.Refresh(ctx); ran || !errors.Is(err, context.Canceled) {
+		t.Fatalf("Refresh = %v, %v", ran, err)
+	}
+	if src.runs != 0 || src.listings != 0 || len(src.reads) != 0 {
+		t.Errorf("requests after cancellation: %d run lists, %d milestone lists, reads %v", src.runs, src.listings, src.reads)
 	}
 }
