@@ -85,7 +85,6 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Waiting PR block | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) |
 | Stage rail | `rail` on slot cards, waiting PRs and every task: fixed `stages[]` (`key`, `state`, `count`), `active`, `last_stage`, `outcome`, `repair` and `ci` |
 | Task page | `tasks.*` keyed by `cycle_id`: `title`, `issue_url`, `branch`, `steps` (started, finished, active, code passes, review rounds, change requests), `transitions`, `review_rounds` and `attempts[].active` |
-
 | Freshness | `updated_at` (last material data change) and `generated_at` (snapshot time). The live page keeps its own last check time in the client. |
 | Releases | `releases` (`state`, `counts`, `versions`, `unassigned`, `coverage`) |
 | Provider pauses | `providers[]` (`status`, `reason_code`, `next_attempt`, `slots`, `cycles`) |
