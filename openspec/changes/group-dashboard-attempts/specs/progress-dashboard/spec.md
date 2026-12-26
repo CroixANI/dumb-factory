@@ -95,7 +95,7 @@ Both views SHALL offer a header button that switches between the light and dark 
 - **THEN** the page changes to the other theme, keeps it across reloads and live updates, and applies it before the body renders
 
 #### Scenario: Browser storage unavailable
-- **WHEN** browser storage is unavailable or throws
+- **WHEN** browser storage is unavailable
 - **THEN** the page loads with the system theme and the button still switches the theme until reload
 
 ### Requirement: Readable states on every screen
