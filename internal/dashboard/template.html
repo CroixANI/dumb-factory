@@ -15,19 +15,22 @@
 {{define "rail"}}<div class="rail-scroll" data-rail="{{.Key}}" data-focus="{{.Focus}}"><ol class="rail" aria-label="Workflow stages">{{range .Stages}}<li class="rail-stage stage-{{.State}}" data-stage="{{.Key}}" data-state="{{.State}}"{{if .Current}} aria-current="step"{{end}}><span aria-hidden="true">{{.Glyph}}</span>{{.Label}}{{if .Count}} <span class="rail-count">{{.Count}}</span>{{end}}<span class="sr-only"> {{.State}}</span></li>{{end}}</ol></div>
 {{if .CI}}<p class="cov rail-ci" data-ci="{{.CI}}">CI {{.CI}} on the current head</p>
 {{end}}{{end}}
+{{define "task-link"}}<a class="task-link" href="#task={{.CycleID}}" data-task-link="{{.TaskLink}}">Task page</a>{{end}}
 {{define "target"}}{{if .TargetURL}}<a class="mono" href="{{.TargetURL}}">{{.Target}}</a>{{else}}<span class="mono">{{.Target}}</span>{{end}}{{if .Title}} <span class="text-2">{{.Title}}</span>{{end}}{{end}}
 {{define "slot"}}<article class="slot{{if ne .State "running"}} is-{{.State}}{{end}}" data-slot="{{.Slot}}" data-state="{{.State}}"{{if .CycleID}} data-cycle="{{.CycleID}}"{{end}}>
 <div class="slot-head"><span class="label">Slot {{.Slot}}</span><span class="chip is-{{.State}}"><span aria-hidden="true">{{.Glyph}}</span>{{.StateLabel}}</span></div>
 {{if eq .State "free"}}<p class="muted slot-free">Free. Picks up the next labeled issue.</p>
 {{else}}<div class="slot-title">{{template "target" .}}</div>
 <dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Worker</dt><dd class="mono">{{if .Worker}}{{.Worker}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Elapsed</dt><dd class="mono"{{if .Started.ISO}} data-since="{{.Started.ISO}}"{{end}}>{{if .Elapsed}}{{.Elapsed}}{{else}}<span class="unknown">unknown</span>{{end}}</dd>{{if .PRURL}}<dt>PR</dt><dd><a href="{{.PRURL}}">{{.PRURL}}</a></dd>{{end}}{{if .Branch}}<dt>Branch</dt><dd><code>{{.Branch}}</code></dd>{{end}}{{if .Log}}<dt>Log file</dt><dd><code>{{.Log}}</code></dd>{{end}}</dl>
-{{if or .PausedBy .Repair .Activity}}<p class="slot-msg">{{if .PausedBy}}Waiting for {{.PausedBy}}. {{end}}{{if .Repair}}<span class="label" data-repair>{{.Repair}}</span> {{end}}{{.Activity}}{{if .Turn}} <span class="cov">(turn {{.Turn}})</span>{{end}}</p>
+{{if .CycleID}}<p class="task-link-row">{{template "task-link" .}}</p>
+{{end}}{{if or .PausedBy .Repair .Activity}}<p class="slot-msg">{{if .PausedBy}}Waiting for {{.PausedBy}}. {{end}}{{if .Repair}}<span class="label" data-repair>{{.Repair}}</span> {{end}}{{.Activity}}{{if .Turn}} <span class="cov">(turn {{.Turn}})</span>{{end}}</p>
 {{end}}{{with .Rail}}{{template "rail" .}}{{end}}{{end}}</article>{{end}}
 {{define "waiting-pr"}}<article class="slot is-waiting waiting-pr" data-cycle="{{.CycleID}}"{{if .RunID}} data-run="{{.RunID}}"{{end}}>
 <div class="slot-head"><span class="label">Merge monitoring</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
 <div class="slot-title">{{template "target" .}}</div>
 <dl><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>PR</dt><dd>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRURL}}</a>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Waiting since</dt><dd>{{template "time" .Since}}</dd>{{if .RunID}}<dt>Run</dt><dd><code>{{.RunID}}</code></dd>{{end}}</dl>
-{{template "rail" .Rail}}</article>{{end}}
+{{if .CycleID}}<p class="task-link-row">{{template "task-link" .}}</p>
+{{end}}{{template "rail" .Rail}}</article>{{end}}
 {{define "usage-panel"}}<div class="table-wrap usage-panel" role="tabpanel" id="usage-panel-{{.Key}}" data-usage-panel="{{.Key}}" aria-labelledby="usage-tab-{{.Key}}"{{if not .Selected}} hidden{{end}}><table class="table usage-table">
 <thead><tr><th class="label" scope="col">{{.Label}}</th><th class="label" scope="col">Steps</th><th class="label num" scope="col">Avg step</th><th class="label" scope="col">Cost (USD)</th><th class="label num" scope="col">Input tokens</th><th class="label num" scope="col">Output tokens</th><th class="label num" scope="col">Cache read</th><th class="label num" scope="col">Cache write</th><th class="label num" scope="col">Reasoning</th></tr></thead>
 <tbody>
@@ -71,11 +74,11 @@
 {{template "task-detail" .}}
 </details>{{end}}
 {{define "history-task"}}<details class="task" data-key="{{.Key}}" data-cycle="{{.CycleID}}" data-group="{{.Group}}" data-order="{{.Order}}" data-start-rank="{{.StartRank}}">
-<summary><span class="history-name"><span class="history-toggle" aria-hidden="true"></span><strong class="mono">{{.Target}}</strong>{{if .Title}} <span class="text-2">{{.Title}}</span>{{end}}{{if .Inferred}} <span class="cov">inferred</span>{{end}}</span><span class="history-status"><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{if .Reason}} <span class="cov">({{.Reason}})</span>{{end}}</span><span class="history-runs">{{if gt .Runs 1}}<span class="runs">{{.Runs}} runs</span>{{else}}<span class="cov">{{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</span>{{end}}</span><span class="history-pr mono">{{if .PRURL}}<a href="{{.PRURL}}">{{.PRLabel}}</a>{{else}}<span class="cov">no PR</span>{{end}}</span><span class="history-started mono">{{template "time" .Started}}</span><span class="history-elapsed mono num">{{.Elapsed}}</span><span class="history-cost mono num">{{template "metric" .Usage.Cost}}</span></summary>
+<summary><span class="history-name"><span class="history-toggle" aria-hidden="true"></span><strong class="mono">{{.Target}}</strong>{{if .Title}} <span class="text-2">{{.Title}}</span>{{end}}{{if .Inferred}} <span class="cov">inferred</span>{{end}}{{if .CycleID}} {{template "task-link" .}}{{end}}</span><span class="history-status"><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{if .Reason}} <span class="cov">({{.Reason}})</span>{{end}}</span><span class="history-runs">{{if gt .Runs 1}}<span class="runs">{{.Runs}} runs</span>{{else}}<span class="cov">{{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</span>{{end}}</span><span class="history-pr mono">{{if .PRURL}}<a href="{{.PRURL}}">{{.PRLabel}}</a>{{else}}<span class="cov">no PR</span>{{end}}</span><span class="history-started mono">{{template "time" .Started}}</span><span class="history-elapsed mono num">{{.Elapsed}}</span><span class="history-cost mono num">{{template "metric" .Usage.Cost}}</span></summary>
 {{template "task-detail" .}}
 </details>{{end}}
 {{define "task-detail"}}<div class="detail">
-<p class="cov">Cycle <code>{{.CycleID}}</code> · updated {{template "time" .Effective}} · {{.RunCounts.Succeeded}} succeeded · {{.RunCounts.Failed}} failed · {{.RunCounts.Escalated}} escalated · {{.RunCounts.Interrupted}} interrupted · {{.RunCounts.Running}} running · {{.Executions}} executions · {{.Occurrences}} logical steps</p>
+<p class="cov">Cycle <code>{{.CycleID}}</code>{{if and .CycleID (not .Group)}} · {{template "task-link" .}}{{end}} · updated {{template "time" .Effective}} · {{.RunCounts.Succeeded}} succeeded · {{.RunCounts.Failed}} failed · {{.RunCounts.Escalated}} escalated · {{.RunCounts.Interrupted}} interrupted · {{.RunCounts.Running}} running · {{.Executions}} executions · {{.Occurrences}} logical steps</p>
 <div class="scroll"><table class="timing"><tr><th>Elapsed</th><th>Worker time</th><th>Host time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
 <tr><td>{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">(open)</span>{{end}}</td><td>{{.Durations.Worker}}</td><td>{{.Durations.Host}}</td><td>{{.Durations.QuotaWait}}</td><td>{{template "readywait" .Durations}}</td></tr></table></div>
 <p class="cov">Elapsed Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it.</p>
@@ -226,10 +229,21 @@
 {{range .Usage}}{{template "usage-panel" .}}
 {{end}}<p class="cov">Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples. Bars share a scale within a column and never replace the exact value.</p>
 </section>{{end}}
+{{define "task-page"}}<article class="task-page" data-task-page="{{.CycleID}}" data-key="page:{{.CycleID}}" data-status="{{.Status}}" hidden>
+<div class="slot-head"><span class="label">{{.Place}}</span><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span></div>
+<h2 class="task-page-title" tabindex="-1">{{template "target" .}}</h2>
+<dl><dt>Cycle</dt><dd><code>{{.CycleID}}</code></dd><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Issue</dt><dd>{{if .TargetURL}}<a href="{{.TargetURL}}">{{.TargetURL}}</a>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>PR</dt><dd>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRLabel}}</a>{{else}}<span class="cov">no PR</span>{{end}}</dd><dt>Branch</dt><dd>{{if .Branch}}<code>{{.Branch}}</code>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Elapsed</dt><dd class="mono">{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">so far</span>{{end}}</dd>{{if .Reason}}<dt>Outcome reason</dt><dd>{{.Reason}}</dd>{{end}}</dl>
+</article>{{end}}
+{{define "task-pages"}}<section id="task-view" aria-label="Task page" hidden>
+<p class="task-nav"><a class="btn" href="#" id="task-back" data-task-back>← Back to dashboard</a></p>
+{{range .TaskPages}}{{template "task-page" .}}
+{{end}}<div class="banner task-missing" id="task-missing" tabindex="-1" role="status" hidden><strong>⚠ Task unavailable</strong><span>Cycle <code data-task-missing-id></code> is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.</span></div>
+</section>{{end}}
 {{define "footer"}}<footer class="fp-footer" id="footer">
 <p>Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
 </footer>{{end}}
 {{define "blocks"}}{{template "snapshot" .}}
+{{template "task-pages" .}}
 {{template "providers" .}}
 {{template "slots" .}}
 {{template "waiting" .}}
@@ -252,6 +266,7 @@
 {{template "rail.js"}}
 {{template "history.js"}}
 {{template "usage.js"}}
+{{template "task.js"}}
 {{- if .Live}}{{template "live.js"}}{{end -}}
 })();
 </script>

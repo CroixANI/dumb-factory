@@ -66,6 +66,7 @@ func historyEntries(history []store.CycleOutcome, limit int) []taskView {
 		}
 		v := newTask(c)
 		v.Order = i + 1
+		v.TaskLink = "history:" + c.CycleID
 		v.Group = historyGroup(v.Status)
 		out = append(out, v)
 	}

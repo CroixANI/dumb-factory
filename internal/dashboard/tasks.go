@@ -192,6 +192,7 @@ type causeView struct {
 type taskView struct {
 	Key          string
 	CycleID      string
+	TaskLink     string
 	Target       string
 	Title        string
 	Status       string
@@ -223,6 +224,7 @@ func newTask(c store.CycleOutcome) taskView {
 	v := taskView{
 		Key:          "task:" + c.CycleID,
 		CycleID:      c.CycleID,
+		TaskLink:     "task:" + c.CycleID,
 		Target:       cycleTarget(c),
 		Title:        c.Title,
 		Status:       string(c.Status),

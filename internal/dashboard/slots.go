@@ -31,6 +31,7 @@ type slotView struct {
 	PausedBy   string
 	RunID      string
 	CycleID    string
+	TaskLink   string
 	Target     string
 	TargetURL  string
 	Title      string
@@ -50,6 +51,7 @@ type slotView struct {
 type waitingView struct {
 	RunID     string
 	CycleID   string
+	TaskLink  string
 	Target    string
 	TargetURL string
 	Title     string
@@ -151,6 +153,9 @@ func newSlot(snap *store.Snapshot, c store.SlotCard) slotView {
 	}
 	cycle := cardCycle(snap, c.CycleID, c.IssueNumber, c.Workflow)
 	v.PausedBy, v.RunID, v.CycleID, v.PRURL = c.PausedBy, c.RunID, c.CycleID, c.PRURL
+	if c.CycleID != "" {
+		v.TaskLink = "slot:" + strconv.Itoa(c.Slot) + ":" + c.CycleID
+	}
 	v.Workflow, v.Activity, v.TargetURL = c.Workflow, c.Activity, cycle.IssueURL
 	v.Target, v.Title = cycleTarget(cycle), cardTitle(c.Title, c.ArchiveChange)
 	v.Worker = c.Provider
@@ -178,7 +183,7 @@ func newWaitingPRs(snap *store.Snapshot) []waitingView {
 	for _, c := range cards {
 		cycle := cardCycle(snap, c.CycleID, c.IssueNumber, c.Workflow)
 		v := waitingView{
-			RunID: c.RunID, CycleID: c.CycleID, Workflow: c.Workflow, PRURL: c.PRURL,
+			RunID: c.RunID, CycleID: c.CycleID, TaskLink: "waiting:" + c.CycleID, Workflow: c.Workflow, PRURL: c.PRURL,
 			Title:     cardTitle(c.Title, cycle.ArchiveChange),
 			Target:    cycleTarget(cycle),
 			TargetURL: cycle.IssueURL,
