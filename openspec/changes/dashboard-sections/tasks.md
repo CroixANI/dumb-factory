@@ -27,7 +27,7 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 ## 4. History (pull request 2)
 
 - [ ] 4.1 Blocked by 2.1. Add task and release outcome distributions above the Tasks and Release outcomes tabs. Test zero counts, unresolved releases, unavailable release data and the uncollected escalated count.
-- [ ] 4.2 Blocked by 4.1. Move open tasks above the finished tasks and restyle the task rows for narrow screens. Test filter, sorting, pages, expansion and addresses.
+- [ ] 4.2 Blocked by 4.1. Move open tasks above the finished tasks and restyle the task rows for narrow screens. Add the Other choice to the status filter for escalated, interrupted and unknown outcomes. Test every filter choice, sorting, pages, expansion and addresses.
 - [ ] 4.3 Blocked by 1.3 and 4.1. Show milestone, pull requests, time from first merge and escalation reason on release versions. Test missing, empty and complete data.
 
 ## 5. Usage (pull request 2)

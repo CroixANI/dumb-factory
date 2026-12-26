@@ -15,7 +15,7 @@ The page splits into three sections. They are client-side views of the same serv
 | Section | Contents |
 | --- | --- |
 | **Now** (default) | Needs attention (only when something does), active slots, provider limits, and a short Today summary with a link to Usage. |
-| **History** | Task outcomes and Release outcomes distribution bars at the top, then two tabs: Tasks (finished task history with the status filter) and Release outcomes (versions). |
+| **History** | Task outcomes and Release outcomes distribution bars at the top, then two tabs: Tasks (finished task history with the status filter All, Succeeded, Failed and Other) and Release outcomes (versions). |
 | **Usage** | Daily trend for cost or tokens (switchable), then the Provider / Model / Role breakdown with coverage. |
 
 Task pages stay as they are and open from any section.

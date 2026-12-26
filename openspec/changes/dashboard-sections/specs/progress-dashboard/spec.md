@@ -276,11 +276,15 @@ Factory Panel SHALL label every status with a word and a glyph so that colour is
 - **THEN** the page has no horizontal scrollbar and every block remains usable
 
 ### Requirement: History and usage controls
-Both views SHALL offer a task history status filter with the choices All, Succeeded and Failed, applied to the task outcome, with All selected by default and including every other outcome. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction. History SHALL offer Tasks and Release outcomes tabs with Tasks selected by default. Usage SHALL offer Provider, Provider / model and Role tabs with Provider selected by default, and a trend switch between cost and tokens with cost selected by default.
+Both views SHALL offer a task history status filter with the choices All, Succeeded, Failed and Other, applied to the task outcome, with All selected by default. Other SHALL list every finished task that is neither succeeded nor failed, such as escalated, interrupted and unknown ones. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction. History SHALL offer Tasks and Release outcomes tabs with Tasks selected by default. Usage SHALL offer Provider, Provider / model and Role tabs with Provider selected by default, and a trend switch between cost and tokens with cost selected by default.
 
 #### Scenario: Filter history
 - **WHEN** the user selects Failed in a history with succeeded, failed and escalated tasks
 - **THEN** only failed finished tasks are listed and the outcome distributions and usage totals do not change
+
+#### Scenario: Filter other outcomes
+- **WHEN** the user selects Other in a history with succeeded, failed, escalated and interrupted tasks
+- **THEN** only the escalated and interrupted tasks are listed
 
 #### Scenario: Sort history
 - **WHEN** the user activates the Started column
