@@ -18,7 +18,7 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html factory-panel.css dashboard.css localize.js rail.js history.js usage.js live.js
+//go:embed template.html factory-panel.css dashboard.css localize.js rail.js history.js usage.js task.js live.js
 var pageFiles embed.FS
 
 //go:embed favicon.svg
@@ -164,6 +164,7 @@ type page struct {
 	AvgStep     statView
 	Outcomes    distributionView
 	Usage       []usageTab
+	TaskPages   []taskPageView
 	Paused      []pauseView
 	Recovered   []pauseView
 	Unknown     []pauseView
@@ -199,6 +200,7 @@ func buildPage(in Input) page {
 		Usage:       newUsageTabs(snap.Aggregates),
 		SlotCards:   newSlots(snap, in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
+		TaskPages:   newTaskPages(snap.Tasks, limit),
 	}
 	p.Stats = []statView{
 		metricStat("Cost (USD)", p.Total.Cost),

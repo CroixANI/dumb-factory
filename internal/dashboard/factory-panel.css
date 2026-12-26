@@ -151,5 +151,13 @@
 .release-toggle::before{content:"▸"}
 .release-list>details.release[open]>summary .release-toggle::before{content:"▾"}
 @media (max-width:700px){.release-head{display:none}.release-list>details.release>summary{display:flex;flex-wrap:wrap}.release-name{flex-basis:100%}}
+.task-nav{margin:0 0 var(--s-3)}
+.task-page{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
+.task-page .task-page-title{margin:0;overflow-wrap:anywhere}
+.task-page dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:var(--s-1) var(--s-3);font-size:var(--fs-data)}
+.task-page dt{color:var(--muted)}.task-page dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.task-link{font:12px var(--font-mono);white-space:nowrap}
+.task-link-row{margin:0}
+@media (max-width:700px){.task-page dl{grid-template-columns:minmax(0,1fr)}.task-page dd{margin-bottom:var(--s-2)}}
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}

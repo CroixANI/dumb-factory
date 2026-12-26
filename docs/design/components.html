@@ -170,6 +170,15 @@
 .release-list>details.release[open]>summary .release-toggle::before{content:"▾"}
 @media (max-width:700px){.release-head{display:none}.release-list>details.release>summary{display:flex;flex-wrap:wrap}.release-name{flex-basis:100%}}
 
+.task-nav{margin:0 0 var(--s-3)}
+.task-page{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
+.task-page .task-page-title{margin:0;overflow-wrap:anywhere}
+.task-page dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:var(--s-1) var(--s-3);font-size:var(--fs-data)}
+.task-page dt{color:var(--muted)}.task-page dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.task-link{font:12px var(--font-mono);white-space:nowrap}
+.task-link-row{margin:0}
+@media (max-width:700px){.task-page dl{grid-template-columns:minmax(0,1fr)}.task-page dd{margin-bottom:var(--s-2)}}
+
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .demo-bar{border-bottom:1px dashed var(--demo-line);background:var(--demo-bg);padding:10px var(--s-6);display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
@@ -183,7 +192,7 @@
 .ex{display:flex;flex-direction:column;gap:16px;border-top:1px solid var(--line);padding-top:24px}
 .ex h2{margin:0;font-size:20px;font-weight:600}.ex p{margin:4px 0 0}
 .preview{display:flex;flex-direction:column;gap:12px;align-items:flex-start;padding:24px;border:1px solid var(--line-soft);background:var(--bg)}
-.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty,.preview>.pauses,.preview>.provider-list,.preview>.distribution,.preview>.history-tools,.preview>.history,.preview>.usage-tools,.preview>.release-list{width:100%;box-sizing:border-box}
+.preview>*{max-width:100%}.preview>.slots,.preview>.stats,.preview>.table-wrap,.preview>.pause,.preview>.fp-header,.preview>.banner,.preview>.runbar,.preview>.empty,.preview>.pauses,.preview>.provider-list,.preview>.distribution,.preview>.history-tools,.preview>.history,.preview>.usage-tools,.preview>.release-list,.preview>.task-page{width:100%;box-sizing:border-box}
 .preview .chip,.preview .badge{margin:0 6px 6px 0}
 details summary{cursor:pointer;font:12px var(--font-mono);color:var(--muted)}
 pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border:1px solid var(--line-soft);font:12px/1.55 var(--font-mono);color:var(--text-2)}
@@ -195,7 +204,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <body class="fp">
 <div class="demo-bar"><span class="label">Factory Panel v0.1</span><div class="seg" role="group" aria-label="Theme" style="margin-left:auto"><button class="btn" data-t="dark" aria-pressed="true">Dark</button><button class="btn" data-t="light" aria-pressed="false">Light</button></div></div>
 <div class="lib">
-<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Task outcome distribution</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">Task history</a><a href="#c10">Usage tabs with inline bars</a><a href="#c15">Release outcomes</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
+<nav aria-label="Components"><span class="label">Styles</span><a href="#tokens">Colour tokens</a><a href="#type">Type &amp; space</a><span class="label" style="margin-top:12px">Components</span><a href="#c0">Status chip</a><a href="#c1">Mode badge</a><a href="#c2">Header</a><a href="#c3">Provider pause</a><a href="#c4">Connection banner</a><a href="#c5">Slot cards</a><a href="#c13">Stage rail</a><a href="#c14">Waiting PRs</a><a href="#c6">Stat tiles</a><a href="#c7">Task outcome distribution</a><a href="#c8">Buttons, segmented control, tabs</a><a href="#c9">Task history</a><a href="#c10">Usage tabs with inline bars</a><a href="#c15">Release outcomes</a><a href="#c16">Task page</a><a href="#c11">Empty state</a><a href="#c12">Footer</a></nav>
 <main>
 <header style="display:flex;flex-direction:column;gap:10px">
 <span class="label">dumb-factory · design system</span>
@@ -441,7 +450,21 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     &lt;summary&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;span class=&quot;release-toggle&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;strong class=&quot;mono&quot;&gt;&lt;tag&gt;&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-status&quot;&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;…&lt;/span&gt;&lt;/span&gt;…&lt;/summary&gt;
     &lt;div class=&quot;detail&quot;&gt;&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table publications&quot;&gt;…&lt;/table&gt;&lt;/div&gt;&lt;/div&gt;
   &lt;/details&gt;
-&lt;/div&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty or not part of the product.</p></div>
+&lt;/div&gt;</code></pre></details></section><section id="c16" class="ex"><div><h2>Task page</h2><p class="muted">A read-only page for one cycle, opened from a slot card, a waiting PR, an open task or a history row through a <code>.task-link</code> to <code>#task=&lt;cycle_id&gt;</code>. The page follows the cycle, not the slot, so a reused slot links to its new cycle while the original stays reachable from waiting PRs or history. A cycle outside the snapshot shows the unavailable notice and never falls back to the current slot occupant. The back link returns to the dashboard with its scroll position and the link that opened the page focused.</p></div>
+<div class="preview"><p class="task-nav"><a class="btn" href="#">← Back to dashboard</a></p>
+  <article class="task-page" data-task-page="cycle-141" data-key="page:cycle-141" data-status="waiting">
+    <div class="slot-head"><span class="label">Waiting for merge</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>
+    <h2 class="task-page-title" tabindex="-1"><a class="mono" href="#">#141</a> <span class="text-2">Cache release metadata</span></h2>
+    <dl><dt>Cycle</dt><dd><code>cycle-141</code></dd><dt>Workflow</dt><dd>issue</dd><dt>Issue</dt><dd><a href="#">https://github.com/o/r/issues/141</a></dd><dt>PR</dt><dd><a href="#">PR #150</a></dd><dt>Branch</dt><dd><code>work/issue-141</code></dd><dt>Started</dt><dd class="mono">11:02:11</dd><dt>Elapsed</dt><dd class="mono">1h0m0s <span class="cov">so far</span></dd></dl>
+  </article>
+  <div class="banner task-missing" role="status"><strong>⚠ Task unavailable</strong><span>Cycle <code>cycle-9</code> is not in this snapshot, so its details cannot be shown.</span></div>
+  <p class="task-link-row"><a class="task-link" href="#">Task page</a></p></div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;section id=&quot;task-view&quot; aria-label=&quot;Task page&quot;&gt;
+  &lt;p class=&quot;task-nav&quot;&gt;&lt;a class=&quot;btn&quot; href=&quot;#&quot; id=&quot;task-back&quot; data-task-back&gt;← Back to dashboard&lt;/a&gt;&lt;/p&gt;
+  &lt;article class=&quot;task-page&quot; data-task-page=&quot;cycle-141&quot; data-key=&quot;page:cycle-141&quot; data-status=&quot;waiting&quot;&gt;…&lt;/article&gt;
+  &lt;div class=&quot;banner task-missing&quot; id=&quot;task-missing&quot; tabindex=&quot;-1&quot; role=&quot;status&quot; hidden&gt;…&lt;/div&gt;
+&lt;/section&gt;
+&lt;a class=&quot;task-link&quot; href=&quot;#task=cycle-141&quot; data-task-link=&quot;waiting:cycle-141&quot;&gt;Task page&lt;/a&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty or not part of the product.</p></div>
 <div class="preview"><p class="empty">No finished runs yet. Runs appear here when a slot finishes a step.</p></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;p class=&quot;empty&quot;&gt;No finished runs yet. Runs appear here when a slot finishes a step.&lt;/p&gt;</code></pre></details></section>
 <section id="c12" class="ex"><div><h2>Footer</h2><p class="muted">Telemetry health below every other block.</p></div>

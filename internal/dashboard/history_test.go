@@ -356,7 +356,7 @@ func TestHistoryOfflineReportOffersControls(t *testing.T) {
 	if !strings.Contains(script, pageAsset(t, "history.js")) {
 		t.Error("offline report lacks the history script")
 	}
-	for _, live := range []string{"focusPath", "keepFocus", "scrollTo", "fetch(", "setTimeout", "setInterval", "XMLHttpRequest"} {
+	for _, live := range []string{"focusPath", "keepFocus", "replaceWith", "fetch(", "setTimeout", "setInterval", "XMLHttpRequest"} {
 		if strings.Contains(page, live) {
 			t.Errorf("offline report contains %q", live)
 		}
