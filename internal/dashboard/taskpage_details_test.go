@@ -90,12 +90,12 @@ func TestTaskPageRendersTotalsLoopsReviewsAndTimeline(t *testing.T) {
 			t.Errorf("%s: transitions = %d, want 7", mode, n)
 		}
 		loops := regexp.MustCompile(`<tr class="transition"[^>]* data-loop><td class="mono"><time datetime="([^"]+)"`).FindAllStringSubmatch(workflow, -1)
-		if len(loops) != 1 || loops[0][1] != "2026-12-18T09:21:00Z" {
-			t.Errorf("%s: loops = %v, want only the second review", mode, loops)
+		if len(loops) != 1 || loops[0][1] != "2026-12-18T09:16:00Z" {
+			t.Errorf("%s: loops = %v, want only the requested fix", mode, loops)
 		}
 		requireAll(t, mode+" workflow", workflow,
-			`data-stage="fixing" data-stage-id="fix"><td class="mono"><time datetime="2026-12-18T09:16:00Z">2026-12-18 09:16:00 UTC</time></td><td>Fix</td>`,
-			`Review <span class="chip is-waiting"><span aria-hidden="true">↻</span>loop</span>`,
+			`data-stage="fixing" data-stage-id="fix" data-loop><td class="mono"><time datetime="2026-12-18T09:16:00Z">2026-12-18 09:16:00 UTC</time></td><td>Fix <span class="chip is-waiting"><span aria-hidden="true">↻</span>loop</span></td>`,
+			`data-stage="reviewing" data-stage-id="review"><td class="mono"><time datetime="2026-12-18T09:21:00Z">`,
 			`<td class="mono num">3</td>`, `<code>run-7</code>`)
 
 		reviews := taskBlock(t, article, "reviews")
@@ -246,6 +246,18 @@ func TestTaskPageEmptyAndUnknownStates(t *testing.T) {
 		`<dt>Cost (USD)</dt><dd class="mono"><span class="unknown">unknown</span> <span class="cov">0/1 measured</span></dd>`)
 }
 
+func transitionLabels(views []transitionView) string {
+	var labels []string
+	for _, v := range views {
+		label := v.Label + "/" + v.Outcome
+		if v.Loop {
+			label += "↻"
+		}
+		labels = append(labels, label)
+	}
+	return strings.Join(labels, ",")
+}
+
 func TestNewTransitionsMarksLoops(t *testing.T) {
 	move := func(stage store.Stage, id, reason string, attempt int) store.CycleTransition {
 		return store.CycleTransition{RunID: "r", StageTransition: store.StageTransition{Stage: stage, StageID: id, Reason: reason, Attempt: attempt}}
@@ -260,21 +272,32 @@ func TestNewTransitionsMarksLoops(t *testing.T) {
 		move(store.StageWaitingMerge, store.StageIDMergeWait, store.ReasonReady, 1),
 		move(store.StageFixing, "", store.RetryCauseConflict, 0),
 		move(store.StageFixing, store.StageIDConflictRepair, "", 1),
+		move(store.StageWaitingMerge, store.StageIDMergeWait, store.ReasonReady, 2),
 		move(store.StageCoding, "implementation", "", 2),
 		move("mystery", "", "", 0),
+		move(store.StageFailed, "", "", 0),
 		move("", "", "", 0),
 	})
-	var labels []string
-	for _, v := range got {
-		label := v.Label + "/" + v.Outcome
-		if v.Loop {
-			label += "↻"
-		}
-		labels = append(labels, label)
+	want := "Prepare/unknown,Code/unknown,Review/unknown,Review/unknown,Fix/unknown↻,Review/unknown,Merge/unknown,Conflict repair/unknown↻,Conflict repair/unknown,Merge/unknown,Code/unknown↻,mystery/unknown,Failed/unknown,unknown/unknown"
+	if labels := transitionLabels(got); labels != want || loops != 3 {
+		t.Errorf("transitions = %s (%d loops), want %s (3 loops)", labels, loops, want)
 	}
-	want := "Prepare/unknown,Code/unknown,Review/unknown,Review/unknown,Fix/unknown,Review/unknown↻,Merge/unknown,Conflict repair/unknown,Conflict repair/unknown,Code/unknown↻,mystery/unknown,unknown/unknown"
-	if strings.Join(labels, ",") != want || loops != 2 {
-		t.Errorf("transitions = %s (%d loops), want %s (2 loops)", strings.Join(labels, ","), loops, want)
+	archive, archiveLoops := newTransitions([]store.CycleTransition{
+		move(store.StageArchiving, "archive", "", 1),
+		move(store.StagePublishingPR, "", "", 0),
+		move(store.StageReviewing, "review", "", 1),
+		move(store.StagePublishingPR, "", "", 0),
+		move(store.StageWaitingMerge, store.StageIDMergeWait, store.ReasonReady, 1),
+		move(store.StageArchiving, store.StageIDConflictRepair, "", 1),
+		move(store.StageWaitingMerge, store.StageIDMergeWait, store.ReasonReady, 2),
+	})
+	wantArchive := "Archive/unknown,PR/unknown,Review/unknown,PR/unknown↻,Merge/unknown,Conflict repair/unknown↻,Merge/unknown"
+	if labels := transitionLabels(archive); labels != wantArchive || archiveLoops != 2 {
+		t.Errorf("archive transitions = %s (%d loops), want %s (2 loops)", labels, archiveLoops, wantArchive)
+	}
+	fixFirst, fixLoops := newTransitions([]store.CycleTransition{move(store.StageFixing, "fix", "", 1), move(store.StageFixing, "fix", "", 2)})
+	if labels := transitionLabels(fixFirst); labels != "Fix/unknown↻,Fix/unknown" || fixLoops != 1 {
+		t.Errorf("fix transitions = %s (%d loops), want one loop for a repeated fix", labels, fixLoops)
 	}
 	if out, n := newTransitions(nil); out != nil || n != 0 {
 		t.Errorf("empty transitions = %v, %d", out, n)

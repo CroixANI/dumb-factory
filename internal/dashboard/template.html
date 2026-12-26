@@ -258,7 +258,7 @@
 <tbody>
 {{range .Transitions}}<tr class="transition" data-stage="{{.Stage}}" data-stage-id="{{.StageID}}"{{if .Loop}} data-loop{{end}}><td class="mono">{{template "time" .Time}}</td><td>{{.Label}}{{if .Loop}} <span class="chip is-waiting"><span aria-hidden="true">↻</span>loop</span>{{end}}</td><td class="mono num">{{if .Attempt}}{{.Attempt}}{{end}}</td><td class="status-{{.Outcome}}">{{.Outcome}}</td><td>{{.Reason}}</td><td><code>{{.RunID}}</code></td></tr>
 {{end}}</tbody></table></div>
-<p class="cov">A loop marks a return to an earlier stage, such as a requested fix or a conflict repair.</p>
+<p class="cov">A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.</p>
 {{else}}<p class="empty">No workflow transition recorded. Older runs may lack stage history.</p>
 {{end}}</div>{{end}}
 {{define "round-runs"}}{{if .Executions}}{{template "executions" .Executions}}{{if .Failed}} · <span class="is-failed">{{.Failed}} failed</span>{{end}}{{if .Running}} · {{.Running}} running{{end}} · {{.Duration}} · {{template "metric" .Cost}}{{else}}<span class="cov">none</span>{{end}}{{end}}

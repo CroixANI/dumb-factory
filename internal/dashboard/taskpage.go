@@ -238,19 +238,33 @@ func stepLabel(stageID string, stage store.Stage) string {
 	}
 }
 
+var forwardStageRanks = map[string]int{
+	"Prepare": 1,
+	"Code":    2,
+	"Archive": 2,
+	"PR":      3,
+	"Review":  4,
+	"Merge":   5,
+}
+
+var reworkStages = map[string]bool{
+	"Fix":             true,
+	"Conflict repair": true,
+}
+
 func newTransitions(in []store.CycleTransition) ([]transitionView, int) {
 	var out []transitionView
-	seen := map[string]bool{}
-	previous, loops := "", 0
+	previous, furthest, loops := "", 0, 0
 	for _, t := range in {
 		label := stepLabel(t.StageID, t.Stage)
 		if t.StageID == "" && t.Stage == store.StageFixing && t.Reason == store.RetryCauseConflict {
 			label = stageIDLabels[store.StageIDConflictRepair]
 		}
+		rank := forwardStageRanks[label]
 		v := transitionView{
 			Time: newTime(t.Time), Stage: string(t.Stage), StageID: t.StageID, Label: label,
 			Attempt: t.Attempt, Outcome: string(t.Outcome), Reason: t.Reason, RunID: t.RunID,
-			Loop: label != previous && seen[label],
+			Loop: label != previous && (reworkStages[label] || (rank > 0 && rank < furthest)),
 		}
 		if v.Outcome == "" {
 			v.Outcome = "unknown"
@@ -258,7 +272,7 @@ func newTransitions(in []store.CycleTransition) ([]transitionView, int) {
 		if v.Loop {
 			loops++
 		}
-		seen[label], previous = true, label
+		furthest, previous = max(furthest, rank), label
 		out = append(out, v)
 	}
 	return out, loops
