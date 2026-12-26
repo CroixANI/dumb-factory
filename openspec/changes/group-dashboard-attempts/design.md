@@ -54,6 +54,8 @@ Publish the active execution from startStep and finalize it through finishStep. 
 
 Use a cycle fragment in the embedded HTML so a saved report can navigate without a server. Retain active, waiting and recent task details in the same snapshot. Preserve the selected cycle, focus, scroll, sorting, filters and expansion during refresh and return navigation. Keep the last good view on disconnect. Freeze offline times at observation. Use the same task outcomes for the summary, status distribution and history filters, with physical runs secondary. Keep usage tabs by provider, provider and model, and role.
 
+Show task history and release outcomes as separate pages addressed by a view fragment in the same document, like task pages. Separate files or server routes would break the single self-contained report and need a second refresh path. Keep the history page number, filter and sort order in the fragment so reload and back restore them. Render every retained row and paginate in the client, 10 tasks per page, after filtering and sorting.
+
 Use bounded pause codes for quota, rate limit, authentication and unknown causes. Associate waits with current cycles and slots. A configured provider without a known state remains unknown. Derive live elapsed time from timestamps in the client. A successful poll updates last check locally without rewriting the report.
 
 ### Factory Panel redesign

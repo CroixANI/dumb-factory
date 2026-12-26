@@ -117,10 +117,10 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 
 	script := pageAsset(t, "history.js")
 	for _, hook := range []string{
-		`var historyView={filter:"all",dir:""};`,
-		`var visible=historyView.filter==="all"||entries[i].getAttribute("data-group")===historyView.filter;`,
-		"entries[i].hidden=!visible;",
-		"if(empty){empty.hidden=shown>0;}",
+		`var historyView={filter:"all",dir:"",page:1};`,
+		`return historyView.filter==="all"||entry.getAttribute("data-group")===historyView.filter;`,
+		"entries[i].hidden=visible.indexOf(entries[i])<0;",
+		"if(empty){empty.hidden=matching.length>0;}",
 		`filters[j].setAttribute("aria-pressed",String(filters[j].getAttribute("data-filter")===historyView.filter));`,
 		`historyView.filter=control.getAttribute("data-filter");`,
 		`list.querySelectorAll("details[data-group]")`,
@@ -204,8 +204,8 @@ func TestHistorySortsByStartTime(t *testing.T) {
 		"entries.sort(compareHistory);", "list.appendChild(entries[i]);",
 		`sort.setAttribute("data-dir",historyView.dir);`,
 		`order.textContent=order.getAttribute("data-order-"+(historyView.dir||"none"));`,
-		`event.target.closest("[data-filter],[data-sort]")`,
-		`if(!control||!control.closest("#history")){return;}`,
+		`event.target.closest("[data-filter],[data-sort],[data-history-step]")`,
+		`if(!control||!control.closest("#history")||control.getAttribute("aria-disabled")==="true"){return;}`,
 		"applyHistory(document);",
 	} {
 		if !strings.Contains(script, hook) {
@@ -362,7 +362,7 @@ func TestHistoryOfflineReportOffersControls(t *testing.T) {
 		}
 	}
 	history := dashboardSection(t, page, "history")
-	for _, want := range []string{`data-filter="failed"`, `id="history-sort"`, `data-start-rank="4"`, "Showing 5 of 5 finished tasks"} {
+	for _, want := range []string{`data-filter="failed"`, `id="history-sort"`, `data-start-rank="4"`, "Latest 5 of 5 finished tasks"} {
 		if !strings.Contains(history, want) {
 			t.Errorf("offline history lacks %q", want)
 		}

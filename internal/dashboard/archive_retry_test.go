@@ -253,7 +253,7 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 			"Retry causes: preparation at preparing_worktree ×26",
 			`<tr class="pr-merged"><td><a href="` + archivePR + `">`,
 			"<td>confirmed merged</td>",
-			"Showing 1 of 1 finished tasks",
+			"Latest 1 of 1 finished tasks",
 		} {
 			if !strings.Contains(block+dashboardSection(t, page, "history"), want) {
 				t.Errorf("%s: recovered archive details lack %q", name, want)

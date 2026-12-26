@@ -163,7 +163,7 @@ func TestTaskPageOfflineInspection(t *testing.T) {
 		}
 	}
 	script := pageAsset(t, "task.js")
-	if strings.Count(script, `revealRails(document.getElementById("task-view"));`) != 2 {
+	if strings.Count(pageAsset(t, "pages.js"), `revealRails(document.getElementById("task-view"));`) != 2 {
 		t.Error("task navigation must reveal the rail on load and on fragment changes")
 	}
 	if !strings.Contains(between(t, offline, "</head>", "</body>"), script) {

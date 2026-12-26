@@ -194,22 +194,26 @@
 <tr><td>Unattributed</td>{{template "usagecells" .Tasks.Unattributed}}</tr>
 </table></div>
 </section>{{end}}
-{{define "history"}}<section id="history">
-<h2>Task history</h2>
-<p class="muted">Showing {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks. Full history stays on disk.</p>
+{{define "page-links"}}<nav class="page-links" id="page-links" aria-label="Dashboard pages"><a class="btn" href="#view=history" data-page-link="history">Task history <span class="cov">{{.Tasks.Finished}} finished</span></a><a class="btn" href="#view=releases" data-page-link="releases">Release outcomes <span class="cov">{{if .Releases.Measured}}{{.Releases.Counts.Versions}} {{if eq .Releases.Counts.Versions 1}}version{{else}}versions{{end}}{{else}}unknown{{end}}</span></a></nav>{{end}}
+{{define "history"}}<section id="history" data-page="history" hidden>
+<p class="task-nav"><a class="btn" href="#" id="history-back" data-back>← Back to dashboard</a></p>
+<h2 tabindex="-1">Task history</h2>
+<p class="muted">Latest {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks, {{.Tasks.PageSize}} per page. Full history stays on disk.</p>
 {{if .Tasks.History}}<div class="history-tools">
 <div class="seg" role="group" aria-label="Filter by status">{{range .Tasks.Filters}}<button class="btn" type="button" id="history-filter-{{.Key}}" data-filter="{{.Key}}" aria-pressed="{{.Pressed}}">{{.Label}}</button>{{end}}</div>
 <span class="cov" id="history-order" role="status" data-order-none="Latest update first" data-order-desc="Start time, newest first" data-order-asc="Start time, oldest first">Latest update first</span>
 </div>
-<div class="history" id="history-list">
+<div class="history" id="history-list" data-page-size="{{.Tasks.PageSize}}">
 <div class="history-head"><span class="label">Task</span><span class="label">Status</span><span class="label">Runs</span><span class="label">PR</span><span class="label history-sort-cell"><button class="btn-link history-sort" type="button" id="history-sort" data-sort="started" data-dir="" aria-describedby="history-order">Started<span class="sort-arrow" aria-hidden="true"></span></button></span><span class="label num">Elapsed</span><span class="label num">Cost</span></div>
 {{range .Tasks.History}}{{template "history-task" .}}
 {{end}}</div>
+<nav class="pager" id="history-pager" aria-label="Task history pages"><button class="btn" type="button" id="history-prev" data-history-step="-1" aria-disabled="true">← Previous</button><span class="cov" id="history-position" role="status"></span><button class="btn" type="button" id="history-next" data-history-step="1" aria-disabled="true">Next →</button></nav>
 <p class="empty" id="history-empty" hidden>No tasks match this filter. Summary totals still count every task.</p>
 {{else}}<p class="empty">No finished tasks.</p>
 {{end}}</section>{{end}}
-{{define "releases"}}<section id="releases" data-state="{{.Releases.State}}">
-<h2>Release outcomes</h2>
+{{define "releases"}}<section id="releases" data-state="{{.Releases.State}}" data-page="releases" hidden>
+<p class="task-nav"><a class="btn" href="#" id="releases-back" data-back>← Back to dashboard</a></p>
+<h2 tabindex="-1">Release outcomes</h2>
 {{with .Releases}}{{if eq .State "unavailable"}}<div class="banner release-notice" id="release-state"><strong>⚠ Release data unavailable</strong><span>GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</span></div>
 {{else if eq .State "stale"}}<div class="banner release-notice" id="release-state"><strong>⚠ Stale release data</strong><span>The last GitHub check at {{template "time" .Observed}} failed; showing data last read completely at {{template "time" .LastComplete}}.</span></div>
 {{else}}<p class="cov" id="release-state">Observed at {{template "time" .Observed}}.</p>
@@ -290,7 +294,7 @@
 {{else}}<p class="empty">No execution recorded yet.</p>
 {{end}}</div>{{end}}
 {{define "task-pages"}}<section id="task-view" aria-label="Task page" hidden>
-<p class="task-nav"><a class="btn" href="#" id="task-back" data-task-back>← Back to dashboard</a></p>
+<p class="task-nav"><a class="btn" href="#" id="task-back" data-back data-to-dashboard="← Back to dashboard" data-to-history="← Back to task history">← Back to dashboard</a></p>
 {{range .TaskPages}}{{template "task-page" .}}
 {{end}}<div class="banner task-missing" id="task-missing" tabindex="-1" role="status" hidden><strong>⚠ Task unavailable</strong><span>Cycle <code data-task-missing-id></code> is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.</span></div>
 </section>{{end}}
@@ -298,14 +302,15 @@
 <p>Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
 </footer>{{end}}
 {{define "blocks"}}{{template "snapshot" .}}
+{{template "page-links" .}}
 {{template "task-pages" .}}
+{{template "history" .}}
+{{template "releases" .}}
 {{template "providers" .}}
 {{template "slots" .}}
 {{template "waiting" .}}
 {{template "summary" .}}
 {{template "open-tasks" .}}
-{{template "history" .}}
-{{template "releases" .}}
 {{template "usage" .}}
 {{template "footer" .}}
 {{end}}
@@ -322,6 +327,7 @@
 {{template "history.js"}}
 {{template "usage.js"}}
 {{template "task.js"}}
+{{template "pages.js"}}
 {{- if .Live}}{{template "live.js"}}{{end -}}
 })();
 </script>

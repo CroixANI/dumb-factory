@@ -27,5 +27,5 @@ details>summary{cursor:pointer;padding:var(--s-2) var(--s-3)}
 details>.detail{padding:0 var(--s-3) var(--s-3)}
 .runs{font:600 12px var(--font-mono);border:1px solid var(--line);padding:0 var(--s-1)}
 .retry{color:var(--warn-text)}
-#view[data-view="task"]>section:not(#task-view){display:none}
+#view[data-view="task"]>:is(section,nav):not(#task-view),#view[data-view="history"]>:is(section,nav):not(#history),#view[data-view="releases"]>:is(section,nav):not(#releases){display:none}
 @media (max-width:700px){.container{padding:var(--s-4) var(--s-3)}.fp-header h1{font-size:var(--fs-h2)}}

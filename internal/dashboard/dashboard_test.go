@@ -146,9 +146,10 @@ func slotArticle(t *testing.T, section string, slot int) string {
 
 func dashboardSection(t *testing.T, page, id string) string {
 	t.Helper()
-	_, after, ok := strings.Cut(page, `<section id="`+id+`">`)
-	section, _, closed := strings.Cut(after, "</section>")
-	if !ok || !closed {
+	_, after, ok := strings.Cut(page, `<section id="`+id+`"`)
+	_, body, opened := strings.Cut(after, ">")
+	section, _, closed := strings.Cut(body, "</section>")
+	if !ok || !opened || !closed {
 		t.Fatalf("missing section %s", id)
 	}
 	return section
@@ -252,7 +253,7 @@ func TestRenderBoundsHistory(t *testing.T) {
 			t.Errorf("cycle-run-%03d shown = %v", i, has)
 		}
 	}
-	if !strings.Contains(history, "Showing 3 of 10 finished tasks") {
+	if !strings.Contains(history, "Latest 3 of 10 finished tasks") {
 		t.Errorf("history count missing")
 	}
 

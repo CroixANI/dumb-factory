@@ -59,7 +59,7 @@ func TestTaskHistoryShowsManyRetriesAlongsideOtherTasks(t *testing.T) {
 		if len(blocks) != 50 {
 			t.Fatalf("%s: history rows = %d, want 50", name, len(blocks))
 		}
-		if !strings.Contains(history, "Showing 50 of 50 finished tasks") {
+		if !strings.Contains(history, "Latest 50 of 50 finished tasks") {
 			t.Errorf("%s: history count missing", name)
 		}
 		retry := blocks["cycle-retry"]
@@ -321,7 +321,7 @@ func TestTaskSectionsShowEmptyStates(t *testing.T) {
 			t.Errorf("%s: open tasks empty state missing", name)
 		}
 		history := dashboardSection(t, out, "history")
-		if !strings.Contains(history, "No finished tasks.") || !strings.Contains(history, "Showing 0 of 0 finished tasks") {
+		if !strings.Contains(history, "No finished tasks.") || !strings.Contains(history, "Latest 0 of 0 finished tasks") {
 			t.Errorf("%s: history empty state missing", name)
 		}
 		if strings.Contains(out, `<details class="task"`) {

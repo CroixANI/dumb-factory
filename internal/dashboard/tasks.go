@@ -311,6 +311,7 @@ type tasksView struct {
 	Waiting      []taskView
 	History      []taskView
 	Filters      []historyFilterView
+	PageSize     int
 }
 
 func newTasks(t store.TaskSummary, limit int) tasksView {
@@ -322,6 +323,7 @@ func newTasks(t store.TaskSummary, limit int) tasksView {
 		Unattributed: newDetailUsage(t.Unattributed),
 		History:      historyEntries(t.History, limit),
 		Filters:      historyFilters(),
+		PageSize:     historyPageSize,
 	}
 	for _, c := range t.Active {
 		v.Active = append(v.Active, newTask(c))
