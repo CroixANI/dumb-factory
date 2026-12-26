@@ -13,9 +13,9 @@ Each task includes unit tests. Before each pull request run the AGENTS.md checks
 
 ## 2. Sections and navigation (pull request 1)
 
-- [ ] 2.1 Split the document into Now, History and Usage with one navigation element and fragment addresses. Test the default section, unknown views, the older release address, task pages from each section and both views.
-- [ ] 2.2 Blocked by 2.1. Turn the navigation into a fixed bottom bar on narrow screens. Test target size, safe-area padding, the selected item and that content is not covered.
-- [ ] 2.3 Blocked by 2.1. Keep the open section, focus and scroll position across live updates. Test an update in each section and return from a task page.
+- [x] 2.1 Split the document into Now, History and Usage with one navigation element and fragment addresses. Test the default section, unknown views, the older release address, task pages from each section and both views.
+- [x] 2.2 Blocked by 2.1. Turn the navigation into a fixed bottom bar on narrow screens. Test target size, safe-area padding, the selected item and that content is not covered.
+- [x] 2.3 Blocked by 2.1. Keep the open section, focus and scroll position across live updates. Test an update in each section and return from a task page.
 
 ## 3. Now (pull request 1)
 

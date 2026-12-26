@@ -195,3 +195,19 @@ func TestLimitRowUnknownResetHasNoProjection(t *testing.T) {
 		t.Errorf("a window without a reset time has a projection: %s", row)
 	}
 }
+
+func TestLimitRowKeepsAResetWithoutAPercentage(t *testing.T) {
+	future, passed := t0.Add(time.Hour), t0.Add(-time.Hour)
+	snap := limitsSnapshot(store.ProviderLimits{Provider: "codex", ObservedAt: t0.Add(-time.Minute), Windows: []store.LimitWindow{
+		{Kind: store.LimitWindow5h, DurationSeconds: store.LimitWindow5hSeconds, ResetsAt: &future},
+		{Kind: store.LimitWindowWeekly, DurationSeconds: store.LimitWindowWeeklySeconds, ResetsAt: &passed},
+	}})
+	for mode, page := range shellPages(t, "o/r", snap, nil) {
+		row := limitRow(t, page, "codex", "")
+		requireAll(t, mode+" limits", row, "no data yet", `5h resets <time datetime="2026-12-18T11:30:00Z"`,
+			`wk window ended <time datetime="2026-12-18T09:30:00Z"`, `read at <time datetime="2026-12-18T10:29:00Z"`)
+		if strings.Contains(row, "out of date") || strings.Contains(row, "at this pace") {
+			t.Errorf("%s: a missing percentage looks measured: %s", mode, row)
+		}
+	}
+}

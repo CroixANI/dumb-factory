@@ -105,6 +105,7 @@ type taskPageView struct {
 	Elapsed      string
 	ElapsedOpen  bool
 	Slot         int
+	Card         *slotView
 	Rail         railView
 	Steps        store.StepCounts
 	PassLabel    string

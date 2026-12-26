@@ -104,6 +104,7 @@ func TestHistoryTabs(t *testing.T) {
 		`panels[k].hidden=panels[k].getAttribute("data-"+group+"-panel")!==selected;`,
 		`if(key==="ArrowRight"){return (at+1)%count;}`, `if(key==="ArrowLeft"){return (at+count-1)%count;}`,
 		`if(key==="Home"){return 0;}`, `if(key==="End"){return count-1;}`, "tabs[next].focus();",
+		"if(tab){select(tab.getAttribute(attribute));}",
 	)
 }
 
@@ -124,6 +125,7 @@ func TestPageScriptKeepsAddressAndOpener(t *testing.T) {
 		`var sectionNames=["now","history","usage"];`,
 		`return new URLSearchParams(window.location.hash.slice(1));`,
 		`if(name==="releases"){name="history";}`,
+		"openedLink=null;\n    currentPage=readPage();", `window.addEventListener("hashchange",showPage);`,
 		`return {name:sectionNames.indexOf(name)<0?"now":name,cycle:""};`,
 		`try{window.history.replaceState({from:name},"");}catch(err){return;}`,
 		`if(opened&&currentPage.name==="task"){rememberOpener(before.name);}`,
@@ -146,6 +148,10 @@ func TestPageScriptKeepsAddressAndOpener(t *testing.T) {
 		last = at
 	}
 	live := pageAsset(t, "live.js")
+	requireAll(t, "live.js", live, `if(keys[ds[i].getAttribute("data-key")]===true){ds[i].open=true;}`)
+	if !strings.HasSuffix(live, "  setInterval(tick,1000);\n  schedule();\n") {
+		t.Error("the live view must start its first poll")
+	}
 	replace := indexOrFail(t, live, `document.getElementById("view").replaceWith(next);`)
 	for _, step := range []string{"keepExpanded(next);", "applyHistory(next);", "applyUsage(next);", "applyPage(next);"} {
 		if indexOrFail(t, live, step) > replace {

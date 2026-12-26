@@ -65,7 +65,10 @@ type nowView struct {
 }
 
 func withLivePauses(snap *store.Snapshot, entries []providerEntry) *store.Snapshot {
-	resolved := *snap
+	var resolved store.Snapshot
+	if snap != nil {
+		resolved = *snap
+	}
 	resolved.Availability = nil
 	for _, e := range entries {
 		resolved.Availability = append(resolved.Availability, store.ProviderAvailability{Provider: e.Provider, Status: e.Status, Slots: e.WaitingSlots})
@@ -198,10 +201,20 @@ func todayOutcomes(c store.RunCounts) []outcomeView {
 
 func addTaskSlots(pages []taskPageView, cards []slotView) {
 	for i := range pages {
-		for _, c := range cards {
-			if c.CycleID != "" && c.CycleID == pages[i].CycleID {
-				pages[i].Slot = c.Slot
+		for j := range cards {
+			if cards[j].CycleID != "" && cards[j].CycleID == pages[i].CycleID {
+				pages[i].Slot, pages[i].Card = cards[j].Slot, frozenCard(cards[j])
 			}
 		}
 	}
+}
+
+func frozenCard(card slotView) *slotView {
+	card.Activity = ""
+	if card.Wait != nil {
+		wait := *card.Wait
+		wait.Deadline = ""
+		card.Wait = &wait
+	}
+	return &card
 }
