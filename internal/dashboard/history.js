@@ -43,6 +43,10 @@
     var pager=root.querySelector("#history-pager");
     if(!pager){return;}
     pager.hidden=total===0;
+    if(total===0){
+      pager.querySelector("#history-position").textContent="";
+      return;
+    }
     var first=(historyView.page-1)*size+1,last=Math.min(total,historyView.page*size);
     pager.querySelector("#history-position").textContent="Page "+historyView.page+" of "+pages+" · "+(first===last?"task "+first:"tasks "+first+"–"+last)+" of "+total;
     pager.querySelector("#history-prev").setAttribute("aria-disabled",String(historyView.page<=1));

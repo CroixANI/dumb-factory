@@ -1,4 +1,4 @@
-  var currentPage={name:"dashboard",cycle:""},pagePositions=Object.create(null),openedLink=null,railsReplaced=false;
+  var currentPage={name:"dashboard",cycle:""},pagePositions=Object.create(null),openedLink=null;
   function readPage(){
     var cycle=taskHash();
     if(cycle!==""){return {name:"task",cycle:cycle};}
@@ -8,6 +8,15 @@
   function openedFrom(){
     var state=window.history.state;
     return state&&typeof state.from==="string"?state.from:"";
+  }
+  function rememberOpener(name){
+    try{window.history.replaceState({from:name},"");}catch(err){return;}
+  }
+  function revealResetRails(root){
+    var rails=root.querySelectorAll("[data-rail]");
+    for(var i=0;i<rails.length;i++){
+      if(rails[i].scrollLeft===0){revealRail(rails[i]);}
+    }
   }
   function applyPage(root){
     var view=root.id==="view"?root:root.querySelector("#view");
@@ -44,7 +53,7 @@
     var before=currentPage,opened=openedLink!==null&&openedLink.hash===window.location.hash;
     openedLink=null;
     currentPage=readPage();
-    if(opened){window.history.replaceState({from:before.name},"");}
+    if(opened){rememberOpener(before.name);}
     if(currentPage.name==="history"){
       readHistory();
       applyHistory(document);
@@ -52,9 +61,8 @@
     var target=applyPage(document);
     if(currentPage.name==="task"){
       revealRails(document.getElementById("task-view"));
-    }else if(currentPage.name==="dashboard"&&railsReplaced){
-      railsReplaced=false;
-      revealRails(document.getElementById("view"));
+    }else if(currentPage.name==="dashboard"&&before.name!=="dashboard"){
+      revealResetRails(document.getElementById("view"));
     }
     if(before.name===currentPage.name&&before.cycle===currentPage.cycle){return;}
     var saved=opened||currentPage.name==="task"?null:pagePositions[currentPage.name];

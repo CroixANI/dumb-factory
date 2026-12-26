@@ -104,7 +104,6 @@
     applyHistory(next);
     applyUsage(next);
     applyPage(next);
-    railsReplaced=true;
     localize(next);
     localize(changed);
     var rails=railStates(document.getElementById("view"));

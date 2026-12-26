@@ -67,7 +67,7 @@ func TestPageScriptKeepsAddressAndOpener(t *testing.T) {
 	requireAll(t, "pages.js", script,
 		`new URLSearchParams(window.location.hash.slice(1)).get("view")`,
 		`name==="history"||name==="releases"?name:"dashboard"`,
-		`window.history.replaceState({from:before.name},"")`,
+		`try{window.history.replaceState({from:name},"");}catch(err){return;}`, "if(opened){rememberOpener(before.name);}",
 		`return state&&typeof state.from==="string"?state.from:"";`,
 		`window.location.hash=""`,
 		`if(currentPage.name==="history"){readHistory();}`,
@@ -85,7 +85,8 @@ func TestPageScriptKeepsAddressAndOpener(t *testing.T) {
 	if indexOrFail(t, live, "applyPage(next);") > indexOrFail(t, live, `document.getElementById("view").replaceWith(next);`) {
 		t.Error("a live update must select the open page before the swap")
 	}
-	requireAll(t, "rail reveal after an update on another page", live+script, "railsReplaced=true;", `currentPage.name==="dashboard"&&railsReplaced`)
+	requireAll(t, "rail reveal on return", script, `currentPage.name==="dashboard"&&before.name!=="dashboard"`,
+		"if(rails[i].scrollLeft===0){revealRail(rails[i]);}")
 }
 
 func TestHistoryPagination(t *testing.T) {
@@ -111,7 +112,7 @@ func TestHistoryPagination(t *testing.T) {
 		"matching.slice((historyView.page-1)*size,historyView.page*size);", "writeHistory();",
 	} {
 		at := strings.LastIndex(script, step)
-		if at < order {
+		if at < 0 || at < order {
 			t.Errorf("%q is missing or out of order: sort and filter the whole history before slicing a page", step)
 		}
 		order = at
@@ -119,7 +120,7 @@ func TestHistoryPagination(t *testing.T) {
 	requireAll(t, "history.js", script,
 		`historyView.page=page>0?page:1;`, `if(!known){historyView.filter="all";}`,
 		`historyView.page+=historyNumber(control,"data-history-step");`, "historyView.page=1;",
-		`pager.hidden=total===0;`,
+		`pager.hidden=total===0;`, "if(total===0){",
 		`hash+="&page="+historyView.page;`, `hash+="&status="+encodeURIComponent(historyView.filter);`, `hash+="&sort="+historyView.dir;`,
 		`window.history.replaceState(window.history.state,"",hash)`,
 	)
