@@ -36,6 +36,7 @@
     taskView.cycle=taskHash();
     var target=applyTask(document);
     if(taskView.cycle!==""){
+      revealRails(document.getElementById("task-view"));
       window.scrollTo(0,0);
       if(target&&typeof target.focus==="function"){target.focus({preventScroll:true});}
       return;
@@ -64,4 +65,5 @@
   window.addEventListener("hashchange",showTask);
   taskView.cycle=taskHash();
   var opened=applyTask(document);
+  if(taskView.cycle!==""){revealRails(document.getElementById("task-view"));}
   if(taskView.cycle!==""&&opened&&typeof opened.focus==="function"){opened.focus({preventScroll:true});}
