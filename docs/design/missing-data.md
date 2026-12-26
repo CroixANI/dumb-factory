@@ -31,7 +31,7 @@ The limit windows of Codex and Antigravity, and the group of a pause, need a sou
 
 **Missing.** The windows of Codex and Antigravity, and new Claude values while no Claude run is active.
 
-**Page meanwhile.** A configured provider without a reading has a row with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real. A Claude row keeps its last reading with its observation time.
+**Page meanwhile.** A configured provider without a reading has a row with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real. A Claude row keeps its last reading with its observation time. After 30 minutes without a new reading it is marked `stale`.
 
 **Type.** `ProviderLimits` and `LimitWindow` in `internal/store/limits.go`, in `Snapshot.ProviderLimits` and `dashboard.Status.ProviderLimits`. Always a list, `[]` without data. The Antigravity entry in this example is not collected yet.
 
@@ -101,7 +101,6 @@ A value that needs its own command fits a throttled background collector. It mus
 
 - Does reading the limits consume quota or start a session? Which refresh interval is acceptable?
 - Does a CLI report the state of the whole account, so that use outside the factory is included?
-- After how long is a value too old for needs attention? Today only a passed reset makes it out of date. A value from hours ago can show a projected time that has already passed.
 - How are models mapped to a group ID? Item 2 needs the same mapping.
 - What should happen to quota kinds without a field here, such as a separate weekly window per model? They need a new group or a new `kind`.
 
