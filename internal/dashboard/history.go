@@ -14,6 +14,8 @@ const (
 	historyOther     = "other"
 )
 
+const historyPageSize = 10
+
 type historyFilterView struct {
 	Key     string
 	Label   string

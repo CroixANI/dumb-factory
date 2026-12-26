@@ -85,7 +85,7 @@ The live dashboard and the offline report SHALL use the Factory Panel design sys
 
 #### Scenario: Screen order
 - **WHEN** a provider is paused while slots are occupied
-- **THEN** the pause notice, slots and task summary precede history and usage
+- **THEN** the pause notice, slots and task summary precede usage, and task history and release outcomes appear only as links to their pages
 
 ### Requirement: Readable states on every screen
 Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
@@ -101,6 +101,25 @@ Factory Panel SHALL label every status with a word and a glyph so that colour is
 #### Scenario: Narrow screen
 - **WHEN** the dashboard is 360 pixels wide with long titles and branch names
 - **THEN** the page has no horizontal scrollbar and every block remains usable
+
+### Requirement: Separate history and release pages
+Both views SHALL show task history and release outcomes on two separate pages instead of the main page, which SHALL link to both. Each page SHALL have its own address, a link back and SHALL work in the self-contained offline report without requests. Task history SHALL show 10 tasks per page with previous and next controls and the current position.
+
+#### Scenario: Open and leave a page
+- **WHEN** the user opens task history or release outcomes from the main page and reloads it
+- **THEN** the same page stays open and both its back link and browser back return to the main page
+
+#### Scenario: Paginate a filtered history
+- **WHEN** the user filters or sorts a history longer than one page
+- **THEN** the filter and order apply to every retained task, the first page opens and further pages continue the same order
+
+#### Scenario: Return from a task
+- **WHEN** the user opens a task from a later history page and goes back
+- **THEN** the same history page returns with its filter and sorting
+
+#### Scenario: Page no longer exists
+- **WHEN** the address or an update leaves the selected page beyond the last one
+- **THEN** the last page is shown, and an empty history shows its empty state without page controls
 
 ### Requirement: History and usage controls
 Both views SHALL offer a task history status filter with the choices All, Succeeded and Failed, applied to the task outcome, with All selected by default and including every other outcome. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction. Usage SHALL offer Provider, Provider / model and Role tabs with Provider selected by default.
@@ -118,7 +137,7 @@ Both views SHALL offer a task history status filter with the choices All, Succee
 - **THEN** usage is grouped by role without any request
 
 ### Requirement: View state survives live updates
-The live dashboard SHALL preserve page scroll position, keyboard focus, the selected usage tab, the status filter, sorting, expanded tasks and runs and the selected task page across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
+The live dashboard SHALL preserve page scroll position, keyboard focus, the selected usage tab, the status filter, sorting, the history page, expanded tasks and runs and the open page across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
 
 #### Scenario: Update while reading history
 - **WHEN** a new snapshot arrives while the user has a filtered, sorted history with an expanded task and a focused control

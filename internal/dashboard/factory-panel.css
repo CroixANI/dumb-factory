@@ -157,6 +157,10 @@
 .release-list>details.release[open]>summary .release-toggle::before{content:"▾"}
 @media (max-width:700px){.release-head{display:none}.release-list>details.release>summary{display:flex;flex-wrap:wrap}.release-name{flex-basis:100%}}
 .task-nav{margin:0 0 var(--s-3)}
+.page-links{display:flex;flex-wrap:wrap;gap:var(--s-2)}
+.page-links .btn,.task-nav .btn{display:inline-flex;flex-wrap:wrap;gap:0 var(--s-2);align-items:center}
+.pager{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:center;justify-content:space-between;margin:var(--s-3) 0 0}
+.btn[aria-disabled="true"]{color:var(--muted);border-style:dashed;cursor:default}
 .task-page{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
 .task-page .task-page-title{margin:0;overflow-wrap:anywhere}
 .task-page dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:var(--s-1) var(--s-3);font-size:var(--fs-data)}

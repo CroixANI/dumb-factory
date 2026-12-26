@@ -155,12 +155,12 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 			`data-key="task:cycle-7"`, `data-key="task:cycle-archive-w"`, "<tr><td>Attributed to PRs</td>")
 
 		history := dashboardSection(t, page, "history")
-		requireAll(t, mode+" history", history, `<div class="history" id="history-list">`, `id="history-sort"`,
+		requireAll(t, mode+" history", history, `<div class="history" id="history-list" data-page-size="10">`, `id="history-pager"`, `id="history-sort"`,
 			`data-filter="all"`, `data-filter="succeeded"`, `data-filter="failed"`,
 			`data-key="task:cycle-h" data-cycle="cycle-h"`, `data-key="task:cycle-f" data-cycle="cycle-f"`, `<span class="runs">2 runs</span>`)
 
 		releases := section(t, page, "releases")
-		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current">`, `<p class="cov" id="release-state">Observed at`,
+		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current" data-page="releases" hidden>`, `<p class="cov" id="release-state">Observed at`,
 			`<div class="stats release-stats" id="release-tiles">`, `<div class="release-list" id="release-list">`,
 			`data-key="release:release/0.0.2"`, `<span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span>`,
 			`data-key="release-unassigned"`)
