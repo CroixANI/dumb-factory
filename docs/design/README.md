@@ -79,7 +79,7 @@ The token blocks come in a fixed order: `:root,[data-theme="dark"]` (the default
 ### Usage
 
 - `#trend` covers the seven UTC days ending on the snapshot day. A `Cost` or `Tokens` switch (`data-trend-metric`, `aria-pressed`) shows one of two `data-trend-panel` charts: the seven-day total with coverage, and one SVG bar per day with the value above it. A day has `data-state` `nowork`, `nodata`, `unknown`, `partial` (hatched, `◐`) or `complete`. Tokens are input plus output.
-- `#usage` is the Breakdown: Provider, Provider / model and Role tabs (`data-usage-tab`, `data-usage-panel`), each a `ul.breakdown` with a cost bar (`fill-0`…`fill-20`), values and coverage per row. Unreported keys read `(unknown)`. Its `.period` says `all recorded history` until `aggregates.last_7_days` is filled, then names those days.
+- `#usage` is the Breakdown: Provider, Provider / model and Role tabs (`data-usage-tab`, `data-usage-panel`), each a `ul.breakdown` with a cost bar (`fill-0`…`fill-20`), values and coverage per row. Unreported keys read `(unknown)`. Its `.period` names the days of `aggregates.last_7_days`, or says `all recorded history` for a snapshot without them.
 - `#summary` holds the All-time totals (physical runs, cost, input and output tokens, average step) and `#task-usage` the table of All tasks, Attributed to PRs and Unattributed. A metric reads `measured on M of N steps`, `partial,` in amber, `unknown` when no step reports it and `no data` without steps.
 
 ### Task pages
@@ -133,7 +133,7 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Release distribution and versions | `releases` (`state`, `counts`, `versions`, `unassigned`, `coverage`) | yes |
 | Escalated releases and reason | `releases.counts.escalated`, version state and `escalation_reason` | yes; the count is `null` until archive PR holds were checked once |
 | Release milestone and pull requests | `releases.versions[].milestone`, `pull_requests` | yes; `null` when not known |
-| Breakdown of the last seven days | `aggregates.last_7_days`; until then `by_provider`, `by_model`, `by_role` | no (all-time shown) |
+| Breakdown of the last seven days | `aggregates.last_7_days` | yes |
 | All-time totals and task usage | `aggregates.usage`, `aggregates.runs`, `tasks.usage`, `attributed`, `unattributed` | yes |
 | Model and title for active slots, PR results, cache and reasoning tokens | `active[]`, `tasks.*.prs[]`, every usage object | yes |
 | Freshness | `updated_at` (last material data change), `generated_at`. The live page keeps its own last check time. | yes |

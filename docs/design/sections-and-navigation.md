@@ -7,7 +7,7 @@ The implementation differs from the text below in these points:
 - Pace is computed in Go when the page is rendered, not in the client. Neither view stores it.
 - Waiting PRs stay on Now below the slots and appear only when there are any. Open tasks are on the History Tasks tab above the finished tasks. All-time totals and the task usage table are on Usage.
 - The status filter offers All, Succeeded, Failed and Other.
-- The breakdown covers all recorded history until `aggregates.last_7_days` is filled. Data that is not collected yet reads zero with `no data yet`; see [missing-data.md](missing-data.md).
+- The breakdown covers the last seven UTC days from `aggregates.last_7_days`. Data that is not collected yet reads zero with `no data yet`; see [missing-data.md](missing-data.md).
 
 Interactive prototype: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic (artboard "App prototype — Now / History / Usage"). It switches between a desktop view and a 390 px mobile view.
 

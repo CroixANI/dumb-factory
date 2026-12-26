@@ -65,7 +65,7 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 		}},
 		Health: store.TelemetryHealth{LastError: evil},
 	}
-	snap.Aggregates = store.Aggregate(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...))
+	snap.Aggregates = store.Aggregate(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...), snap.GeneratedAt)
 	snap.Tasks = store.SummarizeTasks(store.ReduceCycles(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...), nil, t0), 0)
 	out := render(t, Input{
 		Repository: "o/r" + evil,
@@ -312,13 +312,13 @@ func TestRenderExcludesTranscripts(t *testing.T) {
 
 func TestRenderMetricCoverage(t *testing.T) {
 	run := store.RunSummary{
-		RunID: "run-1", IssueNumber: 1, Status: store.StatusSucceeded,
+		RunID: "run-1", IssueNumber: 1, Status: store.StatusSucceeded, StartedAt: t0,
 		Steps: []store.Step{
 			{Provider: "claude", Role: "coder", CostUSD: ptr(0.0), InputTokens: ptr[int64](10), OutputTokens: ptr[int64](4)},
 			{Provider: "codex", Role: "reviewer", InputTokens: ptr[int64](5), OutputTokens: ptr[int64](1)},
 		},
 	}
-	snap := &store.Snapshot{GeneratedAt: t0, Recent: []store.RunSummary{run}, Aggregates: store.Aggregate([]store.RunSummary{run})}
+	snap := &store.Snapshot{GeneratedAt: t0, Recent: []store.RunSummary{run}, Aggregates: store.Aggregate([]store.RunSummary{run}, t0)}
 	p := buildPage(Input{Snapshot: snap})
 	if c := p.Total.Cost; c.Text != "$0.0000" || c.State != "partial" || c.Coverage != "1/2 measured" {
 		t.Errorf("total cost = %+v", c)

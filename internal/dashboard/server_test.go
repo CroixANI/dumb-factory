@@ -80,7 +80,7 @@ func activeSnap(issue int, at time.Time) *store.Snapshot {
 		Steps: []store.Step{{Role: "coder", Provider: "claude"}},
 	}
 	snap := &store.Snapshot{GeneratedAt: at, Active: []store.RunSummary{run}}
-	snap.Aggregates = store.Aggregate(snap.Active)
+	snap.Aggregates = store.Aggregate(snap.Active, snap.GeneratedAt)
 	return snap
 }
 

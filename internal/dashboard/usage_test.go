@@ -18,7 +18,7 @@ func usageSnapshot() *store.Snapshot {
 			{Model: "opus"},
 		},
 	}
-	return &store.Snapshot{GeneratedAt: t0.Add(time.Hour), Recent: []store.RunSummary{run}, Aggregates: store.Aggregate([]store.RunSummary{run})}
+	return &store.Snapshot{GeneratedAt: t0.Add(time.Hour), Recent: []store.RunSummary{run}, Aggregates: store.Aggregate([]store.RunSummary{run}, t0.Add(time.Hour))}
 }
 
 func usagePanel(t *testing.T, usage, key string) string {
@@ -74,8 +74,8 @@ func TestUsageTabsGroupAggregatesInBothViews(t *testing.T) {
 		if strings.Contains(usage, "Usage by provider") || strings.Count(usage, "<h3>") != 1 || strings.Contains(usage, "<table") {
 			t.Errorf("%s: breakdown must be one list with tabs, not tables: %s", mode, usage)
 		}
-		if !strings.Contains(usage, `<h3>Breakdown <span class="period">all recorded history</span></h3>`) || strings.Contains(usage, "no-data-yet") {
-			t.Errorf("%s: uncollected seven days must show the measured history and say so: %s", mode, usage)
+		if !strings.Contains(usage, `<h3>Breakdown <span class="period">last 7 days, Dec 12 – Dec 18 UTC</span></h3>`) || strings.Contains(usage, "no-data-yet") {
+			t.Errorf("%s: breakdown must name the seven days it covers: %s", mode, usage)
 		}
 
 		provider := usagePanel(t, usage, "provider")
@@ -239,7 +239,7 @@ func TestUsageTabSurvivesLiveUpdates(t *testing.T) {
 	next := usageSnapshot()
 	next.GeneratedAt = next.GeneratedAt.Add(time.Minute)
 	next.Recent[0].Steps = append(next.Recent[0].Steps, store.Step{Provider: "gemini", Role: "planner"})
-	next.Aggregates = store.Aggregate(next.Recent)
+	next.Aggregates = store.Aggregate(next.Recent, next.GeneratedAt)
 	s.Publish(next)
 	after := liveResponse(t, s, "/")
 	for _, stable := range []string{`id="usage-tab-provider"`, `id="usage-tab-model"`, `id="usage-tab-role"`, `id="usage-panel-role"`} {
@@ -270,7 +270,7 @@ func TestUsageBreakdownShowsTheCollectedSevenDays(t *testing.T) {
 	window := store.Aggregate([]store.RunSummary{{
 		RunID: "run-week", Status: store.StatusSucceeded, StartedAt: t0,
 		Steps: []store.Step{{Provider: "gemini", Model: "flash", Role: "planner", CostUSD: ptr(2.5)}},
-	}})
+	}}, t0)
 	snap.Aggregates.Last7Days = &store.UsageWindow{
 		From: "2026-12-12", To: "2026-12-18",
 		ByProvider: window.ByProvider, ByModel: window.ByModel, ByRole: window.ByRole,
@@ -300,12 +300,60 @@ func TestUsageBreakdownShowsTheCollectedSevenDays(t *testing.T) {
 	}
 }
 
+func TestUsageBreakdownLeavesOutWorkOlderThanSevenDays(t *testing.T) {
+	run := store.RunSummary{
+		RunID: "run-old", Status: store.StatusSucceeded, StartedAt: t0.AddDate(0, 0, -7),
+		Steps: []store.Step{{Provider: "claude", Model: "opus", Role: "coder", CostUSD: ptr(4.0)}},
+	}
+	recent := store.RunSummary{
+		RunID: "run-recent", Status: store.StatusSucceeded, StartedAt: t0.AddDate(0, 0, -6),
+		Steps: []store.Step{{Provider: "codex", Model: "gpt", Role: "reviewer"}},
+	}
+	page := func(runs ...store.RunSummary) string {
+		return render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0, Aggregates: store.Aggregate(runs, t0)}})
+	}
+
+	whole := page(run, recent)
+	usage := dashboardSection(t, whole, "usage")
+	for panel, keys := range map[string][2]string{
+		"provider": {"codex", "claude"},
+		"model":    {"codex / gpt", "claude / opus"},
+		"role":     {"reviewer", "coder"},
+	} {
+		row := usageRow(t, usagePanel(t, usage, panel), keys[0])
+		if !strings.Contains(row, `<span class="breakdown-amount mono unknown">unknown</span> <span class="cov">0/1 measured</span>`) {
+			t.Errorf("%s: an unmeasured cost must stay unknown: %s", panel, row)
+		}
+		if strings.Contains(usage, `data-usage-key="`+keys[1]+`"`) {
+			t.Errorf("%s: work from before the seven days is shown", panel)
+		}
+	}
+	if !strings.Contains(whole, `<span class="label">Cost (USD)</span><span class="stat-value">$4.0000</span>`) {
+		t.Error("all-time totals must keep the older work")
+	}
+
+	quiet := dashboardSection(t, page(run), "usage")
+	if strings.Count(quiet, "No steps recorded.") != 3 || !strings.Contains(quiet, "last 7 days, Dec 12 – Dec 18 UTC") {
+		t.Errorf("a week without work must show empty lists: %s", quiet)
+	}
+}
+
+func TestUsageBreakdownWithoutSevenDaysNamesAllRecordedHistory(t *testing.T) {
+	snap := usageSnapshot()
+	snap.Aggregates.Last7Days = nil
+	usage := dashboardSection(t, render(t, Input{Snapshot: snap}), "usage")
+	if !strings.Contains(usage, `<h3>Breakdown <span class="period">all recorded history</span></h3>`) || strings.Contains(usage, "no-data-yet") {
+		t.Errorf("a snapshot without the seven days must show the history and say so: %s", usage)
+	}
+	usageRow(t, usagePanel(t, usage, "provider"), "claude")
+}
+
 func TestUsageSectionNamesEveryPeriodInOrder(t *testing.T) {
 	for mode, page := range shellPages(t, "o/r", usageSnapshot(), nil) {
 		last := -1
 		for _, marker := range []string{
 			`<h3>Daily trend <span class="period">last 7 days, `,
-			`<h3>Breakdown <span class="period">all recorded history</span></h3>`,
+			`<h3>Breakdown <span class="period">last 7 days, `,
 			`<h3>All-time totals</h3>`,
 			`<h3>Task usage <span class="period">all recorded history</span></h3>`,
 		} {

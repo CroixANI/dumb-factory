@@ -80,7 +80,7 @@ func TestWaitingRunUsesRepairSlotAndCountsIntervalsOnce(t *testing.T) {
 	if w.RunID != r.RunID || w.PRURL != r.PRURL || w.CurrentSlot() != 0 || len(w.SlotTransitions) != 1 || len(w.Steps) != 2 || waiting.Aggregates.Runs.Running != 2 {
 		t.Fatalf("snapshot from first handoff = %+v", waiting)
 	}
-	for _, agg := range []store.Aggregates{store.Aggregate(runs), env.w.Snapshot().Aggregates} {
+	for _, agg := range []store.Aggregates{store.Aggregate(runs, time.Now()), env.w.Snapshot().Aggregates} {
 		if agg.Runs.Total != 2 || agg.Runs.Succeeded != 1 || agg.Usage.DurationMS != 15000 || agg.Usage.InputTokens.Total == nil || *agg.Usage.InputTokens.Total != 14 || agg.Usage.InputTokens.Eligible != 2 {
 			t.Fatalf("aggregates = %+v", agg)
 		}

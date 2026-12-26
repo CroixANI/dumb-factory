@@ -10,7 +10,7 @@ Both views render one self-contained document from one snapshot. The live page p
 
 **Goals:** show current state first on every screen size. Keep every fact and control the dashboard has today. Fix the format of the missing data, so collection can be built without changing the page. Keep the offline report complete in one file.
 
-**Non-Goals:** collecting provider limits, paused groups or the seven-day breakdown. The two pull requests of this change collect no release details either; later ones add release milestones, pull requests and escalations. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
+**Non-Goals:** collecting provider limits, paused groups or the seven-day breakdown. The two pull requests of this change collect no release details either; later ones add release milestones, pull requests, escalations and the seven-day breakdown. Changing scheduling or quota policy. Adding routes, dependencies or a frontend build.
 
 ## Decisions
 
@@ -52,7 +52,7 @@ The zeros exist only in the rendered page. `/api/status` and the snapshot carry 
 
 ### Data contract
 
-The types live next to the existing store models. The first two pull requests add no writer input, parser or CLI call. Later pull requests collect release milestones, pull requests and escalations, described below.
+The types live next to the existing store models. The first two pull requests add no writer input, parser or CLI call. Later pull requests collect release milestones, pull requests, escalations and the seven-day breakdown, described below.
 
 | Need | Field | Without data |
 | --- | --- | --- |
@@ -65,7 +65,15 @@ The types live next to the existing store models. The first two pull requests ad
 - The new objects are optional additions, so schema versions stay the same. Snapshots and release outcomes are rebuilt in memory and never read back. `groups` reaches `state.json`, and the later collection keeps milestones and escalations in `releases.json`. Both readers ignore unknown fields, and files without the new fields still load.
 - The time from the first merge to publication follows from `pull_requests[].merged_at` and the publication time. It is not stored.
 - Percentages are normalized when limits are copied into the status: a value that is not a finite, non-negative number becomes `null` and a value above 100 becomes 100. JSON cannot encode NaN, so one bad reading would otherwise stop the whole status response.
-- The page keeps showing the all-time breakdown, labelled as all recorded history, until `last_7_days` is set. The trend uses the measured `by_day` data and needs no new field.
+- The breakdown shows `last_7_days`. A snapshot without it shows the all-time breakdown, labelled as all recorded history. The trend uses the measured `by_day` data and needs no new field.
+
+### Usage of the last seven days
+
+This collection comes in a later pull request. It needs no new source or stored record: `Aggregate` already visits every step of every recorded run.
+
+- The window holds the snapshot's UTC day and the six days before it. A step belongs to the day it counts on in `by_day`, so the totals agree.
+- The provider, model and role lists use the types, sort order, coverage and execution deduplication of the all-time lists. A week without work has empty lists.
+- The writer rebuilds the window when a run changes and when it publishes on a new UTC day. No timer publishes at midnight: the window moves with the next snapshot, as Today and the trend do.
 
 ### Release milestones and pull requests
 
@@ -117,7 +125,7 @@ The Content Security Policy and the design rules exclude generated inline styles
 - A reader may take a labelled zero for a measurement → the label is visible text next to the value, tests check it on every uncollected field, and measured metrics never use it.
 - A value read long ago can look current → each row shows its observation time, and an expired window is marked out of date.
 - Two model groups of one provider cannot be paused with different deadlines, because the pause state has one entry per provider → `docs/design/missing-data.md` lists this as an open question for collection.
-- The breakdown and the trend cover different periods until `last_7_days` exists → each names its period.
+- The breakdown and the trend cover seven days and the totals all recorded history → each names its period.
 - Old links and saved tabs may point to `#view=releases` → the address stays supported.
 
 ## Migration Plan

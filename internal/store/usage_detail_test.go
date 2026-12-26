@@ -18,7 +18,7 @@ func TestAggregateDetailTokenCounters(t *testing.T) {
 			{Role: "waiting", Provider: "claude", WorkerID: WorkerHost, CacheReadTokens: ptr(int64(1000)), ReasoningTokens: ptr(int64(1000))},
 		},
 	}}
-	u := Aggregate(runs).Usage
+	u := Aggregate(runs, t0).Usage
 	checkMetric(t, "input", u.InputTokens, ptr(int64(150)), 2, 2)
 	checkMetric(t, "output", u.OutputTokens, ptr(int64(40)), 1, 2)
 	checkMetric(t, "cache read", u.CacheReadTokens, ptr(int64(80)), 2, 2)
@@ -27,7 +27,7 @@ func TestAggregateDetailTokenCounters(t *testing.T) {
 	if !u.CacheWriteTokens.Known() || !u.CacheWriteTokens.Partial() {
 		t.Error("measured zero cache writes should stay known and partial")
 	}
-	claude := findKey(t, Aggregate(runs).ByProvider, "claude")
+	claude := findKey(t, Aggregate(runs, t0).ByProvider, "claude")
 	checkMetric(t, "claude cache write", claude.CacheWriteTokens, nil, 0, 1)
 }
 
@@ -40,7 +40,7 @@ func TestAggregateLegacyACPDetailCounters(t *testing.T) {
 	current := legacy("fresh")
 	current.CacheReadTokens = ptr(int64(11))
 	runs := []RunSummary{{RunID: "r1", Status: StatusSucceeded, StartedAt: t0, Steps: []Step{legacy("fresh"), legacy(""), legacy("reused"), current}}}
-	u := Aggregate(runs).Usage
+	u := Aggregate(runs, t0).Usage
 	checkMetric(t, "cache read", u.CacheReadTokens, ptr(int64(25)), 3, 4)
 	checkMetric(t, "cache write", u.CacheWriteTokens, ptr(int64(6)), 3, 4)
 	checkMetric(t, "reasoning", u.ReasoningTokens, ptr(int64(9)), 3, 4)

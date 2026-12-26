@@ -44,7 +44,7 @@ func cycleRun(id, cycle string, seq int, start time.Time, status store.Status) s
 }
 
 func groupedSnapshot(now time.Time, runs []store.RunSummary) *store.Snapshot {
-	snap := &store.Snapshot{GeneratedAt: now, Aggregates: store.Aggregate(runs)}
+	snap := &store.Snapshot{GeneratedAt: now, Aggregates: store.Aggregate(runs, now)}
 	for _, r := range runs {
 		switch {
 		case r.Status == store.StatusRunning && r.SlotReleased():

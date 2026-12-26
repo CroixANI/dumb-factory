@@ -984,8 +984,9 @@ func (w *Writer) warn(err error) {
 }
 
 func (w *Writer) publish() {
-	if w.runDirty {
-		w.rebuildRuns()
+	now := w.opts.Now().UTC()
+	if w.runDirty || w.agg.Last7Days.To != now.Format(DayLayout) {
+		w.rebuildRuns(now)
 	}
 	health := TelemetryHealth{
 		DroppedUpdates:    w.dropped.Load() + w.droppedTerminal.Load(),
@@ -993,7 +994,6 @@ func (w *Writer) publish() {
 		StorageErrors:     w.storageErrors,
 		LastError:         w.lastErr,
 	}
-	now := w.opts.Now().UTC()
 	if prev := w.snap.Load(); w.changed || prev == nil || prev.Health != health {
 		w.changedAt = now
 		w.changed = false
@@ -1033,7 +1033,7 @@ func (w *Writer) publish() {
 	w.snap.Store(snap)
 }
 
-func (w *Writer) rebuildRuns() {
+func (w *Writer) rebuildRuns(now time.Time) {
 	all := make([]RunSummary, 0, len(w.runs))
 	w.active = w.active[:0]
 	var recent []*runState
@@ -1045,8 +1045,8 @@ func (w *Writer) rebuildRuns() {
 			recent = append(recent, rs)
 		}
 	}
-	w.agg = Aggregate(all)
-	outcomes := ReduceCycles(all, w.cycles.cycleOf, w.opts.Now().UTC())
+	w.agg = Aggregate(all, now)
+	outcomes := ReduceCycles(all, w.cycles.cycleOf, now)
 	w.unresolved = UnresolvedDeliveries(outcomes)
 	w.targets = reviewTargets(w.runs, normalizedRepo(w.opts.Repository))
 	w.tasks = SummarizeTasks(outcomes, w.opts.RecentLimit)

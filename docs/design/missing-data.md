@@ -1,6 +1,6 @@
 # Data the dashboard does not have yet
 
-Hand-off for the change that collects this data. The dashboard design needs three values that the factory does not collect. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Nothing fills them.
+Hand-off for the change that collects this data. The dashboard design needs two values that the factory does not collect. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Nothing fills them.
 
 This page is self-contained. The decisions behind it are in `openspec/changes/dashboard-sections/design.md`.
 
@@ -22,9 +22,8 @@ This page is self-contained. The decisions behind it are in `openspec/changes/da
 | --- | --- | --- | --- |
 | [Provider limit windows](#1-provider-limit-windows) | Now: Provider limits, Needs attention | `provider_limits[]` | `store.ProviderLimits` |
 | [Paused model group](#2-paused-model-group) | Now: Provider limits, Needs attention, waiting slots | `providers[].groups` | `store.ProviderAvailability`, `dashboard.ProviderPause` |
-| [Usage breakdown of the last seven days](#6-usage-breakdown-of-the-last-seven-days) | Usage: breakdown | `aggregates.last_7_days` | `store.UsageWindow` |
 
-Item 6 needs no new source: the factory already records everything it takes. Items 1 and 2 need a source or an event that does not exist in the factory today.
+Both need a source or an event that does not exist in the factory today.
 
 ## 1. Provider limit windows
 
@@ -142,50 +141,6 @@ Copies from `ProviderAvailability` and `ProviderPause` onwards are done.
 - Two groups can be paused with different deadlines. `PauseCoordinator`, `buildAvailability` and `dashboardFeed.providers` each keep one entry per provider, so one entry with two groups can hold only one deadline. Separate deadlines need one entry per provider and group everywhere.
 - `slot_cards[].paused_by` and `slot_activity[].paused_by` name only the provider. The page can find the group through the `slots` of the provider entry. That is ambiguous once two entries name the same slot.
 - Codex and headless Antigravity quota failures are treated as ordinary errors today, so these providers are never paused.
-
-## 6. Usage breakdown of the last seven days
-
-**Missing.** Usage by provider, model and role for the last seven UTC days. `aggregates.by_provider`, `by_model` and `by_role` cover all recorded history.
-
-**Page meanwhile.** The breakdown shows the measured all-time data and says so. This is the one item without a zero or a `no data yet` label, because the numbers are real and only the period differs.
-
-**Type.** `UsageWindow` in `internal/store/aggregate.go`, in `Aggregates.Last7Days`. `null` until it is computed.
-
-```json
-{
-  "last_7_days": {
-    "from": "2026-12-20",
-    "to": "2026-12-26",
-    "by_provider": [
-      {
-        "key": "claude",
-        "usage": {
-          "steps": 6, "duration_ms": 1770000, "avg_duration_ms": 295000,
-          "input_tokens": {"total": 1290000, "measured": 4, "eligible": 6},
-          "output_tokens": {"total": 94000, "measured": 4, "eligible": 6},
-          "cache_read_tokens": {"total": null, "measured": 0, "eligible": 6},
-          "cache_write_tokens": {"total": null, "measured": 0, "eligible": 6},
-          "reasoning_tokens": {"total": null, "measured": 0, "eligible": 6},
-          "cost_usd": {"total": 2.56, "measured": 4, "eligible": 6}
-        }
-      }
-    ],
-    "by_model": [],
-    "by_role": []
-  }
-}
-```
-
-- `from` and `to` are inclusive UTC days. `to` is the day of `generated_at`, and `from` is six days earlier.
-- The lists use the types, sort order and coverage rules of the all-time lists. `by_model` entries have `provider`, `model` and `usage`. The example leaves two lists empty for length.
-- Lists are never `null` in a filled window. A period without work has empty lists.
-- Durations are in milliseconds. Costs are in US dollars.
-
-**Path to the snapshot.** No new input. `Aggregate` in `internal/store/aggregate.go` already visits every step of every recorded run and picks its day with `stepTime`. Give it the current time and add the steps of the window to a second set of maps, using the same deduplication by execution. The per-step totals for the seven days in `by_day` must match.
-
-**Pitfall.** `Aggregate` runs only when a run changed (`Writer.rebuildRuns`). After midnight UTC the window must move even if no run changed, so check the day in `Writer.publish` too. Build a new `UsageWindow` each time, because snapshots share the pointer.
-
-**Open question.** Should an idle factory publish at midnight? Today it publishes only on an update, so an idle dashboard keeps the days of its last snapshot. `Today` and the daily trend have the same limit.
 
 ## What is not missing
 

@@ -139,7 +139,7 @@ Both views SHALL show the finished tasks in the History Tasks tab, 10 per page, 
 - **THEN** the last page is shown, and an empty history shows its empty state without page controls
 
 ### Requirement: Usage trend and breakdown
-Usage SHALL show a daily trend of the last seven UTC days, ending on the snapshot day, for cost or for input and output tokens, with a control that switches the metric. Partly measured days SHALL state that they include measured steps only. Usage SHALL also show the breakdown by provider, provider and model, and role, the all-time totals and the split into attributed and unattributed task usage. Every block SHALL name the period it covers.
+Usage SHALL show a daily trend of the last seven UTC days, ending on the snapshot day, for cost or for input and output tokens, with a control that switches the metric. Partly measured days SHALL state that they include measured steps only. Usage SHALL also show the breakdown of the same seven days by provider, provider and model, and role, the all-time totals and the split into attributed and unattributed task usage. Every block SHALL name the period it covers.
 
 #### Scenario: Switch the metric
 - **WHEN** the user selects tokens in a saved offline report
@@ -149,9 +149,24 @@ Usage SHALL show a daily trend of the last seven UTC days, ending on the snapsho
 - **WHEN** no work was recorded on one of the seven days
 - **THEN** the trend keeps the day in its place as a day without work
 
-#### Scenario: Seven-day breakdown not collected
+#### Scenario: Seven-day breakdown
+- **WHEN** the snapshot has a breakdown for the last seven days
+- **THEN** the page shows it, names its first and last day and leaves out older work
+
+#### Scenario: Seven days without work
+- **WHEN** no step counts on any of the seven days
+- **THEN** each breakdown list is empty and the older work stays in the all-time totals
+
+#### Scenario: Snapshot without the seven days
 - **WHEN** the snapshot has no breakdown for the last seven days
 - **THEN** the page shows the measured breakdown of all recorded history and labels it as such
+
+### Requirement: Usage of the last seven days
+The snapshot and the status API SHALL report in `aggregates.last_7_days` the usage by provider, model and role of the UTC day of the snapshot and the six days before it, with `from` and `to` naming the first and last day. A step SHALL count on the same day as in `by_day`. The lists SHALL follow the types, sort order, coverage and execution deduplication of the all-time lists and SHALL be empty, not `null`, without work. A published snapshot SHALL NOT change afterwards.
+
+#### Scenario: New day without run changes
+- **WHEN** the factory publishes a snapshot on a new UTC day and no run has changed
+- **THEN** the window ends on the new day and the earlier snapshot keeps its window
 
 ### Requirement: Release milestone of a version
 The factory SHALL give a release version the GitHub milestone whose title has the version's tag as its first word. With no such milestone or with more than one, `milestone` and `pull_requests` SHALL be `null`.
