@@ -17,7 +17,7 @@ func taskSection(t *testing.T, page string) string {
 
 func taskPage(t *testing.T, page, cycle string) string {
 	t.Helper()
-	return between(t, taskSection(t, page), `<article class="task-page" data-task-page="`+cycle+`"`, "</article>")
+	return between(t, taskSection(t, page), `<article class="task-page" data-task-page="`+cycle+`"`, "\n</article>")
 }
 
 func issueCycle(t *testing.T, snap *store.Snapshot, issue int) string {

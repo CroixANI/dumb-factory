@@ -178,6 +178,19 @@
 .task-link{font:12px var(--font-mono);white-space:nowrap}
 .task-link-row{margin:0}
 @media (max-width:700px){.task-page dl{grid-template-columns:minmax(0,1fr)}.task-page dd{margin-bottom:var(--s-2)}}
+.task-page .task-block{display:flex;flex-direction:column;gap:var(--s-2);min-width:0}
+.task-page .task-block>h3{margin:0}
+.task-totals{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
+.review-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:var(--s-3);min-width:0}
+.review-card{border:1px solid var(--line);background:var(--surface-2);padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-2);min-width:0}
+.review-card[data-outcome="changes_requested"]{border-color:var(--warn)}
+.review-card[data-outcome="failed"]{border-color:var(--bad)}
+.timeline{list-style:none;margin:0;padding:0 0 0 var(--s-3);border-left:2px solid var(--line);display:flex;flex-direction:column;gap:var(--s-4);min-width:0}
+.timeline-entry{position:relative;display:flex;flex-direction:column;gap:var(--s-2);min-width:0}
+.timeline-entry::before{content:"";position:absolute;left:calc(-1 * var(--s-3) - 5px);top:6px;width:8px;height:8px;background:var(--line-strong)}
+.timeline-entry.is-active::before{background:var(--info)}
+.timeline-head{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:baseline;overflow-wrap:anywhere}
+@media (max-width:700px){.task-totals,.review-cards{grid-template-columns:minmax(0,1fr)}}
 
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .demo-bar{border-bottom:1px dashed var(--demo-line);background:var(--demo-bg);padding:10px var(--s-6);display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}
@@ -450,18 +463,36 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     &lt;summary&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;span class=&quot;release-toggle&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;strong class=&quot;mono&quot;&gt;&lt;tag&gt;&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-status&quot;&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;…&lt;/span&gt;&lt;/span&gt;…&lt;/summary&gt;
     &lt;div class=&quot;detail&quot;&gt;&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table publications&quot;&gt;…&lt;/table&gt;&lt;/div&gt;&lt;/div&gt;
   &lt;/details&gt;
-&lt;/div&gt;</code></pre></details></section><section id="c16" class="ex"><div><h2>Task page</h2><p class="muted">A read-only page for one cycle, opened from a slot card, a waiting PR, an open task or a history row through a <code>.task-link</code> to <code>#task=&lt;cycle_id&gt;</code>. The page follows the cycle, not the slot, so a reused slot links to its new cycle while the original stays reachable from waiting PRs or history. A cycle outside the snapshot shows the unavailable notice and never falls back to the current slot occupant. The back link returns to the dashboard with its scroll position and the link that opened the page focused.</p></div>
+&lt;/div&gt;</code></pre></details></section><section id="c16" class="ex"><div><h2>Task page</h2><p class="muted">A read-only page for one cycle, opened from a slot card, a waiting PR, an open task or a history row through a <code>.task-link</code> to <code>#task=&lt;cycle_id&gt;</code>. The page follows the cycle, not the slot, so a reused slot links to its new cycle while the original stays reachable from waiting PRs or history. A cycle outside the snapshot shows the unavailable notice and never falls back to the current slot occupant. The back link returns to the dashboard with its scroll position and the link that opened the page focused. The page shows the stage rail, totals with coverage, workflow transitions with loops, one card per review round and an execution timeline. Active steps label their measurements as pending, and log paths never embed transcript contents.</p></div>
 <div class="preview"><p class="task-nav"><a class="btn" href="#">← Back to dashboard</a></p>
   <article class="task-page" data-task-page="cycle-141" data-key="page:cycle-141" data-status="waiting">
     <div class="slot-head"><span class="label">Waiting for merge</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>
     <h2 class="task-page-title" tabindex="-1"><a class="mono" href="#">#141</a> <span class="text-2">Cache release metadata</span></h2>
     <dl><dt>Cycle</dt><dd><code>cycle-141</code></dd><dt>Workflow</dt><dd>issue</dd><dt>Issue</dt><dd><a href="#">https://github.com/o/r/issues/141</a></dd><dt>PR</dt><dd><a href="#">PR #150</a></dd><dt>Branch</dt><dd><code>work/issue-141</code></dd><dt>Started</dt><dd class="mono">11:02:11</dd><dt>Elapsed</dt><dd class="mono">1h0m0s <span class="cov">so far</span></dd></dl>
+    <div class="task-block" data-task-block="totals"><h3>Totals</h3>
+      <div class="stats task-totals"><div class="stat"><span class="label">Steps started</span><span class="stat-value">5</span><span class="stat-sub">4 finished · 1 active at snapshot time</span></div><div class="stat"><span class="label">Code passes</span><span class="stat-value">2</span><span class="stat-sub">1 workflow loop</span></div><div class="stat"><span class="label">Review rounds</span><span class="stat-value">2</span><span class="stat-sub">1 change request</span></div><div class="stat"><span class="label">Cost (USD)</span><span class="stat-value">$2.0000</span><span class="stat-sub">4/4 measured · 1 active pending</span></div></div>
+    </div>
+    <div class="task-block" data-task-block="workflow"><h3>Workflow transitions</h3>
+      <div class="table-wrap"><table class="table transitions"><thead><tr><th class="label">Time</th><th class="label">Stage</th><th class="label num">Attempt</th><th class="label">Outcome</th></tr></thead><tbody><tr><td class="mono">09:12:00</td><td>Review</td><td class="mono num">1</td><td>running</td></tr><tr><td class="mono">09:16:00</td><td>Fix</td><td class="mono num">1</td><td>running</td></tr><tr data-loop><td class="mono">09:21:00</td><td>Review <span class="chip is-waiting"><span aria-hidden="true">↻</span>loop</span></td><td class="mono num">2</td><td>running</td></tr></tbody></table></div>
+    </div>
+    <div class="task-block" data-task-block="reviews"><h3>Review rounds</h3>
+      <div class="review-cards"><article class="review-card" data-review-round="1" data-outcome="changes_requested"><div class="slot-head"><span class="label">Round 1 of 3</span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div><dl><dt>Reviewer</dt><dd class="mono">claude / opus</dd><dt>Head</dt><dd><code>1111111111aa</code></dd><dt>Findings</dt><dd>3 · 2 major · 1 minor in 2 files</dd><dt>Links</dt><dd><a href="#">review</a> · <a href="#">fix 2222222222bb</a></dd></dl></article><article class="review-card" data-review-round="2" data-outcome="failed"><div class="slot-head"><span class="label">Round 2 of 3</span><span class="chip is-failed"><span aria-hidden="true">✕</span>review failed</span></div><dl><dt>Reviewer</dt><dd class="mono">codex / gpt-5</dd><dt>Review runs</dt><dd>2 executions · <span class="is-failed">2 failed</span></dd></dl></article></div>
+    </div>
+    <div class="task-block" data-task-block="timeline"><h3>Execution timeline</h3>
+      <ol class="timeline"><li class="timeline-entry"><div class="timeline-head"><strong>Code</strong> <span class="cov">attempt 1</span> <span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></div><dl><dt>Worker</dt><dd class="mono">claude / opus</dd><dt>Duration</dt><dd class="mono">9m0s</dd><dt>Cost (USD)</dt><dd class="mono">$0.5000 <span class="cov">1/1 measured</span></dd><dt>Log file</dt><dd><code>/logs/issue-141-coder.log</code></dd></dl></li><li class="timeline-entry is-active"><div class="timeline-head"><strong>Review</strong> <span class="cov">attempt 3</span> <span class="cov">round 2</span> <span class="chip is-running"><span aria-hidden="true">●</span>running</span></div><dl><dt>Duration</dt><dd class="mono"><span class="unknown">pending</span></dd><dt>Cost (USD)</dt><dd class="mono"><span class="unknown">pending</span> <span class="cov">measured when the step finishes</span></dd></dl></li></ol>
+    </div>
   </article>
   <div class="banner task-missing" role="status"><strong>⚠ Task unavailable</strong><span>Cycle <code>cycle-9</code> is not in this snapshot, so its details cannot be shown.</span></div>
   <p class="task-link-row"><a class="task-link" href="#">Task page</a></p></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;section id=&quot;task-view&quot; aria-label=&quot;Task page&quot;&gt;
   &lt;p class=&quot;task-nav&quot;&gt;&lt;a class=&quot;btn&quot; href=&quot;#&quot; id=&quot;task-back&quot; data-task-back&gt;← Back to dashboard&lt;/a&gt;&lt;/p&gt;
-  &lt;article class=&quot;task-page&quot; data-task-page=&quot;cycle-141&quot; data-key=&quot;page:cycle-141&quot; data-status=&quot;waiting&quot;&gt;…&lt;/article&gt;
+  &lt;article class=&quot;task-page&quot; data-task-page=&quot;cycle-141&quot; data-key=&quot;page:cycle-141&quot; data-status=&quot;waiting&quot;&gt;
+    …
+    &lt;div class=&quot;task-block&quot; data-task-block=&quot;totals&quot;&gt;&lt;h3&gt;Totals&lt;/h3&gt;&lt;div class=&quot;stats task-totals&quot;&gt;…&lt;/div&gt;&lt;/div&gt;
+    &lt;div class=&quot;task-block&quot; data-task-block=&quot;workflow&quot;&gt;&lt;h3&gt;Workflow transitions&lt;/h3&gt;&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table transitions&quot;&gt;…&lt;tr class=&quot;transition&quot; data-loop&gt;…&lt;/table&gt;&lt;/div&gt;&lt;/div&gt;
+    &lt;div class=&quot;task-block&quot; data-task-block=&quot;reviews&quot;&gt;&lt;h3&gt;Review rounds&lt;/h3&gt;&lt;div class=&quot;review-cards&quot;&gt;&lt;article class=&quot;review-card&quot; data-review-round=&quot;1&quot; data-outcome=&quot;changes_requested&quot;&gt;…&lt;/article&gt;&lt;/div&gt;&lt;/div&gt;
+    &lt;div class=&quot;task-block&quot; data-task-block=&quot;timeline&quot;&gt;&lt;h3&gt;Execution timeline&lt;/h3&gt;&lt;ol class=&quot;timeline&quot;&gt;&lt;li class=&quot;timeline-entry is-active&quot; data-execution=&quot;…&quot; data-result=&quot;running&quot; data-active&gt;…&lt;/li&gt;&lt;/ol&gt;&lt;/div&gt;
+  &lt;/article&gt;
   &lt;div class=&quot;banner task-missing&quot; id=&quot;task-missing&quot; tabindex=&quot;-1&quot; role=&quot;status&quot; hidden&gt;…&lt;/div&gt;
 &lt;/section&gt;
 &lt;a class=&quot;task-link&quot; href=&quot;#task=cycle-141&quot; data-task-link=&quot;waiting:cycle-141&quot;&gt;Task page&lt;/a&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty or not part of the product.</p></div>
