@@ -65,3 +65,18 @@ func TestCollectedLimitsKeepAMissingWindowUnknown(t *testing.T) {
 		t.Errorf("limits = %+v, want only the weekly window", status.ProviderLimits)
 	}
 }
+
+func TestRestoredLimitsTurnStale(t *testing.T) {
+	c := newContentsReports(t, "owner/repo")
+	c.recordLimits(limitPair(72, t0.Add(177*time.Minute), 60, t0.Add(100*time.Hour))...)
+	want := []string{"5h 72%", "wk 60%"}
+	c.requireLimitRow("run", want...)
+	for mode, page := range c.pages() {
+		if strings.Contains(limitRow(t, page, "claude", ""), staleMark) {
+			t.Errorf("%s: a new reading is stale", mode)
+		}
+	}
+	c.clock = t0.Add(31 * time.Minute)
+	c.session()
+	c.requireLimitRow("restart", append(want, staleMark)...)
+}

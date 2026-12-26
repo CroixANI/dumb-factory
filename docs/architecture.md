@@ -421,7 +421,7 @@ A waiting slot keeps its current work and review round. Active PR monitoring can
 
 One writer per owned repository receives bounded updates from delivery and release. It writes versioned JSON summaries, JSONL events and the heartbeat outside worktrees. It produces the offline dashboard from snapshots. With `--ui` it supplies the same data to a live, read-only HTTP server. Heartbeats update the status file. Dashboard files update on recorded changes. Storage or dashboard failure can drop telemetry while work continues.
 
-The writer also keeps the last provider limit reading in `limits.json`. An older reading never replaces a newer one. See [limit decoding](../internal/runner/limits.go) and [limit storage](../internal/store/limit_readings.go).
+The writer also keeps the last provider limit reading in `limits.json`. An older reading never replaces a newer one, unless the stored time is later than the current time because the clock was corrected. New readings wait outside the update queue, one per provider, so a burst cannot displace run updates and causes one write. See [limit decoding](../internal/runner/limits.go) and [limit storage](../internal/store/limit_readings.go).
 
 On a restart, the store marks unfinished runs interrupted. Historical telemetry supplies status and metrics. Review continuations use their own durable records and require explicit admission. Use [run history and recovery](operations.md#run-history-and-recovery) for file locations and [dashboard operations](operations.md#dashboard) for server settings.
 

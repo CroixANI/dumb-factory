@@ -89,7 +89,9 @@ func normalizeLimits(in []ProviderLimits) []ProviderLimits {
 func knownWindows(in []LimitWindow) []LimitWindow {
 	out := make([]LimitWindow, 0, len(limitDurations))
 	for _, known := range limitDurations {
-		i := slices.IndexFunc(in, func(w LimitWindow) bool { return w.Kind == known.kind })
+		i := slices.IndexFunc(in, func(w LimitWindow) bool {
+			return w.Kind == known.kind && (w.UsedPercent != nil || w.ResetsAt != nil)
+		})
 		if i < 0 {
 			continue
 		}

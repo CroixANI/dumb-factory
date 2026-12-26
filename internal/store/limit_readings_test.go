@@ -1,12 +1,15 @@
 package store
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -120,6 +123,123 @@ func TestFutureLimitsDoNotBlockNewReadings(t *testing.T) {
 				observedLimits("claude", 9, hours(11)), observedLimits("codex", 60, hours(20)))
 		})
 	}
+}
+
+func blockedLimitsWriter(t *testing.T, be *fakeBackend, now func() time.Time) (*Writer, func()) {
+	t.Helper()
+	gate, entered := make(chan struct{}), make(chan struct{}, 1)
+	var once sync.Once
+	release := func() { once.Do(func() { close(gate) }) }
+	w, _ := newFakeWriter(t, be, WriterOptions{QueueSize: 2, Now: now, OnSnapshot: func(*Snapshot) {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-gate
+	}})
+	t.Cleanup(release)
+	<-entered
+	return w, release
+}
+
+func TestLimitBurstKeepsOtherUpdates(t *testing.T) {
+	be := newFakeBackend()
+	w, release := blockedLimitsWriter(t, be, clockAt(200))
+	for minute := 1; minute <= 100; minute++ {
+		recordLimits(t, w, "claude", minute, usedLimits("", usedWindow(LimitWindow5h, float64(minute))))
+		recordLimits(t, w, "codex", minute, usedLimits("", usedWindow(LimitWindowWeekly, float64(minute)/2)))
+	}
+	recordLimits(t, w, "claude", 50, usedLimits("", usedWindow(LimitWindow5h, 1)))
+	r, err := w.Begin(RunSummary{Stage: StageCoding})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !w.RecordProvider(ProviderEvent{Provider: "claude"}) {
+		t.Error("the provider event was dropped")
+	}
+	release()
+	closeWriter(t, w)
+
+	s := w.Snapshot()
+	want := []ProviderLimits{
+		observedLimits("claude", 100, usedLimits("", usedWindow(LimitWindow5h, 100))),
+		observedLimits("codex", 100, usedLimits("", usedWindow(LimitWindowWeekly, 50))),
+	}
+	requireLimits(t, "after the burst", s.ProviderLimits, want...)
+	if s.Health.DroppedUpdates != 0 || len(s.Active) != 1 || s.Active[0].RunID != r.RunID || len(s.Providers) != 1 {
+		t.Errorf("dropped %d, active %+v, providers %+v", s.Health.DroppedUpdates, s.Active, s.Providers)
+	}
+	if len(be.limits) != 1 {
+		t.Fatalf("the burst wrote the limits %d times, want once", len(be.limits))
+	}
+	requireLimits(t, "stored after the burst", be.limits[0], want...)
+}
+
+func TestPendingLimitsSurviveClose(t *testing.T) {
+	be := newFakeBackend()
+	w, release := blockedLimitsWriter(t, be, clockAt(60))
+	hours := usedLimits("", usedWindow(LimitWindow5h, 15))
+	recordLimits(t, w, "claude", 1, hours)
+	recordLimits(t, w, "codex", 2, hours)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := w.Close(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Close with a blocked snapshot = %v", err)
+	}
+	if w.RecordLimits("claude", limitTime(3), []ProviderLimits{hours}) {
+		t.Error("a closed writer accepted a reading")
+	}
+	release()
+	closeWriter(t, w)
+	want := []ProviderLimits{observedLimits("claude", 1, hours), observedLimits("codex", 2, hours)}
+	requireLimits(t, "last snapshot", w.Snapshot().ProviderLimits, want...)
+	if len(be.limits) != 1 {
+		t.Fatalf("limits were written %d times, want once", len(be.limits))
+	}
+	requireLimits(t, "stored", be.limits[0], want...)
+}
+
+func TestPendingFutureLimitsDoNotBlockNewReadings(t *testing.T) {
+	var minute atomic.Int64
+	minute.Store(60)
+	w, release := blockedLimitsWriter(t, newFakeBackend(), func() time.Time { return limitTime(int(minute.Load())) })
+	recordLimits(t, w, "claude", 60, usedLimits("", usedWindow(LimitWindow5h, 10)))
+	minute.Store(10)
+	recordLimits(t, w, "claude", 9, usedLimits("", usedWindow(LimitWindow5h, 11)))
+	recordLimits(t, w, "claude", 8, usedLimits("", usedWindow(LimitWindow5h, 12)))
+	release()
+	closeWriter(t, w)
+	requireLimits(t, "corrected clock", w.Snapshot().ProviderLimits,
+		observedLimits("claude", 9, usedLimits("", usedWindow(LimitWindow5h, 11))))
+}
+
+func TestLimitsWithoutShareAndResetKeepTheStoredReading(t *testing.T) {
+	w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{Now: clockAt(60)})
+	unknown := func(kind string, used *float64, resets *time.Time) LimitWindow {
+		return LimitWindow{Kind: kind, UsedPercent: used, ResetsAt: resets}
+	}
+	good := usedLimits("", usedWindow(LimitWindow5h, 15), usedWindow(LimitWindowWeekly, 7))
+	recordLimits(t, w, "claude", 1, good)
+	for name, used := range map[string]*float64{
+		"missing": nil, "NaN": ptr(math.NaN()), "infinite": ptr(math.Inf(1)), "negative": ptr(-1.0),
+	} {
+		empty := usedLimits("", unknown(LimitWindow5h, used, nil), unknown(LimitWindowWeekly, used, nil))
+		if w.RecordLimits("claude", limitTime(2), []ProviderLimits{empty}) {
+			t.Errorf("%s share without a reset was accepted", name)
+		}
+	}
+	waitFor(t, w, "first reading", func(s *Snapshot) bool { return len(s.ProviderLimits) == 1 })
+	requireLimits(t, "after readings without data", w.Snapshot().ProviderLimits, observedLimits("claude", 1, good))
+
+	reset := ptr(limitTime(120))
+	recordLimits(t, w, "claude", 3, usedLimits("", unknown(LimitWindow5h, ptr(math.NaN()), reset), unknown(LimitWindowWeekly, ptr(-1.0), nil)))
+	recordLimits(t, w, "codex", 3, usedLimits("", unknown(LimitWindow5h, ptr(-1.0), nil), usedWindow(LimitWindow5h, 20)))
+	closeWriter(t, w)
+	resetOnly := unknown(LimitWindow5h, nil, reset)
+	resetOnly.DurationSeconds = LimitWindow5hSeconds
+	requireLimits(t, "known reset", w.Snapshot().ProviderLimits,
+		observedLimits("claude", 3, usedLimits("", resetOnly)),
+		observedLimits("codex", 3, usedLimits("", usedWindow(LimitWindow5h, 20))))
 }
 
 func TestWriterIgnoresLimitsWithoutKnownWindows(t *testing.T) {

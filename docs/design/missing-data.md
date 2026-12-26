@@ -55,7 +55,7 @@ The limit windows of Codex and Antigravity, and the group of a pause, need a sou
       "observed_at": "2026-12-26T12:50:00Z",
       "windows": [
         {"kind": "5h", "used_percent": 72, "duration_seconds": 18000, "resets_at": "2026-12-26T15:20:00Z"},
-        {"kind": "weekly", "used_percent": null, "duration_seconds": 604800, "resets_at": null}
+        {"kind": "weekly", "used_percent": null, "duration_seconds": 604800, "resets_at": "2026-12-29T00:00:00Z"}
       ]
     }
   ]
@@ -75,14 +75,14 @@ The limit windows of Codex and Antigravity, and the group of a pause, need a sou
 | `duration_seconds` | `18000` or `604800` (`LimitWindow5hSeconds`, `LimitWindowWeeklySeconds`). |
 | `resets_at` | Next reset, or `null` when unknown. |
 
-`CloneProviderLimits` turns a negative, infinite or NaN percentage into `null` and caps values above 100, because JSON cannot encode NaN. It does not sort or remove duplicates. The writer keeps one entry per provider and group, ordered by both, and drops windows of another `kind`.
+`CloneProviderLimits` turns a negative, infinite or NaN percentage into `null` and caps values above 100, because JSON cannot encode NaN. It does not sort or remove duplicates. The writer keeps one entry per provider and group, ordered by both, and drops windows of another `kind` and windows with neither a share nor a reset time.
 
 **Pace is not missing.** `LimitWindow.Pace(observedAt, renderedAt)` computes the elapsed share, whether the window is ahead of pace and the projected limit time from these fields. Do not store or collect it.
 
 **Path to the snapshot.** This path exists. A new source only has to call it:
 
-1. `Writer.RecordLimits(provider, observedAt, entries)` in `internal/store/writer.go` queues a reading. It replaces all entries of the provider. A reading older than the stored one is ignored, unless the stored time is later than the current time because the clock was corrected, and a reading without a known window is not accepted.
-2. `Writer.applyLimits` stores it in `limits.json` and `Writer.publish` copies the list into the snapshot. `internal/store/limit_readings.go` holds the file format and the merge.
+1. `Writer.RecordLimits(provider, observedAt, entries)` in `internal/store/writer.go` accepts a reading without blocking. It replaces all entries of the provider. One reading per provider waits for the writer, outside the queue for run updates, so a burst is stored once with its newest reading. A reading older than the stored one is ignored, unless the stored time is later than the current time because the clock was corrected, and a window with neither a share nor a reset time is dropped. A reading without any remaining known window is not accepted.
+2. `Writer.applyLimits` stores the waiting readings in `limits.json` and `Writer.publish` copies the list into the snapshot. `internal/store/limit_readings.go` holds the file format and the merge.
 3. **Last data change** moves only when something other than `observed_at` changed.
 
 For Claude, `decodeClaudeLimits` in `internal/runner/limits.go` reads each `rate_limit_event`. The `OnLimits` callback of the coder and reviewer passes the windows to `Telemetry.recordLimits` in `internal/delivery/telemetry.go`, which calls the writer during the run.

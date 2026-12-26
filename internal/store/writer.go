@@ -96,7 +96,6 @@ type update struct {
 	releases *ReleaseObservation
 	stall    *stallUpdate
 	reviews  *ReviewObservation
-	limits   []ProviderLimits
 	delivery *deliveryUpdate
 	settle   *settleUpdate
 	terminal bool
@@ -147,8 +146,9 @@ type Writer struct {
 	idMu     sync.Mutex
 	reserved map[string]struct{}
 
-	progMu   sync.Mutex
-	progress map[string]progressUpdate
+	progMu        sync.Mutex
+	progress      map[string]progressUpdate
+	pendingLimits map[string][]ProviderLimits
 
 	dropped         atomic.Int64
 	droppedTerminal atomic.Int64
@@ -251,20 +251,21 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		opts.ProviderHistoryLimit = DefaultProviderHistoryLimit
 	}
 	w := &Writer{
-		st:        st,
-		be:        be,
-		opts:      opts,
-		ch:        make(chan update, 2*opts.QueueSize),
-		reserve:   opts.QueueSize,
-		wake:      make(chan struct{}, 1),
-		done:      make(chan struct{}),
-		reserved:  make(map[string]struct{}, len(ids)+len(runs)),
-		progress:  map[string]progressUpdate{},
-		runs:      make(map[string]*runState, len(runs)),
-		cycles:    newCycleIndex(opts.Repository, runs),
-		runDirty:  true,
-		confirmed: map[string]time.Time{},
-		changed:   true,
+		st:            st,
+		be:            be,
+		opts:          opts,
+		ch:            make(chan update, 2*opts.QueueSize),
+		reserve:       opts.QueueSize,
+		wake:          make(chan struct{}, 1),
+		done:          make(chan struct{}),
+		reserved:      make(map[string]struct{}, len(ids)+len(runs)),
+		progress:      map[string]progressUpdate{},
+		pendingLimits: map[string][]ProviderLimits{},
+		runs:          make(map[string]*runState, len(runs)),
+		cycles:        newCycleIndex(opts.Repository, runs),
+		runDirty:      true,
+		confirmed:     map[string]time.Time{},
+		changed:       true,
 	}
 	w.startedAt = opts.Now().UTC()
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
@@ -467,7 +468,20 @@ func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []P
 		reading[i].Provider, reading[i].ObservedAt = provider, observedAt
 	}
 	reading = normalizeLimits(reading)
-	return len(reading) > 0 && w.sendUpdate(update{limits: reading})
+	if len(reading) == 0 {
+		return false
+	}
+	w.mu.RLock()
+	defer w.mu.RUnlock()
+	if w.closed {
+		return false
+	}
+	now := w.opts.Now()
+	w.progMu.Lock()
+	w.pendingLimits[provider], _ = replaceLimits(w.pendingLimits[provider], reading, now)
+	w.progMu.Unlock()
+	w.signal()
+	return true
 }
 
 func (w *Writer) ReviewObservation() (ReviewObservation, bool) {
@@ -623,8 +637,9 @@ func (w *Writer) loop() {
 			continue
 		}
 		w.progMu.Lock()
-		pending := w.progress
+		pending, limits := w.progress, w.pendingLimits
 		w.progress = make(map[string]progressUpdate)
+		w.pendingLimits = make(map[string][]ProviderLimits)
 		w.progMu.Unlock()
 		for n := len(w.ch); n > 0; n-- {
 			u := <-w.ch
@@ -632,6 +647,7 @@ func (w *Writer) loop() {
 			w.apply(u)
 		}
 		w.applyProgress(pending)
+		w.applyLimits(limits)
 		w.reportDrops()
 		w.publish()
 		w.notify()
@@ -709,10 +725,6 @@ func (w *Writer) apply(u update) {
 	}
 	if u.reviews != nil {
 		w.applyReviews(*u.reviews)
-		return
-	}
-	if u.limits != nil {
-		w.applyLimits(u.limits)
 		return
 	}
 	id := u.sum.RunID
@@ -925,9 +937,14 @@ func (w *Writer) applyReviews(o ReviewObservation) {
 	w.storageOK()
 }
 
-func (w *Writer) applyLimits(reading []ProviderLimits) {
-	limits, newer := replaceLimits(w.limits, reading, w.opts.Now())
-	if !newer {
+func (w *Writer) applyLimits(pending map[string][]ProviderLimits) {
+	limits, replaced := w.limits, false
+	now := w.opts.Now()
+	for _, reading := range pending {
+		merged, newer := replaceLimits(limits, reading, now)
+		limits, replaced = merged, replaced || newer
+	}
+	if !replaced {
 		return
 	}
 	if !sameLimits(w.limits, limits) {
