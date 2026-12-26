@@ -10,9 +10,9 @@ automate review and fixes. You decide when to merge.
 
 [First run](docs/first-run.md) · [Security](SECURITY.md) · [Roadmap](docs/roadmap.md) · [Contributing](CONTRIBUTING.md)
 
-![Light dashboard showing active slots, recent runs and provider usage](docs/assets/dashboard-light.png)
+![Factory Panel design prototype in the light theme showing active slots, run counts, history and provider usage](docs/assets/dashboard-light.png)
 
-*Expected in 0.0.10*
+*Factory Panel design prototype. The 0.0.10 dashboard also shows stage rails, waiting PRs, task pages and release outcomes. See [Dashboard](docs/operations.md#dashboard).*
 
 ## Project principles
 
@@ -65,7 +65,7 @@ dumb-factory --ui 127.0.0.1:8080    # also serve the live dashboard
 
 By default each worker keeps its slot while its PR waits for merge. To try background monitoring, set `"slots": 2` and `"max_open_issue_prs": 3` in your configuration and run `dumb-factory` in continuous mode. After a verified Ready handoff, the freed slot can start another independent issue. See the [trial and rollback steps](docs/operations.md#bounded-ready-handoff).
 
-The live dashboard has no authentication. Use a loopback address. See [Dashboard](docs/operations.md#dashboard).
+With or without `--ui`, the factory writes a self-contained offline report, `dashboard.html`, next to its state. Both views show provider pauses, slots with a stage rail, waiting PRs, task outcomes, grouped history, release outcomes, usage with coverage and a page per task. They follow the system light or dark theme and need no network access. The live dashboard has no authentication. Use a loopback address. See [Dashboard](docs/operations.md#dashboard).
 
 To continue an interrupted automated review, run `dumb-factory resume --pr 116` from the target checkout using its existing configuration. A running factory can accept the request into a worker slot. If the repository lock is free, the foreground command handles that PR through verified Ready and exits. See [Resume an interrupted review](docs/operations.md#resume-an-interrupted-review).
 

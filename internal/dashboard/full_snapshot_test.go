@@ -1,0 +1,461 @@
+package dashboard
+
+import (
+	"html"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+
+	"dumb-factory/internal/store"
+)
+
+const (
+	fullSlots     = 3
+	fullWaitingPR = "https://github.com/o/r/pull/43"
+)
+
+func fullWaitingRun() store.RunSummary {
+	r := slotArchiveRun()
+	r.RunID, r.CycleID, r.PRURL = "archive-w", "cycle-archive-w", fullWaitingPR
+	for i := range r.DeliveryMilestones {
+		r.DeliveryMilestones[i].PRURL, r.DeliveryMilestones[i].PR = fullWaitingPR, 43
+	}
+	r.Slot = 2
+	r.SlotTransitions = []store.SlotTransition{{Time: slotAt(0), Slot: 2}, {Time: slotAt(7), Slot: 0}}
+	return r
+}
+
+func fullHistoryRuns() []store.RunSummary {
+	retried := cycleRun("h-1", "cycle-h", 1, slotAt(-120), store.StatusFailed)
+	merged := cycleRun("h-2", "cycle-h", 2, slotAt(-110), store.StatusSucceeded)
+	merged.Stage, merged.PRURL = store.StageCompleted, "https://github.com/o/r/pull/40"
+	merged.Steps[0].Status, merged.Steps[0].Provider, merged.Steps[0].Model = "success", "codex", "gpt-5"
+	failed := cycleRun("f-1", "cycle-f", 1, slotAt(-90), store.StatusFailed)
+	failed.IssueNumber, failed.Steps[0].CostUSD = 8, nil
+	return []store.RunSummary{retried, merged, failed}
+}
+
+func fullSnapshot() (*store.Snapshot, []ProviderPause) {
+	runs := append([]store.RunSummary{reviewedRun(), fullWaitingRun()}, fullHistoryRuns()...)
+	snap := groupedSnapshot(slotAt(60), runs)
+	snap.UpdatedAt = slotAt(59)
+	snap.Releases = releaseOutcomes(releaseObservation())
+	observed := slotAt(50)
+	snap.Availability = []store.ProviderAvailability{
+		{Provider: "claude", Status: store.ProviderAvailable, ObservedAt: &observed, Slots: []int{}, Cycles: []string{}},
+		{Provider: "codex", Status: store.ProviderPaused, Reason: "usage_limit", ReasonCode: store.PauseReasonQuota, ObservedAt: &observed, Slots: []int{1}, Cycles: []string{"cycle-7"}},
+		{Provider: "gemini", Status: store.ProviderUnknown, Slots: []int{}, Cycles: []string{}},
+	}
+	pauses := []ProviderPause{{
+		Provider: "codex", Paused: true, Reason: "usage_limit", ObservedAt: slotAt(55), NextAttempt: slotAt(115), Slots: []int{1},
+	}}
+	return snap, pauses
+}
+
+func fullPages(t *testing.T) (*store.Snapshot, map[string]string) {
+	t.Helper()
+	snap, pauses := fullSnapshot()
+	server := NewServer(ServerOptions{Repository: "o/r", Slots: fullSlots})
+	server.Publish(snap)
+	server.SetProviders(pauses)
+	return snap, map[string]string{
+		"offline": render(t, Input{Repository: "o/r", Slots: fullSlots, Snapshot: snap, Providers: pauses}),
+		"live":    liveResponse(t, server, "/"),
+	}
+}
+
+func fullCycles(snap *store.Snapshot) []string {
+	var ids []string
+	for _, group := range [][]store.CycleOutcome{snap.Tasks.Active, snap.Tasks.Waiting, snap.Tasks.History} {
+		for _, c := range group {
+			ids = append(ids, c.CycleID)
+		}
+	}
+	return ids
+}
+
+func withoutTaskView(t *testing.T, page string) string {
+	t.Helper()
+	start := indexOrFail(t, page, `<section id="task-view"`)
+	end := strings.Index(page[start:], "\n</section>")
+	if end < 0 {
+		t.Fatal("unterminated task view")
+	}
+	return page[:start] + page[start+end:]
+}
+
+func TestFullSnapshotFixtureCoversEveryWorkState(t *testing.T) {
+	snap, _ := fullSnapshot()
+	if len(snap.Active) != 1 || len(snap.Waiting) != 1 || len(snap.Recent) != 3 {
+		t.Fatalf("runs: %d active, %d waiting, %d recent", len(snap.Active), len(snap.Waiting), len(snap.Recent))
+	}
+	if len(snap.Tasks.Active) != 1 || len(snap.Tasks.Waiting) != 1 || len(snap.Tasks.History) != 2 {
+		t.Fatalf("tasks: %d active, %d waiting, %d history", len(snap.Tasks.Active), len(snap.Tasks.Waiting), len(snap.Tasks.History))
+	}
+	statuses := map[store.TaskStatus]bool{}
+	for _, c := range snap.Tasks.History {
+		statuses[c.Status] = true
+	}
+	if !statuses[store.TaskFailed] || len(statuses) < 2 {
+		t.Errorf("history needs a failed and another outcome: %v", statuses)
+	}
+	if snap.Releases == nil || len(snap.Releases.Versions) == 0 || len(snap.Releases.Unassigned) == 0 {
+		t.Fatalf("releases = %+v", snap.Releases)
+	}
+}
+
+func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
+	snap, pages := fullPages(t)
+	cycles := fullCycles(snap)
+	for mode, page := range pages {
+		header := between(t, page, `<header class="fp-header">`, "</header>")
+		requireAll(t, mode+" header", header, "<h1>o/r</h1>", `data-mode=`, `<div class="meta" id="data-change" data-updated="2026-12-18T09:59:00Z">`)
+		requireAll(t, mode+" snapshot", page, `<p class="muted" id="snapshot">`, `<time datetime="2026-12-18T10:00:00Z">2026-12-18 10:00:00 UTC</time>`)
+
+		providers := dashboardSection(t, page, "providers")
+		requireAll(t, mode+" providers", providers,
+			`<div class="pause" data-provider="codex" data-status="paused" data-reason="quota" data-retry-at="2026-12-18T10:55:00Z">`,
+			`<span class="mono">affected slots: 1</span><span class="mono">affected cycles: cycle-7</span>`,
+			`<li data-provider="claude" data-status="available">`,
+			`<li data-provider="gemini" data-status="unknown">`,
+		)
+		if n := strings.Count(providers, `<div class="pause"`); n != 1 {
+			t.Errorf("%s: pause notices = %d, want 1", mode, n)
+		}
+
+		active := dashboardSection(t, page, "active")
+		if n := strings.Count(active, `<article class="slot`); n != fullSlots {
+			t.Errorf("%s: slot cards = %d, want %d", mode, n, fullSlots)
+		}
+		requireAll(t, mode+" active", active,
+			`data-slot="1" data-state="waiting" data-cycle="cycle-7"`, `data-rail="slot:1:cycle-7"`,
+			`data-slot="2" data-state="free"`, `data-slot="3" data-state="free"`,
+			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`,
+		)
+
+		waiting := dashboardSection(t, page, "waiting")
+		requireAll(t, mode+" waiting", waiting,
+			`<article class="slot is-waiting waiting-pr" data-cycle="cycle-archive-w" data-run="archive-w">`,
+			`<a href="`+fullWaitingPR+`">`, `data-rail="waiting:cycle-archive-w"`, `data-task-link="waiting:cycle-archive-w"`,
+		)
+
+		summary := dashboardSection(t, page, "summary")
+		requireAll(t, mode+" summary", summary,
+			`<span class="stat-value">1 / 3</span><span class="stat-sub">1 PR waiting for merge</span>`,
+			`<div class="stat" id="task-total"><span class="label">Tasks</span><span class="stat-value">4</span><span class="stat-sub">2 finished · 2 open</span>`,
+			`<div class="stat" id="run-counts"><span class="label">Physical runs</span><span class="stat-value">5</span>`,
+			`<div class="stat" id="release-counts"><span class="label">Release versions</span><span class="stat-value">2 published</span>`,
+			`<div class="distribution" id="task-counts" data-total="4">`, `<div class="runbar" aria-hidden="true">`,
+		)
+
+		tasks := dashboardSection(t, page, "tasks")
+		requireAll(t, mode+" open tasks", tasks, "<h3>In progress</h3>", "<h3>Waiting for merge</h3>",
+			`data-key="task:cycle-7"`, `data-key="task:cycle-archive-w"`, "<tr><td>Attributed to PRs</td>")
+
+		history := dashboardSection(t, page, "history")
+		requireAll(t, mode+" history", history, `<div class="history" id="history-list">`, `id="history-sort"`,
+			`data-filter="all"`, `data-filter="succeeded"`, `data-filter="failed"`,
+			`data-key="task:cycle-h" data-cycle="cycle-h"`, `data-key="task:cycle-f" data-cycle="cycle-f"`, `<span class="runs">2 runs</span>`)
+
+		releases := section(t, page, "releases")
+		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current">`, `<p class="cov" id="release-state">Observed at`,
+			`<div class="stats release-stats" id="release-tiles">`, `<div class="release-list" id="release-list">`,
+			`data-key="release:release/0.0.2"`, `<span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span>`,
+			`data-key="release-unassigned"`)
+
+		usage := dashboardSection(t, page, "usage")
+		for _, key := range []string{"provider", "model", "role"} {
+			panel := usagePanel(t, usage, key)
+			if strings.Count(panel, "<tr data-usage-key=") < 2 {
+				t.Errorf("%s: usage tab %s has fewer than two rows", mode, key)
+			}
+		}
+		requireAll(t, mode+" usage", usage, `aria-selected="true"`, `<tr data-usage-key="claude">`, `<tr data-usage-key="codex">`)
+
+		taskView := taskSection(t, page)
+		if n := strings.Count(taskView, `<article class="task-page"`); n != len(cycles) {
+			t.Errorf("%s: task pages = %d, want %d", mode, n, len(cycles))
+		}
+		for _, cycle := range cycles {
+			body := taskPage(t, page, cycle)
+			for _, block := range []string{"totals", "workflow", "reviews", "timeline"} {
+				if !strings.Contains(body, `data-task-block="`+block+`"`) {
+					t.Errorf("%s: task page %s lacks the %s block", mode, cycle, block)
+				}
+			}
+		}
+		reviewed := taskPage(t, page, "cycle-7")
+		requireAll(t, mode+" reviewed task page", reviewed, `data-rail="page:cycle-7"`, `<tr class="transition"`, "data-loop",
+			`<article class="review-card" data-review-round="1" data-outcome="changes_requested">`,
+			`<article class="review-card" data-review-round="2"`, `<li class="timeline-entry is-active"`)
+		requireAll(t, mode+" task view", taskView, `id="task-back"`, `id="task-missing"`)
+
+		footer := between(t, page, `<footer class="fp-footer" id="footer">`, "</footer>")
+		requireAll(t, mode+" footer", footer, "Telemetry: 0 dropped updates · 0 storage errors")
+
+		dashboard := withoutTaskView(t, page)
+		for _, empty := range []string{
+			"No provider pause observed", "No active runs.", "No open tasks.", "No finished tasks.",
+			"No tasks recorded yet.", "No release versions observed.", "No steps recorded.", "Release data unavailable",
+		} {
+			if strings.Contains(dashboard, empty) {
+				t.Errorf("%s: full snapshot shows the empty state %q", mode, empty)
+			}
+		}
+	}
+}
+
+func TestBothViewsShareBlocksFromOneFullSnapshot(t *testing.T) {
+	_, pages := fullPages(t)
+	offline, live := pages["offline"], pages["live"]
+	for _, id := range []string{"active", "waiting", "summary", "tasks", "history", "usage"} {
+		if dashboardSection(t, offline, id) != dashboardSection(t, live, id) {
+			t.Errorf("block %s differs between the views", id)
+		}
+	}
+	if section(t, offline, "releases") != section(t, live, "releases") {
+		t.Error("release outcomes differ between the views")
+	}
+	if taskSection(t, offline) != taskSection(t, live) {
+		t.Error("task pages differ between the views")
+	}
+	if between(t, offline, `<footer class="fp-footer" id="footer">`, "</footer>") != between(t, live, `<footer class="fp-footer" id="footer">`, "</footer>") {
+		t.Error("footer differs between the views")
+	}
+	offlinePause := dashboardSection(t, offline, "providers")
+	livePause := dashboardSection(t, live, "providers")
+	if strings.Contains(offlinePause, "data-deadline") || !strings.Contains(livePause, `data-deadline="2026-12-18T10:55:00Z"`) {
+		t.Error("only the live view may count down to the next attempt")
+	}
+	absolute := `Next attempt at <time datetime="2026-12-18T10:55:00Z">2026-12-18 10:55:00 UTC</time>`
+	if !strings.Contains(offlinePause, absolute) || !strings.Contains(livePause, absolute) {
+		t.Error("both views must show the absolute retry time")
+	}
+}
+
+var (
+	externalAssets = []*regexp.Regexp{
+		regexp.MustCompile(`(?i)<script[^>]*\ssrc=`),
+		regexp.MustCompile(`(?i)<link\b[^>]*rel="stylesheet"`),
+		regexp.MustCompile(`(?i)<(?:img|iframe|object|embed|audio|video|source)\b`),
+		regexp.MustCompile(`(?i)@import|@font-face|url\(`),
+	}
+	linkTag        = regexp.MustCompile(`<link\b[^>]*>`)
+	remoteURL      = regexp.MustCompile(`https?://[^"<\s]+`)
+	requestTarget  = regexp.MustCompile(`fetch\(([^,)]+)`)
+	cssClass       = regexp.MustCompile(`\.([A-Za-z][A-Za-z0-9_-]*)`)
+	classAttribute = regexp.MustCompile(`class="([^"]*)"`)
+	stateClass     = regexp.MustCompile(`^(?:is|stage|fill|share)-`)
+	forcedTheme    = regexp.MustCompile(`<[a-z]+\b[^>]*\sdata-theme=`)
+	statusChip     = regexp.MustCompile(`<span class="chip is-([a-z_-]+)"><span aria-hidden="true">([^<]*)</span>([^<]*)</span>`)
+	railStage      = regexp.MustCompile(`<li class="rail-stage stage-([a-z]+)"[^>]*><span aria-hidden="true">([^<]+)</span>[^<]+(?:<span class="rail-count">[^<]+</span>)?<span class="sr-only"> ([a-z]+)</span></li>`)
+)
+
+func selfContainmentProblems(page string, live bool) []string {
+	var problems []string
+	text := html.UnescapeString(page)
+	for _, bad := range externalAssets {
+		if bad.MatchString(text) {
+			problems = append(problems, "external asset "+bad.String())
+		}
+	}
+	links := linkTag.FindAllString(text, -1)
+	if len(links) != 1 || !strings.Contains(links[0], `rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,`) {
+		problems = append(problems, "links other than the embedded favicon")
+	}
+	for _, m := range remoteURL.FindAllString(text, -1) {
+		if !strings.HasPrefix(m, "https://github.com/o/r/") {
+			problems = append(problems, "remote URL "+m)
+		}
+	}
+	if strings.Count(page, "<script") != 1 || strings.Count(page, "<style>") != 1 {
+		problems = append(problems, "not exactly one inline script and style")
+	}
+	if !live {
+		for _, hook := range []string{"fetch(", "XMLHttpRequest", "setInterval", "setTimeout", "data-deadline", "data-live"} {
+			if strings.Contains(page, hook) {
+				problems = append(problems, "offline live hook "+hook)
+			}
+		}
+		return problems
+	}
+	requests := requestTarget.FindAllStringSubmatch(page, -1)
+	if len(requests) == 0 {
+		problems = append(problems, "live page does not poll")
+	}
+	for _, r := range requests {
+		if r[1] != `"api/status"` && r[1] != `"./"` {
+			problems = append(problems, "request to "+r[1])
+		}
+	}
+	return problems
+}
+
+func themeProblems(page, css string) []string {
+	var problems []string
+	if !strings.Contains(page, "<html lang=\"en\">\n") || forcedTheme.MatchString(page) {
+		problems = append(problems, "forced theme")
+	}
+	_, after, found := strings.Cut(page, "<style>\n")
+	style, _, closed := strings.Cut(after, "</style>")
+	if !found || !closed || style != css {
+		problems = append(problems, "inline styles differ from the embedded assets")
+	}
+	dark, light, system := strings.Index(style, darkTokens), strings.Index(style, lightTokens), strings.Index(style, systemLight)
+	if dark < 0 || light < dark || system < light {
+		problems = append(problems, "theme selectors missing or out of order")
+	}
+	defined := map[string]bool{}
+	for _, m := range cssClass.FindAllStringSubmatch(css, -1) {
+		defined[m[1]] = true
+	}
+	seen := map[string]bool{}
+	for _, m := range classAttribute.FindAllStringSubmatch(page, -1) {
+		for _, name := range strings.Fields(m[1]) {
+			if stateClass.MatchString(name) && !defined[name] && !seen[name] {
+				seen[name] = true
+				problems = append(problems, "unstyled state class "+name)
+			}
+		}
+	}
+	sort.Strings(problems)
+	return problems
+}
+
+func readableStateProblems(page string) ([]string, map[string]bool) {
+	var problems []string
+	classes := map[string]bool{}
+	chips := statusChip.FindAllStringSubmatch(page, -1)
+	if opened := strings.Count(page, `<span class="chip `); opened == 0 || len(chips) != opened {
+		problems = append(problems, "chip without the glyph and word structure")
+	}
+	for _, c := range chips {
+		if strings.TrimSpace(c[2]) == "" || strings.TrimSpace(c[3]) == "" {
+			problems = append(problems, "chip is-"+c[1]+" lacks a glyph or a word")
+		}
+		classes[c[1]] = true
+	}
+	stages := railStage.FindAllStringSubmatch(page, -1)
+	if opened := strings.Count(page, `<li class="rail-stage `); opened == 0 || len(stages) != opened {
+		problems = append(problems, "rail stage without a glyph, a label and a state word")
+	}
+	for _, m := range stages {
+		if m[1] != m[3] {
+			problems = append(problems, "rail stage "+m[1]+" names state "+m[3])
+		}
+	}
+	return problems, classes
+}
+
+func TestFullSnapshotViewsAreSelfContained(t *testing.T) {
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		if problems := selfContainmentProblems(page, mode == "live"); len(problems) > 0 {
+			t.Errorf("%s: %v", mode, problems)
+		}
+	}
+}
+
+func TestFullSnapshotViewsUseThemeSelectorsAndStyledClasses(t *testing.T) {
+	_, pages := fullPages(t)
+	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "dashboard.css")
+	for mode, page := range pages {
+		if problems := themeProblems(page, css); len(problems) > 0 {
+			t.Errorf("%s: %v", mode, problems)
+		}
+	}
+}
+
+func TestFullSnapshotStatesHaveGlyphAndWord(t *testing.T) {
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		problems, classes := readableStateProblems(page)
+		if len(problems) > 0 {
+			t.Errorf("%s: %v", mode, problems)
+		}
+		for _, want := range []string{"waiting", "free", "paused", "available", "unknown", "running", "succeeded", "failed", "recovered"} {
+			if !classes[want] {
+				t.Errorf("%s: no %s chip in the full snapshot", mode, want)
+			}
+		}
+	}
+}
+
+func TestFullSnapshotChecksRejectBrokenPages(t *testing.T) {
+	_, pages := fullPages(t)
+	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "dashboard.css")
+	offline, live := pages["offline"], pages["live"]
+	cases := []struct {
+		name  string
+		check func(string) []string
+		page  string
+		want  string
+	}{
+		{"remote stylesheet", func(p string) []string { return selfContainmentProblems(p, false) },
+			strings.Replace(offline, "</head>", `<link rel="stylesheet" href="https://cdn.example/x.css"></head>`, 1), "external asset"},
+		{"web font", func(p string) []string { return selfContainmentProblems(p, false) },
+			strings.Replace(offline, "</style>", "@font-face{src:url(f.woff)}</style>", 1), "external asset"},
+		{"remote link", func(p string) []string { return selfContainmentProblems(p, false) },
+			strings.Replace(offline, "</footer>", `<a href="https://example.com/">x</a></footer>`, 1), "remote URL https://example.com/"},
+		{"offline timer", func(p string) []string { return selfContainmentProblems(p, false) },
+			strings.Replace(offline, "})();", "setInterval(f,1);})();", 1), "offline live hook setInterval"},
+		{"cross-origin poll", func(p string) []string { return selfContainmentProblems(p, true) },
+			strings.Replace(live, `fetch("api/status"`, `fetch("https://github.com/o/r/status"`, 1), `request to "https://github.com/o/r/status"`},
+		{"forced theme", func(p string) []string { return themeProblems(p, css) },
+			strings.Replace(offline, `<html lang="en">`, `<html lang="en" data-theme="dark">`, 1), "forced theme"},
+		{"missing light theme", func(p string) []string {
+			return themeProblems(p, strings.Replace(css, lightTokens, "[data-theme=light]{", 1))
+		},
+			strings.Replace(offline, lightTokens, "[data-theme=light]{", 1), "theme selectors missing or out of order"},
+		{"unstyled state", func(p string) []string { return themeProblems(p, css) },
+			strings.Replace(offline, `class="chip is-failed"`, `class="chip is-exploded"`, 1), "unstyled state class is-exploded"},
+		{"colour-only chip", func(p string) []string { problems, _ := readableStateProblems(p); return problems },
+			strings.Replace(offline, `<span aria-hidden="true">✕</span>failed</span>`, `<span aria-hidden="true">✕</span></span>`, 1), "chip is-failed lacks a glyph or a word"},
+		{"rail without state word", func(p string) []string { problems, _ := readableStateProblems(p); return problems },
+			strings.Replace(offline, `<span class="sr-only"> done</span>`, "", 1), "rail stage without a glyph, a label and a state word"},
+	}
+	for _, tc := range cases {
+		if tc.page == offline || tc.page == live {
+			t.Fatalf("%s: the mutation did not apply", tc.name)
+		}
+		problems := tc.check(tc.page)
+		if !slices.ContainsFunc(problems, func(p string) bool { return strings.HasPrefix(p, tc.want) }) {
+			t.Errorf("%s: problems = %v, want %q", tc.name, problems, tc.want)
+		}
+	}
+}
+
+func TestFullSnapshotCostReadsUnknownNotZero(t *testing.T) {
+	_, pages := fullPages(t)
+	for mode, page := range pages {
+		row := between(t, dashboardSection(t, page, "history"), `data-key="task:cycle-f"`, "</summary>")
+		if !strings.Contains(row, `<span class="history-cost mono num"><span class="unknown">unknown</span> <span class="cov">0/1 measured</span></span>`) {
+			t.Errorf("%s: unmeasured cost must read unknown: %s", mode, row)
+		}
+	}
+}
+
+func TestFullSnapshotNarrowLayoutRules(t *testing.T) {
+	_, pages := fullPages(t)
+	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "dashboard.css")
+	requireAll(t, "embedded styles", css,
+		".rail-scroll{", ".table-wrap{overflow-x:auto;", ".scroll{overflow-x:auto;max-width:100%",
+		"@media (max-width:700px){", "overflow-wrap:anywhere",
+	)
+	wrapped := regexp.MustCompile(`<div class="(?:scroll|table-wrap)(?: [^"]*)?"[^>]*><table`)
+	for mode, page := range pages {
+		tables := strings.Count(page, "<table")
+		if n := len(wrapped.FindAllString(page, -1)); tables == 0 || n != tables {
+			t.Errorf("%s: %d tables, %d inside scroll containers", mode, tables, n)
+		}
+		rails := strings.Count(page, `<ol class="rail"`)
+		if n := strings.Count(page, `<div class="rail-scroll"`); rails == 0 || n != rails {
+			t.Errorf("%s: %d rails, %d inside rail scroll containers", mode, rails, n)
+		}
+		if strings.Contains(page, " style=") {
+			t.Errorf("%s: page uses inline styles", mode)
+		}
+	}
+}
