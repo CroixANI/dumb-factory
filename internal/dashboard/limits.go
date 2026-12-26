@@ -11,7 +11,10 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const limitRowSeparator = " · "
+const (
+	limitRowSeparator = " · "
+	staleLimitAge     = 30 * time.Minute
+)
 
 var limitWindows = []struct{ kind, label, name string }{
 	{store.LimitWindow5h, "5h", "5-hour"},
@@ -51,6 +54,7 @@ type limitRowView struct {
 	Alert      bool
 	NoData     bool
 	Reported   bool
+	Stale      bool
 	Windows    []limitWindowView
 	Bar        limitBarView
 	ObservedAt clockView
@@ -171,15 +175,17 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, labels groupLabels, at
 	if live && row.Waiting {
 		row.Deadline = row.Status.NextAttempt.ISO
 	}
+	row.Stale = staleReading(l, at)
 	for _, kind := range limitWindows {
 		window, pace := findWindow(l.Windows, kind.kind), store.LimitPace{}
-		if window.UsedPercent != nil {
+		if window.UsedPercent != nil && !row.Stale {
 			pace = window.Pace(l.ObservedAt, at)
 		}
 		v := newLimitWindow(window, pace, at)
 		v.Label, v.Name = kind.label, kind.name
+		v.Full = v.Full && !row.Stale
 		if kind.kind == store.LimitWindow5h {
-			row.Bar = newLimitBar(row.Name, v, window, pace)
+			row.Bar = newLimitBar(row.Name, v, window, pace, row.Stale)
 		}
 		row.NoData = row.NoData && v.NoData
 		row.Reported = row.Reported || v.Reported
@@ -190,6 +196,18 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, labels groupLabels, at
 		row.ObservedAt = newClock(l.ObservedAt, at)
 	}
 	return row
+}
+
+func staleReading(l store.ProviderLimits, at time.Time) bool {
+	if at.Sub(l.ObservedAt) <= staleLimitAge {
+		return false
+	}
+	for _, kind := range limitWindows {
+		if findWindow(l.Windows, kind.kind).UsedPercent != nil {
+			return true
+		}
+	}
+	return false
 }
 
 func findWindow(windows []store.LimitWindow, kind string) store.LimitWindow {
@@ -219,7 +237,7 @@ func newLimitWindow(w store.LimitWindow, pace store.LimitPace, at time.Time) lim
 	return v
 }
 
-func newLimitBar(name string, v limitWindowView, w store.LimitWindow, pace store.LimitPace) limitBarView {
+func newLimitBar(name string, v limitWindowView, w store.LimitWindow, pace store.LimitPace, stale bool) limitBarView {
 	bar := limitBarView{Label: name + " " + v.Name + " window", Value: "0", Fill: "0%"}
 	if v.NoData {
 		return bar
@@ -230,6 +248,8 @@ func newLimitBar(name string, v limitWindowView, w store.LimitWindow, pace store
 	switch {
 	case v.OutOfDate:
 		bar.Text += ", out of date"
+	case stale:
+		bar.Text += ", stale"
 	case pace.ElapsedPercent != nil:
 		bar.Tick = strconv.FormatFloat(*pace.ElapsedPercent, 'f', 2, 64) + "%"
 		bar.Text += ", " + usedPercent(*pace.ElapsedPercent) + " of the window elapsed"
