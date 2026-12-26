@@ -8,6 +8,7 @@ Design reference for the dumb-factory dashboard (`internal/dashboard`). The live
 | --- | --- |
 | `factory-panel.css` | Tokens (dark and light themes) and component classes. No dependencies, system fonts only. |
 | `components.html` | Static component library, with `factory-panel.css` inlined. Open it from disk: CSS is inlined, no network requests. Every component of the shipped dashboard has a live example and copyable HTML, including the stage rail, waiting PRs, release outcomes and the task page. |
+| `missing-data.md` | Hand-off for data the design needs and the factory does not collect yet: exact formats, how each value reaches the page, likely sources and open questions. |
 | `sections-and-navigation.md` | Proposal, not shipped: Now, History and Usage sections, a bottom bar on narrow screens and provider limit windows. |
 
 Interactive prototype of the redesign (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic. The prototype predates the stage rail, waiting PRs, release outcomes and task pages and is not normative. Where it differs, this README, `components.html` and the rendered templates describe the shipped dashboard.
