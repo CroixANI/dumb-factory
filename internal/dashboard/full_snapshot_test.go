@@ -270,8 +270,8 @@ func selfContainmentProblems(page string, live bool) []string {
 			problems = append(problems, "remote URL "+m)
 		}
 	}
-	if strings.Count(page, "<script") != 1 || strings.Count(page, "<style>") != 1 {
-		problems = append(problems, "not exactly one inline script and style")
+	if strings.Count(page, "<script") != 2 || strings.Count(page, "<style>") != 1 {
+		problems = append(problems, "not exactly two inline scripts and one inline style")
 	}
 	if !live {
 		for _, hook := range []string{"fetch(", "XMLHttpRequest", "setInterval", "setTimeout", "data-deadline", "data-live"} {

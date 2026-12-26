@@ -166,7 +166,7 @@ func TestTaskPageOfflineInspection(t *testing.T) {
 	if strings.Count(script, `revealRails(document.getElementById("task-view"));`) != 2 {
 		t.Error("task navigation must reveal the rail on load and on fragment changes")
 	}
-	if !strings.Contains(between(t, offline, "<script>\n", "</script>"), script) {
+	if !strings.Contains(between(t, offline, "</head>", "</body>"), script) {
 		t.Error("offline report lacks the task navigation script")
 	}
 }

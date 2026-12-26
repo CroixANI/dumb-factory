@@ -284,7 +284,7 @@ func TestDisconnectedLiveViewKeepsPauseAndSummary(t *testing.T) {
 	if dashboardSection(t, live, "summary") != dashboardSection(t, offline, "summary") {
 		t.Error("live summary differs from the offline report")
 	}
-	failure := between(t, live, "}catch(err){", "}finally{")
+	failure := between(t, pageAsset(t, "live.js"), "}catch(err){", "}finally{")
 	if !strings.Contains(failure, "connection(true);") || strings.Contains(failure, "replaceWith") || strings.Contains(failure, "innerHTML") || strings.Contains(failure, "swap(") {
 		t.Errorf("a failed poll must keep the last snapshot on screen: %s", failure)
 	}

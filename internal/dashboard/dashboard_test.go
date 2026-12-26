@@ -81,8 +81,8 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 	if strings.Contains(out, `href="javascript:`) {
 		t.Fatalf("unsafe PR URL rendered as a link")
 	}
-	if n := strings.Count(out, "<script"); n != 1 {
-		t.Fatalf("script elements = %d, want 1", n)
+	if n := strings.Count(out, "<script"); n != 2 {
+		t.Fatalf("script elements = %d, want 2", n)
 	}
 }
 

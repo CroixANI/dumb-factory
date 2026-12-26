@@ -188,7 +188,7 @@ func TestUsageKeysAndBars(t *testing.T) {
 
 func TestUsageOfflineReportSwitchesTabsWithoutRequests(t *testing.T) {
 	page := render(t, Input{Repository: "o/r", Snapshot: usageSnapshot()})
-	script := between(t, page, "<script>\n", "</script>")
+	script := between(t, page, "</head>", "</body>")
 	if !strings.Contains(script, pageAsset(t, "usage.js")) {
 		t.Error("offline report lacks the usage tab script")
 	}

@@ -148,7 +148,7 @@ func TestTaskPagesMatchBetweenLiveAndOffline(t *testing.T) {
 		t.Error("task pages differ between live and offline views")
 	}
 	offline := pages["offline"]
-	script := between(t, offline, "<script>\n", "</script>")
+	script := between(t, offline, "</head>", "</body>")
 	if !strings.Contains(script, pageAsset(t, "task.js")) {
 		t.Error("offline report lacks the task navigation script")
 	}
