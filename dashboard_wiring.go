@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/netip"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -18,18 +21,30 @@ import (
 
 const dashboardShutdownTimeout = 5 * time.Second
 
+var uiHostName = regexp.MustCompile(`^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*\.?$`)
+
 func validateUIAddr(addr string) error {
 	if addr == "" {
 		return errors.New("--ui needs an address such as 127.0.0.1:8080")
 	}
-	_, port, err := net.SplitHostPort(addr)
+	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("--ui %q is not a host:port address such as 127.0.0.1:8080: %w", addr, err)
 	}
 	if _, err := strconv.ParseUint(port, 10, 16); err != nil {
 		return fmt.Errorf("--ui %q has an invalid port %q", addr, port)
 	}
+	if !validUIHost(host, strings.HasPrefix(addr, "[")) {
+		return fmt.Errorf("--ui %q has an invalid host %q", addr, host)
+	}
 	return nil
+}
+
+func validUIHost(host string, bracketed bool) bool {
+	if ip, err := netip.ParseAddr(host); err == nil {
+		return bracketed == ip.Is6()
+	}
+	return !bracketed && (host == "" || uiHostName.MatchString(host))
 }
 
 type dashboardFeed struct {

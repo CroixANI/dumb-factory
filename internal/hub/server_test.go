@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"io"
@@ -183,6 +184,56 @@ func TestServeStopsWithItsContext(t *testing.T) {
 		_ = conn.Close()
 		t.Error("the port is still open")
 	}
+}
+
+func TestServeStopsWithASilentClient(t *testing.T) {
+	testnet.RequireLoopback(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := newTestServer(t, snapshot())
+	s.stopWithin = 50 * time.Millisecond
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, listener) }()
+
+	silent, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	if code := rawRequest(t, listener.Addr().String(), "OPTIONS * HTTP/1.1"); code != http.StatusMethodNotAllowed {
+		t.Errorf("OPTIONS * = %d, want 405", code)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a silent client keeps the server open")
+	}
+}
+
+func rawRequest(t *testing.T, addr, line string) int {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := io.WriteString(conn, line+"\r\nHost: hub\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	return response.StatusCode
 }
 
 func TestServeReportsAClosedListener(t *testing.T) {

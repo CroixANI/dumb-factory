@@ -23,8 +23,9 @@ import (
 	"dumb-factory/internal/testnet"
 )
 
-func hubCLICommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessRun$", "--"}, args...)...)
+func hubCLICommand(t *testing.T, dir string, args ...string) *exec.Cmd {
+	t.Helper()
+	cmd := exec.CommandContext(hubTestContext(t), os.Args[0], append([]string{"-test.run=^TestHelperProcessRun$", "--"}, args...)...)
 	cmd.Dir = dir
 	cmd.Env = []string{
 		helperRunEnv + "=1",
@@ -35,7 +36,7 @@ func hubCLICommand(ctx context.Context, dir string, args ...string) *exec.Cmd {
 		"XDG_STATE_HOME=" + dir,
 		"LocalAppData=" + dir,
 		"XDG_CACHE_HOME=" + dir,
-		"GOCOVERDIR=" + dir,
+		"GOCOVERDIR=" + t.TempDir(),
 	}
 	return cmd
 }
@@ -61,6 +62,9 @@ func TestHubCLIInvalidArguments(t *testing.T) {
 		"missing value":    {"hub", "--ui"},
 		"no port":          {"hub", "--ui", "127.0.0.1"},
 		"port name":        {"hub", "--ui", "127.0.0.1:http"},
+		"empty brackets":   {"hub", "--ui", "[]:0"},
+		"malformed host":   {"hub", "--ui", "bad host:0"},
+		"malformed IPv6":   {"hub", "--ui", "[:::]:0"},
 		"port range":       {"hub", "--ui", "127.0.0.1:65536"},
 		"positional":       {"hub", "127.0.0.1:0"},
 		"trailing":         {"hub", "--ui=127.0.0.1:0", "extra"},
@@ -71,7 +75,7 @@ func TestHubCLIInvalidArguments(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			cmd := hubCLICommand(hubTestContext(t), dir, args...)
+			cmd := hubCLICommand(t, dir, args...)
 			out, err := cmd.CombinedOutput()
 			if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitUsage {
 				t.Fatalf("exit = %v, output = %s", err, out)
@@ -93,7 +97,7 @@ func TestHubCLIAddressInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = listener.Close() }()
-	cmd := hubCLICommand(hubTestContext(t), t.TempDir(), "hub", "--ui", listener.Addr().String())
+	cmd := hubCLICommand(t, t.TempDir(), "hub", "--ui", listener.Addr().String())
 	out, err := cmd.CombinedOutput()
 	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitFailure {
 		t.Fatalf("exit = %v, output = %s", err, out)
@@ -105,7 +109,7 @@ func TestHubCLIAddressInUse(t *testing.T) {
 
 func startHubCLI(t *testing.T, dir string) (*exec.Cmd, string) {
 	t.Helper()
-	cmd := hubCLICommand(hubTestContext(t), dir, "hub", "--ui", "127.0.0.1:0")
+	cmd := hubCLICommand(t, dir, "hub", "--ui", "127.0.0.1:0")
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

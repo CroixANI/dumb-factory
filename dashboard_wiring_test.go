@@ -24,12 +24,12 @@ import (
 const transcriptSecret = "TRANSCRIPT-SECRET-7f3a"
 
 func TestValidateUIAddr(t *testing.T) {
-	for _, ok := range []string{"127.0.0.1:8080", "localhost:0", ":9000", "[::1]:8080"} {
+	for _, ok := range []string{"127.0.0.1:8080", "localhost:0", ":9000", "[::1]:8080", "[::]:8080", "[fe80::1%eth0]:8080", "mini-pc.example_net.:80"} {
 		if err := validateUIAddr(ok); err != nil {
 			t.Errorf("validateUIAddr(%q) = %v, want nil", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "8080", "127.0.0.1", "127.0.0.1:", "127.0.0.1:http", "127.0.0.1:70000", "a:b:c"} {
+	for _, bad := range []string{"", "8080", "127.0.0.1", "127.0.0.1:", "127.0.0.1:http", "127.0.0.1:70000", "a:b:c", "[]:0", "[:::]:8080", "bad host:8080", "[127.0.0.1]:80", "[localhost]:80", "a..b:80", "http://a:80", "a/b:80"} {
 		if err := validateUIAddr(bad); err == nil {
 			t.Errorf("validateUIAddr(%q) = nil, want an error", bad)
 		}

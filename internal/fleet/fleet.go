@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -221,20 +222,27 @@ func (c *CostSummary) add(day *store.DaySummary) {
 		return
 	}
 	cost := day.CostUSD
-	if cost.Known() {
+	c.Steps.Eligible += cost.Eligible
+	total, measured := c.totalWith(cost)
+	switch {
+	case measured:
 		c.MeasuredRepositories++
-	} else if cost.Eligible > 0 {
+		c.Steps.Measured += cost.Measured
+		c.Steps.Total = &total
+	case cost.Eligible > 0:
 		c.UnmeasuredRepositories++
 	}
-	c.Steps.Eligible += cost.Eligible
-	c.Steps.Measured += cost.Measured
-	if cost.Known() {
-		total := *cost.Total
-		if c.Steps.Known() {
-			total += *c.Steps.Total
-		}
-		c.Steps.Total = &total
+}
+
+func (c *CostSummary) totalWith(cost store.Metric[float64]) (float64, bool) {
+	if !cost.Known() {
+		return 0, false
 	}
+	total := *cost.Total
+	if c.Steps.Known() {
+		total += *c.Steps.Total
+	}
+	return total, !math.IsInf(total, 0)
 }
 
 func newestLimits(records map[string]*record, now time.Time) []store.ProviderLimits {

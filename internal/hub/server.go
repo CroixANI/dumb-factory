@@ -26,6 +26,7 @@ const (
 type Server struct {
 	warn       func(error)
 	instanceID string
+	stopWithin time.Duration
 
 	mu      sync.Mutex
 	version uint64
@@ -38,7 +39,7 @@ type overviewState struct {
 }
 
 func NewServer(warn func(error)) *Server {
-	return &Server{warn: warn, instanceID: panel.NewInstanceID()}
+	return &Server{warn: warn, instanceID: panel.NewInstanceID(), stopWithin: shutdownTimeout}
 }
 
 func (s *Server) Publish(snap *fleet.Snapshot) {
@@ -82,13 +83,6 @@ func renderPage(p page, version uint64) ([]byte, error) {
 	return html.Bytes(), nil
 }
 
-func ignoreClosed(err error) error {
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
-}
-
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !panel.AllowRead(w, r) {
 		return
@@ -110,7 +104,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: readHeaderTimeout}
+	srv := &http.Server{Handler: s, ReadHeaderTimeout: readHeaderTimeout, DisableGeneralOptionsHandler: true}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(listener) }()
 	select {
@@ -118,11 +112,17 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		return fmt.Errorf("serve overview: %w", err)
 	case <-ctx.Done():
 	}
-	stopCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	stopCtx, cancel := context.WithTimeout(context.Background(), s.stopWithin)
 	defer cancel()
 	err := srv.Shutdown(stopCtx)
-	if err != nil {
-		err = errors.Join(fmt.Errorf("stop overview: %w", err), srv.Close())
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = srv.Close()
 	}
-	return errors.Join(err, ignoreClosed(<-served))
+	if stopped := <-served; !errors.Is(stopped, http.ErrServerClosed) {
+		err = errors.Join(err, stopped)
+	}
+	if err != nil {
+		return fmt.Errorf("stop overview: %w", err)
+	}
+	return nil
 }
