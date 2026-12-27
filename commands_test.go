@@ -297,7 +297,7 @@ func onceGitHub(c testcmd.Command) int {
 				number = n
 			}
 		}
-		fmt.Println(renderResponse("private-issue.json", map[string]any{"Number": number}))
+		fmt.Println(renderResponse("private-issue.json", map[string]any{"Number": number, "Repository": fakeRepository()}))
 	case strings.HasPrefix(args, "api repos/"+fakeRepository()+"/pulls?"):
 		path := os.Getenv("WORKTREE")
 		live := false

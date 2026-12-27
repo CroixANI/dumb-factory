@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"os/exec"
@@ -30,7 +31,6 @@ type hubFactory struct {
 	stateRoot  string
 	cmd        *exec.Cmd
 	output     *bytes.Buffer
-	exited     bool
 }
 
 func newHubFactory(t *testing.T, stateRoot, repository, batch string) *hubFactory {
@@ -49,22 +49,33 @@ func (f *hubFactory) start() {
 	f.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	f.t.Cleanup(cancel)
-	f.cmd = onceCLICommand(ctx, f.dir, f.batch, "--ui", "127.0.0.1:0")
-	f.cmd.Env = append(f.cmd.Env, "XDG_STATE_HOME="+f.stateRoot, "FAKE_REPOSITORY="+f.repository)
-	f.cmd.WaitDelay = 2 * time.Second
-	f.output, f.exited = &bytes.Buffer{}, false
-	f.cmd.Stdout, f.cmd.Stderr = f.output, f.output
-	if err := f.cmd.Start(); err != nil {
+	cmd, output := onceCLICommand(ctx, f.dir, f.batch, "--ui", "127.0.0.1:0"), &bytes.Buffer{}
+	cmd.Env = append(cmd.Env, "XDG_STATE_HOME="+f.stateRoot, "FAKE_REPOSITORY="+f.repository)
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Stdout, cmd.Stderr = output, output
+	if err := os.Remove(filepath.Join(f.dir, "events")); err != nil && !errors.Is(err, os.ErrNotExist) {
 		f.t.Fatal(err)
 	}
+	if err := cmd.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	f.cmd, f.output = cmd, output
 	f.t.Cleanup(func() {
-		if !f.exited {
-			_ = f.cmd.Process.Signal(os.Interrupt)
-			_ = f.cmd.Wait()
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Signal(os.Interrupt)
+			_ = cmd.Wait()
 		}
 		if f.t.Failed() {
-			f.t.Logf("output of %s:\n%s", f.repository, f.output)
+			f.t.Logf("output of %s:\n%s", f.repository, output)
 		}
+	})
+}
+
+func (f *hubFactory) waitForDiscovery() {
+	f.t.Helper()
+	waitForResumeE2E(f.t, "the issue discovery of "+f.repository, func() bool {
+		events, err := os.ReadFile(filepath.Join(f.dir, "events"))
+		return err == nil && strings.Contains(string(events), "discovery\n")
 	})
 }
 
@@ -73,10 +84,11 @@ func (f *hubFactory) stop() {
 	if err := f.cmd.Process.Signal(os.Interrupt); err != nil {
 		f.t.Fatal(err)
 	}
-	err := f.cmd.Wait()
-	f.exited = true
-	if err != nil {
+	if err := f.cmd.Wait(); err != nil {
 		f.t.Fatalf("%s did not stop cleanly: %v", f.repository, err)
+	}
+	if !strings.Contains(f.output.String(), "no workable open issues") {
+		f.t.Errorf("%s never completed its issue discovery", f.repository)
 	}
 }
 
@@ -86,7 +98,6 @@ func (f *hubFactory) crash() {
 		f.t.Fatal(err)
 	}
 	_ = f.cmd.Wait()
-	f.exited = true
 }
 
 func (f *hubFactory) statePath() string {
@@ -204,9 +215,11 @@ func TestHubFollowsTwoFactories(t *testing.T) {
 		status, live := liveThroughHub(t, base, busy.repository)
 		return live && len(status.Active) == 1 && status.Active[0].IssueNumber == 1
 	})
-	if page := expectDashboardPage(t, base, busy.repository, "live"); !strings.Contains(page, "#1") {
-		t.Error("the live dashboard lacks issue #1")
+	if page := expectDashboardPage(t, base, busy.repository, "live"); !strings.Contains(page, `<div class="slot-title"><span class="mono">#1</span>`) {
+		t.Error("the live dashboard lacks issue #1 in its slot card")
 	}
+	busy.waitForDiscovery()
+	idle.waitForDiscovery()
 	first, live := liveThroughHub(t, base, idle.repository)
 	if !live {
 		t.Fatal("the idle factory has no live dashboard")
@@ -230,6 +243,8 @@ func TestHubFollowsTwoFactories(t *testing.T) {
 		return live && status.InstanceID != first.InstanceID
 	})
 
+	idle.waitForDiscovery()
+
 	busy.stop()
 	waitForResumeE2E(t, "the orderly stop", func() bool { return hubRepositories(t, base) == "ready, o/idle active, o/r stopped" })
 	if _, live := liveThroughHub(t, base, busy.repository); live {
@@ -249,7 +264,9 @@ func TestHubFollowsTwoFactories(t *testing.T) {
 	if code, _ := get(t, "http://"+beforeStop.DashboardAddr+dashboard.StatusPath); code != http.StatusOK {
 		t.Errorf("the factory dashboard = %d without a hub", code)
 	}
-	_, base = startHubCLIAt(t, home, strings.TrimPrefix(base, "http://"))
+	if _, restarted := startHubCLIAt(t, home, strings.TrimPrefix(base, "http://")); restarted != base {
+		t.Fatalf("the restarted hub listens on %s, want %s", restarted, base)
+	}
 	waitForResumeE2E(t, "the restarted hub", func() bool { return hubRepositories(t, base) == "ready, o/idle active, o/r stopped" })
 	if after := readHubOverview(t, base); after.InstanceID == before.InstanceID {
 		t.Error("the restarted hub kept its instance ID, so an open page would not update")
