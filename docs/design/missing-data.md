@@ -2,7 +2,7 @@
 
 Hand-off for the change that collects this data. The dashboard design needs two values that the factory does not collect completely. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Provider limit windows are filled for Claude, Codex and, when the operator lists it, Antigravity. Nothing fills the paused model group.
 
-This page is self-contained. The decisions behind it are in `openspec/changes/dashboard-sections/design.md`.
+This page is self-contained. The decisions behind it are in `openspec/changes/archive/2026-12-27-dashboard-sections/design.md`.
 
 ## Rules for every item
 

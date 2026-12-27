@@ -1,6 +1,6 @@
 # Dashboard sections and mobile navigation
 
-Status: implemented by the [dashboard sections change](../../openspec/changes/dashboard-sections/proposal.md). This page is the design record; [README.md](README.md) describes the shipped dashboard.
+Status: implemented by the [dashboard sections change](../../openspec/changes/archive/2026-12-27-dashboard-sections/proposal.md). This page is the design record; [README.md](README.md) describes the shipped dashboard.
 
 The implementation differs from the text below in these points:
 
