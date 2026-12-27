@@ -3,8 +3,6 @@ package dashboard
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -23,8 +22,6 @@ const StatusPath = "/api/status"
 const DefaultRefreshInterval = 5 * time.Second
 
 const readHeaderTimeout = 10 * time.Second
-
-const contentSecurityPolicy = "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 type ServerOptions struct {
 	Repository      string
@@ -100,19 +97,11 @@ func NewServer(opts ServerOptions) *Server {
 	if opts.RefreshInterval <= 0 {
 		opts.RefreshInterval = DefaultRefreshInterval
 	}
-	s := &Server{opts: opts, instanceID: newInstanceID()}
+	s := &Server{opts: opts, instanceID: panel.NewInstanceID()}
 	s.mu.Lock()
 	s.rebuildLocked()
 	s.mu.Unlock()
 	return s
-}
-
-func newInstanceID() string {
-	var id [16]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return strconv.FormatInt(time.Now().UnixNano(), 10)
-	}
-	return hex.EncodeToString(id[:])
 }
 
 func (s *Server) Publish(snap *store.Snapshot) {
@@ -249,23 +238,11 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	if !panel.AllowRead(w, r) {
 		return
 	}
-	h := w.Header()
-	h.Set("Content-Type", contentType)
-	h.Set("Content-Length", strconv.Itoa(len(body)))
-	h.Set("Cache-Control", "no-store")
-	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Referrer-Policy", "no-referrer")
-	h.Set("Content-Security-Policy", contentSecurityPolicy)
-	h.Set("X-Dashboard-Version", strconv.FormatUint(st.version, 10))
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodGet {
-		_, _ = w.Write(body)
-	}
+	w.Header().Set("X-Dashboard-Version", strconv.FormatUint(st.version, 10))
+	panel.WriteResponse(w, r, contentType, body)
 }
 
 func (s *Server) Start(addr string) error {

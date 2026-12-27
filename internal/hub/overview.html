@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="generator" content="dumb-factory">
+<link rel="icon" type="image/svg+xml" href="{{.Favicon}}">
+<title>dumb-factory · all repositories</title>
+<style>
+{{template "factory-panel.css"}}{{template "limits.css"}}{{template "hub.css"}}</style>
+<script>
+(function(){
+{{template "theme.js"}}})();
+</script>
+</head>
+<body class="fp" data-instance-id="{{.InstanceID}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}">
+{{define "limit-reading"}}<li class="limit{{if .Alert}} limit-alert{{end}}" data-provider="{{.Provider}}"{{if .Group}} data-group="{{.Group}}"{{end}}>
+<div class="limit-head">{{template "limit-name" .}}<span class="mono limit-used">{{if .NoData}}{{template "no-data-yet"}}{{else}}{{range $index, $window := .Windows}}{{if $index}} · {{end}}{{if .NoData}}{{.Label}} {{template "no-data-yet"}}{{else}}{{template "limit-window" .}}{{end}}{{end}}{{end}}</span></div>
+{{if .Bar.Text}}{{template "limit-bar" .Bar}}
+{{end}}{{template "limit-note" .}}</li>{{end}}
+{{define "limits"}}<section id="limits" aria-labelledby="limits-title">
+<h2 class="label" id="limits-title">Provider limits</h2>
+{{if .}}<ul class="limits">
+{{range .}}{{template "limit-reading" .}}
+{{end}}</ul>
+{{else}}<p class="empty">No data yet. No repository has stored a provider limit.</p>
+{{end}}</section>{{end}}
+{{define "totals"}}<section id="totals" aria-label="Fleet summary">
+<div class="stats">
+{{range .}}<div class="stat" data-total="{{.Key}}"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}">{{.Value}}</span><span class="stat-sub{{if eq .State "partial"}} partial{{end}}">{{.Sub}}</span></div>
+{{end}}</div>
+</section>{{end}}
+{{define "tools"}}<div class="tools">
+<div class="seg" role="group" aria-label="Filter repositories">{{range .}}<button class="btn" type="button" id="filter-{{.Key}}" data-filter="{{.Key}}" aria-pressed="{{if eq .Key "all"}}true{{else}}false{{end}}">{{.Label}} <span class="mono">{{.Count}}</span></button>{{end}}</div>
+<div class="legend" aria-hidden="true"><span><span class="square is-square-working"></span>working</span><span><span class="square is-square-waiting"></span>waiting</span><span><span class="square is-square-free"></span>free</span></div>
+</div>{{end}}
+{{define "state"}}<span class="chip is-{{.Class}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Word}}</span>
+{{- if .StoppedAt.ISO}}<span class="note">since {{template "clock" .StoppedAt}}</span>{{end}}
+{{- if .Age}}<span class="note">last report {{.Age}}, {{template "clock" .ReportedAt}}</span>{{end}}
+{{- if .Unreadable}}<span class="note">state file not readable</span>{{end}}{{end}}
+{{define "slots"}}{{if or .Counts .ReleasedPRs}}<span class="slot-line"><span class="squares{{if .LastKnown}} is-last-known{{end}}" aria-hidden="true">{{range .Squares}}<span class="square is-square-{{.}}"></span>{{end}}{{if .Hidden}}<span class="hidden-squares">+{{.Hidden}}</span>{{end}}</span>{{if .ReleasedPRs}}<span class="released" title="Pull requests that wait for a merge without a slot">+{{.ReleasedPRs}} PR</span>{{end}}</span>
+{{end}}{{if .Counts}}<span class="note">{{if .LastKnown}}last known: {{end}}{{.Counts}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
+{{define "row"}}<li class="repo" data-repository="{{.Name}}" data-filters="{{range $index, $filter := .Filters}}{{if $index}} {{end}}{{$filter}}{{end}}">
+<div class="repo-name"><strong class="mono">{{.Name}}</strong><span class="note">{{if .Folder}}{{.Folder}}{{else}}folder unknown{{end}}</span></div>
+<div class="repo-state">{{template "state" .State}}</div>
+<div class="repo-slots"><span class="sr-only">Slots </span>{{template "slots" .Slots}}</div>
+<div class="repo-runs"><span class="field">Today </span>{{if .Runs}}<span>{{.Runs}}</span>{{else}}<span class="unknown">unknown</span>{{end}}</div>
+<div class="repo-cost"><span class="field">Cost </span><span class="{{.Cost.State}}">{{.Cost.Text}}</span>{{if .Cost.Note}}<span class="note">{{.Cost.Note}}</span>{{end}}</div>
+{{range .Pauses}}<p class="repo-pause"><span aria-hidden="true">‖ </span>{{.Name}} paused · next attempt {{template "clock" .NextAttempt}}</p>
+{{end}}</li>{{end}}
+{{define "repositories"}}<section id="repositories" aria-labelledby="repositories-title">
+<div class="block-head"><h2 class="label" id="repositories-title">Repositories</h2><span class="note" data-day="{{.Day}}">Today is {{.Day}} UTC</span></div>
+{{if .Rows}}<div class="repo-head" aria-hidden="true"><span class="label">Repository</span><span class="label">Factory</span><span class="label">Slots</span><span class="label">Today (UTC)</span><span class="label">Cost today</span></div>
+<ul class="repos">
+{{range .Rows}}{{template "row" .}}
+{{end}}</ul>
+<p class="empty" id="no-match" hidden>No repository matches this filter.</p>
+{{else}}<p class="empty">No factory of this user has stored its state on this machine yet.</p>
+{{end}}</section>{{end}}
+<div class="container">
+<header class="fp-header">
+<div><span class="label">dumb-factory</span><h1>All repositories</h1></div>
+<div class="header-meta">
+<span class="badge is-live" data-mode="live"><span aria-hidden="true">●</span>Live</span><span class="badge is-lost" data-mode="lost" hidden><span aria-hidden="true">⚠</span>Connection lost</span>
+<div class="meta"><span class="label">Last check</span><span data-last-check>at page load</span></div>
+{{template "theme-switch"}}
+</div>
+</header>
+<div class="banner" id="connection" role="status" hidden><strong>⚠ Connection lost</strong><span>Showing the last data. Last successful check <span data-last-check>at page load</span>.</span></div>
+<main id="view" class="blocks">
+{{template "limits" .Limits}}
+{{template "totals" .Totals}}
+{{template "tools" .Filters}}
+{{template "repositories" .}}
+</main>
+<footer class="fp-footer"><p>A factory is active while its last report is at most {{.SignalSeconds}} seconds old. The page only reads stored factory data.</p></footer>
+</div>
+<script>
+(function(){
+{{template "localize.js"}}
+{{template "hub.js"}}})();
+</script>
+</body>
+</html>

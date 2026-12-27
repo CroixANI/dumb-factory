@@ -3,7 +3,6 @@ package dashboard
 import (
 	"bytes"
 	"embed"
-	"encoding/base64"
 	"fmt"
 	"html/template"
 	"io"
@@ -11,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -18,15 +18,10 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html now.html history.html usage.html factory-panel.css dashboard.css theme.js localize.js rail.js tabs.js history.js usage.js task.js pages.js live.js
+//go:embed template.html now.html history.html usage.html dashboard.css rail.js tabs.js history.js usage.js task.js pages.js live.js
 var pageFiles embed.FS
 
-//go:embed favicon.svg
-var faviconSVG []byte
-
-var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(faviconSVG))
-
-var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "now.html", "history.html", "usage.html", "*.css", "*.js"))
+var pageTemplate = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("template.html")
 
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 
@@ -57,25 +52,11 @@ func WriteFile(path string, in Input) error {
 	return nil
 }
 
-type timeView struct {
-	ISO   string
-	Text  string
-	Short string
-}
-
-func newTime(t time.Time) timeView {
-	if t.IsZero() {
-		return timeView{}
-	}
-	u := t.UTC()
-	return timeView{ISO: u.Format(time.RFC3339), Text: u.Format("2006-01-02 15:04:05 UTC"), Short: u.Format("Jan 2, 2006, 15:04 UTC")}
-}
-
-func newTimePtr(t *time.Time) timeView {
+func newTimePtr(t *time.Time) panel.Time {
 	if t == nil {
-		return timeView{}
+		return panel.Time{}
 	}
-	return newTime(*t)
+	return panel.NewTime(*t)
 }
 
 type metricView struct {
@@ -98,7 +79,7 @@ func costMetric(m store.Metric[float64]) metricView {
 func countMetric(m store.Metric[int64]) metricView {
 	v := coverage(m.Measured, m.Eligible)
 	if m.Total != nil {
-		v.Text, v.Exact = compactCount(*m.Total), exactCount(*m.Total)
+		v.Text, v.Exact = panel.CompactCount(*m.Total), exactCount(*m.Total)
 	}
 	return v
 }
@@ -153,7 +134,7 @@ func newUsage(key string, u store.Usage) usageView {
 type page struct {
 	Favicon     template.URL
 	Repository  string
-	GeneratedAt timeView
+	GeneratedAt panel.Time
 	Slots       int
 	Busy        int
 	SlotCards   []slotView
@@ -170,7 +151,7 @@ type page struct {
 	Trend       trendView
 	TaskPages   []taskPageView
 	Now         nowView
-	UpdatedAt   timeView
+	UpdatedAt   panel.Time
 	Health      store.TelemetryHealth
 	Live        bool
 	InstanceID  string
@@ -190,10 +171,10 @@ func buildPage(in Input) page {
 	entries := providerEntries(in)
 	p := page{
 		Live:        in.live,
-		Favicon:     faviconURL,
+		Favicon:     panel.FaviconURL,
 		Repository:  in.Repository,
-		GeneratedAt: newTime(snap.GeneratedAt),
-		UpdatedAt:   newTime(lastDataChange(in)),
+		GeneratedAt: panel.NewTime(snap.GeneratedAt),
+		UpdatedAt:   panel.NewTime(lastDataChange(in)),
 		Slots:       in.Slots,
 		Busy:        len(snap.Active),
 		Runs:        snap.Aggregates.Runs,

@@ -3,6 +3,7 @@ package dashboard
 import (
 	"strconv"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -21,7 +22,7 @@ type taskMetricView struct {
 }
 
 type transitionView struct {
-	Time    timeView
+	Time    panel.Time
 	Stage   string
 	StageID string
 	Label   string
@@ -52,8 +53,8 @@ type reviewCardView struct {
 	Label      string
 	Chip       chipView
 	Verdict    string
-	VerdictAt  timeView
-	Started    timeView
+	VerdictAt  panel.Time
+	Started    panel.Time
 	Reviewer   string
 	Head       string
 	Findings   int
@@ -80,7 +81,7 @@ type executionView struct {
 	Chip        chipView
 	Active      bool
 	Host        bool
-	Started     timeView
+	Started     panel.Time
 	Duration    string
 	Wait        string
 	Cost        metricView
@@ -101,7 +102,7 @@ type taskPageView struct {
 	PRURL        string
 	PRLabel      string
 	Branch       string
-	Started      timeView
+	Started      panel.Time
 	Elapsed      string
 	ElapsedOpen  bool
 	Slot         int
@@ -188,7 +189,7 @@ func newTaskPage(c store.CycleOutcome, place string) taskPageView {
 		PRURL:       c.PRURL,
 		PRLabel:     prLabel(c),
 		Branch:      c.Branch,
-		Started:     newTime(c.StartedAt),
+		Started:     panel.NewTime(c.StartedAt),
 		Elapsed:     formatDuration(c.Timing.ElapsedMS),
 		ElapsedOpen: c.Timing.ElapsedOpen,
 		Rail:        newRail("page:"+c.CycleID, c.Rail),
@@ -264,7 +265,7 @@ func newTransitions(in []store.CycleTransition) ([]transitionView, int) {
 		}
 		rank := forwardStageRanks[label]
 		v := transitionView{
-			Time: newTime(t.Time), Stage: string(t.Stage), StageID: t.StageID, Label: label,
+			Time: panel.NewTime(t.Time), Stage: string(t.Stage), StageID: t.StageID, Label: label,
 			Attempt: t.Attempt, Outcome: string(t.Outcome), Reason: t.Reason, RunID: t.RunID,
 			Loop: label != previous && (reworkStages[label] || (rank > 0 && rank < furthest)),
 		}
@@ -327,7 +328,7 @@ func newSeverities(s store.ReviewSeverities) []severityView {
 func newReviewCard(r store.CycleReviewRound) reviewCardView {
 	v := reviewCardView{
 		Round: r.Round, MaxRounds: r.MaxRounds, Outcome: r.Outcome, Verdict: r.Verdict,
-		VerdictAt: newTimePtr(r.VerdictAt), Started: newTime(r.StartedAt),
+		VerdictAt: newTimePtr(r.VerdictAt), Started: panel.NewTime(r.StartedAt),
 		Reviewer: joinWorker(r.Provider, r.Model), Head: shortSHA(r.HeadSHA),
 		Findings: r.Findings, Severities: newSeverities(r.Severities), Files: r.Files,
 		Escalation: string(r.Escalation), ReviewURL: r.ReviewURL, FixURL: r.FixURL, FixSHA: shortSHA(r.FixSHA),

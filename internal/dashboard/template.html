@@ -7,14 +7,13 @@
 <link rel="icon" type="image/svg+xml" href="{{.Favicon}}">
 <title>dumb-factory{{if .Repository}} · {{.Repository}}{{end}}</title>
 <style>
-{{template "factory-panel.css"}}{{template "dashboard.css"}}</style>
+{{template "factory-panel.css"}}{{template "limits.css"}}{{template "dashboard.css"}}</style>
 <script>
 (function(){
 {{template "theme.js"}}})();
 </script>
 </head>
 <body class="fp"{{if .Live}} data-live="1" data-instance-id="{{.InstanceID}}" data-repository="{{.Repository}}" data-version="{{.Version}}" data-refresh="{{.RefreshMS}}"{{end}}>
-{{define "time"}}{{if .ISO}}<time datetime="{{.ISO}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
 {{define "metric"}}<span class="{{.State}}"{{with .Exact}} title="{{.}}"{{end}}>{{.Text}}</span> <span class="cov">{{if eq .State "partial"}}partial, {{end}}{{.Coverage}}</span>{{end}}
 {{define "rail"}}<div class="rail-scroll" data-rail="{{.Key}}" data-focus="{{.Focus}}"><ol class="rail" aria-label="Workflow stages">{{range .Stages}}<li class="rail-stage stage-{{.State}}" data-stage="{{.Key}}" data-state="{{.State}}"{{if .Current}} aria-current="step"{{end}}><span aria-hidden="true">{{.Glyph}}</span>{{.Label}}{{if .Count}} <span class="rail-count">{{.Count}}</span>{{end}}<span class="sr-only"> {{.State}}</span></li>{{end}}</ol></div>
 {{if .CI}}<p class="cov rail-ci" data-ci="{{.CI}}">CI {{.CI}} on the current head</p>
@@ -25,7 +24,6 @@
 {{define "usagecells"}}<td>{{.Steps}}</td><td>{{template "metric" .Cost}}</td><td>{{template "metric" .Input}}</td><td>{{template "metric" .Output}}</td><td>{{template "metric" .CacheRead}}</td><td>{{template "metric" .CacheWrite}}</td><td>{{template "metric" .Reasoning}}</td>{{end}}
 {{define "readywait"}}{{.ReadyWait}}{{if .ReadyOpen}} <span class="cov">(still waiting)</span>{{end}}{{end}}
 {{define "mode"}}{{if .Live}}<span class="badge is-live" data-mode="live"><span aria-hidden="true">●</span>Live</span><span class="badge is-lost" data-mode="lost" hidden><span aria-hidden="true">⚠</span>Connection lost</span>{{else}}<span class="badge is-offline" data-mode="offline"><span aria-hidden="true">◼</span>Offline snapshot</span>{{end}}{{end}}
-{{define "theme-switch"}}<button class="btn theme-switch" id="theme-switch" type="button" aria-label="Switch theme" title="Switch theme"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><g class="icon-moon"><path d="M20.7 14.3A9 9 0 0 1 9.7 3.2a9 9 0 1 0 11 11.1Z"/><path d="M16 2v5m-2.5-2.5h5M20 8v3m-1.5-1.5h3"/></g><g class="icon-sun"><circle cx="12" cy="12" r="4.3"/><path d="M12 1.5v3m0 15v3M1.5 12h3m15 0h3M4.6 4.6l2.1 2.1m10.6 10.6 2.1 2.1M4.6 19.4l2.1-2.1M17.3 6.7l2.1-2.1"/></g></svg></button>{{end}}
 {{define "sections"}}<nav class="seg sections" id="sections" aria-label="Sections"><a class="btn" href="#view=now" data-section="now" data-page-link="now" aria-current="page"><span class="section-glyph" aria-hidden="true">◉</span>Now</a><a class="btn" href="#view=history" data-section="history" data-page-link="history"><span class="section-glyph" aria-hidden="true">≡</span>History</a><a class="btn" href="#view=usage" data-section="usage" data-page-link="usage"><span class="section-glyph" aria-hidden="true">▤</span>Usage</a></nav>{{end}}
 {{define "header"}}<header class="fp-header">
 <div><span class="label">dumb-factory</span><h1>{{or .Repository "dashboard"}}</h1></div>
@@ -41,7 +39,6 @@
 {{define "snapshot"}}{{if .Live}}<p class="muted" id="snapshot">Live view of snapshot observed at {{template "time" .GeneratedAt}}. The page refreshes while the factory runs.</p>
 {{else}}<p class="muted" id="snapshot">Static snapshot observed at {{template "time" .GeneratedAt}}. Times are shown as observed; this file does not update by itself.</p>
 {{end}}{{end}}
-{{define "no-data-yet"}}<span class="no-data-yet">no data yet</span>{{end}}
 {{define "steps"}}{{.}} {{if eq . 1}}step{{else}}steps{{end}}{{end}}
 {{define "stat"}}<div class="stat"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}"{{with .Exact}} title="{{.}}"{{end}}>{{.Value}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Coverage}}{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}{{else}}{{template "steps" .Steps}}{{end}}</span></div>
 {{end}}

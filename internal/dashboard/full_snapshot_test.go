@@ -449,7 +449,7 @@ func TestFullSnapshotViewsAreSelfContained(t *testing.T) {
 
 func TestFullSnapshotViewsUseThemeSelectorsAndStyledClasses(t *testing.T) {
 	_, pages := fullPages(t)
-	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "dashboard.css")
+	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "limits.css") + pageAsset(t, "dashboard.css")
 	for mode, page := range pages {
 		if problems := themeProblems(page, css); len(problems) > 0 {
 			t.Errorf("%s: %v", mode, problems)
@@ -474,7 +474,7 @@ func TestFullSnapshotStatesHaveGlyphAndWord(t *testing.T) {
 
 func TestFullSnapshotChecksRejectBrokenPages(t *testing.T) {
 	_, pages := fullPages(t)
-	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "dashboard.css")
+	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "limits.css") + pageAsset(t, "dashboard.css")
 	offline, live := pages["offline"], pages["live"]
 	cases := []struct {
 		name  string
@@ -528,7 +528,7 @@ func TestFullSnapshotCostReadsUnknownNotZero(t *testing.T) {
 
 func TestFullSnapshotNarrowLayoutRules(t *testing.T) {
 	_, pages := fullPages(t)
-	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "dashboard.css")
+	css := pageAsset(t, "factory-panel.css") + pageAsset(t, "limits.css") + pageAsset(t, "dashboard.css")
 	requireAll(t, "embedded styles", css,
 		".rail-scroll{", ".table-wrap{overflow-x:auto;", ".scroll{overflow-x:auto;max-width:100%",
 		"@media (max-width:700px){", "overflow-wrap:anywhere", ".sections{position:fixed;",

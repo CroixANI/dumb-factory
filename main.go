@@ -50,11 +50,15 @@ func run() int {
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "Usage of %s:\n", os.Args[0])
 		flag.PrintDefaults()
 		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  resume --pr <number> [--config <path>] [--debug]")
+		_, _ = fmt.Fprintln(flag.CommandLine.Output(), "  hub --ui <host:port>")
 	}
 	flag.Parse()
 	if args := flag.Args(); len(args) > 0 {
-		if args[0] == "resume" {
+		switch args[0] {
+		case "resume":
 			return runResumeCLI(args[1:], *configFlag, *debugFlag)
+		case "hub":
+			return runHubCLI(args[1:])
 		}
 		_, _ = fmt.Fprintf(flag.CommandLine.Output(), "unknown command or unexpected argument %+q\n", args[0])
 		flag.Usage()

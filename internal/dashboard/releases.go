@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -86,8 +87,8 @@ func limited[T any](s []T, limit int) []T {
 type sourceCoverageView struct {
 	State    string
 	Reason   string
-	Checked  timeView
-	Complete timeView
+	Checked  panel.Time
+	Complete panel.Time
 }
 
 func newSourceCoverage(c store.SourceCoverage) sourceCoverageView {
@@ -164,8 +165,8 @@ type publicationView struct {
 	Title   string
 	Outcome string
 	Chip    chipView
-	Started timeView
-	Updated timeView
+	Started panel.Time
+	Updated panel.Time
 	URL     string
 }
 
@@ -176,13 +177,13 @@ func newPublication(a store.PublicationAttempt) publicationView {
 		Event:   a.Event,
 		Title:   a.DisplayTitle,
 		Outcome: a.Status,
-		Updated: newTime(a.UpdatedAt),
+		Updated: panel.NewTime(a.UpdatedAt),
 		URL:     a.URL,
 	}
 	if a.StartedAt != nil {
-		v.Started = newTime(*a.StartedAt)
+		v.Started = panel.NewTime(*a.StartedAt)
 	} else {
-		v.Started = newTime(a.CreatedAt)
+		v.Started = panel.NewTime(a.CreatedAt)
 	}
 	if a.Completed() {
 		v.Outcome = a.Conclusion
@@ -212,8 +213,8 @@ type releaseVersionView struct {
 	Prerelease     bool
 	Draft          bool
 	URL            string
-	Published      timeView
-	Latest         timeView
+	Published      panel.Time
+	Latest         panel.Time
 	FailedAttempts int
 	Attempts       []publicationView
 	Facts          releaseFactsView
@@ -336,7 +337,7 @@ func newReleaseVersion(r store.ReleaseVersion, c store.ReleaseCoverage) releaseV
 		State:          r.State,
 		Label:          releaseLabel(r.State),
 		Recovered:      r.Recovered,
-		Latest:         newTime(r.LatestAt),
+		Latest:         panel.NewTime(r.LatestAt),
 		FailedAttempts: r.FailedAttempts,
 		Attempts:       newPublications(r.Attempts),
 		Facts:          newReleaseFacts(r),
@@ -384,14 +385,14 @@ const recentReleaseWindow = 7 * 24 * time.Hour
 
 type recentReleasesView struct {
 	Count int
-	Until timeView
+	Until panel.Time
 }
 
 func recentReleases(o *store.ReleaseOutcomes, now time.Time) *recentReleasesView {
 	if now.IsZero() || releaseDataState(o) != ReleaseDataCurrent || len(o.Versions) < o.Counts.Versions {
 		return nil
 	}
-	v := &recentReleasesView{Until: newTime(now)}
+	v := &recentReleasesView{Until: panel.NewTime(now)}
 	for _, r := range o.Versions {
 		if at, ok := publishedAt(r); ok && !at.After(now) && at.After(now.Add(-recentReleaseWindow)) {
 			v.Count++
@@ -436,12 +437,12 @@ type releasesView struct {
 	State        string
 	Measured     bool
 	Stats        []releaseStatView
-	Observed     timeView
-	LastComplete timeView
+	Observed     panel.Time
+	LastComplete panel.Time
 	Releases     sourceCoverageView
 	Attempts     sourceCoverageView
 	Assignment   string
-	HistoryStart timeView
+	HistoryStart panel.Time
 	Expired      int
 	Counts       store.ReleaseCounts
 	Versions     []releaseVersionView
@@ -459,7 +460,7 @@ func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 	if o == nil {
 		return v
 	}
-	v.Observed = newTime(o.ObservedAt)
+	v.Observed = panel.NewTime(o.ObservedAt)
 	v.LastComplete = newTimePtr(staleSince(o.Coverage))
 	v.Releases = newSourceCoverage(o.Coverage.Releases)
 	v.Attempts = newSourceCoverage(o.Coverage.Attempts)

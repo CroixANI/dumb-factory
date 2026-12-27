@@ -1,0 +1,81 @@
+  localize(document);
+  function selectedFilter(){
+    var match=/^#filter=(active|attention|stopped)$/.exec(window.location.hash);
+    return match?match[1]:"all";
+  }
+  function applyFilter(root){
+    var filter=selectedFilter(),buttons=root.querySelectorAll("[data-filter]"),rows=root.querySelectorAll("[data-filters]"),empty=root.querySelector("#no-match"),shown=0;
+    for(var i=0;i<buttons.length;i++){
+      buttons[i].setAttribute("aria-pressed",String(buttons[i].getAttribute("data-filter")===filter));
+    }
+    for(var j=0;j<rows.length;j++){
+      var matches=rows[j].getAttribute("data-filters").split(" ").indexOf(filter)>=0;
+      rows[j].hidden=!matches;
+      if(matches){shown++;}
+    }
+    if(empty){empty.hidden=shown>0;}
+  }
+  document.addEventListener("click",function(event){
+    var button=event.target.closest("[data-filter]");
+    if(!button){return;}
+    var filter=button.getAttribute("data-filter");
+    window.history.replaceState(null,"",filter==="all"?window.location.pathname+window.location.search:"#filter="+filter);
+    applyFilter(document);
+  });
+  window.addEventListener("hashchange",function(){applyFilter(document);});
+  applyFilter(document);
+  var live=document.body.dataset;
+  if(!window.fetch||!window.DOMParser||!window.AbortController){return;}
+  var lastGood=new Date();
+  function connection(lost){
+    var badges=document.querySelectorAll("[data-mode]"),checks=document.querySelectorAll("[data-last-check]");
+    for(var i=0;i<badges.length;i++){
+      badges[i].hidden=(badges[i].getAttribute("data-mode")==="lost")!==lost;
+    }
+    for(var j=0;j<checks.length;j++){
+      checks[j].textContent=lastGood.toLocaleTimeString();
+    }
+    document.getElementById("connection").hidden=!lost;
+  }
+  function swap(html){
+    var next=new DOMParser().parseFromString(html,"text/html"),view=next.getElementById("view"),data=next.body.dataset;
+    if(!view||!data.instanceId||!data.version){throw new Error("Invalid overview");}
+    applyFilter(view);
+    localize(view);
+    var current=document.getElementById("view"),focused=document.activeElement,left=window.scrollX,top=window.scrollY;
+    var focusId=focused&&current.contains(focused)?focused.id:"";
+    current.replaceWith(view);
+    var target=focusId?document.getElementById(focusId):null;
+    if(target){target.focus({preventScroll:true});}
+    window.scrollTo(left,top);
+    Object.assign(live,data);
+  }
+  function schedule(){
+    var every=parseInt(live.refresh,10);
+    setTimeout(poll,every>0?every:5000);
+  }
+  async function poll(){
+    var controller=new AbortController();
+    var timeout=setTimeout(function(){controller.abort();},10000);
+    var options={cache:"no-store",signal:controller.signal};
+    try{
+      var response=await fetch("api/overview",options);
+      if(!response.ok){throw new Error("HTTP "+response.status);}
+      var overview=await response.json();
+      if(overview.instance_id!==live.instanceId||String(overview.version)!==live.version){
+        var page=await fetch("./",options);
+        if(!page.ok){throw new Error("HTTP "+page.status);}
+        swap(await page.text());
+      }
+      lastGood=new Date();
+      connection(false);
+    }catch(err){
+      controller.abort();
+      connection(true);
+    }finally{
+      clearTimeout(timeout);
+      schedule();
+    }
+  }
+  connection(false);
+  schedule();

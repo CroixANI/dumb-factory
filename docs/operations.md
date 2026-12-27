@@ -1,6 +1,6 @@
 # Operations Reference
 
-This document describes what `dumb-factory` stores and enforces while it runs: the repository lock, the runtime directory, the run history and the dashboard.
+This document describes what `dumb-factory` stores and enforces while it runs: the repository lock, the runtime directory, the run history, the dashboard and the overview of all factories.
 For installation and configuration, see [tool-setup.md](./tool-setup.md). For internals, see [architecture.md](./architecture.md).
 
 ## Repository ownership
@@ -356,3 +356,22 @@ The offline file, the live page and the `tasks` object of `GET /api/status` read
 - **Counters by provider.** Cache read, cache write and reasoning counters come only from providers that report them. ACP thought tokens count as reasoning. Context occupancy is not usage. A resumed turn that updates the same execution replaces its counters, so a cumulative report is not counted twice.
 - **Legacy records.** Summaries written before cycle identities have no `cycle_id`. The writer infers a task from a bound PR first, and from the branch or title only when the match is unambiguous. Otherwise each such run is a task of its own. Inferred tasks show `inferred`. Steps without occurrence identities are not grouped into logical steps. Older summaries have no retry causes, delivery milestones, cache, reasoning or Ready timestamps. Those values stay unknown or are left out, and the factory never infers times or causes from summary text. A legacy merge counts as `merge inferred` until reconciliation confirms it. Projections are rebuilt from valid summaries without rewriting old files. An older build that rewrites a summary can drop the new optional fields.
 - **Example.** A milestone archive that fails 26 times while preparing the worktree and then merges its PR is one succeeded task with `27 runs`, retry cause `preparation at preparing_worktree ×26`, one execution and a confirmed merge. The **Physical runs** tile shows 27 runs with 26 failed. Before the success, the same task is failed with `26 runs`.
+
+## Overview of all factories
+
+`dumb-factory hub --ui <host:port>` serves one page with every factory of the current user on this machine. It is a separate process that you start and stop on its own, for example `dumb-factory hub --ui 127.0.0.1:8090`. It works from any folder and needs no repository, configuration file, `git` or `gh`.
+
+The hub only reads the state directory. It takes no repository lock, writes no file and has no control that affects a factory. Factories behave the same with and without it, and a hub that stops or crashes does not affect them.
+
+- **Repositories.** The hub checks the state directory every 2 seconds and lists each repository whose `state.json` names it, wherever its clone is located. New and removed repositories appear on an open page without a restart. A repository that you no longer use stays in the list as `stopped`. To remove its row, delete its state directory. A damaged file or one from an unsupported newer version keeps its row with unknown values.
+- **Factory state.** `active` means that the last heartbeat is at most 60 seconds old. `stopped` shows the time of an orderly stop. `no signal` means that a factory which did not stop has sent no heartbeat for more than 60 seconds, or that its heartbeat lies in the future. The row then shows the age of the last report. The slots of a factory that is not active are the last known ones.
+- **Slots.** Squares show the configured slots as working, waiting or free, and the text counts them. A slot waits while its provider is paused or while it waits for a merge. A row shows up to 16 squares and the number of hidden ones. PRs that wait for a merge without a slot appear as `+N PR`.
+- **Today.** Runs started and cost measured on the current UTC day, from `today` in [`state.json`](#state-snapshot). They match the Today block of the repository dashboard. Cost reads `unknown` when no step reported it and `no data` when no step ran. A factory of an older version writes no summary, so its values are unknown. The total names how many repositories measured their cost. Repositories without steps today do not count there.
+- **Provider limits.** One block at the top shows each provider once with the newest reading of all repositories, including stopped ones, and its time. A reading older than 30 minutes is marked `stale`. If your repositories use different accounts of one provider, the block shows only the newest reading. The dashboard of each repository shows its own.
+- **Needs attention.** A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. A paused provider is named in the row with its next attempt. The last pause of a stopped factory does not count.
+- **Filters.** All, Active, Needs attention and Stopped select rows and never change the totals. The address keeps the filter, for example `#filter=attention`.
+- **Updates.** The page polls every 5 seconds and keeps the filter, focus and scroll position. When it cannot reach the hub, it keeps the last data, shows `Connection lost` with the time of the last successful check and recovers by itself after the hub restarts. The page loads its data from `GET /api/overview`. That JSON belongs to the page and can change in any release.
+
+A factory is not listed when telemetry is disabled, when it runs as another user or in a container, or when it uses another state directory, for example with a different `XDG_STATE_HOME`.
+
+The hub has **no authentication** and shows every repository to anyone who can reach its port. It has no default address. Use a loopback address, or an address that only your private network can reach. A missing or malformed address opens no port and exits with code `2`. An address that is in use exits with code `1`. `SIGINT` and `SIGTERM` stop the hub with code `0`.

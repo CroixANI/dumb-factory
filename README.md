@@ -61,11 +61,14 @@ After the first batch works, run from the target clone:
 dumb-factory                        # continuous loop; stop with Ctrl+C
 dumb-factory --slots 3              # up to 3 issues in parallel
 dumb-factory --ui 127.0.0.1:8080    # also serve the live dashboard
+dumb-factory hub --ui 127.0.0.1:8090    # one overview of all your factories on this machine
 ```
 
 By default each worker keeps its slot while its PR waits for merge. To try background monitoring, set `"slots": 2` and `"max_open_issue_prs": 3` in your configuration and run `dumb-factory` in continuous mode. After a verified Ready handoff, the freed slot can start another independent issue. See the [trial and rollback steps](docs/operations.md#bounded-ready-handoff).
 
 With or without `--ui`, the factory writes a self-contained offline report, `dashboard.html`, next to its state. Both views have three sections: **Now** with slots, waiting PRs, provider status and limits and a Today summary; **History** with task and release outcomes; **Usage** with a daily trend, breakdowns and totals. Each task has its own page. Provider limit windows come from Claude runs and, in continuous mode, from background reads of Claude, Codex and, only when you list it, Antigravity. Antigravity reads are off by default because automated polling [may put your account at risk](docs/tool-setup.md#antigravity-limit-reads). Values that are not collected read `no data yet`. The views follow the system light or dark theme, have a switch to force either one and need no network access. The live dashboard has no authentication. Use a loopback address. See [Dashboard](docs/operations.md#dashboard).
+
+`dumb-factory hub` is a separate read-only process. It works from any folder, needs no configuration, `git` or `gh`, and shows every factory that you run on this machine on one page: state, slots, today's runs and cost, and the provider limits once at the top. It has no authentication, so use a loopback address or a private network. See [Overview of all factories](docs/operations.md#overview-of-all-factories).
 
 To continue an interrupted automated review, run `dumb-factory resume --pr 116` from the target checkout using its existing configuration. A running factory can accept the request into a worker slot. If the repository lock is free, the foreground command handles that PR through verified Ready and exits. See [Resume an interrupted review](docs/operations.md#resume-an-interrupted-review).
 
@@ -75,9 +78,9 @@ All flags are listed in [CLI flags](docs/tool-setup.md#cli-flags).
 
 | Code | Meaning |
 |---|---|
-| `0` | The factory run had no operational failure. For `resume`, the scheduler accepted the request or the foreground run verified Ready. Scheduler acceptance acknowledges a reserved slot. |
-| `1` | Startup, discovery, a worker or idle reconciliation failed, or a provider ran out of quota. For `resume`, this also covers declined or unconfirmed admission and interrupted foreground runs. |
-| `2` | Invalid command-line arguments. The factory exits before it loads the configuration. |
+| `0` | The factory run had no operational failure. For `resume`, the scheduler accepted the request or the foreground run verified Ready. Scheduler acceptance acknowledges a reserved slot. For `hub`, it stopped after `SIGINT` or `SIGTERM`. |
+| `1` | Startup, discovery, a worker or idle reconciliation failed, or a provider ran out of quota. For `resume`, this also covers declined or unconfirmed admission and interrupted foreground runs. For `hub`, the address is in use or the server failed. |
+| `2` | Invalid command-line arguments. The factory exits before it loads the configuration. For `hub`, this includes a missing or malformed `--ui` address. |
 
 A `--once` batch that completes normally logs a last line, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. A startup failure or a cancellation does not log it. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Exit codes in `--once` runs](docs/architecture.md#parallel-slots--claim-tracking).
 

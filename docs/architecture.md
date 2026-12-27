@@ -357,7 +357,9 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
 | [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
 | [`internal/dashboard`](../internal/dashboard) | Render offline and live views from store snapshots. |
+| [`internal/panel`](../internal/panel) | Own what the dashboard and the hub share: Factory Panel styles, theme and time scripts, the provider limit reading, short amounts and the response headers with the Content Security Policy. |
 | [`internal/fleet`](../internal/fleet) | Find every repository in the state directory and build one immutable snapshot of all factories. Read only, without a repository lock. |
+| [`internal/hub`](../internal/hub) | Serve the overview of all factories and its private JSON from fleet snapshots. |
 
 ### Dependency direction
 
@@ -385,7 +387,7 @@ flowchart TD
     Config --> AtomicFile
 ```
 
-The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
+The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts the fleet reader instead and passes each snapshot to every configured output through one [small interface](../hub_cli.go). See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
 
 The following tests check direct production imports across all platforms. They skip `_test.go` files and allow transitive dependencies. For example, the dashboard can read store snapshots even though store uses runner types.
 
@@ -395,6 +397,8 @@ The following tests check direct production imports across all platforms. They s
 | [`store`](../internal/store/boundary_test.go) | Persist state independently of factory, delivery, release and dashboard. Use runner for submission types and atomicfile for durable writes. |
 | [`dashboard`](../internal/dashboard/boundary_test.go) | Render store snapshots and serve HTTP locally. Keep task orchestration, agent execution, MCP result handling, subprocess launches and GitHub access outside the dashboard. The rule also excludes `internal/git` and all its subpackages because they can launch Git commands. |
 | [`fleet`](../internal/fleet/boundary_test.go) | Read stored state into a model that is independent of any output. Keep HTTP, HTML, the dashboard, orchestration, Git, GitHub and subprocess launches out. |
+| [`hub`](../internal/hub/boundary_test.go) | Render fleet snapshots. Keep the repository dashboard, orchestration, Git, GitHub and subprocess launches out. |
+| [`panel`](../internal/panel/boundary_test.go) | Hold shared page parts without knowing the pages that use them. |
 | [`factory`](../internal/factory/boundary_test.go) | Use GitHub for discovery and scheduling for selection. Invoke delivery and release through callbacks. |
 | [`limits`](../internal/limits/boundary_test.go) | Read limits through provider programs started by hostcmd and pass them to the store. Keep scheduling, delivery, Git, GitHub and the dashboard out, so a reading cannot affect work. |
 | [`config`](../internal/config/boundary_test.go) | Read settings and publish them through atomicfile. Leave orchestration, Git, GitHub, agent protocols and subprocess launches to callers. |

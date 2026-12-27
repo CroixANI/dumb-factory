@@ -306,12 +306,9 @@ func TestSummaryAndPauseStylesUseComponentClasses(t *testing.T) {
 			t.Errorf("factory-panel.css lacks a colour for .is-%s", state)
 		}
 	}
+	requireAll(t, "limits.css", pageAsset(t, "limits.css"), ".limits{", ".limit{", ".limit-head{", ".limit-note{")
 	blocks := pageAsset(t, "dashboard.css")
-	for _, rule := range []string{".limits{", ".limit{", ".limit-paused{", ".limit-head{", ".limit-status{", ".limit-next{", ".limit-note,"} {
-		if !strings.Contains(blocks, rule) {
-			t.Errorf("dashboard.css missing %q", rule)
-		}
-	}
+	requireAll(t, "dashboard.css", blocks, ".limit-paused{", ".limit-status,", ".limit-next{")
 	for _, stale := range []string{".notice{", ".card{", ".cards{"} {
 		if strings.Contains(blocks, stale) {
 			t.Errorf("dashboard.css keeps the replaced rule %q", stale)

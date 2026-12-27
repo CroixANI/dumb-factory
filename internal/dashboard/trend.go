@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -92,7 +93,7 @@ func costAmount(u store.Usage) trendAmount {
 		a.value = *m.Total
 	}
 	a.State = amountState(u.Steps, m.Eligible, m.Measured, m.Measured < m.Eligible)
-	a.Text = compactCost(a.value)
+	a.Text = panel.CompactCost(a.value)
 	return a
 }
 
@@ -108,7 +109,7 @@ func tokenAmount(u store.Usage) trendAmount {
 	a.value = float64(total)
 	a.Measured = max(in.Measured, out.Measured)
 	a.State = amountState(u.Steps, a.Eligible, a.Measured, in.Measured < in.Eligible || out.Measured < out.Eligible)
-	a.Text, a.Exact = compactCount(total), exactCount(total)
+	a.Text, a.Exact = panel.CompactCount(total), exactCount(total)
 	return a
 }
 

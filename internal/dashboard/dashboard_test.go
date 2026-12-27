@@ -3,7 +3,6 @@ package dashboard
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -175,16 +175,6 @@ func dashboardSection(t *testing.T, page, id string) string {
 	return section
 }
 
-func TestDashboardMatchesRepositoryIcon(t *testing.T) {
-	icon, err := os.ReadFile(filepath.Join("..", "..", "favicon.svg"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(icon, faviconSVG) {
-		t.Fatal("dashboard favicon differs from repository favicon")
-	}
-}
-
 func TestRenderIsOfflineAndSelfContained(t *testing.T) {
 	snap := groupedSnapshot(t0, []store.RunSummary{{
 		RunID: "run-1", IssueNumber: 5, Status: store.StatusSucceeded,
@@ -196,9 +186,8 @@ func TestRenderIsOfflineAndSelfContained(t *testing.T) {
 	if icon == nil {
 		t.Fatal("missing embedded SVG favicon")
 	}
-	decoded, err := base64.StdEncoding.DecodeString(icon[1])
-	if err != nil || !bytes.Equal(decoded, faviconSVG) {
-		t.Fatalf("invalid embedded favicon: %v", err)
+	if want := string(panel.FaviconURL); !strings.HasSuffix(want, ","+icon[1]) {
+		t.Fatalf("embedded favicon = %s, want %s", icon[1], want)
 	}
 	out = strings.Replace(out, icon[0], "", 1)
 	for _, bad := range []*regexp.Regexp{
