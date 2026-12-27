@@ -73,7 +73,7 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **THEN** both views show its reason, affected work, known alternatives and absolute retry time when known, and only the live view counts down and updates the last check
 
 ### Requirement: Factory Panel presentation
-The live dashboard and the offline report SHALL use the Factory Panel design system with all styles, scripts and icons embedded in the binary and system fonts only. Both SHALL follow the system colour scheme, honor an explicit light or dark `data-theme` and show the header, provider pauses, active slots and task summary before history and usage. Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching.
+The live dashboard and the offline report SHALL use the Factory Panel design system with all styles, scripts and icons embedded in the binary and system fonts only. Both SHALL follow the system colour scheme, honor an explicit light or dark `data-theme` and show the header, provider pauses, active slots and task summary before usage. Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching.
 
 #### Scenario: Light and dark themes
 - **WHEN** the system colour scheme is light or dark and no theme is forced
