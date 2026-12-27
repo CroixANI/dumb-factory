@@ -52,6 +52,7 @@ type Repository struct {
 	State          State
 	HeartbeatAt    time.Time
 	DashboardAddr  string
+	ReportPath     string
 	Slots          Slots
 	WaitingPRs     int
 	Pauses         []Pause
@@ -105,7 +106,7 @@ func buildSnapshot(records map[string]*record, now time.Time) *Snapshot {
 }
 
 func buildRepository(name string, rec *record, now time.Time) Repository {
-	repo := Repository{Name: name, State: StateUnknown}
+	repo := Repository{Name: name, State: StateUnknown, ReportPath: rec.reportPath}
 	if !rec.readable {
 		return repo
 	}

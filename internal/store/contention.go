@@ -98,6 +98,10 @@ func readStateFile(path string) (FactoryState, error) {
 }
 
 func ReadSharedFile(path string) ([]byte, error) {
+	return ReadSharedFileUpTo(path, maxSharedFileSize)
+}
+
+func ReadSharedFileUpTo(path string, limit int64) ([]byte, error) {
 	f, err := openResumeFile(path)
 	if err != nil {
 		return nil, err
@@ -110,11 +114,11 @@ func ReadSharedFile(path string) ([]byte, error) {
 	if !info.Mode().IsRegular() {
 		return nil, fmt.Errorf("%s: not a regular file", path)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxSharedFileSize+1))
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxSharedFileSize {
+	if int64(len(data)) > limit {
 		return nil, fmt.Errorf("%s: file exceeds size limit", path)
 	}
 	return data, nil

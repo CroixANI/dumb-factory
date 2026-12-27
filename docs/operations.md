@@ -370,8 +370,22 @@ The hub only reads the state directory. It takes no repository lock, writes no f
 - **Provider limits.** One block at the top shows each provider once with the newest reading of all repositories, including stopped ones, and its time. A reading older than 30 minutes is marked `stale`. If your repositories use different accounts of one provider, the block shows only the newest reading. The dashboard of each repository shows its own.
 - **Needs attention.** A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. A paused provider is named in the row with its next attempt. The last pause of a stopped factory does not count.
 - **Filters.** All, Active, Needs attention and Stopped select rows and never change the totals. The address keeps the filter, for example `#filter=attention`.
+- **Repository dashboards.** The name of a repository opens its dashboard under `/r/<owner>/<repo>/` on the port of the hub. See [Repository dashboards through the hub](#repository-dashboards-through-the-hub).
 - **Updates.** The page polls every 5 seconds and keeps the filter, focus and scroll position. When it cannot reach the hub, it keeps the last data, shows `Connection lost` with the time of the last successful check and recovers by itself after the hub restarts. The page loads its data from `GET /api/overview`. That JSON belongs to the page and can change in any release.
 
 A factory is not listed when telemetry is disabled, when it runs as another user or in a container, or when it uses another state directory, for example with a different `XDG_STATE_HOME`.
 
 The hub has **no authentication** and shows every repository to anyone who can reach its port. It has no default address. Use a loopback address, or an address that only your private network can reach. A missing or malformed address opens no port and exits with code `2`. An address that is in use exits with code `1`. `SIGINT` and `SIGTERM` stop the hub with code `0`.
+
+### Repository dashboards through the hub
+
+While a factory is active and runs with `--ui`, the hub shows its live dashboard. The page keeps updating through the hub. Otherwise the hub shows the saved report, `dashboard.html`. A live page that is open when its factory stops keeps its last data and shows `Connection lost`. It recovers when the factory runs again. A saved report does not update by itself, so reload it to see a factory that has started since. A repository without a saved report answers `404`.
+
+Only the hub needs an address that other devices can reach. Let the factories listen on loopback, where port `0` picks a free port for each:
+
+```sh
+dumb-factory --ui 127.0.0.1:0              # in the clone of each repository
+dumb-factory hub --ui 192.168.1.10:8090   # once, on the private address of this machine
+```
+
+The hub takes the address of a live dashboard from `state.json`. It connects only to a literal IP address, and to loopback when the factory listens on every interface. An answer counts only when it is a dashboard of the expected repository. When another program or factory has taken the port, or nothing answers within 5 seconds, the hub shows the saved report. The hub passes no cookies, credentials or other headers to a factory. It serves only listed repositories and answers `404` for any other path.

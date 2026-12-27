@@ -71,10 +71,12 @@ The cost total names how many repositories measured their cost. A repository wit
 
 `/r/<owner>/<repo>/` serves a repository:
 
-- For an active factory with a dashboard address, the hub proxies `./` and `api/status` with `httputil.ReverseProxy`.
+- For an active factory with a dashboard address, the hub requests `./` and `api/status` from the factory and answers with them.
 - Otherwise the hub serves `dashboard.html`, and `api/status` answers `503`. An open live page then shows its lost connection notice.
 
-The address in `state.json` can be stale and its port taken by another program. The hub therefore dials only a literal IP address, replaces an unspecified address with loopback and checks that the answering status names the expected repository. It never forwards cookies, credentials or other methods. `<owner>` and `<repo>` only select an entry of the current snapshot and never form a file path.
+The address in `state.json` can be stale and its port taken by another program. The hub therefore dials only a literal IP address, replaces an unspecified address with loopback and checks that the answering status names the expected repository. `<owner>` and `<repo>` only select an entry of the current snapshot and never form a file path.
+
+The hub sends its own plain `GET` and answers with its own headers, so no cookie, credential, header, query or other method crosses it in either direction. It reads the whole answer before it responds. `httputil.ReverseProxy` would forward headers and interim responses before the check and could not fall back to the saved report after a broken body.
 
 Factories can then listen on `127.0.0.1:0`, and only the hub port is exposed, for example to a private network.
 

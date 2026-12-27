@@ -315,9 +315,14 @@ func TestPageIsSelfContained(t *testing.T) {
 			t.Errorf("the page has an external or inline reference %q", found)
 		}
 	}
-	for _, control := range []string{"<form", "<input", "POST", "<a "} {
+	for _, control := range []string{"<form", "<input", "POST"} {
 		if strings.Contains(page, control) {
 			t.Errorf("the read-only page contains %q", control)
+		}
+	}
+	for _, link := range regexp.MustCompile(`\shref="[^"]*"`).FindAllString(page, -1) {
+		if link != ` href="r/o/r/"` {
+			t.Errorf("the page links outside the hub: %s", link)
 		}
 	}
 	requireAll(t, "page", page, `id="theme-switch"`, `localStorage.getItem(key)`, `[data-theme="light"]{`, `<html lang="en">`)
