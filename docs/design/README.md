@@ -126,7 +126,7 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Waiting PRs | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) | yes |
 | Provider status and pauses | `providers[]` (`status`, `reason_code`, `next_attempt`, `slots`, `cycles`) | yes |
 | Paused model group | `providers[].groups` | no |
-| Limit windows | `provider_limits[]` | Claude from factory runs, Codex from background reads, Antigravity from background reads when listed |
+| Limit windows | `provider_limits[]` | Claude from factory runs and background reads, Codex from background reads, Antigravity from background reads when listed |
 | Today and daily trend | `aggregates.by_day` (runs and usage) | yes |
 | Task distribution, open and finished tasks | `tasks.counts`, `tasks.*` keyed by `cycle_id` | yes |
 | Stage rail and task page | `rail` on cards and tasks; `tasks.*` (`title`, `issue_url`, `branch`, `steps`, `transitions`, `review_rounds`, `attempts[]`) | yes |

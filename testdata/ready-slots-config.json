@@ -4,5 +4,6 @@
   "log_dir": "../logs",
   "slots": 1,
   "poll_interval": 1,
+  "provider_limits": {"providers": []},
   "coder": {"provider": "claude", "binary": "fake-developer"}
 }

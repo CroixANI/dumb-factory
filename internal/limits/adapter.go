@@ -14,6 +14,7 @@ const (
 	ReasonNotSignedIn  Reason = "not_signed_in"
 	ReasonUnsupported  Reason = "unsupported"
 	ReasonTimeout      Reason = "timeout"
+	ReasonModelUsed    Reason = "model_used"
 	ReasonMalformed    Reason = "malformed"
 	ReasonError        Reason = "error"
 )
@@ -21,6 +22,7 @@ const (
 type Adapter func(context.Context, Program) ([]store.ProviderLimits, Reason)
 
 var adapters = map[string]Adapter{
+	config.ProviderClaude:      readClaude,
 	config.ProviderCodex:       readCodex,
 	config.ProviderAntigravity: readAntigravity,
 }

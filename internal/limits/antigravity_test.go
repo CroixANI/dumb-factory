@@ -23,26 +23,9 @@ import (
 
 const agySignedOutError = "Error: Please sign in to view account usage. Launch the CLI without arguments to sign in."
 
-type agyCall struct {
-	Args    []string
-	Dir     string
-	Entries int
-	Input   string
-}
-
-func runAgy(c testcmd.Command) int {
-	call := agyCall{Args: c.Args}
-	var err error
-	call.Dir, err = os.Getwd()
-	testcmd.Must(err)
-	entries, err := os.ReadDir(".")
-	testcmd.Must(err)
-	call.Entries = len(entries)
-	call.Input = c.Input()
-	data, err := json.Marshal(call)
-	testcmd.Must(err)
-	testcmd.Write(c.File("call.json"), string(data))
-	fmt.Fprintln(os.Stderr, "MARKER-STDERR")
+func runAgy(c testcmd.Command, call programCall) int {
+	call.Requests = c.Input()
+	record(c, call)
 	switch c.Data[0] {
 	case "signed out":
 		fmt.Fprintln(os.Stderr, agySignedOutError)
@@ -147,11 +130,8 @@ func TestAntigravityReadsLimits(t *testing.T) {
 			if err != nil || strings.Contains(string(data), markerPrefix) {
 				t.Errorf("limits contain private data: %s, %v", data, err)
 			}
-			var call agyCall
-			if err := json.Unmarshal([]byte(testcmd.Read(filepath.Join(filepath.Dir(program.Binary), "call.json"))), &call); err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(call.Args, []string{"usage", "--json"}) || call.Input != "" {
+			call := recordedCall(t, program)
+			if !slices.Equal(call.Args, []string{"usage", "--json"}) || call.Requests != "" {
 				t.Errorf("call = %+v", call)
 			}
 			if call.Entries != 0 || !strings.HasPrefix(filepath.Base(call.Dir), workingDirectoryTag) {

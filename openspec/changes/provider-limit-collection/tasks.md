@@ -28,7 +28,7 @@ Groups 1 and 2 can run in parallel. Group 3 is blocked by group 1. Groups 4 and 
 
 ## 5. Claude while idle
 
-- [ ] 5.1 Blocked by group 3. Add the adapter for the answer recorded in `design.md`. Verify the percentage unit, an ignored `weekly_scoped` window, a result with turns or cost, a missing report, an API-key login and that a recent reading from a run prevents the read. Document it.
+- [x] 5.1 Blocked by group 3. Add the adapter for the answer recorded in `design.md`. Verify the percentage unit, an ignored `weekly_scoped` window, a result with turns or cost, a missing report, an API-key login and that a recent reading from a run prevents the read. Document it.
 
 ## Workflow follow-up
 
