@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -80,15 +81,15 @@ func TestPublicationOutcomesReconcileRealisticHistoryByTag(t *testing.T) {
 	clock := &testClock{now: time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)}
 	c := newTestCollector(w, clock, 10)
 	got := refreshOutcomes(t, c, w, clock)
-	if calls := gh.calls(); len(calls) != 4 {
+	if calls := gh.calls(); len(calls) != 5 {
 		t.Errorf("first refresh calls = %q", calls)
 	}
 
 	want := store.ReleaseCounts{
-		Versions: 5, Published: 3, Failed: 1, Unknown: 1, Recovered: 1,
+		Versions: 5, Published: 3, Failed: 1, Escalated: new(int), Unknown: 1, Recovered: 1,
 		Attempts: 7, FailedAttempts: 4, Unassigned: 1, Ignored: 1,
 	}
-	if got.Counts != want {
+	if !reflect.DeepEqual(got.Counts, want) {
 		t.Errorf("counts = %+v, want %+v", got.Counts, want)
 	}
 	if got.Coverage.Attempts.State != store.CoveragePartial || got.Coverage.Attempts.Reason != store.CoverageReasonRetention {

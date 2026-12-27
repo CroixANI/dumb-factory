@@ -196,26 +196,25 @@ func TestTaskPageUnavailableCycle(t *testing.T) {
 
 func TestTaskPageBackNavigation(t *testing.T) {
 	page := render(t, Input{Repository: "o/r", Snapshot: shellSnapshot()})
-	if !strings.Contains(taskSection(t, page), `<p class="task-nav"><a class="btn" href="#" id="task-back" data-task-back>← Back to dashboard</a></p>`) {
+	if !strings.Contains(taskSection(t, page), `<p class="task-nav"><a class="btn" href="#view=now" id="task-back" data-back data-to-now="← Back to Now" data-to-history="← Back to History" data-to-usage="← Back to Usage">← Back to Now</a></p>`) {
 		t.Error("task view lacks the back link")
 	}
-	script := pageAsset(t, "task.js")
+	script := pageAsset(t, "pages.js")
 	for _, want := range []string{
-		`window.addEventListener("hashchange",showTask);`,
-		`if(taskView.pushed){window.history.back();}else{window.location.hash="";}`,
-		`taskView.origin=control.getAttribute("data-task-link");`,
-		`window.scrollTo(taskView.left,taskView.top);`,
-		`var link=taskLink(taskView.origin);`,
+		`window.addEventListener("hashchange",showPage);`,
+		"if(openedFrom()!==\"\"){\n        event.preventDefault();\n        window.history.back();\n      }",
+		`pagePositions[currentPage.name]={origin:linkOrigin(control),left:window.scrollX,top:window.scrollY};`,
+		`window.scrollTo(saved?saved.left:0,saved?saved.top:0);`,
+		`focusFirst([opened||!saved?null:pageLink(saved.origin),target]);`,
+		`opener=openedFrom()||"now"`, `back.textContent=back.getAttribute("data-to-"+opener);`, `back.setAttribute("href","#view="+opener);`,
+		`currentPage.name==="task"?openedFrom():currentPage.name`,
 		`event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey`,
 	} {
 		if !strings.Contains(script, want) {
-			t.Errorf("task script lacks %q", want)
+			t.Errorf("page script lacks %q", want)
 		}
 	}
-	css := pageAsset(t, "dashboard.css")
-	if !strings.Contains(css, `#view[data-view="task"]>section:not(#task-view){display:none}`) {
-		t.Error("dashboard.css does not hide the dashboard behind a task page")
-	}
+	requireAll(t, "pages.js", script, `pages[i].getAttribute("data-page")===currentPage.name`, "pages[i].hidden=!shown;")
 	for _, rule := range []string{".task-page{", ".task-link{", "@media (max-width:700px){.task-page dl{grid-template-columns:minmax(0,1fr)}"} {
 		if !strings.Contains(pageAsset(t, "factory-panel.css"), rule) {
 			t.Errorf("factory-panel.css missing %q", rule)
@@ -224,13 +223,12 @@ func TestTaskPageBackNavigation(t *testing.T) {
 }
 
 func TestTaskPageSurvivesRefresh(t *testing.T) {
-	script := pageAsset(t, "task.js")
-	start := strings.Index(script, "taskView.cycle=taskHash();\n  var opened=applyTask(document);")
-	if start < 0 {
+	script := pageAsset(t, "pages.js")
+	if !strings.Contains(script, "currentPage=readPage();") || !strings.Contains(script, "var openedPage=applyPage(document);") || !strings.Contains(script, "applyTask(view,currentPage.cycle)") {
 		t.Error("task script must restore the selected cycle from the fragment on load")
 	}
 	live := pageAsset(t, "live.js")
-	apply, replace := strings.Index(live, "applyTask(next);"), strings.Index(live, `document.getElementById("view").replaceWith(next);`)
+	apply, replace := strings.Index(live, "applyPage(next);"), strings.Index(live, `document.getElementById("view").replaceWith(next);`)
 	if apply < 0 || replace < 0 || apply > replace {
 		t.Error("live updates must reapply the selected task before swapping the view")
 	}

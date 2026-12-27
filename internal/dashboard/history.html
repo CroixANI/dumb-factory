@@ -1,0 +1,155 @@
+{{define "history-page"}}<section class="page blocks" id="page-history" data-page="history" aria-labelledby="history-title" hidden>
+<h2 class="page-title" id="history-title" tabindex="-1">History</h2>
+<div class="distributions">
+{{template "distribution" .Outcomes}}{{template "distribution" .Releases.Distribution}}</div>
+<div class="seg" role="tablist" aria-label="History view"><button class="btn" type="button" role="tab" id="history-tab-tasks" data-history-tab="tasks" aria-controls="history-panel-tasks" aria-selected="true" tabindex="0">Tasks</button><button class="btn" type="button" role="tab" id="history-tab-releases" data-history-tab="releases" aria-controls="history-panel-releases" aria-selected="false" tabindex="-1">Release outcomes</button></div>
+<div class="blocks" role="tabpanel" id="history-panel-tasks" data-history-panel="tasks" aria-labelledby="history-tab-tasks">
+{{template "open-tasks" .}}
+{{template "history" .}}
+</div>
+<div class="blocks" role="tabpanel" id="history-panel-releases" data-history-panel="releases" aria-labelledby="history-tab-releases" hidden>
+{{template "releases" .}}
+</div>
+</section>{{end}}
+{{define "distribution"}}<div class="distribution" id="{{.ID}}"{{if not .Unavailable}} data-total="{{.Total}}"{{end}}><div class="distribution-head"><span class="label">{{.Label}}</span><span class="stat-sub">{{.Note}}</span></div>
+{{- if .Unavailable}}<p class="empty">Release data unavailable. Counts stay unknown rather than zero.</p>
+{{- else}}<p class="distribution-total"{{if .TotalID}} id="{{.TotalID}}" data-finished="{{.Finished}}" data-open="{{.Open}}"{{end}}><strong>{{.Total}}</strong> {{.Unit}}{{range .Details}} · {{.Count}} {{.Word}}{{end}}</p>
+{{- if .Stale}}<p class="cov partial distribution-stale"><span aria-hidden="true">⚠</span> Stale data, last read completely at {{template "time" .CompleteAt}}.</p>{{end}}
+{{- if .Total}}<div class="runbar" aria-hidden="true">{{range .Outcomes}}{{if .Count}}<span class="is-{{.Class}} share-{{.Share}}"></span>{{end}}{{end}}</div><div class="legend">{{range .Outcomes}}<span data-outcome="{{.Outcome}}"{{if not .NoData}} data-count="{{.Count}}"{{end}}><span class="is-{{.Class}}" aria-hidden="true">{{.Glyph}}</span>{{.Count}} {{.Word}}{{if .NoData}} {{template "no-data-yet"}}{{end}}</span>{{end}}</div>
+{{- else}}<p class="empty">{{.Empty}}</p>{{end}}
+{{- end}}</div>
+{{end}}
+{{define "open-tasks"}}<section id="tasks">
+<h3>Open tasks</h3>
+{{if .Tasks.Active}}<h4>In progress</h4>
+<div class="history">
+{{template "history-head" false}}
+{{range .Tasks.Active}}{{template "task" .}}
+{{end}}</div>
+{{end}}{{if .Tasks.Waiting}}<h4>Waiting for merge</h4>
+<div class="history">
+{{template "history-head" false}}
+{{range .Tasks.Waiting}}{{template "task" .}}
+{{end}}</div>
+{{end}}{{if not (or .Tasks.Active .Tasks.Waiting)}}<p class="muted">No open tasks.</p>
+{{end}}</section>{{end}}
+{{define "history"}}<section id="history">
+<h3>Finished tasks</h3>
+<p class="muted">Latest {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks, {{.Tasks.PageSize}} per page. Full history stays on disk.</p>
+{{if .Tasks.History}}<div class="history-tools">
+<div class="seg" role="group" aria-label="Filter by status">{{range .Tasks.Filters}}<button class="btn" type="button" id="history-filter-{{.Key}}" data-filter="{{.Key}}" aria-pressed="{{.Pressed}}">{{.Label}}</button>{{end}}</div>
+<span class="cov" id="history-order" role="status" data-order-none="Latest update first" data-order-desc="Start time, newest first" data-order-asc="Start time, oldest first">Latest update first</span>
+</div>
+<div class="history" id="history-list" data-page-size="{{.Tasks.PageSize}}">
+{{template "history-head" true}}
+{{range .Tasks.History}}{{template "history-task" .}}
+{{end}}</div>
+<nav class="pager" id="history-pager" aria-label="Task history pages"><button class="btn" type="button" id="history-prev" data-history-step="-1" aria-disabled="true">← Previous</button><span class="cov" id="history-position" role="status"></span><button class="btn" type="button" id="history-next" data-history-step="1" aria-disabled="true">Next →</button></nav>
+<p class="empty" id="history-empty" hidden>No tasks match this filter. The totals above still count every task.</p>
+{{else}}<p class="empty">No finished tasks.</p>
+{{end}}</section>{{end}}
+{{define "history-head"}}<div class="history-head{{if not .}} history-head-open{{end}}"><span class="label">Task</span><span class="label">Stage</span><span class="label">Status</span><span class="label">Provider</span><span class="label">Runs</span><span class="label">PR</span>{{if .}}<span class="label history-sort-cell"><button class="btn-link history-sort" type="button" id="history-sort" data-sort="started" data-dir="" aria-describedby="history-order">Started<span class="sort-arrow" aria-hidden="true"></span></button></span>{{else}}<span class="label">Started</span>{{end}}<span class="label num">Duration</span><span class="label num">Cost</span></div>{{end}}
+{{define "task"}}<details class="task" data-key="{{.Key}}" data-cycle="{{.CycleID}}">
+{{template "task-row" .}}
+{{template "task-detail" .}}
+</details>{{end}}
+{{define "history-task"}}<details class="task" data-key="{{.Key}}" data-cycle="{{.CycleID}}" data-group="{{.Group}}" data-order="{{.Order}}" data-start-rank="{{.StartRank}}">
+{{template "task-row" .}}
+{{template "task-detail" .}}
+</details>{{end}}
+{{define "task-target"}}{{if .CycleID}}<a class="task-link" href="#task={{.CycleID}}" data-task-link="{{.TaskLink}}">{{.Target}}<span class="sr-only"> task page</span></a>{{else}}<strong>{{.Target}}</strong>{{end}}{{end}}
+{{define "short-time"}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.Text}}" data-short>{{.Short}}</time>{{else}}{{template "time" .}}{{end}}{{end}}
+{{define "row-cost"}}{{if eq .State "complete"}}<span class="complete" title="{{.Coverage}}">{{.Text}}</span>{{else}}{{template "metric" .}}{{end}}{{end}}
+{{define "task-row"}}<summary><span class="history-cell"><span class="history-name"><span class="history-toggle" aria-hidden="true"></span>{{template "task-target" .}}{{if .Inferred}} <span class="cov">inferred</span>{{end}}</span>{{if .Title}} <span class="history-title text-2">{{.Title}}</span>{{end}}</span><span class="history-status"><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{if .Reason}} <span class="cov">({{.Reason}})</span>{{end}}</span><span class="history-facts"><span class="history-stage">{{if .Stage}}{{.Stage}}{{else}}<span class="fact-label">stage </span><span class="unknown">unknown</span>{{end}}</span><span class="history-provider mono">{{range $i, $p := .Providers}}{{if $i}}, {{end}}{{$p}}{{else}}<span class="fact-label">provider </span><span class="unknown">unknown</span>{{end}}</span><span class="history-started mono">{{if not .Started.ISO}}<span class="fact-label">started </span>{{end}}{{template "short-time" .Started}}</span><span class="history-elapsed mono num">{{.Elapsed}}{{if .ElapsedOpen}} so far{{end}}</span><span class="history-cost mono num">{{template "row-cost" .Usage.Cost}}</span><span class="history-runs{{if not .Runs}} history-absent{{end}}">{{if gt .Runs 1}}<span class="runs">{{.Runs}} runs</span>{{else}}<span class="cov">{{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</span>{{end}}</span><span class="history-pr mono{{if not .PRURL}} history-absent{{end}}">{{if .PRURL}}<a href="{{.PRURL}}">{{.PRLabel}}</a>{{else}}<span class="cov">no PR</span>{{end}}</span></span></summary>{{end}}
+{{define "task-detail"}}<div class="detail">
+<p class="cov">Cycle <code>{{.CycleID}}</code> · updated {{template "time" .Effective}} · {{.RunCounts.Succeeded}} succeeded · {{.RunCounts.Failed}} failed · {{.RunCounts.Escalated}} escalated · {{.RunCounts.Interrupted}} interrupted · {{.RunCounts.Running}} running · {{.Executions}} executions · {{.Occurrences}} logical steps</p>
+<div class="scroll"><table class="timing"><tr><th>Elapsed</th><th>Worker time</th><th>Host time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
+<tr><td>{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">(open)</span>{{end}}</td><td>{{.Durations.Worker}}</td><td>{{.Durations.Host}}</td><td>{{.Durations.QuotaWait}}</td><td>{{template "readywait" .Durations}}</td></tr></table></div>
+<p class="cov">Elapsed Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it.</p>
+{{if .RetryCauses}}<p class="retry">Retry causes: {{range $i, $c := .RetryCauses}}{{if $i}}, {{end}}{{$c.Cause}}{{if gt $c.Count 1}} ×{{$c.Count}}{{end}}{{end}}</p>
+{{else}}<p class="cov">No retry cause recorded.</p>
+{{end}}<div class="scroll"><table class="usage"><tr><th>Usage</th>{{template "usagehead"}}</tr>
+<tr><td>Task total</td>{{template "usagecells" .Usage}}</tr>
+<tr><td>Unattributed</td>{{template "usagecells" .Unattributed}}</tr>
+{{range .PRs}}<tr><td>PR #{{.Number}}</td>{{template "usagecells" .Usage}}</tr>
+{{end}}</table></div>
+{{if .PRs}}<div class="scroll"><table class="prs"><tr><th>PR</th><th>Merge state</th><th>Resolved</th><th>Executions</th><th>Worker time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
+{{range .PRs}}<tr class="pr-{{.Status}}"><td>{{if .URL}}<a href="{{.URL}}">{{.URL}}</a>{{else}}#{{.Number}}{{end}}</td><td>{{.Merge}}</td><td>{{template "time" .Resolved}}</td><td>{{.Executions}}</td><td>{{.Durations.Worker}}</td><td>{{.Durations.QuotaWait}}</td><td>{{template "readywait" .Durations}}</td></tr>
+{{end}}</table></div>
+{{else}}<p class="cov">No pull request recorded.</p>
+{{end}}<div class="attempts">
+{{range .Attempts}}{{template "attempt" .}}
+{{end}}</div>
+</div>{{end}}
+{{define "attempt"}}<details class="attempt" data-key="{{.Key}}" data-run="{{.RunID}}">
+<summary>Run {{.Number}} · <code>{{.RunID}}</code> · <span class="status-{{.Status}}">{{.Status}}</span>{{if .Stage}} at {{.Stage}}{{end}} · started {{template "time" .Started}}{{if .Duration}} · {{.Duration}}{{end}} · {{template "metric" .Usage.Cost}}</summary>
+<div class="detail">
+<p class="cov">{{if .Kind}}Kind {{.Kind}}{{end}}{{if .Slot}} · slot {{.Slot}}{{end}} · finished {{template "time" .Finished}}{{if .FailureCause}} · failure {{.FailureCause}}{{if .FailureStage}} at {{.FailureStage}}{{end}}{{end}}{{if .RetryCause}} · retry cause {{.RetryCause}}{{if .RetryStage}} at {{.RetryStage}}{{end}}{{end}}{{if .Branch}} · branch <code>{{.Branch}}</code>{{end}}{{if .PRURL}} · <a href="{{.PRURL}}">{{.PRURL}}</a>{{end}}</p>
+<div class="scroll"><table><tr><th>Stage</th><th>Attempt</th><th>Round</th><th>Role</th><th>Provider / model</th><th>Status</th><th>Retry cause</th><th>Started</th><th>Duration</th><th>Turns</th><th>Cost (USD)</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th><th>Reasoning</th><th>Log file</th></tr>
+{{range .Steps}}{{template "step" .}}
+{{else}}<tr><td colspan="17" class="muted">No steps recorded.</td></tr>{{end}}</table></div>
+</div>
+</details>{{end}}
+{{define "step"}}<tr class="step" data-execution="{{.ExecutionID}}">
+<td>{{.Stage}}</td>
+<td>{{if .Attempt}}{{.Attempt}}{{end}}</td>
+<td>{{if .Round}}{{.Round}}{{end}}</td>
+<td>{{.Role}}</td>
+<td>{{.Provider}}{{if .Model}}<div class="cov">{{.Model}}</div>{{end}}</td>
+<td class="status-{{.Status}}">{{.Status}}</td>
+<td>{{.RetryCause}}</td>
+<td>{{template "time" .Started}}</td>
+<td>{{.Duration}}{{if .Wait}}<div class="cov">quota pause {{.Wait}}</div>{{end}}</td>
+<td>{{.Turns}}</td>
+<td>{{template "value" .Usage.Cost}}</td>
+<td>{{template "value" .Usage.Input}}</td>
+<td>{{template "value" .Usage.Output}}</td>
+<td>{{template "value" .Usage.CacheRead}}</td>
+<td>{{template "value" .Usage.CacheWrite}}</td>
+<td>{{template "value" .Usage.Reasoning}}</td>
+<td>{{if .Log}}<code>{{.Log}}</code>{{end}}</td>
+</tr>{{end}}
+{{define "value"}}<span class="{{.State}}"{{with .Exact}} title="{{.}}"{{end}}>{{.Text}}</span>{{end}}
+{{define "releases"}}<section id="releases" data-state="{{.Releases.State}}">
+<h3>Release outcomes</h3>
+{{with .Releases}}{{if eq .State "unavailable"}}<div class="banner release-notice" id="release-state"><strong>⚠ Release data unavailable</strong><span>GitHub Releases have not been read successfully yet, so counts stay unknown rather than zero.</span></div>
+{{else if eq .State "stale"}}<div class="banner release-notice" id="release-state"><strong>⚠ Stale release data</strong><span>The last GitHub check at {{template "time" .Observed}} failed; showing data last read completely at {{template "time" .LastComplete}}.</span></div>
+{{else}}<p class="cov" id="release-state">Observed at {{template "time" .Observed}}.</p>
+{{end}}{{with .Recent}}<p class="cov" id="release-recent">Release outcomes for merged work. {{.Count}} {{if eq .Count 1}}release{{else}}releases{{end}} published in the last 7 days, up to {{template "time" .Until}}.</p>
+{{end}}<p class="cov" id="release-coverage">Releases: {{template "source" .Releases}} · Publication attempts: {{template "source" .Attempts}}{{if .HistoryStart.ISO}} · attempt history from {{template "time" .HistoryStart}}{{end}}{{if .Expired}} · {{.Expired}} attempts expired{{end}}{{if eq .Assignment "partial"}} · {{.Counts.Unassigned}} attempts not assigned to a version{{end}}{{if .Counts.Ignored}} · {{.Counts.Ignored}} skipped{{end}}</p>
+{{if .Measured}}<div class="stats release-stats" id="release-tiles">{{range .Stats}}{{template "release-stat" .}}{{end}}</div>
+<p class="cov">Release versions are counted separately from tasks. Recovered versions are published versions with a confirmed earlier failure. Showing {{len .Versions}} of {{.Counts.Versions}}.</p>
+{{end}}{{if .Versions}}<div class="release-list" id="release-list">
+<div class="release-head"><span class="label">Version</span><span class="label">Outcome</span><span class="label">Attempts</span><span class="label">Published</span><span class="label">Release</span></div>
+{{range .Versions}}{{template "release" .}}
+{{end}}</div>
+{{else}}<p class="empty">No release versions observed.</p>
+{{end}}{{if .Unassigned}}<details class="release release-unassigned" data-key="release-unassigned">
+<summary>Attempts not assigned to a version · {{len .Unassigned}} of {{.Counts.Unassigned}}</summary>
+<div class="detail">
+<p class="cov">These attempts lack a structured title or tag that names their version.</p>
+{{template "publications" .Unassigned}}
+</div>
+</details>
+{{end}}{{end}}</section>{{end}}
+{{define "release"}}<details class="release" data-key="{{.Key}}" data-tag="{{.Tag}}" data-state="{{.State}}">
+<summary><span class="release-name"><span class="release-toggle" aria-hidden="true"></span><strong class="mono">{{.Tag}}</strong>{{if .Prerelease}} <span class="cov">prerelease</span>{{end}}{{if .Draft}} <span class="cov">draft</span>{{end}}</span><span class="release-status"><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span>{{if .Recovered}} <span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span>{{end}}</span><span class="release-attempts mono">{{if not .AttemptsRead}}attempts <span class="unknown">unknown</span>{{else}}{{len .Attempts}} {{if eq (len .Attempts) 1}}attempt{{else}}attempts{{end}}{{if .FailedAttempts}} · <span class="is-failed">{{.FailedAttempts}} failed</span>{{end}}{{end}}</span><span class="release-published mono">{{if .Published.ISO}}{{template "time" .Published}}{{else if .ReleaseRead}}<span class="cov">not published</span>{{else}}publication <span class="unknown">unknown</span>{{end}}</span><span class="release-link mono">{{if .URL}}<a href="{{.URL}}">release page</a>{{else if .ReleaseRead}}<span class="cov">no release page</span>{{else}}release page <span class="unknown">unknown</span>{{end}}</span>{{template "release-facts" .Facts}}</summary>
+<div class="detail">
+<p class="cov">Latest activity {{template "time" .Latest}}</p>
+{{template "publications" .Attempts}}
+</div>
+</details>{{end}}
+{{define "release-facts"}}{{if .Escalation}}<span class="release-reason">Escalated: {{.Escalation}}</span>{{end}}<span class="release-facts">
+{{- if .PRsCollected}}<span class="release-fact" data-fact="pull-requests">{{len .PRs}} {{if eq (len .PRs) 1}}PR{{else}}PRs{{end}} merged{{range $i, $p := .PRs}}{{if $i}}, {{else}}: {{end}}{{if $p.URL}}<a href="{{$p.URL}}">#{{$p.Number}}</a>{{else}}#{{$p.Number}}{{end}}{{end}}</span>{{end}}
+{{- with .Milestone}}<span class="release-fact" data-fact="milestone">{{if .URL}}<a href="{{.URL}}" title="{{.Title}}">milestone {{.Number}}</a>{{else}}<span title="{{.Title}}">milestone {{.Number}}</span>{{end}}</span>{{end}}
+{{- if .PRsCollected}}<span class="release-fact" data-fact="first-merge">{{if .FromMerge}}{{.FromMerge}} from first merge{{else}}time from first merge <span class="unknown">unknown</span>{{end}}</span>{{end}}
+{{- if .Uncollected}}<span class="release-fact" data-fact="uncollected">{{range $i, $t := .Uncollected}}{{if $i}} · {{end}}{{$t}}{{end}} {{template "no-data-yet"}}</span>{{end -}}
+</span>{{end}}
+{{define "release-stat"}}<div class="stat" data-release-count="{{.Key}}"{{if not .NoData}} data-count="{{.Count}}"{{end}}><span class="label">{{.Label}}</span><span class="stat-value">{{.Count}}</span><span class="stat-sub">{{if .NoData}}{{template "no-data-yet"}}{{else if .DetailLabel}}{{.Detail}} {{.DetailLabel}}{{else}}{{.Note}}{{end}}</span></div>{{end}}
+{{define "source"}}<span class="coverage-{{.State}}">{{.State}}</span>{{if .Reason}} ({{.Reason}}){{end}}, checked {{template "time" .Checked}}, last complete {{template "time" .Complete}}{{end}}
+{{define "publications"}}<div class="table-wrap"><table class="table publications">
+<thead><tr><th class="label" scope="col">Workflow run</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Event</th><th class="label" scope="col">Title</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Started</th><th class="label" scope="col">Updated</th></tr></thead>
+<tbody>
+{{range .}}<tr class="publication" data-run="{{.RunID}}" data-attempt="{{.Attempt}}" data-outcome="{{.Outcome}}"><td class="mono">{{if .URL}}<a href="{{.URL}}">{{.RunID}}</a>{{else}}{{.RunID}}{{end}}</td><td class="mono num">{{.Attempt}}</td><td class="mono">{{if .Event}}{{.Event}}{{else}}<span class="unknown">unknown</span>{{end}}</td><td>{{.Title}}</td><td><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Outcome}}</span></td><td class="mono">{{template "time" .Started}}</td><td class="mono">{{template "time" .Updated}}</td></tr>
+{{else}}<tr><td colspan="7" class="muted">No publication attempt observed.</td></tr>
+{{end}}</tbody></table></div>{{end}}

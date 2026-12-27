@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/config"
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/git/gittest"
 	"dumb-factory/internal/store"
@@ -65,6 +66,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.assertLockHeld()
 		head := f.assertReady()
 		f.assertTelemetry(request[1], head)
+		assertClaudeLimits(t, f.dir, 15, `<span>5h 15%</span>`)
 		f.finishResumeSlots(owner, nil, []string{"developer #98", "developer #99"})
 		owner.stop(t)
 		f.assertStopped()
@@ -113,6 +115,11 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 			t.Fatalf("startup resumed the Draft without operator intent: %v", calls)
 		}
 
+		editCLIConfig(t, f.dir, func(cfg *config.Config) {
+			cfg.ProviderLimits = &config.ProviderLimitsConfig{Providers: []string{config.ProviderCodex}}
+		})
+		codexCalled := filepath.Join(f.dir, "codex-called")
+		testcmd.Install(t, filepath.Join(f.dir, "bin", "codex"), "touch", codexCalled)
 		writeCLIFile(t, f.dir, "hold-ready-response", "", 0o600)
 		foreground := f.start("foreground", "resume", "--pr", "116")
 		f.waitForFix()
@@ -146,6 +153,8 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		f.assertStopped()
 		head := f.assertReady()
 		f.assertTelemetry("", head)
+		assertClaudeLimits(t, f.dir, 15, `<span>5h 15%</span>`)
+		assertResumeCLIAbsent(t, codexCalled)
 		f.run(exitFailure, "disposition=refused")
 		f.assertReady()
 		f.assertStopped()

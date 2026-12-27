@@ -195,6 +195,8 @@ type taskView struct {
 	TaskLink     string
 	Target       string
 	Title        string
+	Stage        string
+	Providers    []string
 	Status       string
 	Glyph        string
 	Group        string
@@ -227,6 +229,8 @@ func newTask(c store.CycleOutcome) taskView {
 		TaskLink:     "task:" + c.CycleID,
 		Target:       cycleTarget(c),
 		Title:        c.Title,
+		Stage:        taskStage(c),
+		Providers:    taskProviders(c),
 		Status:       string(c.Status),
 		PRLabel:      prLabel(c),
 		Reason:       string(c.Reason),
@@ -311,6 +315,7 @@ type tasksView struct {
 	Waiting      []taskView
 	History      []taskView
 	Filters      []historyFilterView
+	PageSize     int
 }
 
 func newTasks(t store.TaskSummary, limit int) tasksView {
@@ -322,6 +327,7 @@ func newTasks(t store.TaskSummary, limit int) tasksView {
 		Unattributed: newDetailUsage(t.Unattributed),
 		History:      historyEntries(t.History, limit),
 		Filters:      historyFilters(),
+		PageSize:     historyPageSize,
 	}
 	for _, c := range t.Active {
 		v.Active = append(v.Active, newTask(c))

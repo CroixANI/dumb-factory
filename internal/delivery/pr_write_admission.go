@@ -50,7 +50,7 @@ func (p publishedPR) admit(s github.PRSnapshot, head string) error {
 	if !s.DraftKnown || s.IsDraft != p.draft {
 		return fmt.Errorf("%w: expected Draft status %t", errPRWriteBlocked, p.draft)
 	}
-	if !s.LabelsComplete || automationHeld(s) {
+	if !s.LabelsComplete || AutomationHeld(s) {
 		return fmt.Errorf("%w: labels incomplete or automation held", errPRWriteBlocked)
 	}
 	for _, name := range s.Labels {

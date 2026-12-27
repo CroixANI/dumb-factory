@@ -79,6 +79,35 @@ func TestListOpenPRsKeepsDraftAndMilestoneEvidence(t *testing.T) {
 	}
 }
 
+func TestListOpenPRsTellsMissingFieldsFromEmptyOnes(t *testing.T) {
+	const pr = `{"number":1,"head":{"ref":"x","repo":{"full_name":"Example-Org/Widget-App"}},"labels":[{"name":"archive"}]}`
+	cases := map[string]struct {
+		old, replacement string
+		headRepo         string
+		headRepoKnown    bool
+		labelsKnown      bool
+	}{
+		"complete":        {"", "", "Example-Org/Widget-App", true, true},
+		"deleted fork":    {`{"full_name":"Example-Org/Widget-App"}`, "null", "", true, true},
+		"no repository":   {`,"repo":{"full_name":"Example-Org/Widget-App"}`, "", "", false, true},
+		"nameless":        {`"full_name":"Example-Org/Widget-App"`, "", "", false, true},
+		"empty labels":    {`{"name":"archive"}`, "", "Example-Org/Widget-App", true, true},
+		"no labels":       {`,"labels":[{"name":"archive"}]`, "", "Example-Org/Widget-App", true, false},
+		"null labels":     {`[{"name":"archive"}]`, "null", "Example-Org/Widget-App", true, false},
+		"unreadable name": {`{"name":"archive"}`, `{"name":"archive"},null`, "Example-Org/Widget-App", true, false},
+	}
+	for name, tc := range cases {
+		gh, _ := installGH(t, func([]string) (string, error) { return "[" + strings.Replace(pr, tc.old, tc.replacement, 1) + "]", nil })
+		prs, err := gh.ListOpenPRs(context.Background(), "Example-Org", "Widget-App")
+		if err != nil || len(prs) != 1 {
+			t.Fatalf("%s: %+v, %v", name, prs, err)
+		}
+		if got := prs[0]; got.HeadRepo != tc.headRepo || got.HeadRepoKnown != tc.headRepoKnown || got.LabelsKnown != tc.labelsKnown {
+			t.Errorf("%s: pull request = %+v", name, got)
+		}
+	}
+}
+
 func TestGetIssue(t *testing.T) {
 	gh, calls := installGH(t, func([]string) (string, error) {
 		return `{"number":7,"title":"Do X","body":"b","state":"OPEN","labels":[],"milestone":{"title":"release/0.0.5"}}`, nil

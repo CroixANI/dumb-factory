@@ -289,7 +289,7 @@ func identifyPR(raw, fallbackRepo string) (prIdentity, bool) {
 	if repository == "" {
 		repository = normalizedRepo(fallbackRepo)
 	}
-	return prIdentity{key: repository + "#" + strconv.Itoa(number), repository: repository, number: number, url: url}, true
+	return prIdentity{key: repository + "#" + strconv.Itoa(number), repository: repository, number: number, url: trimmedPRURL(raw)}, true
 }
 
 func repositoryFromURL(head string) string {

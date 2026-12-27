@@ -36,6 +36,7 @@ type ServerOptions struct {
 
 type ProviderStatus struct {
 	Provider    string     `json:"provider"`
+	Groups      []string   `json:"groups,omitempty"`
 	Status      string     `json:"status"`
 	Reason      string     `json:"reason,omitempty"`
 	ReasonCode  string     `json:"reason_code,omitempty"`
@@ -63,6 +64,8 @@ type Status struct {
 	Releases    ReleaseStatus         `json:"releases"`
 	Telemetry   store.TelemetryHealth `json:"telemetry"`
 	Providers   []ProviderStatus      `json:"providers"`
+
+	ProviderLimits []store.ProviderLimits `json:"provider_limits"`
 }
 
 type liveState struct {
@@ -146,9 +149,9 @@ func (s *Server) render(version uint64) (*liveState, error) {
 		Snapshot:     s.snap,
 		Providers:    s.providers,
 		HistoryLimit: s.opts.HistoryLimit,
+		live:         true,
 	}
 	p := buildPage(in)
-	p.Live = true
 	p.InstanceID = s.instanceID
 	p.Version = version
 	p.RefreshMS = s.opts.RefreshInterval.Milliseconds()
@@ -164,12 +167,13 @@ func (s *Server) render(version uint64) (*liveState, error) {
 }
 
 func newStatus(in Input, instanceID string, version uint64) Status {
+	entries := providerEntries(in)
 	st := Status{
 		InstanceID: instanceID,
 		Repository: in.Repository,
 		Version:    version,
 		Slots:      in.Slots,
-		SlotCards:  store.ProjectSlots(in.Snapshot, in.Slots),
+		SlotCards:  store.ProjectSlots(withLivePauses(in.Snapshot, entries), in.Slots),
 		WaitingPRs: store.ProjectWaiting(in.Snapshot),
 		Active:     []store.RunSummary{},
 		Waiting:    []store.RunSummary{},
@@ -177,6 +181,8 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		Tasks:      statusTasks(store.TaskSummary{}, in.HistoryLimit),
 		Releases:   statusReleases(nil, in.HistoryLimit),
 		Providers:  []ProviderStatus{},
+
+		ProviderLimits: []store.ProviderLimits{},
 	}
 	if snap := in.Snapshot; snap != nil {
 		st.Tasks = statusTasks(snap.Tasks, in.HistoryLimit)
@@ -191,9 +197,10 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		st.Recent = append(st.Recent, recent...)
 		st.Aggregates = snap.Aggregates
 		st.Telemetry = snap.Health
+		st.ProviderLimits = store.CloneProviderLimits(snap.ProviderLimits)
 	}
 	st.UpdatedAt = timePtr(lastDataChange(in))
-	for _, e := range providerEntries(in) {
+	for _, e := range entries {
 		st.Providers = append(st.Providers, newProviderStatus(e))
 	}
 	return st

@@ -231,6 +231,8 @@ func releaseE2EResponse(args []string) (string, any) {
 		return "releases", []e2eJSON{}
 	case slices.Equal(args, []string{"api", "repos/o/r/actions/workflows/release.yml/runs?per_page=100&page=1"}):
 		return "publication-runs", e2eJSON{"total_count": 0, "workflow_runs": []e2eJSON{}}
+	case slices.Equal(args, []string{"api", "repos/o/r/milestones?state=all&per_page=100&page=1"}):
+		return "release-milestones", []e2eJSON{}
 	}
 	return "unexpected", nil
 }
@@ -337,6 +339,9 @@ func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {
 			t.Fatal(err)
 		}
 		return
+	}
+	if role == "reviewer" {
+		fmt.Println(claudeRateLimitEvent)
 	}
 	readResumeE2EJSON(t, resumeE2ERecordPath(dir), &call.Record)
 	appendResumeE2E(t, filepath.Join(dir, "harness-calls"), role+"\n")

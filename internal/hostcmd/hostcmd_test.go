@@ -1,20 +1,32 @@
 package hostcmd
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
 	"strings"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/testcmd"
 )
 
-const helperEnv = "HOSTCMD_TEST_HELPER"
+const (
+	helperEnv   = "HOSTCMD_TEST_HELPER"
+	finishedEnv = "HOSTCMD_TEST_FINISHED"
+	releaseEnv  = "HOSTCMD_TEST_RELEASE"
+	releasedEnv = "HOSTCMD_TEST_RELEASED"
+
+	holderLifetime = time.Minute
+)
 
 func TestMain(m *testing.M) {
+	testcmd.Dispatch(startHolder)
 	switch os.Getenv(helperEnv) {
 	case "":
 		os.Exit(m.Run())
@@ -40,8 +52,46 @@ func TestMain(m *testing.M) {
 		}
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "answer":
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		fmt.Print("answer to ", line)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		if err := os.WriteFile(os.Getenv(finishedEnv), nil, 0o600); err != nil {
+			os.Exit(4)
+		}
+		os.Exit(3)
+	case "holder":
+		holdUntilReleased(os.Getenv(releaseEnv), os.Getenv(releasedEnv))
+	case "flood":
+		for {
+			if _, err := fmt.Println(strings.Repeat("x", 1000)); err != nil {
+				os.Exit(3)
+			}
+		}
 	}
+	runLockHelper(os.Getenv(helperEnv))
 	os.Exit(5)
+}
+
+func startHolder(c testcmd.Command) int {
+	holder := exec.Command(c.Data[0])
+	holder.Env = append(os.Environ(), helperEnv+"=holder")
+	holder.Stderr = os.Stderr
+	testcmd.Must(detach(holder))
+	testcmd.Must(holder.Start())
+	fmt.Fprintln(os.Stderr, "boom")
+	fmt.Println("ready")
+	return 0
+}
+
+func holdUntilReleased(release, released string) {
+	for deadline := time.Now().Add(holderLifetime); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if testcmd.Exists(release) {
+			testcmd.Write(released, "")
+			os.Exit(0)
+		}
+	}
+	os.Exit(4)
 }
 
 func helperOpts(mode string, timeout time.Duration) Options {

@@ -86,7 +86,8 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 	controls := `<div class="seg" role="group" aria-label="Filter by status">` +
 		`<button class="btn" type="button" id="history-filter-all" data-filter="all" aria-pressed="true">All</button>` +
 		`<button class="btn" type="button" id="history-filter-succeeded" data-filter="succeeded" aria-pressed="false">Succeeded</button>` +
-		`<button class="btn" type="button" id="history-filter-failed" data-filter="failed" aria-pressed="false">Failed</button></div>`
+		`<button class="btn" type="button" id="history-filter-failed" data-filter="failed" aria-pressed="false">Failed</button>` +
+		`<button class="btn" type="button" id="history-filter-other" data-filter="other" aria-pressed="false">Other</button></div>`
 	groups := map[string]string{
 		"c-succeeded": "succeeded", "c-failed": "failed", "c-escalated": "other", "c-interrupted": "other", "c-unknown": "other",
 	}
@@ -104,7 +105,7 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 				t.Errorf("%s: %s is not in filter group %s: %s", mode, id, group, historyOpening(t, blocks[id]))
 			}
 		}
-		if !strings.Contains(history, `<p class="empty" id="history-empty" hidden>No tasks match this filter. Summary totals still count every task.</p>`) {
+		if !strings.Contains(history, `<p class="empty" id="history-empty" hidden>No tasks match this filter. The totals above still count every task.</p>`) {
 			t.Errorf("%s: filtered empty state missing", mode)
 		}
 		if got := taskOutcomes(t, page); got != "succeeded=1 failed=1 escalated=1 interrupted=1 waiting=0 running=0 unknown=1" {
@@ -117,10 +118,10 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 
 	script := pageAsset(t, "history.js")
 	for _, hook := range []string{
-		`var historyView={filter:"all",dir:""};`,
-		`var visible=historyView.filter==="all"||entries[i].getAttribute("data-group")===historyView.filter;`,
-		"entries[i].hidden=!visible;",
-		"if(empty){empty.hidden=shown>0;}",
+		`var historyView={tab:"tasks",filter:"all",dir:"",page:1};`,
+		`return historyView.filter==="all"||entry.getAttribute("data-group")===historyView.filter;`,
+		"entries[i].hidden=visible.indexOf(entries[i])<0;",
+		"if(empty){empty.hidden=matching.length>0;}",
 		`filters[j].setAttribute("aria-pressed",String(filters[j].getAttribute("data-filter")===historyView.filter));`,
 		`historyView.filter=control.getAttribute("data-filter");`,
 		`list.querySelectorAll("details[data-group]")`,
@@ -146,7 +147,7 @@ func TestHistoryGroupDecisions(t *testing.T) {
 		}
 	}
 	filters := historyFilters()
-	if len(filters) != 3 || filters[0].Key != historyAll || !filters[0].Pressed || filters[1].Pressed || filters[2].Pressed {
+	if len(filters) != 4 || filters[0].Key != historyAll || !filters[0].Pressed || filters[1].Pressed || filters[2].Pressed || filters[3].Pressed || filters[3].Key != historyOther {
 		t.Errorf("filters = %+v, want All selected by default", filters)
 	}
 	for _, f := range filters[1:] {
@@ -204,8 +205,8 @@ func TestHistorySortsByStartTime(t *testing.T) {
 		"entries.sort(compareHistory);", "list.appendChild(entries[i]);",
 		`sort.setAttribute("data-dir",historyView.dir);`,
 		`order.textContent=order.getAttribute("data-order-"+(historyView.dir||"none"));`,
-		`event.target.closest("[data-filter],[data-sort]")`,
-		`if(!control||!control.closest("#history")){return;}`,
+		`event.target.closest("[data-filter],[data-sort],[data-history-step]")`,
+		`if(!control||!control.closest("#history")||control.getAttribute("aria-disabled")==="true"){return;}`,
 		"applyHistory(document);",
 	} {
 		if !strings.Contains(script, hook) {
@@ -362,7 +363,7 @@ func TestHistoryOfflineReportOffersControls(t *testing.T) {
 		}
 	}
 	history := dashboardSection(t, page, "history")
-	for _, want := range []string{`data-filter="failed"`, `id="history-sort"`, `data-start-rank="4"`, "Showing 5 of 5 finished tasks"} {
+	for _, want := range []string{`data-filter="failed"`, `id="history-sort"`, `data-start-rank="4"`, "Latest 5 of 5 finished tasks"} {
 		if !strings.Contains(history, want) {
 			t.Errorf("offline history lacks %q", want)
 		}
@@ -389,21 +390,21 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 	blocks := taskBlocks(t, dashboardSection(t, page, "history"))
 	wants := map[string][]string{
 		"c-pr": {
-			`<span class="history-name"><span class="history-toggle" aria-hidden="true"></span><strong class="mono">#7</strong> <span class="text-2">Fix &lt;script&gt;`,
+			`<span class="history-name"><span class="history-toggle" aria-hidden="true"></span><a class="task-link" href="#task=c-pr" data-task-link="history:c-pr">#7<span class="sr-only"> task page</span></a></span> <span class="history-title text-2">Fix &lt;script&gt;`,
 			`<span class="history-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span> <span class="cov">(merged)</span></span>`,
 			`<span class="history-runs"><span class="runs">2 runs</span></span>`,
 			`<span class="history-pr mono"><a href="` + taskPR + `">PR #42</a></span>`,
-			`<span class="history-started mono"><time datetime="2026-12-18T10:30:00Z">`,
-			`<span class="history-cost mono num"><span class="complete">$0.2500</span> <span class="cov">1/1 measured</span></span>`,
+			`<span class="history-started mono"><time datetime="2026-12-18T10:30:00Z" title="2026-12-18 10:30:00 UTC" data-short>Dec 18, 2026, 10:30 UTC</time></span>`,
+			`<span class="history-cost mono num"><span class="complete" title="1/1 measured">$0.2500</span></span>`,
 		},
 		"c-url": {
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
-			`<a href="https://github.com/o/r/pull/9">https://github.com/o/r/pull/9</a>`,
+			`<a href="https://github.com/o/r/pull/9">PR #9</a>`,
 			`<span class="history-runs"><span class="cov">1 run</span></span>`,
 		},
 		"c-bare": {
 			`<span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span>`,
-			`<span class="history-pr mono"><span class="cov">no PR</span></span>`,
+			`<span class="history-pr mono history-absent"><span class="cov">no PR</span></span>`,
 		},
 	}
 	for id, list := range wants {
@@ -423,7 +424,7 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 		".history>details.task>summary{list-style:none;cursor:pointer}",
 		`.history>details.task[open]>summary .history-toggle::before{content:"▾"}`,
 		"@media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}",
-		".history-head>*,.history>details.task>summary>*{min-width:0;overflow-wrap:anywhere}",
+		".history-head>*,.history>details.task>summary>*,.history-facts>*{min-width:0;overflow-wrap:anywhere}",
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("factory-panel.css missing %q", rule)
@@ -434,12 +435,74 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 	}
 }
 
-func TestOpenTasksKeepCompactSummary(t *testing.T) {
+func TestOpenTasksShareHistoryRowsOutsideTheFilter(t *testing.T) {
 	running := cycleRun("r1", "cycle-open", 1, t0, store.StatusRunning)
 	running.Stage, running.Slot = store.StageCoding, 1
-	page := render(t, Input{Slots: 1, Snapshot: groupedSnapshot(t0.Add(time.Minute), []store.RunSummary{running})})
-	tasks := dashboardSection(t, page, "tasks")
-	if strings.Contains(tasks, "data-group=") || strings.Contains(tasks, "history-name") || !strings.Contains(tasks, `<summary><strong>#7</strong> <span class="status-running">running</span>`) {
-		t.Errorf("open tasks changed: %s", tasks)
+	for mode, page := range historyPages(t, groupedSnapshot(t0.Add(time.Minute), []store.RunSummary{running})) {
+		tasks := dashboardSection(t, page, "tasks")
+		for _, unwanted := range []string{"data-group=", "data-order=", `id="history-list"`, `id="history-sort"`, "data-filter"} {
+			if strings.Contains(tasks, unwanted) {
+				t.Errorf("%s: open tasks must stay outside the filter and sorting, found %q: %s", mode, unwanted, tasks)
+			}
+		}
+		requireAll(t, mode+" open tasks", tasks,
+			`<div class="history">`, `<div class="history-head history-head-open">`,
+			`<a class="task-link" href="#task=cycle-open" data-task-link="task:cycle-open">#7<span class="sr-only"> task page</span></a>`,
+			`<span class="chip is-running"><span aria-hidden="true">●</span>running</span>`,
+			`<span class="history-provider mono">claude</span>`,
+		)
 	}
+}
+
+func TestPRLabelsIgnoreTheCaseOfTheRepositoryName(t *testing.T) {
+	const url = "https://github.com/Octo-Org/Widget-App/pull/480"
+	run := cycleRun("r-1", "cycle-1", 1, slotAt(0), store.StatusSucceeded)
+	run.Repository, run.PRURL = "octo-org/widget-app", url
+	snap := groupedSnapshot(slotAt(60), []store.RunSummary{run})
+	cycle := snap.Tasks.History[0]
+	if len(cycle.PRs) != 1 || cycle.PRs[0].URL != url || cycle.PRs[0].Repository != "octo-org/widget-app" {
+		t.Fatalf("PRs = %+v, want the recorded address %q", cycle.PRs, url)
+	}
+	link := `<a href="` + url + `">PR #480</a>`
+	for mode, page := range historyPages(t, snap) {
+		requireAll(t, mode+" history row", taskSummary(t, taskBlocks(t, dashboardSection(t, page, "history"))["cycle-1"]), link)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-1"), link)
+		if strings.Contains(page, "octo-org/widget-app/pull/") {
+			t.Errorf("%s: the page changes the case of a pull request address", mode)
+		}
+	}
+	if got := prLabel(store.CycleOutcome{PRURL: "https://example.com/change/7"}); got != "https://example.com/change/7" {
+		t.Errorf("label of an address without a number = %q", got)
+	}
+}
+
+func TestHistoryRowsStateCoverageOnlyWhenIncomplete(t *testing.T) {
+	cost := func(id string, metric store.Metric[float64]) store.CycleOutcome {
+		c := historyCycle(id, store.TaskSucceeded, t0, t0.Add(time.Minute))
+		c.Usage.CostUSD = metric
+		return c
+	}
+	page := render(t, Input{Snapshot: historySnapshot(
+		cost("c-complete", store.Metric[float64]{Total: ptr(0.5), Measured: 4, Eligible: 4}),
+		cost("c-partial", store.Metric[float64]{Total: ptr(0.5), Measured: 2, Eligible: 4}),
+		cost("c-unknown", store.Metric[float64]{Eligible: 4}),
+	)})
+	blocks := taskBlocks(t, dashboardSection(t, page, "history"))
+	for id, want := range map[string]string{
+		"c-complete": `<span class="complete" title="4/4 measured">$0.5000</span>`,
+		"c-partial":  `<span class="partial">$0.5000</span> <span class="cov">partial, 2/4 measured</span>`,
+		"c-unknown":  `<span class="unknown">unknown</span> <span class="cov">0/4 measured</span>`,
+	} {
+		row, detail, _ := strings.Cut(blocks[id], "</summary>")
+		requireAll(t, id+" row", row, `<span class="history-cost mono num">`+want+`</span>`)
+		if id == "c-complete" {
+			requireAll(t, id+" detail", detail, `<span class="complete">$0.5000</span> <span class="cov">4/4 measured</span>`)
+		}
+	}
+}
+
+func TestShortTimesKeepTheFullTimeInTheTooltip(t *testing.T) {
+	requireAll(t, "localize.js", pageAsset(t, "localize.js"),
+		`if(t.hasAttribute("data-short")){`, "t.title=d.toLocaleString();", "t.textContent=shortText(d,new Date());",
+		`if(date.getFullYear()!==today.getFullYear()){parts.year="numeric";}`)
 }

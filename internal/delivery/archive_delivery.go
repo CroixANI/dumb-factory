@@ -115,7 +115,7 @@ func waitForArchiveMerge(ctx context.Context, repo string, pr github.ArchivePR, 
 
 func archiveRepairEligible(pr github.ArchivePR, snap github.PRSnapshot) bool {
 	if snap.State != "OPEN" || snap.IsMerged() || !snap.DraftKnown || snap.IsDraft ||
-		!snap.LabelsComplete || automationHeld(snap) {
+		!snap.LabelsComplete || AutomationHeld(snap) {
 		return false
 	}
 	labels, attributed := idleRepairLabels(snap.Labels)

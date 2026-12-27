@@ -35,6 +35,10 @@ func runCLICommand(c testcmd.Command) int {
 		return onceGitHub(c)
 	case "once-claude", "approval-claude":
 		return onceClaude(c)
+	case "codex-limits":
+		return codexLimitsServer(c)
+	case "claude-usage":
+		return claudeUsageProgram(c)
 	case "resume-gh":
 		return resumeGitHub(c)
 	case "resume-claude":
@@ -197,7 +201,7 @@ func onceClaude(c testcmd.Command) int {
 	} else {
 		switch os.Getenv("BATCH") {
 		case "quota":
-			fmt.Println(`{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1997440400,"rateLimitType":"five_hour"}}`)
+			fmt.Println(claudeRejectedLimitEvent)
 			fmt.Println(`{"type":"result","subtype":"success","is_error":true,"result":"You have hit your usage limit"}`)
 			return 1
 		case "canceled":
@@ -211,6 +215,7 @@ func onceClaude(c testcmd.Command) int {
 				return 1
 			}
 		case "merged":
+			fmt.Println(claudeRateLimitEvent)
 		default:
 			return 0
 		}

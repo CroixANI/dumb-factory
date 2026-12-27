@@ -178,7 +178,7 @@ func TestLegacySummaryHasNoIdentityFields(t *testing.T) {
 	if st := r.Steps[0]; st.OccurrenceID != "" || st.ExecutionID != "" {
 		t.Errorf("legacy step identity invented: %+v", st)
 	}
-	agg := Aggregate([]RunSummary{r})
+	agg := Aggregate([]RunSummary{r}, t0)
 	if agg.Runs.Total != 1 || agg.Usage.Steps != 1 {
 		t.Errorf("legacy aggregates = %+v", agg)
 	}
@@ -349,7 +349,7 @@ func TestAggregateUsesLatestRevisionPerRun(t *testing.T) {
 		"newer last":  {older, newer},
 		"newer first": {newer, older},
 	} {
-		agg := Aggregate(runs)
+		agg := Aggregate(runs, t0)
 		if agg.Runs.Total != 1 || agg.Runs.Succeeded != 1 || agg.Usage.Steps != 2 {
 			t.Errorf("%s: runs %+v steps %d", name, agg.Runs, agg.Usage.Steps)
 		}
@@ -359,7 +359,7 @@ func TestAggregateUsesLatestRevisionPerRun(t *testing.T) {
 		{RunID: "r2", Status: StatusRunning, StartedAt: t0},
 		{RunID: "r2", Status: StatusFailed, StartedAt: t0},
 	}
-	if agg := Aggregate(legacy); agg.Runs.Total != 1 || agg.Runs.Failed != 1 {
+	if agg := Aggregate(legacy, t0); agg.Runs.Total != 1 || agg.Runs.Failed != 1 {
 		t.Errorf("legacy duplicates without revision = %+v", agg.Runs)
 	}
 }

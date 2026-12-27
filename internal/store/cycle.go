@@ -350,12 +350,16 @@ func canonicalChanges(changes []string) []string {
 	return slices.Compact(out)
 }
 
-func canonicalPRURL(raw string) string {
+func trimmedPRURL(raw string) string {
 	u := strings.TrimSpace(raw)
 	if i := strings.IndexAny(u, "?#"); i >= 0 {
 		u = u[:i]
 	}
-	return strings.ToLower(strings.TrimRight(u, "/"))
+	return strings.TrimRight(u, "/")
+}
+
+func canonicalPRURL(raw string) string {
+	return strings.ToLower(trimmedPRURL(raw))
 }
 
 func normalizedRepo(repo string) string {

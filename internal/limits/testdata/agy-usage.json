@@ -1,0 +1,18 @@
+{
+  "status": "SUCCESS",
+  "account": {"email": "MARKER-ACCOUNT", "plan": "MARKER-PLAN"},
+  "command": {"name": "MARKER-COMMAND", "data": {"tier": "MARKER-TIER", "groups": [
+    {"name": "MARKER-GEMINI-GROUP", "description": "MARKER-DESCRIPTION", "buckets": [
+      {"id": "gemini-weekly", "name": "MARKER-BUCKET", "window": "weekly", "remaining_fraction": 0.75, "reset_time": "2026-12-29T11:00:00Z"},
+      {"id": "gemini-5h", "window": "5h", "remaining_fraction": 0.4, "reset_time": "2026-12-27T13:00:00+00:00"},
+      {"id": "gemini-daily", "window": "daily", "remaining_fraction": 0.1, "reset_time": "2026-12-28T00:00:00Z"}
+    ]},
+    {"name": "MARKER-THIRD-PARTY-GROUP", "buckets": [
+      {"id": "3p-weekly", "window": "weekly", "remaining_fraction": 0.5, "reset_time": "2026-12-30T11:00:00Z"},
+      {"id": "3p-5h", "window": "5h", "remaining_fraction": 1}
+    ]},
+    {"name": "MARKER-OTHER-GROUP", "buckets": [
+      {"id": "other-5h", "window": "5h", "remaining_fraction": 7, "reset_time": "2026-12-27T13:00:00Z"}
+    ]}
+  ]}}
+}

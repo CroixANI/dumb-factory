@@ -26,6 +26,7 @@ const (
 
 type ProviderAvailability struct {
 	Provider    string     `json:"provider"`
+	Groups      []string   `json:"groups,omitempty"`
 	Status      string     `json:"status"`
 	Reason      string     `json:"reason,omitempty"`
 	ReasonCode  string     `json:"reason_code,omitempty"`
@@ -165,7 +166,7 @@ func sameReleaseOutcomes(a, b *ReleaseOutcomes) bool {
 
 func withoutPollTimes(o ReleaseOutcomes) ReleaseOutcomes {
 	o.ObservedAt = time.Time{}
-	for _, c := range []*SourceCoverage{&o.Coverage.Releases, &o.Coverage.Attempts} {
+	for _, c := range []*SourceCoverage{&o.Coverage.Releases, &o.Coverage.Attempts, &o.Coverage.Milestones, &o.Coverage.PullRequests, &o.Coverage.Escalations} {
 		c.CheckedAt, c.CompleteAt = nil, nil
 	}
 	return o
@@ -175,6 +176,7 @@ func cloneAvailability(in []ProviderAvailability) []ProviderAvailability {
 	out := make([]ProviderAvailability, len(in))
 	for i, a := range in {
 		a.ObservedAt, a.NextAttempt, a.ResetAt = utcPtr(a.ObservedAt), utcPtr(a.NextAttempt), utcPtr(a.ResetAt)
+		a.Groups = slices.Clone(a.Groups)
 		a.Slots = append([]int{}, a.Slots...)
 		a.Cycles = append([]string{}, a.Cycles...)
 		out[i] = a

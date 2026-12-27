@@ -329,11 +329,11 @@ func TestResumeEligibilityFromFakeGH(t *testing.T) {
 func TestResumeEligibilityDoesNotChangeOrdinaryHolds(t *testing.T) {
 	for _, label := range []string{needsHumanReviewLabel, automationStoppedLabel} {
 		ev := github.PREligibilityEvidence{Labels: []string{strings.ToUpper(label)}}
-		if !automationHeld(ev) {
+		if !AutomationHeld(ev) {
 			t.Errorf("%s no longer holds automation", label)
 		}
 	}
-	if automationHeld(github.PREligibilityEvidence{Labels: []string{"agent:claude"}}) {
+	if AutomationHeld(github.PREligibilityEvidence{Labels: []string{"agent:claude"}}) {
 		t.Error("attribution label holds automation")
 	}
 }

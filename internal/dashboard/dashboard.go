@@ -18,7 +18,7 @@ const FileName = "dashboard.html"
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html factory-panel.css dashboard.css theme.js localize.js rail.js history.js usage.js task.js live.js
+//go:embed template.html now.html history.html usage.html factory-panel.css dashboard.css theme.js localize.js rail.js tabs.js history.js usage.js task.js pages.js live.js
 var pageFiles embed.FS
 
 //go:embed favicon.svg
@@ -26,7 +26,7 @@ var faviconSVG []byte
 
 var faviconURL = template.URL("data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(faviconSVG))
 
-var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "*.css", "*.js"))
+var pageTemplate = template.Must(template.ParseFS(pageFiles, "template.html", "now.html", "history.html", "usage.html", "*.css", "*.js"))
 
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 
@@ -36,6 +36,7 @@ type Input struct {
 	Snapshot     *store.Snapshot
 	Providers    []ProviderPause
 	HistoryLimit int
+	live         bool
 }
 
 func Render(w io.Writer, in Input) error {
@@ -57,8 +58,9 @@ func WriteFile(path string, in Input) error {
 }
 
 type timeView struct {
-	ISO  string
-	Text string
+	ISO   string
+	Text  string
+	Short string
 }
 
 func newTime(t time.Time) timeView {
@@ -66,7 +68,7 @@ func newTime(t time.Time) timeView {
 		return timeView{}
 	}
 	u := t.UTC()
-	return timeView{ISO: u.Format(time.RFC3339), Text: u.Format("2006-01-02 15:04:05 UTC")}
+	return timeView{ISO: u.Format(time.RFC3339), Text: u.Format("2006-01-02 15:04:05 UTC"), Short: u.Format("Jan 2, 2006, 15:04 UTC")}
 }
 
 func newTimePtr(t *time.Time) timeView {
@@ -77,6 +79,7 @@ func newTimePtr(t *time.Time) timeView {
 }
 
 type metricView struct {
+	Exact    string
 	Text     string
 	Coverage string
 	State    string
@@ -95,7 +98,7 @@ func costMetric(m store.Metric[float64]) metricView {
 func countMetric(m store.Metric[int64]) metricView {
 	v := coverage(m.Measured, m.Eligible)
 	if m.Total != nil {
-		v.Text = strconv.FormatInt(*m.Total, 10)
+		v.Text, v.Exact = compactCount(*m.Total), exactCount(*m.Total)
 	}
 	return v
 }
@@ -117,7 +120,6 @@ type usageView struct {
 	Key        string
 	KeyUnknown bool
 	Steps      int
-	StepsShare int
 	AvgTime    string
 	Cost       metricView
 	CostShare  int
@@ -164,10 +166,10 @@ type page struct {
 	AvgStep     statView
 	Outcomes    distributionView
 	Usage       []usageTab
+	UsagePeriod *periodView
+	Trend       trendView
 	TaskPages   []taskPageView
-	Paused      []pauseView
-	Recovered   []pauseView
-	Unknown     []pauseView
+	Now         nowView
 	UpdatedAt   timeView
 	Health      store.TelemetryHealth
 	Live        bool
@@ -185,7 +187,9 @@ func buildPage(in Input) page {
 	if limit <= 0 {
 		limit = DefaultHistoryLimit
 	}
+	entries := providerEntries(in)
 	p := page{
+		Live:        in.live,
 		Favicon:     faviconURL,
 		Repository:  in.Repository,
 		GeneratedAt: newTime(snap.GeneratedAt),
@@ -198,7 +202,9 @@ func buildPage(in Input) page {
 		Total:       newUsage("all steps", snap.Aggregates.Usage),
 		Health:      snap.Health,
 		Usage:       newUsageTabs(snap.Aggregates),
-		SlotCards:   newSlots(snap, in.Slots),
+		UsagePeriod: newPeriod(snap.Aggregates.Last7Days),
+		Trend:       newTrend(snap),
+		SlotCards:   newSlots(withLivePauses(snap, entries), in.Slots),
 		WaitingPRs:  newWaitingPRs(snap),
 		TaskPages:   newTaskPages(snap.Tasks, limit),
 	}
@@ -209,16 +215,9 @@ func buildPage(in Input) page {
 	}
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
-	for _, e := range providerEntries(in) {
-		switch {
-		case e.waiting():
-			p.Paused = append(p.Paused, newPause(e))
-		case e.Status == store.ProviderUnknown:
-			p.Unknown = append(p.Unknown, newPause(e))
-		default:
-			p.Recovered = append(p.Recovered, newPause(e))
-		}
-	}
+	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)
+	p.Now = newNow(snap, p.SlotCards, entries, in.live)
+	addTaskSlots(p.TaskPages, p.SlotCards)
 	return p
 }
 

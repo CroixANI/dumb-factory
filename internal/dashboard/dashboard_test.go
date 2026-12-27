@@ -65,7 +65,7 @@ func TestRenderEscapesUntrustedText(t *testing.T) {
 		}},
 		Health: store.TelemetryHealth{LastError: evil},
 	}
-	snap.Aggregates = store.Aggregate(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...))
+	snap.Aggregates = store.Aggregate(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...), snap.GeneratedAt)
 	snap.Tasks = store.SummarizeTasks(store.ReduceCycles(append(append([]store.RunSummary{}, snap.Active...), snap.Recent...), nil, t0), 0)
 	out := render(t, Input{
 		Repository: "o/r" + evil,
@@ -144,11 +144,32 @@ func slotArticle(t *testing.T, section string, slot int) string {
 	return card
 }
 
+func dashboardPage(t *testing.T, page, name string) string {
+	t.Helper()
+	start := indexOrFail(t, page, `<section class="page blocks" id="page-`+name+`" data-page="`+name+`"`)
+	depth := 0
+	for _, tag := range sectionTag.FindAllStringIndex(page[start:], -1) {
+		if page[start+tag[0]+1] != '/' {
+			depth++
+			continue
+		}
+		depth--
+		if depth == 0 {
+			return page[start : start+tag[1]]
+		}
+	}
+	t.Fatalf("unterminated page %s", name)
+	return ""
+}
+
+var sectionTag = regexp.MustCompile(`</?section\b[^>]*>`)
+
 func dashboardSection(t *testing.T, page, id string) string {
 	t.Helper()
-	_, after, ok := strings.Cut(page, `<section id="`+id+`">`)
-	section, _, closed := strings.Cut(after, "</section>")
-	if !ok || !closed {
+	_, after, ok := strings.Cut(page, `<section id="`+id+`"`)
+	_, body, opened := strings.Cut(after, ">")
+	section, _, closed := strings.Cut(body, "</section>")
+	if !ok || !opened || !closed {
 		t.Fatalf("missing section %s", id)
 	}
 	return section
@@ -220,12 +241,12 @@ func TestRenderShowsTimesAsObserved(t *testing.T) {
 		"Recovery is pending until reported",
 		"affected slots: 1, 2",
 	} {
-		if !strings.Contains(out, want) {
+		if !strings.Contains(limitRow(t, out, "claude", "")+between(t, out, `<footer`, "</footer>"), want) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if n := strings.Count(out, `class="pause"`); n != 1 {
-		t.Errorf("notices = %d, want 1", n)
+	if n := pausedRows(out); n != 1 {
+		t.Errorf("paused rows = %d, want 1", n)
 	}
 	if strings.Contains(strings.ToLower(out), "countdown") || strings.Contains(out, "setInterval") || strings.Contains(out, "Date.now") {
 		t.Errorf("offline page must not count down or imply live recovery")
@@ -234,7 +255,7 @@ func TestRenderShowsTimesAsObserved(t *testing.T) {
 
 func TestRenderRecoveredProviderIsNotPaused(t *testing.T) {
 	out := render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0}, Providers: []ProviderPause{{Provider: "codex", ObservedAt: t0}}})
-	if strings.Contains(out, `class="pause"`) || !strings.Contains(out, recoveredCodex) {
+	if pausedRows(out) != 0 || !strings.Contains(limitRow(t, out, "codex", ""), recoveredChip) {
 		t.Fatalf("recovered provider rendered wrongly")
 	}
 }
@@ -252,7 +273,7 @@ func TestRenderBoundsHistory(t *testing.T) {
 			t.Errorf("cycle-run-%03d shown = %v", i, has)
 		}
 	}
-	if !strings.Contains(history, "Showing 3 of 10 finished tasks") {
+	if !strings.Contains(history, "Latest 3 of 10 finished tasks") {
 		t.Errorf("history count missing")
 	}
 
@@ -291,13 +312,13 @@ func TestRenderExcludesTranscripts(t *testing.T) {
 
 func TestRenderMetricCoverage(t *testing.T) {
 	run := store.RunSummary{
-		RunID: "run-1", IssueNumber: 1, Status: store.StatusSucceeded,
+		RunID: "run-1", IssueNumber: 1, Status: store.StatusSucceeded, StartedAt: t0,
 		Steps: []store.Step{
 			{Provider: "claude", Role: "coder", CostUSD: ptr(0.0), InputTokens: ptr[int64](10), OutputTokens: ptr[int64](4)},
 			{Provider: "codex", Role: "reviewer", InputTokens: ptr[int64](5), OutputTokens: ptr[int64](1)},
 		},
 	}
-	snap := &store.Snapshot{GeneratedAt: t0, Recent: []store.RunSummary{run}, Aggregates: store.Aggregate([]store.RunSummary{run})}
+	snap := &store.Snapshot{GeneratedAt: t0, Recent: []store.RunSummary{run}, Aggregates: store.Aggregate([]store.RunSummary{run}, t0)}
 	p := buildPage(Input{Snapshot: snap})
 	if c := p.Total.Cost; c.Text != "$0.0000" || c.State != "partial" || c.Coverage != "1/2 measured" {
 		t.Errorf("total cost = %+v", c)
@@ -336,7 +357,7 @@ func TestRenderShowsActiveSlotsHistoryAndPRs(t *testing.T) {
 	done.DurationMS = 90_500
 	out := render(t, Input{Repository: "o/r", Slots: 3, Snapshot: groupedSnapshot(t0, []store.RunSummary{active, done})})
 	for _, want := range []string{
-		"o/r", "1 / 3", "1 of 3 busy.", "#42", "feat/issue-42", "agy", "editing files", "(turn 3)", "/logs/a.log",
+		"o/r", `<strong class="slots-busy">1 / 3</strong> <span class="cov">busy</span>`, "#42", "feat/issue-42", "agy", "editing files", "(turn 3)", "/logs/a.log",
 		"https://github.com/o/r/pull/43", "https://github.com/o/r/pull/50", "#1001", "1m31s",
 	} {
 		if !strings.Contains(out, want) {

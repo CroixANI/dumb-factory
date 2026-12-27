@@ -75,7 +75,7 @@ func sampleRuns() []RunSummary {
 }
 
 func TestAggregateKnownZeroPartialAndMissing(t *testing.T) {
-	agg := Aggregate(sampleRuns())
+	agg := Aggregate(sampleRuns(), t0)
 
 	want := RunCounts{Total: 5, Running: 1, Succeeded: 1, Failed: 1, Escalated: 1, Interrupted: 1}
 	if agg.Runs != want {
@@ -140,7 +140,7 @@ func TestAggregateUnknownValuesAndDuplicates(t *testing.T) {
 		}},
 		{RunID: "a", Status: StatusSucceeded, StartedAt: t0, Steps: []Step{{DurationMS: 5}, {DurationMS: 7}}},
 	}
-	agg := Aggregate(runs)
+	agg := Aggregate(runs, t0)
 	if agg.Runs.Total != 2 || agg.Runs.Succeeded != 1 || agg.Runs.Running != 0 || agg.Runs.Other != 1 {
 		t.Errorf("runs = %+v", agg.Runs)
 	}
@@ -161,7 +161,7 @@ func TestAggregateUnknownValuesAndDuplicates(t *testing.T) {
 }
 
 func TestAggregateEmpty(t *testing.T) {
-	agg := Aggregate(nil)
+	agg := Aggregate(nil, t0)
 	data := jsonString(t, agg)
 	for _, want := range []string{`"cost_usd":{"total":null,"measured":0,"eligible":0}`, `"by_day":[]`, `"by_model":[]`} {
 		if !strings.Contains(data, want) {
@@ -184,13 +184,13 @@ func TestAggregatesDistinguishZeroAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	before := Aggregate(runs[:2])
+	before := Aggregate(runs[:2], t0)
 
 	rec, err := s.Recover(t0.Add(48 * time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
-	after := Aggregate(rec.Runs)
+	after := Aggregate(rec.Runs, t0)
 	if got, want := jsonString(t, after), jsonString(t, before); got != want {
 		t.Errorf("aggregates after restart:\n%s\nwant\n%s", got, want)
 	}
@@ -213,5 +213,95 @@ func TestStepTimeSkipsZeroTimestamps(t *testing.T) {
 	st.StartedAt = &time.Time{}
 	if got := stepTime(&r, &st); got != t0 {
 		t.Errorf("got %v, want run start %v", got, t0)
+	}
+}
+
+func windowRuns() []RunSummary {
+	at := func(day, hour int) *time.Time { return ptr(time.Date(2026, 12, day, hour, 0, 0, 0, time.UTC)) }
+	step := func(finished *time.Time, provider, model string, cost *float64) Step {
+		return Step{Role: "coding", Provider: provider, Model: model, DurationMS: 1000, FinishedAt: finished, CostUSD: cost}
+	}
+	repeated := step(at(25, 9), "claude", "opus", ptr(2.0))
+	repeated.ExecutionID = "exec-1"
+	return []RunSummary{
+		{RunID: "old", Status: StatusSucceeded, StartedAt: *at(19, 23), Steps: []Step{
+			step(at(19, 23), "claude", "opus", ptr(64.0)),
+			step(at(20, 0), "codex", "gpt", nil),
+		}},
+		{RunID: "new", Revision: 1, Status: StatusRunning, StartedAt: *at(25, 8), Steps: []Step{
+			step(at(25, 9), "claude", "opus", ptr(32.0)),
+		}},
+		{RunID: "new", Revision: 2, Status: StatusSucceeded, StartedAt: *at(25, 8), Steps: []Step{
+			repeated,
+			repeated,
+			step(at(26, 23), "claude", "haiku", ptr(0.0)),
+			step(at(27, 0), "claude", "opus", ptr(128.0)),
+		}},
+	}
+}
+
+func TestAggregateCoversTheLastSevenUTCDays(t *testing.T) {
+	now := time.Date(2026, 12, 27, 1, 0, 0, 0, time.FixedZone("UTC+2", 2*60*60))
+	agg := Aggregate(windowRuns(), now)
+	w := agg.Last7Days
+	if w.From != "2026-12-20" || w.To != "2026-12-26" {
+		t.Fatalf("window = %s to %s", w.From, w.To)
+	}
+	claude := findKey(t, w.ByProvider, "claude")
+	if claude.Steps != 2 || claude.DurationMS != 2000 {
+		t.Errorf("claude = %+v", claude)
+	}
+	checkMetric(t, "claude cost", claude.CostUSD, ptr(2.0), 2, 2)
+	checkMetric(t, "codex cost", findKey(t, w.ByProvider, "codex").CostUSD, nil, 0, 1)
+	checkMetric(t, "role cost", findKey(t, w.ByRole, "coding").CostUSD, ptr(2.0), 2, 3)
+	var models []string
+	for _, m := range w.ByModel {
+		models = append(models, m.Provider+"/"+m.Model)
+	}
+	if got := strings.Join(models, " "); got != "claude/haiku claude/opus codex/gpt" {
+		t.Errorf("models = %q", got)
+	}
+
+	var days Usage
+	for _, d := range agg.ByDay {
+		if d.Day >= w.From && d.Day <= w.To {
+			days.merge(d.Usage)
+		}
+	}
+	var byProvider, byModel, byRole Usage
+	for _, k := range w.ByProvider {
+		byProvider.merge(k.Usage)
+	}
+	for _, m := range w.ByModel {
+		byModel.merge(m.Usage)
+	}
+	for _, k := range w.ByRole {
+		byRole.merge(k.Usage)
+	}
+	for name, total := range map[string]Usage{"provider": byProvider, "model": byModel, "role": byRole} {
+		if got, want := jsonString(t, total), jsonString(t, days); got != want {
+			t.Errorf("by %s = %s, want the by_day total %s", name, got, want)
+		}
+	}
+}
+
+func TestAggregateWeekWithoutWorkHasEmptyLists(t *testing.T) {
+	agg := Aggregate(windowRuns(), time.Date(2027, 1, 3, 0, 0, 0, 0, time.UTC))
+	want := `{"from":"2026-12-28","to":"2027-01-03","by_provider":[],"by_model":[],"by_role":[]}`
+	if got := jsonString(t, agg.Last7Days); got != want {
+		t.Errorf("window = %s, want %s", got, want)
+	}
+	if len(agg.ByProvider) != 2 {
+		t.Errorf("all-time providers = %+v", agg.ByProvider)
+	}
+}
+
+func TestAggregateWithoutTheCurrentTimeHasNoSevenDays(t *testing.T) {
+	agg := Aggregate([]RunSummary{{RunID: "undated", Status: StatusSucceeded, Steps: []Step{{Provider: "claude", Role: "coding"}}}}, time.Time{})
+	if agg.Last7Days != nil {
+		t.Errorf("window = %s, want none", jsonString(t, agg.Last7Days))
+	}
+	if findKey(t, agg.ByProvider, "claude").Steps != 1 {
+		t.Errorf("all-time providers = %+v", agg.ByProvider)
 	}
 }

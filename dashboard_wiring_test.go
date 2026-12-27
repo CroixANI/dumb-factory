@@ -391,3 +391,32 @@ func runHelperExpectExit(t *testing.T, args []string, want int) {
 		t.Errorf("config was created before argument validation: %v", statErr)
 	}
 }
+
+func TestDashboardShowsTheConfiguredRepositoryName(t *testing.T) {
+	env := startTeleEnvUI(t, t.TempDir(), 1, "127.0.0.1:0")
+	st := env.store()
+	var state store.FactoryState
+	waitFor(t, "state.json", func() bool {
+		s, err := st.ReadState()
+		state = s
+		return err == nil
+	})
+	if state.Repository != "o/r" {
+		t.Errorf("stored repository = %q, want the canonical name", state.Repository)
+	}
+	if got := liveStatus(t, state.DashboardAddr).Repository; got != "O/R" {
+		t.Errorf("API repository = %q, want the configured name", got)
+	}
+	_, live := get(t, "http://"+state.DashboardAddr+"/")
+	var offline string
+	waitFor(t, "dashboard.html", func() bool {
+		data, err := os.ReadFile(dashboard.Path(st.Dir()))
+		offline = string(data)
+		return err == nil
+	})
+	for mode, page := range map[string]string{"live": live, "offline": offline} {
+		if !strings.Contains(page, "<h1>O/R</h1>") {
+			t.Errorf("%s: the header lacks the configured name", mode)
+		}
+	}
+}

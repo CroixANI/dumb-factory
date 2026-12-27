@@ -8,6 +8,8 @@ import (
 
 const DayLayout = "2006-01-02"
 
+const usageWindowDays = 7
+
 type Metric[T int64 | float64] struct {
 	Total    *T  `json:"total"`
 	Measured int `json:"measured"`
@@ -165,6 +167,14 @@ type ModelUsage struct {
 	Usage    Usage  `json:"usage"`
 }
 
+type UsageWindow struct {
+	From       string       `json:"from"`
+	To         string       `json:"to"`
+	ByProvider []KeyUsage   `json:"by_provider"`
+	ByModel    []ModelUsage `json:"by_model"`
+	ByRole     []KeyUsage   `json:"by_role"`
+}
+
 type Aggregates struct {
 	Runs       RunCounts    `json:"runs"`
 	Usage      Usage        `json:"usage"`
@@ -172,9 +182,28 @@ type Aggregates struct {
 	ByProvider []KeyUsage   `json:"by_provider"`
 	ByModel    []ModelUsage `json:"by_model"`
 	ByRole     []KeyUsage   `json:"by_role"`
+	Last7Days  *UsageWindow `json:"last_7_days"`
 }
 
-func Aggregate(runs []RunSummary) Aggregates {
+type modelKey struct{ provider, model string }
+
+type breakdown struct {
+	providers map[string]*Usage
+	models    map[modelKey]*Usage
+	roles     map[string]*Usage
+}
+
+func newBreakdown() breakdown {
+	return breakdown{providers: map[string]*Usage{}, models: map[modelKey]*Usage{}, roles: map[string]*Usage{}}
+}
+
+func (b breakdown) add(st *Step) {
+	getUsage(b.providers, st.Provider).add(st)
+	getUsage(b.models, modelKey{st.Provider, st.Model}).add(st)
+	getUsage(b.roles, st.Role).add(st)
+}
+
+func Aggregate(runs []RunSummary, now time.Time) Aggregates {
 	last := make(map[string]int, len(runs))
 	for i := range runs {
 		if j, seen := last[runs[i].RunID]; seen && runs[j].Revision > runs[i].Revision {
@@ -182,11 +211,10 @@ func Aggregate(runs []RunSummary) Aggregates {
 		}
 		last[runs[i].RunID] = i
 	}
-	type modelKey struct{ provider, model string }
 	days := map[string]*DayUsage{}
-	providers := map[string]*Usage{}
-	models := map[modelKey]*Usage{}
-	roles := map[string]*Usage{}
+	all, recent := newBreakdown(), newBreakdown()
+	to := now.UTC().Format(DayLayout)
+	from := now.UTC().AddDate(0, 0, 1-usageWindowDays).Format(DayLayout)
 	day := func(t time.Time) *DayUsage {
 		k := t.UTC().Format(DayLayout)
 		d := days[k]
@@ -214,10 +242,12 @@ func Aggregate(runs []RunSummary) Aggregates {
 			}
 			executions[key] = true
 			agg.Usage.add(st)
-			day(stepTime(r, st)).Usage.add(st)
-			getUsage(providers, st.Provider).add(st)
-			getUsage(models, modelKey{st.Provider, st.Model}).add(st)
-			getUsage(roles, st.Role).add(st)
+			d := day(stepTime(r, st))
+			d.Usage.add(st)
+			all.add(st)
+			if d.Day >= from && d.Day <= to {
+				recent.add(st)
+			}
 		}
 	}
 
@@ -226,19 +256,19 @@ func Aggregate(runs []RunSummary) Aggregates {
 		agg.ByDay = append(agg.ByDay, *d)
 	}
 	sort.Slice(agg.ByDay, func(i, j int) bool { return agg.ByDay[i].Day < agg.ByDay[j].Day })
-	agg.ByProvider = keyUsages(providers)
-	agg.ByRole = keyUsages(roles)
-	agg.ByModel = make([]ModelUsage, 0, len(models))
-	for k, u := range models {
-		agg.ByModel = append(agg.ByModel, ModelUsage{Provider: k.provider, Model: k.model, Usage: *u})
+	agg.ByProvider = keyUsages(all.providers)
+	agg.ByModel = modelUsages(all.models)
+	agg.ByRole = keyUsages(all.roles)
+	if now.IsZero() {
+		return agg
 	}
-	sort.Slice(agg.ByModel, func(i, j int) bool {
-		a, b := agg.ByModel[i], agg.ByModel[j]
-		if a.Provider != b.Provider {
-			return a.Provider < b.Provider
-		}
-		return a.Model < b.Model
-	})
+	agg.Last7Days = &UsageWindow{
+		From:       from,
+		To:         to,
+		ByProvider: keyUsages(recent.providers),
+		ByModel:    modelUsages(recent.models),
+		ByRole:     keyUsages(recent.roles),
+	}
 	return agg
 }
 
@@ -268,5 +298,20 @@ func keyUsages(m map[string]*Usage) []KeyUsage {
 		out = append(out, KeyUsage{Key: k, Usage: *u})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out
+}
+
+func modelUsages(m map[modelKey]*Usage) []ModelUsage {
+	out := make([]ModelUsage, 0, len(m))
+	for k, u := range m {
+		out = append(out, ModelUsage{Provider: k.provider, Model: k.model, Usage: *u})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		if a.Provider != b.Provider {
+			return a.Provider < b.Provider
+		}
+		return a.Model < b.Model
+	})
 	return out
 }

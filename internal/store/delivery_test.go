@@ -247,7 +247,7 @@ func TestRetryAfterPreparationFailureKeepsCategoryWithoutUsage(t *testing.T) {
 	if len(got.Steps) != 0 || got.Summary != string(StatusFailed) {
 		t.Errorf("failed run invented work or kept raw text: %+v", got)
 	}
-	agg := Aggregate([]RunSummary{got})
+	agg := Aggregate([]RunSummary{got}, t0)
 	if agg.Usage.Steps != 0 || agg.Usage.InputTokens.Total != nil || agg.Usage.CostUSD.Total != nil {
 		t.Errorf("failed run usage = %+v", agg.Usage)
 	}

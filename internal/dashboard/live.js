@@ -103,7 +103,7 @@
     keepExpanded(next);
     applyHistory(next);
     applyUsage(next);
-    applyTask(next);
+    applyPage(next);
     localize(next);
     localize(changed);
     var rails=railStates(document.getElementById("view"));

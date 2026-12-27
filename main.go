@@ -9,7 +9,6 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/release"
 	"dumb-factory/internal/repoid"
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
@@ -169,7 +169,7 @@ func run() int {
 		logger.Warn("startup git worktree prune failed", "repo_root", repoRoot, "err", err)
 	}
 
-	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, configuredProviders(cfg), *uiFlag, time.Now, nil)
+	tele := startTelemetry(logger, store.StateRoot, owner, repo, slots, cfg.RoleProviders(), *uiFlag, time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
 	if tele == nil && *uiFlag != "" {
 		logger.Warn("--ui ignored: telemetry is unavailable, so there is nothing to serve", "ui", *uiFlag)
@@ -293,6 +293,9 @@ func run() int {
 		idle = append(idle, func(ctx context.Context) factory.IdleResult { return releaseIdleResult(rel.Reconcile(ctx)) })
 	}
 	p.OnIdle = factory.CombineIdle(idle...)
+	if !*onceFlag {
+		defer tele.collectLimits(ctx, cfg, repoRoot, runner.SystemClock{})()
+	}
 	res = p.Run(ctx)
 	if res.Report == nil {
 		logger.Info("shutting down")
@@ -371,15 +374,6 @@ func logOnceReport(logger *slog.Logger, r *factory.Report) {
 
 const telemetryCloseTimeout = 10 * time.Second
 
-func configuredProviders(cfg *config.Config) []string {
-	providers := []string{cfg.Coder.ResolvedCoder().Provider}
-	if cfg.Reviewer.Enabled() {
-		providers = append(providers, cfg.Reviewer.ResolvedReviewer().Provider)
-	}
-	slices.Sort(providers)
-	return slices.Compact(providers)
-}
-
 func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner, repo string, slots int, providers []string, uiAddr string, now func() time.Time, newTicker func(time.Duration) store.Ticker) *telemetry {
 	root, err := stateRoot()
 	if err != nil {
@@ -402,14 +396,14 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 	if len(rec.Interrupted) > 0 {
 		logger.Info("recovered interrupted runs from a previous process", "count", len(rec.Interrupted), "runs", rec.Interrupted)
 	}
-	repository := strings.ToLower(owner) + "/" + strings.ToLower(repo)
-	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), repository, slots)
+	displayName := owner + "/" + repo
+	dash := newDashboardFeed(logger, dashboard.Path(st.Dir()), displayName, slots)
 	boundAddr := ""
 	if uiAddr != "" {
-		boundAddr = dash.listen(uiAddr, repository, slots)
+		boundAddr = dash.listen(uiAddr, displayName, slots)
 	}
 	w, err := store.NewWriter(st, rec, store.WriterOptions{
-		Repository:    repository,
+		Repository:    strings.ToLower(displayName),
 		Slots:         slots,
 		Providers:     providers,
 		DashboardAddr: boundAddr,

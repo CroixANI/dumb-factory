@@ -113,7 +113,7 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 	}
 	wantPage := []string{
 		"No active runs.",
-		"0 / " + itoa(state.Slots),
+		`<strong class="slots-busy">0 / ` + itoa(state.Slots) + `</strong> <span class="cov">busy</span>`,
 		itoa(counts[store.StatusSucceeded]) + " succeeded · " + itoa(counts[store.StatusFailed]) + " failed · " +
 			itoa(counts[store.StatusEscalated]) + " escalated · " + itoa(counts[store.StatusInterrupted]) + " interrupted",
 	}
@@ -130,7 +130,7 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 	if err != nil || skipped != 0 {
 		t.Fatalf("provider events = %+v, skipped %d, %v", events, skipped, err)
 	}
-	pauseNotice := `<div class="pause" data-provider="claude" data-status="paused" data-reason="quota"`
+	pauseNotice := `limit-paused" data-provider="claude" data-status="paused" data-reason="quota"`
 	if paused {
 		if len(events) != 1 || events[0].Kind != "paused" || events[0].Provider != "claude" ||
 			!strings.Contains(string(page), pauseNotice) {

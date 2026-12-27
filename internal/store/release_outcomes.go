@@ -2,6 +2,7 @@ package store
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -15,6 +16,7 @@ const (
 const (
 	ReleaseStatePublished  = "published"
 	ReleaseStateFailed     = "failed"
+	ReleaseStateEscalated  = "escalated"
 	ReleaseStateInProgress = "in_progress"
 	ReleaseStateUnknown    = "unknown"
 )
@@ -29,16 +31,29 @@ const (
 var releaseTagSyntax = regexp.MustCompile(`^release/[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$`)
 
 type ReleaseCounts struct {
-	Versions       int `json:"versions"`
-	Published      int `json:"published"`
-	Failed         int `json:"failed"`
-	InProgress     int `json:"in_progress"`
-	Unknown        int `json:"unknown"`
-	Recovered      int `json:"recovered"`
-	Attempts       int `json:"attempts"`
-	FailedAttempts int `json:"failed_attempts"`
-	Unassigned     int `json:"unassigned"`
-	Ignored        int `json:"ignored"`
+	Versions       int  `json:"versions"`
+	Published      int  `json:"published"`
+	Failed         int  `json:"failed"`
+	Escalated      *int `json:"escalated"`
+	InProgress     int  `json:"in_progress"`
+	Unknown        int  `json:"unknown"`
+	Recovered      int  `json:"recovered"`
+	Attempts       int  `json:"attempts"`
+	FailedAttempts int  `json:"failed_attempts"`
+	Unassigned     int  `json:"unassigned"`
+	Ignored        int  `json:"ignored"`
+}
+
+type ReleaseMilestone struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+	URL    string `json:"url"`
+}
+
+type ReleasePullRequest struct {
+	Number   int       `json:"number"`
+	URL      string    `json:"url"`
+	MergedAt time.Time `json:"merged_at"`
 }
 
 type ReleaseVersion struct {
@@ -49,6 +64,10 @@ type ReleaseVersion struct {
 	FailedAttempts int                  `json:"failed_attempts"`
 	Attempts       []PublicationAttempt `json:"attempts"`
 	LatestAt       time.Time            `json:"latest_at"`
+
+	Milestone        *ReleaseMilestone    `json:"milestone"`
+	PullRequests     []ReleasePullRequest `json:"pull_requests"`
+	EscalationReason string               `json:"escalation_reason,omitempty"`
 }
 
 type ReleaseOutcomes struct {
@@ -71,11 +90,7 @@ func ReleaseTagOf(a PublicationAttempt) (string, bool) {
 		if !structured {
 			return "", false
 		}
-		fields := strings.Fields(title)
-		if len(fields) == 0 || !strings.HasPrefix(title, fields[0]) {
-			return "", false
-		}
-		return validReleaseTag(fields[0])
+		return leadingReleaseTag(title)
 	case "push":
 		tag, ok := validReleaseTag(a.HeadBranch)
 		if !ok || (structured && title != tag) {
@@ -106,6 +121,9 @@ func ReconcileReleases(o ReleaseObservation) ReleaseOutcomes {
 		Assignment: CoverageComplete,
 		Versions:   []ReleaseVersion{},
 		Unassigned: []PublicationAttempt{},
+	}
+	if o.Coverage.Escalations.CompleteAt != nil {
+		out.Counts.Escalated = new(int)
 	}
 	byTag := map[string]*ReleaseVersion{}
 	version := func(tag string) *ReleaseVersion {
@@ -141,9 +159,19 @@ func ReconcileReleases(o ReleaseObservation) ReleaseOutcomes {
 		out.Assignment = CoveragePartial
 	}
 	conclusive := lookupConclusive(o.Coverage)
+	o.Milestones, _, _ = normalizeMilestones(o.Milestones)
+	o.Escalations, _ = normalizeEscalations(o.Escalations)
+	milestoneOf, escalationsOf := milestonesByTag(o.Milestones), o.escalationsByTag()
+	for tag := range escalationsOf {
+		version(tag)
+	}
 	for _, v := range byTag {
+		if m, ok := milestoneOf[v.Tag]; ok {
+			v.Milestone = &ReleaseMilestone{Number: m.Number, Title: m.Title, URL: m.URL}
+			v.PullRequests = m.PullRequests
+		}
 		sortReleaseAttempts(v.Attempts)
-		settleVersion(v, conclusive)
+		settleVersion(v, escalationsOf[v.Tag], conclusive)
 		out.Versions = append(out.Versions, *v)
 		out.Counts.add(*v)
 	}
@@ -170,6 +198,10 @@ func (c *ReleaseCounts) add(v ReleaseVersion) {
 		c.Published++
 	case ReleaseStateFailed:
 		c.Failed++
+	case ReleaseStateEscalated:
+		if c.Escalated != nil {
+			*c.Escalated++
+		}
 	case ReleaseStateInProgress:
 		c.InProgress++
 	default:
@@ -245,7 +277,7 @@ func laterAttempt(a, b PublicationAttempt) bool {
 	return attemptKeyLess(b.Key(), a.Key())
 }
 
-func settleVersion(v *ReleaseVersion, conclusive bool) {
+func settleVersion(v *ReleaseVersion, escalations []ReleaseEscalation, conclusive bool) {
 	var latest *PublicationAttempt
 	for i := range v.Attempts {
 		a := v.Attempts[i]
@@ -260,15 +292,21 @@ func settleVersion(v *ReleaseVersion, conclusive bool) {
 	if v.Release != nil {
 		v.LatestAt = laterTime(v.LatestAt, v.Release.CreatedAt)
 	}
+	lasting := slices.DeleteFunc(slices.Clone(escalations), func(e ReleaseEscalation) bool { return e.endedBy(latest) })
 	switch {
 	case publishedRelease(v.Release):
 		v.State = ReleaseStatePublished
 		v.LatestAt = laterTime(v.LatestAt, *v.Release.PublishedAt)
 		v.Recovered = failedBefore(v.Attempts, *v.Release.PublishedAt)
+	case latest != nil && !latest.Completed():
+		v.State = ReleaseStateInProgress
+	case len(lasting) > 0:
+		v.State, v.EscalationReason = ReleaseStateEscalated, lasting[0].description()
+		for _, e := range lasting {
+			v.LatestAt = laterTime(v.LatestAt, e.At)
+		}
 	case latest == nil:
 		v.State = ReleaseStateUnknown
-	case !latest.Completed():
-		v.State = ReleaseStateInProgress
 	case failedAttempt(*latest) && conclusive:
 		v.State = ReleaseStateFailed
 	default:

@@ -31,6 +31,8 @@ type fakeBackend struct {
 	failReleases error
 	reviews      []ReviewObservation
 	failReviews  error
+	limits       [][]ProviderLimits
+	failLimits   error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -125,6 +127,16 @@ func (f *fakeBackend) WriteReviews(o ReviewObservation) error {
 		return f.failReviews
 	}
 	f.reviews = append(f.reviews, o)
+	return nil
+}
+
+func (f *fakeBackend) WriteLimits(limits []ProviderLimits) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failLimits != nil {
+		return f.failLimits
+	}
+	f.limits = append(f.limits, limits)
 	return nil
 }
 
@@ -662,7 +674,7 @@ func TestWriterRestartWithoutDoubleCounting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := Aggregate(rec2.Runs).Usage.Steps; n != 2 {
+	if n := Aggregate(rec2.Runs, t0).Usage.Steps; n != 2 {
 		t.Errorf("steps after second restart = %d", n)
 	}
 }
@@ -1219,5 +1231,48 @@ func TestSlotTransitionSnapshotsPreserveLegacySlotAndHistory(t *testing.T) {
 	}
 	if len(active) != 1 || active[0].Slot != 2 || active[0].CurrentSlot() != 1 || active[0].RunID != r.RunID {
 		t.Fatalf("repair snapshot = %+v", active)
+	}
+}
+
+func TestWriterMovesTheSevenDaysAfterMidnight(t *testing.T) {
+	clock := &fakeClock{now: time.Date(2026, 12, 18, 23, 59, 0, 0, time.UTC)}
+	w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{Now: clock.Now})
+	r, err := w.Begin(RunSummary{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Status = StatusSucceeded
+	r.Steps = []Step{{Provider: "claude", Role: "coding"}}
+	w.Update(r, nil)
+	before := waitFor(t, w, "finished run", func(s *Snapshot) bool { return len(s.Recent) == 1 })
+	days := jsonString(t, before.Aggregates.Last7Days)
+
+	clock.Advance(2 * time.Minute)
+	w.RecordReviews(ReviewObservation{})
+	after := waitFor(t, w, "next day", func(s *Snapshot) bool { return s.Aggregates.Last7Days.To == "2026-12-19" })
+	if after.Aggregates.Last7Days.From != "2026-12-13" || findKey(t, after.Aggregates.Last7Days.ByProvider, "claude").Steps != 1 {
+		t.Errorf("window = %+v", after.Aggregates.Last7Days)
+	}
+	if !after.UpdatedAt.Equal(before.UpdatedAt) {
+		t.Errorf("a new day moved the last data change from %v to %v", before.UpdatedAt, after.UpdatedAt)
+	}
+	if got := jsonString(t, before.Aggregates.Last7Days); got != days {
+		t.Errorf("published window changed to %s, want %s", got, days)
+	}
+
+	clock.Advance(6 * 24 * time.Hour)
+	w.RecordReviews(ReviewObservation{})
+	quiet := waitFor(t, w, "quiet week", func(s *Snapshot) bool { return s.Aggregates.Last7Days.To == "2026-12-25" })
+	if got := quiet.Aggregates.Last7Days; len(got.ByProvider) != 0 || got.ByProvider == nil {
+		t.Errorf("window without work = %+v", got)
+	}
+}
+
+func TestWriterWithoutTheCurrentTimeHasNoSevenDays(t *testing.T) {
+	w, _ := newFakeWriter(t, newFakeBackend(), WriterOptions{Now: func() time.Time { return time.Time{} }})
+	w.RecordProvider(ProviderEvent{Provider: "claude"})
+	s := waitFor(t, w, "second publish", func(s *Snapshot) bool { return len(s.Providers) == 1 })
+	if s.Aggregates.Last7Days != nil {
+		t.Errorf("window = %+v, want none", s.Aggregates.Last7Days)
 	}
 }

@@ -176,7 +176,8 @@ func mapsEqual(a, b map[string]string) bool {
 func TestShellUsesOneTemplatePerBlock(t *testing.T) {
 	for _, name := range []string{
 		"header", "mode", "connection", "blocks", "footer",
-		"snapshot", "providers", "slots", "waiting", "summary", "open-tasks", "history", "releases", "usage",
+		"snapshot", "sections", "now-page", "history-page", "usage-page", "task-pages",
+		"distribution", "history", "releases", "attention", "slots", "waiting", "limits", "today", "summary", "open-tasks", "task-usage", "usage",
 	} {
 		if pageTemplate.Lookup(name) == nil {
 			t.Errorf("missing block template %q", name)
@@ -189,13 +190,14 @@ func TestShellBlockOrder(t *testing.T) {
 	pages := shellPages(t, "o/r", shellSnapshot(), pauses)
 	for mode, page := range pages {
 		order := []string{
-			`<header class="fp-header">`, `<main id="view" class="blocks">`, `id="snapshot"`,
-			`<section id="providers">`, `<section id="active">`, `<section id="waiting">`, `<section id="summary">`,
-			`<section id="tasks">`, `<section id="history">`, `<section id="releases"`, `<section id="usage">`,
-			`<footer class="fp-footer" id="footer">`, "</main>",
+			`<header class="fp-header">`, `<nav class="seg sections" id="sections"`, "</header>", `<main id="view" class="blocks">`,
+			`id="page-now"`, `<section id="attention"`, `<section id="active"`, `<section id="waiting"`, `<section id="limits"`, `<section id="today"`,
+			`id="page-history"`, `id="task-counts"`, `aria-label="History view"`, `<section id="tasks">`, `<section id="history">`, `<section id="releases"`,
+			`id="page-usage"`, `<section id="trend">`, `<section id="usage">`, `<section id="summary">`, `<section id="task-usage">`,
+			`<section id="task-view"`, `<footer class="fp-footer" id="footer">`, `id="snapshot"`, "</main>",
 		}
 		if mode == "live" {
-			order = slices.Insert(order, 1, `<div class="banner" id="connection"`)
+			order = slices.Insert(order, 3, `<div class="banner" id="connection"`)
 		}
 		last := -1
 		for _, marker := range order {
@@ -208,16 +210,16 @@ func TestShellBlockOrder(t *testing.T) {
 			}
 			last = i
 		}
-		if n := strings.Count(dashboardSection(t, page, "providers"), `class="pause"`); n != 1 {
-			t.Errorf("%s: pause notices = %d, want 1", mode, n)
+		if n := pausedRows(dashboardSection(t, page, "limits")); n != 1 {
+			t.Errorf("%s: paused rows = %d, want 1", mode, n)
 		}
 	}
-	for _, id := range []string{"summary", "tasks", "history", "usage"} {
+	for _, id := range []string{"today", "summary", "tasks", "history", "task-usage", "usage"} {
 		if dashboardSection(t, pages["offline"], id) != dashboardSection(t, pages["live"], id) {
 			t.Errorf("block %s differs between live and offline views", id)
 		}
 	}
-	if between(t, pages["offline"], `<footer class="fp-footer" id="footer">`, "</footer>") != between(t, pages["live"], `<footer class="fp-footer" id="footer">`, "</footer>") {
+	if sharedFooter(t, pages["offline"]) != sharedFooter(t, pages["live"]) {
 		t.Error("footer differs between live and offline views")
 	}
 }

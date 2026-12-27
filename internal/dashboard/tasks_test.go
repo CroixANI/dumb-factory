@@ -59,7 +59,7 @@ func TestTaskHistoryShowsManyRetriesAlongsideOtherTasks(t *testing.T) {
 		if len(blocks) != 50 {
 			t.Fatalf("%s: history rows = %d, want 50", name, len(blocks))
 		}
-		if !strings.Contains(history, "Showing 50 of 50 finished tasks") {
+		if !strings.Contains(history, "Latest 50 of 50 finished tasks") {
 			t.Errorf("%s: history count missing", name)
 		}
 		retry := blocks["cycle-retry"]
@@ -90,7 +90,7 @@ func TestTaskHistoryShowsManyRetriesAlongsideOtherTasks(t *testing.T) {
 	if len(st.Tasks.History) != 50 || len(st.Recent) != 50 || st.Aggregates.Runs.Total != 100 {
 		t.Errorf("status history = %d tasks, %d recent runs, %d runs", len(st.Tasks.History), len(st.Recent), st.Aggregates.Runs.Total)
 	}
-	if !strings.Contains(countCard(t, pages["offline"], "task-total"), `<span class="stat-value">50</span>`) || !strings.Contains(countCard(t, pages["offline"], "run-counts"), `<span class="stat-value">100</span>`) {
+	if !strings.Contains(countCard(t, pages["offline"], "task-counts"), `<strong>50</strong> tasks`) || !strings.Contains(countCard(t, pages["offline"], "run-counts"), `<span class="stat-value">100</span>`) {
 		t.Errorf("cards do not show 50 tasks and 100 physical runs")
 	}
 }
@@ -117,13 +117,12 @@ func TestTaskSectionsMatchBetweenOfflineAndLive(t *testing.T) {
 			t.Errorf("section %s differs between offline and live views", id)
 		}
 	}
-	for _, id := range []string{"task-total", "task-counts"} {
-		if countCard(t, offline, id) != countCard(t, live, id) {
-			t.Errorf("%s differs: offline %q live %q", id, countCard(t, offline, id), countCard(t, live, id))
-		}
+	counts := countCard(t, offline, "task-counts")
+	if counts != countCard(t, live, "task-counts") {
+		t.Errorf("task distribution differs: offline %q live %q", counts, countCard(t, live, "task-counts"))
 	}
-	if !strings.Contains(countCard(t, offline, "task-total"), `<span class="stat-value">4</span><span class="stat-sub">2 finished · 2 open</span>`) {
-		t.Errorf("task total = %q", countCard(t, offline, "task-total"))
+	if !strings.Contains(counts, `<p class="distribution-total" id="task-total" data-finished="2" data-open="2"><strong>4</strong> tasks · 2 finished · 2 open</p>`) {
+		t.Errorf("task total = %q", counts)
 	}
 	if got := taskOutcomes(t, offline); got != "succeeded=0 failed=1 escalated=1 interrupted=0 waiting=1 running=1" {
 		t.Errorf("task outcomes = %q", got)
@@ -321,7 +320,7 @@ func TestTaskSectionsShowEmptyStates(t *testing.T) {
 			t.Errorf("%s: open tasks empty state missing", name)
 		}
 		history := dashboardSection(t, out, "history")
-		if !strings.Contains(history, "No finished tasks.") || !strings.Contains(history, "Showing 0 of 0 finished tasks") {
+		if !strings.Contains(history, "No finished tasks.") || !strings.Contains(history, "Latest 0 of 0 finished tasks") {
 			t.Errorf("%s: history empty state missing", name)
 		}
 		if strings.Contains(out, `<details class="task"`) {

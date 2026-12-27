@@ -89,7 +89,7 @@ func (p *PreparedResume) mergeMonitor(result ResumeResult, logger *slog.Logger, 
 		},
 		report: func(ctx context.Context, snap github.PRSnapshot, _ string, reason escalationReason) bool {
 			labels, eligible := readyRepairLabels(snap)
-			if !eligible || !snap.Conflicting() || automationHeld(snap) || !p.matchesMergeSource(snap) {
+			if !eligible || !snap.Conflicting() || AutomationHeld(snap) || !p.matchesMergeSource(snap) {
 				return false
 			}
 			pr := publishedPR{repo: d.cfg.Repo, url: b.url, branch: b.branch, recoveredLabels: labels}

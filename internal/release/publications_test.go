@@ -57,7 +57,9 @@ func installPublicationGH(t *testing.T) *fakeGH {
 	dir := t.TempDir()
 	testcmd.Install(t, filepath.Join(dir, "gh"), "publications")
 	t.Setenv("PATH", dir)
-	return &fakeGH{t: t, dir: dir}
+	gh := &fakeGH{t: t, dir: dir}
+	gh.respond(milestonesPage1, []any{})
+	return gh
 }
 
 func (f *fakeGH) file(path string) string { return filepath.Join(f.dir, responseKey(path)) }
@@ -96,6 +98,8 @@ const (
 	releasesPage1 = "repos/o/r/releases?per_page=100&page=1"
 	releasesPage2 = "repos/o/r/releases?per_page=100&page=2"
 	runsPage1     = "repos/o/r/actions/workflows/release.yml/runs?per_page=100&page=1"
+
+	milestonesPage1 = "repos/o/r/milestones?state=all&per_page=100&page=1"
 )
 
 func attemptPath(run, attempt int) string {
@@ -229,7 +233,7 @@ func TestPublicationCollectorCachesPaginatedMetadataAndRetentionGaps(t *testing.
 	if obs.Repository != "o/r" {
 		t.Errorf("repository = %q", obs.Repository)
 	}
-	if got := gh.calls(); len(got) != 5 {
+	if got := gh.calls(); len(got) != 6 {
 		t.Errorf("first refresh calls = %q", got)
 	}
 
@@ -310,8 +314,13 @@ func TestPublicationCollectorBacksOffOnRateLimits(t *testing.T) {
 		t.Errorf("rate-limited refresh continued with %q", got)
 	}
 	obs := observedAt(t, cache, clock.Now())
-	if obs.Coverage.Attempts.Reason != store.CoverageReasonRateLimited || obs.Coverage.Releases.Reason != store.CoverageReasonRateLimited {
-		t.Errorf("coverage = %+v", obs.Coverage)
+	for name, c := range map[string]store.SourceCoverage{
+		"releases": obs.Coverage.Releases, "attempts": obs.Coverage.Attempts,
+		"milestones": obs.Coverage.Milestones, "pull requests": obs.Coverage.PullRequests,
+	} {
+		if c.State != store.CoverageUnavailable || c.Reason != store.CoverageReasonRateLimited {
+			t.Errorf("%s coverage = %+v", name, c)
+		}
 	}
 	if want := clock.Now().Add(20 * time.Minute); !c.NextRefresh().Equal(want) {
 		t.Errorf("first backoff = %s, want %s", c.NextRefresh(), want)
@@ -400,9 +409,12 @@ func TestPublicationCollectorStopsAttemptFetchesOnFailure(t *testing.T) {
 		t.Errorf("observation = %+v", obs)
 	}
 	for _, call := range gh.calls() {
-		if strings.HasSuffix(call, attemptPath(11, 2)) {
-			t.Error("kept fetching after a rate limit")
+		if strings.HasSuffix(call, attemptPath(11, 2)) || strings.Contains(call, "milestone") {
+			t.Errorf("kept fetching after a rate limit: %s", call)
 		}
+	}
+	if c := obs.Coverage.Milestones; c.State != store.CoverageUnavailable || c.Reason != store.CoverageReasonRateLimited {
+		t.Errorf("milestone coverage = %+v", c)
 	}
 	if want := clock.Now().Add(20 * time.Minute); !c.NextRefresh().Equal(want) {
 		t.Errorf("next refresh = %s, want %s", c.NextRefresh(), want)
@@ -450,6 +462,18 @@ func (b *blockingSource) ListWorkflowRuns(context.Context, string, string, strin
 
 func (b *blockingSource) GetWorkflowRunAttempt(context.Context, string, string, int64, int) (github.WorkflowRunAttempt, error) {
 	return github.WorkflowRunAttempt{}, errors.New("unexpected attempt fetch")
+}
+
+func (b *blockingSource) ListReleaseMilestones(context.Context, string, string) ([]github.ReleaseMilestone, error) {
+	return nil, nil
+}
+
+func (b *blockingSource) ListMergedMilestonePullRequests(context.Context, string, string, int, int) ([]github.MergedPullRequest, error) {
+	return nil, errors.New("unexpected pull request fetch")
+}
+
+func (b *blockingSource) ListOpenPRs(context.Context, string, string) ([]github.PullRequest, error) {
+	return nil, errors.New("unexpected open pull request listing")
 }
 
 func TestPublicationCollectorCoalescesConcurrentRefreshes(t *testing.T) {
