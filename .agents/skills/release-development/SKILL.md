@@ -9,11 +9,19 @@ Use this skill interactively for `CroixANI/dumb-factory` when the maintainer exp
 
 **Fresh invocation.** Complete phases 1–3, present the audit and stop for the scope decision. The audit allows read-only inspection, safe Git synchronization and local checks. Obtain separate permission for project edits and remote writes, and explicit execution permission before installing a binary, running paid agents, starting, stopping or restarting the factory, or requesting a PR resume. Treat `resume --pr <number>` as an execution request that can trigger local and GitHub writes even when a factory is already running.
 
-**Continuation.** Use the [execution guide](references/execution.md) for the phase the maintainer authorizes. Refresh the relevant evidence and reuse approvals within their stated scope. A scope decision or merge notification alone grants neither execution nor write permission.
+**Continuation.** Use the [execution guide](references/execution.md) for the phase the maintainer authorizes. Refresh the relevant evidence and reuse approvals within their stated scope. A scope decision covers the plan PRs and, after their merge with the factory stopped, the milestone, issues and labels of that scope. It grants no permission to run anything. A merge notification alone grants no new permission.
 
 ## Who does what
 
 The factory implements releases. This session prepares the work, watches it and verifies the result.
+
+1. The maintainer starts this skill in a new session.
+2. The session names the next release and explains in plain words what it will contain, why and how.
+3. If the roadmap or the specifications need changes, the session puts them in separate PRs and the maintainer merges them.
+4. The session checks whether the factory is stopped and otherwise asks the maintainer to stop it.
+5. The session creates the milestone, the Feature and the Tasks, assigns all of them to the milestone, sets the labels and verifies the result.
+6. The maintainer starts the factory. The factory works through the Tasks. The maintainer brings questions back to this session.
+7. When the Tasks are done, the session follows the archive and the release to the end and verifies both.
 
 | Who | Work |
 | --- | --- |
@@ -22,7 +30,8 @@ The factory implements releases. This session prepares the work, watches it and 
 | Maintainer | Scope decisions, merging every PR, starting and stopping the factory |
 
 - Do not implement a planned Task in this session and do not offer it as an alternative. Work outside the factory is an exception that the maintainer requests, for example for a gap found during a release.
-- Ask the maintainer to stop the factory before creating issues. Hand over the start command after the issue graph is verified.
+- Hand over the start command only after the issue graph is verified.
+- Creating the milestone and assigning issues to it is the session's work. Check early whether the session can write milestones. If a credential is missing, request it through the private secret prompt of the host application when there is one. Never ask for it in the chat. Hand the commands to the maintainer only when no permitted access exists, and say what is missing.
 - Record agreed but deferred work in the roadmap or in the design of the change. After publication, remind the maintainer of it and discuss it before planning the next release.
 
 Keep changes on dedicated branches and PRs. Never merge a PR, enable auto-merge, use `--admin`, force-push or bypass branch protection. Preserve local changes and active worktrees. Keep secrets out of commands, tool output and reports.
@@ -71,7 +80,7 @@ Record failures and coverage by package. Check staged changes with `git diff --c
 
 ## 3. Report and decide scope
 
-Return a concise Russian report with these sections.
+Return a concise Russian report. Start with the release number, what it will contain, why and how, in plain words. Then add these sections.
 
 1. **Status.** Latest publication and tag, main and reviewed SHA, merged work awaiting assignment, planned scope, installed and running binary, service state, PRs, issues, milestones, OpenSpec, local checks and CI. Link evidence and mark unavailable checks explicitly.
 2. **Findings by severity.** Use stable IDs such as `P1-01`. P0 blocks release, P1 is high, P2 medium and P3 low. Include source, evidence, trigger, impact, fix, regression test, candidate release and effort S/M/L. Distinguish confirmed defects from hypotheses and note verified previous fixes.

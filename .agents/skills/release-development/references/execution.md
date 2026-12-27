@@ -11,14 +11,14 @@ Confirm which project edits, GitHub writes and execution actions the maintainer 
 - Run strict OpenSpec validation and the required checks before publishing a documentation PR. If the agreed change is already complete on main, verify it and skip redundant work.
 - After human merge, fast-forward main safely and verify the actual change files and tasks on `origin/main`. Do not plan GitHub work from an unmerged draft.
 
-## 5. Create the release graph only with explicit permission
+## 5. Create the release graph for the approved scope
 
 1. Confirm the approved release version, specifications on main and absence of another open release milestone. An unfinished previous release takes precedence. Check active factory processes and the configured issue filter **before** creating any issue.
 2. Keep tasks undiscoverable until the whole graph is verified and execution is authorized. With an active `issue_label: "agent:ready"` filter, omit that label initially and check template defaults. Without a reliable gate, arrange an authorized idle stop before creating tasks. Never interrupt active workers. If the factory is already stopped, keep it stopped through planning.
 3. Create or reuse one `release/X.Y.Z` milestone and a parent `type:feature` issue following the live templates. Include the OpenSpec change path, goals, scope and acceptance criteria.
 4. Create atomic `type:task` issues in dependency order. Include the same milestone, Parent Feature, goal, context, scope, acceptance criteria, tests, mandatory checks and an OpenSpec Reference pointing to the exact change, requirements, design and task IDs. Write each actual dependency as a standalone `Blocked by #NNN` line using the real issue number. Leave the dependencies section empty for independent tasks.
 5. Update the Feature's Child Tasks checklist with real links such as `- [ ] #123 Implement the parser`. Read back labels, milestone assignments and both directions of parent linkage. Check for missing tasks, cycles, self-dependencies and conflicting edits. Provide a task table, dependency graph, likely parallel waves and readiness state.
-6. Apply `agent:ready` to the verified Tasks when safe. With a stopped factory this is part of creating the approved graph and needs no separate approval. Leave the Feature and maintainer acceptance tasks without the label. If applying it can trigger a running factory, wait for execution permission and complete phase 6 preflight first. An incomplete graph must never become runnable.
+6. Apply `agent:ready` to the verified Tasks when safe. With a stopped factory this is part of creating the approved graph and needs no separate approval. Leave the Feature and maintainer acceptance tasks without the label. Editing the title or body of a labeled Task invalidates its approval, so remove and apply the label again after an edit. If applying it can trigger a running factory, wait for execution permission and complete phase 6 preflight first. An incomplete graph must never become runnable.
 
 ## 6. Run and monitor only with explicit execution permission
 
