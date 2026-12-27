@@ -46,7 +46,7 @@ Now SHALL start with a needs-attention block when at least one slot waits for a 
 - **THEN** the block is not rendered
 
 ### Requirement: Provider limits
-Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. A row SHALL show the used percentages of the five-hour and weekly windows, a bar for the five-hour window with a mark for its elapsed time, the reset time and the observation time.
+Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. A row SHALL show the used percentages of the five-hour and weekly windows that its reading contains, a bar with a mark for the elapsed time of the five-hour window, or of the weekly window when the reading has no five-hour window, the reset time and the observation time. A row without a reading of a known window SHALL show both windows.
 
 #### Scenario: Separate model groups
 - **WHEN** one provider reports quotas for two model groups
@@ -303,6 +303,10 @@ The page SHALL draw a value that the factory does not collect yet, and a release
 #### Scenario: Measured zero
 - **WHEN** a provider reports a window that is 0% used
 - **THEN** the page shows 0% without the label
+
+#### Scenario: Window missing from a reading
+- **WHEN** a provider's reading contains only a weekly window
+- **THEN** its row draws no five-hour window, also not as 0% with `no data yet`
 
 #### Scenario: Measured metrics stay strict
 - **WHEN** no step reports a cost

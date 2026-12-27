@@ -51,7 +51,7 @@ A failed or malformed read SHALL keep the last reading with its original observa
 - **THEN** its row keeps the last reading or `no data yet`, and Claude is still read on time
 
 ### Requirement: Measured and unknown windows
-The factory SHALL convert every source to a used percentage from 0 to 100. A window that a source does not report SHALL be unknown. Windows SHALL be identified by their length, and a window that is neither five hours nor one week long SHALL be ignored. A share slightly above 1 in a Claude run SHALL be shown as 100%. An event with a share above 2 SHALL be ignored.
+The factory SHALL convert every source to a used percentage from 0 to 100. A window that a source does not report SHALL be unknown. The stored reading and the status API leave it out, and the page does not draw it. Windows SHALL be identified by their length, and a window that is neither five hours nor one week long SHALL be ignored. A share slightly above 1 in a Claude run SHALL be shown as 100%. An event with a share above 2 SHALL be ignored.
 
 #### Scenario: Remaining share
 - **WHEN** Antigravity reports a remaining share of 0.25
@@ -75,11 +75,33 @@ The factory SHALL convert every source to a used percentage from 0 to 100. A win
 
 #### Scenario: Only a weekly Codex window
 - **WHEN** Codex reports a primary window of one week and no secondary window
-- **THEN** the weekly window shows its share and the five-hour window is unknown
+- **THEN** the five-hour window is unknown and the row shows only the weekly window with its share
 
 #### Scenario: Other window length
 - **WHEN** Codex reports a primary window of 15 minutes
 - **THEN** it is not shown as the five-hour window
+
+### Requirement: Reported windows on the page
+A row with a reading SHALL show only the windows that the reading contains, the five-hour window before the weekly one, and SHALL NOT mention a window that the reading lacks. Its bar SHALL show the five-hour window when the reading contains it and otherwise the weekly window. Stale marks, pace, projections, needs attention and pause facts SHALL apply to a row with one window as to a row with two. The rule changes only the page.
+
+#### Scenario: Weekly-only row
+- **WHEN** a reading contains only a weekly window that is 7% used
+- **THEN** the row shows `wk 7%`, and its bar shows the weekly window with its elapsed mark and names it in its accessible label
+
+#### Scenario: Stale weekly-only row
+- **WHEN** a reading with only a weekly window is 45 minutes old
+- **THEN** the row has the stale mark and the bar of the weekly window without an elapsed mark
+
+### Requirement: Unknown windows on the page
+A contained window with an unknown used share SHALL stay visible as 0% with `no data yet`. A row without a reading, or with a reading without a known window, SHALL show both windows as 0% with one `no data yet` and an empty five-hour bar.
+
+#### Scenario: Reported window with an unknown share
+- **WHEN** a reading contains a five-hour window with a reset time and no used share, and a measured weekly window
+- **THEN** the row shows the five-hour window as 0% with `no data yet` beside the weekly share, and the bar stays on the five-hour window with `no data yet`
+
+#### Scenario: Provider without a reading
+- **WHEN** a configured provider was never read
+- **THEN** its row shows both windows as 0% with `no data yet` and an empty five-hour bar
 
 ### Requirement: Separate quotas of one provider
 The factory SHALL keep one entry for each model group with its own quota and one entry for a shared quota. A newer reading of a provider SHALL replace all of its entries. A reading older than the stored one SHALL be ignored, unless the stored time lies in the future. Then the older reading SHALL replace it.

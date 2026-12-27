@@ -70,6 +70,10 @@ The answers have this shape, shortened and with invented values. The `usage_repo
 
 The Claude stream reports a fraction, its usage command a percentage. Each adapter converts its own unit and has a test for it.
 
+### A row shows the reported windows
+
+Some accounts have only a weekly window: a Codex account reported one window of 10080 minutes and no second one. A fixed pair would show `no data yet` and an empty five-hour bar for ever. A row with a reading therefore draws only the windows in it, and the bar takes the first of them. A row without a reading keeps both, because the factory does not know yet which windows exist. The page decides this at render time, so the adapters, the stored readings and the API do not change. A source that omits a window only once hides it until the next reading.
+
 ### Ten minutes
 
 Ten minutes is 3.3% of a five-hour window. In 54 local Claude runs the used share of that window grew by a median of 7.7 points in ten minutes, and by 20.8 at most. That is precise enough for a display that controls nothing. Every read starts a process, and the Claude usage service limits its own request rate. Five minutes is the lowest accepted value.

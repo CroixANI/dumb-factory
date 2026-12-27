@@ -570,7 +570,7 @@ func TestCodexProcessEndsWithTheRead(t *testing.T) {
 func TestCodexLimitsStayPrivateOnTheWayToThePage(t *testing.T) {
 	for name, tc := range map[string]struct{ answer, want string }{
 		"both windows":  {fixture(t, "codex-both.json"), `<span>5h 0%</span> · <span class="limit-strong">wk 34%</span></span>`},
-		"only weekly":   {fixture(t, "codex-weekly.json"), `<span>5h 0%</span> <span class="no-data-yet">no data yet</span> · <span class="limit-strong">wk 12%</span></span>`},
+		"only weekly":   {fixture(t, "codex-weekly.json"), `<span class="mono limit-used"><span class="limit-strong">wk 12%</span></span>`},
 		"failed answer": {`{"id":2,"error":{"code":-32603,"message":"MARKER-FAILURE"}}`, `<span>5h 0%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span>`},
 	} {
 		t.Run(name, func(t *testing.T) {

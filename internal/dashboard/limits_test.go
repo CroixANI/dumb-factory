@@ -70,13 +70,18 @@ func TestLimitRowShowsBothWindowsAndTheBar(t *testing.T) {
 }
 
 func TestLimitRowsWithoutCollectedData(t *testing.T) {
-	snap := limitsSnapshot()
+	used := 50.0
+	snap := limitsSnapshot(
+		store.ProviderLimits{Provider: "empty", ObservedAt: t0},
+		store.ProviderLimits{Provider: "other", ObservedAt: t0, Windows: []store.LimitWindow{{Kind: "1h", UsedPercent: &used}}},
+	)
 	snap.Availability = []store.ProviderAvailability{available("claude"), {Provider: "codex", Status: store.ProviderUnknown}}
 	for mode, page := range shellPages(t, "o/r", snap, nil) {
-		for _, provider := range []string{"claude", "codex"} {
+		for _, provider := range []string{"claude", "codex", "empty", "other"} {
 			row := limitRow(t, page, provider, "")
 			requireAll(t, mode+" uncollected limits", row, `<li class="limit" `,
 				`<span>5h 0%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span></span>`,
+				`aria-label="`+provider+` 5-hour window"`,
 				`aria-valuenow="0" aria-valuetext="no data yet"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="0%" height="5"/></svg>`)
 			if strings.Count(row, "no data yet") != 2 || strings.Contains(row, "limit-tick") || strings.Contains(row, "resets") || strings.Contains(row, "read at") {
 				t.Errorf("%s: uncollected limits invent values or repeat the label: %s", mode, row)
@@ -88,24 +93,108 @@ func TestLimitRowsWithoutCollectedData(t *testing.T) {
 	}
 }
 
-func TestLimitRowLabelsOnlyTheMissingWindow(t *testing.T) {
+const limitUsed = `<span class="mono limit-used">`
+
+func requireWeeklyOnly(t *testing.T, stage, row string) {
+	t.Helper()
+	if strings.Contains(row, "5h") || strings.Contains(row, "5-hour") {
+		t.Errorf("%s: a window that the reading lacks is mentioned: %s", stage, row)
+	}
+}
+
+func TestLimitRowShowsOnlyTheReportedWindows(t *testing.T) {
 	reset := t0.Add(time.Hour)
 	unmeasured := store.LimitWindow{Kind: store.LimitWindow5h, DurationSeconds: store.LimitWindow5hSeconds, ResetsAt: &reset}
 	week := limitWindow(store.LimitWindowWeekly, 0, t0.Add(72*time.Hour))
 	hours := limitWindow(store.LimitWindow5h, 0, reset)
-	page := render(t, Input{Snapshot: limitsSnapshot(
+	snap := limitsSnapshot(
 		store.ProviderLimits{Provider: "a", ObservedAt: t0, Windows: []store.LimitWindow{unmeasured, week}},
 		store.ProviderLimits{Provider: "b", ObservedAt: t0, Windows: []store.LimitWindow{hours}},
-		store.ProviderLimits{Provider: "c", ObservedAt: t0, Windows: []store.LimitWindow{hours, week}},
-	)})
-	first := limitRow(t, page, "a", "")
-	requireAll(t, "null five-hour percentage", first, `<span>5h 0%</span> <span class="no-data-yet">no data yet</span> · <span>wk 0%</span></span>`, `aria-valuetext="no data yet"`)
-	if strings.Contains(first, "limit-tick") || strings.Contains(first, "0% used") {
-		t.Errorf("a null percentage reads as measured: %s", first)
+		store.ProviderLimits{Provider: "c", ObservedAt: t0, Windows: []store.LimitWindow{week, hours}},
+	)
+	for mode, page := range shellPages(t, "o/r", snap, nil) {
+		first := limitRow(t, page, "a", "")
+		requireAll(t, mode+" null five-hour percentage", first, limitUsed+`<span>5h 0%</span> <span class="no-data-yet">no data yet</span> · <span>wk 0%</span></span>`,
+			`aria-label="a 5-hour window"`, `aria-valuetext="no data yet"`, "5h resets <time", "wk resets <time")
+		if strings.Contains(first, "limit-tick") || strings.Contains(first, "0% used") {
+			t.Errorf("%s: a null percentage reads as measured: %s", mode, first)
+		}
+		hoursOnly := limitRow(t, page, "b", "")
+		requireAll(t, mode+" five-hour window only", hoursOnly, limitUsed+`<span>5h 0%</span></span></div>`,
+			`aria-label="b 5-hour window"`, `aria-valuetext="0% used, 80% of the window elapsed"`, `<p class="limit-note">5h resets <time`)
+		if strings.Contains(hoursOnly, "wk ") || strings.Contains(hoursOnly, "weekly") || strings.Contains(hoursOnly, "no data yet") {
+			t.Errorf("%s: a window that the reading lacks is mentioned: %s", mode, hoursOnly)
+		}
+		both := limitRow(t, page, "c", "")
+		requireAll(t, mode+" both windows", both, limitUsed+`<span>5h 0%</span> · <span>wk 0%</span></span>`, `aria-label="c 5-hour window"`)
+		if strings.Contains(both, "no data yet") {
+			t.Errorf("%s: a measured zero carries the label: %s", mode, both)
+		}
 	}
-	requireAll(t, "missing weekly window", limitRow(t, page, "b", ""), `<span>5h 0%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span></span>`, `aria-valuetext="0% used, 80% of the window elapsed"`)
-	if row := limitRow(t, page, "c", ""); strings.Contains(row, "no data yet") {
-		t.Errorf("a measured zero carries the label: %s", row)
+}
+
+func TestLimitRowWithOnlyAWeeklyWindow(t *testing.T) {
+	snap := limitsSnapshot(store.ProviderLimits{Provider: "codex", ObservedAt: t0, Windows: []store.LimitWindow{limitWindow(store.LimitWindowWeekly, 7, t0.Add(72*time.Hour))}})
+	for mode, page := range shellPages(t, "o/r", snap, nil) {
+		row := limitRow(t, page, "codex", "")
+		requireAll(t, mode+" weekly only", row, `<li class="limit" `,
+			`<strong class="mono limit-name">codex</strong>`+limitUsed+`<span>wk 7%</span></span></div>`,
+			`<svg class="limit-bar" role="meter" aria-label="codex weekly window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="7" aria-valuetext="7% used, 57% of the window elapsed">`,
+			`<rect class="limit-fill" y="3" width="7%" height="5"/><rect class="limit-tick" x="57.14%" width="2" height="11"/>`,
+			`<p class="limit-note">wk resets <time datetime="2026-12-21T10:30:00Z"`, `read at <time datetime="2026-12-18T10:30:00Z"`)
+		requireWeeklyOnly(t, mode, row)
+		if strings.Contains(row, "no data yet") || strings.Contains(page, `id="attention"`) {
+			t.Errorf("%s: a weekly window on pace looks missing or urgent: %s", mode, row)
+		}
+	}
+}
+
+func TestWeeklyOnlyRowAheadOfPaceOrFull(t *testing.T) {
+	week := func(provider string, used float64) store.ProviderLimits {
+		return store.ProviderLimits{Provider: provider, ObservedAt: t0, Windows: []store.LimitWindow{limitWindow(store.LimitWindowWeekly, used, t0.Add(100*time.Hour))}}
+	}
+	for mode, page := range shellPages(t, "o/r", limitsSnapshot(week("ahead", 60), week("full", 100)), nil) {
+		ahead, full := limitRow(t, page, "ahead", ""), limitRow(t, page, "full", "")
+		projection := `limit ~<time datetime="2026-12-20T07:50:00Z" title="2026-12-20 07:50:00 UTC" data-clock="2026-12-18T10:30:00Z">2026-12-20 07:50 UTC</time> at this pace`
+		requireAll(t, mode+" ahead", ahead, `<li class="limit limit-alert" `, limitUsed+`<span class="limit-strong">wk 60%</span></span></div>`,
+			`aria-label="ahead weekly window"`, `aria-valuenow="60"`, "wk "+projection)
+		requireAll(t, mode+" full", full, `<li class="limit limit-alert" `, limitUsed+`<span class="limit-strong">wk 100%</span></span></div>`,
+			`aria-label="full weekly window"`, `<rect class="limit-fill" y="3" width="100%" height="5"/>`)
+		requireWeeklyOnly(t, mode, ahead)
+		requireWeeklyOnly(t, mode, full)
+		attention := dashboardSection(t, page, "attention")
+		requireAll(t, mode+" attention", attention, `<span class="mono">ahead</span> wk at 60% · <span class="attention-time">`+projection)
+		if strings.Count(attention, "<li ") != 1 || strings.Contains(attention, "5h") {
+			t.Errorf("%s: want one weekly line: %s", mode, attention)
+		}
+	}
+}
+
+func TestWeeklyOnlyRowWithoutAPercentage(t *testing.T) {
+	reset := t0.Add(72 * time.Hour)
+	snap := limitsSnapshot(store.ProviderLimits{Provider: "codex", ObservedAt: t0, Windows: []store.LimitWindow{
+		{Kind: store.LimitWindowWeekly, DurationSeconds: store.LimitWindowWeeklySeconds, ResetsAt: &reset},
+	}})
+	for mode, page := range shellPages(t, "o/r", snap, nil) {
+		row := limitRow(t, page, "codex", "")
+		requireAll(t, mode+" unknown weekly share", row, limitUsed+`<span>wk 0%</span> <span class="no-data-yet">no data yet</span></span></div>`,
+			`aria-label="codex weekly window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" aria-valuetext="no data yet"`,
+			`<p class="limit-note">wk resets <time`)
+		requireWeeklyOnly(t, mode, row)
+		if strings.Contains(row, "limit-tick") {
+			t.Errorf("%s: an unknown share has a tick: %s", mode, row)
+		}
+	}
+}
+
+func TestPausedWeeklyOnlyRow(t *testing.T) {
+	snap := limitsSnapshot(store.ProviderLimits{Provider: "codex", ObservedAt: t0, Windows: []store.LimitWindow{limitWindow(store.LimitWindowWeekly, 7, t0.Add(72*time.Hour))}})
+	pause := ProviderPause{Provider: "codex", Paused: true, Reason: "usage_limit", ObservedAt: t0, NextAttempt: t0.Add(time.Hour), Slots: []int{1}}
+	for mode, page := range shellPages(t, "o/r", snap, []ProviderPause{pause}) {
+		row := limitRow(t, page, "codex", "")
+		requireAll(t, mode+" paused weekly only", row, `<li class="limit limit-alert limit-paused"`, limitUsed+`<span>wk 7%</span></span></div>`,
+			`aria-label="codex weekly window"`, "Next attempt at", "Provider reset", "affected slots: 1", "Quota exhausted")
+		requireWeeklyOnly(t, mode, row)
 	}
 }
 
@@ -130,7 +219,8 @@ func TestLimitRowsPerModelGroup(t *testing.T) {
 	}
 	pause.Groups = []string{"other"}
 	page := render(t, Input{Snapshot: snap, Providers: []ProviderPause{pause}})
-	requireAll(t, "paused group without limits", limitRow(t, page, "antigravity", "other"), "antigravity · other", "no data yet", "affected slots: 1", "Quota exhausted")
+	requireAll(t, "paused group without limits", limitRow(t, page, "antigravity", "other"), "antigravity · other", `<span>5h 0%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span></span>`,
+		`aria-label="antigravity · other 5-hour window"`, "affected slots: 1", "Quota exhausted")
 	if pausedRows(page) != 1 {
 		t.Errorf("paused rows = %d, want only the group without limits", pausedRows(page))
 	}

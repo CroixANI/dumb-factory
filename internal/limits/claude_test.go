@@ -344,7 +344,7 @@ func TestClaudeLimitsStayPrivateOnTheWayToThePage(t *testing.T) {
 		reason       Reason
 	}{
 		"recorded shape": {answer: fixture(t, "claude-usage.jsonl"), want: `<span>5h 12%</span> · <span>wk 34%</span></span>`},
-		"one percent":    {answer: onePercent, want: `<span>5h 1%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span>`},
+		"one percent":    {answer: onePercent, want: `<span class="mono limit-used"><span>5h 1%</span></span>`},
 		"a model turn": {answer: strings.Replace(fixture(t, "claude-usage.jsonl"), `"num_turns":0`, `"num_turns":1`, 1),
 			want: noData, reason: ReasonModelUsed},
 		"a usage limit message": {answer: claudeAnswer(`{"type":"result","subtype":"success","is_error":true,"num_turns":0,"total_cost_usd":0,"result":"You have hit your usage limit MARKER-LIMIT"}`),

@@ -10,6 +10,7 @@ The Now section draws the five-hour and weekly limits of each provider, but noth
 - Read limits in the background for providers without a recent reading: Codex through its App Server, Claude Code through its usage command and Antigravity through `agy usage --json`.
 - Add an optional `provider_limits` configuration object that selects the providers to read and the interval. The default interval is 10 minutes. Antigravity is read only when it is listed.
 - Keep the last reading in `limits.json` across restarts.
+- Show on a row only the windows that its reading contains, because some accounts have only a weekly window.
 - Mark a reading older than 30 minutes as stale. A stale reading never triggers needs attention or a projection.
 
 Limits are display only. They never pause, resume or reorder work.
@@ -22,7 +23,7 @@ Limits are display only. They never pause, resume or reorder work.
 
 ### Modified Capabilities
 
-None. The rows, the pace projection and the API format are defined in `progress-dashboard` by the unarchived change `dashboard-sections`.
+None. The rows, the pace projection and the API format are defined in `progress-dashboard` by the unarchived change `dashboard-sections`. That change is updated where it required both windows on every row.
 
 ## Impact
 
