@@ -18,3 +18,12 @@ func processStopCause(stopErr error, state *os.ProcessState) error {
 }
 
 func isolateProcessGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
+
+func startProcessTree(cmd *exec.Cmd) (kill func(), err error) {
+	isolateProcessGroup(cmd)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	group := -cmd.Process.Pid
+	return func() { _ = syscall.Kill(group, syscall.SIGKILL) }, nil
+}

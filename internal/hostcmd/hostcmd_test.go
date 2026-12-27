@@ -1,9 +1,11 @@
 package hostcmd
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -12,7 +14,10 @@ import (
 	"time"
 )
 
-const helperEnv = "HOSTCMD_TEST_HELPER"
+const (
+	helperEnv   = "HOSTCMD_TEST_HELPER"
+	finishedEnv = "HOSTCMD_TEST_FINISHED"
+)
 
 func TestMain(m *testing.M) {
 	switch os.Getenv(helperEnv) {
@@ -40,7 +45,22 @@ func TestMain(m *testing.M) {
 		}
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "answer":
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		fmt.Print("answer to ", line)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		if err := os.WriteFile(os.Getenv(finishedEnv), nil, 0o600); err != nil {
+			os.Exit(4)
+		}
+		os.Exit(3)
+	case "flood":
+		for {
+			if _, err := fmt.Println(strings.Repeat("x", 1000)); err != nil {
+				os.Exit(3)
+			}
+		}
 	}
+	runLockHelper(os.Getenv(helperEnv))
 	os.Exit(5)
 }
 

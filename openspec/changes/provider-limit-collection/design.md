@@ -12,7 +12,7 @@ Checked on 2026-12-26 with Claude Code 2.1.346, codex-cli 0.177.3 and agy 1.6.4:
 | --- | --- | --- |
 | Claude, passive | `rate_limit_event.rate_limit_info.unifiedWindows` in the headless stream | Present in every Claude transcript of a local factory. The field is not documented. |
 | Claude, active | `/usage` in headless mode, `usage_report.rate_limits.limits[]` | Documented as experimental. A run with a claude.ai login reported zero turns and zero cost. |
-| Codex | App Server `account/rateLimits/read` | Documented and in the generated stable schema. Without a login it answers that authentication is required. Not run with an account. |
+| Codex | App Server `account/rateLimits/read` | Documented and in the generated stable schema. Without a login it answers that authentication is required. Run with an account on 2026-12-27, without a thread or turn. The weekly window can arrive as `primary` without a `secondary`. |
 | Antigravity | `agy usage --json` | The command is documented, its JSON is not. A run with a consumer login returned both groups with the fields below. |
 
 ## Goals / Non-Goals
@@ -33,17 +33,17 @@ The Claude decoder reports windows through an optional callback next to `OnProgr
 
 ### Active path
 
-A new package `internal/limits` owns the adapters and a collector with one goroutine started and stopped by the root. It does not use the background pass for GitHub outcomes: a slow provider program would delay reconciliation.
+A new package `internal/limits` owns the adapters and a collector started and stopped by the root. One goroutine plans the reads, and each running read has its own, so a slow provider does not delay the others. It does not use the background pass for GitHub outcomes: a slow provider program would delay reconciliation.
 
 - An adapter returns validated entries or a reason code: `not_installed`, `not_signed_in`, `unsupported`, `timeout`, `malformed` or `error`.
 - Programs start directly with fixed arguments, in an empty temporary directory, with a 30-second limit, isolated process group and bounded output. The repository directory could load project hooks and settings.
 - The binary is the one configured for the coder, then the reviewer, then the default name of the provider.
 - Failures double the interval of that provider up to two hours.
-- Every finished pass queues a writer update, so an idle page also ages its readings.
+- Every finished pass queues a writer update, so an idle page also ages its readings. A pass runs at least once per interval, also when no provider is read.
 
 | Provider | Call | Mapping |
 | --- | --- | --- |
-| Codex | `codex app-server`: `initialize`, `initialized`, `account/rateLimits/read` with `excludeResetCreditDetails`, then close stdin | Prefer `rateLimitsByLimitId`, otherwise `rateLimits`. `windowDurationMins` 300 is `5h` and 10080 is `weekly`. The bucket `codex` is the shared quota; another bucket becomes a group with `limitName` as label. |
+| Codex | `codex app-server`: `initialize`, `initialized`, `account/rateLimits/read` with `excludeResetCreditDetails`, then close stdin | Prefer `rateLimitsByLimitId`, otherwise `rateLimits`. `windowDurationMins` 300 is `5h` and 10080 is `weekly`, whether the window is `primary` or `secondary`. The bucket `codex` is the shared quota; another bucket becomes a group with `limitName` as label. |
 | Claude | `claude -p "/usage"` with stream JSON, no tools, no MCP servers and no session persistence | `kind` `session` is `5h`, `weekly_all` is `weekly`. `percent` is already 0 to 100. `weekly_scoped`, a separate window of one model, is ignored. |
 | Antigravity | `agy usage --json` | `gemini-*` buckets are group `gemini`, `3p-*` are `claude-gpt`. Used is 1 minus `remaining_fraction`. A missing reset or one at the Unix epoch is unknown. Buckets with another prefix are ignored. |
 

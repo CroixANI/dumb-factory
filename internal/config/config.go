@@ -261,6 +261,8 @@ type Config struct {
 	ArchiveSkill        string `json:"archive_skill,omitempty"`
 
 	HumanReviewLogins []string `json:"human_review_logins,omitempty"`
+
+	ProviderLimits *ProviderLimitsConfig `json:"provider_limits,omitempty"`
 }
 
 func (c *Config) EffectiveArchiveSkill() string {
@@ -318,6 +320,9 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("coder_timeout must be between 0 and %d minutes, got %d", maxCoderTimeoutMinutes, cfg.CoderTimeout)
 	}
 	if err := validateHumanReviewLogins(cfg.HumanReviewLogins); err != nil {
+		return nil, err
+	}
+	if err := cfg.ProviderLimits.validate(); err != nil {
 		return nil, err
 	}
 	return &cfg, nil

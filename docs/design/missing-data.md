@@ -1,6 +1,6 @@
 # Data the dashboard does not have yet
 
-Hand-off for the change that collects this data. The dashboard design needs two values that the factory does not collect completely. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Provider limit windows are filled for Claude only. Nothing fills the paused model group.
+Hand-off for the change that collects this data. The dashboard design needs two values that the factory does not collect completely. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Provider limit windows are filled for Claude and Codex. Nothing fills the paused model group.
 
 This page is self-contained. The decisions behind it are in `openspec/changes/dashboard-sections/design.md`.
 
@@ -23,15 +23,15 @@ This page is self-contained. The decisions behind it are in `openspec/changes/da
 | [Provider limit windows](#1-provider-limit-windows) | Now: Provider limits, Needs attention | `provider_limits[]` | `store.ProviderLimits` |
 | [Paused model group](#2-paused-model-group) | Now: Provider limits, Needs attention, waiting slots | `providers[].groups` | `store.ProviderAvailability`, `dashboard.ProviderPause` |
 
-The limit windows of Codex and Antigravity, and the group of a pause, need a source or an event that does not exist in the factory today.
+The limit windows of Antigravity, and the group of a pause, need a source or an event that does not exist in the factory today.
 
 ## 1. Provider limit windows
 
-**Collected.** The five-hour and weekly windows that Claude Code reports in its headless stream while it runs as coder or reviewer, in continuous mode, with `--once` and during `resume`. They cost no extra call.
+**Collected.** The five-hour and weekly windows that Claude Code reports in its headless stream while it runs as coder or reviewer, in continuous mode, with `--once` and during `resume`. They cost no extra call. The windows of Codex, read in the background in continuous mode from the App Server of the signed-in Codex CLI.
 
-**Missing.** The windows of Codex and Antigravity, and new Claude values while no Claude run is active.
+**Missing.** The windows of Antigravity, and new Claude values while no Claude run is active.
 
-**Page meanwhile.** A configured provider without a reading has a row with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real. A Claude row keeps its last reading with its observation time. After 30 minutes without a new reading it is marked `stale`.
+**Page meanwhile.** A configured provider without a reading has a row with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real. A Claude or Codex row keeps its last reading with its observation time. After 30 minutes without a new reading it is marked `stale`.
 
 **Type.** `ProviderLimits` and `LimitWindow` in `internal/store/limits.go`, in `Snapshot.ProviderLimits` and `dashboard.Status.ProviderLimits`. Always a list, `[]` without data. The Antigravity entry in this example is not collected yet.
 
@@ -67,7 +67,7 @@ The limit windows of Codex and Antigravity, and the group of a pause, need a sou
 | `provider` | The factory's provider name: `claude`, `codex` or `antigravity` (`internal/config`). The prototype writes `agy`; the data must not. |
 | `group` | Stable lower-case ID of a model group with its own quota, such as `gemini` or `claude-gpt`. Absent when the provider has one shared quota. |
 | `label` | Display name of the group. Optional. |
-| `source` | Short ID of where the value was read. Optional. `claude_rate_limits` (`runner.LimitSourceClaudeStream`) is the Claude stream. `agy_usage` is an example. |
+| `source` | Short ID of where the value was read. Optional. `claude_rate_limits` (`runner.LimitSourceClaudeStream`) is the Claude stream, `codex_rate_limits` (`limits.SourceCodex`) the Codex App Server. `agy_usage` is an example. |
 | `observed_at` | When the provider reported the value. Not when the snapshot was built. |
 | `windows` | At most one entry per `kind`. A window that the source does not report is left out or has `used_percent: null`. |
 | `kind` | `5h` (`LimitWindow5h`) or `weekly` (`LimitWindowWeekly`). |
@@ -87,19 +87,20 @@ The limit windows of Codex and Antigravity, and the group of a pause, need a sou
 
 For Claude, `decodeClaudeLimits` in `internal/runner/limits.go` reads each `rate_limit_event`. The `OnLimits` callback of the coder and reviewer passes the windows to `Telemetry.recordLimits` in `internal/delivery/telemetry.go`, which calls the writer during the run.
 
+For a provider that needs its own command, `internal/limits` runs a throttled background collector. A new source is an `Adapter` in its own file and a line in the `adapters` map in `internal/limits/adapter.go`. It returns validated entries or a reason code. The collector handles the interval, time limit, backoff, log and writer.
+
 **Sources.**
 
 | Provider | What the repository proves | Likely source, unverified |
 | --- | --- | --- |
 | `claude` | Collected. `rate_limit_event.rate_limit_info.unifiedWindows` in the headless stream holds `five_hour` and `seven_day`, each with `utilization` (a fraction, 1 for a full window; rejected events also reported 1.01) and `resetsAt` (Unix seconds). Checked with Claude Code 2.1.346; the field is not documented. A window can be absent and is then unknown until the next event. A share above 1 is recorded as 100%. An event without any share, with a share above 2, which suggests another unit, or with a value of another type records nothing. `decodeClaudeRateLimit` in `internal/runner/quota.go` still decides alone about quota pauses. | For an idle factory: `/usage` in headless mode. |
-| `codex` | `codexDecoder` in `internal/runner/stream.go` reads `turn.completed` token usage. No fixture contains limits, and `detectQuota` has no Codex case. | The rate-limit snapshot of Codex. Check whether the headless JSON output the factory uses contains it. |
+| `codex` | Collected. `account/rateLimits/read` of `codex app-server` returns `rateLimitsByLimitId` with a `primary` and a `secondary` window per bucket, each with `usedPercent` (0 to 100), `windowDurationMins` and `resetsAt` (Unix seconds). Run with an account on codex-cli 0.177.3. The kind follows from the length only, because the weekly window can arrive as `primary` without a `secondary`. The bucket `codex` is the shared quota and another bucket is a group. No thread or turn starts. | None needed. |
 | `antigravity` | The ACP client in `internal/runner/acp/client.go` recognizes an exhausted quota (`providerQuota`) without a reset time, group or percentage. `usage_update` carries tokens and cost, not limits. | `agy usage --json`, expected to report Gemini and Claude/GPT separately. |
 
-A value that needs its own command fits a throttled background collector. It must not run in the pass for GitHub outcomes, because a slow provider program would delay it.
+The collector does not run in the pass for GitHub outcomes, because a slow provider program would delay it.
 
 **Open questions.**
 
-- Does reading the limits consume quota or start a session? Which refresh interval is acceptable?
 - Does a CLI report the state of the whole account, so that use outside the factory is included?
 - How are models mapped to a group ID? Item 2 needs the same mapping.
 - What should happen to quota kinds without a field here, such as a separate weekly window per model? They need a new group or a new `kind`.
