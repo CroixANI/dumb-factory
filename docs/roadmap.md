@@ -24,6 +24,7 @@ Only released features are available today. Later targets can move as we validat
 | 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. |
 | 0.2.0 | Planned | See available releases in the dashboard and install manually with SHA-256 verification. |
 | 0.2.1 | Planned | Run the factory continuously on Linux with an optional systemd user service. |
+| 0.2.7 | Planned | Check your factories from a phone on a read-only site that you deploy yourself. |
 <!-- public-roadmap:end -->
 
 The website can extract the table between the public-roadmap markers at build time from a pinned revision of this file. Keep the three columns stable. Localize by target and link back here. Update the table and technical plan in the same PR when priorities change. Promote a target to Released only after tagging it.
@@ -154,6 +155,15 @@ First aggregate cost and delivery time by issue, feature and release. Separate A
 - Document opt-in startup at boot, operation after logout, restart on failure, log inspection and removal. Verify that a deliberate stop leaves the service stopped.
 - Keep updates manual. Document how to stop the service, run `dumb-factory update` and start it again.
 - Keep direct CLI startup available on Linux, macOS and Windows. The factory never installs, enables or invokes systemd itself.
+
+### `release/0.2.7` — Cloud Publishing
+- **OpenSpec:** [openspec/changes/cloud-publishing/](../openspec/changes/cloud-publishing/proposal.md)
+- **Scope:**
+  - Let the optional hub publish the overview and the repository dashboards over HTTPS to a site that the operator deploys. Publishing stays off unless configured.
+  - Send data only from the hub to the site. The site cannot control a factory. Published pages leave out local paths, logs and free text written by agents.
+  - Build the site as a separate project, `dumb-factory-cloud`.
+
+Versions 0.2.2 to 0.2.6 are reserved for ideas that are not planned yet.
 
 ---
 
