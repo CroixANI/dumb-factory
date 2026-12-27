@@ -11,6 +11,20 @@ Use this skill interactively for `CroixANI/dumb-factory` when the maintainer exp
 
 **Continuation.** Use the [execution guide](references/execution.md) for the phase the maintainer authorizes. Refresh the relevant evidence and reuse approvals within their stated scope. A scope decision or merge notification alone grants neither execution nor write permission.
 
+## Who does what
+
+The factory implements releases. This session prepares the work, watches it and verifies the result.
+
+| Who | Work |
+| --- | --- |
+| This session | Audit, scope proposal, OpenSpec and roadmap PRs, milestone, Feature and Task issues with `agent:ready`, readiness check before the start, diagnosis on request, verification of the archive and the published release |
+| Factory | Code, tests, automated review and fixes for every Task, the OpenSpec archive PR, Feature and milestone closure |
+| Maintainer | Scope decisions, merging every PR, starting and stopping the factory |
+
+- Do not implement a planned Task in this session and do not offer it as an alternative. Work outside the factory is an exception that the maintainer requests, for example for a gap found during a release.
+- Ask the maintainer to stop the factory before creating issues. Hand over the start command after the issue graph is verified.
+- Record agreed but deferred work in the roadmap or in the design of the change. After publication, remind the maintainer of it and discuss it before planning the next release.
+
 Keep changes on dedicated branches and PRs. Never merge a PR, enable auto-merge, use `--admin`, force-push or bypass branch protection. Preserve local changes and active worktrees. Keep secrets out of commands, tool output and reports.
 
 ## 1. Synchronize and establish release state
