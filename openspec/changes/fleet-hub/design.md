@@ -52,7 +52,7 @@ The PID is not checked: it can be reused. The state is recomputed on every scan,
 
 Squares show configured slots only. A slot is `waiting` when its provider is paused or it waits for a merge, `working` when it is busy otherwise, and `free` when it is idle. A PR that released its slot is not a square. It appears as `+N PR` next to them, because counting it as a slot would exceed the capacity.
 
-A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. A pause ends with its process, so the last pause of a stopped factory does not count.
+A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. A pause ends with its process, so the last pause of a stopped factory does not count and its paused slots are not waiting.
 
 ### Provider limits once per provider
 
@@ -63,6 +63,8 @@ Every factory stores its provider limit readings in `limits.json`. Factories of 
 The overview uses the UTC day, like the stored daily aggregates and the Today block of the repository dashboard. Both pages then show the same numbers, and the page says that the day is UTC. The server's local day would be more familiar, but it would need a second aggregation and would disagree with the repository dashboard around midnight.
 
 The writer copies the entry of the current day from its existing daily aggregates into a `today` object with its date. The heartbeat selects the entry again, so an idle factory moves to the new day. The hub uses the object only when its date is the current UTC day. For a stopped or active factory with an older date the day has no runs. After a crash on an earlier day the values are unknown.
+
+The cost total names how many repositories measured their cost. A repository without steps today counts neither as measured nor as unmeasured, so an idle fleet shows no data instead of full coverage.
 
 ### Repository dashboards through one address
 

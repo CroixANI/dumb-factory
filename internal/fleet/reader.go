@@ -31,13 +31,14 @@ type Reader struct {
 }
 
 type record struct {
-	foreign     bool
-	readable    bool
-	retained    bool
-	state       store.FactoryState
-	stateStamp  fileStamp
-	limits      []store.ProviderLimits
-	limitsStamp fileStamp
+	foreign        bool
+	readable       bool
+	stateRetained  bool
+	state          store.FactoryState
+	stateStamp     fileStamp
+	limits         []store.ProviderLimits
+	limitsRetained bool
+	limitsStamp    fileStamp
 }
 
 type fileStamp struct {
@@ -150,7 +151,7 @@ func readRecord(dir, repository string, previous *record) *record {
 	case errors.Is(err, fs.ErrNotExist):
 		return nil
 	case err != nil:
-		rec.keepOnce(previous)
+		rec.keepStateOnce()
 	case data != nil:
 		rec.decodeState(data, stamp, repository)
 	}
@@ -160,19 +161,31 @@ func readRecord(dir, repository string, previous *record) *record {
 	return &rec
 }
 
-func (r *record) keepOnce(previous *record) {
+func (r *record) keepStateOnce() {
 	r.stateStamp = fileStamp{}
-	r.readable = previous.readable && !previous.retained
-	r.retained = true
+	r.readable = r.readable && !r.stateRetained
+	r.stateRetained = true
+}
+
+func (r *record) keepLimitsOnce() {
+	r.limitsStamp = fileStamp{}
+	if r.limitsRetained {
+		r.limits = nil
+	}
+	r.limitsRetained = true
+}
+
+func (r *record) setLimits(limits []store.ProviderLimits, stamp fileStamp) {
+	r.limits, r.limitsStamp, r.limitsRetained = limits, stamp, false
 }
 
 func (r *record) decodeState(data []byte, stamp fileStamp, repository string) {
 	state, err := store.DecodeState(data)
 	r.state, r.stateStamp = state, stamp
-	r.readable, r.retained = err == nil && state.Repository != "", false
+	r.readable, r.stateRetained = err == nil && state.Repository != "", false
 	r.foreign = state.Repository != "" && !strings.EqualFold(strings.TrimSpace(state.Repository), repository)
 	if r.foreign {
-		r.limits, r.limitsStamp = nil, fileStamp{}
+		r.setLimits(nil, fileStamp{})
 	}
 }
 
@@ -180,15 +193,15 @@ func (r *record) readLimits(dir string) {
 	data, stamp, err := readChanged(filepath.Join(dir, store.LimitsFileName), r.limitsStamp)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		r.limits, r.limitsStamp = nil, fileStamp{}
+		r.setLimits(nil, fileStamp{})
 	case err != nil:
-		r.limitsStamp = fileStamp{}
+		r.keepLimitsOnce()
 	case data != nil:
 		limits, err := store.DecodeLimits(data)
 		if err != nil {
 			limits = nil
 		}
-		r.limits, r.limitsStamp = limits, stamp
+		r.setLimits(limits, stamp)
 	}
 }
 

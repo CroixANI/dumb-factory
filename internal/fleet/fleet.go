@@ -68,8 +68,9 @@ type Summary struct {
 }
 
 type CostSummary struct {
-	Steps                store.Metric[float64]
-	MeasuredRepositories int
+	Steps                  store.Metric[float64]
+	MeasuredRepositories   int
+	UnmeasuredRepositories int
 }
 
 type Snapshot struct {
@@ -143,7 +144,7 @@ func countSlots(st store.FactoryState) Slots {
 	}
 	for _, slot := range st.SlotActivity {
 		if slot.Slot >= 1 && slot.Slot <= len(slots.Statuses) {
-			slots.Statuses[slot.Slot-1] = slotStatus(slot)
+			slots.Statuses[slot.Slot-1] = slotStatus(slot, st.Status)
 		}
 	}
 	for _, status := range slots.Statuses {
@@ -159,11 +160,12 @@ func countSlots(st store.FactoryState) Slots {
 	return slots
 }
 
-func slotStatus(slot store.SlotState) SlotStatus {
+func slotStatus(slot store.SlotState, process store.ProcessStatus) SlotStatus {
+	paused := slot.PausedBy != "" && process != store.ProcessStopped
 	switch {
 	case !slot.Busy:
 		return SlotFree
-	case slot.PausedBy != "" || slot.Stage == store.StageWaitingMerge:
+	case paused || slot.Stage == store.StageWaitingMerge:
 		return SlotWaiting
 	default:
 		return SlotWorking
@@ -215,11 +217,14 @@ func summarize(repositories []Repository) Summary {
 
 func (c *CostSummary) add(day *store.DaySummary) {
 	if day == nil {
+		c.UnmeasuredRepositories++
 		return
 	}
 	cost := day.CostUSD
-	if cost.Known() || cost.Eligible == 0 {
+	if cost.Known() {
 		c.MeasuredRepositories++
+	} else if cost.Eligible > 0 {
+		c.UnmeasuredRepositories++
 	}
 	c.Steps.Eligible += cost.Eligible
 	c.Steps.Measured += cost.Measured

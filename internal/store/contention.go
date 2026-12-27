@@ -90,7 +90,11 @@ func readStateFile(path string) (FactoryState, error) {
 	if err != nil {
 		return FactoryState{}, fmt.Errorf("read factory state: %w", err)
 	}
-	return DecodeState(data)
+	st, err := DecodeState(data)
+	if err != nil {
+		return FactoryState{}, err
+	}
+	return st, nil
 }
 
 func ReadSharedFile(path string) ([]byte, error) {

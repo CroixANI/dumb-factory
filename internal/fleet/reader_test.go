@@ -132,7 +132,7 @@ func TestScanKeepsUnreadableRepositories(t *testing.T) {
 			t.Errorf("unreadable repository has values: %+v", repo)
 		}
 	}
-	if snap.Summary.Active != 1 || snap.Summary.Repositories != 8 || snap.Summary.Cost.MeasuredRepositories != 1 {
+	if snap.Summary.Active != 1 || snap.Summary.Repositories != 8 || snap.Summary.Cost.UnmeasuredRepositories != 7 {
 		t.Errorf("summary = %+v", snap.Summary)
 	}
 }
@@ -221,6 +221,41 @@ func TestScanReadsLimits(t *testing.T) {
 	}
 }
 
+func TestScanDropsUnreadableLimits(t *testing.T) {
+	d := newStateDir(t)
+	write := func(repository, observed, used string) {
+		d.write(repository+"/limits.json", `{"schema_version":1,"provider_limits":[{"provider":"claude","observed_at":"`+observed+`","windows":[{"kind":"5h","used_percent":`+used+`}]}]}`)
+	}
+	d.writeState("o/newer", runningState("o/newer"))
+	d.writeState("o/older", runningState("o/older"))
+	write("o/newer", "2026-12-27T09:59:00Z", "80")
+	write("o/older", "2026-12-27T09:00:00Z", "10")
+	r := d.reader()
+	expectUsed := func(want float64) {
+		t.Helper()
+		limits := d.scan(r).Limits
+		if len(limits) != 1 || *limits[0].Windows[0].UsedPercent != want {
+			t.Fatalf("limits = %+v, want %v percent used", limits, want)
+		}
+	}
+	expectUsed(80)
+	path := d.path("o", "newer", store.LimitsFileName)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, store.DirPerm); err != nil {
+		t.Fatal(err)
+	}
+	expectUsed(80)
+	expectUsed(10)
+	expectUsed(10)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	write("o/newer", "2026-12-27T09:59:30Z", "85")
+	expectUsed(85)
+}
+
 func TestScanChangesNothing(t *testing.T) {
 	d := newStateDir(t)
 	d.writeState("o/r", runningState("o/r"))
@@ -268,56 +303,27 @@ func TestRunPublishesUntilCanceled(t *testing.T) {
 	if err := os.WriteFile(d.path(), nil, store.FilePerm); err != nil {
 		t.Fatal(err)
 	}
-	warnings := make(chan string, 10)
-	r := NewReader(d.root, Options{Interval: time.Millisecond, Warn: func(err error) { warnings <- err.Error() }})
-	ctx, cancel := context.WithCancel(context.Background())
+	var warnings []string
+	r := NewReader(d.root, Options{Interval: time.Millisecond, Warn: func(err error) { warnings = append(warnings, err.Error()) }})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	published := make(chan int)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		r.Run(ctx, func(snap *Snapshot) {
-			select {
-			case published <- len(snap.Repositories):
-			case <-ctx.Done():
+	var published []int
+	r.Run(ctx, func(snap *Snapshot) {
+		published = append(published, len(snap.Repositories))
+		switch len(published) {
+		case 3:
+			if err := os.Remove(d.path()); err != nil {
+				t.Error(err)
 			}
-		})
-	}()
-	next := func() int {
-		t.Helper()
-		select {
-		case count := <-published:
-			return count
-		case <-time.After(5 * time.Second):
-			t.Fatal("no snapshot published")
-			return 0
+			d.writeState("o/r", runningState("o/r"))
+		case 5:
+			cancel()
 		}
+	})
+	if want := []int{0, 0, 0, 1, 1}; !reflect.DeepEqual(published, want) {
+		t.Errorf("published repositories = %v, want %v", published, want)
 	}
-	for i := 0; i < 3; i++ {
-		next()
-	}
-	if err := os.Remove(d.path()); err != nil {
-		t.Fatal(err)
-	}
-	d.writeState("o/r", runningState("o/r"))
-	deadline := time.Now().Add(5 * time.Second)
-	for next() != 1 {
-		if time.Now().After(deadline) {
-			t.Fatal("new repository was not published")
-		}
-	}
-	cancel()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("reader did not stop")
-	}
-	close(warnings)
-	var got []string
-	for warning := range warnings {
-		got = append(got, warning)
-	}
-	if len(got) != 2 || !strings.Contains(got[0], "incomplete") || !strings.Contains(got[1], "complete again") {
-		t.Errorf("warnings = %q, want one per failure and recovery", got)
+	if len(warnings) != 2 || !strings.Contains(warnings[0], "incomplete") || !strings.Contains(warnings[1], "complete again") {
+		t.Errorf("warnings = %q, want one per failure and recovery", warnings)
 	}
 }

@@ -124,7 +124,8 @@ func TestProviderPauses(t *testing.T) {
 		t.Errorf("pauses = %+v, attention %v", repo.Pauses, repo.NeedsAttention)
 	}
 	st.Status = store.ProcessStopped
-	if repo = only(t, st); len(repo.Pauses) != 0 || repo.NeedsAttention {
+	st.SlotActivity[0] = store.SlotState{Slot: 1, Busy: true, Stage: store.StageCoding, PausedBy: "codex"}
+	if repo = only(t, st); len(repo.Pauses) != 0 || repo.Slots.Waiting != 0 || repo.NeedsAttention {
 		t.Errorf("stopped factory still reports a pause: %+v", repo)
 	}
 }
@@ -191,7 +192,7 @@ func TestSummaryAndOrder(t *testing.T) {
 	}
 	want := Summary{
 		Repositories: 5, Active: 3, BusySlots: 2, Capacity: 5, NeedsAttention: 2,
-		Cost: CostSummary{Steps: store.Metric[float64]{Total: ptr(2.0), Measured: 2, Eligible: 7}, MeasuredRepositories: 3},
+		Cost: CostSummary{Steps: store.Metric[float64]{Total: ptr(2.0), Measured: 2, Eligible: 7}, MeasuredRepositories: 2, UnmeasuredRepositories: 2},
 	}
 	if !reflect.DeepEqual(snap.Summary, want) {
 		t.Errorf("summary = %+v, want %+v", snap.Summary, want)
@@ -199,8 +200,32 @@ func TestSummaryAndOrder(t *testing.T) {
 	if snap.Day != today || !snap.GeneratedAt.Equal(now) {
 		t.Errorf("snapshot of %s at %v", snap.Day, snap.GeneratedAt)
 	}
-	if total := build(t, unmeasured).Summary.Cost.Steps.Total; total != nil {
-		t.Errorf("unreported cost = %v, want unknown", *total)
+}
+
+func TestFleetCostCoverage(t *testing.T) {
+	withCost := func(repository string, cost store.Metric[float64]) store.FactoryState {
+		st := runningState(repository)
+		st.Today = &store.DaySummary{Day: today, CostUSD: cost}
+		return st
+	}
+	free := withCost("a/free", store.Metric[float64]{Total: ptr(0.0), Measured: 1, Eligible: 1})
+	unreported := withCost("b/unreported", store.Metric[float64]{Eligible: 2})
+	idle := runningState("c/idle")
+	cases := []struct {
+		name   string
+		states []store.FactoryState
+		want   CostSummary
+	}{
+		{"idle fleet", []store.FactoryState{idle}, CostSummary{}},
+		{"unreported", []store.FactoryState{idle, unreported}, CostSummary{Steps: store.Metric[float64]{Eligible: 2}, UnmeasuredRepositories: 1}},
+		{"measured zero", []store.FactoryState{idle, free}, CostSummary{Steps: store.Metric[float64]{Total: ptr(0.0), Measured: 1, Eligible: 1}, MeasuredRepositories: 1}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := build(t, tc.states...).Summary.Cost; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("cost = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
 
@@ -224,20 +249,26 @@ func TestNewestLimitsPerProvider(t *testing.T) {
 }
 
 func TestSnapshotsShareNoMemory(t *testing.T) {
-	next := now.Add(time.Hour)
-	st := runningState("o/r")
-	st.Today.CostUSD = store.Metric[float64]{Total: ptr(1.0), Measured: 1, Eligible: 1}
-	st.Providers = []store.ProviderAvailability{{Provider: "claude", Status: store.ProviderPaused, Groups: []string{"g"}, NextAttempt: &next}}
-	records := map[string]*record{"o/r": {readable: true, state: st, limits: []store.ProviderLimits{
-		{Provider: "claude", ObservedAt: now, Windows: []store.LimitWindow{{Kind: store.LimitWindow5h, UsedPercent: ptr(1.0)}}},
-	}}}
+	newRecords := func() map[string]*record {
+		st := runningState("o/r")
+		st.Today.CostUSD = store.Metric[float64]{Total: ptr(1.0), Measured: 1, Eligible: 1}
+		st.Providers = []store.ProviderAvailability{{Provider: "claude", Status: store.ProviderPaused, Groups: []string{"g"}, NextAttempt: ptr(now.Add(time.Hour))}}
+		return map[string]*record{"o/r": {readable: true, state: st, limits: []store.ProviderLimits{
+			{Provider: "claude", ObservedAt: now, Windows: []store.LimitWindow{{Kind: store.LimitWindow5h, UsedPercent: ptr(1.0), ResetsAt: ptr(now)}}},
+		}}}
+	}
+	want := buildSnapshot(newRecords(), now)
+	records := newRecords()
 	first, second := buildSnapshot(records, now), buildSnapshot(records, now)
-	repo := &first.Repositories[0]
+	repo, window := &first.Repositories[0], &first.Limits[0].Windows[0]
 	*repo.Today.CostUSD.Total, *repo.Pauses[0].NextAttempt = 9, now
 	repo.Pauses[0].Groups[0], repo.Slots.Statuses[0] = "changed", SlotWaiting
-	*first.Limits[0].Windows[0].UsedPercent = 99
+	*window.UsedPercent, *window.ResetsAt = 99, now.Add(time.Hour)
 	*first.Summary.Cost.Steps.Total = 9
-	if third := buildSnapshot(records, now); !reflect.DeepEqual(second, third) {
-		t.Errorf("changing one snapshot changed another:\n%+v\n%+v", second, third)
+	if !reflect.DeepEqual(second, want) {
+		t.Errorf("changing one snapshot changed another:\n%+v\n%+v", second, want)
+	}
+	if !reflect.DeepEqual(records, newRecords()) {
+		t.Errorf("changing a snapshot changed the cached state: %+v", records["o/r"])
 	}
 }

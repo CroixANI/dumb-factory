@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -427,12 +428,15 @@ func TestReadStateRejectsBadFiles(t *testing.T) {
 	if _, err := s.ReadState(); err == nil {
 		t.Error("missing state.json accepted")
 	}
-	for _, data := range []string{"{not json", `{"schema_version": 99}`, `{}`, `{"schema_version": 0}`} {
+	for _, data := range []string{
+		"{not json", `{"schema_version": 99}`, `{}`, `{"schema_version": 0}`,
+		`{"schema_version": 99, "repository": "o/r"}`, `{"schema_version": 1, "repository": "o/r", "slots": "many"}`,
+	} {
 		if err := WriteFileAtomic(s.StatePath(), []byte(data)); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.ReadState(); err == nil {
-			t.Errorf("ReadState accepted %q", data)
+		if st, err := s.ReadState(); err == nil || !reflect.DeepEqual(st, FactoryState{}) {
+			t.Errorf("ReadState of %q = %+v, %v; want an empty state and an error", data, st, err)
 		}
 	}
 }
