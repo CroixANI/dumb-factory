@@ -35,7 +35,11 @@ type hubFactory struct {
 
 func newHubFactory(t *testing.T, stateRoot, repository, batch string) *hubFactory {
 	t.Helper()
-	f := &hubFactory{t: t, repository: repository, batch: batch, dir: t.TempDir(), stateRoot: stateRoot}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &hubFactory{t: t, repository: repository, batch: batch, dir: dir, stateRoot: stateRoot}
 	writeOnceFixtures(t, f.dir, 2)
 	editCLIConfig(t, f.dir, func(cfg *config.Config) {
 		cfg.Repo = repository
