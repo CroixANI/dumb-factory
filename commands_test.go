@@ -172,7 +172,7 @@ func cliGit(c testcmd.Command) int {
 			fmt.Print("edit.txt\x00")
 		}
 	case "remote":
-		fmt.Println("https://github.com/o/r.git")
+		fmt.Println("https://github.com/" + fakeRepository() + ".git")
 	case "rev-parse":
 		switch c.Arg(1) {
 		case "--show-toplevel":
@@ -257,6 +257,13 @@ func resumeGitHub(c testcmd.Command) int {
 	return 99
 }
 
+func fakeRepository() string {
+	if repository := os.Getenv("FAKE_REPOSITORY"); repository != "" {
+		return repository
+	}
+	return "o/r"
+}
+
 func onceGitHub(c testcmd.Command) int {
 	events, batch := os.Getenv("EVENTS"), os.Getenv("BATCH")
 	args := strings.Join(c.Args, " ")
@@ -290,8 +297,8 @@ func onceGitHub(c testcmd.Command) int {
 				number = n
 			}
 		}
-		fmt.Println(renderResponse("private-issue.json", map[string]any{"Number": number}))
-	case strings.HasPrefix(args, "api repos/o/r/pulls?"):
+		fmt.Println(renderResponse("private-issue.json", map[string]any{"Number": number, "Repository": fakeRepository()}))
+	case strings.HasPrefix(args, "api repos/"+fakeRepository()+"/pulls?"):
 		path := os.Getenv("WORKTREE")
 		live := false
 		if testcmd.Exists(path) {
@@ -304,7 +311,7 @@ func onceGitHub(c testcmd.Command) int {
 			testcmd.Append(events, "pulls-dead\n")
 		}
 		fmt.Println("[]")
-	case strings.HasPrefix(args, "api repos/o/r/issues?"):
+	case strings.HasPrefix(args, "api repos/"+fakeRepository()+"/issues?"):
 		testcmd.Append(events, "discovery\n")
 		switch batch {
 		case "empty":

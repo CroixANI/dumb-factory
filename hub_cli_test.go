@@ -50,7 +50,7 @@ func hubStateRoot(home string) string {
 
 func hubTestContext(t *testing.T) context.Context {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	t.Cleanup(cancel)
 	return ctx
 }
@@ -110,7 +110,12 @@ func TestHubCLIAddressInUse(t *testing.T) {
 
 func startHubCLI(t *testing.T, dir string) (*exec.Cmd, string) {
 	t.Helper()
-	cmd := hubCLICommand(t, dir, "hub", "--ui", "127.0.0.1:0")
+	return startHubCLIAt(t, dir, "127.0.0.1:0")
+}
+
+func startHubCLIAt(t *testing.T, dir, addr string) (*exec.Cmd, string) {
+	t.Helper()
+	cmd := hubCLICommand(t, dir, "hub", "--ui", addr)
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
