@@ -14,6 +14,7 @@ func TestHubLinkIsHiddenUntilTheHubServesThePage(t *testing.T) {
 		requireAll(t, mode+" header", header, `<div><a class="label" id="hub-link" href="../../../" hidden><span aria-hidden="true">← </span>All repositories</a><span class="label">dumb-factory</span><h1>`)
 		requireAll(t, mode+" page", page, pageAsset(t, "hublink.js"))
 	}
+	requireAll(t, "hublink.js", pageAsset(t, "hublink.js"), `document.getElementById("hub-link");`, "hubLink.hidden=false;", "hubLink.nextElementSibling.hidden=true;")
 	if strings.Contains(pageAsset(t, "live.js"), "hub-link") {
 		t.Error("a live update must leave the hub link alone")
 	}
