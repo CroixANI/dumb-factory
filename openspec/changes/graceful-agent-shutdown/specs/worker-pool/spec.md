@@ -1,114 +1,72 @@
-# Spec Delta
-
 ## MODIFIED Requirements
 
 ### Requirement: Graceful shutdown across active workers
-On the first SIGINT or SIGTERM the factory SHALL stop admitting work across continuous, single-batch and standalone resume runs. It SHALL wait without a deadline for all active agent turns and preserve their outcomes before releasing ownership. A second signal SHALL request forced cancellation.
+On the first `SIGINT` or `SIGTERM` the system SHALL stop admitting work and agent turns in continuous, single-batch and foreground resume runs. It SHALL let admitted agent turns finish within their normal time limits and deliver their results before exiting. A second signal SHALL cancel the remaining turns. The system SHALL preserve retained edits in both cases.
 
 #### Scenario: Signal during parallel execution
-- **WHEN** a coder and a reviewer are running while another slot waits for merge or quota
-- **THEN** the wait ends promptly, both turns can finish in either order regardless of elapsed time, and the factory reports outstanding slots until both results are handled
-- **AND** no new issue, resume, watcher repair, retry, idle action or archive starts
+- **WHEN** the first signal arrives while a coder and a reviewer are running and a third slot waits for a merge or quota
+- **THEN** the wait ends promptly and both turns can finish in either order
+- **AND** no new issue, resume request, repair, retry, idle action or archive starts
 
-#### Scenario: Admission races with shutdown
-- **WHEN** shutdown wins admission before a CLI starts or an ACP prompt is accepted, including on an existing session
-- **THEN** the factory skips that launch, releases reservations and records no provider failure
-- **AND** a turn admitted first retains its output and submission channels until completion
+#### Scenario: Turn admission races with the signal
+- **WHEN** the signal is handled before a headless run or an ACP prompt is admitted
+- **THEN** the turn does not start, no provider failure is recorded and no review or repair attempt is spent
+- **AND** a turn admitted before the signal keeps its session and output until it finishes
 
-#### Scenario: An agent returns during shutdown
-- **WHEN** implementation, review, fix, conflict repair, CI repair, resume or archive returns a result
-- **THEN** the factory validates it, records its outcome and preserves any pending edits, commits or verdict with the revision and next step before cleanup
-- **AND** the factory starts no follow-up turn, push, PR creation, comment, Ready transition or release
+#### Scenario: Implementation finishes during shutdown
+- **WHEN** a coder finishes successfully after the first signal and its branch passes the usual publication checks
+- **THEN** the system publishes the pull request before it exits, as a Draft when a reviewer is configured, and starts no review
+- **AND** the open pull request claims the issue after a restart
 
-#### Scenario: Restart with pending work
-- **WHEN** a pending result exists on restart after a clean stop, forced stop or crash
-- **THEN** startup only restores claims and reports pending work without automatically continuing or publishing it
-- **AND** review requires explicit resume with fresh repository, authorization, revision and remote effect checks, while other unpublished work requires manual handling
-- **AND** stale or uncertain results remain available for manual recovery without publication
+#### Scenario: Review finishes during shutdown
+- **WHEN** a reviewer finishes after the first signal and the head is unchanged
+- **THEN** the system posts the review comment and starts no fix
+- **AND** an approved pull request without conflicts is also marked Ready
 
-#### Scenario: Restart finds a checkout without a checkpoint
-- **WHEN** a crash or failed write leaves an unclassified checkout in a managed location
-- **THEN** before dispatch the owner quarantines it and reports a stable recovery ID reused across restarts, or fails startup without deleting work if it cannot persist the record
-- **AND** a known target blocks only itself, while an unidentified target makes startup exit 1 before dispatch and release repository ownership for recovery
+#### Scenario: Fix or repair finishes during shutdown
+- **WHEN** a review fix, conflict repair or CI repair finishes after the first signal
+- **THEN** the system validates and pushes the commit and starts no further review or repair
 
-#### Scenario: Operator clears an unknown attempt
-- **WHEN** the operator confirms stopped writers with the pending ID and reported checkout identity
-- **THEN** the factory verifies the repository and checkout identity in place of an attempt, rejects known live writers and replaced paths, and clears only writer quarantine
-- **AND** the attempt remains unknown and confirmation alone never authorizes publication or reuse
-- **AND** a missing or moved checkout additionally requires explicit acceptance of the workspace change
+#### Scenario: Archive finishes during shutdown
+- **WHEN** an archive turn finishes after the first signal
+- **THEN** the system publishes the archive pull request without waiting for its merge, and the next start monitors that pull request instead of creating another
 
-#### Scenario: Operator resolves an unidentified target
-- **WHEN** writer quarantine is cleared but the recovery record has no identified target
-- **THEN** the operator can name the issue or archive target to create a manual hold, or explicitly accept the unknown target and requeue after safeguarding the work
-- **AND** requeue keeps the checkout protected, overrides no other claim and prevents the same record from blocking later starts
+#### Scenario: Result cannot be delivered
+- **WHEN** a turn fails, publication is refused or a conflict with `main` needs another turn
+- **THEN** the system keeps uncommitted edits in the worktree and commits on their local branch, and logs where they are
 
-#### Scenario: Unknown attempt belongs to a review
-- **WHEN** evidence links an unknown attempt to a PR review
-- **THEN** acknowledgement is rejected and the record stays pending under the PR claim until explicit resume passes all existing checks or the operator handles the PR
+#### Scenario: Interrupt from a terminal
+- **WHEN** the operator presses Ctrl+C in the terminal that runs the factory
+- **THEN** the factory receives the interrupt and running agents do not
 
-#### Scenario: Preservation fails
-- **WHEN** the factory cannot persist a pending result
-- **THEN** it retains the affected workspace and available evidence, reports the recovery path, drains other slots and exits unsuccessfully
+#### Scenario: Second signal
+- **WHEN** a second signal arrives while turns are running
+- **THEN** the system terminates the agents with their process group or job, attempts bounded cleanup, reports the interrupted work and exits with code 1
 
-#### Scenario: A turn stalls
-- **WHEN** the operator sends a second signal while draining
-- **THEN** the factory cancels remaining turns, attempts bounded cleanup, reports interruptions and exits unsuccessfully
-- **AND** completed results still receive bounded independent preservation and unresolved checkouts remain protected
-
-#### Scenario: An ordinary timeout races with the first signal
-- **WHEN** a turn reaches its normal limit concurrently with shutdown
-- **THEN** a timeout that wins remains final, while a drain that wins disables the turn timer without canceling the turn
-- **AND** normal operation retains existing time limits
-
-#### Scenario: Remote write already started
-- **WHEN** a push or GitHub mutation has started before the first signal
-- **THEN** it keeps its finite execution budget and the host records success, failure or uncertainty without dispatching another write
-
-#### Scenario: Operator takes custody of unpublished work
-- **WHEN** an operator has saved a non-review result independently and confirms its exact pending ID under exclusive repository ownership
-- **THEN** the factory verifies the immutable record, repository, writer clearance and known attempt, or checkout identity when the attempt is unknown, then atomically replaces the recovery reservation with a durable manual hold
-- **AND** this works without a PR, preserves ordinary GitHub claims and retained edits, and performs no publication
-- **AND** a repeated confirmation is idempotent and an identity mismatch or unresolved remote write leaves recovery pending
-
-#### Scenario: Operator commits in the retained checkout
-- **WHEN** the operator commits and pushes from the checkout, moves it or removes it before acknowledgement
-- **THEN** the factory reports the difference and accepts explicit confirmation of that workspace change without relaxing identity or writer checks or deleting any data
-
-#### Scenario: Acknowledged work has no PR
-- **WHEN** the factory restarts with a manual hold
-- **THEN** it excludes the issue or archive target until a matching PR claim takes over, the target closes or the operator explicitly requeues it
-- **AND** requeue leaves all other eligibility and workspace protections in force
-
-#### Scenario: Forced Unix shutdown leaves possible escaped descendants
-- **WHEN** an agent is forcibly canceled on Linux or macOS even if its process group becomes empty
-- **THEN** its checkout remains quarantined across restart until the operator explicitly confirms writers stopped for the matching recovery record under exclusive ownership
-- **AND** known active writers block confirmation and clearing quarantine alone never releases pending work
-
-#### Scenario: Continuous scheduler drains cleanly
-- **WHEN** the first signal stops continuous scheduling and every active result is handled without operational failure
-- **THEN** the factory reports any pending handoffs and exits 0 after cleanup, with or without pending work
+#### Scenario: Clean drain
+- **WHEN** all admitted turns finish after the first signal without an operational failure
+- **THEN** the factory exits with code 0, whether or not delivered work still needs a review
 
 ### Requirement: Bounded host commands and cancellation
-Host Git and gh operations SHALL have finite deadlines. The first signal SHALL cancel scheduling operations and allow admitted writes and result verification to finish within their budgets. The second SHALL cancel execution. Local preservation and cleanup SHALL have independent finite deadlines.
+Host git and gh operations SHALL have finite deadlines and honor cancellation. The first signal SHALL cancel scheduling operations and let the operations of an admitted turn and its delivery finish. The second SHALL cancel both. Cleanup SHALL have an independent finite deadline.
 
 #### Scenario: Cancellation during discovery or polling
 - **WHEN** shutdown occurs during discovery, polling or a scheduling wait
-- **THEN** the host cancels that work promptly, dispatches no further work, drains workers and attempts cleanup before exit
+- **THEN** the host cancels that operation, dispatches no further work, drains workers and attempts cleanup before exit
 
-#### Scenario: Forced cancellation during handoff
-- **WHEN** a second signal interrupts verification or an in-flight write
-- **THEN** the host records uncertainty and attempts bounded local preservation independently of execution cancellation
-- **AND** it quarantines any checkout whose writers cannot be confirmed stopped before allowing cleanup or reuse
+#### Scenario: Forced cancellation during delivery
+- **WHEN** a second signal arrives during a push or a GitHub write
+- **THEN** the host cancels the command, keeps any saved intent for a later readback and never repeats the write
 
 ### Requirement: Single-batch `--once` mode with multiple slots
-The system SHALL dispatch at most one batch of up to `slots` issues, drain all workers, perform enabled idle reconciliation once after successful discovery unless shutdown has begun and report the aggregate outcome without retrying the batch.
+The system SHALL dispatch at most one batch of up to `slots` issues, drain all workers, perform enabled idle reconciliation once after successful discovery unless shutdown has begun, and report the aggregate outcome without retrying the batch.
 
 #### Scenario: Batch execution under `--once`
-- **WHEN** shutdown has not begun and three eligible issues exist with two slots
+- **WHEN** three eligible issues exist with two slots
 - **THEN** at most two run concurrently and both finish and clean up before idle reconciliation and exit
 
 #### Scenario: No workable issues under `--once`
-- **WHEN** shutdown has not begun and discovery succeeds with zero workable issues
+- **WHEN** discovery succeeds with zero workable issues
 - **THEN** the host reports no work, completes enabled idle actions and only then logs exit without sleeping for another scheduling poll
 
 #### Scenario: Successful batch or handoff
@@ -124,11 +82,6 @@ The system SHALL dispatch at most one batch of up to `slots` issues, drain all w
 - **THEN** the process exits with code 2 before dispatch
 
 #### Scenario: Shutdown during a single batch
-- **WHEN** shutdown interrupts an active batch
-- **THEN** the factory skips remaining idle actions and prints the final aggregate after cleanup with paused work separate from successes and failures
-- **AND** a clean drain exits 0 with or without pending work, while forced cancellation or any operational failure including quota exhaustion exits 1
-
-#### Scenario: First signal during single-batch discovery
-- **WHEN** the first signal cancels discovery before any work is dispatched and no operational failure occurred
-- **THEN** the factory skips dispatch and idle actions, reports an interrupted batch with zero work and no discovery failure, and exits 0 after cleanup
-- **AND** a discovery failure that occurred before the signal or a second signal exits 1
+- **WHEN** the first signal arrives during discovery or an active batch
+- **THEN** the system skips idle actions and prints the final aggregate after cleanup, with work stopped by the shutdown counted separately from successes and failures
+- **AND** canceled discovery is not a failure, while a failure before the signal or a second signal exits with code 1
