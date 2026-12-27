@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,16 +28,24 @@ const (
 	maxDashboardSize   = 64 << 20
 )
 
+var pageRepository = regexp.MustCompile(`<body [^>]*\bdata-repository="([^"]*)"`)
+
 type factoryClient struct {
-	http    *http.Client
-	timeout time.Duration
+	http       *http.Client
+	timeout    time.Duration
+	localAddrs func() ([]net.Addr, error)
 }
 
 func newFactoryClient() *factoryClient {
 	return &factoryClient{
-		timeout: factoryTimeout,
+		timeout:    factoryTimeout,
+		localAddrs: net.InterfaceAddrs,
 		http: &http.Client{
-			Transport: &http.Transport{DisableCompression: true, IdleConnTimeout: factoryIdleTimeout},
+			Transport: &http.Transport{
+				DialContext:        (&net.Dialer{Timeout: factoryTimeout}).DialContext,
+				DisableCompression: true,
+				IdleConnTimeout:    factoryIdleTimeout,
+			},
 			CheckRedirect: func(*http.Request, []*http.Request) error {
 				return http.ErrUseLastResponse
 			},
@@ -95,7 +106,22 @@ func (c *factoryClient) page(ctx context.Context, repo fleet.Repository) ([]byte
 	if _, err := c.verifiedStatus(ctx, repo); err != nil {
 		return nil, err
 	}
-	return c.fetch(ctx, repo, "/")
+	body, err := c.fetch(ctx, repo, "/")
+	if err != nil {
+		return nil, err
+	}
+	match := pageRepository.FindSubmatch(body)
+	if match == nil {
+		return nil, errors.New("the dashboard page names no repository")
+	}
+	return body, requireRepository(string(match[1]), repo)
+}
+
+func requireRepository(name string, repo fleet.Repository) error {
+	if !strings.EqualFold(strings.TrimSpace(name), repo.Name) {
+		return fmt.Errorf("the dashboard address answers for %q", name)
+	}
+	return nil
 }
 
 func (c *factoryClient) status(ctx context.Context, repo fleet.Repository) ([]byte, error) {
@@ -115,17 +141,14 @@ func (c *factoryClient) verifiedStatus(ctx context.Context, repo fleet.Repositor
 	if err := json.Unmarshal(body, &identity); err != nil {
 		return nil, fmt.Errorf("decode dashboard status: %w", err)
 	}
-	if !strings.EqualFold(strings.TrimSpace(identity.Repository), repo.Name) {
-		return nil, fmt.Errorf("the dashboard address answers for %q", identity.Repository)
-	}
-	return body, nil
+	return body, requireRepository(identity.Repository, repo)
 }
 
 func (c *factoryClient) fetch(ctx context.Context, repo fleet.Repository, path string) ([]byte, error) {
 	if repo.State != fleet.StateActive {
 		return nil, errors.New("the factory is not active")
 	}
-	address, err := dialAddress(repo.DashboardAddr)
+	address, err := c.dialAddress(repo.DashboardAddr)
 	if err != nil {
 		return nil, err
 	}
@@ -152,7 +175,7 @@ func (c *factoryClient) fetch(ctx context.Context, repo fleet.Repository, path s
 	return body, nil
 }
 
-func dialAddress(recorded string) (netip.AddrPort, error) {
+func (c *factoryClient) dialAddress(recorded string) (netip.AddrPort, error) {
 	address, err := netip.ParseAddrPort(recorded)
 	if err != nil {
 		return netip.AddrPort{}, fmt.Errorf("dashboard address: %w", err)
@@ -167,5 +190,22 @@ func dialAddress(recorded string) (netip.AddrPort, error) {
 	case ip.WithZone("") == netip.IPv6Unspecified():
 		ip = netip.IPv6Loopback()
 	}
+	if !c.isLocal(ip) {
+		return netip.AddrPort{}, fmt.Errorf("dashboard address %s is not on this machine", ip)
+	}
 	return netip.AddrPortFrom(ip, address.Port()), nil
+}
+
+func (c *factoryClient) isLocal(ip netip.Addr) bool {
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, err := c.localAddrs()
+	if err != nil {
+		return false
+	}
+	return slices.ContainsFunc(addrs, func(addr net.Addr) bool {
+		prefix, err := netip.ParsePrefix(addr.String())
+		return err == nil && prefix.Addr().Unmap() == ip.WithZone("")
+	})
 }

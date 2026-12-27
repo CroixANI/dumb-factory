@@ -3,6 +3,7 @@ package hub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -178,16 +179,30 @@ func TestForeignProgramIsDiscarded(t *testing.T) {
 }
 
 func TestPageOfAProgramThatTookThePortIsDiscarded(t *testing.T) {
-	addr := startProgram(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == panel.StatusPath {
+	own := dashboard.NewServer(dashboard.ServerOptions{Repository: "o/r"}).Handler()
+	for name, other := range map[string]http.Handler{
+		"other factory": dashboard.NewServer(dashboard.ServerOptions{Repository: "o/other"}).Handler(),
+		"other program": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set(panel.VersionHeader, "1")
-			_, _ = io.WriteString(w, `{"repository":"o/r"}`)
-			return
-		}
-		_, _ = io.WriteString(w, "foreign")
-	})
-	if body := request(newTestServer(t, snapshot(dashboardAt(t, addr))), http.MethodGet, "/r/o/r/").Body.String(); body != savedReport {
-		t.Errorf("page = %q, want the saved report", body)
+			_, _ = io.WriteString(w, `<body class="foreign">`)
+		}),
+		"no version header": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `<body data-repository="o/r">`)
+		}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			addr := startProgram(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == panel.StatusPath {
+					own.ServeHTTP(w, r)
+					return
+				}
+				other.ServeHTTP(w, r)
+			})
+			rec := request(newTestServer(t, snapshot(dashboardAt(t, addr))), http.MethodGet, "/r/o/r/")
+			if rec.Body.String() != savedReport {
+				t.Errorf("page = %.200q, want the saved report", rec.Body)
+			}
+		})
 	}
 }
 
@@ -239,12 +254,24 @@ func TestNothingOfTheClientOrTheFactoryIsForwarded(t *testing.T) {
 	}
 }
 
-func TestDialAddressIsALiteralAddress(t *testing.T) {
+func TestDialAddressIsALocalLiteralAddress(t *testing.T) {
+	client := newFactoryClient()
+	client.localAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.IPv4(192, 168, 1, 5), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)},
+		}, nil
+	}
 	for recorded, want := range map[string]string{
 		"127.0.0.1:8080":          "127.0.0.1:8080",
 		"192.168.1.5:80":          "192.168.1.5:80",
 		"[::1]:8080":              "[::1]:8080",
 		"[fe80::1%eth0]:8080":     "[fe80::1%eth0]:8080",
+		"[::ffff:192.168.1.5]:80": "192.168.1.5:80",
+		"192.168.1.6:80":          "",
+		"203.0.113.1:80":          "",
+		"169.254.169.254:80":      "",
+		"[2001:db8::1]:80":        "",
 		"0.0.0.0:8080":            "127.0.0.1:8080",
 		"[::]:8080":               "[::1]:8080",
 		"[::%eth0]:8080":          "[::1]:8080",
@@ -260,10 +287,17 @@ func TestDialAddressIsALiteralAddress(t *testing.T) {
 		"127.0.0.1:80/path":       "",
 		"user@127.0.0.1:80":       "",
 	} {
-		address, err := dialAddress(recorded)
+		address, err := client.dialAddress(recorded)
 		if got := address.String(); (err == nil) != (want != "") || err == nil && got != want {
 			t.Errorf("dialAddress(%q) = %s, %v, want %q", recorded, got, err, want)
 		}
+	}
+	client.localAddrs = func() ([]net.Addr, error) { return nil, errors.New("no interfaces") }
+	if address, err := client.dialAddress("192.168.1.5:80"); err == nil {
+		t.Errorf("without interface addresses the hub dials %s", address)
+	}
+	if _, err := client.dialAddress("127.0.0.1:80"); err != nil {
+		t.Error(err)
 	}
 }
 
