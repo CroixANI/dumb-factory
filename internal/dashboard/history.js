@@ -50,7 +50,7 @@
       return;
     }
     var first=(historyView.page-1)*size+1,last=Math.min(total,historyView.page*size);
-    pager.querySelector("#history-position").textContent="Page "+historyView.page+" of "+pages+" · "+(first===last?"task "+first:"tasks "+first+"–"+last)+" of "+total;
+    pager.querySelector("#history-position").textContent=(first===last?first:first+"–"+last)+" of "+total;
     pager.querySelector("#history-prev").setAttribute("aria-disabled",String(historyView.page<=1));
     pager.querySelector("#history-next").setAttribute("aria-disabled",String(historyView.page>=pages));
   }

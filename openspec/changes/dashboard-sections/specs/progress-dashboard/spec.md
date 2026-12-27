@@ -124,7 +124,7 @@ The distributions SHALL list every outcome with its exact count, including zeros
 - **THEN** the legend shows a failed count of zero and the bar has no failed segment
 
 ### Requirement: Paginated task history
-Both views SHALL show the finished tasks in the History Tasks tab, 10 per page, with previous and next controls and the current position. The page number, status filter and sort order SHALL be part of the address.
+Both views SHALL show the finished tasks in the History Tasks tab, 10 per page, with previous and next controls and the range of the shown tasks. Narrow screens SHALL show the controls on one line and keep the range only for assistive technology. The page number, status filter and sort order SHALL be part of the address.
 
 #### Scenario: Paginate a filtered history
 - **WHEN** the user filters or sorts a history longer than one page
