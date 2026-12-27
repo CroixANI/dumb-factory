@@ -47,6 +47,7 @@ type WaitingPR struct {
 type FactoryState struct {
 	SchemaVersion int                    `json:"schema_version"`
 	Repository    string                 `json:"repository"`
+	Folder        string                 `json:"folder,omitempty"`
 	PID           int                    `json:"pid"`
 	StartedAt     time.Time              `json:"started_at"`
 	HeartbeatAt   time.Time              `json:"heartbeat_at"`
@@ -58,6 +59,35 @@ type FactoryState struct {
 	Waiting       []WaitingPR            `json:"waiting,omitempty"`
 	Providers     []ProviderAvailability `json:"providers,omitempty"`
 	DashboardAddr string                 `json:"dashboard_addr,omitempty"`
+	Today         *DaySummary            `json:"today,omitempty"`
+}
+
+type DaySummary struct {
+	Day     string          `json:"day"`
+	Runs    RunCounts       `json:"runs"`
+	CostUSD Metric[float64] `json:"cost_usd"`
+}
+
+func summarizeDay(days []DayUsage, at time.Time) *DaySummary {
+	summary := &DaySummary{Day: at.UTC().Format(DayLayout)}
+	for _, d := range days {
+		if d.Day == summary.Day {
+			summary.Runs = d.Runs
+			summary.CostUSD = d.Usage.CostUSD
+			summary.CostUSD.Total = clonePtr(d.Usage.CostUSD.Total)
+			break
+		}
+	}
+	return summary
+}
+
+func cloneDaySummary(d *DaySummary) *DaySummary {
+	if d == nil {
+		return nil
+	}
+	out := *d
+	out.CostUSD.Total = clonePtr(d.CostUSD.Total)
+	return &out
 }
 
 func (s *Store) StatePath() string { return filepath.Join(s.dir, StateFileName) }

@@ -64,7 +64,7 @@ func startTeleEnvUI(t *testing.T, root string, slots int, ui string) *teleEnv {
 	}
 	logs := &syncBuffer{}
 	env := &teleEnv{t: t, root: root, logs: logs, logger: textLogger(logs), ticker: newManualTicker()}
-	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", slots, nil, ui, time.Now, func(time.Duration) store.Ticker { return env.ticker })
+	env.tele = startTelemetry(env.logger, stateRootFunc(root), "O", "R", testFolder, slots, nil, ui, time.Now, func(time.Duration) store.Ticker { return env.ticker })
 	if env.tele == nil {
 		t.Fatalf("telemetry did not start:\n%s", logText(logs))
 	}

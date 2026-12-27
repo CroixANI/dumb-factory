@@ -52,6 +52,7 @@ type WriterOptions struct {
 	Warn        func(error)
 
 	Repository           string
+	Folder               string
 	PID                  int
 	Slots                int
 	DashboardAddr        string
@@ -677,14 +678,17 @@ func (w *Writer) writeState(status ProcessStatus) {
 			since[r.RunID] = rs.stageSince
 		}
 	}
+	now := w.opts.Now().UTC()
 	st := buildState(FactoryState{
 		Repository:    w.opts.Repository,
+		Folder:        w.opts.Folder,
 		PID:           w.opts.PID,
 		StartedAt:     w.startedAt,
-		HeartbeatAt:   w.opts.Now().UTC(),
+		HeartbeatAt:   now,
 		Status:        status,
 		Slots:         w.opts.Slots,
 		DashboardAddr: w.opts.DashboardAddr,
+		Today:         summarizeDay(snap.Aggregates.ByDay, now),
 	}, snap, since)
 	w.stateDirty = false
 	w.state.Store(&st)
@@ -1164,6 +1168,7 @@ func cloneSummary(r RunSummary) RunSummary {
 func cloneState(st FactoryState) FactoryState {
 	st.Waiting = slices.Clone(st.Waiting)
 	st.UpdatedAt = clonePtr(st.UpdatedAt)
+	st.Today = cloneDaySummary(st.Today)
 	if st.Providers != nil {
 		st.Providers = cloneAvailability(st.Providers)
 	}
