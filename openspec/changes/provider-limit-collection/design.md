@@ -44,7 +44,7 @@ A new package `internal/limits` owns the adapters and a collector started and st
 | Provider | Call | Mapping |
 | --- | --- | --- |
 | Codex | `codex app-server`: `initialize`, `initialized`, `account/rateLimits/read` with `excludeResetCreditDetails`, then close stdin | Prefer `rateLimitsByLimitId`, otherwise `rateLimits`. `windowDurationMins` 300 is `5h` and 10080 is `weekly`, whether the window is `primary` or `secondary`. The bucket `codex` is the shared quota; another bucket becomes a group with `limitName` as label. |
-| Claude | `claude -p "/usage"` with stream JSON, no tools, no MCP servers and no session persistence | `kind` `session` is `5h`, `weekly_all` is `weekly`. `percent` is already 0 to 100. `weekly_scoped`, a separate window of one model, is ignored. |
+| Claude | `claude -p "/usage"` with `--safe-mode`, stream JSON, no tools, no MCP servers and no session persistence | `kind` `session` is `5h`, `weekly_all` is `weekly`. `percent` is already 0 to 100. `weekly_scoped`, a separate window of one model, is ignored. |
 | Antigravity | `agy usage --json` | `gemini-*` buckets are group `gemini`, `3p-*` are `claude-gpt`. Used is 1 minus `remaining_fraction`. A missing reset or one at the Unix epoch is unknown. Buckets with another prefix are ignored. |
 
 The answers have this shape, shortened and with invented values. The `usage_report` belongs to a stream record before the final `result` record. An unused Antigravity window has no `reset_time`.

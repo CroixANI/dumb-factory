@@ -78,8 +78,7 @@ type codexWindow struct {
 func readCodex(ctx context.Context, program Program) ([]store.ProviderLimits, Reason) {
 	var limits codexLimits
 	reason := program.converse(ctx, func(in io.Writer, out io.Reader) Reason {
-		session := codexSession{requests: json.NewEncoder(in), answers: bufio.NewScanner(out)}
-		session.answers.Buffer(nil, maxProgramOutput+1)
+		session := codexSession{requests: json.NewEncoder(in), answers: outputLines(out)}
 		client := map[string]any{"name": "dumb-factory", "title": "dumb-factory", "version": "0"}
 		if reason := session.call(1, "initialize", map[string]any{"clientInfo": client}, &struct{}{}); reason != "" {
 			return reason
