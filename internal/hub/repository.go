@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,13 +34,19 @@ var pageRepository = regexp.MustCompile(`<body [^>]*\bdata-repository="([^"]*)"`
 type factoryClient struct {
 	http       *http.Client
 	timeout    time.Duration
-	localAddrs func() ([]net.Addr, error)
+	interfaces func() ([]networkInterface, error)
+}
+
+type networkInterface struct {
+	name  string
+	index int
+	addrs []net.Addr
 }
 
 func newFactoryClient() *factoryClient {
 	return &factoryClient{
 		timeout:    factoryTimeout,
-		localAddrs: net.InterfaceAddrs,
+		interfaces: localInterfaces,
 		http: &http.Client{
 			Transport: &http.Transport{
 				DialContext:        (&net.Dialer{Timeout: factoryTimeout}).DialContext,
@@ -56,7 +63,7 @@ func newFactoryClient() *factoryClient {
 func (c *factoryClient) close() { c.http.CloseIdleConnections() }
 
 func (s *Server) serveRepository(w http.ResponseWriter, r *http.Request, repositories map[string]fleet.Repository) {
-	owner, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, repositoryPrefix), "/")
+	owner, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), repositoryPrefix), "/")
 	name, file, inside := strings.Cut(rest, "/")
 	repo, listed := repositories[strings.ToLower(owner+"/"+name)]
 	switch {
@@ -200,12 +207,33 @@ func (c *factoryClient) isLocal(ip netip.Addr) bool {
 	if ip.IsLoopback() {
 		return true
 	}
-	addrs, err := c.localAddrs()
-	if err != nil {
+	if ip.IsLinkLocalUnicast() && ip.Is6() && ip.Zone() == "" {
 		return false
 	}
-	return slices.ContainsFunc(addrs, func(addr net.Addr) bool {
+	interfaces, err := c.interfaces()
+	return err == nil && slices.ContainsFunc(interfaces, func(network networkInterface) bool { return network.owns(ip) })
+}
+
+func (n networkInterface) owns(ip netip.Addr) bool {
+	if zone := ip.Zone(); zone != "" && zone != n.name && zone != strconv.Itoa(n.index) {
+		return false
+	}
+	return slices.ContainsFunc(n.addrs, func(addr net.Addr) bool {
 		prefix, err := netip.ParsePrefix(addr.String())
 		return err == nil && prefix.Addr().Unmap() == ip.WithZone("")
 	})
+}
+
+func localInterfaces() ([]networkInterface, error) {
+	found, err := net.Interfaces()
+	if err != nil {
+		return nil, err
+	}
+	var interfaces []networkInterface
+	for _, network := range found {
+		if addrs, err := network.Addrs(); err == nil {
+			interfaces = append(interfaces, networkInterface{name: network.Name, index: network.Index, addrs: addrs})
+		}
+	}
+	return interfaces, nil
 }

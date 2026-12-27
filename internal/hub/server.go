@@ -21,6 +21,7 @@ const (
 	OverviewPath      = "/api/overview"
 	RefreshInterval   = 5 * time.Second
 	readHeaderTimeout = 10 * time.Second
+	writeTimeout      = 2 * time.Minute
 	shutdownTimeout   = 5 * time.Second
 	jsonContent       = "application/json; charset=utf-8"
 	htmlContent       = "text/html; charset=utf-8"
@@ -28,6 +29,7 @@ const (
 
 type Server struct {
 	warn       func(error)
+	sendWithin time.Duration
 	instanceID string
 	stopWithin time.Duration
 	factories  *factoryClient
@@ -44,7 +46,7 @@ type overviewState struct {
 }
 
 func NewServer(warn func(error)) *Server {
-	return &Server{warn: warn, instanceID: panel.NewInstanceID(), stopWithin: shutdownTimeout, factories: newFactoryClient()}
+	return &Server{warn: warn, instanceID: panel.NewInstanceID(), sendWithin: writeTimeout, stopWithin: shutdownTimeout, factories: newFactoryClient()}
 }
 
 func (s *Server) Publish(snap *fleet.Snapshot) {
@@ -96,7 +98,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !panel.AllowRead(w, r) {
 		return
 	}
-	inRepository := strings.HasPrefix(r.URL.Path, repositoryPrefix)
+	inRepository := strings.HasPrefix(r.URL.EscapedPath(), repositoryPrefix)
 	if r.URL.Path != "/" && r.URL.Path != OverviewPath && !inRepository {
 		http.NotFound(w, r)
 		return
@@ -118,7 +120,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	defer s.factories.close()
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: readHeaderTimeout, DisableGeneralOptionsHandler: true}
+	srv := &http.Server{Handler: s, ReadHeaderTimeout: readHeaderTimeout, WriteTimeout: s.sendWithin, DisableGeneralOptionsHandler: true}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(listener) }()
 	select {
