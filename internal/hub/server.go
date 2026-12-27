@@ -1,0 +1,128 @@
+package hub
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"dumb-factory/internal/fleet"
+	"dumb-factory/internal/panel"
+)
+
+const (
+	OverviewPath      = "/api/overview"
+	RefreshInterval   = 5 * time.Second
+	readHeaderTimeout = 10 * time.Second
+	shutdownTimeout   = 5 * time.Second
+)
+
+type Server struct {
+	warn       func(error)
+	instanceID string
+	stopWithin time.Duration
+
+	mu      sync.Mutex
+	version uint64
+	state   atomic.Pointer[overviewState]
+}
+
+type overviewState struct {
+	html   []byte
+	status []byte
+}
+
+func NewServer(warn func(error)) *Server {
+	return &Server{warn: warn, instanceID: panel.NewInstanceID(), stopWithin: shutdownTimeout}
+}
+
+func (s *Server) Publish(snap *fleet.Snapshot) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.render(snap); err != nil {
+		s.warn(fmt.Errorf("overview not updated: %w", err))
+	}
+}
+
+func (s *Server) render(snap *fleet.Snapshot) error {
+	p := newPage(snap)
+	p.InstanceID = s.instanceID
+	p.RefreshMS = RefreshInterval.Milliseconds()
+	html, err := renderPage(p, s.version)
+	if err != nil {
+		return err
+	}
+	version := s.version
+	if previous := s.state.Load(); previous == nil || !bytes.Equal(html, previous.html) {
+		version++
+		if html, err = renderPage(p, version); err != nil {
+			return err
+		}
+	}
+	status, err := json.Marshal(newStatus(snap, s.instanceID, version))
+	if err != nil {
+		return fmt.Errorf("encode overview: %w", err)
+	}
+	s.version = version
+	s.state.Store(&overviewState{html: html, status: append(status, '\n')})
+	return nil
+}
+
+func renderPage(p page, version uint64) ([]byte, error) {
+	p.Version = version
+	var html bytes.Buffer
+	if err := pageTemplate.Execute(&html, p); err != nil {
+		return nil, fmt.Errorf("render overview: %w", err)
+	}
+	return html.Bytes(), nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !panel.AllowRead(w, r) {
+		return
+	}
+	if r.URL.Path != "/" && r.URL.Path != OverviewPath {
+		http.NotFound(w, r)
+		return
+	}
+	state := s.state.Load()
+	if state == nil {
+		http.Error(w, "the first scan has not finished", http.StatusServiceUnavailable)
+		return
+	}
+	if r.URL.Path == OverviewPath {
+		panel.WriteResponse(w, r, "application/json; charset=utf-8", state.status)
+		return
+	}
+	panel.WriteResponse(w, r, "text/html; charset=utf-8", state.html)
+}
+
+func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
+	srv := &http.Server{Handler: s, ReadHeaderTimeout: readHeaderTimeout, DisableGeneralOptionsHandler: true}
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(listener) }()
+	select {
+	case err := <-served:
+		return fmt.Errorf("serve overview: %w", err)
+	case <-ctx.Done():
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), s.stopWithin)
+	defer cancel()
+	err := srv.Shutdown(stopCtx)
+	if errors.Is(err, context.DeadlineExceeded) {
+		err = srv.Close()
+	}
+	if stopped := <-served; !errors.Is(stopped, http.ErrServerClosed) {
+		err = errors.Join(err, stopped)
+	}
+	if err != nil {
+		return fmt.Errorf("stop overview: %w", err)
+	}
+	return nil
+}

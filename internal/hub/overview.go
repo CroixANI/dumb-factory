@@ -1,0 +1,294 @@
+package hub
+
+import (
+	"embed"
+	"fmt"
+	"html/template"
+	"slices"
+	"strconv"
+	"time"
+
+	"dumb-factory/internal/fleet"
+	"dumb-factory/internal/panel"
+	"dumb-factory/internal/store"
+)
+
+const (
+	maxSquares     = 16
+	maxLabelLength = 64
+)
+
+//go:embed overview.html hub.css hub.js
+var pageFiles embed.FS
+
+var pageTemplate = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("overview.html")
+
+type page struct {
+	Favicon       template.URL
+	InstanceID    string
+	Version       uint64
+	RefreshMS     int64
+	Day           string
+	SignalSeconds int
+	Limits        []panel.LimitReading
+	Totals        []totalView
+	Filters       []filterView
+	Rows          []rowView
+}
+
+type totalView struct {
+	Key   string
+	Label string
+	Value string
+	State string
+	Sub   string
+}
+
+type filterView struct {
+	Key   string
+	Label string
+	Count int
+}
+
+type rowView struct {
+	Name    string
+	Folder  string
+	Filters []string
+	State   stateView
+	Slots   slotsView
+	Runs    string
+	Cost    costView
+	Pauses  []pauseView
+}
+
+type stateView struct {
+	Word       string
+	Glyph      string
+	Class      string
+	StoppedAt  panel.Clock
+	ReportedAt panel.Clock
+	Age        string
+	Unreadable bool
+}
+
+type slotsView struct {
+	Squares     []fleet.SlotStatus
+	Hidden      int
+	Counts      string
+	LastKnown   bool
+	ReleasedPRs int
+}
+
+type costView struct {
+	Text  string
+	State string
+	Note  string
+}
+
+type pauseView struct {
+	Name        string
+	NextAttempt panel.Clock
+}
+
+func newPage(snap *fleet.Snapshot) page {
+	labels := panel.NewGroupLabels(withShortLabels(snap.Limits))
+	p := page{
+		Favicon:       panel.FaviconURL,
+		Day:           snap.Day,
+		SignalSeconds: int(fleet.SignalTimeout.Seconds()),
+		Totals:        newTotals(snap.Summary),
+	}
+	for _, limits := range snap.Limits {
+		p.Limits = append(p.Limits, panel.NewLimitReading(limits, snap.GeneratedAt))
+	}
+	for _, repo := range snap.Repositories {
+		p.Rows = append(p.Rows, newRow(repo, labels, snap.GeneratedAt))
+	}
+	p.Filters = newFilters(p.Rows)
+	return p
+}
+
+func withShortLabels(limits []store.ProviderLimits) []store.ProviderLimits {
+	short := slices.Clone(limits)
+	for i := range short {
+		if label := []rune(short[i].Label); len(label) > maxLabelLength {
+			short[i].Label = string(label[:maxLabelLength]) + "…"
+		}
+	}
+	return short
+}
+
+func newTotals(sum fleet.Summary) []totalView {
+	cost := newTotalCost(sum.Cost)
+	return []totalView{
+		{Key: "factories", Label: "Factories", Value: fmt.Sprintf("%d / %d", sum.Active, sum.Repositories), Sub: "active / all"},
+		{Key: "slots", Label: "Slots", Value: fmt.Sprintf("%d / %d", sum.BusySlots, sum.Capacity), Sub: "busy / all slots of active factories"},
+		{Key: "attention", Label: "Need attention", Value: strconv.Itoa(sum.NeedsAttention), State: attentionState(sum.NeedsAttention), Sub: plural(sum.NeedsAttention, "repository", "repositories")},
+		{Key: "cost", Label: "Cost today (UTC)", Value: cost.Text, State: cost.State, Sub: cost.Note},
+	}
+}
+
+func attentionState(count int) string {
+	if count > 0 {
+		return "attention"
+	}
+	return ""
+}
+
+func newTotalCost(cost fleet.CostSummary) costView {
+	repositories := cost.MeasuredRepositories + cost.UnmeasuredRepositories
+	if repositories == 0 {
+		return costView{Text: "no data", State: "nodata", Note: "no steps today"}
+	}
+	v := costView{Text: "unknown", State: "unknown", Note: fmt.Sprintf("measured in %d of %s", cost.MeasuredRepositories, count(repositories, "repository", "repositories"))}
+	if cost.Steps.Known() {
+		v.Text, v.State = panel.CompactCost(*cost.Steps.Total), "complete"
+	}
+	if cost.Steps.Partial() {
+		v.State = "partial"
+		v.Note += ", " + stepCoverage(cost.Steps)
+	}
+	return v
+}
+
+func newCost(day *store.DaySummary) costView {
+	switch {
+	case day == nil:
+		return costView{Text: "unknown", State: "unknown"}
+	case day.CostUSD.Known():
+		v := costView{Text: panel.CompactCost(*day.CostUSD.Total), State: "complete"}
+		if day.CostUSD.Partial() {
+			v.State, v.Note = "partial", "partial, measured on "+stepCoverage(day.CostUSD)
+		}
+		return v
+	case day.CostUSD.Eligible == 0:
+		return costView{Text: "no data", State: "nodata"}
+	default:
+		return costView{Text: "unknown", State: "unknown", Note: "measured on " + stepCoverage(day.CostUSD)}
+	}
+}
+
+func stepCoverage(cost store.Metric[float64]) string {
+	return fmt.Sprintf("%d of %s", cost.Measured, count(cost.Eligible, "step", "steps"))
+}
+
+func newRow(repo fleet.Repository, labels panel.GroupLabels, at time.Time) rowView {
+	row := rowView{
+		Name:    repo.Name,
+		Folder:  repo.Folder,
+		Filters: rowFilters(repo),
+		State:   newState(repo, at),
+		Slots:   newSlots(repo),
+		Cost:    newCost(repo.Today),
+	}
+	if repo.Today != nil {
+		row.Runs = "no runs"
+		if total := repo.Today.Runs.Total; total > 0 {
+			row.Runs = count(total, "run", "runs")
+		}
+	}
+	for _, pause := range repo.Pauses {
+		v := pauseView{Name: labels.Name(pause.Provider, pause.Groups)}
+		if pause.NextAttempt != nil {
+			v.NextAttempt = panel.NewClock(*pause.NextAttempt, at)
+		}
+		row.Pauses = append(row.Pauses, v)
+	}
+	return row
+}
+
+func newState(repo fleet.Repository, at time.Time) stateView {
+	v := stateView{Word: string(repo.State)}
+	switch repo.State {
+	case fleet.StateActive:
+		v.Glyph, v.Class = "●", "live"
+	case fleet.StateStopped:
+		v.Glyph, v.Class = "○", "offline"
+		v.StoppedAt = panel.NewClock(repo.HeartbeatAt, at)
+	case fleet.StateNoSignal:
+		v.Glyph, v.Class = "⚠", "lost"
+		v.ReportedAt = panel.NewClock(repo.HeartbeatAt, at)
+		if !repo.HeartbeatAt.IsZero() {
+			v.Age = age(at.Sub(repo.HeartbeatAt))
+		}
+	default:
+		v.Glyph, v.Class, v.Unreadable = "?", "unknown", true
+	}
+	return v
+}
+
+func age(elapsed time.Duration) string {
+	minutes := int(elapsed.Minutes())
+	switch {
+	case elapsed < 0:
+		return "in the future"
+	case minutes < 60:
+		return fmt.Sprintf("%dm ago", minutes)
+	case minutes < 24*60:
+		return fmt.Sprintf("%dh %dm ago", minutes/60, minutes%60)
+	default:
+		return fmt.Sprintf("%dd %dh ago", minutes/(24*60), minutes/60%24)
+	}
+}
+
+func newSlots(repo fleet.Repository) slotsView {
+	slots := repo.Slots
+	v := slotsView{ReleasedPRs: repo.WaitingPRs}
+	if slots.Capacity() == 0 {
+		return v
+	}
+	v.LastKnown = repo.State != fleet.StateActive
+	v.Counts = fmt.Sprintf("%d working · %d waiting · %d free", slots.Working, slots.Waiting, slots.Free)
+	order := []fleet.SlotStatus{fleet.SlotWorking, fleet.SlotWaiting, fleet.SlotFree}
+	v.Squares = slices.Clone(slots.Statuses)
+	slices.SortStableFunc(v.Squares, func(a, b fleet.SlotStatus) int {
+		return slices.Index(order, a) - slices.Index(order, b)
+	})
+	if len(v.Squares) > maxSquares {
+		v.Hidden = len(v.Squares) - maxSquares
+		v.Squares = v.Squares[:maxSquares]
+	}
+	return v
+}
+
+func rowFilters(repo fleet.Repository) []string {
+	filters := []string{"all"}
+	switch repo.State {
+	case fleet.StateActive:
+		filters = append(filters, "active")
+	case fleet.StateStopped:
+		filters = append(filters, "stopped")
+	}
+	if repo.NeedsAttention {
+		filters = append(filters, "attention")
+	}
+	return filters
+}
+
+func newFilters(rows []rowView) []filterView {
+	filters := []filterView{
+		{Key: "all", Label: "All"},
+		{Key: "active", Label: "Active"},
+		{Key: "attention", Label: "Needs attention"},
+		{Key: "stopped", Label: "Stopped"},
+	}
+	for i := range filters {
+		for _, row := range rows {
+			if slices.Contains(row.Filters, filters[i].Key) {
+				filters[i].Count++
+			}
+		}
+	}
+	return filters
+}
+
+func count(n int, one, many string) string {
+	return strconv.Itoa(n) + " " + plural(n, one, many)
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

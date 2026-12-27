@@ -189,7 +189,7 @@ func (r *record) setLimits(limits []store.ProviderLimits, stamp fileStamp) {
 func (r *record) decodeState(data []byte, stamp fileStamp, repository string) {
 	state, err := store.DecodeState(data)
 	r.state, r.stateStamp = state, stamp
-	r.readable, r.stateRetained = err == nil && state.Repository != "", false
+	r.readable, r.stateRetained = err == nil && state.Repository != "" && representableState(state), false
 	r.foreign = state.Repository != "" && !strings.EqualFold(strings.TrimSpace(state.Repository), repository)
 	if r.foreign {
 		r.setLimits(nil, fileStamp{})
@@ -208,8 +208,26 @@ func (r *record) readLimits(dir string) {
 		if err != nil {
 			limits = nil
 		}
+		limits = slices.DeleteFunc(limits, func(l store.ProviderLimits) bool { return !representableReading(l) })
 		r.setLimits(limits, stamp)
 	}
+}
+
+func representable(t time.Time) bool {
+	year := t.UTC().Year()
+	return year >= 0 && year <= 9999
+}
+
+func representableState(st store.FactoryState) bool {
+	return representable(st.HeartbeatAt) && !slices.ContainsFunc(st.Providers, func(p store.ProviderAvailability) bool {
+		return p.NextAttempt != nil && !representable(*p.NextAttempt)
+	})
+}
+
+func representableReading(l store.ProviderLimits) bool {
+	return representable(l.ObservedAt) && !slices.ContainsFunc(l.Windows, func(w store.LimitWindow) bool {
+		return w.ResetsAt != nil && !representable(*w.ResetsAt)
+	})
 }
 
 func readChanged(path string, known fileStamp) ([]byte, fileStamp, error) {

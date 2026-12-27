@@ -252,14 +252,6 @@ func TestLimitRowProjectsWindowsAheadOfPace(t *testing.T) {
 	}
 }
 
-func TestUsedPercentNeverRoundsToAnotherState(t *testing.T) {
-	for percent, want := range map[float64]string{0: "0%", 0.01: "<1%", 0.49: "<1%", 0.5: "1%", 71.6: "72%", 99.4: "99%", 99.6: "99%", 99.999: "99%", 100: "100%"} {
-		if got := usedPercent(percent); got != want {
-			t.Errorf("usedPercent(%v) = %q, want %q", percent, got, want)
-		}
-	}
-}
-
 func TestLimitsEscapeUntrustedText(t *testing.T) {
 	evil := `"><img src=x onerror="x">`
 	limits := store.ProviderLimits{Provider: evil, Group: evil, Label: evil, ObservedAt: t0, Windows: limitPair(72, t0.Add(177*time.Minute), 1, t0.Add(time.Hour))}

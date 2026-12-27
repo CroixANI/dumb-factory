@@ -1,13 +1,13 @@
 # Dashboard design system: Factory Panel
 
-Design reference for the dumb-factory dashboard (`internal/dashboard`). The live page and the offline report both use Factory Panel. The binary embeds the tokens and component classes from `internal/dashboard/factory-panel.css`, which must equal `factory-panel.css` here without the `.demo-bar` rule. A test checks that the two files match. Change both together. Block layout rules, such as the sections, the bottom bar, limit rows, the trend, the breakdown and narrow-screen rows, live in `internal/dashboard/dashboard.css` and use only these tokens.
+Design reference for the dumb-factory dashboard (`internal/dashboard`). The live page and the offline report both use Factory Panel. The binary embeds the tokens and component classes from `internal/panel/factory-panel.css`, which must equal `factory-panel.css` here without the `.demo-bar` rule. A test checks that the two files match. Change both together. Block layout rules, such as the sections, the bottom bar, limit rows, the trend, the breakdown and narrow-screen rows, live in `internal/dashboard/dashboard.css` and use only these tokens. Provider limit rows live in `internal/panel/limits.css`, because the overview of all factories (`internal/hub`) shows them too.
 
 ## Contents
 
 | File | What it is |
 | --- | --- |
 | `factory-panel.css` | Tokens (dark and light themes) and component classes. No dependencies, system fonts only. |
-| `components.html` | Static component library, with `factory-panel.css` and `dashboard.css` inlined. Open it from disk: no network requests. It has a live example and copyable HTML for each dashboard component, taken from rendered output, including both forms of the section navigation and the phone slot rows. |
+| `components.html` | Static component library, with `factory-panel.css`, `limits.css` and `dashboard.css` inlined. Open it from disk: no network requests. It has a live example and copyable HTML for each dashboard component, taken from rendered output, including both forms of the section navigation and the phone slot rows. |
 | `missing-data.md` | Hand-off for data the dashboard shows but the factory does not collect, or collects only in part: exact formats, how each value reaches the page, likely sources and open questions. |
 | `sections-and-navigation.md` | Design record of the Now, History and Usage sections, the bottom bar and provider limits, with the deviations of the implementation. |
 

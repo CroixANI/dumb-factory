@@ -5,32 +5,14 @@ import (
 	"strings"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
-
-type clockView struct {
-	ISO       string
-	Text      string
-	Full      string
-	Reference string
-}
-
-func newClock(t, reference time.Time) clockView {
-	if t.IsZero() {
-		return clockView{}
-	}
-	full := newTime(t)
-	v := clockView{ISO: full.ISO, Full: full.Text, Text: t.UTC().Format("2006-01-02 15:04 UTC"), Reference: newTime(reference).ISO}
-	if !reference.IsZero() && t.UTC().Format(store.DayLayout) == reference.UTC().Format(store.DayLayout) {
-		v.Text = t.UTC().Format("15:04 UTC")
-	}
-	return v
-}
 
 type slotWaitView struct {
 	Provider    string
 	ReasonLabel string
-	Resumes     clockView
+	Resumes     panel.Clock
 	Deadline    string
 }
 
@@ -38,7 +20,7 @@ type aheadView struct {
 	Name    string
 	Window  string
 	Percent string
-	LimitAt clockView
+	LimitAt panel.Clock
 }
 
 type attentionView struct {
@@ -78,24 +60,24 @@ func withLivePauses(snap *store.Snapshot, entries []providerEntry) *store.Snapsh
 
 func newNow(snap *store.Snapshot, cards []slotView, entries []providerEntry, live bool) nowView {
 	limits := store.CloneProviderLimits(snap.ProviderLimits)
-	labels := newGroupLabels(limits)
+	labels := panel.NewGroupLabels(limits)
 	addSlotWaits(cards, entries, labels, snap.GeneratedAt, live)
 	now := nowView{
 		FreeSlots: freeSlots(cards),
-		Limits:    newLimitRows(limits, entries, labels, snap.GeneratedAt, live),
+		Limits:    newLimitRows(limits, entries, snap.GeneratedAt, live),
 		Today:     newToday(snap.Aggregates.ByDay, snap.GeneratedAt),
 	}
 	now.Attention = newAttention(cards, now.Limits)
 	return now
 }
 
-func addSlotWaits(cards []slotView, entries []providerEntry, labels groupLabels, at time.Time, live bool) {
+func addSlotWaits(cards []slotView, entries []providerEntry, labels panel.GroupLabels, at time.Time, live bool) {
 	waits := map[int]*slotWaitView{}
 	for _, e := range entries {
 		if !e.waiting() {
 			continue
 		}
-		wait := &slotWaitView{Provider: labels.paused(e), ReasonLabel: newPause(e).ReasonLabel, Resumes: newClock(e.NextAttempt, at)}
+		wait := &slotWaitView{Provider: labels.Name(e.Provider, e.Groups), ReasonLabel: newPause(e).ReasonLabel, Resumes: panel.NewClock(e.NextAttempt, at)}
 		if live {
 			wait.Deadline = wait.Resumes.ISO
 		}
@@ -161,7 +143,7 @@ func newToday(days []store.DayUsage, at time.Time) todayView {
 	}
 	cost, input, output := costMetric(today.Usage.CostUSD), countMetric(today.Usage.InputTokens), countMetric(today.Usage.OutputTokens)
 	if total := today.Usage.CostUSD.Total; total != nil {
-		cost.Text = compactCost(*total)
+		cost.Text = panel.CompactCost(*total)
 	}
 	return todayView{
 		Day:          today.Day,

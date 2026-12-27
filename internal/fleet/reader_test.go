@@ -200,6 +200,36 @@ func TestScanToleratesOneFailedRead(t *testing.T) {
 	d.expect(r, map[string]State{"o/r": StateActive})
 }
 
+func TestScanDropsTimesOutsideTheCalendar(t *testing.T) {
+	for _, moment := range []string{"9999-12-31T23:59:59-01:00", "0000-01-01T00:00:00+01:00"} {
+		d := newStateDir(t)
+		d.writeState("o/healthy", runningState("o/healthy"))
+		d.write("o/broken/state.json", `{"schema_version":1,"repository":"o/broken","status":"running","heartbeat_at":"`+moment+`"}`)
+		d.write("o/healthy/limits.json", `{"schema_version":1,"provider_limits":[
+			{"provider":"claude","observed_at":"`+moment+`","windows":[{"kind":"5h","used_percent":1}]},
+			{"provider":"codex","observed_at":"2026-12-27T09:59:00Z","windows":[{"kind":"5h","used_percent":1,"resets_at":"`+moment+`"}]}]}`)
+		snap := d.expect(d.reader(), map[string]State{"o/healthy": StateActive, "o/broken": StateUnknown})
+		if len(snap.Limits) != 0 || !snap.Repositories[0].HeartbeatAt.IsZero() {
+			t.Errorf("%s reaches the snapshot: %+v", moment, snap)
+		}
+		if _, err := json.Marshal(snap); err != nil {
+			t.Errorf("the snapshot cannot be encoded: %v", err)
+		}
+	}
+}
+
+func TestPauseTimesCanBeEncoded(t *testing.T) {
+	for moment, want := range map[string]State{"2026-12-27T09:00:00+24:00": StateActive, "9999-12-31T23:59:59-01:00": StateUnknown} {
+		d := newStateDir(t)
+		d.writeState("o/healthy", runningState("o/healthy"))
+		d.write("o/paused/state.json", `{"schema_version":1,"repository":"o/paused","status":"running","heartbeat_at":"2026-12-27T09:59:59Z","providers":[{"provider":"claude","status":"paused","next_attempt":"`+moment+`"}]}`)
+		snap := d.expect(d.reader(), map[string]State{"o/healthy": StateActive, "o/paused": want})
+		if _, err := json.Marshal(snap); err != nil {
+			t.Errorf("%s: the snapshot cannot be encoded: %v", moment, err)
+		}
+	}
+}
+
 func TestScanReadsLimits(t *testing.T) {
 	d := newStateDir(t)
 	limits := func(used string) string {

@@ -1,6 +1,7 @@
 package fleet
 
 import (
+	"math"
 	"reflect"
 	"testing"
 	"time"
@@ -114,7 +115,7 @@ func TestProviderPauses(t *testing.T) {
 	next := now.Add(time.Hour)
 	st := runningState("o/r")
 	st.Providers = []store.ProviderAvailability{
-		{Provider: "antigravity", Status: store.ProviderPaused, Groups: []string{"gemini"}, NextAttempt: &next},
+		{Provider: "antigravity", Status: store.ProviderPaused, Groups: []string{"gemini", "gemini"}, NextAttempt: &next},
 		{Provider: "claude", Status: store.ProviderAvailable},
 		{Provider: "codex", Status: store.ProviderProbing},
 	}
@@ -211,6 +212,9 @@ func TestFleetCostCoverage(t *testing.T) {
 	free := withCost("a/free", store.Metric[float64]{Total: ptr(0.0), Measured: 1, Eligible: 1})
 	unreported := withCost("b/unreported", store.Metric[float64]{Eligible: 2})
 	idle := runningState("c/idle")
+	huge := func(repository string) store.FactoryState {
+		return withCost(repository, store.Metric[float64]{Total: ptr(math.MaxFloat64), Measured: 1, Eligible: 1})
+	}
 	cases := []struct {
 		name   string
 		states []store.FactoryState
@@ -219,6 +223,7 @@ func TestFleetCostCoverage(t *testing.T) {
 		{"idle fleet", []store.FactoryState{idle}, CostSummary{}},
 		{"unreported", []store.FactoryState{idle, unreported}, CostSummary{Steps: store.Metric[float64]{Eligible: 2}, UnmeasuredRepositories: 1}},
 		{"measured zero", []store.FactoryState{idle, free}, CostSummary{Steps: store.Metric[float64]{Total: ptr(0.0), Measured: 1, Eligible: 1}, MeasuredRepositories: 1}},
+		{"overflow", []store.FactoryState{huge("a/huge"), huge("b/huge")}, CostSummary{Steps: store.Metric[float64]{Total: ptr(math.MaxFloat64), Measured: 1, Eligible: 2}, MeasuredRepositories: 1, UnmeasuredRepositories: 1}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

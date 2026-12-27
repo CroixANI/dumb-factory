@@ -29,6 +29,7 @@ The hub needs no repository, configuration file, `git` or `gh`. It takes no repo
 | --- | --- |
 | `internal/fleet` | Scan the state directory and build an immutable `fleet.Snapshot`. No HTTP, HTML or wire format. |
 | `internal/hub` | Local output: overview page, its JSON and repository dashboards. |
+| `internal/panel` | Page parts that the overview shares with the repository dashboard. No page of its own. |
 
 The root starts the reader and passes each new snapshot to every configured output through one small interface. An output owns its own format and never imports another output. The change `cloud-publishing` adds the second output. The local JSON is private to the embedded page and may change in any release, while a remote contract needs versions. Sharing one structure would tie them together.
 
@@ -79,7 +80,7 @@ Factories can then listen on `127.0.0.1:0`, and only the hub port is exposed, fo
 
 ### Assets
 
-The overview reuses the Factory Panel tokens, theme script and Content Security Policy. Its template, styles and scripts live in `internal/hub`.
+The overview reuses the Factory Panel tokens, theme script, provider limit rows and Content Security Policy. A package can embed only its own files, so these parts move from `internal/dashboard` to `internal/panel`. The overview's own template, styles and scripts live in `internal/hub`.
 
 ## Risks / Trade-offs
 

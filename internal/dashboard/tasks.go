@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -54,7 +55,7 @@ type prView struct {
 	Number     int
 	Status     string
 	Merge      string
-	Resolved   timeView
+	Resolved   panel.Time
 	Executions int
 	Usage      detailUsageView
 	Durations  durationsView
@@ -94,7 +95,7 @@ type stepAttemptView struct {
 	Model       string
 	Status      string
 	RetryCause  string
-	Started     timeView
+	Started     panel.Time
 	Duration    string
 	Wait        string
 	Turns       string
@@ -140,8 +141,8 @@ type runAttemptView struct {
 	Slot         string
 	Branch       string
 	PRURL        string
-	Started      timeView
-	Finished     timeView
+	Started      panel.Time
+	Finished     panel.Time
 	Duration     string
 	FailureCause string
 	FailureStage string
@@ -161,7 +162,7 @@ func newRunAttempt(cycleID string, n int, a store.RunAttempt) runAttemptView {
 		Stage:        string(a.Stage),
 		Branch:       a.Branch,
 		PRURL:        a.PRURL,
-		Started:      newTime(a.StartedAt),
+		Started:      panel.NewTime(a.StartedAt),
 		Finished:     newTimePtr(a.FinishedAt),
 		FailureCause: a.FailureCause,
 		FailureStage: string(a.FailureStage),
@@ -210,8 +211,8 @@ type taskView struct {
 	Executions   int
 	Occurrences  int
 	PRURL        string
-	Started      timeView
-	Effective    timeView
+	Started      panel.Time
+	Effective    panel.Time
 	Elapsed      string
 	ElapsedOpen  bool
 	Durations    durationsView
@@ -240,8 +241,8 @@ func newTask(c store.CycleOutcome) taskView {
 		Executions:   c.Executions,
 		Occurrences:  c.Occurrences,
 		PRURL:        c.PRURL,
-		Started:      newTime(c.StartedAt),
-		Effective:    newTime(c.EffectiveAt),
+		Started:      panel.NewTime(c.StartedAt),
+		Effective:    panel.NewTime(c.EffectiveAt),
 		Elapsed:      formatDuration(c.Timing.ElapsedMS),
 		ElapsedOpen:  c.Timing.ElapsedOpen,
 		Durations:    newDurations(c.Timing.Durations),

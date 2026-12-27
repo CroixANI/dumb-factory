@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -21,6 +22,9 @@ const (
 func pageAsset(t *testing.T, name string) string {
 	t.Helper()
 	data, err := pageFiles.ReadFile(name)
+	if err != nil {
+		data, err = panel.Files.ReadFile(name)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +137,7 @@ func TestFactoryPanelThemes(t *testing.T) {
 	if hex.MatchString(rest) {
 		t.Errorf("factory-panel.css uses a colour outside the theme tokens: %q", hex.FindString(rest))
 	}
-	blocks := pageAsset(t, "dashboard.css")
+	blocks := pageAsset(t, "limits.css") + pageAsset(t, "dashboard.css")
 	if hex.MatchString(blocks) {
 		t.Errorf("dashboard.css uses a literal colour: %q", hex.FindString(blocks))
 	}
@@ -346,7 +350,7 @@ func TestShellHasNoInlineStylesAndFitsNarrowScreens(t *testing.T) {
 	if !strings.Contains(pageAsset(t, "factory-panel.css"), ".table-wrap{overflow-x:auto;") {
 		t.Error("factory-panel.css lost the scrolling table wrapper")
 	}
-	blocks := pageAsset(t, "dashboard.css")
+	blocks := pageAsset(t, "limits.css") + pageAsset(t, "dashboard.css")
 	for _, rule := range []string{
 		".scroll{overflow-x:auto;max-width:100%", ".container>*,.blocks>*{min-width:0}",
 		"@media (max-width:700px){.container{", "overflow-wrap:anywhere",

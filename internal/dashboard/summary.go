@@ -1,6 +1,9 @@
 package dashboard
 
-import "dumb-factory/internal/store"
+import (
+	"dumb-factory/internal/panel"
+	"dumb-factory/internal/store"
+)
 
 const distributionShares = 20
 
@@ -58,7 +61,7 @@ type distributionView struct {
 	Unit        string
 	Unavailable bool
 	Stale       bool
-	CompleteAt  timeView
+	CompleteAt  panel.Time
 	Total       int
 	Finished    int
 	Open        int

@@ -1,0 +1,251 @@
+package hub
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/fleet"
+	"dumb-factory/internal/store"
+	"dumb-factory/internal/testnet"
+)
+
+func newTestServer(t *testing.T, snap *fleet.Snapshot) *Server {
+	t.Helper()
+	s := NewServer(func(err error) { t.Errorf("warn: %v", err) })
+	if snap != nil {
+		s.Publish(snap)
+	}
+	return s
+}
+
+func request(s http.Handler, method, path string) *httptest.ResponseRecorder {
+	rec := httptest.NewRecorder()
+	s.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	return rec
+}
+
+func readStatus(t *testing.T, s http.Handler) overviewStatus {
+	t.Helper()
+	var st overviewStatus
+	if err := json.Unmarshal(request(s, http.MethodGet, OverviewPath).Body.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestServerAnswersReadsWithSecurityHeaders(t *testing.T) {
+	s := newTestServer(t, snapshot(activeRepository("o/r")))
+	for path, contentType := range map[string]string{"/": "text/html; charset=utf-8", OverviewPath: "application/json; charset=utf-8"} {
+		get, head := request(s, http.MethodGet, path), request(s, http.MethodHead, path)
+		for name, want := range map[string]string{
+			"Content-Type":            contentType,
+			"Content-Length":          strconv.Itoa(get.Body.Len()),
+			"Cache-Control":           "no-store",
+			"X-Content-Type-Options":  "nosniff",
+			"Referrer-Policy":         "no-referrer",
+			"Content-Security-Policy": "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+		} {
+			if get.Header().Get(name) != want || head.Header().Get(name) != want {
+				t.Errorf("%s %s = %q and %q for HEAD, want %q", path, name, get.Header().Get(name), head.Header().Get(name), want)
+			}
+		}
+		if get.Code != http.StatusOK || head.Code != http.StatusOK || get.Body.Len() == 0 || head.Body.Len() != 0 {
+			t.Errorf("%s: GET %d with %d bytes, HEAD %d with %d bytes", path, get.Code, get.Body.Len(), head.Code, head.Body.Len())
+		}
+	}
+	if rec := request(s, http.MethodGet, "/missing"); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown path = %d", rec.Code)
+	}
+}
+
+func TestServerRejectsOtherMethods(t *testing.T) {
+	s := newTestServer(t, snapshot())
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions, http.MethodTrace, http.MethodConnect} {
+		for _, path := range []string{"/", OverviewPath, "/r/o/r/"} {
+			if rec := request(s, method, path); rec.Code != http.StatusMethodNotAllowed || rec.Header().Get("Allow") != "GET, HEAD" {
+				t.Errorf("%s %s = %d, Allow %q", method, path, rec.Code, rec.Header().Get("Allow"))
+			}
+		}
+	}
+}
+
+func TestServerIsUnavailableBeforeTheFirstSnapshot(t *testing.T) {
+	s := newTestServer(t, nil)
+	for _, path := range []string{"/", OverviewPath} {
+		if rec := request(s, http.MethodGet, path); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("%s = %d, want 503", path, rec.Code)
+		}
+	}
+}
+
+func TestVersionChangesOnlyWithThePage(t *testing.T) {
+	s := newTestServer(t, snapshot(activeRepository("o/r")))
+	first := readStatus(t, s)
+	requireAll(t, "page", request(s, http.MethodGet, "/").Body.String(),
+		`data-instance-id="`+first.InstanceID+`" data-version="1" data-refresh="5000"`)
+
+	later := snapshot(activeRepository("o/r"))
+	later.GeneratedAt, later.Repositories[0].HeartbeatAt = now.Add(10*time.Second), now.Add(10*time.Second)
+	s.Publish(later)
+	if st := readStatus(t, s); st.Version != first.Version || !st.GeneratedAt.Equal(later.GeneratedAt) {
+		t.Errorf("a heartbeat gives version %d at %s, want version %d", st.Version, st.GeneratedAt, first.Version)
+	}
+
+	later.Repositories = append(later.Repositories, activeRepository("o/new"))
+	s.Publish(later)
+	if st := readStatus(t, s); st.Version != first.Version+1 || len(st.Repositories) != 2 {
+		t.Errorf("a new repository gives %+v", st)
+	}
+	requireAll(t, "page", request(s, http.MethodGet, "/").Body.String(), `data-version="2"`, `data-repository="o/new"`)
+	if other := readStatus(t, newTestServer(t, later)); other.InstanceID == first.InstanceID {
+		t.Error("two servers share an instance ID")
+	}
+}
+
+func TestStatusKeepsUnknownValuesApartFromZero(t *testing.T) {
+	unmeasured := activeRepository("o/unmeasured")
+	unmeasured.Today = day(2, nil, 0, 3)
+	snap := snapshot(unmeasured, fleet.Repository{Name: "o/broken", State: fleet.StateUnknown})
+	snap.Summary.Cost = fleet.CostSummary{Steps: store.Metric[float64]{Eligible: 3}, UnmeasuredRepositories: 2}
+	st := readStatus(t, newTestServer(t, snap))
+	if st.Summary.Cost.USD.Total != nil || st.Repositories[0].Today.CostUSD.Total != nil {
+		t.Errorf("unknown cost reads as a value: %+v", st)
+	}
+	if broken := st.Repositories[1]; broken.Today != nil || broken.HeartbeatAt != nil || broken.State != fleet.StateUnknown {
+		t.Errorf("unreadable repository = %+v", broken)
+	}
+	requireAll(t, "status", request(newTestServer(t, snapshot()), http.MethodGet, OverviewPath).Body.String(), `"repositories":[]`, `"provider_limits":[]`)
+}
+
+func TestPageScriptKeepsViewStateAndRecovers(t *testing.T) {
+	data, err := pageFiles.ReadFile("hub.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(data)
+	swap := block(t, script, "function swap(html){", "\n  }\n")
+	last := -1
+	for _, step := range []string{"applyFilter(view);", "localize(view);", "current.replaceWith(view);", "target.focus({preventScroll:true});", "window.scrollTo(left,top);", "Object.assign(live,data);"} {
+		i := strings.Index(swap, step)
+		if i <= last {
+			t.Errorf("swap step %q is missing or out of order", step)
+		}
+		last = i
+	}
+	poll := block(t, script, "async function poll(){", "\n  }\n")
+	requireAll(t, "poll", poll, `fetch("`+strings.TrimPrefix(OverviewPath, "/")+`",options)`, `fetch("./",options)`, "overview.instance_id!==live.instanceId", "connection(true);", "schedule();")
+	if strings.Contains(script, "location.reload") {
+		t.Error("the page must recover without a reload")
+	}
+}
+
+func TestServeStopsWithItsContext(t *testing.T) {
+	testnet.RequireLoopback(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- newTestServer(t, snapshot(activeRepository("o/r"))).Serve(ctx, listener) }()
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	response, err := client.Get("http://" + listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil || !strings.Contains(string(body), "o/r") {
+		t.Errorf("page = %d bytes, %v", len(body), err)
+	}
+	client.CloseIdleConnections()
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Serve did not stop with its context")
+	}
+	if conn, err := net.Dial("tcp", listener.Addr().String()); err == nil {
+		_ = conn.Close()
+		t.Error("the port is still open")
+	}
+}
+
+func TestServeStopsWithASilentClient(t *testing.T) {
+	testnet.RequireLoopback(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := newTestServer(t, snapshot())
+	s.stopWithin = 50 * time.Millisecond
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, listener) }()
+
+	silent, err := net.Dial("tcp", listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = silent.Close() }()
+	if code := rawRequest(t, listener.Addr().String(), "OPTIONS * HTTP/1.1"); code != http.StatusMethodNotAllowed {
+		t.Errorf("OPTIONS * = %d, want 405", code)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("Serve = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("a silent client keeps the server open")
+	}
+}
+
+func rawRequest(t *testing.T, addr, line string) int {
+	t.Helper()
+	conn, err := net.Dial("tcp", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	if _, err := io.WriteString(conn, line+"\r\nHost: hub\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	response, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = response.Body.Close()
+	return response.StatusCode
+}
+
+func TestServeReportsAClosedListener(t *testing.T) {
+	testnet.RequireLoopback(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := newTestServer(t, nil).Serve(context.Background(), listener); err == nil {
+		t.Error("want an error for a listener that cannot accept")
+	}
+}

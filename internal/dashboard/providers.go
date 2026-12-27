@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -160,9 +161,9 @@ type pauseView struct {
 	Reason      string
 	ReasonCode  string
 	ReasonLabel string
-	Observed    timeView
-	NextAttempt timeView
-	ResetAt     timeView
+	Observed    panel.Time
+	NextAttempt panel.Time
+	ResetAt     panel.Time
 	Slots       string
 	Cycles      string
 }
@@ -190,9 +191,9 @@ func newPause(e providerEntry) pauseView {
 		Reason:      e.Reason,
 		ReasonCode:  e.ReasonCode,
 		ReasonLabel: label,
-		Observed:    newTime(e.ObservedAt),
-		NextAttempt: newTime(e.NextAttempt),
-		ResetAt:     newTime(e.ResetAt),
+		Observed:    panel.NewTime(e.ObservedAt),
+		NextAttempt: panel.NewTime(e.NextAttempt),
+		ResetAt:     panel.NewTime(e.ResetAt),
 		Slots:       strings.Join(parts, ", "),
 		Cycles:      strings.Join(e.Cycles, ", "),
 	}

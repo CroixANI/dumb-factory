@@ -6,7 +6,6 @@
 {{template "limits" .Now.Limits}}
 {{template "today" .Now.Today}}
 </section>{{end}}
-{{define "clock"}}{{if .ISO}}<time datetime="{{.ISO}}" title="{{.Full}}" data-clock="{{.Reference}}">{{.Text}}</time>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
 {{define "ticker"}}{{if .}}<span class="ticker" data-deadline="{{.}}"></span>{{end}}{{end}}
 {{define "slot-resumes"}}{{if .Resumes.ISO}}resumes {{template "clock" .Resumes}}{{template "ticker" .Deadline}}{{else}}next attempt <span class="unknown">unknown</span>{{end}}{{end}}
 {{define "attention"}}<section id="attention" aria-labelledby="attention-title">
@@ -63,11 +62,6 @@
 {{template "limit-bar" .Bar}}
 {{template "limit-note" .}}<p class="limit-status"><span class="chip is-{{.Status.Status}}"><span aria-hidden="true">{{.Status.Glyph}}</span>{{.Status.Status}}</span> {{if .Waiting}}<span class="limit-reason">{{.Status.ReasonLabel}}{{if .Status.Reason}} · {{.Status.Reason}}{{end}}</span>{{else if .StatusAt.ISO}}<span class="cov">observed at {{template "clock" .StatusAt}}{{if .Status.Slots}} · slots {{.Status.Slots}}{{end}}</span>{{else}}<span class="cov">no availability evidence yet</span>{{end}}</p>
 {{if .Waiting}}{{template "limit-pause" .}}{{end}}</li>{{end}}
-{{define "limit-name"}}{{if .Stale}}<span><strong class="mono limit-name">{{.Name}}</strong> <span class="limit-old">stale</span></span>{{else}}<strong class="mono limit-name">{{.Name}}</strong>{{end}}{{end}}
-{{define "limit-window"}}<span{{if .Full}} class="limit-strong"{{else if .Ahead}} class="limit-strong"{{end}}>{{.Label}} {{.Percent}}</span>{{if .OutOfDate}} <span class="limit-old">out of date</span>{{end}}{{end}}
-{{define "limit-bar"}}<svg class="limit-bar" role="meter" aria-label="{{.Label}}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{.Value}}" aria-valuetext="{{or .Text "no data yet"}}"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="{{.Fill}}" height="5"/>{{if .Tick}}<rect class="limit-tick" x="{{.Tick}}" width="2" height="11"/>{{end}}</svg>{{end}}
-{{define "limit-note"}}{{if .Reported}}<p class="limit-note">{{range .Windows}}{{if .Reported}}{{if .Ahead}}<span class="limit-strong">{{.Label}} limit ~{{template "clock" .LimitAt}} at this pace</span> · {{end}}{{.Label}} {{if .Ended}}window ended{{else}}resets{{end}} {{template "clock" .ResetsAt}} · {{end}}{{end}}read at {{template "clock" .ObservedAt}}</p>
-{{end}}{{end}}
 {{define "limit-pause"}}<p class="limit-next">Next attempt at {{template "time" .Status.NextAttempt}}{{template "ticker" .Deadline}}</p>
 <p class="limit-note">Provider reset {{template "time" .Status.ResetAt}} · last observed at {{template "time" .Status.Observed}}</p>
 <p class="limit-note">{{if .Status.Slots}}<span class="mono">affected slots: {{.Status.Slots}}</span>{{end}}{{if .Status.Cycles}}{{if .Status.Slots}} · {{end}}<span class="mono">affected cycles: {{.Status.Cycles}}</span>{{end}}{{if not (or .Status.Slots .Status.Cycles)}}<span class="unknown">no affected work recorded</span>{{end}}</p>

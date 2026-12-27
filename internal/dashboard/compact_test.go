@@ -7,26 +7,6 @@ import (
 	"dumb-factory/internal/store"
 )
 
-func TestCompactCost(t *testing.T) {
-	for usd, want := range map[float64]string{0: "$0.00", 0.0004: "<$0.01", 0.01: "$0.01", 4.87: "$4.87", 999.994: "$999.99", 999.995: "$1000", 1234.567: "$1235", 9999.5: "$10K", 306171.5: "$306K", 2410000: "$2.41M"} {
-		if got := compactCost(usd); got != want {
-			t.Errorf("compactCost(%v) = %q, want %q", usd, got, want)
-		}
-	}
-}
-
-func TestCompactCountKeepsThreeSignificantDigits(t *testing.T) {
-	for n, want := range map[int64]string{
-		0: "0", 950: "950", 999: "999", 1000: "1K", 1500: "1.5K", 9949: "9.95K", 9999: "10K", 99960: "100K", 186400: "186K",
-		978984: "979K", 999499: "999K", 999500: "1M", 2054329: "2.05M", 26500000: "26.5M", 270768051: "271M", 481769294: "482M",
-		999499999: "999M", 999500000: "1B", 3120000000: "3.12B", 4200000000000: "4200B",
-	} {
-		if got := compactCount(n); got != want {
-			t.Errorf("compactCount(%d) = %q, want %q", n, got, want)
-		}
-	}
-}
-
 func TestExactCountGroupsDigits(t *testing.T) {
 	for n, want := range map[int64]string{0: "", 999: "", 1000: "1,000", 26500007: "26,500,007", 270768051: "270,768,051"} {
 		if got := exactCount(n); got != want {

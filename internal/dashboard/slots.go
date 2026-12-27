@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
@@ -43,7 +44,7 @@ type slotView struct {
 	Branch     string
 	Log        string
 	Turn       int
-	Started    timeView
+	Started    panel.Time
 	Elapsed    string
 	Activity   string
 	Repair     string
@@ -74,7 +75,7 @@ type waitingView struct {
 	Workflow  string
 	PRURL     string
 	PRLabel   string
-	Since     timeView
+	Since     panel.Time
 	Elapsed   string
 	Rail      railView
 }
@@ -181,7 +182,7 @@ func newSlot(snap *store.Snapshot, c store.SlotCard) slotView {
 		v.Worker += " / " + c.Model
 	}
 	if c.StartedAt != nil {
-		v.Started = newTime(*c.StartedAt)
+		v.Started = panel.NewTime(*c.StartedAt)
 		v.Elapsed = elapsedText(*c.StartedAt, snap.GeneratedAt)
 	}
 	if r := activeRun(snap, c.RunID); r != nil {
