@@ -238,10 +238,12 @@ func TestHistoryPagination(t *testing.T) {
 		`historyView.page=page>0?page:1;`, `if(!known){historyView.filter="all";}`,
 		`historyView.page+=historyNumber(control,"data-history-step");`, "historyView.page=1;",
 		`pager.hidden=total===0;`, "if(total===0){",
+		`textContent=(first===last?first:first+"–"+last)+" of "+total;`,
 		`hash+="&page="+historyView.page;`, `hash+="&status="+encodeURIComponent(historyView.filter);`, `hash+="&sort="+historyView.dir;`,
 		`window.history.replaceState(window.history.state,"",hash)`,
 	)
-	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"), ".pager{display:flex;flex-wrap:wrap;", `.btn[aria-disabled="true"]{`)
+	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"), ".pager{display:flex;flex-wrap:wrap;", `.btn[aria-disabled="true"]{`,
+		"@media (max-width:700px){.pager>.cov{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}")
 }
 
 func TestHistoryLinksTakeTheirOwnSpaceOnNarrowScreens(t *testing.T) {
