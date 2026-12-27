@@ -4,7 +4,7 @@ Start after `dashboard-sections` is merged. Each task is one pull request with i
 
 ## 1. State data
 
-- [ ] 1.1 Add the factory folder and the UTC day summary to `state.json` and describe them in `docs/operations.md`. Test the day change on a heartbeat, equality with the daily aggregates, unknown and partial cost, a restart, and state files without the fields.
+- [x] 1.1 Add the factory folder and the UTC day summary to `state.json` and describe them in `docs/operations.md`. Test the day change on a heartbeat, equality with the daily aggregates, unknown and partial cost, a restart, and state files without the fields.
 
 ## 2. Fleet model
 

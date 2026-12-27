@@ -10,7 +10,7 @@ The visual reference is the artboard "Cloud home — all repositories" of the [d
 
 **Goals:** keep one factory per repository with isolated data. Show stopped and crashed factories too. Leave factories unaffected by the hub. Keep the model of the fleet independent of any output, so that a second output can be added.
 
-**Non-Goals:** starting, stopping or configuring factories. Factories of other OS users, containers or machines. Authentication. Provider limit percentages in the overview, which the factory does not collect yet. A link from a repository dashboard back to the overview: the browser's Back is enough.
+**Non-Goals:** starting, stopping or configuring factories. Factories of other OS users, containers or machines. Authentication. Provider limit percentages in the overview. The factory collects them in `limits.json`, and the repository dashboard shows them. A link from a repository dashboard back to the overview: the browser's Back is enough.
 
 ## Decisions
 

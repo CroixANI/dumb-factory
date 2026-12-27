@@ -181,7 +181,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `runs/<run-id>/run.json` | Versioned summary of one run: issue or archive identity, milestone, slot, branch, PR, stage, status, timestamps and steps. |
 | `runs/<run-id>/events.jsonl` | Timestamped stage, progress and step events of that run. |
 | `provider-events.jsonl` | Sanitized provider quota transitions (`paused`, `deadline_extended`, `probe`, `recovered`) with the affected slots. |
-| `state.json` | Heartbeat snapshot of the process, its slots and waiting PRs. Refreshed every 10 seconds, also while idle. |
+| `state.json` | Heartbeat snapshot of the process, its folder, slots, waiting PRs and current UTC day. Refreshed every 10 seconds, also while idle. See [State snapshot](#state-snapshot). |
 | `reviews.json` | Cached human review times per PR and commit, with coverage. See [Human review times](#human-review-times). |
 | `releases.json` | Cached GitHub Releases, `release.yml` publication attempts, release milestones with their merged PRs and escalated releases, with coverage per source. See [Dashboard](#dashboard). |
 | `limits.json` | Last reading of the provider limit windows with its observation time. See [Dashboard](#dashboard). |
@@ -196,6 +196,19 @@ After it takes the lock and before the first dispatch, the factory starts one te
 - **Telemetry never blocks work.** The writer uses a bounded queue and merges progress events. If storage fails or the queue fills, the factory logs a warning (once per failure streak) and keeps processing issues. If telemetry cannot start, the factory logs `telemetry disabled` and runs without history.
 - **Final summaries have their own reserve.** A run's finished summary is sent once, so it is admitted against a bounded reserve that running updates and progress cannot fill. Accepted means queued, not yet stored: the writer stores it asynchronously and counts storage failures. Only a full reserve rejects a final summary. The factory then logs a separate `terminal reserve full` warning, counts it in the dropped updates, and leaves the Issue result unchanged. That run can stay `running` until the next start marks it `interrupted`. Once a run is finished, later running updates and progress for it are ignored.
 - **Shutdown.** The workers stop first. Then the writer attempts every accepted update, final summaries included, and publishes a final `stopped` snapshot. A storage failure is counted but does not stop the drain. Only after that, the factory removes the runtime directory and releases the lock. Waiting for the writer is bounded (10 seconds): if storage is stuck, the factory logs `telemetry did not drain before shutdown` and continues. A process that stays alive then keeps the lock until the writer has finished and releases it in the background, so no second factory writes the same history while the first still writes. The process itself exits without waiting, and the OS releases the lock.
+
+### State snapshot
+
+These optional fields of `state.json` describe the factory to local readers. A file written by an older version has neither, so treat a missing field as unknown.
+
+| Field | Content |
+|---|---|
+| `folder` | Absolute path of the repository checkout in which the factory runs. |
+| `today.day` | UTC date of the summary, for example `2026-12-27`. |
+| `today.runs` | Runs started on that day: `total` and the counts `running`, `succeeded`, `failed`, `escalated`, `interrupted` and `other`. |
+| `today.cost_usd` | Cost of the steps of that day: `total`, with the number of `measured` steps out of the `eligible` ones. `total` is `null` when no step reports a cost. |
+
+The values come from the same daily aggregates as the Today block of the [dashboard](#dashboard). Each write selects the day again, so an idle factory publishes a summary without runs on the first heartbeat after midnight UTC. A stopped factory keeps the day of its last write. Compare `today.day` with the current UTC date before using the values.
 
 ### Human review times
 
