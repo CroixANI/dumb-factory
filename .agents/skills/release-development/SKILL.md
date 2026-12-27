@@ -31,7 +31,7 @@ The factory implements releases. This session prepares the work, watches it and 
 
 - Do not implement a planned Task in this session and do not offer it as an alternative. Work outside the factory is an exception that the maintainer requests, for example for a gap found during a release.
 - Hand over the start command only after the issue graph is verified.
-- Creating the milestone and assigning issues to it is the session's work. Check `gh auth status` early. Run every `gh` command as a separate tool call that starts with `gh`, without `cd`, variables, pipes, loops or chaining. The host may exempt only such calls from the agent sandbox, and inside the sandbox `gh` reports an invalid token although the maintainer is signed in. If a separate call still fails, say what is blocked. Do not ask for a token.
+- Creating the milestone and assigning issues to it is the session's work. Check `gh auth status` early. Run every `gh` command as a separate tool call that starts with `gh`, on one line, without `cd`, variables, pipes, loops or chaining. Pass long text with `--body-file`. The host may exempt only such calls from the agent sandbox, and inside the sandbox `gh` reports an invalid token although the maintainer is signed in. If a separate call still fails, say what is blocked. Do not ask for a token.
 - Record agreed but deferred work in the roadmap or in the design of the change. After publication, remind the maintainer of it and discuss it before planning the next release.
 
 Keep changes on dedicated branches and PRs. Never merge a PR, enable auto-merge, use `--admin`, force-push or bypass branch protection. Preserve local changes and active worktrees. Keep secrets out of commands, tool output and reports.
