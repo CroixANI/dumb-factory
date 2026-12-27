@@ -237,6 +237,25 @@ func TestPauseNamesProviderAndNextAttempt(t *testing.T) {
 		"antigravity Claude/GPT paused · next attempt 11:30 UTC", "codex paused · next attempt unknown")
 }
 
+func TestLongLabelsDoNotMultiplyWithPauses(t *testing.T) {
+	paused := activeRepository("o/paused")
+	for i := 0; i < 1000; i++ {
+		paused.Pauses = append(paused.Pauses, fleet.Pause{Provider: "claude", Groups: []string{"g"}})
+	}
+	label := strings.Repeat("é", 100_000)
+	snap := snapshot(activeRepository("o/healthy"), paused)
+	snap.Limits = []store.ProviderLimits{{Provider: "claude", Group: "g", Label: label, ObservedAt: now}}
+	page := render(t, snap)
+	row(t, page, "o/healthy")
+	requireAll(t, "row", page[strings.Index(page, `id="repositories"`):], "claude "+strings.Repeat("é", 64)+"… paused")
+	if len(page) > 2<<20 {
+		t.Errorf("page has %d bytes", len(page))
+	}
+	if snap.Limits[0].Label != label {
+		t.Error("the snapshot changed")
+	}
+}
+
 func TestLimitsBlockStandsOnceAboveTheRepositories(t *testing.T) {
 	window := func(percent float64) []store.LimitWindow {
 		return []store.LimitWindow{{Kind: store.LimitWindow5h, UsedPercent: &percent, DurationSeconds: store.LimitWindow5hSeconds, ResetsAt: ptr(now.Add(4 * time.Hour))}}

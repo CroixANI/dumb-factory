@@ -23,6 +23,8 @@ const dashboardShutdownTimeout = 5 * time.Second
 
 const maxHostNameLength = 253
 
+var numericEnding = regexp.MustCompile(`(^|\.)[0-9]+$`)
+
 var uiHostName = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?(\.[A-Za-z0-9_]([A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?)*$`)
 
 func validateUIAddr(addr string) error {
@@ -50,7 +52,7 @@ func validUIHost(host string, bracketed bool) bool {
 		return !bracketed
 	}
 	name := strings.TrimSuffix(host, ".")
-	return len(name) <= maxHostNameLength && uiHostName.MatchString(name)
+	return len(name) <= maxHostNameLength && uiHostName.MatchString(name) && !numericEnding.MatchString(name)
 }
 
 type dashboardFeed struct {

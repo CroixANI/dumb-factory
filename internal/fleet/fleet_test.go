@@ -115,7 +115,7 @@ func TestProviderPauses(t *testing.T) {
 	next := now.Add(time.Hour)
 	st := runningState("o/r")
 	st.Providers = []store.ProviderAvailability{
-		{Provider: "antigravity", Status: store.ProviderPaused, Groups: []string{"gemini"}, NextAttempt: &next},
+		{Provider: "antigravity", Status: store.ProviderPaused, Groups: []string{"gemini", "gemini"}, NextAttempt: &next},
 		{Provider: "claude", Status: store.ProviderAvailable},
 		{Provider: "codex", Status: store.ProviderProbing},
 	}

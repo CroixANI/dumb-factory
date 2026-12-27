@@ -13,7 +13,10 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const maxSquares = 16
+const (
+	maxSquares     = 16
+	maxLabelLength = 64
+)
 
 //go:embed overview.html hub.css hub.js
 var pageFiles embed.FS
@@ -88,7 +91,7 @@ type pauseView struct {
 }
 
 func newPage(snap *fleet.Snapshot) page {
-	labels := panel.NewGroupLabels(snap.Limits)
+	labels := panel.NewGroupLabels(withShortLabels(snap.Limits))
 	p := page{
 		Favicon:       panel.FaviconURL,
 		Day:           snap.Day,
@@ -103,6 +106,16 @@ func newPage(snap *fleet.Snapshot) page {
 	}
 	p.Filters = newFilters(p.Rows)
 	return p
+}
+
+func withShortLabels(limits []store.ProviderLimits) []store.ProviderLimits {
+	short := slices.Clone(limits)
+	for i := range short {
+		if label := []rune(short[i].Label); len(label) > maxLabelLength {
+			short[i].Label = string(label[:maxLabelLength]) + "…"
+		}
+	}
+	return short
 }
 
 func newTotals(sum fleet.Summary) []totalView {

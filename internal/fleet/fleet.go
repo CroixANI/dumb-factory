@@ -177,7 +177,7 @@ func pausedProviders(providers []store.ProviderAvailability) []Pause {
 	var pauses []Pause
 	for _, p := range providers {
 		if p.Status == store.ProviderPaused || p.Status == store.ProviderProbing {
-			pause := Pause{Provider: p.Provider, Groups: slices.Clone(p.Groups)}
+			pause := Pause{Provider: p.Provider, Groups: distinct(p.Groups)}
 			if p.NextAttempt != nil {
 				next := p.NextAttempt.UTC()
 				pause.NextAttempt = &next
@@ -186,6 +186,18 @@ func pausedProviders(providers []store.ProviderAvailability) []Pause {
 		}
 	}
 	return pauses
+}
+
+func distinct(values []string) []string {
+	var kept []string
+	seen := map[string]bool{}
+	for _, value := range values {
+		if !seen[value] {
+			seen[value] = true
+			kept = append(kept, value)
+		}
+	}
+	return kept
 }
 
 func currentDay(day *store.DaySummary, state State, now time.Time) *store.DaySummary {

@@ -64,6 +64,7 @@ func TestHubCLIInvalidArguments(t *testing.T) {
 		"port name":        {"hub", "--ui", "127.0.0.1:http"},
 		"empty brackets":   {"hub", "--ui", "[]:0"},
 		"malformed host":   {"hub", "--ui", "bad host:0"},
+		"malformed IPv4":   {"hub", "--ui", "127.0.0.999:0"},
 		"malformed IPv6":   {"hub", "--ui", "[:::]:0"},
 		"port range":       {"hub", "--ui", "127.0.0.1:65536"},
 		"positional":       {"hub", "127.0.0.1:0"},
