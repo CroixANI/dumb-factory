@@ -34,6 +34,7 @@ type source struct {
 	startedAt time.Time
 	timedOut  bool
 	cancel    context.CancelFunc
+	stopped   bool
 }
 
 type result struct {
@@ -98,6 +99,9 @@ func (c *collector) startDue(ctx context.Context) (wait time.Duration) {
 	wait = c.Interval
 	readings := c.Writer.Snapshot().ProviderLimits
 	for _, s := range c.sources {
+		if s.stopped {
+			continue
+		}
 		if s.cancel == nil {
 			if delay := c.untilRead(s, readings, now); delay > 0 {
 				wait = min(wait, delay)
@@ -152,6 +156,11 @@ func (c *collector) finish(ctx context.Context, r result) {
 	s.cancel()
 	s.cancel = nil
 	if ctx.Err() != nil {
+		return
+	}
+	if r.reason == ReasonModelUsed {
+		s.stopped = true
+		c.Logger.Warn("provider limit read used the model, not reading this provider again before a restart", "provider", s.provider, "reason", r.reason)
 		return
 	}
 	if r.reason == "" {

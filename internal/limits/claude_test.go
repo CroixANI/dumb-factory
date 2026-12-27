@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -122,8 +123,14 @@ func TestClaudeReportsAReason(t *testing.T) {
 		answer string
 		want   Reason
 	}{
-		"a turn":                   {result(`"subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0`), ReasonError},
-		"a cost":                   {result(`"subtype":"success","is_error":false,"num_turns":0,"total_cost_usd":0.002`), ReasonError},
+		"a turn":                   {result(`"subtype":"success","is_error":false,"num_turns":1,"total_cost_usd":0`), ReasonModelUsed},
+		"a cost":                   {result(`"subtype":"success","is_error":false,"num_turns":0,"total_cost_usd":0.002`), ReasonModelUsed},
+		"a turn over the budget":   {result(`"subtype":"error_max_budget_usd","is_error":true,"num_turns":1,"total_cost_usd":0.05`), ReasonModelUsed},
+		"only a turn count":        {result(`"num_turns":1`), ReasonModelUsed},
+		"only a cost":              {result(`"is_error":true,"total_cost_usd":0.002`), ReasonModelUsed},
+		"a turn beside bad fields": {result(`"subtype":7,"is_error":"no","num_turns":1`), ReasonModelUsed},
+		"a turn after a failure":   {claudeAnswer("MARKER-TEXT", `{"type":"result","is_error":true}`, `{"type":"result","num_turns":1}`), ReasonModelUsed},
+		"an error without use":     {result(`"subtype":"error_during_execution","is_error":true`), ReasonError},
 		"an error":                 {result(`"subtype":"success","is_error":true,"num_turns":0,"total_cost_usd":0`), ReasonError},
 		"a failed subtype":         {result(`"subtype":"error_during_execution","is_error":false,"num_turns":0,"total_cost_usd":0`), ReasonError},
 		"no subtype":               {result(`"is_error":false,"num_turns":0,"total_cost_usd":0`), ReasonError},
@@ -132,10 +139,11 @@ func TestClaudeReportsAReason(t *testing.T) {
 		"no cost":                  {result(`"subtype":"success","is_error":false,"num_turns":0`), ReasonError},
 		"unknown turn count":       {result(`"subtype":"success","is_error":false,"num_turns":null,"total_cost_usd":0`), ReasonError},
 		"text turn count":          {result(`"subtype":"success","is_error":false,"num_turns":"0","total_cost_usd":0`), ReasonMalformed},
-		"a later failed result":    {claudeAnswer(report, claudeFreeResult, `{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.1}`), ReasonError},
+		"a later turn":             {claudeAnswer(report, claudeFreeResult, `{"type":"result","subtype":"success","is_error":false,"num_turns":2,"total_cost_usd":0.1}`), ReasonModelUsed},
 		"no result":                {claudeAnswer(report), ReasonError},
 		"no output":                {"", ReasonError},
 		"only text":                {claudeAnswer(`{"type":"system","subtype":"init"}`, claudeFreeResult), ReasonUnsupported},
+		"signed out":               {fixture(t, "claude-signed-out.jsonl"), ReasonUnsupported},
 		"a null report":            {claudeAnswer(`{"usage_report":null}`, claudeFreeResult), ReasonUnsupported},
 		"no rate limits":           {claudeAnswer(`{"usage_report":{"rate_limits":null}}`, claudeFreeResult), ReasonUnsupported},
 		"no windows":               {of(), ReasonUnsupported},
@@ -155,6 +163,7 @@ func TestClaudeReportsAReason(t *testing.T) {
 		"two weekly windows":       {of(claudeWeekly, claudeSession, claudeWeekly), ReasonMalformed},
 		"flood":                    {"flood", ReasonMalformed},
 		"flood after the result":   {"flood after the result", ReasonMalformed},
+		"limit on a line boundary": {"limit on a line boundary", ReasonMalformed},
 		"long line":                {"long line", ReasonMalformed},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -176,6 +185,72 @@ func TestClaudeIsNotInstalled(t *testing.T) {
 	requireEmpty := isolateTemporaryFiles(t)
 	if got, reason := readClaude(context.Background(), Program{Binary: filepath.Join(t.TempDir(), "claude")}); got != nil || reason != ReasonNotInstalled {
 		t.Errorf("limits = %+v, %q, want %q", got, reason, ReasonNotInstalled)
+	}
+	requireEmpty()
+}
+
+func TestProgramOutputIsBounded(t *testing.T) {
+	for answer, want := range map[string]struct {
+		size   int
+		reason Reason
+	}{
+		"exactly the limit": {size: maxProgramOutput},
+		"one byte over":     {reason: ReasonMalformed},
+	} {
+		t.Run(answer, func(t *testing.T) {
+			output, reason := installClaude(t, answer).output(context.Background())
+			if len(output) != want.size || reason != want.reason {
+				t.Errorf("output = %d bytes, %q, want %d, %q", len(output), reason, want.size, want.reason)
+			}
+		})
+	}
+}
+
+func TestOutputLimitKeepsASuccessfulConversation(t *testing.T) {
+	reason := installClaude(t, "one byte over").converse(context.Background(), func(in io.Writer, out io.Reader) Reason {
+		input, ok := in.(io.Closer)
+		if !ok || input.Close() != nil {
+			return ReasonError
+		}
+		if _, err := io.Copy(io.Discard, out); err != nil {
+			return ReasonError
+		}
+		return ""
+	})
+	if reason != "" {
+		t.Errorf("reason = %q, want a successful conversation", reason)
+	}
+}
+
+func TestClaudeProcessEndsWithTheRead(t *testing.T) {
+	requireEmpty := isolateTemporaryFiles(t)
+	program := installClaude(t, "hang after the result")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	type outcome struct {
+		entries []store.ProviderLimits
+		reason  Reason
+	}
+	ended := make(chan outcome, 1)
+	go func() {
+		entries, reason := readClaude(ctx, program)
+		ended <- outcome{entries, reason}
+	}()
+	deadline := time.Now().Add(patience)
+	for !testcmd.Exists(filepath.Join(filepath.Dir(program.Binary), "answered")) {
+		if time.Now().After(deadline) {
+			t.Fatal("claude did not answer")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case got := <-ended:
+		if got.entries != nil || got.reason != ReasonError {
+			t.Errorf("limits = %+v, %q, want %q", got.entries, got.reason, ReasonError)
+		}
+	case <-time.After(patience):
+		t.Fatal("the read did not end")
 	}
 	requireEmpty()
 }
@@ -263,13 +338,17 @@ func closeWriter(t *testing.T, w *store.Writer) {
 
 func TestClaudeLimitsStayPrivateOnTheWayToThePage(t *testing.T) {
 	onePercent := claudeAnswer(claudeReport(`{"kind":"session","percent":1,"resets_at":"2026-12-27T14:30:00Z"}`), claudeFreeResult)
-	for name, tc := range map[string]struct{ answer, want string }{
-		"recorded shape": {fixture(t, "claude-usage.jsonl"), `<span>5h 12%</span> · <span>wk 34%</span></span>`},
-		"one percent":    {onePercent, `<span>5h 1%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span>`},
-		"a model turn": {strings.Replace(fixture(t, "claude-usage.jsonl"), `"num_turns":0`, `"num_turns":1`, 1),
-			`<span>5h 0%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span>`},
-		"a usage limit message": {claudeAnswer(`{"type":"result","subtype":"success","is_error":true,"num_turns":0,"total_cost_usd":0,"result":"You have hit your usage limit MARKER-LIMIT"}`),
-			`<span>5h 0%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span>`},
+	const noData = `<span>5h 0%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span>`
+	for name, tc := range map[string]struct {
+		answer, want string
+		reason       Reason
+	}{
+		"recorded shape": {answer: fixture(t, "claude-usage.jsonl"), want: `<span>5h 12%</span> · <span>wk 34%</span></span>`},
+		"one percent":    {answer: onePercent, want: `<span>5h 1%</span> · <span>wk 0%</span> <span class="no-data-yet">no data yet</span>`},
+		"a model turn": {answer: strings.Replace(fixture(t, "claude-usage.jsonl"), `"num_turns":0`, `"num_turns":1`, 1),
+			want: noData, reason: ReasonModelUsed},
+		"a usage limit message": {answer: claudeAnswer(`{"type":"result","subtype":"success","is_error":true,"num_turns":0,"total_cost_usd":0,"result":"You have hit your usage limit MARKER-LIMIT"}`),
+			want: noData, reason: ReasonError},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
@@ -304,9 +383,11 @@ func TestClaudeLimitsStayPrivateOnTheWayToThePage(t *testing.T) {
 				t.Fatal(err)
 			}
 			limits, err := os.ReadFile(h.st.LimitsPath())
-			failed := strings.HasPrefix(tc.want, "<span>5h 0%")
-			if failed != os.IsNotExist(err) {
+			if failed := tc.reason != ""; failed != os.IsNotExist(err) {
 				t.Errorf("limits file: %v", err)
+			}
+			if logs := h.logs.String(); tc.reason != "" && !strings.Contains(logs, "reason="+string(tc.reason)) {
+				t.Errorf("logs = %q, want the reason %q", logs, tc.reason)
 			}
 			for where, text := range map[string]string{"page": string(page), "snapshot": string(data), "limits.json": string(limits), "log": h.logs.String()} {
 				if strings.Contains(text, markerPrefix) {

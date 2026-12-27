@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
 	"time"
 
 	"dumb-factory/internal/store"
@@ -41,6 +40,10 @@ type claudeResult struct {
 	CostUSD *float64 `json:"total_cost_usd"`
 }
 
+func (r claudeResult) usedModel() bool {
+	return r.Turns != nil && *r.Turns > 0 || r.CostUSD != nil && *r.CostUSD > 0
+}
+
 func (r claudeResult) succeededWithoutModel() bool {
 	return r.Subtype == claudeSuccess && r.IsError != nil && !*r.IsError &&
 		r.Turns != nil && *r.Turns == 0 && r.CostUSD != nil && *r.CostUSD == 0
@@ -59,49 +62,55 @@ type claudeLimit struct {
 }
 
 func readClaude(ctx context.Context, program Program) ([]store.ProviderLimits, Reason) {
-	var report *claudeUsageReport
-	reason := program.converse(ctx, func(in io.Writer, out io.Reader) (reason Reason) {
-		if input, ok := in.(io.Closer); !ok || input.Close() != nil {
-			return ReasonError
-		}
-		report, reason = decodeClaudeUsage(out)
-		return reason
-	}, claudeUsageArgs...)
+	output, reason := program.output(ctx, claudeUsageArgs...)
+	if reason != "" {
+		return nil, reason
+	}
+	report, reason := decodeClaudeUsage(output)
 	if reason != "" {
 		return nil, reason
 	}
 	return report.entries()
 }
 
-func decodeClaudeUsage(out io.Reader) (*claudeUsageReport, Reason) {
+func decodeClaudeUsage(output []byte) (*claudeUsageReport, Reason) {
 	var report *claudeUsageReport
+	var failure Reason
 	answered := false
-	lines := outputLines(out)
-	for lines.Scan() {
-		if len(bytes.TrimSpace(lines.Bytes())) == 0 {
+	fail := func(reason Reason) {
+		if failure == "" {
+			failure = reason
+		}
+	}
+	for _, line := range bytes.Split(output, []byte("\n")) {
+		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
 		var record claudeRecord
-		if json.Unmarshal(lines.Bytes(), &record) != nil {
-			return nil, ReasonMalformed
+		recordErr := json.Unmarshal(line, &record)
+		if record.Type == claudeResultRecord {
+			var result claudeResult
+			resultErr := json.Unmarshal(line, &result)
+			switch {
+			case result.usedModel():
+				return nil, ReasonModelUsed
+			case resultErr != nil:
+				fail(ReasonMalformed)
+			case !result.succeededWithoutModel():
+				fail(ReasonError)
+			}
+			answered = true
 		}
-		if record.Report != nil {
+		if recordErr != nil {
+			fail(ReasonMalformed)
+		} else if record.Report != nil {
 			report = record.Report
 		}
-		if record.Type != claudeResultRecord {
-			continue
-		}
-		var result claudeResult
-		if json.Unmarshal(lines.Bytes(), &result) != nil {
-			return nil, ReasonMalformed
-		}
-		if !result.succeededWithoutModel() {
-			return nil, ReasonError
-		}
-		answered = true
 	}
 	switch {
-	case lines.Err() != nil || !answered:
+	case failure != "":
+		return nil, failure
+	case !answered:
 		return nil, ReasonError
 	case report == nil:
 		return nil, ReasonUnsupported

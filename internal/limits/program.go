@@ -1,7 +1,6 @@
 package limits
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"io"
@@ -37,11 +36,11 @@ func (p Program) converse(ctx context.Context, talk func(io.Writer, io.Reader) R
 	err = hostcmd.Converse(ctx, hostcmd.Options{Dir: dir, WaitDelay: exitGrace}, func(in io.Writer, out io.Reader) error {
 		bounded := &io.LimitedReader{R: out, N: maxProgramOutput + 1}
 		reason = talk(in, bounded)
-		if bounded.N <= 0 {
-			reason = ReasonMalformed
-		}
 		if reason == "" {
 			return nil
+		}
+		if bounded.N <= 0 {
+			reason = ReasonMalformed
 		}
 		return errNoLimits
 	}, p.Binary, args...)
@@ -56,10 +55,26 @@ func (p Program) converse(ctx context.Context, talk func(io.Writer, io.Reader) R
 	return ""
 }
 
-func outputLines(out io.Reader) *bufio.Scanner {
-	lines := bufio.NewScanner(out)
-	lines.Buffer(nil, maxProgramOutput+1)
-	return lines
+func (p Program) output(ctx context.Context, args ...string) ([]byte, Reason) {
+	var output []byte
+	reason := p.converse(ctx, func(in io.Writer, out io.Reader) Reason {
+		if input, ok := in.(io.Closer); !ok || input.Close() != nil {
+			return ReasonError
+		}
+		var err error
+		output, err = io.ReadAll(out)
+		switch {
+		case len(output) > maxProgramOutput:
+			return ReasonMalformed
+		case err != nil || ctx.Err() != nil:
+			return ReasonError
+		}
+		return ""
+	}, args...)
+	if reason != "" {
+		return nil, reason
+	}
+	return output, ""
 }
 
 func removeDirectory(dir string) {

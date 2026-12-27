@@ -14,6 +14,7 @@ const (
 	ReasonNotSignedIn  Reason = "not_signed_in"
 	ReasonUnsupported  Reason = "unsupported"
 	ReasonTimeout      Reason = "timeout"
+	ReasonModelUsed    Reason = "model_used"
 	ReasonMalformed    Reason = "malformed"
 	ReasonError        Reason = "error"
 )

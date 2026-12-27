@@ -35,7 +35,7 @@ The Claude decoder reports windows through an optional callback next to `OnProgr
 
 A new package `internal/limits` owns the adapters and a collector started and stopped by the root. One goroutine plans the reads, and each running read has its own, so a slow provider does not delay the others. It does not use the background pass for GitHub outcomes: a slow provider program would delay reconciliation.
 
-- An adapter returns validated entries or a reason code: `not_installed`, `not_signed_in`, `unsupported`, `timeout`, `malformed` or `error`.
+- An adapter returns validated entries or a reason code: `not_installed`, `not_signed_in`, `unsupported`, `timeout`, `malformed`, `model_used` or `error`.
 - Programs start directly with fixed arguments, in an empty temporary directory, with a 30-second limit, isolated process group and bounded output. The repository directory could load project hooks and settings.
 - The binary is the one configured for the coder, then the reviewer, then the default name of the provider.
 - Failures double the interval of that provider up to two hours.
@@ -91,7 +91,7 @@ The row also carries the provider status and pause facts. `providers` therefore 
 ## Risks / Trade-offs
 
 - Undocumented Claude or Antigravity fields change → strict decoding yields no value, the row turns stale and the log names the reason. Runs are unaffected.
-- A later Claude Code version answers `/usage` with a model turn → the call has no tools and a budget of 0.01 USD, and a result with turns or cost counts as a failed read.
+- A later Claude Code version answers `/usage` with a model turn → the call has no tools and a budget of 0.01 USD, and a result with turns or cost records nothing and stops the reads of that provider until a restart, with the reason `model_used`.
 - Opening a provider program may refresh its login → the program does this itself, as in any other call. The factory never touches the files.
 - Signed-out agy may open a browser → reads are opt-in, stop after 30 seconds and back off.
 - Usage outside the factory moves between two reads → the row shows its observation time.

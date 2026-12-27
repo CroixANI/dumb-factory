@@ -62,6 +62,19 @@ func runClaude(c testcmd.Command, call programCall) int {
 		fmt.Println(claudeReport(claudeSession))
 		fmt.Println(claudeFreeResult)
 		return flood(c)
+	case "limit on a line boundary":
+		head := claudeAnswer(claudeReport(claudeSession), claudeFreeResult)
+		prefix, suffix := `{"type":"system","text":"`, `"}`+"\n"
+		padding := strings.Repeat("x", maxProgramOutput+1-len(head)-len(prefix)-len(suffix))
+		fmt.Print(head + prefix + padding + suffix + claudeAnswer(claudeFreeResult))
+	case "exactly the limit":
+		fmt.Print(strings.Repeat("x", maxProgramOutput))
+	case "one byte over":
+		fmt.Print(strings.Repeat("x", maxProgramOutput+1))
+	case "hang after the result":
+		fmt.Print(claudeAnswer(claudeReport(claudeSession), claudeFreeResult))
+		testcmd.Write(c.File("answered"), "")
+		time.Sleep(time.Minute)
 	case "long line":
 		_, _ = fmt.Print(strings.Repeat("x", 2*maxProgramOutput))
 	default:
