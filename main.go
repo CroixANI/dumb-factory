@@ -21,6 +21,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/release"
 	"dumb-factory/internal/repoid"
+	"dumb-factory/internal/runner"
 	"dumb-factory/internal/store"
 )
 
@@ -293,7 +294,7 @@ func run() int {
 	}
 	p.OnIdle = factory.CombineIdle(idle...)
 	if !*onceFlag {
-		defer tele.collectLimits(ctx, cfg, repoRoot)()
+		defer tele.collectLimits(ctx, cfg, repoRoot, runner.SystemClock{})()
 	}
 	res = p.Run(ctx)
 	if res.Report == nil {

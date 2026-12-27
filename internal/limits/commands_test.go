@@ -37,6 +37,8 @@ func runFixture(c testcmd.Command) int {
 	call.Entries = len(entries)
 	fmt.Fprintln(os.Stderr, "MARKER-STDERR")
 	switch c.Mode {
+	case "agy":
+		return runAgy(c, call)
 	case "claude":
 		return runClaude(c, call)
 	case "codex":

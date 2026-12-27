@@ -9,7 +9,7 @@ import (
 	"dumb-factory/internal/runner"
 )
 
-func (t *telemetry) collectLimits(ctx context.Context, cfg *config.Config, repoRoot string) (stop func()) {
+func (t *telemetry) collectLimits(ctx context.Context, cfg *config.Config, repoRoot string, clock runner.Clock) (stop func()) {
 	if t == nil {
 		return func() {}
 	}
@@ -18,7 +18,7 @@ func (t *telemetry) collectLimits(ctx context.Context, cfg *config.Config, repoR
 		Interval: cfg.LimitPollInterval(),
 		Writer:   t.w,
 		Logger:   t.logger,
-		Clock:    runner.SystemClock{},
+		Clock:    clock,
 	})
 }
 

@@ -10,8 +10,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/testcmd"
 )
 
 func readLine(out io.Reader) (string, error) { return bufio.NewReader(out).ReadString('\n') }
@@ -33,6 +36,49 @@ func TestConverseAnswersWhileInputStaysOpen(t *testing.T) {
 	}
 	if _, err := os.Stat(finished); err != nil {
 		t.Errorf("the program had no time to finish: %v", err)
+	}
+}
+
+func TestConverseCollectsStandardErrorOfAFailedProgram(t *testing.T) {
+	var diagnostics strings.Builder
+	opts := helperOpts("fail", time.Minute)
+	opts.ConverseStderr = &diagnostics
+	failed := errors.New("failed conversation")
+	err := Converse(context.Background(), opts, func(_ io.Writer, out io.Reader) error {
+		_, err := io.Copy(io.Discard, out)
+		return errors.Join(failed, err)
+	}, os.Args[0])
+	if !errors.Is(err, failed) || !strings.Contains(diagnostics.String(), "boom") {
+		t.Errorf("err = %v, standard error = %q", err, diagnostics.String())
+	}
+}
+
+func TestConverseDoesNotWaitForADetachedProcessThatHoldsStandardError(t *testing.T) {
+	dir := t.TempDir()
+	release, released := filepath.Join(dir, "release"), filepath.Join(dir, "released")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := testcmd.Install(t, filepath.Join(dir, "program"), "start-holder", self)
+	var diagnostics strings.Builder
+	opts := helperOpts("", time.Hour)
+	opts.Env = append(opts.Env, releaseEnv+"="+release, releasedEnv+"="+released)
+	opts.ConverseStderr = &diagnostics
+	t.Cleanup(func() { testcmd.Write(release, "") })
+	begin := time.Now()
+	err = Converse(context.Background(), opts, func(_ io.Writer, out io.Reader) error {
+		_, err := readLine(out)
+		return err
+	}, program)
+	if elapsed := time.Since(begin); err != nil || elapsed > holderLifetime/2 || !strings.Contains(diagnostics.String(), "boom") {
+		t.Fatalf("err = %v after %s, standard error = %q", err, elapsed, diagnostics.String())
+	}
+	testcmd.Write(release, "")
+	for deadline := time.Now().Add(holderLifetime / 2); !testcmd.Exists(released); time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the detached process did not outlive the conversation")
+		}
 	}
 }
 

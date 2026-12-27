@@ -22,6 +22,7 @@ const (
 type Adapter func(context.Context, Program) ([]store.ProviderLimits, Reason)
 
 var adapters = map[string]Adapter{
-	config.ProviderClaude: readClaude,
-	config.ProviderCodex:  readCodex,
+	config.ProviderClaude:      readClaude,
+	config.ProviderCodex:       readCodex,
+	config.ProviderAntigravity: readAntigravity,
 }

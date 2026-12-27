@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -20,10 +21,11 @@ const (
 var ErrTimeout = errors.New("command timed out")
 
 type Options struct {
-	Dir       string
-	Env       []string
-	Timeout   time.Duration
-	WaitDelay time.Duration
+	Dir            string
+	Env            []string
+	Timeout        time.Duration
+	WaitDelay      time.Duration
+	ConverseStderr io.Writer
 }
 
 type isolatedProcessGroupKey struct{}
