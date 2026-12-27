@@ -142,7 +142,7 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
 
 ### Provider limit reads
 
-In continuous mode the factory can read the five-hour and weekly limits of a provider in the background and show them on the [dashboard](operations.md#dashboard). Today it can read Codex. It starts `codex app-server` in an empty temporary directory, asks for the rate limits of the signed-in account and stops the program. This starts no thread or turn. Claude limits come from Claude runs and need no setting. `--once` and `resume` start no background reads.
+In continuous mode the factory can read the five-hour and weekly limits of a provider in the background and show them on the [dashboard](operations.md#dashboard). Today it can read Codex and, when listed, [Antigravity](#antigravity-limit-reads). For Codex it starts `codex app-server` in an empty temporary directory, asks for the rate limits of the signed-in account and stops the program. This starts no thread or turn. Claude limits come from Claude runs and need no setting. `--once` and `resume` start no background reads.
 
 ```json
 {
@@ -155,10 +155,26 @@ In continuous mode the factory can read the five-hour and weekly limits of a pro
 
 | Field | Default | Description |
 |---|---|---|
-| `providers` | the configured coder and reviewer providers except Antigravity | Providers to read: `claude`, `codex` or `antigravity` (alias `agy`). An empty list turns background reads off. A provider outside both roles can be listed and gets its row after the first successful read. Listing `claude` or `antigravity` is accepted but has no effect yet. Antigravity is never read unless it is listed. |
+| `providers` | the configured coder and reviewer providers except Antigravity | Providers to read: `claude`, `codex` or `antigravity` (alias `agy`). An empty list turns background reads off. A provider outside both roles can be listed and gets its row after the first successful read. Listing `claude` is accepted but has no effect yet. Antigravity is never read unless it is listed. |
 | `poll_minutes` | `10` | Minutes between two reads of one provider, from 5 to 15. |
 
 An unknown provider or an interval out of range stops startup and `resume` with an error. The factory runs the `binary` of the coder if it uses that provider, then that of the reviewer, then the default name. Limits are display only and never pause, resume or delay work. See [limit readings](operations.md#dashboard) for failures and log messages.
+
+#### Antigravity limit reads
+
+Antigravity limits are read only when you list the provider. The list replaces the default, so name every provider that you want to read:
+
+```json
+{
+  "provider_limits": {
+    "providers": ["codex", "antigravity"]
+  }
+}
+```
+
+**Account risk.** The Antigravity FAQ allows the unmodified CLI in headless mode, but a forum answer of 2026-11-23 calls automated polling of the usage command unsupported and risky on consumer plans. The reads are therefore off unless `providers` lists `antigravity` or `agy`, also when Antigravity is the coder or reviewer. If you list it, you carry the risk to your account.
+
+A read runs `agy usage --json` in an empty temporary directory without input, by default every 10 minutes. It starts no session. Google does not document the JSON; it was checked with `agy` 1.6.4 and a consumer login. The page shows one row for the Gemini quota and one for the Claude and GPT quota.
 
 ### Try bounded Ready handoff
 

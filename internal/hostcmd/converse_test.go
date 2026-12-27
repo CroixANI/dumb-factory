@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -33,6 +34,20 @@ func TestConverseAnswersWhileInputStaysOpen(t *testing.T) {
 	}
 	if _, err := os.Stat(finished); err != nil {
 		t.Errorf("the program had no time to finish: %v", err)
+	}
+}
+
+func TestConverseCollectsStandardErrorOfAFailedProgram(t *testing.T) {
+	var diagnostics strings.Builder
+	opts := helperOpts("fail", time.Minute)
+	opts.ConverseStderr = &diagnostics
+	failed := errors.New("failed conversation")
+	err := Converse(context.Background(), opts, func(_ io.Writer, out io.Reader) error {
+		_, err := io.Copy(io.Discard, out)
+		return errors.Join(failed, err)
+	}, os.Args[0])
+	if !errors.Is(err, failed) || !strings.Contains(diagnostics.String(), "boom") {
+		t.Errorf("err = %v, standard error = %q", err, diagnostics.String())
 	}
 }
 

@@ -26,6 +26,7 @@ func Converse(ctx context.Context, opts Options, talk func(io.Writer, io.Reader)
 
 	cmd := exec.Command(name, args...)
 	cmd.Dir, cmd.Env = opts.Dir, opts.Env
+	cmd.Stderr, cmd.WaitDelay = opts.ConverseStderr, exitGrace
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return fmt.Errorf("open %s input: %w", name, err)

@@ -24,7 +24,7 @@ Groups 1 and 2 can run in parallel. Group 3 is blocked by group 1. Groups 4 and 
 
 ## 4. Antigravity
 
-- [ ] 4.1 Blocked by group 3. Add the adapter for the answer recorded in `design.md`. Verify both groups, a missing share, an unused window, a missing reset, a plan with only a weekly window and that it never runs unless it is listed. Document the policy risk.
+- [x] 4.1 Blocked by group 3. Add the adapter for the answer recorded in `design.md`. Verify both groups, a missing share, an unused window, a missing reset, a plan with only a weekly window and that it never runs unless it is listed. Document the policy risk.
 
 ## 5. Claude while idle
 

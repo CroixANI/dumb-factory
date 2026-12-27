@@ -24,6 +24,7 @@ var errNoLimits = errors.New("the program reported no limits")
 
 type Program struct {
 	Binary string
+	stderr io.Writer
 }
 
 func (p Program) converse(ctx context.Context, talk func(io.Writer, io.Reader) Reason, args ...string) Reason {
@@ -33,7 +34,7 @@ func (p Program) converse(ctx context.Context, talk func(io.Writer, io.Reader) R
 	}
 	defer removeDirectory(dir)
 	var reason Reason
-	err = hostcmd.Converse(ctx, hostcmd.Options{Dir: dir, WaitDelay: exitGrace}, func(in io.Writer, out io.Reader) error {
+	err = hostcmd.Converse(ctx, hostcmd.Options{Dir: dir, WaitDelay: exitGrace, ConverseStderr: p.stderr}, func(in io.Writer, out io.Reader) error {
 		bounded := &io.LimitedReader{R: out, N: maxProgramOutput + 1}
 		reason = talk(in, bounded)
 		if reason == "" {

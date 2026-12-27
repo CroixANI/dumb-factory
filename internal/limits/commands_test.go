@@ -28,6 +28,9 @@ func TestMain(m *testing.M) {
 }
 
 func runFixture(c testcmd.Command) int {
+	if c.Mode == "agy" {
+		return runAgy(c)
+	}
 	if c.Mode != "codex" {
 		return 99
 	}
