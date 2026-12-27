@@ -55,6 +55,28 @@ func (p Program) converse(ctx context.Context, talk func(io.Writer, io.Reader) R
 	return ""
 }
 
+func (p Program) output(ctx context.Context, args ...string) ([]byte, Reason) {
+	var output []byte
+	reason := p.converse(ctx, func(in io.Writer, out io.Reader) Reason {
+		if input, ok := in.(io.Closer); !ok || input.Close() != nil {
+			return ReasonError
+		}
+		var err error
+		output, err = io.ReadAll(out)
+		switch {
+		case len(output) > maxProgramOutput:
+			return ReasonMalformed
+		case err != nil || ctx.Err() != nil:
+			return ReasonError
+		}
+		return ""
+	}, args...)
+	if reason != "" {
+		return nil, reason
+	}
+	return output, ""
+}
+
 func removeDirectory(dir string) {
 	for attempt := 1; os.RemoveAll(dir) != nil && attempt < removalAttempts; attempt++ {
 		time.Sleep(removalRetryPause)

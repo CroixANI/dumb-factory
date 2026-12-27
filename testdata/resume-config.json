@@ -1,5 +1,6 @@
 {
   "repo":"o/r","workflow_skill":"skill.md","log_dir":"../logs","slots":1,"poll_interval":60,
+  "provider_limits":{"providers":[]},
   "coder":{"provider":"claude","binary":"fake-developer"},
   "reviewer":{"provider":"claude","binary":"fake-reviewer","skill":"review.md","max_rounds":3}
 }

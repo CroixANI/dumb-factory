@@ -37,6 +37,8 @@ func runCLICommand(c testcmd.Command) int {
 		return onceClaude(c)
 	case "codex-limits":
 		return codexLimitsServer(c)
+	case "claude-usage":
+		return claudeUsageProgram(c)
 	case "resume-gh":
 		return resumeGitHub(c)
 	case "resume-claude":

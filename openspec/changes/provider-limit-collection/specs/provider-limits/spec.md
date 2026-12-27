@@ -33,11 +33,15 @@ In continuous mode the factory SHALL read the limits of each selected provider t
 - **THEN** the factory stops it with its child processes and work in every slot continues
 
 ### Requirement: No model use
-A background read SHALL use a provider interface that reports account limits without a model turn. It SHALL NOT read credential files, call undocumented HTTP endpoints or redeem limit resets.
+A background read SHALL use a provider interface that reports account limits without a model turn. It SHALL NOT read credential files, call undocumented HTTP endpoints or redeem limit resets. A read that reports model turns or cost above zero SHALL record nothing, and the factory SHALL NOT read that provider again before it restarts, instead of extending the interval. The log SHALL report this once with a reason code. Readings from runs and reads of other providers SHALL continue.
 
 #### Scenario: Codex read
 - **WHEN** the factory reads Codex limits
 - **THEN** it starts no Codex thread or turn
+
+#### Scenario: Read that used the model
+- **WHEN** the answer to a Claude read reports one turn
+- **THEN** nothing is recorded, the log warns that Claude is not read again before a restart and no further background read of Claude starts
 
 ### Requirement: Failed limit reads
 A failed or malformed read SHALL keep the last reading with its original observation time and SHALL NOT record a zero. Repeated failures of one provider SHALL extend its interval up to two hours without affecting other providers. The log SHALL report the first failure and the recovery with a reason code and without provider output.

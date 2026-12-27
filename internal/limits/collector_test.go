@@ -384,6 +384,7 @@ func TestCollectorBacksOffPerProvider(t *testing.T) {
 	codex.replies <- reply{entries: weeklyReading(8)}
 	h.requireWait("recovered", 15*time.Minute)
 	kept = hasReading(config.ProviderCodex, 8, h.clock.Now())
+	h.snapshot("recovered", kept)
 	h.clock.advance(15 * time.Minute)
 	fail(ReasonError, 30*time.Minute)
 
@@ -401,6 +402,69 @@ func TestCollectorBacksOffPerProvider(t *testing.T) {
 			t.Errorf("log = %q, want %q", lines[i], want[i])
 		}
 	}
+}
+
+func TestCollectorStopsAProviderThatUsedTheModel(t *testing.T) {
+	const interval = 10 * time.Minute
+	h, codex, claude := newHarness(t), newFakeProvider(), newFakeProvider()
+	providers := map[string]*fakeProvider{config.ProviderCodex: codex, config.ProviderClaude: claude}
+	h.startFakes(interval, providers)
+	codexRead := func() {
+		t.Helper()
+		h.receive("read", codex.started)
+		h.requireWait("reading", readTimeout)
+		codex.replies <- reply{entries: weeklyReading(1)}
+		h.receive("read ended", codex.ended)
+		h.requireWait("answered", interval)
+		h.snapshot("answered", hasReading(config.ProviderCodex, 1, h.clock.Now()))
+	}
+	bothRead := func(reason Reason) {
+		t.Helper()
+		h.receive("read", claude.started)
+		h.receive("read", codex.started)
+		h.requireWait("reading", readTimeout)
+		claude.replies <- reply{reason: reason}
+		h.receive("claude ended", claude.ended)
+		h.requireWait("claude answered", readTimeout)
+		codex.replies <- reply{entries: weeklyReading(1)}
+		h.receive("codex ended", codex.ended)
+		h.requireWait("codex answered", interval)
+		h.snapshot("codex answered", hasReading(config.ProviderCodex, 1, h.clock.Now()))
+	}
+	bothRead(ReasonError)
+	h.clock.advance(interval)
+	codexRead()
+	h.clock.advance(interval)
+	bothRead(ReasonModelUsed)
+
+	run := h.clock.Now().Add(time.Hour)
+	for hour := 1; hour <= 24; hour++ {
+		h.clock.advance(time.Hour)
+		codexRead()
+		h.requireIdle("hours after the model use", claude)
+		if hour == 1 {
+			h.writer.RecordLimits(config.ProviderClaude, run, weeklyReading(7))
+			h.snapshot("run reading", hasReading(config.ProviderClaude, 7, run))
+		}
+	}
+
+	lines := strings.Split(strings.TrimSpace(h.logs.String()), "\n")
+	want := []string{
+		"provider=claude reason=error next_read_in=20m0s",
+		`not reading this provider again before a restart" provider=claude reason=model_used`,
+	}
+	if len(lines) != len(want) {
+		t.Fatalf("logs = %q, want the first failure and one stop warning", lines)
+	}
+	for i := range want {
+		if !strings.HasSuffix(lines[i], want[i]) || !strings.Contains(lines[i], "level=WARN") {
+			t.Errorf("log = %q, want a warning ending in %q", lines[i], want[i])
+		}
+	}
+
+	h.stop()
+	h.startFakes(interval, providers)
+	h.receive("read after a restart", claude.started)
 }
 
 func TestHangingProviderDelaysNoOther(t *testing.T) {
