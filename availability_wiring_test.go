@@ -30,8 +30,8 @@ func TestConfiguredProvidersListsCoderAndReviewerOnce(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := configuredProviders(&tc.cfg); !reflect.DeepEqual(got, tc.want) {
-				t.Errorf("configuredProviders = %v, want %v", got, tc.want)
+			if got := tc.cfg.RoleProviders(); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("role providers = %v, want %v", got, tc.want)
 			}
 		})
 	}

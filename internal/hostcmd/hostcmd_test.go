@@ -1,9 +1,11 @@
 package hostcmd
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"runtime"
@@ -40,7 +42,13 @@ func TestMain(m *testing.M) {
 		}
 		time.Sleep(time.Minute)
 		os.Exit(0)
+	case "answer":
+		line, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+		fmt.Print("answer to ", line)
+		_, _ = io.Copy(io.Discard, os.Stdin)
+		os.Exit(3)
 	}
+	runLockHelper(os.Getenv(helperEnv))
 	os.Exit(5)
 }
 

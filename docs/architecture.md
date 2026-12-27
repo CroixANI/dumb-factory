@@ -353,6 +353,7 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 | [`internal/delivery`](../internal/delivery) | Run issue, archive and resume workflows. Own PR reservations, publication, review, repair and monitoring. |
 | [`internal/git`](../internal/git) and [`internal/github`](../internal/github) | Verify and execute Git and GitHub operations through host commands. |
 | [`internal/runner`](../internal/runner) and [`internal/hostcmd`](../internal/hostcmd) | Adapt headless CLIs and Antigravity ACP sessions and manage subprocess deadlines, output and cancellation. Runner owns provider quota classification and pause coordination. |
+| [`internal/limits`](../internal/limits) | Read provider limit windows in the background. Own one adapter per provider, the read schedule and the backoff. |
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
 | [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
 | [`internal/dashboard`](../internal/dashboard) | Render offline and live views from store snapshots. |
@@ -393,6 +394,7 @@ The following tests check direct production imports across all platforms. They s
 | [`store`](../internal/store/boundary_test.go) | Persist state independently of factory, delivery, release and dashboard. Use runner for submission types and atomicfile for durable writes. |
 | [`dashboard`](../internal/dashboard/boundary_test.go) | Render store snapshots and serve HTTP locally. Keep task orchestration, agent execution, MCP result handling, subprocess launches and GitHub access outside the dashboard. The rule also excludes `internal/git` and all its subpackages because they can launch Git commands. |
 | [`factory`](../internal/factory/boundary_test.go) | Use GitHub for discovery and scheduling for selection. Invoke delivery and release through callbacks. |
+| [`limits`](../internal/limits/boundary_test.go) | Read limits through provider programs started by hostcmd and pass them to the store. Keep scheduling, delivery, Git, GitHub and the dashboard out, so a reading cannot affect work. |
 | [`config`](../internal/config/boundary_test.go) | Read settings and publish them through atomicfile. Leave orchestration, Git, GitHub, agent protocols and subprocess launches to callers. |
 
 ## What `dumb-factory` Requires
@@ -422,6 +424,8 @@ A waiting slot keeps its current work and review round. Active PR monitoring can
 One writer per owned repository receives bounded updates from delivery and release. It writes versioned JSON summaries, JSONL events and the heartbeat outside worktrees. It produces the offline dashboard from snapshots. With `--ui` it supplies the same data to a live, read-only HTTP server. Heartbeats update the status file. Dashboard files update on recorded changes. Storage or dashboard failure can drop telemetry while work continues.
 
 The writer also keeps the last provider limit reading in `limits.json`. An older reading never replaces a newer one, unless the stored time is later than the current time because the clock was corrected. New readings wait outside the update queue, one per provider, so a burst cannot displace run updates and causes one write. See [limit decoding](../internal/runner/limits.go) and [limit storage](../internal/store/limit_readings.go).
+
+In continuous mode the root also starts the limit collector. One goroutine plans the reads and starts one goroutine per running read, so a slow provider delays neither another provider nor the scheduler. It skips a provider with a recent reading, stops a read after 30 seconds and doubles the interval of a failing provider up to two hours. After every pass the writer publishes a new snapshot, which ages old readings on an idle page. An adapter gets a program and returns validated entries or a reason code, never provider text. Codex is the only adapter today: it asks `codex app-server` for the rate limits without a thread or turn. A new provider needs one file with its adapter and one line in the `adapters` map. `hostcmd.Converse` runs the program in its own process group, or a job object on Windows, and stops all of it when the conversation ends. A descendant that leaves the process group on Linux or macOS is not stopped. See [collector](../internal/limits/collector.go), [adapter contract](../internal/limits/adapter.go) and [Codex adapter](../internal/limits/codex.go).
 
 On a restart, the store marks unfinished runs interrupted. Historical telemetry supplies status and metrics. Review continuations use their own durable records and require explicit admission. Use [run history and recovery](operations.md#run-history-and-recovery) for file locations and [dashboard operations](operations.md#dashboard) for server settings.
 

@@ -104,6 +104,8 @@ func shellCommand(call *ast.CallExpr) bool {
 	case "Command", "LookPath":
 	case "CommandContext":
 		index = 1
+	case "Converse":
+		index = 3
 	case "Run":
 		pkg, ok := sel.X.(*ast.Ident)
 		if !ok {
@@ -144,6 +146,7 @@ func TestSourceAssetsExamples(t *testing.T) {
 		{"a_test.go", `exec.Command("bash","-c","true")`, true},
 		{"a.go", `exec.CommandContext(ctx,"C:\\Windows\\System32\\cmd.exe")`, true},
 		{"a.go", `hostcmd.Run(ctx,opts,"pwsh")`, true},
+		{"a.go", `hostcmd.Converse(ctx,opts,talk,"sh")`, true},
 		{"a.go", `exec.Command("git","-c","core.fsmonitor=false")`, false},
 		{"a.go", `"unexpected response: %s"`, false},
 		{"a.go", `"\n\n### Findings ("`, false},

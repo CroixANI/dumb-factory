@@ -484,6 +484,8 @@ func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []P
 	return true
 }
 
+func (w *Writer) Refresh() { w.signal() }
+
 func (w *Writer) ReviewObservation() (ReviewObservation, bool) {
 	o := w.reviews.Load()
 	if o == nil {

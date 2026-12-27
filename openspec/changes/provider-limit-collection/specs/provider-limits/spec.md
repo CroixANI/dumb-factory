@@ -47,7 +47,7 @@ A failed or malformed read SHALL keep the last reading with its original observa
 - **THEN** its row keeps the last reading or `no data yet`, and Claude is still read on time
 
 ### Requirement: Measured and unknown windows
-The factory SHALL convert every source to a used percentage from 0 to 100. A window that a source does not report SHALL be unknown. Windows SHALL be identified by their length, and a window that is neither five hours nor one week long SHALL be ignored.
+The factory SHALL convert every source to a used percentage from 0 to 100. A window that a source does not report SHALL be unknown. Windows SHALL be identified by their length, and a window that is neither five hours nor one week long SHALL be ignored. A share slightly above 1 in a Claude run SHALL be shown as 100%. An event with a share above 2 SHALL be ignored.
 
 #### Scenario: Remaining share
 - **WHEN** Antigravity reports a remaining share of 0.25
@@ -61,12 +61,24 @@ The factory SHALL convert every source to a used percentage from 0 to 100. A win
 - **WHEN** Antigravity reports a window without its remaining share
 - **THEN** the used percentage is unknown
 
+#### Scenario: Claude share above 1
+- **WHEN** a Claude run reports a used share of 1.01
+- **THEN** the window is 100% used
+
+#### Scenario: Claude share in another unit
+- **WHEN** a Claude run reports a used share above 2
+- **THEN** no value is recorded from the event
+
+#### Scenario: Only a weekly Codex window
+- **WHEN** Codex reports a primary window of one week and no secondary window
+- **THEN** the weekly window shows its share and the five-hour window is unknown
+
 #### Scenario: Other window length
 - **WHEN** Codex reports a primary window of 15 minutes
 - **THEN** it is not shown as the five-hour window
 
 ### Requirement: Separate quotas of one provider
-The factory SHALL keep one entry for each model group with its own quota and one entry for a shared quota. A newer reading of a provider SHALL replace all of its entries. A reading older than the stored one SHALL be ignored.
+The factory SHALL keep one entry for each model group with its own quota and one entry for a shared quota. A newer reading of a provider SHALL replace all of its entries. A reading older than the stored one SHALL be ignored, unless the stored time lies in the future. Then the older reading SHALL replace it.
 
 #### Scenario: Antigravity groups
 - **WHEN** Antigravity reports Gemini and Claude/GPT quotas
@@ -75,6 +87,10 @@ The factory SHALL keep one entry for each model group with its own quota and one
 #### Scenario: Readings arrive out of order
 - **WHEN** two parallel runs report limits and the older reading arrives last
 - **THEN** the newer reading stays
+
+#### Scenario: Stored time in the future
+- **WHEN** the clock was corrected backwards and the stored reading has a later time than the current one
+- **THEN** a new reading replaces it
 
 ### Requirement: Stale limit readings
 The page SHALL mark a reading that is more than 30 minutes old at snapshot time as stale and keep its value and observation time visible. A stale reading SHALL NOT count as ahead of pace, show a projected limit time or cause a needs-attention entry.

@@ -126,6 +126,7 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
 | `human_review_logins` | No | `[]` | GitHub user logins of people who review PRs in this repository by hand. Only submitted reviews by these accounts count as [human review times](operations.md#human-review-times). Matching ignores case. Up to 100 logins. A value that is not a GitHub user login, including a `[bot]` account, stops startup and `resume`. Empty or omitted collects no review times. |
+| `provider_limits` | No | omitted | Background reads of provider limit windows for the dashboard. See [Provider limit reads](#provider-limit-reads). |
 | `archive_skill` | No | `.agents/skills/archive-milestone/SKILL.md` | Relative path inside the target repo to the skill file used to archive OpenSpec changes for a completed Milestone. Empty or whitespace falls back to the default. |
 
 All lifecycle flags default to `false`, so existing `config.json` files keep working unchanged. Example enabling them:
@@ -138,6 +139,26 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
   "archive_skill": ".agents/skills/archive-milestone/SKILL.md"
 }
 ```
+
+### Provider limit reads
+
+In continuous mode the factory can read the five-hour and weekly limits of a provider in the background and show them on the [dashboard](operations.md#dashboard). Today it can read Codex. It starts `codex app-server` in an empty temporary directory, asks for the rate limits of the signed-in account and stops the program. This starts no thread or turn. Claude limits come from Claude runs and need no setting. `--once` and `resume` start no background reads.
+
+```json
+{
+  "provider_limits": {
+    "providers": ["codex"],
+    "poll_minutes": 10
+  }
+}
+```
+
+| Field | Default | Description |
+|---|---|---|
+| `providers` | the configured coder and reviewer providers except Antigravity | Providers to read: `claude`, `codex` or `antigravity` (alias `agy`). An empty list turns background reads off. A provider outside both roles can be listed and gets its row after the first successful read. Listing `claude` or `antigravity` is accepted but has no effect yet. Antigravity is never read unless it is listed. |
+| `poll_minutes` | `10` | Minutes between two reads of one provider, from 5 to 15. |
+
+An unknown provider or an interval out of range stops startup and `resume` with an error. The factory runs the `binary` of the coder if it uses that provider, then that of the reviewer, then the default name. Limits are display only and never pause, resume or delay work. See [limit readings](operations.md#dashboard) for failures and log messages.
 
 ### Try bounded Ready handoff
 
