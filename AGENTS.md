@@ -10,6 +10,14 @@ A terminal agent written in Go. It picks an unblocked GitHub issue, launches a c
 - Never commit secrets, tokens or `.env` files.
 - Keep `CLAUDE.md` as a reference to this file via `@AGENTS.md`.
 
+## Temporary files and worktrees
+
+- Create one temporary directory per task with `mktemp -d`. Keep clones, logs, test binaries and extra worktrees there. Point `TMPDIR` and `GOTMPDIR` at it for Go commands.
+- Use the default `GOCACHE`. Never create a separate Go or lint cache for a task.
+- Delete that directory before you finish, even after a failed check. Run `git worktree remove` for worktrees inside it first. Delete only what you created.
+- After your pull request is merged, remove its worktree with `git worktree remove <path>`, without `--force`, and its local branch with `git branch -D <branch>`. Confirm the merge on GitHub first, because squash merges do not show up in `git branch --merged`. The factory removes its own worktrees.
+- If you cannot remove the worktree, for example because you are running in it, give the maintainer the exact command.
+
 ## Architecture
 
 - Run one local factory instance per repository. Different repositories can run concurrently. Use slots for parallel work within a repository.
