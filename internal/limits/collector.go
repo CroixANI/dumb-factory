@@ -96,33 +96,46 @@ func (c *collector) run(ctx context.Context) {
 func (c *collector) startDue(ctx context.Context) (wait time.Duration) {
 	now := c.Clock.Now()
 	wait = c.Interval
+	readings := c.Writer.Snapshot().ProviderLimits
 	for _, s := range c.sources {
-		if s.cancel == nil && !c.due(s, now).After(now) {
+		if s.cancel == nil {
+			if delay := c.untilRead(s, readings, now); delay > 0 {
+				wait = min(wait, delay)
+				continue
+			}
 			c.read(ctx, s, now)
 		}
-		switch {
-		case s.cancel == nil:
-			wait = min(wait, c.due(s, now).Sub(now))
-		case !s.timedOut:
-			if remaining := s.startedAt.Add(readTimeout).Sub(now); remaining > 0 {
-				wait = min(wait, remaining)
-			} else {
-				s.timedOut = true
-				s.cancel()
-			}
+		if s.timedOut {
+			continue
+		}
+		if remaining := s.startedAt.Add(readTimeout).Sub(now); remaining > 0 {
+			wait = min(wait, remaining)
+		} else {
+			s.timedOut = true
+			s.cancel()
 		}
 	}
 	return wait
 }
 
-func (c *collector) due(s *source, now time.Time) time.Time {
-	due := s.next
-	for _, l := range c.Writer.Snapshot().ProviderLimits {
-		if fresh := l.ObservedAt.Add(c.Interval); l.Provider == s.provider && !l.ObservedAt.After(now) && fresh.After(due) {
-			due = fresh
+func (c *collector) untilRead(s *source, readings []store.ProviderLimits, now time.Time) time.Duration {
+	var ages []time.Duration
+	for _, l := range readings {
+		if l.Provider == s.provider {
+			ages = append(ages, now.Sub(l.ObservedAt))
 		}
 	}
-	return due
+	return longestDelay(s.next.Sub(now), c.Interval, ages)
+}
+
+func longestDelay(untilPlanned, interval time.Duration, readingAges []time.Duration) time.Duration {
+	delay := untilPlanned
+	for _, age := range readingAges {
+		if age >= 0 && age < interval {
+			delay = max(delay, interval-age)
+		}
+	}
+	return delay
 }
 
 func (c *collector) read(ctx context.Context, s *source, now time.Time) {

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 )
 
 func usedWindow(kind string, used float64, resetsAt int64) store.LimitWindow {
@@ -108,9 +109,13 @@ func TestCodexReportsAReason(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			requireEmpty := isolateTemporaryFiles(t)
-			got, reason := readCodex(context.Background(), installCodex(t, tc.answer))
+			program := installCodex(t, tc.answer)
+			got, reason := readCodex(context.Background(), program)
 			if got != nil || reason != tc.want {
 				t.Errorf("limits = %+v, %q, want %q", got, reason, tc.want)
+			}
+			if testcmd.Exists(filepath.Join(filepath.Dir(program.Binary), "drained")) {
+				t.Error("the output was read beyond its limit")
 			}
 			requireEmpty()
 		})

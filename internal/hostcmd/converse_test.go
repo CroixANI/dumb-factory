@@ -18,7 +18,11 @@ func readLine(out io.Reader) (string, error) { return bufio.NewReader(out).ReadS
 
 func TestConverseAnswersWhileInputStaysOpen(t *testing.T) {
 	var answer string
-	err := Converse(context.Background(), helperOpts("answer", time.Minute), func(in io.Writer, out io.Reader) (err error) {
+	finished := filepath.Join(t.TempDir(), "finished")
+	opts := helperOpts("answer", time.Minute)
+	opts.WaitDelay = time.Minute
+	opts.Env = append(opts.Env, finishedEnv+"="+finished)
+	err := Converse(context.Background(), opts, func(in io.Writer, out io.Reader) (err error) {
 		if _, err = fmt.Fprintln(in, "question"); err == nil {
 			answer, err = readLine(out)
 		}
@@ -26,6 +30,24 @@ func TestConverseAnswersWhileInputStaysOpen(t *testing.T) {
 	}, os.Args[0])
 	if err != nil || answer != "answer to question\n" {
 		t.Fatalf("answer = %q, %v", answer, err)
+	}
+	if _, err := os.Stat(finished); err != nil {
+		t.Errorf("the program had no time to finish: %v", err)
+	}
+}
+
+func TestConverseStopsAFloodAfterAFailedConversation(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	opts := helperOpts("flood", time.Hour)
+	opts.WaitDelay = time.Hour
+	failed := errors.New("failed conversation")
+	err := Converse(ctx, opts, func(_ io.Writer, out io.Reader) error {
+		_, err := readLine(out)
+		return errors.Join(failed, err)
+	}, os.Args[0])
+	if !errors.Is(err, failed) || ctx.Err() != nil {
+		t.Errorf("err = %v, %v, want only the failed conversation", err, ctx.Err())
 	}
 }
 

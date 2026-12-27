@@ -20,6 +20,8 @@ const (
 	workingDirectoryTag = "dumb-factory-limits-"
 )
 
+var errNoLimits = errors.New("the program reported no limits")
+
 type Program struct {
 	Binary string
 }
@@ -34,18 +36,23 @@ func (p Program) converse(ctx context.Context, talk func(io.Writer, io.Reader) R
 	err = hostcmd.Converse(ctx, hostcmd.Options{Dir: dir, WaitDelay: exitGrace}, func(in io.Writer, out io.Reader) error {
 		bounded := &io.LimitedReader{R: out, N: maxProgramOutput + 1}
 		reason = talk(in, bounded)
-		if reason != "" && bounded.N <= 0 {
+		if reason == "" {
+			return nil
+		}
+		if bounded.N <= 0 {
 			reason = ReasonMalformed
 		}
-		return nil
+		return errNoLimits
 	}, p.Binary, args...)
 	switch {
+	case reason != "":
+		return reason
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
 		return ReasonNotInstalled
 	case err != nil:
 		return ReasonError
 	}
-	return reason
+	return ""
 }
 
 func removeDirectory(dir string) {

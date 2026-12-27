@@ -66,9 +66,12 @@ func runFixture(c testcmd.Command) int {
 		time.Sleep(time.Minute)
 	case "flood":
 		line := `{"method":"account/updated","params":{"text":"` + strings.Repeat("x", 1000) + `"}}`
-		for i := 0; i < 2*maxProgramOutput/len(line); i++ {
+		for written := 0; ; written += len(line) {
 			if _, err := fmt.Println(line); err != nil {
 				return 1
+			}
+			if written > 16*maxProgramOutput && !testcmd.Exists(c.File("drained")) {
+				testcmd.Write(c.File("drained"), "")
 			}
 		}
 	case "long line":

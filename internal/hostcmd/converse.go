@@ -53,10 +53,12 @@ func Converse(ctx context.Context, opts Options, talk func(io.Writer, io.Reader)
 	if err != nil && ctx.Err() != nil {
 		err = fmt.Errorf("%w: %w", context.Cause(ctx), err)
 	}
-	_ = stdin.Close()
-	grace := time.AfterFunc(exitGrace, stop)
-	defer grace.Stop()
-	_, _ = io.Copy(io.Discard, stdout)
+	if err == nil {
+		_ = stdin.Close()
+		grace := time.AfterFunc(exitGrace, stop)
+		defer grace.Stop()
+		_, _ = io.Copy(io.Discard, stdout)
+	}
 	stop()
 	_ = cmd.Wait()
 	return err

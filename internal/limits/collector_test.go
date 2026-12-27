@@ -318,6 +318,27 @@ func TestCollectorSkipsARecentReading(t *testing.T) {
 	}
 }
 
+func TestLongestDelayKeepsClocksApart(t *testing.T) {
+	const interval = 10 * time.Minute
+	for name, tc := range map[string]struct {
+		untilPlanned time.Duration
+		ages         []time.Duration
+		want         time.Duration
+	}{
+		"no reading":                         {untilPlanned: 4 * time.Minute, want: 4 * time.Minute},
+		"fresh reading after a planned read": {untilPlanned: -time.Hour, ages: []time.Duration{3 * time.Minute}, want: 7 * time.Minute},
+		"fresh reading during a backoff":     {untilPlanned: time.Hour, ages: []time.Duration{3 * time.Minute}, want: time.Hour},
+		"newest of several readings":         {ages: []time.Duration{8 * time.Minute, time.Minute, 5 * time.Hour}, want: 9 * time.Minute},
+		"reading of this moment":             {ages: []time.Duration{0}, want: interval},
+		"reading as old as the interval":     {ages: []time.Duration{interval}},
+		"reading from the future":            {ages: []time.Duration{-time.Second}},
+	} {
+		if got := longestDelay(tc.untilPlanned, interval, tc.ages); got != tc.want {
+			t.Errorf("%s: delay = %s, want %s", name, got, tc.want)
+		}
+	}
+}
+
 func TestCollectorReplacesAReadingFromTheFuture(t *testing.T) {
 	h, codex := newHarness(t, stored(config.ProviderCodex, 7, t0.Add(5*time.Hour))), newFakeProvider()
 	h.startFakes(10*time.Minute, map[string]*fakeProvider{config.ProviderCodex: codex})
@@ -394,7 +415,11 @@ func TestHangingProviderDelaysNoOther(t *testing.T) {
 	h.snapshot("other answered", hasReading(config.ProviderClaude, 3, t0))
 	h.clock.advance(readTimeout - time.Second)
 	h.receive("time limit", codex.ended)
-	h.snapshot("timeout", func(*store.Snapshot) bool { return strings.Contains(h.logs.String(), "provider=codex reason=timeout") })
+	h.requireWait("canceled", 10*time.Minute-readTimeout)
+	h.requireWait("timed out", 10*time.Minute-readTimeout)
+	if logs := h.logs.String(); !strings.Contains(logs, "provider=codex reason=timeout") {
+		t.Errorf("logs = %q, want a timeout", logs)
+	}
 	h.clock.advance(10*time.Minute - readTimeout)
 	h.receive("next read of the other provider", claude.started)
 	h.requireIdle("backoff", codex)
@@ -456,6 +481,7 @@ func TestCodexProcessEndsWithTheRead(t *testing.T) {
 					return readCodex(ctx, p)
 				},
 			})
+			h.requireWait("reading", readTimeout)
 			deadline := time.Now().Add(patience)
 			for {
 				if _, err := os.Stat(filepath.Join(filepath.Dir(program.Binary), "call.json")); err == nil && recordedCall(t, program).Requests == fixture(t, "codex-requests.jsonl") {
