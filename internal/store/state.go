@@ -9,6 +9,7 @@ import (
 
 const (
 	StateFileName            = "state.json"
+	ReportFileName           = "dashboard.html"
 	StateSchemaVersion       = 1
 	DefaultHeartbeatInterval = 10 * time.Second
 )

@@ -17,7 +17,7 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const StatusPath = "/api/status"
+const StatusPath = panel.StatusPath
 
 const DefaultRefreshInterval = 5 * time.Second
 
@@ -241,7 +241,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if !panel.AllowRead(w, r) {
 		return
 	}
-	w.Header().Set("X-Dashboard-Version", strconv.FormatUint(st.version, 10))
+	w.Header().Set(panel.VersionHeader, strconv.FormatUint(st.version, 10))
 	panel.WriteResponse(w, r, contentType, body)
 }
 

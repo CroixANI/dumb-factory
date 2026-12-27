@@ -130,7 +130,7 @@ func TestScanKeepsUnreadableRepositories(t *testing.T) {
 		"o/newer": StateUnknown, "o/retyped": StateUnknown, "o/large": StateUnknown, "o/directory": StateUnknown,
 	})
 	for _, repo := range snap.Repositories {
-		if repo.State == StateUnknown && !reflect.DeepEqual(repo, Repository{Name: repo.Name, State: StateUnknown}) {
+		if repo.State == StateUnknown && !reflect.DeepEqual(repo, Repository{Name: repo.Name, State: StateUnknown, ReportPath: d.path(filepath.FromSlash(repo.Name), store.ReportFileName)}) {
 			t.Errorf("unreadable repository has values: %+v", repo)
 		}
 	}

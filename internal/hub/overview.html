@@ -41,7 +41,7 @@
 {{define "slots"}}{{if or .Counts .ReleasedPRs}}<span class="slot-line"><span class="squares{{if .LastKnown}} is-last-known{{end}}" aria-hidden="true">{{range .Squares}}<span class="square is-square-{{.}}"></span>{{end}}{{if .Hidden}}<span class="hidden-squares">+{{.Hidden}}</span>{{end}}</span>{{if .ReleasedPRs}}<span class="released" title="Pull requests that wait for a merge without a slot">+{{.ReleasedPRs}} PR</span>{{end}}</span>
 {{end}}{{if .Counts}}<span class="note">{{if .LastKnown}}last known: {{end}}{{.Counts}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
 {{define "row"}}<li class="repo" data-repository="{{.Name}}" data-filters="{{range $index, $filter := .Filters}}{{if $index}} {{end}}{{$filter}}{{end}}">
-<div class="repo-name"><strong class="mono">{{.Name}}</strong><span class="note">{{if .Folder}}{{.Folder}}{{else}}folder unknown{{end}}</span></div>
+<div class="repo-name"><a class="mono" id="repo-{{.Name}}" href="r/{{.Name}}/">{{.Name}}</a><span class="note">{{if .Folder}}{{.Folder}}{{else}}folder unknown{{end}}</span></div>
 <div class="repo-state">{{template "state" .State}}</div>
 <div class="repo-slots"><span class="sr-only">Slots </span>{{template "slots" .Slots}}</div>
 <div class="repo-runs"><span class="field">Today </span>{{if .Runs}}<span>{{.Runs}}</span>{{else}}<span class="unknown">unknown</span>{{end}}</div>

@@ -287,3 +287,16 @@ func TestWriteContentionReportBoundsSlots(t *testing.T) {
 		t.Errorf("missing truncation note:\n%s", out)
 	}
 }
+
+func TestReadSharedFileUpToItsLimit(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ReportFileName)
+	if err := os.WriteFile(path, []byte("12345"), FilePerm); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := ReadSharedFileUpTo(path, 5); err != nil || string(data) != "12345" {
+		t.Errorf("read = %q, %v", data, err)
+	}
+	if data, err := ReadSharedFileUpTo(path, 4); err == nil {
+		t.Errorf("a file above the limit reads as %q", data)
+	}
+}

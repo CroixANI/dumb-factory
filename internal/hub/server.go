@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -17,16 +18,26 @@ import (
 )
 
 const (
-	OverviewPath      = "/api/overview"
-	RefreshInterval   = 5 * time.Second
-	readHeaderTimeout = 10 * time.Second
-	shutdownTimeout   = 5 * time.Second
+	OverviewPath    = "/api/overview"
+	RefreshInterval = 5 * time.Second
+	jsonContent     = "application/json; charset=utf-8"
+	htmlContent     = "text/html; charset=utf-8"
 )
+
+type timeouts struct {
+	read  time.Duration
+	write time.Duration
+	idle  time.Duration
+	stop  time.Duration
+}
+
+var defaultTimeouts = timeouts{read: 10 * time.Second, write: 2 * time.Minute, idle: time.Minute, stop: 5 * time.Second}
 
 type Server struct {
 	warn       func(error)
 	instanceID string
-	stopWithin time.Duration
+	timeouts   timeouts
+	factories  *factoryClient
 
 	mu      sync.Mutex
 	version uint64
@@ -34,12 +45,13 @@ type Server struct {
 }
 
 type overviewState struct {
-	html   []byte
-	status []byte
+	html         []byte
+	status       []byte
+	repositories map[string]fleet.Repository
 }
 
 func NewServer(warn func(error)) *Server {
-	return &Server{warn: warn, instanceID: panel.NewInstanceID(), stopWithin: shutdownTimeout}
+	return &Server{warn: warn, instanceID: panel.NewInstanceID(), timeouts: defaultTimeouts, factories: newFactoryClient()}
 }
 
 func (s *Server) Publish(snap *fleet.Snapshot) {
@@ -70,7 +82,11 @@ func (s *Server) render(snap *fleet.Snapshot) error {
 		return fmt.Errorf("encode overview: %w", err)
 	}
 	s.version = version
-	s.state.Store(&overviewState{html: html, status: append(status, '\n')})
+	repositories := make(map[string]fleet.Repository, len(snap.Repositories))
+	for _, repo := range snap.Repositories {
+		repositories[repo.Name] = repo
+	}
+	s.state.Store(&overviewState{html: html, status: append(status, '\n'), repositories: repositories})
 	return nil
 }
 
@@ -87,7 +103,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !panel.AllowRead(w, r) {
 		return
 	}
-	if r.URL.Path != "/" && r.URL.Path != OverviewPath {
+	inRepository := strings.HasPrefix(r.URL.EscapedPath(), repositoryPrefix)
+	if r.URL.Path != "/" && r.URL.Path != OverviewPath && !inRepository {
 		http.NotFound(w, r)
 		return
 	}
@@ -96,15 +113,25 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "the first scan has not finished", http.StatusServiceUnavailable)
 		return
 	}
-	if r.URL.Path == OverviewPath {
-		panel.WriteResponse(w, r, "application/json; charset=utf-8", state.status)
-		return
+	switch {
+	case inRepository:
+		s.serveRepository(w, r, state.repositories)
+	case r.URL.Path == OverviewPath:
+		panel.WriteResponse(w, r, jsonContent, state.status)
+	default:
+		panel.WriteResponse(w, r, htmlContent, state.html)
 	}
-	panel.WriteResponse(w, r, "text/html; charset=utf-8", state.html)
 }
 
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: readHeaderTimeout, DisableGeneralOptionsHandler: true}
+	defer s.factories.close()
+	srv := &http.Server{
+		Handler:                      s,
+		ReadTimeout:                  s.timeouts.read,
+		WriteTimeout:                 s.timeouts.write,
+		IdleTimeout:                  s.timeouts.idle,
+		DisableGeneralOptionsHandler: true,
+	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(listener) }()
 	select {
@@ -112,7 +139,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		return fmt.Errorf("serve overview: %w", err)
 	case <-ctx.Done():
 	}
-	stopCtx, cancel := context.WithTimeout(context.Background(), s.stopWithin)
+	stopCtx, cancel := context.WithTimeout(context.Background(), s.timeouts.stop)
 	defer cancel()
 	err := srv.Shutdown(stopCtx)
 	if errors.Is(err, context.DeadlineExceeded) {

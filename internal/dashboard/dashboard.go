@@ -14,7 +14,7 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const FileName = "dashboard.html"
+const FileName = store.ReportFileName
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 

@@ -31,6 +31,7 @@ type Reader struct {
 }
 
 type record struct {
+	reportPath     string
 	foreign        bool
 	readable       bool
 	stateRetained  bool
@@ -153,6 +154,7 @@ func readRecord(dir, repository string, previous *record) *record {
 		previous = &record{}
 	}
 	rec := *previous
+	rec.reportPath = filepath.Join(dir, store.ReportFileName)
 	data, stamp, err := readChanged(filepath.Join(dir, store.StateFileName), previous.stateStamp)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):

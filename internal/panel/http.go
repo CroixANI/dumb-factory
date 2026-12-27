@@ -8,6 +8,11 @@ import (
 	"time"
 )
 
+const (
+	StatusPath    = "/api/status"
+	VersionHeader = "X-Dashboard-Version"
+)
+
 const ContentSecurityPolicy = "default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
 
 func NewInstanceID() string {
