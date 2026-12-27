@@ -14,7 +14,7 @@ A terminal agent written in Go. It picks an unblocked GitHub issue, launches a c
 
 - Create one temporary directory per task with `mktemp -d`. Keep clones, logs, test binaries and extra worktrees there. Point `TMPDIR` and `GOTMPDIR` at it for Go commands.
 - Use the default `GOCACHE`. Never create a separate Go or lint cache for a task.
-- Delete that directory before you finish, even after a failed check. Run `git worktree remove` for worktrees inside it first. Delete only what you created.
+- Delete that directory before you finish, even after a failed check. First remove every worktree inside it with `git worktree remove`, without `--force`. If Git refuses, keep the directory and report its path to the maintainer. Delete only what you created.
 - After your pull request is merged, confirm on GitHub that it is merged and that its head commit equals your local branch tip. Squash merges do not show up in `git branch --merged`. Then run `git worktree remove <path>` without `--force` and `git branch -D <branch>`. If the commits differ, keep both and tell the maintainer.
 - Leave worktrees and branches created by the factory alone. The factory manages them.
 - If you cannot remove the worktree, for example because you are running in it, give the maintainer the exact command.
