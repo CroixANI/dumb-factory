@@ -90,12 +90,14 @@ func TestScanFindsRepositoriesOnly(t *testing.T) {
 	d.writeState("O/Upper", runningState("O/Upper"))
 	d.write("logs/20261216-013051-issue-10.log", "log")
 	d.write("backup/newer/state.json", `{"schema_version":99,"repository":"o/r"}`)
+	d.write("backup/retyped/state.json", `{"schema_version":"99","repository":"o/r"}`)
+	d.write("backup/retyped/limits.json", `{"schema_version":1,"provider_limits":[{"provider":"claude","observed_at":"2026-12-27T09:59:00Z","windows":[{"kind":"5h","used_percent":1}]}]}`)
 	d.write("o/locked/factory.lock", "1")
 	d.write("state.json", "{}")
 	want := map[string]State{"o/r": StateActive, "o/mixed": StateActive}
 	snap := d.expect(r, want)
-	if snap.Repositories[1].Folder != "/work/o/r" {
-		t.Errorf("folder = %q", snap.Repositories[1].Folder)
+	if snap.Repositories[1].Folder != "/work/o/r" || len(snap.Limits) != 0 {
+		t.Errorf("folder = %q, limits = %+v", snap.Repositories[1].Folder, snap.Limits)
 	}
 
 	d.writeState("new/repo", runningState("new/repo"))
@@ -280,22 +282,47 @@ func TestScanChangesNothing(t *testing.T) {
 	}
 }
 
-func TestScanFailureKeepsLastRepositories(t *testing.T) {
-	d := newStateDir(t)
-	d.writeState("o/r", runningState("o/r"))
-	r := d.reader()
-	d.expect(r, map[string]State{"o/r": StateActive})
-	if err := os.RemoveAll(d.path()); err != nil {
+func TestScanFailureKeepsRepositoriesOnce(t *testing.T) {
+	for _, blocked := range []string{"", "o"} {
+		t.Run("blocked "+blocked, func(t *testing.T) {
+			d := newStateDir(t)
+			d.writeState("o/r", runningState("o/r"))
+			d.write("o/r/limits.json", `{"schema_version":1,"provider_limits":[{"provider":"claude","observed_at":"2026-12-27T09:59:00Z","windows":[{"kind":"5h","used_percent":1}]}]}`)
+			r := d.reader()
+			d.expect(r, map[string]State{"o/r": StateActive})
+			restore := blockListing(t, d.path(blocked))
+			for scan, want := range []struct {
+				state  State
+				limits int
+			}{{StateActive, 1}, {StateUnknown, 0}, {StateUnknown, 0}} {
+				snap, err := r.Scan()
+				if err == nil || !reflect.DeepEqual(states(snap), map[string]State{"o/r": want.state}) || len(snap.Limits) != want.limits {
+					t.Errorf("failed scan %d = %v with %d limits, error %v; want %+v", scan+1, states(snap), len(snap.Limits), err, want)
+				}
+			}
+			restore()
+			if snap := d.expect(r, map[string]State{"o/r": StateActive}); len(snap.Limits) != 1 {
+				t.Errorf("limits after recovery = %+v", snap.Limits)
+			}
+		})
+	}
+}
+
+func blockListing(t *testing.T, dir string) func() {
+	t.Helper()
+	if err := os.Chmod(dir, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(d.path(), nil, store.FilePerm); err != nil {
-		t.Fatal(err)
+	restore := func() {
+		if err := os.Chmod(dir, store.DirPerm); err != nil {
+			t.Error(err)
+		}
 	}
-	d.now = d.now.Add(2 * SignalTimeout)
-	snap, err := r.Scan()
-	if err == nil || !reflect.DeepEqual(states(snap), map[string]State{"o/r": StateNoSignal}) {
-		t.Errorf("snapshot = %v, error %v", states(snap), err)
+	t.Cleanup(restore)
+	if _, err := os.ReadDir(dir); err == nil {
+		t.Skip("directory permissions do not restrict this user")
 	}
+	return restore
 }
 
 func TestRunPublishesUntilCanceled(t *testing.T) {

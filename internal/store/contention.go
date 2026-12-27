@@ -125,10 +125,11 @@ func DecodeState(data []byte) (FactoryState, error) {
 		SchemaVersion int    `json:"schema_version"`
 		Repository    string `json:"repository"`
 	}
-	if err := json.Unmarshal(data, &header); err != nil {
-		return FactoryState{}, fmt.Errorf("decode factory state: %w", err)
-	}
+	err := json.Unmarshal(data, &header)
 	identity := FactoryState{SchemaVersion: header.SchemaVersion, Repository: header.Repository}
+	if err != nil {
+		return identity, fmt.Errorf("decode factory state: %w", err)
+	}
 	if header.SchemaVersion < 1 || header.SchemaVersion > StateSchemaVersion {
 		return identity, fmt.Errorf("factory state: unsupported schema version %d", header.SchemaVersion)
 	}

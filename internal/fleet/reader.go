@@ -95,7 +95,7 @@ func (r *Reader) readRecords() (map[string]*record, error) {
 		return map[string]*record{}, nil
 	}
 	if err != nil {
-		return r.records, fmt.Errorf("list state directory: %w", err)
+		return r.keepRecords(""), fmt.Errorf("list state directory: %w", err)
 	}
 	records := map[string]*record{}
 	var failures []error
@@ -106,7 +106,9 @@ func (r *Reader) readRecords() (map[string]*record, error) {
 		}
 		if err != nil {
 			failures = append(failures, fmt.Errorf("list repositories of %s: %w", owner, err))
-			r.keepOwner(records, owner)
+			for repository, rec := range r.keepRecords(owner + "/") {
+				records[repository] = rec
+			}
 			continue
 		}
 		for _, name := range names {
@@ -119,12 +121,17 @@ func (r *Reader) readRecords() (map[string]*record, error) {
 	return records, errors.Join(failures...)
 }
 
-func (r *Reader) keepOwner(records map[string]*record, owner string) {
-	for repository, rec := range r.records {
-		if strings.HasPrefix(repository, owner+"/") {
-			records[repository] = rec
+func (r *Reader) keepRecords(prefix string) map[string]*record {
+	kept := map[string]*record{}
+	for repository, previous := range r.records {
+		if strings.HasPrefix(repository, prefix) {
+			rec := *previous
+			rec.keepStateOnce()
+			rec.keepLimitsOnce()
+			kept[repository] = &rec
 		}
 	}
+	return kept
 }
 
 func directories(dir string, valid func(string) bool) ([]string, error) {

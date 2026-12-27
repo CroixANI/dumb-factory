@@ -34,7 +34,7 @@ The root starts the reader and passes each new snapshot to every configured outp
 
 ### Polling
 
-The reader checks the state directory every 2 seconds and decodes only files whose size or modification time changed. The standard library has no portable file notification. The reader opens files so that a factory on Windows can replace them meanwhile. After one failed read it keeps the last values until the next check. The page polls every 5 seconds like the repository dashboard.
+The reader checks the state directory every 2 seconds and decodes only files whose size or modification time changed. The standard library has no portable file notification. The reader opens files so that a factory on Windows can replace them meanwhile. After one failed read it keeps the last values until the next check. When that check fails too, the values become unknown. The page polls every 5 seconds like the repository dashboard.
 
 A directory counts as a repository only when its `state.json` names the same `<owner>/<repo>`. The state directory also holds logs and backups, which are skipped. A file that is present but unreadable or has an unsupported schema version stays visible as a row with unknown values.
 
