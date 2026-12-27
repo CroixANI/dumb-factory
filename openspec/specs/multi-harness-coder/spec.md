@@ -35,10 +35,23 @@ The system SHALL support `claude`, `antigravity` (`agy`), and `codex` as headles
 - **WHEN** the coder repairs a Git merge conflict
 - **THEN** the host SHALL start a non-committing merge of the verified base SHA in the registered worktree and record the index and unmerged paths
 - **AND** the host SHALL wait for provider admission before starting the merge and abort a failed preparation only after verifying that the host merge remains untouched
-- **AND** the coder SHALL resolve only those files and run required checks without writing Git metadata or requesting broader permissions
-- **AND** the host SHALL reject changes to registration, origin, branch, HEAD, MERGE_HEAD, index or files outside the allowed set before staging or continuing after a quota pause
-- **AND** after a successful result for the same branch with a null PR URL, the host SHALL stage only the conflict paths, commit with provider attribution and verify the resulting tree and exactly two ordered parents (original head and pinned base)
+- **AND** the coder SHALL resolve those files and run required checks without writing Git metadata or requesting broader permissions
+- **AND** the coder MAY edit the contents of existing regular files that differ between the original head and pinned base when the combined result needs it
+- **AND** the host SHALL reject changes to registration, origin, branch, HEAD, MERGE_HEAD, index or files outside this set before staging or continuing after a quota pause
+- **AND** after a successful result for the same branch with a null PR URL, the host SHALL stage only the conflict paths and accepted content edits, commit with provider attribution and verify the resulting tree and exactly two ordered parents (original head and pinned base)
 - **AND** issue delivery, archive delivery and published PR recovery SHALL retain their resolution checks, quota budget and guarded publication rules
+
+#### Scenario: Clean automatic merge breaks the build
+- **WHEN** a conflict merge also contains a cleanly merged file that breaks the build or tests, and the coder fixes it within the accepted set
+- **THEN** the host SHALL commit the fix in the same merge and list the files adjusted outside the conflict in the commit message and the log
+
+#### Scenario: Edit outside the accepted set
+- **WHEN** the coder changes a file that is identical on both sides, or adds, deletes, changes the mode of or edits a protected path outside the conflict paths
+- **THEN** the host SHALL refuse to commit or push and SHALL retain the worktree
+
+#### Scenario: Cleanly merged file restored to an earlier version
+- **WHEN** the coder leaves an accepted file outside the conflict paths identical to its version at the original head, the pinned base or any merge base
+- **THEN** the host SHALL refuse to commit or push and SHALL retain the worktree
 
 #### Scenario: Unsupported coder provider fails fast
 - **WHEN** `coder.provider` is set to an unknown provider name
@@ -75,8 +88,29 @@ For Claude and Antigravity invocations that return their structured payload on s
 
 #### Scenario: Stream result validation and usage
 - **WHEN** the host processes a Claude or Antigravity stream carrying the coder result
-- **THEN** it requires one `type=result` envelope from Claude or one terminal `event=result` with a successful nested `result` and no denied actions from Antigravity
-- **AND** missing, duplicate or invalid results fail the run. The host reads token usage, turn count and cost from these results when reported and leaves missing metrics unknown
+- **THEN** it requires a `type=result` envelope from Claude or one terminal `event=result` with a successful nested `result` and no denied actions from Antigravity
+- **AND** missing or invalid results, and repeated results other than Claude follow-up turns, fail the run. The host reads token usage, turn count and cost from these results when reported and leaves missing metrics unknown
+
+#### Scenario: Claude follow-up turns
+- **WHEN** a Claude stream for any role contains several `type=result` records because background work started further turns
+- **THEN** the host SHALL act only on the last result, and an earlier valid result SHALL NOT replace a last result that lacks a valid structured output
+- **AND** the host SHALL fail the run when Claude starts another main turn after the last result without returning a new one
+- **AND** the host SHALL log how many results there were and whether the last one was accepted, without their content
+
+#### Scenario: One of several Claude results failed
+- **WHEN** any result in the stream is an error, even if a later result is successful
+- **THEN** the host SHALL fail the run with the latest failed result
+- **AND** the only exception is a quota failure, which SHALL pause the provider and retry the step as for a single result
+
+#### Scenario: Origin of further Claude results
+- **WHEN** a stream contains a further result
+- **THEN** the host SHALL accept its origin only if it is `task-notification` without a `subkind`, `auto-continuation`, or `peer` with a `senderTaskId` and neither `fromSession` nor `verifiedPeerPid`, which identifies a subagent of the same session
+- **AND** any other, unknown, unreadable or missing origin SHALL make the stream contradictory
+- **AND** the first result SHALL have no origin or the origin `human`
+
+#### Scenario: Identity and order of Claude results
+- **WHEN** a further result lacks a `session_id` or differs from the first one, or a present `result_index` does not equal the position of its result counted from zero
+- **THEN** the host SHALL reject the stream as contradictory even if a valid follow-up result comes later
 
 #### Scenario: Legacy output compatibility
 - **WHEN** a Claude or inline Antigravity invocation returns a legacy single JSON payload without stream events
@@ -93,3 +127,11 @@ An MCP reviewer MUST NOT alter the configured coder, fix, conflict repair or arc
 - **WHEN** an isolated coder child receives submit_result
 - **THEN** it requires success or failed status, explicit nullable prUrl and a nonblank summary, permits the existing nullable branch, prTitle and prBody fields and rejects unknown fields
 - **AND** it exposes no review tool and cannot publish a PR itself
+
+### Requirement: Claude sessions refuse outside messages
+The host SHALL start every headless Claude role with `--settings '{"crossSessionInbound":"refuse"}'`, so that other sessions cannot add instructions to a running turn.
+
+#### Scenario: Another session sends a message
+- **WHEN** another Claude session on the machine messages a running coder or reviewer
+- **THEN** Claude Code drops the message before the model sees it
+- **AND** if a managed setting overrides this value, the host still rejects results of turns started by that message
