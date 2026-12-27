@@ -57,7 +57,7 @@ Task pages stay as they are and open from any section.
 
 | Need | Note |
 | --- | --- |
-| Provider limit windows | Per provider or model group: used percent, window length and reset time for the 5-hour and weekly windows, plus when the value was read. Codex reports them in its rate-limit snapshot, Claude Code in its status line `rate_limits`, agy through `agy usage --json`. A missing window means no data, not 0%. |
+| Provider limit windows | Per provider or model group: used percent, window length and reset time for the 5-hour and weekly windows, plus when the value was read. Codex reports them in its rate-limit snapshot, Claude Code in the `rate_limit_event` records of its headless stream, agy through `agy usage --json`. A missing window means no data, not 0%. |
 | Pace projection | Derived from used percent and elapsed window time. Not stored. |
 
 Everything else in the prototype maps to fields listed in the README's data table.

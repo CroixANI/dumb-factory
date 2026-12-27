@@ -58,6 +58,7 @@ type SubprocessCoder struct {
 	SuppressStderr bool
 	Timeout        time.Duration
 	OnProgress     ProgressFunc
+	OnLimits       LimitsFunc
 
 	execution harnessExecution
 }
@@ -169,6 +170,7 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		suppressStderr: s.SuppressStderr,
 		logger:         logger,
 		progress:       s.OnProgress,
+		onLimits:       s.OnLimits,
 		execution:      s.execution,
 	})
 

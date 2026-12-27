@@ -8,7 +8,7 @@ Design reference for the dumb-factory dashboard (`internal/dashboard`). The live
 | --- | --- |
 | `factory-panel.css` | Tokens (dark and light themes) and component classes. No dependencies, system fonts only. |
 | `components.html` | Static component library, with `factory-panel.css` and `dashboard.css` inlined. Open it from disk: no network requests. It has a live example and copyable HTML for each dashboard component, taken from rendered output, including both forms of the section navigation and the phone slot rows. |
-| `missing-data.md` | Hand-off for data the dashboard shows but the factory does not collect yet: exact formats, how each value reaches the page, likely sources and open questions. |
+| `missing-data.md` | Hand-off for data the dashboard shows but the factory does not collect, or collects only in part: exact formats, how each value reaches the page, likely sources and open questions. |
 | `sections-and-navigation.md` | Design record of the Now, History and Usage sections, the bottom bar and provider limits, with the deviations of the implementation. |
 
 Interactive prototype of the redesign (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic. The prototype shows demo data and is not normative. Where it differs, this README, `components.html` and the rendered templates describe the shipped dashboard.
@@ -126,7 +126,7 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Waiting PRs | `waiting_prs[]` (`cycle_id`, `pr_url`, `waiting_since`, `rail`) | yes |
 | Provider status and pauses | `providers[]` (`status`, `reason_code`, `next_attempt`, `slots`, `cycles`) | yes |
 | Paused model group | `providers[].groups` | no |
-| Limit windows | `provider_limits[]` | no |
+| Limit windows | `provider_limits[]` | Claude only, from factory runs |
 | Today and daily trend | `aggregates.by_day` (runs and usage) | yes |
 | Task distribution, open and finished tasks | `tasks.counts`, `tasks.*` keyed by `cycle_id` | yes |
 | Stage rail and task page | `rail` on cards and tasks; `tasks.*` (`title`, `issue_url`, `branch`, `steps`, `transitions`, `review_rounds`, `attempts[]`) | yes |
@@ -138,4 +138,4 @@ The metric definitions, coverage rules and legacy limits are in [Dashboard metri
 | Model and title for active slots, PR results, cache and reasoning tokens | `active[]`, `tasks.*.prs[]`, every usage object | yes |
 | Freshness | `updated_at` (last material data change), `generated_at`. The live page keeps its own last check time. | yes |
 
-[missing-data.md](missing-data.md) specifies every field that the factory does not collect.
+[missing-data.md](missing-data.md) specifies every field that the factory does not collect, or collects only in part.

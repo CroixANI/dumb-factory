@@ -31,6 +31,8 @@ type fakeBackend struct {
 	failReleases error
 	reviews      []ReviewObservation
 	failReviews  error
+	limits       [][]ProviderLimits
+	failLimits   error
 }
 
 func newFakeBackend() *fakeBackend {
@@ -125,6 +127,16 @@ func (f *fakeBackend) WriteReviews(o ReviewObservation) error {
 		return f.failReviews
 	}
 	f.reviews = append(f.reviews, o)
+	return nil
+}
+
+func (f *fakeBackend) WriteLimits(limits []ProviderLimits) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failLimits != nil {
+		return f.failLimits
+	}
+	f.limits = append(f.limits, limits)
 	return nil
 }
 

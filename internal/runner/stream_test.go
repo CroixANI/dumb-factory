@@ -534,7 +534,7 @@ func TestOversizedReviewRecordAcrossWrites(t *testing.T) {
 			{"progress then approve", progress + "\n" + result, true},
 		} {
 			t.Run(provider+"/"+tc.name, func(t *testing.T) {
-				dec := newStreamDecoder(&harnessInvocation{provider: provider}, nil)
+				dec := newStreamDecoder(&harnessInvocation{provider: provider}, nil, nil)
 				res, err := parseStreamWithLimit(dec, tc.stream, ParseReviewOutput, limit)
 				if tc.wantApprove {
 					if err != nil || res.Verdict != VerdictApprove {

@@ -1,6 +1,6 @@
 # Data the dashboard does not have yet
 
-Hand-off for the change that collects this data. The dashboard design needs two values that the factory does not collect. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Nothing fills them.
+Hand-off for the change that collects this data. The dashboard design needs two values that the factory does not collect completely. Their format is defined in Go and in `GET /api/status`, and the page already draws them. Provider limit windows are filled for Claude only. Nothing fills the paused model group.
 
 This page is self-contained. The decisions behind it are in `openspec/changes/dashboard-sections/design.md`.
 
@@ -23,15 +23,17 @@ This page is self-contained. The decisions behind it are in `openspec/changes/da
 | [Provider limit windows](#1-provider-limit-windows) | Now: Provider limits, Needs attention | `provider_limits[]` | `store.ProviderLimits` |
 | [Paused model group](#2-paused-model-group) | Now: Provider limits, Needs attention, waiting slots | `providers[].groups` | `store.ProviderAvailability`, `dashboard.ProviderPause` |
 
-Both need a source or an event that does not exist in the factory today.
+The limit windows of Codex and Antigravity, and the group of a pause, need a source or an event that does not exist in the factory today.
 
 ## 1. Provider limit windows
 
-**Missing.** How much of the five-hour and weekly quota each provider, or each model group with its own quota, has used and when the window resets.
+**Collected.** The five-hour and weekly windows that Claude Code reports in its headless stream while it runs as coder or reviewer, in continuous mode, with `--once` and during `resume`. They cost no extra call.
 
-**Page meanwhile.** One row per configured provider with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real.
+**Missing.** The windows of Codex and Antigravity, and new Claude values while no Claude run is active.
 
-**Type.** `ProviderLimits` and `LimitWindow` in `internal/store/limits.go`, in `Snapshot.ProviderLimits` and `dashboard.Status.ProviderLimits`. Always a list, `[]` without data.
+**Page meanwhile.** A configured provider without a reading has a row with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real. A Claude row keeps its last reading with its observation time. After 30 minutes without a new reading it is marked `stale`.
+
+**Type.** `ProviderLimits` and `LimitWindow` in `internal/store/limits.go`, in `Snapshot.ProviderLimits` and `dashboard.Status.ProviderLimits`. Always a list, `[]` without data. The Antigravity entry in this example is not collected yet.
 
 ```json
 {
@@ -53,7 +55,7 @@ Both need a source or an event that does not exist in the factory today.
       "observed_at": "2026-12-26T12:50:00Z",
       "windows": [
         {"kind": "5h", "used_percent": 72, "duration_seconds": 18000, "resets_at": "2026-12-26T15:20:00Z"},
-        {"kind": "weekly", "used_percent": null, "duration_seconds": 604800, "resets_at": null}
+        {"kind": "weekly", "used_percent": null, "duration_seconds": 604800, "resets_at": "2026-12-29T00:00:00Z"}
       ]
     }
   ]
@@ -65,7 +67,7 @@ Both need a source or an event that does not exist in the factory today.
 | `provider` | The factory's provider name: `claude`, `codex` or `antigravity` (`internal/config`). The prototype writes `agy`; the data must not. |
 | `group` | Stable lower-case ID of a model group with its own quota, such as `gemini` or `claude-gpt`. Absent when the provider has one shared quota. |
 | `label` | Display name of the group. Optional. |
-| `source` | Short ID of where the value was read. Optional. The IDs above are examples; none is fixed yet. |
+| `source` | Short ID of where the value was read. Optional. `claude_rate_limits` (`runner.LimitSourceClaudeStream`) is the Claude stream. `agy_usage` is an example. |
 | `observed_at` | When the provider reported the value. Not when the snapshot was built. |
 | `windows` | At most one entry per `kind`. A window that the source does not report is left out or has `used_percent: null`. |
 | `kind` | `5h` (`LimitWindow5h`) or `weekly` (`LimitWindowWeekly`). |
@@ -73,31 +75,32 @@ Both need a source or an event that does not exist in the factory today.
 | `duration_seconds` | `18000` or `604800` (`LimitWindow5hSeconds`, `LimitWindowWeeklySeconds`). |
 | `resets_at` | Next reset, or `null` when unknown. |
 
-`CloneProviderLimits` turns a negative, infinite or NaN percentage into `null` and caps values above 100, because JSON cannot encode NaN. It does not sort or remove duplicates. Keep one entry per provider and group, ordered by both.
+`CloneProviderLimits` turns a negative, infinite or NaN percentage into `null` and caps values above 100, because JSON cannot encode NaN. It does not sort or remove duplicates. The writer keeps one entry per provider and group, ordered by both, and drops windows of another `kind` and windows with neither a share nor a reset time.
 
 **Pace is not missing.** `LimitWindow.Pace(observedAt, renderedAt)` computes the elapsed share, whether the window is ahead of pace and the projected limit time from these fields. Do not store or collect it.
 
-**Path to the snapshot.** Add a limits input to `internal/store/writer.go`:
+**Path to the snapshot.** This path exists. A new source only has to call it:
 
-1. A field on `update`, a method such as `Writer.RecordLimits` and an `applyLimits` that replaces the entry with the same provider and group. Ignore a value older than the stored one.
-2. In `Writer.publish`, replace the constant `ProviderLimits: []ProviderLimits{}` with `CloneProviderLimits` of the stored list.
-3. Set `w.changed` only when something other than `observed_at` changed, as `sameReleaseOutcomes` does for release polls. Otherwise every read moves **Last data change**.
+1. `Writer.RecordLimits(provider, observedAt, entries)` in `internal/store/writer.go` accepts a reading without blocking. It replaces all entries of the provider. One reading per provider waits for the writer, outside the queue for run updates, so a burst is stored once with its newest reading. A reading older than the stored one is ignored, unless the stored time is later than the current time because the clock was corrected, and a window with neither a share nor a reset time is dropped. A reading without any remaining known window is not accepted.
+2. `Writer.applyLimits` stores the waiting readings in `limits.json` and `Writer.publish` copies the list into the snapshot. `internal/store/limit_readings.go` holds the file format and the merge.
+3. **Last data change** moves only when something other than `observed_at` changed.
+
+For Claude, `decodeClaudeLimits` in `internal/runner/limits.go` reads each `rate_limit_event`. The `OnLimits` callback of the coder and reviewer passes the windows to `Telemetry.recordLimits` in `internal/delivery/telemetry.go`, which calls the writer during the run.
 
 **Sources.**
 
 | Provider | What the repository proves | Likely source, unverified |
 | --- | --- | --- |
-| `claude` | The headless stream sends `rate_limit_event`. `decodeClaudeRateLimit` in `internal/runner/quota.go` reads only `rate_limit_info.status` and `rate_limit_info.resetsAt` (Unix seconds) and returns a signal only for the status `rejected`. A later successful result clears the signal (`claudeDecoder.terminalResult` in `stream.go`). Test fixtures also contain the statuses `allowed` and `allowed_warning` and `rateLimitType: "five_hour"`, which the decoder ignores. No fixture contains a percentage. So this event yields a reset time and a rejected state today, not usage. | `rate_limits` in the status line input. The factory runs Claude Code headless, so first check that the status line runs in that mode. Also check whether newer `rate_limit_event` records carry a percentage. |
+| `claude` | Collected. `rate_limit_event.rate_limit_info.unifiedWindows` in the headless stream holds `five_hour` and `seven_day`, each with `utilization` (a fraction, 1 for a full window; rejected events also reported 1.01) and `resetsAt` (Unix seconds). Checked with Claude Code 2.1.346; the field is not documented. A window can be absent and is then unknown until the next event. A share above 1 is recorded as 100%. An event without any share, with a share above 2, which suggests another unit, or with a value of another type records nothing. `decodeClaudeRateLimit` in `internal/runner/quota.go` still decides alone about quota pauses. | For an idle factory: `/usage` in headless mode. |
 | `codex` | `codexDecoder` in `internal/runner/stream.go` reads `turn.completed` token usage. No fixture contains limits, and `detectQuota` has no Codex case. | The rate-limit snapshot of Codex. Check whether the headless JSON output the factory uses contains it. |
 | `antigravity` | The ACP client in `internal/runner/acp/client.go` recognizes an exhausted quota (`providerQuota`) without a reset time, group or percentage. `usage_update` carries tokens and cost, not limits. | `agy usage --json`, expected to report Gemini and Claude/GPT separately. |
 
-There are two ways to bring a value in. A value in the harness stream travels with the result: extend the decoder, then `Metrics` or the coder and reviewer results in `internal/runner`, and record it where `internal/delivery/telemetry.go` finishes a step. A value that needs its own command fits a throttled collector like `release.PublicationCollector`, started from `telemetry.outcomeSettler` in `main.go`.
+A value that needs its own command fits a throttled background collector. It must not run in the pass for GitHub outcomes, because a slow provider program would delay it.
 
 **Open questions.**
 
 - Does reading the limits consume quota or start a session? Which refresh interval is acceptable?
 - Does a CLI report the state of the whole account, so that use outside the factory is included?
-- Should limits survive a restart in a file, as `releases.json` does? A stored value is old but still shows its observation time.
 - How are models mapped to a group ID? Item 2 needs the same mapping.
 - What should happen to quota kinds without a field here, such as a separate weekly window per model? They need a new group or a new `kind`.
 
