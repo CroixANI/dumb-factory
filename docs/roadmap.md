@@ -13,8 +13,8 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.7 | Released | Review large pull requests with Antigravity and keep incomplete reviews in Draft. |
 | 0.0.8 | Released | Let Antigravity continue coding through review fixes in a managed session. |
 | 0.0.9 | Released | Start independent work while completed PRs wait for human review. |
-| 0.0.10 | Next | Inspect live slots, task history, review rounds, release outcomes and usage in light and dark themes. |
-| 0.0.11 | Planned | Stop taking new work immediately and let agents in every slot finish and save their results. |
+| 0.0.10 | Released | Inspect live slots, task history, review rounds, release outcomes, usage and provider limits in light and dark themes. |
+| 0.0.11 | Next | Stop taking new work immediately and let agents in every slot finish and save their results. |
 | 0.0.12 | Planned | Run Codex sessions with structured progress and token accounting. |
 | 0.0.13 | Planned | Track Claude Code sessions and tool activity through hooks. |
 | 0.0.14 | Planned | Reuse workspaces and dependency caches safely across tasks. |
@@ -70,6 +70,16 @@ Released opt-in [Antigravity ACP coding](../openspec/changes/archive/2026-12-23-
 
 Released [slot release for Ready PRs](../openspec/changes/archive/2026-12-24-release-slots-for-ready-prs/proposal.md). With `max_open_issue_prs` set, a watcher monitors verified Ready PRs under that limit and repairs conflicts and failed CI. See [observed slot waits](ready-pr-slot-analysis.md).
 
+### `0.0.10` — Factory Panel dashboard
+
+Released the [Factory Panel dashboard](design/README.md) as a live page and an offline report:
+
+- [Task cycles and execution telemetry](../openspec/changes/archive/2026-12-27-group-dashboard-attempts/proposal.md) count one outcome per cycle and every execution in usage.
+- [Separate sections](../openspec/changes/archive/2026-12-27-dashboard-sections/proposal.md) cover current work, history and usage on wide and narrow screens in light and dark themes.
+- [Provider limits](../openspec/changes/archive/2026-12-27-provider-limit-collection/proposal.md) show the five-hour and weekly windows of Claude and Codex, and of Antigravity when `provider_limits` lists it.
+- The [headless coder timeout](tool-setup.md) is configurable with `coder_timeout`.
+- The factory [backs off repeated milestone completion failures](../openspec/changes/archive/2026-12-27-milestone-retry-backoff/proposal.md).
+
 ## Planned Release Order
 
 All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
@@ -77,19 +87,6 @@ All releases follow the [architecture principles](./architecture.md#architecture
 #### Documentation for harness changes
 
 Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
-
-### 0.0.10 phase 1 — Dashboard telemetry
-
-Create all telemetry, redesign and operations tasks together in one `release/0.0.10` milestone before starting work. Keep it open through both phases. Merge the [dashboard telemetry work](../openspec/changes/group-dashboard-attempts/proposal.md) after 0.0.9 without a separate version or tag. Ship it with 0.0.10. Count one outcome per cycle and every execution in usage. Capture active steps, review rounds, provider waits, release outcomes and data freshness before the redesign.
-
-### 0.0.10 phase 2 — Factory Panel dashboard redesign
-
-Apply the [Factory Panel design system](design/README.md) to the live dashboard and offline HTML report. Show current work first (slots, waiting PRs, provider status and today), with history and usage in their own sections. Keep both views read-only and embed all assets in the binary. Requirements and tasks are part of the [dashboard change](../openspec/changes/group-dashboard-attempts/proposal.md).
-
-### 0.0.10 — Operations
-
-- The [headless coder timeout](tool-setup.md) is configurable with `coder_timeout`, merged in #405.
-- [Back off repeated milestone completion failures](../openspec/changes/milestone-retry-backoff/proposal.md).
 
 ### 0.0.11 — Graceful shutdown
 

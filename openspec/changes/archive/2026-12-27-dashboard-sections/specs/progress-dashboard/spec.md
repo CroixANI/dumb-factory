@@ -312,6 +312,45 @@ The page SHALL draw a value that the factory does not collect yet, and a release
 - **WHEN** no step reports a cost
 - **THEN** the cost reads as unknown and never as zero or `no data yet`
 
+### Requirement: Slots on a narrow screen
+On screens up to 700 CSS pixels wide a slot SHALL be reduced to its task link, title, status and elapsed time, with the reason and next attempt while it waits, and free slots SHALL collapse to one line. Except for the live progress message, the card facts, including the wait, SHALL stay available on the task page.
+
+#### Scenario: Slot on a phone
+- **WHEN** the dashboard is 390 CSS pixels wide with one waiting slot and two free slots
+- **THEN** the waiting slot shows its task link, title, status, elapsed time, reason and next attempt, the free slots share one line and the rail is on the task page
+
+### Requirement: Read-only dashboard controls
+Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation.
+
+#### Scenario: Controls of a saved report
+- **WHEN** the user filters, sorts, expands rows or switches the theme in a saved report
+- **THEN** only the view in that browser changes and no request is sent
+
+### Requirement: Compact History task rows
+A finished or open task row in History SHALL show the coverage of a completely measured cost only in a tooltip and in the expanded row. Task rows in History SHALL show a short start time and SHALL offer the full time in a tooltip.
+
+#### Scenario: Cost in a task row
+- **WHEN** one finished task has a cost measured on 4 of 4 steps and another on 2 of 4
+- **THEN** the first row shows the cost alone and the second marks it as partial with 2 of 4 measured
+
+### Requirement: Compact amounts and token counts
+Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers.
+
+#### Scenario: Very small cost
+- **WHEN** a day cost less than one cent but more than zero
+- **THEN** its compact amount reads as less than one cent
+
+#### Scenario: Large token count
+- **WHEN** a provider used 270768051 input tokens
+- **THEN** the count reads 271M and its tooltip reads 270,768,051
+
+### Requirement: Default tabs and trend metric
+History SHALL offer Tasks and Release outcomes tabs with Tasks selected by default. Usage SHALL offer Provider, Provider / model and Role tabs with Provider selected by default, and a trend switch between cost and tokens with cost selected by default.
+
+#### Scenario: First visit
+- **WHEN** the user opens History and then Usage without an earlier choice
+- **THEN** History shows Tasks, and Usage shows the Provider tab and the cost trend
+
 ## MODIFIED Requirements
 
 ### Requirement: Provider availability and metric coverage
@@ -328,7 +367,7 @@ The dashboard and read-only status API SHALL expose sanitized provider availabil
 - **THEN** the dashboard and API identify partial totals and distinguish unknown values from measured zeros
 
 ### Requirement: Detailed slots and fixed workflow progress
-Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show title, target, workflow, effective worker and model, elapsed time, progress and a single non-wrapping stage rail below the progress message. On screens up to 700 CSS pixels wide a slot SHALL be reduced to its task link, title, status and elapsed time, with the reason and next attempt while it waits, and free slots SHALL collapse to one line. Except for the live progress message, the card facts, including the wait, SHALL stay available on the task page. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
+Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show title, target, workflow, effective worker and model, elapsed time, progress and a single non-wrapping stage rail below the progress message. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
 
 #### Scenario: Initial coding
 - **WHEN** implementation starts on a reviewed issue
@@ -354,13 +393,9 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **WHEN** merge monitoring detects a conflict and a repair starts
 - **THEN** Ready and Merge return to pending, Code counts one new pass and becomes active, and the repaired head requires fresh Ready evidence and a new review round when enabled
 
-#### Scenario: Narrow rail
+#### Scenario: Narrow slot
 - **WHEN** a new active stage lies outside the visible part of a rail on a card or a task page
 - **THEN** the view scrolls just enough to reveal it and preserves user horizontal scrolling on refresh while the active stage stays unchanged
-
-#### Scenario: Slot on a phone
-- **WHEN** the dashboard is 390 CSS pixels wide with one waiting slot and two free slots
-- **THEN** the waiting slot shows its task link, title, status, elapsed time, reason and next attempt, the free slots share one line and the rail is on the task page
 
 #### Scenario: Optional stages
 - **WHEN** review is disabled or an archive runs without a distinct planning or CI stage
@@ -371,7 +406,7 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 - **THEN** both views show its reason, affected work, known alternatives and absolute retry time when known, and only the live view counts down and updates the last check
 
 ### Requirement: Factory Panel presentation
-The live dashboard and the offline report SHALL use the Factory Panel design system with all styles, scripts and icons embedded in the binary and system fonts only. Both SHALL follow the system colour scheme, honor an explicit light or dark `data-theme` and open on Now, which shows needs attention, active slots, waiting PRs, provider limits and the Today summary in this order. Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation.
+The live dashboard and the offline report SHALL use the Factory Panel design system with all styles, scripts and icons embedded in the binary and system fonts only. Both SHALL follow the system colour scheme, honor an explicit light or dark `data-theme` and open on Now, which shows needs attention, active slots, waiting PRs, provider limits and the Today summary in this order.
 
 #### Scenario: Light and dark themes
 - **WHEN** the system colour scheme is light or dark and no theme is forced
@@ -386,23 +421,11 @@ The live dashboard and the offline report SHALL use the Factory Panel design sys
 - **THEN** Now shows needs attention first, then slots, the waiting PR, provider limits with the pause and Today, while task history, release outcomes and usage appear in their own sections
 
 ### Requirement: Readable states on every screen
-Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except that a finished or open task row in History SHALL show the coverage of a completely measured cost only in a tooltip and in the expanded row. Task rows in History SHALL show a short start time and SHALL offer the full time in a tooltip. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Values that the factory does not collect yet, and a release milestone, pull request list or escalated count without a value, SHALL carry the visible label `no data yet`. Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except where `Compact History task rows` says otherwise. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
 
 #### Scenario: Missing usage data
 - **WHEN** a task has no reported cost
 - **THEN** its cost reads as unknown and never as zero
-
-#### Scenario: Very small cost
-- **WHEN** a day cost less than one cent but more than zero
-- **THEN** its compact amount reads as less than one cent
-
-#### Scenario: Large token count
-- **WHEN** a provider used 270768051 input tokens
-- **THEN** the count reads 271M and its tooltip reads 270,768,051
-
-#### Scenario: Cost in a task row
-- **WHEN** one finished task has a cost measured on 4 of 4 steps and another on 2 of 4
-- **THEN** the first row shows the cost alone and the second marks it as partial with 2 of 4 measured
 
 #### Scenario: Empty history
 - **WHEN** no run has been recorded
@@ -413,7 +436,7 @@ Factory Panel SHALL label every status with a word and a glyph so that colour is
 - **THEN** the page has no horizontal scrollbar and every block remains usable
 
 ### Requirement: History and usage controls
-Both views SHALL offer a task history status filter with the choices All, Succeeded, Failed and Other, applied to the task outcome, with All selected by default. Other SHALL list every finished task that is neither succeeded nor failed, such as escalated, interrupted and unknown ones. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction. History SHALL offer Tasks and Release outcomes tabs with Tasks selected by default. Usage SHALL offer Provider, Provider / model and Role tabs with Provider selected by default, and a trend switch between cost and tokens with cost selected by default.
+Both views SHALL offer a task history status filter with the choices All, Succeeded, Failed and Other, applied to the task outcome, with All selected by default. Other SHALL list every finished task that is neither succeeded nor failed, such as escalated, interrupted and unknown ones. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction.
 
 #### Scenario: Filter history
 - **WHEN** the user selects Failed in a history with succeeded, failed and escalated tasks
