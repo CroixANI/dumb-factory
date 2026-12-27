@@ -16,7 +16,9 @@ const (
 	staleLimitAge     = 30 * time.Minute
 )
 
-var limitWindows = []struct{ kind, label, name string }{
+type limitKind struct{ kind, label, name string }
+
+var limitWindows = []limitKind{
 	{store.LimitWindow5h, "5h", "5-hour"},
 	{store.LimitWindowWeekly, "wk", "weekly"},
 }
@@ -176,7 +178,7 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, labels groupLabels, at
 		row.Deadline = row.Status.NextAttempt.ISO
 	}
 	row.Stale = staleReading(l, at)
-	for _, kind := range limitWindows {
+	for i, kind := range shownLimitKinds(l.Windows) {
 		window, pace := findWindow(l.Windows, kind.kind), store.LimitPace{}
 		if window.UsedPercent != nil && !row.Stale {
 			pace = window.Pace(l.ObservedAt, at)
@@ -184,7 +186,7 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, labels groupLabels, at
 		v := newLimitWindow(window, pace, at)
 		v.Label, v.Name = kind.label, kind.name
 		v.Full = v.Full && !row.Stale
-		if kind.kind == store.LimitWindow5h {
+		if i == 0 {
 			row.Bar = newLimitBar(row.Name, v, window, pace, row.Stale)
 		}
 		row.NoData = row.NoData && v.NoData
@@ -196,6 +198,19 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, labels groupLabels, at
 		row.ObservedAt = newClock(l.ObservedAt, at)
 	}
 	return row
+}
+
+func shownLimitKinds(windows []store.LimitWindow) []limitKind {
+	var shown []limitKind
+	for _, kind := range limitWindows {
+		if slices.ContainsFunc(windows, func(w store.LimitWindow) bool { return w.Kind == kind.kind }) {
+			shown = append(shown, kind)
+		}
+	}
+	if len(shown) == 0 {
+		return limitWindows
+	}
+	return shown
 }
 
 func staleReading(l store.ProviderLimits, at time.Time) bool {

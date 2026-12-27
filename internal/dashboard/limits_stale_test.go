@@ -96,6 +96,25 @@ func TestStaleRowWithAPassedReset(t *testing.T) {
 	}
 }
 
+func TestStaleWeeklyOnlyRow(t *testing.T) {
+	snap := limitsSnapshot(readingAged("codex", 45*time.Minute, []store.LimitWindow{limitWindow(store.LimitWindowWeekly, 60, t0.Add(100*time.Hour))}))
+	for mode, page := range shellPages(t, "o/r", snap, nil) {
+		row := limitRow(t, page, "codex", "")
+		requireAll(t, mode+" stale weekly only", row, `<li class="limit" `,
+			`<span><strong class="mono limit-name">codex</strong> `+staleMark+`</span>`+limitUsed+`<span>wk 60%</span></span></div>`,
+			`aria-label="codex weekly window"`, `aria-valuetext="60% used, stale"`, `<p class="limit-note">wk resets <time`, "read at <time")
+		requireWeeklyOnly(t, mode, row)
+		for _, mark := range []string{"at this pace", "limit-tick", "limit-strong", "no data yet"} {
+			if strings.Contains(row, mark) {
+				t.Errorf("%s: a stale weekly row has %q: %s", mode, mark, row)
+			}
+		}
+		if strings.Contains(page, `id="attention"`) {
+			t.Errorf("%s: a stale reading needs attention", mode)
+		}
+	}
+}
+
 func TestStaleMarkNeedsAMeasuredReading(t *testing.T) {
 	reset := t0.Add(time.Hour)
 	unmeasured := store.LimitWindow{Kind: store.LimitWindow5h, DurationSeconds: store.LimitWindow5hSeconds, ResetsAt: &reset}

@@ -7,7 +7,7 @@ This page is self-contained. The decisions behind it are in `openspec/changes/da
 ## Rules for every item
 
 - **Without data** the API reports `null`, no field or an empty list. It never reports a zero that was not measured.
-- **On the page** an uncollected value is drawn as zero with the visible label `no data yet`. The label disappears when the field is filled. No template change should be needed.
+- **On the page** an uncollected value is drawn as zero with the visible label `no data yet`. The label disappears when the field is filled. No template change should be needed. A limit window that a provider's reading does not contain is not drawn.
 - **The exception covers only the fields below.** Cost, tokens, durations and counts that the factory measures keep `unknown`, `no data` and coverage.
 - **A partial read is not a zero.** If a source reports a window without its percentage, set `used_percent` to `null`.
 - **Times** are RFC 3339 in UTC. **Days** are `YYYY-MM-DD` in UTC (`store.DayLayout`). **Percentages** run from 0 to 100, not from 0 to 1.
@@ -31,7 +31,7 @@ The group of a pause needs an event that does not exist in the factory today.
 
 **Missing.** The windows of Antigravity while it is not listed.
 
-**Page meanwhile.** A configured provider without a reading has a row with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real. A row with a reading keeps it with its observation time. After 30 minutes without a new reading it is marked `stale`.
+**Page meanwhile.** A configured provider without a reading has a row with `5h 0% · wk 0%`, an empty meter and `no data yet`. No projection and no needs-attention entry. The provider status and pause facts on the row are real. A row with a reading shows only the windows that the reading contains and keeps it with its observation time. After 30 minutes without a new reading it is marked `stale`.
 
 **Type.** `ProviderLimits` and `LimitWindow` in `internal/store/limits.go`, in `Snapshot.ProviderLimits` and `dashboard.Status.ProviderLimits`. Always a list, `[]` without data. The Antigravity entry in this example appears only when the provider is listed.
 
@@ -69,7 +69,7 @@ The group of a pause needs an event that does not exist in the factory today.
 | `label` | Display name of the group. Optional. |
 | `source` | Short ID of where the value was read. Optional. `claude_rate_limits` (`runner.LimitSourceClaudeStream`) is the Claude stream, `claude_usage` (`limits.SourceClaude`) the Claude usage command, `codex_rate_limits` (`limits.SourceCodex`) the Codex App Server. `agy_usage` (`limits.SourceAntigravity`) is `agy usage --json`. |
 | `observed_at` | When the provider reported the value. Not when the snapshot was built. |
-| `windows` | At most one entry per `kind`. A window that the source does not report is left out or has `used_percent: null`. |
+| `windows` | At most one entry per `kind`. A window that the source does not report is left out or has `used_percent: null`. The page does not draw a window that is left out, and draws a `null` share as `0%` with `no data yet`. |
 | `kind` | `5h` (`LimitWindow5h`) or `weekly` (`LimitWindowWeekly`). |
 | `used_percent` | Used share, 0 to 100, or `null` when not reported. Convert sources that report the remaining share. |
 | `duration_seconds` | `18000` or `604800` (`LimitWindow5hSeconds`, `LimitWindowWeeklySeconds`). |

@@ -52,8 +52,12 @@ func TestCollectedLimitsKeepAMissingWindowUnknown(t *testing.T) {
 	c := newContentsReports(t, "owner/repo")
 	c.recordLimits(limitWindow(store.LimitWindowWeekly, 7, t0.Add(72*time.Hour)))
 	for mode, page := range c.pages() {
-		requireAll(t, mode, limitRow(t, page, "claude", ""),
-			`<span>5h 0%</span> <span class="no-data-yet">no data yet</span> · <span>wk 7%</span></span>`)
+		row := limitRow(t, page, "claude", "")
+		requireAll(t, mode, row, limitUsed+`<span>wk 7%</span></span></div>`, `aria-label="claude weekly window"`)
+		requireWeeklyOnly(t, mode, row)
+		if strings.Contains(row, "no data yet") {
+			t.Errorf("%s: a missing window is labelled: %s", mode, row)
+		}
 	}
 	var status struct {
 		ProviderLimits []store.ProviderLimits `json:"provider_limits"`

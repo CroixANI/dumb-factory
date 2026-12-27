@@ -2,7 +2,7 @@
 
 Each numbered group is one pull request with its tests and documentation. Before each pull request run the AGENTS.md checks: `gofmt -l .`, `golangci-lint run ./...` with 2.16.0, `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
 
-Groups 1 and 2 can run in parallel. Group 3 is blocked by group 1. Groups 4 and 5 are blocked by group 3 and can run in parallel.
+Groups 1 and 2 can run in parallel. Group 3 is blocked by group 1. Groups 4 and 5 are blocked by group 3 and can run in parallel. Group 6 is blocked by groups 1 to 5.
 
 ## 1. Claude limits from factory runs
 
@@ -29,6 +29,11 @@ Groups 1 and 2 can run in parallel. Group 3 is blocked by group 1. Groups 4 and 
 ## 5. Claude while idle
 
 - [x] 5.1 Blocked by group 3. Add the adapter for the answer recorded in `design.md`. Verify the percentage unit, an ignored `weekly_scoped` window, a result with turns or cost, a missing report, an API-key login and that a recent reading from a run prevents the read. Document it.
+
+## 6. Only reported windows on the page
+
+- [x] 6.1 Draw on a row only the windows that its reading contains, with the bar on the five-hour window or else the weekly one. A row without a reading stays unchanged. Verify in both views with weekly-only, five-hour-only, both, an unknown share, no reading, no known window, paused, stale, ahead of pace and full rows.
+- [x] 6.2 Blocked by 6.1. Update the component library, the design documents, `docs/operations.md` and the `dashboard-sections` rows requirement. Verify that the stylesheet copies match.
 
 ## Workflow follow-up
 
