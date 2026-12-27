@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -381,7 +382,8 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := newTestServer(t, snapshot(fleet.Repository{Name: "o/r", State: fleet.StateStopped, ReportPath: writeReport(t, strings.Repeat("a", size))}))
+	s := newTestServer(t, nil)
+	s.state.Store(&overviewState{html: bytes.Repeat([]byte("a"), size)})
 	s.timeouts.write = time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -394,7 +396,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	}()
 
 	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
-	response, err := client.Get("http://" + listener.Addr().String() + "/r/o/r/")
+	response, err := client.Get("http://" + listener.Addr().String())
 	if err != nil {
 		t.Fatal(err)
 	}
