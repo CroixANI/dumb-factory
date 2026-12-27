@@ -11,6 +11,13 @@
 .limit-name,.limit-strong{font-weight:600}
 .limit-strong{color:var(--warn-text)}
 .limit-note{margin:0;font-size:12px;color:var(--muted)}
+@media (min-width:701px){
+.limit{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid;grid-row:span 4}
+.limit-head{grid-row:1;align-content:flex-start}
+.limit-bar{grid-row:2}
+.limit>.limit-note{grid-row:3}
+.limit-foot{grid-row:4}
+}
 @media (max-width:700px){
 .limits{display:flex;flex-direction:column;border:0;border-top:1px solid var(--line)}
 .limit{padding:var(--s-3) 0;border-right:0;border-bottom:1px solid var(--line-faint)}
