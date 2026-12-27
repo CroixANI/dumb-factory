@@ -15,7 +15,7 @@ func CompactCost(usd float64) string {
 	case math.Round(usd) < 10000:
 		return "$" + strconv.FormatFloat(usd, 'f', 0, 64)
 	default:
-		return "$" + CompactCount(int64(math.Round(usd)))
+		return "$" + compactAmount(math.Round(usd))
 	}
 }
 
@@ -23,7 +23,11 @@ func CompactCount(n int64) string {
 	if n < 1000 {
 		return strconv.FormatInt(n, 10)
 	}
-	value, unit := float64(n)/1e3, "K"
+	return compactAmount(float64(n))
+}
+
+func compactAmount(amount float64) string {
+	value, unit := amount/1e3, "K"
 	for _, next := range []string{"M", "B"} {
 		if math.Round(value) < 1000 {
 			break

@@ -218,6 +218,18 @@ func TestScanDropsTimesOutsideTheCalendar(t *testing.T) {
 	}
 }
 
+func TestPauseTimesCanBeEncoded(t *testing.T) {
+	for moment, want := range map[string]State{"2026-12-27T09:00:00+24:00": StateActive, "9999-12-31T23:59:59-01:00": StateUnknown} {
+		d := newStateDir(t)
+		d.writeState("o/healthy", runningState("o/healthy"))
+		d.write("o/paused/state.json", `{"schema_version":1,"repository":"o/paused","status":"running","heartbeat_at":"2026-12-27T09:59:59Z","providers":[{"provider":"claude","status":"paused","next_attempt":"`+moment+`"}]}`)
+		snap := d.expect(d.reader(), map[string]State{"o/healthy": StateActive, "o/paused": want})
+		if _, err := json.Marshal(snap); err != nil {
+			t.Errorf("%s: the snapshot cannot be encoded: %v", moment, err)
+		}
+	}
+}
+
 func TestScanReadsLimits(t *testing.T) {
 	d := newStateDir(t)
 	limits := func(used string) string {

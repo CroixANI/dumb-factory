@@ -177,7 +177,12 @@ func pausedProviders(providers []store.ProviderAvailability) []Pause {
 	var pauses []Pause
 	for _, p := range providers {
 		if p.Status == store.ProviderPaused || p.Status == store.ProviderProbing {
-			pauses = append(pauses, Pause{Provider: p.Provider, Groups: slices.Clone(p.Groups), NextAttempt: cloneValue(p.NextAttempt)})
+			pause := Pause{Provider: p.Provider, Groups: slices.Clone(p.Groups)}
+			if p.NextAttempt != nil {
+				next := p.NextAttempt.UTC()
+				pause.NextAttempt = &next
+			}
+			pauses = append(pauses, pause)
 		}
 	}
 	return pauses
