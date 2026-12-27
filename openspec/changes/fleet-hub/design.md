@@ -10,7 +10,7 @@ The visual reference is the artboard "Cloud home — all repositories" of the [d
 
 **Goals:** keep one factory per repository with isolated data. Show stopped and crashed factories too. Leave factories unaffected by the hub. Keep the model of the fleet independent of any output, so that a second output can be added.
 
-**Non-Goals:** starting, stopping or configuring factories. Factories of other OS users, containers or machines. Authentication. Provider limit percentages in the overview. The factory collects them in `limits.json`, and the repository dashboard shows them. A link from a repository dashboard back to the overview: the browser's Back is enough.
+**Non-Goals:** starting, stopping or configuring factories. Factories of other OS users, containers or machines. Authentication. Provider limits per repository or per account. A link from a repository dashboard back to the overview: the browser's Back is enough.
 
 ## Decisions
 
@@ -34,7 +34,7 @@ The root starts the reader and passes each new snapshot to every configured outp
 
 ### Polling
 
-The reader checks the state directory every 2 seconds and decodes only files whose size or modification time changed. The standard library has no portable file notification. The page polls every 5 seconds like the repository dashboard.
+The reader checks the state directory every 2 seconds and decodes only files whose size or modification time changed. The standard library has no portable file notification. The reader opens files so that a factory on Windows can replace them meanwhile. After one failed read it keeps the last values until the next check. When that check fails too, the values become unknown. The page polls every 5 seconds like the repository dashboard.
 
 A directory counts as a repository only when its `state.json` names the same `<owner>/<repo>`. The state directory also holds logs and backups, which are skipped. A file that is present but unreadable or has an unsupported schema version stays visible as a row with unknown values.
 
@@ -52,13 +52,19 @@ The PID is not checked: it can be reused. The state is recomputed on every scan,
 
 Squares show configured slots only. A slot is `waiting` when its provider is paused or it waits for a merge, `working` when it is busy otherwise, and `free` when it is idle. A PR that released its slot is not a square. It appears as `+N PR` next to them, because counting it as a slot would exceed the capacity.
 
-A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider.
+A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. A pause ends with its process, so the last pause of a stopped factory does not count and its paused slots are not waiting.
+
+### Provider limits once per provider
+
+Every factory stores its provider limit readings in `limits.json`. Factories of one user normally share the provider accounts, so the same limits would repeat in every row. The overview shows them once, in a block above the repositories. For each provider the hub takes the newest reading of all repositories, including stopped ones, and ignores readings dated in the future. The factory replaces all model groups of a provider together, so the hub never mixes groups of two readings. A reading older than 30 minutes is marked as stale, like in the repository dashboard.
 
 ### Today is the current UTC day
 
 The overview uses the UTC day, like the stored daily aggregates and the Today block of the repository dashboard. Both pages then show the same numbers, and the page says that the day is UTC. The server's local day would be more familiar, but it would need a second aggregation and would disagree with the repository dashboard around midnight.
 
-The writer copies the entry of the current day from its existing daily aggregates into a `today` object with its date. The heartbeat selects the entry again, so an idle factory moves to the new day. The hub uses the object only when its date is the current UTC day. For a stopped factory with an older date the day has no runs.
+The writer copies the entry of the current day from its existing daily aggregates into a `today` object with its date. The heartbeat selects the entry again, so an idle factory moves to the new day. The hub uses the object only when its date is the current UTC day. For a stopped or active factory with an older date the day has no runs. After a crash on an earlier day the values are unknown.
+
+The cost total names how many repositories measured their cost. A repository without steps today counts neither as measured nor as unmeasured, so an idle fleet shows no data instead of full coverage.
 
 ### Repository dashboards through one address
 
@@ -80,6 +86,7 @@ The overview reuses the Factory Panel tokens, theme script and Content Security 
 - The hub shows every repository to anyone who can reach its port → there is no default address, and the operations guide recommends loopback or a private network.
 - The UTC day changes at a different hour than the operator's day → the page labels the day as UTC.
 - A factory with disabled telemetry or another state directory is invisible → the operations guide says so.
+- Repositories that use different accounts of one provider share one limits entry → the overview shows the newest reading, and each repository dashboard shows its own.
 - A factory of an older version writes no folder or day summary → the row shows them as unknown.
 - Repositories that are no longer used stay in the list as stopped → they sort last, and removing their state directory removes the row.
 

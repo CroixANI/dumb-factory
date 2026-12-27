@@ -8,6 +8,7 @@ An operator who runs factories for several repositories on one machine has to op
 
 - Add `dumb-factory hub --ui <host:port>`, a separate read-only process that finds every repository in the state directory and serves one overview page. Factories run as before and do not know about the hub.
 - Show for each repository its folder, factory state (`active`, `stopped`, `no signal`), slots, waiting PRs, today's runs and cost, and what needs attention.
+- Show the provider limits once, in a block above the repositories.
 - Open the dashboard of a repository through the hub address: the live dashboard while its factory serves one, otherwise the saved report.
 - Add the factory's folder and a summary of the current UTC day to `state.json`.
 

@@ -134,7 +134,7 @@ func TestObserveContentionUnusableSnapshots(t *testing.T) {
 			write(t, root, `{"schema_version":99,"repository":"owner/repo","status":"running","pid":7}`)
 		}, "unreadable or malformed"},
 		{"oversized", func(t *testing.T, root string) {
-			write(t, root, `{"schema_version":1,"x":"`+strings.Repeat("a", maxStateFileSize)+`"}`)
+			write(t, root, `{"schema_version":1,"x":"`+strings.Repeat("a", maxSharedFileSize)+`"}`)
 		}, "unreadable or malformed"},
 		{"unreadable", func(t *testing.T, root string) {
 			s, err := Open(root, "owner", "repo")

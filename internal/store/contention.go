@@ -18,9 +18,9 @@ import (
 const (
 	RecentHeartbeat = 30 * time.Second
 
-	maxStateFileSize = 1 << 20
-	maxReportedSlots = 64
-	maxReportedText  = 120
+	maxSharedFileSize = 1 << 20
+	maxReportedSlots  = 64
+	maxReportedText   = 120
 )
 
 type ContentionStatus int
@@ -86,24 +86,56 @@ func ObserveContention(stateRoot, owner, repo string, now time.Time) ContentionR
 }
 
 func readStateFile(path string) (FactoryState, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return FactoryState{}, fmt.Errorf("open factory state: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-	data, err := io.ReadAll(io.LimitReader(f, maxStateFileSize+1))
+	data, err := ReadSharedFile(path)
 	if err != nil {
 		return FactoryState{}, fmt.Errorf("read factory state: %w", err)
 	}
-	if len(data) > maxStateFileSize {
-		return FactoryState{}, errors.New("factory state exceeds size limit")
+	st, err := DecodeState(data)
+	if err != nil {
+		return FactoryState{}, err
+	}
+	return st, nil
+}
+
+func ReadSharedFile(path string) ([]byte, error) {
+	f, err := openResumeFile(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = f.Close() }()
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s: not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSharedFileSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSharedFileSize {
+		return nil, fmt.Errorf("%s: file exceeds size limit", path)
+	}
+	return data, nil
+}
+
+func DecodeState(data []byte) (FactoryState, error) {
+	var header struct {
+		SchemaVersion int    `json:"schema_version"`
+		Repository    string `json:"repository"`
+	}
+	err := json.Unmarshal(data, &header)
+	identity := FactoryState{SchemaVersion: header.SchemaVersion, Repository: header.Repository}
+	if err != nil {
+		return identity, fmt.Errorf("decode factory state: %w", err)
+	}
+	if header.SchemaVersion < 1 || header.SchemaVersion > StateSchemaVersion {
+		return identity, fmt.Errorf("factory state: unsupported schema version %d", header.SchemaVersion)
 	}
 	var st FactoryState
 	if err := json.Unmarshal(data, &st); err != nil {
-		return FactoryState{}, fmt.Errorf("decode factory state: %w", err)
-	}
-	if st.SchemaVersion < 1 || st.SchemaVersion > StateSchemaVersion {
-		return FactoryState{}, fmt.Errorf("factory state: unsupported schema version %d", st.SchemaVersion)
+		return identity, fmt.Errorf("decode factory state: %w", err)
 	}
 	return st, nil
 }

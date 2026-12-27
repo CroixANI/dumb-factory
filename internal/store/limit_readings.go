@@ -48,6 +48,10 @@ func (s *Store) ReadLimits() ([]ProviderLimits, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read provider limits: %w", err)
 	}
+	return DecodeLimits(data)
+}
+
+func DecodeLimits(data []byte) ([]ProviderLimits, error) {
 	var version struct {
 		SchemaVersion int `json:"schema_version"`
 	}
