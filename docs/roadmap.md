@@ -14,7 +14,7 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.8 | Released | Let Antigravity continue coding through review fixes in a managed session. |
 | 0.0.9 | Released | Start independent work while completed PRs wait for human review. |
 | 0.0.10 | Released | Inspect live slots, task history, review rounds, release outcomes, usage and provider limits in light and dark themes. |
-| 0.0.11 | Next | Stop taking new work immediately and let agents in every slot finish and save their results. |
+| 0.0.11 | Next | Stop taking new work immediately and let agents in every slot finish and save their results. See every local factory on one page. |
 | 0.0.12 | Planned | Run Codex sessions with structured progress and token accounting. |
 | 0.0.13 | Planned | Track Claude Code sessions and tool activity through hooks. |
 | 0.0.14 | Planned | Reuse workspaces and dependency caches safely across tasks. |
@@ -88,9 +88,11 @@ All releases follow the [architecture principles](./architecture.md#architecture
 
 Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
 
-### 0.0.11 — Graceful shutdown
+### 0.0.11 — Graceful shutdown and local hub
 
 [Stop the factory safely](../openspec/changes/graceful-agent-shutdown/proposal.md) on the first interrupt. Stop dispatch, retries and merge waits immediately. Give active agents in every slot unlimited time to finish, validate their results and preserve pending work for recovery before cleanup. Show which slots are still running. A second interrupt forces cancellation.
+
+The [local hub](../openspec/changes/archive/2026-12-27-fleet-hub/proposal.md) is ready and ships with this release. `dumb-factory hub --ui <host:port>` shows every factory of one user on one machine and opens each repository dashboard through the same address.
 
 ### 0.0.12 — Codex App Server
 
