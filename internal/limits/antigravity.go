@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
-	"io"
 	"math"
 	"slices"
 	"strings"
@@ -64,29 +62,28 @@ func (t *diagnosticTail) reportsSignedOut() bool {
 }
 
 func readAntigravity(ctx context.Context, program Program) ([]store.ProviderLimits, Reason) {
-	var answer *agyUsage
 	diagnostics := &diagnosticTail{}
 	program.stderr = diagnostics
-	reason := program.converse(ctx, func(in io.Writer, out io.Reader) Reason {
-		if input, ok := in.(io.Closer); !ok || input.Close() != nil {
-			return ReasonError
-		}
-		switch err := json.NewDecoder(out).Decode(&answer); {
-		case errors.Is(err, io.EOF):
-			return ReasonError
-		case err != nil || answer == nil:
-			return ReasonMalformed
-		}
-		return ""
-	}, "usage", "--json")
+	output, reason := program.output(ctx, "usage", "--json")
 	var entries []store.ProviderLimits
 	if reason == "" {
-		entries, reason = answer.entries()
+		entries, reason = decodeAgyUsage(output)
 	}
 	if reason != "" && diagnostics.reportsSignedOut() {
 		reason = ReasonNotSignedIn
 	}
 	return entries, reason
+}
+
+func decodeAgyUsage(output []byte) ([]store.ProviderLimits, Reason) {
+	if len(bytes.TrimSpace(output)) == 0 {
+		return nil, ReasonError
+	}
+	var answer *agyUsage
+	if json.Unmarshal(output, &answer) != nil || answer == nil {
+		return nil, ReasonMalformed
+	}
+	return answer.entries()
 }
 
 func (u agyUsage) entries() ([]store.ProviderLimits, Reason) {

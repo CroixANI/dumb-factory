@@ -37,18 +37,13 @@ func runAgy(c testcmd.Command, call programCall) int {
 	case "exit":
 		return 1
 	case "flood":
-		fmt.Print(`{"command":{"data":{"groups":[`)
-		group := `{"name":"` + strings.Repeat("x", 1000) + `","buckets":[]},`
-		for written := 0; ; written += len(group) {
-			if _, err := fmt.Print(group); err != nil {
-				return 1
-			}
-			if written > 16*maxProgramOutput && !testcmd.Exists(c.File("drained")) {
-				testcmd.Write(c.File("drained"), "")
-			}
-		}
-	case "lingers":
+		return flood(c)
+	case "too long after the answer":
 		fmt.Println(c.Data[1])
+		fmt.Print(strings.Repeat(" ", maxProgramOutput))
+	case "hang after the answer":
+		fmt.Println(c.Data[1])
+		testcmd.Write(c.File("answered"), "")
 		time.Sleep(time.Minute)
 	default:
 		fmt.Println(c.Data[0])
@@ -149,6 +144,8 @@ func TestAntigravityReportsAReason(t *testing.T) {
 		answer string
 		want   Reason
 	}{
+		"trailing text":          {window(`"remaining_fraction":1`) + "\nMARKER-TRAILING", ReasonMalformed},
+		"two documents":          {window(`"remaining_fraction":1`) + "\n" + window(`"remaining_fraction":1`), ReasonMalformed},
 		"signed out":             {"signed out", ReasonNotSignedIn},
 		"signed out after noise": {"signed out after noise", ReasonNotSignedIn},
 		"silent exit":            {"exit", ReasonError},
@@ -157,6 +154,7 @@ func TestAntigravityReportsAReason(t *testing.T) {
 		"null":                   {`null`, ReasonMalformed},
 		"list":                   {`[]`, ReasonMalformed},
 		"flood":                  {"flood", ReasonMalformed},
+		"too long":               {"too long after the answer", ReasonMalformed},
 		"text share":             {window(`"remaining_fraction":"MARKER-SHARE"`), ReasonMalformed},
 		"negative share":         {window(`"remaining_fraction":-0.01`), ReasonMalformed},
 		"share above 1":          {window(`"remaining_fraction":1.01`), ReasonMalformed},
@@ -174,7 +172,7 @@ func TestAntigravityReportsAReason(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			requireEmpty := isolateTemporaryFiles(t)
-			program := installAgy(t, tc.answer)
+			program := installAgy(t, tc.answer, window(`"remaining_fraction":1`))
 			got, reason := readAgy(t, program)
 			if got != nil || reason != tc.want {
 				t.Errorf("limits = %+v, %q, want %q", got, reason, tc.want)
@@ -187,15 +185,28 @@ func TestAntigravityReportsAReason(t *testing.T) {
 	}
 }
 
-func TestAntigravityAnswerCountsBeforeTheProgramExits(t *testing.T) {
+func TestAntigravityProgramThatNeverExitsTimesOut(t *testing.T) {
 	requireEmpty := isolateTemporaryFiles(t)
-	begin := time.Now()
-	got, reason := readAgy(t, installAgy(t, "lingers", agyAnswer(agyBucketJSON("gemini-5h", "5h", `"remaining_fraction":1`))))
-	if reason != "" || len(got) != 1 {
-		t.Errorf("limits = %+v, %q", got, reason)
+	h, program := newHarness(t), installAgy(t, "hang after the answer", agyAnswer(agyBucketJSON("gemini-5h", "5h", `"remaining_fraction":1`)))
+	h.start(10*time.Minute, map[string]Program{config.ProviderAntigravity: program}, adapters)
+	h.requireWait("reading", readTimeout)
+	deadline := time.Now().Add(patience)
+	for !testcmd.Exists(filepath.Join(filepath.Dir(program.Binary), "answered")) {
+		if time.Now().After(deadline) {
+			t.Fatal("agy did not answer")
+		}
+		time.Sleep(time.Millisecond)
 	}
-	if elapsed := time.Since(begin); elapsed > patience {
-		t.Errorf("the read ended after %s", elapsed)
+	h.clock.advance(readTimeout)
+	h.requireWait("stopping", 10*time.Minute)
+	h.requireWait("stopped", 10*time.Minute)
+	h.stop()
+	closeWriter(t, h.writer)
+	if got := h.writer.Snapshot().ProviderLimits; len(got) != 0 {
+		t.Errorf("limits = %+v, want none", got)
+	}
+	if logs := h.logs.String(); !strings.Contains(logs, "reason=timeout") {
+		t.Errorf("logs = %q, want a timeout", logs)
 	}
 	requireEmpty()
 }
@@ -229,11 +240,7 @@ func TestAntigravityLimitsReachThePage(t *testing.T) {
 			h.requireWait("reading", readTimeout)
 			h.requireWait("answered", 10*time.Minute)
 			h.stop()
-			ctx, cancel := context.WithTimeout(context.Background(), patience)
-			defer cancel()
-			if err := h.writer.Close(ctx); err != nil {
-				t.Fatal(err)
-			}
+			closeWriter(t, h.writer)
 			page, err := os.ReadFile(h.page)
 			if err != nil {
 				t.Fatal(err)
