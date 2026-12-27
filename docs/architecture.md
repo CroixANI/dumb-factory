@@ -357,6 +357,7 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
 | [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
 | [`internal/dashboard`](../internal/dashboard) | Render offline and live views from store snapshots. |
+| [`internal/fleet`](../internal/fleet) | Find every repository in the state directory and build one immutable snapshot of all factories. Read only, without a repository lock. |
 
 ### Dependency direction
 
@@ -393,6 +394,7 @@ The following tests check direct production imports across all platforms. They s
 | [`scheduling`](../internal/scheduling/boundary_test.go) | Keep selection pure. The test rejects all internal packages, `log` and its subpackages (including `log/slog` and `log/syslog`), and common I/O entry points for files, processes, networking and system calls. |
 | [`store`](../internal/store/boundary_test.go) | Persist state independently of factory, delivery, release and dashboard. Use runner for submission types and atomicfile for durable writes. |
 | [`dashboard`](../internal/dashboard/boundary_test.go) | Render store snapshots and serve HTTP locally. Keep task orchestration, agent execution, MCP result handling, subprocess launches and GitHub access outside the dashboard. The rule also excludes `internal/git` and all its subpackages because they can launch Git commands. |
+| [`fleet`](../internal/fleet/boundary_test.go) | Read stored state into a model that is independent of any output. Keep HTTP, HTML, the dashboard, orchestration, Git, GitHub and subprocess launches out. |
 | [`factory`](../internal/factory/boundary_test.go) | Use GitHub for discovery and scheduling for selection. Invoke delivery and release through callbacks. |
 | [`limits`](../internal/limits/boundary_test.go) | Read limits through provider programs started by hostcmd and pass them to the store. Keep scheduling, delivery, Git, GitHub and the dashboard out, so a reading cannot affect work. |
 | [`config`](../internal/config/boundary_test.go) | Read settings and publish them through atomicfile. Leave orchestration, Git, GitHub, agent protocols and subprocess launches to callers. |

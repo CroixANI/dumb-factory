@@ -81,7 +81,7 @@ Each row SHALL show the runs started and the cost measured on the current UTC da
 - **THEN** its row shows today's values as unknown
 
 ### Requirement: Fleet summary and filters
-The overview SHALL show active and all factories, busy slots and capacity of active factories, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider.
+The overview SHALL show active and all factories, busy slots and capacity of active factories, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. The last pause of a stopped factory SHALL NOT count.
 
 #### Scenario: Provider pause
 - **WHEN** a provider of an active factory is paused
@@ -90,6 +90,17 @@ The overview SHALL show active and all factories, busy slots and capacity of act
 #### Scenario: Narrow screen
 - **WHEN** the overview opens on a screen 360 CSS pixels wide
 - **THEN** every row stays readable and the page does not scroll sideways
+
+### Requirement: Provider limits block
+The overview SHALL show the provider limits once in a block above the repositories, not in each row. For each provider it SHALL use the newest reading of all listed repositories and show its time. A reading older than 30 minutes SHALL be marked as stale.
+
+#### Scenario: Two factories with the same provider
+- **WHEN** two factories have stored limits of the same provider
+- **THEN** the block shows that provider once with the newer reading
+
+#### Scenario: No readings
+- **WHEN** no repository has stored a provider limit
+- **THEN** the block says that there is no data and does not show zero usage
 
 ### Requirement: Live overview
 An open overview SHALL update itself and keep the filter, focus and scroll position. When the hub is unreachable, it SHALL keep the last data, say that the connection is lost and show the last successful check.

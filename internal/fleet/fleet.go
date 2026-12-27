@@ -1,0 +1,269 @@
+package fleet
+
+import (
+	"slices"
+	"strings"
+	"time"
+
+	"dumb-factory/internal/config"
+	"dumb-factory/internal/store"
+)
+
+const SignalTimeout = 60 * time.Second
+
+type State string
+
+const (
+	StateActive   State = "active"
+	StateStopped  State = "stopped"
+	StateNoSignal State = "no signal"
+	StateUnknown  State = "unknown"
+)
+
+type SlotStatus string
+
+const (
+	SlotWorking SlotStatus = "working"
+	SlotWaiting SlotStatus = "waiting"
+	SlotFree    SlotStatus = "free"
+)
+
+type Slots struct {
+	Statuses []SlotStatus
+	Working  int
+	Waiting  int
+	Free     int
+}
+
+func (s Slots) Busy() int { return s.Working + s.Waiting }
+
+func (s Slots) Capacity() int { return len(s.Statuses) }
+
+type Pause struct {
+	Provider    string
+	Groups      []string
+	NextAttempt *time.Time
+}
+
+type Repository struct {
+	Name           string
+	Folder         string
+	State          State
+	HeartbeatAt    time.Time
+	DashboardAddr  string
+	Slots          Slots
+	WaitingPRs     int
+	Pauses         []Pause
+	Today          *store.DaySummary
+	NeedsAttention bool
+}
+
+type Summary struct {
+	Repositories   int
+	Active         int
+	BusySlots      int
+	Capacity       int
+	NeedsAttention int
+	Cost           CostSummary
+}
+
+type CostSummary struct {
+	Steps                store.Metric[float64]
+	MeasuredRepositories int
+}
+
+type Snapshot struct {
+	GeneratedAt  time.Time
+	Day          string
+	Repositories []Repository
+	Summary      Summary
+	Limits       []store.ProviderLimits
+}
+
+func buildSnapshot(records map[string]*record, now time.Time) *Snapshot {
+	now = now.UTC()
+	snap := &Snapshot{GeneratedAt: now, Day: now.Format(store.DayLayout), Repositories: make([]Repository, 0, len(records))}
+	for name, rec := range records {
+		if !rec.foreign {
+			snap.Repositories = append(snap.Repositories, buildRepository(name, rec, now))
+		}
+	}
+	slices.SortFunc(snap.Repositories, func(a, b Repository) int {
+		if aStopped, bStopped := a.State == StateStopped, b.State == StateStopped; aStopped != bStopped {
+			if aStopped {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	snap.Summary = summarize(snap.Repositories)
+	snap.Limits = newestLimits(records, now)
+	return snap
+}
+
+func buildRepository(name string, rec *record, now time.Time) Repository {
+	repo := Repository{Name: name, State: StateUnknown}
+	if !rec.readable {
+		return repo
+	}
+	st := rec.state
+	repo.Folder = st.Folder
+	repo.State = factoryState(st, now)
+	repo.HeartbeatAt = st.HeartbeatAt.UTC()
+	repo.DashboardAddr = st.DashboardAddr
+	repo.Slots = countSlots(st)
+	repo.WaitingPRs = len(st.Waiting)
+	if repo.State != StateStopped {
+		repo.Pauses = pausedProviders(st.Providers)
+	}
+	repo.Today = currentDay(st.Today, repo.State, now)
+	repo.NeedsAttention = repo.State == StateNoSignal || repo.Slots.Waiting > 0 || repo.WaitingPRs > 0 || len(repo.Pauses) > 0
+	return repo
+}
+
+func factoryState(st store.FactoryState, now time.Time) State {
+	switch st.Status {
+	case store.ProcessStopped:
+		return StateStopped
+	case store.ProcessRunning:
+		if age := now.Sub(st.HeartbeatAt); age < 0 || age > SignalTimeout {
+			return StateNoSignal
+		}
+		return StateActive
+	default:
+		return StateUnknown
+	}
+}
+
+func countSlots(st store.FactoryState) Slots {
+	slots := Slots{Statuses: make([]SlotStatus, min(max(st.Slots, 0), config.MaxSlots))}
+	for i := range slots.Statuses {
+		slots.Statuses[i] = SlotFree
+	}
+	for _, slot := range st.SlotActivity {
+		if slot.Slot >= 1 && slot.Slot <= len(slots.Statuses) {
+			slots.Statuses[slot.Slot-1] = slotStatus(slot)
+		}
+	}
+	for _, status := range slots.Statuses {
+		switch status {
+		case SlotWorking:
+			slots.Working++
+		case SlotWaiting:
+			slots.Waiting++
+		case SlotFree:
+			slots.Free++
+		}
+	}
+	return slots
+}
+
+func slotStatus(slot store.SlotState) SlotStatus {
+	switch {
+	case !slot.Busy:
+		return SlotFree
+	case slot.PausedBy != "" || slot.Stage == store.StageWaitingMerge:
+		return SlotWaiting
+	default:
+		return SlotWorking
+	}
+}
+
+func pausedProviders(providers []store.ProviderAvailability) []Pause {
+	var pauses []Pause
+	for _, p := range providers {
+		if p.Status == store.ProviderPaused || p.Status == store.ProviderProbing {
+			pauses = append(pauses, Pause{Provider: p.Provider, Groups: slices.Clone(p.Groups), NextAttempt: cloneValue(p.NextAttempt)})
+		}
+	}
+	return pauses
+}
+
+func currentDay(day *store.DaySummary, state State, now time.Time) *store.DaySummary {
+	if day == nil {
+		return nil
+	}
+	today := now.Format(store.DayLayout)
+	if day.Day == today {
+		current := *day
+		current.CostUSD.Total = cloneValue(day.CostUSD.Total)
+		return &current
+	}
+	recorded, err := time.Parse(store.DayLayout, day.Day)
+	if err != nil || recorded.After(now) || state != StateActive && state != StateStopped {
+		return nil
+	}
+	return &store.DaySummary{Day: today}
+}
+
+func summarize(repositories []Repository) Summary {
+	sum := Summary{Repositories: len(repositories)}
+	for _, repo := range repositories {
+		if repo.State == StateActive {
+			sum.Active++
+			sum.BusySlots += repo.Slots.Busy()
+			sum.Capacity += repo.Slots.Capacity()
+		}
+		if repo.NeedsAttention {
+			sum.NeedsAttention++
+		}
+		sum.Cost.add(repo.Today)
+	}
+	return sum
+}
+
+func (c *CostSummary) add(day *store.DaySummary) {
+	if day == nil {
+		return
+	}
+	cost := day.CostUSD
+	if cost.Known() || cost.Eligible == 0 {
+		c.MeasuredRepositories++
+	}
+	c.Steps.Eligible += cost.Eligible
+	c.Steps.Measured += cost.Measured
+	if cost.Known() {
+		total := *cost.Total
+		if c.Steps.Known() {
+			total += *c.Steps.Total
+		}
+		c.Steps.Total = &total
+	}
+}
+
+func newestLimits(records map[string]*record, now time.Time) []store.ProviderLimits {
+	newest := map[string][]store.ProviderLimits{}
+	for _, name := range sortedKeys(records) {
+		for provider, reading := range limitsByProvider(records[name].limits, now) {
+			if current, seen := newest[provider]; !seen || observedAt(reading).After(observedAt(current)) {
+				newest[provider] = reading
+			}
+		}
+	}
+	limits := []store.ProviderLimits{}
+	for _, provider := range sortedKeys(newest) {
+		limits = append(limits, store.CloneProviderLimits(newest[provider])...)
+	}
+	return limits
+}
+
+func limitsByProvider(limits []store.ProviderLimits, now time.Time) map[string][]store.ProviderLimits {
+	readings := map[string][]store.ProviderLimits{}
+	for _, limit := range limits {
+		if !limit.ObservedAt.After(now) {
+			readings[limit.Provider] = append(readings[limit.Provider], limit)
+		}
+	}
+	return readings
+}
+
+func observedAt(reading []store.ProviderLimits) time.Time {
+	var newest time.Time
+	for _, limit := range reading {
+		if limit.ObservedAt.After(newest) {
+			newest = limit.ObservedAt
+		}
+	}
+	return newest
+}

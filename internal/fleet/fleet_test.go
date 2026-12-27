@@ -1,0 +1,243 @@
+package fleet
+
+import (
+	"reflect"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/store"
+)
+
+var now = time.Date(2026, 12, 27, 10, 0, 0, 0, time.UTC)
+
+const today = "2026-12-27"
+
+func ptr[T any](v T) *T { return &v }
+
+func runningState(repository string) store.FactoryState {
+	return store.FactoryState{
+		SchemaVersion: store.StateSchemaVersion,
+		Repository:    repository,
+		Folder:        "/work/" + repository,
+		HeartbeatAt:   now.Add(-5 * time.Second),
+		Status:        store.ProcessRunning,
+		Slots:         1,
+		SlotActivity:  []store.SlotState{{Slot: 1}},
+		Today:         &store.DaySummary{Day: today},
+	}
+}
+
+func build(t *testing.T, states ...store.FactoryState) *Snapshot {
+	t.Helper()
+	records := map[string]*record{}
+	for _, st := range states {
+		records[st.Repository] = &record{readable: true, state: st}
+	}
+	return buildSnapshot(records, now)
+}
+
+func only(t *testing.T, st store.FactoryState) Repository {
+	t.Helper()
+	return build(t, st).Repositories[0]
+}
+
+func TestFactoryStateRules(t *testing.T) {
+	cases := []struct {
+		name      string
+		status    store.ProcessStatus
+		heartbeat time.Time
+		want      State
+		attention bool
+	}{
+		{"fresh heartbeat", store.ProcessRunning, now, StateActive, false},
+		{"exactly at the timeout", store.ProcessRunning, now.Add(-SignalTimeout), StateActive, false},
+		{"crash", store.ProcessRunning, now.Add(-SignalTimeout - time.Nanosecond), StateNoSignal, true},
+		{"future heartbeat", store.ProcessRunning, now.Add(time.Nanosecond), StateNoSignal, true},
+		{"missing heartbeat", store.ProcessRunning, time.Time{}, StateNoSignal, true},
+		{"orderly stop", store.ProcessStopped, now.Add(-72 * time.Hour), StateStopped, false},
+		{"unknown status", "resting", now, StateUnknown, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := runningState("o/r")
+			st.Status, st.HeartbeatAt = tc.status, tc.heartbeat
+			repo := only(t, st)
+			if repo.State != tc.want || repo.NeedsAttention != tc.attention || !repo.HeartbeatAt.Equal(tc.heartbeat) {
+				t.Errorf("repository = %+v, want %s with attention %v", repo, tc.want, tc.attention)
+			}
+		})
+	}
+}
+
+func TestReleasedPRsAreNotSlots(t *testing.T) {
+	st := runningState("o/r")
+	st.Slots = 4
+	st.SlotActivity = []store.SlotState{
+		{Slot: 1, Busy: true, Stage: store.StageCoding},
+		{Slot: 2, Busy: true, Stage: store.StageReviewing},
+		{Slot: 3, Busy: true, Stage: store.StageFixing},
+		{Slot: 4},
+	}
+	st.Waiting = []store.WaitingPR{{IssueNumber: 1}, {IssueNumber: 2}}
+	repo := only(t, st)
+	want := Slots{Statuses: []SlotStatus{SlotWorking, SlotWorking, SlotWorking, SlotFree}, Working: 3, Free: 1}
+	if !reflect.DeepEqual(repo.Slots, want) || repo.WaitingPRs != 2 || !repo.NeedsAttention {
+		t.Errorf("repository = %+v", repo)
+	}
+}
+
+func TestSlotStatuses(t *testing.T) {
+	st := runningState("o/r")
+	st.Slots = 5
+	st.SlotActivity = []store.SlotState{
+		{Slot: 0, Busy: true, Stage: store.StageArchiving},
+		{Slot: 1, Busy: true, Stage: store.StageCoding, PausedBy: "claude"},
+		{Slot: 2, Busy: true, Stage: store.StageWaitingMerge},
+		{Slot: 4, Busy: true, Stage: store.StageCoding},
+		{Slot: 5},
+		{Slot: 6, Busy: true, Stage: store.StageCoding},
+	}
+	got := only(t, st).Slots
+	want := Slots{Statuses: []SlotStatus{SlotWaiting, SlotWaiting, SlotFree, SlotWorking, SlotFree}, Working: 1, Waiting: 2, Free: 2}
+	if !reflect.DeepEqual(got, want) || got.Busy() != 3 || got.Capacity() != 5 {
+		t.Errorf("slots = %+v, want %+v", got, want)
+	}
+	for _, configured := range []int{-1, 1 << 30} {
+		st.Slots = configured
+		if capacity := only(t, st).Slots.Capacity(); capacity < 0 || capacity > 64 {
+			t.Errorf("capacity for %d slots = %d", configured, capacity)
+		}
+	}
+}
+
+func TestProviderPauses(t *testing.T) {
+	next := now.Add(time.Hour)
+	st := runningState("o/r")
+	st.Providers = []store.ProviderAvailability{
+		{Provider: "antigravity", Status: store.ProviderPaused, Groups: []string{"gemini"}, NextAttempt: &next},
+		{Provider: "claude", Status: store.ProviderAvailable},
+		{Provider: "codex", Status: store.ProviderProbing},
+	}
+	repo := only(t, st)
+	want := []Pause{{Provider: "antigravity", Groups: []string{"gemini"}, NextAttempt: &next}, {Provider: "codex"}}
+	if !reflect.DeepEqual(repo.Pauses, want) || !repo.NeedsAttention {
+		t.Errorf("pauses = %+v, attention %v", repo.Pauses, repo.NeedsAttention)
+	}
+	st.Status = store.ProcessStopped
+	if repo = only(t, st); len(repo.Pauses) != 0 || repo.NeedsAttention {
+		t.Errorf("stopped factory still reports a pause: %+v", repo)
+	}
+}
+
+func TestDaySummary(t *testing.T) {
+	recorded := func(day string) *store.DaySummary {
+		return &store.DaySummary{Day: day, Runs: store.RunCounts{Total: 3, Succeeded: 3}, CostUSD: store.Metric[float64]{Total: ptr(2.5), Measured: 1, Eligible: 2}}
+	}
+	empty := &store.DaySummary{Day: today}
+	stale := now.Add(-time.Hour)
+	cases := []struct {
+		name      string
+		status    store.ProcessStatus
+		heartbeat time.Time
+		day       *store.DaySummary
+		want      *store.DaySummary
+	}{
+		{"current day", store.ProcessRunning, now, recorded(today), recorded(today)},
+		{"current day after a crash", store.ProcessRunning, stale, recorded(today), recorded(today)},
+		{"stopped yesterday", store.ProcessStopped, stale, recorded("2026-12-26"), empty},
+		{"active before its first heartbeat of the day", store.ProcessRunning, now, recorded("2026-12-26"), empty},
+		{"crashed yesterday", store.ProcessRunning, stale, recorded("2026-12-26"), nil},
+		{"future day", store.ProcessStopped, stale, recorded("2026-12-28"), nil},
+		{"invalid day", store.ProcessStopped, stale, recorded("yesterday"), nil},
+		{"older factory version", store.ProcessRunning, now, nil, nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := runningState("o/r")
+			st.Status, st.HeartbeatAt, st.Today = tc.status, tc.heartbeat, tc.day
+			if got := only(t, st).Today; !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("today = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestSummaryAndOrder(t *testing.T) {
+	cost := func(total *float64, measured, eligible int) *store.DaySummary {
+		return &store.DaySummary{Day: today, CostUSD: store.Metric[float64]{Total: total, Measured: measured, Eligible: eligible}}
+	}
+	working := runningState("b/working")
+	working.Slots = 3
+	working.SlotActivity = []store.SlotState{{Slot: 1, Busy: true, Stage: store.StageCoding}, {Slot: 2, Busy: true, Stage: store.StageWaitingMerge}, {Slot: 3}}
+	working.Today = cost(ptr(1.5), 1, 2)
+	unmeasured := runningState("d/unmeasured")
+	unmeasured.Today = cost(nil, 0, 4)
+	crashed := runningState("c/crashed")
+	crashed.HeartbeatAt = now.Add(-time.Hour)
+	crashed.Slots, crashed.SlotActivity = 2, []store.SlotState{{Slot: 1, Busy: true, Stage: store.StageCoding}, {Slot: 2}}
+	crashed.Today = cost(ptr(0.5), 1, 1)
+	stopped := runningState("a/stopped")
+	stopped.Status = store.ProcessStopped
+	older := runningState("e/older")
+	older.Today = nil
+
+	snap := build(t, unmeasured, stopped, crashed, older, working)
+	var names []string
+	for _, repo := range snap.Repositories {
+		names = append(names, repo.Name)
+	}
+	if want := []string{"b/working", "c/crashed", "d/unmeasured", "e/older", "a/stopped"}; !reflect.DeepEqual(names, want) {
+		t.Errorf("order = %v, want %v", names, want)
+	}
+	want := Summary{
+		Repositories: 5, Active: 3, BusySlots: 2, Capacity: 5, NeedsAttention: 2,
+		Cost: CostSummary{Steps: store.Metric[float64]{Total: ptr(2.0), Measured: 2, Eligible: 7}, MeasuredRepositories: 3},
+	}
+	if !reflect.DeepEqual(snap.Summary, want) {
+		t.Errorf("summary = %+v, want %+v", snap.Summary, want)
+	}
+	if snap.Day != today || !snap.GeneratedAt.Equal(now) {
+		t.Errorf("snapshot of %s at %v", snap.Day, snap.GeneratedAt)
+	}
+	if total := build(t, unmeasured).Summary.Cost.Steps.Total; total != nil {
+		t.Errorf("unreported cost = %v, want unknown", *total)
+	}
+}
+
+func TestNewestLimitsPerProvider(t *testing.T) {
+	limit := func(provider, group string, age time.Duration, used float64) store.ProviderLimits {
+		return store.ProviderLimits{Provider: provider, Group: group, ObservedAt: now.Add(-age), Windows: []store.LimitWindow{{Kind: store.LimitWindow5h, UsedPercent: &used}}}
+	}
+	records := map[string]*record{
+		"a/one": {readable: true, state: runningState("a/one"), limits: []store.ProviderLimits{
+			limit("antigravity", "old", time.Hour, 10), limit("claude", "", time.Minute, 20), limit("codex", "", -time.Minute, 90),
+		}},
+		"b/two": {readable: true, state: runningState("b/two"), limits: []store.ProviderLimits{
+			limit("antigravity", "gemini", time.Minute, 30), limit("claude", "", time.Hour, 40), limit("codex", "", time.Hour, 50),
+		}},
+	}
+	snap := buildSnapshot(records, now)
+	want := []store.ProviderLimits{limit("antigravity", "gemini", time.Minute, 30), limit("claude", "", time.Minute, 20), limit("codex", "", time.Hour, 50)}
+	if !reflect.DeepEqual(snap.Limits, want) {
+		t.Errorf("limits = %+v, want %+v", snap.Limits, want)
+	}
+}
+
+func TestSnapshotsShareNoMemory(t *testing.T) {
+	next := now.Add(time.Hour)
+	st := runningState("o/r")
+	st.Today.CostUSD = store.Metric[float64]{Total: ptr(1.0), Measured: 1, Eligible: 1}
+	st.Providers = []store.ProviderAvailability{{Provider: "claude", Status: store.ProviderPaused, Groups: []string{"g"}, NextAttempt: &next}}
+	records := map[string]*record{"o/r": {readable: true, state: st, limits: []store.ProviderLimits{
+		{Provider: "claude", ObservedAt: now, Windows: []store.LimitWindow{{Kind: store.LimitWindow5h, UsedPercent: ptr(1.0)}}},
+	}}}
+	first, second := buildSnapshot(records, now), buildSnapshot(records, now)
+	repo := &first.Repositories[0]
+	*repo.Today.CostUSD.Total, *repo.Pauses[0].NextAttempt = 9, now
+	repo.Pauses[0].Groups[0], repo.Slots.Statuses[0] = "changed", SlotWaiting
+	*first.Limits[0].Windows[0].UsedPercent = 99
+	*first.Summary.Cost.Steps.Total = 9
+	if third := buildSnapshot(records, now); !reflect.DeepEqual(second, third) {
+		t.Errorf("changing one snapshot changed another:\n%+v\n%+v", second, third)
+	}
+}
