@@ -195,7 +195,7 @@ func TestServeStopsWithASilentClient(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	s := newTestServer(t, snapshot())
-	s.stopWithin = 50 * time.Millisecond
+	s.timeouts.stop = 50 * time.Millisecond
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx, listener) }()
 
@@ -215,6 +215,41 @@ func TestServeStopsWithASilentClient(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("a silent client keeps the server open")
+	}
+}
+
+func TestServeDropsClientsThatStall(t *testing.T) {
+	testnet.RequireLoopback(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newTestServer(t, snapshot(activeRepository("o/r")))
+	s.timeouts.read, s.timeouts.idle = 200*time.Millisecond, 200*time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Serve(ctx, listener) }()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	for name, header := range map[string]string{"idle connection": "", "missing body": "Content-Length: 10\r\n"} {
+		conn, err := net.Dial("tcp", listener.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, "GET / HTTP/1.1\r\nHost: hub\r\n"+header+"\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		if answer, err := io.ReadAll(conn); err != nil || !strings.HasPrefix(string(answer), "HTTP/1.1 200 OK") {
+			t.Errorf("%s: %.80q, %v, want an answer and a closed connection", name, answer, err)
+		}
+		_ = conn.Close()
 	}
 }
 

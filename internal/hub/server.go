@@ -18,20 +18,25 @@ import (
 )
 
 const (
-	OverviewPath      = "/api/overview"
-	RefreshInterval   = 5 * time.Second
-	readHeaderTimeout = 10 * time.Second
-	writeTimeout      = 2 * time.Minute
-	shutdownTimeout   = 5 * time.Second
-	jsonContent       = "application/json; charset=utf-8"
-	htmlContent       = "text/html; charset=utf-8"
+	OverviewPath    = "/api/overview"
+	RefreshInterval = 5 * time.Second
+	jsonContent     = "application/json; charset=utf-8"
+	htmlContent     = "text/html; charset=utf-8"
 )
+
+type timeouts struct {
+	read  time.Duration
+	write time.Duration
+	idle  time.Duration
+	stop  time.Duration
+}
+
+var defaultTimeouts = timeouts{read: 10 * time.Second, write: 2 * time.Minute, idle: time.Minute, stop: 5 * time.Second}
 
 type Server struct {
 	warn       func(error)
-	sendWithin time.Duration
 	instanceID string
-	stopWithin time.Duration
+	timeouts   timeouts
 	factories  *factoryClient
 
 	mu      sync.Mutex
@@ -46,7 +51,7 @@ type overviewState struct {
 }
 
 func NewServer(warn func(error)) *Server {
-	return &Server{warn: warn, instanceID: panel.NewInstanceID(), sendWithin: writeTimeout, stopWithin: shutdownTimeout, factories: newFactoryClient()}
+	return &Server{warn: warn, instanceID: panel.NewInstanceID(), timeouts: defaultTimeouts, factories: newFactoryClient()}
 }
 
 func (s *Server) Publish(snap *fleet.Snapshot) {
@@ -120,7 +125,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 	defer s.factories.close()
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: readHeaderTimeout, WriteTimeout: s.sendWithin, DisableGeneralOptionsHandler: true}
+	srv := &http.Server{
+		Handler:                      s,
+		ReadTimeout:                  s.timeouts.read,
+		WriteTimeout:                 s.timeouts.write,
+		IdleTimeout:                  s.timeouts.idle,
+		DisableGeneralOptionsHandler: true,
+	}
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(listener) }()
 	select {
@@ -128,7 +139,7 @@ func (s *Server) Serve(ctx context.Context, listener net.Listener) error {
 		return fmt.Errorf("serve overview: %w", err)
 	case <-ctx.Done():
 	}
-	stopCtx, cancel := context.WithTimeout(context.Background(), s.stopWithin)
+	stopCtx, cancel := context.WithTimeout(context.Background(), s.timeouts.stop)
 	defer cancel()
 	err := srv.Shutdown(stopCtx)
 	if errors.Is(err, context.DeadlineExceeded) {

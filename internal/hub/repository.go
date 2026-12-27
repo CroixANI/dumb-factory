@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -34,19 +33,13 @@ var pageRepository = regexp.MustCompile(`<body [^>]*\bdata-repository="([^"]*)"`
 type factoryClient struct {
 	http       *http.Client
 	timeout    time.Duration
-	interfaces func() ([]networkInterface, error)
-}
-
-type networkInterface struct {
-	name  string
-	index int
-	addrs []net.Addr
+	localAddrs func() ([]net.Addr, error)
 }
 
 func newFactoryClient() *factoryClient {
 	return &factoryClient{
 		timeout:    factoryTimeout,
-		interfaces: localInterfaces,
+		localAddrs: net.InterfaceAddrs,
 		http: &http.Client{
 			Transport: &http.Transport{
 				DialContext:        (&net.Dialer{Timeout: factoryTimeout}).DialContext,
@@ -191,10 +184,13 @@ func (c *factoryClient) dialAddress(recorded string) (netip.AddrPort, error) {
 		return netip.AddrPort{}, errors.New("dashboard address has no port")
 	}
 	ip := address.Addr().Unmap()
+	if ip.Zone() != "" || ip.Is6() && ip.IsLinkLocalUnicast() {
+		return netip.AddrPort{}, fmt.Errorf("dashboard address %s belongs to one link", ip)
+	}
 	switch {
 	case ip == netip.IPv4Unspecified():
 		ip = netip.AddrFrom4([4]byte{127, 0, 0, 1})
-	case ip.WithZone("") == netip.IPv6Unspecified():
+	case ip == netip.IPv6Unspecified():
 		ip = netip.IPv6Loopback()
 	}
 	if !c.isLocal(ip) {
@@ -207,33 +203,9 @@ func (c *factoryClient) isLocal(ip netip.Addr) bool {
 	if ip.IsLoopback() {
 		return true
 	}
-	if ip.IsLinkLocalUnicast() && ip.Is6() && ip.Zone() == "" {
-		return false
-	}
-	interfaces, err := c.interfaces()
-	return err == nil && slices.ContainsFunc(interfaces, func(network networkInterface) bool { return network.owns(ip) })
-}
-
-func (n networkInterface) owns(ip netip.Addr) bool {
-	if zone := ip.Zone(); zone != "" && zone != n.name && zone != strconv.Itoa(n.index) {
-		return false
-	}
-	return slices.ContainsFunc(n.addrs, func(addr net.Addr) bool {
+	addrs, err := c.localAddrs()
+	return err == nil && slices.ContainsFunc(addrs, func(addr net.Addr) bool {
 		prefix, err := netip.ParsePrefix(addr.String())
-		return err == nil && prefix.Addr().Unmap() == ip.WithZone("")
+		return err == nil && prefix.Addr().Unmap() == ip
 	})
-}
-
-func localInterfaces() ([]networkInterface, error) {
-	found, err := net.Interfaces()
-	if err != nil {
-		return nil, err
-	}
-	var interfaces []networkInterface
-	for _, network := range found {
-		if addrs, err := network.Addrs(); err == nil {
-			interfaces = append(interfaces, networkInterface{name: network.Name, index: network.Index, addrs: addrs})
-		}
-	}
-	return interfaces, nil
 }

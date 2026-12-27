@@ -9,11 +9,9 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -258,27 +256,19 @@ func TestNothingOfTheClientOrTheFactoryIsForwarded(t *testing.T) {
 
 func TestDialAddressIsALocalLiteralAddress(t *testing.T) {
 	client := newFactoryClient()
-	client.interfaces = func() ([]networkInterface, error) {
-		return []networkInterface{
-			{name: "eth0", index: 2, addrs: []net.Addr{
-				&net.IPNet{IP: net.IPv4(192, 168, 1, 5), Mask: net.CIDRMask(24, 32)},
-				&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)},
-				&net.IPNet{IP: net.ParseIP("fd00::1"), Mask: net.CIDRMask(64, 128)},
-			}},
-			{name: "eth1", index: 3, addrs: []net.Addr{
-				&net.IPNet{IP: net.ParseIP("fe80::2"), Mask: net.CIDRMask(64, 128)},
-			}},
+	client.localAddrs = func() ([]net.Addr, error) {
+		return []net.Addr{
+			&net.IPNet{IP: net.IPv4(192, 168, 1, 5), Mask: net.CIDRMask(24, 32)},
+			&net.IPNet{IP: net.ParseIP("fe80::1"), Mask: net.CIDRMask(64, 128)},
+			&net.IPNet{IP: net.ParseIP("fd00::1"), Mask: net.CIDRMask(64, 128)},
 		}, nil
 	}
 	for recorded, want := range map[string]string{
 		"127.0.0.1:8080":          "127.0.0.1:8080",
 		"192.168.1.5:80":          "192.168.1.5:80",
 		"[::1]:8080":              "[::1]:8080",
-		"[fe80::1%eth0]:8080":     "[fe80::1%eth0]:8080",
+		"[fe80::1%eth0]:8080":     "",
 		"[::ffff:192.168.1.5]:80": "192.168.1.5:80",
-		"[fe80::1%2]:8080":        "[fe80::1%2]:8080",
-		"[fe80::1%eth1]:8080":     "",
-		"[fe80::1%3]:8080":        "",
 		"[fe80::1]:8080":          "",
 		"[fd00::1]:8080":          "[fd00::1]:8080",
 		"192.168.1.6:80":          "",
@@ -287,7 +277,7 @@ func TestDialAddressIsALocalLiteralAddress(t *testing.T) {
 		"[2001:db8::1]:80":        "",
 		"0.0.0.0:8080":            "127.0.0.1:8080",
 		"[::]:8080":               "[::1]:8080",
-		"[::%eth0]:8080":          "[::1]:8080",
+		"[::%eth0]:8080":          "",
 		"[::ffff:0.0.0.0]:8080":   "127.0.0.1:8080",
 		"[::ffff:127.0.0.1]:8080": "127.0.0.1:8080",
 		"":                        "",
@@ -305,7 +295,7 @@ func TestDialAddressIsALocalLiteralAddress(t *testing.T) {
 			t.Errorf("dialAddress(%q) = %s, %v, want %q", recorded, got, err, want)
 		}
 	}
-	client.interfaces = func() ([]networkInterface, error) { return nil, errors.New("no interfaces") }
+	client.localAddrs = func() ([]net.Addr, error) { return nil, errors.New("no interfaces") }
 	if address, err := client.dialAddress("192.168.1.5:80"); err == nil {
 		t.Errorf("without interface addresses the hub dials %s", address)
 	}
@@ -384,16 +374,6 @@ func TestOnlyListedRepositoriesAreServed(t *testing.T) {
 	}
 }
 
-func TestMachineAddressesAreLocal(t *testing.T) {
-	testnet.RequireLoopback(t)
-	interfaces, err := localInterfaces()
-	if err != nil || !slices.ContainsFunc(interfaces, func(network networkInterface) bool {
-		return network.owns(netip.AddrFrom4([4]byte{127, 0, 0, 1}))
-	}) {
-		t.Errorf("interfaces = %+v, %v, want one with 127.0.0.1", interfaces, err)
-	}
-}
-
 func TestClientThatStopsReadingIsDropped(t *testing.T) {
 	testnet.RequireLoopback(t)
 	const size = 48 << 20
@@ -402,7 +382,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := newTestServer(t, snapshot(fleet.Repository{Name: "o/r", State: fleet.StateStopped, ReportPath: writeReport(t, strings.Repeat("a", size))}))
-	s.sendWithin = time.Second
+	s.timeouts.write = time.Second
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.Serve(ctx, listener) }()
@@ -419,7 +399,7 @@ func TestClientThatStopsReadingIsDropped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = response.Body.Close() }()
-	time.Sleep(s.sendWithin + 200*time.Millisecond)
+	time.Sleep(s.timeouts.write + 200*time.Millisecond)
 	if n, err := io.Copy(io.Discard, response.Body); err == nil || n >= size {
 		t.Errorf("a client that stopped reading still received %d bytes, %v", n, err)
 	}
