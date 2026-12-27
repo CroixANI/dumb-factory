@@ -17,5 +17,5 @@ Start after `dashboard-sections` is merged. Each task is one pull request with i
 
 ## 4. Integration
 
-- [ ] 4.1 Blocked by 3.2. Add an end-to-end test with two factories and one hub: start, crash, stop and hub restart. Update the package table and diagram in `docs/architecture.md` and check that all five release targets build.
+- [x] 4.1 Blocked by 3.2. Add an end-to-end test with two factories and one hub: start, crash, stop and hub restart. Update the package table and diagram in `docs/architecture.md` and check that all five release targets build.
 - [ ] 4.2 Blocked by 4.1. Maintainer acceptance, not for an agent: check the overview and a repository dashboard in both themes, at 360 pixels, on a wide screen and from a phone over a private network.

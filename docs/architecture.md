@@ -35,6 +35,7 @@ flowchart LR
     Delivery --> Store["Telemetry writer"]
     Release --> Store
     Store --> History["Run history and dashboard"]
+    History -->|"Read only"| Hub["Separate hub process for all factories"]
     Human["Human or external merge process"] --> GH
     GH --> Actions["Target repository release workflow, if configured"]
 ```
@@ -372,6 +373,14 @@ flowchart TD
     Main --> Release["Release reconciler"]
     Main --> Dashboard["Dashboard"]
     Main --> Config["Config"]
+    Main --> Hub["Hub"]
+    Main --> Fleet["Fleet model"]
+    Hub --> Fleet
+    Hub --> Panel["Shared page parts"]
+    Hub --> Store["Store"]
+    Fleet --> Store
+    Dashboard --> Panel
+    Panel --> Store
     Factory --> Scheduling["Selection rules"]
     Factory --> GitHub["GitHub"]
     Release --> Delivery
@@ -380,14 +389,14 @@ flowchart TD
     Delivery --> Runner["Runner"]
     Delivery --> Host["Host commands"]
     Runner --> Host
-    Dashboard --> Store["Store"]
+    Dashboard --> Store
     Delivery --> Store
     Store --> Runner
     Store --> AtomicFile["Atomic file writes"]
     Config --> AtomicFile
 ```
 
-The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts the fleet reader instead and passes each snapshot to every configured output through one [small interface](../hub_cli.go). See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
+The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts the fleet reader instead and passes each snapshot to every configured output through one [small interface](../hub_cli.go). The [end-to-end test](../hub_e2e_test.go) covers two factories and one hub through a crash, a stop and a hub restart. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
 
 The following tests check direct production imports across all platforms. They skip `_test.go` files and allow transitive dependencies. For example, the dashboard can read store snapshots even though store uses runner types.
 
