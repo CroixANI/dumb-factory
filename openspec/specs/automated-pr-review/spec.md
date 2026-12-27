@@ -35,13 +35,18 @@ The system SHALL execute PR code reviews via a `Reviewer` interface supporting r
 
 #### Scenario: Claude (`claude`) read-only review invocation
 - **WHEN** headless reviewer provider is `claude`
-- **THEN** the reviewer runs `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50` (adding `--model` and `--effort` when configured) with the review prompt on stdin. The review instructions require read-only inspection
+- **THEN** the reviewer runs `claude -p --output-format stream-json --verbose --json-schema <schema> --allowedTools "Read,Glob,Grep,Bash(git diff *),Bash(git log *),Bash(git status *),Bash(git show *)" --max-turns 50 --settings '{"crossSessionInbound":"refuse"}'` (adding `--model` and `--effort` when configured) with the review prompt on stdin. The review instructions require read-only inspection
 
 #### Scenario: Claude and Antigravity streamed verdicts
 - **WHEN** the headless reviewer emits stream events
-- **THEN** Claude supplies one `type=result` envelope and Antigravity supplies one terminal `event=result` with a successful nested `result` and no denied actions. Intermediate events provide progress
-- **AND** missing, duplicate or invalid results fail the review. The host reads token usage, turn count and cost from these results when reported and leaves missing metrics unknown
+- **THEN** Claude supplies its last `type=result` envelope and Antigravity supplies one terminal `event=result` with a successful nested `result` and no denied actions. Intermediate events provide progress
+- **AND** missing or invalid results, and repeated results other than Claude follow-up turns, fail the review. The host reads token usage, turn count and cost from these results when reported and leaves missing metrics unknown
 - **AND** a legacy single JSON payload without stream events may be parsed for Claude or for an inline Antigravity invocation
+
+#### Scenario: Claude verdicts disagree across follow-up turns
+- **WHEN** Claude returns a verdict and a follow-up turn of the same session returns a different one
+- **THEN** the last verdict decides the round in either direction, after the same validation as a single verdict
+- **AND** an error in any turn, an unfinished turn or a missing or invalid verdict in the follow-up fails the review even if another verdict was valid
 
 #### Scenario: Structured review output parsing and transcript logging
 - **WHEN** a headless reviewer harness exits

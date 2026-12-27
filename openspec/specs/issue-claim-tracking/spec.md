@@ -104,6 +104,12 @@ The host SHALL monitor open factory PRs during merge waiting and resume monitori
 - **THEN** the host reports the cause and attempts to add `automation-stopped` without assigning a risk label
 - **AND** both active monitors and idle reconciliation respect either `automation-stopped` or `needs-human-review` without removing either label
 
+#### Scenario: Escalation names the cause
+- **WHEN** a conflict repair stops
+- **THEN** the host SHALL report an outside change only for a changed PR, remote branch or checkout that the repair did not cause
+- **AND** it SHALL report rejected coder edits, a local checkout that was not ready, a changed local merge state, a resolution that failed verification, an unsupported conflict and diverged local and PR branches as separate causes
+- **AND** a stored review escalation SHALL carry the same reason and require a human handoff for each of these causes
+
 ### Requirement: Verify candidates before dispatch
 The coordinator SHALL verify that each selected issue is open before dispatch. After a worker observes a merge, the same process SHALL require a new reopen event before dispatching that issue again.
 
