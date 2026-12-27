@@ -90,7 +90,7 @@ Track a documentation task in each integration's OpenSpec `tasks.md` and carry i
 
 ### 0.0.11 — Graceful shutdown and local hub
 
-[Stop the factory safely](../openspec/changes/graceful-agent-shutdown/proposal.md) on the first interrupt. Stop dispatch, retries and merge waits immediately. Give active agents in every slot unlimited time to finish, validate their results and preserve pending work for recovery before cleanup. Show which slots are still running. A second interrupt forces cancellation.
+[Stop the factory safely](../openspec/changes/graceful-agent-shutdown/proposal.md) on the first interrupt. Stop dispatch, retries and merge waits immediately. Let active agents in every slot finish within their usual time limits and deliver their results to GitHub. Finished code becomes a Draft PR that `dumb-factory resume` can continue. Show which slots are still running. A second interrupt forces cancellation.
 
 The [local hub](../openspec/changes/archive/2026-12-27-fleet-hub/proposal.md) is ready and ships with this release. `dumb-factory hub --ui <host:port>` shows every factory of one user on one machine and opens each repository dashboard through the same address.
 
@@ -170,6 +170,11 @@ R24, R25 and R27 are deferred. Review the evidence in each brief before proposin
 | [R28. Declarative blueprints](../openspec/changes/declarative-blueprints/proposal.md) | Verify stable built-in workflows and step contracts. See the existing 0.1.0 entry. |
 
 ## Ideas for Future Releases
+
+### Recovery after an interrupted run
+
+- Continue Drafts left by a shutdown automatically after a restart.
+- Record unfinished work after a crash or a forced stop and add commands to acknowledge or requeue it. See [Deferred work](../openspec/changes/graceful-agent-shutdown/design.md#deferred-work). Decide on both after 0.0.11 is published.
 
 ### Release progress on the statistics dashboard
 

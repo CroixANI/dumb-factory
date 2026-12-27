@@ -2,14 +2,16 @@
 
 ## Why
 
-Stopping the factory can kill agents in every slot and discard results during cleanup. Operators need to stop accepting work immediately while letting paid turns finish safely.
+The first Ctrl+C stops every agent at once. Paid turns are lost, and nothing on GitHub shows that the work was started. Operators need to stop accepting work immediately while running agents finish and deliver what they produced.
 
 ## What Changes
 
-- **BREAKING** The first interrupt or termination request waits without a deadline for active agent turns. A second request forces cancellation.
-- Stop scheduling, retries and merge waits immediately. Validate and preserve completed work before releasing slots or removing worktrees.
-- Allow operators to acknowledge manual custody of unpublished non-review work by pending ID, including before a PR exists or when a crash left no checkpoint.
-- Report draining progress and keep unfinished delivery for explicit recovery after restart. Startup never continues or publishes it.
+- **BREAKING** The first interrupt or termination request no longer stops running agent turns. The factory waits for them, within their usual time limits. A second request forces cancellation.
+- Stop scheduling, retries and waits for merge or quota immediately. Start no new agent turn.
+- Deliver the result of a finished turn before exit. Finished code becomes a Draft pull request, a finished review becomes its comment, and a finished fix is pushed.
+- Save a review record with an unreviewed Draft, so that `dumb-factory resume --pr <number>` can start its review.
+- Run agents outside the terminal's foreground process group, so that Ctrl+C reaches only the factory.
+- Show a stopping factory in logs, on the dashboard and in the hub.
 
 ## Capabilities
 
@@ -17,11 +19,13 @@ Stopping the factory can kill agents in every slot and discard results during cl
 
 ### Modified Capabilities
 
-- `worker-pool` replaces shared worker cancellation with coordinated shutdown across all agent transports.
-- `runtime-workspace` protects unresolved checkouts across shutdown and restart.
-- `pr-review-resume` defines interrupted standalone outcomes and explicit recovery.
-- `run-telemetry-store` distinguishes a drained run from a crash.
+- `worker-pool` replaces immediate cancellation with a two-step shutdown.
+- `pr-review-resume` accepts a Draft whose review has not started because of a shutdown.
+- `run-telemetry-store` publishes a draining process status.
+- `progress-dashboard` and `fleet-hub` show a stopping factory.
 
 ## Impact
 
-Release 0.0.11 affects the CLI, resume, scheduler, delivery, runners, workspace cleanup and telemetry. Supervisors must allow enough time and signal the factory first.
+Release 0.0.11 affects the CLI, resume, scheduler, delivery, runners, telemetry, the dashboard and the hub. CI gains a shutdown check on macOS and Windows. A service manager must signal only the factory process first and allow enough time for a turn to finish.
+
+Recovery commands and automatic continuation after restart are deferred. See "Deferred work" in `design.md`.

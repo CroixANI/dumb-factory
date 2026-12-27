@@ -1,23 +1,19 @@
 # Tasks
 
-Every implementation PR requires unit tests and the AGENTS.md checks. Run `gofmt -l .`, `golangci-lint run ./...` (2.16.0), `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`.
+Every task is one pull request with unit tests, its documentation and the AGENTS.md checks: `gofmt -l .`, `golangci-lint run ./...` (2.16.0), `go vet ./...`, `go test -run '^TestSource(Comments|Assets)' .`, `go test -race ./...` and `CGO_ENABLED=0 go build ./...`. Until 3.1 the first signal keeps cancelling execution in production.
 
-## 1. Admission and execution
+## 1. Foundation
 
-- [ ] 1.1 Add the two-phase controller and test concurrent admission, repeated signals and forced cancellation with deterministic barriers, including timeout versus drain.
-- [ ] 1.2 Gate headless starts and ACP turns, including session reuse. Test long turns, handshake cancellation and submission consumption with internal/testcmd. Blocked by 1.1.
-- [ ] 1.3 Isolate CLI, ACP and execution, verification and preservation host processes including Git and gh and verify first and second interrupts on Linux, macOS and Windows. Return a typed result for confirmed or uncertain writer termination without persisting it. Test an escaped Unix descendant in a separate session and both results. Test Windows job containment, surviving grandchildren and containment failure. Signal the whole foreground group during host commit. Blocked by 1.2.
+- [ ] 1.1 Add the shutdown controller with scheduling and execution contexts, turn admission and the typed stopped-by-shutdown result. Gate every headless run and ACP prompt, including retries and calls outside `providerGate.invoke`. End merge, quota and retry waits when scheduling stops. Test concurrent admission with deterministic barriers, a refused turn without provider failure, cooldown or spent budget, repeated signals and forced cancellation.
+- [ ] 1.2 Start agents and the host commands of delivery in their own process group and terminate the whole group or job on forced cancellation. Test on Linux, macOS and Windows that an interrupt to the factory's foreground group does not reach an agent and that cancellation ends a grandchild. Extend the macOS and Windows CI job to run these tests.
 
-## 2. Durable handoff
+## 2. Delivery
 
-- [ ] 2.1 Store pending results atomically with writer state, optional attempt and target, checkout identity and stable IDs. Protect unpublished refs and dirty worktrees through cleanup. Test record reuse, disk failures, abort during persistence and retained paths without startup scanning or recovery commands. Blocked by 1.1.
-- [ ] 2.2 Rebuild claims before assignment without continuing pending work. Persist uncertain termination from 1.3 through the store from 2.1. Scan for missing checkpoints before pruning and quarantine them. Implement recover --confirm-stopped, --requeue and --ack and test duplicate, stale and crash-interrupted acknowledgements. Test stale revisions, changed approvals, first and second signals during writes, explicit resume exit codes, uncertain writes and duplicate prevention. Test stable IDs across restarts, quarantine clearance with known and unknown attempts, live writers, and replaced, moved and missing paths. Test identified and unidentified targets, conflicting targets, review leftovers and startup exit 1 with lock release. Blocked by 1.3 and 2.1.
-- [ ] 2.3 Preserve implementation and archive results before publication. Test commit and push from the checkout followed by acknowledgement, moved and missing workspaces, durable holds, explicit requeue, host-managed edits, agent-created PRs and manual handoff without a PR through restart and slot release. Blocked by 1.2 and 2.2.
-- [ ] 2.4 Preserve review, fix and resume results before follow-up actions. Test verdicts, commits and interrupted submissions. Blocked by 1.2 and 2.2.
-- [ ] 2.5 Preserve CI and conflict repairs. Test retry accounting and cancellation before push. Blocked by 1.2 and 2.2.
+- [ ] 2.1 Blocked by 1.1. Publish a finished implementation during a drain as a Draft, or as a normal PR without a reviewer, and save the round 1 review record. Accept that Draft in resume. Test the resume decision and an offline CLI run from the Draft to verified Ready, a record that cannot be saved, a failed push, a conflict with `main` and retained edits.
+- [ ] 2.2 Blocked by 2.1. Deliver a finished review or fix during a drain and stop before the next turn. Test a request for changes, an approval with and without a new conflict, a fix push, a lost comment response and resume from each state without a repeated comment, fix or push.
+- [ ] 2.3 Blocked by 2.2. Deliver finished conflict repairs, CI repairs and archives during a drain. Save a review record when a review must follow. Test that a refused repair spends no attempt, that a repaired Draft can be resumed and that the next start finds the archive PR without creating another.
 
 ## 3. Integration
 
-- [ ] 3.1 Wire signals into continuous, once and resume entry points. Stop dispatch, watchers, quota waits and idle actions. Test mixed slots, reverse completion order and exit 0 when the first signal cancels continuous or once discovery with no work. Test exit 1 for an earlier discovery failure or a second signal. Verify that restart never continues pending work. Blocked by 1.3 and 2.3–2.5.
-- [ ] 3.2 Report draining slots and final outcomes in logs and the dashboard. Test continuous and interrupted once reports and exit codes, writer flush, exit codes and lock lifetime. Blocked by 3.1.
-- [ ] 3.3 Update architecture, runtime and operations documentation. Document manual publication or explicit requeue after a clean stop with unpublished work. Verify recovery, supervisor settings and forced stop on isolated installations. Blocked by 3.2.
+- [ ] 3.1 Blocked by 1.2 and 2.3. Connect the first and second signal to continuous, `--once` and foreground resume runs. Stop idle work, outcome settlement and limit reads on the first signal. Test mixed slots, both completion orders, a signal during discovery, the final `--once` report and all exit codes. Update `README.md`, `docs/architecture.md`, `docs/operations.md`, `docs/tool-setup.md` and `docs/first-run.md`, including service manager settings.
+- [ ] 3.2 Blocked by 3.1. Publish the `draining` status and show it in the log, both dashboard views and the hub. Keep the heartbeat and the live dashboard running during a drain. Test the duplicate launch report, the remaining slots, a hub that reads `draining` and the final `stopped` snapshot. Update `docs/operations.md`.
