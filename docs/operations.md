@@ -379,7 +379,7 @@ The hub has **no authentication** and shows every repository to anyone who can r
 
 ### Repository dashboards through the hub
 
-While a factory is active and runs with `--ui`, the hub shows its live dashboard. The page keeps updating through the hub. Otherwise the hub shows the saved report, `dashboard.html`. A live page that is open when its factory stops keeps its last data and shows `Connection lost`. It recovers when the factory runs again. A saved report does not update by itself, so reload it to see a factory that has started since. A repository without a saved report answers `404`.
+While a factory is active and runs with `--ui`, the hub shows its live dashboard. The page keeps updating through the hub. Otherwise the hub shows the saved report, `dashboard.html`. A live page that is open when its factory stops keeps its last data and shows `Connection lost`. It recovers when the factory runs again. A saved report does not update by itself, so reload it to see a factory that has started since. A repository without a saved report answers `404`. The link **All repositories** in the header leads back to the overview. A dashboard that you open directly from a factory or as a file does not show it.
 
 Only the hub needs an address that other devices can reach. Let the factories listen on loopback, where port `0` picks a free port for each:
 

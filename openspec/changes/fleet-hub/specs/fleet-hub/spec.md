@@ -110,7 +110,7 @@ An open overview SHALL update itself and keep the filter, focus and scroll posit
 - **THEN** the page reports the lost connection and recovers without a reload
 
 ### Requirement: Repository dashboard through the hub
-The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report.
+The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report. Both SHALL link back to the overview. A dashboard that is opened without the hub SHALL NOT show that link.
 
 #### Scenario: Live dashboard on loopback
 - **WHEN** an active factory listens on loopback and the hub is opened from another device
@@ -119,6 +119,10 @@ The hub SHALL open the dashboard of a listed repository under its own address: t
 #### Scenario: Stopped factory
 - **WHEN** the operator opens a repository whose factory is stopped or serves no live dashboard
 - **THEN** the hub shows the saved report
+
+#### Scenario: Return to the overview
+- **WHEN** the operator opens a repository dashboard through the hub from a bookmark
+- **THEN** the header links to the overview, also on a screen 360 CSS pixels wide
 
 #### Scenario: Port taken by another program
 - **WHEN** the recorded dashboard address answers for another repository or program

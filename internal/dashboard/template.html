@@ -26,7 +26,7 @@
 {{define "mode"}}{{if .Live}}<span class="badge is-live" data-mode="live"><span aria-hidden="true">●</span>Live</span><span class="badge is-lost" data-mode="lost" hidden><span aria-hidden="true">⚠</span>Connection lost</span>{{else}}<span class="badge is-offline" data-mode="offline"><span aria-hidden="true">◼</span>Offline snapshot</span>{{end}}{{end}}
 {{define "sections"}}<nav class="seg sections" id="sections" aria-label="Sections"><a class="btn" href="#view=now" data-section="now" data-page-link="now" aria-current="page"><span class="section-glyph" aria-hidden="true">◉</span>Now</a><a class="btn" href="#view=history" data-section="history" data-page-link="history"><span class="section-glyph" aria-hidden="true">≡</span>History</a><a class="btn" href="#view=usage" data-section="usage" data-page-link="usage"><span class="section-glyph" aria-hidden="true">▤</span>Usage</a></nav>{{end}}
 {{define "header"}}<header class="fp-header">
-<div><span class="label">dumb-factory</span><h1>{{or .Repository "dashboard"}}</h1></div>
+<div><a class="label" id="hub-link" href="../../../" hidden><span aria-hidden="true">← </span>All repositories</a><span class="label">dumb-factory</span><h1>{{or .Repository "dashboard"}}</h1></div>
 {{template "sections"}}
 <div class="header-meta">
 {{template "mode" .}}
@@ -120,6 +120,7 @@
 <script>
 (function(){
 {{template "localize.js"}}
+{{template "hublink.js"}}
 {{template "rail.js"}}
 {{template "tabs.js"}}
 {{template "history.js"}}
