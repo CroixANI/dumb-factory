@@ -89,6 +89,8 @@ type reviewLoop struct {
 	checkpoint *reviewCheckpoint
 	records    *store.ReviewRecords
 
+	prepareReview func(context.Context, reviewAssignment, string, string) (preparedReview, error)
+
 	escalation  escalationReason
 	writeFailed bool
 }
@@ -142,7 +144,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 
 		assignment := reviewAssignment{repoRoot: l.repoRoot, skill: l.reviewerCfg.EffectiveSkill(), workDir: l.workDir,
 			issue: l.issue, prURL: l.prURL, branch: l.branch, head: headSHA, round: round, maxRounds: maxRounds}
-		prepared, err := assignment.prepare(ctx, provider, l.reviewerCfg.EffectiveTransport())
+		prepared, err := l.prepareAssignment(ctx, assignment, provider)
 		if ctx.Err() != nil {
 			return reviewCanceled
 		}

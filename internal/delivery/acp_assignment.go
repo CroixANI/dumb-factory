@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -15,7 +14,6 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
@@ -94,12 +92,8 @@ func acpChecker() git.Checker {
 }
 
 func acpGitOutput(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "--no-lazy-fetch", "--literal-pathspecs", "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "status.showUntrackedFiles=all"}, args...)...)
-	cmd.Dir = dir
-	cmd.WaitDelay = 2 * time.Second
 	var b reviewEvidence
-	cmd.Stdout = &b
-	if err := hostcmd.NewProcessTree(cmd).Run(); err != nil {
+	if err := readReviewGit(ctx, dir, &b, append([]string{"--no-lazy-fetch", "-c", "status.showUntrackedFiles=all"}, args...)...); err != nil {
 		return "", fmt.Errorf("read pinned ACP Git output: %w", err)
 	}
 	return b.String(), nil

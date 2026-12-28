@@ -22,6 +22,15 @@ type reviewAssignment struct {
 type preparedReview struct {
 	prompt    string
 	inventory *acpInventory
+	head      string
+}
+
+func (l *reviewLoop) prepareAssignment(ctx context.Context, a reviewAssignment, provider string) (preparedReview, error) {
+	transport := l.reviewerCfg.EffectiveTransport()
+	if l.prepareReview != nil {
+		return l.prepareReview(ctx, a, provider, transport)
+	}
+	return a.prepare(ctx, provider, transport)
 }
 
 func (a reviewAssignment) prepare(ctx context.Context, provider, transport string) (preparedReview, error) {
@@ -32,7 +41,13 @@ func (a reviewAssignment) prepare(ctx context.Context, provider, transport strin
 		return preparedReview{}, errors.New("unsupported reviewer transport")
 	}
 	prompt, err := buildReviewPrompt(a.repoRoot, a.skill, a.issue, a.prURL, a.branch, a.round, a.maxRounds)
-	if err == nil && provider == runner.ProviderAntigravity {
+	if err != nil {
+		return preparedReview{}, err
+	}
+	switch provider {
+	case runner.ProviderClaude, runner.ProviderCodex:
+		return a.preparePinnedReview(ctx, prompt)
+	case runner.ProviderAntigravity:
 		prompt, err = agyReviewPrompt(ctx, a.workDir, prompt, a.issue.Body)
 	}
 	return preparedReview{prompt: prompt}, err
@@ -56,6 +71,11 @@ func (p preparedReview) verifyRevision(ctx context.Context, prURL string, snapsh
 
 func (p preparedReview) run(ctx context.Context, a reviewAssignment, snapshot snapshotReader, reviewACP acpReviewer, headless func(int) runner.Reviewer) (*runner.ReviewResult, error) {
 	if p.inventory == nil {
+		if p.head != "" {
+			if err := verifyPinnedReviewCheckout(ctx, a.workDir, a.branch, p.head); err != nil {
+				return nil, err
+			}
+		}
 		return headless(a.round).Review(ctx, p.prompt, a.workDir)
 	}
 	if reviewACP == nil || snapshot == nil {
