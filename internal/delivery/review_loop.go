@@ -178,10 +178,17 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 			rlog.Warn("failed to post review comment", "err", err)
 			l.writeFailed = true
 		}
+		if l.checkpoint.holdsComment() {
+			rlog.Warn("review comment unconfirmed during shutdown; it stays pending for a readback; run resume --pr to continue")
+			return reviewCanceled
+		}
 
 		if res.Verdict == runner.VerdictApprove {
 			repaired, outcome, ok := l.gateConflicts(ctx, rlog, round, maxRounds)
 			if !ok {
+				if outcome == reviewCanceled && shutdown.SchedulingStopped(ctx) && ctx.Err() == nil {
+					rlog.Info("approval saved during shutdown; the Draft PR stays unpromoted; run resume --pr to continue")
+				}
 				return outcome
 			}
 			if repaired {
@@ -217,9 +224,17 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		if round == maxRounds {
 			return l.escalate(ctx, rlog, round, maxRounds, roundsExhausted)
 		}
+		if shutdown.SchedulingStopped(ctx) {
+			rlog.Info("review delivered during shutdown; run resume --pr to start its fix")
+			return reviewCanceled
+		}
 
 		if outcome, ok := l.fix(ctx, rlog, round, maxRounds, res, headSHA, body); !ok {
 			return outcome
+		}
+		if shutdown.SchedulingStopped(ctx) {
+			rlog.Info("review fix pushed during shutdown; run resume --pr to start the next review")
+			return reviewCanceled
 		}
 		round++
 	}

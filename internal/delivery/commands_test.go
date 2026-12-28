@@ -76,6 +76,9 @@ func runDeliveryCommand(c testcmd.Command) int {
 	case "drain-reviewer":
 		c.Input()
 		testcmd.Append(c.File("reviews"), "review\n")
+		if len(c.Data) > 0 && c.Data[0] == "hold" {
+			holdFixture(c)
+		}
 		fmt.Println(`{"type":"result","subtype":"success","structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`)
 	case "archive-merged", "archive-escalation-gh", "archive-external-head-gh", "conflict-report-gh":
 		return archiveCommand(c)

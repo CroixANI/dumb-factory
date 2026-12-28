@@ -165,6 +165,10 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		if result, done := reviewWorkResult(loop, loop.run(ctx), prURL, logger); done {
 			return result
 		}
+		if shutdown.SchedulingStopped(ctx) {
+			logger.Info("PR marked ready during shutdown; it waits for human merge", "pr_url", prURL)
+			return ResultCanceled
+		}
 	}
 
 	if session != nil {

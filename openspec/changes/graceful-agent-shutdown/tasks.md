@@ -10,7 +10,7 @@ Every task is one pull request with unit tests, its documentation and the AGENTS
 ## 2. Delivery
 
 - [x] 2.1 Blocked by 1.1. Publish a finished implementation during a drain as a Draft, or as a normal PR without a reviewer, and save the round 1 review record. Accept that Draft in resume. Test the resume decision and an offline CLI run from the Draft to verified Ready, a record that cannot be saved, a failed push, a conflict with `main` and retained edits.
-- [ ] 2.2 Blocked by 2.1. Deliver a finished review or fix during a drain and stop before the next turn. Test a request for changes, an approval with and without a new conflict, a fix push, a lost comment response and resume from each state without a repeated comment, fix or push.
+- [x] 2.2 Blocked by 2.1. Deliver a finished review or fix during a drain and stop before the next turn. Test a request for changes, an approval with and without a new conflict, a fix push, a lost comment response and resume from each state without a repeated comment, fix or push.
 - [ ] 2.3 Blocked by 2.2. Deliver finished conflict repairs, CI repairs and archives during a drain. Save a review record when a review must follow. Test that a refused repair spends no attempt, that a repaired Draft can be resumed and that the next start finds the archive PR without creating another.
 
 ## 3. Integration

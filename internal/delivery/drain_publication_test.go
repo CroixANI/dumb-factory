@@ -35,7 +35,9 @@ func drainCoder(c testcmd.Command) int {
 	branch, _, _ := strings.Cut(rest, ". Edit files")
 	testcmd.Write(os.Getenv("FIXTURE_EVENTS")+".branch", branch)
 	testcmd.Append(c.File("turns"), "turn\n")
-	holdFixture(c)
+	if c.Data[0] != "unheld" {
+		holdFixture(c)
+	}
 	status, file := "success", "drain.txt"
 	switch c.Data[0] {
 	case "failed":

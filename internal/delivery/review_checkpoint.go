@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -28,6 +29,7 @@ type reviewCheckpoint struct {
 	ready      *pendingWrite
 	escalating *store.ReviewEscalation
 	disabled   bool
+	held       bool
 	superseded bool
 	warned     bool
 	changed    bool
@@ -461,6 +463,7 @@ const (
 	reasonContext    = "the history does not describe this pull request, account and comment"
 
 	unconfirmedComment = "review checkpointing disabled for this run; a comment stays unconfirmed in the record"
+	heldComment        = "review checkpointing stopped by shutdown; the review comment stays pending in the record for a readback by resume"
 
 	reasonFixContext  = "the record does not describe this review fix"
 	reasonLocalHead   = "the local fix commit could not be verified"
@@ -547,7 +550,7 @@ func (c *reviewCheckpoint) commentPosted(ctx context.Context, p *pendingComment,
 		return
 	}
 	if postErr != nil {
-		c.stop(unconfirmedComment, reasonPostFailed)
+		c.unproven(ctx, p, reasonPostFailed)
 		return
 	}
 	timeout := c.confirmTimeout
@@ -562,9 +565,9 @@ func (c *reviewCheckpoint) commentPosted(ctx context.Context, p *pendingComment,
 		case ctx.Err() != nil:
 			c.disabled = true
 		case readCtx.Err() != nil:
-			c.stop(unconfirmedComment, reasonTimedOut)
+			c.unproven(ctx, p, reasonTimedOut)
 		default:
-			c.stop(unconfirmedComment, reason)
+			c.unproven(ctx, p, reason)
 		}
 		return
 	}
@@ -577,6 +580,19 @@ func (c *reviewCheckpoint) commentPosted(ctx context.Context, p *pendingComment,
 		}
 	}
 	c.save(rec)
+}
+
+func (c *reviewCheckpoint) unproven(ctx context.Context, p *pendingComment, reason string) {
+	if p.marker.Kind != ReviewMarkerReview || !shutdown.SchedulingStopped(ctx) {
+		c.stop(unconfirmedComment, reason)
+		return
+	}
+	c.disabled, c.held = true, true
+	c.warnReason(heldComment, reason)
+}
+
+func (c *reviewCheckpoint) holdsComment() bool {
+	return c != nil && c.held
 }
 
 func (c *reviewCheckpoint) commentNotSent(p *pendingComment) {

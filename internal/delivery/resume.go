@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -103,6 +105,9 @@ func runResume(ctx context.Context, a *ResumeEvidenceAuthorizer, step *ResumeSte
 			result.Target = a.target
 		}
 		result.Action, result.Round = az.Decision.Action, az.Decision.Round
+		if shutdown.SchedulingStopped(ctx) {
+			return result, stopBeforeResumedTurn(step, az.Decision)
+		}
 		next, local, err := runResumeLocal(ctx, a, step, az)
 		if local.Outcome != "" {
 			result.LastStep = local
@@ -153,6 +158,16 @@ func runResumeLocal(ctx context.Context, a *ResumeEvidenceAuthorizer, step *Resu
 		return ResumeAuthorization{}, local, ErrResumeRecordChanged
 	}
 	return next, local, nil
+}
+
+func stopBeforeResumedTurn(step *ResumeStep, d ResumeDecision) error {
+	logger := step.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Info("resume delivered its result during shutdown; run resume --pr to continue",
+		"next_action", d.Action, "round", d.Round, "head_sha", d.HeadSHA)
+	return fmt.Errorf("resume stopped before the %s of round %d: %w", d.Action, d.Round, shutdown.ErrStopped)
 }
 
 func checkResumeBudget(d ResumeDecision) error {
