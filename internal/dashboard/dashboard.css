@@ -96,8 +96,9 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 [data-page="now"] .slot.waiting-pr{background:var(--tile)}
 [data-page="now"] .slot.is-free{border:1px dashed var(--line-soft);background:transparent;color:var(--muted)}
 [data-page="now"] .slot-head{flex-wrap:wrap;gap:var(--s-1) var(--s-3)}
+[data-page="now"] .slot[data-outside]>.slot-head{justify-content:flex-start}
 [data-page="now"] .slot:not(.is-free)>.slot-head>.label:not(.slot-outside){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-[data-page="now"] .slot-head>.slot-outside{flex:1 0 100%}
+[data-page="now"] .slot-head>.slot-outside-line{flex:1 0 100%;display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);min-width:0}
 [data-page="now"] .slot-head>.chip{margin-left:auto}
 [data-page="now"] .slot-title{display:flex;justify-content:space-between;gap:var(--s-3);align-items:baseline}
 [data-page="now"] .slot-title>.text-2{min-width:0}

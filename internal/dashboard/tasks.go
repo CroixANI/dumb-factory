@@ -45,7 +45,7 @@ func newDurations(d store.Durations) durationsView {
 		Worker:    spacedDuration(d.WorkerMS),
 		Host:      spacedDuration(d.HostMS),
 		QuotaWait: spacedDuration(d.QuotaWaitMS),
-		ReadyWait: spacedDuration(d.ReadyWaitMS),
+		ReadyWait: spacedDuration(openDuration(d.ReadyWaitMS, d.ReadyWaitOpen)),
 		ReadyOpen: d.ReadyWaitOpen,
 	}
 }
@@ -248,7 +248,7 @@ func newTask(c store.CycleOutcome) taskView {
 		v.Status = string(store.TaskUnknown)
 	}
 	if v.Elapsed != "" {
-		v.Elapsed = spacedDuration(c.Timing.ElapsedMS)
+		v.Elapsed = spacedDuration(openDuration(c.Timing.ElapsedMS, c.Timing.ElapsedOpen))
 	}
 	v.Glyph = outcomeGlyph(v.Status)
 	for _, p := range c.PRs {

@@ -228,7 +228,7 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 	}
 	v.RoundDetails = rounds.details
 	if v.Elapsed != "" {
-		v.ElapsedExact = spacedDuration(c.Timing.ElapsedMS)
+		v.ElapsedExact = spacedDuration(openDuration(c.Timing.ElapsedMS, c.Timing.ElapsedOpen))
 	}
 	v.Glyph = outcomeGlyph(v.Status)
 	v.LogicalKnown = c.Occurrences > 0 || c.Executions == 0
@@ -259,7 +259,7 @@ func taskElapsed(c store.CycleOutcome) string {
 	if c.StartedAt.IsZero() || c.EffectiveAt.IsZero() && !c.Timing.ElapsedOpen {
 		return ""
 	}
-	return briefDuration(c.Timing.ElapsedMS)
+	return briefDuration(openDuration(c.Timing.ElapsedMS, c.Timing.ElapsedOpen))
 }
 
 func compactCost(v metricView, total *float64) metricView {

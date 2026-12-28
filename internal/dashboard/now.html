@@ -39,14 +39,15 @@
 {{end}}{{end}}
 {{define "slot-msg"}}{{if or .Repair .Turn}}<p class="slot-msg">{{if .Repair}}<span class="label" data-repair>{{.Repair}}</span>{{end}}{{if .Turn}}{{if .Repair}} {{end}}<span class="cov">turn {{.Turn}}</span>{{end}}</p>
 {{end}}{{end}}
+{{define "slot-chip"}}<span class="chip is-{{.State}}"><span aria-hidden="true">{{.Glyph}}</span>{{.StateLabel}}</span>{{end}}
 {{define "slot"}}<article class="slot{{if ne .State "running"}} is-{{.State}}{{end}}" data-slot="{{.Slot}}" data-state="{{.State}}"{{if .CycleID}} data-cycle="{{.CycleID}}"{{end}}{{if .Outside}} data-outside{{end}}>
-<div class="slot-head" data-key="slot-head:{{.Slot}}:{{.CycleID}}">{{with .Outside}}<span class="label slot-outside">{{.Label}} · outside slots</span>{{else}}<span class="label">Slot {{.Slot}}</span>{{end}}{{if ne .State "free"}}{{template "row-task" .}}{{end}}{{if .PRURL}}<span class="row-pr" data-key="slot-pr-row:{{.Slot}}:{{.CycleID}}">{{template "row-pr-link" .}}</span>{{end}}<span class="chip is-{{.State}}"><span aria-hidden="true">{{.Glyph}}</span>{{.StateLabel}}</span></div>
+<div class="slot-head" data-key="slot-head:{{.Slot}}:{{.CycleID}}">{{with .Outside}}<span class="slot-outside-line"><span class="label slot-outside">{{.Label}} · outside slots</span>{{template "slot-chip" $}}</span>{{else}}<span class="label">Slot {{.Slot}}</span>{{end}}{{if ne .State "free"}}{{template "row-task" .}}{{end}}{{if .PRURL}}<span class="row-pr" data-key="slot-pr-row:{{.Slot}}:{{.CycleID}}">{{template "row-pr-link" .}}</span>{{end}}{{if not .Outside}}{{template "slot-chip" .}}{{end}}</div>
 {{if eq .State "free"}}<p class="muted slot-free">Free. Picks up the next labeled issue.</p>
 {{else}}<div class="slot-title" data-key="slot-title:{{.Slot}}:{{.CycleID}}">{{with .Title}}<span class="text-2">{{.}}</span>{{end}}{{template "row-elapsed" .Clock}}</div>
 {{if .AwaitsPR}}<p class="slot-no-pr">No PR yet · opens after coding</p>
 {{end}}{{with .Repair}}<p class="slot-repair"><span class="label" data-repair>{{.}}</span></p>
 {{end}}{{template "slot-wait" .}}{{with .Rail}}{{template "rail" .}}{{end}}{{end}}</article>{{end}}
-{{define "waiting-pr"}}<article class="slot is-waiting waiting-pr" data-cycle="{{.CycleID}}"{{if .RunID}} data-run="{{.RunID}}"{{end}}>
+{{define "waiting-pr"}}<article class="slot is-waiting waiting-pr" data-cycle="{{.CycleID}}"{{if .RunID}} data-run="{{.RunID}}"{{end}} data-key="waiting-card:{{.CycleID}}">
 <div class="slot-head"><span class="label">Merge monitoring</span>{{template "row-task" .}}{{if .PRURL}}<span class="row-pr" data-key="waiting-pr-row:{{.CycleID}}">{{template "row-pr-link" .}}</span>{{end}}<span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
 <div class="slot-title">{{with .Title}}<span class="text-2">{{.}}</span>{{end}}{{template "row-elapsed" .Clock}}</div>
 {{template "rail" .Rail}}</article>{{end}}

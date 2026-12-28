@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,10 @@ func TestWorkOutsideSlotsIsNotCountedAsBusy(t *testing.T) {
 			continue
 		}
 		requireAll(t, name, active, `<span class="cov" data-outside="`+c.outside+`">+ `+c.outside+` outside slots</span>`)
-		requireAll(t, name+" card", slotArticle(t, active, 0), `<span class="label slot-outside">`+c.label+` · outside slots</span>`, `<span class="chip is-running">`)
+		requireAll(t, name+" card", slotArticle(t, active, 0), `<span class="slot-outside-line"><span class="label slot-outside">`+c.label+` · outside slots</span><span class="chip is-running"><span aria-hidden="true">●</span>running</span></span><a class="mono row-task"`)
+		if n := strings.Count(slotArticle(t, active, 0), `class="chip `); n != 1 {
+			t.Errorf("%s: status chips = %d, want one", name, n)
+		}
 		if strings.Contains(active, ">Slot 0<") {
 			t.Errorf("%s: the card claims a slot: %s", name, active)
 		}
@@ -131,6 +135,63 @@ func TestCardsLeaveDetailsToTheTaskPage(t *testing.T) {
 			`<p class="slot-msg"><span class="label" data-repair>Review fix</span> <span class="cov">turn 3</span></p>`, `<a class="mono" href="`+slotPR+`">`)
 		requireAll(t, mode+" waiting task page", taskPage(t, page, "cycle-archive-w"),
 			"archive workflow", `<dt>Waiting since</dt><dd><time datetime="2026-12-18T09:07:00Z">`)
+	}
+}
+
+func TestWaitingCardsKeepTheirKeyWhenTheListChanges(t *testing.T) {
+	waiting := func(id string, issue, merged int) store.RunSummary {
+		r := fullWaitingRun()
+		r.RunID, r.CycleID, r.IssueNumber = "run-"+id, "cycle-"+id, issue
+		r.SlotTransitions = []store.SlotTransition{{Time: slotAt(0), Slot: 2}, {Time: slotAt(merged), Slot: 0}}
+		return r
+	}
+	kept, earlier, older := waiting("kept", 20, 7), waiting("earlier", 21, 5), waiting("older", 10, 3)
+	for name, runs := range map[string][]store.RunSummary{
+		"alone":                   {kept},
+		"beside an earlier wait":  {earlier, kept},
+		"after an older one came": {older, earlier, kept},
+	} {
+		section := slotSection(t, 2, groupedSnapshot(slotAt(30), runs), "waiting")
+		if n := strings.Count(section, "<article"); n != len(runs) {
+			t.Fatalf("%s: waiting cards = %d, want %d", name, n, len(runs))
+		}
+		card := between(t, section, `data-key="waiting-card:cycle-kept">`, "</article>")
+		_, link, _ := strings.Cut(card, "<a ")
+		if !strings.Contains(strings.SplitN(link, ">", 2)[0], `data-task-link="row:waiting:cycle-kept"`) {
+			t.Errorf("%s: the first link of the keyed card is not its task link: %s", name, card)
+		}
+		requireAll(t, name+" pull request link", card, `<span class="row-pr" data-key="waiting-pr-row:cycle-kept">`)
+		keys := map[string]bool{}
+		for _, m := range regexp.MustCompile(`data-key="([^"]+)"`).FindAllStringSubmatch(section, -1) {
+			if keys[m[1]] {
+				t.Errorf("%s: key %q is not unique", name, m[1])
+			}
+			keys[m[1]] = true
+		}
+	}
+}
+
+func TestOpenDurationsCountWholeSecondsLikeTheLiveCounter(t *testing.T) {
+	for _, c := range []struct {
+		ms   int64
+		open bool
+		want string
+	}{
+		{400, true, "0s"}, {500, true, "1s"}, {999, true, "1s"}, {1400, true, "1s"}, {400, false, "400ms"}, {999, false, "999ms"},
+	} {
+		if got := spacedDuration(openDuration(c.ms, c.open)); got != c.want {
+			t.Errorf("duration %dms, open %t = %q, want %q", c.ms, c.open, got, c.want)
+		}
+	}
+	snap := groupedSnapshot(slotAt(0).Add(400*time.Millisecond), []store.RunSummary{slotCodingRun()})
+	for mode, page := range slotPages(t, 1, snap) {
+		requireAll(t, mode+" slot", slotArticle(t, dashboardSection(t, page, "active"), 1), `>0s</span></span>`)
+		for where, got := range map[string]string{"task page": taskPage(t, page, "cycle-7"), "history": dashboardSection(t, page, "tasks")} {
+			if strings.Contains(got, "400ms") {
+				t.Errorf("%s: the %s shows open time in milliseconds", mode, where)
+			}
+		}
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<span class="stat-value">0s <span class="cov">so far</span></span>`)
 	}
 }
 
