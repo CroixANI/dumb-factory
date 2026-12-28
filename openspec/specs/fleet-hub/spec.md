@@ -130,7 +130,7 @@ An open overview SHALL update itself and keep the filter, focus and scroll posit
 - **THEN** the page reloads as a whole and keeps the filter in its address and the chosen theme
 
 ### Requirement: Repository dashboard through the hub
-The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report. Both SHALL link back to the overview. A dashboard that is opened without the hub SHALL NOT show that link. The whole repository row SHALL open the dashboard and SHALL contain exactly one link, whose name starts with the repository name, with a visible focus. The row SHALL show the folder of the clone with `~` for the user's home folder and the full path in a tooltip.
+The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report. Both SHALL link back to the overview. A dashboard that is opened without the hub SHALL NOT show that link. The whole repository row SHALL open the dashboard and SHALL contain exactly one link, whose name starts with the repository name, with a visible focus. The row SHALL show the folder of the clone with `~` for the user's home folder and the full path in a tooltip. A home folder that is a filesystem root, `/` or a drive root, SHALL NOT be shortened.
 
 #### Scenario: Folder beside the home folder
 - **WHEN** the home folder is `/home/user` and a clone is in `/home/user2/app`
