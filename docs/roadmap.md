@@ -46,14 +46,7 @@ The website can extract the table between the public-roadmap markers at build ti
 Released at tag `release/0.0.6` (commit `14b8043`).
 
 - **OpenSpec:** [Progress and cost dashboard](../openspec/changes/archive/2026-12-18-progress-and-cost-dashboard/proposal.md) and [provider quota pauses](../openspec/changes/archive/2026-12-18-harness-rate-limit-pause/proposal.md)
-- **Scope:**
-  - Enforce one local factory per repository. Parallel slots feed a single telemetry writer. A duplicate launch reports the last recorded slot status and warns if the heartbeat is stale.
-  - Store per-run JSON summaries and JSONL events outside worktrees. Track live stages, streaming progress, tokens, USD costs and step durations across restarts.
-  - Record blueprint, stage, worker and attempt identifiers for the built-in workflow before introducing configurable graphs.
-  - Self-contained embedded HTML dashboard (`go:embed`) updated atomically as static `dashboard.html` on every transition and optionally served live via `--ui <addr>`.
-  - In continuous mode, pause calls to an exhausted provider across slots. Retain worktrees and review rounds, keep monitoring other PRs and resume on the configured provider. Under `--once`, report failure without waiting for a reset.
-  - Show provider pauses, local reset times when known, next attempts and recovery. The live dashboard counts down to the next attempt. Offline snapshots show the observation time.
-  - Keep transcripts unique across repositories, bound stream processing memory and distinguish absent metrics from measured zeros. Verify the final `--once` summary after cleanup and build all five release targets in PR CI.
+- **Scope:** One local factory per repository with a duplicate-launch status report. A single telemetry writer with per-run JSON summaries and JSONL events outside worktrees, live stages, tokens, USD costs and step durations. Blueprint, stage, worker and attempt identifiers for the built-in workflow. An embedded offline `dashboard.html` and an optional live page with `--ui <addr>`. Provider quota pauses across slots in continuous mode, and a failed `--once` run without waiting. Unique transcripts across repositories, and absent metrics distinct from measured zeros.
 
 ---
 
@@ -93,7 +86,7 @@ All releases follow the [architecture principles](./architecture.md#architecture
 
 #### Documentation for harness changes
 
-Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
+Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. Before release, check it against the tested CLI versions: update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
 
 ### 0.0.12 — Codex App Server
 

@@ -15,22 +15,11 @@ Ensure the following tools are installed and on `PATH`:
 - **Coder CLI** for the configured provider, authenticated and working in headless mode: `claude` (Claude Code), `agy` (Antigravity) or `codex` (OpenAI Codex CLI)
 - **Reviewer CLI** (only when `reviewer` is configured), from the same list; it may differ from the coder
 
-### Runtime dependency audit
+### Runtime dependencies
 
-The installed factory runs directly on Linux, macOS and Windows. Give it a GitHub clone, Git, authenticated `gh`, and the configured headless agent executables. A configured absolute path also works for an agent installed outside `PATH`. For Windows, point it at an executable that can be launched directly. The factory passes the arguments directly to that executable.
+The installed factory runs directly on Linux, macOS and Windows. It needs a GitHub clone, Git, authenticated `gh` and the configured headless agent executables. An absolute path also works for an agent installed outside `PATH`. On Windows, point it at an executable that can be launched directly.
 
-| Runtime path | What executes |
-| --- | --- |
-| Issue delivery and recovery | The factory invokes Git for refs, worktrees, merge checks and publication. Resume uses the same Git and GitHub clients. The preserved-fix guard is a private copy of the factory executable (`pre-push.exe` on Windows). Failure to execute the guard stops publication. |
-| GitHub and release milestones | The factory invokes `gh` with individual arguments, decodes JSON in Go, and supplies the archive date itself. The `--jq` option in GitHub queries is implemented by `gh`. |
-| Coder and reviewer | The factory starts the configured CLI directly. Native ACP uses the configured Antigravity executable and launches the factory itself as a stdio MCP server. A harness tool named `Bash` is part of that harness's permission interface. |
-| State and dashboard | Go handles files, locking, process cancellation and the embedded HTTP dashboard. The operator can start the binary directly on each OS. |
-
-Git may use transport, credential or hook programs selected by its installation or repository configuration. Agent tools may have their own installation requirements. Provision those according to the selected tool and transport.
-
-Target repository skills specify their own checks. For this repository those include Go, gofmt and golangci-lint. The release workflow uses Bash on its CI runner and a [Go helper](../scripts/release) to generate checksums and publish with Git and `gh`. Installation examples use platform utilities to verify and place a downloaded binary. These tools are needed only for the corresponding checks, build or installation method.
-
-The restricted-`PATH` test exercises release discovery and a configured coder with only native test executables in the search directory, then checks the missing-executable errors. The full Linux suite also drives interrupted PR recovery against local Git with a restricted search path. The macOS and Windows CI jobs run the portable test natively.
+The factory starts every program directly with individual arguments and uses no shell. It decodes `gh` JSON in Go. Native ACP launches the factory itself as a stdio MCP server. Git may use transport, credential or hook programs from its own installation or repository configuration. Agent tools may have their own requirements. The skills of the target repository define their own checks. For this repository they are Go, gofmt and golangci-lint.
 
 ### Required GitHub token permissions
 
@@ -89,9 +78,7 @@ Run `dumb-factory` from the target repository clone without an existing config f
 5. Poll interval in seconds (default `30`)
 6. Parallel worker slots (default `1`, integer from `1` through `64`)
 
-Press Enter after each answer, including the last one. Leave the label blank to skip the filter or either numeric answer blank to use its default.
-
-Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid. If input ends early or a required answer is blank, setup exits without writing a file. Run the command again to retry.
+Leave the label blank to skip the filter, or a numeric answer blank to use its default. Setup saves the file after all six answers are valid. If input ends early or a required answer is blank, setup exits without writing a file. Run the command again to retry.
 
 ### Option B: Create or edit `config.json` manually
 
@@ -116,16 +103,16 @@ Setup saves `~/.config/dumb-factory/config.json` after all six answers are valid
 | `reviewer` | No | omitted (disabled) | Optional automated PR reviewer harness (nested object, same fields as `coder` plus `max_rounds`). Omitted, or with empty `provider` and `binary`, means automated review is disabled. |
 | `workflow_skill` | Yes | — | Relative path inside the target repo to the workflow skill file (recommended: `.agents/skills/implement-issue/SKILL.md`). |
 | `hold_failed_issues` | No | `false` | Exclude failed issues from automatic discovery until process restart. Always enforced for public and internal tasks. |
-| `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks, and failure backoffs. Setup accepts 1 through 9,223,372,036 or a blank for the default. In `config.json`, omitted or nonpositive values use the default. Both normal startup and `resume` reject values above 9,223,372,036 in `config.json`. |
+| `poll_interval` | No | `30` | Whole seconds between issue polls, PR state checks and failure backoffs. Omitted or nonpositive values use the default. The maximum is 9,223,372,036. Startup, `resume` and setup reject larger values. |
 | `issue_label` | No | `""` | If set, only open issues carrying this label (case-insensitive) are picked. Issues labeled `type:feature` are always skipped. Public and internal repositories additionally require [explicit approval](first-run.md#public-issue-approval). |
 | `log_dir` | No | `~/.local/state/dumb-factory/logs` | Directory for private headless coder and reviewer transcripts. The host writes stdout, stderr, invocation metadata and the Codex final output file contents when available. |
-| `slots` | No | `1` | Number of issues processed concurrently, from `1` through `64`. Omitted or nonpositive values default to `1`. A value above `64` stops startup with exit code `1` unless a valid `--slots` overrides it for this run. With one slot, headless harness `stderr` is written to the terminal and to the transcript. With more than one slot, it is written only to the transcript in `log_dir`, so output does not interleave. |
+| `slots` | No | `1` | Number of issues processed concurrently, from `1` through `64`. Omitted or nonpositive values default to `1`. A value above `64` stops startup with exit code `1` unless a valid `--slots` overrides it. With more than one slot, headless `stderr` goes only to the transcript (see [Terminal logs](#terminal-logs)). |
 | `max_open_issue_prs` | No | `0` | A positive integer enables bounded Ready handoff in continuous mode. The limit counts distinct open issue-linked PRs plus unpublished reservations. Zero or omission keeps workers in their slots through merge waiting. Negative values fail configuration loading. `--once` ignores a valid limit. |
-| `coder_timeout` | No | `30` | Time limit in whole minutes for each headless coder run, including review fixes, conflict repairs and OpenSpec archives. Accepts 1 through 1440. Zero or omission uses the default. Other values stop startup and `resume`. A run that reaches the limit is stopped and fails. The setting does not change the 15-minute reviewer limit or the 30-minute ACP limits. |
+| `coder_timeout` | No | `30` | Time limit in whole minutes for each headless coder run, including review fixes, conflict repairs and OpenSpec archives. Accepts 1 through 1440. Zero or omission uses the default. Other values stop startup and `resume`. A run that reaches the limit is stopped and fails. It does not change the 15-minute reviewer limit or the 30-minute ACP limits. |
 | `auto_close_features` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `type:feature` issues once they have at least one child task and all child tasks are closed. |
 | `auto_close_milestone` | No | `false` | Opt-in. When `true`, idle reconciliation closes open `release/*` Milestones that have at least one closed issue and no open issues. |
 | `auto_archive_openspec` | No | `false` | Opt-in. When `true` (together with `auto_close_milestone`), active OpenSpec changes are archived via a pull request produced by `archive_skill` before the Milestone is closed; the Milestone is closed only after that PR is merged. |
-| `human_review_logins` | No | `[]` | GitHub user logins of people who review PRs in this repository by hand. Only submitted reviews by these accounts count as [human review times](operations.md#human-review-times). Matching ignores case. Up to 100 logins. A value that is not a GitHub user login, including a `[bot]` account, stops startup and `resume`. Empty or omitted collects no review times. |
+| `human_review_logins` | No | `[]` | GitHub logins of people who review PRs by hand. Only their submitted reviews count as [human review times](operations.md#human-review-times). Matching ignores case. Up to 100 logins. A value that is not a GitHub user login, including a `[bot]` account, stops startup and `resume`. Empty or omitted collects no review times. |
 | `provider_limits` | No | omitted | Background reads of provider limit windows for the dashboard. See [Provider limit reads](#provider-limit-reads). |
 | `archive_skill` | No | `.agents/skills/archive-milestone/SKILL.md` | Relative path inside the target repo to the skill file used to archive OpenSpec changes for a completed Milestone. Empty or whitespace falls back to the default. |
 
@@ -142,7 +129,13 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
 
 ### Provider limit reads
 
-In continuous mode the factory can read the five-hour and weekly limits of a provider in the background and show them on the [dashboard](operations.md#dashboard). Today it can read Claude and Codex, by default when they are coder or reviewer, and [Antigravity](#antigravity-limit-reads) when it is listed. For Claude it runs `claude -p "/usage"` in safe mode without tools or MCP servers. This uses no model turn and needs a claude.ai login; with an API key the command reports no limits. Claude Code may answer with values it cached earlier. Claude runs report the same windows, and a recent reading from a run takes the place of this call. For Codex it starts `codex app-server`, asks for the rate limits of the signed-in account and stops the program. This starts no thread or turn. Every program runs in an empty temporary directory. `--once` and `resume` start no background reads.
+In continuous mode the factory can read the five-hour and weekly limits of a provider in the background and show them on the [dashboard](operations.md#dashboard). It reads Claude and Codex by default when they are coder or reviewer, and Antigravity only when you list it. `--once` and `resume` start no background reads.
+
+- **Claude:** `claude -p "/usage"` in safe mode without tools or MCP servers. It uses no model turn and needs a claude.ai login. With an API key the command reports no limits. Claude Code may answer with cached values. Recent readings from Claude runs replace this call.
+- **Codex:** starts `codex app-server`, asks for the rate limits of the signed-in account and stops the program. It starts no thread or turn.
+- **Antigravity:** `agy usage --json`, see [below](#antigravity-limit-reads).
+
+Every program runs in an empty temporary directory and for at most 30 seconds.
 
 ```json
 {
@@ -155,10 +148,20 @@ In continuous mode the factory can read the five-hour and weekly limits of a pro
 
 | Field | Default | Description |
 |---|---|---|
-| `providers` | the configured coder and reviewer providers except Antigravity | Providers to read: `claude`, `codex` or `antigravity` (alias `agy`). An empty list turns background reads off. A provider outside both roles can be listed and gets its row after the first successful read. Antigravity is never read unless it is listed. |
+| `providers` | the configured coder and reviewer providers except Antigravity | Providers to read: `claude`, `codex` or `antigravity` (alias `agy`). An empty list turns reads off. A provider outside both roles can be listed and gets its row after the first successful read. |
 | `poll_minutes` | `10` | Minutes between two reads of one provider, from 5 to 15. |
 
-An unknown provider or an interval out of range stops startup and `resume` with an error. The factory runs the `binary` of the coder if it uses that provider, then that of the reviewer, then the default name. Limits are display only and never pause, resume or delay work. See [limit readings](operations.md#dashboard) for failures and log messages.
+An unknown provider or an interval out of range stops startup and `resume`. Limits are display only and never pause, resume or delay work.
+
+A failed read keeps the last reading and doubles the interval of that provider, up to two hours. The log reports the first failure (`provider limits were not read, retrying in the background`) and the recovery (`provider limits are read again`) with a reason:
+
+| Reason | Meaning and fix |
+|---|---|
+| `not_installed` | The program is not found. |
+| `not_signed_in` | Sign in: `codex login`, or run `agy` without arguments. A restart reads again at once. |
+| `unsupported` | No such request or no known window. For Claude, check the claude.ai login with `claude auth status` and sign in with `claude auth login`. An API key also reads `unsupported`. |
+| `timeout`, `malformed`, `error` | The read failed. It backs off like any failure. |
+| `model_used` | The read reported a model turn or a cost. The factory records nothing, logs one warning and does not read that provider again before a restart. |
 
 #### Antigravity limit reads
 
@@ -172,38 +175,19 @@ Antigravity limits are read only when you list the provider. The list replaces t
 }
 ```
 
-**Account risk.** The Antigravity FAQ allows the unmodified CLI in headless mode, but a forum answer of 2026-11-23 calls automated polling of the usage command unsupported and risky on consumer plans. The reads are therefore off unless `providers` lists `antigravity` or `agy`, also when Antigravity is the coder or reviewer. If you list it, you carry the risk to your account.
+**Account risk.** The Antigravity FAQ allows the unmodified CLI in headless mode, but a forum answer of 2026-11-23 calls automated polling of the usage command unsupported and risky on consumer plans. If you list `antigravity` or `agy`, you carry the risk to your account.
 
-A read runs `agy usage --json` in an empty temporary directory without input, by default every 10 minutes. It starts no session. Google does not document the JSON; it was checked with `agy` 1.6.4 and a consumer login. The page shows one row for the Gemini quota and one for the Claude and GPT quota.
+A read runs `agy usage --json` without input and starts no session. Google does not document the JSON. It was checked with `agy` 1.6.4 and a consumer login. The page shows one row for the Gemini quota and one for the Claude and GPT quota.
 
-### Try bounded Ready handoff
+### Bounded Ready handoff
 
-For a two-slot trial, set these fields in your existing configuration and start `dumb-factory` from the target clone.
-
-```json
-{
-  "slots": 2,
-  "max_open_issue_prs": 3
-}
-```
-
-With two Ready PRs waiting and no other PRs or reservations counted, the factory can start one more independent issue. To roll back, stop the factory, remove `max_open_issue_prs` or set it to zero, then restart. See [trial measures and recovery](operations.md#bounded-ready-handoff).
+Set `slots` to `2` and `max_open_issue_prs` to `3` in your existing configuration, then start `dumb-factory` from the target clone. To roll back, stop the factory, remove `max_open_issue_prs` or set it to zero, then restart. See [trial measures and recovery](operations.md#bounded-ready-handoff).
 
 ### Archive authorization
 
-Enabling both `auto_close_milestone` and `auto_archive_openspec` authorizes
-the archive coder for eligible release milestones. This includes public
-and internal repositories. Trust the milestone editors and archive skill
-before opting in. The factory uses the milestone description in the prompt.
-Leave automatic archiving disabled if you want to handle archives manually.
+Enabling both `auto_close_milestone` and `auto_archive_openspec` authorizes the archive coder for eligible release milestones, including in public and internal repositories. The factory puts the milestone description in the prompt, so trust the milestone editors and the archive skill before you opt in. Leave archiving off to handle archives by hand.
 
-Close the release tasks and Feature first. An extra open archive issue
-would block the milestone. Before each public or internal archive attempt,
-including a quota retry, the factory checks the repository identity and
-visibility, authenticated write access, matching milestone number, title
-and description, open milestone state and absence of open issues. Changes
-or incomplete evidence stop that launch. The archive grant never authorizes
-issue work, reviews, fixes or conflict repairs.
+Close the release tasks and Feature first, because an open archive issue blocks the milestone. Before each public or internal archive attempt, including a quota retry, the factory checks the repository identity and visibility, write access, the milestone number, title, description and open state, and that no issue is open. A change or incomplete evidence stops that launch. The grant never covers issue work, reviews, fixes or conflict repairs.
 
 ### Nested `coder` and `reviewer` configuration
 
@@ -246,7 +230,7 @@ For example, `"coder": {"provider": "codex", "model": "gpt-5.4", "effort": "medi
 
 #### Opt-in Antigravity ACP coding
 
-In an existing configuration, these role settings select ACP for issue coding and ordinary review fixes, including an authorized resumed fix. The Claude reviewer runs in its own headless process.
+These role settings select ACP for issue coding and ordinary review fixes, including an authorized resumed fix. The Claude reviewer runs headless in its own process.
 
 ```json
 {
@@ -255,11 +239,11 @@ In an existing configuration, these role settings select ACP for issue coding an
 }
 ```
 
-The authenticated `agy` executable must support `acp --sandbox --include-default-customizations=false`, ACP version 1, the factory's stdio MCP tool and verifiable `accept-edits`, model and effort settings. Omitted model and effort use the values the harness reports. Qualify the installed version on a disposable issue before opting in. Legacy `"coder": "agy"` and objects without `transport` select headless. Milestone archives, conflict repairs and fixes for failed CI checks use the headless coder. [Coder trial](operations.md#qualify-an-installed-acp-coder) · [Recovery and rollback](operations.md#acp-coder-recovery-and-rollback)
+The authenticated `agy` executable must support `acp --sandbox --include-default-customizations=false`, ACP version 1, the factory's stdio MCP tool and verifiable `accept-edits`, model and effort settings. Omitted model and effort use the values the harness reports. Qualify the installed version on a disposable issue before you opt in. Legacy `"coder": "agy"` and objects without `transport` select headless. Milestone archives, conflict repairs and CI fixes always use the headless coder. See the [coder trial](operations.md#qualify-an-installed-acp-coder) and [recovery and rollback](operations.md#acp-coder-recovery-and-rollback).
 
 #### Opt-in Antigravity ACP review
 
-In the existing factory configuration, set the following reviewer object. The supervised Linux qualification used `agy` 1.6.1 with the advertised `gemini-4-neon` model family and `high` thought level. Use an authenticated installation accessible to the factory process. The host launches `agy acp --sandbox --include-default-customizations=false` directly, negotiates ACP protocol version 1 and verifies the effective settings before review. The factory supplies the MCP server through its own binary for this attempt. [Native qualification](agy-acp-native-review.md)
+Set this reviewer object. The host launches `agy acp --sandbox --include-default-customizations=false` directly, negotiates ACP version 1 and verifies the effective settings before review. The supervised Linux qualification used `agy` 1.6.1 with `gemini-4-neon` and `high` thought level ([results](agy-acp-native-review.md)).
 
 ```json
 {
@@ -273,19 +257,17 @@ In the existing factory configuration, set the following reviewer object. The su
 }
 ```
 
-Omitting `transport` selects headless review. Omitting the entire reviewer disables automated review. [Recovery and rollback](operations.md#acp-review-recovery-and-rollback)
+Omitting `transport` selects headless review. Omitting the reviewer disables automated review. See [recovery and rollback](operations.md#acp-review-recovery-and-rollback).
 
 #### Host-managed commits
 
-Claude, Antigravity and Codex edit the branch prepared by the factory. The obsolete `codex_host_commit` field is ignored, including when set to false. Remove it when updating old configurations. Update custom skills to return the assigned branch, null `prUrl` and an exact `files` array of unstaged, repository-relative edits. Include both paths of a move. On failure return an empty list.
+Claude, Antigravity and Codex edit the branch that the factory prepared. The obsolete `codex_host_commit` field is ignored, so remove it from old configurations. A custom skill must return the assigned branch, a null `prUrl` and an exact `files` array of unstaged, repository-relative edits (include both paths of a move, and return an empty list on failure).
 
-Submit between 1 and 512 distinct repository-relative paths with forward slashes. List regular files and deletions only. The host rejects symlinks, Git metadata, `.ssh`, names starting with `.env` (including `.env.example`), and `.pem` or `.key` files. Keep Git hooks outside the editable checkout. The host refuses an in-tree hooks directory before dispatch and staging. Repositories using in-tree hooks such as Husky need an external trusted hooks directory. External hooks must also treat checkout content as untrusted.
+- Submit 1 to 512 distinct paths with forward slashes. List regular files and deletions only. The host rejects symlinks, Git metadata, `.ssh`, names that start with `.env` (including `.env.example`) and `.pem` or `.key` files.
+- Keep Git hooks outside the editable checkout. The host refuses an in-tree hooks directory before dispatch and staging. Repositories that use in-tree hooks such as Husky need an external trusted hooks directory, and external hooks must treat checkout content as untrusted.
+- The host creates issue and archive branches and reuses the current branch for review and CI fixes. Before it commits, it checks the checkout identity, HEAD, the index and the exact changed paths. For a conflict repair the host starts the merge, stages the accepted paths and commits. The coder needs write access to the conflicted files and to cleanly merged files that differ between the branch and main. The provider sandboxes allow writes in the whole worktree, so the host enforces this scope for every provider. Do not grant extra access to linked worktree Git metadata.
 
-The host creates issue and archive branches and reuses the current branch for review and CI fixes. It checks checkout identity, HEAD, the index and the exact changed paths before committing. Codex retains its workspace-write sandbox. For conflict repair the host starts the merge, stages the accepted paths and commits. The coder needs write access to the conflicted files and to cleanly merged files that differ between the branch and main. The provider sandboxes allow writes in the whole worktree, so the host enforces this scope for every provider before it commits. Do not grant extra access to linked worktree Git metadata.
-
-Set `hold_failed_issues` to true to hold failed issues until restart. The hold applies to failed issue workers in continuous mode, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. Review retained work before restarting. The hold is local to this process and changes no GitHub labels.
-
-For this repository, live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only tests requiring live sockets. Run `CI=true go test -race ./...` on a host with loopback before merging. CI treats a denied probe as a failure.
+Set `hold_failed_issues` to `true` to hold failed issues until restart. The hold applies to failed issue workers in continuous mode, including a PR closed without merge. It does not change archive retries, explicit resume, provider pauses or single-batch behavior. It is local to this process and changes no GitHub labels. Review retained work before you restart.
 
 #### Example: Antigravity coder with Claude reviewer
 
@@ -373,39 +355,28 @@ All commands run in the target repository clone.
 
 ### Terminal logs
 
-`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain:
-- Startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`).
-- Issue filtering & blocking reasons (`skipping blocked issue`, `blocked_by=[5]`, `source=body` / `graphql`).
-- Periodic `coder still running` heartbeats every 30 seconds while the headless coder executes.
-- Completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
+`dumb-factory` writes structured key-value logs (`log/slog`) to `stdout`. With one slot, it also streams headless harness `stderr` to the terminal. With more than one slot, `stderr` goes only to the transcript. The logs contain the startup summary (`repo`, `coder`, `workflow_skill`, `repo_root`, `poll_interval`, `coder_timeout`, `issue_label`, `log_dir`, `once`, `debug`), the reasons why issues were skipped or blocked, a `coder still running` heartbeat every 30 seconds, and a completion summary (`status`, `pr_url`, `branch`, `turns`, `cost_usd`, `duration_ms`, `session_id`, `log_file`, `summary`).
 
 ### Per-run transcript logs
 
-Every headless coder and reviewer invocation reserves its own private file (`0600`, directory `0700`) at `<log_dir>/<YYYYMMDD-HHMMSS>-<random>-<label>.log` (for example `…-issue-<N>.log` or `…-review-issue-<N>-round-<R>.log`). The random part keeps invocations that share a log directory, label and start second (such as two repositories working on the same issue number) from overwriting each other. The file contains:
-- A header with the timestamp, binary, working directory and exact CLI args (never the prompt).
-- Raw `stdout` and `stderr`, streamed to disk as they arrive under `--- STDOUT ---` / `--- STDERR ---` markers, so the transcript survives timeouts, crashes and cancellation.
-- A footer with the codex output file (when present), the duration and any exit or parse error.
+Every headless coder and reviewer invocation writes a private file (`0600`, directory `0700`) at `<log_dir>/<YYYYMMDD-HHMMSS>-<random>-<label>.log`, for example `…-issue-<N>.log` or `…-review-issue-<N>-round-<R>.log`. The random part keeps two repositories that work on the same issue number from overwriting each other. The file holds a header (timestamp, binary, working directory and exact CLI args, never the prompt), the raw `stdout` and `stderr` streamed to disk as they arrive under `--- STDOUT ---` and `--- STDERR ---` markers, and a footer with the Codex output file when present, the duration and any exit or parse error. The transcript survives timeouts, crashes and cancellation.
 
-Only a bounded stdout prefix (16 MiB, used for structured parsing) and stderr tail (64 KiB) are kept in memory. A larger final payload fails validation. When the transcript cannot be created or written, `dumb-factory` logs a warning, keeps draining the harness output and continues the run.
+Memory keeps only a bounded stdout prefix (16 MiB, used for parsing) and a stderr tail (64 KiB). A larger final payload fails validation. If the transcript cannot be written, the factory logs a warning and continues the run.
 
 ### Provider quota pauses
 
-When the configured harness reports a verified usage limit, `dumb-factory` pauses that provider for the whole process. The pause is shared by every slot and role (implementation, review, fix, conflict repair and archive) and never switches to another provider or credential. Only confirmed failures count: model text or a throttled GitHub call that merely mentions a rate limit is ignored. Headless Claude recognizes verified usage limits. Both Antigravity ACP roles recognize an explicit Google RPC quota violation in the correlated prompt error. Headless Antigravity and Codex use the ordinary error path.
+When the configured harness reports a verified usage limit, `dumb-factory` pauses that provider for the whole process. Every slot and role (implementation, review, fix, conflict repair and archive) shares the pause. The factory never switches to another provider or credential. Only confirmed failures count. Model text or a throttled GitHub call that merely mentions a rate limit is ignored. Headless Claude and both Antigravity ACP roles recognize verified usage limits (ACP: an explicit Google RPC quota violation). Headless Antigravity and Codex use the ordinary error path.
 
 **Continuous mode.**
-- Each pause event is one log line, `harness quota pause`, with `event`, `provider`, `role`, `reason`, `observed_at` (UTC), and `next_attempt` and `reset_at` when known. `event` is `paused`, `deadline_extended` (a later reset moved the deadline), `probe` (one waiting call was admitted to test recovery) or `recovered` (the probe succeeded). Two slots on the same quota window produce one `paused` line.
-- The deadline is the provider's reported reset. Without a credible reset the factory retries after 5 minutes, doubling to a cap of 1 hour.
-- At the deadline exactly one call probes. Other callers keep waiting. A failed probe extends the pause, and a successful one releases all waiters on the same provider.
-- Headless implementation workers keep their slot, issue claim, branch and worktree with any uncommitted edits. After the pause they recheck that the issue is still open and unclaimed, then continue with an instruction to inspect the existing work first. An interrupted ACP implementation ends its session and retains dirty work for inspection. Review and fix rounds and conflict repairs can resume without spending a round or repair. Archive work rechecks the milestone before resuming.
+- Each pause event is one log line, `harness quota pause`, with `event`, `provider`, `role`, `reason`, `observed_at` (UTC), and `next_attempt` and `reset_at` when known. `event` is `paused`, `deadline_extended`, `probe` (one waiting call tests recovery) or `recovered`. Two slots on the same quota window produce one `paused` line.
+- The deadline is the provider's reported reset. Without a credible reset the factory retries after 5 minutes, doubling up to 1 hour. At the deadline exactly one call probes. A failed probe extends the pause. A successful one releases all waiters.
+- Headless implementation workers keep their slot, issue claim, branch and worktree. After the pause they recheck that the issue is still open and unclaimed, then continue with an instruction to inspect the existing work first. An interrupted ACP implementation ends its session and keeps dirty work for inspection. Review and fix rounds and conflict repairs resume without spending a round or repair. Archive work rechecks the milestone.
 - New dispatch and idle reconciliation stop while the coder provider is paused (`dispatch paused: coder provider quota`, then `dispatch resumed after quota pause`). PR merge monitoring continues.
-- The first `Ctrl+C` or `SIGTERM` ends every wait promptly and runs the normal cleanup without another harness call.
-- The pause lives in memory. Restarting `dumb-factory` loses the timer, so the next call simply tests the provider again.
+- The pause lives in memory. A restart loses the timer, and the next call tests the provider again.
 
 **`--once`.** The batch never waits for the reset. The first verified quota failure marks the provider exhausted, later calls to it (including idle reconciliation) are skipped, other work drains, and the run exits `1`. The last line lists `quota_exhausted=<provider>@<reset>`.
 
-**Privacy.** Events and operator logs contain only the fields above. Raw harness output, prompts and transcript paths stay in the local per-run logs.
-
-**Offline regression.** `go test -race -run TestTwoSlot ./internal/delivery` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network, and covers one shared deadline, one probe at a time, a deadline extension, recovery on the same provider and event sanitization.
+Events and logs contain only the fields above. Raw harness output, prompts and transcript paths stay in the local per-run logs. The offline regression `go test -race -run TestTwoSlot ./internal/delivery` runs two slots against fake `claude` scripts and a fake clock. It needs no credentials or network.
 
 ### Common issues
 
