@@ -332,6 +332,8 @@ type releasesView struct {
 	Total        int
 	Versions     []releaseVersionView
 	Unassigned   *unassignedView
+
+	AttemptsPartial bool
 }
 
 func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
@@ -345,6 +347,7 @@ func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 	v.Observed = panel.NewTime(o.ObservedAt)
 	v.LastComplete = newTimePtr(staleSince(o.Coverage))
 	v.Total = o.Counts.Versions
+	v.AttemptsPartial = o.Coverage.Attempts.State == store.CoveragePartial
 	for _, r := range limited(o.Versions, limit) {
 		v.Versions = append(v.Versions, newReleaseVersion(r, o.Coverage))
 	}

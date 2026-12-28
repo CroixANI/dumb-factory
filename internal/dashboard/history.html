@@ -110,6 +110,7 @@
 {{else if eq .State "stale"}}<div class="banner release-notice" id="release-state"><strong>⚠ Stale release data</strong><span>The last GitHub check at {{template "time" .Observed}} failed; showing data last read completely at {{template "time" .LastComplete}}.</span></div>
 {{end}}{{with .Recent}}<p class="muted" id="release-recent" title="Up to {{.Until.Text}}">Release outcomes for merged work. {{.Count}} {{if eq .Count 1}}release{{else}}releases{{end}} published in the last 7 days.</p>
 {{end}}{{if lt (len .Versions) .Total}}<p class="cov" id="release-limit">Showing {{len .Versions}} of {{.Total}}.</p>
+{{end}}{{if .AttemptsPartial}}<p class="cov" id="release-attempts-partial">Publication attempts are incomplete: earlier failures may be missing.</p>
 {{end}}{{if .Versions}}<div class="release-list" id="release-list">
 {{range .Versions}}{{template "release" .}}
 {{end}}</div>

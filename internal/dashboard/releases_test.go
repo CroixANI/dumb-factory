@@ -392,6 +392,57 @@ func TestReportsShowStaleAndUnavailableReleaseData(t *testing.T) {
 	}
 }
 
+func TestReleaseCardsSayWhenAttemptsArePartlyRead(t *testing.T) {
+	const line = `<p class="cov" id="release-attempts-partial">Publication attempts are incomplete: earlier failures may be missing.</p>`
+	partly := func(o store.ReleaseObservation, reason string) store.ReleaseObservation {
+		o.Coverage.Attempts = store.SourceCoverage{State: store.CoveragePartial, Reason: reason, CheckedAt: minutes(40)}
+		return o
+	}
+	unfailed := releaseObservation()
+	unfailed.Attempts = []store.PublicationAttempt{publication(13, 1, 30, "release/0.0.4", "success")}
+	staleReleases := partly(staleObservation(), store.CoverageReasonIncomplete)
+	neverReleases := partly(releaseObservation(), store.CoverageReasonIncomplete)
+	neverReleases.Releases = nil
+	neverReleases.Coverage.Releases = store.SourceCoverage{State: store.CoverageUnavailable, Reason: store.CoverageReasonForbidden, CheckedAt: minutes(40)}
+	cases := map[string]struct {
+		releases *store.ReleaseOutcomes
+		state    string
+		partial  bool
+		failed   bool
+	}{
+		"incomplete with failures":    {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, true},
+		"incomplete without failures": {releaseOutcomes(partly(unfailed, store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, false},
+		"retention":                   {releaseOutcomes(partly(unfailed, store.CoverageReasonRetention)), ReleaseDataCurrent, true, false},
+		"limit":                       {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonLimit)), ReleaseDataCurrent, true, true},
+		"failed read":                 {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonError)), ReleaseDataCurrent, true, true},
+		"complete":                    {releaseOutcomes(releaseObservation()), ReleaseDataCurrent, false, true},
+		"complete without failures":   {releaseOutcomes(unfailed), ReleaseDataCurrent, false, false},
+		"stale":                       {releaseOutcomes(staleObservation()), ReleaseDataStale, false, true},
+		"stale releases, partly read": {releaseOutcomes(staleReleases), ReleaseDataStale, true, true},
+		"releases never read":         {releaseOutcomes(neverReleases), ReleaseDataUnavailable, true, true},
+		"no observation":              {nil, ReleaseDataUnavailable, false, false},
+	}
+	for name, tc := range cases {
+		for mode, html := range liveAndOffline(t, releaseSnapshot(tc.releases)) {
+			rel := section(t, html, "releases")
+			requireAll(t, mode+" "+name, rel, `data-state="`+tc.state+`"`)
+			want := 0
+			if tc.partial {
+				want = 1
+			}
+			if n := strings.Count(rel, line); n != want || strings.Count(rel, "attempts are incomplete") != want {
+				t.Errorf("%s %s: incomplete lines = %d, want %d:\n%s", mode, name, n, want, rel)
+			}
+			if tc.partial && strings.Index(rel, line) > strings.Index(rel, `id="release-list"`) {
+				t.Errorf("%s %s: the line must stand above the cards:\n%s", mode, name, rel)
+			}
+			if got := strings.Contains(rel, " failed</"); got != tc.failed {
+				t.Errorf("%s %s: cards count failures = %v, want %v:\n%s", mode, name, got, tc.failed, rel)
+			}
+		}
+	}
+}
+
 func TestOfflineReleaseReportMakesNoRequests(t *testing.T) {
 	html := render(t, Input{Repository: "o/r", Snapshot: releaseSnapshot(releaseOutcomes(staleObservation()))})
 	for _, forbidden := range []string{"fetch(", "api/status", "XMLHttpRequest", "<img", "<link rel=\"stylesheet\"", "src=\"http"} {
