@@ -191,6 +191,7 @@ func (*Store) normalized(r RunSummary) RunSummary {
 		for i, st := range r.Steps {
 			st.StartedAt = utcPtr(st.StartedAt)
 			st.FinishedAt = utcPtr(st.FinishedAt)
+			st.CommandTime = clonePtr(st.CommandTime)
 			steps[i] = st
 		}
 		r.Steps = steps
@@ -199,6 +200,7 @@ func (*Store) normalized(r RunSummary) RunSummary {
 		active := *r.ActiveStep
 		active.StartedAt = utcPtr(active.StartedAt)
 		active.FinishedAt = utcPtr(active.FinishedAt)
+		active.CommandTime = clonePtr(active.CommandTime)
 		r.ActiveStep = &active
 	}
 	if r.DeliveryMilestones != nil {

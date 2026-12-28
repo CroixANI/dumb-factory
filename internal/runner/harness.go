@@ -116,6 +116,7 @@ type harnessCommandFactory func(context.Context, *harnessInvocation, string, str
 type harnessExecution struct {
 	command harnessCommandFactory
 	limits  harnessLimits
+	now     func() time.Time
 }
 
 func parseHarnessOutput[T any](run *harnessRun, fn func([]byte) (T, error)) (T, error) {
@@ -187,6 +188,14 @@ func (r *harnessRun) finish(parseErr error) string {
 	return path
 }
 
+func (r *harnessRun) exitError(label, logPath string) error {
+	if r.streamMetrics.CommandTime != nil {
+		return fmt.Errorf("%s exited after %s (log=%s): %w", label, r.elapsed.Round(time.Millisecond), logPath, r.runErr)
+	}
+	snippet := truncate(strings.TrimSpace(string(r.stdout)), 400)
+	return fmt.Errorf("%s exited after %s (log=%s, stdout=%q): %w", label, r.elapsed.Round(time.Millisecond), logPath, snippet, r.runErr)
+}
+
 const claudeSessionSettings = `{"crossSessionInbound":"refuse"}`
 
 const deniedSchedulingTools = "ScheduleWakeup,CronCreate"
@@ -248,7 +257,7 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 
 	stdoutBuf := &cappedBuffer{limit: limits.output}
 	stderrBuf := &tailBuffer{limit: limits.diagnostic}
-	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider}, opts.onLimits)
+	dec := newStreamDecoder(inv, &progressEmitter{fn: opts.progress, role: role, provider: inv.provider}, opts.onLimits, opts.execution.now)
 	splitter := &lineSplitter{limit: limits.line, dec: dec}
 	stdoutSink := &streamSink{section: transcriptStdout, tr: tr, capture: io.MultiWriter(stdoutBuf, splitter)}
 	cmd.Stdout = stdoutSink
@@ -300,6 +309,9 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	}
 	splitter.flush()
 	res.streamMetrics = dec.metrics()
+	if m := res.streamMetrics.CommandTime; m != nil && (stdoutSink.incomplete.Load() || errors.Is(runErr, exec.ErrWaitDelay)) {
+		m.Partial = true
+	}
 	if qs, ok := dec.(quotaSignaler); ok {
 		res.quota = qs.quotaSignal()
 	}
@@ -351,6 +363,10 @@ func (r *harnessRun) selectStreamOutput(dec streamDecoder, stdoutTruncated bool,
 		r.output = r.stdout
 		if stdoutTruncated {
 			r.outputErr = fmt.Errorf("%w: %s stdout is larger than %d bytes", errOutputTooLarge, r.role, limit)
+		} else if r.streamMetrics.CommandTime != nil {
+			if i := bytes.IndexByte(r.output, '{'); i >= 0 && json.Valid(r.output[i:]) {
+				r.streamMetrics.CommandTime = nil
+			}
 		}
 	default:
 		r.output = payload
@@ -412,12 +428,12 @@ func decodeAgentOutput(raw []byte, role, payloadKey string, edits bool) (*decode
 	}
 	idx := strings.Index(trimmed, "{")
 	if idx < 0 {
-		return nil, fmt.Errorf("no JSON object in %s output: %s", role, truncate(trimmed, 400))
+		return nil, fmt.Errorf("no JSON object in %s output", role)
 	}
 
 	var top map[string]json.RawMessage
 	if err := json.NewDecoder(strings.NewReader(trimmed[idx:])).Decode(&top); err != nil {
-		return nil, fmt.Errorf("decode %s JSON: %w (raw: %s)", role, err, truncate(trimmed, 400))
+		return nil, fmt.Errorf("decode %s JSON: %w", role, err)
 	}
 
 	out := &decodedOutput{}

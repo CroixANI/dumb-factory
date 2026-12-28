@@ -1,3 +1,5 @@
 {"type":"turn.started"}
+{"type":"item.started","item":{"id":"test","type":"command_execution","command":"/bin/bash -lc 'go test ./...'","status":"in_progress"}}
+{"type":"item.completed","item":{"id":"test","type":"command_execution","command":"/bin/bash -lc 'go test ./...'","exit_code":1,"status":"failed"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"{\"verdict\":\"request_changes\"}"}}
 {"type":"turn.completed","usage":{"input_tokens":20,"output_tokens":4}}

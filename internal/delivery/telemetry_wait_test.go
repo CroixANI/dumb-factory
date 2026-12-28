@@ -116,9 +116,10 @@ func TestContinuousResumeHandoffKeepsOutcomeSeparateFromClosure(t *testing.T) {
 		t.Fatal(err)
 	}
 	priorTokens := int64(11)
+	priorCommands := runner.CommandTime{TestsMS: 1200, ChecksMS: 400, OtherMS: 50, TestCommands: 2, Partial: true}
 	prior, err := st.StartRun(store.RunSummary{
 		Kind: store.KindIssue, IssueNumber: p.Issue.Number, Slot: 2, PRURL: p.PRURL,
-		Stage: store.StageWaitingMerge, Steps: []store.Step{{Role: "coding", InputTokens: &priorTokens}},
+		Stage: store.StageWaitingMerge, Steps: []store.Step{{Role: "coding", InputTokens: &priorTokens, CommandTime: &priorCommands}},
 	}, time.Now().Add(-time.Hour))
 	if err != nil {
 		t.Fatal(err)
@@ -128,7 +129,7 @@ func TestContinuousResumeHandoffKeepsOutcomeSeparateFromClosure(t *testing.T) {
 	tr, accepted := env.tele.beginResume(req, p, 1, false)
 	result := ResumeResult{Target: p.auth.target, Action: ResumeActionPromote, Round: 1}
 	tokens := int64(3)
-	tr.finishStep(tr.startStep(stepReview, "claude", "", 1), stepOutcome{status: "success", metrics: runner.Metrics{InputTokens: &tokens}})
+	tr.finishStep(tr.startStep(stepReview, "claude", "", 1), stepOutcome{status: "success", metrics: runner.Metrics{InputTokens: &tokens, CommandTime: &runner.CommandTime{}}})
 	tr.resumeOutcome(accepted, result, "ready", true)
 	tr.releaseSlot()
 	tr.resumeOutcome(accepted, result, "ready", true)
@@ -144,6 +145,16 @@ func TestContinuousResumeHandoffKeepsOutcomeSeparateFromClosure(t *testing.T) {
 	}
 	if len(runs) != 3 || r.RunID == prior.RunID || r.Kind != store.KindResume || r.PRURL != p.PRURL || r.Status != store.StatusFailed || len(r.Steps) != 2 || r.Steps[1].StageID != stageIDMergeWait {
 		t.Fatalf("runs after closure = %+v", runs)
+	}
+	if got := r.Steps[0].CommandTime; got == nil || *got != (runner.CommandTime{}) || r.Steps[1].CommandTime != nil {
+		t.Fatalf("resumed steps should distinguish measured zero from unknown: %+v", r.Steps)
+	}
+	recovered, err := st.ReadSummary(prior.RunID)
+	if err != nil || recovered.Status != store.StatusInterrupted || len(recovered.Steps) != 1 {
+		t.Fatalf("recovered run = %+v, error = %v", recovered, err)
+	}
+	if got := recovered.Steps[0].CommandTime; got == nil || *got != priorCommands {
+		t.Fatalf("recovered command time = %+v, want %+v", got, priorCommands)
 	}
 	agg := env.w.Snapshot().Aggregates
 	if agg.Runs.Interrupted != 1 || agg.Runs.Failed != 1 || agg.Runs.Succeeded != 1 || agg.Usage.InputTokens.Total == nil || *agg.Usage.InputTokens.Total != priorTokens+tokens {

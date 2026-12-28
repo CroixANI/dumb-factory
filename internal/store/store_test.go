@@ -366,7 +366,7 @@ func TestLegacySummaryReadableWithoutInventedIdentifiers(t *testing.T) {
 		t.Errorf("legacy fields invented: %+v", r)
 	}
 	st := r.Steps[0]
-	if st.BlueprintID != "" || st.StageID != "" || st.WorkerID != "" || st.Attempt != 0 || st.CostUSD != nil || st.InputTokens != nil {
+	if st.BlueprintID != "" || st.StageID != "" || st.WorkerID != "" || st.Attempt != 0 || st.CostUSD != nil || st.InputTokens != nil || st.CommandTime != nil {
 		t.Errorf("legacy step fields invented: %+v", st)
 	}
 	if !r.Finished() {

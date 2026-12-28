@@ -4,6 +4,8 @@ import (
 	"math"
 	"slices"
 	"time"
+
+	"dumb-factory/internal/runner"
 )
 
 const SchemaVersion = 1
@@ -106,6 +108,8 @@ type Step struct {
 	CacheReadTokens  *int64 `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens *int64 `json:"cache_write_tokens,omitempty"`
 	ReasoningTokens  *int64 `json:"reasoning_tokens,omitempty"`
+
+	CommandTime *runner.CommandTime `json:"command_time,omitempty"`
 
 	OccurrenceID string `json:"occurrence_id,omitempty"`
 	ExecutionID  string `json:"execution_id,omitempty"`
