@@ -108,6 +108,27 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 		".row-task{display:inline;", ".row-elapsed{display:inline;", ".row-pr{display:block;", ".slots-free{display:block;")
 }
 
+func TestSlotRowLinksItsPullRequest(t *testing.T) {
+	external := "https://example.com/change/7"
+	for url, label := range map[string]string{slotPR: "PR #42", external: external} {
+		with, without := slotFixRun(), slotCodingRun()
+		with.PRURL = url
+		without.RunID, without.CycleID, without.IssueNumber, without.Slot = "run-8", "cycle-8", 8, 2
+		snap := groupedSnapshot(slotAt(30), []store.RunSummary{with, without})
+		for mode, page := range slotPages(t, 3, snap) {
+			active := dashboardSection(t, page, "active")
+			requireAll(t, mode+" slot with a PR", slotArticle(t, active, 1),
+				"</span></span></div>\n"+`<p class="row-pr"><a class="mono" href="`+url+`">`+label+`</a></p>`,
+				`<dt>PR</dt><dd><a href="`+url+`">`+url+`</a></dd>`)
+			for _, slot := range []int{2, 3} {
+				if card := slotArticle(t, active, slot); strings.Contains(card, "row-pr") {
+					t.Errorf("%s: slot %d links a pull request it does not have: %s", mode, slot, card)
+				}
+			}
+		}
+	}
+}
+
 func TestFreeSlotLine(t *testing.T) {
 	for want, cards := range map[string][]slotView{
 		"":           {{Slot: 1, State: "running"}},
