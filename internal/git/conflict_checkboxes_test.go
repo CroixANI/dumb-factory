@@ -59,14 +59,93 @@ func TestReadTaskBlobsRejectsOversizedBlob(t *testing.T) {
 }
 
 func TestTaskCompletionLineLimit(t *testing.T) {
+	base, head, main := alternatingTaskCompletions(maxTaskResolutionLines + 1)
+	if got := taskCompletionLines(base, head, main); got != nil {
+		t.Fatalf("oversized hint = %v", got)
+	}
+}
+
+func alternatingTaskCompletions(count int) (string, string, string) {
 	var base, head, main strings.Builder
-	for i := 0; i <= maxTaskResolutionLines; i++ {
+	for i := 0; i < count; i++ {
 		fmt.Fprintf(&base, "- [ ] Task %d\n", i)
 		fmt.Fprintf(&head, "- [%c] Task %d\n", "x "[i%2], i)
 		fmt.Fprintf(&main, "- [%c] Task %d\n", " x"[i%2], i)
 	}
-	if got := taskCompletionLines(base.String(), head.String(), main.String()); got != nil {
-		t.Fatalf("oversized hint = %v", got)
+	return base.String(), head.String(), main.String()
+}
+
+func TestPlanTaskResolutionsTotalLineLimit(t *testing.T) {
+	const secondPath = "openspec/changes/other/tasks.md"
+	for _, tt := range []struct {
+		name        string
+		secondLines int
+		wantPlan    bool
+	}{
+		{"below limit", 61, true},
+		{"at limit", 62, true},
+		{"over limit", 63, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			gittest.Isolate(t)
+			root := t.TempDir()
+			runGit(t, root, "init", "-qb", "main")
+			runGit(t, root, "remote", "add", "origin", "https://github.com/o/r.git")
+			base, head, main := alternatingTaskCompletions(tt.secondLines)
+			gittest.WriteFile(t, root, gittest.TasksPath, gittest.Tasks())
+			gittest.WriteFile(t, root, secondPath, base)
+			gittest.CommitAll(t, root, "base")
+
+			dir := t.TempDir()
+			runGit(t, root, "worktree", "add", "-qb", gittest.Branch, dir)
+			t.Cleanup(func() { runGit(t, root, "worktree", "remove", dir) })
+			gittest.WriteFile(t, dir, gittest.TasksPath, gittest.Tasks("3.5"))
+			gittest.WriteFile(t, dir, secondPath, head)
+			headSHA := gittest.CommitAll(t, dir, "complete feature tasks")
+
+			gittest.WriteFile(t, root, gittest.TasksPath, gittest.Tasks("3.6"))
+			gittest.WriteFile(t, root, secondPath, main)
+			mainSHA := gittest.CommitAll(t, root, "complete main tasks")
+
+			ctx := context.Background()
+			m := newTestManager(t, root)
+			merge, err := m.BeginConflict(ctx, dir, "o/r", gittest.Branch, "claude",
+				MergeCheck{HeadSHA: headSHA, BaseSHA: mainSHA, Conflict: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := merge.AbortUntouched(); err != nil {
+					t.Error(err)
+				}
+			})
+			if want := []string{gittest.TasksPath, secondPath}; !slices.Equal(merge.files, want) {
+				t.Fatalf("conflicted paths = %v, want %v", merge.files, want)
+			}
+			plans, err := merge.PlanTaskResolutions(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tt.wantPlan {
+				if plans != nil {
+					t.Fatalf("oversized plan = %v", plans)
+				}
+				return
+			}
+			secondLines := make([]int, tt.secondLines)
+			for i := range secondLines {
+				secondLines[i] = i + 1
+			}
+			want := []TaskResolution{
+				{Path: gittest.TasksPath, Lines: []int{5, 6}},
+				{Path: secondPath, Lines: secondLines},
+			}
+			if !slices.EqualFunc(plans, want, func(got, want TaskResolution) bool {
+				return got.Path == want.Path && slices.Equal(got.Lines, want.Lines)
+			}) {
+				t.Fatalf("plan = %v, want %v", plans, want)
+			}
+		})
 	}
 }
 
@@ -81,6 +160,15 @@ func TestTaskConflictStages(t *testing.T) {
 	if got := taskStages([]string{path}, index)[path].blobs; got != [3]string{first, second, third} {
 		t.Fatalf("selected blobs = %v", got)
 	}
+	var paths []string
+	var multiIndex strings.Builder
+	for i := 1; i <= 9; i++ {
+		path := fmt.Sprintf("openspec/changes/demo-%d/tasks.md", i)
+		paths = append(paths, path)
+		multiIndex.WriteString(entry("100644", first, "1", path))
+		multiIndex.WriteString(entry("100644", second, "2", path))
+		multiIndex.WriteString(entry("100644", third, "3", path))
+	}
 	for _, tt := range []struct {
 		name  string
 		paths []string
@@ -94,6 +182,7 @@ func TestTaskConflictStages(t *testing.T) {
 		{"nested", []string{"openspec/changes/demo/docs/tasks.md"}, strings.ReplaceAll(index, "/demo/", "/demo/docs/")},
 		{"Markdown path", []string{"openspec/changes/de`mo/tasks.md"}, strings.ReplaceAll(index, "/demo/", "/de`mo/")},
 		{"mixed files", []string{path, "README.md"}, index + entry("100644", first, "1", "README.md")},
+		{"over file limit", paths, multiIndex.String()},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := taskStages(tt.paths, tt.index); got != nil {
