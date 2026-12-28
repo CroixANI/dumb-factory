@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -290,6 +291,73 @@ func TestLimitRowKeepsAResetWithoutAPercentage(t *testing.T) {
 			`wk window ended <time datetime="2026-12-18T09:30:00Z"`, `read at <time datetime="2026-12-18T10:29:00Z"`)
 		if strings.Contains(row, "out of date") || strings.Contains(row, "at this pace") {
 			t.Errorf("%s: a missing percentage looks measured: %s", mode, row)
+		}
+	}
+}
+
+func shortLine(row string) string {
+	_, line, ok := strings.Cut(row, `<p class="limit-short`)
+	if !ok {
+		return ""
+	}
+	line, _, _ = strings.Cut(line, "</p>")
+	return timeTag.ReplaceAllString(line, "$1")
+}
+
+var timeTag = regexp.MustCompile(`<time datetime="([^"]+)"[^>]*>[^<]*</time>`)
+
+func TestShortLimitLine(t *testing.T) {
+	hours := func(used float64, reset time.Time) store.LimitWindow {
+		return limitWindow(store.LimitWindow5h, used, reset)
+	}
+	week := limitWindow(store.LimitWindowWeekly, 15, t0.Add(72*time.Hour))
+	passed := limitWindow(store.LimitWindowWeekly, 15, t0.Add(-time.Hour))
+	noReset := hours(85, t0)
+	noReset.ResetsAt = nil
+	cases := map[string]struct {
+		windows []store.LimitWindow
+		want    string
+	}{
+		"usual":        {[]store.LimitWindow{hours(39, t0.Add(80*time.Minute)), week}, `">5h resets 2026-12-18T11:50:00Z`},
+		"weekly-only":  {[]store.LimitWindow{week}, `">wk resets 2026-12-21T10:30:00Z`},
+		"unknown-5h":   {[]store.LimitWindow{noReset, week}, `">wk resets 2026-12-21T10:30:00Z`},
+		"unknown-both": {[]store.LimitWindow{noReset}, `">5h resets <span class="unknown">unknown</span>`},
+		"ahead":        {[]store.LimitWindow{hours(72, t0.Add(177*time.Minute)), week}, ` limit-short-ahead">5h resets 2026-12-18T13:27:00Z · limit ~2026-12-18T11:17:50Z at this pace`},
+		"weekly-ahead": {[]store.LimitWindow{hours(1, t0.Add(time.Hour)), limitWindow(store.LimitWindowWeekly, 60, t0.Add(100*time.Hour))}, ` limit-short-ahead">wk resets 2026-12-22T14:30:00Z · limit ~2026-12-20T07:50:00Z at this pace`},
+		"ended":        {[]store.LimitWindow{hours(90, t0.Add(-time.Hour))}, `">5h window ended 2026-12-18T09:30:00Z`},
+		"ended-weekly": {[]store.LimitWindow{hours(39, t0.Add(80*time.Minute)), passed}, `">5h resets 2026-12-18T11:50:00Z · wk window ended 2026-12-18T09:30:00Z`},
+		"no-reading":   {nil, ""},
+	}
+	var limits []store.ProviderLimits
+	for name, c := range cases {
+		limits = append(limits, store.ProviderLimits{Provider: name, ObservedAt: t0, Windows: c.windows})
+	}
+	for mode, page := range shellPages(t, "o/r", limitsSnapshot(limits...), nil) {
+		for name, c := range cases {
+			if got := shortLine(limitRow(t, page, name, "")); got != c.want {
+				t.Errorf("%s, %s: short line = %q, want %q", mode, name, got, c.want)
+			}
+		}
+	}
+}
+
+func TestShortLimitLineOfAPausedRow(t *testing.T) {
+	snap := limitsSnapshot(store.ProviderLimits{Provider: "codex", ObservedAt: t0, Windows: limitPair(72, t0.Add(177*time.Minute), 15, t0.Add(-time.Hour))})
+	pause := ProviderPause{Provider: "codex", Paused: true, Reason: "usage_limit", ObservedAt: t0, NextAttempt: t0.Add(time.Hour)}
+	server := NewServer(ServerOptions{Repository: "o/r"})
+	server.Publish(snap)
+	server.SetProviders([]ProviderPause{pause})
+	for mode, page := range map[string]string{
+		"offline": render(t, Input{Repository: "o/r", Snapshot: snap, Providers: []ProviderPause{pause}}),
+		"live":    liveResponse(t, server, "/"),
+	} {
+		want := `"><span class="chip is-paused"><span aria-hidden="true">‖</span>paused</span> next attempt 2026-12-18T11:30:00Z`
+		if mode == "live" {
+			want += `<span class="ticker" data-deadline="2026-12-18T11:30:00Z"></span>`
+		}
+		want += ` · wk window ended 2026-12-18T09:30:00Z`
+		if got := shortLine(limitRow(t, page, "codex", "")); got != want {
+			t.Errorf("%s: short line = %q, want %q", mode, got, want)
 		}
 	}
 }

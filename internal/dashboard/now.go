@@ -1,8 +1,6 @@
 package dashboard
 
 import (
-	"strconv"
-	"strings"
 	"time"
 
 	"dumb-factory/internal/panel"
@@ -41,7 +39,6 @@ type todayView struct {
 
 type nowView struct {
 	Attention *attentionView
-	FreeSlots string
 	Limits    []limitRowView
 	Today     todayView
 }
@@ -63,9 +60,8 @@ func newNow(snap *store.Snapshot, cards []slotView, entries []providerEntry, liv
 	labels := panel.NewGroupLabels(limits)
 	addSlotWaits(cards, entries, labels, snap.GeneratedAt, live)
 	now := nowView{
-		FreeSlots: freeSlots(cards),
-		Limits:    newLimitRows(limits, entries, snap.GeneratedAt, live),
-		Today:     newToday(snap.Aggregates.ByDay, snap.GeneratedAt),
+		Limits: newLimitRows(limits, entries, snap.GeneratedAt, live),
+		Today:  newToday(snap.Aggregates.ByDay, snap.GeneratedAt),
 	}
 	now.Attention = newAttention(cards, now.Limits)
 	return now
@@ -91,23 +87,6 @@ func addSlotWaits(cards []slotView, entries []providerEntry, labels panel.GroupL
 		if cards[i].PausedBy != "" {
 			cards[i].Wait = waits[cards[i].Slot]
 		}
-	}
-}
-
-func freeSlots(cards []slotView) string {
-	var free []string
-	for _, c := range cards {
-		if c.State == slotFree {
-			free = append(free, strconv.Itoa(c.Slot))
-		}
-	}
-	switch len(free) {
-	case 0:
-		return ""
-	case 1:
-		return "Slot " + free[0]
-	default:
-		return "Slots " + strings.Join(free, ", ")
 	}
 }
 

@@ -161,8 +161,11 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" active", active,
 			`data-slot="1" data-state="waiting" data-cycle="cycle-7"`, `data-rail="slot:1:cycle-7"`,
 			`data-slot="2" data-state="free"`, `data-slot="3" data-state="free"`,
-			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`, `<strong class="slots-busy">1 / 3</strong>`, "Slots 2, 3 free",
+			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`, `<strong class="slots-busy">1 / 3</strong>`,
 		)
+		for _, slot := range []int{2, 3} {
+			requireAll(t, mode+" free slot", slotArticle(t, active, slot), "Free. Picks up the next labeled issue.")
+		}
 
 		waiting := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting", waiting,

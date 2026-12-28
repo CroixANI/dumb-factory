@@ -1,6 +1,6 @@
-# Proposal: section surfaces and slot tiles
+# Section surfaces and slot tiles
 
-Status: proposed. Nothing here is implemented yet. Where this page differs from [README.md](README.md), the README describes the shipped dashboard.
+Status: implemented for the Now section. Where this page differs from [README.md](README.md), the README describes the shipped dashboard.
 
 Interactive prototype: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic (artboard "dumb-factory dashboard — Now / History / Usage"). It switches between a desktop view and a 390 px mobile view, and between the dark and light themes.
 
@@ -48,3 +48,15 @@ Today stays as plain metrics without tiles. Four numbers in a row do not need mo
 | `--gutter` | `#050607` | `#E6E6E2` |
 
 All three only change backgrounds. Text on them keeps the existing contrast pairs.
+
+## Short limit rows on phones
+
+A limit row keeps the name, the percentages, the meter and one short line: the next reset, the projected limit time of a window ahead of pace, or the next attempt of a paused or probing row. The `stale`, `out of date`, `window ended` and `no data yet` marks stay. Desktop rows keep every fact.
+
+## Deviations of the implementation
+
+- Waiting PRs, which the table above does not list, is a section on `--bg`. Its cards are `--tile` tiles, not `--warn-bg`: they occupy no slot.
+- A slot without a pull request shows only the task link. The prototype's `No PR yet · opens after coding` line is not shown.
+- When two windows of a row are ahead of pace, the short line shows the 5-hour one. Needs attention names both.
+- When a window other than the shown one has ended, the short line also says so.
+- The dashed `no data yet` label keeps its outline inside a tile.
