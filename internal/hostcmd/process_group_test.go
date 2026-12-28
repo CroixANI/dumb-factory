@@ -57,10 +57,14 @@ func TestRunProcessGroupEndsOnTimeout(t *testing.T) {
 	dir := t.TempDir()
 	heartbeat := filepath.Join(dir, "heartbeat")
 	program := testcmd.Install(t, filepath.Join(dir, "program"), "parent-of-heartbeat", heartbeat)
-	if _, err := Run(context.Background(), Options{Timeout: 5 * time.Second}, program); !errors.Is(err, ErrTimeout) {
-		t.Fatalf("err = %v, want ErrTimeout", err)
+	for timeout := time.Second; !testcmd.Exists(heartbeat); timeout *= 4 {
+		if timeout > time.Minute {
+			t.Fatal("the child process did not start before the timeout")
+		}
+		if _, err := Run(context.Background(), Options{Timeout: timeout}, program); !errors.Is(err, ErrTimeout) {
+			t.Fatalf("err = %v, want ErrTimeout", err)
+		}
 	}
-	testcmd.AwaitHeartbeat(t, heartbeat)
 	testcmd.AssertHeartbeatStopped(t, heartbeat)
 }
 
