@@ -88,7 +88,7 @@ func TestCoderPromptsIncludeFullSuiteInstructionsOnce(t *testing.T) {
 				"Run targeted tests while working.",
 				"run the full required test suite once",
 				"with detailed output showing failures and sandbox-only skips",
-				"read the file saved by the tool or, if permitted, a temporary file outside the worktree",
+				"If the tool does not save long output itself and a temporary file outside the worktree is permitted, send output there during this run. If output is truncated, read the saved file.",
 				"Never write test output into the worktree",
 				"Read both from that output",
 				"do not repeat the suite only to list skips",
