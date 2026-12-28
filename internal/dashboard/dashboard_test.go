@@ -315,7 +315,7 @@ func TestRenderMetricCoverage(t *testing.T) {
 	if c := p.Total.Input; c.Text != "15" || c.State != "complete" {
 		t.Errorf("input tokens = %+v", c)
 	}
-	var codex usageView
+	var codex breakdownRow
 	for _, r := range p.Usage[0].Rows {
 		if r.Key == "codex" {
 			codex = r

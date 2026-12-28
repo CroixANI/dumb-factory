@@ -28,7 +28,7 @@ func TestSectionsShareOneDocument(t *testing.T) {
 	contents := map[string][]string{
 		"now":     {"attention", "active", "waiting", "limits", "today"},
 		"history": {"tasks", "history", "releases"},
-		"usage":   {"trend", "summary", "task-usage", "usage"},
+		"usage":   {"trend", "usage", "usage-keys", "summary", "task-usage"},
 	}
 	for mode, page := range pages {
 		if n := strings.Count(between(t, page, "</head>", "<script>"), "data-page="); n != len(contents) {

@@ -7,7 +7,6 @@ import (
 	"html/template"
 	"io"
 	"path/filepath"
-	"strconv"
 	"time"
 
 	"dumb-factory/internal/panel"
@@ -73,7 +72,7 @@ type metricView struct {
 func costMetric(m store.Metric[float64]) metricView {
 	v := coverage(m.Measured, m.Eligible)
 	if m.Total != nil {
-		v.Text = "$" + strconv.FormatFloat(*m.Total, 'f', 4, 64)
+		v.Text = exactCost(*m.Total)
 	}
 	return v
 }
@@ -198,6 +197,7 @@ func buildPage(in Input) page {
 		metricStat("Input tokens", p.Total.Input),
 		metricStat("Output tokens", p.Total.Output),
 	}
+	p.Total.AvgTime = spacedDuration(snap.Aggregates.Usage.AvgDurationMS)
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
 	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)

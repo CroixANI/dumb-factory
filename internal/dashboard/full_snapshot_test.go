@@ -290,7 +290,7 @@ func TestUncollectedDataIsLabelledInEverySectionUntilItArrives(t *testing.T) {
 		if strings.Contains(withoutTaskView(t, page), `class="no-data-yet"`) {
 			t.Errorf("%s: a block outside the known gaps lacks collected data", mode)
 		}
-		requireAll(t, mode+" usage", dashboardSection(t, page, "usage"), `<h3>Breakdown <span class="period">last 7 days, Dec 12 – Dec 18 UTC</span></h3>`)
+		requireAll(t, mode+" usage", dashboardSection(t, page, "usage"), `<h3>Breakdown <span class="period">Dec 12 – Dec 18 UTC</span></h3>`)
 	}
 }
 

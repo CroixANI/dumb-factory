@@ -5,6 +5,13 @@ import (
 	"strings"
 )
 
+func exactCost(usd float64) string {
+	if usd > 0 && usd < 0.0001 {
+		return "$" + strconv.FormatFloat(usd, 'f', -1, 64)
+	}
+	return "$" + strconv.FormatFloat(usd, 'f', 4, 64)
+}
+
 func exactCount(n int64) string {
 	if n < 1000 {
 		return ""
