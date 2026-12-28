@@ -23,11 +23,14 @@ var pageFiles embed.FS
 
 var pageTemplate = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("overview.html")
 
+var assetFingerprint = panel.AssetFingerprint(panel.Files, pageFiles)
+
 type page struct {
 	Favicon       template.URL
 	InstanceID    string
 	Version       uint64
 	RefreshMS     int64
+	Assets        string
 	Day           string
 	SignalSeconds int
 	Limits        []panel.LimitReading

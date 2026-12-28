@@ -65,6 +65,7 @@ func (s *Server) Publish(snap *fleet.Snapshot) {
 func (s *Server) render(snap *fleet.Snapshot) error {
 	p := newPage(snap)
 	p.InstanceID = s.instanceID
+	p.Assets = assetFingerprint
 	p.RefreshMS = RefreshInterval.Milliseconds()
 	html, err := renderPage(p, s.version)
 	if err != nil {

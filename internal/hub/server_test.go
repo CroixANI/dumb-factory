@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/fleet"
+	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 	"dumb-factory/internal/testnet"
 )
@@ -148,8 +149,14 @@ func TestPageScriptKeepsViewStateAndRecovers(t *testing.T) {
 	}
 	script := string(data)
 	swap := block(t, script, "function swap(html){", "\n  }\n")
+	reloadPath := `var next=new DOMParser().parseFromString(html,"text/html"),view=next.getElementById("view"),data=next.body.dataset; ` +
+		`if(!view||!data.instanceId||!data.version||!data.assets){throw new Error("Invalid overview");} ` +
+		`if(data.assets!==live.assets){ reloading=true; window.location.reload(); return; }`
+	if got := strings.Join(strings.Fields(block(t, script, "function swap(html){", "applyFilter(view);")), " "); got != reloadPath {
+		t.Errorf("swap must only validate and reload before it changes the page:\n got %s\nwant %s", got, reloadPath)
+	}
 	last := -1
-	for _, step := range []string{"applyFilter(view);", "localize(view);", "current.replaceWith(view);", "target.focus({preventScroll:true});", "window.scrollTo(left,top);", "Object.assign(live,data);"} {
+	for _, step := range []string{`!data.version||!data.assets){throw new Error("Invalid overview");}`, "if(data.assets!==live.assets){", "reloading=true;", "window.location.reload();", "return;", "applyFilter(view);", "localize(view);", "current.replaceWith(view);", "target.focus({preventScroll:true});", "window.scrollTo(left,top);", "Object.assign(live,data);"} {
 		i := strings.Index(swap, step)
 		if i <= last {
 			t.Errorf("swap step %q is missing or out of order", step)
@@ -158,8 +165,19 @@ func TestPageScriptKeepsViewStateAndRecovers(t *testing.T) {
 	}
 	poll := block(t, script, "async function poll(){", "\n  }\n")
 	requireAll(t, "poll", poll, `fetch("`+strings.TrimPrefix(OverviewPath, "/")+`",options)`, `fetch("./",options)`, "overview.instance_id!==live.instanceId", "connection(true);", "schedule();")
-	if strings.Contains(script, "location.reload") {
-		t.Error("the page must recover without a reload")
+	if strings.Count(script, "location.reload") != 1 {
+		t.Error("the page must reload only when its assets change")
+	}
+	requireAll(t, "script", script, "var every=reloading?60000:parseInt(live.refresh,10);")
+}
+
+func TestOverviewNamesItsAssets(t *testing.T) {
+	if assetFingerprint != panel.AssetFingerprint(panel.Files, pageFiles) || assetFingerprint == panel.AssetFingerprint(pageFiles) {
+		t.Error("the fingerprint does not cover the shared and overview assets")
+	}
+	for restart := 0; restart < 2; restart++ {
+		s := newTestServer(t, snapshot(activeRepository("o/r")))
+		requireAll(t, "page", request(s, http.MethodGet, "/").Body.String(), `data-refresh="5000" data-assets="`+assetFingerprint+`">`)
 	}
 }
 

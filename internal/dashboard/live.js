@@ -43,7 +43,7 @@
       }
     }
   }
-  var lastGood=new Date();
+  var lastGood=new Date(),reloading=false;
   function connection(lost){
     var badges=document.querySelectorAll("[data-mode]"),checks=document.querySelectorAll("[data-last-check]"),banner=document.getElementById("connection");
     for(var i=0;i<badges.length;i++){
@@ -97,8 +97,13 @@
   function swap(html){
     var doc=new DOMParser().parseFromString(html,"text/html");
     var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),changed=doc.getElementById("data-change"),data=doc.body.dataset;
-    if(!next||!heading||!changed||!doc.title||!data.instanceId||data.repository===undefined||!data.version){
+    if(!next||!heading||!changed||!doc.title||!data.instanceId||data.repository===undefined||!data.version||!data.assets){
       throw new Error("Invalid dashboard");
+    }
+    if(data.assets!==live.assets){
+      reloading=true;
+      window.location.reload();
+      return;
     }
     keepExpanded(next);
     applyHistory(next);
@@ -122,7 +127,7 @@
     tick();
   }
   function schedule(){
-    var every=parseInt(live.refresh,10);
+    var every=reloading?60000:parseInt(live.refresh,10);
     setTimeout(poll,every>0?every:5000);
   }
   async function poll(){

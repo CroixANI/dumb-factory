@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"dumb-factory/internal/panel"
 )
 
 func liveResponse(t *testing.T, s *Server, path string) string {
@@ -39,6 +41,7 @@ func liveInstance(t *testing.T, s *Server, repository string) string {
 		fmt.Sprintf(`data-version="%d"`, st.Version),
 		"<title>dumb-factory · " + repository + "</title>",
 		"<h1>" + repository + "</h1>",
+		`data-assets="` + assetFingerprint + `"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("live page missing %q", want)
@@ -74,7 +77,7 @@ func TestLiveInstanceSurvivesPublishButChangesOnRestart(t *testing.T) {
 
 func TestOfflinePageExcludesLivePolling(t *testing.T) {
 	page := render(t, Input{Repository: "owner/repo"})
-	for _, live := range []string{"data-live", "data-refresh", "data-instance-id", "data-repository", "data-version", "fetch(", "AbortController", "setTimeout", "setInterval"} {
+	for _, live := range []string{"data-live", "data-refresh", "data-instance-id", "data-repository", "data-version", "data-assets", "location.reload", "fetch(", "AbortController", "setTimeout", "setInterval"} {
 		if strings.Contains(page, live) {
 			t.Errorf("offline page contains %q", live)
 		}
@@ -109,6 +112,35 @@ func TestLivePollDeadlineCoversBothResponseBodies(t *testing.T) {
 		_, page, found = strings.Cut(page, step)
 		if !found {
 			t.Fatalf("poll missing or out of order: %q", step)
+		}
+	}
+}
+
+func TestLivePageReloadsWhenItsAssetsChange(t *testing.T) {
+	if assetFingerprint != panel.AssetFingerprint(panel.Files, pageFiles) || assetFingerprint == panel.AssetFingerprint(pageFiles) {
+		t.Error("the fingerprint does not cover the shared and dashboard assets")
+	}
+	script := pageAsset(t, "live.js")
+	requireAll(t, "live.js", script,
+		"var every=reloading?60000:parseInt(live.refresh,10);",
+		`!data.version||!data.assets){`)
+	swap := between(t, script, "function swap(html){", "function schedule(){")
+	reloadPath := `var doc=new DOMParser().parseFromString(html,"text/html"); ` +
+		`var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),changed=doc.getElementById("data-change"),data=doc.body.dataset; ` +
+		`if(!next||!heading||!changed||!doc.title||!data.instanceId||data.repository===undefined||!data.version||!data.assets){ ` +
+		`throw new Error("Invalid dashboard"); } ` +
+		`if(data.assets!==live.assets){ reloading=true; window.location.reload(); return; }`
+	if got := strings.Join(strings.Fields(between(t, script, "function swap(html){", "keepExpanded(next);")), " "); got != reloadPath {
+		t.Errorf("swap must only validate and reload before it changes the page:\n got %s\nwant %s", got, reloadPath)
+	}
+	for _, step := range []string{
+		`throw new Error("Invalid dashboard");`,
+		"if(data.assets!==live.assets){", "reloading=true;", "window.location.reload();", "return;",
+		"keepExpanded(next);", `document.getElementById("view").replaceWith(next);`,
+	} {
+		var found bool
+		if _, swap, found = strings.Cut(swap, step); !found {
+			t.Fatalf("swap step %q is missing or out of order", step)
 		}
 	}
 }

@@ -107,11 +107,15 @@ The overview SHALL show the provider limits once in a block above the repositori
 - **THEN** the block says that there is no data and does not show zero usage
 
 ### Requirement: Live overview
-An open overview SHALL update itself and keep the filter, focus and scroll position. When the hub is unreachable, it SHALL keep the last data, say that the connection is lost and show the last successful check.
+An open overview SHALL update itself and keep the filter, focus and scroll position. When the hub is unreachable, it SHALL keep the last data, say that the connection is lost and show the last successful check. The overview SHALL carry a fingerprint of its embedded styles, scripts and templates. When a refreshed page carries another fingerprint, the tab SHALL reload as a whole instead of replacing the content.
 
 #### Scenario: Hub restart
 - **WHEN** the hub restarts while a page is open
-- **THEN** the page reports the lost connection and recovers without a reload
+- **THEN** the page reports the lost connection and, with unchanged styles, scripts and templates, recovers without a reload
+
+#### Scenario: Hub update
+- **WHEN** a hub with other embedded styles, scripts or templates replaces the one an open page was loaded from
+- **THEN** the page reloads as a whole and keeps the filter in its address and the chosen theme
 
 ### Requirement: Repository dashboard through the hub
 The hub SHALL open the dashboard of a listed repository under its own address: the live dashboard while an active factory serves one, otherwise the saved report. Both SHALL link back to the overview. A dashboard that is opened without the hub SHALL NOT show that link.
