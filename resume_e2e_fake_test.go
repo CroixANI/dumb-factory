@@ -270,9 +270,9 @@ func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue
 		kind, repo["issue"] = "claim-issue", issue
 	case strings.Contains(query, "comments(last: 1)"):
 		kind = "closing"
-		pr["comments"] = resumeE2EConn(gh.Comments[len(gh.Comments)-1])
+		pr["comments"] = resumeE2EConn(lastE2E(gh.Comments)...)
 		pr["comments"].(e2eJSON)["totalCount"] = len(gh.Comments)
-		pr["timelineItems"] = e2eJSON{"filteredCount": len(labels), "nodes": labels[len(labels)-1:]}
+		pr["timelineItems"] = e2eJSON{"filteredCount": len(labels), "nodes": lastE2E(labels)}
 		if strings.Contains(query, "promotionEvents:") {
 			kind, pr["promotionEvents"] = "promotion-closing", resumeE2EConn(gh.Timeline...)
 			if !gh.Draft {
@@ -315,6 +315,13 @@ func (gh *resumeE2EGitHub) graphQL(t *testing.T, args []string, pr, claim, issue
 		t.Fatalf("unexpected PR number: %q", args)
 	}
 	return kind, e2eJSON{"data": data}
+}
+
+func lastE2E(nodes []e2eJSON) []e2eJSON {
+	if len(nodes) == 0 {
+		return []e2eJSON{}
+	}
+	return nodes[len(nodes)-1:]
 }
 
 func runResumeE2EHarness(t *testing.T, dir, role string, args []string) {

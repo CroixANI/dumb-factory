@@ -17,6 +17,7 @@ import (
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -105,7 +106,11 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		resp, err = w.implement(ctx, logger, &issue, prompt, dir, coder, coder.EffectiveProvider())
 	}
 	if err != nil {
-		return workError(logger, "coder run failed", err)
+		res := workError(logger, "coder run failed", err)
+		if !shutdown.IsStopped(err) {
+			undelivered(ctx, logger, dir, reportedBranch(resp))
+		}
+		return res
 	}
 
 	prURL := deref(resp.PRUrl)
@@ -125,6 +130,7 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 
 	if resp.Status != "success" {
 		logger.Warn("coder did not produce a mergeable PR", "status", resp.Status)
+		undelivered(ctx, logger, dir, branch)
 		return ResultFailed
 	}
 
@@ -135,6 +141,9 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	pub, res, stop := w.publishIssue(ctx, logger, &issue, prompt, dir, coder, resp, committedHead)
 	watchedPR = pub.watched
 	if stop {
+		if pub.prURL == "" {
+			undelivered(ctx, logger, dir, pub.branch)
+		}
 		return res
 	}
 	prURL, branch, repairer := pub.prURL, pub.branch, pub.repairer
@@ -142,6 +151,9 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 	tr.milestone(store.MilestonePublished, prURL, repairer.currentHead())
 	if !reviewEnabled(w.cfg) {
 		tr.milestone(store.MilestoneReady, prURL, repairer.currentHead())
+	}
+	if shutdown.SchedulingStopped(ctx) {
+		return w.leaveForResume(logger, issue.Number, pub)
 	}
 
 	if loop := w.newReviewLoop(&issue, prompt, dir, branch, prURL, logger); loop != nil {
@@ -205,6 +217,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		logger.Info("shutdown requested; skipping publication")
 		return pub, ResultCanceled, true
 	}
+	pub.branch = branch
 	tr.stage(store.StagePublishingPR)
 	draft := reviewEnabled(w.cfg)
 	checkout, supplied, err := productionPublisher().verifyPublication(ctx, publicationRequest{
@@ -222,6 +235,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		return pub, ResultFailed, true
 	}
 	branch = checkout.Branch
+	pub.branch = branch
 	tr.published("", branch)
 
 	repairer := w.newRepairer(issue, prompt, dir, branch, logger)
@@ -230,7 +244,7 @@ func (w *issueWorker) publishIssue(ctx context.Context, logger *slog.Logger, iss
 		checkout: checkout, supplied: supplied, draft: draft,
 		create: issuePROptions(issue, resp, coder),
 	}, repairer)
-	pub.watched = published.watched
+	pub.watched, pub.prURL = published.watched, published.url
 	switch {
 	case published.gateStopped():
 		return pub, w.issueGateResult(ctx, logger, published, repairer, prURL), true
@@ -278,6 +292,37 @@ func (w *issueWorker) issueGateResult(ctx context.Context, logger *slog.Logger, 
 	}
 	logger.Error("withholding publication: branch does not merge cleanly with main", "reason", repairer.failure)
 	return ResultFailed
+}
+
+func (w *issueWorker) leaveForResume(logger *slog.Logger, issue int, pub issuePublication) Result {
+	head := pub.repairer.currentHead()
+	if !reviewEnabled(w.cfg) {
+		logger.Info("PR published during shutdown; it waits for human review", "pr_url", pub.prURL, "head_sha", head)
+		return ResultCanceled
+	}
+	checkpoint := newReviewCheckpoint(w.records, issue, pub.prURL, pub.branch, logger)
+	if reason := checkpoint.pendingReview(w.cfg.Reviewer.EffectiveMaxRounds(), head); reason != "" {
+		logger.Error("Draft PR published during shutdown needs manual handling: its review record was not saved",
+			"pr_url", pub.prURL, "head_sha", head, "reason", reason)
+		return ResultEscalated
+	}
+	logger.Info("Draft PR published during shutdown; run resume --pr to start its review",
+		"pr_url", pub.prURL, "head_sha", head, "review_round", 1)
+	return ResultCanceled
+}
+
+func undelivered(ctx context.Context, logger *slog.Logger, dir, branch string) {
+	if shutdown.SchedulingStopped(ctx) {
+		logger.Warn("result not delivered during shutdown; uncommitted edits stay in the worktree and commits on the local branch",
+			"worktree", dir, "branch", branch)
+	}
+}
+
+func reportedBranch(resp *runner.CoderResult) string {
+	if resp == nil {
+		return ""
+	}
+	return deref(resp.Branch)
 }
 
 func workError(logger *slog.Logger, message string, err error, attrs ...any) Result {

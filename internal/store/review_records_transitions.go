@@ -30,6 +30,9 @@ func checkReviewTransition(prev, next ReviewRecord) error {
 	if err := checkResumeReviewTransition(prev, next); err != nil {
 		return err
 	}
+	if err := checkUnstartedReviewTransition(prev, next); err != nil {
+		return err
+	}
 	if next.Round != prev.Round {
 		if next.PreservedFixRef != "" || prev.PreservedFixRef != "" &&
 			(prev.Effects[len(prev.Effects)-1].State != ReviewEffectConfirmed || next.Round != prev.Round+1 ||

@@ -94,6 +94,8 @@ func retainedCoderPeer(c testcmd.Command) int {
 					}
 				case "cancel":
 					continue
+				case "hold":
+					holdFixture(c)
 				case "incomplete":
 					send(map[string]any{"id": f.ID, "result": map[string]string{"stopReason": "max_tokens"}})
 					continue
