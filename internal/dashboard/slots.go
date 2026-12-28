@@ -41,6 +41,7 @@ type slotView struct {
 	Workflow   string
 	Worker     string
 	PRURL      string
+	PRLabel    string
 	Branch     string
 	Log        string
 	Turn       int
@@ -172,6 +173,7 @@ func newSlot(snap *store.Snapshot, c store.SlotCard) slotView {
 	}
 	cycle := cardCycle(snap, c.CycleID, c.IssueNumber, c.Workflow)
 	v.PausedBy, v.RunID, v.CycleID, v.PRURL = c.PausedBy, c.RunID, c.CycleID, c.PRURL
+	v.PRLabel = prLabel(store.CycleOutcome{PRURL: c.PRURL})
 	if c.CycleID != "" {
 		v.TaskLink = "slot:" + strconv.Itoa(c.Slot) + ":" + c.CycleID
 	}

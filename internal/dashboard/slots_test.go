@@ -298,7 +298,7 @@ func TestSlotCardRequestedFixCountsCodeAndKeepsReviewActive(t *testing.T) {
 	snap := groupedSnapshot(slotAt(30), []store.RunSummary{slotFixRun()})
 	card := slotArticle(t, slotSection(t, 1, snap, "active"), 1)
 	wantOneRail(t, card, "Prepare:done Code (2):done PR:done Review:active* Ready:pending Merge:pending")
-	for _, want := range []string{`<span class="label" data-repair>Review fix</span> editing files`, `data-focus="review"`, `<dt>PR</dt><dd><a href="` + slotPR + `">`, "<code>work/issue-7</code>"} {
+	for _, want := range []string{`<span class="label" data-repair>Review fix</span> editing files`, `data-focus="review"`, `<dt>PR</dt><dd data-key="slot-pr:1:cycle-7"><a href="` + slotPR + `">`, "<code>work/issue-7</code>"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("card missing %q:\n%s", want, card)
 		}

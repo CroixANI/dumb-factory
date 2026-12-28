@@ -541,11 +541,11 @@ The page SHALL draw a value that the factory does not collect yet, and a release
 - **THEN** the cost reads as unknown and never as zero or `no data yet`
 
 ### Requirement: Slots on a narrow screen
-On screens up to 700 CSS pixels wide a slot SHALL be reduced to its task link, title, status and elapsed time, with the reason and next attempt while it waits, and free slots SHALL collapse to one line. Except for the live progress message, the card facts, including the wait, SHALL stay available on the task page.
+On screens up to 700 CSS pixels wide a slot SHALL be reduced to its task link, title, status and elapsed time, with a short `PR #<number>` link below the title once it has a pull request and the reason and next attempt while it waits, and free slots SHALL collapse to one line. Except for the live progress message, the card facts, including the wait, SHALL stay available on the task page.
 
 #### Scenario: Slot on a phone
-- **WHEN** the dashboard is 390 CSS pixels wide with one waiting slot and two free slots
-- **THEN** the waiting slot shows its task link, title, status, elapsed time, reason and next attempt, the free slots share one line and the rail is on the task page
+- **WHEN** the dashboard is 390 CSS pixels wide with one waiting slot that has a pull request and two free slots
+- **THEN** the waiting slot shows its task link, title, status, elapsed time, pull request link, reason and next attempt, the free slots share one line and the rail is on the task page
 
 ### Requirement: Read-only dashboard controls
 Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation.
