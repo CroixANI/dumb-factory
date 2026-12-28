@@ -301,9 +301,12 @@ const (
 )
 
 func (c *conflictReconciler) settledSnapshot(ctx context.Context, logger *slog.Logger, pr github.PullRequest, state *prRepairState) (github.PRSnapshot, error) {
-	sleep := c.sleep
-	if sleep == nil {
-		sleep = sleepCtx
+	baseSleep := c.sleep
+	if baseSleep == nil {
+		baseSleep = sleepCtx
+	}
+	sleep := func(ctx context.Context, d time.Duration) error {
+		return scheduledSleep(ctx, baseSleep, d)
 	}
 	delay := c.unknownRetry
 	if delay <= 0 {

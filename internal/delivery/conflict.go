@@ -241,7 +241,7 @@ func (r *conflictRepairer) checkWithRetry(ctx context.Context) (git.MergeCheck, 
 			return git.MergeCheck{}, r.fail(conflictCheckFailed)
 		}
 		logger.Warn("merge check failed; retrying", "attempt", attempt, "err", err, "wait", (delay * time.Duration(attempt)).String())
-		if sleep(ctx, delay*time.Duration(attempt)) != nil {
+		if scheduledSleep(ctx, sleep, delay*time.Duration(attempt)) != nil {
 			return git.MergeCheck{}, gateCanceled
 		}
 	}
@@ -641,10 +641,11 @@ func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.M
 func scheduledSleep(ctx context.Context, sleep func(context.Context, time.Duration) error, d time.Duration) error {
 	wait, stop := shutdown.WaitContext(ctx)
 	defer stop()
-	if err := sleep(wait, d); err != nil {
-		return err
+	err := sleep(wait, d)
+	if waitErr := shutdown.WaitErr(ctx); waitErr != nil {
+		return waitErr
 	}
-	return shutdown.WaitErr(ctx)
+	return err
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

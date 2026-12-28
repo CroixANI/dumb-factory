@@ -361,3 +361,73 @@ func TestRefusedResumeTurnSpendsNoCall(t *testing.T) {
 		t.Fatalf("refused resume turn = %+v, coder calls %d", res, coder.calls())
 	}
 }
+
+func TestMergeCheckRetryEndsOnFirstStep(t *testing.T) {
+	c := shutdown.New(context.Background())
+	e := newRepairEnv(publishedSHA(0))
+	r := e.repairer(testPRURL)
+	r.sleep = nil
+	r.retryDelay = time.Hour
+	r.check = func(context.Context, string, string, string) (git.MergeCheck, error) {
+		e.checks++
+		c.Stop()
+		return git.MergeCheck{}, git.ErrMergeCheck
+	}
+	done := make(chan gateResult, 1)
+	go func() {
+		_, res := r.checkWithRetry(c.Execution())
+		done <- res
+	}()
+	select {
+	case got := <-done:
+		if got != gateCanceled || e.checks != 1 || r.failure != "" || c.Execution().Err() != nil {
+			t.Fatalf("gate = %v after %d checks, failure %q, execution %v", got, e.checks, r.failure, c.Execution().Err())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("merge check retry did not end on the first step")
+	}
+}
+
+func TestUnknownMergeabilityRetryEndsOnFirstStep(t *testing.T) {
+	c := shutdown.New(context.Background())
+	pr := trackedPR(10, publishedSHA(0))
+	reads := 0
+	r := &conflictReconciler{
+		repo: "o/r", logger: discardLogger(), registry: newPRRegistry(), unknownRetry: time.Hour,
+		snapshot: func(context.Context, string, string) (github.PRSnapshot, error) {
+			reads++
+			c.Stop()
+			return idleSnapshot(pr, "UNKNOWN"), nil
+		},
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := r.settledSnapshot(c.Execution(), discardLogger(), pr, &prRepairState{})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !shutdown.IsStopped(err) || reads != 1 || c.Execution().Err() != nil {
+			t.Fatalf("settled snapshot = %v after %d reads, execution %v", err, reads, c.Execution().Err())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("unknown mergeability retry did not end on the first step")
+	}
+}
+
+func TestAdmittedDeliveryRetryOutlivesFirstStep(t *testing.T) {
+	c := shutdown.New(context.Background())
+	c.Stop()
+	reads := 0
+	read := func(context.Context, string, string) (github.PRSnapshot, error) {
+		reads++
+		if reads == 1 {
+			return github.PRSnapshot{}, errors.New("gh: 502")
+		}
+		return snap("MERGEABLE", "OPEN", publishedSHA(0)), nil
+	}
+	pr := publishedPR{repo: "o/r", url: testPRURL}
+	if _, err := readPRBeforeWrite(c.Execution(), discardLogger(), pr, read, sleepCtx); err != nil || reads != 2 {
+		t.Fatalf("delivery read = %v after %d reads, want success after a retry", err, reads)
+	}
+}
