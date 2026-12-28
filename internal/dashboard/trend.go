@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"math"
 	"strconv"
 	"time"
 
@@ -34,6 +35,8 @@ type trendChart struct {
 	Key      string
 	Label    string
 	Selected bool
+	From     string
+	To       string
 	Days     []trendDay
 	Total    trendAmount
 }
@@ -44,12 +47,12 @@ type trendDay struct {
 	Number int
 	Amount trendAmount
 	Height string
-	Top    string
 	Bar    bool
 }
 
 type trendAmount struct {
 	Text           string
+	Short          string
 	Exact          string
 	State          string
 	Steps          int
@@ -93,8 +96,21 @@ func costAmount(u store.Usage) trendAmount {
 		a.value = *m.Total
 	}
 	a.State = amountState(u.Steps, m.Eligible, m.Measured, m.Measured < m.Eligible)
-	a.Text = panel.CompactCost(a.value)
+	a.Text, a.Short, a.Exact = panel.CompactCost(a.value), wholeCost(a.value), exactCost(a.value)
 	return a
+}
+
+func wholeCost(usd float64) string {
+	switch {
+	case usd <= 0:
+		return "$0"
+	case usd < 1:
+		return "<$1"
+	case math.Round(usd) < 10000:
+		return "$" + strconv.FormatFloat(usd, 'f', 0, 64)
+	default:
+		return panel.CompactCost(usd)
+	}
 }
 
 func tokenAmount(u store.Usage) trendAmount {
@@ -160,6 +176,9 @@ func newTrend(snap *store.Snapshot) trendView {
 		newTrendChart(trendCost, "Cost", dates, usage, total, costAmount),
 		newTrendChart(trendTokens, "Tokens", dates, usage, total, tokenAmount),
 	}
+	for i := range v.Charts {
+		v.Charts[i].From, v.Charts[i].To = v.From, v.To
+	}
 	v.Charts[0].Selected = true
 	return v
 }
@@ -178,7 +197,7 @@ func newTrendChart(key, label string, dates []time.Time, usage []store.Usage, to
 		if d.Amount.Measurable() && d.Amount.value > 0 && largest > 0 {
 			height, d.Bar = d.Amount.value*100/largest, true
 		}
-		d.Height, d.Top = percent(height), percent(100-height)
+		d.Height = percent(height)
 	}
 	return c
 }
