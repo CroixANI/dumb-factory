@@ -1,8 +1,8 @@
 Host commit mode supersedes all branch creation, staging and commit steps below.
 The host owns Git metadata and has already checked out topic. Edit files only in this worktree.
 Do not switch branches, stage, commit, push or request elevated permissions.
-Run targeted tests while working. After the last edit, run the full required test suite once and save detailed output to a temporary file outside the worktree. Read failures and sandbox-only skips from that file; do not repeat the suite only to list skips. If you edit after the full run, run it again. Fix a failed run and repeat it.
-Run all other required checks. Use writable temporary caches if the project tools need them.
+Run targeted tests while working. After the last edit, run the full required test suite once with detailed output showing failures and sandbox-only skips. Read both from that output; do not repeat the suite only to list skips. If output is truncated, read the file saved by the tool or, if permitted, a temporary file outside the worktree. Never write test output into the worktree.
+Run all other required checks. After any edit, run all required checks again on the final state. Fix failures caused by your changes. Use writable temporary caches if the project tools need them.
 Report any sandbox-only test skips. CI must still exercise the full suite.
 On success return status success, branch topic, prUrl null and files listing every intended
 added, modified and deleted repository-relative file exactly once. Leave those edits unstaged.

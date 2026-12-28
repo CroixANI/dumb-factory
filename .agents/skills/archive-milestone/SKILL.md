@@ -134,7 +134,7 @@ Run every check from `AGENTS.md` (they must pass even though only Markdown chang
 - `go test -race -v ./...`
 - `go build ./...`
 
-Save detailed test output to a temporary file outside the worktree. Determine success from the exit code of `go test`, not a subsequent filter.
+Determine success from the exit code of `go test`, not a subsequent filter.
 
 If a check fails for a reason unrelated to your change, do not fix Go code in this branch — return `"status": "failed"` with the failing command in `summary`.
 

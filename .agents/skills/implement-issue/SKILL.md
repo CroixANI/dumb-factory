@@ -43,7 +43,7 @@ You are an autonomous coding agent invoked by `dumb-factory` to implement a sing
    - `go vet ./...`
    - `go test -race -v ./...`
    - `go build ./...`
-   - Save detailed test output to a temporary file outside the worktree. Determine success from the exit code of `go test`, not a subsequent filter.
+   - Determine success from the exit code of `go test`, not a subsequent filter.
    - Fix any failure before proceeding.
 5. **Check the edit list.** Leave every intended change unstaged. Do not commit, push or open a PR. The host checks the paths, commits with the provider's Co-Authored-By trailer, pushes and opens the PR with its milestone.
 6. **Return the final structured JSON response:**

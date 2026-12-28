@@ -87,11 +87,13 @@ func TestCoderPromptsIncludeFullSuiteInstructionsOnce(t *testing.T) {
 			for _, instruction := range []string{
 				"Run targeted tests while working.",
 				"run the full required test suite once",
-				"temporary file outside the worktree",
-				"Read failures and sandbox-only skips from that file",
+				"with detailed output showing failures and sandbox-only skips",
+				"read the file saved by the tool or, if permitted, a temporary file outside the worktree",
+				"Never write test output into the worktree",
+				"Read both from that output",
 				"do not repeat the suite only to list skips",
-				"If you edit after the full run, run it again.",
-				"Fix a failed run and repeat it.",
+				"After any edit, run all required checks again on the final state.",
+				"Fix failures caused by your changes.",
 				"Report any sandbox-only test skips. CI must still exercise the full suite.",
 			} {
 				if count := strings.Count(got, instruction); count != 1 {
