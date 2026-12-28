@@ -62,6 +62,7 @@ type WriterOptions struct {
 	ProviderHistoryLimit int
 	Providers            []string
 	OnSnapshot           func(*Snapshot)
+	OnDrain              func(DrainReport)
 	Releases             *ReleaseObservation
 	Reviews              *ReviewObservation
 	Limits               []ProviderLimits
@@ -75,17 +76,19 @@ type TelemetryHealth struct {
 }
 
 type Snapshot struct {
-	GeneratedAt  time.Time              `json:"generated_at"`
-	UpdatedAt    time.Time              `json:"updated_at"`
-	Active       []RunSummary           `json:"active"`
-	Waiting      []RunSummary           `json:"waiting,omitempty"`
-	Recent       []RunSummary           `json:"recent"`
-	Aggregates   Aggregates             `json:"aggregates"`
-	Health       TelemetryHealth        `json:"telemetry"`
-	Providers    []ProviderEvent        `json:"providers"`
-	Availability []ProviderAvailability `json:"availability"`
-	Tasks        TaskSummary            `json:"tasks"`
-	Releases     *ReleaseOutcomes       `json:"releases,omitempty"`
+	GeneratedAt   time.Time              `json:"generated_at"`
+	UpdatedAt     time.Time              `json:"updated_at"`
+	Status        ProcessStatus          `json:"status,omitempty"`
+	DrainingSince *time.Time             `json:"draining_since,omitempty"`
+	Active        []RunSummary           `json:"active"`
+	Waiting       []RunSummary           `json:"waiting,omitempty"`
+	Recent        []RunSummary           `json:"recent"`
+	Aggregates    Aggregates             `json:"aggregates"`
+	Health        TelemetryHealth        `json:"telemetry"`
+	Providers     []ProviderEvent        `json:"providers"`
+	Availability  []ProviderAvailability `json:"availability"`
+	Tasks         TaskSummary            `json:"tasks"`
+	Releases      *ReleaseOutcomes       `json:"releases,omitempty"`
 
 	ProviderLimits []ProviderLimits `json:"provider_limits"`
 }
@@ -99,6 +102,7 @@ type update struct {
 	reviews  *ReviewObservation
 	delivery *deliveryUpdate
 	settle   *settleUpdate
+	drain    *time.Time
 	terminal bool
 }
 
@@ -161,6 +165,8 @@ type Writer struct {
 	targetsSnap     atomic.Pointer[[]ReviewTarget]
 	state           atomic.Pointer[FactoryState]
 	startedAt       time.Time
+	process         ProcessStatus
+	drain           *drainState
 
 	runs            map[string]*runState
 	cycles          *cycleIndex
@@ -267,6 +273,7 @@ func newWriter(st *Store, be backend, ids []string, runs []RunSummary, opts Writ
 		runDirty:      true,
 		confirmed:     map[string]time.Time{},
 		changed:       true,
+		process:       ProcessRunning,
 	}
 	w.startedAt = opts.Now().UTC()
 	for _, e := range tailProviderEvents(opts.ProviderHistory, opts.ProviderHistoryLimit) {
@@ -487,6 +494,11 @@ func (w *Writer) RecordLimits(provider string, observedAt time.Time, entries []P
 
 func (w *Writer) Refresh() { w.signal() }
 
+func (w *Writer) Drain() bool {
+	at := w.opts.Now().UTC()
+	return w.sendUpdate(update{drain: &at, terminal: true})
+}
+
 func (w *Writer) ReviewObservation() (ReviewObservation, bool) {
 	o := w.reviews.Load()
 	if o == nil {
@@ -622,7 +634,7 @@ func (w *Writer) loop() {
 	defer close(w.done)
 	defer w.stopTicker()
 	w.notify()
-	w.writeState(ProcessRunning)
+	w.writeState()
 	for {
 		open := true
 		select {
@@ -635,7 +647,7 @@ func (w *Writer) loop() {
 		case <-w.wake:
 		case <-w.ticker.C():
 			if !w.isClosed() {
-				w.writeState(ProcessRunning)
+				w.writeState()
 			}
 			continue
 		}
@@ -652,15 +664,43 @@ func (w *Writer) loop() {
 		w.applyProgress(pending)
 		w.applyLimits(limits)
 		w.reportDrops()
+		if !open {
+			w.process, w.changed = ProcessStopped, true
+		}
 		w.publish()
 		w.notify()
 		if !open {
-			w.writeState(ProcessStopped)
+			w.writeState()
 			return
 		}
 		if w.stateDirty && !w.isClosed() {
-			w.writeState(ProcessRunning)
+			w.writeState()
 		}
+	}
+}
+
+func (w *Writer) applyDrain(at time.Time) {
+	if w.process != ProcessRunning {
+		return
+	}
+	w.process, w.drain = ProcessDraining, &drainState{since: at}
+	w.changed, w.stateDirty = true, true
+}
+
+func (w *Writer) drainingSince() *time.Time {
+	if w.drain == nil {
+		return nil
+	}
+	since := w.drain.since
+	return &since
+}
+
+func (w *Writer) reportDrain(st FactoryState) {
+	if w.drain == nil || w.opts.OnDrain == nil {
+		return
+	}
+	if report, changed := w.drain.observe(st); changed {
+		w.opts.OnDrain(report)
 	}
 }
 
@@ -670,7 +710,7 @@ func (w *Writer) notify() {
 	}
 }
 
-func (w *Writer) writeState(status ProcessStatus) {
+func (w *Writer) writeState() {
 	snap := w.snap.Load()
 	since := make(map[string]time.Time, len(snap.Active))
 	for _, r := range snap.Active {
@@ -685,13 +725,15 @@ func (w *Writer) writeState(status ProcessStatus) {
 		PID:           w.opts.PID,
 		StartedAt:     w.startedAt,
 		HeartbeatAt:   now,
-		Status:        status,
+		Status:        w.process,
+		DrainingSince: w.drainingSince(),
 		Slots:         w.opts.Slots,
 		DashboardAddr: w.opts.DashboardAddr,
 		Today:         summarizeDay(snap.Aggregates.ByDay, now),
 	}, snap, since)
 	w.stateDirty = false
 	w.state.Store(&st)
+	w.reportDrain(st)
 	if err := w.be.WriteState(cloneState(st)); err != nil {
 		w.storageErrors++
 		w.lastErr = err.Error()
@@ -709,6 +751,10 @@ func (w *Writer) writeState(status ProcessStatus) {
 }
 
 func (w *Writer) apply(u update) {
+	if u.drain != nil {
+		w.applyDrain(*u.drain)
+		return
+	}
 	if u.prov != nil {
 		w.applyProvider(*u.prov)
 		return
@@ -1066,15 +1112,17 @@ func (w *Writer) publish() {
 		w.changed = false
 	}
 	snap := &Snapshot{
-		GeneratedAt: now,
-		UpdatedAt:   w.changedAt,
-		Active:      make([]RunSummary, 0, len(w.active)),
-		Recent:      make([]RunSummary, len(w.recent)),
-		Aggregates:  w.agg,
-		Health:      health,
-		Providers:   make([]ProviderEvent, 0, len(w.providers)),
-		Tasks:       cloneTaskSummary(w.tasks),
-		Releases:    w.releaseOutcomes,
+		GeneratedAt:   now,
+		UpdatedAt:     w.changedAt,
+		Status:        w.process,
+		DrainingSince: w.drainingSince(),
+		Active:        make([]RunSummary, 0, len(w.active)),
+		Recent:        make([]RunSummary, len(w.recent)),
+		Aggregates:    w.agg,
+		Health:        health,
+		Providers:     make([]ProviderEvent, 0, len(w.providers)),
+		Tasks:         cloneTaskSummary(w.tasks),
+		Releases:      w.releaseOutcomes,
 
 		ProviderLimits: CloneProviderLimits(w.limits),
 	}
@@ -1168,6 +1216,7 @@ func cloneSummary(r RunSummary) RunSummary {
 func cloneState(st FactoryState) FactoryState {
 	st.Waiting = slices.Clone(st.Waiting)
 	st.UpdatedAt = clonePtr(st.UpdatedAt)
+	st.DrainingSince = clonePtr(st.DrainingSince)
 	st.Today = cloneDaySummary(st.Today)
 	if st.Providers != nil {
 		st.Providers = cloneAvailability(st.Providers)

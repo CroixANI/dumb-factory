@@ -16,10 +16,13 @@ type State string
 
 const (
 	StateActive   State = "active"
+	StateStopping State = "stopping"
 	StateStopped  State = "stopped"
 	StateNoSignal State = "no signal"
 	StateUnknown  State = "unknown"
 )
+
+func (s State) Live() bool { return s == StateActive || s == StateStopping }
 
 type SlotStatus string
 
@@ -51,6 +54,7 @@ type Repository struct {
 	Folder         string
 	State          State
 	HeartbeatAt    time.Time
+	StoppingSince  *time.Time
 	DashboardAddr  string
 	ReportPath     string
 	Slots          Slots
@@ -114,6 +118,10 @@ func buildRepository(name string, rec *record, now time.Time) Repository {
 	repo.Folder = st.Folder
 	repo.State = factoryState(st, now)
 	repo.HeartbeatAt = st.HeartbeatAt.UTC()
+	if repo.State == StateStopping && st.DrainingSince != nil && representable(*st.DrainingSince) && !st.DrainingSince.After(st.HeartbeatAt) {
+		since := st.DrainingSince.UTC()
+		repo.StoppingSince = &since
+	}
 	repo.DashboardAddr = st.DashboardAddr
 	repo.Slots = countSlots(st)
 	repo.WaitingPRs = len(st.Waiting)
@@ -129,9 +137,12 @@ func factoryState(st store.FactoryState, now time.Time) State {
 	switch st.Status {
 	case store.ProcessStopped:
 		return StateStopped
-	case store.ProcessRunning:
+	case store.ProcessRunning, store.ProcessDraining:
 		if age := now.Sub(st.HeartbeatAt); age < 0 || age > SignalTimeout {
 			return StateNoSignal
+		}
+		if st.Status == store.ProcessDraining {
+			return StateStopping
 		}
 		return StateActive
 	default:
@@ -212,7 +223,7 @@ func currentDay(day *store.DaySummary, state State, now time.Time) *store.DaySum
 		return &current
 	}
 	recorded, err := time.Parse(store.DayLayout, day.Day)
-	if err != nil || recorded.After(now) || state != StateActive && state != StateStopped {
+	if err != nil || recorded.After(now) || !state.Live() && state != StateStopped {
 		return nil
 	}
 	return &store.DaySummary{Day: today}
@@ -221,7 +232,7 @@ func currentDay(day *store.DaySummary, state State, now time.Time) *store.DaySum
 func summarize(repositories []Repository) Summary {
 	sum := Summary{Repositories: len(repositories)}
 	for _, repo := range repositories {
-		if repo.State == StateActive {
+		if repo.State.Live() {
 			sum.Active++
 			sum.BusySlots += repo.Slots.Busy()
 			sum.Capacity += repo.Slots.Capacity()

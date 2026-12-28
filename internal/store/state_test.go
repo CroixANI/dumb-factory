@@ -71,9 +71,21 @@ type heartbeatHarness struct {
 	ws        *warnings
 	snapMu    sync.Mutex
 	snapCalls int
+	lastSnap  *Snapshot
+}
+
+func (h *heartbeatHarness) lastSnapshot() *Snapshot {
+	h.snapMu.Lock()
+	defer h.snapMu.Unlock()
+	return h.lastSnap
 }
 
 func newHeartbeatWriter(t *testing.T, slots int) *heartbeatHarness {
+	t.Helper()
+	return newHeartbeatWriterWith(t, slots, nil)
+}
+
+func newHeartbeatWriterWith(t *testing.T, slots int, onDrain func(DrainReport)) *heartbeatHarness {
 	t.Helper()
 	h := &heartbeatHarness{be: newFakeBackend(), clock: &fakeClock{now: t0}}
 	h.ticker = &fakeTicker{c: make(chan time.Time), onStop: func() {
@@ -81,6 +93,7 @@ func newHeartbeatWriter(t *testing.T, slots int) *heartbeatHarness {
 	}}
 	tickerReady := make(chan struct{})
 	h.w, h.ws = newFakeWriter(t, h.be, WriterOptions{
+		OnDrain:    onDrain,
 		Now:        h.clock.Now,
 		Repository: "owner/repo",
 		PID:        4242,
@@ -90,9 +103,10 @@ func newHeartbeatWriter(t *testing.T, slots int) *heartbeatHarness {
 			close(tickerReady)
 			return h.ticker
 		},
-		OnSnapshot: func(*Snapshot) {
+		OnSnapshot: func(s *Snapshot) {
 			h.snapMu.Lock()
 			h.snapCalls++
+			h.lastSnap = s
 			h.snapMu.Unlock()
 		},
 	})

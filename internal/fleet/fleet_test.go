@@ -56,6 +56,8 @@ func TestFactoryStateRules(t *testing.T) {
 		{"future heartbeat", store.ProcessRunning, now.Add(time.Nanosecond), StateNoSignal, true},
 		{"missing heartbeat", store.ProcessRunning, time.Time{}, StateNoSignal, true},
 		{"orderly stop", store.ProcessStopped, now.Add(-72 * time.Hour), StateStopped, false},
+		{"draining", store.ProcessDraining, now.Add(-SignalTimeout), StateStopping, false},
+		{"crash during a drain", store.ProcessDraining, now.Add(-SignalTimeout - time.Nanosecond), StateNoSignal, true},
 		{"unknown status", "resting", now, StateUnknown, false},
 	}
 	for _, tc := range cases {
@@ -67,6 +69,54 @@ func TestFactoryStateRules(t *testing.T) {
 				t.Errorf("repository = %+v, want %s with attention %v", repo, tc.want, tc.attention)
 			}
 		})
+	}
+}
+
+func TestStoppingFactoryCountsAsActive(t *testing.T) {
+	since := now.Add(-3 * time.Minute)
+	stopping := runningState("a/stopping")
+	stopping.Status, stopping.DrainingSince = store.ProcessDraining, &since
+	stopping.Slots, stopping.DashboardAddr = 3, "127.0.0.1:8080"
+	stopping.SlotActivity = []store.SlotState{
+		{Slot: 1, Busy: true, Stage: store.StageCoding},
+		{Slot: 2},
+		{Slot: 3, Busy: true, Stage: store.StageReviewing, PausedBy: "claude"},
+	}
+	stopping.Today = &store.DaySummary{Day: "2026-12-26"}
+	stopped := runningState("b/stopped")
+	stopped.Status = store.ProcessStopped
+	snap := build(t, stopped, stopping)
+	repo := snap.Repositories[0]
+	if repo.Name != "a/stopping" || repo.State != StateStopping || !repo.State.Live() || repo.StoppingSince == nil || !repo.StoppingSince.Equal(since) {
+		t.Fatalf("stopping repository = %+v", repo)
+	}
+	want := Slots{Statuses: []SlotStatus{SlotWorking, SlotFree, SlotWaiting}, Working: 1, Waiting: 1, Free: 1}
+	if !reflect.DeepEqual(repo.Slots, want) || repo.DashboardAddr != "127.0.0.1:8080" || len(repo.Pauses) != 0 {
+		t.Errorf("stopping slots = %+v, pauses %+v", repo.Slots, repo.Pauses)
+	}
+	if repo.Today == nil || repo.Today.Day != today {
+		t.Errorf("stopping factory day = %+v", repo.Today)
+	}
+	if snap.Summary.Active != 1 || snap.Summary.BusySlots != 2 || snap.Summary.Capacity != 3 {
+		t.Errorf("summary = %+v", snap.Summary)
+	}
+
+	for name, bad := range map[string]*time.Time{"missing": nil, "after the heartbeat": ptr(now), "unrepresentable": ptr(time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC))} {
+		stopping.DrainingSince = bad
+		if repo := only(t, stopping); repo.State != StateStopping || repo.StoppingSince != nil {
+			t.Errorf("%s start time: %+v", name, repo)
+		}
+	}
+}
+
+func TestOlderStateFileStillWorks(t *testing.T) {
+	st, err := store.DecodeState([]byte(`{"schema_version":1,"repository":"o/r","pid":7,"started_at":"2026-12-27T09:00:00Z","heartbeat_at":"2026-12-27T09:59:55Z","status":"running","slots":2,"busy_slots":1,"slot_activity":[{"slot":1,"busy":true,"stage":"coding"},{"slot":2,"busy":false}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo := only(t, st)
+	if repo.State != StateActive || repo.StoppingSince != nil || repo.Slots.Working != 1 || repo.Slots.Free != 1 {
+		t.Errorf("older state file = %+v", repo)
 	}
 }
 

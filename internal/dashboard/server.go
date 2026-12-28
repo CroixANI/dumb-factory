@@ -50,6 +50,8 @@ type Status struct {
 	Version     uint64                `json:"version"`
 	GeneratedAt *time.Time            `json:"generated_at,omitempty"`
 	UpdatedAt   *time.Time            `json:"updated_at,omitempty"`
+	Factory     store.ProcessStatus   `json:"factory_status,omitempty"`
+	Draining    *time.Time            `json:"draining_since,omitempty"`
 	Slots       int                   `json:"slots"`
 	SlotCards   []store.SlotCard      `json:"slot_cards"`
 	WaitingPRs  []store.WaitingCard   `json:"waiting_prs"`
@@ -177,6 +179,10 @@ func newStatus(in Input, instanceID string, version uint64) Status {
 		st.Tasks = statusTasks(snap.Tasks, in.HistoryLimit)
 		st.Releases = statusReleases(snap.Releases, in.HistoryLimit)
 		st.GeneratedAt = timePtr(snap.GeneratedAt)
+		st.Factory = snap.Status
+		if snap.DrainingSince != nil {
+			st.Draining = timePtr(*snap.DrainingSince)
+		}
 		st.Active = append(st.Active, snap.Active...)
 		st.Waiting = append(st.Waiting, snap.Waiting...)
 		recent := snap.Recent

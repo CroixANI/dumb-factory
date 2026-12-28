@@ -37,6 +37,7 @@ type repositoryStatus struct {
 	Folder         string            `json:"folder,omitempty"`
 	State          fleet.State       `json:"state"`
 	HeartbeatAt    *time.Time        `json:"heartbeat_at,omitempty"`
+	StoppingSince  *time.Time        `json:"stopping_since,omitempty"`
 	Slots          slotCounts        `json:"slots"`
 	WaitingPRs     int               `json:"waiting_prs"`
 	Pauses         []pauseStatus     `json:"pauses"`
@@ -79,7 +80,7 @@ func newRepositoryStatus(repo fleet.Repository) repositoryStatus {
 		Repository: repo.Name, Folder: repo.Folder, State: repo.State,
 		Slots:      slotCounts{Working: repo.Slots.Working, Waiting: repo.Slots.Waiting, Free: repo.Slots.Free},
 		WaitingPRs: repo.WaitingPRs, Pauses: make([]pauseStatus, 0, len(repo.Pauses)),
-		Today: repo.Today, NeedsAttention: repo.NeedsAttention,
+		Today: repo.Today, NeedsAttention: repo.NeedsAttention, StoppingSince: repo.StoppingSince,
 	}
 	if !repo.HeartbeatAt.IsZero() {
 		st.HeartbeatAt = &repo.HeartbeatAt

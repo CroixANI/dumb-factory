@@ -101,7 +101,7 @@ func (tr *runTrace) resumeOutcome(event store.ResumeEvent, result ResumeResult, 
 		ev.Stage, ev.Status, ev.BlueprintID = tr.sum.Stage, tr.sum.Status, tr.blueprint
 		tr.send(&ev)
 	case "canceled":
-		tr.finishLocked(store.StatusInterrupted, "", reason, ev)
+		tr.finishStoppedLocked(reason, ev)
 	default:
 		tr.finishLocked(store.StatusFailed, store.StageFailed, reason, ev)
 	}

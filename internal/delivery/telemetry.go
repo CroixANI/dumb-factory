@@ -673,6 +673,24 @@ func (tr *runTrace) finish(status store.Status, stage store.Stage, summary strin
 	}
 }
 
+const stoppedSummary = "stopped by shutdown"
+
+func (tr *runTrace) finishStopped() {
+	if tr == nil {
+		return
+	}
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	if !tr.finished {
+		tr.finishStoppedLocked(stoppedSummary, store.Event{Type: store.EventStage})
+	}
+}
+
+func (tr *runTrace) finishStoppedLocked(summary string, ev store.Event) {
+	tr.sum.FailureCause, tr.sum.FailureStage = store.ShutdownAttribution(&tr.sum)
+	tr.finishLocked(store.StatusInterrupted, "", summary, ev)
+}
+
 func (tr *runTrace) finishLocked(status store.Status, stage store.Stage, summary string, ev store.Event) {
 	now := tr.t.w.Now()
 	tr.interruptActiveLocked(now)
@@ -783,7 +801,7 @@ func (tr *runTrace) finishIssue(res Result) {
 	case ResultEscalated:
 		tr.finish(store.StatusEscalated, store.StageEscalated, "escalated to a human")
 	case ResultCanceled:
-		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
+		tr.finishStopped()
 	default:
 		tr.finish(store.StatusFailed, store.StageFailed, "failed")
 	}
@@ -795,7 +813,7 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 	}
 	switch {
 	case errors.Is(err, context.Canceled):
-		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
+		tr.finishStopped()
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "conflict repair did not run")
 	case action.stop && (action.outcome == monitorEscalated || action.outcome == monitorHandoff):
@@ -806,7 +824,7 @@ func (tr *runTrace) finishRepair(canceled bool, action conflictAction, err error
 		tr.finish(store.StatusFailed, store.StageFailed, "PR closed without merge during conflict repair")
 	case action.stop && action.outcome == monitorCanceled,
 		canceled && !action.stop && action.head == "":
-		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
+		tr.finishStopped()
 	default:
 		tr.finish(store.StatusSucceeded, store.StageCompleted, store.SummaryConflictRepaired)
 	}
@@ -820,7 +838,7 @@ func (tr *runTrace) finishArchive(outcome PROutcome, err error) {
 	case err == nil && outcome == PRMerged:
 		tr.finishMerged(store.SummaryArchiveMerged)
 	case errors.Is(err, context.Canceled), outcome == PRCanceled:
-		tr.finish(store.StatusInterrupted, "", "stopped by shutdown")
+		tr.finishStopped()
 	case err != nil:
 		tr.finish(store.StatusFailed, store.StageFailed, "archive failed")
 	default:

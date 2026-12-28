@@ -6,6 +6,9 @@
 {{template "limits" .Now.Limits}}
 {{template "today" .Now.Today}}
 </section>{{end}}
+{{define "factory-state"}}<div class="banner factory-state" id="factory-state" data-factory-state="{{.State}}" role="status"><strong class="is-{{.State}}"><span aria-hidden="true">{{.Glyph}}</span> {{.Word}}</strong>
+{{- if eq .State "stopping"}}<span>since {{template "time" .Since}}</span><span data-working="{{.Working}}">{{if .Working}}{{.Slots}} still working. The factory exits when their turns finish and deliver their results.{{else}}No slot is working. The factory exits when the remaining delivery ends.{{end}}</span>
+{{- else}}<span>at {{template "time" .Since}}. This snapshot shows the outcome of each finished step.</span>{{end}}</div>{{end}}
 {{define "ticker"}}{{if .}}<span class="ticker" data-deadline="{{.}}"></span>{{end}}{{end}}
 {{define "slot-resumes"}}{{if .Resumes.ISO}}resumes {{template "clock" .Resumes}}{{template "ticker" .Deadline}}{{else}}next attempt <span class="unknown">unknown</span>{{end}}{{end}}
 {{define "attention"}}<section id="attention" aria-labelledby="attention-title">

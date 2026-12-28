@@ -111,6 +111,40 @@ func TestWriteContentionReportRecent(t *testing.T) {
 	}
 }
 
+func TestWriteContentionReportDrainingOwner(t *testing.T) {
+	root := t.TempDir()
+	st := runningState(contentionNow.Add(-5 * time.Second))
+	since := contentionNow.Add(-12 * time.Minute)
+	st.Status, st.DrainingSince = ProcessDraining, &since
+	writeTestState(t, root, st)
+	rep := ObserveContention(root, "owner", "repo", contentionNow)
+	if rep.Status != ContentionRecent || rep.State.Status != ProcessDraining {
+		t.Fatalf("draining owner = %v %q", rep.Status, rep.Reason)
+	}
+	out := report(t, rep)
+	for _, want := range []string{
+		"owner/repo is already owned by another local dumb-factory process; exiting.\n",
+		"Last observation 5s ago: pid 4242, uptime 1h30m0s, slots 2/3 busy\n",
+		"The owner is stopping since 2026-12-18T11:48:00Z (11m55s before the last observation): it drains its running work and exits when that work finishes.\n",
+		"  slot 1: issue #42 provider claude stage coding for 2m0s\n",
+		"  slot 2: archive my-change provider codex stage archiving for 2m0s\n",
+		"Dashboard: http://127.0.0.1:8080\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("report misses %q:\n%s", want, out)
+		}
+	}
+
+	st.DrainingSince = nil
+	writeTestState(t, root, st)
+	if out := report(t, ObserveContention(root, "owner", "repo", contentionNow)); !strings.Contains(out, "The owner is stopping: it drains its running work") {
+		t.Errorf("draining owner without a start time:\n%s", out)
+	}
+	if out := report(t, ObserveContention(root, "owner", "repo", contentionNow.Add(time.Minute))); !strings.Contains(out, "may be stale") || !strings.Contains(out, "The owner is stopping") {
+		t.Errorf("stale draining owner:\n%s", out)
+	}
+}
+
 func TestObserveContentionUnusableSnapshots(t *testing.T) {
 	write := func(t *testing.T, root string, data string) {
 		t.Helper()

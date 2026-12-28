@@ -137,6 +137,27 @@ func TestOpenPageLosesItsConnectionWhenTheFactoryStops(t *testing.T) {
 	liveIdentity(t, s)
 }
 
+func TestStoppingFactoryKeepsItsLiveDashboard(t *testing.T) {
+	live, addr := startDashboard(t, "o/r")
+	repo := dashboardAt(t, addr)
+	s := newTestServer(t, snapshot(repo))
+	first := liveIdentity(t, s)
+
+	since := now.Add(-time.Minute)
+	repo.State, repo.StoppingSince = fleet.StateStopping, &since
+	s.Publish(snapshot(repo))
+	live.Publish(&store.Snapshot{GeneratedAt: now, Status: store.ProcessDraining, DrainingSince: &since})
+	status := liveIdentity(t, s)
+	if status.InstanceID != first.InstanceID || status.Version <= first.Version || status.Factory != store.ProcessDraining || status.Draining == nil || !status.Draining.Equal(since) {
+		t.Errorf("live status of a stopping factory = %+v", status)
+	}
+	page := request(s, http.MethodGet, "/r/o/r/")
+	requireAll(t, "page", page.Body.String(), `data-factory-state="stopping"`, fmt.Sprintf(`data-version="%d"`, status.Version))
+	if st := readStatus(t, s).Repositories[0]; st.State != fleet.StateStopping || st.StoppingSince == nil || !st.StoppingSince.Equal(since) {
+		t.Errorf("overview status = %+v", st)
+	}
+}
+
 func TestInactiveFactoryIsNotContacted(t *testing.T) {
 	addr := startProgram(t, func(_ http.ResponseWriter, r *http.Request) { t.Errorf("the hub sent %s %s", r.Method, r.URL) })
 	for _, state := range []fleet.State{fleet.StateStopped, fleet.StateNoSignal, fleet.StateUnknown} {
