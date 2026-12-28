@@ -509,12 +509,13 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 		resumed = resumed || !errors.Is(err, errProviderPaused)
 		prompt = fixPrompt
 		if resumed {
-			note, err := l.reviewFixRetryPrompt(ctx, coder, publishedSHA)
-			if shutdown.IsStopped(err) {
+			note, err := reviewFixRetryPrompt(ctx, coder, l.workDir, l.branch, publishedSHA)
+			if shutdown.IsStopped(err) || ctx.Err() != nil {
 				return nil, reviewCanceled, false
 			}
 			if err != nil {
-				return nil, l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, errors.Join(errPRWriteBlocked, err)), false
+				logger.Error("review fix retry preparation failed", "err", err)
+				return nil, l.escalateAtHead(ctx, logger, round, maxRounds, fixFailed, publishedSHA), false
 			}
 			prompt += note
 		}
@@ -632,12 +633,16 @@ func (l *reviewLoop) postComment(ctx context.Context, kind ReviewMarkerKind, rou
 }
 
 func (l *reviewLoop) escalate(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason) reviewOutcome {
-	l.escalation = reason
-	pr := l.publication()
 	head := ""
 	if l.conflicts != nil {
 		head = l.conflicts.expectedHead
 	}
+	return l.escalateAtHead(ctx, logger, round, maxRounds, reason, head)
+}
+
+func (l *reviewLoop) escalateAtHead(ctx context.Context, logger *slog.Logger, round, maxRounds int, reason escalationReason, head string) reviewOutcome {
+	l.escalation = reason
+	pr := l.publication()
 	allowExternal := reason == headUnverified || reason == headChanged || reason == pauseHeadMoved || reason == conflictUnsafe
 	check := pr.escalationCheck(l.snapshot, head, allowExternal)
 	if err := check(ctx); ctx.Err() != nil || err != nil {

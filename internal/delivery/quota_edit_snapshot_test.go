@@ -2,8 +2,10 @@ package delivery
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/testcmd"
 )
 
@@ -38,9 +41,10 @@ func newRetryWorktree(t *testing.T) (*git.WorktreeManager, string, string, strin
 
 func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 	const branch = "feat/issue-7-x"
-	for _, name := range []string{"second pause", "published head moved", "checkout head moved"} {
+	for _, name := range []string{"second pause", "published head moved", "checkout head moved", "published head moved before escalation", "drain during retry preparation"} {
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
+			drain := shutdown.New(context.Background())
+			ctx := drain.Execution()
 			wm, dir, head, parent := newRetryWorktree(t)
 			gittest.Git(t, dir, false, "switch", "-c", branch)
 			gittest.Git(t, dir, false, "update-ref", "refs/remotes/origin/main", parent)
@@ -60,8 +64,14 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 				switch name {
 				case "published head moved":
 					return draftSnapshot(parent), nil
-				case "checkout head moved":
-					gittest.Git(t, dir, false, "commit", "--allow-empty", "-m", "advance local branch")
+				case "checkout head moved", "published head moved before escalation":
+					if rechecks == 1 {
+						gittest.Git(t, dir, false, "commit", "--allow-empty", "-m", "advance local branch")
+					} else if name == "published head moved before escalation" {
+						return draftSnapshot(parent), nil
+					}
+				case "drain during retry preparation":
+					drain.Stop()
 				}
 				return draftSnapshot(head), nil
 			}
@@ -72,12 +82,26 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 				t.Fatalf("first fix prompt = %q", first)
 			}
 			if name != "second pause" {
-				wantReason := fixFailed
-				if name == "published head moved" {
+				wantOutcome, wantReason := reviewEscalated, fixFailed
+				switch name {
+				case "published head moved":
 					wantReason = pauseHeadMoved
+				case "drain during retry preparation":
+					wantOutcome, wantReason = reviewCanceled, ""
 				}
-				if ok || outcome != reviewEscalated || l.escalation != wantReason || testcmd.Exists(filepath.Join(binDir, "prompt-2")) {
+				if ok || outcome != wantOutcome || l.escalation != wantReason || testcmd.Exists(filepath.Join(binDir, "prompt-2")) {
 					t.Fatalf("fix = %+v, %v, %t after %d rechecks", resp, outcome, ok, rechecks)
+				}
+				switch name {
+				case "checkout head moved":
+					wantComment := escalationNote(1, 2, fixFailed)
+					if rechecks != 3 || !slices.Equal(gh.comments, []string{wantComment}) || !slices.Equal(gh.labels, []string{automationStoppedLabel}) {
+						t.Errorf("rechecks = %d, comments = %q, labels = %q", rechecks, gh.comments, gh.labels)
+					}
+				case "published head moved before escalation", "drain during retry preparation":
+					if len(gh.comments) != 0 || len(gh.labels) != 0 {
+						t.Errorf("unexpected escalation writes: comments = %q, labels = %q", gh.comments, gh.labels)
+					}
 				}
 				assertUnstagedRetryEdit(t, dir)
 				return
@@ -87,6 +111,91 @@ func TestReviewFixQuotaSnapshotUsesPublishedHead(t *testing.T) {
 			}
 			assertRetrySnapshots(t, binDir, head, "Commits ahead of published PR head = 0", "Commits ahead of published PR head = 0")
 		})
+	}
+}
+
+func TestHeadlessResumeFixRefreshesQuotaSnapshot(t *testing.T) {
+	for _, stageEdit := range []bool{false, true} {
+		t.Run(fmt.Sprintf("staged edit %t", stageEdit), func(t *testing.T) {
+			f := newResumeStepFixture(t)
+			useResumePushTransport(t, f)
+			binDir := t.TempDir()
+			f.step.Config.Coder.Binary = testcmd.Install(t, filepath.Join(binDir, "claude"), "retained-edit-quota", rsBranch)
+			w := &issueWorker{cfg: f.step.Config, wm: f.wm, repoRoot: f.clone, logDir: t.TempDir(), slots: 2, gate: implementationTestGate(nil)}
+			f.step = w.resumeStep(discardLogger())
+			f.authorize = func(n int) (ResumeDecision, error) {
+				if n == 3 && stageEdit {
+					gittest.Git(t, f.wtPath(), false, "add", "README.md")
+				}
+				return f.in.Decision, nil
+			}
+
+			res := f.run(context.Background())
+			f.assertNothingPublished()
+			if first := testcmd.Read(filepath.Join(binDir, "prompt-1")); strings.Contains(first, "Resuming after a provider quota pause") {
+				t.Errorf("first fix prompt includes retry instructions: %q", first)
+			}
+			if stageEdit {
+				wantOutcome(t, res, ResumeStepRefused, ResumeStepCheckout)
+				if res.Calls != 1 || res.Waits != 1 || res.Retained == nil || testcmd.Exists(filepath.Join(binDir, "prompt-2")) {
+					t.Fatalf("unexpected result with staged edit: %+v", res)
+				}
+				if got := testcmd.Read(filepath.Join(f.wtPath(), "README.md")); got != "retained edit" {
+					t.Errorf("staged edit = %q, want retained edit", got)
+				}
+				return
+			}
+			wantOutcome(t, res, ResumeStepDone, "")
+			if res.Calls != 3 || res.Waits != 2 || f.auths != 5 || testcmd.Exists(filepath.Join(binDir, "prompt-4")) {
+				t.Fatalf("resume fix = %+v after %d authorizations", res, f.auths)
+			}
+			assertRetrySnapshots(t, binDir, f.head, "Commits ahead of published PR head = 0", "Commits ahead of published PR head = 0")
+		})
+	}
+}
+
+func TestArchiveRunnerCollectsQuotaSnapshot(t *testing.T) {
+	const skill = "archive-skill.md"
+	clone, remote := gittest.NewOriginClone(t)
+	useLocalGitTransport(t, remote)
+	gittest.Git(t, clone, false, "remote", "set-url", "origin", resumeFixtureURL)
+	gittest.WriteFile(t, clone, skill, "ARCHIVE SKILL")
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	wm, err := git.NewWorktreeManager(clone, "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ms := completeMilestone()
+	pr := testArchivePR(testPRURL, ms.Number)
+	binDir := t.TempDir()
+	bin := testcmd.Install(t, filepath.Join(binDir, "claude"), "retained-edit-quota", pr.Branch)
+	a := archiveRunner{
+		cfg:      &config.Config{Repo: "o/r", ArchiveSkill: skill, Coder: config.AgentConfig{Provider: "claude", Binary: bin}},
+		repoRoot: clone, logDir: t.TempDir(), wm: wm, logger: discardLogger(), gate: implementationTestGate(nil),
+	}
+	dir := wm.NamedWorktreePath(archiveWorktreeName(ms.Number))
+	var rechecks int
+	got, err := a.run(context.Background(), ms, []string{"early"}, func(context.Context) (ArchiveResumePlan, error) {
+		rechecks++
+		assertUnstagedRetryEdit(t, dir)
+		switch rechecks {
+		case 1:
+			return ArchiveResumePlan{Changes: []string{"late"}}, nil
+		case 2:
+			return ArchiveResumePlan{OpenPR: pr}, nil
+		default:
+			return ArchiveResumePlan{}, errors.New("unexpected archive recheck")
+		}
+	})
+	if err != nil || got != pr || rechecks != 2 || testcmd.Exists(filepath.Join(binDir, "prompt-3")) {
+		t.Fatalf("archive runner = %+v, %v after %d rechecks", got, err, rechecks)
+	}
+	retry := testcmd.Read(filepath.Join(binDir, "prompt-2"))
+	head := gittest.Git(t, clone, false, "rev-parse", "origin/main")
+	for _, required := range []string{fmt.Sprintf("Branch %q", pr.Branch), fmt.Sprintf("Current HEAD %q", head), `" M" "README.md"`, "openspec/changes/late/"} {
+		if !strings.Contains(retry, required) {
+			t.Errorf("archive retry lacks %q: %q", required, retry)
+		}
 	}
 }
 

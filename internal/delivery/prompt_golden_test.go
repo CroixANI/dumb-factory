@@ -54,6 +54,7 @@ func TestPromptBytes(t *testing.T) {
 	snapshot.Branch, snapshot.AheadOf = "topic", "published PR head"
 	snapshot.Overflow, snapshot.ProtectedOmitted = false, false
 	checkPrompt(t, "resume-review", prompts.ResumeReviewWithSnapshot("head", &snapshot))
+	checkPrompt(t, "resume-review-fallback", reviewFixResume("head"))
 	mc := git.MergeCheck{HeadSHA: "head", BaseSHA: "base"}
 	checkPrompt(t, "conflict", buildConflictPrompt("work", " subject ", "topic", "pr", mc, 1, 3))
 	checkPrompt(t, "conflict-bare", buildConflictPrompt(" ", "", "topic", "", mc, 2, 3))

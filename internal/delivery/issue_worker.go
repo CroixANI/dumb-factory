@@ -470,13 +470,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 			return w.gate.gateReviewer(reviewer)
 		},
 		newCoder: func(round int) runner.Coder {
-			coder := w.newCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
-			edits := configureEdits(coder, w.cfg, w.wm, "")
-			gated := w.gate.gateCoder(coder, roleFix)
-			if w.gate != nil && !w.gate.once {
-				return reviewFixCoder{Coder: gated, edits: edits}
-			}
-			return gated
+			return w.newReviewFixCoder(fmt.Sprintf("issue-%d-review-fix-%d", issue.Number, round), logger)
 		},
 		comment:  github.CommentPR,
 		ready:    github.ReadyPR,

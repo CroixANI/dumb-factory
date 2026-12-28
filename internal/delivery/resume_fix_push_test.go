@@ -23,6 +23,13 @@ const resumeFixtureURL = "git@github.com:o/r.git"
 
 func useResumePushTransport(t *testing.T, f *resumeStepFixture) {
 	t.Helper()
+	useLocalGitTransport(t, f.remote)
+	gitFixture(t, f.clone, "remote", "set-url", "origin", resumeFixtureURL)
+	t.Cleanup(func() { gitFixture(t, f.clone, "remote", "set-url", "origin", f.remote) })
+}
+
+func useLocalGitTransport(t *testing.T, remote string) {
+	t.Helper()
 	ssh := testcmd.Install(t, filepath.Join(t.TempDir(), "local-ssh"), "ssh")
 	t.Setenv("GIT_SSH_COMMAND", "")
 	if err := os.Unsetenv("GIT_SSH_COMMAND"); err != nil {
@@ -30,9 +37,7 @@ func useResumePushTransport(t *testing.T, f *resumeStepFixture) {
 	}
 	t.Setenv("GIT_SSH", ssh)
 	t.Setenv("GIT_SSH_VARIANT", "simple")
-	t.Setenv("DF_RESUME_LOCAL_RECEIVER", f.remote)
-	gitFixture(t, f.clone, "remote", "set-url", "origin", resumeFixtureURL)
-	t.Cleanup(func() { gitFixture(t, f.clone, "remote", "set-url", "origin", f.remote) })
+	t.Setenv("DF_RESUME_LOCAL_RECEIVER", remote)
 }
 
 func resumePushAuthorization(t *testing.T, e *authEnv, pr int, head string) (*ResumeEvidenceAuthorizer, ResumeAuthorization) {
