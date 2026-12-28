@@ -125,6 +125,14 @@ func TestLivePageReloadsWhenItsAssetsChange(t *testing.T) {
 		"var every=reloading?60000:parseInt(live.refresh,10);",
 		`!data.version||!data.assets){`)
 	swap := between(t, script, "function swap(html){", "function schedule(){")
+	reloadPath := `var doc=new DOMParser().parseFromString(html,"text/html"); ` +
+		`var next=doc.getElementById("view"),heading=doc.querySelector("header h1"),changed=doc.getElementById("data-change"),data=doc.body.dataset; ` +
+		`if(!next||!heading||!changed||!doc.title||!data.instanceId||data.repository===undefined||!data.version||!data.assets){ ` +
+		`throw new Error("Invalid dashboard"); } ` +
+		`if(data.assets!==live.assets){ reloading=true; window.location.reload(); return; }`
+	if got := strings.Join(strings.Fields(between(t, script, "function swap(html){", "keepExpanded(next);")), " "); got != reloadPath {
+		t.Errorf("swap must only validate and reload before it changes the page:\n got %s\nwant %s", got, reloadPath)
+	}
 	for _, step := range []string{
 		`throw new Error("Invalid dashboard");`,
 		"if(data.assets!==live.assets){", "reloading=true;", "window.location.reload();", "return;",

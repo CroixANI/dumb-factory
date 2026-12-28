@@ -149,6 +149,12 @@ func TestPageScriptKeepsViewStateAndRecovers(t *testing.T) {
 	}
 	script := string(data)
 	swap := block(t, script, "function swap(html){", "\n  }\n")
+	reloadPath := `var next=new DOMParser().parseFromString(html,"text/html"),view=next.getElementById("view"),data=next.body.dataset; ` +
+		`if(!view||!data.instanceId||!data.version||!data.assets){throw new Error("Invalid overview");} ` +
+		`if(data.assets!==live.assets){ reloading=true; window.location.reload(); return; }`
+	if got := strings.Join(strings.Fields(block(t, script, "function swap(html){", "applyFilter(view);")), " "); got != reloadPath {
+		t.Errorf("swap must only validate and reload before it changes the page:\n got %s\nwant %s", got, reloadPath)
+	}
 	last := -1
 	for _, step := range []string{`!data.version||!data.assets){throw new Error("Invalid overview");}`, "if(data.assets!==live.assets){", "reloading=true;", "window.location.reload();", "return;", "applyFilter(view);", "localize(view);", "current.replaceWith(view);", "target.focus({preventScroll:true});", "window.scrollTo(left,top);", "Object.assign(live,data);"} {
 		i := strings.Index(swap, step)
