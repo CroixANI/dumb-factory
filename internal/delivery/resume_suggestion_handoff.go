@@ -74,15 +74,22 @@ func suggestionLabelReadback(in *ResumeInput, h *store.ReviewSuggestionHandoff, 
 		}
 	case store.ReviewEffectPending, store.ReviewEffectConfirmed:
 		events := in.History.LabelEvents
-		i := slices.IndexFunc(in.History.Comments, func(c github.PRComment) bool { return c.ID == commentID })
-		if hasLabel && len(events) > 0 && i >= 0 {
-			e := events[len(events)-1]
-			if strings.EqualFold(e.Label, automationStoppedLabel) && !e.Removed && e.Actor == ev.Viewer &&
-				!e.CreatedAt.Before(in.History.Comments[i].CreatedAt) && (h.LabelEventID == "" || e.ID == h.LabelEventID) {
-				in.History.LabelEvents = events[:len(events)-1]
-				ev.Labels = slices.DeleteFunc(slices.Clone(ev.Labels), func(label string) bool { return strings.EqualFold(label, automationStoppedLabel) })
-				return e.ID, nil
+		comment := slices.IndexFunc(in.History.Comments, func(c github.PRComment) bool { return c.ID == commentID })
+		if !hasLabel || comment < 0 {
+			break
+		}
+		for i := len(events) - 1; i >= 0; i-- {
+			e := events[i]
+			if !strings.EqualFold(e.Label, automationStoppedLabel) {
+				continue
 			}
+			if e.Removed || e.Actor != ev.Viewer || e.CreatedAt.Before(in.History.Comments[comment].CreatedAt) ||
+				h.LabelEventID != "" && e.ID != h.LabelEventID {
+				break
+			}
+			in.History.LabelEvents = slices.Delete(slices.Clone(events), i, i+1)
+			ev.Labels = slices.DeleteFunc(slices.Clone(ev.Labels), func(label string) bool { return strings.EqualFold(label, automationStoppedLabel) })
+			return e.ID, nil
 		}
 	}
 	return "", resumeRefuse(ResumeRefusedUnsettled, "the suggestion handoff label is unconfirmed or changed")

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
@@ -181,7 +182,83 @@ func TestRunResumeSuggestionHandoffRestartsEveryEffect(t *testing.T) {
 	if h.CommentID != "IC_2" || h.Comment != store.ReviewEffectConfirmed || h.Label != store.ReviewEffectPending {
 		t.Fatalf("after the handoff label: %+v", h)
 	}
+	f.gh.set(func(g *authGH) {
+		g.labels = append(g.labels, "priority")
+		g.events = append(g.events, labelEvent("LE_priority", "priority", handoffMe, g.events[len(g.events)-1].CreatedAt.Add(time.Second)))
+	})
 	f.assertSuggestionHandoff("comment", "handoff", "label")
+	if got := f.record().SuggestionHandoff.LabelEventID; got != "LE_suggestions" {
+		t.Fatalf("confirmed label event = %q, want LE_suggestions", got)
+	}
+}
+
+func TestSuggestionLabelReadbackProjectsOnlyTheHandoffEvent(t *testing.T) {
+	comment := legacyComment(1, handoffBy, "handoff")
+	older := labelEvent("LE_older", automationStoppedLabel, handoffMe, comment.CreatedAt.Add(-time.Second))
+	older.Removed = true
+	confirmed := labelEvent("LE_handoff", strings.ToUpper(automationStoppedLabel), handoffBy, comment.CreatedAt)
+	priority := labelEvent("LE_priority", "priority", handoffMe, comment.CreatedAt.Add(time.Second))
+	removed := labelEvent("LE_removed", "triage", handoffBy, comment.CreatedAt.Add(2*time.Second))
+	removed.Removed = true
+	in := ResumeInput{History: github.PRHistory{Comments: []github.PRComment{comment}, LabelEvents: []github.PRLabelEvent{older, confirmed, priority, removed}}}
+	in.Candidate.Evidence.Viewer = handoffBy
+	in.Candidate.Evidence.Labels = []string{"priority", confirmed.Label}
+	original := in
+	h := &store.ReviewSuggestionHandoff{Label: store.ReviewEffectConfirmed, LabelEventID: confirmed.ID}
+	id, err := suggestionLabelReadback(&in, h, comment.ID)
+	if err != nil || id != confirmed.ID {
+		t.Fatalf("label event ID = %q, error = %v", id, err)
+	}
+	if !slices.Equal(in.History.LabelEvents, []github.PRLabelEvent{older, priority, removed}) ||
+		!slices.Equal(in.Candidate.Evidence.Labels, []string{"priority"}) {
+		t.Fatalf("projected history = %v, labels = %v", in.History.LabelEvents, in.Candidate.Evidence.Labels)
+	}
+	if !slices.Equal(original.History.LabelEvents, []github.PRLabelEvent{older, confirmed, priority, removed}) ||
+		!slices.Equal(original.Candidate.Evidence.Labels, []string{"priority", confirmed.Label}) {
+		t.Fatal("projection changed the input history or labels")
+	}
+}
+
+func TestSuggestionLabelReadbackRejectsChangedLabel(t *testing.T) {
+	comment := legacyComment(1, handoffBy, "handoff")
+	added := labelEvent("LE_handoff", automationStoppedLabel, handoffBy, comment.CreatedAt)
+	removed := labelEvent("LE_removed", automationStoppedLabel, handoffBy, comment.CreatedAt.Add(time.Second))
+	removed.Removed = true
+	replaced := labelEvent("LE_replaced", automationStoppedLabel, handoffBy, comment.CreatedAt.Add(2*time.Second))
+	foreign := labelEvent("LE_foreign", automationStoppedLabel, handoffMe, replaced.CreatedAt)
+	tooEarly := labelEvent("LE_early", automationStoppedLabel, handoffBy, comment.CreatedAt.Add(-time.Second))
+	priority := labelEvent("LE_priority", "priority", handoffBy, comment.CreatedAt.Add(3*time.Second))
+	for _, tc := range []struct {
+		name    string
+		events  []github.PRLabelEvent
+		missing bool
+		savedID string
+	}{
+		{name: "missing label", events: []github.PRLabelEvent{added, priority}, missing: true},
+		{name: "missing event", events: []github.PRLabelEvent{priority}},
+		{name: "removed", events: []github.PRLabelEvent{added, removed, priority}},
+		{name: "replaced", events: []github.PRLabelEvent{added, removed, replaced, priority}, savedID: added.ID},
+		{name: "wrong actor", events: []github.PRLabelEvent{added, removed, foreign, priority}},
+		{name: "before comment", events: []github.PRLabelEvent{tooEarly, priority}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			in := ResumeInput{History: github.PRHistory{Comments: []github.PRComment{comment}, LabelEvents: tc.events}}
+			in.Candidate.Evidence.Viewer = handoffBy
+			in.Candidate.Evidence.Labels = []string{"priority"}
+			if !tc.missing {
+				in.Candidate.Evidence.Labels = append(in.Candidate.Evidence.Labels, automationStoppedLabel)
+			}
+			h := &store.ReviewSuggestionHandoff{Label: store.ReviewEffectPending, LabelEventID: tc.savedID}
+			if tc.savedID != "" {
+				h.Label = store.ReviewEffectConfirmed
+			}
+			id, err := suggestionLabelReadback(&in, h, comment.ID)
+			wantAuthRefusal(t, err, ResumeRefusedUnsettled)
+			if id != "" {
+				t.Fatalf("unexpected label event confirmation = %q", id)
+			}
+		})
+	}
 }
 
 func (f *resumeExecutionFixture) assertSuggestionHandoff(effects ...string) {
