@@ -1,0 +1,7 @@
+interface:
+  display_name: "Docs Trim"
+  short_description: "Shorten and reorganize dumb-factory documentation"
+  default_prompt: "Use $docs-trim to review the dumb-factory documentation against the current code and shorten it without losing meaning."
+
+policy:
+  allow_implicit_invocation: false
