@@ -63,7 +63,7 @@
 </div>{{end}}
 {{define "trend-value"}}{{if .Measurable}}{{.Text}}{{else if eq .State "nowork"}}no work{{else if eq .State "nodata"}}no data{{else}}unknown{{end}}{{end}}
 {{define "trend-fitted"}}{{if and .Measurable .Short}}<span class="trend-wide">{{.Text}}</span><span class="trend-narrow">{{.Short}}</span>{{else}}{{template "trend-value" .}}{{end}}{{end}}
-{{define "trend-title"}}{{if .Measurable}} title="{{.Exact}}, {{template "trend-coverage" .}}"{{else if eq .State "unknown"}} title="{{template "trend-coverage" .}}"{{end}}{{end}}
+{{define "trend-title"}}{{if .Measurable}} title="{{or .Exact .Text}}, {{template "trend-coverage" .}}"{{else if eq .State "unknown"}} title="{{template "trend-coverage" .}}"{{end}}{{end}}
 {{define "trend-spoken"}}{{template "trend-value" .}}{{if eq .State "partial"}}, partial, {{template "trend-coverage" .}}{{end}}{{end}}
 {{define "trend-coverage"}}{{if not .Tokens}}measured on {{.Measured}} of {{template "steps" .Eligible}}{{else if .SameCoverage}}input and output each measured on {{.InputMeasured}} of {{template "steps" .Eligible}}{{else}}input measured on {{.InputMeasured}} and output on {{.OutputMeasured}} of {{template "steps" .Eligible}}{{end}}{{end}}
 {{define "trend-measured"}}{{if not .Eligible}}{{template "steps" .Eligible}}{{else}}{{if eq .State "partial"}}<span class="trend-mark">◐</span> partial, {{end}}{{if and .Tokens (not .SameCoverage)}}in {{.InputMeasured}}/{{.Eligible}}, out {{.OutputMeasured}}/{{.Eligible}}{{else}}{{.Measured}}/{{.Eligible}}{{end}} measured{{end}}{{end}}

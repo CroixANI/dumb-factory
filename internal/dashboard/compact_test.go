@@ -15,6 +15,21 @@ func TestExactCountGroupsDigits(t *testing.T) {
 	}
 }
 
+func TestTrendTooltipsStartWithATokenCountBelowOneThousand(t *testing.T) {
+	run := cycleRun("r-1", "cycle-1", 1, slotAt(0), store.StatusSucceeded)
+	input, output := int64(150), int64(15)
+	run.Steps[0].InputTokens, run.Steps[0].OutputTokens = &input, &output
+	snap := groupedSnapshot(slotAt(60), []store.RunSummary{run})
+	const title = ` title="165, input and output each measured on 1 of 1 step"`
+	for mode, page := range historyPages(t, snap) {
+		trend := dashboardSection(t, page, "trend")
+		requireAll(t, mode+" trend", trend, `class="trend-value mono complete"`+title, `data-state="complete"`+title)
+		if strings.Contains(trend, `title=", `) {
+			t.Errorf("%s: a trend tooltip starts without a value", mode)
+		}
+	}
+}
+
 func TestTokenCountsAreShortWithTheExactValueInTheTooltip(t *testing.T) {
 	run := cycleRun("r-1", "cycle-1", 1, slotAt(0), store.StatusSucceeded)
 	input, output := int64(270768051), int64(2054329)

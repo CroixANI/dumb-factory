@@ -507,7 +507,7 @@ func TestUsageDetailsHoldEverythingElseInOneClosedBlock(t *testing.T) {
 }
 
 func TestExactCostNeverHidesANonZeroSum(t *testing.T) {
-	for usd, want := range map[float64]string{0: "$0.0000", 0.00002: "$0.00002", 0.0001: "$0.0001", 211.9536: "$211.9536"} {
+	for usd, want := range map[float64]string{0: "$0.0000", 0.00002: "$0.00002", 0.0001: "$0.0001", 0.123456: "$0.1235", 212.97090000000003: "$212.9709", 211.9536: "$211.9536"} {
 		if got := exactCost(usd); got != want {
 			t.Errorf("exactCost(%v) = %q, want %q", usd, got, want)
 		}

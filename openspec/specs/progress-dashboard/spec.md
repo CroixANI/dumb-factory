@@ -648,7 +648,7 @@ A finished or open task row in History SHALL NOT expand. It SHALL link the task 
 - **THEN** the first row shows the short cost alone and the second marks it as partial with 2 of 4 measured
 
 ### Requirement: Compact amounts and token counts
-Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The trend, the usage breakdown and History task rows SHALL show a short cost with the full amount in a tooltip, and the status API SHALL report exact numbers.
+Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The trend, the usage breakdown and History task rows SHALL show a short cost with the full amount in a tooltip. A full cost amount, in a tooltip or in the Usage details, SHALL have four decimal places and SHALL not turn a smaller non-zero sum into zero. The status API SHALL report exact numbers.
 
 #### Scenario: Very small cost
 - **WHEN** a day cost less than one cent but more than zero
