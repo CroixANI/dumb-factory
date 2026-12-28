@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 func runTestHarness(ctx context.Context, role, binary, dir string, logger *slog.Logger, progress ProgressFunc, execution harnessExecution) error {
@@ -165,13 +167,14 @@ func TestHarnessCommandKeepsNormalExitAfterSuccessfulCancel(t *testing.T) {
 				}
 			}()
 			cmd := exec.CommandContext(ctx, binary, strconv.Itoa(tc.code))
+			tree := hostcmd.NewProcessTree(cmd)
 			cmd.Stdin = input
 			cmd.Stdout = cancelOnOutput{cancel}
 			cmd.Cancel = func() error {
 				_, err := io.WriteString(release, "\n")
 				return err
 			}
-			err = runHarnessCommand(ctx, cmd)
+			err = runHarnessCommand(ctx, tree)
 			if !errors.Is(ctx.Err(), context.Canceled) {
 				t.Fatalf("context = %v, want cancellation on output", ctx.Err())
 			}

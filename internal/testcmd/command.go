@@ -77,6 +77,9 @@ func Dispatch(run func(Command) int) {
 	Must(json.Unmarshal(b, &c))
 	c.Path = path
 	c.Args = os.Args[1:]
+	if runBuiltin(c) {
+		os.Exit(0)
+	}
 	switch c.Mode {
 	case "fail":
 		os.Exit(7)

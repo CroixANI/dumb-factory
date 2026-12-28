@@ -319,7 +319,7 @@ func TestClaudeAndCodexKeepPromptOnStdin(t *testing.T) {
 	}
 
 	inv := &harnessInvocation{provider: ProviderCodex, binary: "codex", args: []string{"exec", "-"}}
-	cmd := harnessCommand(context.Background(), inv, prompt, dir)
+	cmd := harnessCommand(context.Background(), inv, prompt, dir).Command()
 	if cmd.Stdin == nil || len(cmd.Args) != 3 {
 		t.Fatalf("codex must read the prompt from stdin: args=%v", cmd.Args)
 	}

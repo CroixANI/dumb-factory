@@ -78,6 +78,15 @@ func runFixture(c testcmd.Command) int {
 	switch c.Mode {
 	case "drain":
 		return 0
+	case "await-release":
+		testcmd.Write(c.File("ready"), "")
+		for !testcmd.Exists(c.File("release")) {
+			time.Sleep(time.Millisecond)
+		}
+		fmt.Println(c.Data[0])
+	case "parent-of-heartbeat":
+		c.StartHeartbeat(c.File("heartbeat"))
+		time.Sleep(time.Minute)
 	case "diagnostic":
 		fmt.Fprintln(os.Stderr, c.Data[0])
 		code, err := strconv.Atoi(c.Data[1])

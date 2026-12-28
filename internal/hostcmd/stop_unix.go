@@ -17,13 +17,23 @@ func processStopCause(stopErr error, state *os.ProcessState) error {
 	return stopErr
 }
 
-func isolateProcessGroup(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
-
-func startProcessTree(cmd *exec.Cmd) (kill func(), err error) {
-	isolateProcessGroup(cmd)
-	if err := cmd.Start(); err != nil {
-		return nil, err
+func isolateProcessGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	group := -cmd.Process.Pid
-	return func() { _ = syscall.Kill(group, syscall.SIGKILL) }, nil
+	cmd.SysProcAttr.Setpgid, cmd.SysProcAttr.Pgid = true, 0
+}
+
+type processJob struct{}
+
+func newProcessJob() (processJob, error) { return processJob{}, nil }
+
+func (processJob) assign(int) error { return nil }
+
+func (processJob) close() {}
+
+func (t *ProcessTree) terminate() error {
+	err := t.cmd.Process.Kill()
+	_ = syscall.Kill(-t.cmd.Process.Pid, syscall.SIGKILL)
+	return err
 }

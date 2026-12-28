@@ -24,6 +24,9 @@ func runSessionPeer(c testcmd.Command) int {
 		var f frame
 		err := in.Decode(&f)
 		if errors.Is(err, io.EOF) {
+			if mode == "stubborn-heartbeat" {
+				time.Sleep(time.Minute)
+			}
 			return 0
 		}
 		testcmd.Must(err)
@@ -65,8 +68,16 @@ func runSessionPeer(c testcmd.Command) int {
 			if mode == "turn-exit" {
 				return 7
 			}
-			if mode == "wait" {
+			switch mode {
+			case "wait":
 				continue
+			case "wait-heartbeat", "stubborn-heartbeat":
+				c.StartHeartbeat(c.File("heartbeat"))
+				continue
+			case "release":
+				for !testcmd.Exists(c.File("release")) {
+					time.Sleep(time.Millisecond)
+				}
 			}
 			result = object{"stopReason": "end_turn", "turnId": strconv.Itoa(turns)}
 			if mode == "cumulative" {

@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/prompts"
 )
 
@@ -43,7 +44,7 @@ func agyReviewPrompt(ctx context.Context, dir, prompt, body string) (string, err
 		cmd.Env = append(cmd.Environ(), "LC_ALL=C")
 		cmd.Stdout = &b
 		cmd.WaitDelay = 2 * time.Second
-		if err := cmd.Run(); err != nil {
+		if err := hostcmd.NewProcessTree(cmd).Run(); err != nil {
 			if b.overflow {
 				return fmt.Errorf("agy review context exceeds %d bytes", maxAgyReviewBytes)
 			}

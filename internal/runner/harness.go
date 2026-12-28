@@ -111,7 +111,7 @@ type harnessLimits struct {
 	line       int
 }
 
-type harnessCommandFactory func(context.Context, *harnessInvocation, string, string) *exec.Cmd
+type harnessCommandFactory func(context.Context, *harnessInvocation, string, string) *hostcmd.ProcessTree
 
 type harnessExecution struct {
 	command harnessCommandFactory
@@ -191,7 +191,7 @@ const claudeSessionSettings = `{"crossSessionInbound":"refuse"}`
 
 const deniedSchedulingTools = "ScheduleWakeup,CronCreate"
 
-func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
+func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *hostcmd.ProcessTree {
 	cmd := exec.CommandContext(ctx, inv.binary, inv.args...)
 	if inv.provider == ProviderAntigravity && !inv.agyStream {
 		cmd.Args = append(cmd.Args, "-p="+prompt)
@@ -200,7 +200,7 @@ func harnessCommand(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	}
 	cmd.Dir = workDir
 	cmd.WaitDelay = hostcmd.DefaultWaitDelay
-	return cmd
+	return hostcmd.NewProcessTree(cmd)
 }
 
 func runHarness(ctx context.Context, inv *harnessInvocation, prompt, workDir string, opts harnessOptions) *harnessRun {
@@ -240,7 +240,8 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	if limits.line <= 0 {
 		limits.line = harnessLineLimit
 	}
-	cmd := command(ctx, inv, prompt, workDir)
+	tree := command(ctx, inv, prompt, workDir)
+	cmd := tree.Command()
 
 	startedAt := time.Now()
 	tr.writeHeader(startedAt, inv.binary, workDir, inv.args)
@@ -278,7 +279,7 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 		}
 	}()
 
-	runErr := runHarnessCommand(ctx, cmd)
+	runErr := runHarnessCommand(ctx, tree)
 	close(done)
 	drainIncomplete := stdoutSink.incomplete.Load() || stderrSink.incomplete.Load()
 	if runErr == nil && drainIncomplete {
@@ -317,7 +318,8 @@ func runHarnessWith(ctx context.Context, inv *harnessInvocation, prompt, workDir
 	return res
 }
 
-func runHarnessCommand(ctx context.Context, cmd *exec.Cmd) error {
+func runHarnessCommand(ctx context.Context, tree *hostcmd.ProcessTree) error {
+	cmd := tree.Command()
 	var stopErr error
 	kill := cmd.Cancel
 	cmd.Cancel = func() error {
@@ -327,7 +329,7 @@ func runHarnessCommand(ctx context.Context, cmd *exec.Cmd) error {
 		}
 		return err
 	}
-	err := cmd.Run()
+	err := tree.Run()
 	if err == nil || stopErr == nil {
 		return err
 	}

@@ -32,7 +32,6 @@ func (c Checker) VerifyRepository(ctx context.Context, dir, repo string) (string
 	if _, _, err := repoid.ParsePath(repo); err != nil {
 		return "", err
 	}
-	ctx = hostcmd.IsolateProcessGroup(ctx)
 	root, err := c.run(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return "", repositoryReadError("resolve Git worktree root", err)

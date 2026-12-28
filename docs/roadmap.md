@@ -21,7 +21,7 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.15 | Planned | Use built-in skills and assign models and effort to individual tasks. |
 | 0.0.16 | Planned | Trace agent work and compare instruction versions. |
 | 0.1.0 | Planned | Define workflows with agent roles, automated steps and human approval gates. |
-| 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. |
+| 0.1.x | Exploring | Compare delivery time, cost and defects, evaluate agents on repeatable tasks and study change risk. Then let the factory merge low-risk pull requests if you opt in. |
 | 0.2.0 | Planned | See available releases in the dashboard and install manually with SHA-256 verification. |
 | 0.2.1 | Planned | Run the factory continuously on Linux with an optional systemd user service. |
 | 0.2.7 | Planned | Check your factories from a phone on a read-only site that you deploy yourself. |
@@ -133,6 +133,19 @@ Build on [measurements collected since the first adapter](agent-runtime.md#measu
 ### 0.1.x — Analytics, evaluations and experiments
 
 First aggregate cost and delivery time by issue, feature and release. Separate AI approval from human and CI waits. Next evaluate agents on fixed historical fixtures with known outcomes. Finally compare skill revisions and calibrate risk against confirmed defects over equal observation windows.
+
+#### Merging low-risk pull requests
+
+Once the risk assessment is calibrated, let the factory merge PRs that it rates as low risk. Today it never merges. Write an OpenSpec change before planning this work and assign it a release then.
+
+- Keep merging off by default. A human merges every PR with a higher or unknown risk, and any PR with a manual hold.
+- Decide on risk in Go from recorded facts such as changed paths, diff size and review history. A model can raise the risk but never lower it. Always leave changes to workflows, permissions, credentials, release automation and the merge policy itself to a human.
+- Merge only the exact reviewed head SHA after an approving review and all required checks. Any push requires a new assessment.
+- Record the assessment and its reasons on the PR and in telemetry. Provide one switch that returns every merge to the human.
+- Resolve repository protection first. `main` requires a code owner approval, and the factory opens PRs as the maintainer, who cannot approve their own PR. Compare a separate GitHub identity with a narrower ruleset. Never use an administrator bypass.
+- First run the assessment without merging and compare it with human decisions and later defects. Agree on the threshold for enabling merges from that evidence.
+
+- [ ] Update the statements that the factory never merges in the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [runtime direction](agent-runtime.md) when this ships.
 
 ### Project Website and Documentation (after 0.1.0)
 

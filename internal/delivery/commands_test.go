@@ -123,6 +123,17 @@ func runDeliveryCommand(c testcmd.Command) int {
 			testcmd.Must(os.Unsetenv(key))
 		}
 		return testcmd.Run("git", "update-ref", "refs/heads/"+rsBranch, c.Data[0], c.Data[1])
+	case "await-release":
+		testcmd.Write(c.File("ready"), "")
+		for deadline := time.Now().Add(time.Minute); !testcmd.Exists(c.File("release")); time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				return 4
+			}
+		}
+		fmt.Print("released")
+	case "parent-of-heartbeat":
+		c.StartHeartbeat(c.File("heartbeat"))
+		time.Sleep(time.Minute)
 	default:
 		panic(c.Mode)
 	}
