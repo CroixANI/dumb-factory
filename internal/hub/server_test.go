@@ -317,3 +317,12 @@ func TestServeReportsAClosedListener(t *testing.T) {
 		t.Error("want an error for a listener that cannot accept")
 	}
 }
+
+func TestStatusReportsWorkOutsideSlots(t *testing.T) {
+	repo := activeRepository("o/r")
+	repo.Outside = []fleet.OutsideWork{{Kind: store.KindArchive, WaitingMerge: true}}
+	snap := snapshot(repo, activeRepository("o/plain"))
+	snap.Summary.Outside = repo.Outside
+	body := request(newTestServer(t, snap), http.MethodGet, OverviewPath).Body.String()
+	requireAll(t, "status", body, `"outside_slots":1,`, `"outside_slots":[{"kind":"archive","waiting_merge":true}]`, `"outside_slots":[]`)
+}

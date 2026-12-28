@@ -163,6 +163,7 @@ func TestTimeFromFirstMergeFormats(t *testing.T) {
 	for span, want := range map[time.Duration]string{
 		0: "0s", 42 * time.Second: "42s", 38*time.Minute + 20*time.Second: "38m",
 		2*time.Hour + 5*time.Minute: "2h 5m", 76 * time.Hour: "3d 4h",
+		2*time.Hour + 20*time.Second: "2h", 48*time.Hour + 20*time.Minute: "2d", 24*time.Hour - time.Second: "1d",
 	} {
 		if got := compactSpan(span); got != want {
 			t.Errorf("compactSpan(%s) = %q, want %q", span, got, want)

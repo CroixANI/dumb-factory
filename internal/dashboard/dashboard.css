@@ -69,7 +69,13 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 #attention li>a{font-weight:600}
 .attention-time,.slot-wait{color:var(--warn-text)}
 .slots-busy{font:600 var(--fs-h2) var(--font-mono);font-variant-numeric:tabular-nums}
-.row-task,.row-elapsed,.row-pr,.limit-short{display:none}
+.limit-short{display:none}
+.row-task{min-width:0;font-weight:600;overflow-wrap:anywhere}
+.row-elapsed{margin-left:auto;white-space:nowrap;font-size:var(--fs-data);color:var(--text-2)}
+.row-pr{min-width:0;font-size:var(--fs-data);overflow-wrap:anywhere}
+.row-pr>a{display:inline-flex;gap:var(--s-1);align-items:center}
+.slot-no-pr{margin:0;font:12px/1.5 var(--font-mono);color:var(--muted)}
+.slot-repair{margin:0}
 .slot-title{overflow-wrap:anywhere}
 .slot-wait{margin:0;font-size:var(--fs-data);overflow-wrap:anywhere}
 #waiting>.muted{margin:0 0 var(--s-3)}
@@ -89,8 +95,15 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 [data-page="now"] .slot.is-waiting{background:var(--warn-bg)}
 [data-page="now"] .slot.waiting-pr{background:var(--tile)}
 [data-page="now"] .slot.is-free{border:1px dashed var(--line-soft);background:transparent;color:var(--muted)}
-[data-page="now"] .slot-msg{border-top:0;padding-top:0}
-[data-page="now"] .limits{gap:var(--s-3);border:0}
+[data-page="now"] .slot-head{flex-wrap:wrap;gap:var(--s-1) var(--s-3)}
+[data-page="now"] .slot[data-outside]>.slot-head{justify-content:flex-start}
+[data-page="now"] .slot:not(.is-free)>.slot-head>.label:not(.slot-outside){position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+[data-page="now"] .slot-head>.slot-outside-line{flex:1 0 100%;display:flex;justify-content:space-between;align-items:center;gap:var(--s-3);min-width:0}
+[data-page="now"] .slot-head>.chip{margin-left:auto}
+[data-page="now"] .slot-title{display:flex;justify-content:space-between;gap:var(--s-3);align-items:baseline}
+[data-page="now"] .slot-title>.text-2{min-width:0}
+[data-page="now"] .limits{gap:var(--s-3);border:0;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}
+[data-page="now"] .limits:not(:has(.limit-paused))>.limit{grid-row:span 3}
 [data-page="now"] .limit{border:0}
 [data-page="now"] .limit:not(.limit-paused){background:var(--tile)}
 [data-page="now"] .stats{gap:var(--s-4);border:0}
@@ -104,17 +117,11 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 .block-link{padding:14px 0;margin-top:-14px;margin-bottom:-14px}
 [data-page="now"] .slots{display:flex;flex-direction:column;gap:var(--s-2)}
 [data-page="now"] .slot{gap:6px;padding:var(--s-3)}
-[data-page="now"] :is(.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}
-[data-page="now"] .slot-head{flex-wrap:wrap;gap:var(--s-1)}
-[data-page="now"] .slot:not(.is-free)>.slot-head>.label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
-[data-page="now"] .slot-head>.chip{margin-left:auto}
+[data-page="now"] :is(.slot>.slot-repair,.slot>.rail-scroll,.slot>.rail-ci){display:none}
+[data-page="now"] .slot-head{gap:var(--s-1)}
 [data-page="now"] .slot-free{margin:0;font-size:var(--fs-data)}
-.row-task{display:inline;min-width:0;font-weight:600;overflow-wrap:anywhere}
 a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
-[data-page="now"] .slot-title{display:flex;justify-content:space-between;gap:var(--s-3);align-items:baseline}
-.row-elapsed{display:inline;margin-left:auto;white-space:nowrap;font-size:var(--fs-data);color:var(--text-2)}
-.row-pr{display:inline;min-width:0;font-size:var(--fs-data);overflow-wrap:anywhere}
-.row-pr>a{display:inline-flex;gap:var(--s-1);align-items:center;min-height:var(--target);margin:-12px 0}
+.row-pr>a{min-height:var(--target);margin:-12px 0}
 [data-page="now"] .limits{gap:var(--s-2)}
 [data-page="now"] .limit{padding:var(--s-3)}
 [data-page="now"] .limit>:is(.limit-note,.limit-foot){display:none}
@@ -191,7 +198,7 @@ a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
 [data-page="usage"] .stat-value{overflow-wrap:break-word}
 }
 @media (max-width:340px){
-.fp-header>div:first-child>span.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,#history-list .history-provider,#history-list .history-started{display:none}
+.fp-header>div:first-child>span.label,#waiting>.muted,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,#history-list .history-provider,#history-list .history-started{display:none}
 }
 
 .task-page{display:flex;flex-direction:column;gap:var(--s-3);min-width:0}

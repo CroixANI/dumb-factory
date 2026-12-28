@@ -210,7 +210,7 @@ func (v *timeSpentView) markPaused() {
 }
 
 func readyPart(c store.CycleOutcome, format func(int64) string) timePartView {
-	v := timePartView{Key: timeReady, Label: "Ready wait", State: "complete", Text: format(c.Timing.ReadyWaitMS), Open: c.Timing.ReadyWaitOpen}
+	v := timePartView{Key: timeReady, Label: "Ready wait", State: "complete", Text: format(openDuration(c.Timing.ReadyWaitMS, c.Timing.ReadyWaitOpen)), Open: c.Timing.ReadyWaitOpen}
 	if !readyWaitKnown(c) {
 		v.State, v.Text = "unknown", "unknown"
 	}
@@ -259,6 +259,13 @@ func timeSegments(keys []string, durations []int64) []timeSegmentView {
 		x += width
 	}
 	return out
+}
+
+func openDuration(ms int64, open bool) int64 {
+	if d := time.Duration(ms) * time.Millisecond; open && d < time.Second {
+		return d.Round(time.Second).Milliseconds()
+	}
+	return ms
 }
 
 func spacedDuration(ms int64) string {

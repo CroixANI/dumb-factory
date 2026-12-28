@@ -36,18 +36,14 @@ type slotView struct {
 	CycleID    string
 	TaskLink   string
 	Target     string
-	TargetURL  string
 	Title      string
-	Workflow   string
-	Worker     string
+	Outside    *panel.OutsideWork
 	PRURL      string
 	PRLabel    string
-	Branch     string
-	Log        string
+	AwaitsPR   bool
 	Turn       int
 	Started    panel.Time
 	Elapsed    string
-	Activity   string
 	Repair     string
 	Rail       *railView
 	Wait       *slotWaitView
@@ -67,18 +63,16 @@ func (v waitingView) Clock() elapsedView {
 }
 
 type waitingView struct {
-	RunID     string
-	CycleID   string
-	TaskLink  string
-	Target    string
-	TargetURL string
-	Title     string
-	Workflow  string
-	PRURL     string
-	PRLabel   string
-	Since     panel.Time
-	Elapsed   string
-	Rail      railView
+	RunID    string
+	CycleID  string
+	TaskLink string
+	Target   string
+	Title    string
+	PRURL    string
+	PRLabel  string
+	Since    panel.Time
+	Elapsed  string
+	Rail     railView
 }
 
 var railLabels = map[store.RailStageKey]string{
@@ -177,23 +171,23 @@ func newSlot(snap *store.Snapshot, c store.SlotCard) slotView {
 	if c.CycleID != "" {
 		v.TaskLink = "slot:" + strconv.Itoa(c.Slot) + ":" + c.CycleID
 	}
-	v.Workflow, v.Activity, v.TargetURL = c.Workflow, c.Activity, cycle.IssueURL
 	v.Target, v.Title = cycleTarget(cycle), cardTitle(c.Title, c.ArchiveChange)
-	v.Worker = c.Provider
-	if c.Model != "" {
-		v.Worker += " / " + c.Model
+	if c.Slot < 1 {
+		outside := panel.NewOutsideWork(c.Workflow)
+		v.Outside = &outside
 	}
 	if c.StartedAt != nil {
 		v.Started = panel.NewTime(*c.StartedAt)
 		v.Elapsed = elapsedText(*c.StartedAt, snap.GeneratedAt)
 	}
 	if r := activeRun(snap, c.RunID); r != nil {
-		v.Turn, v.Branch, v.Log = r.CurrentTurn, r.Branch, currentLog(r)
+		v.Turn = r.CurrentTurn
 	}
 	if c.Rail != nil {
 		rail := newRail("slot:"+strconv.Itoa(c.Slot)+":"+c.CycleID, *c.Rail)
 		v.Rail = &rail
 		v.Repair = repairLabels[c.Rail.Repair]
+		v.AwaitsPR = c.PRURL == "" && cycle.PRURL == "" && beforePR(*c.Rail)
 	}
 	return v
 }
@@ -204,13 +198,12 @@ func newWaitingPRs(snap *store.Snapshot) []waitingView {
 	for _, c := range cards {
 		cycle := cardCycle(snap, c.CycleID, c.IssueNumber, c.Workflow)
 		v := waitingView{
-			RunID: c.RunID, CycleID: c.CycleID, TaskLink: "waiting:" + c.CycleID, Workflow: c.Workflow, PRURL: c.PRURL,
-			Title:     cardTitle(c.Title, cycle.ArchiveChange),
-			Target:    cycleTarget(cycle),
-			TargetURL: cycle.IssueURL,
-			Since:     newTimePtr(c.WaitingSince),
-			PRLabel:   prLabel(cycle),
-			Rail:      newRail("waiting:"+c.CycleID, c.Rail),
+			RunID: c.RunID, CycleID: c.CycleID, TaskLink: "waiting:" + c.CycleID, PRURL: c.PRURL,
+			Title:   cardTitle(c.Title, cycle.ArchiveChange),
+			Target:  cycleTarget(cycle),
+			Since:   newTimePtr(c.WaitingSince),
+			PRLabel: prLabel(cycle),
+			Rail:    newRail("waiting:"+c.CycleID, c.Rail),
 		}
 		if c.WaitingSince != nil {
 			v.Elapsed = elapsedText(*c.WaitingSince, snap.GeneratedAt)
@@ -218,6 +211,27 @@ func newWaitingPRs(snap *store.Snapshot) []waitingView {
 		out = append(out, v)
 	}
 	return out
+}
+
+func countBusy(cards []slotView) (int, int) {
+	busy, outside := 0, 0
+	for _, c := range cards {
+		switch {
+		case c.Outside != nil:
+			outside++
+		case c.State != slotFree:
+			busy++
+		}
+	}
+	return busy, outside
+}
+
+func beforePR(r store.StageRail) bool {
+	if r.Workflow != store.KindIssue || r.Repair != "" || (r.Active != store.RailPrepare && r.Active != store.RailCode) {
+		return false
+	}
+	pr, ok := r.Stage(store.RailPR)
+	return ok && pr.State == store.RailPending
 }
 
 func activeRun(snap *store.Snapshot, runID string) *store.RunSummary {
@@ -229,21 +243,9 @@ func activeRun(snap *store.Snapshot, runID string) *store.RunSummary {
 	return nil
 }
 
-func currentLog(r *store.RunSummary) string {
-	if r.ActiveStep != nil && r.ActiveStep.LogFile != "" {
-		return r.ActiveStep.LogFile
-	}
-	for i := len(r.Steps) - 1; i >= 0; i-- {
-		if r.Steps[i].LogFile != "" {
-			return r.Steps[i].LogFile
-		}
-	}
-	return ""
-}
-
 func elapsedText(start, now time.Time) string {
 	if now.IsZero() || now.Before(start) {
 		return ""
 	}
-	return formatDuration(now.Sub(start).Milliseconds())
+	return spacedDuration(now.Sub(start).Round(time.Second).Milliseconds())
 }

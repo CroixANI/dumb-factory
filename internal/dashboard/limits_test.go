@@ -55,15 +55,16 @@ func TestLimitRowShowsBothWindowsAndTheBar(t *testing.T) {
 	for mode, page := range shellPages(t, "o/r", snap, nil) {
 		row := limitRow(t, page, "codex", "")
 		requireAll(t, mode+" limits", row,
-			`<li class="limit" data-provider="codex" data-status="available">`,
+			`<li class="limit" data-provider="codex" data-status="available" title="read at 2026-12-18 10:20:00 UTC">`,
 			`<strong class="mono limit-name">codex</strong><span class="mono limit-used"><span>5h 39%</span> · <span>wk 15%</span></span>`,
 			`<svg class="limit-bar" role="meter" aria-label="codex 5-hour window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="39.25" aria-valuetext="39% used, 70% of the window elapsed">`,
 			`<rect class="limit-fill" y="3" width="39.25%" height="5"/><rect class="limit-tick" x="70.00%" width="2" height="11"/>`,
 			`5h resets <time datetime="2026-12-18T11:50:00Z" title="2026-12-18 11:50:00 UTC" data-clock="2026-12-18T10:30:00Z">11:50 UTC</time>`,
 			`wk resets <time datetime="2026-12-21T10:30:00Z" title="2026-12-21 10:30:00 UTC" data-clock="2026-12-18T10:30:00Z">2026-12-21 10:30 UTC</time>`,
-			`read at <time datetime="2026-12-18T10:20:00Z"`,
-			`<span class="chip is-available"><span aria-hidden="true">✓</span>available</span>`,
 		)
+		if n := strings.Count(row, `<p class="limit-note">`); n != 1 || strings.Contains(row, `class="chip`) || strings.Contains(row, "limit-status") || strings.Contains(row, "observed at") {
+			t.Errorf("%s: a normal row has %d reset lines or shows its status: %s", mode, n, row)
+		}
 		if strings.Contains(row, "no data yet") || strings.Contains(row, "at this pace") {
 			t.Errorf("%s: collected limits on pace look missing or urgent: %s", mode, row)
 		}
@@ -142,7 +143,7 @@ func TestLimitRowWithOnlyAWeeklyWindow(t *testing.T) {
 			`<strong class="mono limit-name">codex</strong>`+limitUsed+`<span>wk 7%</span></span></div>`,
 			`<svg class="limit-bar" role="meter" aria-label="codex weekly window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="7" aria-valuetext="7% used, 57% of the window elapsed">`,
 			`<rect class="limit-fill" y="3" width="7%" height="5"/><rect class="limit-tick" x="57.14%" width="2" height="11"/>`,
-			`<p class="limit-note">wk resets <time datetime="2026-12-21T10:30:00Z"`, `read at <time datetime="2026-12-18T10:30:00Z"`)
+			`<p class="limit-note">wk resets <time datetime="2026-12-21T10:30:00Z"`, ` title="read at 2026-12-18 10:30:00 UTC">`)
 		requireWeeklyOnly(t, mode, row)
 		if strings.Contains(row, "no data yet") || strings.Contains(page, `id="attention"`) {
 			t.Errorf("%s: a weekly window on pace looks missing or urgent: %s", mode, row)
@@ -158,7 +159,7 @@ func TestWeeklyOnlyRowAheadOfPaceOrFull(t *testing.T) {
 		ahead, full := limitRow(t, page, "ahead", ""), limitRow(t, page, "full", "")
 		projection := `limit ~<time datetime="2026-12-20T07:50:00Z" title="2026-12-20 07:50:00 UTC" data-clock="2026-12-18T10:30:00Z">2026-12-20 07:50 UTC</time> at this pace`
 		requireAll(t, mode+" ahead", ahead, `<li class="limit limit-alert" `, limitUsed+`<span class="limit-strong">wk 60%</span></span></div>`,
-			`aria-label="ahead weekly window"`, `aria-valuenow="60"`, "wk "+projection)
+			`aria-label="ahead weekly window"`, `aria-valuenow="60"`, `wk resets <time datetime="2026-12-22T14:30:00Z"`, `</time> · <span class="limit-strong">`+projection+"</span></p>")
 		requireAll(t, mode+" full", full, `<li class="limit limit-alert" `, limitUsed+`<span class="limit-strong">wk 100%</span></span></div>`,
 			`aria-label="full weekly window"`, `<rect class="limit-fill" y="3" width="100%" height="5"/>`)
 		requireWeeklyOnly(t, mode, ahead)
@@ -245,7 +246,9 @@ func TestLimitRowProjectsWindowsAheadOfPace(t *testing.T) {
 		row, attention := limitRow(t, page, "claude", ""), dashboardSection(t, page, "attention")
 		hours := `limit ~<time datetime="2026-12-18T11:17:50Z" title="2026-12-18 11:17:50 UTC" data-clock="2026-12-18T10:30:00Z">11:17 UTC</time> at this pace`
 		week := `<time datetime="2026-12-20T07:50:00Z" title="2026-12-20 07:50:00 UTC" data-clock="2026-12-18T10:30:00Z">2026-12-20 07:50 UTC</time> at this pace`
-		requireAll(t, mode+" projection", row, `<li class="limit limit-alert" `, `<span class="limit-strong">5h 72%</span>`, "5h "+hours, "wk limit ~"+week)
+		requireAll(t, mode+" projection", row, `<li class="limit limit-alert" `, `<span class="limit-strong">5h 72%</span>`,
+			`<p class="limit-note">5h resets <time datetime="2026-12-18T13:27:00Z"`, `</time> · <span class="limit-strong">`+hours+`</span> · wk resets <time datetime="2026-12-22T14:30:00Z"`,
+			`</time> · <span class="limit-strong">limit ~`+week+"</span></p>")
 		requireAll(t, mode+" attention", attention, `<span class="mono">claude</span> 5h at 72% · <span class="attention-time">`+hours, `<span class="mono">claude</span> wk at 60% · <span class="attention-time">limit ~`+week)
 		if strings.Count(attention, "<li ") != 2 {
 			t.Errorf("%s: want one line per window: %s", mode, attention)
@@ -288,7 +291,7 @@ func TestLimitRowKeepsAResetWithoutAPercentage(t *testing.T) {
 	for mode, page := range shellPages(t, "o/r", snap, nil) {
 		row := limitRow(t, page, "codex", "")
 		requireAll(t, mode+" limits", row, "no data yet", `5h resets <time datetime="2026-12-18T11:30:00Z"`,
-			`wk window ended <time datetime="2026-12-18T09:30:00Z"`, `read at <time datetime="2026-12-18T10:29:00Z"`)
+			`wk window ended <time datetime="2026-12-18T09:30:00Z"`, ` title="read at 2026-12-18 10:29:00 UTC">`)
 		if strings.Contains(row, "out of date") || strings.Contains(row, "at this pace") {
 			t.Errorf("%s: a missing percentage looks measured: %s", mode, row)
 		}

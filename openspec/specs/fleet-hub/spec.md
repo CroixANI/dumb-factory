@@ -59,7 +59,7 @@ The overview SHALL show each factory as `active`, `stopping`, `stopped` or `no s
 - **THEN** the overview shows `no signal`, the age of the last report and the slots as last known
 
 ### Requirement: Slot overview
-Each row SHALL show configured slots as `working`, `waiting` or `free` with exact counts in text. A slot SHALL be waiting while its provider is paused or while it waits for a merge. A PR that released its slot SHALL be counted separately from slots.
+Each row SHALL show configured slots as `working`, `waiting` or `free` with exact counts in text. A slot SHALL be waiting while its provider is paused or while it waits for a merge. A PR that released its slot SHALL be counted separately from slots. Work without a slot, such as a release archive, SHALL NOT change the slot counts. The row SHALL name it and state when it waits for a merge.
 
 #### Scenario: Released PRs
 - **WHEN** a factory with four slots works on three of them and monitors two PRs that released their slots
@@ -68,6 +68,10 @@ Each row SHALL show configured slots as `working`, `waiting` or `free` with exac
 #### Scenario: Many slots
 - **WHEN** a factory has more slots than fit in the row
 - **THEN** the row shows the number of hidden squares and the text still counts every slot
+
+#### Scenario: Release archive
+- **WHEN** a factory with two free slots waits for the merge of its release archive
+- **THEN** the row and the slot total show no busy slot and name one release archive outside the slots that waits for merge
 
 ### Requirement: Day summary
 Each row SHALL show the runs started and the cost measured on the current UTC day, and the page SHALL state that the day is UTC. The values SHALL match the Today summary of the repository dashboard for the same data. Cost SHALL show `unknown` when no step reports it and SHALL NOT read as zero.
@@ -85,7 +89,7 @@ Each row SHALL show the runs started and the cost measured on the current UTC da
 - **THEN** its row shows today's values as unknown
 
 ### Requirement: Fleet summary and filters
-The overview SHALL show active and all factories, busy slots and capacity of active factories, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. The last pause of a stopped factory SHALL NOT count.
+The overview SHALL show active and all factories, busy slots and capacity of active factories with their work outside slots, repositories that need attention and today's cost. Filters SHALL offer all, active, needing attention and stopped repositories without changing the totals. A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider. The last pause of a stopped factory SHALL NOT count.
 
 #### Scenario: Provider pause
 - **WHEN** a provider of an active factory is paused

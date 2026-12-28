@@ -11,7 +11,7 @@ import (
 	"dumb-factory/internal/store"
 )
 
-const recoveredChip = `<span class="chip is-recovered"><span aria-hidden="true">✓</span>recovered</span>`
+const recoveredStatus = ` data-status="recovered"`
 
 var ticker = regexp.MustCompile(`<span class="ticker" data-deadline="[^"]+"></span>`)
 
@@ -233,12 +233,12 @@ func TestLimitRowKeepsEveryPauseFact(t *testing.T) {
 			t.Errorf("%s: a pause without a known retry time must not count down", mode)
 		}
 		available, unknown := limitRow(t, page, "antigravity", ""), limitRow(t, page, "gemini", "")
-		requireAll(t, mode+" available provider", available, ` data-status="available">`,
-			`<span class="chip is-available"><span aria-hidden="true">✓</span>available</span> <span class="cov">observed at <time datetime="2026-12-18T10:29:00Z" title="2026-12-18 10:29:00 UTC" data-clock="2026-12-18T10:30:00Z">10:29 UTC</time>`)
-		requireAll(t, mode+" unknown provider", unknown, ` data-status="unknown">`,
-			`<span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span> <span class="cov">no availability evidence yet</span>`)
-		if strings.Contains(available+unknown, "Next attempt") {
-			t.Errorf("%s: a provider without a pause shows a next attempt", mode)
+		requireAll(t, mode+" available provider", available, ` data-status="available">`)
+		requireAll(t, mode+" unknown provider", unknown, ` data-status="unknown">`)
+		for _, absent := range []string{"Next attempt", "limit-status", "limit-foot", `class="chip`} {
+			if strings.Contains(available+unknown, absent) {
+				t.Errorf("%s: a provider without a pause shows %q", mode, absent)
+			}
 		}
 	}
 	countdown := `UTC</time><span class="ticker" data-deadline="2026-12-18T11:30:00Z"></span></p>`

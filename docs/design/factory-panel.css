@@ -63,8 +63,6 @@
 .slot.is-waiting{border-color:var(--warn);color:inherit}
 .slot.is-free{border-style:dashed;background:transparent;color:inherit}
 .slot-head{display:flex;justify-content:space-between;align-items:center}
-.slot dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:var(--s-1) var(--s-3);font-size:var(--fs-data)}
-.slot dt{color:var(--muted)}.slot dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .slot-msg{margin:0;font:12px/1.5 var(--font-mono);color:var(--text-2);border-top:1px solid var(--line-soft);padding-top:var(--s-2)}
 .rail-scroll{position:relative;overflow-x:auto;max-width:100%;min-width:0;padding-bottom:var(--s-1)}
 .rail{display:flex;flex-wrap:nowrap;align-items:center;width:max-content;margin:0;padding:0;list-style:none;white-space:nowrap;font:12px var(--font-mono)}
@@ -157,8 +155,6 @@ a.history-name>.history-title{text-decoration:underline;text-decoration-thicknes
 .pager{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:center;justify-content:space-between;margin:var(--s-3) 0 0}
 @media (max-width:700px){.pager>.cov{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
 .btn[aria-disabled="true"]{color:var(--muted);border-style:dashed;cursor:default}
-.task-link{font:12px var(--font-mono);white-space:nowrap}
-.task-link-row{margin:0}
 
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .demo-bar{border-bottom:1px dashed var(--demo-line);background:var(--demo-bg);padding:10px var(--s-6);display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}

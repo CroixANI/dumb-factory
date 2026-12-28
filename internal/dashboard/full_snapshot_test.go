@@ -143,10 +143,10 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 
 		limits := dashboardSection(t, page, "limits")
 		requireAll(t, mode+" limits", limits,
-			`data-provider="antigravity" data-group="claude-gpt" data-status="unknown">`, `data-provider="antigravity" data-group="gemini" data-status="unknown">`,
+			`data-provider="antigravity" data-group="claude-gpt" data-status="unknown" title="read at `, `data-provider="antigravity" data-group="gemini" data-status="unknown" title="read at `,
 			`data-provider="codex" data-status="paused" data-reason="quota" data-retry-at="2026-12-18T10:55:00Z">`,
 			`<span class="mono">affected slots: 1</span> · <span class="mono">affected cycles: cycle-7</span>`,
-			`data-provider="claude" data-status="available">`,
+			`data-provider="claude" data-status="available" title="read at `,
 			`data-provider="gemini" data-status="unknown">`,
 		)
 		if rows, paused := strings.Count(limits, "<li "), pausedRows(limits); rows != 5 || paused != 1 {
@@ -161,7 +161,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" active", active,
 			`data-slot="1" data-state="waiting" data-cycle="cycle-7"`, `data-rail="slot:1:cycle-7"`,
 			`data-slot="2" data-state="free"`, `data-slot="3" data-state="free"`,
-			`data-task-link="slot:1:cycle-7"`, `<span class="rail-count">×2</span>`, `<strong class="slots-busy">1 / 3</strong>`,
+			`data-task-link="row:slot:1:cycle-7"`, `<span class="rail-count">×2</span>`, `<strong class="slots-busy">1 / 3</strong>`,
 		)
 		for _, slot := range []int{2, 3} {
 			requireAll(t, mode+" free slot", slotArticle(t, active, slot), "Free. Picks up the next labeled issue.")
@@ -169,8 +169,8 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 
 		waiting := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting", waiting,
-			`<article class="slot is-waiting waiting-pr" data-cycle="cycle-archive-w" data-run="archive-w">`,
-			"1 PR waiting for merge.", `<a href="`+fullWaitingPR+`">`, `data-rail="waiting:cycle-archive-w"`, `data-task-link="waiting:cycle-archive-w"`,
+			`<article class="slot is-waiting waiting-pr" data-cycle="cycle-archive-w" data-run="archive-w" data-key="waiting-card:cycle-archive-w">`,
+			"1 PR waiting for merge.", `<a class="mono" href="`+fullWaitingPR+`">`, `data-rail="waiting:cycle-archive-w"`, `data-task-link="row:waiting:cycle-archive-w"`,
 		)
 
 		summary := dashboardSection(t, page, "summary")
@@ -467,7 +467,7 @@ func TestFullSnapshotStatesHaveGlyphAndWord(t *testing.T) {
 		if len(problems) > 0 {
 			t.Errorf("%s: %v", mode, problems)
 		}
-		for _, want := range []string{"waiting", "free", "paused", "available", "unknown", "running", "succeeded", "failed", "recovered"} {
+		for _, want := range []string{"waiting", "free", "paused", "unknown", "running", "succeeded", "failed", "recovered"} {
 			if !classes[want] {
 				t.Errorf("%s: no %s chip in the full snapshot", mode, want)
 			}

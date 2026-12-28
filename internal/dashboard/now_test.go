@@ -91,10 +91,10 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 		card := slotArticle(t, dashboardSection(t, page, "active"), 1)
 		requireAll(t, mode+" slot row", card,
 			`<a class="mono row-task" href="#task=cycle-7" data-task-link="row:slot:1:cycle-7">#7</a>`,
-			`<span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">30m0s</span></span>`)
+			`<span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">30m</span></span>`)
 		merge := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting row", merge, `data-task-link="row:waiting:cycle-archive-w"`,
-			`<span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="`+fullWaitingPR+`">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting">`, `data-since="2026-12-18T09:07:00Z">23m0s</span>`)
+			`<span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="`+fullWaitingPR+`">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting">`, `data-since="2026-12-18T09:07:00Z">23m</span>`)
 		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<a class="mono" href="https://github.com/o/r/issues/7">#7</a>`, `<dt>Slot</dt><dd>1</dd>`)
 		if strings.Contains(taskPage(t, page, "cycle-archive-w"), "<dt>Slot</dt>") {
 			t.Errorf("%s: a waiting PR occupies no slot", mode)
@@ -108,13 +108,20 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 		}
 	}
 	css := pageAsset(t, "dashboard.css")
-	requireAll(t, "dashboard.css", css, ".row-task,.row-elapsed,.row-pr,.limit-short{display:none}")
+	requireAll(t, "dashboard.css", css, ".limit-short{display:none}",
+		`[data-page="now"] .slot:not(.is-free)>.slot-head>.label:not(.slot-outside){position:absolute;`,
+		`[data-page="now"] .slot-title{display:flex;`)
+	for _, hidden := range regexp.MustCompile(`([^{}]*)\{display:none\}`).FindAllStringSubmatch(css, -1) {
+		for _, kept := range []string{".row-task", ".row-elapsed", ".row-pr", ".slot-no-pr", ".slot-wait", ".slot-outside"} {
+			if strings.Contains(hidden[1], kept) {
+				t.Errorf("rule %q hides %s", hidden[1], kept)
+			}
+		}
+	}
 	narrow := between(t, css, "@media (max-width:700px){\n[data-page=\"now\"]", "\n}\n")
 	requireAll(t, "narrow rules", narrow,
-		`[data-page="now"] :is(.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}`,
-		".row-task{display:inline;", ".row-elapsed{display:inline;", ".row-pr{display:inline;",
-		".row-pr>a{display:inline-flex;gap:var(--s-1);align-items:center;min-height:var(--target);margin:-12px 0}",
-		`[data-page="now"] .slot:not(.is-free)>.slot-head>.label{position:absolute;`)
+		`[data-page="now"] :is(.slot>.slot-repair,.slot>.rail-scroll,.slot>.rail-ci){display:none}`,
+		".row-pr>a{min-height:var(--target);margin:-12px 0}")
 }
 
 func TestSlotRowLinksItsPullRequest(t *testing.T) {
@@ -127,8 +134,10 @@ func TestSlotRowLinksItsPullRequest(t *testing.T) {
 		for mode, page := range slotPages(t, 3, snap) {
 			active := dashboardSection(t, page, "active")
 			requireAll(t, mode+" slot with a PR", slotArticle(t, active, 1),
-				`data-task-link="row:slot:1:cycle-7">#7</a><span class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="`+url+`">`+label+` <span aria-hidden="true">↗</span></a></span><span class="chip is-running">`,
-				`<dt>PR</dt><dd data-key="slot-pr:1:cycle-7"><a href="`+url+`">`+url+`</a></dd>`)
+				`data-task-link="row:slot:1:cycle-7">#7</a><span class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="`+url+`">`+label+` <span aria-hidden="true">↗</span></a></span><span class="chip is-running">`)
+			if n := strings.Count(slotArticle(t, active, 1), `href="`+url+`"`); n != 1 {
+				t.Errorf("%s: the card links its pull request %d times, want once", mode, n)
+			}
 			for _, slot := range []int{2, 3} {
 				if card := slotArticle(t, active, slot); strings.Contains(card, "row-pr") {
 					t.Errorf("%s: slot %d links a pull request it does not have: %s", mode, slot, card)
@@ -151,7 +160,7 @@ func TestSlotLinksKeepTheirFocusIdentityWhenPullRequestsChange(t *testing.T) {
 		for _, pages := range []map[string]string{without, earlier, both} {
 			states = append(states, focusTargets(t, dashboardSection(t, pages[mode], "active")))
 		}
-		if len(states[0]) != 6 || len(states[1]) != 8 || len(states[2]) != 10 {
+		if len(states[0]) != 2 || len(states[1]) != 3 || len(states[2]) != 4 {
 			t.Fatalf("%s: slot links share a focus identity: %v", mode, states)
 		}
 		for _, before := range states {
@@ -218,8 +227,7 @@ func TestNowSectionsAreBorderedSurfaces(t *testing.T) {
 		`[data-page="now"] .slot.is-waiting{background:var(--warn-bg)}`,
 		`[data-page="now"] .slot.waiting-pr{background:var(--tile)}`,
 		`[data-page="now"] .slot.is-free{border:1px dashed var(--line-soft);background:transparent;color:var(--muted)}`,
-		`[data-page="now"] .slot-msg{border-top:0;padding-top:0}`,
-		`[data-page="now"] .limits{gap:var(--s-3);border:0}`,
+		`[data-page="now"] .limits{gap:var(--s-3);border:0;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr))}`,
 		`[data-page="now"] .limit:not(.limit-paused){background:var(--tile)}`,
 		`[data-page="now"] .stats{gap:var(--s-4);border:0}`,
 		`[data-page="now"] .stat{border:0;padding:0}`,
@@ -272,7 +280,7 @@ func TestTodayShowsPartlyMeasuredDay(t *testing.T) {
 			`<span data-outcome="succeeded" data-count="0">`, `<span data-outcome="escalated" data-count="0">`, `<span data-outcome="interrupted" data-count="0">`,
 			metricTile("Cost (USD)", "$4.87", "", "partial, measured on 12 of 18 steps", "stat-sub partial"),
 			`<span class="stat-value" title="2,409,996">2.41M <span class="stat-unit">in</span></span><span class="mono today-output"><span title="186,000">186K</span> <span class="stat-unit">out</span></span><span class="stat-sub partial">partial, measured on 12 of 18 steps</span>`,
-			metricTile("Average step", "3m38s", "", "18 steps", "stat-sub"),
+			metricTile("Average step", "3m 38s", "", "18 steps", "stat-sub"),
 		)
 		if strings.Contains(today, `data-outcome="running"`) || strings.Contains(today, "no data yet") {
 			t.Errorf("%s: today shows an absent outcome or the label for uncollected data: %s", mode, today)

@@ -43,6 +43,11 @@ func (s Slots) Busy() int { return s.Working + s.Waiting }
 
 func (s Slots) Capacity() int { return len(s.Statuses) }
 
+type OutsideWork struct {
+	Kind         string
+	WaitingMerge bool
+}
+
 type Pause struct {
 	Provider    string
 	Groups      []string
@@ -58,6 +63,7 @@ type Repository struct {
 	DashboardAddr  string
 	ReportPath     string
 	Slots          Slots
+	Outside        []OutsideWork
 	WaitingPRs     int
 	Pauses         []Pause
 	Today          *store.DaySummary
@@ -69,6 +75,7 @@ type Summary struct {
 	Active         int
 	BusySlots      int
 	Capacity       int
+	Outside        []OutsideWork
 	NeedsAttention int
 	Cost           CostSummary
 }
@@ -124,6 +131,7 @@ func buildRepository(name string, rec *record, now time.Time) Repository {
 	}
 	repo.DashboardAddr = st.DashboardAddr
 	repo.Slots = countSlots(st)
+	repo.Outside = outsideWork(st)
 	repo.WaitingPRs = len(st.Waiting)
 	if repo.State != StateStopped {
 		repo.Pauses = pausedProviders(st.Providers)
@@ -171,6 +179,16 @@ func countSlots(st store.FactoryState) Slots {
 		}
 	}
 	return slots
+}
+
+func outsideWork(st store.FactoryState) []OutsideWork {
+	var work []OutsideWork
+	for _, slot := range st.SlotActivity {
+		if slot.Busy && slot.Slot < 1 {
+			work = append(work, OutsideWork{Kind: slot.Kind, WaitingMerge: slot.Stage == store.StageWaitingMerge})
+		}
+	}
+	return work
 }
 
 func slotStatus(slot store.SlotState, process store.ProcessStatus) SlotStatus {
@@ -236,6 +254,7 @@ func summarize(repositories []Repository) Summary {
 			sum.Active++
 			sum.BusySlots += repo.Slots.Busy()
 			sum.Capacity += repo.Slots.Capacity()
+			sum.Outside = append(sum.Outside, repo.Outside...)
 		}
 		if repo.NeedsAttention {
 			sum.NeedsAttention++

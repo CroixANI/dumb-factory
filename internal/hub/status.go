@@ -22,6 +22,7 @@ type summaryStatus struct {
 	Active         int        `json:"active"`
 	BusySlots      int        `json:"busy_slots"`
 	Capacity       int        `json:"capacity"`
+	OutsideSlots   int        `json:"outside_slots"`
 	NeedsAttention int        `json:"needs_attention"`
 	Cost           costStatus `json:"cost"`
 }
@@ -39,6 +40,7 @@ type repositoryStatus struct {
 	HeartbeatAt    *time.Time        `json:"heartbeat_at,omitempty"`
 	StoppingSince  *time.Time        `json:"stopping_since,omitempty"`
 	Slots          slotCounts        `json:"slots"`
+	OutsideSlots   []outsideStatus   `json:"outside_slots"`
 	WaitingPRs     int               `json:"waiting_prs"`
 	Pauses         []pauseStatus     `json:"pauses"`
 	Today          *store.DaySummary `json:"today,omitempty"`
@@ -49,6 +51,11 @@ type slotCounts struct {
 	Working int `json:"working"`
 	Waiting int `json:"waiting"`
 	Free    int `json:"free"`
+}
+
+type outsideStatus struct {
+	Kind         string `json:"kind"`
+	WaitingMerge bool   `json:"waiting_merge"`
 }
 
 type pauseStatus struct {
@@ -63,7 +70,7 @@ func newStatus(snap *fleet.Snapshot, instanceID string, version uint64) overview
 		InstanceID: instanceID, Version: version, GeneratedAt: snap.GeneratedAt, Day: snap.Day,
 		Summary: summaryStatus{
 			Repositories: sum.Repositories, Active: sum.Active, BusySlots: sum.BusySlots,
-			Capacity: sum.Capacity, NeedsAttention: sum.NeedsAttention,
+			Capacity: sum.Capacity, OutsideSlots: len(sum.Outside), NeedsAttention: sum.NeedsAttention,
 			Cost: costStatus{USD: sum.Cost.Steps, MeasuredRepositories: sum.Cost.MeasuredRepositories, UnmeasuredRepositories: sum.Cost.UnmeasuredRepositories},
 		},
 		Repositories:   make([]repositoryStatus, 0, len(snap.Repositories)),
@@ -81,6 +88,10 @@ func newRepositoryStatus(repo fleet.Repository) repositoryStatus {
 		Slots:      slotCounts{Working: repo.Slots.Working, Waiting: repo.Slots.Waiting, Free: repo.Slots.Free},
 		WaitingPRs: repo.WaitingPRs, Pauses: make([]pauseStatus, 0, len(repo.Pauses)),
 		Today: repo.Today, NeedsAttention: repo.NeedsAttention, StoppingSince: repo.StoppingSince,
+	}
+	st.OutsideSlots = make([]outsideStatus, 0, len(repo.Outside))
+	for _, work := range repo.Outside {
+		st.OutsideSlots = append(st.OutsideSlots, outsideStatus(work))
 	}
 	if !repo.HeartbeatAt.IsZero() {
 		st.HeartbeatAt = &repo.HeartbeatAt

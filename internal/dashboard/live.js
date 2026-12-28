@@ -1,6 +1,5 @@
   var live=document.body.dataset;
   if(!window.fetch||!window.DOMParser||!window.AbortController){return;}
-  function pad(n){return n<10?"0"+n:""+n;}
   function tick(){
     var cs=document.querySelectorAll("[data-deadline]"),now=Date.now();
     for(var i=0;i<cs.length;i++){
@@ -8,8 +7,7 @@
       if(isNaN(d)){continue;}
       var s=Math.ceil((d-now)/1000);
       if(s>0){
-        var h=Math.floor(s/3600),m=Math.floor(s%3600/60);
-        cs[i].textContent="in "+(h>0?h+"h"+pad(m)+"m":m+"m")+pad(s%60)+"s";
+        cs[i].textContent="in "+spacedDuration(s);
       }else{
         cs[i].textContent="due now; waiting for the factory to report recovery";
       }
@@ -18,12 +16,12 @@
     for(var j=0;j<es.length;j++){
       var since=Date.parse(es[j].getAttribute("data-since"));
       if(isNaN(since)||since>now){continue;}
-      es[j].textContent=elapsed(Math.round((now-since)/1000));
+      es[j].textContent=spacedDuration(Math.round((now-since)/1000));
     }
   }
-  function elapsed(s){
-    var h=Math.floor(s/3600),m=Math.floor(s%3600/60),r=s%60;
-    return h>0?h+"h"+m+"m"+r+"s":m>0?m+"m"+r+"s":r+"s";
+  function spacedDuration(s){
+    var parts=[[Math.floor(s/3600),"h"],[Math.floor(s%3600/60),"m"],[s%60,"s"]].filter(function(part){return part[0]>0;});
+    return parts.map(function(part){return part[0]+part[1];}).join(" ")||"0s";
   }
   function railStates(root){
     var saved=Object.create(null),rails=root.querySelectorAll("[data-rail]");

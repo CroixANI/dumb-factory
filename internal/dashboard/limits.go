@@ -13,7 +13,6 @@ type limitRowView struct {
 	panel.LimitReading
 	Status      pauseView
 	Waiting     bool
-	StatusAt    panel.Clock
 	NextAttempt panel.Clock
 	Deadline    string
 	Short       *panel.LimitWindow
@@ -96,7 +95,6 @@ func newLimitRow(l store.ProviderLimits, e providerEntry, at time.Time, live boo
 	row := limitRowView{
 		LimitReading: panel.NewLimitReading(l, at),
 		Status:       newPause(e), Waiting: e.waiting(),
-		StatusAt:    panel.NewClock(e.ObservedAt, at),
 		NextAttempt: panel.NewClock(e.NextAttempt, at),
 	}
 	if !row.Waiting {

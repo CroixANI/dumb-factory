@@ -189,7 +189,7 @@ func TestTimeSpentMatchesTheReducedCycle(t *testing.T) {
 
 func TestTaskDurations(t *testing.T) {
 	for ms, want := range map[int64][2]string{
-		-5: {"0s", "0s"}, 0: {"0s", "0s"}, 400: {"400ms", "400ms"}, 39000: {"39s", "39s"}, 59600: {"1m", "1m"}, 1280000: {"21m 20s", "21m"},
+		-5: {"0s", "0s"}, 0: {"0s", "0s"}, 250: {"250ms", "250ms"}, 400: {"400ms", "400ms"}, 1499: {"1s", "1s"}, 39000: {"39s", "39s"}, 59600: {"1m", "1m"}, 61000: {"1m 1s", "1m"}, 1280000: {"21m 20s", "21m"},
 		3605000: {"1h 5s", "1h"}, 18644000: {"5h 10m 44s", "5h 11m"}, 90000000: {"25h", "25h"},
 	} {
 		if got := [2]string{spacedDuration(ms), briefDuration(ms)}; got != want {
@@ -224,13 +224,13 @@ func TestTaskPageKeepsEveryFactOfTheHistoryDetail(t *testing.T) {
 		records := between(t, taskPage(t, page, "cycle-520"), `<details class="task-more" data-key="page-records:cycle-520">`, "\n</details>\n</div>")
 		requireAll(t, mode+" records", records,
 			"updated <time ", "1 succeeded", "0 failed", "0 escalated", "1 interrupted", "0 running", "4 executions", " logical step",
-			"elapsed 5h 46m · ", `worker time <span class="complete">22m 59s</span></span> · host time 5h10m44s`,
+			"elapsed 5h 46m · ", `worker time <span class="complete">22m 59s</span></span> · host time 5h 10m 44s`,
 			`<p class="retry">Retry causes: quota`,
 			"<th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>",
 			"<td>Task total</td>", "<td>Unattributed</td>", "<td>PR #42</td>",
 			"<th>Merge state</th><th>Resolved</th><th>Executions</th><th>Worker time</th><th>Quota pauses</th><th>Elapsed Ready wait</th>", "confirmed merged",
 			`data-key="page-run:cycle-520:run-520-a"`, `data-key="page-run:cycle-520:run-520-b"`,
-			"<th>Retry cause</th><th>Started</th><th>Duration</th>", "<th>Log file</th>", "quota pause 2m0s", "<code>"+mergedLog+"</code>")
+			"<th>Retry cause</th><th>Started</th><th>Duration</th>", "<th>Log file</th>", "quota pause 2m", "<code>"+mergedLog+"</code>")
 		var rows []string
 		for _, m := range regexp.MustCompile(`(?:data-run|<tr class="step" data-execution)="([^"]+)"`).FindAllStringSubmatch(records, -1) {
 			rows = append(rows, m[1])
@@ -288,7 +288,7 @@ func TestRecoveredMergeWaitKeepsAgentTimeUnknown(t *testing.T) {
 		requireAll(t, mode+" totals", taskBlock(t, article, "totals"),
 			`agents <span class="unknown">unknown</span>`, `Code <span class="unknown">unknown</span>`, `Review <span class="unknown">unknown</span>`,
 			`Quota pauses <span class="unknown">unknown</span>`, `Ready wait <span class="complete">5h 11m</span>`)
-		requireAll(t, mode+" records", taskBlock(t, article, "timeline"), `worker time <span class="unknown">unknown</span></span> · host time 5h10m44s`)
+		requireAll(t, mode+" records", taskBlock(t, article, "timeline"), `worker time <span class="unknown">unknown</span></span> · host time 5h 10m 44s`)
 	}
 }
 

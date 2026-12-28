@@ -230,6 +230,8 @@ func wantOneRail(t *testing.T, html, want string) {
 	}
 }
 
+const noPRLine = `<p class="slot-no-pr">No PR yet · opens after coding</p>`
+
 func TestSlotCardsShowFreeSlots(t *testing.T) {
 	run := slotCodingRun()
 	run.Slot = 2
@@ -274,12 +276,9 @@ func TestSlotCardInitialCoding(t *testing.T) {
 	wantOneRail(t, card, "Prepare:done Code:active* PR:pending Review:pending Ready:pending Merge:pending")
 	for _, want := range []string{
 		`<span class="chip is-running"><span aria-hidden="true">●</span>running</span>`,
-		`<a class="mono" href="https://github.com/o/r/issues/7">#7</a> <span class="text-2">Build projections</span>`,
-		"<dt>Workflow</dt><dd>issue</dd>", `<dt>Worker</dt><dd class="mono">codex / gpt-5</dd>`,
-		`<dt>Started</dt><dd><time datetime="2026-12-18T09:00:00Z">`,
-		`<dt>Elapsed</dt><dd class="mono" data-since="2026-12-18T09:00:00Z">30m0s</dd>`,
-		"<dt>Log file</dt><dd><code>/logs/implementation.log</code></dd>",
-		`<p class="slot-msg">editing files</p>`,
+		`<a class="mono row-task" href="#task=cycle-7" data-task-link="row:slot:1:cycle-7">#7</a>`,
+		`<span class="text-2">Build projections</span><span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">30m</span></span></div>`,
+		noPRLine,
 		`data-rail="slot:1:cycle-7" data-focus="code"`,
 	} {
 		if !strings.Contains(card, want) {
@@ -289,8 +288,8 @@ func TestSlotCardInitialCoding(t *testing.T) {
 	if strings.Contains(card, "rail-count") || strings.Contains(card, "data-repair") {
 		t.Errorf("first pass shows counters or repairs: %s", card)
 	}
-	if strings.Index(card, `class="slot-msg"`) > strings.Index(card, `class="rail-scroll"`) {
-		t.Error("the rail must follow the progress message")
+	if strings.Index(card, noPRLine) > strings.Index(card, `class="rail-scroll"`) {
+		t.Error("the rail must follow the pull request line")
 	}
 }
 
@@ -298,7 +297,7 @@ func TestSlotCardRequestedFixCountsCodeAndKeepsReviewActive(t *testing.T) {
 	snap := groupedSnapshot(slotAt(30), []store.RunSummary{slotFixRun()})
 	card := slotArticle(t, slotSection(t, 1, snap, "active"), 1)
 	wantOneRail(t, card, "Prepare:done Code (2):done PR:done Review:active* Ready:pending Merge:pending")
-	for _, want := range []string{`<span class="label" data-repair>Review fix</span> editing files`, `data-focus="review"`, `<dt>PR</dt><dd data-key="slot-pr:1:cycle-7"><a href="` + slotPR + `">`, "<code>work/issue-7</code>"} {
+	for _, want := range []string{`<p class="slot-repair"><span class="label" data-repair>Review fix</span></p>`, `data-focus="review"`, `<a class="mono" href="` + slotPR + `">PR #42 `} {
 		if !strings.Contains(card, want) {
 			t.Errorf("card missing %q:\n%s", want, card)
 		}
@@ -327,16 +326,18 @@ func TestWaitingPRShowsInlineMergeAndFreesTheSlot(t *testing.T) {
 	waiting := slotSection(t, 1, snap, "waiting")
 	wantOneRail(t, waiting, "Prepare:done Code (2):done PR:done Review ×2:done Ready:done Merge:active*")
 	for _, want := range []string{
-		`<article class="slot is-waiting waiting-pr" data-cycle="cycle-7" data-run="run-7">`,
+		`<article class="slot is-waiting waiting-pr" data-cycle="cycle-7" data-run="run-7" data-key="waiting-card:cycle-7">`,
 		`<span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span>`,
-		`<a class="mono" href="https://github.com/o/r/issues/7">#7</a> <span class="text-2">Build projections</span>`,
-		`<dt>Waiting since</dt><dd><time datetime="2026-12-18T09:26:00Z">`, `data-rail="waiting:cycle-7" data-focus="merge"`,
+		`<a class="mono row-task" href="#task=cycle-7" data-task-link="row:waiting:cycle-7">#7</a>`, `<a class="mono" href="` + slotPR + `">PR #42 `,
+		`<span class="text-2">Build projections</span><span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:26:00Z">4m</span></span></div>`,
+		`data-rail="waiting:cycle-7" data-focus="merge"`,
 	} {
 		if !strings.Contains(waiting, want) {
 			t.Errorf("waiting PR missing %q:\n%s", want, waiting)
 		}
 	}
 	for mode, page := range pages {
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<dt>Waiting since</dt><dd><time datetime="2026-12-18T09:26:00Z">`)
 		if indexOrFail(t, page, `<section id="active"`) > indexOrFail(t, page, `<section id="waiting"`) {
 			t.Errorf("%s: waiting PRs must follow the slots", mode)
 		}
@@ -364,7 +365,7 @@ func TestSlotCardIssueConflictResetsReadyAndMerge(t *testing.T) {
 	}
 	card := slotArticle(t, slotSection(t, 1, snap, "active"), 1)
 	wantOneRail(t, card, "Prepare:done Code (3):active* PR:done Review ×2:done Ready:pending Merge:pending")
-	if !strings.Contains(card, `<span class="label" data-repair>Conflict repair</span> rebasing onto main`) {
+	if !strings.Contains(card, `<p class="slot-repair"><span class="label" data-repair>Conflict repair</span></p>`) {
 		t.Errorf("card does not identify the conflict repair: %s", card)
 	}
 
@@ -385,7 +386,7 @@ func TestSlotCardArchiveConflictCountsArchiveAndResetsMerge(t *testing.T) {
 	first := slotArchiveRun()
 	card := slotArticle(t, slotSection(t, 1, groupedSnapshot(slotAt(10), []store.RunSummary{first}), "active"), 1)
 	wantOneRail(t, card, "Prepare:done Archive:done PR:done Merge:active*")
-	if !strings.Contains(card, `<span class="mono">archive release/0.0.10</span> <span class="text-2">change-a</span>`) {
+	if !strings.Contains(card, `>archive release/0.0.10</a>`) || !strings.Contains(card, `<span class="text-2">change-a</span>`) {
 		t.Errorf("archive target missing: %s", card)
 	}
 
@@ -397,7 +398,7 @@ func TestSlotCardArchiveConflictCountsArchiveAndResetsMerge(t *testing.T) {
 			t.Errorf("archive repair card contains %q: %s", unwanted, card)
 		}
 	}
-	if !strings.Contains(card, `<span class="label" data-repair>Conflict repair</span>`) || !strings.Contains(card, "<dt>Workflow</dt><dd>archive</dd>") {
+	if !strings.Contains(card, `<span class="label" data-repair>Conflict repair</span>`) {
 		t.Errorf("archive repair card = %s", card)
 	}
 
@@ -411,7 +412,7 @@ func TestSlotCardArchiveConflictCountsArchiveAndResetsMerge(t *testing.T) {
 	snap := groupedSnapshot(slotAt(30), []store.RunSummary{resumed})
 	waiting := slotSection(t, 1, snap, "waiting")
 	wantOneRail(t, waiting, "Prepare:done Archive (2):done PR:done Merge:active*")
-	if !strings.Contains(waiting, `<span class="mono">archive release/0.0.10</span> <span class="text-2">change-a</span>`) {
+	if !strings.Contains(waiting, `>archive release/0.0.10</a>`) || !strings.Contains(waiting, `<span class="text-2">change-a</span>`) {
 		t.Errorf("waiting archive target missing: %s", waiting)
 	}
 }
@@ -423,7 +424,7 @@ func TestSlotCardPausedProvider(t *testing.T) {
 	wantOneRail(t, card, "Prepare:done Code:waiting* PR:pending Review:pending Ready:pending Merge:pending")
 	for _, want := range []string{
 		`data-state="waiting" data-cycle="cycle-7">`, `<span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span>`,
-		`<p class="slot-msg">editing files</p>`,
+		noPRLine,
 		`<p class="slot-wait">Waiting for codex · Cause unknown · next attempt <span class="unknown">unknown</span></p>`,
 	} {
 		if !strings.Contains(card, want) {
@@ -442,7 +443,7 @@ func TestSlotCardEscapesUntrustedText(t *testing.T) {
 	run.ActiveStep.Provider, run.ActiveStep.Model = evil, evil
 	for _, page := range slotPages(t, 1, groupedSnapshot(slotAt(30), []store.RunSummary{run})) {
 		card := slotArticle(t, dashboardSection(t, page, "active"), 1)
-		if strings.Contains(card, evil) || strings.Count(card, "&lt;img onerror=&#34;x&#34;&gt;") < 4 {
+		if strings.Contains(card, evil) || strings.Count(card, "&lt;img onerror=&#34;x&#34;&gt;") != 1 {
 			t.Errorf("card does not escape untrusted text: %s", card)
 		}
 	}
@@ -452,8 +453,7 @@ func TestSlotCardWithoutWorkerOrStart(t *testing.T) {
 	run := store.RunSummary{RunID: "legacy", Kind: store.KindIssue, IssueNumber: 3, Slot: 1, Status: store.StatusRunning, Stage: store.StageCoding}
 	card := slotArticle(t, slotSection(t, 1, &store.Snapshot{GeneratedAt: slotAt(5), Active: []store.RunSummary{run}}, "active"), 1)
 	for _, want := range []string{
-		`<span class="mono">#3</span>`, `<dt>Worker</dt><dd class="mono"><span class="unknown">unknown</span></dd>`,
-		`<dt>Started</dt><dd><span class="unknown">unknown</span></dd>`, `<dt>Elapsed</dt><dd class="mono"><span class="unknown">unknown</span></dd>`,
+		`data-task-link="row:slot:1:cycle-legacy">#3</a>`, `<span class="sr-only">Elapsed </span><span><span class="unknown">unknown</span></span>`,
 	} {
 		if !strings.Contains(card, want) {
 			t.Errorf("legacy card missing %q:\n%s", want, card)
@@ -506,7 +506,6 @@ func TestRailStaysOnOneScrollableLine(t *testing.T) {
 		".rail{display:flex;flex-wrap:nowrap;", "white-space:nowrap;",
 		".rail-stage{display:inline-flex;flex:none;",
 		".slot{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3);min-width:0}",
-		".slot dd{margin:0;min-width:0;overflow-wrap:anywhere}",
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("factory-panel.css missing %q", rule)

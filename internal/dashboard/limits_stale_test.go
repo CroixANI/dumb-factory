@@ -28,7 +28,7 @@ func TestLimitRowTurnsStaleAfterThirtyMinutes(t *testing.T) {
 		for mode, page := range shellPages(t, "o/r", snap, nil) {
 			row := limitRow(t, page, "claude", "")
 			requireAll(t, name+" "+mode, row, "5h 72%", "wk 60%", `aria-valuenow="72"`,
-				`5h resets <time datetime="2026-12-18T13:27:00Z"`, `wk resets <time datetime="2026-12-22T14:30:00Z"`, "read at <time")
+				`5h resets <time datetime="2026-12-18T13:27:00Z"`, `wk resets <time datetime="2026-12-22T14:30:00Z"`, ` title="read at `)
 			marks := []string{"at this pace", "limit-tick", "limit-alert", "limit-strong", "of the window elapsed"}
 			for _, mark := range marks {
 				if strings.Contains(row, mark) == c.stale {
@@ -102,7 +102,7 @@ func TestStaleWeeklyOnlyRow(t *testing.T) {
 		row := limitRow(t, page, "codex", "")
 		requireAll(t, mode+" stale weekly only", row, `<li class="limit" `,
 			`<span><strong class="mono limit-name">codex</strong> `+staleMark+`</span>`+limitUsed+`<span>wk 60%</span></span></div>`,
-			`aria-label="codex weekly window"`, `aria-valuetext="60% used, stale"`, `<p class="limit-note">wk resets <time`, "read at <time")
+			`aria-label="codex weekly window"`, `aria-valuetext="60% used, stale"`, `<p class="limit-note">wk resets <time`, ` title="read at `)
 		requireWeeklyOnly(t, mode, row)
 		for _, mark := range []string{"at this pace", "limit-tick", "limit-strong", "no data yet"} {
 			if strings.Contains(row, mark) {

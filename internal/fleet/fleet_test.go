@@ -327,3 +327,28 @@ func TestSnapshotsShareNoMemory(t *testing.T) {
 		t.Errorf("changing a snapshot changed the cached state: %+v", records["o/r"])
 	}
 }
+
+func TestWorkOutsideSlotsStaysApartFromTheSlotCount(t *testing.T) {
+	archive := store.SlotState{Slot: 0, Busy: true, Kind: store.KindArchive, Stage: store.StageWaitingMerge}
+	running := runningState("a/running")
+	running.Slots = 2
+	running.SlotActivity = []store.SlotState{archive, {Slot: 1}, {Slot: 2}}
+	stopped := runningState("b/stopped")
+	stopped.Status, stopped.SlotActivity = store.ProcessStopped, []store.SlotState{{Slot: 0, Busy: true, Kind: store.KindIssue, Stage: store.StageFixing}, {Slot: 1}}
+
+	snap := build(t, running, stopped)
+	first, second := snap.Repositories[0], snap.Repositories[1]
+	if first.Slots.Busy() != 0 || first.Slots.Capacity() != 2 {
+		t.Errorf("slots = %+v, want two free slots", first.Slots)
+	}
+	merging := []OutsideWork{{Kind: store.KindArchive, WaitingMerge: true}}
+	if !reflect.DeepEqual(first.Outside, merging) || !reflect.DeepEqual(second.Outside, []OutsideWork{{Kind: store.KindIssue}}) {
+		t.Errorf("outside work = %+v and %+v", first.Outside, second.Outside)
+	}
+	if snap.Summary.BusySlots != 0 || snap.Summary.Capacity != 2 || !reflect.DeepEqual(snap.Summary.Outside, merging) {
+		t.Errorf("summary = %+v, want only the outside work of the live factory", snap.Summary)
+	}
+	if plain := only(t, runningState("c/plain")); plain.Outside != nil {
+		t.Errorf("outside work without any = %+v", plain.Outside)
+	}
+}

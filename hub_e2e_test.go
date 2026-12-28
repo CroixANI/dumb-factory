@@ -228,7 +228,7 @@ func TestHubFollowsTwoFactories(t *testing.T) {
 		status, live := liveThroughHub(t, base, busy.repository)
 		return live && len(status.Active) == 1 && status.Active[0].IssueNumber == 1
 	})
-	if page := expectDashboardPage(t, base, busy.repository, "live"); !regexp.MustCompile(`<div class="slot-title" data-key="slot-title:1:[^"]*"><span class="mono">#1</span>`).MatchString(page) {
+	if page := expectDashboardPage(t, base, busy.repository, "live"); !regexp.MustCompile(`<a class="mono row-task" href="#task=[^"]+" data-task-link="row:slot:1:[^"]+">#1</a>`).MatchString(page) {
 		t.Error("the live dashboard lacks issue #1 in its slot card")
 	}
 	busy.waitForDiscovery()
