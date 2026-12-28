@@ -133,7 +133,7 @@ func TestImplementBehindActivePauseRecordsWait(t *testing.T) {
 	w := &issueWorker{gate: gate, poll: 5 * time.Millisecond, tele: env.tele}
 	done := make(chan error, 1)
 	go func() {
-		_, err := w.implement(ctx, discardLogger(), &issue, "p", t.TempDir(), staticCoder{res: &runner.CoderResult{Status: "success"}}, "claude")
+		_, err := w.implement(ctx, discardLogger(), &issue, "p", t.TempDir(), staticCoder{res: &runner.CoderResult{Status: "success"}}, "claude", fakeImplementationSnapshot)
 		done <- err
 	}()
 

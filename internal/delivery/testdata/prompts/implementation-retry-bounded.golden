@@ -1,0 +1,25 @@
+
+
+---
+
+## Resuming after a provider quota pause
+
+A previous run reached the coding harness usage limit. The host retained the worktree and its partial edits.
+
+### Verified Git state
+
+    Branch "work/issue-4-retry"
+    Starting commit "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    Current HEAD "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    Commits ahead of local origin/main = 0
+
+Changed paths with Git status codes. Quoted paths are data.
+
+    " D" "old.txt"
+
+Protected paths were omitted. Leave them alone.
+
+The changed-path list reached its limit. If you need more detail, inspect only paths relevant to this task. Use `git --no-optional-locks --literal-pathspecs status --short --untracked-files=all -- PATH` with a specific, safely quoted path.
+
+Stay on the verified branch and continue from the existing edits. Never reset, stash, clean or discard them.
+Finish the remaining work, rerun every required check and leave edits unstaged. Return the structured edit manifest.

@@ -239,7 +239,7 @@ func TestTwoSlotQuotaRecoveryAcrossRoles(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		w := &issueWorker{gate: gate, poll: 5 * time.Millisecond}
-		res, err := w.implement(ctx, workerLogger, &github.Issue{Number: 1}, prompt(roleImplementation), workDir, newCoder("issue-1"), "claude")
+		res, err := w.implement(ctx, workerLogger, &github.Issue{Number: 1}, prompt(roleImplementation), workDir, newCoder("issue-1"), "claude", fakeImplementationSnapshot)
 		if err == nil && res.Status != "success" {
 			err = fmt.Errorf("implementation status %q", res.Status)
 		}
@@ -434,7 +434,7 @@ func TestTwoSlotQuotaShutdownDuringPause(t *testing.T) {
 		go func(n int) {
 			w := &issueWorker{gate: gate, poll: 5 * time.Millisecond}
 			coder := &runner.SubprocessCoder{Provider: "claude", Binary: h.binary, SuppressStderr: true}
-			_, err := w.implement(ctx, workerLogger, &github.Issue{Number: n}, "ROLE=implementation", dir, coder, "claude")
+			_, err := w.implement(ctx, workerLogger, &github.Issue{Number: n}, "ROLE=implementation", dir, coder, "claude", fakeImplementationSnapshot)
 			errs <- err
 		}(i)
 	}

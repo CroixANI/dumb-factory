@@ -119,7 +119,11 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 }
 
 func (s *EditSession) verifyBase(ctx context.Context) error {
-	run := func(args ...string) (string, error) { return s.manager.runGit(ctx, s.dir, args...) }
+	return s.verifyBaseWith(ctx, s.manager.runGit)
+}
+
+func (s *EditSession) verifyBaseWith(ctx context.Context, git Runner) error {
+	run := func(args ...string) (string, error) { return git(ctx, s.dir, args...) }
 	before := s.checkout
 	branch, err := run("symbolic-ref", "--quiet", "HEAD")
 	if err != nil || branch != BranchRef(before.Branch) {

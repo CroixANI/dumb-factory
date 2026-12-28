@@ -102,8 +102,10 @@ func (w *issueWorker) process(ctx context.Context, logger *slog.Logger, issue gi
 		}()
 		resp, err = session.run(ctx, stepImplement, issue.Number, dir, "", "", prompt, nil)
 	} else {
-		configureEdits(coder, w.cfg, w.wm, fmt.Sprintf("work/issue-%d-", issue.Number))
-		resp, err = w.implement(ctx, logger, &issue, prompt, dir, coder, coder.EffectiveProvider())
+		provider := coder.EffectiveProvider()
+		edits := w.wm.EditSession(w.cfg.Repo, fmt.Sprintf("work/issue-%d-", issue.Number), provider)
+		coder.BeginEdits = edits.Begin
+		resp, err = w.implement(ctx, logger, &issue, prompt, dir, coder, provider, edits.ImplementationSnapshot)
 	}
 	if err != nil {
 		res := workError(logger, "coder run failed", err)
