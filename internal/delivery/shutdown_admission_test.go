@@ -1,0 +1,267 @@
+package delivery
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"dumb-factory/internal/github"
+	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
+	"dumb-factory/internal/store"
+)
+
+func stoppedExecution() context.Context {
+	c := shutdown.New(context.Background())
+	c.Stop()
+	return c.Execution()
+}
+
+func assertStopped(t *testing.T, what string, err error) {
+	t.Helper()
+	if !shutdown.IsStopped(err) || errors.Is(err, errProviderPaused) || isQuotaPause(err) {
+		t.Fatalf("%s error = %v, want stopped by shutdown without a provider failure", what, err)
+	}
+}
+
+func TestRefusedTurnRecordsNoProviderFailure(t *testing.T) {
+	var mu sync.Mutex
+	var events []runner.PauseEvent
+	pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger(), Observer: func(ev runner.PauseEvent) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, ev)
+	}})
+	gate := newProviderGate(pc, nil, false, "claude", discardLogger())
+	authorized := 0
+	gate.authorize = func(context.Context, github.Issue) error {
+		authorized++
+		return nil
+	}
+	once := newProviderGate(nil, nil, true, "claude", discardLogger())
+	ctx := stoppedExecution()
+	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+	for _, g := range []*providerGate{gate, once, nil} {
+		for _, role := range []string{roleFix, roleConflict} {
+			_, err := gatedCoder{gate: g, inner: coder, provider: "claude", role: role}.Run(ctx, "p", t.TempDir())
+			assertStopped(t, role, err)
+		}
+		reviewer := &fakeReviewer{results: []*runner.ReviewResult{approve()}}
+		_, err := gatedReviewer{gate: g, inner: reviewer, provider: "claude"}.Review(ctx, "p", t.TempDir())
+		assertStopped(t, roleReview, err)
+		called := false
+		assertStopped(t, "invoke", g.invoke(ctx, "claude", roleImplementation, func(context.Context) error {
+			called = true
+			return nil
+		}))
+		if called || reviewer.calls != 0 {
+			t.Fatalf("refused call ran: invoke = %v, reviewer calls = %d", called, reviewer.calls)
+		}
+	}
+	if coder.calls() != 0 || authorized != 0 {
+		t.Fatalf("refused turns ran the coder %d times and authorized %d launches", coder.calls(), authorized)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 0 || pc.Status("claude").Paused || !pc.Available("claude") || len(once.ExhaustedProviders()) != 0 {
+		t.Fatalf("refused turns changed provider state: events = %+v, exhausted = %v", events, once.ExhaustedProviders())
+	}
+}
+
+func TestRefusedTurnRecordsNoStep(t *testing.T) {
+	env := startTeleEnv(t, 1, nil)
+	issue := github.Issue{Number: 12}
+	tr := env.tele.beginIssue(1, &issue)
+	ctx := withTrace(stoppedExecution(), tr)
+	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+	_, err := tracedCoderRun(ctx, coder, roleImplementation, "claude", "p", t.TempDir())
+	assertStopped(t, "coder", err)
+	_, err = tracedReviewerRun(withRound(ctx, 1), &fakeReviewer{results: []*runner.ReviewResult{approve()}}, "claude", "p", t.TempDir())
+	assertStopped(t, "reviewer", err)
+	tr.finishIssue(workError(discardLogger(), "coder run failed", err))
+	run := runForIssue(t, env.runs(), 12)
+	if len(run.Steps) != 0 || run.Status != store.StatusInterrupted || coder.calls() != 0 {
+		t.Fatalf("refused run recorded status %q and steps %+v", run.Status, run.Steps)
+	}
+}
+
+func TestImplementationAdmissionRacesWithFirstStep(t *testing.T) {
+	t.Run("step during the turn", func(t *testing.T) {
+		c := shutdown.New(context.Background())
+		pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
+		w := &issueWorker{gate: newProviderGate(pc, nil, false, "claude", discardLogger())}
+		coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
+			c.Stop()
+			return success()
+		}}
+		resp, err := w.implement(c.Execution(), discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+		if err != nil || resp == nil || resp.Status != "success" || coder.calls() != 1 {
+			t.Fatalf("admitted implementation = %+v, %v after %d calls", resp, err, coder.calls())
+		}
+	})
+	t.Run("step before the retry", func(t *testing.T) {
+		c := shutdown.New(context.Background())
+		pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
+		w := &issueWorker{gate: newProviderGate(pc, nil, false, "claude", discardLogger())}
+		coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
+			return nil, quotaErr(time.Now().Add(time.Hour))
+		}}
+		logger := slog.New(logCallback{Handler: discardLogger().Handler(), onLog: func(record slog.Record) {
+			if strings.HasPrefix(record.Message, "implementation paused by provider quota") {
+				c.Stop()
+			}
+		}})
+		done := make(chan error)
+		go func() {
+			_, err := w.implement(c.Execution(), logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			assertStopped(t, "implementation", err)
+			if got := workError(discardLogger(), "coder run failed", err); got != ResultCanceled {
+				t.Fatalf("refused retry result = %v, want canceled", got)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("quota wait did not end on the first step")
+		}
+		if coder.calls() != 1 || c.Execution().Err() != nil {
+			t.Fatalf("coder calls = %d, execution = %v", coder.calls(), c.Execution().Err())
+		}
+	})
+}
+
+func TestRevalidationRetryEndsOnFirstStep(t *testing.T) {
+	c := shutdown.New(context.Background())
+	w := &issueWorker{poll: time.Hour, revalidate: func(context.Context, int) error {
+		c.Stop()
+		return errors.New("gh: 502")
+	}}
+	err := w.revalidateAfterPause(c.Execution(), discardLogger(), &github.Issue{Number: 4}, t.TempDir())
+	if !shutdown.IsStopped(err) {
+		t.Fatalf("revalidation retry = %v, want stopped by shutdown", err)
+	}
+}
+
+func TestRefusedConflictRepairSpendsNoAttempt(t *testing.T) {
+	e := newRepairEnv(publishedSHA(0), publishedSHA(0))
+	r := e.repairer(testPRURL)
+	if got := r.ensureClean(stoppedExecution(), nil); got != gateCanceled {
+		t.Fatalf("gate = %v (%s), want canceled", got, r.failure)
+	}
+	if r.repairs != 0 || len(e.coderPrompts) != 0 || len(e.pushes) != 0 || r.failure != "" {
+		t.Fatalf("refused repair spent %d attempts, actions %v, failure %q", r.repairs, e.actions, r.failure)
+	}
+
+	c := shutdown.New(context.Background())
+	e = newRepairEnv(publishedSHA(0), publishedSHA(0))
+	e.onCoder = func(context.Context) { c.Stop() }
+	r = e.repairer(testPRURL)
+	if got := r.ensureClean(c.Execution(), nil); got != gateRepaired || r.repairs != 1 || len(e.pushes) != 1 {
+		t.Fatalf("admitted repair = %v, repairs %d, pushes %v", got, r.repairs, e.pushes)
+	}
+}
+
+func TestRefusedCIRepairSpendsNoAttempt(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ci.json")
+	e := newRepairEnv(publishedSHA(0))
+	s := snap("MERGEABLE", "OPEN", e.head)
+	run := func(ctx context.Context) conflictAction {
+		r := ciTestRepairer(e)
+		r.newCICoder = r.newCoder
+		a, err := r.runCI(ctx, s, &github.CIFailure{RunID: 7, Attempt: 1, Evidence: "TestBroken"}, path, false, nil, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if a := run(stoppedExecution()); !a.stop || a.outcome != monitorCanceled || a.escalate != "" {
+		t.Fatalf("refused CI repair = %+v", a)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) || len(e.coderPrompts) != 0 {
+		t.Fatalf("refused CI repair reserved an attempt: %v, coder calls %d", err, len(e.coderPrompts))
+	}
+	if a := run(context.Background()); a.stop || a.head != publishedSHA(1) {
+		t.Fatalf("CI repair after restart = %+v", a)
+	}
+	if b, err := loadCI(path, testPRURL); err != nil || b.Attempts != 1 {
+		t.Fatalf("budget = %+v, %v; want one attempt", b, err)
+	}
+}
+
+func TestRefusedReviewFixSpendsNoRound(t *testing.T) {
+	c := shutdown.New(context.Background())
+	rev := &fakeReviewer{results: []*runner.ReviewResult{requestChanges(), approve()}, onCall: func() { c.Stop() }}
+	coder := successCoder()
+	gh := &fakeGH{}
+	l := newTestLoop(t, 3, rev, coder, gh)
+	gate := newProviderGate(runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()}), nil, false, "claude", discardLogger())
+	l.newReviewer = func(int) runner.Reviewer { return gatedReviewer{gate: gate, inner: rev, provider: "codex"} }
+	l.newCoder = func(int) runner.Coder {
+		return gatedCoder{gate: gate, inner: fixCoder{inner: coder, gh: gh}, provider: "claude", role: roleFix}
+	}
+	if got := l.run(c.Execution()); got != reviewCanceled {
+		t.Fatalf("outcome = %v, want canceled", got)
+	}
+	if rev.calls != 1 || coder.calls != 0 || len(gh.comments) != 1 || len(gh.labels) != 0 || len(gh.pushes) != 0 || gh.readies != 0 {
+		t.Fatalf("reviewer calls %d, fix calls %d, comments %d, labels %v, pushes %v", rev.calls, coder.calls, len(gh.comments), gh.labels, gh.pushes)
+	}
+}
+
+func TestMergeWaitEndsOnFirstStep(t *testing.T) {
+	head := publishedSHA(0)
+	s := &scriptedMonitor{snaps: []github.PRSnapshot{snap("MERGEABLE", "OPEN", head)}}
+	m := s.monitor(head)
+	m.sleep = sleepCtx
+	read := make(chan struct{}, 1)
+	snapshot := m.snapshot
+	m.snapshot = func(ctx context.Context, repo, url string) (github.PRSnapshot, error) {
+		defer func() { read <- struct{}{} }()
+		return snapshot(ctx, repo, url)
+	}
+	c := shutdown.New(context.Background())
+	done := make(chan monitorOutcome)
+	go func() { done <- m.run(c.Execution()) }()
+	<-read
+	c.Stop()
+	select {
+	case got := <-done:
+		if got != monitorCanceled || s.reads != 1 || len(s.reports) != 0 {
+			t.Fatalf("outcome = %v after %d reads, reports %v", got, s.reads, s.reports)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("merge wait did not end on the first step")
+	}
+}
+
+func TestRefusedArchiveTurnStartsNoCoder(t *testing.T) {
+	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+	gate := newProviderGate(runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()}), nil, false, "claude", discardLogger())
+	loop := archiveCoderLoop{gate: gate, coder: gatedCoder{gate: gate, inner: coder, provider: "claude", role: roleArchive},
+		provider: "claude", dir: t.TempDir(), logger: discardLogger(), build: func([]string) (string, error) { return "p", nil }}
+	_, err := loop.run(stoppedExecution(), []string{"graceful-agent-shutdown"})
+	assertStopped(t, "archive", err)
+	if coder.calls() != 0 || gate.pauses.Status("claude").Paused {
+		t.Fatalf("refused archive ran the coder %d times or paused the provider", coder.calls())
+	}
+}
+
+func TestRefusedResumeTurnSpendsNoCall(t *testing.T) {
+	in := ResumeStepInput{Authorize: func(context.Context) (ResumeDecision, error) { return ResumeDecision{}, nil }}
+	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
+	res := &ResumeStepResult{}
+	step := &ResumeStep{}
+	ok := step.harness(stoppedExecution(), discardLogger(), in, res, "claude", roleFix, func(ctx context.Context, _ bool) error {
+		_, err := gatedCoder{inner: coder, provider: "claude", role: roleFix}.Run(ctx, "p", t.TempDir())
+		return err
+	}, nil)
+	if ok || res.Outcome != ResumeStepCanceled || res.Reason != ResumeStepStopRequested || res.Calls != 0 || res.writersMayRun || coder.calls() != 0 {
+		t.Fatalf("refused resume turn = %+v, coder calls %d", res, coder.calls())
+	}
+}

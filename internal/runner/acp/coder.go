@@ -11,6 +11,7 @@ import (
 
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -62,6 +63,10 @@ func (s *CoderSession) codeMeasured(ctx context.Context, prompt string, begin ru
 	a.Assignment = prompt
 	report := Report{Attempt: store.ACPAttempt{FailurePhase: "prepare", Continuation: "fresh", SkillDigest: metricLabel(a.SkillDigest)}}
 	if err := ctx.Err(); err != nil {
+		return nil, report, err
+	}
+	ctx, err := shutdown.Admit(ctx)
+	if err != nil {
 		return nil, report, err
 	}
 	if s.closed {

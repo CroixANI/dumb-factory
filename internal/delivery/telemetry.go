@@ -16,6 +16,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/runner/acp"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -838,6 +839,10 @@ func outcomeStatus(err error) string {
 }
 
 func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt, dir string) (*runner.CoderResult, error) {
+	ctx, err := shutdown.Admit(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tr := traceFrom(ctx)
 	if tr == nil {
 		return c.Run(ctx, prompt, dir)
@@ -863,6 +868,10 @@ func tracedCoderRun(ctx context.Context, c runner.Coder, role, provider, prompt,
 }
 
 func tracedReviewerRun(ctx context.Context, r runner.Reviewer, provider, prompt, dir string) (*runner.ReviewResult, error) {
+	ctx, err := shutdown.Admit(ctx)
+	if err != nil {
+		return nil, err
+	}
 	tr := traceFrom(ctx)
 	if tr == nil {
 		return r.Review(ctx, prompt, dir)

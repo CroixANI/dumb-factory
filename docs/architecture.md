@@ -354,6 +354,7 @@ For example, with `slots` set to two and `max_open_issue_prs` set to three, thre
 | [`internal/delivery`](../internal/delivery) | Run issue, archive and resume workflows. Own PR reservations, publication, review, repair and monitoring. |
 | [`internal/git`](../internal/git) and [`internal/github`](../internal/github) | Verify and execute Git and GitHub operations through host commands. |
 | [`internal/runner`](../internal/runner) and [`internal/hostcmd`](../internal/hostcmd) | Adapt headless CLIs and Antigravity ACP sessions and manage subprocess deadlines, output and cancellation. Runner owns provider quota classification and pause coordination. |
+| [`internal/shutdown`](../internal/shutdown/shutdown.go) | Own the scheduling and execution contexts of one factory or foreground resume. Admit each agent turn before it starts and end scheduling waits on the first step. |
 | [`internal/limits`](../internal/limits) | Read provider limit windows in the background. Own one adapter per provider, the read schedule and the backoff. |
 | [`internal/release`](../internal/release) | Decide Feature and Milestone closure. Use delivery for archive PRs. |
 | [`internal/store`](../internal/store) | Own local lock and state primitives, review records, mailbox and telemetry snapshots. |
@@ -411,6 +412,7 @@ The following tests check direct production imports across all platforms. They s
 | [`factory`](../internal/factory/boundary_test.go) | Use GitHub for discovery and scheduling for selection. Invoke delivery and release through callbacks. |
 | [`limits`](../internal/limits/boundary_test.go) | Read limits through provider programs started by hostcmd and pass them to the store. Keep scheduling, delivery, Git, GitHub and the dashboard out, so a reading cannot affect work. |
 | [`config`](../internal/config/boundary_test.go) | Read settings and publish them through atomicfile. Leave orchestration, Git, GitHub, agent protocols and subprocess launches to callers. |
+| [`shutdown`](../internal/shutdown/boundary_test.go) | Keep the controller free of internal packages, logging and I/O, so every layer can ask it for admission. |
 
 ## What `dumb-factory` Requires
 

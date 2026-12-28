@@ -12,6 +12,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -488,6 +489,11 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		if ctx.Err() != nil {
 			return nil, nil, gateCanceled
 		}
+		turn, err := shutdown.Admit(ctx)
+		if err != nil {
+			logger.Info("conflict repair not started: stopped by shutdown", "attempt", attempt)
+			return nil, nil, gateCanceled
+		}
 		var prepareErr error
 		prepare := func(ctx context.Context) error {
 			if merge == nil {
@@ -502,11 +508,10 @@ func (r *conflictRepairer) runCoder(ctx context.Context, logger *slog.Logger, mc
 		}
 		coder := r.newCoder(repairAttempt)
 		var resp *runner.CoderResult
-		var err error
 		if gated, ok := coder.(gatedCoder); ok {
-			resp, err = gated.run(ctx, attemptPrompt, r.workDir, prepare)
-		} else if prepare(ctx) == nil {
-			resp, err = coder.Run(ctx, attemptPrompt, r.workDir)
+			resp, err = gated.run(turn, attemptPrompt, r.workDir, prepare)
+		} else if prepare(turn) == nil {
+			resp, err = coder.Run(turn, attemptPrompt, r.workDir)
 		}
 		if prepareErr != nil {
 			return nil, nil, r.mergeFailure(ctx, merge != nil, prepareErr)
@@ -560,7 +565,7 @@ func (r *conflictRepairer) revalidateAfterPause(ctx context.Context, logger *slo
 	}
 	retry := func(err error) gateResult {
 		logger.Warn("could not revalidate conflict repair after quota pause; retrying", "err", err, "wait", delay.String())
-		if sleep(ctx, delay) != nil {
+		if scheduledSleep(ctx, sleep, delay) != nil {
 			return gateCanceled
 		}
 		return gateClean
@@ -626,6 +631,15 @@ func buildConflictPrompt(workflowPrompt, subject, branch, prURL string, mc git.M
 	}
 	return prompts.Conflict{Workflow: workflowPrompt, Subject: strings.TrimSpace(subject), Branch: branch, PR: prURL,
 		Head: mc.HeadSHA, Base: mc.BaseSHA, Attempt: attempt, MaxAttempts: maxAttempts}.Render()
+}
+
+func scheduledSleep(ctx context.Context, sleep func(context.Context, time.Duration) error, d time.Duration) error {
+	wait, stop := shutdown.WaitContext(ctx)
+	defer stop()
+	if err := sleep(wait, d); err != nil {
+		return err
+	}
+	return shutdown.WaitErr(ctx)
 }
 
 func sleepCtx(ctx context.Context, d time.Duration) error {

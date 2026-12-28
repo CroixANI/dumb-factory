@@ -68,8 +68,9 @@ func runResumeCLI(args []string, cfgPath string, debug bool) int {
 	}
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	signals, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ctx := signalShutdown(signals).Execution()
 
 	report := resumeReport{pr: pr, head: "unknown", disposition: "failed"}
 	err := runResumeCommand(ctx, logger, config.ExpandHome(cfgPath), &report)

@@ -11,6 +11,7 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/prompts"
+	"dumb-factory/internal/shutdown"
 )
 
 const HeartbeatInterval = 30 * time.Second
@@ -125,6 +126,11 @@ func (s *SubprocessCoder) Run(ctx context.Context, prompt string, workDir string
 		logger = slog.Default()
 	}
 
+	ctx, err := shutdown.Admit(ctx)
+	if err != nil {
+		logger.Info("coder subprocess not started: stopped by shutdown", "provider", s.EffectiveProvider())
+		return nil, err
+	}
 	inv, err := s.buildInvocation(workDir)
 	if err != nil {
 		return nil, err

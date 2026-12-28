@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/shutdown"
 )
 
 const (
@@ -177,7 +178,7 @@ func (p *Permit) Provider() string { return p.provider }
 func (c *PauseCoordinator) Acquire(ctx context.Context, provider, role string) (*Permit, error) {
 	provider = canonicalPauseProvider(provider)
 	for {
-		if err := ctx.Err(); err != nil {
+		if err := shutdown.WaitErr(ctx); err != nil {
 			return nil, err
 		}
 		p, changed, wait := c.tryAcquire(provider, role)
@@ -193,6 +194,7 @@ func (c *PauseCoordinator) Acquire(ctx context.Context, provider, role string) (
 		}
 		select {
 		case <-ctx.Done():
+		case <-shutdown.Done(ctx):
 		case <-changed:
 		case <-timerC:
 		}

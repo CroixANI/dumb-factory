@@ -15,6 +15,7 @@ import (
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 )
 
 type ResumeStepOutcome string
@@ -222,8 +223,8 @@ func (s *ResumeStep) authorize(ctx context.Context, logger *slog.Logger, in Resu
 			return err
 		}
 		logger.Warn("could not read the evidence to revalidate the resumed step; retrying", "err", err, "wait", delay.String())
-		if sleepCtx(ctx, delay) != nil {
-			return ctx.Err()
+		if err := shutdown.Sleep(ctx, delay); err != nil {
+			return err
 		}
 	}
 }
@@ -328,6 +329,11 @@ func (s *ResumeStep) harness(ctx context.Context, logger *slog.Logger, in Resume
 		switch {
 		case err == nil:
 			return true
+		case shutdown.IsStopped(err) && !errors.Is(err, errACPCommit):
+			logger.Info("resumed turn not started: stopped by shutdown", "role", role)
+			res.Calls--
+			res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)
+			return false
 		case runner.IsNotStarted(err):
 			if ctx.Err() != nil {
 				res.stop(ResumeStepCanceled, ResumeStepStopRequested, err)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/config"
+	"dumb-factory/internal/shutdown"
 )
 
 const ReviewerTimeout = 15 * time.Minute
@@ -119,6 +120,11 @@ func (r *SubprocessReviewer) Review(ctx context.Context, prompt, workDir string)
 		logger = slog.Default()
 	}
 
+	ctx, err := shutdown.Admit(ctx)
+	if err != nil {
+		logger.Info("reviewer subprocess not started: stopped by shutdown", "provider", r.EffectiveProvider())
+		return nil, err
+	}
 	inv, err := r.buildInvocation(workDir)
 	if err != nil {
 		return nil, err

@@ -22,6 +22,7 @@ import (
 	"dumb-factory/internal/release"
 	"dumb-factory/internal/repoid"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/store"
 )
 
@@ -30,6 +31,12 @@ func main() {
 		os.Exit(code)
 	}
 	os.Exit(run())
+}
+
+func signalShutdown(signals context.Context) *shutdown.Controller {
+	c := shutdown.New(signals)
+	context.AfterFunc(signals, c.Force)
+	return c
 }
 
 func verificationCanceled(err, parentErr error) bool {
@@ -95,8 +102,9 @@ func run() int {
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	signals, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ctx := signalShutdown(signals).Execution()
 
 	cfgPath := config.ExpandHome(*configFlag)
 

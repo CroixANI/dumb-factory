@@ -4,7 +4,7 @@ Every task is one pull request with unit tests, its documentation and the AGENTS
 
 ## 1. Foundation
 
-- [ ] 1.1 Add the shutdown controller with scheduling and execution contexts, turn admission and the typed stopped-by-shutdown result. Gate every headless run and ACP prompt, including retries and calls outside `providerGate.invoke`. End merge, quota and retry waits when scheduling stops. Test concurrent admission with deterministic barriers, a refused turn without provider failure, cooldown or spent budget, repeated signals and forced cancellation.
+- [x] 1.1 Add the shutdown controller with scheduling and execution contexts, turn admission and the typed stopped-by-shutdown result. Gate every headless run and ACP prompt, including retries and calls outside `providerGate.invoke`. End merge, quota and retry waits when scheduling stops. Test concurrent admission with deterministic barriers, a refused turn without provider failure, cooldown or spent budget, repeated signals and forced cancellation.
 - [ ] 1.2 Start agents and the host commands of delivery in their own process group and terminate the whole group or job on forced cancellation. Test on Linux, macOS and Windows that an interrupt to the factory's foreground group does not reach an agent and that cancellation ends a grandchild. Extend the macOS and Windows CI job to run these tests.
 
 ## 2. Delivery
