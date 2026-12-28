@@ -66,7 +66,7 @@ func checkLegacyPromotionTransition(prev, next ReviewRecord) error {
 }
 
 func checkRecordedHandoffDispatch(prev, next ReviewRecord, dispatch bool) error {
-	if dispatch || !prev.HasRecordedHandoffApprovalIntent() {
+	if dispatch || !prev.HasRecordedHandoffApprovalIntent() && !prev.HasHeldSuggestionIntent() {
 		return nil
 	}
 	if prev.Effects[0].State == ReviewEffectAbsent && next.Effects[0].State == ReviewEffectPending ||

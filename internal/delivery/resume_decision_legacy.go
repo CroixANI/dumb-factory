@@ -33,11 +33,11 @@ func adoptedLegacyDecision(in ResumeInput, label string, rec store.ReviewRecord)
 	} else if head != reviewed && (rec.Phase != store.ReviewPhasePush || head != rec.FixSHA) {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedForeign, "the current head is neither the original legacy head nor its recorded fix")
 	}
-	hasApproval := rec.HasLegacyApprovalIntent()
-	var approvalID string
-	if hasApproval {
+	hasReview := rec.HasLegacyApprovalIntent() || rec.HasHeldSuggestionIntent()
+	var reviewID string
+	if hasReview {
 		var err error
-		h, approvalID, err = heldApprovalHistory(in, rec)
+		h, reviewID, err = heldReviewHistory(in, rec)
 		if err != nil {
 			return ResumeDecision{}, err
 		}
@@ -85,12 +85,10 @@ func adoptedLegacyDecision(in ResumeInput, label string, rec store.ReviewRecord)
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history already shows a review or escalation of the next round")
 	}
 	if rec.Phase == store.ReviewPhaseVerdict {
-		if hasApproval {
-			d.Action, d.reviewCommentID = ResumeActionPublishReview, approvalID
+		if hasReview {
+			d.reviewCommentID = reviewID
 			d.Provider, d.Model, d.Review = rec.Verdict.Provider, rec.Verdict.Model, reviewResult(rec.Verdict)
-			if approvalID != "" {
-				d.Action = ResumeActionPromote
-			}
+			d.Action = heldReviewAction(d)
 			return d, nil
 		}
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the next legacy review verdict is saved but the comment outcome is not established")

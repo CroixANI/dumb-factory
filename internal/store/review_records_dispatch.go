@@ -59,8 +59,7 @@ func (r *ReviewRecords) DispatchReviewComment(ctx context.Context, want ReviewRe
 		return ReviewRecord{}, err
 	}
 	if !reflect.DeepEqual(rec, want) || rec.Phase != ReviewPhaseVerdict ||
-		!rec.ReconciliationCandidate() && !rec.HasLegacyApprovalIntent() ||
-		rec.ResumeHandoff != nil && !rec.HasLegacyApprovalIntent() && !rec.HasRecordedHandoffApprovalIntent() {
+		(!rec.ReconciliationCandidate() || rec.ResumeHandoff != nil) && !rec.hasHeldReviewIntent() {
 		return ReviewRecord{}, ErrReviewRecordStale
 	}
 	idx := slices.Index(rec.Effects, ReviewEffect{

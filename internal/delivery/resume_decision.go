@@ -27,6 +27,7 @@ const (
 	ResumeActionFix           ResumeAction = "fix"
 	ResumeActionPushFix       ResumeAction = "push-fix"
 	ResumeActionPromote       ResumeAction = "promote"
+	ResumeActionHandoff       ResumeAction = "handoff"
 )
 
 type ResumeInput struct {
@@ -47,6 +48,8 @@ type ResumeDecision struct {
 	reviewCommentID               string
 	repairEffects                 []store.ReviewEffect
 	resumeFixes                   []store.ReviewResumeFix
+	suggestionCommentID           string
+	suggestionLabelEventID        string
 	Legacy                        bool
 	Handoff                       *HandoffProof
 }
@@ -56,6 +59,33 @@ func resumeRefuse(code ResumeRefusalCode, format string, args ...any) *ResumeRef
 }
 
 func DecideResume(in ResumeInput) (ResumeDecision, error) {
+	original, commentID, eventID, err := suggestionHandoffEvidence(in)
+	if err != nil {
+		return ResumeDecision{}, err
+	}
+	d, err := decideResume(original)
+	if err != nil {
+		return ResumeDecision{}, err
+	}
+	switch {
+	case d.Action == ResumeActionFix && suggestionOnlyRequest(d.Review):
+		d.Action = ResumeActionHandoff
+	case d.Action == ResumeActionPushFix && suggestionOnlyRequest(reviewResult(in.Record.Verdict)):
+		d.Action = ResumeActionHandoff
+	}
+	if h := in.Record.SuggestionHandoff; h != nil {
+		if d.Action != ResumeActionHandoff {
+			return ResumeDecision{}, ErrResumeRecordChanged
+		}
+		if h.Comment == store.ReviewEffectConfirmed && (h.Label == "" || h.Label == store.ReviewEffectConfirmed) {
+			return ResumeDecision{}, suggestionHandoffRefusal()
+		}
+		d.suggestionCommentID, d.suggestionLabelEventID = commentID, eventID
+	}
+	return d, nil
+}
+
+func decideResume(in ResumeInput) (ResumeDecision, error) {
 	c := in.Candidate
 	if in.ConfiguredMaxRounds <= 0 {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedRounds, "configured round budget is not positive")
@@ -86,10 +116,11 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 	}
 
 	proofInput := in
-	var approvalID string
-	if rec != nil && rec.HasRecordedHandoffApprovalIntent() && label != "" {
+	var heldReviewID string
+	heldReview := rec != nil && (rec.HasRecordedHandoffApprovalIntent() || rec.HasHeldSuggestionIntent())
+	if heldReview && label != "" {
 		var err error
-		proofInput.History, approvalID, err = heldApprovalHistory(in, *rec)
+		proofInput.History, heldReviewID, err = heldReviewHistory(in, *rec)
 		if err != nil {
 			return ResumeDecision{}, err
 		}
@@ -117,8 +148,8 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 			return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds a competing review of the legacy head")
 		}
 		d = legacyDecision(*proof.Legacy)
-	} else if rec.HasRecordedHandoffApprovalIntent() {
-		return recordedHandoffApprovalDecision(proofInput, *rec, proof, approvalID)
+	} else if heldReview {
+		return recordedHandoffReviewDecision(proofInput, *rec, proof, heldReviewID)
 	} else {
 		escalation := ""
 		if proof != nil {
@@ -128,9 +159,6 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 		if d, err = recordDecision(in, *rec, escalation); err != nil {
 			return ResumeDecision{}, err
 		}
-	}
-	if d.Action == ResumeActionFix && suggestionOnlyRequest(d.Review) {
-		return ResumeDecision{}, resumeRefuse(ResumeRefusedHandoff, string(suggestionOnlyVerdict))
 	}
 	d.Handoff = proof
 	return d, nil

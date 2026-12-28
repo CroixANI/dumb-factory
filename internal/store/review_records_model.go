@@ -183,6 +183,7 @@ type ReviewRecord struct {
 	PreservedFixRef     string                     `json:"preserved_fix_ref,omitempty"`
 	Effects             []ReviewEffect             `json:"effects,omitempty"`
 	Escalation          *ReviewEscalation          `json:"escalation,omitempty"`
+	SuggestionHandoff   *ReviewSuggestionHandoff   `json:"suggestion_handoff,omitempty"`
 	ResumeHandoff       *ReviewResumeHandoff       `json:"resume_handoff,omitempty"`
 	LegacyPromotion     *ReviewLegacyPromotion     `json:"legacy_promotion,omitempty"`
 	PreviousRepairedFix *ReviewPreviousRepairedFix `json:"previous_repaired_fix,omitempty"`
@@ -218,6 +219,10 @@ func cloneReviewRecord(rec ReviewRecord) ReviewRecord {
 	if rec.Escalation != nil {
 		e := *rec.Escalation
 		rec.Escalation = &e
+	}
+	if rec.SuggestionHandoff != nil {
+		h := *rec.SuggestionHandoff
+		rec.SuggestionHandoff = &h
 	}
 	if rec.ResumeHandoff != nil {
 		b := *rec.ResumeHandoff

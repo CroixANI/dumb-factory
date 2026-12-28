@@ -31,6 +31,10 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 	if !fits || keyErr != nil {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedRecord, "the record does not describe a known phase of a review")
 	}
+	followupRound := rec.Round + 1
+	if suggestionOnlyRequest(reviewResult(rec.Verdict)) {
+		followupRound = rec.Round
+	}
 
 	if competingEscalation(in.History, in.Candidate.Evidence.Viewer, rec.Round, escalation) {
 		return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the history holds an escalation of this round that the record does not hold, so the record is stale")
@@ -158,8 +162,8 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		switch {
 		case err != nil:
 			return ResumeDecision{}, err
-		case !approved && rec.Round+1 > d.MaxRounds:
-			return step(ResumeActionFix, rec.Round+1)
+		case !approved && followupRound > d.MaxRounds:
+			return step(ResumeActionFix, followupRound)
 		case id == "":
 			if ordinary && hasRecordedRepair(rec) {
 				last := len(rec.Effects) - 1
@@ -183,7 +187,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		if approved {
 			return step(ResumeActionPromote, 0)
 		}
-		return step(ResumeActionFix, rec.Round+1)
+		return step(ResumeActionFix, followupRound)
 
 	case store.ReviewPhaseFix:
 		id, err := reviewPublished(in, rec, reviewKey, true)
@@ -194,7 +198,7 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 		if err := proveRepairedReview(id); err != nil {
 			return ResumeDecision{}, err
 		}
-		return step(ResumeActionFix, rec.Round+1)
+		return step(ResumeActionFix, followupRound)
 
 	case store.ReviewPhasePush:
 		id, err := reviewPublished(in, rec, reviewKey, true)
@@ -228,14 +232,14 @@ func recordDecision(in ResumeInput, rec store.ReviewRecord, escalation string) (
 			}
 			return step(ResumeActionReview, d.Round)
 		}
-		if rec.Round+1 > d.MaxRounds {
-			return step(ResumeActionPushFix, rec.Round+1)
+		if followupRound > d.MaxRounds {
+			return step(ResumeActionPushFix, followupRound)
 		}
 		if !unsentPreservedFix(rec) {
 			return ResumeDecision{}, resumeRefuse(ResumeRefusedUnsettled, "the fix push has no proof it was never sent")
 		}
 		d.FixSHA = rec.FixSHA
-		return step(ResumeActionPushFix, rec.Round+1)
+		return step(ResumeActionPushFix, followupRound)
 
 	default:
 		if _, err := reviewPublished(in, rec, reviewKey, true); err != nil {
