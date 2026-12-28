@@ -273,7 +273,7 @@ func TestHistoryColumnsStageAndProviders(t *testing.T) {
 		t.Errorf("providers = %q", got)
 	}
 	page := render(t, Input{Snapshot: historySnapshot(cycle)})
-	row := taskSummary(t, taskBlocks(t, dashboardSection(t, page, "history"))["c-cols"])
+	row := taskRow(t, taskBlocks(t, dashboardSection(t, page, "history"))["c-cols"])
 	requireAll(t, "row", row,
 		`<span class="history-stage">Review</span>`,
 		`<span class="history-provider mono">codex, claude, &lt;b&gt;new&lt;/b&gt;</span>`)
@@ -294,11 +294,11 @@ func TestHistoryColumnsStageAndProviders(t *testing.T) {
 		}
 	}
 	bare := render(t, Input{Snapshot: historySnapshot(store.CycleOutcome{CycleID: "c-bare", Status: store.TaskUnknown})})
-	requireAll(t, "bare row", taskSummary(t, taskBlocks(t, dashboardSection(t, bare, "history"))["c-bare"]),
+	requireAll(t, "bare row", taskRow(t, taskBlocks(t, dashboardSection(t, bare, "history"))["c-bare"]),
 		`<span class="history-stage"><span class="fact-label">stage </span><span class="unknown">unknown</span></span>`,
 		`<span class="history-provider mono"><span class="fact-label">provider </span><span class="unknown">unknown</span></span>`,
 		`<span class="history-cost mono num"><span class="unknown">unknown</span>`,
-		`<span class="history-runs history-absent">`, `<span class="history-pr mono history-absent">`)
+		`<span class="history-pr mono history-absent">`)
 }
 
 func TestHistoryRowsBecomeListRowsOnPhones(t *testing.T) {
@@ -308,7 +308,7 @@ func TestHistoryRowsBecomeListRowsOnPhones(t *testing.T) {
 		t.Fatal("factory-panel.css lacks the narrow history rules")
 	}
 	requireAll(t, "narrow history", narrow,
-		".history-head-open{display:none}", ".history-cell{display:contents}", ".history-title{order:3;grid-column:1/-1",
-		".history-facts{display:block;order:4;grid-column:1/-1", `.history-facts>*+*::before{content:"\a0· "}`,
-		".history-facts>.history-absent{display:none}", ".fact-label{display:inline}")
+		".history-head-open{display:none}", ".history-cell{grid-area:1/1/2/-1}", ".history-status{grid-area:1/2;justify-self:end",
+		".history-number{min-width:var(--target);min-height:24px;", ".history-facts{display:block;grid-area:2/1/3/-1;font:12px/1.5 var(--font-mono);color:var(--muted)}", `.history-facts>*+*::before{content:"\a0· "}`,
+		".history-facts>.history-absent{display:none}", ".fact-label{display:inline}", ".history>.task{grid-template-columns:minmax(0,1fr) auto;", "padding:var(--s-3) 0}")
 }

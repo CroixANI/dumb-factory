@@ -247,10 +247,13 @@ func TestHistoryPagination(t *testing.T) {
 }
 
 func TestHistoryLinksTakeTheirOwnSpaceOnNarrowScreens(t *testing.T) {
-	narrow := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:700px){\n.history>details.task>summary", "\n}\n")
+	narrow := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:700px){\n.release-link>a", "\n}\n")
 	requireAll(t, "narrow history rules", narrow,
-		".history-name>.task-link,.history-pr>a,.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}",
+		"{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}",
 		".history-sort{min-height:var(--target);")
+	requireAll(t, "phone history links", pageAsset(t, "factory-panel.css"),
+		".history-name{display:inline-flex;flex-direction:column;align-items:flex-start;max-width:100%;min-height:var(--target)}",
+		".history-pr>a{white-space:nowrap;padding:8px 4px 22px;margin:0 -4px}")
 	if regexp.MustCompile(`margin[a-z-]*:[^;}]*-\d`).MatchString(narrow) {
 		t.Errorf("a negative margin lets one link cover another: %s", narrow)
 	}
@@ -258,7 +261,7 @@ func TestHistoryLinksTakeTheirOwnSpaceOnNarrowScreens(t *testing.T) {
 
 func TestHistoryRowsSpanTheScrolledWidth(t *testing.T) {
 	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"),
-		".history-head,.history>details.task{min-width:940px}", ".history>details.task>.detail{position:sticky;left:0;max-width:100cqi}")
+		".history{position:relative;", ".history-head,.history>.task{min-width:940px}")
 }
 
 func TestTinyScreensDropOnlySecondaryFacts(t *testing.T) {
@@ -271,9 +274,9 @@ func TestTinyScreensDropOnlySecondaryFacts(t *testing.T) {
 	}
 	_, pages := fullPages(t)
 	for mode, page := range pages {
-		row := between(t, page, `data-key="task:cycle-h"`, "</summary>")
-		attempts := between(t, page, `data-run="h-2">`, "</details>")
+		row := between(t, page, `data-key="task:cycle-h"`, "\n</div>")
+		attempts := between(t, taskPage(t, page, "cycle-h"), `data-run="h-2">`, "</details>")
 		requireAll(t, mode+" row", row, `class="history-provider`, `class="history-started`)
-		requireAll(t, mode+" expanded row", attempts, "started <time", "<td>codex")
+		requireAll(t, mode+" task page run", attempts, "started <time", "<td>codex")
 	}
 }

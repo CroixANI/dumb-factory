@@ -58,7 +58,7 @@
     var list=root.querySelector("#history-list");
     if(!list){return;}
     applyHistoryFilter(root);
-    var entries=Array.prototype.slice.call(list.querySelectorAll("details[data-group]"));
+    var entries=Array.prototype.slice.call(list.querySelectorAll("[data-group]"));
     entries.sort(compareHistory);
     var matching=entries.filter(function(entry){
       return historyView.filter==="all"||entry.getAttribute("data-group")===historyView.filter;

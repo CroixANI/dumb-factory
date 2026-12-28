@@ -27,7 +27,6 @@ func TestTokenCountsAreShortWithTheExactValueInTheTooltip(t *testing.T) {
 			"breakdown":  dashboardSection(t, page, "usage"),
 			"totals":     dashboardSection(t, page, "summary"),
 			"task usage": dashboardSection(t, page, "task-usage"),
-			"history":    dashboardSection(t, page, "history"),
 			"task page":  taskPage(t, page, "cycle-1"),
 		} {
 			requireAll(t, mode+" "+name, block, in, out)

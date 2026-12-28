@@ -12,7 +12,7 @@ import (
 func taskBlocks(t *testing.T, section string) map[string]string {
 	t.Helper()
 	blocks := map[string]string{}
-	parts := strings.Split(section, `<details class="task" `)
+	parts := strings.Split(section, `<div class="task" `)
 	for _, part := range parts[1:] {
 		_, rest, ok := strings.Cut(part, `data-cycle="`)
 		id, _, closed := strings.Cut(rest, `"`)
@@ -24,14 +24,14 @@ func taskBlocks(t *testing.T, section string) map[string]string {
 	return blocks
 }
 
-func taskSummary(t *testing.T, block string) string {
+func taskRow(t *testing.T, block string) string {
 	t.Helper()
-	_, after, ok := strings.Cut(block, "<summary>")
-	summary, _, closed := strings.Cut(after, "</summary>")
+	_, after, ok := strings.Cut(block, ">\n")
+	row, _, closed := strings.Cut(after, "\n</div>")
 	if !ok || !closed {
-		t.Fatalf("task row without a summary: %s", block)
+		t.Fatalf("task row without content: %s", block)
 	}
-	return summary
+	return row
 }
 
 func manyRetriesSnapshot() *store.Snapshot {
@@ -63,26 +63,26 @@ func TestTaskHistoryShowsManyRetriesAlongsideOtherTasks(t *testing.T) {
 			t.Errorf("%s: history count missing", name)
 		}
 		retry := blocks["cycle-retry"]
-		if !strings.Contains(taskSummary(t, retry), `<span class="runs">51 runs</span>`) {
-			t.Errorf("%s: repeated task summary lacks the run count: %s", name, taskSummary(t, retry))
+		if strings.Contains(retry, "<details") || strings.Contains(taskRow(t, retry), "runs") {
+			t.Errorf("%s: a history row must neither expand nor count runs: %s", name, retry)
 		}
-		if n := strings.Count(retry, `<details class="attempt"`); n != 51 {
-			t.Errorf("%s: repeated task expands to %d runs, want 51", name, n)
+		records := taskPage(t, page, "cycle-retry")
+		if n := strings.Count(records, `<details class="attempt"`); n != 51 {
+			t.Errorf("%s: repeated task shows %d runs on its page, want 51", name, n)
 		}
 		for i := 0; i < 51; i++ {
-			if !strings.Contains(retry, fmt.Sprintf(`data-run="retry-%02d"`, i)) {
+			if !strings.Contains(records, fmt.Sprintf(`data-run="retry-%02d"`, i)) {
 				t.Errorf("%s: repeated task lacks run retry-%02d", name, i)
 			}
 		}
 		for i := 0; i < 49; i++ {
 			id := fmt.Sprintf("cycle-single-%02d", i)
-			block, ok := blocks[id]
-			if !ok {
+			if _, ok := blocks[id]; !ok {
 				t.Errorf("%s: missing task %s", name, id)
 				continue
 			}
-			if strings.Contains(taskSummary(t, block), `class="runs"`) || strings.Count(block, `<details class="attempt"`) != 1 {
-				t.Errorf("%s: single-run task %s shows a run count or extra runs", name, id)
+			if strings.Count(taskPage(t, page, id), `<details class="attempt"`) != 1 {
+				t.Errorf("%s: single-run task %s shows extra runs", name, id)
 			}
 		}
 	}
@@ -143,7 +143,7 @@ func TestTaskSectionsMatchBetweenOfflineAndLive(t *testing.T) {
 		t.Errorf("waiting task appears in occupied slots")
 	}
 	w := open["cycle-waiting"]
-	if !strings.Contains(taskSummary(t, w), "$0.1000") || !strings.Contains(w, `href="`+taskPR+`"`) || !strings.Contains(taskSummary(t, w), " so far") {
+	if !strings.Contains(taskRow(t, w), `title="$0.1000, 1/1 measured">$0.10<`) || !strings.Contains(w, `href="`+taskPR+`"`) || !strings.Contains(taskRow(t, w), " so far") {
 		t.Errorf("waiting task lost usage, PR link or open elapsed time: %s", w)
 	}
 }
@@ -156,7 +156,7 @@ func TestTaskExpansionKeysSurviveRefresh(t *testing.T) {
 	s.Publish(groupedSnapshot(t0.Add(time.Minute), []store.RunSummary{running, other}))
 	before := liveResponse(t, s, "/")
 	if !strings.Contains(dashboardSection(t, before, "tasks"), `data-key="task:cycle-keep"`) {
-		t.Fatalf("running task lacks an expansion key")
+		t.Fatalf("running task lacks its row key")
 	}
 
 	failed := cycleRun("r1", "cycle-keep", 1, t0, store.StatusFailed)
@@ -164,13 +164,19 @@ func TestTaskExpansionKeysSurviveRefresh(t *testing.T) {
 	s.Publish(groupedSnapshot(t0.Add(time.Hour), []store.RunSummary{failed, retry, other}))
 	after := liveResponse(t, s, "/")
 	history := dashboardSection(t, after, "history")
-	for _, key := range []string{`data-key="task:cycle-keep"`, `data-key="run:cycle-keep:r1"`, `data-key="run:cycle-keep:r2"`, `data-key="task:cycle-other"`} {
+	for _, key := range []string{`data-key="task:cycle-keep"`, `data-key="task:cycle-other"`} {
 		if strings.Count(history, key) != 1 {
 			t.Errorf("refreshed history has %d copies of %s", strings.Count(history, key), key)
 		}
 	}
-	if strings.Contains(history, "<details class=\"task\" open") || strings.Contains(history, " open>") {
-		t.Errorf("server must render rows collapsed and leave expansion to the client")
+	records := taskPage(t, after, "cycle-keep")
+	for _, key := range []string{`data-key="page-run:cycle-keep:r1"`, `data-key="page-run:cycle-keep:r2"`} {
+		if strings.Count(records, key) != 1 {
+			t.Errorf("refreshed task page has %d copies of %s", strings.Count(records, key), key)
+		}
+	}
+	if strings.Contains(history, "<details") || strings.Contains(records, " open>") {
+		t.Errorf("history rows must not expand and task page details must start closed")
 	}
 	_, swap, ok := strings.Cut(after, "function swap(html){")
 	if !ok {
@@ -200,7 +206,7 @@ func TestTaskDetailsShowIndependentCoverage(t *testing.T) {
 	second.LogFile = "/logs/codex.log"
 	run.Steps = append(run.Steps, second)
 	out := render(t, Input{Snapshot: groupedSnapshot(t0.Add(time.Hour), []store.RunSummary{run})})
-	block := taskBlocks(t, dashboardSection(t, out, "history"))["cycle-mixed"]
+	block := taskPage(t, out, "cycle-mixed")
 	for _, want := range []string{
 		`<span class="partial">0</span> <span class="cov">partial, 1/2 measured</span>`,
 		`<span class="partial">40</span> <span class="cov">partial, 1/2 measured</span>`,
@@ -250,18 +256,24 @@ func TestTaskDetailsExplainDeliveryAndWaits(t *testing.T) {
 		},
 	}
 	snap := &store.Snapshot{GeneratedAt: resolved, Tasks: store.TaskSummary{Counts: store.TaskCounts{Total: 1, Succeeded: 1}, History: []store.CycleOutcome{cycle}}}
-	block := taskBlocks(t, dashboardSection(t, render(t, Input{Snapshot: snap}), "history"))["cycle-delivered"]
+	out := render(t, Input{Snapshot: snap})
+	row := taskRow(t, taskBlocks(t, dashboardSection(t, out, "history"))["cycle-delivered"])
+	requireAll(t, "history row", row, `<span aria-hidden="true">✓</span>succeeded</span></span>`, `>2h</span>`)
+	if strings.Contains(row, "merged") || strings.Contains(row, "runs") {
+		t.Errorf("the history row must keep only the chip: %s", row)
+	}
+	block := taskPage(t, out, "cycle-delivered")
 	for _, want := range []string{
 		"<th>Elapsed Ready wait</th>",
-		"<td>2h0m0s</td><td>20m0s</td><td>30s</td><td>5m0s</td><td>1h0m0s</td>",
-		"Elapsed Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it.",
+		"elapsed 2h · ", "worker time ", "host time 30s", "<td>20m0s</td><td>0s</td><td>1h0m0s</td>",
+		"Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it.",
 		`<tr class="pr-merged"><td><a href="` + taskPR + `">`,
 		"<td>confirmed merged</td>",
 		"Retry causes: worker_failure at coding, worker_failure at implementation",
 		"failure worker_failure at coding",
 		"quota pause 5m0s",
-		`<span class="runs">2 runs</span>`,
-		"(merged)",
+		"<dt>Run 2</dt><dd><code>r2</code></dd>",
+		`<span data-reason="merged">merged</span>`,
 		"<td>PR #42</td>",
 	} {
 		if !strings.Contains(block, want) {
@@ -316,14 +328,14 @@ func TestTaskRowsEscapeUntrustedText(t *testing.T) {
 func TestTaskSectionsShowEmptyStates(t *testing.T) {
 	for name, snap := range map[string]*store.Snapshot{"no snapshot": nil, "bare snapshot": {GeneratedAt: t0}} {
 		out := render(t, Input{Snapshot: snap})
-		if !strings.Contains(dashboardSection(t, out, "tasks"), "No open tasks.") {
-			t.Errorf("%s: open tasks empty state missing", name)
+		if strings.Contains(out, `<section id="tasks">`) || strings.Contains(out, "No open tasks") {
+			t.Errorf("%s: a page without open tasks must leave the section out", name)
 		}
 		history := dashboardSection(t, out, "history")
 		if !strings.Contains(history, "No finished tasks.") || !strings.Contains(history, "Latest 0 of 0 finished tasks") {
 			t.Errorf("%s: history empty state missing", name)
 		}
-		if strings.Contains(out, `<details class="task"`) {
+		if strings.Contains(out, `<div class="task"`) {
 			t.Errorf("%s: empty snapshot renders task rows", name)
 		}
 	}
