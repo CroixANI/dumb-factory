@@ -1,24 +1,26 @@
 package dashboard
 
 import (
-	"strconv"
+	"slices"
 
 	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
 )
 
-const (
-	taskPlaceActive   = "In progress"
-	taskPlaceWaiting  = "Waiting for merge"
-	taskPlaceFinished = "Finished"
+const shortSHALength = 7
 
-	shortSHALength = 12
-)
+type taskTokensView struct {
+	Input        metricView
+	Output       metricView
+	SameCoverage bool
+}
 
-type taskMetricView struct {
-	Key    string
-	Label  string
-	Metric metricView
+func (v taskTokensView) Complete() bool {
+	return v.Input.State == "complete" && v.Output.State == "complete"
+}
+
+func (v taskTokensView) Partial() bool {
+	return v.Input.State == "partial" || v.Output.State == "partial"
 }
 
 type transitionView struct {
@@ -35,6 +37,7 @@ type transitionView struct {
 
 type severityView struct {
 	Key   string
+	Noun  string
 	Count int
 }
 
@@ -42,21 +45,26 @@ type roundRunsView struct {
 	Executions int
 	Running    int
 	Failed     int
-	Duration   string
+	Finished   int
+	Pending    bool
+	Duration   timePartView
 	Cost       metricView
 }
 
 type reviewCardView struct {
 	Round      int
+	RunID      string
 	MaxRounds  int
+	Started    panel.Time
+	VerdictAt  panel.Time
 	Outcome    string
 	Label      string
 	Chip       chipView
 	Verdict    string
-	VerdictAt  panel.Time
-	Started    panel.Time
+	Observed   bool
 	Reviewer   string
 	Head       string
+	HeadSHA    string
 	Findings   int
 	Severities []severityView
 	Files      int
@@ -69,8 +77,10 @@ type reviewCardView struct {
 }
 
 type executionView struct {
+	Key         string
 	ExecutionID string
 	Run         int
+	ShowRun     bool
 	RunID       string
 	Stage       string
 	Attempt     int
@@ -81,7 +91,8 @@ type executionView struct {
 	Chip        chipView
 	Active      bool
 	Host        bool
-	Started     panel.Time
+	MergeWait   bool
+	Started     panel.Clock
 	Duration    string
 	Wait        string
 	Cost        metricView
@@ -91,7 +102,6 @@ type executionView struct {
 
 type taskPageView struct {
 	CycleID      string
-	Place        string
 	Target       string
 	TargetURL    string
 	Title        string
@@ -104,6 +114,7 @@ type taskPageView struct {
 	Branch       string
 	Started      panel.Time
 	Elapsed      string
+	ElapsedExact string
 	ElapsedOpen  bool
 	Slot         int
 	Card         *slotView
@@ -114,10 +125,14 @@ type taskPageView struct {
 	LogicalKnown bool
 	Executions   int
 	Runs         int
-	Usage        []taskMetricView
-	Durations    durationsView
+	Cost         metricView
+	Tokens       taskTokensView
+	Time         timeSpentView
+	Detail       taskView
 	Transitions  []transitionView
 	Loops        int
+	Rounds       int
+	RoundDetails int
 	Reviews      []reviewCardView
 	Timeline     []executionView
 }
@@ -154,6 +169,8 @@ var stepResults = map[string]struct {
 	chip  chipView
 }{
 	"success":                        {"succeeded", chipSucceeded},
+	string(store.PRMerged):           {"merged", chipSucceeded},
+	string(store.PRClosed):           {"closed", chipFailed},
 	"approve":                        {"approved", chipSucceeded},
 	"approved":                       {"approved", chipSucceeded},
 	store.StepStatusChangesRequested: {"changes requested", chipChangesRequested},
@@ -176,10 +193,10 @@ var reviewOutcomes = map[string]struct {
 	store.ReviewRoundPending:          {"in review", chipRunning},
 }
 
-func newTaskPage(c store.CycleOutcome, place string) taskPageView {
+func newTaskPage(c store.CycleOutcome) taskPageView {
+	rounds := newRoundHistory(c)
 	v := taskPageView{
 		CycleID:     c.CycleID,
-		Place:       place,
 		Target:      cycleTarget(c),
 		TargetURL:   c.IssueURL,
 		Title:       cardTitle(c.Title, c.ArchiveChange),
@@ -190,36 +207,76 @@ func newTaskPage(c store.CycleOutcome, place string) taskPageView {
 		PRLabel:     prLabel(c),
 		Branch:      c.Branch,
 		Started:     panel.NewTime(c.StartedAt),
-		Elapsed:     formatDuration(c.Timing.ElapsedMS),
+		Elapsed:     taskElapsed(c),
 		ElapsedOpen: c.Timing.ElapsedOpen,
-		Rail:        newRail("page:"+c.CycleID, c.Rail),
+		Rail:        newRail("page:"+c.CycleID, withReviewRounds(c.Rail, rounds.total)),
 		Steps:       c.Steps,
-		PassLabel:   "Code passes",
+		Rounds:      rounds.total,
+		PassLabel:   "code",
 		Occurrences: c.Occurrences,
 		Executions:  c.Executions,
 		Runs:        max(len(c.Attempts), len(c.RunIDs)),
-		Usage: []taskMetricView{
-			{Key: "cost", Label: "Cost (USD)", Metric: costMetric(c.Usage.CostUSD)},
-			{Key: "input", Label: "Input tokens", Metric: countMetric(c.Usage.InputTokens)},
-			{Key: "output", Label: "Output tokens", Metric: countMetric(c.Usage.OutputTokens)},
-		},
-		Durations: newDurations(c.Timing.Durations),
-		Timeline:  newTimeline(c.Attempts),
+		Cost:        compactCost(costMetric(c.Usage.CostUSD), c.Usage.CostUSD.Total),
+		Tokens:      newTaskTokens(c.Usage),
+		Time:        newTimeSpent(c),
+		Detail:      newTaskDetail(c),
+		Timeline:    newTimeline(c),
 	}
 	if v.Status == "" {
 		v.Status = string(store.TaskUnknown)
+	}
+	v.RoundDetails = rounds.details
+	if v.Elapsed != "" {
+		v.ElapsedExact = spacedDuration(c.Timing.ElapsedMS)
 	}
 	v.Glyph = outcomeGlyph(v.Status)
 	v.LogicalKnown = c.Occurrences > 0 || c.Executions == 0
 	if v.Branch == "" {
 		v.Branch = lastBranch(c.Attempts)
 	}
-	if c.Rail.Workflow == store.KindArchive || c.Kind == store.KindArchive {
-		v.PassLabel = "Archive passes"
+	if archiveWorkflow(c) {
+		v.PassLabel = "archive"
 	}
 	v.Transitions, v.Loops = newTransitions(c.Transitions)
-	for _, r := range c.ReviewRounds {
-		v.Reviews = append(v.Reviews, newReviewCard(r))
+	for i, r := range c.ReviewRounds {
+		v.Reviews = append(v.Reviews, newReviewCard(r, rounds.records[i]))
+	}
+	return v
+}
+
+func withReviewRounds(r store.StageRail, rounds int) store.StageRail {
+	r.Stages = slices.Clone(r.Stages)
+	for i := range r.Stages {
+		if r.Stages[i].Key == store.RailReview {
+			r.Stages[i].Count = rounds
+		}
+	}
+	return r
+}
+
+func taskElapsed(c store.CycleOutcome) string {
+	if c.StartedAt.IsZero() || c.EffectiveAt.IsZero() && !c.Timing.ElapsedOpen {
+		return ""
+	}
+	return briefDuration(c.Timing.ElapsedMS)
+}
+
+func compactCost(v metricView, total *float64) metricView {
+	if total != nil {
+		v.Exact, v.Text = v.Text, panel.CompactCost(*total)
+	}
+	return v
+}
+
+func newTaskTokens(u store.Usage) taskTokensView {
+	in, out := countMetric(u.InputTokens), countMetric(u.OutputTokens)
+	return taskTokensView{Input: in, Output: out, SameCoverage: in.Measured == out.Measured && in.Eligible == out.Eligible}
+}
+
+func newTaskDetail(c store.CycleOutcome) taskView {
+	v := newTask(c)
+	for i := range v.Attempts {
+		v.Attempts[i].Key = "page-" + v.Attempts[i].Key
 	}
 	return v
 }
@@ -301,54 +358,81 @@ func joinWorker(provider, model string) string {
 	}
 }
 
-func newRoundRuns(e store.ReviewRoundExecutions) roundRunsView {
-	cost := coverage(e.Measured, e.Executions)
-	if e.CostUSD != nil {
-		cost.Text = "$" + strconv.FormatFloat(*e.CostUSD, 'f', 4, 64)
+func newRoundRuns(attempts []roundAttempt) roundRunsView {
+	var spent phaseTime
+	v, cost := roundRunsView{Executions: len(attempts)}, store.Metric[float64]{Eligible: len(attempts)}
+	for _, a := range attempts {
+		spent.add(a.StepAttempt, a.active)
+		if a.active {
+			v.Running++
+			continue
+		}
+		v.Finished++
+		if a.Status == store.StepStatusFailed || a.Status == store.StepStatusError {
+			v.Failed++
+		}
+		if a.Usage.CostUSD.Total == nil {
+			continue
+		}
+		total := *a.Usage.CostUSD.Total
+		if cost.Total != nil {
+			total += *cost.Total
+		}
+		cost.Total = &total
+		cost.Measured++
 	}
-	return roundRunsView{
-		Executions: e.Executions, Running: e.Running, Failed: e.Failed,
-		Duration: formatDuration(e.DurationMS), Cost: cost,
-	}
+	v.Duration, v.Cost = spent.part("duration", "duration", spacedDuration), compactCost(costMetric(cost), cost.Total)
+	return v
 }
 
 func newSeverities(s store.ReviewSeverities) []severityView {
 	var out []severityView
 	for _, sv := range []severityView{
-		{"blocker", s.Blocker}, {"critical", s.Critical}, {"major", s.Major},
-		{"minor", s.Minor}, {"suggestion", s.Suggestion}, {"other", s.Other},
+		{"blocker", "blocker", s.Blocker}, {"critical", "critical finding", s.Critical}, {"major", "major finding", s.Major},
+		{"minor", "minor finding", s.Minor}, {"suggestion", "suggestion", s.Suggestion}, {"other", "other finding", s.Other},
 	} {
 		if sv.Count > 0 {
+			if sv.Count > 1 {
+				sv.Noun += "s"
+			}
 			out = append(out, sv)
 		}
 	}
 	return out
 }
 
-func newReviewCard(r store.CycleReviewRound) reviewCardView {
+func newReviewCard(r store.CycleReviewRound, round recordedRound) reviewCardView {
 	v := reviewCardView{
-		Round: r.Round, MaxRounds: r.MaxRounds, Outcome: r.Outcome, Verdict: r.Verdict,
-		VerdictAt: newTimePtr(r.VerdictAt), Started: panel.NewTime(r.StartedAt),
-		Reviewer: joinWorker(r.Provider, r.Model), Head: shortSHA(r.HeadSHA),
+		Round: r.Round, RunID: r.RunID, Started: panel.NewTime(r.StartedAt), VerdictAt: newTimePtr(r.VerdictAt), MaxRounds: r.MaxRounds, Outcome: round.outcome, Verdict: r.Verdict, Observed: round.observed,
+		Reviewer: round.worker, Head: shortSHA(r.HeadSHA), HeadSHA: r.HeadSHA,
 		Findings: r.Findings, Severities: newSeverities(r.Severities), Files: r.Files,
 		Escalation: string(r.Escalation), ReviewURL: r.ReviewURL, FixURL: r.FixURL, FixSHA: shortSHA(r.FixSHA),
-		Review: newRoundRuns(r.Review), Fix: newRoundRuns(r.Fix),
+		Review: newRoundRuns(round.reviews), Fix: newRoundRuns(round.fixes),
 	}
-	if o, ok := reviewOutcomes[r.Outcome]; ok {
+	v.Review.Pending = round.pending
+	if o, ok := reviewOutcomes[round.outcome]; ok {
 		v.Label, v.Chip = o.label, o.chip
+	} else if r.Outcome == store.ReviewRoundPending {
+		v.Outcome, v.Label, v.Chip = "unknown", "no verdict", chipUnknown
 	} else {
 		v.Outcome, v.Label, v.Chip = "unknown", "unknown", chipUnknown
 	}
 	return v
 }
 
-func newExecution(run int, a store.RunAttempt, s store.StepAttempt, active bool) executionView {
+func newExecution(c store.CycleOutcome, run int, a store.RunAttempt, s store.StepAttempt, active bool) executionView {
 	v := executionView{
-		ExecutionID: s.ExecutionID, Run: run, RunID: a.RunID, Stage: stepLabel(s.StageID, ""),
+		Key: "execution:" + c.CycleID + ":" + s.ExecutionID, ExecutionID: s.ExecutionID, Run: run, RunID: a.RunID, Stage: stepLabel(s.StageID, ""),
 		Attempt: s.Attempt, Round: s.Round, Worker: joinWorker(s.Provider, s.Model),
 		Result: s.Status, Active: active, Host: s.WorkerID == store.WorkerHost,
-		Started: newTimePtr(s.StartedAt), Duration: formatDuration(s.DurationMS),
-		Cost: costMetric(s.Usage.CostUSD), RetryCause: s.RetryCause, Log: s.LogFile,
+		MergeWait: s.StageID == store.StageIDMergeWait,
+		Cost:      compactCost(costMetric(s.Usage.CostUSD), s.Usage.CostUSD.Total), RetryCause: s.RetryCause, Log: s.LogFile,
+	}
+	if s.StartedAt != nil {
+		v.Started = panel.NewClock(*s.StartedAt, c.StartedAt)
+	}
+	if durationKnown(s) {
+		v.Duration = spacedDuration(s.DurationMS)
 	}
 	if s.StageID == "" && s.Role != "" {
 		v.Stage = s.Role
@@ -357,7 +441,7 @@ func newExecution(run int, a store.RunAttempt, s store.StepAttempt, active bool)
 		v.Worker = store.WorkerHost
 	}
 	if s.WaitMS > 0 {
-		v.Wait = formatDuration(s.WaitMS)
+		v.Wait = spacedDuration(s.WaitMS)
 	}
 	if active && v.Result == "" {
 		v.Result = store.StepStatusRunning
@@ -372,15 +456,18 @@ func newExecution(run int, a store.RunAttempt, s store.StepAttempt, active bool)
 	return v
 }
 
-func newTimeline(attempts []store.RunAttempt) []executionView {
+func newTimeline(c store.CycleOutcome) []executionView {
 	var out []executionView
-	for i, a := range attempts {
+	for i, a := range c.Attempts {
 		for _, s := range a.Steps {
-			out = append(out, newExecution(i+1, a, s, false))
+			out = append(out, newExecution(c, i+1, a, s, false))
 		}
 		if a.Active != nil {
-			out = append(out, newExecution(i+1, a, *a.Active, true))
+			out = append(out, newExecution(c, i+1, a, *a.Active, true))
 		}
+	}
+	for i := range out {
+		out[i].ShowRun = len(c.Attempts) > 1
 	}
 	return out
 }
@@ -401,17 +488,17 @@ func newTaskPages(t store.TaskSummary, limit int) []taskPageView {
 	}
 	seen := map[string]bool{}
 	var out []taskPageView
-	add := func(cycles []store.CycleOutcome, place string) {
+	add := func(cycles []store.CycleOutcome) {
 		for _, c := range cycles {
 			if c.CycleID == "" || seen[c.CycleID] {
 				continue
 			}
 			seen[c.CycleID] = true
-			out = append(out, newTaskPage(c, place))
+			out = append(out, newTaskPage(c))
 		}
 	}
-	add(t.Active, taskPlaceActive)
-	add(t.Waiting, taskPlaceWaiting)
-	add(history, taskPlaceFinished)
+	add(t.Active)
+	add(t.Waiting)
+	add(history)
 	return out
 }

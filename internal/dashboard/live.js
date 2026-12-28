@@ -104,13 +104,16 @@
     applyHistory(next);
     applyUsage(next);
     applyPage(next);
+    applyCopies(next);
     localize(next);
     localize(changed);
     var rails=railStates(document.getElementById("view"));
+    var selected=selectedPath();
     var focus=focusPath(document.getElementById("view")),left=window.scrollX,top=window.scrollY;
     document.getElementById("view").replaceWith(next);
     keepRails(rails,next);
     keepFocus(focus,next);
+    keepSelectedPath(selected);
     window.scrollTo(left,top);
     document.getElementById("data-change").replaceWith(changed);
     document.querySelector("header h1").textContent=heading.textContent;

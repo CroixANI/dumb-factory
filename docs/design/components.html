@@ -173,31 +173,11 @@
 .release-list>details.release[open]>summary .release-toggle::before{content:"▾"}
 @media (max-width:700px){.release-head{display:none}.release-list{border-width:1px 0 0;background:transparent}.release-list>details.release>summary{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);padding:var(--s-3) var(--s-1)}.release-name{flex:1 1 0;min-width:12ch}.release-list>details.release>summary::after{content:"";order:1;flex-basis:100%}.release-attempts,.release-published,.release-link,.release-reason,.release-facts{order:2}.release-reason,.release-facts{flex-basis:100%}}
 
-.task-nav{margin:0 0 var(--s-3)}
-.task-nav .btn{display:inline-flex;flex-wrap:wrap;gap:0 var(--s-2);align-items:center}
 .pager{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:center;justify-content:space-between;margin:var(--s-3) 0 0}
 @media (max-width:700px){.pager>.cov{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
 .btn[aria-disabled="true"]{color:var(--muted);border-style:dashed;cursor:default}
-.task-page{border:1px solid var(--line);background:var(--surface);padding:var(--s-4);display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
-.task-page .task-page-title{margin:0;overflow-wrap:anywhere}
-.task-page dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:var(--s-1) var(--s-3);font-size:var(--fs-data)}
-.task-page dt{color:var(--muted)}.task-page dd{margin:0;min-width:0;overflow-wrap:anywhere}
 .task-link{font:12px var(--font-mono);white-space:nowrap}
 .task-link-row{margin:0}
-@media (max-width:700px){.task-page dl{grid-template-columns:minmax(0,1fr)}.task-page dd{margin-bottom:var(--s-2)}}
-.task-page .task-block{display:flex;flex-direction:column;gap:var(--s-2);min-width:0}
-.task-page .task-block>h3{margin:0}
-.task-totals{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
-.review-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:var(--s-3);min-width:0}
-.review-card{border:1px solid var(--line);background:var(--surface-2);padding:var(--s-3);display:flex;flex-direction:column;gap:var(--s-2);min-width:0}
-.review-card[data-outcome="changes_requested"]{border-color:var(--warn)}
-.review-card[data-outcome="failed"]{border-color:var(--bad)}
-.timeline{list-style:none;margin:0;padding:0 0 0 var(--s-3);border-left:2px solid var(--line);display:flex;flex-direction:column;gap:var(--s-4);min-width:0}
-.timeline-entry{position:relative;display:flex;flex-direction:column;gap:var(--s-2);min-width:0}
-.timeline-entry::before{content:"";position:absolute;left:calc(-1 * var(--s-3) - 5px);top:6px;width:8px;height:8px;background:var(--line-strong)}
-.timeline-entry.is-active::before{background:var(--info)}
-.timeline-head{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:baseline;overflow-wrap:anywhere}
-@media (max-width:700px){.task-totals,.review-cards{grid-template-columns:minmax(0,1fr)}}
 
 .empty{margin:0;padding:var(--s-6);border:1px dashed var(--line);color:var(--muted)}
 .demo-bar{border-bottom:1px dashed var(--demo-line);background:var(--demo-bg);padding:10px var(--s-6);display:flex;flex-wrap:wrap;gap:var(--s-2);align-items:center}
@@ -431,6 +411,58 @@ a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
 }
 @media (max-width:340px){
 .fp-header>div:first-child>span.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,#history-list .history-provider,#history-list .history-started,#usage>.cov{display:none}
+}
+
+.task-page{display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
+.task-block{display:flex;flex-direction:column;gap:var(--s-3);min-width:0;border:1px solid var(--line);background:var(--band);padding:20px}
+.task-block:nth-child(even){background:var(--bg)}
+.task-page p{margin:0}
+.fp .task-page :is(h3,h4){margin:0;font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.fp .task-page .task-page-title{margin:0;font-size:var(--fs-h2)}
+.task-page-title .text-2{color:inherit}
+.task-page .slot-msg{border-top:0;padding-top:0}
+.task-head,.task-tile-head{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);align-items:center;justify-content:space-between;min-width:0}
+.task-tile-head>span:first-child{min-width:0;overflow-wrap:anywhere}
+.fp .task-back{display:inline-flex;align-items:center;min-height:var(--target);text-decoration:none}
+.task-facts{font:12px/1.5 var(--font-mono);color:var(--text-2)}
+.task-page .rail{align-items:stretch;gap:3px;width:auto;min-width:420px;font-size:var(--fs-label)}
+.task-page .rail-stage{flex:1 1 0;align-items:baseline;border-top:4px solid currentColor;padding-top:6px}
+.task-page :is(.stage-pending,.stage-skipped){border-top-color:var(--line)}
+.task-page .rail-stage::before{content:none}
+.task-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:var(--s-4) var(--s-8)}
+.task-metric{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
+.task-metric .stat-value{font-size:var(--fs-h2)}
+.task-metric .stat-sub{font-size:var(--fs-label)}
+.task-time{display:flex;flex-direction:column;gap:6px;min-width:0}
+.time-bar{display:block;width:100%;height:8px}
+.time-code,.time-review{fill:var(--info)}
+.time-review{fill-opacity:.6}
+.time-other{fill:var(--muted)}
+.time-ready{fill:var(--line)}
+.time-quota{fill:var(--warn)}
+.time-gap{fill:var(--bg)}
+.task-tiles{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--s-3);min-width:0}
+.task-tile{display:flex;flex-direction:column;gap:6px;min-width:0;background:var(--tile);padding:var(--s-3) 14px;font-size:12px}
+.task-tile>p{overflow-wrap:anywhere}
+.task-tile strong{font-size:var(--fs-body)}
+.task-tile-note{font:12px var(--font-mono);color:var(--muted)}
+.task-log{display:flex;gap:var(--s-3);align-items:center;justify-content:space-between;min-width:0}
+.task-log-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--fs-label);color:var(--muted)}
+.task-log-path[data-open]{white-space:normal;color:var(--text)}
+.task-log>.btn{flex:none}
+.btn[data-copied]{animation:copied 2s}
+@keyframes copied{from{color:var(--ok)}to{color:var(--ok)}}
+.copy-buffer{position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px}
+.task-more{min-width:0}
+.task-more>summary{padding:var(--s-1) 0;font:12px/1.5 var(--font-mono);color:var(--muted)}
+.task-more-body{display:flex;flex-direction:column;gap:var(--s-3);min-width:0;padding-top:var(--s-2)}
+.task-more td>code{white-space:nowrap}
+.task-ids{display:grid;grid-template-columns:auto minmax(0,1fr);gap:var(--s-1) var(--s-3);margin:0;font-size:var(--fs-data)}
+.task-ids dt{color:var(--muted)}
+.task-ids dd{margin:0;min-width:0;overflow-wrap:anywhere}
+@media (max-width:700px){
+.task-block{padding:var(--s-4) 14px}
+.task-more>summary{padding:13px 0}
 }
 </style>
 <style>
@@ -1262,111 +1294,339 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;li data-usage-key=&quot;codex&quot;&gt;&lt;div class=&quot;breakdown-head&quot;&gt;&lt;span class=&quot;breakdown-name mono&quot;&gt;codex&lt;/span&gt;&lt;dl class=&quot;breakdown-cost&quot;&gt;&lt;dt class=&quot;sr-only&quot;&gt;Cost (USD)&lt;/dt&gt;&lt;dd&gt;&lt;span class=&quot;breakdown-amount mono complete&quot;&gt;$0.1000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;1/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;/dl&gt;&lt;/div&gt;&lt;div class=&quot;bar&quot; aria-hidden=&quot;true&quot;&gt;&lt;div class=&quot;bar-track&quot;&gt;&lt;div class=&quot;bar-fill fill-1&quot;&gt;&lt;/div&gt;&lt;/div&gt;&lt;/div&gt;&lt;dl class=&quot;breakdown-facts&quot;&gt;&lt;div&gt;&lt;dt&gt;Steps&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;1&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Avg step&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;1m0s&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Input tokens&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Output tokens&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Cache read&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Cache write&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;/div&gt;&lt;div&gt;&lt;dt&gt;Reasoning&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;/div&gt;&lt;/dl&gt;&lt;/li&gt;
 &lt;/ul&gt;&lt;/div&gt;
 &lt;p class=&quot;cov&quot;&gt;Unknown values were not reported by the provider and differ from a measured zero. Partial totals include only measured samples. Bars compare each cost with the largest cost in the list and never replace the exact value.&lt;/p&gt;
-&lt;/section&gt;</code></pre></details></section><section id="c16" class="ex"><div><h2>Task page</h2><p class="muted">A read-only page for one cycle, opened from a slot, a needs-attention line, a waiting PR, an open task or a history row. The back link names the section it was opened from. A cycle outside the snapshot shows the unavailable notice. The example keeps a few transitions, one review round and two executions.</p></div>
-<div class="preview"><p class="task-nav"><a class="btn" href="#view=now" id="task-back" data-back data-to-now="← Back to Now" data-to-history="← Back to History" data-to-usage="← Back to Usage">← Back to Now</a></p>
-<article class="task-page" data-task-page="cycle-7" data-key="page:cycle-7" data-status="running">
-<div class="slot-head"><span class="label">In progress</span><span class="chip is-running"><span aria-hidden="true">●</span>running</span></div>
+&lt;/section&gt;</code></pre></details></section><section id="c16" class="ex"><div><h2>Task page</h2><p class="muted">A read-only page for one cycle, opened from a slot, a needs-attention line, a waiting PR, an open task or a history row. Four sections: summary with the stage strip, totals, review rounds and the timeline with two closed detail blocks. The back link names the section the page was opened from. A cycle outside the snapshot shows the unavailable notice. The example keeps a few transitions, one review round and two executions.</p></div>
+<div class="preview"><article class="task-page" data-task-page="cycle-7" data-key="page:cycle-7" data-status="running">
+<div class="task-block" data-task-block="summary">
+<div class="task-head"><a class="task-back" href="#view=now" data-back data-to-now="← Now" data-to-history="← History" data-to-usage="← Usage">← Now</a><span class="chip is-running"><span aria-hidden="true">●</span>running</span></div>
 <h2 class="task-page-title" tabindex="-1"><a class="mono" href="https://github.com/o/r/issues/7">#7</a> <span class="text-2">Build projections</span></h2>
-<dl><dt>Cycle</dt><dd><code>cycle-7</code></dd><dt>Workflow</dt><dd>issue</dd><dt>Issue</dt><dd><a href="https://github.com/o/r/issues/7">https://github.com/o/r/issues/7</a></dd><dt>PR</dt><dd><a href="https://github.com/o/r/pull/42">PR #42</a></dd><dt>Branch</dt><dd><code>work/issue-7</code></dd><dt>Started</dt><dd><time datetime="2026-12-18T09:00:00Z">2026-12-18 09:00:00 UTC</time></dd><dt>Elapsed</dt><dd class="mono">1h0m0s <span class="cov">so far</span></dd><dt>Slot</dt><dd>1</dd></dl>
+<p class="task-facts"><a class="mono" href="https://github.com/o/r/pull/42">PR #42 <span aria-hidden="true">↗</span></a> · issue workflow · started <time datetime="2026-12-18T09:00:00Z" title="2026-12-18 09:00:00 UTC" data-short>Dec 18, 2026, 09:00 UTC</time> · 1h so far</p>
 <div class="rail-scroll" data-rail="page:cycle-7" data-focus="review"><ol class="rail" aria-label="Workflow stages"><li class="rail-stage stage-done" data-stage="prepare" data-state="done"><span aria-hidden="true">✓</span>Prepare<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="code" data-state="done"><span aria-hidden="true">✓</span>Code <span class="rail-count">(2)</span><span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="pr" data-state="done"><span aria-hidden="true">✓</span>PR<span class="sr-only"> done</span></li><li class="rail-stage stage-active" data-stage="review" data-state="active" aria-current="step"><span aria-hidden="true">●</span>Review <span class="rail-count">×2</span><span class="sr-only"> active</span></li><li class="rail-stage stage-pending" data-stage="ready" data-state="pending"><span aria-hidden="true">○</span>Ready<span class="sr-only"> pending</span></li><li class="rail-stage stage-pending" data-stage="merge" data-state="pending"><span aria-hidden="true">○</span>Merge<span class="sr-only"> pending</span></li></ol></div>
-<div class="task-block" data-task-block="totals"><h3>Totals</h3>
-<div class="stats task-totals">
-<div class="stat" data-total="steps" data-started="5" data-finished="4" data-active="1"><span class="label">Steps started</span><span class="stat-value">5</span><span class="stat-sub">4 finished · 1 active at snapshot time</span></div>
-<div class="stat" data-total="logical"><span class="label">Logical steps</span><span class="stat-value unknown">unknown</span><span class="stat-sub">5 executions · 1 run</span></div>
-<div class="stat" data-total="passes" data-count="2"><span class="label">Code passes</span><span class="stat-value">2</span><span class="stat-sub">1 workflow loop</span></div>
-<div class="stat" data-total="reviews" data-count="2"><span class="label">Review rounds</span><span class="stat-value">2</span><span class="stat-sub" data-change-requests="1">1 change request</span></div>
-<div class="stat" data-total="cost" data-state="complete"><span class="label">Cost (USD)</span><span class="stat-value complete">$2.0000</span><span class="stat-sub">4/4 measured · <span data-pending>1 active pending</span></span></div>
-<div class="stat" data-total="input" data-state="unknown"><span class="label">Input tokens</span><span class="stat-value unknown">unknown</span><span class="stat-sub">0/4 measured · <span data-pending>1 active pending</span></span></div>
-<div class="stat" data-total="output" data-state="unknown"><span class="label">Output tokens</span><span class="stat-value unknown">unknown</span><span class="stat-sub">0/4 measured · <span data-pending>1 active pending</span></span></div>
-<div class="stat" data-total="time"><span class="label">Worker time</span><span class="stat-value">17m0s</span><span class="stat-sub">host 0s · quota pauses 0s · Ready wait 0s</span></div>
 </div>
-<p class="cov">Steps count executions; logical steps merge retries of one step. Unknown values were not reported and differ from a measured zero.</p>
+<div class="task-block" data-task-block="totals"><h3 class="sr-only">Totals</h3>
+<div class="task-metrics">
+<div class="task-metric" data-total="cost" data-state="complete"><span class="label">Cost (USD)</span><span class="stat-value complete" title="$2.0000">$2.00</span><span class="stat-sub">4 of 4 steps measured · <span data-pending>1 active pending</span></span></div>
+<div class="task-metric" data-total="tokens" data-state="unknown" data-output-state="unknown"><span class="label">Tokens</span><span class="stat-value unknown" title="0 of 4 steps measured">unknown</span><span class="stat-sub">in · <span class="unknown" title="0 of 4 steps measured">unknown</span> out · 0 of 4 steps measured · <span data-pending>1 active pending</span></span></div>
+<div class="task-metric" data-total="steps" data-started="5" data-finished="4" data-active="1"><span class="label">Steps</span><span class="stat-value">5</span><span class="stat-sub">4 finished · 1 active · <span data-count="2">2 code passes</span> · 2 review rounds · 1 loop</span></div>
+<div class="task-metric" data-total="elapsed"><span class="label">Elapsed</span><span class="stat-value">1h <span class="cov">so far</span></span><span class="stat-sub"><span data-time="agents" data-state="complete">agents <span class="complete">17m</span> <span class="unknown" data-pending>+ active pending</span></span> · <span data-time="ready" data-state="complete">Ready wait <span class="complete">0s</span></span></span></div>
 </div>
-<div class="task-block" data-task-block="workflow"><h3>Workflow transitions</h3>
-<div class="table-wrap"><table class="table transitions">
-<thead><tr><th class="label" scope="col">Time</th><th class="label" scope="col">Stage</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Reason</th><th class="label" scope="col">Run</th></tr></thead>
-<tbody>
-<tr class="transition" data-stage="preparing_worktree" data-stage-id=""><td class="mono"><time datetime="2026-12-18T09:00:00Z">2026-12-18 09:00:00 UTC</time></td><td>Prepare</td><td class="mono num"></td><td class="status-running">running</td><td></td><td><code>run-7</code></td></tr>
-<tr class="transition" data-stage="coding" data-stage-id="implementation"><td class="mono"><time datetime="2026-12-18T09:01:00Z">2026-12-18 09:01:00 UTC</time></td><td>Code</td><td class="mono num"></td><td class="status-running">running</td><td></td><td><code>run-7</code></td></tr>
-<tr class="transition" data-stage="publishing_pr" data-stage-id=""><td class="mono"><time datetime="2026-12-18T09:10:00Z">2026-12-18 09:10:00 UTC</time></td><td>PR</td><td class="mono num"></td><td class="status-running">running</td><td></td><td><code>run-7</code></td></tr>
-</tbody></table></div>
-<p class="cov">A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.</p>
+<div class="task-time" data-task-time><h4>Where the time went</h4>
+<svg class="time-bar" aria-hidden="true"><rect class="time-code" x="0.000%" width="76.471%" height="8"/><rect class="time-review" x="76.471%" width="23.529%" height="8"/><rect class="time-gap" x="76.471%" width="2" height="8"/></svg>
+<p class="task-facts"><span data-time="code" data-state="complete">Code <span class="complete">13m</span></span> · <span data-time="review" data-state="complete">Review <span class="complete">4m</span> <span class="unknown" data-pending>+ active pending</span></span> · <span data-time="ready" data-state="complete">Ready wait <span class="complete">0s</span></span> · <span data-time="quota" data-state="complete">Quota pauses <span class="complete">0s</span></span></p>
+<p class="cov">Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it. The parts need not add up to Elapsed.</p>
 </div>
-<div class="task-block" data-task-block="reviews"><h3>Review rounds</h3>
-<div class="review-cards">
-<article class="review-card" data-review-round="1" data-outcome="changes_requested">
-<div class="slot-head"><span class="label">Round 1 of 3</span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
-<dl><dt>Reviewer</dt><dd class="mono">claude / opus</dd><dt>Head</dt><dd><code>111111111111</code></dd><dt>Started</dt><dd><time datetime="2026-12-18T09:12:00Z">2026-12-18 09:12:00 UTC</time></dd><dt>Verdict</dt><dd>request_changes <time datetime="2026-12-18T09:15:00Z">2026-12-18 09:15:00 UTC</time></dd><dt>Findings</dt><dd data-findings="3" data-files="2">3 · 2 major · 1 minor in 2 files</dd><dt>Review runs</dt><dd>1 execution · 3m0s · <span class="complete">$0.5000</span> <span class="cov">1/1 measured</span></dd><dt>Fix runs</dt><dd>1 execution · 4m0s · <span class="complete">$0.5000</span> <span class="cov">1/1 measured</span></dd><dt>Links</dt><dd><a href="https://github.com/o/r/pull/42#issuecomment-11">review</a> · <a href="https://github.com/o/r/pull/42/commits/2222222222222222222222222222222222222222">fix 222222222222</a></dd></dl></article>
 </div>
-<p class="cov">Rounds count distinct reviews of a head; retries inside a round add executions only. Comment bodies stay on GitHub.</p>
-</div>
-<div class="task-block" data-task-block="timeline"><h3>Execution timeline</h3>
-<ol class="timeline">
-<li class="timeline-entry" data-execution="run-7/implementation/1" data-result="success">
-<div class="timeline-head"><strong>Code</strong> <span class="cov">attempt 1</span> <span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></div>
-<dl><dt>Run</dt><dd>1 <code>run-7</code></dd><dt>Worker</dt><dd class="mono">claude / opus</dd><dt>Started</dt><dd><time datetime="2026-12-18T09:01:00Z">2026-12-18 09:01:00 UTC</time></dd><dt>Duration</dt><dd class="mono">9m0s</dd><dt>Cost (USD)</dt><dd class="mono"><span class="complete">$0.5000</span> <span class="cov">1/1 measured</span></dd><dt>Log file</dt><dd><span class="cov">no local log</span></dd></dl>
-</li>
-<li class="timeline-entry" data-execution="run-7/review/1" data-result="request_changes">
-<div class="timeline-head"><strong>Review</strong> <span class="cov">attempt 1</span> <span class="cov">round 1</span> <span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
-<dl><dt>Run</dt><dd>1 <code>run-7</code></dd><dt>Worker</dt><dd class="mono">claude / opus</dd><dt>Started</dt><dd><time datetime="2026-12-18T09:12:00Z">2026-12-18 09:12:00 UTC</time></dd><dt>Duration</dt><dd class="mono">3m0s</dd><dt>Cost (USD)</dt><dd class="mono"><span class="complete">$0.5000</span> <span class="cov">1/1 measured</span></dd><dt>Log file</dt><dd><span class="cov">no local log</span></dd></dl>
+<div class="task-block" data-task-block="reviews"><h3>Review rounds · 2</h3>
+<p class="cov partial">Details recorded for 1 of 2 rounds.</p>
+<ol class="task-tiles">
+<li class="task-tile" data-review-round="1" data-outcome="changes_requested">
+<div class="task-tile-head"><span><strong class="mono">Round 1</strong> <span class="task-tile-note">of 3</span></span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
+<p class="task-facts">claude / opus · head <span title="1111111111111111111111111111111111111111">1111111</span> · 3m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>
+<p><span data-findings="3" data-files="2">3 findings (2 major, 1 minor) in 2 files</span> · <a href="https://github.com/o/r/pull/42#issuecomment-11">review <span aria-hidden="true">↗</span></a></p>
+<p class="task-facts" data-fix><a href="https://github.com/o/r/pull/42/commits/2222222222222222222222222222222222222222">fix 2222222 <span aria-hidden="true">↗</span></a> · 4m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>
 </li>
 </ol>
-<p class="cov">Log and transcript paths point to local files; their contents are never embedded.</p>
+</div>
+<div class="task-block" data-task-block="timeline"><h3>Timeline</h3>
+<ol class="task-tiles">
+<li class="task-tile" data-execution="run-7/implementation/1" data-key="execution:cycle-7:run-7/implementation/1" data-result="success">
+<div class="task-tile-head"><span><strong>Code</strong> <span class="task-tile-note">attempt 1</span></span><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></div>
+<p class="task-facts">claude / opus · <time datetime="2026-12-18T09:01:00Z" title="2026-12-18 09:01:00 UTC" data-clock="2026-12-18T09:00:00Z">09:01 UTC</time> · 9m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>
+<div class="task-log"><code class="task-log-path" title="/logs/implementation.log" data-copy-source>/logs/implementation.log</code><button class="btn" type="button" data-copy>Copy path</button><span class="sr-only" role="status" data-copy-status></span></div>
+</li>
+<li class="task-tile" data-execution="run-7/review/1" data-key="execution:cycle-7:run-7/review/1" data-result="request_changes">
+<div class="task-tile-head"><span><strong>Review</strong> <span class="task-tile-note">round 1</span></span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
+<p class="task-facts">claude / opus · <time datetime="2026-12-18T09:12:00Z" title="2026-12-18 09:12:00 UTC" data-clock="2026-12-18T09:00:00Z">09:12 UTC</time> · 3m · <span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span></p>
+</li>
+</ol>
+<details class="task-more" data-key="page-transitions:cycle-7">
+<summary>All transitions (3), review times and identifiers</summary>
+<div class="task-more-body">
+<div class="table-wrap"><table class="table transitions">
+<thead><tr><th class="label" scope="col">Time</th><th class="label" scope="col">Stage</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Reason</th></tr></thead>
+<tbody>
+<tr class="transition" data-stage="preparing_worktree" data-stage-id=""><td class="mono"><time datetime="2026-12-18T09:00:00Z">2026-12-18 09:00:00 UTC</time></td><td>Prepare</td><td class="mono num"></td><td class="status-running">running</td><td></td></tr>
+<tr class="transition" data-stage="coding" data-stage-id="implementation"><td class="mono"><time datetime="2026-12-18T09:01:00Z">2026-12-18 09:01:00 UTC</time></td><td>Code</td><td class="mono num"></td><td class="status-running">running</td><td></td></tr>
+<tr class="transition" data-stage="publishing_pr" data-stage-id=""><td class="mono"><time datetime="2026-12-18T09:10:00Z">2026-12-18 09:10:00 UTC</time></td><td>PR</td><td class="mono num"></td><td class="status-running">running</td><td></td></tr>
+</tbody></table></div>
+<p class="cov">A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.</p>
+<div class="table-wrap"><table class="table round-times">
+<thead><tr><th class="label" scope="col">Review round</th><th class="label" scope="col">Head</th><th class="label" scope="col">Started</th><th class="label" scope="col">Verdict recorded</th></tr></thead>
+<tbody>
+<tr data-round-times="1"><td class="mono">1</td><td class="mono"><span title="1111111111111111111111111111111111111111">1111111</span></td><td class="mono"><time datetime="2026-12-18T09:12:00Z">2026-12-18 09:12:00 UTC</time></td><td class="mono"><time datetime="2026-12-18T09:15:00Z">2026-12-18 09:15:00 UTC</time></td></tr>
+</tbody></table></div>
+<dl class="task-ids"><dt>Cycle</dt><dd><code>cycle-7</code></dd><dt>Run</dt><dd><code>run-7</code></dd><dt>Branch</dt><dd><code>work/issue-7</code></dd><dt>Slot</dt><dd>1</dd></dl>
+</div>
+</details>
+<details class="task-more" data-key="page-records:cycle-7">
+<summary>Usage, pull requests and runs</summary>
+<div class="task-more-body">
+<p class="cov">updated <time datetime="2026-12-18T09:01:00Z">2026-12-18 09:01:00 UTC</time> · 0 succeeded · 0 failed · 0 escalated · 0 interrupted · 1 running · 5 executions · logical steps <span class="unknown">unknown</span> · 1 change request · elapsed 1h so far · <span data-time="worker" data-state="complete">worker time <span class="complete">17m</span> <span class="unknown" data-pending>+ active pending</span></span> · host time 0s</p>
+<p class="cov">No retry cause recorded.</p>
+<div class="scroll"><table class="usage"><tr><th>Usage</th><th>Steps</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th><th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th></tr>
+<tr><td>Task total</td><td>4</td><td><span class="complete">$2.0000</span> <span class="cov">4/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td></tr>
+<tr><td>Unattributed</td><td>0</td><td><span class="unknown">unknown</span> <span class="cov">0/0 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/0 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/0 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/0 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/0 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/0 measured</span></td></tr>
+<tr><td>PR #42</td><td>4</td><td><span class="complete">$2.0000</span> <span class="cov">4/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td></tr>
+</table></div>
+<div class="scroll"><table class="prs"><tr><th>PR</th><th>Merge state</th><th>Resolved</th><th>Executions</th><th>Worker time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
+<tr class="pr-unresolved"><td><a href="https://github.com/o/r/pull/42">https://github.com/o/r/pull/42</a></td><td>merge not confirmed</td><td><span class="unknown">unknown</span></td><td>4</td><td>17m0s</td><td>0s</td><td>0s</td></tr>
+</table></div>
+<div class="attempts">
+<details class="attempt" data-key="page-run:cycle-7:run-7" data-run="run-7">
+<summary>Run 1 · <code>run-7</code> · <span class="status-running">running</span> at reviewing · started <time datetime="2026-12-18T09:00:00Z">2026-12-18 09:00:00 UTC</time> · <span class="complete">$2.0000</span> <span class="cov">4/4 measured</span></summary>
+<div class="detail">
+<p class="cov">Kind issue · slot 1 · finished <span class="unknown">unknown</span> · branch <code>work/issue-7</code> · <a href="https://github.com/o/r/pull/42">https://github.com/o/r/pull/42</a></p>
+<div class="scroll"><table><tr><th>Stage</th><th>Attempt</th><th>Round</th><th>Role</th><th>Provider / model</th><th>Status</th><th>Retry cause</th><th>Started</th><th>Duration</th><th>Turns</th><th>Cost (USD)</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th><th>Reasoning</th><th>Log file</th></tr>
+<tr class="step" data-execution="run-7/implementation/1">
+<td>implementation</td>
+<td>1</td>
+<td></td>
+<td>implementation</td>
+<td>claude<div class="cov">opus</div></td>
+<td class="status-success">success</td>
+<td></td>
+<td><time datetime="2026-12-18T09:01:00Z">2026-12-18 09:01:00 UTC</time></td>
+<td>9m0s</td>
+<td></td>
+<td><span class="complete">$0.5000</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><code>/logs/implementation.log</code></td>
+</tr>
+<tr class="step" data-execution="run-7/review/1">
+<td>review</td>
+<td>1</td>
+<td>1</td>
+<td>review</td>
+<td>claude<div class="cov">opus</div></td>
+<td class="status-request_changes">request_changes</td>
+<td></td>
+<td><time datetime="2026-12-18T09:12:00Z">2026-12-18 09:12:00 UTC</time></td>
+<td>3m0s</td>
+<td></td>
+<td><span class="complete">$0.5000</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td></td>
+</tr>
+<tr class="step" data-execution="run-7/fix/1">
+<td>fix</td>
+<td>1</td>
+<td>1</td>
+<td>fix</td>
+<td>claude<div class="cov">opus</div></td>
+<td class="status-success">success</td>
+<td></td>
+<td><time datetime="2026-12-18T09:16:00Z">2026-12-18 09:16:00 UTC</time></td>
+<td>4m0s</td>
+<td></td>
+<td><span class="complete">$0.5000</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td></td>
+</tr>
+<tr class="step" data-execution="run-7/review/2">
+<td>review</td>
+<td>2</td>
+<td>2</td>
+<td>review</td>
+<td>claude<div class="cov">opus</div></td>
+<td class="status-failed">failed</td>
+<td></td>
+<td><time datetime="2026-12-18T09:21:00Z">2026-12-18 09:21:00 UTC</time></td>
+<td>1m0s</td>
+<td></td>
+<td><span class="complete">$0.5000</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td><span class="unknown">unknown</span></td>
+<td></td>
+</tr>
+</table></div>
+</div>
+</details>
+</div>
+</div>
+</details>
 </div>
 </article>
-<div class="banner task-missing" id="task-missing" tabindex="-1" role="status"><strong>⚠ Task unavailable</strong><span>Cycle <code data-task-missing-id></code> is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.</span></div></div>
-<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;p class=&quot;task-nav&quot;&gt;&lt;a class=&quot;btn&quot; href=&quot;#view=now&quot; id=&quot;task-back&quot; data-back data-to-now=&quot;← Back to Now&quot; data-to-history=&quot;← Back to History&quot; data-to-usage=&quot;← Back to Usage&quot;&gt;← Back to Now&lt;/a&gt;&lt;/p&gt;
-&lt;article class=&quot;task-page&quot; data-task-page=&quot;cycle-7&quot; data-key=&quot;page:cycle-7&quot; data-status=&quot;running&quot;&gt;
-&lt;div class=&quot;slot-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;In progress&lt;/span&gt;&lt;span class=&quot;chip is-running&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;running&lt;/span&gt;&lt;/div&gt;
+<div class="banner task-missing" id="task-missing" tabindex="-1" role="status"><a class="task-back" href="#view=now" data-back data-to-now="← Now" data-to-history="← History" data-to-usage="← Usage">← Now</a><strong>⚠ Task unavailable</strong><span>Cycle <code data-task-missing-id></code> is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.</span></div></div>
+<details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;article class=&quot;task-page&quot; data-task-page=&quot;cycle-7&quot; data-key=&quot;page:cycle-7&quot; data-status=&quot;running&quot;&gt;
+&lt;div class=&quot;task-block&quot; data-task-block=&quot;summary&quot;&gt;
+&lt;div class=&quot;task-head&quot;&gt;&lt;a class=&quot;task-back&quot; href=&quot;#view=now&quot; data-back data-to-now=&quot;← Now&quot; data-to-history=&quot;← History&quot; data-to-usage=&quot;← Usage&quot;&gt;← Now&lt;/a&gt;&lt;span class=&quot;chip is-running&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;running&lt;/span&gt;&lt;/div&gt;
 &lt;h2 class=&quot;task-page-title&quot; tabindex=&quot;-1&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/issues/7&quot;&gt;#7&lt;/a&gt; &lt;span class=&quot;text-2&quot;&gt;Build projections&lt;/span&gt;&lt;/h2&gt;
-&lt;dl&gt;&lt;dt&gt;Cycle&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;cycle-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Workflow&lt;/dt&gt;&lt;dd&gt;issue&lt;/dd&gt;&lt;dt&gt;Issue&lt;/dt&gt;&lt;dd&gt;&lt;a href=&quot;https://github.com/o/r/issues/7&quot;&gt;https://github.com/o/r/issues/7&lt;/a&gt;&lt;/dd&gt;&lt;dt&gt;PR&lt;/dt&gt;&lt;dd&gt;&lt;a href=&quot;https://github.com/o/r/pull/42&quot;&gt;PR #42&lt;/a&gt;&lt;/dd&gt;&lt;dt&gt;Branch&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;work/issue-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Started&lt;/dt&gt;&lt;dd&gt;&lt;time datetime=&quot;2026-12-18T09:00:00Z&quot;&gt;2026-12-18 09:00:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Elapsed&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;1h0m0s &lt;span class=&quot;cov&quot;&gt;so far&lt;/span&gt;&lt;/dd&gt;&lt;dt&gt;Slot&lt;/dt&gt;&lt;dd&gt;1&lt;/dd&gt;&lt;/dl&gt;
+&lt;p class=&quot;task-facts&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/42&quot;&gt;PR #42 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt; · issue workflow · started &lt;time datetime=&quot;2026-12-18T09:00:00Z&quot; title=&quot;2026-12-18 09:00:00 UTC&quot; data-short&gt;Dec 18, 2026, 09:00 UTC&lt;/time&gt; · 1h so far&lt;/p&gt;
 &lt;div class=&quot;rail-scroll&quot; data-rail=&quot;page:cycle-7&quot; data-focus=&quot;review&quot;&gt;&lt;ol class=&quot;rail&quot; aria-label=&quot;Workflow stages&quot;&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;prepare&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Prepare&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;code&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Code &lt;span class=&quot;rail-count&quot;&gt;(2)&lt;/span&gt;&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;pr&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;PR&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-active&quot; data-stage=&quot;review&quot; data-state=&quot;active&quot; aria-current=&quot;step&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;Review &lt;span class=&quot;rail-count&quot;&gt;×2&lt;/span&gt;&lt;span class=&quot;sr-only&quot;&gt; active&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-pending&quot; data-stage=&quot;ready&quot; data-state=&quot;pending&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;○&lt;/span&gt;Ready&lt;span class=&quot;sr-only&quot;&gt; pending&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-pending&quot; data-stage=&quot;merge&quot; data-state=&quot;pending&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;○&lt;/span&gt;Merge&lt;span class=&quot;sr-only&quot;&gt; pending&lt;/span&gt;&lt;/li&gt;&lt;/ol&gt;&lt;/div&gt;
-&lt;div class=&quot;task-block&quot; data-task-block=&quot;totals&quot;&gt;&lt;h3&gt;Totals&lt;/h3&gt;
-&lt;div class=&quot;stats task-totals&quot;&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;steps&quot; data-started=&quot;5&quot; data-finished=&quot;4&quot; data-active=&quot;1&quot;&gt;&lt;span class=&quot;label&quot;&gt;Steps started&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;5&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;4 finished · 1 active at snapshot time&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;logical&quot;&gt;&lt;span class=&quot;label&quot;&gt;Logical steps&lt;/span&gt;&lt;span class=&quot;stat-value unknown&quot;&gt;unknown&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;5 executions · 1 run&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;passes&quot; data-count=&quot;2&quot;&gt;&lt;span class=&quot;label&quot;&gt;Code passes&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;2&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;1 workflow loop&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;reviews&quot; data-count=&quot;2&quot;&gt;&lt;span class=&quot;label&quot;&gt;Review rounds&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;2&lt;/span&gt;&lt;span class=&quot;stat-sub&quot; data-change-requests=&quot;1&quot;&gt;1 change request&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;cost&quot; data-state=&quot;complete&quot;&gt;&lt;span class=&quot;label&quot;&gt;Cost (USD)&lt;/span&gt;&lt;span class=&quot;stat-value complete&quot;&gt;$2.0000&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;4/4 measured · &lt;span data-pending&gt;1 active pending&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;input&quot; data-state=&quot;unknown&quot;&gt;&lt;span class=&quot;label&quot;&gt;Input tokens&lt;/span&gt;&lt;span class=&quot;stat-value unknown&quot;&gt;unknown&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;0/4 measured · &lt;span data-pending&gt;1 active pending&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;output&quot; data-state=&quot;unknown&quot;&gt;&lt;span class=&quot;label&quot;&gt;Output tokens&lt;/span&gt;&lt;span class=&quot;stat-value unknown&quot;&gt;unknown&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;0/4 measured · &lt;span data-pending&gt;1 active pending&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
-&lt;div class=&quot;stat&quot; data-total=&quot;time&quot;&gt;&lt;span class=&quot;label&quot;&gt;Worker time&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;17m0s&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;host 0s · quota pauses 0s · Ready wait 0s&lt;/span&gt;&lt;/div&gt;
 &lt;/div&gt;
-&lt;p class=&quot;cov&quot;&gt;Steps count executions; logical steps merge retries of one step. Unknown values were not reported and differ from a measured zero.&lt;/p&gt;
+&lt;div class=&quot;task-block&quot; data-task-block=&quot;totals&quot;&gt;&lt;h3 class=&quot;sr-only&quot;&gt;Totals&lt;/h3&gt;
+&lt;div class=&quot;task-metrics&quot;&gt;
+&lt;div class=&quot;task-metric&quot; data-total=&quot;cost&quot; data-state=&quot;complete&quot;&gt;&lt;span class=&quot;label&quot;&gt;Cost (USD)&lt;/span&gt;&lt;span class=&quot;stat-value complete&quot; title=&quot;$2.0000&quot;&gt;$2.00&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;4 of 4 steps measured · &lt;span data-pending&gt;1 active pending&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;task-metric&quot; data-total=&quot;tokens&quot; data-state=&quot;unknown&quot; data-output-state=&quot;unknown&quot;&gt;&lt;span class=&quot;label&quot;&gt;Tokens&lt;/span&gt;&lt;span class=&quot;stat-value unknown&quot; title=&quot;0 of 4 steps measured&quot;&gt;unknown&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;in · &lt;span class=&quot;unknown&quot; title=&quot;0 of 4 steps measured&quot;&gt;unknown&lt;/span&gt; out · 0 of 4 steps measured · &lt;span data-pending&gt;1 active pending&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;task-metric&quot; data-total=&quot;steps&quot; data-started=&quot;5&quot; data-finished=&quot;4&quot; data-active=&quot;1&quot;&gt;&lt;span class=&quot;label&quot;&gt;Steps&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;5&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;4 finished · 1 active · &lt;span data-count=&quot;2&quot;&gt;2 code passes&lt;/span&gt; · 2 review rounds · 1 loop&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;task-metric&quot; data-total=&quot;elapsed&quot;&gt;&lt;span class=&quot;label&quot;&gt;Elapsed&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;1h &lt;span class=&quot;cov&quot;&gt;so far&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;&lt;span data-time=&quot;agents&quot; data-state=&quot;complete&quot;&gt;agents &lt;span class=&quot;complete&quot;&gt;17m&lt;/span&gt; &lt;span class=&quot;unknown&quot; data-pending&gt;+ active pending&lt;/span&gt;&lt;/span&gt; · &lt;span data-time=&quot;ready&quot; data-state=&quot;complete&quot;&gt;Ready wait &lt;span class=&quot;complete&quot;&gt;0s&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;/div&gt;
-&lt;div class=&quot;task-block&quot; data-task-block=&quot;workflow&quot;&gt;&lt;h3&gt;Workflow transitions&lt;/h3&gt;
-&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table transitions&quot;&gt;
-&lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Time&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Stage&lt;/th&gt;&lt;th class=&quot;label num&quot; scope=&quot;col&quot;&gt;Attempt&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Outcome&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Reason&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Run&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr class=&quot;transition&quot; data-stage=&quot;preparing_worktree&quot; data-stage-id=&quot;&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:00:00Z&quot;&gt;2026-12-18 09:00:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td&gt;Prepare&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;&lt;/td&gt;&lt;td class=&quot;status-running&quot;&gt;running&lt;/td&gt;&lt;td&gt;&lt;/td&gt;&lt;td&gt;&lt;code&gt;run-7&lt;/code&gt;&lt;/td&gt;&lt;/tr&gt;
-&lt;tr class=&quot;transition&quot; data-stage=&quot;coding&quot; data-stage-id=&quot;implementation&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:01:00Z&quot;&gt;2026-12-18 09:01:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td&gt;Code&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;&lt;/td&gt;&lt;td class=&quot;status-running&quot;&gt;running&lt;/td&gt;&lt;td&gt;&lt;/td&gt;&lt;td&gt;&lt;code&gt;run-7&lt;/code&gt;&lt;/td&gt;&lt;/tr&gt;
-&lt;tr class=&quot;transition&quot; data-stage=&quot;publishing_pr&quot; data-stage-id=&quot;&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:10:00Z&quot;&gt;2026-12-18 09:10:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td&gt;PR&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;&lt;/td&gt;&lt;td class=&quot;status-running&quot;&gt;running&lt;/td&gt;&lt;td&gt;&lt;/td&gt;&lt;td&gt;&lt;code&gt;run-7&lt;/code&gt;&lt;/td&gt;&lt;/tr&gt;
-&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
-&lt;p class=&quot;cov&quot;&gt;A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.&lt;/p&gt;
+&lt;div class=&quot;task-time&quot; data-task-time&gt;&lt;h4&gt;Where the time went&lt;/h4&gt;
+&lt;svg class=&quot;time-bar&quot; aria-hidden=&quot;true&quot;&gt;&lt;rect class=&quot;time-code&quot; x=&quot;0.000%&quot; width=&quot;76.471%&quot; height=&quot;8&quot;/&gt;&lt;rect class=&quot;time-review&quot; x=&quot;76.471%&quot; width=&quot;23.529%&quot; height=&quot;8&quot;/&gt;&lt;rect class=&quot;time-gap&quot; x=&quot;76.471%&quot; width=&quot;2&quot; height=&quot;8&quot;/&gt;&lt;/svg&gt;
+&lt;p class=&quot;task-facts&quot;&gt;&lt;span data-time=&quot;code&quot; data-state=&quot;complete&quot;&gt;Code &lt;span class=&quot;complete&quot;&gt;13m&lt;/span&gt;&lt;/span&gt; · &lt;span data-time=&quot;review&quot; data-state=&quot;complete&quot;&gt;Review &lt;span class=&quot;complete&quot;&gt;4m&lt;/span&gt; &lt;span class=&quot;unknown&quot; data-pending&gt;+ active pending&lt;/span&gt;&lt;/span&gt; · &lt;span data-time=&quot;ready&quot; data-state=&quot;complete&quot;&gt;Ready wait &lt;span class=&quot;complete&quot;&gt;0s&lt;/span&gt;&lt;/span&gt; · &lt;span data-time=&quot;quota&quot; data-state=&quot;complete&quot;&gt;Quota pauses &lt;span class=&quot;complete&quot;&gt;0s&lt;/span&gt;&lt;/span&gt;&lt;/p&gt;
+&lt;p class=&quot;cov&quot;&gt;Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it. The parts need not add up to Elapsed.&lt;/p&gt;
 &lt;/div&gt;
-&lt;div class=&quot;task-block&quot; data-task-block=&quot;reviews&quot;&gt;&lt;h3&gt;Review rounds&lt;/h3&gt;
-&lt;div class=&quot;review-cards&quot;&gt;
-&lt;article class=&quot;review-card&quot; data-review-round=&quot;1&quot; data-outcome=&quot;changes_requested&quot;&gt;
-&lt;div class=&quot;slot-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Round 1 of 3&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
-&lt;dl&gt;&lt;dt&gt;Reviewer&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;claude / opus&lt;/dd&gt;&lt;dt&gt;Head&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;111111111111&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Started&lt;/dt&gt;&lt;dd&gt;&lt;time datetime=&quot;2026-12-18T09:12:00Z&quot;&gt;2026-12-18 09:12:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Verdict&lt;/dt&gt;&lt;dd&gt;request_changes &lt;time datetime=&quot;2026-12-18T09:15:00Z&quot;&gt;2026-12-18 09:15:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Findings&lt;/dt&gt;&lt;dd data-findings=&quot;3&quot; data-files=&quot;2&quot;&gt;3 · 2 major · 1 minor in 2 files&lt;/dd&gt;&lt;dt&gt;Review runs&lt;/dt&gt;&lt;dd&gt;1 execution · 3m0s · &lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;1/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;dt&gt;Fix runs&lt;/dt&gt;&lt;dd&gt;1 execution · 4m0s · &lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;1/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;dt&gt;Links&lt;/dt&gt;&lt;dd&gt;&lt;a href=&quot;https://github.com/o/r/pull/42#issuecomment-11&quot;&gt;review&lt;/a&gt; · &lt;a href=&quot;https://github.com/o/r/pull/42/commits/2222222222222222222222222222222222222222&quot;&gt;fix 222222222222&lt;/a&gt;&lt;/dd&gt;&lt;/dl&gt;&lt;/article&gt;
 &lt;/div&gt;
-&lt;p class=&quot;cov&quot;&gt;Rounds count distinct reviews of a head; retries inside a round add executions only. Comment bodies stay on GitHub.&lt;/p&gt;
-&lt;/div&gt;
-&lt;div class=&quot;task-block&quot; data-task-block=&quot;timeline&quot;&gt;&lt;h3&gt;Execution timeline&lt;/h3&gt;
-&lt;ol class=&quot;timeline&quot;&gt;
-&lt;li class=&quot;timeline-entry&quot; data-execution=&quot;run-7/implementation/1&quot; data-result=&quot;success&quot;&gt;
-&lt;div class=&quot;timeline-head&quot;&gt;&lt;strong&gt;Code&lt;/strong&gt; &lt;span class=&quot;cov&quot;&gt;attempt 1&lt;/span&gt; &lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;succeeded&lt;/span&gt;&lt;/div&gt;
-&lt;dl&gt;&lt;dt&gt;Run&lt;/dt&gt;&lt;dd&gt;1 &lt;code&gt;run-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Worker&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;claude / opus&lt;/dd&gt;&lt;dt&gt;Started&lt;/dt&gt;&lt;dd&gt;&lt;time datetime=&quot;2026-12-18T09:01:00Z&quot;&gt;2026-12-18 09:01:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Duration&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;9m0s&lt;/dd&gt;&lt;dt&gt;Cost (USD)&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;&lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;1/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;dt&gt;Log file&lt;/dt&gt;&lt;dd&gt;&lt;span class=&quot;cov&quot;&gt;no local log&lt;/span&gt;&lt;/dd&gt;&lt;/dl&gt;
-&lt;/li&gt;
-&lt;li class=&quot;timeline-entry&quot; data-execution=&quot;run-7/review/1&quot; data-result=&quot;request_changes&quot;&gt;
-&lt;div class=&quot;timeline-head&quot;&gt;&lt;strong&gt;Review&lt;/strong&gt; &lt;span class=&quot;cov&quot;&gt;attempt 1&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;round 1&lt;/span&gt; &lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
-&lt;dl&gt;&lt;dt&gt;Run&lt;/dt&gt;&lt;dd&gt;1 &lt;code&gt;run-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Worker&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;claude / opus&lt;/dd&gt;&lt;dt&gt;Started&lt;/dt&gt;&lt;dd&gt;&lt;time datetime=&quot;2026-12-18T09:12:00Z&quot;&gt;2026-12-18 09:12:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Duration&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;3m0s&lt;/dd&gt;&lt;dt&gt;Cost (USD)&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;&lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;1/1 measured&lt;/span&gt;&lt;/dd&gt;&lt;dt&gt;Log file&lt;/dt&gt;&lt;dd&gt;&lt;span class=&quot;cov&quot;&gt;no local log&lt;/span&gt;&lt;/dd&gt;&lt;/dl&gt;
+&lt;div class=&quot;task-block&quot; data-task-block=&quot;reviews&quot;&gt;&lt;h3&gt;Review rounds · 2&lt;/h3&gt;
+&lt;p class=&quot;cov partial&quot;&gt;Details recorded for 1 of 2 rounds.&lt;/p&gt;
+&lt;ol class=&quot;task-tiles&quot;&gt;
+&lt;li class=&quot;task-tile&quot; data-review-round=&quot;1&quot; data-outcome=&quot;changes_requested&quot;&gt;
+&lt;div class=&quot;task-tile-head&quot;&gt;&lt;span&gt;&lt;strong class=&quot;mono&quot;&gt;Round 1&lt;/strong&gt; &lt;span class=&quot;task-tile-note&quot;&gt;of 3&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
+&lt;p class=&quot;task-facts&quot;&gt;claude / opus · head &lt;span title=&quot;1111111111111111111111111111111111111111&quot;&gt;1111111&lt;/span&gt; · 3m · &lt;span class=&quot;complete&quot; title=&quot;$0.5000, 1 of 1 step measured&quot;&gt;$0.50&lt;/span&gt;&lt;/p&gt;
+&lt;p&gt;&lt;span data-findings=&quot;3&quot; data-files=&quot;2&quot;&gt;3 findings (2 major, 1 minor) in 2 files&lt;/span&gt; · &lt;a href=&quot;https://github.com/o/r/pull/42#issuecomment-11&quot;&gt;review &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt;&lt;/p&gt;
+&lt;p class=&quot;task-facts&quot; data-fix&gt;&lt;a href=&quot;https://github.com/o/r/pull/42/commits/2222222222222222222222222222222222222222&quot;&gt;fix 2222222 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt; · 4m · &lt;span class=&quot;complete&quot; title=&quot;$0.5000, 1 of 1 step measured&quot;&gt;$0.50&lt;/span&gt;&lt;/p&gt;
 &lt;/li&gt;
 &lt;/ol&gt;
-&lt;p class=&quot;cov&quot;&gt;Log and transcript paths point to local files; their contents are never embedded.&lt;/p&gt;
+&lt;/div&gt;
+&lt;div class=&quot;task-block&quot; data-task-block=&quot;timeline&quot;&gt;&lt;h3&gt;Timeline&lt;/h3&gt;
+&lt;ol class=&quot;task-tiles&quot;&gt;
+&lt;li class=&quot;task-tile&quot; data-execution=&quot;run-7/implementation/1&quot; data-key=&quot;execution:cycle-7:run-7/implementation/1&quot; data-result=&quot;success&quot;&gt;
+&lt;div class=&quot;task-tile-head&quot;&gt;&lt;span&gt;&lt;strong&gt;Code&lt;/strong&gt; &lt;span class=&quot;task-tile-note&quot;&gt;attempt 1&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;succeeded&lt;/span&gt;&lt;/div&gt;
+&lt;p class=&quot;task-facts&quot;&gt;claude / opus · &lt;time datetime=&quot;2026-12-18T09:01:00Z&quot; title=&quot;2026-12-18 09:01:00 UTC&quot; data-clock=&quot;2026-12-18T09:00:00Z&quot;&gt;09:01 UTC&lt;/time&gt; · 9m · &lt;span class=&quot;complete&quot; title=&quot;$0.5000, 1 of 1 step measured&quot;&gt;$0.50&lt;/span&gt;&lt;/p&gt;
+&lt;div class=&quot;task-log&quot;&gt;&lt;code class=&quot;task-log-path&quot; title=&quot;/logs/implementation.log&quot; data-copy-source&gt;/logs/implementation.log&lt;/code&gt;&lt;button class=&quot;btn&quot; type=&quot;button&quot; data-copy&gt;Copy path&lt;/button&gt;&lt;span class=&quot;sr-only&quot; role=&quot;status&quot; data-copy-status&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;/li&gt;
+&lt;li class=&quot;task-tile&quot; data-execution=&quot;run-7/review/1&quot; data-key=&quot;execution:cycle-7:run-7/review/1&quot; data-result=&quot;request_changes&quot;&gt;
+&lt;div class=&quot;task-tile-head&quot;&gt;&lt;span&gt;&lt;strong&gt;Review&lt;/strong&gt; &lt;span class=&quot;task-tile-note&quot;&gt;round 1&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
+&lt;p class=&quot;task-facts&quot;&gt;claude / opus · &lt;time datetime=&quot;2026-12-18T09:12:00Z&quot; title=&quot;2026-12-18 09:12:00 UTC&quot; data-clock=&quot;2026-12-18T09:00:00Z&quot;&gt;09:12 UTC&lt;/time&gt; · 3m · &lt;span class=&quot;complete&quot; title=&quot;$0.5000, 1 of 1 step measured&quot;&gt;$0.50&lt;/span&gt;&lt;/p&gt;
+&lt;/li&gt;
+&lt;/ol&gt;
+&lt;details class=&quot;task-more&quot; data-key=&quot;page-transitions:cycle-7&quot;&gt;
+&lt;summary&gt;All transitions (3), review times and identifiers&lt;/summary&gt;
+&lt;div class=&quot;task-more-body&quot;&gt;
+&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table transitions&quot;&gt;
+&lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Time&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Stage&lt;/th&gt;&lt;th class=&quot;label num&quot; scope=&quot;col&quot;&gt;Attempt&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Outcome&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Reason&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr class=&quot;transition&quot; data-stage=&quot;preparing_worktree&quot; data-stage-id=&quot;&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:00:00Z&quot;&gt;2026-12-18 09:00:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td&gt;Prepare&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;&lt;/td&gt;&lt;td class=&quot;status-running&quot;&gt;running&lt;/td&gt;&lt;td&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr class=&quot;transition&quot; data-stage=&quot;coding&quot; data-stage-id=&quot;implementation&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:01:00Z&quot;&gt;2026-12-18 09:01:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td&gt;Code&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;&lt;/td&gt;&lt;td class=&quot;status-running&quot;&gt;running&lt;/td&gt;&lt;td&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr class=&quot;transition&quot; data-stage=&quot;publishing_pr&quot; data-stage-id=&quot;&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:10:00Z&quot;&gt;2026-12-18 09:10:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td&gt;PR&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;&lt;/td&gt;&lt;td class=&quot;status-running&quot;&gt;running&lt;/td&gt;&lt;td&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+&lt;p class=&quot;cov&quot;&gt;A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.&lt;/p&gt;
+&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table round-times&quot;&gt;
+&lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Review round&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Head&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Started&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Verdict recorded&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr data-round-times=&quot;1&quot;&gt;&lt;td class=&quot;mono&quot;&gt;1&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;span title=&quot;1111111111111111111111111111111111111111&quot;&gt;1111111&lt;/span&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:12:00Z&quot;&gt;2026-12-18 09:12:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:15:00Z&quot;&gt;2026-12-18 09:15:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+&lt;dl class=&quot;task-ids&quot;&gt;&lt;dt&gt;Cycle&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;cycle-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Run&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;run-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Branch&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;work/issue-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Slot&lt;/dt&gt;&lt;dd&gt;1&lt;/dd&gt;&lt;/dl&gt;
+&lt;/div&gt;
+&lt;/details&gt;
+&lt;details class=&quot;task-more&quot; data-key=&quot;page-records:cycle-7&quot;&gt;
+&lt;summary&gt;Usage, pull requests and runs&lt;/summary&gt;
+&lt;div class=&quot;task-more-body&quot;&gt;
+&lt;p class=&quot;cov&quot;&gt;updated &lt;time datetime=&quot;2026-12-18T09:01:00Z&quot;&gt;2026-12-18 09:01:00 UTC&lt;/time&gt; · 0 succeeded · 0 failed · 0 escalated · 0 interrupted · 1 running · 5 executions · logical steps &lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; · 1 change request · elapsed 1h so far · &lt;span data-time=&quot;worker&quot; data-state=&quot;complete&quot;&gt;worker time &lt;span class=&quot;complete&quot;&gt;17m&lt;/span&gt; &lt;span class=&quot;unknown&quot; data-pending&gt;+ active pending&lt;/span&gt;&lt;/span&gt; · host time 0s&lt;/p&gt;
+&lt;p class=&quot;cov&quot;&gt;No retry cause recorded.&lt;/p&gt;
+&lt;div class=&quot;scroll&quot;&gt;&lt;table class=&quot;usage&quot;&gt;&lt;tr&gt;&lt;th&gt;Usage&lt;/th&gt;&lt;th&gt;Steps&lt;/th&gt;&lt;th&gt;Cost (USD)&lt;/th&gt;&lt;th&gt;Input tokens&lt;/th&gt;&lt;th&gt;Output tokens&lt;/th&gt;&lt;th&gt;Cache read tokens&lt;/th&gt;&lt;th&gt;Cache write tokens&lt;/th&gt;&lt;th&gt;Reasoning tokens&lt;/th&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Task total&lt;/td&gt;&lt;td&gt;4&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;complete&quot;&gt;$2.0000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;4/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;Unattributed&lt;/td&gt;&lt;td&gt;0&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/0 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/0 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/0 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/0 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/0 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/0 measured&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;tr&gt;&lt;td&gt;PR #42&lt;/td&gt;&lt;td&gt;4&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;complete&quot;&gt;$2.0000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;4/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;div class=&quot;scroll&quot;&gt;&lt;table class=&quot;prs&quot;&gt;&lt;tr&gt;&lt;th&gt;PR&lt;/th&gt;&lt;th&gt;Merge state&lt;/th&gt;&lt;th&gt;Resolved&lt;/th&gt;&lt;th&gt;Executions&lt;/th&gt;&lt;th&gt;Worker time&lt;/th&gt;&lt;th&gt;Quota pauses&lt;/th&gt;&lt;th&gt;Elapsed Ready wait&lt;/th&gt;&lt;/tr&gt;
+&lt;tr class=&quot;pr-unresolved&quot;&gt;&lt;td&gt;&lt;a href=&quot;https://github.com/o/r/pull/42&quot;&gt;https://github.com/o/r/pull/42&lt;/a&gt;&lt;/td&gt;&lt;td&gt;merge not confirmed&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;&lt;td&gt;4&lt;/td&gt;&lt;td&gt;17m0s&lt;/td&gt;&lt;td&gt;0s&lt;/td&gt;&lt;td&gt;0s&lt;/td&gt;&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;div class=&quot;attempts&quot;&gt;
+&lt;details class=&quot;attempt&quot; data-key=&quot;page-run:cycle-7:run-7&quot; data-run=&quot;run-7&quot;&gt;
+&lt;summary&gt;Run 1 · &lt;code&gt;run-7&lt;/code&gt; · &lt;span class=&quot;status-running&quot;&gt;running&lt;/span&gt; at reviewing · started &lt;time datetime=&quot;2026-12-18T09:00:00Z&quot;&gt;2026-12-18 09:00:00 UTC&lt;/time&gt; · &lt;span class=&quot;complete&quot;&gt;$2.0000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;4/4 measured&lt;/span&gt;&lt;/summary&gt;
+&lt;div class=&quot;detail&quot;&gt;
+&lt;p class=&quot;cov&quot;&gt;Kind issue · slot 1 · finished &lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; · branch &lt;code&gt;work/issue-7&lt;/code&gt; · &lt;a href=&quot;https://github.com/o/r/pull/42&quot;&gt;https://github.com/o/r/pull/42&lt;/a&gt;&lt;/p&gt;
+&lt;div class=&quot;scroll&quot;&gt;&lt;table&gt;&lt;tr&gt;&lt;th&gt;Stage&lt;/th&gt;&lt;th&gt;Attempt&lt;/th&gt;&lt;th&gt;Round&lt;/th&gt;&lt;th&gt;Role&lt;/th&gt;&lt;th&gt;Provider / model&lt;/th&gt;&lt;th&gt;Status&lt;/th&gt;&lt;th&gt;Retry cause&lt;/th&gt;&lt;th&gt;Started&lt;/th&gt;&lt;th&gt;Duration&lt;/th&gt;&lt;th&gt;Turns&lt;/th&gt;&lt;th&gt;Cost (USD)&lt;/th&gt;&lt;th&gt;Input&lt;/th&gt;&lt;th&gt;Output&lt;/th&gt;&lt;th&gt;Cache read&lt;/th&gt;&lt;th&gt;Cache write&lt;/th&gt;&lt;th&gt;Reasoning&lt;/th&gt;&lt;th&gt;Log file&lt;/th&gt;&lt;/tr&gt;
+&lt;tr class=&quot;step&quot; data-execution=&quot;run-7/implementation/1&quot;&gt;
+&lt;td&gt;implementation&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;implementation&lt;/td&gt;
+&lt;td&gt;claude&lt;div class=&quot;cov&quot;&gt;opus&lt;/div&gt;&lt;/td&gt;
+&lt;td class=&quot;status-success&quot;&gt;success&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;time datetime=&quot;2026-12-18T09:01:00Z&quot;&gt;2026-12-18 09:01:00 UTC&lt;/time&gt;&lt;/td&gt;
+&lt;td&gt;9m0s&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;code&gt;/logs/implementation.log&lt;/code&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr class=&quot;step&quot; data-execution=&quot;run-7/review/1&quot;&gt;
+&lt;td&gt;review&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;review&lt;/td&gt;
+&lt;td&gt;claude&lt;div class=&quot;cov&quot;&gt;opus&lt;/div&gt;&lt;/td&gt;
+&lt;td class=&quot;status-request_changes&quot;&gt;request_changes&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;time datetime=&quot;2026-12-18T09:12:00Z&quot;&gt;2026-12-18 09:12:00 UTC&lt;/time&gt;&lt;/td&gt;
+&lt;td&gt;3m0s&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr class=&quot;step&quot; data-execution=&quot;run-7/fix/1&quot;&gt;
+&lt;td&gt;fix&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;1&lt;/td&gt;
+&lt;td&gt;fix&lt;/td&gt;
+&lt;td&gt;claude&lt;div class=&quot;cov&quot;&gt;opus&lt;/div&gt;&lt;/td&gt;
+&lt;td class=&quot;status-success&quot;&gt;success&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;time datetime=&quot;2026-12-18T09:16:00Z&quot;&gt;2026-12-18 09:16:00 UTC&lt;/time&gt;&lt;/td&gt;
+&lt;td&gt;4m0s&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;tr class=&quot;step&quot; data-execution=&quot;run-7/review/2&quot;&gt;
+&lt;td&gt;review&lt;/td&gt;
+&lt;td&gt;2&lt;/td&gt;
+&lt;td&gt;2&lt;/td&gt;
+&lt;td&gt;review&lt;/td&gt;
+&lt;td&gt;claude&lt;div class=&quot;cov&quot;&gt;opus&lt;/div&gt;&lt;/td&gt;
+&lt;td class=&quot;status-failed&quot;&gt;failed&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;time datetime=&quot;2026-12-18T09:21:00Z&quot;&gt;2026-12-18 09:21:00 UTC&lt;/time&gt;&lt;/td&gt;
+&lt;td&gt;1m0s&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;complete&quot;&gt;$0.5000&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/td&gt;
+&lt;td&gt;&lt;/td&gt;
+&lt;/tr&gt;
+&lt;/table&gt;&lt;/div&gt;
+&lt;/div&gt;
+&lt;/details&gt;
+&lt;/div&gt;
+&lt;/div&gt;
+&lt;/details&gt;
 &lt;/div&gt;
 &lt;/article&gt;
-&lt;div class=&quot;banner task-missing&quot; id=&quot;task-missing&quot; tabindex=&quot;-1&quot; role=&quot;status&quot;&gt;&lt;strong&gt;⚠ Task unavailable&lt;/strong&gt;&lt;span&gt;Cycle &lt;code data-task-missing-id&gt;&lt;/code&gt; is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.&lt;/span&gt;&lt;/div&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty. Uncollected values are not empty states: they read zero with <code>no data yet</code>.</p></div>
+&lt;div class=&quot;banner task-missing&quot; id=&quot;task-missing&quot; tabindex=&quot;-1&quot; role=&quot;status&quot;&gt;&lt;a class=&quot;task-back&quot; href=&quot;#view=now&quot; data-back data-to-now=&quot;← Now&quot; data-to-history=&quot;← History&quot; data-to-usage=&quot;← Usage&quot;&gt;← Now&lt;/a&gt;&lt;strong&gt;⚠ Task unavailable&lt;/strong&gt;&lt;span&gt;Cycle &lt;code data-task-missing-id&gt;&lt;/code&gt; is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.&lt;/span&gt;&lt;/div&gt;</code></pre></details></section><section id="c11" class="ex"><div><h2>Empty state</h2><p class="muted">Dashed border means empty. Uncollected values are not empty states: they read zero with <code>no data yet</code>.</p></div>
 <div class="preview"><p class="empty">No tasks recorded yet. Outcomes appear here when a slot picks up an issue.</p>
 <p class="empty">No configured provider in this snapshot.</p>
 <span class="no-data-yet">no data yet</span></div>
@@ -1402,6 +1662,93 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     var source=b.closest('details').querySelector('code').textContent;
     try{navigator.clipboard.writeText(source);b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)}catch(e){}
   })});
+})();
+(function(){
+  var copyStates=Object.create(null);
+  function copyKey(button){
+    var owner=button.closest("[data-key]");
+    return owner?owner.getAttribute("data-key"):"";
+  }
+  function copyButton(key){
+    var buttons=document.querySelectorAll("[data-copy]");
+    for(var i=0;i<buttons.length;i++){
+      if(copyKey(buttons[i])===key){return buttons[i];}
+    }
+    return null;
+  }
+  function copySource(button){
+    return button.parentNode.querySelector("[data-copy-source]");
+  }
+  function showCopyState(button){
+    var state=copyStates[copyKey(button)];
+    button.textContent=state==="copied"?"Copied":"Copy path";
+    button.toggleAttribute("data-copied",state==="copied");
+    copySource(button).toggleAttribute("data-open",state==="manual");
+  }
+  function applyCopies(root){
+    var buttons=root.querySelectorAll("[data-copy]");
+    for(var i=0;i<buttons.length;i++){showCopyState(buttons[i]);}
+  }
+  function selectPath(button){
+    var selection=window.getSelection(),range=document.createRange();
+    range.selectNodeContents(copySource(button));
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  function selectedPath(){
+    var selection=window.getSelection(),node=selection&&selection.rangeCount>0&&!selection.isCollapsed?selection.anchorNode:null;
+    var element=node&&node.nodeType===Node.TEXT_NODE?node.parentNode:node;
+    var source=element&&element.closest?element.closest("[data-copy-source]"):null;
+    return source?copyKey(source):"";
+  }
+  function keepSelectedPath(key){
+    var button=key===""?null:copyButton(key);
+    if(button){selectPath(button);}
+  }
+  function copyWithCommand(text){
+    var area=document.createElement("textarea"),focused=document.activeElement,copied=false;
+    area.value=text;
+    area.readOnly=true;
+    area.className="copy-buffer";
+    document.body.appendChild(area);
+    area.focus({preventScroll:true});
+    area.select();
+    area.setSelectionRange(0,text.length);
+    try{copied=document.execCommand("copy");}catch(refused){copied=false;}
+    area.remove();
+    if(focused&&typeof focused.focus==="function"){focused.focus({preventScroll:true});}
+    return copied;
+  }
+  function finishCopy(key,copied){
+    copyStates[key]=copied?"copied":"manual";
+    var button=copyButton(key);
+    if(!button){return;}
+    showCopyState(button);
+    button.parentNode.querySelector("[data-copy-status]").textContent=copied?"Path copied":"Copying failed. The full path is selected, copy it manually.";
+    if(!copied){selectPath(button);}
+  }
+  function copyPath(button){
+    var key=copyKey(button),text=copySource(button).textContent;
+    function fallback(){finishCopy(key,copyWithCommand(text));}
+    if(!navigator.clipboard||!navigator.clipboard.writeText){
+      fallback();
+      return;
+    }
+    navigator.clipboard.writeText(text).then(function(){finishCopy(key,true);},fallback);
+  }
+  function endCopied(event){
+    var button=event.target&&event.target.closest?event.target.closest("[data-copied]"):null;
+    if(!button){return;}
+    delete copyStates[copyKey(button)];
+    showCopyState(button);
+    button.parentNode.querySelector("[data-copy-status]").textContent="";
+  }
+  document.addEventListener("click",function(event){
+    var button=event.target&&event.target.closest?event.target.closest("[data-copy]"):null;
+    if(button){copyPath(button);}
+  });
+  document.addEventListener("animationend",endCopied);
+  document.addEventListener("animationcancel",endCopied);
 })();
 </script>
 </body></html>

@@ -42,10 +42,10 @@
       pages[i].hidden=!shown;
       if(shown){target=pages[i].querySelector(".page-title");}
     }
-    var back=view.querySelector("#task-back"),opener=openedFrom()||"now";
-    if(back){
-      back.textContent=back.getAttribute("data-to-"+opener);
-      back.setAttribute("href","#view="+opener);
+    var backs=view.querySelectorAll("[data-back]"),opener=openedFrom()||"now";
+    for(var j=0;j<backs.length;j++){
+      backs[j].textContent=backs[j].getAttribute("data-to-"+opener);
+      backs[j].setAttribute("href","#view="+opener);
     }
     return target;
   }

@@ -1,6 +1,6 @@
 # Section surfaces and slot tiles
 
-Status: implemented for the Now section. Where this page differs from [README.md](README.md), the README describes the shipped dashboard.
+Status: implemented for the Now section and the task page. Where this page differs from [README.md](README.md), the README describes the shipped dashboard.
 
 Interactive prototype: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic (artboard "dumb-factory dashboard — Now / History / Usage"). It switches between a desktop view and a 390 px mobile view, and between the dark and light themes.
 
@@ -39,6 +39,10 @@ Today stays as plain metrics without tiles. Four numbers in a row do not need mo
 - Without a pull request the line shows only the issue link.
 - This replaces the separate `.row-pr` line under the slot title. The `PR` entry in the desktop details list stays.
 
+## Task page
+
+The task page uses the same two levels: four bordered sections, 12 px apart, on `--band`, `--bg`, `--band` and `--bg`, with 20 px padding (16px 14px on phones). Review rounds and executions are `--tile` tiles. Totals stay plain metrics, like Today. Tables, identifiers and runs sit in two closed blocks at the end of the timeline. Phones do not use `--gutter` here, and the page keeps its usual padding. The [README](README.md#task-pages) describes the content.
+
 ## New tokens
 
 | Token | Dark | Light |
@@ -59,4 +63,5 @@ A limit row keeps the name, the percentages, the meter and one short line: the n
 - A slot without a pull request shows only the task link. The prototype's `No PR yet · opens after coding` line is not shown.
 - When two windows of a row are ahead of pace, the short line shows the 5-hour one. Needs attention names both.
 - When a window other than the shown one has ended, the short line also says so.
+- The time bar of a task page adds a `--warn` segment for quota pauses and a `--muted` one for steps outside code and review, and states that its parts need not add up to the elapsed time.
 - The dashed `no data yet` label keeps its outline inside a tile.

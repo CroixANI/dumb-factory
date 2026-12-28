@@ -82,7 +82,27 @@ Both dashboard modes and the status API SHALL show task and PR usage, confirmed 
 
 #### Scenario: Wait overlaps CI
 - **WHEN** a PR spends an hour Ready before merge with CI running during that hour
-- **THEN** the hour is labelled elapsed Ready wait without attributing it exclusively to human review
+- **THEN** the hour is labelled Ready wait without attributing it exclusively to human review
+
+#### Scenario: Where the time went
+- **WHEN** a user opens the page of a task with coding, a fix, a review, a quota pause and a Ready wait
+- **THEN** the page shows code time including the fix, review time, Ready wait and quota pauses separately, counts the pause once and does not claim that they add up to the elapsed time
+
+#### Scenario: Unmeasured time
+- **WHEN** a task has an active step or steps without a recorded duration
+- **THEN** their time reads as pending, partial or unknown and never as a measured zero
+
+#### Scenario: Open work without an execution
+- **WHEN** a running task has measured earlier steps and has opened a review round, or entered a fix or conflict repair, whose execution has not started
+- **THEN** the time of that part and of agents shows the measured sum with a pending label
+
+#### Scenario: Task ended before a review ran
+- **WHEN** a task stopped with an open review round that has no execution
+- **THEN** the round reads as having no verdict, and review and agent time read as partial or unknown and never as pending
+
+#### Scenario: Recovered merge monitoring
+- **WHEN** a recovered task has only a host merge wait and its code stage is unknown
+- **THEN** the time of agents, code, review and quota pauses reads as unknown
 
 ### Requirement: Release outcomes and attempt details
 The status API and both dashboard modes SHALL present published and failed version counts separately from task outcomes, distinguish in-progress and unresolved versions and expose expandable per-tag attempts with known status, timestamps and GitHub links. Recovered versions SHALL be a subset of published versions with a confirmed earlier failure.
@@ -157,7 +177,7 @@ Both views SHALL offer a header button that switches between the light and dark 
 - **THEN** the page loads with the system theme and the button still switches the theme until reload
 
 ### Requirement: Readable states on every screen
-Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except where `Compact History task rows` says otherwise. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except where `Compact History task rows` and `Task page survives slot reuse` say otherwise. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
 
 #### Scenario: Missing usage data
 - **WHEN** a task has no reported cost
@@ -191,7 +211,7 @@ Both views SHALL offer a task history status filter with the choices All, Succee
 - **THEN** usage is grouped by role without any request
 
 ### Requirement: View state survives live updates
-The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page and expanded tasks and runs across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
+The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page, expanded tasks and runs, expanded task page details and the result of copying a path across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
 
 #### Scenario: Update while reading history
 - **WHEN** a new snapshot arrives while the user has a filtered, sorted history with an expanded task and a focused control
@@ -210,11 +230,27 @@ The live dashboard SHALL preserve page scroll position, keyboard focus, the open
 - **THEN** the last content stays visible with a lost connection badge and the last successful check time
 
 ### Requirement: Task page survives slot reuse
-The dashboard SHALL expose a read-only task page keyed by cycle through occupied slots, waiting PRs and retained history in live and self-contained offline views. It SHALL include issue, PR and branch links where available, start and elapsed time, logical step and review counts, change requests, usage coverage, workflow transitions, round details and an execution timeline.
+The dashboard SHALL expose a read-only task page keyed by cycle through occupied slots, waiting PRs and retained history in live and self-contained offline views. It SHALL include issue, PR and branch links where available, start and elapsed time, logical step and review counts, change requests, usage coverage, workflow transitions, round details and an execution timeline. Workflow transitions with identifiers and the start and verdict time of each review round, and full usage with pull requests, retry causes, elapsed, worker and host time to the second and runs, SHALL be in blocks that are closed by default. A completely measured token count, and the completely measured cost of a review round or an execution, MAY show their coverage only in a tooltip and in these blocks. The cost coverage of a round SHALL count only executions that reported a cost, separately for reviews and fixes. The page SHALL show one number of review rounds everywhere and state when only some rounds have details. That number SHALL cover rounds known only from an execution and rounds known only from their details. A round without a verdict SHALL read as in review only while the task is running and the round is current. The executions, failures, duration and cost of a round and its fixes SHALL cover every execution matched to that round, including executions of resumed runs. When the round details hold no verdict and an execution returned one, the round SHALL show that verdict with the worker of that execution and state that the findings were not recorded.
 
 #### Scenario: Inspect an execution
 - **WHEN** a user opens the timeline
 - **THEN** each execution shows observed result, provider, start, duration, cost and available local log or transcript path without embedding transcript contents
+
+#### Scenario: Full task records
+- **WHEN** a user opens the closed blocks of a task with several runs
+- **THEN** they show the transitions, cycle, runs, branch, start and verdict times of review rounds, elapsed and worker time to the second, usage per pull request with cache and reasoning tokens, merge states, retry causes and every run with its steps
+
+#### Scenario: Partly recorded review rounds
+- **WHEN** a task had two review rounds, details exist for one, and only one of its two review executions reported a cost
+- **THEN** every place shows two rounds, the page states that details exist for one of two, and the round cost reads as partial, measured on one of two executions
+
+#### Scenario: Resumed review of an interrupted round
+- **WHEN** a review is interrupted and a resumed run reviews the same round again
+- **THEN** the round reads as in review with both executions and partial cost coverage while the second one runs, and shows its verdict with findings not recorded after it approves
+
+#### Scenario: Rounds known from different records
+- **WHEN** a finished review execution has no round details and the next round opens before its first execution
+- **THEN** every place shows two rounds and the page states that details exist for one of two
 
 #### Scenario: Handoff and reuse
 - **WHEN** the user opens a slot and its PR transfers to monitoring while the slot starts a different issue
@@ -552,7 +588,11 @@ On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task li
 - **THEN** the waiting slot shows its task link, pull request link, title, status, elapsed time, reason and next attempt, each free slot has its own entry and the rail is on the task page
 
 ### Requirement: Read-only dashboard controls
-Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation.
+Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation. Copying a log path SHALL work without a secure context, report success only after the browser copied it and otherwise show and select the full path.
+
+#### Scenario: Copy a log path over plain HTTP
+- **WHEN** the user presses Copy path on a page without access to the clipboard API
+- **THEN** the full recorded path is copied without a request, or is shown and selected for manual copying when the browser refuses
 
 #### Scenario: Controls of a saved report
 - **WHEN** the user filters, sorts, expands rows or switches the theme in a saved report

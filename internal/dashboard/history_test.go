@@ -466,7 +466,7 @@ func TestPRLabelsIgnoreTheCaseOfTheRepositoryName(t *testing.T) {
 	link := `<a href="` + url + `">PR #480</a>`
 	for mode, page := range historyPages(t, snap) {
 		requireAll(t, mode+" history row", taskSummary(t, taskBlocks(t, dashboardSection(t, page, "history"))["cycle-1"]), link)
-		requireAll(t, mode+" task page", taskPage(t, page, "cycle-1"), link)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-1"), `<a class="mono" href="`+url+`">PR #480 <span aria-hidden="true">↗</span></a>`)
 		if strings.Contains(page, "octo-org/widget-app/pull/") {
 			t.Errorf("%s: the page changes the case of a pull request address", mode)
 		}
