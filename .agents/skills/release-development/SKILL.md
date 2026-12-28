@@ -31,7 +31,7 @@ The factory implements releases. This session prepares the work, watches it and 
 
 - Do not implement a planned Task in this session and do not offer it as an alternative. Work outside the factory is an exception that the maintainer requests, for example for a gap found during a release.
 - Hand over the start command only after the issue graph is verified.
-- Creating the milestone and assigning issues to it is the session's work. Follow [GitHub access](#github-access).
+- Creating the milestone and assigning issues to it is the session's work. Follow [GitHub access](#github-access). The only exception is a session [without `gh`](#sessions-without-gh).
 - Record agreed but deferred work in the roadmap or in the design of the change. After publication, remind the maintainer of it and discuss it before planning the next release.
 
 Keep changes on dedicated branches and PRs. Never merge a PR, enable auto-merge, use `--admin`, force-push or bypass branch protection. Preserve local changes and active worktrees. Keep secrets out of commands, tool output and reports.
@@ -45,6 +45,21 @@ Before the audit, run `gh auth status` as the whole tool call. Confirm the sign-
 - Do not hide `gh` errors with `2>/dev/null`. Successful reads prove nothing about the sign-in, because this repository is public.
 - After an authentication error, repeat the same operation as a separate `gh` call before drawing any conclusion. If that fails too, check how earlier sessions did it, then report the exact command and error.
 - Never request a token, suggest a new sign-in or hand a step of this session to the maintainer because of an error from a combined call.
+
+### Sessions without `gh`
+
+Some hosts keep every command inside the sandbox, so `gh` fails even as a separate call. Codex in T3 Code is one of them. Confirm this with a single separate `gh auth status`, then use the session's GitHub tools. Do not look for another way to the credentials.
+
+| Work | T3 Code tools |
+| --- | --- |
+| Create, edit, label, close, comment on and review PRs, switch between Draft and Ready | `pull_request_*` |
+| Create issues with labels, comment, close and reopen | `create_issue`, `comment_on_issue`, `set_issue_state` |
+| Edit the title, body or labels of an existing issue | Unavailable |
+| Create a milestone or assign issues to it | Unavailable, the maintainer does it |
+
+- Read releases, tags, milestones and workflow runs on the public GitHub pages if the session has web access. Otherwise list them in the report as not checked.
+- If `git fetch` is blocked too, ask the maintainer to update the checkout and state which SHA you reviewed.
+- Create the release graph in the order given in [the execution guide](references/execution.md#release-graph-without-gh).
 
 ## 1. Synchronize and establish release state
 

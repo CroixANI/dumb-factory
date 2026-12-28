@@ -20,6 +20,18 @@ Confirm which project edits, GitHub writes and execution actions the maintainer 
 5. Update the Feature's Child Tasks checklist with real links such as `- [ ] #123 Implement the parser`. Read back labels, milestone assignments and both directions of parent linkage. Check for missing tasks, cycles, self-dependencies and conflicting edits. Provide a task table, dependency graph, likely parallel waves and readiness state.
 6. Apply `agent:ready` to the verified Tasks when safe. With a stopped factory this is part of creating the approved graph and needs no separate approval. Leave the Feature and maintainer acceptance tasks without the label. Editing the title or body of a labeled Task invalidates its approval, so remove and apply the label again after an edit. If applying it can trigger a running factory, wait for execution permission and complete phase 6 preflight first. An incomplete graph must never become runnable.
 
+### Release graph without `gh`
+
+Use this order only in a [session without `gh`](../SKILL.md#sessions-without-gh). Issues cannot be edited after creation there, so each one must be complete from the start. The approvals and checks above still apply.
+
+1. Ask the maintainer to confirm that the factory is stopped and stays stopped until the graph is verified. Do not create issues while it runs.
+2. Prepare the full text of the Feature and every Task and check the dependency graph before the first write.
+3. Create the Feature with `type:feature`. List the planned Tasks by title in its Child Tasks section. The Tasks refer to the Feature, so its checklist needs no issue numbers.
+4. Create the Tasks in dependency order with `type:task` and `agent:ready`. Give each one `Part of #<Feature>` under Parent Feature and `Blocked by #NNN` lines with the real numbers of the Tasks created before it. Leave `agent:ready` off maintainer acceptance tasks.
+5. Read every issue back. If one is wrong, give the maintainer the exact correction. An edited Task needs `agent:ready` removed and applied again. Alternatively, close it and create a replacement, together with every issue that refers to it.
+6. Hand the milestone to the maintainer in one message: the title `release/X.Y.Z`, a description, the link `https://github.com/OWNER/REPO/milestones/new` and the numbers of the Feature and all Tasks. On the Issues page they can select these issues and set the milestone for all of them at once.
+7. Verify the milestone and its issue count on GitHub, or ask the maintainer to confirm them if the session cannot read them. Hand over the start command only after that.
+
 ## 6. Run and monitor only with explicit execution permission
 
 - Recheck main, active slots, service or process, worktrees, actual binary SHA, host tools and non-secret coder/reviewer configuration. Verify repository ownership and state root using the [Operations Reference](../../../../docs/operations.md#repository-ownership). Preserve an existing healthy instance when appropriate.
