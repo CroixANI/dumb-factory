@@ -71,15 +71,11 @@ The writer SHALL add free slot time to the first reason that applies: provider p
 - **THEN** the free slots have the reason `unknown`
 
 ### Requirement: Observed limit use
-For each provider, model group and window the writer SHALL add to the day of a reading the points by which the reading exceeds the highest share already seen in that window. The first reading of a day SHALL add nothing. A window SHALL be new, and count from zero, only when its reset time is more than one hour later than before. The writer SHALL NOT start an additional read.
+For each provider, model group and window the writer SHALL add to the day of a reading the points by which the reading exceeds the highest share already seen in that window. The first reading of a day SHALL add nothing. A window SHALL be new only when its reset time is more than one hour later than before. The writer SHALL NOT start an additional read.
 
 #### Scenario: Reading falls and rises
 - **WHEN** the readings of one window on one day are 10%, 30%, 29% and 30%
 - **THEN** the day has 20 points
-
-#### Scenario: Reset during the day
-- **WHEN** the readings of one day are 10% and 60%, and after a reset 20%
-- **THEN** the day has 70 points
 
 #### Scenario: Shifted reset time
 - **WHEN** the reset time moves by two minutes and the share stays at 30%
@@ -88,6 +84,17 @@ For each provider, model group and window the writer SHALL add to the day of a r
 #### Scenario: Factory was stopped
 - **WHEN** the last reading was 10% on Monday and the next readings are 40% and 45% on Thursday
 - **THEN** Thursday has 5 points
+
+### Requirement: Start of a new window
+A new window SHALL count from zero only if an earlier reading that counts for the same UTC day had the reset time of the window before. Otherwise its first reading SHALL only set the starting share and add nothing.
+
+#### Scenario: Reset during the day
+- **WHEN** the readings of one day are 10% and 60%, both with the reset time of their window, and after the reset 20% with a new reset time
+- **THEN** the day has 70 points
+
+#### Scenario: Reset on the day before
+- **WHEN** a weekly window resets on Monday at 23:00 UTC, Tuesday's first reading is 15% without a reset time, and the second is 15% with the new reset time
+- **THEN** Tuesday has 0 points
 
 ### Requirement: Readings that count
 Only readings with a used share SHALL count. A reading whose request starts and ends on different UTC days SHALL only update the highest share of its window and SHALL count for neither day. A day with fewer than two readings that count SHALL be unknown.

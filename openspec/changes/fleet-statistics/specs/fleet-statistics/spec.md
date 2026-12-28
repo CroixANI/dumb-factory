@@ -87,7 +87,7 @@ The page SHALL split delivery time into coding, review, fix, conflict repair, li
 - **THEN** the task has 75 minutes after Ready and 20 minutes of fix, and the last wait has 5 minutes of CI and 60 minutes of merge
 
 ### Requirement: Wait after Ready
-A wait after Ready SHALL start when a run records that the factory made the pull request Ready, or when the run waits again after a repair that left it Ready. It SHALL end with a repair, closure or merge, and SHALL continue through a restart. A pull request that is found Ready after a restart SHALL NOT confirm a start. Without a confirmed start the time SHALL stay in other, and the time after Ready SHALL be unknown and marked.
+A wait after Ready SHALL start when a run records that the factory made the pull request Ready, or when the run waits again after a repair that left it Ready. It SHALL end with a repair, closure or merge, or when the watcher sees the pull request in Draft, and SHALL continue through a restart. A pull request that is found Ready after a restart SHALL NOT confirm a start. Without a confirmed start the time SHALL stay in other, and the time after Ready SHALL be unknown and marked.
 
 #### Scenario: Repair without a second Ready
 - **WHEN** a pull request waits 10 minutes, a fix of 20 minutes leaves it Ready, and the merge follows 60 minutes later
@@ -104,6 +104,13 @@ A wait after Ready SHALL start when a run records that the factory made the pull
 #### Scenario: Another head merged
 - **WHEN** CI passed on one head and a later head is merged without an observed CI result
 - **THEN** the wait after Ready is known and its split is unknown
+
+### Requirement: Ready again after a return to Draft
+After a return to Draft, the time until a new confirmed start SHALL be in other, except agent work and limit pauses. If a person makes the pull request Ready after a return to Draft, this SHALL NOT confirm a start, and an earlier passed CI SHALL NOT be used for the split. If the factory makes it Ready again, this SHALL be a confirmed start.
+
+#### Scenario: Returned to Draft overnight
+- **WHEN** a run records Ready, CI passes, a person returns the pull request to Draft, the watcher sees it, and the next morning a person makes the same head Ready and it is merged
+- **THEN** the time after Ready and its split are unknown, and the time from the observed Draft to the merge is in other
 
 ### Requirement: Review rounds
 The page SHALL show the average number of logical review rounds per delivered task with a review, and the share of these tasks approved in the first round. A retry or resume of the same round SHALL NOT add a round. A recorded round SHALL count even if its reviewer never started. A task whose first round has no recorded verdict SHALL be left out of the share.
@@ -179,11 +186,11 @@ A comparison of tasks SHALL need at least 10 tasks with a known value in both pe
 - **THEN** no signal for test time appears
 
 ### Requirement: Tasks behind the figures
-The page SHALL list the five most expensive and the five slowest delivered tasks of the period. Each SHALL link to its pull request. If its record says that the dashboard lists the task, a second link SHALL open its task page in the repository dashboard.
+The page SHALL list the five most expensive and the five slowest delivered tasks of the period. Each SHALL link to its pull request. If its record says that the dashboard lists the task, a second link SHALL point to its task page in the repository dashboard that the hub serves. The second link is best effort: it may not open if the saved dashboard is missing or older than the task records. Only the link to the pull request is guaranteed.
 
 #### Scenario: Expensive task
 - **WHEN** the operator opens a task that the dashboard lists
-- **THEN** one link opens the task page through the hub and another opens the pull request
+- **THEN** one link points to the task page through the hub and another opens the pull request
 
 #### Scenario: Older task
 - **WHEN** a listed task is no longer in the dashboard's history
@@ -191,7 +198,7 @@ The page SHALL list the five most expensive and the five slowest delivered tasks
 
 #### Scenario: Saved dashboard is missing or older
 - **WHEN** the factory is stopped and its saved dashboard is missing or older than the task records
-- **THEN** the link to the pull request still works
+- **THEN** the link to the pull request still works, and the second link may not open
 
 ### Requirement: Local statistics only
 Statistics data, the link to the page and the number of signals SHALL appear only in the local output of the hub. Published data SHALL NOT contain them.

@@ -82,7 +82,8 @@ The writer uses the readings that it accepts for `limits.json` and that have a u
 
 - The first reading of a day only sets the starting share. It is never below the highest share already seen in the same window.
 - A later reading adds what exceeds the highest share of its window. A fall adds nothing.
-- A window is new when its reset time is more than one hour later than before. It counts from zero. A smaller shift or a missing reset time does not open a window.
+- A window is new when its reset time is more than one hour later than before. A smaller shift or a missing reset time does not open a window.
+- A new window counts from zero only if an earlier reading that counts for the same UTC day had the reset time of the window before. Only then is it certain that the reset happened on this day. Otherwise the first reading of the new window only sets the starting share and adds nothing.
 - `RecordLimits` receives the start of a request and runs after its end. If the two are on different UTC days, the day of the reading is unknown. It then only updates the highest share of its window. It adds no points and counts for neither day.
 
 Use before the first reading of a day and between the last reading and a reset stays unknown. A day with fewer than two readings is unknown.
@@ -103,8 +104,8 @@ Step durations can overlap and leave gaps, so their sum is not the delivery time
 | --- | --- |
 | Coding, review, fix, conflict repair | An agent works in this role. A repair of failed CI is a fix. |
 | Limit pause | A recorded pause of the task's provider |
-| After Ready | From a confirmed start until a repair starts, the pull request closes or it is merged. A restart does not end it. |
-| Other | Everything else, such as preparation, publication or time between two runs |
+| After Ready | From a confirmed start until a repair starts, the watcher sees the pull request in Draft, or the pull request closes or is merged. A restart does not end it. |
+| Other | Everything else, such as preparation, publication, time after a return to Draft or time between two runs |
 
 A wait after Ready has a confirmed start in two cases:
 
@@ -112,6 +113,8 @@ A wait after Ready has a confirmed start in two cases:
 - The run waits for the merge again after a repair that left the pull request Ready. Without a handoff of the slot, no second Ready is recorded here.
 
 A recovered run writes a Ready milestone at its own start. This is an observation of an open pull request, not a transition, and confirms no start. If an earlier run recorded the start of the wait, the wait continues through the restart. If a wait has no confirmed start, its time stays in Other, and the task's time after Ready is unknown and marked.
+
+The watcher reads the Draft state in every snapshot anyway. When it sees a Draft, the run records the end of the wait. The time in Draft and the time until a new confirmed start belong to Other, except agent work and limit pauses. If the factory makes the pull request Ready again, this is an ordinary confirmed start. If a person does it, the factory has no confirmed start. The task's time after Ready and its split are then unknown, and an earlier passed CI is not used.
 
 The last wait after Ready, the one that ends with the merge, is split into CI and merge at the first passed CI of the merged head. This needs the head in the merge evidence, which the snapshot of the pull request already contains. The split is known only when one run recorded both the confirmed start of this wait and that result. Otherwise it is unknown, also when the whole wait is known.
 
@@ -197,7 +200,7 @@ The thresholds are constants. They are starting values, and the maintainer revie
 6. Share of test time, and shares of changed lines in code, tests, documentation and other files, with their change.
 7. The five most expensive and the five slowest delivered tasks, with links.
 
-The last list leads from a number to its cause. Each row links to the pull request. If the record says that the dashboard lists the task, a second link opens its task page. The saved dashboard can be missing or older than `tasks.json`, so the pull request link never depends on it.
+The last list leads from a number to its cause. Each row links to the pull request. If the record says that the dashboard lists the task, a second link points to its task page in the dashboard that the hub serves. This link is best effort: it may not open if the saved dashboard is missing or older than `tasks.json`. Only the pull request link is guaranteed.
 
 ### Local only
 
