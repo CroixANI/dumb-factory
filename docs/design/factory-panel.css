@@ -3,7 +3,7 @@
   --line:#2E3238;--line-soft:#23262B;--line-faint:#1E2126;--line-strong:#5A606A;
   --text:#E8E9EB;--text-2:#C9CDD3;--muted:#9BA1AA;
   --info:#8FB0FF;--info-strong:#C3D3FF;--ok:#5FD39A;--warn:#F5B84A;--warn-text:#F5C96A;--bad:#FF8A80;
-  --warn-bg:#1C1710;--warn-line:#6B5A2A;--demo-bg:#101114;--demo-line:#3A3F47;
+  --band:#15171B;--tile:#1D2025;--gutter:#050607;--warn-bg:#1C1710;--warn-line:#6B5A2A;--demo-bg:#101114;--demo-line:#3A3F47;
   color-scheme:dark;
 }
 [data-theme="light"]{
@@ -11,7 +11,7 @@
   --line:#D4D6DA;--line-soft:#E4E5E8;--line-faint:#E4E5E8;--line-strong:#8A9099;
   --text:#16181C;--text-2:#4A4F57;--muted:#5F6670;
   --info:#2F5BD3;--info-strong:#1E3FA0;--ok:#1E7F4E;--warn:#A35F00;--warn-text:#8A4F00;--bad:#C4352B;
-  --warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;
+  --band:#FFFFFF;--tile:#F1F1EE;--gutter:#E6E6E2;--warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;
   color-scheme:light;
 }
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
@@ -19,7 +19,7 @@
   --line:#D4D6DA;--line-soft:#E4E5E8;--line-faint:#E4E5E8;--line-strong:#8A9099;
   --text:#16181C;--text-2:#4A4F57;--muted:#5F6670;
   --info:#2F5BD3;--info-strong:#1E3FA0;--ok:#1E7F4E;--warn:#A35F00;--warn-text:#8A4F00;--bad:#C4352B;
-  --warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;color-scheme:light}}
+  --band:#FFFFFF;--tile:#F1F1EE;--gutter:#E6E6E2;--warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;color-scheme:light}}
 :root{
   --font-sans:system-ui,-apple-system,"Segoe UI",sans-serif;
   --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;

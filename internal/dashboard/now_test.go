@@ -54,7 +54,10 @@ func TestAttentionNamesEveryWaitingSlot(t *testing.T) {
 		active := dashboardSection(t, page, "active")
 		requireAll(t, mode+" waiting slot", slotArticle(t, active, 1), ` data-state="waiting"`,
 			`<p class="slot-wait">Waiting for antigravity Claude/GPT · Quota exhausted · `+until+`</p>`)
-		requireAll(t, mode+" free slots", active, `<p class="slots-free"><span aria-hidden="true">○</span> Slots 3, 4 free</p>`)
+		for _, slot := range []int{3, 4} {
+			requireAll(t, mode+" free slots", slotArticle(t, active, slot), fmt.Sprintf(`<span class="label">Slot %d</span>`, slot),
+				`<span class="chip is-free"><span aria-hidden="true">○</span>free</span>`, "Free. Picks up the next labeled issue.")
+		}
 		if strings.Contains(page, `data-deadline="`) != (mode == "live") {
 			t.Errorf("%s: only the live view may count down", mode)
 		}
@@ -91,7 +94,7 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 			`<span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">30m0s</span></span>`)
 		merge := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting row", merge, `data-task-link="row:waiting:cycle-archive-w"`,
-			`<p class="row-pr"><a class="mono" href="`+fullWaitingPR+`">PR #43</a></p>`, `data-since="2026-12-18T09:07:00Z">23m0s</span>`)
+			`<span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="`+fullWaitingPR+`">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting">`, `data-since="2026-12-18T09:07:00Z">23m0s</span>`)
 		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<dt>Issue</dt><dd><a href="https://github.com/o/r/issues/7">`, `<dt>Slot</dt><dd>1</dd>`)
 		if strings.Contains(taskPage(t, page, "cycle-archive-w"), "<dt>Slot</dt>") {
 			t.Errorf("%s: a waiting PR occupies no slot", mode)
@@ -105,11 +108,13 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 		}
 	}
 	css := pageAsset(t, "dashboard.css")
-	requireAll(t, "dashboard.css", css, ".slots-free,.row-task,.row-elapsed,.row-pr{display:none}")
+	requireAll(t, "dashboard.css", css, ".row-task,.row-elapsed,.row-pr,.limit-short{display:none}")
 	narrow := between(t, css, "@media (max-width:700px){\n[data-page=\"now\"]", "\n}\n")
 	requireAll(t, "narrow rules", narrow,
-		`[data-page="now"] :is(.slot.is-free,.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}`,
-		".row-task{display:inline;", ".row-elapsed{display:inline;", ".row-pr{display:block;", ".slots-free{display:block;")
+		`[data-page="now"] :is(.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}`,
+		".row-task{display:inline;", ".row-elapsed{display:inline;", ".row-pr{display:inline;",
+		".row-pr>a{display:inline-flex;gap:var(--s-1);align-items:center;min-height:var(--target);margin:-12px 0}",
+		`[data-page="now"] .slot:not(.is-free)>.slot-head>.label{position:absolute;`)
 }
 
 func TestSlotRowLinksItsPullRequest(t *testing.T) {
@@ -122,7 +127,7 @@ func TestSlotRowLinksItsPullRequest(t *testing.T) {
 		for mode, page := range slotPages(t, 3, snap) {
 			active := dashboardSection(t, page, "active")
 			requireAll(t, mode+" slot with a PR", slotArticle(t, active, 1),
-				"</span></span></div>\n"+`<p class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="`+url+`">`+label+`</a></p>`,
+				`data-task-link="row:slot:1:cycle-7">#7</a><span class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="`+url+`">`+label+` <span aria-hidden="true">↗</span></a></span><span class="chip is-running">`,
 				`<dt>PR</dt><dd data-key="slot-pr:1:cycle-7"><a href="`+url+`">`+url+`</a></dd>`)
 			for _, slot := range []int{2, 3} {
 				if card := slotArticle(t, active, slot); strings.Contains(card, "row-pr") {
@@ -202,15 +207,43 @@ func focusTargets(t *testing.T, section string) map[string]string {
 	}
 }
 
-func TestFreeSlotLine(t *testing.T) {
-	for want, cards := range map[string][]slotView{
-		"":           {{Slot: 1, State: "running"}},
-		"Slot 2":     {{Slot: 1, State: "waiting"}, {Slot: 2, State: slotFree}},
-		"Slots 1, 2": {{Slot: 1, State: slotFree}, {Slot: 2, State: slotFree}},
-	} {
-		if got := freeSlots(cards); got != want {
-			t.Errorf("freeSlots = %q, want %q", got, want)
-		}
+func TestNowSectionsAreBorderedSurfaces(t *testing.T) {
+	css := pageAsset(t, "dashboard.css")
+	requireAll(t, "dashboard.css", css,
+		`[data-page="now"]{gap:var(--s-3)}`,
+		`[data-page="now"]>section{border:1px solid var(--line);background:var(--band);padding:var(--s-6) 20px}`,
+		`[data-page="now"]>:is(#waiting,#limits){background:var(--bg)}`,
+		"#attention{border:1px solid var(--warn);background:var(--warn-bg);padding:14px 20px}",
+		`[data-page="now"] .slot{border:0;background:var(--tile)}`,
+		`[data-page="now"] .slot.is-waiting{background:var(--warn-bg)}`,
+		`[data-page="now"] .slot.waiting-pr{background:var(--tile)}`,
+		`[data-page="now"] .slot.is-free{border:1px dashed var(--line-soft);background:transparent;color:var(--muted)}`,
+		`[data-page="now"] .slot-msg{border-top:0;padding-top:0}`,
+		`[data-page="now"] .limits{gap:var(--s-3);border:0}`,
+		`[data-page="now"] .limit:not(.limit-paused){background:var(--tile)}`,
+		`[data-page="now"] .stats{gap:var(--s-4);border:0}`,
+		`[data-page="now"] .stat{border:0;padding:0}`,
+	)
+	narrow := between(t, css, "@media (max-width:700px){\n[data-page=\"now\"]", "\n}\n")
+	requireAll(t, "narrow rules", narrow,
+		"background:var(--gutter)}",
+		`[data-page="now"]>section{padding:var(--s-4) 14px}`,
+		"#attention{padding:14px}",
+		`[data-page="now"] .slots{display:flex;flex-direction:column;gap:var(--s-2)}`,
+		`[data-page="now"] .limits{gap:var(--s-2)}`,
+		`[data-page="now"] .limit>:is(.limit-note,.limit-foot){display:none}`,
+		".limit-short{display:block;",
+		".limit-short-ahead{color:var(--warn-text)}",
+	)
+	if strings.Count(css, "var(--gutter)") != 1 {
+		t.Error("only the narrow Now page sits on the gutter")
+	}
+	panelCSS := pageAsset(t, "factory-panel.css")
+	requireAll(t, "factory-panel.css", panelCSS,
+		"--band:#15171B;--tile:#1D2025;--gutter:#050607;",
+		"--band:#FFFFFF;--tile:#F1F1EE;--gutter:#E6E6E2;")
+	if n := strings.Count(panelCSS, "--band:#FFFFFF;--tile:#F1F1EE;--gutter:#E6E6E2;"); n != 2 {
+		t.Errorf("light surfaces are defined %d times, want the forced and the system theme", n)
 	}
 }
 
