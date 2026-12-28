@@ -129,6 +129,9 @@ func DecideResume(in ResumeInput) (ResumeDecision, error) {
 			return ResumeDecision{}, err
 		}
 	}
+	if d.Action == ResumeActionFix && suggestionOnlyRequest(d.Review) {
+		return ResumeDecision{}, resumeRefuse(ResumeRefusedHandoff, string(suggestionOnlyVerdict))
+	}
 	d.Handoff = proof
 	return d, nil
 }

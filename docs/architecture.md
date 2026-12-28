@@ -199,7 +199,7 @@ The runner sends sanitized activity and any reported turns, tokens and cost to d
 1. Verify and record the Draft PR head before review.
 2. Run the reviewer against that head.
 3. Recheck the head before posting the round comment.
-4. On `request_changes` with rounds left, run the coder on the same branch. Push the verified fix. Check the new head before the next round.
+4. On `request_changes` with only suggestion comments, stop and hand the Draft to a person. Otherwise, with rounds left, run the coder on the same branch. Push the verified fix. Check the new head before the next round.
 5. On `approve`, rerun the conflict gate. Review the new head in the same round if a repair changes it. Verify the approved Draft before marking it Ready.
 
 After a fix or repair push, the host allows bounded readback retries for a stale snapshot of the previous head. A different head stops that path. If the Ready call errors, one fresh read can confirm the expected head is Ready and still eligible. An equivalent transition by another actor in that window can look the same. If Ready remains unproven, the worker stops review and can escalate only on the eligible Draft.
