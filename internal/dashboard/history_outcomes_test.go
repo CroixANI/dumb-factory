@@ -43,8 +43,8 @@ func TestDistributionsStandAboveBothHistoryTabs(t *testing.T) {
 		history := dashboardPage(t, page, "history")
 		above := between(t, history, `<div class="distributions">`, `role="tablist"`)
 		requireAll(t, mode+" distributions", above,
-			`<div class="distribution" id="task-counts" data-total="5"><div class="distribution-head"><span class="label">Task outcomes</span><span class="stat-sub">One entry per task. Retries add physical runs, not tasks.</span></div>`,
-			`<div class="distribution" id="release-distribution" data-total="4"><div class="distribution-head"><span class="label">Release outcomes</span><span class="stat-sub">One entry per version. Retries add attempts, not releases.</span></div><p class="distribution-total"><strong>4</strong> releases</p>`,
+			`<div class="distribution" id="task-counts" data-total="5"><div class="distribution-head"><h2 class="label">Task outcomes</h2><span class="stat-sub">One entry per task. Retries add physical runs, not tasks.</span></div>`,
+			`<div class="distribution" id="release-distribution" data-total="4"><div class="distribution-head"><h2 class="label">Release outcomes</h2><span class="stat-sub">One entry per version. Retries add attempts, not releases.</span></div><p class="distribution-total sr-only"><strong>4</strong> releases</p>`,
 		)
 		if n := strings.Count(above, `<div class="runbar" aria-hidden="true">`); n != 2 {
 			t.Errorf("%s: distribution bars = %d, want 2", mode, n)
@@ -303,13 +303,13 @@ func TestHistoryColumnsStageAndProviders(t *testing.T) {
 }
 
 func TestHistoryRowsBecomeListRowsOnPhones(t *testing.T) {
-	_, narrow, ok := strings.Cut(pageAsset(t, "factory-panel.css"), "@media (max-width:700px){.history-head{display:flex}")
+	_, narrow, ok := strings.Cut(pageAsset(t, "factory-panel.css"), "@media (max-width:700px){.history-head{display:none}")
 	narrow, _, closed := strings.Cut(narrow, "\n")
 	if !ok || !closed {
 		t.Fatal("factory-panel.css lacks the narrow history rules")
 	}
 	requireAll(t, "narrow history", narrow,
-		".history-head-open{display:none}", ".history-cell{grid-area:1/1/2/-1}", ".history-status{grid-area:1/2;justify-self:end",
+		".history-cell{grid-area:1/1/2/-1}", ".history-status{grid-area:1/2;justify-self:end",
 		".history-number{min-width:var(--target);min-height:24px;", ".history-facts{display:block;grid-area:2/1/3/-1;font:12px/1.5 var(--font-mono);color:var(--muted)}", `.history-facts>*+*::before{content:"\a0· "}`,
 		".history-facts>.history-absent{display:none}", ".fact-label{display:inline}", ".history>.task{grid-template-columns:minmax(0,1fr) auto;", "padding:var(--s-3) 0}")
 }

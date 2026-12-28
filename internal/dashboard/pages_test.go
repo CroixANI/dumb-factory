@@ -247,14 +247,14 @@ func TestHistoryPagination(t *testing.T) {
 }
 
 func TestHistoryLinksTakeTheirOwnSpaceOnNarrowScreens(t *testing.T) {
-	narrow := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:700px){\n.history-sort", "\n}\n")
-	requireAll(t, "narrow history rules", narrow,
-		"{min-height:var(--target);min-width:var(--target)}")
 	requireAll(t, "phone history links", pageAsset(t, "factory-panel.css"),
 		".history-name{display:inline-flex;flex-direction:column;align-items:flex-start;max-width:100%;min-height:var(--target)}",
 		".history-pr>a{white-space:nowrap;padding:8px 4px 22px;margin:0 -4px}")
-	if regexp.MustCompile(`margin[a-z-]*:[^;}]*-\d`).MatchString(narrow) {
-		t.Errorf("a negative margin lets one link cover another: %s", narrow)
+	negative := regexp.MustCompile(`margin[a-z-]*:[^;}]*-\d`)
+	for _, rule := range regexp.MustCompile(`[^{}]*\{[^{}]*\}`).FindAllString(pageAsset(t, "dashboard.css"), -1) {
+		if strings.Contains(rule, ".history") && negative.MatchString(rule) {
+			t.Errorf("a negative margin lets one link cover another: %s", rule)
+		}
 	}
 }
 

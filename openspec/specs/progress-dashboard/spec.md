@@ -222,7 +222,7 @@ Factory Panel SHALL label every status with a word and a glyph so that colour is
 - **THEN** the page has no horizontal scrollbar and every block remains usable
 
 ### Requirement: History and usage controls
-Both views SHALL offer a task history status filter with the choices All, Succeeded, Failed and Other, applied to the task outcome, with All selected by default. Other SHALL list every finished task that is neither succeeded nor failed, such as escalated, interrupted and unknown ones. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction.
+Both views SHALL offer a task history status filter with the choices All, Succeeded, Failed and Other, applied to the task outcome, with All selected by default. Other SHALL list every finished task that is neither succeeded nor failed, such as escalated, interrupted and unknown ones. History SHALL list finished tasks by latest effective update, newest first, and let the user sort them by start time in either direction. Screens up to 700 CSS pixels wide SHALL have no sort control and SHALL still apply the order from the address. The name of the current order SHALL be available to assistive technology only.
 
 #### Scenario: Filter history
 - **WHEN** the user selects Failed in a history with succeeded, failed and escalated tasks
@@ -233,7 +233,7 @@ Both views SHALL offer a task history status filter with the choices All, Succee
 - **THEN** only the escalated and interrupted tasks are listed
 
 #### Scenario: Sort history
-- **WHEN** the user activates the Started column
+- **WHEN** the user activates the Started column on a screen wider than 700 CSS pixels
 - **THEN** tasks are ordered by start time and a second activation reverses the order
 
 #### Scenario: Group usage
@@ -396,7 +396,7 @@ Now SHALL summarize the current UTC day at snapshot time with runs by outcome, c
 - **THEN** the summary shows no runs and states that cost, tokens and duration have no data
 
 ### Requirement: History tabs
-History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by default. The task and release outcome distributions SHALL stay visible above both tabs. Open tasks SHALL appear above the finished tasks in the Tasks tab, and the tab SHALL leave that section out when there are none. The Release outcomes tab SHALL keep the stale or unavailable notices, the versions and the unassigned attempts, without count tiles or source coverage beyond the line about partly read attempts. It SHALL caption the cards with the number of releases published in the last 7 days when that number is exact, and SHALL say when it does not show all versions.
+History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by default. The task and release outcome distributions SHALL stay visible above both tabs. The History title and the tabs SHALL share one row below the distributions, and the tabs SHALL wrap under the title when both do not fit. Open tasks SHALL appear above the finished tasks in the Tasks tab, and the tab SHALL leave that section out when there are none. The Release outcomes tab SHALL keep the stale or unavailable notices, the versions and the unassigned attempts, without count tiles or source coverage beyond the line about partly read attempts. It SHALL caption the cards with the number of releases published in the last 7 days when that number is exact, and SHALL say when it does not show all versions.
 
 #### Scenario: Open release outcomes
 - **WHEN** the user selects Release outcomes
@@ -407,7 +407,7 @@ History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by
 - **THEN** both appear above the finished tasks and are not affected by the status filter
 
 ### Requirement: History outcome distributions
-The distributions SHALL be bordered cards with a heading, its explanation, a bar and a legend, and SHALL list every outcome with its exact count, including zeros. Narrow screens of 360 CSS pixels and wider SHALL keep the explanation. A task SHALL count once regardless of retries, and a release SHALL count once regardless of publication attempts. Task counts SHALL include waiting and running tasks. Unresolved releases SHALL be counted separately when present.
+The distributions SHALL be bordered cards with a heading, its explanation, a bar and a legend, and SHALL list every outcome with its exact count, including zeros. The total line of a card SHALL be available to assistive technology only. Narrow screens of 360 CSS pixels and wider SHALL keep the explanation. A task SHALL count once regardless of retries, and a release SHALL count once regardless of publication attempts. Task counts SHALL include waiting and running tasks. Unresolved releases SHALL be counted separately when present.
 
 #### Scenario: Retries do not add entries
 - **WHEN** a task failed twice before it succeeded and a release was published on its second attempt
