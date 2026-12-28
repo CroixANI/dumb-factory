@@ -2,11 +2,6 @@
 
 package hostcmd
 
-import (
-	"os"
-	"os/exec"
-)
+import "os"
 
 func processStopCause(stopErr error, _ *os.ProcessState) error { return stopErr }
-
-func isolateProcessGroup(*exec.Cmd) {}

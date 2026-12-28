@@ -136,7 +136,7 @@ sequenceDiagram
 
 For the two MCP request sequences and the conditions for accepting a submission, see the [MCP review attempt lifecycle](operations.md#mcp-review-attempt-lifecycle).
 
-By default the slot stays occupied through merge monitoring. A positive `max_open_issue_prs` enables [bounded Ready handoff](#parallel-slots--claim-tracking) in continuous mode. A handoff or a failure can end the worker earlier. On `SIGINT` or `SIGTERM`, the scheduler cancels work and drains the mailbox and workers. The root then stops the live dashboard, drains telemetry, cleans up the runtime directory and releases repository ownership. The lock stays held if the telemetry writer is still draining. See [shutdown tests](../shutdown_lock_test.go).
+By default the slot stays occupied through merge monitoring. A positive `max_open_issue_prs` enables [bounded Ready handoff](#parallel-slots--claim-tracking) in continuous mode. A handoff or a failure can end the worker earlier. On `SIGINT` or `SIGTERM`, the scheduler cancels work and drains the mailbox and workers. Agents and host commands such as Git and `gh` run in their own process group, or in a new console process group with a job object on Windows, so Ctrl+C in the terminal reaches only the factory. Cancellation or a timeout ends the whole group or job. A descendant that leaves its group on Linux or macOS is not stopped. The root then stops the live dashboard, drains telemetry, cleans up the runtime directory and releases repository ownership. The lock stays held if the telemetry writer is still draining. See [shutdown tests](../shutdown_lock_test.go).
 
 ## Automated PR Review
 

@@ -15,6 +15,7 @@ import (
 
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/hostcmd"
 	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner/acp"
 	"dumb-factory/internal/store"
@@ -98,7 +99,7 @@ func acpGitOutput(ctx context.Context, dir string, args ...string) (string, erro
 	cmd.WaitDelay = 2 * time.Second
 	var b reviewEvidence
 	cmd.Stdout = &b
-	if err := cmd.Run(); err != nil {
+	if err := hostcmd.NewProcessTree(cmd).Run(); err != nil {
 		return "", fmt.Errorf("read pinned ACP Git output: %w", err)
 	}
 	return b.String(), nil

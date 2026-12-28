@@ -12,21 +12,23 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 const reviewApproveJSON = `{"type":"result","subtype":"success","is_error":false,"structured_output":{"verdict":"approve","summary":"ok","comments":[]}}`
 
-func harnessCommandWithShortWait(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
-	cmd := harnessCommand(ctx, inv, prompt, workDir)
-	cmd.WaitDelay = 200 * time.Millisecond
-	return cmd
+func harnessCommandWithShortWait(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *hostcmd.ProcessTree {
+	tree := harnessCommand(ctx, inv, prompt, workDir)
+	tree.Command().WaitDelay = 200 * time.Millisecond
+	return tree
 }
 
 func successfulCancelCommand(goFile string) harnessCommandFactory {
-	return func(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *exec.Cmd {
-		cmd := harnessCommandWithShortWait(ctx, inv, prompt, workDir)
-		cmd.Cancel = func() error { return os.WriteFile(goFile, nil, 0o600) }
-		return cmd
+	return func(ctx context.Context, inv *harnessInvocation, prompt, workDir string) *hostcmd.ProcessTree {
+		tree := harnessCommandWithShortWait(ctx, inv, prompt, workDir)
+		tree.Command().Cancel = func() error { return os.WriteFile(goFile, nil, 0o600) }
+		return tree
 	}
 }
 

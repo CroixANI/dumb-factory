@@ -15,36 +15,45 @@ var (
 	terminateJobObject       = kernel32.NewProc("TerminateJobObject")
 )
 
-func startProcessTree(cmd *exec.Cmd) (kill func(), err error) {
-	job, _, callErr := createJobObject.Call(0, 0)
-	if job == 0 {
-		return nil, fmt.Errorf("create job object: %w", callErr)
+func isolateProcessGroup(cmd *exec.Cmd) {
+	if cmd.SysProcAttr == nil {
+		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
-	closeJob := func() { _ = syscall.CloseHandle(syscall.Handle(job)) }
-	if err := cmd.Start(); err != nil {
-		closeJob()
-		return nil, err
-	}
-	if err := assignToJob(job, cmd.Process.Pid); err != nil {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		closeJob()
-		return nil, err
-	}
-	return func() {
-		_, _, _ = terminateJobObject.Call(job, 1)
-		closeJob()
-	}, nil
+	cmd.SysProcAttr.CreationFlags |= syscall.CREATE_NEW_PROCESS_GROUP
 }
 
-func assignToJob(job uintptr, pid int) error {
+type processJob struct{ handle uintptr }
+
+func newProcessJob() (processJob, error) {
+	job, _, callErr := createJobObject.Call(0, 0)
+	if job == 0 {
+		return processJob{}, fmt.Errorf("create job object: %w", callErr)
+	}
+	return processJob{handle: job}, nil
+}
+
+func (j processJob) assign(pid int) error {
 	process, err := syscall.OpenProcess(processSetQuota|syscall.PROCESS_TERMINATE, false, uint32(pid))
 	if err != nil {
 		return fmt.Errorf("open process for job object: %w", err)
 	}
 	defer func() { _ = syscall.CloseHandle(process) }()
-	if ok, _, callErr := assignProcessToJobObject.Call(job, uintptr(process)); ok == 0 {
+	if ok, _, callErr := assignProcessToJobObject.Call(j.handle, uintptr(process)); ok == 0 {
 		return fmt.Errorf("assign process to job object: %w", callErr)
 	}
 	return nil
+}
+
+func (j processJob) close() {
+	if j.handle != 0 {
+		_ = syscall.CloseHandle(syscall.Handle(j.handle))
+	}
+}
+
+func (t *ProcessTree) terminate() error {
+	err := t.cmd.Process.Kill()
+	if t.job.handle != 0 {
+		_, _, _ = terminateJobObject.Call(t.job.handle, 1)
+	}
+	return err
 }

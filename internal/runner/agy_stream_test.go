@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"testing/iotest"
+
+	"dumb-factory/internal/hostcmd"
 )
 
 func TestLargeAgyReview(t *testing.T) {
@@ -92,7 +94,7 @@ func TestAgyHeadlessArgvBoundary(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmd := harnessCommand(context.Background(), inv, input, ".")
+			cmd := harnessCommand(context.Background(), inv, input, ".").Command()
 			if size <= limit {
 				if cmd.Stdin != nil || !hasFlag(cmd.Args, "-p="+prompt) || hasFlag(cmd.Args, "--input-format") {
 					t.Fatal("expected entire prompt in argv")
@@ -126,10 +128,10 @@ func TestAgyHeadlessFailureBaseline(t *testing.T) {
 
 	r.Binary = writeFakeBinary(t, dir, "stdin", "drain")
 	readErr := errors.New("fixture stdin read failed")
-	r.execution.command = func(ctx context.Context, inv *harnessInvocation, input, dir string) *exec.Cmd {
-		cmd := harnessCommand(ctx, inv, input, dir)
-		cmd.Stdin = iotest.ErrReader(readErr)
-		return cmd
+	r.execution.command = func(ctx context.Context, inv *harnessInvocation, input, dir string) *hostcmd.ProcessTree {
+		tree := harnessCommand(ctx, inv, input, dir)
+		tree.Command().Stdin = iotest.ErrReader(readErr)
+		return tree
 	}
 	_, err = r.Review(context.Background(), prompt, dir)
 	if !errors.Is(err, readErr) || errors.As(err, &notStarted) {
