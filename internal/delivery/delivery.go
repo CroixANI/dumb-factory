@@ -109,7 +109,7 @@ func New(opts Options) *Delivery {
 	if cfg.Coder.EffectiveTransport() == "acp" {
 		worker.coderACP = acp.NativeCommand
 	}
-	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Slots, opts.Worktrees, logger, gate)
+	repair := newPublishedRepair(cfg, owner, repo, opts.RepoRoot, opts.LogDir, opts.Slots, opts.Worktrees, logger, gate, opts.ReviewRecords)
 	repair.tele = opts.Telemetry
 	if worker.repairReady == nil {
 		client := github.NewClient(nil)

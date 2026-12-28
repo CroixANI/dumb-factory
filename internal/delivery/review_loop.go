@@ -87,6 +87,7 @@ type reviewLoop struct {
 	sleep         func(ctx context.Context, d time.Duration) error
 
 	checkpoint *reviewCheckpoint
+	records    *store.ReviewRecords
 
 	escalation  escalationReason
 	writeFailed bool
@@ -186,7 +187,7 @@ func (l *reviewLoop) rounds(ctx context.Context) reviewOutcome {
 		if res.Verdict == runner.VerdictApprove {
 			repaired, outcome, ok := l.gateConflicts(ctx, rlog, round, maxRounds)
 			if !ok {
-				if outcome == reviewCanceled && shutdown.SchedulingStopped(ctx) && ctx.Err() == nil {
+				if outcome == reviewCanceled && !repaired && drained(ctx) {
 					rlog.Info("approval saved during shutdown; the Draft PR stays unpromoted; run resume --pr to continue")
 				}
 				return outcome
@@ -251,6 +252,10 @@ func (l *reviewLoop) gateConflicts(ctx context.Context, logger *slog.Logger, rou
 	case gateClean:
 		return false, 0, true
 	case gateRepaired:
+		if drained(ctx) {
+			logger.Info("conflict repair pushed during shutdown; run resume --pr to start the next review")
+			return true, reviewCanceled, false
+		}
 		return true, 0, true
 	case gateCanceled:
 		return false, reviewCanceled, false

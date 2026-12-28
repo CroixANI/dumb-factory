@@ -483,6 +483,7 @@ func (w *issueWorker) newReviewLoop(issue *github.Issue, workflowPrompt, dir, br
 		coderProvider: w.cfg.Coder.ResolvedCoder().Provider,
 		snapshot:      github.FetchPRSnapshot,
 		retryDelay:    w.poll,
+		records:       w.records,
 	}
 	if w.gate != nil && !w.gate.once {
 		loop.waitProvider = w.gate.waitAvailable

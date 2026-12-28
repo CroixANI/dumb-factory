@@ -203,6 +203,10 @@ func (r *conflictRepairer) ensureClean(ctx context.Context, beforeRepair func(ct
 		if res := r.verifyPublishedHead(ctx, r.remoteHead(mc)); res != gateClean {
 			return res
 		}
+		if err := shutdown.Admit(ctx); err != nil {
+			logger.Info("conflict repair not started: stopped by shutdown", "repairs", r.repairs)
+			return gateCanceled
+		}
 		if beforeRepair != nil && r.verifiedRepairHead == "" {
 			reason := beforeRepair(ctx)
 			if ctx.Err() != nil {

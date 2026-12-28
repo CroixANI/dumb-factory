@@ -9,6 +9,7 @@ import (
 
 	"dumb-factory/internal/delivery"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/shutdown"
 )
 
 func (m *Reconciler) archive(ctx context.Context, logger *slog.Logger, ms github.MilestoneInfo, pr github.ArchivePR, changes []string, resume delivery.ArchiveResumeFunc) (*delivery.ArchiveTrace, delivery.PROutcome, error) {
@@ -34,6 +35,10 @@ func (m *Reconciler) archiveRun(ctx context.Context, tr *delivery.ArchiveTrace, 
 		logger.Info("lifecycle: archive PR ready", "pr_url", pr.URL)
 	}
 	tr.Published(pr)
+	if shutdown.SchedulingStopped(ctx) && ctx.Err() == nil {
+		logger.Info("lifecycle: archive PR open during shutdown; skipping the merge wait; the next start monitors it", "pr_url", pr.URL)
+		return delivery.PRCanceled, nil
+	}
 	endWait := tr.WaitMerge()
 	outcome := m.ops.waitForMerge(ctx, pr)
 	endWait(outcome)

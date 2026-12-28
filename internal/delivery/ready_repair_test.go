@@ -29,7 +29,7 @@ func newReadyRepairFixture(t *testing.T) *readyRepairFixture {
 	t.Helper()
 	f := newResumeStepFixture(t)
 	useResumePushTransport(t, f)
-	w := newPublishedRepair(f.step.Config, "o", "r", f.clone, t.TempDir(), 2, f.wm, discardLogger(), nil)
+	w := newPublishedRepair(f.step.Config, "o", "r", f.clone, t.TempDir(), 2, f.wm, discardLogger(), nil, nil)
 	w.issue = func(context.Context, int) (*github.Issue, error) { return f.in.Issue, nil }
 	s := snap("MERGEABLE", "OPEN", f.head)
 	s.Number, s.URL, s.HeadRefName = 116, rsPR, rsBranch
