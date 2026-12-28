@@ -1,8 +1,7 @@
 {{define "history-page"}}<section class="page blocks" id="page-history" data-page="history" aria-labelledby="history-title" hidden>
-<h2 class="page-title" id="history-title" tabindex="-1">History</h2>
 <div class="distributions">
 {{template "distribution" .Outcomes}}{{template "distribution" .Releases.Distribution}}</div>
-<div class="seg" role="tablist" aria-label="History view"><button class="btn" type="button" role="tab" id="history-tab-tasks" data-history-tab="tasks" aria-controls="history-panel-tasks" aria-selected="true" tabindex="0">Tasks</button><button class="btn" type="button" role="tab" id="history-tab-releases" data-history-tab="releases" aria-controls="history-panel-releases" aria-selected="false" tabindex="-1">Release outcomes</button></div>
+<div class="section-head"><h2 class="page-title" id="history-title" tabindex="-1">History</h2><div class="seg" role="tablist" aria-label="History view"><button class="btn" type="button" role="tab" id="history-tab-tasks" data-history-tab="tasks" aria-controls="history-panel-tasks" aria-selected="true" tabindex="0">Tasks</button><button class="btn" type="button" role="tab" id="history-tab-releases" data-history-tab="releases" aria-controls="history-panel-releases" aria-selected="false" tabindex="-1">Release outcomes</button></div></div>
 <div class="blocks" role="tabpanel" id="history-panel-tasks" data-history-panel="tasks" aria-labelledby="history-tab-tasks">
 {{template "open-tasks" .}}
 {{template "history" .}}
@@ -11,9 +10,9 @@
 {{template "releases" .}}
 </div>
 </section>{{end}}
-{{define "distribution"}}<div class="distribution" id="{{.ID}}"{{if not .Unavailable}} data-total="{{.Total}}"{{end}}><div class="distribution-head"><span class="label">{{.Label}}</span><span class="stat-sub">{{.Note}}</span></div>
+{{define "distribution"}}<div class="distribution" id="{{.ID}}"{{if not .Unavailable}} data-total="{{.Total}}"{{end}}><div class="distribution-head"><h2 class="label">{{.Label}}</h2><span class="stat-sub">{{.Note}}</span></div>
 {{- if .Unavailable}}<p class="empty">Release data unavailable. Counts stay unknown rather than zero.</p>
-{{- else}}<p class="distribution-total"{{if .TotalID}} id="{{.TotalID}}" data-finished="{{.Finished}}" data-open="{{.Open}}"{{end}}><strong>{{.Total}}</strong> {{.Unit}}{{range .Details}} · {{.Count}} {{.Word}}{{end}}</p>
+{{- else}}<p class="distribution-total sr-only"{{if .TotalID}} id="{{.TotalID}}" data-finished="{{.Finished}}" data-open="{{.Open}}"{{end}}><strong>{{.Total}}</strong> {{.Unit}}{{range .Details}} · {{.Count}} {{.Word}}{{end}}</p>
 {{- if .Stale}}<p class="cov partial distribution-stale"><span aria-hidden="true">⚠</span> Stale data, last read completely at {{template "time" .CompleteAt}}.</p>{{end}}
 {{- if .Total}}<div class="runbar" aria-hidden="true">{{range .Outcomes}}{{if .Count}}<span class="is-{{.Class}} share-{{.Share}}"></span>{{end}}{{end}}</div><div class="legend">{{range .Outcomes}}<span data-outcome="{{.Outcome}}"{{if not .NoData}} data-count="{{.Count}}"{{end}}><span class="is-{{.Class}}" aria-hidden="true">{{.Glyph}}</span>{{.Count}} {{.Word}}{{if .NoData}} {{template "no-data-yet"}}{{end}}</span>{{end}}</div>
 {{- else}}<p class="empty">{{.Empty}}</p>{{end}}
@@ -33,10 +32,10 @@
 {{end}}</div>
 {{end}}</section>{{end}}{{end}}
 {{define "history"}}<section id="history">
-<h3>Finished tasks</h3>
+<h3 class="sr-only">Finished tasks</h3>
 {{if .Tasks.History}}<div class="history-tools">
 <div class="seg" role="group" aria-label="Filter by status">{{range .Tasks.Filters}}<button class="btn" type="button" id="history-filter-{{.Key}}" data-filter="{{.Key}}" aria-pressed="{{.Pressed}}">{{.Label}}</button>{{end}}</div>
-<span class="cov" id="history-order" role="status" data-order-none="Latest update first" data-order-desc="Start time, newest first" data-order-asc="Start time, oldest first">Latest update first</span>
+<span class="sr-only" id="history-order" role="status" data-order-none="Latest update first" data-order-desc="Start time, newest first" data-order-asc="Start time, oldest first">Latest update first</span>
 </div>
 <p class="muted">Latest {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks, {{.Tasks.PageSize}} per page. Full history stays on disk.</p>
 <div class="history" id="history-list" data-page-size="{{.Tasks.PageSize}}">
@@ -48,7 +47,7 @@
 {{else}}<p class="muted">Latest {{len .Tasks.History}} of {{.Tasks.Finished}} finished tasks, {{.Tasks.PageSize}} per page. Full history stays on disk.</p>
 <p class="empty">No finished tasks.</p>
 {{end}}</section>{{end}}
-{{define "history-head"}}<div class="history-head{{if not .}} history-head-open{{end}}"><span class="label">Task</span><span class="label">Stage</span><span class="label">Status</span><span class="label">Provider</span><span class="label">PR</span>{{if .}}<span class="label history-sort-cell"><button class="btn-link history-sort" type="button" id="history-sort" data-sort="started" data-dir="" aria-describedby="history-order">Started<span class="sort-arrow" aria-hidden="true"></span></button></span>{{else}}<span class="label">Started</span>{{end}}<span class="label num">Duration</span><span class="label num">Cost</span></div>{{end}}
+{{define "history-head"}}<div class="history-head"><span class="label">Task</span><span class="label">Stage</span><span class="label">Status</span><span class="label">Provider</span><span class="label">PR</span>{{if .}}<span class="label history-sort-cell"><button class="btn-link history-sort" type="button" id="history-sort" data-sort="started" data-dir="" aria-describedby="history-order">Started<span class="sort-arrow" aria-hidden="true"></span></button></span>{{else}}<span class="label">Started</span>{{end}}<span class="label num">Duration</span><span class="label num">Cost</span></div>{{end}}
 {{define "task"}}<div class="task" data-key="{{.Key}}" data-cycle="{{.CycleID}}">
 {{template "task-row" .}}
 </div>{{end}}

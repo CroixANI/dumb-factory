@@ -42,13 +42,14 @@ Task pages stay as they are and open from any section.
 
 ## History
 
-- Two distribution bars at the top, above the tabs, visible on both tabs:
+- The `History` title and the tabs share one row below the distribution bars. There is no visible `Finished tasks` heading and no `Latest update first` label.
+- Two distribution bars at the top, above the tabs, visible on both tabs. They have no visible total line:
   - Task outcomes: one entry per task, so retries add runs, not tasks. Legend: succeeded, failed, escalated, interrupted, waiting, running.
   - Release outcomes: one entry per milestone release, so retries add attempts, not releases. Legend: released, failed, escalated, in progress.
 - Both legends keep zero counts. Zero-count outcomes get no bar segment.
 - A task row does not expand. Its number and title open the task page, which has what the row no longer shows: runs, steps, usage, retry causes and log paths.
 - The Release outcomes tab shows one card per version, the same on wide screens and phones, and a card does not expand. It has the tag, linked to the GitHub Release, and the state chip (a published version reads `released`); the number of merged pull requests with the first five numbers as plain text; the escalation reason; and one line with the milestone, publication date and time from the first merge. Only a version with a failed attempt counts its attempts there, linked to the latest run. Attempts not assigned to a version are one line below the cards.
-- On a phone the task table becomes a list: number and status chip, title, then stage, provider, start, duration, cost and pull request on one line.
+- On a phone the task table becomes a list: number and status chip, title, then stage, provider, start, duration, cost and pull request on one line. A task without a title has no empty line. There is no sort button.
 
 ## Usage
 

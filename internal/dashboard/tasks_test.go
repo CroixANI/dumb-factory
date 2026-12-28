@@ -121,7 +121,7 @@ func TestTaskSectionsMatchBetweenOfflineAndLive(t *testing.T) {
 	if counts != countCard(t, live, "task-counts") {
 		t.Errorf("task distribution differs: offline %q live %q", counts, countCard(t, live, "task-counts"))
 	}
-	if !strings.Contains(counts, `<p class="distribution-total" id="task-total" data-finished="2" data-open="2"><strong>4</strong> tasks · 2 finished · 2 open</p>`) {
+	if !strings.Contains(counts, `<p class="distribution-total sr-only" id="task-total" data-finished="2" data-open="2"><strong>4</strong> tasks · 2 finished · 2 open</p>`) {
 		t.Errorf("task total = %q", counts)
 	}
 	if got := taskOutcomes(t, offline); got != "succeeded=0 failed=1 escalated=1 interrupted=0 waiting=1 running=1" {

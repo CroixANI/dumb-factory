@@ -29,7 +29,7 @@ Today stays as plain metrics without tiles. Four numbers in a row do not need mo
 
 - The Now section has no outer padding. Sections sit 12 px apart on `--gutter`, which is darker than `--bg` in the dark theme and darker than `--band` in the light theme.
 - Slot and provider rows become full-width tiles, 8 px apart. Row separators go away.
-- History and Usage keep their current padding.
+- History and Usage keep their current padding. On History the title and the tabs share a row below the distribution cards.
 
 ## Pull request link on a slot
 

@@ -188,7 +188,7 @@ func TestHistorySortsByStartTime(t *testing.T) {
 		}
 		for _, markup := range []string{
 			`<span class="label history-sort-cell"><button class="btn-link history-sort" type="button" id="history-sort" data-sort="started" data-dir="" aria-describedby="history-order">Started<span class="sort-arrow" aria-hidden="true"></span></button></span>`,
-			`<span class="cov" id="history-order" role="status" data-order-none="Latest update first" data-order-desc="Start time, newest first" data-order-asc="Start time, oldest first">Latest update first</span>`,
+			`<span class="sr-only" id="history-order" role="status" data-order-none="Latest update first" data-order-desc="Start time, newest first" data-order-asc="Start time, oldest first">Latest update first</span>`,
 		} {
 			if !strings.Contains(history, markup) {
 				t.Errorf("%s: history lacks %q", mode, markup)
@@ -431,7 +431,7 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 		".fp .history-name{text-decoration:none}",
 		"a.history-name>.history-title{text-decoration:underline;text-decoration-thickness:1px;",
 		"@media (min-width:701px){.history-head,.history>.task{min-width:940px}.history-pr-word{position:absolute;",
-		"@media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}",
+		"@media (max-width:700px){.history-head{display:none}",
 		".history-head>*,.history>.task>*,.history-facts>*{min-width:0;overflow-wrap:anywhere}",
 	} {
 		if !strings.Contains(css, rule) {
@@ -454,7 +454,7 @@ func TestOpenTasksShareHistoryRowsOutsideTheFilter(t *testing.T) {
 			}
 		}
 		requireAll(t, mode+" open tasks", tasks,
-			`<div class="history">`, `<div class="history-head history-head-open">`,
+			`<div class="history">`, `<div class="history-head"><span class="label">Task</span>`, `<span class="label">Started</span>`,
 			`<a class="history-name" href="#task=cycle-open" data-task-link="task:cycle-open"><span class="history-number">#7</span>`,
 			`<span class="chip is-running"><span aria-hidden="true">●</span>running</span>`,
 			`<span class="history-provider mono">claude</span>`,
