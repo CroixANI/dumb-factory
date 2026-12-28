@@ -114,7 +114,7 @@ With `auto_close_milestone` enabled, a failed attempt to complete a release Mile
 
 - The first failure delays the next attempt by `poll_interval`. Each further failure doubles the delay, up to one hour. A `poll_interval` above one hour is used unchanged. Each Milestone has its own count. The warning log shows `consecutive_failures` and `cooldown_until`.
 - The count resets when the factory closes the Milestone, or when it is closed by hand, renamed away from `release/` or deleted. A reopened Milestone is tried at once. A failed listing, a canceled attempt, a quota pause and an ineligible Milestone change nothing.
-- After 5 consecutive failures the release shows as escalated in the [dashboard](#dashboard). Retries continue.
+- After 5 consecutive failures the release shows as escalated in the [dashboard](dashboard.md). Retries continue.
 - The count is kept in memory. To retry at once after you fix the cause, restart the factory.
 
 ## Run history and recovery
@@ -130,7 +130,7 @@ After it takes the lock and before the first dispatch, the factory starts one te
 | `reviews.json` | Cached human review times per PR and commit. See [Human review times](#human-review-times). |
 | `releases.json` | Cached GitHub Releases, `release.yml` publication attempts and release milestones, with coverage per source. |
 | `limits.json` | Last reading of the provider limit windows with its observation time. |
-| `dashboard.html` | Offline dashboard. See [Dashboard](#dashboard). |
+| `dashboard.html` | Offline dashboard. See [Dashboard](dashboard.md). |
 | `review-records/`, `ci/`, `resume-mailbox/` | Review checkpoints, CI recovery handoffs and the resume mailbox. See [Review records](#review-records), [Failed GitHub Actions checks](#failed-github-actions-checks) and [Resume admission mailbox](#resume-admission-mailbox). |
 
 - **One run per attempt.** Each attempt on an issue has its own run ID, including a retry and a reused slot. A run moves through the stages `preparing_worktree`, `coding`, `publishing_pr`, `reviewing`, `fixing`, `waiting_merge` and `archiving`, and ends in stage `completed`, `escalated` or `failed`. The `status` is separate: `running`, `succeeded`, `failed`, `escalated` or `interrupted`. A run in stage `completed` has status `succeeded`. A run that a shutdown stopped, or that the next start found unfinished, has status `interrupted` and keeps its last stage. The failure cause tells them apart: `shutdown` or `interruption`.
@@ -249,85 +249,6 @@ A running continuous factory accepts local resume requests through `resume-mailb
 - A lost, invalid or late reply, or a canceled wait, leaves admission `unconfirmed`. The published request stays eligible until its deadline. The owner consumes each request at most once and never replays requests after a restart. After a crash of the owner, a client can wait up to 30 seconds and report `unconfirmed`.
 - Files are versioned JSON of at most 1 KiB, published by atomic rename. Symbolic links, changed paths and unexpected fields are rejected. The mailbox assumes a private local state directory used only by the same user. Expired files are removed one minute after their deadline.
 
-## Dashboard
+## Dashboard and hub
 
-The telemetry writer renders one self-contained dashboard from the same snapshots. It has no network dependency: HTML, CSS, JavaScript and the icon are embedded in the binary. The page follows the system light or dark theme until you pick one, and it fits screens from 360 CSS pixels wide. Both views are read-only. Their controls are local only. See the [Factory Panel design reference](design/README.md) for layout, navigation, theme and live-update behavior.
-
-| View | How to get it | Content |
-|---|---|---|
-| Offline file | Always: `dashboard.html` next to `state.json` (`<state>/dumb-factory/<owner>/<repo>/dashboard.html`) | A timestamped snapshot. Open it from disk, also when the factory is stopped. |
-| Live page and API | Only with `--ui <host:port>`, for example `--ui 127.0.0.1:8080`: `GET /` and read-only JSON at `GET /api/status` | The same data. The page polls every 5 seconds and counts down to the next attempt of a paused provider. |
-
-The dashboard has three sections:
-
-- **Now** shows what needs attention, one card per slot, waiting PRs, provider limits and a Today summary. A slot card shows the task, current worker and model, elapsed time, PR, branch, log path, progress and a stage rail. A card reads `waiting` while its provider is paused. A run that released its slot to wait for a merge appears under **Waiting PRs** (`waiting` in `state.json` and in the API). Needs attention appears only while a slot waits for a paused provider or a limit window is ahead of pace.
-- **History** lists finished tasks (10 per page, with a status filter and sorting) above a release outcomes tab. Open a task row to see its task page at `#task=<cycle_id>`: status, stage rail, cost, tokens, steps, elapsed time, where the time went, review rounds and the execution timeline. Work without a recorded step reads `unknown` or `partial`, never `0s`. Transcript contents and comment bodies are never embedded.
-- **Usage** shows a seven-day trend of cost or tokens, a breakdown by provider, model and role, all-time totals and task usage.
-
-Every metric shows its coverage, and `unknown` never reads as zero. Every status has a glyph and a word. A value that the factory does not collect yet is drawn as `no data yet`.
-
-- **Stopping.** From the first shutdown signal, a banner reads `◐ Stopping` with the time of the signal and the slots that still work. The final offline file reads `○ Stopped`. The API reports `factory_status` (`running`, `draining` or `stopped`) and `draining_since`.
-- **Provider limits.** Each provider, or model group with its own quota, has a row with the used share of the five-hour and weekly windows, reset and observation times and the provider status. A window is ahead of pace when its used share exceeds the elapsed share, is at least 10% and below 100%, and the projected limit time falls before the reset. A reading older than 30 minutes marks its row `stale`. A row without a reading shows `no data yet`. A paused row adds the reason, next attempt and affected slots. Limits are display only: they never pause, resume or delay work. Only a verified usage limit pauses a provider (see [Provider quota pauses](./tool-setup.md#provider-quota-pauses)).
-- **Limit readings.** Claude limits come from runs and, in continuous mode, from background reads. Codex limits come from background reads. Antigravity is read only when `provider_limits.providers` lists it. `limits.json` keeps the last reading across restarts, and an older reading never replaces a newer one. A failed read keeps the last reading and doubles that provider's interval, up to two hours. Account identifiers, plan, credits and provider output are never stored, shown or logged. See [Provider limit reads](./tool-setup.md#provider-limit-reads) for configuration, failure reasons and sign-in steps.
-- **Provider availability.** The API `providers` array and `state.json` name every configured coder and reviewer provider. `status` is `paused`, `probing`, `recovered`, `available` or `unknown`. A pause stored by an earlier process is history and leaves the provider `unknown`. `reason_code` is `quota`, `rate_limit`, `authentication` or `unknown`. A pause never counts as a task failure.
-- **Release outcomes.** A release version is `published` when its GitHub Release is published and not a draft. It is `failed` when its latest publication attempt failed or timed out, `in_progress` while an attempt runs, `escalated` when it was handed to a human, and otherwise `unknown`. A version is escalated for one of two reasons. A hold: its open archive PR `spec/archive-milestone-N` has the `automation-stopped` or `needs-human-review` label. A stall: the factory failed to complete its milestone 5 times in a row (see [Milestone completion retries](#milestone-completion-retries)). A published release always wins, and an escalation also ends when the milestone is closed or a new publication attempt starts. The API returns versions in `releases` with their attempts, the milestone and its merged PRs, and `escalation_reason` as a short fixed sentence.
-- **Release coverage.** The factory reads Releases, `release.yml` runs, milestones and merged PRs with read-only `gh` queries at most every 10 minutes and backs off on rate limits. Scheduling never waits for this read. `releases.json` keeps the result across restarts. `releases.state` is `unavailable` until Releases were read successfully once, and `stale` when a later read failed. Each source (`releases`, `attempts`, `milestones`, `pull_requests`, `escalations`) reports `state`, `reason` (`forbidden`, `not_found`, `rate_limited`, `incomplete`, `retention`, `limit` or `error`), `checked_at` and `complete_at`. Without Actions access, attempts stay unavailable, so no version is reported as failed. A failed or partial read never gives an empty or shortened list. `null` means not collected. An offline file makes no requests.
-- **Freshness.** The factory writes `dashboard.html` atomically at startup and after every recorded change: a run start, a stage or step transition, a progress note, a limit reading, a provider pause or recovery and the final `stopped` snapshot. In continuous mode it also writes after every limit-read pass, so old readings turn `stale` on an idle factory. The 10-second heartbeat refreshes only `state.json`. To tell a stale view from a stopped factory, compare the page's `generated at` time with the heartbeat in `state.json`. `updated_at` is the time of the last material data change. When a live poll fails, the page keeps the last content and shows `Connection lost`. An offline file never implies live recovery.
-- **Reconnection.** The live tab follows the server at the same address, also after a restart (`instance_id`, `repository` and `version` in `/api/status`). After a binary update the page reloads itself and keeps the address and theme. A tab that was opened before this behavior existed must be reloaded once by hand.
-- **No port by default.** Without `--ui`, the factory binds no port. With `--ui`, it binds exactly the address you give, after it takes the repository lock, so a duplicate launch never opens a port. The server has **no authentication**. Use a loopback address such as `127.0.0.1:8080`, because `:8080` listens on every interface. Give each repository that runs at the same time its own address. A malformed address exits with code `2`. The bound address is stored in `state.json`.
-- **Private output.** Both views escape their text. They show the path of each transcript, never its content, and no prompts or raw harness output.
-- **Failures never stop work.** If the factory cannot write `dashboard.html` or cannot bind the `--ui` address, it logs one warning per failure streak (an error for the bind failure) and keeps processing issues. If telemetry is disabled, it ignores `--ui` with a warning.
-- **Shutdown.** During a drain the live dashboard keeps serving until the last admitted turn delivers its result. Then the server stops (in-flight requests get 5 seconds), the writer writes the final snapshot and `dashboard.html`, and the factory removes the runtime directory and releases the lock.
-
-### Dashboard metrics
-
-The offline file, the live page and the `tasks` object of `GET /api/status` read the same snapshot. The API keeps its run fields (`active`, `waiting`, `recent` and `aggregates`) next to `tasks`.
-
-| Term | Definition |
-|---|---|
-| Task | One cycle of work on an issue or on a milestone archive, keyed by `cycle_id`. Retries, resumed runs, review rounds, fixes, conflict repairs and the merge wait of the same work belong to one task. |
-| Task outcome | `succeeded` requires verified delivery: a merged PR (`reason` `merged`) or, for an archive, revalidated no-work evidence (`no_work`). `failed` with `reason` `closed` means the PR was closed without a merge. Otherwise the outcome follows the latest run: `running`, `waiting` (a Ready PR monitored after its slot was released), `failed`, `escalated`, `interrupted` or `unknown`. |
-| Physical runs | One `run.json` per attempt. `aggregates.runs` and the **Physical runs** tile on Usage count runs. History and `tasks.counts` count each task once, and runs are grouped into tasks before the history limit (50 by default) applies. |
-| Executions | Distinct harness invocations of a task, including an active one. A retry or the first call after a quota pause is a new execution. |
-| Logical steps | Distinct occurrences of one stage and round of the task. A retry or resume within the same occurrence adds none. |
-| Stage rail | A fixed sequence per workflow: Prepare, Code, PR, Review, Ready and Merge for an issue, and Prepare, Archive, PR and Merge for an archive. A stage is `pending`, `active`, `waiting`, `done`, `failed`, `stopped`, `skipped` or `unknown`. A conflict repair activates Code (or Archive) again. |
-| Retry cause | Why a run repeated earlier work: `preparation`, `worker_failure`, `quota`, `review_feedback`, `conflict`, `interruption`, `shutdown`, `manual_retry` or `unknown`. A planned review round is not a retry. |
-| Elapsed | Wall-clock time from the start of the first run to the latest effective update. Open work counts to the snapshot time and reads `so far`. |
-| Worker time | Sum of coder and reviewer step durations. Overlapping work is summed, so it can exceed elapsed time. |
-| Host time | Sum of host step durations, such as the merge wait. |
-| Elapsed Ready wait | Time from Ready to merge, closure, a repair or the next run, excluding intervals in which a worker ran. CI and human review may overlap it. |
-| Merge state | `confirmed merged`, `merge inferred` (a legacy summary that reports a merge), `closed without merge` or `merge not confirmed`. |
-| Usage | Steps, cost, and input, output, cache read, cache write and reasoning tokens summed over a task's executions. A step belongs to the PR its run was delivering when the step started. Other steps stay **Unattributed**. |
-
-- **Coverage.** Each usage value shows `measured/eligible`. Coder and reviewer executions are eligible. Host steps never are. Each counter has its own coverage. A value measured on every eligible execution is complete. A value measured on some is `partial` and sums only those executions. A value measured on none reads `unknown`. A measured `0` is a real zero. Reported subsets, such as cache reads within input tokens, are never added to their totals.
-- **Counters by provider.** Cache read, cache write and reasoning counters come only from providers that report them. ACP thought tokens count as reasoning. A resumed turn that updates the same execution replaces its counters, so a cumulative report is not counted twice.
-- **Legacy records.** Summaries from before cycle identities have no `cycle_id`. The writer infers a task from a bound PR first, and from the branch or title only when the match is unambiguous. Otherwise each run is its own task. Inferred tasks show `inferred`. The factory never infers times or causes from summary text.
-
-## Overview of all factories
-
-`dumb-factory hub --ui <host:port>` serves one page with every factory of the current user on this machine, for example `dumb-factory hub --ui 127.0.0.1:8090`. It is a separate process that you start and stop on its own. It works from any folder and needs no repository, configuration file, `git` or `gh`. It only reads the state directory. It takes no repository lock, writes no file and has no control that affects a factory. A hub that stops or crashes does not affect them.
-
-- **Repositories.** The hub checks the state directory every 2 seconds and lists each repository whose `state.json` names it. Repositories appear and disappear on an open page without a restart. A repository that you no longer use stays as `stopped`. Delete its state directory to remove the row. A damaged or newer-version file keeps its row with unknown values.
-- **Factory state.** `active`: the last heartbeat is at most 60 seconds old. `◐ stopping`: such a factory received its first shutdown signal and drains. It counts as active in the totals and the Active filter. `stopped`: an orderly stop. `no signal`: a factory that did not stop sent no heartbeat for more than 60 seconds, or its heartbeat lies in the future. The slots of such a factory are the last known ones.
-- **Slots and Today.** Squares show the configured slots as working, waiting or free (at most 16 per row, with the number of hidden ones), and `+N PR` marks PRs that wait for a merge without a slot. Runs and cost come from `today` in [`state.json`](#state-snapshot) and match the repository dashboard. Cost reads `unknown` when no step reported it and `no data` when no step ran. A factory of an older version writes no summary, so its values are unknown.
-- **Provider limits.** One block at the top shows each provider once, with the newest reading of all repositories (including stopped ones) and its time. A reading older than 30 minutes is `stale`. If repositories use different accounts of one provider, only the newest reading shows.
-- **Needs attention.** A repository needs attention when it has no signal, a waiting slot, a waiting PR or a paused provider.
-- **Filters** (All, Active, Needs attention, Stopped) select rows and never change the totals. The address keeps the filter, for example `#filter=attention`.
-- **Updates.** The page polls `GET /api/overview` every 5 seconds. That JSON belongs to the page and can change in any release. When the hub is unreachable, the page keeps the last data and shows `Connection lost`.
-
-A factory is not listed when telemetry is disabled, when it runs as another user or in a container, or when it uses another state directory, for example with a different `XDG_STATE_HOME`.
-
-The hub has **no authentication** and shows every repository to anyone who can reach its port. It has no default address. Use a loopback address, or an address that only your private network can reach. A missing or malformed address opens no port and exits with code `2`. An address in use exits with code `1`. `SIGINT` and `SIGTERM` stop the hub with code `0`.
-
-### Repository dashboards through the hub
-
-The name of a repository opens its dashboard under `/r/<owner>/<repo>/` on the hub's port. While a factory is active or stopping and runs with `--ui`, the hub shows its live dashboard. Otherwise it shows the saved report, `dashboard.html`. A repository without a saved report answers `404`. A live page that is open when its factory stops keeps its last data and shows `Connection lost`. A saved report does not update by itself, so reload it.
-
-Only the hub needs an address that other devices can reach. Let the factories listen on loopback, where port `0` picks a free port for each:
-
-```sh
-dumb-factory --ui 127.0.0.1:0              # in the clone of each repository
-dumb-factory hub --ui 192.168.1.10:8090   # once, on the private address of this machine
-```
-
-The hub takes the address of a live dashboard from `state.json`. It connects only to an IP address of this machine, and to loopback when the factory listens on every interface. It does not use a link-local IPv6 address and shows the saved report instead. An answer counts only when it is a dashboard of the expected repository. When another program has taken the port, or nothing answers within 5 seconds, the hub shows the saved report. The hub passes no cookies, credentials or headers to a factory, serves only listed repositories and answers `404` for any other path.
+The factory renders the dashboard and, with `--ui`, serves it. See [Dashboard](dashboard.md) for the views, metrics and API, and [Overview of all factories](hub.md) for `dumb-factory hub`.

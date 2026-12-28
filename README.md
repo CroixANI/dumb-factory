@@ -12,7 +12,7 @@ automate review and fixes. You decide when to merge.
 
 ![Factory Panel design prototype in the light theme showing active slots, run counts, history and provider usage](docs/assets/dashboard-light.png)
 
-*Design prototype with an earlier layout. See [Dashboard](docs/operations.md#dashboard) for the current sections.*
+*Design prototype with an earlier layout. See [Dashboard](docs/dashboard.md) for the current sections.*
 
 ## Project principles
 
@@ -67,8 +67,8 @@ dumb-factory resume --pr 116          # continue an interrupted automated review
 | Command | What it does | Details |
 |---|---|---|
 | `--once` | Processes one batch and exits. | [CLI flags](docs/tool-setup.md#cli-flags) |
-| `--ui <host:port>` | Serves the live dashboard. Without it, the factory writes an offline `dashboard.html` only. It has no authentication, so use a loopback address. | [Dashboard](docs/operations.md#dashboard) |
-| `hub --ui <host:port>` | Read-only overview of all factories of the current user. Needs no configuration, `git` or `gh`. | [Overview](docs/operations.md#overview-of-all-factories) |
+| `--ui <host:port>` | Serves the live dashboard. Without it, the factory writes an offline `dashboard.html` only. It has no authentication, so use a loopback address. | [Dashboard](docs/dashboard.md) |
+| `hub --ui <host:port>` | Read-only overview of all factories of the current user. Needs no configuration, `git` or `gh`. | [Overview](docs/hub.md) |
 | `resume --pr <n>` | Continues an interrupted review through verified Ready. | [Resume](docs/operations.md#resume-an-interrupted-review) |
 
 By default each worker keeps its slot while its PR waits for merge. To free the slot after a verified Ready handoff, set `"slots": 2` and `"max_open_issue_prs": 3`. See [bounded Ready handoff](docs/operations.md#bounded-ready-handoff).
@@ -102,7 +102,9 @@ Coder and reviewer default to headless. An Antigravity coder or reviewer can opt
 - [First run](docs/first-run.md): try the factory in a disposable repository.
 - [Tool Setup & Configuration](docs/tool-setup.md): prerequisites, `config.json` reference, labels, logs, quota pauses and troubleshooting.
 - [Repository Setup](docs/repo-setup.md): prepare a target repository (skills, templates, labels, `Blocked by` rules).
-- [Operations Reference](docs/operations.md): repository lock, run history, recovery, resume, dashboard and hub.
+- [Operations Reference](docs/operations.md): repository lock, run history, recovery and resume.
+- [Dashboard](docs/dashboard.md): offline and live views, metrics and `/api/status`.
+- [Overview of all factories](docs/hub.md): `dumb-factory hub` and repository dashboards through it.
 - [Architecture](docs/architecture.md): design principles, diagrams, lifecycle, package structure and limitations.
 - [Roadmap](docs/roadmap.md): release history, planned releases and deferred work.
 - [Open Factory Spec and dumb-factory](docs/open-factory-spec.md): design reference for planned blueprints.

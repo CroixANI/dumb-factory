@@ -199,7 +199,7 @@ Both views SHALL offer a header button that switches between the light and dark 
 - **THEN** the page loads with the system theme and the button still switches the theme until reload
 
 ### Requirement: Readable states on every screen
-Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage next to every usage metric, except where `Compact History task rows` and `Task page survives slot reuse` say otherwise. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
+Factory Panel SHALL label every status with a word and a glyph so that colour is never the only signal. It SHALL show measurement coverage with every usage metric, except where `Compact History task rows` and `Task page survives slot reuse` say otherwise. Every screen SHALL distinguish unknown values from measured zeros and show an explicit empty state. Pages SHALL fit screens from 360 CSS pixels wide without horizontal page scrolling, keeping wide content scrollable inside its own block.
 
 #### Scenario: Missing usage data
 - **WHEN** a task has no reported cost
@@ -233,15 +233,15 @@ Both views SHALL offer a task history status filter with the choices All, Succee
 - **THEN** usage is grouped by role without any request
 
 ### Requirement: View state survives live updates
-The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page, the focused task link and release card link, expanded runs, expanded task page details and the result of copying a path across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
+The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page, the focused task link and release card link, expanded runs, expanded Usage and task page details and the result of copying a path across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
 
 #### Scenario: Update while reading history
 - **WHEN** a new snapshot arrives while the user has a filtered, sorted history with a focused task link
 - **THEN** the content updates and the filter, sorting, focus and scroll position remain
 
 #### Scenario: Update while reading usage
-- **WHEN** a new snapshot arrives while the user has Usage open with tokens and the Role tab selected
-- **THEN** Usage stays open with tokens and the Role tab selected
+- **WHEN** a new snapshot arrives while the user has Usage open with tokens and the Role tab selected and the details block expanded
+- **THEN** Usage stays open with tokens and the Role tab selected and the details block expanded
 
 #### Scenario: Expanded entry disappears
 - **WHEN** an update no longer contains the focused or expanded entry
@@ -429,7 +429,7 @@ Both views SHALL show the finished tasks in the History Tasks tab, 10 per page, 
 - **THEN** the last page is shown, and an empty history shows its empty state without page controls
 
 ### Requirement: Usage trend and breakdown
-Usage SHALL show a daily trend of the last seven UTC days, ending on the snapshot day, for cost or for input and output tokens, with a control that switches the metric. Partly measured days SHALL state that they include measured steps only. Usage SHALL also show the breakdown of the same seven days by provider, provider and model, and role, the all-time totals and the split into attributed and unattributed task usage. Every block SHALL name the period it covers.
+Usage SHALL show a daily trend of the last seven UTC days, ending on the snapshot day, for cost or for input and output tokens, with a control that switches the metric. Partly measured days SHALL carry a visible mark, and the trend SHALL show the seven-day total with its coverage. Usage SHALL also show the breakdown of the same seven days by provider, provider and model, and role. Each breakdown row SHALL show a short cost, the number of steps, their average duration, input and output tokens and the coverage, and SHALL name the metric that a coverage counts when cost and tokens differ. Steps of the factory itself, such as merge waits, SHALL appear only in the breakdown by role, with their number and average duration, while agent steps without a reported provider SHALL stay visible as unknown. One details block, closed by default, SHALL hold every usage metric per key including cache and reasoning tokens, the all-time totals and the split into attributed and unattributed task usage, all with coverage. Every block SHALL name the period it covers.
 
 #### Scenario: Switch the metric
 - **WHEN** the user selects tokens in a saved offline report
@@ -438,6 +438,18 @@ Usage SHALL show a daily trend of the last seven UTC days, ending on the snapsho
 #### Scenario: Days without work
 - **WHEN** no work was recorded on one of the seven days
 - **THEN** the trend keeps the day in its place as a day without work
+
+#### Scenario: Partly measured week
+- **WHEN** cost is measured on 129 of 136 steps of the week
+- **THEN** the trend shows the total with a partial mark and 129/136 measured
+
+#### Scenario: Different coverage of cost and tokens
+- **WHEN** a provider reported tokens for 31 of 32 steps and no cost
+- **THEN** its cost reads unknown and its row names 0/32 for cost and 31/32 for tokens
+
+#### Scenario: Merge waits
+- **WHEN** the week has merge waits and an agent step without a reported provider
+- **THEN** the provider and model breakdowns show only the agent step as unknown, and the role breakdown shows the merge waits without cost, tokens or coverage
 
 #### Scenario: Seven-day breakdown
 - **WHEN** the snapshot has a breakdown for the last seven days
@@ -610,7 +622,7 @@ On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task li
 - **THEN** the waiting slot shows its task link, pull request link, title, status, elapsed time, reason and next attempt, each free slot has its own entry and the rail is on the task page
 
 ### Requirement: Read-only dashboard controls
-Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion of task page details, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation. Copying a log path SHALL work without a secure context, report success only after the browser copied it and otherwise show and select the full path.
+Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion of Usage and task page details, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation. Copying a log path SHALL work without a secure context, report success only after the browser copied it and otherwise show and select the full path.
 
 #### Scenario: Copy a log path over plain HTTP
 - **WHEN** the user presses Copy path on a page without access to the clipboard API
@@ -636,7 +648,7 @@ A finished or open task row in History SHALL NOT expand. It SHALL link the task 
 - **THEN** the first row shows the short cost alone and the second marks it as partial with 2 of 4 measured
 
 ### Requirement: Compact amounts and token counts
-Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown SHALL keep the full cost, History task rows SHALL show a short cost with the full amount in a tooltip, and the status API SHALL report exact numbers.
+Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The trend, the usage breakdown and History task rows SHALL show a short cost with the full amount in a tooltip. A full cost amount, in a tooltip or in the Usage details, SHALL have four decimal places and SHALL not turn a smaller non-zero sum into zero. The status API SHALL report exact numbers.
 
 #### Scenario: Very small cost
 - **WHEN** a day cost less than one cent but more than zero
@@ -647,11 +659,11 @@ Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one 
 - **THEN** the count reads 271M and its tooltip reads 270,768,051
 
 ### Requirement: Default tabs and trend metric
-History SHALL offer Tasks and Release outcomes tabs with Tasks selected by default. Usage SHALL offer Provider, Provider / model and Role tabs with Provider selected by default, and a trend switch between cost and tokens with cost selected by default.
+History SHALL offer Tasks and Release outcomes tabs with Tasks selected by default. Usage SHALL offer Provider, Model and Role tabs with Provider selected by default, and a trend switch between cost and tokens with cost selected by default.
 
 #### Scenario: First visit
 - **WHEN** the user opens History and then Usage without an earlier choice
-- **THEN** History shows Tasks, and Usage shows the Provider tab and the cost trend
+- **THEN** History shows Tasks, and Usage shows the Provider tab, the cost trend and a closed details block
 
 ### Requirement: Stopping factory
 The live dashboard SHALL stay available while the factory drains. It SHALL show with a word that the factory is stopping, since when, and which slots are still working.

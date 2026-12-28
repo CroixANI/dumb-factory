@@ -77,11 +77,17 @@ func TestTrendCoversTheSevenUTCDaysOfTheSnapshot(t *testing.T) {
 	for mode, page := range trendPages(t, trendSnapshot(trendNow, weekRuns()...)) {
 		trend := dashboardSection(t, page, "trend")
 		requireAll(t, mode+" trend heading", trend,
-			`<h3>Daily trend <span class="period">last 7 days, Dec 20 – Dec 26 UTC</span></h3>`,
-			`<div class="seg" role="group" aria-label="Trend metric">`+
+			`<div class="trend" data-trend-panel="cost">`, `<div class="trend" data-trend-panel="tokens" hidden>`,
+			`<h3>Cost per day (USD)</h3>`, `<h3>Input + output tokens per day</h3>`, `<p class="trend-foot">Dec 20 – Dec 26 UTC · `)
+		requireAll(t, mode+" page heading", dashboardPage(t, page, "usage"),
+			`<div class="section-head"><h2 class="page-title" id="usage-title" tabindex="-1">Usage <span class="period">last 7 days</span></h2><div class="seg" role="group" aria-label="Trend metric">`+
 				`<button class="btn" type="button" id="trend-metric-cost" data-trend-metric="cost" aria-pressed="true">Cost</button>`+
-				`<button class="btn" type="button" id="trend-metric-tokens" data-trend-metric="tokens" aria-pressed="false">Tokens</button></div>`,
-			`<div class="trend" data-trend-panel="cost">`, `<div class="trend" data-trend-panel="tokens" hidden>`)
+				`<button class="btn" type="button" id="trend-metric-tokens" data-trend-metric="tokens" aria-pressed="false">Tokens</button></div></div>`)
+		for _, gone := range []string{"A day without a bar", "Cost as reported", "Tokens are input plus output", "marks a partly measured day"} {
+			if strings.Contains(trend, gone) {
+				t.Errorf("%s: trend still explains %q", mode, gone)
+			}
+		}
 		for _, metric := range []string{trendCost, trendTokens} {
 			panel := trendPanel(t, page, metric)
 			if n := strings.Count(panel, `class="trend-day"`); n != 7 {
@@ -108,45 +114,51 @@ func TestTrendCostKeepsNoWorkUnknownPartialAndZeroApart(t *testing.T) {
 	page := trendPages(t, trendSnapshot(trendNow, weekRuns()...))["offline"]
 	cost := trendPanel(t, page, trendCost)
 	for date, want := range map[string]struct {
-		state, value string
-		bar          bool
-		mark         string
+		state, value, short, title string
+		bar                        bool
 	}{
-		"2026-12-20": {dayComplete, "$3.10", true, ""},
-		"2026-12-21": {dayNoWork, "no work", false, ""},
-		"2026-12-22": {dayComplete, "$0.00", false, ""},
-		"2026-12-23": {dayUnknown, "unknown", false, ""},
-		"2026-12-24": {dayPartial, "&lt;$0.01", true, "◐"},
-		"2026-12-25": {dayNoData, "no data", false, ""},
-		"2026-12-26": {dayComplete, "$6.20", true, ""},
+		"2026-12-20": {dayComplete, "$3.10", "$3", "$3.1000, measured on 1 of 1 step", true},
+		"2026-12-21": {dayNoWork, "no work", "", "", false},
+		"2026-12-22": {dayComplete, "$0.00", "$0", "$0.0000, measured on 1 of 1 step", false},
+		"2026-12-23": {dayUnknown, "unknown", "", "measured on 0 of 1 step", false},
+		"2026-12-24": {dayPartial, "&lt;$0.01", "&lt;$1", "$0.0010, measured on 1 of 2 steps", true},
+		"2026-12-25": {dayNoData, "no data", "", "", false},
+		"2026-12-26": {dayComplete, "$6.20", "$6", "$6.2000, measured on 1 of 1 step", true},
 	} {
 		day := trendDayMarkup(t, cost, date)
-		requireAll(t, date, day, `data-state="`+want.state+`"`,
-			`<span class="trend-amount mono `+want.state+`">`+want.value+`</span>`,
-			`<span class="trend-mark">`+want.mark+`</span>`)
+		value := want.value
+		if want.short != "" {
+			value = `<span class="trend-wide">` + want.value + `</span><span class="trend-narrow">` + want.short + `</span>`
+		}
+		requireAll(t, date, day, `data-state="`+want.state+`"`, `<span class="trend-amount mono `+want.state+`">`+value+`</span>`)
+		if strings.Contains(day, "title=") != (want.title != "") || want.title != "" && !strings.Contains(day, ` title="`+want.title+`"`) {
+			t.Errorf("%s: title is not %q: %s", date, want.title, day)
+		}
+		if marked := strings.Contains(day, `<span class="trend-mark">◐</span>`); marked != (want.state == dayPartial) {
+			t.Errorf("%s: partial mark = %v: %s", date, marked, day)
+		}
 		if strings.Contains(day, "<rect") != want.bar {
 			t.Errorf("%s: bar = %v, want %v: %s", date, !want.bar, want.bar, day)
 		}
 	}
 	requireAll(t, "cost heights", cost,
-		`<rect x="0" y="0.000%" width="100%" height="100.000%"/>`,
-		`<rect x="0" y="50.000%" width="100%" height="50.000%"/>`,
-		`<rect x="0" y="99.984%" width="100%" height="0.016%"/><line x1="0" y1="100%" x2="100%" y2="100%"/>`,
-		`<span class="trend-value mono partial">$9.30</span> <span class="cov partial">◐ partial, measured on 4 of 6 steps</span>`,
+		`<svg width="100%" height="100.000%" aria-hidden="true" focusable="false"><rect width="100%" height="100%"/></svg>`,
+		`<svg width="100%" height="50.000%"`,
+		`<svg width="100%" height="0.016%"`,
+		`<span class="trend-value mono partial" title="$9.3010, measured on 4 of 6 steps"><span class="sr-only">7-day total </span>$9.30</span>`,
+		`<p class="trend-foot">Dec 20 – Dec 26 UTC · <span class="trend-mark">◐</span> partial, 4/6 measured`,
 		`aria-label="Cost in USD per UTC day. Dec 20: $3.10; Dec 21: no work; Dec 22: $0.00; Dec 23: unknown; Dec 24: &lt;$0.01, partial, measured on 1 of 2 steps; Dec 25: no data; Dec 26: $6.20;"`,
-		`<span class="trend-label mono"><span class="trend-month">Dec </span>20</span>`,
-		"◐ marks a partly measured day. Partial values count measured steps only.")
+		`<span class="trend-label mono"><span class="trend-month">Dec </span>20</span>`)
 }
 
 func TestTrendTokensCombineInputAndOutputHonestly(t *testing.T) {
 	page := trendPages(t, trendSnapshot(trendNow, weekRuns()...))["offline"]
 	tokens := trendPanel(t, page, trendTokens)
 	requireAll(t, "tokens", tokens,
-		`Input + output tokens, 7-day total`,
-		`>4.8M</span>`,
-		`◐ partial, input measured on 5 and output on 4 of 6 steps`,
-		`Dec 20: 1.6M; Dec 21: no work; Dec 22: 0; Dec 23: unknown; Dec 24: 2.6K, partial, input measured on 2 and output on 1 of 2 steps; Dec 25: no data; Dec 26: 3.2M;`,
-		"Tokens are input plus output.")
+		`4.8M</span>`,
+		` title="4,802,600, input measured on 5 and output on 4 of 6 steps"`,
+		`<span class="trend-mark">◐</span> partial, in 5/6, out 4/6 measured`,
+		`Dec 20: 1.6M; Dec 21: no work; Dec 22: 0; Dec 23: unknown; Dec 24: 2.6K, partial, input measured on 2 and output on 1 of 2 steps; Dec 25: no data; Dec 26: 3.2M;`)
 
 	runs := []store.RunSummary{trendRun("r", trendNow,
 		store.Step{Provider: "a", InputTokens: ptr[int64](10)},
@@ -154,7 +166,7 @@ func TestTrendTokensCombineInputAndOutputHonestly(t *testing.T) {
 	)}
 	split := trendPanel(t, render(t, Input{Snapshot: trendSnapshot(trendNow, runs...)}), trendTokens)
 	requireAll(t, "disjoint coverage", split,
-		`<span class="trend-value mono partial">15</span>`,
+		`7-day total </span>15</span>`, "partial, 1/2 measured",
 		"input and output each measured on 1 of 2 steps",
 		`data-state="partial"`)
 	if strings.Contains(split, "measured on 2 of 2") {
@@ -163,7 +175,7 @@ func TestTrendTokensCombineInputAndOutputHonestly(t *testing.T) {
 
 	complete := trendPanel(t, render(t, Input{Snapshot: trendSnapshot(trendNow, trendRun("r", trendNow, measuredStep(1, 7, 3)))}), trendTokens)
 	requireAll(t, "complete coverage", complete,
-		`<span class="trend-value mono complete">10</span> <span class="cov">input and output each measured on 1 of 1 step</span>`)
+		`7-day total </span>10</span>`, `UTC · 1/1 measured`)
 	if strings.Contains(complete, "◐") {
 		t.Errorf("complete values carry the partial mark: %s", complete)
 	}
@@ -173,7 +185,7 @@ func TestTrendTotalsWithoutMeasurements(t *testing.T) {
 	unknown := render(t, Input{Snapshot: trendSnapshot(trendNow, trendRun("r", trendNow, store.Step{Provider: "agy"}))})
 	for _, metric := range []string{trendCost, trendTokens} {
 		panel := trendPanel(t, unknown, metric)
-		requireAll(t, metric+" unknown", panel, `<span class="trend-value mono unknown">unknown</span>`, "measured on 0 of 1 step")
+		requireAll(t, metric+" unknown", panel, `7-day total </span>unknown</span>`, ` title="`, "measured on 0 of 1 step", "UTC · 0/1 measured")
 		for _, zero := range []string{"$0.00", "<rect", "◐"} {
 			if strings.Contains(panel, zero) {
 				t.Errorf("%s: unmeasured week contains %q", metric, zero)
@@ -182,8 +194,8 @@ func TestTrendTotalsWithoutMeasurements(t *testing.T) {
 	}
 
 	zero := render(t, Input{Snapshot: trendSnapshot(trendNow, trendRun("r", trendNow, measuredStep(0, 0, 0)))})
-	requireAll(t, "zero cost", trendPanel(t, zero, trendCost), `<span class="trend-value mono complete">$0.00</span>`)
-	requireAll(t, "zero tokens", trendPanel(t, zero, trendTokens), `<span class="trend-value mono complete">0</span>`)
+	requireAll(t, "zero cost", trendPanel(t, zero, trendCost), `7-day total </span>$0.00</span>`)
+	requireAll(t, "zero tokens", trendPanel(t, zero, trendTokens), `7-day total </span>0</span>`)
 	if strings.Contains(dashboardSection(t, zero, "trend"), "<rect") || strings.Contains(dashboardSection(t, zero, "usage")+dashboardSection(t, zero, "trend"), "NaN") {
 		t.Error("an all-zero week must draw no bar and divide by nothing")
 	}
@@ -193,7 +205,7 @@ func TestTrendOfAnEmptySnapshot(t *testing.T) {
 	empty := render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: trendNow}})
 	for _, metric := range []string{trendCost, trendTokens} {
 		panel := trendPanel(t, empty, metric)
-		requireAll(t, metric+" empty", panel, `<span class="trend-value mono nowork">no data</span> <span class="cov">0 steps</span>`)
+		requireAll(t, metric+" empty", panel, `<span class="trend-value mono nowork"><span class="sr-only">7-day total </span>no data</span>`, "UTC · 0 steps")
 		if n := strings.Count(panel, `data-state="nowork"`); n != 7 || strings.Contains(panel, "<rect") || strings.Contains(panel, "unknown") {
 			t.Errorf("%s: empty week has %d days without work: %s", metric, n, panel)
 		}
@@ -260,8 +272,23 @@ func TestTrendFitsNarrowScreens(t *testing.T) {
 	css := pageAsset(t, "dashboard.css")
 	requireAll(t, "usage styles", css,
 		"grid-template-columns:repeat(7,minmax(0,1fr))",
-		`[data-page="usage"] .trend-month{display:none}`,
+		`[data-page="usage"] .trend-month,[data-page="usage"] .trend-wide{display:none}`,
+		`[data-page="usage"] .trend-narrow{display:inline}`,
 		`[data-page="usage"] .trend-day[data-state="partial"] rect{`,
-		`[data-page="usage"] .breakdown-facts{display:flex;flex-wrap:wrap;`,
+		`[data-page="usage"] .usage-more>summary{padding:13px 0}`,
 	)
+	narrow := between(t, css, `[data-page="usage"] .trend-days{gap:var(--s-1)}`, "\n}\n")
+	for _, lost := range []string{"border", ".breakdown"} {
+		if strings.Contains(narrow, lost) {
+			t.Errorf("phones change %q of the usage cards: %s", lost, narrow)
+		}
+	}
+}
+
+func TestTrendAmountsWithoutCentsNeverReadAsZero(t *testing.T) {
+	for usd, want := range map[float64]string{0: "$0", 0.001: "<$1", 0.99: "<$1", 1: "$1", 31.24: "$31", 109.6: "$110", 999.7: "$1000", 1234.5: "$1234", 12345: "$12.3K"} {
+		if got := wholeCost(usd); got != want {
+			t.Errorf("wholeCost(%v) = %q, want %q", usd, got, want)
+		}
+	}
 }

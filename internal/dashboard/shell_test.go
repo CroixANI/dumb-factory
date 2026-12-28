@@ -197,7 +197,7 @@ func TestShellBlockOrder(t *testing.T) {
 			`<header class="fp-header">`, `<nav class="seg sections" id="sections"`, "</header>", `<main id="view" class="blocks">`,
 			`id="page-now"`, `<section id="attention"`, `<section id="active"`, `<section id="waiting"`, `<section id="limits"`, `<section id="today"`,
 			`id="page-history"`, `id="task-counts"`, `aria-label="History view"`, `<section id="tasks">`, `<section id="history">`, `<section id="releases"`,
-			`id="page-usage"`, `<section id="trend">`, `<section id="usage">`, `<section id="summary">`, `<section id="task-usage">`,
+			`id="page-usage"`, `<section id="trend" aria-label="Daily trend">`, `<section id="usage">`, `<details class="usage-more" id="usage-details" data-key="usage-details">`, `<section id="usage-keys">`, `<section id="summary">`, `<section id="task-usage">`,
 			`<section id="task-view"`, `<footer class="fp-footer" id="footer">`, `id="snapshot"`, "</main>",
 		}
 		if mode == "live" {
@@ -218,7 +218,7 @@ func TestShellBlockOrder(t *testing.T) {
 			t.Errorf("%s: paused rows = %d, want 1", mode, n)
 		}
 	}
-	for _, id := range []string{"today", "summary", "tasks", "history", "task-usage", "usage"} {
+	for _, id := range []string{"today", "trend", "summary", "tasks", "history", "task-usage", "usage", "usage-keys"} {
 		if dashboardSection(t, pages["offline"], id) != dashboardSection(t, pages["live"], id) {
 			t.Errorf("block %s differs between live and offline views", id)
 		}

@@ -410,7 +410,7 @@ The writer also keeps the last provider limit reading in `limits.json`. An older
 
 In continuous mode the root also starts the limit collector. One goroutine plans the reads and starts one goroutine per running read, so a slow provider delays neither another provider nor the scheduler. It skips a provider with a recent reading, stops a read after 30 seconds and doubles the interval of a failing provider up to two hours. An adapter gets a program and returns validated entries or a reason code, never provider text. `hostcmd.Converse` runs the program in its own process group (a job object on Windows) and stops all of it when the conversation ends. See [Provider limit reads](tool-setup.md#provider-limit-reads) and the [collector](../internal/limits/collector.go) and [adapter contract](../internal/limits/adapter.go).
 
-On a restart, the store marks unfinished runs interrupted. Historical telemetry supplies status and metrics. Review continuations use their own durable records and require explicit admission. Use [run history and recovery](operations.md#run-history-and-recovery) for file locations and [dashboard operations](operations.md#dashboard) for server settings.
+On a restart, the store marks unfinished runs interrupted. Historical telemetry supplies status and metrics. Review continuations use their own durable records and require explicit admission. Use [run history and recovery](operations.md#run-history-and-recovery) for file locations and [dashboard operations](dashboard.md) for server settings.
 
 ## Planned Extension Points (v2)
 

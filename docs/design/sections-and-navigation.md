@@ -5,7 +5,7 @@ Status: implemented by the [dashboard sections change](../../openspec/changes/ar
 The implementation differs from the text below in these points:
 
 - Pace is computed in Go when the page is rendered, not in the client. Neither view stores it.
-- Waiting PRs stay on Now below the slots and appear only when there are any. Open tasks are on the History Tasks tab above the finished tasks. All-time totals and the task usage table are on Usage.
+- Waiting PRs stay on Now below the slots and appear only when there are any. Open tasks are on the History Tasks tab above the finished tasks. All-time totals and the task usage table are in the details block of Usage.
 - The status filter offers All, Succeeded, Failed and Other.
 - The breakdown covers the last seven UTC days from `aggregates.last_7_days`. Data that is not collected yet reads zero with `no data yet`; see [missing-data.md](missing-data.md).
 
@@ -52,8 +52,9 @@ Task pages stay as they are and open from any section.
 
 ## Usage
 
-- The daily trend uses `aggregates.by_day`. Partial days say that cost counts measured steps only.
-- The breakdown keeps the full cost, short token counts, coverage and `unknown`, with a bar next to the value.
+- The daily trend uses `aggregates.by_day`. Partial days carry `◐`, and one line under the bars gives the coverage.
+- A breakdown row has the short cost, a bar and one line with steps, average duration, short token counts and coverage. The full cost is in the tooltip. Merge waits appear only under Role.
+- Cache and reasoning tokens, all-time totals and task usage are in one closed details block at the end.
 
 ## New data needed
 

@@ -1,7 +1,7 @@
 # `dumb-factory` Tool Setup & Configuration Guide
 
 This guide covers how to install, configure, run and troubleshoot `dumb-factory`.
-To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see [repo-setup.md](./repo-setup.md). For the repository lock, run history and dashboard, see [operations.md](./operations.md).
+To prepare a target GitHub repository (templates, labels, OpenSpec, skills), see [repo-setup.md](./repo-setup.md). For the repository lock, run history and recovery, see [operations.md](./operations.md). For the dashboard and the hub, see [dashboard.md](./dashboard.md) and [hub.md](./hub.md).
 
 ---
 
@@ -129,7 +129,7 @@ All lifecycle flags default to `false`, so existing `config.json` files keep wor
 
 ### Provider limit reads
 
-In continuous mode the factory can read the five-hour and weekly limits of a provider in the background and show them on the [dashboard](operations.md#dashboard). It reads Claude and Codex by default when they are coder or reviewer, and Antigravity only when you list it. `--once` and `resume` start no background reads.
+In continuous mode the factory can read the five-hour and weekly limits of a provider in the background and show them on the [dashboard](dashboard.md). It reads Claude and Codex by default when they are coder or reviewer, and Antigravity only when you list it. `--once` and `resume` start no background reads.
 
 - **Claude:** `claude -p "/usage"` in safe mode without tools or MCP servers. It uses no model turn and needs a claude.ai login. With an API key the command reports no limits. Claude Code may answer with cached values. Recent readings from Claude runs replace this call.
 - **Codex:** starts `codex app-server`, asks for the rate limits of the signed-in account and stops the program. It starts no thread or turn.
@@ -317,7 +317,7 @@ Run `dumb-factory` from inside a local checkout of the target repository (`cd /p
 | `--config <path>` | `~/.config/dumb-factory/config.json` | Override the configuration file path. |
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
 | `--slots <n>` | `slots` from config (`1`) | Override the number of parallel worker slots for this run. Accepts integers from `1` through `64`. |
-| `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](./operations.md#dashboard). |
+| `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](./dashboard.md). |
 | `--once` | `false` | Process up to `slots` issues in one batch. Run idle reconciliation after successful discovery unless a signal arrived. The final summary follows cleanup, also after a signal. See [Exit codes](../README.md#exit-codes). |
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1` or above `64`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
@@ -326,7 +326,7 @@ Unknown commands and unexpected arguments such as `dumb-factory --once extra` al
 
 `dumb-factory resume --pr <number>` continues one interrupted review using an existing configuration. It accepts `--config` and `--debug` before or after `resume`. See [Resume an interrupted review](./operations.md#resume-an-interrupted-review) for admission, foreground execution and exit codes.
 
-`dumb-factory hub --ui <host:port>` serves an overview of all factories of the current user. The address is required, and no other flag is accepted. It reads no configuration file. See [Overview of all factories](./operations.md#overview-of-all-factories).
+`dumb-factory hub --ui <host:port>` serves an overview of all factories of the current user. The address is required, and no other flag is accepted. It reads no configuration file. See [Overview of all factories](./hub.md).
 
 ### Recommended workflow
 
@@ -343,7 +343,7 @@ All commands run in the target repository clone.
    dumb-factory
    ```
    The first `Ctrl+C` (`SIGINT`) or `SIGTERM` drains: running agent turns finish and deliver their results, and no new work starts. A second signal stops the agents at once and exits `1`. See [Stopping and resuming](./operations.md#stopping-and-resuming), including service manager settings.
-3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./operations.md#dashboard)), or start the factory with a live view:
+3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./dashboard.md)), or start the factory with a live view:
    ```sh
    dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
    ```
