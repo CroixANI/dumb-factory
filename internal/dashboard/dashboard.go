@@ -23,6 +23,8 @@ var pageFiles embed.FS
 
 var pageTemplate = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("template.html")
 
+var assetFingerprint = panel.AssetFingerprint(panel.Files, pageFiles)
+
 func Path(repoDir string) string { return filepath.Join(repoDir, FileName) }
 
 type Input struct {
@@ -158,6 +160,7 @@ type page struct {
 	InstanceID  string
 	Version     uint64
 	RefreshMS   int64
+	Assets      string
 }
 
 func buildPage(in Input) page {

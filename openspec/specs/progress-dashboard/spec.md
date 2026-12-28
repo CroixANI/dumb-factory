@@ -43,11 +43,15 @@ The dashboard and read-only status API SHALL expose sanitized provider availabil
 - **THEN** the dashboard and API identify partial totals and distinguish unknown values from measured zeros
 
 ### Requirement: Live dashboard reconnection
-The live page and status API SHALL identify the server instance, repository and snapshot version. The page SHALL refresh when any of these changes and bound each poll to ten seconds including response bodies.
+The live page and status API SHALL identify the server instance, repository and snapshot version. The page SHALL refresh when any of these changes and bound each poll to ten seconds including response bodies. The live page SHALL also carry a fingerprint of its embedded styles, scripts and templates. When a refreshed page carries another fingerprint, the tab SHALL reload as a whole and SHALL NOT place the new content under the old styles and scripts. The offline report SHALL carry no fingerprint.
 
 #### Scenario: Restart with a repeated version
 - **WHEN** a new instance serves the same repository and version at the same address
 - **THEN** the open tab loads the new snapshot and records its instance ID
+
+#### Scenario: Restart with changed assets
+- **WHEN** a new instance with other embedded styles, scripts or templates serves the address of an open tab
+- **THEN** the tab reloads as a whole, keeps the address fragment and the chosen theme, and does not replace the content first
 
 #### Scenario: Address reused for another repository
 - **WHEN** a different repository takes over the address

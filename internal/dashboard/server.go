@@ -144,6 +144,7 @@ func (s *Server) render(version uint64) (*liveState, error) {
 	}
 	p := buildPage(in)
 	p.InstanceID = s.instanceID
+	p.Assets = assetFingerprint
 	p.Version = version
 	p.RefreshMS = s.opts.RefreshInterval.Milliseconds()
 	var html bytes.Buffer

@@ -115,7 +115,7 @@ The same checks reject deliberately broken pages, such as a remote stylesheet, a
 ## Live update behaviour
 
 1. Poll `GET /api/status` every 5s (`data-refresh`).
-2. When `instance_id`, `repository` or `version` changes, fetch `GET ./` and replace only `<main>`, the header title, the `Last data change` value and the document title.
+2. When `instance_id`, `repository` or `version` changes, fetch `GET ./`. `data-assets` on `<body>` is the fingerprint of the embedded styles, scripts and templates. If the fetched page has another one, the client calls `window.location.reload()` and changes nothing else; if that navigation does not happen, it tries again after 60s. With the same one it replaces only `<main>`, the header title, the `Last data change` value and the document title. The hub page follows the same rule with `GET /api/overview`, `instance_id` and `version`.
 3. Before the swap the client keeps the open section or task, history tab, filter, sort and page, usage tab and trend metric, releases, runs and task page details (`data-key`), copy labels, rail and page scroll, and focus (its `id`, or the nearest `data-key` or `id` owner and the position inside it). Entries missing from the update are skipped.
 4. A failed poll shows `Connection lost` and the banner and keeps the last page. `Last check` is the client time of the last successful poll.
 
