@@ -1,8 +1,6 @@
 package dashboard
 
 import (
-	"strconv"
-	"strings"
 	"time"
 
 	"dumb-factory/internal/panel"
@@ -95,20 +93,13 @@ func addSlotWaits(cards []slotView, entries []providerEntry, labels panel.GroupL
 }
 
 func freeSlots(cards []slotView) string {
-	var free []string
+	var free []int
 	for _, c := range cards {
 		if c.State == slotFree {
-			free = append(free, strconv.Itoa(c.Slot))
+			free = append(free, c.Slot)
 		}
 	}
-	switch len(free) {
-	case 0:
-		return ""
-	case 1:
-		return "Slot " + free[0]
-	default:
-		return "Slots " + strings.Join(free, ", ")
-	}
+	return slotList(free)
 }
 
 func newAttention(cards []slotView, rows []limitRowView) *attentionView {

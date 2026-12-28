@@ -151,6 +151,7 @@ type page struct {
 	Trend       trendView
 	TaskPages   []taskPageView
 	Now         nowView
+	Factory     *factoryStateView
 	UpdatedAt   panel.Time
 	Health      store.TelemetryHealth
 	Live        bool
@@ -198,6 +199,7 @@ func buildPage(in Input) page {
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
 	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)
 	p.Now = newNow(snap, p.SlotCards, entries, in.live)
+	p.Factory = newFactoryState(snap, p.SlotCards)
 	addTaskSlots(p.TaskPages, p.SlotCards)
 	return p
 }

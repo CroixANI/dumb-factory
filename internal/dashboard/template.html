@@ -105,7 +105,8 @@
 {{template "snapshot" .}}<p>Last data change {{template "time" .UpdatedAt}}{{if .Live}} · Last check <span data-last-check>at page load</span>{{end}}</p>
 <p>Telemetry: {{.Health.DroppedUpdates}} dropped updates · {{.Health.StorageErrors}} storage errors{{if .Health.LastError}} · last error: {{.Health.LastError}}{{end}}</p>
 </footer>{{end}}
-{{define "blocks"}}{{template "now-page" .}}
+{{define "blocks"}}{{with .Factory}}{{template "factory-state" .}}
+{{end}}{{template "now-page" .}}
 {{template "history-page" .}}
 {{template "usage-page" .}}
 {{template "task-pages" .}}

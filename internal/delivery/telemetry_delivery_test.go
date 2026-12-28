@@ -233,7 +233,7 @@ func TestQuotaPauseRecordsWaitAndRetryCause(t *testing.T) {
 		t.Errorf("quota run = %q %q", quotaRun.FailureCause, quotaRun.FailureStage)
 	}
 	if retry.RetryCause != store.RetryCauseQuota || retry.RetryStage != store.StageCoding ||
-		retry.FailureCause != store.RetryCauseInterruption || retry.FailureStage != store.StagePreparingWorktree {
+		retry.FailureCause != store.RetryCauseShutdown || retry.FailureStage != store.StagePreparingWorktree {
 		t.Errorf("retry after quota = retry %q %q failure %q %q", retry.RetryCause, retry.RetryStage, retry.FailureCause, retry.FailureStage)
 	}
 }

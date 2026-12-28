@@ -111,6 +111,21 @@ func TestVersionChangesOnlyWithThePage(t *testing.T) {
 	}
 }
 
+func TestOverviewUpdatesWhenAFactoryStartsStopping(t *testing.T) {
+	repo := activeRepository("o/r")
+	s := newTestServer(t, snapshot(repo))
+	first := readStatus(t, s)
+	repo.State, repo.StoppingSince = fleet.StateStopping, ptr(now)
+	stopping := snapshot(repo)
+	stopping.Summary.Active = 1
+	s.Publish(stopping)
+	st := readStatus(t, s)
+	if st.Version != first.Version+1 || st.Repositories[0].State != fleet.StateStopping || st.Summary.Active != 1 {
+		t.Errorf("after the first signal = %+v", st)
+	}
+	requireAll(t, "page", request(s, http.MethodGet, "/").Body.String(), `data-version="2"`, `<span class="chip is-stopping">`)
+}
+
 func TestStatusKeepsUnknownValuesApartFromZero(t *testing.T) {
 	unmeasured := activeRepository("o/unmeasured")
 	unmeasured.Today = day(2, nil, 0, 3)

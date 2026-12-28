@@ -51,6 +51,7 @@
 .is-live,.is-succeeded,.is-available,.is-recovered{color:var(--ok)}
 .is-running{color:var(--info)}
 .is-waiting,.is-escalated,.is-paused,.is-probing,.is-lost{color:var(--warn)}
+.is-stopping{color:var(--warn)}
 .is-failed{color:var(--bad)}
 .is-unknown,.is-interrupted,.is-free,.is-offline{color:var(--muted)}
 

@@ -65,7 +65,7 @@ type stateView struct {
 	Word       string
 	Glyph      string
 	Class      string
-	StoppedAt  panel.Clock
+	Since      panel.Clock
 	ReportedAt panel.Clock
 	Age        string
 	Unreadable bool
@@ -202,9 +202,14 @@ func newState(repo fleet.Repository, at time.Time) stateView {
 	switch repo.State {
 	case fleet.StateActive:
 		v.Glyph, v.Class = "●", "live"
+	case fleet.StateStopping:
+		v.Glyph, v.Class = "◐", "stopping"
+		if repo.StoppingSince != nil {
+			v.Since = panel.NewClock(*repo.StoppingSince, at)
+		}
 	case fleet.StateStopped:
 		v.Glyph, v.Class = "○", "offline"
-		v.StoppedAt = panel.NewClock(repo.HeartbeatAt, at)
+		v.Since = panel.NewClock(repo.HeartbeatAt, at)
 	case fleet.StateNoSignal:
 		v.Glyph, v.Class = "⚠", "lost"
 		v.ReportedAt = panel.NewClock(repo.HeartbeatAt, at)
@@ -237,7 +242,7 @@ func newSlots(repo fleet.Repository) slotsView {
 	if slots.Capacity() == 0 {
 		return v
 	}
-	v.LastKnown = repo.State != fleet.StateActive
+	v.LastKnown = !repo.State.Live()
 	v.Counts = fmt.Sprintf("%d working · %d waiting · %d free", slots.Working, slots.Waiting, slots.Free)
 	order := []fleet.SlotStatus{fleet.SlotWorking, fleet.SlotWaiting, fleet.SlotFree}
 	v.Squares = slices.Clone(slots.Statuses)
@@ -253,10 +258,10 @@ func newSlots(repo fleet.Repository) slotsView {
 
 func rowFilters(repo fleet.Repository) []string {
 	filters := []string{"all"}
-	switch repo.State {
-	case fleet.StateActive:
+	switch {
+	case repo.State.Live():
 		filters = append(filters, "active")
-	case fleet.StateStopped:
+	case repo.State == fleet.StateStopped:
 		filters = append(filters, "stopped")
 	}
 	if repo.NeedsAttention {
