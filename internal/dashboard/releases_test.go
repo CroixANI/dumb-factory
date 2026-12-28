@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -264,78 +265,233 @@ func TestReleaseDataLeavesTaskTotalsUnchanged(t *testing.T) {
 	}
 }
 
-func TestReportsShowReleaseOutcomesWithExpandableAttempts(t *testing.T) {
+func TestReportsShowOneCardPerReleaseVersion(t *testing.T) {
 	o := releaseObservation()
 	o.Attempts[1].DisplayTitle = "Release | release/0.0.2 <script>alert(1)</script>"
 	o.Attempts[1].Event = "milestone"
 	o.Attempts[1].HeadBranch = "main"
 	for mode, html := range liveAndOffline(t, releaseSnapshot(releaseOutcomes(o))) {
 		rel := section(t, html, "releases")
-		tiles := element(t, rel, "release-tiles")
-		for _, want := range []string{
-			`data-release-count="published" data-count="2"`, `data-release-count="failed" data-count="1"`,
-			`data-release-count="in_progress" data-count="1"`, `data-release-count="unknown" data-count="0"`, "1 recovered",
-		} {
-			if !strings.Contains(tiles, want) {
-				t.Errorf("%s: release tiles lack %q: %s", mode, want, tiles)
-			}
-		}
-		for _, want := range []string{
+		requireAll(t, mode, rel,
 			`data-state="current"`,
-			`<details class="release" data-key="release:release/0.0.2" data-tag="release/0.0.2" data-state="published">`,
-			`<span class="release-name"><span class="release-toggle" aria-hidden="true"></span><strong class="mono">release/0.0.2</strong></span>`,
-			`<span class="release-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>published</span> <span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span></span>`,
-			`<span class="release-attempts mono">2 attempts · <span class="is-failed">1 failed</span></span>`,
+			`<h3 class="sr-only">Release outcomes</h3>`,
+			`<article class="release" data-key="release:release/0.0.2" data-tag="release/0.0.2" data-state="published">`,
+			`<span class="release-name"><strong class="mono"><a id="release-page:release/0.0.2" href="https://github.com/o/r/releases/tag/release/0.0.2">release/0.0.2</a></strong></span>`,
+			`<span class="release-chips"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>released</span> <span class="chip is-recovered"><span aria-hidden="true">↻</span>recovered</span></span>`,
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
 			`<span class="chip is-running"><span aria-hidden="true">●</span>in progress</span>`,
-			`<span class="release-link mono"><a href="https://github.com/o/r/releases/tag/release/0.0.2">release page</a></span>`,
-			`<span class="release-published mono"><span class="cov">not published</span></span>`,
-			`<span class="release-attempts mono">1 attempt</span>`,
-			`<div class="release-head"><span class="label">Version</span><span class="label">Outcome</span><span class="label">Attempts</span><span class="label">Published</span><span class="label">Release</span></div>`,
-			`<tr class="publication" data-run="11" data-attempt="1" data-outcome="failure"><td class="mono"><a href="` + releaseRunURL + `11/attempts/1">11</a></td>`,
-			`<td><span class="chip is-failed"><span aria-hidden="true">✕</span>failure</span></td>`,
-			`<td><span class="chip is-succeeded"><span aria-hidden="true">✓</span>success</span></td>`,
-			`<time datetime="2026-12-18T10:40:00Z">2026-12-18 10:40:00 UTC</time>`,
-			`data-key="release-unassigned"`,
-			"Attempts not assigned to a version · 1 of 1",
-			"Release versions are counted separately from tasks. Recovered versions are published versions with a confirmed earlier failure. Showing 4 of 4.",
-			"&lt;script&gt;alert(1)&lt;/script&gt;",
+			`<span class="release-fact" data-fact="published"><time datetime="2026-12-18T10:50:00Z" title="2026-12-18 10:50:00 UTC" data-short>Dec 18, 2026, 10:50 UTC</time></span>`,
+			`<span class="release-fact" data-fact="published">not published</span>`,
+			`<span class="release-fact" data-fact="attempts"><a id="release-run:release/0.0.2" href="`+releaseRunURL+`11/attempts/2">2 attempts · 1 failed</a></span>`,
+			`<strong class="mono">release/0.0.3</strong>`,
+			`<p class="cov release-unassigned" data-key="release-unassigned">1 attempt not assigned to a version · <a id="release-unassigned-run" href="`+releaseRunURL+`50/attempts/1">latest run</a></p>`,
+		)
+		if n := strings.Count(rel, `<article class="release" `); n != 4 {
+			t.Errorf("%s: cards = %d, want one per version", mode, n)
+		}
+		if card := versionRow(t, html, "release/0.0.4"); strings.Contains(card, `data-fact="attempts"`) {
+			t.Errorf("%s: a version without failures must not count attempts: %s", mode, card)
+		}
+		for _, bad := range []string{
+			"<details", "<summary", "<table", "▸", "release-tiles", "data-release-count", "release-head", "release-coverage",
+			"Observed at", "counted separately from tasks", `</span>published</span>`, "release page", "release-limit", "<script>", "alert(1)",
 		} {
-			if !strings.Contains(rel, want) {
-				t.Errorf("%s: release section lacks %q:\n%s", mode, want, rel)
+			if strings.Contains(rel, bad) {
+				t.Errorf("%s: release section keeps %q:\n%s", mode, bad, rel)
 			}
 		}
-		if strings.Contains(rel, "<script>") {
-			t.Errorf("%s: release section is not escaped", mode)
+	}
+}
+
+func TestReleaseCardsListFivePullRequests(t *testing.T) {
+	version := func(tag string, n int) store.ReleaseVersion {
+		v := publishedVersion(tag, t0)
+		v.PullRequests = []store.ReleasePullRequest{}
+		for i := 0; i < n; i++ {
+			v.PullRequests = append(v.PullRequests, store.ReleasePullRequest{Number: 90 - i, URL: "https://github.com/o/r/pull/1", MergedAt: t0})
 		}
+		return v
+	}
+	cases := map[string]struct {
+		count int
+		want  string
+	}{
+		"v0":  {0, `<p class="release-prs">0 PRs merged.</p>`},
+		"v1":  {1, `<p class="release-prs">1 PR merged: #90.</p>`},
+		"v5":  {5, `<p class="release-prs">5 PRs merged: #90, #89, #88, #87, #86.</p>`},
+		"v6":  {6, `<p class="release-prs">6 PRs merged: #90, #89, #88, #87, #86 and 1 more.</p>`},
+		"v36": {36, `<p class="release-prs">36 PRs merged: #90, #89, #88, #87, #86 and 31 more.</p>`},
+	}
+	var versions []store.ReleaseVersion
+	for tag, tc := range cases {
+		versions = append(versions, version(tag, tc.count))
+	}
+	versions = append(versions, publishedVersion("unread", t0))
+	for mode, page := range liveAndOffline(t, versionsSnapshot(t0, store.ReleaseCounts{Versions: len(versions)}, versions...)) {
+		for tag, tc := range cases {
+			card := versionRow(t, page, tag)
+			requireAll(t, mode+" "+tag, card, tc.want)
+			if strings.Contains(card, "/pull/") {
+				t.Errorf("%s %s: pull requests must be plain text: %s", mode, tag, card)
+			}
+		}
+		requireAll(t, mode+" unread", versionRow(t, page, "unread"), `<p class="release-prs">PRs merged: `+uncollectedLabel+`</p>`)
+	}
+}
+
+func TestReleaseCardsLinkTheLatestRun(t *testing.T) {
+	early := publication(20, 1, 1, "v1", "failure")
+	rerun := publication(20, 2, 1, "v1", "failure")
+	rerun.StartedAt = minutes(30)
+	newer := publication(21, 1, 10, "v1", "failure")
+	unlinked := publication(22, 1, 5, "v2", "failure")
+	unlinked.URL = ""
+	foreign := publication(23, 1, 5, "v3", "failure")
+	foreign.URL = "https://evil.example/run"
+	versions := []store.ReleaseVersion{
+		{Tag: "v1", State: store.ReleaseStateFailed, FailedAttempts: 3, Attempts: []store.PublicationAttempt{early, rerun, newer}},
+		{Tag: "v2", State: store.ReleaseStateFailed, FailedAttempts: 1, Attempts: []store.PublicationAttempt{unlinked}},
+		{Tag: "v3", State: store.ReleaseStateFailed, FailedAttempts: 1, Attempts: []store.PublicationAttempt{foreign}},
+	}
+	snap := versionsSnapshot(t0, store.ReleaseCounts{Versions: 5, Failed: 3}, versions...)
+	snap.Releases.Unassigned = []store.PublicationAttempt{early, unlinked}
+	for mode, page := range liveAndOffline(t, snap) {
+		requireAll(t, mode+" rerun", versionRow(t, page, "v1"),
+			`<a id="release-run:v1" href="`+releaseRunURL+`20/attempts/2">3 attempts · 3 failed</a>`)
+		for _, tag := range []string{"v2", "v3"} {
+			card := versionRow(t, page, tag)
+			requireAll(t, mode+" "+tag, card, `<span class="release-fact" data-fact="attempts">1 attempt · 1 failed</span>`)
+			if strings.Contains(card, "href") || strings.Contains(card, "evil.example") {
+				t.Errorf("%s: %s links an unusable run: %s", mode, tag, card)
+			}
+		}
+		requireAll(t, mode+" page", section(t, page, "releases"),
+			`<p class="cov" id="release-limit">Showing 3 of 5.</p>`,
+			`<p class="cov release-unassigned" data-key="release-unassigned">2 attempts not assigned to a version</p>`)
 	}
 }
 
 func TestReportsShowStaleAndUnavailableReleaseData(t *testing.T) {
 	for mode, html := range liveAndOffline(t, releaseSnapshot(releaseOutcomes(staleObservation()))) {
 		rel := section(t, html, "releases")
-		for _, want := range []string{
+		requireAll(t, mode+" stale", rel,
 			`data-state="stale"`,
 			`<div class="banner release-notice" id="release-state"><strong>⚠ Stale release data</strong><span>The last GitHub check at <time datetime="2026-12-18T12:00:00Z">`,
 			`showing data last read completely at <time datetime="2026-12-18T11:10:00Z">`,
-			`<span class="coverage-unavailable">unavailable</span> (forbidden)`,
 			`data-key="release:release/0.0.2"`,
-		} {
-			if !strings.Contains(rel, want) {
-				t.Errorf("%s: stale section lacks %q:\n%s", mode, want, rel)
-			}
-		}
-		if tiles := element(t, rel, "release-tiles"); !strings.Contains(tiles, `data-release-count="published" data-count="2"`) {
-			t.Errorf("%s: stale tiles = %s", mode, tiles)
+		)
+		if strings.Contains(rel, "forbidden") || strings.Contains(rel, "release-recent") {
+			t.Errorf("%s: stale section = %s", mode, rel)
 		}
 	}
 	for mode, html := range liveAndOffline(t, releaseSnapshot(nil)) {
 		rel := section(t, html, "releases")
 		if !strings.Contains(rel, `<strong>⚠ Release data unavailable</strong>`) || !strings.Contains(rel, "counts stay unknown rather than zero") || !strings.Contains(rel, `<p class="empty">No release versions observed.</p>`) ||
-			strings.Contains(rel, "release-tiles") || strings.Contains(rel, "data-count") || strings.Contains(rel, "release-list") {
+			strings.Contains(rel, "data-count") || strings.Contains(rel, "release-list") || strings.Contains(rel, "release-unassigned") {
 			t.Errorf("%s: unavailable section = %s", mode, rel)
 		}
 	}
+}
+
+func TestReleaseCardsSayWhenAttemptsArePartlyRead(t *testing.T) {
+	const line = `<p class="cov" id="release-attempts-partial">Publication attempts are incomplete: earlier failures may be missing.</p>`
+	partly := func(o store.ReleaseObservation, reason string) store.ReleaseObservation {
+		o.Coverage.Attempts = store.SourceCoverage{State: store.CoveragePartial, Reason: reason, CheckedAt: minutes(40)}
+		return o
+	}
+	unfailed := releaseObservation()
+	unfailed.Attempts = []store.PublicationAttempt{publication(13, 1, 30, "release/0.0.4", "success")}
+	staleReleases := partly(staleObservation(), store.CoverageReasonIncomplete)
+	neverReleases := partly(releaseObservation(), store.CoverageReasonIncomplete)
+	neverReleases.Releases = nil
+	neverReleases.Coverage.Releases = store.SourceCoverage{State: store.CoverageUnavailable, Reason: store.CoverageReasonForbidden, CheckedAt: minutes(40)}
+	failedRead := func(releases []store.ReleaseRecord) store.ReleaseObservation {
+		return store.ReleaseObservation{
+			Repository: "o/r",
+			ObservedAt: *minutes(90),
+			Releases:   releases,
+			Coverage: store.ReleaseCoverage{Releases: completeCoverage(90),
+				Attempts: store.SourceCoverage{State: store.CoverageUnavailable, Reason: store.CoverageReasonRateLimited, CheckedAt: minutes(90)}},
+		}
+	}
+	unassigned := releaseObservation()
+	unassigned.Attempts = unassigned.Attempts[:1]
+	nothingRead := releaseObservation()
+	nothingRead.Attempts = nil
+	cases := map[string]struct {
+		releases *store.ReleaseOutcomes
+		state    string
+		partial  bool
+		failed   bool
+	}{
+		"partly read, then a failed read": {mergedOutcomes(t, partly(releaseObservation(), store.CoverageReasonIncomplete),
+			failedRead(releaseObservation().Releases)), ReleaseDataCurrent, true, true},
+		"unassigned only, then a failed read": {mergedOutcomes(t, partly(unassigned, store.CoverageReasonIncomplete),
+			failedRead(unassigned.Releases)), ReleaseDataCurrent, true, false},
+		"complete, then a failed read": {mergedOutcomes(t, releaseObservation(), failedRead(releaseObservation().Releases)), ReleaseDataStale, false, true},
+		"attempts never read":          {mergedOutcomes(t, failedRead(nothingRead.Releases)), ReleaseDataCurrent, false, false},
+		"incomplete with failures":     {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, true},
+		"incomplete without failures":  {releaseOutcomes(partly(unfailed, store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, false},
+		"retention":                    {releaseOutcomes(partly(unfailed, store.CoverageReasonRetention)), ReleaseDataCurrent, true, false},
+		"limit":                        {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonLimit)), ReleaseDataCurrent, true, true},
+		"failed read":                  {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonError)), ReleaseDataCurrent, true, true},
+		"complete":                     {releaseOutcomes(releaseObservation()), ReleaseDataCurrent, false, true},
+		"complete without failures":    {releaseOutcomes(unfailed), ReleaseDataCurrent, false, false},
+		"stale":                        {releaseOutcomes(staleObservation()), ReleaseDataStale, false, true},
+		"stale releases, partly read":  {releaseOutcomes(staleReleases), ReleaseDataStale, true, true},
+		"releases never read":          {releaseOutcomes(neverReleases), ReleaseDataUnavailable, true, true},
+		"no observation":               {nil, ReleaseDataUnavailable, false, false},
+	}
+	for name, tc := range cases {
+		for mode, html := range liveAndOffline(t, releaseSnapshot(tc.releases)) {
+			rel := section(t, html, "releases")
+			requireAll(t, mode+" "+name, rel, `data-state="`+tc.state+`"`)
+			want := 0
+			if tc.partial {
+				want = 1
+			}
+			if n := strings.Count(rel, line); n != want || strings.Count(rel, "attempts are incomplete") != want {
+				t.Errorf("%s %s: incomplete lines = %d, want %d:\n%s", mode, name, n, want, rel)
+			}
+			if tc.partial && strings.Index(rel, line) > strings.Index(rel, `id="release-list"`) {
+				t.Errorf("%s %s: the line must stand above the cards:\n%s", mode, name, rel)
+			}
+			if got := strings.Contains(rel, " failed</"); got != tc.failed {
+				t.Errorf("%s %s: cards count failures = %v, want %v:\n%s", mode, name, got, tc.failed, rel)
+			}
+		}
+	}
+}
+
+func mergedOutcomes(t *testing.T, observations ...store.ReleaseObservation) *store.ReleaseOutcomes {
+	t.Helper()
+	st, err := store.Open(t.TempDir(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.Recover(*minutes(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := store.NewWriter(st, rec, store.WriterOptions{Repository: "o/r", Slots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range observations {
+		if !w.RecordReleases(o) {
+			t.Fatal("release observation was not accepted")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := w.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out, ok := w.ReleaseOutcomes()
+	if !ok {
+		t.Fatal("no release outcomes")
+	}
+	return &out
 }
 
 func TestOfflineReleaseReportMakesNoRequests(t *testing.T) {
@@ -350,47 +506,21 @@ func TestOfflineReleaseReportMakesNoRequests(t *testing.T) {
 	}
 }
 
-func TestReleaseOutcomesUseFactoryPanelTiles(t *testing.T) {
-	outcomes := releaseOutcomes(releaseObservation())
-	c := outcomes.Counts
-	for mode, html := range liveAndOffline(t, releaseSnapshot(outcomes)) {
-		tiles := element(t, section(t, html, "releases"), "release-tiles")
-		for _, want := range []string{
-			`<div class="stat" data-release-count="versions" data-count="4"><span class="label">Versions</span><span class="stat-value">4</span><span class="stat-sub">counted separately from tasks</span></div>`,
-			`<div class="stat" data-release-count="published" data-count="2"><span class="label">Published</span><span class="stat-value">2</span><span class="stat-sub">1 recovered after a failed attempt</span></div>`,
-			`<div class="stat" data-release-count="failed" data-count="1"><span class="label">Failed</span><span class="stat-value">1</span><span class="stat-sub">no release published</span></div>`,
-			`<div class="stat" data-release-count="in_progress" data-count="1">`,
-			`<div class="stat" data-release-count="unknown" data-count="0"><span class="label">Unresolved</span><span class="stat-value">0</span><span class="stat-sub">outcome not confirmed</span></div>`,
-			fmt.Sprintf(`<div class="stat" data-release-count="attempts" data-count="%d"><span class="label">Attempts</span><span class="stat-value">%d</span><span class="stat-sub">%d failed</span></div>`, c.Attempts, c.Attempts, c.FailedAttempts),
-		} {
-			if !strings.Contains(tiles, want) {
-				t.Errorf("%s: release tiles lack %q:\n%s", mode, want, tiles)
-			}
-		}
-	}
-	stale := releaseOutcomes(staleObservation())
-	for mode, html := range liveAndOffline(t, releaseSnapshot(stale)) {
-		tiles := element(t, section(t, html, "releases"), "release-tiles")
-		if !strings.Contains(tiles, `data-release-count="unknown" data-count="1"`) || !strings.Contains(tiles, `data-release-count="failed" data-count="0"`) {
-			t.Errorf("%s: stale tiles must keep the last counts: %s", mode, tiles)
-		}
-	}
-	if stats := newReleases(nil, 0).Stats; stats != nil {
-		t.Errorf("unavailable release data must not produce count tiles: %+v", stats)
-	}
+func TestReleaseCardsUseFactoryPanelRules(t *testing.T) {
 	css := pageAsset(t, "factory-panel.css")
-	for _, rule := range []string{
-		".release-head,.release-list>details.release>summary{display:grid;",
-		`.release-list>details.release[open]>summary .release-toggle::before{content:"▾"}`,
-		"@media (max-width:700px){.release-head{display:none}",
+	requireAll(t, "factory-panel.css", css,
+		".release-list{display:flex;flex-direction:column;gap:var(--s-3);",
+		".release{display:flex;flex-direction:column;gap:var(--s-2);min-width:0;border:1px solid var(--line);padding:14px;overflow-wrap:anywhere}",
+		".release-name{display:flex;flex:1 1 auto;",
+		".release-facts{font:12px/1.5 var(--font-mono);color:var(--muted)}",
+		`.release-fact+.release-fact::before{content:"\a0· "}`,
+		"@media (max-width:700px){.release a,.release-unassigned>a{display:inline-block;min-width:var(--target);padding:15px 0;margin:-15px 0}}",
 		".release-notice{margin:0 0 var(--s-3)}",
-	} {
-		if !strings.Contains(css, rule) {
-			t.Errorf("factory-panel.css missing %q", rule)
+	)
+	for _, gone := range []string{"release-head", "release-toggle", "release-stats", "details.release"} {
+		if strings.Contains(css+pageAsset(t, "dashboard.css"), gone) {
+			t.Errorf("styles keep %q", gone)
 		}
-	}
-	if strings.Contains(pageAsset(t, "dashboard.css"), ".release-notice") {
-		t.Error("restyled release notice must live in factory-panel.css")
 	}
 }
 
@@ -407,15 +537,6 @@ func TestReleaseChipsCoverUnknownValues(t *testing.T) {
 			t.Errorf("releaseChip(%q) = %+v, want %+v", state, got, want)
 		}
 	}
-	for outcome, want := range map[string]chipView{
-		"success": chipSucceeded, "failure": chipFailed, "timed_out": chipFailed, "cancelled": chipInterrupted,
-		"skipped": chipSkipped, "in_progress": chipRunning, "queued": chipRunning, "action_required": chipWaiting,
-		"unknown": chipUnknown, "": chipUnknown, "<b>": chipUnknown,
-	} {
-		if got := outcomeChip(outcome); got != want {
-			t.Errorf("outcomeChip(%q) = %+v, want %+v", outcome, got, want)
-		}
-	}
 	evil := "v<script>x</script>"
 	o := &store.ReleaseOutcomes{
 		ObservedAt: *minutes(40),
@@ -430,21 +551,14 @@ func TestReleaseChipsCoverUnknownValues(t *testing.T) {
 		if strings.Contains(rel, "<script>x") {
 			t.Fatalf("%s: release tag rendered unescaped", mode)
 		}
-		for _, want := range []string{
+		requireAll(t, mode, rel,
 			`data-tag="v&lt;script&gt;x&lt;/script&gt;" data-state="unknown">`,
+			`<strong class="mono">v&lt;script&gt;x&lt;/script&gt;</strong>`,
 			`<span class="chip is-unknown"><span aria-hidden="true">?</span>unresolved</span>`,
-			`<tr class="publication" data-run="7" data-attempt="1" data-outcome="unknown"><td class="mono">7</td>`,
-			`<td class="mono"><span class="unknown">unknown</span></td>`,
-			`<td><span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span></td>`,
-			`<span class="release-link mono"><span class="cov">no release page</span></span>`,
-			`<span class="release-published mono"><span class="cov">not published</span></span>`,
-		} {
-			if !strings.Contains(rel, want) {
-				t.Errorf("%s: release section lacks %q:\n%s", mode, want, rel)
-			}
-		}
-		if strings.Contains(rel, "recovered</span>") {
-			t.Errorf("%s: an unresolved version must not be marked recovered", mode)
+			`<span class="release-fact" data-fact="published">not published</span>`,
+		)
+		if strings.Contains(rel, "recovered</span>") || strings.Contains(rel, "href") {
+			t.Errorf("%s: unresolved version = %s", mode, rel)
 		}
 	}
 }

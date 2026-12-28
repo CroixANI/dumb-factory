@@ -147,27 +147,17 @@ a.history-name>.history-title{text-decoration:underline;text-decoration-thicknes
 @media (min-width:701px){.history-head,.history>.task{min-width:940px}.history-pr-word{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
 @media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}.history-head-open{display:none}.history{border-width:1px 0 0;background:transparent}.history>.task{grid-template-columns:minmax(0,1fr) auto;gap:var(--s-1) var(--s-2);padding:var(--s-3) 0}.history-cell{grid-area:1/1/2/-1}.history-status{grid-area:1/2;justify-self:end;align-self:start}.history-name{display:inline-flex;flex-direction:column;align-items:flex-start;max-width:100%;min-height:var(--target)}.history-number{min-width:var(--target);min-height:24px;max-width:22ch;font-size:var(--fs-body)}.history-title{font-size:var(--fs-body)}.history-cell>.cov{display:block}.history-facts{display:block;grid-area:2/1/3/-1;font:12px/1.5 var(--font-mono);color:var(--muted)}.history-facts>*+*::before{content:"\a0· "}.history-facts>.history-absent{display:none}.history-pr>a{white-space:nowrap;padding:8px 4px 22px;margin:0 -4px}.fact-label{display:inline}}
 .release-notice{margin:0 0 var(--s-3)}
-.release-stats{margin:0 0 var(--s-3)}
-.release-list{border:1px solid var(--line);background:var(--surface);font-size:var(--fs-data);min-width:0;margin:0 0 var(--s-3)}
-.release-head,.release-list>details.release>summary{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1.8fr) minmax(0,1.2fr) minmax(0,1.5fr) minmax(0,1fr);gap:var(--s-2) var(--s-3);align-items:baseline;padding:8px 12px}
-.release-head{border-bottom:1px solid var(--line)}
-.release-head>*,.release-list>details.release>summary>*{min-width:0;overflow-wrap:anywhere}
-.release-list>details.release{border:0;border-bottom:1px solid var(--line-faint);background:transparent;margin:0}
-.release-list>details.release:last-of-type{border-bottom:0}
-.release-list>details.release>summary{list-style:none;cursor:pointer}
-.release-list>details.release>summary::-webkit-details-marker{display:none}
-.release-list>details.release>summary:hover{background:var(--hover)}
-.release-list>details.release[open]>summary,.release-list>details.release>.detail{background:var(--surface-2)}
-.release-list>details.release>.detail{padding:var(--s-3)}
-.release-name,.release-status{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:baseline}
-.release-facts,.release-reason{grid-column:1/-1}
-.release-facts{display:flex;flex-wrap:wrap;gap:0 var(--s-2);font:12px var(--font-mono);color:var(--muted)}
-.release-fact+.release-fact::before{content:"· "}
+.release-list{display:flex;flex-direction:column;gap:var(--s-3);min-width:0;margin:0 0 var(--s-3);font-size:var(--fs-data)}
+.release{display:flex;flex-direction:column;gap:var(--s-2);min-width:0;border:1px solid var(--line);padding:14px;overflow-wrap:anywhere}
+.release>p{margin:0}
+.release-top{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);align-items:flex-start;justify-content:space-between}
+.release-name{display:flex;flex:1 1 auto;flex-wrap:wrap;gap:0 var(--s-2);align-items:baseline;min-width:0}
+.release-name>strong{min-width:0;font-size:var(--fs-body)}
+.release-chips{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);justify-content:flex-end;margin-left:auto}
 .release-reason{color:var(--text-2)}
-.release-name>strong{flex:1 1 0;min-width:0}
-.release-toggle::before{content:"▸"}
-.release-list>details.release[open]>summary .release-toggle::before{content:"▾"}
-@media (max-width:700px){.release-head{display:none}.release-list{border-width:1px 0 0;background:transparent}.release-list>details.release>summary{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);padding:var(--s-3) var(--s-1)}.release-name{flex:1 1 0;min-width:12ch}.release-list>details.release>summary::after{content:"";order:1;flex-basis:100%}.release-attempts,.release-published,.release-link,.release-reason,.release-facts{order:2}.release-reason,.release-facts{flex-basis:100%}}
+.release-facts{font:12px/1.5 var(--font-mono);color:var(--muted)}
+.release-fact+.release-fact::before{content:"\a0· "}
+@media (max-width:700px){.release a,.release-unassigned>a{display:inline-block;min-width:var(--target);padding:15px 0;margin:-15px 0}}
 
 .pager{display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-3);align-items:center;justify-content:space-between;margin:var(--s-3) 0 0}
 @media (max-width:700px){.pager>.cov{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}}
@@ -222,12 +212,11 @@ code{font:12px var(--font-mono);word-break:break-all}
 .status-failed,.status-escalated,.status-failure,.status-timed_out{color:var(--bad)}
 .status-succeeded,.status-published,.status-success{color:var(--ok)}
 .status-running{color:var(--info)}
-.status-interrupted,.status-in_progress,.status-queued,.status-cancelled,.coverage-partial,.coverage-unavailable{color:var(--warn-text)}
-.status-unknown,.coverage-unknown{color:var(--muted);font-style:italic}
+.status-interrupted,.status-in_progress,.status-queued,.status-cancelled{color:var(--warn-text)}
+.status-unknown{color:var(--muted);font-style:italic}
 .scroll{overflow-x:auto;max-width:100%;margin:var(--s-2) 0}
 .tasks{display:flex;flex-direction:column;gap:var(--s-2)}
-details.attempt,details.release{background:var(--surface);border:1px solid var(--line)}
-details.attempt{margin:var(--s-2) 0;background:var(--surface-2)}
+details.attempt{margin:var(--s-2) 0;background:var(--surface-2);border:1px solid var(--line)}
 details>summary{cursor:pointer;padding:var(--s-2) var(--s-3)}
 details>.detail{padding:0 var(--s-3) var(--s-3)}
 .retry{color:var(--warn-text)}
@@ -337,15 +326,11 @@ a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
 .fp [data-page="history"] .page-title,.fp [data-page="usage"] .page-title{font:500 var(--fs-data) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .distribution>.empty{padding:var(--s-3)}
 .distribution>.cov{margin:0}
-.release-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
 .distributions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--s-3)}
 .distributions>.distribution{min-width:0;border-top:1px solid var(--line);padding:14px}
 .distributions .distribution-head{flex-direction:column;align-items:flex-start}
 .distribution-total{margin:0;font:var(--fs-data) var(--font-mono);color:var(--text-2)}
 @media (max-width:700px){
-.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}
-.release-fact>a{justify-content:center}
-.release-facts{align-items:center}
 .history-sort{min-height:var(--target);min-width:var(--target)}
 }
 
@@ -942,77 +927,56 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;/div&gt;
 &lt;nav class=&quot;pager&quot; id=&quot;history-pager&quot; aria-label=&quot;Task history pages&quot;&gt;&lt;button class=&quot;btn&quot; type=&quot;button&quot; id=&quot;history-prev&quot; data-history-step=&quot;-1&quot; aria-disabled=&quot;true&quot;&gt;← Previous&lt;/button&gt;&lt;span class=&quot;cov&quot; id=&quot;history-position&quot; role=&quot;status&quot;&gt;&lt;/span&gt;&lt;button class=&quot;btn&quot; type=&quot;button&quot; id=&quot;history-next&quot; data-history-step=&quot;1&quot; aria-disabled=&quot;true&quot;&gt;Next →&lt;/button&gt;&lt;/nav&gt;
 &lt;p class=&quot;empty&quot; id=&quot;history-empty&quot; hidden&gt;No tasks match this filter. The totals above still count every task.&lt;/p&gt;
-&lt;/section&gt;</code></pre></details></section><section id="c15" class="ex"><div><h2>Release versions</h2><p class="muted">The Release outcomes tab: notices, coverage, tiles and one row per version. The first row has its milestone, pull requests and time from the first merge; the second reads zeros with <code>no data yet</code>.</p></div>
+&lt;/section&gt;</code></pre></details></section><section id="c15" class="ex"><div><h2>Release versions</h2><p class="muted">The Release outcomes tab: notices and one card per version with its merged pull requests, facts and, after a failure, a link to the latest run. Missing values read <code>no data yet</code> or <code>unknown</code>.</p></div>
 <div class="preview"><div class="page blocks" data-page="history">
 <section id="releases" data-state="current">
-<h3>Release outcomes</h3>
-<p class="cov" id="release-state">Observed at <time datetime="2026-12-18T11:10:00Z">2026-12-18 11:10:00 UTC</time>.</p>
-<p class="cov" id="release-recent">Release outcomes for merged work. 0 releases published in the last 7 days, up to <time datetime="2026-12-18T10:00:00Z">2026-12-18 10:00:00 UTC</time>.</p>
-<p class="cov" id="release-coverage">Releases: <span class="coverage-complete">complete</span>, checked <time datetime="2026-12-18T11:10:00Z">2026-12-18 11:10:00 UTC</time>, last complete <time datetime="2026-12-18T11:10:00Z">2026-12-18 11:10:00 UTC</time> · Publication attempts: <span class="coverage-complete">complete</span>, checked <time datetime="2026-12-18T11:10:00Z">2026-12-18 11:10:00 UTC</time>, last complete <time datetime="2026-12-18T11:10:00Z">2026-12-18 11:10:00 UTC</time> · 1 attempts not assigned to a version</p>
-<div class="stats release-stats" id="release-tiles"><div class="stat" data-release-count="versions" data-count="4"><span class="label">Versions</span><span class="stat-value">4</span><span class="stat-sub">counted separately from tasks</span></div><div class="stat" data-release-count="published" data-count="2"><span class="label">Published</span><span class="stat-value">2</span><span class="stat-sub">1 recovered after a failed attempt</span></div><div class="stat" data-release-count="failed" data-count="1"><span class="label">Failed</span><span class="stat-value">1</span><span class="stat-sub">no release published</span></div><div class="stat" data-release-count="escalated" data-count="0"><span class="label">Escalated</span><span class="stat-value">0</span><span class="stat-sub">handed to a human</span></div><div class="stat" data-release-count="in_progress" data-count="1"><span class="label">In progress</span><span class="stat-value">1</span><span class="stat-sub">publication still running</span></div><div class="stat" data-release-count="unknown" data-count="0"><span class="label">Unresolved</span><span class="stat-value">0</span><span class="stat-sub">outcome not confirmed</span></div><div class="stat" data-release-count="attempts" data-count="5"><span class="label">Attempts</span><span class="stat-value">5</span><span class="stat-sub">2 failed</span></div></div>
-<p class="cov">Release versions are counted separately from tasks. Recovered versions are published versions with a confirmed earlier failure. Showing 4 of 4.</p>
+<h3 class="sr-only">Release outcomes</h3>
+<p class="muted" id="release-recent" title="Up to 2026-12-27 12:00:00 UTC">Release outcomes for merged work. 2 releases published in the last 7 days.</p>
 <div class="release-list" id="release-list">
-<div class="release-head"><span class="label">Version</span><span class="label">Outcome</span><span class="label">Attempts</span><span class="label">Published</span><span class="label">Release</span></div>
-<details class="release" data-key="release:release/0.0.4" data-tag="release/0.0.4" data-state="published">
-<summary><span class="release-name"><span class="release-toggle" aria-hidden="true"></span><strong class="mono">release/0.0.4</strong></span><span class="release-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>published</span></span><span class="release-attempts mono">1 attempt</span><span class="release-published mono"><time datetime="2026-12-18T11:05:00Z">2026-12-18 11:05:00 UTC</time></span><span class="release-link mono"><a href="https://github.com/o/r/releases/tag/release/0.0.4">release page</a></span><span class="release-facts"><span class="release-fact" data-fact="pull-requests">1 PR merged: <a href="https://github.com/o/r/pull/40">#40</a></span><span class="release-fact" data-fact="milestone"><a href="https://github.com/o/r/milestone/4" title="release/0.0.4">milestone 4</a></span><span class="release-fact" data-fact="first-merge">15m from first merge</span></span></summary>
-<div class="detail">
-<p class="cov">Latest activity <time datetime="2026-12-18T11:05:00Z">2026-12-18 11:05:00 UTC</time></p>
-<div class="table-wrap"><table class="table publications">
-<thead><tr><th class="label" scope="col">Workflow run</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Event</th><th class="label" scope="col">Title</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Started</th><th class="label" scope="col">Updated</th></tr></thead>
-<tbody>
-<tr class="publication" data-run="13" data-attempt="1" data-outcome="success"><td class="mono"><a href="https://github.com/o/r/actions/runs/13/attempts/1">13</a></td><td class="mono num">1</td><td class="mono">push</td><td>Release | release/0.0.4</td><td><span class="chip is-succeeded"><span aria-hidden="true">✓</span>success</span></td><td class="mono"><time datetime="2026-12-18T11:00:00Z">2026-12-18 11:00:00 UTC</time></td><td class="mono"><time datetime="2026-12-18T11:01:00Z">2026-12-18 11:01:00 UTC</time></td></tr>
-</tbody></table></div>
+<article class="release" data-key="release:v0.0.7" data-tag="v0.0.7" data-state="published">
+<div class="release-top"><span class="release-name"><strong class="mono"><a id="release-page:v0.0.7" href="https://github.com/o/r/releases/tag/v0.0.7">v0.0.7</a></strong></span><span class="release-chips"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>released</span></span></div>
+<p class="release-prs">4 PRs merged: #57, #56, #55, #54.</p>
+<p class="release-facts"><span class="release-fact" data-fact="milestone" title="v0.0.7">Milestone 6</span><span class="release-fact" data-fact="published"><time datetime="2026-12-27T11:00:00Z" title="2026-12-27 11:00:00 UTC" data-short>Dec 27, 2026, 11:00 UTC</time></span><span class="release-fact" data-fact="first-merge">38m from first merge</span></p>
+</article>
+<article class="release" data-key="release:v0.0.6" data-tag="v0.0.6" data-state="escalated">
+<div class="release-top"><span class="release-name"><strong class="mono">v0.0.6</strong></span><span class="release-chips"><span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span></span></div>
+<p class="release-prs">1 PR merged: #50.</p>
+<p class="release-reason">Escalated: milestone not completed after 5 attempts in a row</p>
+<p class="release-facts"><span class="release-fact" data-fact="milestone" title="v0.0.6">Milestone 5</span><span class="release-fact" data-fact="published">not published</span><span class="release-fact" data-fact="first-merge">time from first merge <span class="unknown">unknown</span></span><span class="release-fact" data-fact="attempts"><a id="release-run:v0.0.6" href="https://github.com/o/r/actions/runs/13/attempts/1">2 attempts · 2 failed</a></span></p>
+</article>
+<article class="release" data-key="release:v0.0.5" data-tag="v0.0.5" data-state="published">
+<div class="release-top"><span class="release-name"><strong class="mono"><a id="release-page:v0.0.5" href="https://github.com/o/r/releases/tag/v0.0.5">v0.0.5</a></strong></span><span class="release-chips"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>released</span></span></div>
+<p class="release-prs">36 PRs merged: #57, #56, #55, #54, #53 and 31 more.</p>
+<p class="release-facts"><span class="release-fact" data-fact="milestone" title="v0.0.5">Milestone 4</span><span class="release-fact" data-fact="published"><time datetime="2026-12-21T12:00:00Z" title="2026-12-21 12:00:00 UTC" data-short>Dec 21, 2026, 12:00 UTC</time></span><span class="release-fact" data-fact="first-merge">38m from first merge</span></p>
+</article>
 </div>
-</details>
-<details class="release" data-key="release:release/0.0.5" data-tag="release/0.0.5" data-state="in_progress">
-<summary><span class="release-name"><span class="release-toggle" aria-hidden="true"></span><strong class="mono">release/0.0.5</strong></span><span class="release-status"><span class="chip is-running"><span aria-hidden="true">●</span>in progress</span></span><span class="release-attempts mono">1 attempt</span><span class="release-published mono"><span class="cov">not published</span></span><span class="release-link mono"><span class="cov">no release page</span></span><span class="release-facts"><span class="release-fact" data-fact="uncollected">0 PRs merged · milestone 0 · 0m from first merge <span class="no-data-yet">no data yet</span></span></span></summary>
-<div class="detail">
-<p class="cov">Latest activity <time datetime="2026-12-18T11:08:00Z">2026-12-18 11:08:00 UTC</time></p>
-<div class="table-wrap"><table class="table publications">
-<thead><tr><th class="label" scope="col">Workflow run</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Event</th><th class="label" scope="col">Title</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Started</th><th class="label" scope="col">Updated</th></tr></thead>
-<tbody>
-<tr class="publication" data-run="14" data-attempt="1" data-outcome="in_progress"><td class="mono"><a href="https://github.com/o/r/actions/runs/14/attempts/1">14</a></td><td class="mono num">1</td><td class="mono">push</td><td>Release | release/0.0.5</td><td><span class="chip is-running"><span aria-hidden="true">●</span>in_progress</span></td><td class="mono"><time datetime="2026-12-18T11:08:00Z">2026-12-18 11:08:00 UTC</time></td><td class="mono"><time datetime="2026-12-18T11:09:00Z">2026-12-18 11:09:00 UTC</time></td></tr>
-</tbody></table></div>
-</div>
-</details>
-</div>
+<p class="cov release-unassigned" data-key="release-unassigned">1 attempt not assigned to a version · <a id="release-unassigned-run" href="https://github.com/o/r/actions/runs/50/attempts/1">latest run</a></p>
 </section>
-</div>
 <div class="banner release-notice"><strong>⚠ Stale release data</strong><span>The last GitHub check at <time datetime="2026-12-18T11:10:00Z">2026-12-18 11:10:00 UTC</time> failed; showing data last read completely at <time datetime="2026-12-18T10:40:00Z">2026-12-18 10:40:00 UTC</time>.</span></div></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;section id=&quot;releases&quot; data-state=&quot;current&quot;&gt;
-&lt;h3&gt;Release outcomes&lt;/h3&gt;
-&lt;p class=&quot;cov&quot; id=&quot;release-state&quot;&gt;Observed at &lt;time datetime=&quot;2026-12-18T11:10:00Z&quot;&gt;2026-12-18 11:10:00 UTC&lt;/time&gt;.&lt;/p&gt;
-&lt;p class=&quot;cov&quot; id=&quot;release-recent&quot;&gt;Release outcomes for merged work. 0 releases published in the last 7 days, up to &lt;time datetime=&quot;2026-12-18T10:00:00Z&quot;&gt;2026-12-18 10:00:00 UTC&lt;/time&gt;.&lt;/p&gt;
-&lt;p class=&quot;cov&quot; id=&quot;release-coverage&quot;&gt;Releases: &lt;span class=&quot;coverage-complete&quot;&gt;complete&lt;/span&gt;, checked &lt;time datetime=&quot;2026-12-18T11:10:00Z&quot;&gt;2026-12-18 11:10:00 UTC&lt;/time&gt;, last complete &lt;time datetime=&quot;2026-12-18T11:10:00Z&quot;&gt;2026-12-18 11:10:00 UTC&lt;/time&gt; · Publication attempts: &lt;span class=&quot;coverage-complete&quot;&gt;complete&lt;/span&gt;, checked &lt;time datetime=&quot;2026-12-18T11:10:00Z&quot;&gt;2026-12-18 11:10:00 UTC&lt;/time&gt;, last complete &lt;time datetime=&quot;2026-12-18T11:10:00Z&quot;&gt;2026-12-18 11:10:00 UTC&lt;/time&gt; · 1 attempts not assigned to a version&lt;/p&gt;
-&lt;div class=&quot;stats release-stats&quot; id=&quot;release-tiles&quot;&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;versions&quot; data-count=&quot;4&quot;&gt;&lt;span class=&quot;label&quot;&gt;Versions&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;4&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;counted separately from tasks&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;published&quot; data-count=&quot;2&quot;&gt;&lt;span class=&quot;label&quot;&gt;Published&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;2&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;1 recovered after a failed attempt&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;failed&quot; data-count=&quot;1&quot;&gt;&lt;span class=&quot;label&quot;&gt;Failed&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;1&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;no release published&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;escalated&quot; data-count=&quot;0&quot;&gt;&lt;span class=&quot;label&quot;&gt;Escalated&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;0&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;handed to a human&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;in_progress&quot; data-count=&quot;1&quot;&gt;&lt;span class=&quot;label&quot;&gt;In progress&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;1&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;publication still running&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;unknown&quot; data-count=&quot;0&quot;&gt;&lt;span class=&quot;label&quot;&gt;Unresolved&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;0&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;outcome not confirmed&lt;/span&gt;&lt;/div&gt;&lt;div class=&quot;stat&quot; data-release-count=&quot;attempts&quot; data-count=&quot;5&quot;&gt;&lt;span class=&quot;label&quot;&gt;Attempts&lt;/span&gt;&lt;span class=&quot;stat-value&quot;&gt;5&lt;/span&gt;&lt;span class=&quot;stat-sub&quot;&gt;2 failed&lt;/span&gt;&lt;/div&gt;&lt;/div&gt;
-&lt;p class=&quot;cov&quot;&gt;Release versions are counted separately from tasks. Recovered versions are published versions with a confirmed earlier failure. Showing 4 of 4.&lt;/p&gt;
+&lt;h3 class=&quot;sr-only&quot;&gt;Release outcomes&lt;/h3&gt;
+&lt;p class=&quot;muted&quot; id=&quot;release-recent&quot; title=&quot;Up to 2026-12-27 12:00:00 UTC&quot;&gt;Release outcomes for merged work. 2 releases published in the last 7 days.&lt;/p&gt;
 &lt;div class=&quot;release-list&quot; id=&quot;release-list&quot;&gt;
-&lt;div class=&quot;release-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Version&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;Outcome&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;Attempts&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;Published&lt;/span&gt;&lt;span class=&quot;label&quot;&gt;Release&lt;/span&gt;&lt;/div&gt;
-&lt;details class=&quot;release&quot; data-key=&quot;release:release/0.0.4&quot; data-tag=&quot;release/0.0.4&quot; data-state=&quot;published&quot;&gt;
-&lt;summary&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;span class=&quot;release-toggle&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;strong class=&quot;mono&quot;&gt;release/0.0.4&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-status&quot;&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;published&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;release-attempts mono&quot;&gt;1 attempt&lt;/span&gt;&lt;span class=&quot;release-published mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T11:05:00Z&quot;&gt;2026-12-18 11:05:00 UTC&lt;/time&gt;&lt;/span&gt;&lt;span class=&quot;release-link mono&quot;&gt;&lt;a href=&quot;https://github.com/o/r/releases/tag/release/0.0.4&quot;&gt;release page&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;release-facts&quot;&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;pull-requests&quot;&gt;1 PR merged: &lt;a href=&quot;https://github.com/o/r/pull/40&quot;&gt;#40&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;milestone&quot;&gt;&lt;a href=&quot;https://github.com/o/r/milestone/4&quot; title=&quot;release/0.0.4&quot;&gt;milestone 4&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;first-merge&quot;&gt;15m from first merge&lt;/span&gt;&lt;/span&gt;&lt;/summary&gt;
-&lt;div class=&quot;detail&quot;&gt;
-&lt;p class=&quot;cov&quot;&gt;Latest activity &lt;time datetime=&quot;2026-12-18T11:05:00Z&quot;&gt;2026-12-18 11:05:00 UTC&lt;/time&gt;&lt;/p&gt;
-&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table publications&quot;&gt;
-&lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Workflow run&lt;/th&gt;&lt;th class=&quot;label num&quot; scope=&quot;col&quot;&gt;Attempt&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Event&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Title&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Outcome&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Started&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Updated&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr class=&quot;publication&quot; data-run=&quot;13&quot; data-attempt=&quot;1&quot; data-outcome=&quot;success&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;a href=&quot;https://github.com/o/r/actions/runs/13/attempts/1&quot;&gt;13&lt;/a&gt;&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;1&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;push&lt;/td&gt;&lt;td&gt;Release | release/0.0.4&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;success&lt;/span&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T11:00:00Z&quot;&gt;2026-12-18 11:00:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T11:01:00Z&quot;&gt;2026-12-18 11:01:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;/tr&gt;
-&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
+&lt;article class=&quot;release&quot; data-key=&quot;release:v0.0.7&quot; data-tag=&quot;v0.0.7&quot; data-state=&quot;published&quot;&gt;
+&lt;div class=&quot;release-top&quot;&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;strong class=&quot;mono&quot;&gt;&lt;a id=&quot;release-page:v0.0.7&quot; href=&quot;https://github.com/o/r/releases/tag/v0.0.7&quot;&gt;v0.0.7&lt;/a&gt;&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-chips&quot;&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;released&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;p class=&quot;release-prs&quot;&gt;4 PRs merged: #57, #56, #55, #54.&lt;/p&gt;
+&lt;p class=&quot;release-facts&quot;&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;milestone&quot; title=&quot;v0.0.7&quot;&gt;Milestone 6&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;published&quot;&gt;&lt;time datetime=&quot;2026-12-27T11:00:00Z&quot; title=&quot;2026-12-27 11:00:00 UTC&quot; data-short&gt;Dec 27, 2026, 11:00 UTC&lt;/time&gt;&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;first-merge&quot;&gt;38m from first merge&lt;/span&gt;&lt;/p&gt;
+&lt;/article&gt;
+&lt;article class=&quot;release&quot; data-key=&quot;release:v0.0.6&quot; data-tag=&quot;v0.0.6&quot; data-state=&quot;escalated&quot;&gt;
+&lt;div class=&quot;release-top&quot;&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;strong class=&quot;mono&quot;&gt;v0.0.6&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-chips&quot;&gt;&lt;span class=&quot;chip is-escalated&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↑&lt;/span&gt;escalated&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;p class=&quot;release-prs&quot;&gt;1 PR merged: #50.&lt;/p&gt;
+&lt;p class=&quot;release-reason&quot;&gt;Escalated: milestone not completed after 5 attempts in a row&lt;/p&gt;
+&lt;p class=&quot;release-facts&quot;&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;milestone&quot; title=&quot;v0.0.6&quot;&gt;Milestone 5&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;published&quot;&gt;not published&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;first-merge&quot;&gt;time from first merge &lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;attempts&quot;&gt;&lt;a id=&quot;release-run:v0.0.6&quot; href=&quot;https://github.com/o/r/actions/runs/13/attempts/1&quot;&gt;2 attempts · 2 failed&lt;/a&gt;&lt;/span&gt;&lt;/p&gt;
+&lt;/article&gt;
+&lt;article class=&quot;release&quot; data-key=&quot;release:v0.0.5&quot; data-tag=&quot;v0.0.5&quot; data-state=&quot;published&quot;&gt;
+&lt;div class=&quot;release-top&quot;&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;strong class=&quot;mono&quot;&gt;&lt;a id=&quot;release-page:v0.0.5&quot; href=&quot;https://github.com/o/r/releases/tag/v0.0.5&quot;&gt;v0.0.5&lt;/a&gt;&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-chips&quot;&gt;&lt;span class=&quot;chip is-succeeded&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;released&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
+&lt;p class=&quot;release-prs&quot;&gt;36 PRs merged: #57, #56, #55, #54, #53 and 31 more.&lt;/p&gt;
+&lt;p class=&quot;release-facts&quot;&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;milestone&quot; title=&quot;v0.0.5&quot;&gt;Milestone 4&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;published&quot;&gt;&lt;time datetime=&quot;2026-12-21T12:00:00Z&quot; title=&quot;2026-12-21 12:00:00 UTC&quot; data-short&gt;Dec 21, 2026, 12:00 UTC&lt;/time&gt;&lt;/span&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;first-merge&quot;&gt;38m from first merge&lt;/span&gt;&lt;/p&gt;
+&lt;/article&gt;
 &lt;/div&gt;
-&lt;/details&gt;
-&lt;details class=&quot;release&quot; data-key=&quot;release:release/0.0.5&quot; data-tag=&quot;release/0.0.5&quot; data-state=&quot;in_progress&quot;&gt;
-&lt;summary&gt;&lt;span class=&quot;release-name&quot;&gt;&lt;span class=&quot;release-toggle&quot; aria-hidden=&quot;true&quot;&gt;&lt;/span&gt;&lt;strong class=&quot;mono&quot;&gt;release/0.0.5&lt;/strong&gt;&lt;/span&gt;&lt;span class=&quot;release-status&quot;&gt;&lt;span class=&quot;chip is-running&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;in progress&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;release-attempts mono&quot;&gt;1 attempt&lt;/span&gt;&lt;span class=&quot;release-published mono&quot;&gt;&lt;span class=&quot;cov&quot;&gt;not published&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;release-link mono&quot;&gt;&lt;span class=&quot;cov&quot;&gt;no release page&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;release-facts&quot;&gt;&lt;span class=&quot;release-fact&quot; data-fact=&quot;uncollected&quot;&gt;0 PRs merged · milestone 0 · 0m from first merge &lt;span class=&quot;no-data-yet&quot;&gt;no data yet&lt;/span&gt;&lt;/span&gt;&lt;/span&gt;&lt;/summary&gt;
-&lt;div class=&quot;detail&quot;&gt;
-&lt;p class=&quot;cov&quot;&gt;Latest activity &lt;time datetime=&quot;2026-12-18T11:08:00Z&quot;&gt;2026-12-18 11:08:00 UTC&lt;/time&gt;&lt;/p&gt;
-&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table publications&quot;&gt;
-&lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Workflow run&lt;/th&gt;&lt;th class=&quot;label num&quot; scope=&quot;col&quot;&gt;Attempt&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Event&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Title&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Outcome&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Started&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Updated&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
-&lt;tbody&gt;
-&lt;tr class=&quot;publication&quot; data-run=&quot;14&quot; data-attempt=&quot;1&quot; data-outcome=&quot;in_progress&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;a href=&quot;https://github.com/o/r/actions/runs/14/attempts/1&quot;&gt;14&lt;/a&gt;&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;1&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;push&lt;/td&gt;&lt;td&gt;Release | release/0.0.5&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;chip is-running&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;in_progress&lt;/span&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T11:08:00Z&quot;&gt;2026-12-18 11:08:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T11:09:00Z&quot;&gt;2026-12-18 11:09:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;/tr&gt;
-&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
-&lt;/div&gt;
-&lt;/details&gt;
-&lt;/div&gt;
+&lt;p class=&quot;cov release-unassigned&quot; data-key=&quot;release-unassigned&quot;&gt;1 attempt not assigned to a version · &lt;a id=&quot;release-unassigned-run&quot; href=&quot;https://github.com/o/r/actions/runs/50/attempts/1&quot;&gt;latest run&lt;/a&gt;&lt;/p&gt;
 &lt;/section&gt;
-&lt;div class=&quot;banner release-notice&quot;&gt;&lt;strong&gt;⚠ Stale release data&lt;/strong&gt;&lt;span&gt;The last GitHub check at &lt;time datetime=&quot;2026-12-18T11:10:00Z&quot;&gt;2026-12-18 11:10:00 UTC&lt;/time&gt; failed; showing data last read completely at &lt;time datetime=&quot;2026-12-18T10:40:00Z&quot;&gt;2026-12-18 10:40:00 UTC&lt;/time&gt;.&lt;/span&gt;&lt;/div&gt;</code></pre></details></section><section id="c23" class="ex"><div><h2>Daily trend</h2><p class="muted">Seven UTC days ending at the snapshot day, switchable between cost and tokens. A day without work has no bar, a partly measured day is hatched and marked ◐.</p></div>
+&lt;div class=&quot;banner release-notice&quot;&gt;&lt;strong&gt;⚠ Stale release data&lt;/strong&gt;&lt;span&gt;The last GitHub check at &lt;time datetime=&quot;2026-12-18T11:10:00Z&quot;&gt;2026-12-18 11:10:00 UTC&lt;/time&gt; failed; showing data last read completely at &lt;time datetime=&quot;2026-12-18T10:40:00Z&quot;&gt;2026-12-18 10:40:00 UTC&lt;/time&gt;.&lt;/span&gt;&lt;/div&gt;&lt;/div&gt;</code></pre></details></section><section id="c23" class="ex"><div><h2>Daily trend</h2><p class="muted">Seven UTC days ending at the snapshot day, switchable between cost and tokens. A day without work has no bar, a partly measured day is hatched and marked ◐.</p></div>
 <div class="preview"><div class="page blocks" data-page="usage">
 <section id="trend">
 <div class="section-head"><h3>Daily trend <span class="period">last 7 days, Dec 12 – Dec 18 UTC</span></h3><div class="seg" role="group" aria-label="Trend metric"><button class="btn" type="button" id="trend-metric-cost" data-trend-metric="cost" aria-pressed="true">Cost</button><button class="btn" type="button" id="trend-metric-tokens" data-trend-metric="tokens" aria-pressed="false">Tokens</button></div></div>

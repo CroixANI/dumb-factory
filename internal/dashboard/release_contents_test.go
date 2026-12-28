@@ -154,7 +154,7 @@ func failedCoverage(state, reason string, at int) store.SourceCoverage {
 
 func versionRow(t *testing.T, page, tag string) string {
 	t.Helper()
-	return between(t, section(t, page, "releases"), `data-tag="`+tag+`"`, "</details>")
+	return between(t, section(t, page, "releases"), `data-tag="`+tag+`"`, "</article>")
 }
 
 func (c *contentsReports) requireCollected(stage string) {
@@ -163,10 +163,10 @@ func (c *contentsReports) requireCollected(stage string) {
 		where := stage + " " + mode
 		row := versionRow(c.t, page, contentsTag)
 		requireAll(c.t, where, row,
-			`<span class="release-fact" data-fact="pull-requests">2 PRs merged: <a href="`+c.link("pull/8")+`">#8</a>, <a href="`+c.link("pull/9")+`">#9</a></span>`,
-			`<span class="release-fact" data-fact="milestone"><a href="`+c.link("milestone/5")+`" title="release/0.0.1 Factory Panel">milestone 5</a></span>`,
+			`<p class="release-prs">2 PRs merged: #8, #9.</p>`,
+			`<span class="release-fact" data-fact="milestone" title="release/0.0.1 Factory Panel">Milestone 5</span>`,
 			`<span class="release-fact" data-fact="first-merge">38m from first merge</span>`)
-		if strings.Contains(row, "no data yet") || strings.Contains(row, `data-fact="uncollected"`) {
+		if strings.Contains(row, "no data yet") {
 			c.t.Errorf("%s: collected facts are labelled: %s", where, row)
 		}
 	}
@@ -178,9 +178,10 @@ func (c *contentsReports) requireUnreadPullRequests(stage string) {
 		where := stage + " " + mode
 		row := versionRow(c.t, page, contentsTag)
 		requireAll(c.t, where, row,
-			`<span class="release-fact" data-fact="milestone"><a href="`+c.link("milestone/5")+`" title="release/0.0.1 Factory Panel">milestone 5</a></span>`,
-			`<span class="release-fact" data-fact="uncollected">0 PRs merged · 0m from first merge `+uncollectedLabel+`</span>`)
-		for _, bad := range []string{`data-fact="pull-requests"`, `data-fact="first-merge"`, "/pull/"} {
+			`<span class="release-fact" data-fact="milestone" title="release/0.0.1 Factory Panel">Milestone 5</span>`,
+			`<p class="release-prs">PRs merged: `+uncollectedLabel+`</p>`,
+			`<span class="release-fact" data-fact="first-merge">time from first merge `+uncollectedLabel+`</span>`)
+		for _, bad := range []string{"0 PRs", "from first merge <span class=\"unknown\"", "/pull/"} {
 			if strings.Contains(row, bad) {
 				c.t.Errorf("%s: unread pull requests show %q: %s", where, bad, row)
 			}
@@ -194,8 +195,10 @@ func (c *contentsReports) requireNothingCollected(stage string) {
 		where := stage + " " + mode
 		row := versionRow(c.t, page, contentsTag)
 		requireAll(c.t, where, row,
-			`<span class="release-facts"><span class="release-fact" data-fact="uncollected">0 PRs merged · milestone 0 · 0m from first merge `+uncollectedLabel+`</span></span>`)
-		for _, bad := range []string{`data-fact="pull-requests"`, `data-fact="milestone"`, "/milestone/", "/pull/"} {
+			`<p class="release-prs">PRs merged: `+uncollectedLabel+`</p>`,
+			`<span class="release-fact" data-fact="milestone">Milestone `+uncollectedLabel+`</span>`,
+			`<span class="release-fact" data-fact="first-merge">time from first merge `+uncollectedLabel+`</span>`)
+		for _, bad := range []string{"0 PRs", "Milestone 0", "0m from", "/milestone/", "/pull/"} {
 			if strings.Contains(row, bad) {
 				c.t.Errorf("%s: uncollected version shows %q: %s", where, bad, row)
 			}
@@ -221,10 +224,10 @@ func TestReleaseContentsShowMeasuredZeroPullRequests(t *testing.T) {
 	for mode, page := range c.pages() {
 		row := versionRow(t, page, contentsTag)
 		requireAll(t, mode, row,
-			`<span class="release-fact" data-fact="pull-requests">0 PRs merged</span>`,
-			`<span class="release-fact" data-fact="milestone"><a href="`+c.link("milestone/5")+`" title="release/0.0.1">milestone 5</a></span>`,
+			`<p class="release-prs">0 PRs merged.</p>`,
+			`<span class="release-fact" data-fact="milestone" title="release/0.0.1">Milestone 5</span>`,
 			`<span class="release-fact" data-fact="first-merge">time from first merge <span class="unknown">unknown</span></span>`)
-		if strings.Contains(row, "no data yet") || strings.Contains(row, `data-fact="uncollected"`) {
+		if strings.Contains(row, "no data yet") {
 			t.Errorf("%s: a measured zero is labelled: %s", mode, row)
 		}
 	}
@@ -322,7 +325,7 @@ func TestReleaseContentsStartFromReleasesFileWithoutMilestones(t *testing.T) {
 	c.requireNothingCollected("old file")
 	for mode, page := range c.pages() {
 		requireAll(t, mode, section(t, page, "releases"), `data-state="current"`,
-			`<time datetime="2026-12-18T10:50:00Z">`)
+			`<time datetime="2026-12-18T10:50:00Z" title="2026-12-18 10:50:00 UTC" data-short>`)
 	}
 	c.session(c.observation(60, c.milestone(5, "release/0.0.1 Factory Panel", -18, 4)))
 	c.requireCollected("after complete observation")

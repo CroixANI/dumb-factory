@@ -105,11 +105,29 @@ Both dashboard modes and the status API SHALL show task and PR usage, confirmed 
 - **THEN** the time of agents, code, review and quota pauses reads as unknown
 
 ### Requirement: Release outcomes and attempt details
-The status API and both dashboard modes SHALL present published and failed version counts separately from task outcomes, distinguish in-progress and unresolved versions and expose expandable per-tag attempts with known status, timestamps and GitHub links. Recovered versions SHALL be a subset of published versions with a confirmed earlier failure.
+The status API and both dashboard modes SHALL present published and failed version counts separately from task outcomes, and distinguish in-progress and unresolved versions. The status API SHALL expose per-tag attempts with known status, timestamps and GitHub links. Recovered versions SHALL be a subset of published versions with a confirmed earlier failure.
+
+Both dashboard modes SHALL show one card per version that does not expand. A card SHALL show the tag, linked to its GitHub Release when the address is known, and the state chip, with `released` for a published version, and SHALL keep the recovered, prerelease and draft marks. It SHALL show the number of merged pull requests with the first five numbers in data order as plain text, the escalation reason of an escalated version or a statement that there is none, and the milestone, publication date and time from the first merge. It SHALL count attempts only when one failed, as a link to the latest run, and SHALL say when attempts are unknown. Unassigned attempts SHALL be one line with their number and a link to the latest run, only when there are any. While the attempts are read only partly, for any reason, or are stored but are not read now and were never read completely, one muted line above the cards SHALL say that publication attempts are incomplete and earlier failures may be missing, whether or not any card counts a failure.
+
+#### Scenario: Many pull requests
+- **WHEN** a version has 36 merged pull requests
+- **THEN** its card shows the first five numbers followed by `and 31 more`
+
+#### Scenario: Failed attempt
+- **WHEN** a version has two attempts and one failed
+- **THEN** its card reads `2 attempts · 1 failed` and links the latest run
+
+#### Scenario: Partly read attempts
+- **WHEN** some earlier publication attempts have not been read
+- **THEN** one line above the cards says that attempts are incomplete and earlier failures may be missing, and a complete read shows no such line
+
+#### Scenario: Failed read after a partial one
+- **WHEN** attempts were only ever read partly and the next read fails
+- **THEN** the line stays above the cards, while a failed read after a complete one shows the stale notice without it
 
 #### Scenario: Offline and incomplete coverage
 - **WHEN** GitHub access fails after a successful refresh
-- **THEN** the last observed release data remains visible with its observation time and stale coverage, offline rendering makes no requests and missing data never appears as a measured zero
+- **THEN** the last observed release data remains visible with a stale notice and the time of the last complete read, offline rendering makes no requests and missing data never appears as a measured zero
 
 ### Requirement: Detailed slots and fixed workflow progress
 Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show title, target, workflow, effective worker and model, elapsed time, progress and a single non-wrapping stage rail below the progress message. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
@@ -211,7 +229,7 @@ Both views SHALL offer a task history status filter with the choices All, Succee
 - **THEN** usage is grouped by role without any request
 
 ### Requirement: View state survives live updates
-The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page, the focused task link, expanded releases and runs, expanded task page details and the result of copying a path across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
+The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page, the focused task link and release card link, expanded runs, expanded task page details and the result of copying a path across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
 
 #### Scenario: Update while reading history
 - **WHEN** a new snapshot arrives while the user has a filtered, sorted history with a focused task link
@@ -366,11 +384,11 @@ Now SHALL summarize the current UTC day at snapshot time with runs by outcome, c
 - **THEN** the summary shows no runs and states that cost, tokens and duration have no data
 
 ### Requirement: History tabs
-History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by default. The task and release outcome distributions SHALL stay visible above both tabs. Open tasks SHALL appear above the finished tasks in the Tasks tab, and the tab SHALL leave that section out when there are none. The Release outcomes tab SHALL keep the counts, source coverage, stale or unavailable notices, versions and unassigned attempts.
+History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by default. The task and release outcome distributions SHALL stay visible above both tabs. Open tasks SHALL appear above the finished tasks in the Tasks tab, and the tab SHALL leave that section out when there are none. The Release outcomes tab SHALL keep the stale or unavailable notices, the versions and the unassigned attempts, without count tiles or source coverage beyond the line about partly read attempts. It SHALL caption the cards with the number of releases published in the last 7 days when that number is exact, and SHALL say when it does not show all versions.
 
 #### Scenario: Open release outcomes
 - **WHEN** the user selects Release outcomes
-- **THEN** the versions with their coverage replace the task lists and both distributions stay in place
+- **THEN** the version cards replace the task lists and both distributions stay in place
 
 #### Scenario: Open tasks
 - **WHEN** a task is running and another waits for its merge
@@ -463,7 +481,7 @@ For `pull_requests` of a release version, `null` SHALL mean not collected or not
 
 #### Scenario: Milestone without merged pull requests
 - **WHEN** a complete read of the milestone finds no merged pull request
-- **THEN** `pull_requests` is an empty list and the page reads `0 PRs merged` without the label
+- **THEN** `pull_requests` is an empty list and the page reads `0 PRs merged` without the label `no data yet`
 
 #### Scenario: Incomplete read
 - **WHEN** the read of a milestone's pull requests fails or is partial and no complete list is current
@@ -562,7 +580,7 @@ The snapshot and the status API SHALL define fields for provider limit windows, 
 - **THEN** it accepts the file and treats each pause as covering the whole provider
 
 ### Requirement: Uncollected data on the page
-The page SHALL draw a value that the factory does not collect yet, and a release milestone, pull request list or escalated count without a value, as zero with the visible label `no data yet`. This exception SHALL apply only to provider limit windows, escalated releases, release milestones and pull requests, and their derived values. Metrics that the factory measures SHALL keep distinguishing unknown values from measured zeros.
+The page SHALL draw a value that the factory does not collect yet, and an escalated count without a value, as zero with the visible label `no data yet`. A release card SHALL show the label without a zero for a milestone or pull request list without a value. These labels SHALL apply only to provider limit windows, escalated releases, release milestones and pull requests, and their derived values. Metrics that the factory measures SHALL keep distinguishing unknown values from measured zeros.
 
 #### Scenario: Limits never read
 - **WHEN** no provider limit has been collected
@@ -588,14 +606,14 @@ On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task li
 - **THEN** the waiting slot shows its task link, pull request link, title, status, elapsed time, reason and next attempt, each free slot has its own entry and the rail is on the task page
 
 ### Requirement: Read-only dashboard controls
-Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion of releases and task page details, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation. Copying a log path SHALL work without a secure context, report success only after the browser copied it and otherwise show and select the full path.
+Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion of task page details, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation. Copying a log path SHALL work without a secure context, report success only after the browser copied it and otherwise show and select the full path.
 
 #### Scenario: Copy a log path over plain HTTP
 - **WHEN** the user presses Copy path on a page without access to the clipboard API
 - **THEN** the full recorded path is copied without a request, or is shown and selected for manual copying when the browser refuses
 
 #### Scenario: Controls of a saved report
-- **WHEN** the user filters, sorts, expands releases or task page details, or switches the theme in a saved report
+- **WHEN** the user filters, sorts, expands task page details, or switches the theme in a saved report
 - **THEN** only the view in that browser changes and no request is sent
 
 ### Requirement: Compact History task rows

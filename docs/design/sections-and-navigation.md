@@ -31,7 +31,7 @@ Task pages stay as they are and open from any section.
 
 - Desktop and tablet: a segmented control in the header with Now, History and Usage. The selected section has `aria-current="page"`.
 - Narrow screens (below 700 px): the same three items move to a bottom bar that stays visible at the bottom of the viewport. Each item has a glyph and a label and is at least 44 px high.
-- The selected section lives in the URL fragment, e.g. `#view=history`, so reload and the back button work. It joins the view state that survives a live swap, next to the usage tab, filter, sort and open release rows.
+- The selected section lives in the URL fragment, e.g. `#view=history`, so reload and the back button work. It joins the view state that survives a live swap, next to the usage tab, filter and sort.
 
 ## Now
 
@@ -47,6 +47,7 @@ Task pages stay as they are and open from any section.
   - Release outcomes: one entry per milestone release, so retries add attempts, not releases. Legend: released, failed, escalated, in progress.
 - Both legends keep zero counts. Zero-count outcomes get no bar segment.
 - A task row does not expand. Its number and title open the task page, which has what the row no longer shows: runs, steps, usage, retry causes and log paths.
+- The Release outcomes tab shows one card per version, the same on wide screens and phones, and a card does not expand. It has the tag, linked to the GitHub Release, and the state chip (a published version reads `released`); the number of merged pull requests with the first five numbers as plain text; the escalation reason; and one line with the milestone, publication date and time from the first merge. Only a version with a failed attempt counts its attempts there, linked to the latest run. Attempts not assigned to a version are one line below the cards.
 - On a phone the task table becomes a list: number and status chip, title, then stage, provider, start, duration, cost and pull request on one line.
 
 ## Usage
