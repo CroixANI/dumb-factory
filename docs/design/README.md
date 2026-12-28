@@ -10,6 +10,7 @@ Design reference for the dumb-factory dashboard (`internal/dashboard`). The live
 | `components.html` | Static component library, with `factory-panel.css`, `limits.css` and `dashboard.css` inlined. Open it from disk: no network requests. It has a live example and copyable HTML for each dashboard component, taken from rendered output, including both forms of the section navigation and the phone slot rows. |
 | `missing-data.md` | Hand-off for data the dashboard shows but the factory does not collect, or collects only in part: exact formats, how each value reaches the page, likely sources and open questions. |
 | `sections-and-navigation.md` | Design record of the Now, History and Usage sections, the bottom bar and provider limits, with the deviations of the implementation. |
+| `section-surfaces.md` | Proposal, not shipped: bordered section surfaces with alternating backgrounds, tinted slot and provider tiles, and the pull request link next to the issue on a slot. |
 
 Interactive prototype of the redesign (dark and light, six demo states) and the design canvas: https://claude.ai/artifact/AiNtnaTwCKrDt6puYzMJic. The prototype shows demo data and is not normative. Where it differs, this README, `components.html` and the rendered templates describe the shipped dashboard.
 
