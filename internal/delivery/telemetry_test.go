@@ -140,7 +140,7 @@ func TestTelemetryTwoSlotQuotaRecordsEachInvocationOnce(t *testing.T) {
 		issue := github.Issue{Number: 1}
 		tr := env.tele.beginIssue(1, &issue)
 		w := &issueWorker{gate: gate, poll: 5 * time.Millisecond, tele: env.tele}
-		_, err := w.implement(withTrace(ctx, tr), discardLogger(), &issue, "ROLE=implementation", workDir, newCoder("issue-1"), "claude")
+		_, err := w.implement(withTrace(ctx, tr), discardLogger(), &issue, "ROLE=implementation", workDir, newCoder("issue-1"), "claude", fakeImplementationSnapshot)
 		tr.finishIssue(ResultMerged)
 		errs <- err
 	}()
@@ -400,7 +400,7 @@ func TestTelemetryStorageFailuresAreNonFatal(t *testing.T) {
 	tr := env.tele.beginIssue(1, &issue)
 	w := &issueWorker{gate: newProviderGate(nil, nil, true, "claude", discardLogger()), tele: env.tele}
 	coder := &runner.SubprocessCoder{Provider: "claude", Binary: h.binary, SuppressStderr: true}
-	resp, err := w.implement(withTrace(context.Background(), tr), discardLogger(), &issue, "ROLE=implementation", t.TempDir(), coder, "claude")
+	resp, err := w.implement(withTrace(context.Background(), tr), discardLogger(), &issue, "ROLE=implementation", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 	if err != nil || resp.Status != "success" {
 		t.Fatalf("worker was affected by a storage failure: %v, %+v", err, resp)
 	}

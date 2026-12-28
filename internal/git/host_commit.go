@@ -119,7 +119,11 @@ func (s *EditSession) Begin(ctx context.Context, dir string) (string, func(conte
 }
 
 func (s *EditSession) verifyBase(ctx context.Context) error {
-	run := func(args ...string) (string, error) { return s.manager.runGit(ctx, s.dir, args...) }
+	return s.verifyBaseWith(ctx, s.manager.runGit)
+}
+
+func (s *EditSession) verifyBaseWith(ctx context.Context, git Runner) error {
+	run := func(args ...string) (string, error) { return git(ctx, s.dir, args...) }
 	before := s.checkout
 	branch, err := run("symbolic-ref", "--quiet", "HEAD")
 	if err != nil || branch != BranchRef(before.Branch) {
@@ -253,7 +257,11 @@ func matchEdits(raw string, wanted map[string]bool) error {
 }
 
 func (m *WorktreeManager) checkEditDir(ctx context.Context, dir, private string) error {
-	actual, err := m.gitIn(ctx, dir, "rev-parse", "--absolute-git-dir")
+	return checkEditDirWith(ctx, dir, private, m.gitIn)
+}
+
+func checkEditDirWith(ctx context.Context, dir, private string, git Runner) error {
+	actual, err := git(ctx, dir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return err
 	}

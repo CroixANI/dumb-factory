@@ -90,6 +90,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return repairAgent(c)
 	case "quota-recovery":
 		return quotaAgent(c)
+	case "implementation-quota":
+		return runImplementationQuotaHarness(c)
 	case "held-agent":
 		c.Input()
 		fmt.Print(c.Data[0])

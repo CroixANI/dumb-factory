@@ -39,5 +39,5 @@ func RunGatedCoder(ctx context.Context, gate *ProviderGate, inner runner.Coder, 
 
 func Implement(ctx context.Context, gate *ProviderGate, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string) (*runner.CoderResult, error) {
 	w := &issueWorker{gate: gate}
-	return w.implement(ctx, logger, issue, prompt, dir, coder, provider)
+	return w.implement(ctx, logger, issue, prompt, dir, coder, provider, fakeImplementationSnapshot)
 }

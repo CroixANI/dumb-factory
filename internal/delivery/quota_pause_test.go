@@ -123,7 +123,7 @@ func TestImplementResumesInRetainedWorktree(t *testing.T) {
 			return success()
 		}
 	}}
-	resp, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 4}, "workflow", dir, coder, "claude")
+	resp, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 4}, "workflow", dir, coder, "claude", fakeImplementationSnapshot)
 	if err != nil || resp.Status != "success" {
 		t.Fatalf("implement = %+v, %v", resp, err)
 	}
@@ -149,7 +149,7 @@ func TestImplementStopsWhenIssueIsNoLongerEligible(t *testing.T) {
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
 		return nil, quotaErr(time.Now().Add(10 * time.Millisecond))
 	}}
-	_, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+	_, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 	if !errors.Is(err, errImplementationStale) {
 		t.Fatalf("err = %v, want errImplementationStale", err)
 	}
@@ -177,7 +177,7 @@ func TestImplementRetriesTransientRevalidationErrors(t *testing.T) {
 		}
 		return success()
 	}}
-	if _, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude"); err != nil {
+	if _, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 2 {
@@ -200,7 +200,7 @@ func TestImplementShutdownDuringPause(t *testing.T) {
 			cancel()
 		}
 	}})
-	_, err := w.implement(ctx, logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+	_, err := w.implement(ctx, logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
@@ -229,7 +229,7 @@ func TestImplementQuotaAtShutdown(t *testing.T) {
 				cancel()
 				return nil, quota
 			}}
-			_, err := w.implement(ctx, logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+			_, err := w.implement(ctx, logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 			if err == nil || workError(logger, "coder run failed", err) != tc.want || coder.calls() != 1 {
 				t.Fatalf("implementation error = %v, coder calls = %d, want %v and one call", err, coder.calls(), tc.want)
 			}
@@ -319,7 +319,7 @@ func TestImplementRevalidatesAfterWaitingBeforeFirstAttempt(t *testing.T) {
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
 	done := make(chan error, 1)
 	go func() {
-		_, err := w.implement(context.Background(), slog.New(slog.NewTextHandler(buf, nil)), &github.Issue{Number: 9}, "p", t.TempDir(), coder, "claude")
+		_, err := w.implement(context.Background(), slog.New(slog.NewTextHandler(buf, nil)), &github.Issue{Number: 9}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 		done <- err
 	}()
 	waitFor(t, "worker waiting", func() bool { return strings.Contains(logText(buf), "implementation waiting for provider quota pause") })
@@ -362,7 +362,7 @@ func TestImplementRevalidatesAfterWaitingOnExtendedProbe(t *testing.T) {
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) { return success() }}
 	done := make(chan error, 1)
 	go func() {
-		_, err := w.implement(context.Background(), slog.New(slog.NewTextHandler(buf, nil)), &github.Issue{Number: 9}, "p", t.TempDir(), coder, "claude")
+		_, err := w.implement(context.Background(), slog.New(slog.NewTextHandler(buf, nil)), &github.Issue{Number: 9}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 		done <- err
 	}()
 	waitFor(t, "worker waiting on probe", func() bool { return strings.Contains(logText(buf), "probing=true") })
@@ -402,7 +402,7 @@ func TestOnceQuotaNeverWaits(t *testing.T) {
 	coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
 		return nil, quotaErr(time.Now().Add(time.Hour))
 	}}
-	_, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 1}, "p", t.TempDir(), coder, "claude")
+	_, err := w.implement(context.Background(), discardLogger(), &github.Issue{Number: 1}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 	if _, ok := runner.AsQuotaError(err); !ok {
 		t.Fatalf("err = %v, want a QuotaError", err)
 	}

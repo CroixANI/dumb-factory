@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +48,18 @@ func runGitFixture(c testcmd.Command) int {
 	}
 	gitPath := os.Getenv("DUMB_FACTORY_TEST_REAL_GIT")
 	run := func() int { return testcmd.Run(gitPath, c.Args...) }
+	if c.Mode == "legacy-implementation-git" {
+		if slices.Contains(c.Args, "--no-lazy-fetch") {
+			return injectedFailure(129)
+		}
+		if slices.Contains(c.Args, "--no-optional-locks") {
+			protocols, set := os.LookupEnv("GIT_ALLOW_PROTOCOL")
+			if !set || protocols != "" || os.Getenv("GIT_NO_LAZY_FETCH") != "1" {
+				return injectedFailure(128)
+			}
+		}
+		return run()
+	}
 	dir, op, sub, path := c.Arg(1), c.Arg(2), c.Arg(3), c.Arg(4)
 	mode := c.Mode
 	marker := c.File("injected")

@@ -13,7 +13,6 @@ import (
 
 	"dumb-factory/internal/config"
 	"dumb-factory/internal/github"
-	"dumb-factory/internal/prompts"
 	"dumb-factory/internal/runner"
 	"dumb-factory/internal/shutdown"
 )
@@ -322,7 +321,7 @@ func (g *providerGate) gateReviewer(r *runner.SubprocessReviewer) runner.Reviewe
 
 var errImplementationStale = errors.New("issue no longer eligible after quota pause")
 
-func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string) (*runner.CoderResult, error) {
+func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue *github.Issue, prompt, dir string, coder runner.Coder, provider string, collect implementationSnapshot) (*runner.CoderResult, error) {
 	g := w.gate
 	if g == nil {
 		return tracedCoderRun(ctx, coder, roleImplementation, canonicalProvider(provider), prompt, dir)
@@ -337,7 +336,6 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		return resp, err
 	}
 	provider = canonicalProvider(provider)
-	attemptPrompt := prompt
 	attempt := 1
 	waited := false
 	for {
@@ -362,12 +360,25 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 			waited = true
 			continue
 		}
+		attemptPrompt := prompt
 		if attempt > 1 {
-			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
+			retry, err := implementationRetryPrompt(ctx, dir, collect)
+			if err != nil {
+				permit.Release()
+				return nil, err
+			}
+			attemptPrompt += retry
 		}
 		if err := g.authorizeLaunch(ctx, roleImplementation); err != nil {
 			permit.Done(err)
 			return nil, err
+		}
+		if err := shutdown.WaitErr(ctx); err != nil {
+			permit.Release()
+			return nil, err
+		}
+		if attempt > 1 {
+			logger.Info("resuming implementation after quota pause", "provider", provider, "attempt", attempt, "probe", permit.Probe())
 		}
 		resp, err := tracedCoderRun(ctx, coder, roleImplementation, provider, attemptPrompt, dir)
 		permit.Done(err)
@@ -381,7 +392,6 @@ func (w *issueWorker) implement(ctx context.Context, logger *slog.Logger, issue 
 		logger.Warn("implementation paused by provider quota; keeping slot, claim and worktree",
 			"provider", qe.Provider, "attempt", attempt, "reset_known", qe.ResetKnown(), "worktree", dir)
 		attempt++
-		attemptPrompt = prompt + prompts.ResumeImplementation()
 		waited = true
 	}
 }

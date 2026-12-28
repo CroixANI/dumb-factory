@@ -99,12 +99,12 @@ func TestFirstStepDuringLaunchAuthorizationRefusesTurn(t *testing.T) {
 			return err
 		},
 		"implementation": func(ctx context.Context, g *providerGate, coder *scriptedCoder, _ *fakeReviewer) error {
-			_, err := (&issueWorker{gate: g}).implement(ctx, discardLogger(), &github.Issue{Number: 4}, "p", dir, coder, "claude")
+			_, err := (&issueWorker{gate: g}).implement(ctx, discardLogger(), &github.Issue{Number: 4}, "p", dir, coder, "claude", fakeImplementationSnapshot)
 			return err
 		},
 		"implementation in a once batch": func(ctx context.Context, g *providerGate, coder *scriptedCoder, _ *fakeReviewer) error {
 			g.once = true
-			_, err := (&issueWorker{gate: g}).implement(ctx, discardLogger(), &github.Issue{Number: 4}, "p", dir, coder, "claude")
+			_, err := (&issueWorker{gate: g}).implement(ctx, discardLogger(), &github.Issue{Number: 4}, "p", dir, coder, "claude", fakeImplementationSnapshot)
 			return err
 		},
 	}
@@ -152,7 +152,7 @@ func TestImplementationAdmissionRacesWithFirstStep(t *testing.T) {
 			c.Stop()
 			return success()
 		}}
-		resp, err := w.implement(c.Execution(), discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+		resp, err := w.implement(c.Execution(), discardLogger(), &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 		if err != nil || resp == nil || resp.Status != "success" || coder.calls() != 1 {
 			t.Fatalf("admitted implementation = %+v, %v after %d calls", resp, err, coder.calls())
 		}
@@ -171,7 +171,7 @@ func TestImplementationAdmissionRacesWithFirstStep(t *testing.T) {
 		}})
 		done := make(chan error)
 		go func() {
-			_, err := w.implement(c.Execution(), logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude")
+			_, err := w.implement(c.Execution(), logger, &github.Issue{Number: 4}, "p", t.TempDir(), coder, "claude", fakeImplementationSnapshot)
 			done <- err
 		}()
 		select {
