@@ -3,6 +3,7 @@ package delivery
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"dumb-factory/internal/git"
@@ -63,4 +64,42 @@ func TestProviderPromptBytes(t *testing.T) {
 		Attempt: 2, MaxAttempts: maxCIAttempts, RunID: 45, Evidence: "log \"{{.Head}}\"\nline",
 	}
 	checkPrompt(t, "ci", ci.Render())
+}
+
+func TestCoderPromptsIncludeFullSuiteInstructionsOnce(t *testing.T) {
+	dir, cfg := writeSkill(t)
+	if err := os.WriteFile(filepath.Join(dir, cfg.WorkflowSkill), []byte("skill\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	implementation, err := buildPrompt(cfg, dir, &github.Issue{Number: 9, Title: "title"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assignments := map[string]string{
+		"implementation":  implementation,
+		"review fix":      buildReviewFixPrompt("work", "topic", "pr", 1, 2, nil),
+		"conflict repair": buildConflictPrompt("work", "subject", "topic", "pr", git.MergeCheck{HeadSHA: "head", BaseSHA: "base"}, 1, 2),
+		"archive":         (prompts.Archive{Skill: "skill", Number: 1, Branch: "topic"}).Render(),
+	}
+	for name, assignment := range assignments {
+		t.Run(name, func(t *testing.T) {
+			got := prompts.HostCommit("topic", assignment)
+			for _, instruction := range []string{
+				"Run targeted tests while working.",
+				"run the full required test suite once",
+				"with detailed output showing failures and sandbox-only skips",
+				"If the tool does not save long output itself and a temporary file outside the worktree is permitted, send output there during this run. If output is truncated, read the saved file.",
+				"Never write test output into the worktree",
+				"Read both from that output",
+				"do not repeat the suite only to list skips",
+				"After any edit, run all required checks again on the final state.",
+				"Fix failures caused by your changes.",
+				"Report any sandbox-only test skips. CI must still exercise the full suite.",
+			} {
+				if count := strings.Count(got, instruction); count != 1 {
+					t.Errorf("instruction %q occurs %d times, want 1", instruction, count)
+				}
+			}
+		})
+	}
 }
