@@ -1,6 +1,10 @@
 package dashboard
 
 import (
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
 	"regexp"
 	"strings"
 	"testing"
@@ -118,13 +122,82 @@ func TestSlotRowLinksItsPullRequest(t *testing.T) {
 		for mode, page := range slotPages(t, 3, snap) {
 			active := dashboardSection(t, page, "active")
 			requireAll(t, mode+" slot with a PR", slotArticle(t, active, 1),
-				"</span></span></div>\n"+`<p class="row-pr"><a class="mono" href="`+url+`">`+label+`</a></p>`,
-				`<dt>PR</dt><dd><a href="`+url+`">`+url+`</a></dd>`)
+				"</span></span></div>\n"+`<p class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="`+url+`">`+label+`</a></p>`,
+				`<dt>PR</dt><dd data-key="slot-pr:1:cycle-7"><a href="`+url+`">`+url+`</a></dd>`)
 			for _, slot := range []int{2, 3} {
 				if card := slotArticle(t, active, slot); strings.Contains(card, "row-pr") {
 					t.Errorf("%s: slot %d links a pull request it does not have: %s", mode, slot, card)
 				}
 			}
+		}
+	}
+}
+
+func TestSlotLinksKeepTheirFocusIdentityWhenPullRequestsChange(t *testing.T) {
+	first, second := slotCodingRun(), slotCodingRun()
+	second.RunID, second.CycleID, second.IssueNumber, second.Slot = "run-8", "cycle-8", 8, 2
+	without := slotPages(t, 2, groupedSnapshot(slotAt(30), []store.RunSummary{first, second}))
+	first.PRURL = slotPR
+	earlier := slotPages(t, 2, groupedSnapshot(slotAt(30), []store.RunSummary{first, second}))
+	second.PRURL = "https://github.com/o/r/pull/43"
+	both := slotPages(t, 2, groupedSnapshot(slotAt(30), []store.RunSummary{first, second}))
+	for mode := range without {
+		states := []map[string]string{}
+		for _, pages := range []map[string]string{without, earlier, both} {
+			states = append(states, focusTargets(t, dashboardSection(t, pages[mode], "active")))
+		}
+		if len(states[0]) != 6 || len(states[1]) != 8 || len(states[2]) != 10 {
+			t.Fatalf("%s: slot links share a focus identity: %v", mode, states)
+		}
+		for _, before := range states {
+			for _, after := range states {
+				for identity, link := range before {
+					if got, ok := after[identity]; ok && got != link {
+						t.Errorf("%s: focus on %s as %s moves to %s", mode, link, identity, got)
+					}
+				}
+			}
+		}
+		for identity := range states[0] {
+			if _, ok := states[2][identity]; !ok {
+				t.Errorf("%s: focus identity %s is lost when pull requests appear", mode, identity)
+			}
+		}
+	}
+}
+
+func focusTargets(t *testing.T, section string) map[string]string {
+	t.Helper()
+	decoder := xml.NewDecoder(strings.NewReader("<section>" + section + "</section>"))
+	decoder.Strict, decoder.AutoClose, decoder.Entity = false, xml.HTMLAutoClose, xml.HTMLEntity
+	targets, owners, links := map[string]string{}, []string{"active"}, map[string]int{}
+	for {
+		token, err := decoder.Token()
+		if errors.Is(err, io.EOF) {
+			return targets
+		}
+		if err != nil {
+			t.Fatalf("parse %s: %v", section, err)
+		}
+		switch element := token.(type) {
+		case xml.StartElement:
+			attributes := map[string]string{}
+			for _, attribute := range element.Attr {
+				attributes[attribute.Name.Local] = attribute.Value
+			}
+			owner := owners[len(owners)-1]
+			for _, name := range []string{"id", "data-key"} {
+				if attributes[name] != "" {
+					owner = attributes[name]
+				}
+			}
+			owners = append(owners, owner)
+			if element.Name.Local == "a" {
+				targets[fmt.Sprintf("%s#%d", owner, links[owner])] = attributes["class"] + " " + attributes["href"]
+				links[owner]++
+			}
+		case xml.EndElement:
+			owners = owners[:len(owners)-1]
 		}
 	}
 }
