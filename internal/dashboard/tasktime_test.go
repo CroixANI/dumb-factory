@@ -260,7 +260,7 @@ func TestReviewTileNamesFindingsAndEscalation(t *testing.T) {
 	r.ReviewRounds[0].Severities, r.ReviewRounds[0].Findings, r.ReviewRounds[0].Files = store.ReviewSeverities{Blocker: 1}, 1, 1
 	r.ReviewRounds[0].Escalation = store.ReviewEscalationHandoff
 	r.ReviewRounds[1].Outcome, r.ReviewRounds[1].Verdict = store.ReviewRoundApproved, store.ReviewVerdictApprove
-	r.ReviewRounds[1].Review = store.ReviewRoundExecutions{Executions: 1, Running: 1}
+	r.Steps = r.Steps[:3]
 	for mode, page := range reviewedPages(t, r) {
 		requireAll(t, mode+" reviews", taskBlock(t, taskPage(t, page, "cycle-7"), "reviews"),
 			">1 blocker in 1 file</span>", `<p class="partial">Escalation: `+string(store.ReviewEscalationHandoff)+`</p>`, ">No findings</span>",
@@ -306,7 +306,6 @@ func TestRoundCostCountsOnlyExecutionsWithACost(t *testing.T) {
 		"a token-only review is retried": {
 			func(r *store.RunSummary) {
 				r.Steps = append(r.Steps, slotStep("review", 4, 1, 14, 15, "approve"))
-				r.ReviewRounds[0].Review.Executions, r.ReviewRounds[0].Review.Measured = 2, 2
 				tokensOnly(&r.Steps[1])
 			},
 			`cost <span class="partial" title="$0.5000">$0.50</span> <span class="cov">partial, 1/2 measured</span>`,
@@ -320,7 +319,6 @@ func TestRoundCostCountsOnlyExecutionsWithACost(t *testing.T) {
 		"a token-only fix is retried": {
 			func(r *store.RunSummary) {
 				r.Steps = append(r.Steps, slotStep("fix", 2, 1, 18, 20, "success"))
-				r.ReviewRounds[0].Fix.Executions, r.ReviewRounds[0].Fix.Measured = 2, 2
 				tokensOnly(&r.Steps[2])
 			},
 			`<span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span>`,

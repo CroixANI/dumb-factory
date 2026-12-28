@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -151,7 +150,7 @@ func newTimeSpent(c store.CycleOutcome) timeSpentView {
 	if phase := phases[enteredPhase(c)]; phase != nil {
 		phase.pending = true
 	}
-	if slices.Contains(rounds.open, true) {
+	if rounds.open() {
 		phases[timeReview].pending = true
 	}
 	code, review, other := *phases[timeCode], *phases[timeReview], *phases[timeOther]

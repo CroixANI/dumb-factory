@@ -334,8 +334,12 @@ func TestNewReviewCardOutcomes(t *testing.T) {
 		"":                                "unknown/unknown/?",
 		"bogus":                           "unknown/unknown/?",
 	}
+	card := func(r store.ReviewRound, status store.TaskStatus, steps ...store.StepAttempt) reviewCardView {
+		c := store.CycleOutcome{Status: status, ReviewRounds: []store.CycleReviewRound{{RunID: "r", ReviewRound: r}}, Attempts: []store.RunAttempt{{RunID: "r", Steps: steps}}}
+		return newTaskPage(c).Reviews[0]
+	}
 	for outcome, want := range cases {
-		v := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{Round: 1, Outcome: outcome}}, true)
+		v := card(store.ReviewRound{Round: 1, Outcome: outcome}, store.TaskRunning)
 		if got := v.Label + "/" + v.Chip.Class + "/" + v.Chip.Glyph; got != want {
 			t.Errorf("outcome %q = %s, want %s", outcome, got, want)
 		}
@@ -345,14 +349,14 @@ func TestNewReviewCardOutcomes(t *testing.T) {
 		if outcome == store.ReviewRoundPending {
 			continue
 		}
-		if closed := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{Round: 1, Outcome: outcome}}, false); closed.Label != v.Label || closed.Chip != v.Chip {
+		if closed := card(store.ReviewRound{Round: 1, Outcome: outcome}, store.TaskInterrupted); closed.Label != v.Label || closed.Chip != v.Chip {
 			t.Errorf("outcome %q depends on whether its round is open", outcome)
 		}
 	}
-	v := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{
+	tokensOnly := store.StepAttempt{StageID: "review", Round: 2, Usage: store.Usage{InputTokens: store.Metric[int64]{Total: ptr(int64(9)), Measured: 1, Eligible: 1}}}
+	v := card(store.ReviewRound{
 		Round: 2, Model: "opus", HeadSHA: "abc", Severities: store.ReviewSeverities{Blocker: 1, Critical: 2, Suggestion: 3, Other: 4},
-		Review: store.ReviewRoundExecutions{Executions: 2, Measured: 1},
-	}}, false)
+	}, store.TaskInterrupted, tokensOnly, store.StepAttempt{StageID: "review", Round: 2, DurationMS: 1000})
 	var sev []string
 	for _, s := range v.Severities {
 		sev = append(sev, s.Key+"="+string(rune('0'+s.Count)))
@@ -362,6 +366,9 @@ func TestNewReviewCardOutcomes(t *testing.T) {
 	}
 	if v.Review.Cost.Text != "unknown" || v.Review.Cost.State != "unknown" || v.Review.Cost.Coverage != "0/2 measured" {
 		t.Errorf("round cost without a total = %+v", v.Review.Cost)
+	}
+	if d := v.Review.Duration; d.State != "partial" || d.Text != "1s" || d.Timed != 1 || d.Steps != 2 {
+		t.Errorf("round duration with one timed execution = %+v", d)
 	}
 }
 

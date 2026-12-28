@@ -14,56 +14,140 @@ const noRecord = -1
 type roundHistory struct {
 	total      int
 	details    int
-	open       []bool
+	records    []recordedRound
 	unexecuted bool
 }
 
+type recordedRound struct {
+	open     bool
+	pending  bool
+	observed bool
+	outcome  string
+	worker   string
+	reviews  []roundAttempt
+	fixes    []roundAttempt
+}
+
+type roundAttempt struct {
+	store.StepAttempt
+	runID  string
+	active bool
+}
+
 type logicalRound struct {
-	number   int
-	prURL    string
-	record   int
-	executed bool
+	number  int
+	prURL   string
+	record  int
+	reviews []roundAttempt
+	fixes   []roundAttempt
 }
 
 type roundEvent struct {
 	at      time.Time
 	pass    string
-	review  bool
-	active  bool
 	verdict bool
 	round   logicalRound
 }
 
 func newRoundHistory(c store.CycleOutcome) roundHistory {
-	h := roundHistory{open: make([]bool, len(c.ReviewRounds))}
+	var h roundHistory
 	events := executionEvents(c)
-	executed, active := map[int]bool{}, map[int]bool{}
+	executed := map[int]bool{noRecord: true}
 	for _, e := range events {
-		if e.review && e.round.record != noRecord {
+		if e.pass == "" {
 			executed[e.round.record] = true
-			active[e.round.record] = active[e.round.record] || e.active
 		}
 	}
-	openRecords := map[int]bool{}
 	for i, r := range c.ReviewRounds {
 		id := recordID(c.ReviewRounds, i)
 		if id == i {
 			h.details++
 		}
 		if !executed[id] {
-			events = append(events, roundEvent{at: r.StartedAt, review: true, verdict: r.Verdict != "",
+			events = append(events, roundEvent{at: r.StartedAt, verdict: r.Verdict != "",
 				round: logicalRound{number: r.Round, prURL: r.PRURL, record: id}})
 		}
-		h.open[i] = roundOpen(c, i, active[id])
-		openRecords[id] = openRecords[id] || h.open[i]
 	}
 	slices.SortStableFunc(events, func(a, b roundEvent) int { return a.at.Compare(b.at) })
 	rounds := logicalRounds(events)
+	openRecords := map[int]bool{}
+	for i := range c.ReviewRounds {
+		id := recordID(c.ReviewRounds, i)
+		var round logicalRound
+		if n := slices.IndexFunc(rounds, func(r logicalRound) bool { return r.record == id }); n >= 0 {
+			round = rounds[n]
+		}
+		record := newRecordedRound(c, i, round)
+		openRecords[id] = openRecords[id] || record.open
+		h.records = append(h.records, record)
+	}
 	h.total = max(c.Steps.ReviewRounds, len(rounds))
 	for _, r := range rounds {
-		h.unexecuted = h.unexecuted || !r.executed && !openRecords[r.record]
+		h.unexecuted = h.unexecuted || len(r.reviews) == 0 && !openRecords[r.record]
 	}
 	return h
+}
+
+func (h roundHistory) open() bool {
+	return slices.ContainsFunc(h.records, func(r recordedRound) bool { return r.open })
+}
+
+func newRecordedRound(c store.CycleOutcome, i int, round logicalRound) recordedRound {
+	r := c.ReviewRounds[i]
+	v := recordedRound{
+		open: roundOpen(c, i, round.reviews), outcome: r.Outcome, worker: joinWorker(r.Provider, r.Model),
+		reviews: round.reviews, fixes: round.fixes,
+	}
+	if v.open {
+		v.outcome, v.pending = store.ReviewRoundPending, !attemptedBy(round.reviews, lastRunID(c))
+		return v
+	}
+	if r.Outcome == store.ReviewRoundPending {
+		v.outcome = ""
+	}
+	if !verdictMissing(r) {
+		return v
+	}
+	for n := len(round.reviews) - 1; n >= 0; n-- {
+		a := round.reviews[n]
+		verdict := attemptVerdict(a)
+		if verdict == "" {
+			continue
+		}
+		v.observed = true
+		if v.outcome == "" || a.runID != r.RunID {
+			v.outcome = verdict
+			if v.worker == "" {
+				v.worker = joinWorker(a.Provider, a.Model)
+			}
+		}
+		break
+	}
+	return v
+}
+
+func attemptVerdict(a roundAttempt) string {
+	switch a.Status {
+	case store.ReviewVerdictApprove, store.ReviewRoundApproved:
+		return store.ReviewRoundApproved
+	case store.StepStatusChangesRequested:
+		return store.ReviewRoundChangesRequested
+	default:
+		return ""
+	}
+}
+
+func verdictMissing(r store.CycleReviewRound) bool {
+	switch r.Outcome {
+	case store.ReviewRoundPending, store.ReviewRoundFailed, store.ReviewRoundStopped:
+		return r.Verdict == ""
+	default:
+		return false
+	}
+}
+
+func attemptedBy(attempts []roundAttempt, runID string) bool {
+	return slices.ContainsFunc(attempts, func(a roundAttempt) bool { return a.runID == runID })
 }
 
 func executionEvents(c store.CycleOutcome) []roundEvent {
@@ -76,18 +160,22 @@ func executionEvents(c store.CycleOutcome) []roundEvent {
 				repairs++
 			}
 			previous = label
-			e := roundEvent{at: a.StartedAt, active: active}
+			phase := labelPhase(label)
+			if phase == timeOther {
+				return
+			}
+			e := roundEvent{at: a.StartedAt, round: logicalRound{number: s.Round, prURL: a.PRURL, record: executedRecord(c, a, s)}}
 			if s.StartedAt != nil {
 				e.at = *s.StartedAt
 			}
-			switch labelPhase(label) {
-			case timeReview:
-				e.review = true
-				e.round = logicalRound{number: s.Round, prURL: a.PRURL, record: executedRecord(c, a, s), executed: true}
-			case timeCode:
+			attempt := []roundAttempt{{StepAttempt: s, runID: a.RunID, active: active}}
+			if phase == timeReview {
+				e.round.reviews = attempt
+			} else {
 				e.pass = codePassKey(a, s, label, repairs)
-			default:
-				return
+			}
+			if label == stageIDLabels["fix"] {
+				e.round.fixes = attempt
 			}
 			out = append(out, e)
 		}
@@ -136,12 +224,15 @@ func logicalRounds(events []roundEvent) []logicalRound {
 	var rounds []logicalRound
 	passes, codeSinceReview := map[string]bool{}, false
 	for _, e := range events {
-		if !e.review {
+		i := latestRound(rounds, e.round)
+		if e.pass != "" {
 			codeSinceReview = codeSinceReview || !passes[e.pass]
 			passes[e.pass] = true
+			if i >= 0 {
+				rounds[i].fixes = append(rounds[i].fixes, e.round.fixes...)
+			}
 			continue
 		}
-		i := latestRound(rounds, e.round)
 		if e.verdict && i >= 0 && rounds[i].record == noRecord {
 			rounds[i].record = e.round.record
 			continue
@@ -149,7 +240,7 @@ func logicalRounds(events []roundEvent) []logicalRound {
 		if i < 0 || codeSinceReview {
 			rounds = append(rounds, e.round)
 		} else {
-			rounds[i].executed = rounds[i].executed || e.round.executed
+			rounds[i].reviews = append(rounds[i].reviews, e.round.reviews...)
 			if rounds[i].record == noRecord {
 				rounds[i].record = e.round.record
 			}
@@ -169,9 +260,19 @@ func latestRound(rounds []logicalRound, r logicalRound) int {
 	return -1
 }
 
-func roundOpen(c store.CycleOutcome, i int, active bool) bool {
-	r := c.ReviewRounds[i]
-	if c.Status != store.TaskRunning || r.Outcome != store.ReviewRoundPending || !active && r.RunID != lastRunID(c) {
+func roundOpen(c store.CycleOutcome, i int, reviews []roundAttempt) bool {
+	r, last, entered := c.ReviewRounds[i], lastRunID(c), enteredPhase(c) == timeReview
+	if c.Status != store.TaskRunning || !verdictMissing(r) {
+		return false
+	}
+	current := r.Outcome == store.ReviewRoundPending
+	if r.RunID != last {
+		current = entered || attemptedBy(reviews, last)
+	}
+	if !current {
+		return false
+	}
+	if n := len(reviews); n > 0 && attemptVerdict(reviews[n-1]) != "" && !entered {
 		return false
 	}
 	for j, later := range c.ReviewRounds {
@@ -180,7 +281,7 @@ func roundOpen(c store.CycleOutcome, i int, active bool) bool {
 		}
 	}
 	for _, t := range c.Transitions {
-		if t.Time.After(r.StartedAt) && labelPhase(stepLabel(t.StageID, t.Stage)) != timeReview {
+		if t.Time.After(r.StartedAt) && t.Stage != store.StagePreparingWorktree && runningTransition(t) && labelPhase(stepLabel(t.StageID, t.Stage)) != timeReview {
 			return false
 		}
 	}
@@ -197,6 +298,10 @@ func roundOpen(c store.CycleOutcome, i int, active bool) bool {
 	return true
 }
 
+func runningTransition(t store.CycleTransition) bool {
+	return t.Outcome == "" || t.Outcome == store.StatusRunning
+}
+
 func lastRunID(c store.CycleOutcome) string {
 	if len(c.Attempts) == 0 {
 		return ""
@@ -210,7 +315,7 @@ func enteredPhase(c store.CycleOutcome) string {
 	}
 	t := c.Transitions[len(c.Transitions)-1]
 	phase := labelPhase(stepLabel(t.StageID, t.Stage))
-	if t.RunID != lastRunID(c) || t.Outcome != "" && t.Outcome != store.StatusRunning || phase == timeOther {
+	if t.RunID != lastRunID(c) || !runningTransition(t) || phase == timeOther {
 		return ""
 	}
 	for _, a := range c.Attempts {

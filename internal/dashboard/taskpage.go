@@ -2,8 +2,6 @@ package dashboard
 
 import (
 	"slices"
-	"strings"
-	"time"
 
 	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
@@ -49,7 +47,7 @@ type roundRunsView struct {
 	Failed     int
 	Finished   int
 	Pending    bool
-	Duration   string
+	Duration   timePartView
 	Cost       metricView
 }
 
@@ -63,6 +61,7 @@ type reviewCardView struct {
 	Label      string
 	Chip       chipView
 	Verdict    string
+	Observed   bool
 	Reviewer   string
 	Head       string
 	HeadSHA    string
@@ -240,7 +239,7 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 	}
 	v.Transitions, v.Loops = newTransitions(c.Transitions)
 	for i, r := range c.ReviewRounds {
-		v.Reviews = append(v.Reviews, newReviewCard(c, r, rounds.open[i]))
+		v.Reviews = append(v.Reviews, newReviewCard(r, rounds.records[i]))
 	}
 	return v
 }
@@ -359,46 +358,31 @@ func joinWorker(provider, model string) string {
 	}
 }
 
-func nextRoundStart(c store.CycleOutcome, r store.CycleReviewRound) time.Time {
-	var next time.Time
-	for _, o := range c.ReviewRounds {
-		if o.RunID == r.RunID && o.Round == r.Round && strings.EqualFold(o.PRURL, r.PRURL) &&
-			o.StartedAt.After(r.StartedAt) && (next.IsZero() || o.StartedAt.Before(next)) {
-			next = o.StartedAt
-		}
-	}
-	return next
-}
-
-func roundCost(c store.CycleOutcome, r store.CycleReviewRound, stageID string) store.Metric[float64] {
-	var cost store.Metric[float64]
-	next := nextRoundStart(c, r)
-	for _, a := range c.Attempts {
-		if a.RunID != r.RunID {
+func newRoundRuns(attempts []roundAttempt) roundRunsView {
+	var spent phaseTime
+	v, cost := roundRunsView{Executions: len(attempts)}, store.Metric[float64]{Eligible: len(attempts)}
+	for _, a := range attempts {
+		spent.add(a.StepAttempt, a.active)
+		if a.active {
+			v.Running++
 			continue
 		}
-		for _, s := range a.Steps {
-			if s.StageID != stageID || s.Round != r.Round || s.StartedAt == nil || s.StartedAt.Before(r.StartedAt) ||
-				!next.IsZero() && !s.StartedAt.Before(next) || s.Usage.CostUSD.Total == nil {
-				continue
-			}
-			total := *s.Usage.CostUSD.Total
-			if cost.Total != nil {
-				total += *cost.Total
-			}
-			cost.Total = &total
-			cost.Measured++
+		v.Finished++
+		if a.Status == store.StepStatusFailed || a.Status == store.StepStatusError {
+			v.Failed++
 		}
+		if a.Usage.CostUSD.Total == nil {
+			continue
+		}
+		total := *a.Usage.CostUSD.Total
+		if cost.Total != nil {
+			total += *cost.Total
+		}
+		cost.Total = &total
+		cost.Measured++
 	}
-	return cost
-}
-
-func newRoundRuns(e store.ReviewRoundExecutions, cost store.Metric[float64]) roundRunsView {
-	cost.Eligible = e.Executions
-	return roundRunsView{
-		Executions: e.Executions, Running: e.Running, Failed: e.Failed, Finished: max(e.Executions-e.Running, 0),
-		Duration: spacedDuration(e.DurationMS), Cost: compactCost(costMetric(cost), cost.Total),
-	}
+	v.Duration, v.Cost = spent.part("duration", "duration", spacedDuration), compactCost(costMetric(cost), cost.Total)
+	return v
 }
 
 func newSeverities(s store.ReviewSeverities) []severityView {
@@ -417,19 +401,19 @@ func newSeverities(s store.ReviewSeverities) []severityView {
 	return out
 }
 
-func newReviewCard(c store.CycleOutcome, r store.CycleReviewRound, open bool) reviewCardView {
+func newReviewCard(r store.CycleReviewRound, round recordedRound) reviewCardView {
 	v := reviewCardView{
-		Round: r.Round, RunID: r.RunID, Started: panel.NewTime(r.StartedAt), VerdictAt: newTimePtr(r.VerdictAt), MaxRounds: r.MaxRounds, Outcome: r.Outcome, Verdict: r.Verdict,
-		Reviewer: joinWorker(r.Provider, r.Model), Head: shortSHA(r.HeadSHA), HeadSHA: r.HeadSHA,
+		Round: r.Round, RunID: r.RunID, Started: panel.NewTime(r.StartedAt), VerdictAt: newTimePtr(r.VerdictAt), MaxRounds: r.MaxRounds, Outcome: round.outcome, Verdict: r.Verdict, Observed: round.observed,
+		Reviewer: round.worker, Head: shortSHA(r.HeadSHA), HeadSHA: r.HeadSHA,
 		Findings: r.Findings, Severities: newSeverities(r.Severities), Files: r.Files,
 		Escalation: string(r.Escalation), ReviewURL: r.ReviewURL, FixURL: r.FixURL, FixSHA: shortSHA(r.FixSHA),
-		Review: newRoundRuns(r.Review, roundCost(c, r, "review")), Fix: newRoundRuns(r.Fix, roundCost(c, r, "fix")),
+		Review: newRoundRuns(round.reviews), Fix: newRoundRuns(round.fixes),
 	}
-	v.Review.Pending = open && r.Review.Executions == 0
-	if r.Outcome == store.ReviewRoundPending && !open {
-		v.Outcome, v.Label, v.Chip = "unknown", "no verdict", chipUnknown
-	} else if o, ok := reviewOutcomes[r.Outcome]; ok {
+	v.Review.Pending = round.pending
+	if o, ok := reviewOutcomes[round.outcome]; ok {
 		v.Label, v.Chip = o.label, o.chip
+	} else if r.Outcome == store.ReviewRoundPending {
+		v.Outcome, v.Label, v.Chip = "unknown", "no verdict", chipUnknown
 	} else {
 		v.Outcome, v.Label, v.Chip = "unknown", "unknown", chipUnknown
 	}
