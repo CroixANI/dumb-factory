@@ -14,6 +14,7 @@ import (
 	"dumb-factory/internal/git"
 	"dumb-factory/internal/github"
 	"dumb-factory/internal/runner"
+	"dumb-factory/internal/store"
 )
 
 func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
@@ -33,11 +34,15 @@ func resolvePublishedConflict(ctx context.Context, logger *slog.Logger, r *confl
 		logger.Info("returned conflicting PR to Draft for repair", "pr_url", r.prURL)
 		return ""
 	}
+	published := r.currentHead()
 	switch r.ensureClean(ctx, before) {
 	case gateClean:
 		logger.Info("GitHub reports a conflict but the local merge check is clean; rechecking later")
 		return conflictAction{}
 	case gateCanceled:
+		if review && r.draft && !strings.EqualFold(r.currentHead(), published) && drained(ctx) {
+			return reviewRepair(ctx, logger, r, review, newLoop)
+		}
 		return conflictAction{stop: true, outcome: monitorCanceled}
 	case gatePaused:
 		return conflictAction{stop: true, outcome: monitorEscalated}
@@ -58,6 +63,9 @@ func reviewRepair(ctx context.Context, logger *slog.Logger, r *conflictRepairer,
 	loop := newLoop()
 	if loop == nil {
 		return conflictAction{head: r.head}
+	}
+	if drained(ctx) {
+		return loop.leaveRepairForResume(logger, r.currentHead())
 	}
 	loop.conflicts = r
 	switch outcome := loop.run(ctx); outcome {
@@ -481,8 +489,10 @@ func reconcilerReport(logger *slog.Logger, repo string, recovered conflictReport
 	}
 }
 
-func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, slots int, wm *git.WorktreeManager, logger *slog.Logger, gate *providerGate) *publishedRepair {
-	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, slots: slots, wm: wm, logger: logger, gate: gate}
+func newPublishedRepair(cfg *config.Config, owner, repo, repoRoot, logDir string, slots int, wm *git.WorktreeManager, logger *slog.Logger,
+	gate *providerGate, records *store.ReviewRecords,
+) *publishedRepair {
+	w := &issueWorker{cfg: cfg, repoRoot: repoRoot, logDir: logDir, slots: slots, wm: wm, logger: logger, gate: gate, records: records}
 	return &publishedRepair{
 		repo:          cfg.Repo,
 		reviewEnabled: reviewEnabled(cfg),

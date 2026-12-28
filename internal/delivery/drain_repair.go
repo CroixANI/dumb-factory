@@ -1,0 +1,28 @@
+package delivery
+
+import (
+	"context"
+	"log/slog"
+
+	"dumb-factory/internal/shutdown"
+)
+
+func drained(ctx context.Context) bool {
+	return shutdown.SchedulingStopped(ctx) && ctx.Err() == nil
+}
+
+func (l *reviewLoop) leaveRepairForResume(logger *slog.Logger, head string) conflictAction {
+	issue := 0
+	if l.issue != nil {
+		issue = l.issue.Number
+	}
+	checkpoint := newReviewCheckpoint(l.records, issue, l.prURL, l.branch, logger)
+	if reason := checkpoint.pendingReview(l.reviewerCfg.EffectiveMaxRounds(), head); reason != "" {
+		logger.Error("Draft PR repaired during shutdown needs manual handling: its review record was not saved",
+			"pr_url", l.prURL, "head_sha", head, "reason", reason)
+		return conflictAction{stop: true, outcome: monitorEscalated}
+	}
+	logger.Info("Draft PR repaired during shutdown; run resume --pr to start its review",
+		"pr_url", l.prURL, "head_sha", head, "review_round", 1)
+	return conflictAction{stop: true, outcome: monitorCanceled}
+}

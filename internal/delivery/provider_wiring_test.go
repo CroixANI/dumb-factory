@@ -95,7 +95,7 @@ func TestAgentSubprocessWiring(t *testing.T) {
 			}
 
 			repair := w.newRepairer(issue, "prompt", "dir", "branch", logger)
-			published := newPublishedRepair(cfg, "o", "r", "repo", "logs", 2, nil, logger, gate)
+			published := newPublishedRepair(cfg, "o", "r", "repo", "logs", 2, nil, logger, gate, nil)
 			publishedReview := published.newReviewLoop(issue, "prompt", "dir", "branch", "url", logger)
 			if !publishedReview.newReviewer(1).(gatedReviewer).inner.(*runner.SubprocessReviewer).SuppressStderr {
 				t.Fatal("published PR re-review writes stderr to a shared console")
