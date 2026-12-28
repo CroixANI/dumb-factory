@@ -391,7 +391,7 @@ func TestShellOfflineIsSelfContained(t *testing.T) {
 		}
 	}
 	for _, m := range regexp.MustCompile(`https?://[^"<\s]+`).FindAllString(page, -1) {
-		if !strings.HasPrefix(m, "https://github.com/o/r/pull/") {
+		if !strings.HasPrefix(m, "https://github.com/o/r/pull/") && !strings.HasPrefix(m, "https://github.com/o/r/issues/") {
 			t.Errorf("unexpected remote URL %q", m)
 		}
 	}

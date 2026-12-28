@@ -17,7 +17,7 @@
 {{define "limit-reading"}}<li class="limit{{if .Alert}} limit-alert{{end}}" data-provider="{{.Provider}}"{{if .Group}} data-group="{{.Group}}"{{end}}>
 <div class="limit-head">{{template "limit-name" .}}<span class="mono limit-used">{{if .NoData}}{{template "no-data-yet"}}{{else}}{{range $index, $window := .Windows}}{{if $index}} · {{end}}{{if .NoData}}{{.Label}} {{template "no-data-yet"}}{{else}}{{template "limit-window" .}}{{end}}{{end}}{{end}}</span></div>
 {{if .Bar.Text}}{{template "limit-bar" .Bar}}
-{{end}}{{template "limit-note" .}}</li>{{end}}
+{{end}}{{template "limit-short-line" .}}{{template "limit-note" .}}</li>{{end}}
 {{define "limits"}}<section id="limits" aria-labelledby="limits-title">
 <h2 class="label" id="limits-title">Provider limits</h2>
 {{if .}}<ul class="limits">
@@ -35,21 +35,22 @@
 <div class="legend" aria-hidden="true"><span><span class="square is-square-working"></span>working</span><span><span class="square is-square-waiting"></span>waiting</span><span><span class="square is-square-free"></span>free</span></div>
 </div>{{end}}
 {{define "state"}}<span class="chip is-{{.Class}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Word}}</span>
+{{- with .Uptime}}<span class="note">up {{.}}</span>{{end}}
 {{- if .Since.ISO}}<span class="note">since {{template "clock" .Since}}</span>{{end}}
 {{- if .Age}}<span class="note">last report {{.Age}}, {{template "clock" .ReportedAt}}</span>{{end}}
 {{- if .Unreadable}}<span class="note">state file not readable</span>{{end}}{{end}}
 {{define "slots"}}{{if or .Counts .ReleasedPRs}}<span class="slot-line"><span class="squares{{if .LastKnown}} is-last-known{{end}}" aria-hidden="true">{{range .Squares}}<span class="square is-square-{{.}}"></span>{{end}}{{if .Hidden}}<span class="hidden-squares">+{{.Hidden}}</span>{{end}}</span>{{if .ReleasedPRs}}<span class="released" title="Pull requests that wait for a merge without a slot">+{{.ReleasedPRs}} PR</span>{{end}}</span>
 {{end}}{{if .Counts}}<span class="note">{{if .LastKnown}}last known: {{end}}{{.Counts}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{with .Outside}}<span class="note" data-outside>{{if $.LastKnown}}last known: {{end}}{{.}}</span>{{end}}{{end}}
 {{define "row"}}<li class="repo" data-repository="{{.Name}}" data-filters="{{range $index, $filter := .Filters}}{{if $index}} {{end}}{{$filter}}{{end}}">
-<div class="repo-name"><a class="mono" id="repo-{{.Name}}" href="r/{{.Name}}/">{{.Name}}</a><span class="note">{{if .Folder}}{{.Folder}}{{else}}folder unknown{{end}}</span></div>
+<div class="repo-name"><a id="repo-{{.Name}}" href="r/{{.Name}}/"><strong class="mono">{{.Name}}</strong> <span class="note"{{with .Path}} title="{{.}}"{{end}}>{{if .Folder}}{{.Folder}}{{else}}folder unknown{{end}}</span></a></div>
 <div class="repo-state">{{template "state" .State}}</div>
 <div class="repo-slots"><span class="sr-only">Slots </span>{{template "slots" .Slots}}</div>
-<div class="repo-runs"><span class="field">Today </span>{{if .Runs}}<span>{{.Runs}}</span>{{else}}<span class="unknown">unknown</span>{{end}}</div>
+<div class="repo-runs"><span class="field">Today (UTC) </span>{{with .Runs}}<span>{{.Text}}{{if .Any}} · {{.Succeeded}}&nbsp;<span aria-hidden="true">✓</span><span class="sr-only">succeeded</span>{{end}}</span>{{else}}<span class="unknown">unknown</span>{{end}}</div>
 <div class="repo-cost"><span class="field">Cost </span><span class="{{.Cost.State}}">{{.Cost.Text}}</span>{{if .Cost.Note}}<span class="note">{{.Cost.Note}}</span>{{end}}</div>
 {{range .Pauses}}<p class="repo-pause"><span aria-hidden="true">‖ </span>{{.Name}} paused · next attempt {{template "clock" .NextAttempt}}</p>
 {{end}}</li>{{end}}
 {{define "repositories"}}<section id="repositories" aria-labelledby="repositories-title">
-<div class="block-head"><h2 class="label" id="repositories-title">Repositories</h2><span class="note" data-day="{{.Day}}">Today is {{.Day}} UTC</span></div>
+<h2 class="sr-only" id="repositories-title">Repositories</h2>
 {{if .Rows}}<div class="repo-head" aria-hidden="true"><span class="label">Repository</span><span class="label">Factory</span><span class="label">Slots</span><span class="label">Today (UTC)</span><span class="label">Cost today</span></div>
 <ul class="repos">
 {{range .Rows}}{{template "row" .}}

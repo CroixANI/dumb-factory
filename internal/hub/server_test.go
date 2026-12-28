@@ -21,7 +21,7 @@ import (
 
 func newTestServer(t *testing.T, snap *fleet.Snapshot) *Server {
 	t.Helper()
-	s := NewServer(func(err error) { t.Errorf("warn: %v", err) })
+	s := NewServer(testHome, func(err error) { t.Errorf("warn: %v", err) })
 	if snap != nil {
 		s.Publish(snap)
 	}
@@ -109,6 +109,35 @@ func TestVersionChangesOnlyWithThePage(t *testing.T) {
 	requireAll(t, "page", request(s, http.MethodGet, "/").Body.String(), `data-version="2"`, `data-repository="o/new"`)
 	if other := readStatus(t, newTestServer(t, later)); other.InstanceID == first.InstanceID {
 		t.Error("two servers share an instance ID")
+	}
+}
+
+func TestUptimeMovesOnAnOpenPage(t *testing.T) {
+	repo := activeRepository("o/r")
+	repo.StartedAt = ptr(now.Add(-25 * time.Minute))
+	snap := snapshot(repo)
+	s := newTestServer(t, snap)
+	first := readStatus(t, s)
+	if started := first.Repositories[0].StartedAt; started == nil || !started.Equal(*repo.StartedAt) {
+		t.Errorf("started_at = %v, want %v", started, repo.StartedAt)
+	}
+	requireAll(t, "page", request(s, http.MethodGet, "/").Body.String(), "up 25m<")
+	for after, want := range map[time.Duration]uint64{59 * time.Second: first.Version, time.Minute: first.Version + 1} {
+		s := newTestServer(t, snap)
+		later := snapshot(repo)
+		later.GeneratedAt = now.Add(after)
+		s.Publish(later)
+		if got := readStatus(t, s).Version; got != want {
+			t.Errorf("version after %s = %d, want %d", after, got, want)
+		}
+	}
+}
+
+func TestStatusKeepsTheFullFolder(t *testing.T) {
+	repo := activeRepository("o/r")
+	repo.Folder = testHome + "/projects/r"
+	if got := readStatus(t, newTestServer(t, snapshot(repo))).Repositories[0].Folder; got != repo.Folder {
+		t.Errorf("folder = %q, want %q", got, repo.Folder)
 	}
 }
 

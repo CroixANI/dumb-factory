@@ -217,7 +217,7 @@ func TestLimitRowKeepsEveryPauseFact(t *testing.T) {
 			` data-status="paused" data-reason="quota" data-retry-at="2026-12-18T11:30:00Z">`,
 			`<strong class="mono limit-name">claude</strong>`,
 			`<span class="chip is-paused"><span aria-hidden="true">‖</span>paused</span> <span class="limit-reason">Quota exhausted · usage_limit</span>`,
-			`Next attempt at <time datetime="2026-12-18T11:30:00Z">2026-12-18 11:30:00 UTC</time>`,
+			`<p class="limit-next">Next attempt at <time datetime="2026-12-18T11:30:00Z">2026-12-18 11:30:00 UTC</time>`,
 			`<span class="mono">affected slots: 1, 2</span>`,
 			`Provider reset <span class="unknown">unknown</span> · last observed at <time datetime="2026-12-18T10:30:00Z">`,
 			"Recovery is pending until reported by a running factory.",

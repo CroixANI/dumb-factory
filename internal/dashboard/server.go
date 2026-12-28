@@ -27,6 +27,7 @@ type ServerOptions struct {
 	Repository      string
 	Slots           int
 	HistoryLimit    int
+	Home            string
 	RefreshInterval time.Duration
 	Warn            func(error)
 }
@@ -140,6 +141,7 @@ func (s *Server) render(version uint64) (*liveState, error) {
 		Snapshot:     s.snap,
 		Providers:    s.providers,
 		HistoryLimit: s.opts.HistoryLimit,
+		Home:         s.opts.Home,
 		live:         true,
 	}
 	p := buildPage(in)

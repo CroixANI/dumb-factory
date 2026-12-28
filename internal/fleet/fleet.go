@@ -59,6 +59,7 @@ type Repository struct {
 	Folder         string
 	State          State
 	HeartbeatAt    time.Time
+	StartedAt      *time.Time
 	StoppingSince  *time.Time
 	DashboardAddr  string
 	ReportPath     string
@@ -74,6 +75,8 @@ type Summary struct {
 	Repositories   int
 	Active         int
 	BusySlots      int
+	WorkingSlots   int
+	WaitingSlots   int
 	Capacity       int
 	Outside        []OutsideWork
 	NeedsAttention int
@@ -125,6 +128,10 @@ func buildRepository(name string, rec *record, now time.Time) Repository {
 	repo.Folder = st.Folder
 	repo.State = factoryState(st, now)
 	repo.HeartbeatAt = st.HeartbeatAt.UTC()
+	if !st.StartedAt.IsZero() && representable(st.StartedAt) && !st.StartedAt.After(now) {
+		started := st.StartedAt.UTC()
+		repo.StartedAt = &started
+	}
 	if repo.State == StateStopping && st.DrainingSince != nil && representable(*st.DrainingSince) && !st.DrainingSince.After(st.HeartbeatAt) {
 		since := st.DrainingSince.UTC()
 		repo.StoppingSince = &since
@@ -253,6 +260,8 @@ func summarize(repositories []Repository) Summary {
 		if repo.State.Live() {
 			sum.Active++
 			sum.BusySlots += repo.Slots.Busy()
+			sum.WorkingSlots += repo.Slots.Working
+			sum.WaitingSlots += repo.Slots.Waiting
 			sum.Capacity += repo.Slots.Capacity()
 			sum.Outside = append(sum.Outside, repo.Outside...)
 		}

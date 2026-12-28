@@ -77,7 +77,7 @@ func runHub(ctx context.Context, logger *slog.Logger, addr string) error {
 		return fmt.Errorf("listen on %s: %w", addr, err)
 	}
 	warn := func(err error) { logger.Warn("hub", "err", err) }
-	overview := hub.NewServer(warn)
+	overview := hub.NewServer(userHome(), warn)
 	readerCtx, stopReader := context.WithCancel(ctx)
 	readerDone := make(chan struct{})
 	go func() {

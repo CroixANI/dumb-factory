@@ -54,7 +54,7 @@ func (c *CycleOutcome) project(runs []*RunSummary) {
 			c.ArchiveChange = r.ArchiveChange
 		}
 	}
-	c.IssueURL = issueLink(c.Repository, c.IssueNumber)
+	c.IssueURL = IssueLink(c.Repository, c.IssueNumber)
 	c.Transitions = cycleTransitions(runs)
 	c.ReviewRounds = cycleReviewRounds(runs)
 	rail, counts := buildStageRail(c, runs)
@@ -69,7 +69,7 @@ func (c *CycleOutcome) project(runs []*RunSummary) {
 	c.Steps = counts
 }
 
-func issueLink(repo string, number int) string {
+func IssueLink(repo string, number int) string {
 	name, ok := parseReviewRepository(repo)
 	if !ok || number <= 0 {
 		return ""

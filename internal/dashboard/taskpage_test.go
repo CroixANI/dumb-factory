@@ -87,12 +87,12 @@ func TestTaskPageFollowsCycleThroughSlotReuse(t *testing.T) {
 		t.Errorf("waiting PR does not link to the original cycle: %s", waiting)
 	}
 	kept := taskPage(t, page, original)
-	for _, want := range []string{`data-status="waiting"`, `<h2 class="task-page-title" tabindex="-1"><span class="mono">#41</span></h2>`, `<code>work/issue-41</code>`, `href="https://github.com/o/r/pull/7"`} {
+	for _, want := range []string{`data-status="waiting"`, `<h2 class="task-page-title" tabindex="-1"><a class="mono" href="https://github.com/o/r/issues/41">#41</a></h2>`, `<code>work/issue-41</code>`, `href="https://github.com/o/r/pull/7"`} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("original cycle page lacks %q after handoff: %s", want, kept)
 		}
 	}
-	if !strings.Contains(taskPage(t, page, reused), `<span class="mono">#42</span>`) {
+	if !strings.Contains(taskPage(t, page, reused), `<a class="mono" href="https://github.com/o/r/issues/42">#42</a>`) {
 		t.Error("new cycle page does not show the new issue")
 	}
 
@@ -270,7 +270,7 @@ func TestNewTaskPages(t *testing.T) {
 		Waiting: []store.CycleOutcome{{CycleID: "c2", Status: store.TaskWaiting, Branch: "b2"}, {CycleID: "c1"}},
 		History: []store.CycleOutcome{{CycleID: "c3", Status: store.TaskSucceeded}, {CycleID: "c4", Status: store.TaskFailed}},
 	}
-	pages := newTaskPages(summary, 1)
+	pages := newTaskPages(summary, "o/r", 1)
 	var got []string
 	for _, p := range pages {
 		got = append(got, p.CycleID+"="+p.Status+"/"+p.Glyph+"/"+p.Branch)
@@ -279,7 +279,7 @@ func TestNewTaskPages(t *testing.T) {
 	if strings.Join(got, ",") != want {
 		t.Errorf("task pages = %s, want %s", strings.Join(got, ","), want)
 	}
-	if len(newTaskPages(store.TaskSummary{}, 10)) != 0 {
+	if len(newTaskPages(store.TaskSummary{}, "o/r", 10)) != 0 {
 		t.Error("an empty summary must not produce task pages")
 	}
 }

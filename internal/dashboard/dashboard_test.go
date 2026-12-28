@@ -202,7 +202,7 @@ func TestRenderIsOfflineAndSelfContained(t *testing.T) {
 		}
 	}
 	for _, m := range regexp.MustCompile(`https?://[^"<\s]+`).FindAllString(out, -1) {
-		if m != "https://github.com/o/r/pull/9" {
+		if m != "https://github.com/o/r/pull/9" && m != "https://github.com/o/r/issues/5" {
 			t.Fatalf("unexpected remote URL %q", m)
 		}
 	}
@@ -294,7 +294,7 @@ func TestRenderExcludesTranscripts(t *testing.T) {
 	if strings.Contains(out, secret) {
 		t.Fatalf("transcript content leaked into the page")
 	}
-	if n := strings.Count(taskPage(t, out, "cycle-7"), " data-copy-source>"+logPath+"</code>"); n != 2 {
+	if n := strings.Count(taskPage(t, out, "cycle-7"), "\" data-copy-source=\""+logPath+"\">"+logPath+"</code>"); n != 2 {
 		t.Fatalf("log path should be listed once per execution on the task page, got %d", n)
 	}
 	if strings.Contains(dashboardPage(t, out, "now"), logPath) {
