@@ -68,7 +68,7 @@ func TestRepairQuarantineKeepsSlotOccupied(t *testing.T) {
 	p.finish(&run, claimCompletion{pr: pr, owner: owner, monitor: monitor}, logger, time.Now)
 	run.watchers.poll(ctx, logger, time.Now)
 	done := make(chan claimCompletion, 1)
-	if !p.admitRepair(ctx, &run, logger, time.Now, done) {
+	if !p.admitRepair(ctx, ctx, &run, logger, time.Now, done) {
 		t.Fatal("repair was not admitted")
 	}
 	event := <-done
@@ -295,7 +295,7 @@ func TestRepairQueueKeepsFIFOAndRechecksEvidence(t *testing.T) {
 	requests[2] = readypr.Repair{Head: "updated", Failed: &github.FailedRunAttempt{RunID: 73, Attempt: 2}}
 	done := make(chan claimCompletion, 1)
 	for _, want := range []readypr.Repair{{}, requests[2], requests[0]} {
-		admitted := p.admitRepair(ctx, &run, discardLogger(), now, done)
+		admitted := p.admitRepair(ctx, ctx, &run, discardLogger(), now, done)
 		if want.Head == "" {
 			if admitted {
 				t.Fatal("admitted stale CI evidence")
@@ -339,11 +339,11 @@ func TestRepairAdmissionRechecksProviderAndReturnsOwnership(t *testing.T) {
 	p.finish(&run, claimCompletion{pr: pr, owner: owner, monitor: monitor}, discardLogger(), time.Now)
 	run.watchers.poll(ctx, discardLogger(), time.Now)
 	done := make(chan claimCompletion, 1)
-	if p.admitRepair(ctx, &run, discardLogger(), time.Now, done) || len(run.watchers.queue) != 1 || run.claims.free() != 1 {
+	if p.admitRepair(ctx, ctx, &run, discardLogger(), time.Now, done) || len(run.watchers.queue) != 1 || run.claims.free() != 1 {
 		t.Fatal("lost queued repair during admission pause")
 	}
 	gate.resume()
-	if !p.admitRepair(ctx, &run, discardLogger(), time.Now, done) {
+	if !p.admitRepair(ctx, ctx, &run, discardLogger(), time.Now, done) {
 		t.Fatal("repair refused after pause")
 	}
 	event := <-done
@@ -388,7 +388,7 @@ func TestQueuedReadFailureRetainsClaimUntilCancellation(t *testing.T) {
 	}
 	p.finish(&run, claimCompletion{pr: pr, owner: owner, monitor: monitor}, discardLogger(), now)
 	run.watchers.poll(ctx, discardLogger(), now)
-	if p.admitRepair(ctx, &run, discardLogger(), now, nil) || len(run.watchers.queue) != 0 || !run.claims.excluded()[7] {
+	if p.admitRepair(ctx, ctx, &run, discardLogger(), now, nil) || len(run.watchers.queue) != 0 || !run.claims.excluded()[7] {
 		t.Fatal("read error lost claim or admitted repair")
 	}
 	if terminal := run.watchers.poll(ctx, discardLogger(), now); terminal != nil || reads != 2 {

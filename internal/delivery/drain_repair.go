@@ -26,3 +26,7 @@ func (l *reviewLoop) leaveRepairForResume(logger *slog.Logger, head string) conf
 		"pr_url", l.prURL, "head_sha", head, "review_round", 1)
 	return conflictAction{stop: true, outcome: monitorCanceled}
 }
+
+func idleStopped(ctx context.Context) bool {
+	return ctx.Err() != nil || shutdown.SchedulingStopped(ctx)
+}

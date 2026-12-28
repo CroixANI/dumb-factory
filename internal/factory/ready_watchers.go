@@ -98,10 +98,10 @@ func (w *readyWatchers) finish(watch *readyWatch, outcome readypr.Outcome) *clai
 	return &claimCompletion{owner: watch.owner, result: readyResult(outcome)}
 }
 
-func (p *Pool) admitRepair(ctx context.Context, run *poolRun, logger *slog.Logger, now func() time.Time, done chan<- claimCompletion) bool {
+func (p *Pool) admitRepair(ctx, sched context.Context, run *poolRun, logger *slog.Logger, now func() time.Time, done chan<- claimCompletion) bool {
 	w := &run.watchers
 	watch := w.queue[0]
-	o := w.observe(ctx, watch, logger, now)
+	o := w.observe(sched, watch, logger, now)
 	if o.Terminal != "" {
 		p.finish(run, *w.finish(watch, o.Terminal), logger, now)
 		return true
@@ -112,7 +112,7 @@ func (p *Pool) admitRepair(ctx context.Context, run *poolRun, logger *slog.Logge
 	if ready, _, _ := p.dispatchReady(); !ready {
 		return false
 	}
-	slot, owner := run.claims.assignRepair(ctx, watch.owner)
+	slot, owner := run.claims.assignRepair(sched, watch.owner)
 	if slot == 0 {
 		return false
 	}

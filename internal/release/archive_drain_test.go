@@ -53,11 +53,11 @@ func TestArchiveFinishedDuringShutdownIsMonitoredOnNextStart(t *testing.T) {
 
 func TestArchiveRefusedDuringShutdownPublishesNothing(t *testing.T) {
 	c := shutdown.New(context.Background())
-	c.Stop()
 	f := &fakeLifecycle{
 		milestones: []github.MilestoneInfo{completeMilestone()},
 		existing:   map[string]bool{"lifecycle-auto": true},
 		onArchive: func(ctx context.Context, _ delivery.ArchiveResumeFunc) (github.ArchivePR, error) {
+			c.Stop()
 			return github.ArchivePR{}, shutdown.Admit(ctx)
 		},
 	}
@@ -67,5 +67,8 @@ func TestArchiveRefusedDuringShutdownPublishesNothing(t *testing.T) {
 	}
 	if f.archiveRuns != 1 || len(f.waited) != 0 || len(f.closedMilestones) != 0 || len(m.cooldowns) != 0 {
 		t.Fatalf("archive runs %d, waits %v, closed %v, cooldowns %v", f.archiveRuns, f.waited, f.closedMilestones, m.cooldowns)
+	}
+	if got := m.Reconcile(c.Execution()); got != (IdleResult{}) || f.archiveRuns != 1 {
+		t.Fatalf("reconcile after the first signal = %+v with %d archive runs, want no new archive", got, f.archiveRuns)
 	}
 }

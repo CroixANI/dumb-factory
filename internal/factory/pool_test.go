@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/shutdown"
 	"dumb-factory/internal/testcmd"
 )
 
@@ -453,14 +454,17 @@ func TestPoolCancellationDuringDiscovery(t *testing.T) {
 
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			done := make(chan bool, 1)
-			go func() { done <- (p.Run(ctx).Report != nil) }()
+			done := make(chan Result, 1)
+			go func() { done <- p.Run(ctx) }()
 			<-entered
 			cancel()
 			select {
-			case loggedExit := <-done:
-				if loggedExit {
-					t.Error("pool logged the --once exit message after cancellation")
+			case res := <-done:
+				if tc.once != (res.Report != nil) || res.Failed {
+					t.Fatalf("result = %+v, want a --once report only in --once mode and no failure", res)
+				}
+				if r := res.Report; r != nil && (r.DiscoveryFailed || r.Dispatched != 0 || r.Shutdown != ShutdownDrained) {
+					t.Errorf("report = %+v, want canceled discovery counted as a drain", r)
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("pool did not return after cancellation during discovery")
@@ -699,6 +703,41 @@ func TestCombineIdle(t *testing.T) {
 	got := CombineIdle(step(IdleResult{Changed: true}), step(IdleResult{Failed: true}))(context.Background())
 	if !got.Changed || !got.Failed || calls != 2 {
 		t.Fatalf("got=%+v calls=%d", got, calls)
+	}
+}
+
+func TestCombineIdleStopsAfterFirstSignal(t *testing.T) {
+	c := shutdown.New(context.Background())
+	defer c.Force()
+	calls := 0
+	got := CombineIdle(
+		func(context.Context) IdleResult {
+			calls++
+			c.Stop()
+			return IdleResult{Changed: true}
+		},
+		func(context.Context) IdleResult {
+			calls++
+			return IdleResult{Failed: true}
+		},
+	)(c.Execution())
+	if !got.Changed || got.Failed || calls != 1 {
+		t.Fatalf("got=%+v calls=%d, want only the step that was running", got, calls)
+	}
+}
+
+func TestReportShutdownState(t *testing.T) {
+	for _, tc := range []struct {
+		report Report
+		failed bool
+	}{
+		{Report{Stopped: 2, Shutdown: ShutdownDrained}, false},
+		{Report{Stopped: 1, Shutdown: ShutdownForced}, true},
+		{Report{Failed: 1, Stopped: 1, Shutdown: ShutdownDrained}, true},
+	} {
+		if got := tc.report.AnyFailed(); got != tc.failed {
+			t.Errorf("%+v failed = %v, want %v", tc.report, got, tc.failed)
+		}
 	}
 }
 

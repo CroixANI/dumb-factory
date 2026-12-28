@@ -29,7 +29,7 @@ func (m *Reconciler) closeCompletedFeatures(ctx context.Context) IdleResult {
 
 	var result IdleResult
 	for _, feature := range issues {
-		if ctx.Err() != nil {
+		if idleStopped(ctx) {
 			return result
 		}
 		if !isOpen(feature) || !feature.HasLabel(featureLabel) {

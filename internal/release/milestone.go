@@ -30,7 +30,7 @@ func (m *Reconciler) closeCompletedMilestones(ctx context.Context) IdleResult {
 	var result IdleResult
 	var openPRBranches map[string]bool
 	for _, ms := range milestones {
-		if ctx.Err() != nil {
+		if idleStopped(ctx) {
 			return result
 		}
 		eligibility := milestoneEligibility(ms, ms.Title)

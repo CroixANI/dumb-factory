@@ -336,7 +336,7 @@ Run `dumb-factory` from inside a local checkout of the target repository (`cd /p
 | `--debug` | `false` | Enable verbose `DEBUG` structured logs (fetched issue count, skip reasons, coder CLI arguments). |
 | `--slots <n>` | `slots` from config (`1`) | Override the number of parallel worker slots for this run. Accepts integers from `1` through `64`. |
 | `--ui <host:port>` | *(off)* | Serve the live dashboard and read-only `/api/status` on exactly this address, for example `127.0.0.1:8080`. Without it no port is opened; the offline `dashboard.html` is always maintained. See [Dashboard](./operations.md#dashboard). |
-| `--once` | `false` | Process up to `slots` issues in one batch. Run idle reconciliation after successful discovery. Only normal completion prints the final summary. See [Exit codes](../README.md#exit-codes). |
+| `--once` | `false` | Process up to `slots` issues in one batch. Run idle reconciliation after successful discovery unless a signal arrived. The final summary follows cleanup, also after a signal. See [Exit codes](../README.md#exit-codes). |
 
 Invalid arguments (unknown flag, malformed value, `--slots` below `1` or above `64`, a `--ui` value that is not `host:port`) exit with code `2` before the configuration is loaded.
 
@@ -360,7 +360,7 @@ All commands run in the target repository clone.
    ```sh
    dumb-factory
    ```
-   Stops cleanly on `Ctrl+C` (`SIGINT` / `SIGTERM`).
+   The first `Ctrl+C` (`SIGINT`) or `SIGTERM` drains: running agent turns finish and deliver their results, and no new work starts. A second signal stops the agents at once and exits `1`. See [Stopping and resuming](./operations.md#stopping-and-resuming), including service manager settings.
 3. **Watch progress (optional):** open `dashboard.html` from the repository's state directory (see [Dashboard](./operations.md#dashboard)), or start the factory with a live view:
    ```sh
    dumb-factory --ui 127.0.0.1:8080   # then browse http://127.0.0.1:8080/ or /api/status
@@ -398,7 +398,7 @@ When the configured harness reports a verified usage limit, `dumb-factory` pause
 - At the deadline exactly one call probes. Other callers keep waiting. A failed probe extends the pause, and a successful one releases all waiters on the same provider.
 - Headless implementation workers keep their slot, issue claim, branch and worktree with any uncommitted edits. After the pause they recheck that the issue is still open and unclaimed, then continue with an instruction to inspect the existing work first. An interrupted ACP implementation ends its session and retains dirty work for inspection. Review and fix rounds and conflict repairs can resume without spending a round or repair. Archive work rechecks the milestone before resuming.
 - New dispatch and idle reconciliation stop while the coder provider is paused (`dispatch paused: coder provider quota`, then `dispatch resumed after quota pause`). PR merge monitoring continues.
-- `Ctrl+C` or `SIGTERM` ends every wait promptly and runs the normal cleanup without another harness call.
+- The first `Ctrl+C` or `SIGTERM` ends every wait promptly and runs the normal cleanup without another harness call.
 - The pause lives in memory. Restarting `dumb-factory` loses the timer, so the next call simply tests the provider again.
 
 **`--once`.** The batch never waits for the reset. The first verified quota failure marks the provider exhausted, later calls to it (including idle reconciliation) are skipped, other work drains, and the run exits `1`. The last line lists `quota_exhausted=<provider>@<reset>`.

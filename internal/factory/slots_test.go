@@ -28,7 +28,7 @@ func TestPendingClaimSurvivesSlotReuseAndMergedIssueReopens(t *testing.T) {
 	done := make(chan claimCompletion, 1)
 	dispatch := func(want int) claimCompletion {
 		t.Helper()
-		count, ok := p.dispatch(context.Background(), p.Logger, time.Now(), &run, done)
+		count, ok := p.dispatch(context.Background(), context.Background(), p.Logger, time.Now(), &run, done)
 		if !ok || count != 1 {
 			t.Fatalf("dispatch #%d started %d workers, ok = %v", want, count, ok)
 		}
@@ -64,7 +64,7 @@ func TestPendingClaimSurvivesSlotReuseAndMergedIssueReopens(t *testing.T) {
 		t.Fatalf("merged = %v, report = %+v, free = %d, claims = %v", p.Merged, run.report, claims.free(), claims.excluded())
 	}
 	finish(second)
-	if count, ok := p.dispatch(context.Background(), p.Logger, time.Now(), &run, done); !ok || count != 0 {
+	if count, ok := p.dispatch(context.Background(), context.Background(), p.Logger, time.Now(), &run, done); !ok || count != 0 {
 		t.Fatalf("dispatched %d workers before reopen, ok = %v", count, ok)
 	}
 
@@ -126,7 +126,7 @@ func TestPendingClosureAppliesFailurePolicyOnce(t *testing.T) {
 			done := make(chan claimCompletion, 1)
 			dispatch := func() int {
 				t.Helper()
-				count, ok := p.dispatch(context.Background(), p.Logger, at, &run, done)
+				count, ok := p.dispatch(context.Background(), context.Background(), p.Logger, at, &run, done)
 				if !ok {
 					t.Fatal("discovery failed")
 				}

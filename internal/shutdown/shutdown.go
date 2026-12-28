@@ -92,6 +92,11 @@ func SchedulingStopped(ctx context.Context) bool {
 	return c != nil && c.scheduling.Err() != nil
 }
 
+func Forced(ctx context.Context) bool {
+	c := From(ctx)
+	return c != nil && c.execution.Err() != nil
+}
+
 func Done(ctx context.Context) <-chan struct{} {
 	if c := From(ctx); c != nil {
 		return c.scheduling.Done()

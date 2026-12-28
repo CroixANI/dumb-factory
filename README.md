@@ -58,7 +58,7 @@ If no configuration file exists, the first run asks for the repository, coder, w
 After the first batch works, run from the target clone:
 
 ```sh
-dumb-factory                        # continuous loop; stop with Ctrl+C
+dumb-factory                        # continuous loop; Ctrl+C drains, a second Ctrl+C stops at once
 dumb-factory --slots 3              # up to 3 issues in parallel
 dumb-factory --ui 127.0.0.1:8080    # also serve the live dashboard
 dumb-factory hub --ui 127.0.0.1:8090    # one overview of all your factories on this machine
@@ -74,15 +74,23 @@ To continue an interrupted automated review, run `dumb-factory resume --pr 116` 
 
 All flags are listed in [CLI flags](docs/tool-setup.md#cli-flags).
 
+## Stopping the factory
+
+The first Ctrl+C (`SIGINT`) or `SIGTERM` drains the factory. It starts no new issue, resume request, repair, retry, idle action or archive, and stops discovery, waits for merge or quota, outcome settlement and limit reads. Agent turns that already run finish within their usual time limits, such as `coder_timeout`, and deliver their results. Finished code becomes a PR, a Draft when a reviewer is configured, a finished review becomes its comment and a finished fix is pushed. The log, the live dashboard and the repository lock stay until the workers stop.
+
+A second signal stops the running agents at once, runs bounded cleanup and exits with code `1`. Uncommitted edits stay in their worktree and commits on their local branch. The log names the path.
+
+To continue a Draft or review that a stop left behind, run `dumb-factory resume --pr <number>`. A restart does not continue it on its own. See [Stopping and resuming](docs/operations.md#stopping-and-resuming).
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
-| `0` | The factory run had no operational failure. For `resume`, the scheduler accepted the request or the foreground run verified Ready. Scheduler acceptance acknowledges a reserved slot. For `hub`, it stopped after `SIGINT` or `SIGTERM`. |
-| `1` | Startup, discovery, a worker or idle reconciliation failed, or a provider ran out of quota. For `resume`, this also covers declined or unconfirmed admission and interrupted foreground runs. For `hub`, the address is in use or the server failed. |
+| `0` | The factory run had no operational failure, including a drain after the first signal. For `resume`, the scheduler accepted the request or the foreground run verified Ready. Scheduler acceptance acknowledges a reserved slot. For `hub`, it stopped after `SIGINT` or `SIGTERM`. |
+| `1` | Startup, discovery, a worker or idle reconciliation failed, a provider ran out of quota, or a second signal forced the stop. For `resume`, this also covers declined or unconfirmed admission and a foreground run that stopped before verified Ready, even after a drain. For `hub`, the address is in use or the server failed. |
 | `2` | Invalid command-line arguments. The factory exits before it loads the configuration. For `hub`, this includes a missing or malformed `--ui` address. |
 
-A `--once` batch that completes normally logs a last line, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. A startup failure or a cancellation does not log it. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Exit codes in `--once` runs](docs/architecture.md#parallel-slots--claim-tracking).
+A `--once` batch logs a last line after cleanup, `completed single-batch run (--once); exiting`, with the counts and `exit_code`. This includes a batch that a signal stopped. `stopped` counts work that the shutdown ended or left for `resume`, apart from `succeeded` and `failed`, and `shutdown` reads `none`, `drained` or `forced`. A startup failure does not log it. Continuous mode retries failed issues after `poll_interval`. For the exact failure cases, see [Exit codes in `--once` runs](docs/architecture.md#parallel-slots--claim-tracking).
 
 ## How it works
 

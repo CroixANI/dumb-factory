@@ -12,6 +12,7 @@ import (
 
 	"dumb-factory/internal/dashboard"
 	"dumb-factory/internal/store"
+	"dumb-factory/internal/testcmd"
 	"dumb-factory/internal/testnet"
 )
 
@@ -91,8 +92,10 @@ func assertOnceTelemetry(t *testing.T, dir string, want []onceRun, paused, live 
 		if !found {
 			t.Fatalf("unexpected worktree path %q", worktree)
 		}
+		edit := filepath.Join(worktree, "edit.txt")
+		retained := testcmd.Exists(edit) && testcmd.Read(edit) == "retained"
 		for _, gone := range []string{worktree, runtimeRoot} {
-			if _, err := os.Stat(gone); !os.IsNotExist(err) {
+			if _, err := os.Stat(gone); !retained && !os.IsNotExist(err) {
 				t.Errorf("%s survived shutdown: %v", gone, err)
 			}
 		}
@@ -186,8 +189,8 @@ func TestOnceCLILiveDashboardStopsWithProcess(t *testing.T) {
 		if code, page := get(t, "http://"+addr+"/"); code != 200 || !strings.Contains(page, "#1") {
 			t.Errorf("live page = %d, want a page showing issue #1", code)
 		}
-	})
-	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitOK {
+	}, cliForce)
+	if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != exitFailure {
 		t.Fatalf("exit: %v\n%s", err, out)
 	}
 	if !strings.Contains(string(out), "live dashboard listening") || !strings.Contains(string(out), addr) {

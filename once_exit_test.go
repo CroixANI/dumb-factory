@@ -15,6 +15,7 @@ import (
 
 	"dumb-factory/internal/factory"
 	"dumb-factory/internal/github"
+	"dumb-factory/internal/shutdown"
 )
 
 func TestOnceAggregateExitCode(t *testing.T) {
@@ -151,7 +152,7 @@ func TestOnceAggregateExitCode(t *testing.T) {
 	}
 }
 
-func TestOnceCancellationIsNotAFailure(t *testing.T) {
+func TestOnceForcedStopIsAFailure(t *testing.T) {
 	gh := &fakeGitHub{issues: []int{1, 2}}
 	started := make(chan struct{}, 2)
 	p := newTestPool(gh, 2, true, func(ctx context.Context, _ int, _ github.Issue, _ func(string)) factory.WorkResult {
@@ -163,16 +164,16 @@ func TestOnceCancellationIsNotAFailure(t *testing.T) {
 		t.Error("idle ran after cancellation")
 		return factory.IdleResult{}
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	c := shutdown.New(context.Background())
 	var res factory.Result
 	done := make(chan struct{})
-	go func() { res = p.Run(ctx); close(done) }()
+	go func() { res = p.Run(c.Execution()); close(done) }()
 	<-started
 	<-started
-	cancel()
+	c.Force()
 	waitDone(t, done)
-	if res.Report != nil || exitCode(res) != exitOK {
-		t.Errorf("result = %+v (exit %d), want no exit log and exit 0", res, exitCode(res))
+	if res.Report == nil || res.Report.Stopped != 2 || res.Report.Shutdown != factory.ShutdownForced || exitCode(res) != exitFailure {
+		t.Errorf("result = %+v (exit %d), want a forced report and exit 1", res.Report, exitCode(res))
 	}
 }
 
@@ -223,8 +224,9 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 		{"recorded quota", factory.WorkCanceled, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
+			c := shutdown.New(context.Background())
+			defer c.Force()
+			ctx := c.Scheduling()
 			paused := make(chan struct{})
 			completed := make(chan struct{})
 			gate := &exhaustedGate{}
@@ -241,7 +243,7 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 						close(completed)
 						return tc.result
 					default:
-						<-ctx.Done()
+						<-shutdown.Done(ctx)
 						return factory.WorkCanceled
 					}
 				})
@@ -259,12 +261,16 @@ func TestOnceShutdownPreservesCompletedFailure(t *testing.T) {
 			}
 			var res factory.Result
 			done := make(chan struct{})
-			go func() { res = p.Run(ctx); close(done) }()
+			go func() { res = p.Run(c.Execution()); close(done) }()
 			waitDone(t, completed)
-			cancel()
+			c.Stop()
 			waitDone(t, done)
-			if res.Report != nil || exitCode(res) != exitFailure {
-				t.Errorf("result = %+v (exit %d), want no summary and exit 1", res, exitCode(res))
+			stopped := 1
+			if tc.quota {
+				stopped++
+			}
+			if res.Report == nil || res.Report.Shutdown != factory.ShutdownDrained || res.Report.Stopped != stopped || exitCode(res) != exitFailure {
+				t.Errorf("result = %+v (exit %d), want a drained report and exit 1", res.Report, exitCode(res))
 			}
 			if logs := logText(buf); strings.Count(logs, "slot released") != 3 {
 				t.Errorf("expected three released slots:\n%s", logs)
