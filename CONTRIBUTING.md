@@ -46,6 +46,8 @@ as third-party material with compatible terms.
 
 ## CI and nightly tests
 
+Live dashboard tests probe loopback independently. Outside CI, an OS permission denial skips only the tests that need live sockets. Run `CI=true go test -race ./...` on a host with loopback before you merge. CI treats a denied probe as a failure.
+
 Pull requests and pushes to `main` run `go test -short -race ./...`. New tests
 run by default. Keep the publication matrix, preserved push checks, recovery
 smoke tests and CI retry budget in this path. Use `requireFullSuite(t)` in

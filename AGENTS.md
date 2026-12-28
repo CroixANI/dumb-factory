@@ -41,6 +41,17 @@ A terminal agent written in Go. It picks an unblocked GitHub issue, launches a c
 - Put large test inputs and expected outputs in package-local `testdata`. Preserve whitespace and final newlines where they affect compatibility. Pin line endings with `.gitattributes` when exact bytes matter.
 - Review dynamically assembled text and commands manually. The source checks detect common literal patterns.
 
+## Documentation
+
+- Write short, factual sentences in plain English: one idea per sentence, active voice, the same term for the same thing. Do not use sales language.
+- State each fact in one place and link to it from the others. The README is an entry point. Reference detail goes in `docs/`, and interface details in `docs/design/`.
+- Document behavior that a reader can observe: commands, flags, files, defaults, outputs and failure modes. Do not retell code, internal contracts or implementation steps that a test or the source already states.
+- Keep planned and shipped behavior apart. Mark planned work as planned.
+- Give a separate document to each topic that grows past a few screens, such as the dashboard or the hub. Leave a one-line pointer where the topic was.
+- Keep every heading that another document links to, or update all links in the same pull request.
+- Verify each claim about flags, defaults, files and exit codes against the source before you write it.
+- To trim documentation across the repository, follow `.agents/skills/docs-trim/SKILL.md`.
+
 ## Code style
 
 - Do not add comments in Go, JavaScript, HTML or CSS, including tests and embedded code. This includes GoDoc, TODOs, FIXMEs, linter suppressions and commented-out code.
