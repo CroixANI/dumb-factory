@@ -109,3 +109,4 @@ jobs:
           cache-dependency-path: go.mod
       - run: go test -run '^TestRestrictedRuntimePath$' .
       - run: go test -run 'ProcessGroup' ./internal/hostcmd ./internal/runner ./internal/runner/acp ./internal/delivery
+      - run: go test -run '^TestDailyConcurrentReader$' ./internal/store

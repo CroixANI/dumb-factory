@@ -117,6 +117,7 @@ func TestOnceCLIFinalLine(t *testing.T) {
 			switch tc.name {
 			case "merged":
 				assertClaudeLimits(t, dir, 15, `<span>5h 15%</span>`)
+				assertDailyClaudeUsage(t, dir)
 			case "quota":
 				assertClaudeLimits(t, dir, 100, `<span class="limit-strong">5h 100%</span>`)
 			}

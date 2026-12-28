@@ -107,16 +107,23 @@ func knownWindows(in []LimitWindow) []LimitWindow {
 }
 
 func replaceLimits(stored, reading []ProviderLimits, now time.Time) ([]ProviderLimits, bool) {
-	provider, observedAt := reading[0].Provider, reading[0].ObservedAt
+	if olderLimitReading(stored, reading[0], now) {
+		return stored, false
+	}
+	provider := reading[0].Provider
 	merged := make([]ProviderLimits, 0, len(stored)+len(reading))
 	for _, l := range stored {
 		if l.Provider != provider {
 			merged = append(merged, l)
-		} else if observedAt.Before(l.ObservedAt) && !l.ObservedAt.After(now) {
-			return stored, false
 		}
 	}
 	return normalizeLimits(append(merged, reading...)), true
+}
+
+func olderLimitReading(stored []ProviderLimits, reading ProviderLimits, now time.Time) bool {
+	return slices.ContainsFunc(stored, func(l ProviderLimits) bool {
+		return l.Provider == reading.Provider && reading.ObservedAt.Before(l.ObservedAt) && !l.ObservedAt.After(now)
+	})
 }
 
 func sameLimits(a, b []ProviderLimits) bool {

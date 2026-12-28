@@ -153,6 +153,7 @@ func TestResumeLegacy116CLIEndToEnd(t *testing.T) {
 		head := f.assertReady()
 		f.assertTelemetry("", head)
 		assertClaudeLimits(t, f.dir, 15, `<span>5h 15%</span>`)
+		assertDailyClaudeUsage(t, f.dir)
 		assertResumeCLIAbsent(t, codexCalled)
 		f.run(exitFailure, "disposition=refused")
 		f.assertReady()
