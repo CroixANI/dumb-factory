@@ -14,8 +14,8 @@ Only released features are available today. Later targets can move as we validat
 | 0.0.8 | Released | Let Antigravity continue coding through review fixes in a managed session. |
 | 0.0.9 | Released | Start independent work while completed PRs wait for human review. |
 | 0.0.10 | Released | Inspect live slots, task history, review rounds, release outcomes, usage and provider limits in light and dark themes. |
-| 0.0.11 | Next | Stop taking new work immediately and let agents in every slot finish and save their results. See every local factory on one page. |
-| 0.0.12 | Planned | Run Codex sessions with structured progress and token accounting. |
+| 0.0.11 | Released | Stop taking new work immediately and let agents in every slot finish and save their results. See every local factory on one page. |
+| 0.0.12 | Next | Run Codex sessions with structured progress and token accounting. |
 | 0.0.13 | Planned | Track Claude Code sessions and tool activity through hooks. |
 | 0.0.14 | Planned | Reuse workspaces and dependency caches safely across tasks. |
 | 0.0.15 | Planned | Use built-in skills and assign models and effort to individual tasks. |
@@ -81,6 +81,12 @@ Released the [Factory Panel dashboard](design/README.md) as a live page and an o
 - The [headless coder timeout](tool-setup.md) is configurable with `coder_timeout`.
 - The factory [backs off repeated milestone completion failures](../openspec/changes/archive/2026-12-27-milestone-retry-backoff/proposal.md).
 
+### `0.0.11` — Graceful shutdown and local hub
+
+Released [graceful shutdown](../openspec/changes/archive/2026-12-28-graceful-agent-shutdown/proposal.md). The first interrupt stops dispatch, retries and merge waits. Active agents in every slot finish within their usual time limits and deliver their results to GitHub. Finished code becomes a Draft PR that `dumb-factory resume` can continue. The log, both dashboards and the hub show which slots are still running. A second interrupt forces cancellation.
+
+Released the [local hub](../openspec/changes/archive/2026-12-27-fleet-hub/proposal.md). `dumb-factory hub --ui <host:port>` shows every factory of one user on one machine and opens each repository dashboard through the same address.
+
 ## Planned Release Order
 
 All releases follow the [architecture principles](./architecture.md#architecture-principles-and-enforcement). Keep the Go binary and its embedded dashboard free of external dependencies. See [Open Factory Spec and dumb-factory](open-factory-spec.md) for the architecture and an example graph.
@@ -88,12 +94,6 @@ All releases follow the [architecture principles](./architecture.md#architecture
 #### Documentation for harness changes
 
 Track a documentation task in each integration's OpenSpec `tasks.md` and carry it into the release milestone. For future changes, use the checklist below when drafting tasks. Complete it before release against the tested CLI versions. Update [architecture](architecture.md) and its diagrams, reconcile [runtime plans](agent-runtime.md) with shipped behavior, and check the [README](../README.md), [tool setup](tool-setup.md), [repository setup](repo-setup.md) and [operations](operations.md) for affected instructions. Verify examples against the implementation and check links.
-
-### 0.0.11 — Graceful shutdown and local hub
-
-[Stop the factory safely](../openspec/changes/graceful-agent-shutdown/proposal.md) on the first interrupt. Stop dispatch, retries and merge waits immediately. Let active agents in every slot finish within their usual time limits and deliver their results to GitHub. Finished code becomes a Draft PR that `dumb-factory resume` can continue. Show which slots are still running. A second interrupt forces cancellation.
-
-The [local hub](../openspec/changes/archive/2026-12-27-fleet-hub/proposal.md) is ready and ships with this release. `dumb-factory hub --ui <host:port>` shows every factory of one user on one machine and opens each repository dashboard through the same address.
 
 ### 0.0.12 — Codex App Server
 
@@ -197,7 +197,7 @@ R24, R25 and R27 are deferred. Review the evidence in each brief before proposin
 ### Recovery after an interrupted run
 
 - Continue Drafts left by a shutdown automatically after a restart.
-- Record unfinished work after a crash or a forced stop and add commands to acknowledge or requeue it. See [Deferred work](../openspec/changes/graceful-agent-shutdown/design.md#deferred-work). Decide on both after 0.0.11 is published.
+- Record unfinished work after a crash or a forced stop and add commands to acknowledge or requeue it. See [Deferred work](../openspec/changes/archive/2026-12-28-graceful-agent-shutdown/design.md#deferred-work).
 
 ### Release progress on the statistics dashboard
 
