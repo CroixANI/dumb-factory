@@ -5,7 +5,7 @@ compatibility: Requires git, Go 1.21+, and golangci-lint v2.16.0. Intended for o
 allowed-tools: Read Edit Write Glob Grep Bash(git:*) Bash(go:*) Bash(gofmt:*) Bash(golangci-lint:*)
 metadata:
   author: dumb-factory
-  version: "1.1"
+  version: "1.2"
 ---
 
 # Archive Milestone OpenSpec Changes (`dumb-factory`)
@@ -131,8 +131,10 @@ Run every check from `AGENTS.md` (they must pass even though only Markdown chang
 - `gofmt -l .` (output must be empty)
 - `golangci-lint run ./...` (must report 0 issues)
 - `go vet ./...`
-- `go test -race ./...`
+- `go test -race -v ./...`
 - `go build ./...`
+
+Save detailed test output to a temporary file outside the worktree. Determine success from the exit code of `go test`, not a subsequent filter.
 
 If a check fails for a reason unrelated to your change, do not fix Go code in this branch — return `"status": "failed"` with the failing command in `summary`.
 
