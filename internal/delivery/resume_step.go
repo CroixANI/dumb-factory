@@ -112,6 +112,10 @@ func (s *ResumeStep) Run(ctx context.Context, in ResumeStepInput) ResumeStepResu
 	if ctx.Err() != nil {
 		return res.stop(ResumeStepCanceled, ResumeStepStopRequested, ctx.Err())
 	}
+	if shutdown.SchedulingStopped(ctx) {
+		logger.Info("resumed turn not started: stopped by shutdown")
+		return res.stop(ResumeStepCanceled, ResumeStepStopRequested, shutdown.ErrStopped)
+	}
 	if err := s.authorize(ctx, logger, in, 1); err != nil {
 		return res.stopFor(ctx, err)
 	}
