@@ -159,6 +159,9 @@ func addTaskSlots(pages []taskPageView, cards []slotView) {
 		for j := range cards {
 			if cards[j].CycleID != "" && cards[j].CycleID == pages[i].CycleID {
 				pages[i].Slot, pages[i].Card = cards[j].Slot, frozenCard(cards[j])
+				if cards[j].PausedBy != "" {
+					pages[i].Time.markPaused()
+				}
 			}
 		}
 	}

@@ -62,11 +62,13 @@
 {{define "row-cost"}}{{if eq .State "complete"}}<span class="complete" title="{{.Coverage}}">{{.Text}}</span>{{else}}{{template "metric" .}}{{end}}{{end}}
 {{define "task-row"}}<summary><span class="history-cell"><span class="history-name"><span class="history-toggle" aria-hidden="true"></span>{{template "task-target" .}}{{if .Inferred}} <span class="cov">inferred</span>{{end}}</span>{{if .Title}} <span class="history-title text-2">{{.Title}}</span>{{end}}</span><span class="history-status"><span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{if .Reason}} <span class="cov">({{.Reason}})</span>{{end}}</span><span class="history-facts"><span class="history-stage">{{if .Stage}}{{.Stage}}{{else}}<span class="fact-label">stage </span><span class="unknown">unknown</span>{{end}}</span><span class="history-provider mono">{{range $i, $p := .Providers}}{{if $i}}, {{end}}{{$p}}{{else}}<span class="fact-label">provider </span><span class="unknown">unknown</span>{{end}}</span><span class="history-started mono">{{if not .Started.ISO}}<span class="fact-label">started </span>{{end}}{{template "short-time" .Started}}</span><span class="history-elapsed mono num">{{.Elapsed}}{{if .ElapsedOpen}} so far{{end}}</span><span class="history-cost mono num">{{template "row-cost" .Usage.Cost}}</span><span class="history-runs{{if not .Runs}} history-absent{{end}}">{{if gt .Runs 1}}<span class="runs">{{.Runs}} runs</span>{{else}}<span class="cov">{{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</span>{{end}}</span><span class="history-pr mono{{if not .PRURL}} history-absent{{end}}">{{if .PRURL}}<a href="{{.PRURL}}">{{.PRLabel}}</a>{{else}}<span class="cov">no PR</span>{{end}}</span></span></summary>{{end}}
 {{define "task-detail"}}<div class="detail">
-<p class="cov">Cycle <code>{{.CycleID}}</code> · updated {{template "time" .Effective}} · {{.RunCounts.Succeeded}} succeeded · {{.RunCounts.Failed}} failed · {{.RunCounts.Escalated}} escalated · {{.RunCounts.Interrupted}} interrupted · {{.RunCounts.Running}} running · {{.Executions}} executions · {{.Occurrences}} logical steps</p>
+<p class="cov">Cycle <code>{{.CycleID}}</code> · {{template "run-counts" .}} · {{.Executions}} executions · {{.Occurrences}} logical steps</p>
 <div class="scroll"><table class="timing"><tr><th>Elapsed</th><th>Worker time</th><th>Host time</th><th>Quota pauses</th><th>Elapsed Ready wait</th></tr>
 <tr><td>{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">(open)</span>{{end}}</td><td>{{.Durations.Worker}}</td><td>{{.Durations.Host}}</td><td>{{.Durations.QuotaWait}}</td><td>{{template "readywait" .Durations}}</td></tr></table></div>
 <p class="cov">Elapsed Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it.</p>
-{{if .RetryCauses}}<p class="retry">Retry causes: {{range $i, $c := .RetryCauses}}{{if $i}}, {{end}}{{$c.Cause}}{{if gt $c.Count 1}} ×{{$c.Count}}{{end}}{{end}}</p>
+{{template "task-spend" .}}</div>{{end}}
+{{define "run-counts"}}updated {{template "time" .Effective}} · {{.RunCounts.Succeeded}} succeeded · {{.RunCounts.Failed}} failed · {{.RunCounts.Escalated}} escalated · {{.RunCounts.Interrupted}} interrupted · {{.RunCounts.Running}} running{{end}}
+{{define "task-spend"}}{{if .RetryCauses}}<p class="retry">Retry causes: {{range $i, $c := .RetryCauses}}{{if $i}}, {{end}}{{$c.Cause}}{{if gt $c.Count 1}} ×{{$c.Count}}{{end}}{{end}}</p>
 {{else}}<p class="cov">No retry cause recorded.</p>
 {{end}}<div class="scroll"><table class="usage"><tr><th>Usage</th>{{template "usagehead"}}</tr>
 <tr><td>Task total</td>{{template "usagecells" .Usage}}</tr>
@@ -80,7 +82,7 @@
 {{end}}<div class="attempts">
 {{range .Attempts}}{{template "attempt" .}}
 {{end}}</div>
-</div>{{end}}
+{{end}}
 {{define "attempt"}}<details class="attempt" data-key="{{.Key}}" data-run="{{.RunID}}">
 <summary>Run {{.Number}} · <code>{{.RunID}}</code> · <span class="status-{{.Status}}">{{.Status}}</span>{{if .Stage}} at {{.Stage}}{{end}} · started {{template "time" .Started}}{{if .Duration}} · {{.Duration}}{{end}} · {{template "metric" .Usage.Cost}}</summary>
 <div class="detail">

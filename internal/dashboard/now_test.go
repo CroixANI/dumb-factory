@@ -95,7 +95,7 @@ func TestCompactSlotRowsOpenTheTaskPage(t *testing.T) {
 		merge := dashboardSection(t, page, "waiting")
 		requireAll(t, mode+" waiting row", merge, `data-task-link="row:waiting:cycle-archive-w"`,
 			`<span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="`+fullWaitingPR+`">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting">`, `data-since="2026-12-18T09:07:00Z">23m0s</span>`)
-		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<dt>Issue</dt><dd><a href="https://github.com/o/r/issues/7">`, `<dt>Slot</dt><dd>1</dd>`)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<a class="mono" href="https://github.com/o/r/issues/7">#7</a>`, `<dt>Slot</dt><dd>1</dd>`)
 		if strings.Contains(taskPage(t, page, "cycle-archive-w"), "<dt>Slot</dt>") {
 			t.Errorf("%s: a waiting PR occupies no slot", mode)
 		}
@@ -342,7 +342,7 @@ func TestNarrowSlotRowsLeaveTaskPagesAlone(t *testing.T) {
 	}
 	_, pages := fullPages(t)
 	for mode, page := range pages {
-		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<div class="slot-head"><span class="label">In progress</span>`, `<div class="slot-head"><span class="label">Round 1 of 3</span>`)
+		requireAll(t, mode+" task page", taskPage(t, page, "cycle-7"), `<div class="task-head"><a class="task-back"`, `<strong class="mono">Round 1</strong> <span class="task-tile-note">of 3</span>`)
 	}
 }
 
@@ -388,7 +388,8 @@ func TestTaskPageShowsTheWaitOfItsSlot(t *testing.T) {
 	for mode, page := range pausedPages(t, 2, snap, pauses) {
 		task := taskPage(t, page, "cycle-7")
 		requireAll(t, mode+" waiting task", task,
-			`<span class="label">In progress</span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>`,
+			`>← Now</a><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>`,
+			`<span data-time="quota" data-state="complete">Quota pauses <span class="complete">0s</span> <span class="unknown" data-pending>+ active pending</span></span>`,
 			`<p class="slot-wait">Waiting for antigravity Claude/GPT · Quota exhausted · resumes <time datetime="2026-12-18T09:40:00Z"`)
 		if strings.Contains(task, "data-deadline") {
 			t.Errorf("%s: a task page counts down", mode)

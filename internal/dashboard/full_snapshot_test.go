@@ -223,7 +223,7 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		}
 		for _, cycle := range cycles {
 			body := taskPage(t, page, cycle)
-			for _, block := range []string{"totals", "workflow", "reviews", "timeline"} {
+			for _, block := range []string{"summary", "totals", "reviews", "timeline"} {
 				if !strings.Contains(body, `data-task-block="`+block+`"`) {
 					t.Errorf("%s: task page %s lacks the %s block", mode, cycle, block)
 				}
@@ -231,9 +231,9 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		}
 		reviewed := taskPage(t, page, "cycle-7")
 		requireAll(t, mode+" reviewed task page", reviewed, `data-rail="page:cycle-7"`, `<tr class="transition"`, "data-loop",
-			`<article class="review-card" data-review-round="1" data-outcome="changes_requested">`,
-			`<article class="review-card" data-review-round="2"`, `<li class="timeline-entry is-active"`)
-		requireAll(t, mode+" task view", taskView, `id="task-back"`, `id="task-missing"`)
+			`<li class="task-tile" data-review-round="1" data-outcome="changes_requested">`,
+			`<li class="task-tile" data-review-round="2"`, `data-result="running" data-active>`)
+		requireAll(t, mode+" task view", taskView, `data-back`, `id="task-missing"`)
 
 		footer := between(t, page, `<footer class="fp-footer" id="footer">`, "</footer>")
 		requireAll(t, mode+" footer", footer, `id="snapshot"`, `<p>Last data change <time datetime="2026-12-18T09:59:00Z">`, "Telemetry: 0 dropped updates · 0 storage errors")

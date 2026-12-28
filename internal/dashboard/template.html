@@ -42,64 +42,92 @@
 {{define "steps"}}{{.}} {{if eq . 1}}step{{else}}steps{{end}}{{end}}
 {{define "stat"}}<div class="stat"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}"{{with .Exact}} title="{{.}}"{{end}}>{{.Value}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">{{if .Coverage}}{{if .Partial}}partial, {{end}}measured on {{.Measured}} of {{template "steps" .Steps}}{{else}}{{template "steps" .Steps}}{{end}}</span></div>
 {{end}}
+{{define "task-back"}}<a class="task-back" href="#view=now" data-back data-to-now="← Now" data-to-history="← History" data-to-usage="← Usage">← Now</a>{{end}}
 {{define "task-page"}}<article class="task-page" data-task-page="{{.CycleID}}" data-key="page:{{.CycleID}}" data-status="{{.Status}}" hidden>
-<div class="slot-head"><span class="label">{{.Place}}</span>{{if and .Card .Card.PausedBy}}<span class="chip is-{{.Card.State}}"><span aria-hidden="true">{{.Card.Glyph}}</span>{{.Card.StateLabel}}</span>{{else}}<span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{end}}</div>
+<div class="task-block" data-task-block="summary">
+<div class="task-head">{{template "task-back"}}{{if and .Card .Card.PausedBy}}<span class="chip is-{{.Card.State}}"><span aria-hidden="true">{{.Card.Glyph}}</span>{{.Card.StateLabel}}</span>{{else}}<span class="chip is-{{.Status}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Status}}</span>{{end}}</div>
 <h2 class="task-page-title" tabindex="-1">{{template "target" .}}</h2>
-{{with .Card}}{{template "slot-wait" .}}{{template "slot-msg" .}}{{end}}<dl><dt>Cycle</dt><dd><code>{{.CycleID}}</code></dd><dt>Workflow</dt><dd>{{if .Workflow}}{{.Workflow}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Issue</dt><dd>{{if .TargetURL}}<a href="{{.TargetURL}}">{{.TargetURL}}</a>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>PR</dt><dd>{{if .PRURL}}<a href="{{.PRURL}}">{{.PRLabel}}</a>{{else}}<span class="cov">no PR</span>{{end}}</dd><dt>Branch</dt><dd>{{if .Branch}}<code>{{.Branch}}</code>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Elapsed</dt><dd class="mono">{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">so far</span>{{end}}</dd>{{if .Slot}}<dt>Slot</dt><dd>{{.Slot}}</dd>{{end}}{{if .Reason}}<dt>Outcome reason</dt><dd>{{.Reason}}</dd>{{end}}</dl>
+{{with .Card}}{{template "slot-wait" .}}{{template "slot-msg" .}}{{end}}<p class="task-facts">{{if .PRURL}}{{template "row-pr-link" .}}{{else}}no PR{{end}}{{if .Reason}} · <span data-reason="{{.Reason}}">{{.Reason}}</span>{{end}} · {{if .Workflow}}{{.Workflow}} workflow{{else}}workflow <span class="unknown">unknown</span>{{end}} · started {{template "short-time" .Started}} · {{template "task-elapsed" .}}</p>
 {{if .Rail.Stages}}{{template "rail" .Rail}}{{else}}<p class="cov">No stage progress recorded.</p>
-{{end}}{{template "task-totals" .}}
-{{template "task-workflow" .}}
+{{end}}</div>
+{{template "task-totals" .}}
 {{template "task-reviews" .}}
 {{template "task-timeline" .}}
 </article>{{end}}
+{{define "task-elapsed"}}{{if .Elapsed}}{{.Elapsed}}{{else}}elapsed <span class="unknown">unknown</span>{{end}}{{if .ElapsedOpen}} so far{{end}}{{end}}
 {{define "files"}}{{.}} {{if eq . 1}}file{{else}}files{{end}}{{end}}
 {{define "executions"}}{{.}} {{if eq . 1}}execution{{else}}executions{{end}}{{end}}
-{{define "task-totals"}}<div class="task-block" data-task-block="totals"><h3>Totals</h3>
-<div class="stats task-totals">
-<div class="stat" data-total="steps" data-started="{{.Steps.Started}}" data-finished="{{.Steps.Finished}}" data-active="{{.Steps.Active}}"><span class="label">Steps started</span><span class="stat-value">{{.Steps.Started}}</span><span class="stat-sub">{{.Steps.Finished}} finished · {{.Steps.Active}} active at snapshot time</span></div>
-<div class="stat" data-total="logical"{{if .LogicalKnown}} data-count="{{.Occurrences}}"{{end}}><span class="label">Logical steps</span>{{if .LogicalKnown}}<span class="stat-value">{{.Occurrences}}</span>{{else}}<span class="stat-value unknown">unknown</span>{{end}}<span class="stat-sub">{{template "executions" .Executions}} · {{.Runs}} {{if eq .Runs 1}}run{{else}}runs{{end}}</span></div>
-<div class="stat" data-total="passes" data-count="{{.Steps.CodePasses}}"><span class="label">{{.PassLabel}}</span><span class="stat-value">{{.Steps.CodePasses}}</span><span class="stat-sub">{{.Loops}} workflow {{if eq .Loops 1}}loop{{else}}loops{{end}}</span></div>
-<div class="stat" data-total="reviews" data-count="{{.Steps.ReviewRounds}}"><span class="label">Review rounds</span><span class="stat-value">{{.Steps.ReviewRounds}}</span><span class="stat-sub" data-change-requests="{{.Steps.ChangeRequests}}">{{.Steps.ChangeRequests}} change {{if eq .Steps.ChangeRequests 1}}request{{else}}requests{{end}}</span></div>
-{{range .Usage}}<div class="stat" data-total="{{.Key}}" data-state="{{.Metric.State}}"><span class="label">{{.Label}}</span><span class="stat-value {{.Metric.State}}"{{with .Metric.Exact}} title="{{.}}"{{end}}>{{.Metric.Text}}</span><span class="stat-sub{{if eq .Metric.State "partial"}} partial{{end}}">{{if eq .Metric.State "partial"}}partial, {{end}}{{.Metric.Coverage}}{{if $.Steps.Active}} · <span data-pending>{{$.Steps.Active}} active pending</span>{{end}}</span></div>
-{{end}}<div class="stat" data-total="time"><span class="label">Worker time</span><span class="stat-value">{{.Durations.Worker}}</span><span class="stat-sub">host {{.Durations.Host}} · quota pauses {{.Durations.QuotaWait}} · Ready wait {{template "readywait" .Durations}}</span></div>
+{{define "measured"}}{{.Measured}} of {{template "steps" .Eligible}} measured{{end}}
+{{define "metric-title"}}{{with .Exact}}{{.}}, {{end}}{{template "measured" .}}{{end}}
+{{define "active-pending"}}{{if .}} · <span data-pending>{{.}} active pending</span>{{end}}{{end}}
+{{define "cost-fact"}}{{if eq .State "complete"}}<span class="complete" title="{{template "metric-title" .}}">{{.Text}}</span>{{else}}cost {{template "metric" .}}{{end}}{{end}}
+{{define "time-part"}}<span data-time="{{.Key}}" data-state="{{.State}}">{{.Label}}{{if .Text}} <span class="{{.State}}">{{.Text}}</span>{{end}}{{if eq .State "partial"}} <span class="cov">partial, {{.Timed}} of {{template "steps" .Steps}} timed</span>{{end}}{{if .Pending}} <span class="unknown" data-pending>{{if .Text}}+ active pending{{else}}pending{{end}}</span>{{end}}{{if .Open}} <span class="cov">(still waiting)</span>{{end}}</span>{{end}}
+{{define "task-totals"}}<div class="task-block" data-task-block="totals"><h3 class="sr-only">Totals</h3>
+<div class="task-metrics">
+<div class="task-metric" data-total="cost" data-state="{{.Cost.State}}"><span class="label">Cost (USD)</span><span class="stat-value {{.Cost.State}}"{{with .Cost.Exact}} title="{{.}}"{{end}}>{{.Cost.Text}}</span><span class="stat-sub{{if eq .Cost.State "partial"}} partial{{end}}">{{if eq .Cost.State "partial"}}partial, {{end}}{{template "measured" .Cost}}{{template "active-pending" .Steps.Active}}</span></div>
+{{with .Tokens}}<div class="task-metric" data-total="tokens" data-state="{{.Input.State}}" data-output-state="{{.Output.State}}"><span class="label">Tokens</span><span class="stat-value {{.Input.State}}" title="{{template "metric-title" .Input}}">{{.Input.Text}}</span><span class="stat-sub{{if .Partial}} partial{{end}}">in · <span class="{{.Output.State}}" title="{{template "metric-title" .Output}}">{{.Output.Text}}</span> out{{if not .Complete}} · {{if .Partial}}partial, {{end}}{{if .SameCoverage}}{{template "measured" .Input}}{{else}}in {{template "measured" .Input}}, out {{template "measured" .Output}}{{end}}{{end}}{{template "active-pending" $.Steps.Active}}</span></div>
+{{end}}<div class="task-metric" data-total="steps" data-started="{{.Steps.Started}}" data-finished="{{.Steps.Finished}}" data-active="{{.Steps.Active}}"><span class="label">Steps</span><span class="stat-value">{{.Steps.Started}}</span><span class="stat-sub">{{if .Steps.Active}}{{.Steps.Finished}} finished · {{.Steps.Active}} active · {{end}}<span data-count="{{.Steps.CodePasses}}">{{.Steps.CodePasses}} {{.PassLabel}} {{if eq .Steps.CodePasses 1}}pass{{else}}passes{{end}}</span> · {{.Steps.ReviewRounds}} review {{if eq .Steps.ReviewRounds 1}}round{{else}}rounds{{end}} · {{.Loops}} {{if eq .Loops 1}}loop{{else}}loops{{end}}</span></div>
+<div class="task-metric" data-total="elapsed"><span class="label">Elapsed</span>{{if .Elapsed}}<span class="stat-value">{{.Elapsed}}{{if .ElapsedOpen}} <span class="cov">so far</span>{{end}}</span>{{else}}<span class="stat-value unknown">unknown</span>{{end}}<span class="stat-sub">{{template "time-part" .Time.Agents}} · {{template "time-part" .Time.Ready}}</span></div>
 </div>
-<p class="cov">Steps count executions; logical steps merge retries of one step. Unknown values were not reported and differ from a measured zero.</p>
+<div class="task-time" data-task-time><h4>Where the time went</h4>
+{{with .Time.Segments}}<svg class="time-bar" aria-hidden="true">{{range .}}<rect class="time-{{.Key}}" x="{{.X}}%" width="{{.Width}}%" height="8"/>{{end}}{{range $i, $s := .}}{{if $i}}<rect class="time-gap" x="{{$s.X}}%" width="2" height="8"/>{{end}}{{end}}</svg>
+{{end}}<p class="task-facts">{{range $i, $p := .Time.Parts}}{{if $i}} · {{end}}{{template "time-part" $p}}{{end}}</p>
+<p class="cov">Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it. The parts need not add up to Elapsed.</p>
+</div>
 </div>{{end}}
-{{define "task-workflow"}}<div class="task-block" data-task-block="workflow"><h3>Workflow transitions</h3>
-{{if .Transitions}}<div class="table-wrap"><table class="table transitions">
-<thead><tr><th class="label" scope="col">Time</th><th class="label" scope="col">Stage</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Reason</th><th class="label" scope="col">Run</th></tr></thead>
-<tbody>
-{{range .Transitions}}<tr class="transition" data-stage="{{.Stage}}" data-stage-id="{{.StageID}}"{{if .Loop}} data-loop{{end}}><td class="mono">{{template "time" .Time}}</td><td>{{.Label}}{{if .Loop}} <span class="chip is-waiting"><span aria-hidden="true">↻</span>loop</span>{{end}}</td><td class="mono num">{{if .Attempt}}{{.Attempt}}{{end}}</td><td class="status-{{.Outcome}}">{{.Outcome}}</td><td>{{.Reason}}</td><td><code>{{.RunID}}</code></td></tr>
-{{end}}</tbody></table></div>
-<p class="cov">A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.</p>
-{{else}}<p class="empty">No workflow transition recorded. Older runs may lack stage history.</p>
-{{end}}</div>{{end}}
-{{define "round-runs"}}{{if .Executions}}{{template "executions" .Executions}}{{if .Failed}} · <span class="is-failed">{{.Failed}} failed</span>{{end}}{{if .Running}} · {{.Running}} running{{end}} · {{.Duration}} · {{template "metric" .Cost}}{{else}}<span class="cov">none</span>{{end}}{{end}}
-{{define "review-card"}}<article class="review-card" data-review-round="{{.Round}}" data-outcome="{{.Outcome}}">
-<div class="slot-head"><span class="label">Round {{.Round}}{{if .MaxRounds}} of {{.MaxRounds}}{{end}}</span><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span></div>
-<dl><dt>Reviewer</dt><dd class="mono">{{if .Reviewer}}{{.Reviewer}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Head</dt><dd>{{if .Head}}<code>{{.Head}}</code>{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Verdict</dt><dd>{{if .Verdict}}{{.Verdict}} {{template "time" .VerdictAt}}{{else}}<span class="cov">none yet</span>{{end}}</dd><dt>Findings</dt><dd data-findings="{{.Findings}}" data-files="{{.Files}}">{{.Findings}}{{range .Severities}} · {{.Count}} {{.Key}}{{end}} in {{template "files" .Files}}</dd>{{if .Escalation}}<dt>Escalation</dt><dd>{{.Escalation}}</dd>{{end}}<dt>Review runs</dt><dd>{{template "round-runs" .Review}}</dd><dt>Fix runs</dt><dd>{{template "round-runs" .Fix}}</dd><dt>Links</dt><dd>{{if .ReviewURL}}<a href="{{.ReviewURL}}">review</a>{{else}}<span class="cov">no review link</span>{{end}} · {{if .FixURL}}<a href="{{.FixURL}}">fix {{.FixSHA}}</a>{{else}}<span class="cov">no fix link</span>{{end}}</dd></dl></article>{{end}}
-{{define "task-reviews"}}<div class="task-block" data-task-block="reviews"><h3>Review rounds</h3>
-{{if .Reviews}}<div class="review-cards">
+{{define "round-runs"}}{{if .Executions}}{{if gt .Executions 1}} · {{template "executions" .Executions}}{{end}}{{if .Failed}} · <span class="is-failed">{{.Failed}} failed</span>{{end}}{{if .Running}} · {{.Running}} running{{end}} · {{if .Finished}}{{.Duration}} · {{template "cost-fact" .Cost}}{{else}}<span class="unknown" data-pending>duration and cost pending</span>{{end}}{{else}} · <span class="unknown">run not recorded</span>{{end}}{{end}}
+{{define "findings"}}<span data-findings="{{.Findings}}" data-files="{{.Files}}">{{if .Findings}}{{if eq (len .Severities) 1}}{{range .Severities}}{{.Count}} {{.Noun}}{{end}}{{else}}{{.Findings}} {{if eq .Findings 1}}finding{{else}}findings{{end}}{{end}}{{if gt (len .Severities) 1}} ({{range $i, $s := .Severities}}{{if $i}}, {{end}}{{$s.Count}} {{$s.Key}}{{end}}){{end}}{{if .Files}} in {{template "files" .Files}}{{end}}{{else if .Verdict}}No findings{{else}}No verdict{{if eq .Outcome "pending"}} yet{{end}}{{end}}</span>{{end}}
+{{define "review-card"}}<li class="task-tile" data-review-round="{{.Round}}" data-outcome="{{.Outcome}}">
+<div class="task-tile-head"><span><strong class="mono">Round {{.Round}}</strong>{{if .MaxRounds}} <span class="task-tile-note">of {{.MaxRounds}}</span>{{end}}</span><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span></div>
+<p class="task-facts">{{if .Reviewer}}{{.Reviewer}}{{else}}reviewer <span class="unknown">unknown</span>{{end}} · head {{if .Head}}<span title="{{.HeadSHA}}">{{.Head}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{template "round-runs" .Review}}</p>
+<p>{{template "findings" .}}{{if .ReviewURL}} · <a href="{{.ReviewURL}}">review <span aria-hidden="true">↗</span></a>{{end}}</p>
+{{if .Escalation}}<p class="partial">Escalation: {{.Escalation}}</p>
+{{end}}{{if or .FixURL .Fix.Executions}}<p class="task-facts" data-fix>{{if .FixURL}}<a href="{{.FixURL}}">fix {{.FixSHA}} <span aria-hidden="true">↗</span></a>{{else}}fix{{end}}{{if .Fix.Executions}}{{template "round-runs" .Fix}}{{end}}</p>
+{{end}}</li>{{end}}
+{{define "task-reviews"}}<div class="task-block" data-task-block="reviews"><h3>Review rounds · {{if .Reviews}}{{len .Reviews}}{{else}}{{.Steps.ReviewRounds}}{{end}}</h3>
+{{if .Reviews}}<ol class="task-tiles">
 {{range .Reviews}}{{template "review-card" .}}
-{{end}}</div>
-<p class="cov">Rounds count distinct reviews of a head; retries inside a round add executions only. Comment bodies stay on GitHub.</p>
-{{else}}<p class="empty">No review round recorded.</p>
+{{end}}</ol>
+{{else if .Steps.ReviewRounds}}<p class="cov">Reviews ran, but their round details were not recorded.</p>
+{{else}}<p class="cov">No review round recorded.</p>
 {{end}}</div>{{end}}
-{{define "execution"}}<li class="timeline-entry{{if .Active}} is-active{{end}}" data-execution="{{.ExecutionID}}" data-result="{{.Result}}"{{if .Active}} data-active{{end}}>
-<div class="timeline-head"><strong>{{.Stage}}</strong>{{if .Attempt}} <span class="cov">attempt {{.Attempt}}</span>{{end}}{{if .Round}} <span class="cov">round {{.Round}}</span>{{end}} <span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span></div>
-<dl><dt>Run</dt><dd>{{.Run}} <code>{{.RunID}}</code></dd><dt>Worker</dt><dd class="mono">{{if .Worker}}{{.Worker}}{{else}}<span class="unknown">unknown</span>{{end}}</dd><dt>Started</dt><dd>{{template "time" .Started}}</dd><dt>Duration</dt><dd class="mono">{{if .Active}}<span class="unknown" data-pending>pending</span>{{else}}{{.Duration}}{{end}}{{if .Wait}} <span class="cov">quota pause {{.Wait}}</span>{{end}}</dd><dt>Cost (USD)</dt><dd class="mono">{{if .Active}}<span class="unknown" data-pending>pending</span> <span class="cov">measured when the step finishes</span>{{else if .Host}}<span class="cov">host step, no provider cost</span>{{else}}{{template "metric" .Cost}}{{end}}</dd>{{if .RetryCause}}<dt>Retry cause</dt><dd>{{.RetryCause}}</dd>{{end}}<dt>Log file</dt><dd>{{if .Log}}<code>{{.Log}}</code>{{else}}<span class="cov">no local log</span>{{end}}</dd></dl>
-</li>{{end}}
-{{define "task-timeline"}}<div class="task-block" data-task-block="timeline"><h3>Execution timeline</h3>
-{{if .Timeline}}<ol class="timeline">
+{{define "execution-duration"}}{{if .Active}}<span class="unknown" data-pending>duration pending</span>{{else if and .MergeWait .Host}}{{if .Duration}}waited {{.Duration}} for merge{{else}}merge wait <span class="unknown">unknown</span>{{end}}{{else if .Duration}}{{.Duration}}{{else}}duration <span class="unknown">unknown</span>{{end}}{{end}}
+{{define "execution"}}<li class="task-tile" data-execution="{{.ExecutionID}}" data-key="{{.Key}}" data-result="{{.Result}}"{{if .Active}} data-active{{end}}>
+<div class="task-tile-head"><span><strong>{{.Stage}}</strong> <span class="task-tile-note">{{if .Round}}round {{.Round}}{{if and .Attempt (ne .Attempt .Round)}} · attempt {{.Attempt}}{{end}}{{else if .Attempt}}attempt {{.Attempt}}{{end}}{{if .ShowRun}} · <span title="{{.RunID}}">run {{.Run}}</span>{{end}}</span></span><span class="chip is-{{.Chip.Class}}"><span aria-hidden="true">{{.Chip.Glyph}}</span>{{.Label}}</span></div>
+<p class="task-facts">{{if .Worker}}{{.Worker}}{{else}}worker <span class="unknown">unknown</span>{{end}} · {{if not .Started.ISO}}started {{end}}{{template "clock" .Started}} · {{template "execution-duration" .}} · {{if .Host}}no provider cost{{else if .Active}}<span class="unknown" data-pending>cost pending</span>{{else}}{{template "cost-fact" .Cost}}{{end}}{{if .Wait}} · quota pause {{.Wait}}{{end}}</p>
+{{if .RetryCause}}<p class="retry">Retry cause: {{.RetryCause}}</p>
+{{end}}{{if .Log}}<div class="task-log"><code class="task-log-path" title="{{.Log}}" data-copy-source>{{.Log}}</code><button class="btn" type="button" data-copy>Copy path</button><span class="sr-only" role="status" data-copy-status></span></div>
+{{end}}</li>{{end}}
+{{define "task-timeline"}}<div class="task-block" data-task-block="timeline"><h3>Timeline</h3>
+{{if .Timeline}}<ol class="task-tiles">
 {{range .Timeline}}{{template "execution" .}}
 {{end}}</ol>
-<p class="cov">Log and transcript paths point to local files; their contents are never embedded.</p>
-{{else}}<p class="empty">No execution recorded yet.</p>
-{{end}}</div>{{end}}
+{{else}}<p class="cov">No execution recorded yet.</p>
+{{end}}{{template "task-transitions" .}}
+{{template "task-records" .}}
+</div>{{end}}
+{{define "task-transitions"}}<details class="task-more" data-key="page-transitions:{{.CycleID}}">
+<summary>All transitions ({{len .Transitions}}) and identifiers</summary>
+<div class="task-more-body">
+{{if .Transitions}}<div class="table-wrap"><table class="table transitions">
+<thead><tr><th class="label" scope="col">Time</th><th class="label" scope="col">Stage</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Reason</th>{{if gt .Runs 1}}<th class="label" scope="col">Run</th>{{end}}</tr></thead>
+<tbody>
+{{range .Transitions}}<tr class="transition" data-stage="{{.Stage}}" data-stage-id="{{.StageID}}"{{if .Loop}} data-loop{{end}}><td class="mono">{{template "time" .Time}}</td><td>{{.Label}}{{if .Loop}} <span class="chip is-waiting"><span aria-hidden="true">↻</span>loop</span>{{end}}</td><td class="mono num">{{if .Attempt}}{{.Attempt}}{{end}}</td><td class="status-{{.Outcome}}">{{.Outcome}}</td><td>{{.Reason}}</td>{{if gt $.Runs 1}}<td><code>{{.RunID}}</code></td>{{end}}</tr>
+{{end}}</tbody></table></div>
+<p class="cov">A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.</p>
+{{else}}<p class="cov">No workflow transition recorded. Older runs may lack stage history.</p>
+{{end}}<dl class="task-ids"><dt>Cycle</dt><dd><code>{{.CycleID}}</code></dd>{{range .Detail.Attempts}}<dt>Run{{if gt $.Runs 1}} {{.Number}}{{end}}</dt><dd><code>{{.RunID}}</code></dd>{{end}}{{if .Branch}}<dt>Branch</dt><dd><code>{{.Branch}}</code></dd>{{end}}{{if .Slot}}<dt>Slot</dt><dd>{{.Slot}}</dd>{{end}}</dl>
+</div>
+</details>{{end}}
+{{define "task-records"}}<details class="task-more" data-key="page-records:{{.CycleID}}">
+<summary>Usage, pull requests and runs</summary>
+<div class="task-more-body">
+<p class="cov">{{template "run-counts" .Detail}} · {{template "executions" .Executions}} · {{if .LogicalKnown}}{{.Occurrences}} logical {{if eq .Occurrences 1}}step{{else}}steps{{end}}{{else}}logical steps <span class="unknown">unknown</span>{{end}} · {{.Steps.ChangeRequests}} change {{if eq .Steps.ChangeRequests 1}}request{{else}}requests{{end}} · host time {{.Detail.Durations.Host}}{{if .Detail.Inferred}} · outcome inferred{{end}}</p>
+{{template "task-spend" .Detail}}</div>
+</details>{{end}}
 {{define "task-pages"}}<section id="task-view" aria-label="Task page" hidden>
-<p class="task-nav"><a class="btn" href="#view=now" id="task-back" data-back data-to-now="← Back to Now" data-to-history="← Back to History" data-to-usage="← Back to Usage">← Back to Now</a></p>
 {{range .TaskPages}}{{template "task-page" .}}
-{{end}}<div class="banner task-missing" id="task-missing" tabindex="-1" role="status" hidden><strong>⚠ Task unavailable</strong><span>Cycle <code data-task-missing-id></code> is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.</span></div>
+{{end}}<div class="banner task-missing" id="task-missing" tabindex="-1" role="status" hidden>{{template "task-back"}}<strong>⚠ Task unavailable</strong><span>Cycle <code data-task-missing-id></code> is not in this snapshot, so its details cannot be shown. Slots, waiting PRs and recent history keep their task pages while they remain in the snapshot.</span></div>
 </section>{{end}}
 {{define "footer"}}<footer class="fp-footer" id="footer">
 {{template "snapshot" .}}<p>Last data change {{template "time" .UpdatedAt}}{{if .Live}} · Last check <span data-last-check>at page load</span>{{end}}</p>
@@ -125,6 +153,7 @@
 {{template "tabs.js"}}
 {{template "history.js"}}
 {{template "usage.js"}}
+{{template "copy.js"}}
 {{template "task.js"}}
 {{template "pages.js"}}
 {{- if .Live}}{{template "live.js"}}{{end -}}

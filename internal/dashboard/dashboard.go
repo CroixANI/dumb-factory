@@ -18,7 +18,7 @@ const FileName = store.ReportFileName
 
 const DefaultHistoryLimit = store.DefaultRecentLimit
 
-//go:embed template.html now.html history.html usage.html dashboard.css rail.js tabs.js history.js usage.js task.js pages.js hublink.js live.js
+//go:embed template.html now.html history.html usage.html dashboard.css rail.js tabs.js history.js usage.js copy.js task.js pages.js hublink.js live.js
 var pageFiles embed.FS
 
 var pageTemplate = template.Must(panel.Templates().ParseFS(pageFiles, "*.html", "*.css", "*.js")).Lookup("template.html")

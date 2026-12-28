@@ -65,8 +65,8 @@ func TestTaskPageFollowsCycleThroughSlotReuse(t *testing.T) {
 	if !strings.Contains(card, `<a class="task-link" href="#task=`+original+`" data-task-link="slot:1:`+original+`">Task page</a>`) {
 		t.Fatalf("slot card does not link to its cycle: %s", card)
 	}
-	if !strings.Contains(taskPage(t, page, original), `<span class="label">In progress</span>`) {
-		t.Error("active cycle page lacks its place")
+	if !strings.Contains(taskPage(t, page, original), `data-status="running"`) {
+		t.Error("active cycle page lacks its status")
 	}
 
 	first.Stage, first.PRURL = store.StageWaitingMerge, "https://github.com/o/r/pull/7"
@@ -87,7 +87,7 @@ func TestTaskPageFollowsCycleThroughSlotReuse(t *testing.T) {
 		t.Errorf("waiting PR does not link to the original cycle: %s", waiting)
 	}
 	kept := taskPage(t, page, original)
-	for _, want := range []string{`<span class="label">Waiting for merge</span>`, `<h2 class="task-page-title" tabindex="-1"><span class="mono">#41</span></h2>`, `<code>work/issue-41</code>`, `href="https://github.com/o/r/pull/7"`} {
+	for _, want := range []string{`data-status="waiting"`, `<h2 class="task-page-title" tabindex="-1"><span class="mono">#41</span></h2>`, `<code>work/issue-41</code>`, `href="https://github.com/o/r/pull/7"`} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("original cycle page lacks %q after handoff: %s", want, kept)
 		}
@@ -101,7 +101,7 @@ func TestTaskPageFollowsCycleThroughSlotReuse(t *testing.T) {
 	done := groupedSnapshot(merged, []store.RunSummary{first, second})
 	server.Publish(done)
 	page = liveResponse(t, server, "/")
-	if !strings.Contains(taskPage(t, page, original), `<span class="label">Finished</span>`) {
+	if !strings.Contains(taskPage(t, page, original), `data-status="unknown"`) {
 		t.Error("original cycle page is lost after merge")
 	}
 	if !strings.Contains(dashboardSection(t, page, "history"), `data-task-link="history:`+original+`"`) {
@@ -171,7 +171,7 @@ func TestTaskPageUnavailableCycle(t *testing.T) {
 	if strings.Contains(page, dropped) {
 		t.Error("a cycle outside the retained history must not render a page or link")
 	}
-	if !strings.Contains(section, `<div class="banner task-missing" id="task-missing" tabindex="-1" role="status" hidden><strong>⚠ Task unavailable</strong>`) || !strings.Contains(section, `<code data-task-missing-id></code>`) {
+	if !strings.Contains(section, `<div class="banner task-missing" id="task-missing" tabindex="-1" role="status" hidden>`+backLink+`<strong>⚠ Task unavailable</strong>`) || !strings.Contains(section, `<code data-task-missing-id></code>`) {
 		t.Errorf("missing cycle notice absent: %s", section)
 	}
 	empty := render(t, Input{Repository: "o/r"})
@@ -194,10 +194,16 @@ func TestTaskPageUnavailableCycle(t *testing.T) {
 	}
 }
 
+const backLink = `<a class="task-back" href="#view=now" data-back data-to-now="← Now" data-to-history="← History" data-to-usage="← Usage">← Now</a>`
+
 func TestTaskPageBackNavigation(t *testing.T) {
 	page := render(t, Input{Repository: "o/r", Snapshot: shellSnapshot()})
-	if !strings.Contains(taskSection(t, page), `<p class="task-nav"><a class="btn" href="#view=now" id="task-back" data-back data-to-now="← Back to Now" data-to-history="← Back to History" data-to-usage="← Back to Usage">← Back to Now</a></p>`) {
+	if !strings.Contains(taskSection(t, page), backLink) {
 		t.Error("task view lacks the back link")
+	}
+	articles := strings.Count(taskSection(t, page), `<article class="task-page"`)
+	if n := strings.Count(page, backLink); n != articles+1 {
+		t.Errorf("back links = %d, want one per task page and one for a missing task", n)
 	}
 	script := pageAsset(t, "pages.js")
 	for _, want := range []string{
@@ -206,7 +212,7 @@ func TestTaskPageBackNavigation(t *testing.T) {
 		`pagePositions[currentPage.name]={origin:linkOrigin(control),left:window.scrollX,top:window.scrollY};`,
 		`window.scrollTo(saved?saved.left:0,saved?saved.top:0);`,
 		`focusFirst([opened||!saved?null:pageLink(saved.origin),target]);`,
-		`opener=openedFrom()||"now"`, `back.textContent=back.getAttribute("data-to-"+opener);`, `back.setAttribute("href","#view="+opener);`,
+		`opener=openedFrom()||"now"`, `backs[j].textContent=backs[j].getAttribute("data-to-"+opener);`, `backs[j].setAttribute("href","#view="+opener);`,
 		`currentPage.name==="task"?openedFrom():currentPage.name`,
 		`event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey`,
 	} {
@@ -215,11 +221,8 @@ func TestTaskPageBackNavigation(t *testing.T) {
 		}
 	}
 	requireAll(t, "pages.js", script, `pages[i].getAttribute("data-page")===currentPage.name`, "pages[i].hidden=!shown;")
-	for _, rule := range []string{".task-page{", ".task-link{", "@media (max-width:700px){.task-page dl{grid-template-columns:minmax(0,1fr)}"} {
-		if !strings.Contains(pageAsset(t, "factory-panel.css"), rule) {
-			t.Errorf("factory-panel.css missing %q", rule)
-		}
-	}
+	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"), ".task-link{")
+	requireAll(t, "dashboard.css", pageAsset(t, "dashboard.css"), ".task-page{", ".fp .task-back{display:inline-flex;align-items:center;min-height:var(--target);")
 }
 
 func TestTaskPageSurvivesRefresh(t *testing.T) {
@@ -271,9 +274,9 @@ func TestNewTaskPages(t *testing.T) {
 	pages := newTaskPages(summary, 1)
 	var got []string
 	for _, p := range pages {
-		got = append(got, p.CycleID+"="+p.Place+"/"+p.Status+"/"+p.Glyph+"/"+p.Branch)
+		got = append(got, p.CycleID+"="+p.Status+"/"+p.Glyph+"/"+p.Branch)
 	}
-	want := "c1=In progress/unknown/?/new,c2=Waiting for merge/waiting/‖/b2,c3=Finished/succeeded/✓/"
+	want := "c1=unknown/?/new,c2=waiting/‖/b2,c3=succeeded/✓/"
 	if strings.Join(got, ",") != want {
 		t.Errorf("task pages = %s, want %s", strings.Join(got, ","), want)
 	}
