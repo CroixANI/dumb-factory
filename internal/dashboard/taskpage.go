@@ -1,7 +1,10 @@
 package dashboard
 
 import (
+	"slices"
 	"strconv"
+	"strings"
+	"time"
 
 	"dumb-factory/internal/panel"
 	"dumb-factory/internal/store"
@@ -52,7 +55,10 @@ type roundRunsView struct {
 
 type reviewCardView struct {
 	Round      int
+	RunID      string
 	MaxRounds  int
+	Started    panel.Time
+	VerdictAt  panel.Time
 	Outcome    string
 	Label      string
 	Chip       chipView
@@ -109,6 +115,7 @@ type taskPageView struct {
 	Branch       string
 	Started      panel.Time
 	Elapsed      string
+	ElapsedExact string
 	ElapsedOpen  bool
 	Slot         int
 	Card         *slotView
@@ -125,6 +132,8 @@ type taskPageView struct {
 	Detail       taskView
 	Transitions  []transitionView
 	Loops        int
+	Rounds       int
+	RoundDetails int
 	Reviews      []reviewCardView
 	Timeline     []executionView
 }
@@ -186,6 +195,7 @@ var reviewOutcomes = map[string]struct {
 }
 
 func newTaskPage(c store.CycleOutcome) taskPageView {
+	details, rounds := countReviewRounds(c)
 	v := taskPageView{
 		CycleID:     c.CycleID,
 		Target:      cycleTarget(c),
@@ -200,8 +210,9 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 		Started:     panel.NewTime(c.StartedAt),
 		Elapsed:     taskElapsed(c),
 		ElapsedOpen: c.Timing.ElapsedOpen,
-		Rail:        newRail("page:"+c.CycleID, c.Rail),
+		Rail:        newRail("page:"+c.CycleID, withReviewRounds(c.Rail, rounds)),
 		Steps:       c.Steps,
+		Rounds:      rounds,
 		PassLabel:   "code",
 		Occurrences: c.Occurrences,
 		Executions:  c.Executions,
@@ -215,6 +226,10 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 	if v.Status == "" {
 		v.Status = string(store.TaskUnknown)
 	}
+	v.RoundDetails = details
+	if v.Elapsed != "" {
+		v.ElapsedExact = spacedDuration(c.Timing.ElapsedMS)
+	}
 	v.Glyph = outcomeGlyph(v.Status)
 	v.LogicalKnown = c.Occurrences > 0 || c.Executions == 0
 	if v.Branch == "" {
@@ -225,9 +240,27 @@ func newTaskPage(c store.CycleOutcome) taskPageView {
 	}
 	v.Transitions, v.Loops = newTransitions(c.Transitions)
 	for _, r := range c.ReviewRounds {
-		v.Reviews = append(v.Reviews, newReviewCard(r))
+		v.Reviews = append(v.Reviews, newReviewCard(c, r))
 	}
 	return v
+}
+
+func countReviewRounds(c store.CycleOutcome) (details, total int) {
+	seen := map[string]bool{}
+	for _, r := range c.ReviewRounds {
+		seen[strings.ToLower(r.PRURL)+"/"+strconv.Itoa(r.Round)+"/"+r.HeadSHA] = true
+	}
+	return len(seen), max(c.Steps.ReviewRounds, len(seen))
+}
+
+func withReviewRounds(r store.StageRail, rounds int) store.StageRail {
+	r.Stages = slices.Clone(r.Stages)
+	for i := range r.Stages {
+		if r.Stages[i].Key == store.RailReview {
+			r.Stages[i].Count = rounds
+		}
+	}
+	return r
 }
 
 func taskElapsed(c store.CycleOutcome) string {
@@ -334,14 +367,45 @@ func joinWorker(provider, model string) string {
 	}
 }
 
-func newRoundRuns(e store.ReviewRoundExecutions) roundRunsView {
-	cost := coverage(e.Measured, e.Executions)
-	if e.CostUSD != nil {
-		cost.Text = "$" + strconv.FormatFloat(*e.CostUSD, 'f', 4, 64)
+func nextRoundStart(c store.CycleOutcome, r store.CycleReviewRound) time.Time {
+	var next time.Time
+	for _, o := range c.ReviewRounds {
+		if o.RunID == r.RunID && o.Round == r.Round && strings.EqualFold(o.PRURL, r.PRURL) &&
+			o.StartedAt.After(r.StartedAt) && (next.IsZero() || o.StartedAt.Before(next)) {
+			next = o.StartedAt
+		}
 	}
+	return next
+}
+
+func roundCost(c store.CycleOutcome, r store.CycleReviewRound, stageID string) store.Metric[float64] {
+	var cost store.Metric[float64]
+	next := nextRoundStart(c, r)
+	for _, a := range c.Attempts {
+		if a.RunID != r.RunID {
+			continue
+		}
+		for _, s := range a.Steps {
+			if s.StageID != stageID || s.Round != r.Round || s.StartedAt == nil || s.StartedAt.Before(r.StartedAt) ||
+				!next.IsZero() && !s.StartedAt.Before(next) || s.Usage.CostUSD.Total == nil {
+				continue
+			}
+			total := *s.Usage.CostUSD.Total
+			if cost.Total != nil {
+				total += *cost.Total
+			}
+			cost.Total = &total
+			cost.Measured++
+		}
+	}
+	return cost
+}
+
+func newRoundRuns(e store.ReviewRoundExecutions, cost store.Metric[float64]) roundRunsView {
+	cost.Eligible = e.Executions
 	return roundRunsView{
 		Executions: e.Executions, Running: e.Running, Failed: e.Failed, Finished: max(e.Executions-e.Running, 0),
-		Duration: spacedDuration(e.DurationMS), Cost: compactCost(cost, e.CostUSD),
+		Duration: spacedDuration(e.DurationMS), Cost: compactCost(costMetric(cost), cost.Total),
 	}
 }
 
@@ -361,13 +425,13 @@ func newSeverities(s store.ReviewSeverities) []severityView {
 	return out
 }
 
-func newReviewCard(r store.CycleReviewRound) reviewCardView {
+func newReviewCard(c store.CycleOutcome, r store.CycleReviewRound) reviewCardView {
 	v := reviewCardView{
-		Round: r.Round, MaxRounds: r.MaxRounds, Outcome: r.Outcome, Verdict: r.Verdict,
+		Round: r.Round, RunID: r.RunID, Started: panel.NewTime(r.StartedAt), VerdictAt: newTimePtr(r.VerdictAt), MaxRounds: r.MaxRounds, Outcome: r.Outcome, Verdict: r.Verdict,
 		Reviewer: joinWorker(r.Provider, r.Model), Head: shortSHA(r.HeadSHA), HeadSHA: r.HeadSHA,
 		Findings: r.Findings, Severities: newSeverities(r.Severities), Files: r.Files,
 		Escalation: string(r.Escalation), ReviewURL: r.ReviewURL, FixURL: r.FixURL, FixSHA: shortSHA(r.FixSHA),
-		Review: newRoundRuns(r.Review), Fix: newRoundRuns(r.Fix),
+		Review: newRoundRuns(r.Review, roundCost(c, r, "review")), Fix: newRoundRuns(r.Fix, roundCost(c, r, "fix")),
 	}
 	if o, ok := reviewOutcomes[r.Outcome]; ok {
 		v.Label, v.Chip = o.label, o.chip

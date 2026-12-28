@@ -1315,7 +1315,8 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <p class="cov">Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it. The parts need not add up to Elapsed.</p>
 </div>
 </div>
-<div class="task-block" data-task-block="reviews"><h3>Review rounds · 1</h3>
+<div class="task-block" data-task-block="reviews"><h3>Review rounds · 2</h3>
+<p class="cov partial">Details recorded for 1 of 2 rounds.</p>
 <ol class="task-tiles">
 <li class="task-tile" data-review-round="1" data-outcome="changes_requested">
 <div class="task-tile-head"><span><strong class="mono">Round 1</strong> <span class="task-tile-note">of 3</span></span><span class="chip is-waiting"><span aria-hidden="true">↺</span>changes requested</span></div>
@@ -1338,7 +1339,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 </li>
 </ol>
 <details class="task-more" data-key="page-transitions:cycle-7">
-<summary>All transitions (3) and identifiers</summary>
+<summary>All transitions (3), review times and identifiers</summary>
 <div class="task-more-body">
 <div class="table-wrap"><table class="table transitions">
 <thead><tr><th class="label" scope="col">Time</th><th class="label" scope="col">Stage</th><th class="label num" scope="col">Attempt</th><th class="label" scope="col">Outcome</th><th class="label" scope="col">Reason</th></tr></thead>
@@ -1348,13 +1349,18 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <tr class="transition" data-stage="publishing_pr" data-stage-id=""><td class="mono"><time datetime="2026-12-18T09:10:00Z">2026-12-18 09:10:00 UTC</time></td><td>PR</td><td class="mono num"></td><td class="status-running">running</td><td></td></tr>
 </tbody></table></div>
 <p class="cov">A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.</p>
+<div class="table-wrap"><table class="table round-times">
+<thead><tr><th class="label" scope="col">Review round</th><th class="label" scope="col">Head</th><th class="label" scope="col">Started</th><th class="label" scope="col">Verdict recorded</th></tr></thead>
+<tbody>
+<tr data-round-times="1"><td class="mono">1</td><td class="mono"><span title="1111111111111111111111111111111111111111">1111111</span></td><td class="mono"><time datetime="2026-12-18T09:12:00Z">2026-12-18 09:12:00 UTC</time></td><td class="mono"><time datetime="2026-12-18T09:15:00Z">2026-12-18 09:15:00 UTC</time></td></tr>
+</tbody></table></div>
 <dl class="task-ids"><dt>Cycle</dt><dd><code>cycle-7</code></dd><dt>Run</dt><dd><code>run-7</code></dd><dt>Branch</dt><dd><code>work/issue-7</code></dd><dt>Slot</dt><dd>1</dd></dl>
 </div>
 </details>
 <details class="task-more" data-key="page-records:cycle-7">
 <summary>Usage, pull requests and runs</summary>
 <div class="task-more-body">
-<p class="cov">updated <time datetime="2026-12-18T09:01:00Z">2026-12-18 09:01:00 UTC</time> · 0 succeeded · 0 failed · 0 escalated · 0 interrupted · 1 running · 5 executions · logical steps <span class="unknown">unknown</span> · 1 change request · host time 0s</p>
+<p class="cov">updated <time datetime="2026-12-18T09:01:00Z">2026-12-18 09:01:00 UTC</time> · 0 succeeded · 0 failed · 0 escalated · 0 interrupted · 1 running · 5 executions · logical steps <span class="unknown">unknown</span> · 1 change request · elapsed 1h so far · <span data-time="worker" data-state="complete">worker time <span class="complete">17m</span> <span class="unknown" data-pending>+ active pending</span></span> · host time 0s</p>
 <p class="cov">No retry cause recorded.</p>
 <div class="scroll"><table class="usage"><tr><th>Usage</th><th>Steps</th><th>Cost (USD)</th><th>Input tokens</th><th>Output tokens</th><th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th></tr>
 <tr><td>Task total</td><td>4</td><td><span class="complete">$2.0000</span> <span class="cov">4/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td><td><span class="unknown">unknown</span> <span class="cov">0/4 measured</span></td></tr>
@@ -1475,7 +1481,8 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;p class=&quot;cov&quot;&gt;Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it. The parts need not add up to Elapsed.&lt;/p&gt;
 &lt;/div&gt;
 &lt;/div&gt;
-&lt;div class=&quot;task-block&quot; data-task-block=&quot;reviews&quot;&gt;&lt;h3&gt;Review rounds · 1&lt;/h3&gt;
+&lt;div class=&quot;task-block&quot; data-task-block=&quot;reviews&quot;&gt;&lt;h3&gt;Review rounds · 2&lt;/h3&gt;
+&lt;p class=&quot;cov partial&quot;&gt;Details recorded for 1 of 2 rounds.&lt;/p&gt;
 &lt;ol class=&quot;task-tiles&quot;&gt;
 &lt;li class=&quot;task-tile&quot; data-review-round=&quot;1&quot; data-outcome=&quot;changes_requested&quot;&gt;
 &lt;div class=&quot;task-tile-head&quot;&gt;&lt;span&gt;&lt;strong class=&quot;mono&quot;&gt;Round 1&lt;/strong&gt; &lt;span class=&quot;task-tile-note&quot;&gt;of 3&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;↺&lt;/span&gt;changes requested&lt;/span&gt;&lt;/div&gt;
@@ -1498,7 +1505,7 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;/li&gt;
 &lt;/ol&gt;
 &lt;details class=&quot;task-more&quot; data-key=&quot;page-transitions:cycle-7&quot;&gt;
-&lt;summary&gt;All transitions (3) and identifiers&lt;/summary&gt;
+&lt;summary&gt;All transitions (3), review times and identifiers&lt;/summary&gt;
 &lt;div class=&quot;task-more-body&quot;&gt;
 &lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table transitions&quot;&gt;
 &lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Time&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Stage&lt;/th&gt;&lt;th class=&quot;label num&quot; scope=&quot;col&quot;&gt;Attempt&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Outcome&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Reason&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
@@ -1508,13 +1515,18 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;tr class=&quot;transition&quot; data-stage=&quot;publishing_pr&quot; data-stage-id=&quot;&quot;&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:10:00Z&quot;&gt;2026-12-18 09:10:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td&gt;PR&lt;/td&gt;&lt;td class=&quot;mono num&quot;&gt;&lt;/td&gt;&lt;td class=&quot;status-running&quot;&gt;running&lt;/td&gt;&lt;td&gt;&lt;/td&gt;&lt;/tr&gt;
 &lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
 &lt;p class=&quot;cov&quot;&gt;A loop marks a requested fix, a conflict repair or another return to an earlier stage. A retry of the same stage is not a loop.&lt;/p&gt;
+&lt;div class=&quot;table-wrap&quot;&gt;&lt;table class=&quot;table round-times&quot;&gt;
+&lt;thead&gt;&lt;tr&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Review round&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Head&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Started&lt;/th&gt;&lt;th class=&quot;label&quot; scope=&quot;col&quot;&gt;Verdict recorded&lt;/th&gt;&lt;/tr&gt;&lt;/thead&gt;
+&lt;tbody&gt;
+&lt;tr data-round-times=&quot;1&quot;&gt;&lt;td class=&quot;mono&quot;&gt;1&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;span title=&quot;1111111111111111111111111111111111111111&quot;&gt;1111111&lt;/span&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:12:00Z&quot;&gt;2026-12-18 09:12:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;td class=&quot;mono&quot;&gt;&lt;time datetime=&quot;2026-12-18T09:15:00Z&quot;&gt;2026-12-18 09:15:00 UTC&lt;/time&gt;&lt;/td&gt;&lt;/tr&gt;
+&lt;/tbody&gt;&lt;/table&gt;&lt;/div&gt;
 &lt;dl class=&quot;task-ids&quot;&gt;&lt;dt&gt;Cycle&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;cycle-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Run&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;run-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Branch&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;work/issue-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Slot&lt;/dt&gt;&lt;dd&gt;1&lt;/dd&gt;&lt;/dl&gt;
 &lt;/div&gt;
 &lt;/details&gt;
 &lt;details class=&quot;task-more&quot; data-key=&quot;page-records:cycle-7&quot;&gt;
 &lt;summary&gt;Usage, pull requests and runs&lt;/summary&gt;
 &lt;div class=&quot;task-more-body&quot;&gt;
-&lt;p class=&quot;cov&quot;&gt;updated &lt;time datetime=&quot;2026-12-18T09:01:00Z&quot;&gt;2026-12-18 09:01:00 UTC&lt;/time&gt; · 0 succeeded · 0 failed · 0 escalated · 0 interrupted · 1 running · 5 executions · logical steps &lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; · 1 change request · host time 0s&lt;/p&gt;
+&lt;p class=&quot;cov&quot;&gt;updated &lt;time datetime=&quot;2026-12-18T09:01:00Z&quot;&gt;2026-12-18 09:01:00 UTC&lt;/time&gt; · 0 succeeded · 0 failed · 0 escalated · 0 interrupted · 1 running · 5 executions · logical steps &lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; · 1 change request · elapsed 1h so far · &lt;span data-time=&quot;worker&quot; data-state=&quot;complete&quot;&gt;worker time &lt;span class=&quot;complete&quot;&gt;17m&lt;/span&gt; &lt;span class=&quot;unknown&quot; data-pending&gt;+ active pending&lt;/span&gt;&lt;/span&gt; · host time 0s&lt;/p&gt;
 &lt;p class=&quot;cov&quot;&gt;No retry cause recorded.&lt;/p&gt;
 &lt;div class=&quot;scroll&quot;&gt;&lt;table class=&quot;usage&quot;&gt;&lt;tr&gt;&lt;th&gt;Usage&lt;/th&gt;&lt;th&gt;Steps&lt;/th&gt;&lt;th&gt;Cost (USD)&lt;/th&gt;&lt;th&gt;Input tokens&lt;/th&gt;&lt;th&gt;Output tokens&lt;/th&gt;&lt;th&gt;Cache read tokens&lt;/th&gt;&lt;th&gt;Cache write tokens&lt;/th&gt;&lt;th&gt;Reasoning tokens&lt;/th&gt;&lt;/tr&gt;
 &lt;tr&gt;&lt;td&gt;Task total&lt;/td&gt;&lt;td&gt;4&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;complete&quot;&gt;$2.0000&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;4/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;td&gt;&lt;span class=&quot;unknown&quot;&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;0/4 measured&lt;/span&gt;&lt;/td&gt;&lt;/tr&gt;
@@ -1650,6 +1662,93 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
     var source=b.closest('details').querySelector('code').textContent;
     try{navigator.clipboard.writeText(source);b.textContent='Copied';setTimeout(function(){b.textContent='Copy'},1500)}catch(e){}
   })});
+})();
+(function(){
+  var copyStates=Object.create(null);
+  function copyKey(button){
+    var owner=button.closest("[data-key]");
+    return owner?owner.getAttribute("data-key"):"";
+  }
+  function copyButton(key){
+    var buttons=document.querySelectorAll("[data-copy]");
+    for(var i=0;i<buttons.length;i++){
+      if(copyKey(buttons[i])===key){return buttons[i];}
+    }
+    return null;
+  }
+  function copySource(button){
+    return button.parentNode.querySelector("[data-copy-source]");
+  }
+  function showCopyState(button){
+    var state=copyStates[copyKey(button)];
+    button.textContent=state==="copied"?"Copied":"Copy path";
+    button.toggleAttribute("data-copied",state==="copied");
+    copySource(button).toggleAttribute("data-open",state==="manual");
+  }
+  function applyCopies(root){
+    var buttons=root.querySelectorAll("[data-copy]");
+    for(var i=0;i<buttons.length;i++){showCopyState(buttons[i]);}
+  }
+  function selectPath(button){
+    var selection=window.getSelection(),range=document.createRange();
+    range.selectNodeContents(copySource(button));
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+  function selectedPath(){
+    var selection=window.getSelection(),node=selection&&selection.rangeCount>0&&!selection.isCollapsed?selection.anchorNode:null;
+    var element=node&&node.nodeType===Node.TEXT_NODE?node.parentNode:node;
+    var source=element&&element.closest?element.closest("[data-copy-source]"):null;
+    return source?copyKey(source):"";
+  }
+  function keepSelectedPath(key){
+    var button=key===""?null:copyButton(key);
+    if(button){selectPath(button);}
+  }
+  function copyWithCommand(text){
+    var area=document.createElement("textarea"),focused=document.activeElement,copied=false;
+    area.value=text;
+    area.readOnly=true;
+    area.className="copy-buffer";
+    document.body.appendChild(area);
+    area.focus({preventScroll:true});
+    area.select();
+    area.setSelectionRange(0,text.length);
+    try{copied=document.execCommand("copy");}catch(refused){copied=false;}
+    area.remove();
+    if(focused&&typeof focused.focus==="function"){focused.focus({preventScroll:true});}
+    return copied;
+  }
+  function finishCopy(key,copied){
+    copyStates[key]=copied?"copied":"manual";
+    var button=copyButton(key);
+    if(!button){return;}
+    showCopyState(button);
+    button.parentNode.querySelector("[data-copy-status]").textContent=copied?"Path copied":"Copying failed. The full path is selected, copy it manually.";
+    if(!copied){selectPath(button);}
+  }
+  function copyPath(button){
+    var key=copyKey(button),text=copySource(button).textContent;
+    function fallback(){finishCopy(key,copyWithCommand(text));}
+    if(!navigator.clipboard||!navigator.clipboard.writeText){
+      fallback();
+      return;
+    }
+    navigator.clipboard.writeText(text).then(function(){finishCopy(key,true);},fallback);
+  }
+  function endCopied(event){
+    var button=event.target&&event.target.closest?event.target.closest("[data-copied]"):null;
+    if(!button){return;}
+    delete copyStates[copyKey(button)];
+    showCopyState(button);
+    button.parentNode.querySelector("[data-copy-status]").textContent="";
+  }
+  document.addEventListener("click",function(event){
+    var button=event.target&&event.target.closest?event.target.closest("[data-copy]"):null;
+    if(button){copyPath(button);}
+  });
+  document.addEventListener("animationend",endCopied);
+  document.addEventListener("animationcancel",endCopied);
 })();
 </script>
 </body></html>

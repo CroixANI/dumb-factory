@@ -90,10 +90,13 @@ func TestTaskPageRendersTotalsLoopsReviewsAndTimeline(t *testing.T) {
 
 		timelineBlock := taskBlock(t, article, "timeline")
 		workflow := between(t, timelineBlock, `<details class="task-more" data-key="page-transitions:cycle-7">`, "\n</details>")
-		requireAll(t, mode+" identifiers", workflow, "<summary>All transitions (7) and identifiers</summary>",
+		requireAll(t, mode+" identifiers", workflow, "<summary>All transitions (7), review times and identifiers</summary>",
 			`<dt>Cycle</dt><dd><code>cycle-7</code></dd><dt>Run</dt><dd><code>run-7</code></dd><dt>Branch</dt><dd><code>work/issue-7</code></dd><dt>Slot</dt><dd>1</dd>`)
 		records := between(t, timelineBlock, `<details class="task-more" data-key="page-records:cycle-7">`, "\n</details>\n</div>")
-		requireAll(t, mode+" records", records, `5 executions · logical steps <span class="unknown">unknown</span> · 1 change request · host time 0s`)
+		requireAll(t, mode+" records", records, `5 executions · logical steps <span class="unknown">unknown</span> · 1 change request · elapsed 24m so far · <span data-time="worker" data-state="complete">worker time <span class="complete">17m</span> <span class="unknown" data-pending>+ active pending</span></span> · host time 0s`)
+		requireAll(t, mode+" review times", workflow,
+			`<tr data-round-times="1"><td class="mono">1</td><td class="mono"><span title="`+slotHead+`">1111111</span></td><td class="mono"><time datetime="2026-12-18T09:12:00Z">2026-12-18 09:12:00 UTC</time></td><td class="mono"><time datetime="2026-12-18T09:15:00Z">2026-12-18 09:15:00 UTC</time></td></tr>`,
+			`<td class="mono"><time datetime="2026-12-18T09:21:00Z">2026-12-18 09:21:00 UTC</time></td><td class="mono"><span class="cov">no verdict</span></td></tr>`)
 		if !regexp.MustCompile(`<div class="table-wrap"><table class="table transitions">`).MatchString(workflow) {
 			t.Errorf("%s: transitions table is not scrollable inside its block", mode)
 		}
@@ -163,7 +166,8 @@ func TestTaskPageOfflineInspection(t *testing.T) {
 	active := between(t, taskBlock(t, article, "timeline"), `data-result="running" data-active>`, "</li>")
 	requireAll(t, "active execution", active,
 		`codex / gpt-5 · <time`, `<span class="unknown" data-pending>duration pending</span> · <span class="unknown" data-pending>cost pending</span></p>`)
-	if n := strings.Count(taskBlock(t, article, "timeline"), "data-pending"); n != 2 {
+	tiles, _, _ := strings.Cut(taskBlock(t, article, "timeline"), `<details class="task-more"`)
+	if n := strings.Count(tiles, "data-pending"); n != 2 {
 		t.Errorf("pending labels in the timeline = %d, want 2 for the only active step", n)
 	}
 	if strings.Contains(article, "data-since") {
@@ -331,7 +335,7 @@ func TestNewReviewCardOutcomes(t *testing.T) {
 		"bogus":                           "unknown/unknown/?",
 	}
 	for outcome, want := range cases {
-		v := newReviewCard(store.CycleReviewRound{ReviewRound: store.ReviewRound{Round: 1, Outcome: outcome}})
+		v := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{Round: 1, Outcome: outcome}})
 		if got := v.Label + "/" + v.Chip.Class + "/" + v.Chip.Glyph; got != want {
 			t.Errorf("outcome %q = %s, want %s", outcome, got, want)
 		}
@@ -339,7 +343,7 @@ func TestNewReviewCardOutcomes(t *testing.T) {
 			t.Errorf("outcome %q renders data-outcome %q", outcome, v.Outcome)
 		}
 	}
-	v := newReviewCard(store.CycleReviewRound{ReviewRound: store.ReviewRound{
+	v := newReviewCard(store.CycleOutcome{}, store.CycleReviewRound{ReviewRound: store.ReviewRound{
 		Round: 2, Model: "opus", HeadSHA: "abc", Severities: store.ReviewSeverities{Blocker: 1, Critical: 2, Suggestion: 3, Other: 4},
 		Review: store.ReviewRoundExecutions{Executions: 2, Measured: 1},
 	}})
@@ -350,7 +354,7 @@ func TestNewReviewCardOutcomes(t *testing.T) {
 	if strings.Join(sev, ",") != "blocker=1,critical=2,suggestion=3,other=4" || v.Reviewer != "(unknown) / opus" || v.Head != "abc" {
 		t.Errorf("review card = %+v", v)
 	}
-	if v.Review.Cost.Text != "unknown" || v.Review.Cost.State != "partial" || v.Review.Cost.Coverage != "1/2 measured" {
+	if v.Review.Cost.Text != "unknown" || v.Review.Cost.State != "unknown" || v.Review.Cost.Coverage != "0/2 measured" {
 		t.Errorf("round cost without a total = %+v", v.Review.Cost)
 	}
 }

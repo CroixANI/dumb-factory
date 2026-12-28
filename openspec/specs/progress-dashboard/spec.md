@@ -92,6 +92,10 @@ Both dashboard modes and the status API SHALL show task and PR usage, confirmed 
 - **WHEN** a task has an active step or steps without a recorded duration
 - **THEN** their time reads as pending, partial or unknown and never as a measured zero
 
+#### Scenario: Recovered merge monitoring
+- **WHEN** a recovered task has only a host merge wait and its code stage is unknown
+- **THEN** the time of agents, code, review and quota pauses reads as unknown
+
 ### Requirement: Release outcomes and attempt details
 The status API and both dashboard modes SHALL present published and failed version counts separately from task outcomes, distinguish in-progress and unresolved versions and expose expandable per-tag attempts with known status, timestamps and GitHub links. Recovered versions SHALL be a subset of published versions with a confirmed earlier failure.
 
@@ -218,7 +222,7 @@ The live dashboard SHALL preserve page scroll position, keyboard focus, the open
 - **THEN** the last content stays visible with a lost connection badge and the last successful check time
 
 ### Requirement: Task page survives slot reuse
-The dashboard SHALL expose a read-only task page keyed by cycle through occupied slots, waiting PRs and retained history in live and self-contained offline views. It SHALL include issue, PR and branch links where available, start and elapsed time, logical step and review counts, change requests, usage coverage, workflow transitions, round details and an execution timeline. Workflow transitions with identifiers, and full usage with pull requests, retry causes, host time and runs, SHALL be in blocks that are closed by default. A completely measured token count, and the completely measured cost of a review round or an execution, MAY show their coverage only in a tooltip and in these blocks.
+The dashboard SHALL expose a read-only task page keyed by cycle through occupied slots, waiting PRs and retained history in live and self-contained offline views. It SHALL include issue, PR and branch links where available, start and elapsed time, logical step and review counts, change requests, usage coverage, workflow transitions, round details and an execution timeline. Workflow transitions with identifiers and the start and verdict time of each review round, and full usage with pull requests, retry causes, elapsed, worker and host time to the second and runs, SHALL be in blocks that are closed by default. A completely measured token count, and the completely measured cost of a review round or an execution, MAY show their coverage only in a tooltip and in these blocks. The cost coverage of a round SHALL count only executions that reported a cost, separately for reviews and fixes. The page SHALL show one number of review rounds everywhere and state when only some rounds have details.
 
 #### Scenario: Inspect an execution
 - **WHEN** a user opens the timeline
@@ -226,7 +230,11 @@ The dashboard SHALL expose a read-only task page keyed by cycle through occupied
 
 #### Scenario: Full task records
 - **WHEN** a user opens the closed blocks of a task with several runs
-- **THEN** they show the transitions, cycle, runs, branch, usage per pull request with cache and reasoning tokens, merge states, retry causes and every run with its steps
+- **THEN** they show the transitions, cycle, runs, branch, start and verdict times of review rounds, elapsed and worker time to the second, usage per pull request with cache and reasoning tokens, merge states, retry causes and every run with its steps
+
+#### Scenario: Partly recorded review rounds
+- **WHEN** a task had two review rounds, details exist for one, and only one of its two review executions reported a cost
+- **THEN** every place shows two rounds, the page states that details exist for one of two, and the round cost reads as partial, measured on one of two executions
 
 #### Scenario: Handoff and reuse
 - **WHEN** the user opens a slot and its PR transfers to monitoring while the slot starts a different issue

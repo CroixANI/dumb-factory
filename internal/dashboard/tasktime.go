@@ -26,6 +26,7 @@ type timePartView struct {
 	Timed   int
 	Steps   int
 	Pending bool
+	Missing bool
 	Open    bool
 }
 
@@ -37,6 +38,7 @@ type timeSegmentView struct {
 
 type timeSpentView struct {
 	Agents   timePartView
+	Worker   timePartView
 	Ready    timePartView
 	Parts    []timePartView
 	Segments []timeSegmentView
@@ -47,6 +49,7 @@ type phaseTime struct {
 	steps   int
 	timed   int
 	pending bool
+	missing bool
 }
 
 func (p *phaseTime) add(s store.StepAttempt, active bool) {
@@ -62,19 +65,39 @@ func (p *phaseTime) add(s store.StepAttempt, active bool) {
 }
 
 func (p phaseTime) plus(o phaseTime) phaseTime {
-	return phaseTime{ms: p.ms + o.ms, steps: p.steps + o.steps, timed: p.timed + o.timed, pending: p.pending || o.pending}
+	return phaseTime{
+		ms: p.ms + o.ms, steps: p.steps + o.steps, timed: p.timed + o.timed,
+		pending: p.pending || o.pending, missing: p.missing || o.missing,
+	}
 }
 
-func (p phaseTime) part(key, label string, recorded bool, format func(int64) string) timePartView {
-	v := timePartView{Key: key, Label: label, State: "complete", Timed: p.timed, Steps: p.steps, Pending: p.pending}
+func (p *phaseTime) checkEvidence(rail store.StageRail, key store.RailStageKey, ranWithoutSteps, missingWithoutStage bool) {
+	if p.steps > 0 || p.pending {
+		return
+	}
+	stage, shown := rail.Stage(key)
+	switch {
+	case !shown:
+		p.missing = ranWithoutSteps || missingWithoutStage
+	case rail.Active == key && rail.Repair == "":
+		p.pending = true
+	case stage.State == store.RailPending || stage.State == store.RailSkipped:
+		p.missing = ranWithoutSteps
+	default:
+		p.missing = true
+	}
+}
+
+func (p phaseTime) part(key, label string, format func(int64) string) timePartView {
+	v := timePartView{Key: key, Label: label, State: "complete", Timed: p.timed, Steps: p.steps, Pending: p.pending, Missing: p.missing}
 	switch {
 	case p.steps == 0 && p.pending:
 		v.State = "pending"
-	case p.steps == 0 && !recorded, p.steps > 0 && p.timed == 0:
+	case p.steps == 0 && p.missing, p.steps > 0 && p.timed == 0:
 		v.State, v.Text = "unknown", "unknown"
 	default:
 		v.Text = format(p.ms)
-		if p.timed < p.steps {
+		if p.timed < p.steps || p.missing {
 			v.State = "partial"
 		}
 	}
@@ -86,7 +109,11 @@ func durationKnown(s store.StepAttempt) bool {
 }
 
 func stepPhase(s store.StepAttempt) string {
-	switch stepLabel(s.StageID, store.Stage(s.Role)) {
+	return labelPhase(stepLabel(s.StageID, store.Stage(s.Role)))
+}
+
+func labelPhase(label string) string {
+	switch label {
 	case "Code", "Archive", "Fix", "Conflict repair":
 		return timeCode
 	case "Review":
@@ -96,18 +123,23 @@ func stepPhase(s store.StepAttempt) string {
 	}
 }
 
+func firstPass(s store.StepAttempt) bool {
+	label := stepLabel(s.StageID, store.Stage(s.Role))
+	return label == "Code" || label == "Archive"
+}
+
 func newTimeSpent(c store.CycleOutcome) timeSpentView {
 	phases := map[string]*phaseTime{timeCode: {}, timeReview: {}, timeOther: {}}
-	recorded, quota := false, c.Timing.QuotaWaitMS
+	recorded, coded, quota := false, false, c.Timing.QuotaWaitMS
 	for _, a := range c.Attempts {
 		for _, s := range a.Steps {
-			recorded = true
+			recorded, coded = true, coded || firstPass(s)
 			if s.WorkerID != store.WorkerHost {
 				phases[stepPhase(s)].add(s, false)
 			}
 		}
 		if a.Active != nil {
-			recorded = true
+			recorded, coded = true, coded || firstPass(*a.Active)
 			quota += max(a.Active.WaitMS, 0)
 			if a.Active.WorkerID != store.WorkerHost {
 				phases[stepPhase(*a.Active)].add(*a.Active, true)
@@ -115,24 +147,41 @@ func newTimeSpent(c store.CycleOutcome) timeSpentView {
 		}
 	}
 	code, review, other := *phases[timeCode], *phases[timeReview], *phases[timeOther]
-	codeLabel := "Code"
+	codeKey, codeLabel := store.RailCode, "Code"
 	if archiveWorkflow(c) {
-		codeLabel = "Archive"
+		codeKey, codeLabel = store.RailArchive, "Archive"
 	}
+	if recorded {
+		entered := map[string]bool{timeReview: len(c.ReviewRounds) > 0}
+		for _, t := range c.Transitions {
+			entered[labelPhase(stepLabel(t.StageID, t.Stage))] = true
+		}
+		repairedOnly := !coded && (code.steps > 0 || code.pending)
+		code.checkEvidence(c.Rail, codeKey, entered[timeCode], true)
+		code.missing = code.missing || repairedOnly
+		review.checkEvidence(c.Rail, store.RailReview, entered[timeReview], code.missing)
+	} else {
+		code.missing, review.missing = true, true
+	}
+	agents := code.plus(review).plus(other)
 	v := timeSpentView{
-		Agents: code.plus(review).plus(other).part("agents", "agents", recorded, briefDuration),
+		Agents: agents.part("agents", "agents", briefDuration),
+		Worker: agents.part("worker", "worker time", spacedDuration),
 		Ready:  readyPart(c, briefDuration),
 		Parts: []timePartView{
-			code.part(timeCode, codeLabel, recorded, spacedDuration),
-			review.part(timeReview, "Review", recorded, spacedDuration),
+			code.part(timeCode, codeLabel, spacedDuration),
+			review.part(timeReview, "Review", spacedDuration),
 		},
 	}
 	if other.steps > 0 || other.pending {
-		v.Parts = append(v.Parts, other.part(timeOther, "Other steps", recorded, spacedDuration))
+		v.Parts = append(v.Parts, other.part(timeOther, "Other steps", spacedDuration))
 	}
 	quotaPart := timePartView{Key: timeQuota, Label: "Quota pauses", State: "complete", Text: spacedDuration(quota)}
-	if !recorded && quota <= 0 {
-		quotaPart.State, quotaPart.Text = "unknown", "unknown"
+	if agents.missing {
+		quotaPart.State, quotaPart.Missing = "partial", true
+		if quota <= 0 {
+			quotaPart.State, quotaPart.Text = "unknown", "unknown"
+		}
 	}
 	v.Parts = append(v.Parts, readyPart(c, spacedDuration), quotaPart)
 	v.Segments = timeSegments([]string{timeCode, timeReview, timeOther, timeReady, timeQuota},

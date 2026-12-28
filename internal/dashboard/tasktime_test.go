@@ -1,6 +1,8 @@
 package dashboard
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -81,6 +83,18 @@ func TestTimeSpentGroupsStepsAndWaits(t *testing.T) {
 	active := step("review", "reviewer", 0, 60000)
 	archive := store.StageRail{Workflow: store.KindArchive, Stages: []store.RailStage{{Key: store.RailMerge, State: store.RailPending}}}
 	lost := store.StageRail{Workflow: store.KindIssue, Stages: []store.RailStage{{Key: store.RailReady, State: store.RailUnknown}}}
+	issueStages := func(code, review, merge store.RailState, active store.RailStageKey) store.StageRail {
+		stages := []store.RailStage{{Key: store.RailCode, State: code}}
+		if review != "" {
+			stages = append(stages, store.RailStage{Key: store.RailReview, State: review})
+		}
+		stages = append(stages, store.RailStage{Key: store.RailReady, State: store.RailDone}, store.RailStage{Key: store.RailMerge, State: merge})
+		return store.StageRail{Workflow: store.KindIssue, Active: active, Stages: stages}
+	}
+	recovered := issueStages(store.RailUnknown, "", store.RailDone, "")
+	lostReview := issueStages(store.RailDone, store.RailUnknown, store.RailDone, "")
+	beforeReview := issueStages(store.RailDone, store.RailPending, store.RailPending, "")
+	enteringReview := issueStages(store.RailDone, store.RailActive, store.RailPending, store.RailReview)
 	for name, c := range map[string]struct {
 		in       store.CycleOutcome
 		parts    string
@@ -103,6 +117,26 @@ func TestTimeSpentGroupsStepsAndWaits(t *testing.T) {
 		"untimed steps and lost Ready evidence stay unknown": {
 			cycle(lost, 0, 0, nil, untimed),
 			"Code unknown/unknown, Review 0s/complete, Ready wait unknown/unknown, Quota pauses 0s/complete", "unknown/unknown", "",
+		},
+		"a recovered task with only a merge wait": {
+			cycle(recovered, 0, 3600000, nil, step(store.StageIDMergeWait, store.WorkerHost, 3600000, 0)),
+			"Code unknown/unknown, Review unknown/unknown, Ready wait 1h/complete, Quota pauses unknown/unknown", "unknown/unknown", "ready",
+		},
+		"a recovered task repaired by an agent": {
+			cycle(recovered, 0, 0, nil, step(store.StageIDConflictRepair, "coder", 10000, 60000)),
+			"Code 10s/partial, Review unknown/unknown, Ready wait 0s/complete, Quota pauses unknown/unknown", "10s/partial", "code",
+		},
+		"a lost review leaves the known pause partial": {
+			cycle(lostReview, 60000, 0, nil, step("implementation", "coder", 10000, 60000)),
+			"Code 10s/complete, Review unknown/unknown, Ready wait 0s/complete, Quota pauses 1m/partial", "10s/partial", "code,quota",
+		},
+		"a review that has not started is a known zero": {
+			cycle(beforeReview, 0, 0, nil, step("implementation", "coder", 10000, 0)),
+			"Code 10s/complete, Review 0s/complete, Ready wait 0s/complete, Quota pauses 0s/complete", "10s/complete", "code",
+		},
+		"a review stage without an execution yet is pending": {
+			cycle(enteringReview, 0, 0, nil, step("implementation", "coder", 10000, 0)),
+			"Code 10s/complete, Review /pending+, Ready wait 0s/complete, Quota pauses 0s/complete", "10s/complete+", "code",
 		},
 		"some steps are untimed": {
 			cycle(ready, 0, 0, nil, untimed, step("implementation", "coder", 60000, 0)),
@@ -199,7 +233,7 @@ func TestTaskPageKeepsEveryFactOfTheHistoryDetail(t *testing.T) {
 		if got = strings.TrimSuffix(got, "</div>"); strings.TrimSpace(got) != spend("history", history) {
 			t.Errorf("%s: the task page and the history detail differ:\n%s\n---\n%s", mode, got, spend("history", history))
 		}
-		requireAll(t, mode+" records", records, "1 succeeded", "1 interrupted", "4 executions", "host time 5h10m44s",
+		requireAll(t, mode+" records", records, "1 succeeded", "1 interrupted", "4 executions", "elapsed 5h 46m · ", `worker time <span class="complete">22m 59s</span></span> · host time 5h10m44s`,
 			"<th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>", "<td>Unattributed</td>", "<td>PR #42</td>", "confirmed merged",
 			`data-key="page-run:cycle-520:run-520-a"`)
 	}
@@ -231,6 +265,117 @@ func TestReviewTileNamesFindingsAndEscalation(t *testing.T) {
 		requireAll(t, mode+" reviews", taskBlock(t, taskPage(t, page, "cycle-7"), "reviews"),
 			">1 blocker in 1 file</span>", `<p class="partial">Escalation: `+string(store.ReviewEscalationHandoff)+`</p>`, ">No findings</span>",
 			` · 1 running · <span class="unknown" data-pending>duration and cost pending</span></p>`)
+	}
+}
+
+func TestRecoveredMergeWaitKeepsAgentTimeUnknown(t *testing.T) {
+	r := mergedRuns()[1]
+	r.Steps, r.ReviewRounds = r.Steps[2:], nil
+	r.StageTransitions = []store.StageTransition{slotMove(store.StageWaitingMerge, store.StageIDMergeWait, 25)}
+	pages := slotPages(t, 1, groupedSnapshot(slotAt(400), []store.RunSummary{r}))
+	if taskSection(t, pages["offline"]) != taskSection(t, pages["live"]) {
+		t.Error("the recovered task differs between live and offline views")
+	}
+	for mode, page := range pages {
+		article := taskPage(t, page, "cycle-520")
+		requireAll(t, mode+" rail", article, `data-stage="code" data-state="unknown"`)
+		requireAll(t, mode+" totals", taskBlock(t, article, "totals"),
+			`agents <span class="unknown">unknown</span>`, `Code <span class="unknown">unknown</span>`, `Review <span class="unknown">unknown</span>`,
+			`Quota pauses <span class="unknown">unknown</span>`, `Ready wait <span class="complete">5h 11m</span>`)
+		requireAll(t, mode+" records", taskBlock(t, article, "timeline"), `worker time <span class="unknown">unknown</span></span> · host time 5h10m44s`)
+	}
+}
+
+func TestPartialTimeNamesItsCause(t *testing.T) {
+	r := mergedRuns()[1]
+	r.Steps[0], r.ReviewRounds = slotStep(store.StageIDConflictRepair, 1, 0, 1, 22, "success"), nil
+	r.Steps = r.Steps[:2]
+	r.StageTransitions = nil
+	totals := taskBlock(t, taskPage(t, slotPages(t, 1, groupedSnapshot(slotAt(400), []store.RunSummary{r}))["offline"], "cycle-520"), "totals")
+	requireAll(t, "partial totals", totals,
+		`Code <span class="partial">21m</span> <span class="cov">partial, other steps not recorded</span>`, `Review <span class="complete">39s</span>`)
+}
+
+func TestRoundCostCountsOnlyExecutionsWithACost(t *testing.T) {
+	tokensOnly := func(s *store.Step) { s.CostUSD, s.InputTokens = nil, ptr(int64(1000)) }
+	for name, c := range map[string]struct {
+		change func(*store.RunSummary)
+		review string
+		fix    string
+	}{
+		"a token-only review is retried": {
+			func(r *store.RunSummary) {
+				r.Steps = append(r.Steps, slotStep("review", 4, 1, 14, 15, "approve"))
+				r.ReviewRounds[0].Review.Executions, r.ReviewRounds[0].Review.Measured = 2, 2
+				tokensOnly(&r.Steps[1])
+			},
+			`cost <span class="partial" title="$0.5000">$0.50</span> <span class="cov">partial, 1/2 measured</span>`,
+			`<span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span>`,
+		},
+		"a token-only review and fix": {
+			func(r *store.RunSummary) { tokensOnly(&r.Steps[1]); tokensOnly(&r.Steps[2]) },
+			`cost <span class="unknown">unknown</span> <span class="cov">0/1 measured</span>`,
+			`cost <span class="unknown">unknown</span> <span class="cov">0/1 measured</span>`,
+		},
+		"a token-only fix is retried": {
+			func(r *store.RunSummary) {
+				r.Steps = append(r.Steps, slotStep("fix", 2, 1, 18, 20, "success"))
+				r.ReviewRounds[0].Fix.Executions, r.ReviewRounds[0].Fix.Measured = 2, 2
+				tokensOnly(&r.Steps[2])
+			},
+			`<span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span>`,
+			`cost <span class="partial" title="$0.5000">$0.50</span> <span class="cov">partial, 1/2 measured</span>`,
+		},
+		"the same round on a later head keeps its own cost": {
+			func(r *store.RunSummary) {
+				r.Steps[3].Round = 1
+				tokensOnly(&r.Steps[3])
+				r.ReviewRounds[1].Round = 1
+			},
+			`<span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span>`,
+			`<span class="complete" title="$0.5000, 1 of 1 step measured">$0.50</span>`,
+		},
+	} {
+		r := reviewedRun()
+		c.change(&r)
+		for mode, page := range reviewedPages(t, r) {
+			tile := between(t, taskBlock(t, taskPage(t, page, "cycle-7"), "reviews"), `<li class="task-tile" data-review-round="1" data-outcome="changes_requested">`, "</li>")
+			review, fix, _ := strings.Cut(tile, "data-fix>")
+			requireAll(t, mode+" review: "+name, review, c.review)
+			requireAll(t, mode+" fix: "+name, fix, c.fix)
+		}
+	}
+}
+
+func TestReviewRoundCountIsTheSameEverywhere(t *testing.T) {
+	missing := reviewedRun()
+	missing.ReviewRounds = missing.ReviewRounds[:1]
+	waiting := reviewedRun()
+	waiting.ReviewRounds = append(waiting.ReviewRounds, store.ReviewRound{PRURL: slotPR, Round: 3, HeadSHA: slotNext, StartedAt: slotAt(24), UpdatedAt: slotAt(24), Outcome: store.ReviewRoundPending})
+	const note = `<p class="cov partial">Details recorded for 1 of 2 rounds.</p>`
+	for _, c := range []struct {
+		run    store.RunSummary
+		rounds string
+		noted  bool
+	}{{missing, "2", true}, {reviewedRun(), "2", false}, {waiting, "3", false}} {
+		for mode, page := range reviewedPages(t, c.run) {
+			article := taskPage(t, page, "cycle-7")
+			requireAll(t, mode, article, ` · `+c.rounds+` review rounds · `, `<h3>Review rounds · `+c.rounds+`</h3>`, `Review <span class="rail-count">×`+c.rounds+`</span>`)
+			if strings.Contains(article, note) != c.noted || strings.Contains(article, "Details recorded for") != c.noted {
+				t.Errorf("%s: %s rounds: the note about missing details is wrong", mode, c.rounds)
+			}
+		}
+	}
+}
+
+func TestComponentLibraryCopiesPaths(t *testing.T) {
+	library, err := os.ReadFile(filepath.Join("..", "..", "docs", "design", "components.html"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, script, _ := strings.Cut(string(library), "<script>")
+	if !strings.Contains(script, pageAsset(t, "copy.js")) {
+		t.Error("components.html lacks the current copy.js, so Copy path does nothing in its task page example")
 	}
 }
 
