@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -50,6 +51,9 @@ func TestImplementationSnapshotReadsRetainedGitState(t *testing.T) {
 		t.Fatal(err)
 	}
 	refs := git("show-ref")
+	t.Setenv("GIT_NO_LAZY_FETCH", "0")
+	t.Setenv("GIT_ALLOW_PROTOCOL", "file:https")
+	installGitWrapper(t, "legacy-implementation-git")
 
 	raw, overflow, err := implementationStatus(ctx, dir)
 	if err != nil || len(raw) != maxImplementationStatusBytes || !overflow {
@@ -81,6 +85,75 @@ func TestImplementationSnapshotReadsRetainedGitState(t *testing.T) {
 	snapshot, err = s.ImplementationSnapshot(ctx, dir)
 	if err != nil || snapshot.Ahead != 0 || snapshot.AheadOf != "starting commit" {
 		t.Errorf("snapshot without origin/main = %+v, %v", snapshot, err)
+	}
+}
+
+type implementationWaitContext struct {
+	observedDone
+	deadlineRead chan struct{}
+}
+
+func (c implementationWaitContext) Deadline() (time.Time, bool) {
+	select {
+	case c.deadlineRead <- struct{}{}:
+	default:
+	}
+	return c.Context.Deadline()
+}
+
+func TestImplementationSnapshotWaitsForWorktreeLock(t *testing.T) {
+	clone, _ := gittest.NewOriginClone(t)
+	m := newTestManager(t, clone)
+	dir, err := m.Prepare(context.Background(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gittest.Git(t, dir, false, "remote", "set-url", "origin", "https://github.com/o/r.git")
+	s := m.EditSession("o/r", "work/issue-4-", "claude")
+	if _, _, err := s.Begin(context.Background(), dir); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name   string
+		cancel bool
+	}{
+		{"collect after lock release", false},
+		{"cancel while waiting", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			waiting, deadlineRead := make(chan struct{}, 1), make(chan struct{}, 1)
+			wait := implementationWaitContext{observedDone{ctx, waiting}, deadlineRead}
+			done := make(chan error, 1)
+			func() {
+				m.mu.Lock()
+				defer m.mu.Unlock()
+				go func() {
+					_, err := s.ImplementationSnapshot(wait, dir)
+					done <- err
+				}()
+				receiveRefreshTest(t, waiting)
+				select {
+				case <-deadlineRead:
+					t.Error("collection deadline started while the worktree lock was held")
+				default:
+				}
+				if tc.cancel {
+					cancel()
+					if err := receiveRefreshTest(t, done); !errors.Is(err, context.Canceled) {
+						t.Errorf("snapshot returned %v while waiting for the lock, want context.Canceled", err)
+					}
+				}
+			}()
+			if !tc.cancel {
+				if err := receiveRefreshTest(t, done); err != nil {
+					t.Fatalf("snapshot after lock release: %v", err)
+				}
+				receiveRefreshTest(t, deadlineRead)
+			}
+		})
 	}
 }
 

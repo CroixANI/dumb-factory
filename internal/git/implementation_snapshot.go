@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -30,29 +31,26 @@ type ImplementationSnapshot struct {
 }
 
 func (s *EditSession) ImplementationSnapshot(ctx context.Context, dir string) (ImplementationSnapshot, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	m := s.manager
 	if err := m.lock(ctx); err != nil {
 		return ImplementationSnapshot{}, err
 	}
 	defer m.mu.Unlock()
-	if s.dir == "" || dir != s.dir || m.checkEditDir(ctx, dir, s.private) != nil {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	if s.dir == "" || dir != s.dir || checkEditDirWith(ctx, dir, s.private, implementationRead) != nil {
 		return ImplementationSnapshot{}, errors.New("retained implementation checkout registration changed")
 	}
-	run := func(ctx context.Context, dir string, args ...string) (string, error) {
-		return m.runGit(ctx, dir, implementationReadArgs(args...)...)
-	}
-	root, err := NewChecker(run).VerifyRepository(ctx, dir, s.repo)
+	root, err := NewChecker(implementationRead).VerifyRepository(ctx, dir, s.repo)
 	if err != nil || !samePath(root, dir) {
 		return ImplementationSnapshot{}, errors.New("retained implementation checkout identity changed")
 	}
-	if err := s.verifyBaseWith(ctx, run); err != nil {
+	if err := s.verifyBaseWith(ctx, implementationRead); err != nil {
 		return ImplementationSnapshot{}, err
 	}
 
 	snapshot := ImplementationSnapshot{Branch: s.checkout.Branch, StartSHA: s.BaseHead(), HeadSHA: s.BaseHead()}
-	if err := snapshot.countAhead(ctx, run, dir); err != nil {
+	if err := snapshot.countAhead(ctx, implementationRead, dir); err != nil {
 		return ImplementationSnapshot{}, err
 	}
 	raw, overflow, err := implementationStatus(ctx, dir)
@@ -102,13 +100,22 @@ func (b *implementationStatusBuffer) Write(p []byte) (int, error) {
 }
 
 func implementationReadArgs(args ...string) []string {
-	return append([]string{"--no-optional-locks", "--no-replace-objects", "--no-lazy-fetch", "-c", "core.fsmonitor=false"}, args...)
+	return append([]string{"--no-optional-locks", "--no-replace-objects", "-c", "core.fsmonitor=false"}, args...)
+}
+
+func implementationReadEnv() []string {
+	return append(os.Environ(), "GIT_NO_LAZY_FETCH=1", "GIT_ALLOW_PROTOCOL=")
+}
+
+func implementationRead(ctx context.Context, dir string, args ...string) (string, error) {
+	return hostcmd.Run(ctx, hostcmd.Options{Dir: dir, Env: implementationReadEnv()}, "git", implementationReadArgs(args...)...)
 }
 
 func implementationStatus(ctx context.Context, dir string) (string, bool, error) {
 	args := implementationReadArgs("status", "--porcelain=v1", "-z", "--untracked-files=all", "--no-renames", "--ignore-submodules=none")
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = dir
+	cmd.Env = implementationReadEnv()
 	cmd.WaitDelay = hostcmd.DefaultWaitDelay
 	var output implementationStatusBuffer
 	cmd.Stdout = &output

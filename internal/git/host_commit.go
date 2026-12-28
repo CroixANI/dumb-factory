@@ -257,7 +257,11 @@ func matchEdits(raw string, wanted map[string]bool) error {
 }
 
 func (m *WorktreeManager) checkEditDir(ctx context.Context, dir, private string) error {
-	actual, err := m.gitIn(ctx, dir, "rev-parse", "--absolute-git-dir")
+	return checkEditDirWith(ctx, dir, private, m.gitIn)
+}
+
+func checkEditDirWith(ctx context.Context, dir, private string, git Runner) error {
+	actual, err := git(ctx, dir, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return err
 	}
