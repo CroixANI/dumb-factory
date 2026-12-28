@@ -20,11 +20,10 @@ code{font:12px var(--font-mono);word-break:break-all}
 .status-unknown,.coverage-unknown{color:var(--muted);font-style:italic}
 .scroll{overflow-x:auto;max-width:100%;margin:var(--s-2) 0}
 .tasks{display:flex;flex-direction:column;gap:var(--s-2)}
-details.task,details.attempt,details.release{background:var(--surface);border:1px solid var(--line)}
+details.attempt,details.release{background:var(--surface);border:1px solid var(--line)}
 details.attempt{margin:var(--s-2) 0;background:var(--surface-2)}
 details>summary{cursor:pointer;padding:var(--s-2) var(--s-3)}
 details>.detail{padding:0 var(--s-3) var(--s-3)}
-.runs{font:600 12px var(--font-mono);border:1px solid var(--line);padding:0 var(--s-1)}
 .retry{color:var(--warn-text)}
 @media (max-width:700px){.container{padding:var(--s-4) var(--s-3)}}
 
@@ -133,19 +132,14 @@ a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
 .distribution>.empty{padding:var(--s-3)}
 .distribution>.cov{margin:0}
 .release-stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
-.history .runs{white-space:nowrap}
 .distributions{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(320px,100%),1fr));gap:var(--s-3)}
-.distributions>.distribution{min-width:0;border-top:1px solid var(--line)}
+.distributions>.distribution{min-width:0;border-top:1px solid var(--line);padding:14px}
+.distributions .distribution-head{flex-direction:column;align-items:flex-start}
 .distribution-total{margin:0;font:var(--fs-data) var(--font-mono);color:var(--text-2)}
 @media (max-width:700px){
-.history>details.task>summary{row-gap:0;padding-top:0;padding-bottom:var(--s-2)}
-.history-name{align-items:center;min-height:var(--target)}
-.history-status{align-self:center}
-.history-name>.task-link,.history-pr>a,.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}
+.release-link>a,.release-fact>a{display:inline-flex;align-items:center;min-width:var(--target);min-height:var(--target)}
 .release-fact>a{justify-content:center}
 .release-facts{align-items:center}
-.history-facts>.history-pr:not(.history-absent){display:block}
-.history-facts>.history-pr:not(.history-absent)::before{content:none}
 .history-sort{min-height:var(--target);min-width:var(--target)}
 }
 

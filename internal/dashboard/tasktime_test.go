@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -221,21 +222,26 @@ func TestMergedTaskPage(t *testing.T) {
 func TestTaskPageKeepsEveryFactOfTheHistoryDetail(t *testing.T) {
 	for mode, page := range slotPages(t, 1, groupedSnapshot(slotAt(400), mergedRuns())) {
 		records := between(t, taskPage(t, page, "cycle-520"), `<details class="task-more" data-key="page-records:cycle-520">`, "\n</details>\n</div>")
-		history := between(t, dashboardSection(t, page, "history"), `<details class="task" data-key="task:cycle-520"`, "\n</div>\n</details>\n</div>")
-		spend := func(where, body string) string {
-			_, after, ok := strings.Cut(body, `<p class="retry">Retry causes:`)
-			if !ok {
-				t.Fatalf("%s: %s lacks the retry causes", mode, where)
-			}
-			return strings.TrimSpace(after)
+		requireAll(t, mode+" records", records,
+			"updated <time ", "1 succeeded", "0 failed", "0 escalated", "1 interrupted", "0 running", "4 executions", " logical step",
+			"elapsed 5h 46m · ", `worker time <span class="complete">22m 59s</span></span> · host time 5h10m44s`,
+			`<p class="retry">Retry causes: quota`,
+			"<th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>",
+			"<td>Task total</td>", "<td>Unattributed</td>", "<td>PR #42</td>",
+			"<th>Merge state</th><th>Resolved</th><th>Executions</th><th>Worker time</th><th>Quota pauses</th><th>Elapsed Ready wait</th>", "confirmed merged",
+			`data-key="page-run:cycle-520:run-520-a"`, `data-key="page-run:cycle-520:run-520-b"`,
+			"<th>Retry cause</th><th>Started</th><th>Duration</th>", "<th>Log file</th>", "quota pause 2m0s", "<code>"+mergedLog+"</code>")
+		var rows []string
+		for _, m := range regexp.MustCompile(`(?:data-run|<tr class="step" data-execution)="([^"]+)"`).FindAllStringSubmatch(records, -1) {
+			rows = append(rows, m[1])
 		}
-		got := strings.ReplaceAll(spend("task page", records), `data-key="page-run:`, `data-key="run:`)
-		if got = strings.TrimSuffix(got, "</div>"); strings.TrimSpace(got) != spend("history", history) {
-			t.Errorf("%s: the task page and the history detail differ:\n%s\n---\n%s", mode, got, spend("history", history))
+		want := []string{
+			"run-520-a", "run-520-a/implementation/1",
+			"run-520-b", "run-520-b/implementation/1", "run-520-b/review/1", "run-520-b/merge-wait/1",
 		}
-		requireAll(t, mode+" records", records, "1 succeeded", "1 interrupted", "4 executions", "elapsed 5h 46m · ", `worker time <span class="complete">22m 59s</span></span> · host time 5h10m44s`,
-			"<th>Cache read tokens</th><th>Cache write tokens</th><th>Reasoning tokens</th>", "<td>Unattributed</td>", "<td>PR #42</td>", "confirmed merged",
-			`data-key="page-run:cycle-520:run-520-a"`)
+		if !slices.Equal(rows, want) {
+			t.Errorf("%s: runs and steps = %q, want %q", mode, rows, want)
+		}
 	}
 }
 

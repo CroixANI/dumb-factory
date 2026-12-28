@@ -59,22 +59,22 @@ The live page and status API SHALL identify the server instance, repository and 
 - **AND** polling resumes automatically and a successful poll restores the connected status
 
 ### Requirement: Grouped task history
-Live HTML, offline reports and the status API SHALL share task outcomes, secondary physical run totals and recent completed cycles grouped before truncation. Both views SHALL present one expandable row per cycle with a run count only for multiple runs, summed usage and available PR links. Details SHALL expose ordered run and step attempts with status, timing, provider, usage and available log paths without embedding transcripts.
+Live HTML, offline reports and the status API SHALL share task outcomes, secondary physical run totals and recent completed cycles grouped before truncation. Both views SHALL present one row per cycle with summed cost and available PR links. The row SHALL link to the task page, which SHALL expose ordered run and step attempts with status, timing, provider, usage and available log paths without embedding transcripts.
 
 #### Scenario: Many retries
 - **WHEN** one task takes 51 runs and 49 others take one each with a history limit of 50
-- **THEN** all 50 tasks appear and the repeated task expands to 51 runs while the other rows omit the count
+- **THEN** all 50 tasks appear once each and the page of the repeated task lists 51 runs
 
 #### Scenario: Live refresh
-- **WHEN** the live view refreshes with an expanded task still present
-- **THEN** it preserves expansion by cycle identity and displays the same totals as an offline snapshot of that revision
+- **WHEN** the live view refreshes with the focused task still present
+- **THEN** it keeps the focus by cycle identity and displays the same totals as an offline snapshot of that revision
 
 #### Scenario: Waiting for merge
 - **WHEN** a Ready PR transfers to monitoring and releases its slot
 - **THEN** the task remains visible as waiting outside occupied slots and completed history with its usage intact
 
 ### Requirement: Explain delivery and consumption
-Both dashboard modes and the status API SHALL show task and PR usage, confirmed merge state, retry causes, worker time, quota pauses and elapsed Ready waits in details. They SHALL expose cache read, cache write and reasoning token counts with independent coverage, preserving unknown values and excluding raw prompts, reasoning content, credentials and tool arguments.
+Both dashboard modes and the status API SHALL show task and PR usage, confirmed merge state, retry causes, worker time, quota pauses and elapsed Ready waits on task pages. They SHALL expose cache read, cache write and reasoning token counts with independent coverage, preserving unknown values and excluding raw prompts, reasoning content, credentials and tool arguments.
 
 #### Scenario: Mixed provider coverage
 - **WHEN** only one of two worker executions reports zero reasoning tokens
@@ -211,11 +211,11 @@ Both views SHALL offer a task history status filter with the choices All, Succee
 - **THEN** usage is grouped by role without any request
 
 ### Requirement: View state survives live updates
-The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page, expanded tasks and runs, expanded task page details and the result of copying a path across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
+The live dashboard SHALL preserve page scroll position, keyboard focus, the open section or task page, the selected History tab, usage tab and trend metric, the status filter, sorting, the history page, the focused task link, expanded releases and runs, expanded task page details and the result of copying a path across content updates. On connection loss it SHALL keep the last received content, show that the connection is lost and show the time of the last successful check.
 
 #### Scenario: Update while reading history
-- **WHEN** a new snapshot arrives while the user has a filtered, sorted history with an expanded task and a focused control
-- **THEN** the content updates and the filter, sorting, expansion, focus and scroll position remain
+- **WHEN** a new snapshot arrives while the user has a filtered, sorted history with a focused task link
+- **THEN** the content updates and the filter, sorting, focus and scroll position remain
 
 #### Scenario: Update while reading usage
 - **WHEN** a new snapshot arrives while the user has Usage open with tokens and the Role tab selected
@@ -366,7 +366,7 @@ Now SHALL summarize the current UTC day at snapshot time with runs by outcome, c
 - **THEN** the summary shows no runs and states that cost, tokens and duration have no data
 
 ### Requirement: History tabs
-History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by default. The task and release outcome distributions SHALL stay visible above both tabs. Open tasks SHALL appear above the finished tasks in the Tasks tab. The Release outcomes tab SHALL keep the counts, source coverage, stale or unavailable notices, versions and unassigned attempts.
+History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by default. The task and release outcome distributions SHALL stay visible above both tabs. Open tasks SHALL appear above the finished tasks in the Tasks tab, and the tab SHALL leave that section out when there are none. The Release outcomes tab SHALL keep the counts, source coverage, stale or unavailable notices, versions and unassigned attempts.
 
 #### Scenario: Open release outcomes
 - **WHEN** the user selects Release outcomes
@@ -377,7 +377,7 @@ History SHALL offer two tabs, Tasks and Release outcomes, with Tasks selected by
 - **THEN** both appear above the finished tasks and are not affected by the status filter
 
 ### Requirement: History outcome distributions
-The distributions SHALL list every outcome with its exact count, including zeros. A task SHALL count once regardless of retries, and a release SHALL count once regardless of publication attempts. Task counts SHALL include waiting and running tasks. Unresolved releases SHALL be counted separately when present.
+The distributions SHALL be bordered cards with a heading, its explanation, a bar and a legend, and SHALL list every outcome with its exact count, including zeros. Narrow screens of 360 CSS pixels and wider SHALL keep the explanation. A task SHALL count once regardless of retries, and a release SHALL count once regardless of publication attempts. Task counts SHALL include waiting and running tasks. Unresolved releases SHALL be counted separately when present.
 
 #### Scenario: Retries do not add entries
 - **WHEN** a task failed twice before it succeeded and a release was published on its second attempt
@@ -392,7 +392,7 @@ The distributions SHALL list every outcome with its exact count, including zeros
 - **THEN** the legend shows a failed count of zero and the bar has no failed segment
 
 ### Requirement: Paginated task history
-Both views SHALL show the finished tasks in the History Tasks tab, 10 per page, with previous and next controls and the range of the shown tasks. Narrow screens SHALL show the controls on one line and keep the range only for assistive technology. The page number, status filter and sort order SHALL be part of the address.
+Both views SHALL show the finished tasks in the History Tasks tab, 10 per page, with a caption below the status filter that names the number of retained tasks, previous and next controls and the range of the shown tasks. Narrow screens SHALL show the controls on one line and keep the range only for assistive technology. The page number, status filter and sort order SHALL be part of the address.
 
 #### Scenario: Paginate a filtered history
 - **WHEN** the user filters or sorts a history longer than one page
@@ -588,25 +588,33 @@ On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task li
 - **THEN** the waiting slot shows its task link, pull request link, title, status, elapsed time, reason and next attempt, each free slot has its own entry and the rail is on the task page
 
 ### Requirement: Read-only dashboard controls
-Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation. Copying a log path SHALL work without a secure context, report success only after the browser copied it and otherwise show and select the full path.
+Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion of releases and task page details, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation. Copying a log path SHALL work without a secure context, report success only after the browser copied it and otherwise show and select the full path.
 
 #### Scenario: Copy a log path over plain HTTP
 - **WHEN** the user presses Copy path on a page without access to the clipboard API
 - **THEN** the full recorded path is copied without a request, or is shown and selected for manual copying when the browser refuses
 
 #### Scenario: Controls of a saved report
-- **WHEN** the user filters, sorts, expands rows or switches the theme in a saved report
+- **WHEN** the user filters, sorts, expands releases or task page details, or switches the theme in a saved report
 - **THEN** only the view in that browser changes and no request is sent
 
 ### Requirement: Compact History task rows
-A finished or open task row in History SHALL show the coverage of a completely measured cost only in a tooltip and in the expanded row. Task rows in History SHALL show a short start time and SHALL offer the full time in a tooltip.
+A finished or open task row in History SHALL NOT expand. It SHALL link the task number and title to the task page as one keyboard stop and keep an inferred outcome visible; a row without a cycle SHALL have no link. The list SHALL drop the `[Task]: `, `[Feature]: ` and `[Bug]: ` title prefixes of the issue templates without changing other views or the status API, and SHALL keep a title that consists of such a prefix only. Status SHALL be the chip alone, and the row SHALL NOT show a run count. Desktop rows SHALL have the columns Task, Stage, Status, Provider, PR, Started, Duration and Cost. Narrow screens SHALL show the number with the status, the title and one line of facts that ends with the pull request when there is one, without page scroll sideways, with links at least 44 CSS pixels high. A row SHALL show a short cost with the full amount in a tooltip and the coverage of a completely measured cost only in that tooltip and on the task page. It SHALL show a short start time and offer the full time in a tooltip.
+
+#### Scenario: Open a task from its row
+- **WHEN** a user follows the number or title of a row and goes back
+- **THEN** the task page opens and History returns with its page, filter, sorting, scroll position and focus
+
+#### Scenario: Issue template prefix
+- **WHEN** one task is titled `[Task]: Cache labels` and another `[WIP] Cache labels`
+- **THEN** the list shows `Cache labels` and `[WIP] Cache labels`
 
 #### Scenario: Cost in a task row
 - **WHEN** one finished task has a cost measured on 4 of 4 steps and another on 2 of 4
-- **THEN** the first row shows the cost alone and the second marks it as partial with 2 of 4 measured
+- **THEN** the first row shows the short cost alone and the second marks it as partial with 2 of 4 measured
 
 ### Requirement: Compact amounts and token counts
-Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown and task history SHALL keep the full cost, and the status API SHALL report exact numbers.
+Compact amounts SHALL not turn a non-zero cost into zero. Token counts from one thousand SHALL be shortened to three significant digits with K, M or B and SHALL offer the exact number in a tooltip. The usage breakdown SHALL keep the full cost, History task rows SHALL show a short cost with the full amount in a tooltip, and the status API SHALL report exact numbers.
 
 #### Scenario: Very small cost
 - **WHEN** a day cost less than one cent but more than zero

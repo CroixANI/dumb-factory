@@ -203,18 +203,15 @@ type taskView struct {
 	Group        string
 	Order        int
 	StartRank    int
-	Reason       string
 	Inferred     bool
-	Runs         int
-	PRLabel      string
 	RunCounts    store.RunCounts
-	Executions   int
-	Occurrences  int
 	PRURL        string
+	PRNumber     int
 	Started      panel.Time
 	Effective    panel.Time
 	Elapsed      string
 	ElapsedOpen  bool
+	Cost         metricView
 	Durations    durationsView
 	Usage        detailUsageView
 	Unattributed detailUsageView
@@ -229,22 +226,19 @@ func newTask(c store.CycleOutcome) taskView {
 		CycleID:      c.CycleID,
 		TaskLink:     "task:" + c.CycleID,
 		Target:       cycleTarget(c),
-		Title:        c.Title,
+		Title:        listTitle(c.Title),
 		Stage:        taskStage(c),
 		Providers:    taskProviders(c),
 		Status:       string(c.Status),
-		PRLabel:      prLabel(c),
-		Reason:       string(c.Reason),
 		Inferred:     c.Inferred,
-		Runs:         len(c.Attempts),
 		RunCounts:    c.Runs,
-		Executions:   c.Executions,
-		Occurrences:  c.Occurrences,
 		PRURL:        c.PRURL,
+		PRNumber:     store.PRNumber(c.PRURL),
 		Started:      panel.NewTime(c.StartedAt),
 		Effective:    panel.NewTime(c.EffectiveAt),
-		Elapsed:      formatDuration(c.Timing.ElapsedMS),
+		Elapsed:      taskElapsed(c),
 		ElapsedOpen:  c.Timing.ElapsedOpen,
+		Cost:         compactCost(costMetric(c.Usage.CostUSD), c.Usage.CostUSD.Total),
 		Durations:    newDurations(c.Timing.Durations),
 		Usage:        newDetailUsage(c.Usage),
 		Unattributed: newDetailUsage(c.Unattributed),
@@ -253,10 +247,10 @@ func newTask(c store.CycleOutcome) taskView {
 	if v.Status == "" {
 		v.Status = string(store.TaskUnknown)
 	}
-	v.Glyph = outcomeGlyph(v.Status)
-	if len(c.RunIDs) > v.Runs {
-		v.Runs = len(c.RunIDs)
+	if v.Elapsed != "" {
+		v.Elapsed = spacedDuration(c.Timing.ElapsedMS)
 	}
+	v.Glyph = outcomeGlyph(v.Status)
 	for _, p := range c.PRs {
 		v.PRs = append(v.PRs, newPR(p))
 	}
@@ -264,6 +258,17 @@ func newTask(c store.CycleOutcome) taskView {
 		v.Attempts = append(v.Attempts, newRunAttempt(c.CycleID, i+1, a))
 	}
 	return v
+}
+
+var issueTitlePrefixes = []string{"[Task]: ", "[Feature]: ", "[Bug]: "}
+
+func listTitle(title string) string {
+	for _, prefix := range issueTitlePrefixes {
+		if rest, found := strings.CutPrefix(title, prefix); found && strings.TrimSpace(rest) != "" {
+			return strings.TrimSpace(rest)
+		}
+	}
+	return title
 }
 
 func cycleTarget(c store.CycleOutcome) string {

@@ -131,9 +131,12 @@ func TestStoppedReportShowsTheOutcomeOfEachStep(t *testing.T) {
 		}
 	}
 	history := dashboardPage(t, page, "history")
-	for _, want := range []string{"#7", "#9", "succeeded", "interrupted", "failure shutdown at reviewing"} {
+	for _, want := range []string{"#7", "#9", "succeeded", "interrupted"} {
 		if !strings.Contains(history, want) {
 			t.Errorf("history lacks %q", want)
 		}
+	}
+	if task := taskPage(t, page, stopped.CycleID); !strings.Contains(task, "failure shutdown at reviewing") {
+		t.Errorf("task page lacks the shutdown failure:\n%s", task)
 	}
 }

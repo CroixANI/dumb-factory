@@ -194,7 +194,8 @@ func TestBothViewsRenderEveryBlockFromOneFullSnapshot(t *testing.T) {
 		requireAll(t, mode+" history", history, `<div class="history" id="history-list" data-page-size="10">`, `id="history-pager"`, `id="history-sort"`,
 			`data-filter="all"`, `data-filter="succeeded"`, `data-filter="failed"`, `data-filter="other"`,
 			`data-key="task:cycle-e" data-cycle="cycle-e" data-group="other"`,
-			`data-key="task:cycle-h" data-cycle="cycle-h"`, `data-key="task:cycle-f" data-cycle="cycle-f"`, `<span class="runs">2 runs</span>`)
+			`data-key="task:cycle-h" data-cycle="cycle-h"`, `data-key="task:cycle-f" data-cycle="cycle-f"`)
+		requireAll(t, mode+" retried task page", taskPage(t, page, "cycle-h"), `data-run="h-1">`, `data-run="h-2">`)
 
 		releases := section(t, page, "releases")
 		requireAll(t, mode+" releases", releases, `<section id="releases" data-state="current">`, `<p class="cov" id="release-state">Observed at`,
@@ -522,7 +523,7 @@ func TestFullSnapshotChecksRejectBrokenPages(t *testing.T) {
 func TestFullSnapshotCostReadsUnknownNotZero(t *testing.T) {
 	_, pages := fullPages(t)
 	for mode, page := range pages {
-		row := between(t, dashboardSection(t, page, "history"), `data-key="task:cycle-f"`, "</summary>")
+		row := between(t, dashboardSection(t, page, "history"), `data-key="task:cycle-f"`, "\n</div>")
 		if !strings.Contains(row, `<span class="history-cost mono num"><span class="unknown">unknown</span> <span class="cov">0/1 measured</span></span>`) {
 			t.Errorf("%s: unmeasured cost must read unknown: %s", mode, row)
 		}

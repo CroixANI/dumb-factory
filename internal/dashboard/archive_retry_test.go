@@ -164,6 +164,15 @@ func onlyTask(t *testing.T, name, page string) string {
 	return ""
 }
 
+func onlyCycle(t *testing.T, name, page string) string {
+	t.Helper()
+	for cycle := range taskBlocks(t, dashboardSection(t, page, "history")) {
+		return cycle
+	}
+	t.Fatalf("%s: no archive task", name)
+	return ""
+}
+
 func countCard(t *testing.T, page, id string) string {
 	t.Helper()
 	_, after, ok := strings.Cut(page, `id="`+id+`"`)
@@ -176,10 +185,8 @@ func countCard(t *testing.T, page, id string) string {
 
 func checkReportParity(t *testing.T, pages map[string]string) {
 	t.Helper()
-	for _, id := range []string{"tasks", "history"} {
-		if dashboardSection(t, pages["offline"], id) != dashboardSection(t, pages["live"], id) {
-			t.Errorf("section %s differs between offline and live reports", id)
-		}
+	if dashboardSection(t, pages["offline"], "history") != dashboardSection(t, pages["live"], "history") {
+		t.Error("history differs between offline and live reports")
 	}
 	for _, id := range []string{"task-counts", "run-counts"} {
 		if countCard(t, pages["offline"], id) != countCard(t, pages["live"], id) {
@@ -200,9 +207,9 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 	pages := a.pages()
 	checkReportParity(t, pages)
 	for name, page := range pages {
-		block := onlyTask(t, name, page)
-		summary := taskSummary(t, block)
-		for _, want := range []string{`>archive release/1<span class="sr-only"> task page</span></a>`, `<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`, `<span class="runs">26 runs</span>`} {
+		summary := taskRow(t, onlyTask(t, name, page))
+		block := taskPage(t, page, onlyCycle(t, name, page))
+		for _, want := range []string{`<span class="history-number">archive release/1</span>`, `<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s: failing archive summary lacks %q: %s", name, want, summary)
 			}
@@ -234,23 +241,22 @@ func TestArchiveWithEarlyFailuresRendersOneTaskInBothReports(t *testing.T) {
 	pages = a.pages()
 	checkReportParity(t, pages)
 	for name, page := range pages {
-		block := onlyTask(t, name, page)
-		summary := taskSummary(t, block)
+		summary := taskRow(t, onlyTask(t, name, page))
+		block := taskPage(t, page, onlyCycle(t, name, page))
 		for _, want := range []string{
-			`>archive release/1<span class="sr-only"> task page</span></a>`,
+			`<span class="history-number">archive release/1</span>`,
 			`<span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span>`,
-			`<span class="cov">(merged)</span>`,
-			`<span class="runs">27 runs</span>`,
-			`<a href="` + archivePR + `">PR #88</a>`,
-			`<span class="complete" title="1/1 measured">$0.2500</span>`,
+			`<a href="` + archivePR + `"><span class="history-pr-word">PR </span>#88</a>`,
+			`<span class="complete" title="$0.2500, 1/1 measured">$0.25</span>`,
 		} {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s: recovered archive summary lacks %q: %s", name, want, summary)
 			}
 		}
 		for _, want := range []string{
-			"1 succeeded · 26 failed · 0 escalated · 0 interrupted · 0 running · 1 executions · 1 logical steps",
+			"1 succeeded · 26 failed · 0 escalated · 0 interrupted · 0 running · 1 execution · 1 logical step",
 			"Retry causes: preparation at preparing_worktree ×26",
+			`<span data-reason="merged">merged</span>`,
 			`<tr class="pr-merged"><td><a href="` + archivePR + `">`,
 			"<td>confirmed merged</td>",
 			"Latest 1 of 1 finished tasks",

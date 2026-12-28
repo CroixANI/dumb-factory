@@ -35,7 +35,7 @@ func issueCycle(t *testing.T, snap *store.Snapshot, issue int) string {
 
 func taskLinks(page string) []string {
 	var out []string
-	for _, m := range regexp.MustCompile(`<a class="task-link" href="#task=([^"]*)" data-task-link="([^"]*)">`).FindAllStringSubmatch(page, -1) {
+	for _, m := range regexp.MustCompile(`<a class="(?:task-link|history-name)" href="#task=([^"]*)" data-task-link="([^"]*)">`).FindAllStringSubmatch(page, -1) {
 		out = append(out, m[2])
 	}
 	return out

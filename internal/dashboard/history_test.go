@@ -2,6 +2,10 @@ package dashboard
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,7 +128,7 @@ func TestHistoryStatusFilterGroupsTaskOutcomes(t *testing.T) {
 		"if(empty){empty.hidden=matching.length>0;}",
 		`filters[j].setAttribute("aria-pressed",String(filters[j].getAttribute("data-filter")===historyView.filter));`,
 		`historyView.filter=control.getAttribute("data-filter");`,
-		`list.querySelectorAll("details[data-group]")`,
+		`list.querySelectorAll("[data-group]")`,
 	} {
 		if !strings.Contains(script, hook) {
 			t.Errorf("history script missing %q", hook)
@@ -190,7 +194,7 @@ func TestHistorySortsByStartTime(t *testing.T) {
 				t.Errorf("%s: history lacks %q", mode, markup)
 			}
 		}
-		if strings.Index(history, `id="history-sort"`) > strings.Index(history, "<details") {
+		if strings.Index(history, `id="history-sort"`) > strings.Index(history, `class="task"`) {
 			t.Errorf("%s: the Started header must precede the rows", mode)
 		}
 	}
@@ -264,7 +268,7 @@ func TestHistoryViewStateSurvivesLiveUpdates(t *testing.T) {
 	countTask(&next.Tasks.Counts, store.TaskSucceeded)
 	s.Publish(next)
 	after := liveResponse(t, s, "/")
-	for _, stable := range []string{`id="history-filter-all"`, `id="history-filter-succeeded"`, `id="history-filter-failed"`, `id="history-sort"`, `id="history-list"`, `data-key="task:c-escalated"`, `data-key="run:c-escalated:c-escalated-r1"`} {
+	for _, stable := range []string{`id="history-filter-all"`, `id="history-filter-succeeded"`, `id="history-filter-failed"`, `id="history-sort"`, `id="history-list"`, `data-key="task:c-escalated"`, `data-key="page-run:c-escalated:c-escalated-r1"`} {
 		if !strings.Contains(before, stable) || !strings.Contains(after, stable) {
 			t.Errorf("view state anchor %s changed across updates", stable)
 		}
@@ -390,41 +394,45 @@ func TestHistoryRowsUseFactoryPanelCells(t *testing.T) {
 	blocks := taskBlocks(t, dashboardSection(t, page, "history"))
 	wants := map[string][]string{
 		"c-pr": {
-			`<span class="history-name"><span class="history-toggle" aria-hidden="true"></span><a class="task-link" href="#task=c-pr" data-task-link="history:c-pr">#7<span class="sr-only"> task page</span></a></span> <span class="history-title text-2">Fix &lt;script&gt;`,
-			`<span class="history-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span> <span class="cov">(merged)</span></span>`,
-			`<span class="history-runs"><span class="runs">2 runs</span></span>`,
-			`<span class="history-pr mono"><a href="` + taskPR + `">PR #42</a></span>`,
+			`<span class="history-cell"><a class="history-name" href="#task=c-pr" data-task-link="history:c-pr"><span class="history-number">#7</span> <span class="history-title">Fix &lt;script&gt;`,
+			`<span class="sr-only"> task page</span></a></span><span class="history-status"><span class="chip is-succeeded"><span aria-hidden="true">✓</span>succeeded</span></span>`,
+			`<span class="history-pr mono"><a href="` + taskPR + `"><span class="history-pr-word">PR </span>#42</a></span>`,
 			`<span class="history-started mono"><time datetime="2026-12-18T10:30:00Z" title="2026-12-18 10:30:00 UTC" data-short>Dec 18, 2026, 10:30 UTC</time></span>`,
-			`<span class="history-cost mono num"><span class="complete" title="1/1 measured">$0.2500</span></span>`,
+			`<span class="history-cost mono num"><span class="complete" title="$0.2500, 1/1 measured">$0.25</span></span>`,
 		},
 		"c-url": {
 			`<span class="chip is-failed"><span aria-hidden="true">✕</span>failed</span>`,
-			`<a href="https://github.com/o/r/pull/9">PR #9</a>`,
-			`<span class="history-runs"><span class="cov">1 run</span></span>`,
+			`<a href="https://github.com/o/r/pull/9"><span class="history-pr-word">PR </span>#9</a>`,
 		},
 		"c-bare": {
 			`<span class="chip is-escalated"><span aria-hidden="true">↑</span>escalated</span>`,
-			`<span class="history-pr mono history-absent"><span class="cov">no PR</span></span>`,
+			`<span class="history-pr mono history-absent"><span aria-hidden="true">—</span><span class="sr-only">no PR</span></span>`,
 		},
 	}
 	for id, list := range wants {
-		summary := taskSummary(t, blocks[id])
+		summary := taskRow(t, blocks[id])
 		for _, want := range list {
 			if !strings.Contains(summary, want) {
 				t.Errorf("%s summary lacks %q: %s", id, want, summary)
 			}
 		}
-		if !strings.Contains(blocks[id], `<div class="detail">`) {
-			t.Errorf("%s lacks expandable details", id)
+		for _, gone := range []string{"<details", "<summary", `class="detail"`, "history-toggle", "▸", "(merged)", "runs"} {
+			if strings.Contains(summary, gone) {
+				t.Errorf("%s row still has %q: %s", id, gone, summary)
+			}
+		}
+		if n := strings.Count(summary, `href="#task=`); n != 1 {
+			t.Errorf("%s: task page links = %d, want one stop for the number and the title", id, n)
 		}
 	}
 	css := pageAsset(t, "factory-panel.css")
 	for _, rule := range []string{
-		".history-head,.history>details.task>summary{display:grid;",
-		".history>details.task>summary{list-style:none;cursor:pointer}",
-		`.history>details.task[open]>summary .history-toggle::before{content:"▾"}`,
+		".history-head,.history>.task{display:grid;",
+		".fp .history-name{text-decoration:none}",
+		"a.history-name>.history-title{text-decoration:underline;text-decoration-thickness:1px;",
+		"@media (min-width:701px){.history-head,.history>.task{min-width:940px}.history-pr-word{position:absolute;",
 		"@media (max-width:700px){.history-head{display:flex}.history-head>:not(.history-sort-cell){display:none}",
-		".history-head>*,.history>details.task>summary>*,.history-facts>*{min-width:0;overflow-wrap:anywhere}",
+		".history-head>*,.history>.task>*,.history-facts>*{min-width:0;overflow-wrap:anywhere}",
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("factory-panel.css missing %q", rule)
@@ -447,7 +455,7 @@ func TestOpenTasksShareHistoryRowsOutsideTheFilter(t *testing.T) {
 		}
 		requireAll(t, mode+" open tasks", tasks,
 			`<div class="history">`, `<div class="history-head history-head-open">`,
-			`<a class="task-link" href="#task=cycle-open" data-task-link="task:cycle-open">#7<span class="sr-only"> task page</span></a>`,
+			`<a class="history-name" href="#task=cycle-open" data-task-link="task:cycle-open"><span class="history-number">#7</span>`,
 			`<span class="chip is-running"><span aria-hidden="true">●</span>running</span>`,
 			`<span class="history-provider mono">claude</span>`,
 		)
@@ -463,9 +471,9 @@ func TestPRLabelsIgnoreTheCaseOfTheRepositoryName(t *testing.T) {
 	if len(cycle.PRs) != 1 || cycle.PRs[0].URL != url || cycle.PRs[0].Repository != "octo-org/widget-app" {
 		t.Fatalf("PRs = %+v, want the recorded address %q", cycle.PRs, url)
 	}
-	link := `<a href="` + url + `">PR #480</a>`
+	link := `<a href="` + url + `"><span class="history-pr-word">PR </span>#480</a>`
 	for mode, page := range historyPages(t, snap) {
-		requireAll(t, mode+" history row", taskSummary(t, taskBlocks(t, dashboardSection(t, page, "history"))["cycle-1"]), link)
+		requireAll(t, mode+" history row", taskRow(t, taskBlocks(t, dashboardSection(t, page, "history"))["cycle-1"]), link)
 		requireAll(t, mode+" task page", taskPage(t, page, "cycle-1"), `<a class="mono" href="`+url+`">PR #480 <span aria-hidden="true">↗</span></a>`)
 		if strings.Contains(page, "octo-org/widget-app/pull/") {
 			t.Errorf("%s: the page changes the case of a pull request address", mode)
@@ -489,14 +497,13 @@ func TestHistoryRowsStateCoverageOnlyWhenIncomplete(t *testing.T) {
 	)})
 	blocks := taskBlocks(t, dashboardSection(t, page, "history"))
 	for id, want := range map[string]string{
-		"c-complete": `<span class="complete" title="4/4 measured">$0.5000</span>`,
-		"c-partial":  `<span class="partial">$0.5000</span> <span class="cov">partial, 2/4 measured</span>`,
+		"c-complete": `<span class="complete" title="$0.5000, 4/4 measured">$0.50</span>`,
+		"c-partial":  `<span class="partial" title="$0.5000">$0.50</span> <span class="cov">partial, 2/4 measured</span>`,
 		"c-unknown":  `<span class="unknown">unknown</span> <span class="cov">0/4 measured</span>`,
 	} {
-		row, detail, _ := strings.Cut(blocks[id], "</summary>")
-		requireAll(t, id+" row", row, `<span class="history-cost mono num">`+want+`</span>`)
+		requireAll(t, id+" row", taskRow(t, blocks[id]), `<span class="history-cost mono num">`+want+`</span>`)
 		if id == "c-complete" {
-			requireAll(t, id+" detail", detail, `<span class="complete">$0.5000</span> <span class="cov">4/4 measured</span>`)
+			requireAll(t, id+" task page", taskPage(t, page, id), `<span class="complete">$0.5000</span> <span class="cov">4/4 measured</span>`)
 		}
 	}
 }
@@ -505,4 +512,60 @@ func TestShortTimesKeepTheFullTimeInTheTooltip(t *testing.T) {
 	requireAll(t, "localize.js", pageAsset(t, "localize.js"),
 		`if(t.hasAttribute("data-short")){`, "t.title=d.toLocaleString();", "t.textContent=shortText(d,new Date());",
 		`if(date.getFullYear()!==today.getFullYear()){parts.year="numeric";}`)
+}
+
+func TestHistoryTitlesDropIssueTemplatePrefixes(t *testing.T) {
+	templates, err := filepath.Glob(filepath.Join("..", "..", ".github", "ISSUE_TEMPLATE", "*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prefixes []string
+	for _, path := range templates {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m := regexp.MustCompile(`(?m)^title: "([^"]+)"`).FindStringSubmatch(string(data)); m != nil {
+			prefixes = append(prefixes, m[1])
+		}
+	}
+	slices.Sort(prefixes)
+	want := slices.Clone(issueTitlePrefixes)
+	slices.Sort(want)
+	if !slices.Equal(prefixes, want) {
+		t.Errorf("issue template prefixes = %q, list strips %q", prefixes, want)
+	}
+	for title, shown := range map[string]string{
+		"[Task]: Cache labels": "Cache labels", "[Feature]: Fleet hub": "Fleet hub", "[Bug]: Retry on 5xx": "Retry on 5xx",
+		"[WIP] Draft": "[WIP] Draft", "[agy] limits": "[agy] limits", "[Task]: ": "[Task]: ", "[Task]:   ": "[Task]:   ",
+		"Fix [Task]: prefix": "Fix [Task]: prefix", "": "",
+	} {
+		if got := listTitle(title); got != shown {
+			t.Errorf("listTitle(%q) = %q, want %q", title, got, shown)
+		}
+	}
+	cycle := historyCycle("c-prefixed", store.TaskSucceeded, t0, t0.Add(time.Minute))
+	cycle.Title = "[Task]: Cache labels"
+	for mode, page := range historyPages(t, historySnapshot(cycle)) {
+		requireAll(t, mode+" row", taskRow(t, taskBlocks(t, dashboardSection(t, page, "history"))["c-prefixed"]), `<span class="history-title">Cache labels</span>`)
+		requireAll(t, mode+" task page", taskPage(t, page, "c-prefixed"), "[Task]: Cache labels")
+	}
+}
+
+func TestHistoryRowNames(t *testing.T) {
+	inferred := historyCycle("c-inferred", store.TaskSucceeded, t0, t0.Add(4*time.Minute+12*time.Second))
+	inferred.Inferred, inferred.Timing.ElapsedMS = true, (4*time.Minute + 12*time.Second).Milliseconds()
+	page := render(t, Input{Snapshot: historySnapshot(inferred, store.CycleOutcome{IssueNumber: 8, Title: "No cycle", Status: store.TaskUnknown})})
+	history := dashboardSection(t, page, "history")
+	requireAll(t, "inferred row", history,
+		`<span class="sr-only"> task page</span></a> <span class="cov">inferred</span></span>`,
+		`<span class="history-elapsed mono num">4m 12s</span>`,
+		`<span class="history-name"><span class="history-number">#8</span> <span class="history-title">No cycle</span></span></span>`,
+		`<span class="history-elapsed mono num"><span class="fact-label">duration </span><span class="unknown">unknown</span></span>`)
+	if strings.Contains(history, `href="#task="`) {
+		t.Error("a row without a cycle must not link to a task page")
+	}
+	if strings.Index(history, `id="history-filter-all"`) > strings.Index(history, "Latest 2 of 2 finished tasks") {
+		t.Error("the history caption belongs below the filters")
+	}
 }
