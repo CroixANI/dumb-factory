@@ -167,8 +167,17 @@ func addTaskSlots(pages []taskPageView, cards []slotView) {
 	}
 }
 
+func addTaskWaits(pages []taskPageView, cards []waitingView) {
+	since := map[string]panel.Time{}
+	for _, c := range cards {
+		since[c.CycleID] = c.Since
+	}
+	for i := range pages {
+		pages[i].WaitingSince = since[pages[i].CycleID]
+	}
+}
+
 func frozenCard(card slotView) *slotView {
-	card.Activity = ""
 	if card.Wait != nil {
 		wait := *card.Wait
 		wait.Deadline = ""

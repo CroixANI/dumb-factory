@@ -113,6 +113,7 @@ type taskPageView struct {
 	PRLabel      string
 	Branch       string
 	Started      panel.Time
+	WaitingSince panel.Time
 	Elapsed      string
 	ElapsedExact string
 	ElapsedOpen  bool

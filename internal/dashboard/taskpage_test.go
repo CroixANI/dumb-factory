@@ -35,7 +35,7 @@ func issueCycle(t *testing.T, snap *store.Snapshot, issue int) string {
 
 func taskLinks(page string) []string {
 	var out []string
-	for _, m := range regexp.MustCompile(`<a class="(?:task-link|history-name)" href="#task=([^"]*)" data-task-link="([^"]*)">`).FindAllStringSubmatch(page, -1) {
+	for _, m := range regexp.MustCompile(`<a class="(?:mono row-task|history-name)" href="#task=([^"]*)" data-task-link="([^"]*)">`).FindAllStringSubmatch(page, -1) {
 		out = append(out, m[2])
 	}
 	return out
@@ -62,7 +62,7 @@ func TestTaskPageFollowsCycleThroughSlotReuse(t *testing.T) {
 	server.Publish(coding)
 	page := liveResponse(t, server, "/")
 	card := slotArticle(t, dashboardSection(t, page, "active"), 1)
-	if !strings.Contains(card, `<a class="task-link" href="#task=`+original+`" data-task-link="slot:1:`+original+`">Task page</a>`) {
+	if !strings.Contains(card, `<a class="mono row-task" href="#task=`+original+`" data-task-link="row:slot:1:`+original+`">#41</a>`) {
 		t.Fatalf("slot card does not link to its cycle: %s", card)
 	}
 	if !strings.Contains(taskPage(t, page, original), `data-status="running"`) {
@@ -83,7 +83,7 @@ func TestTaskPageFollowsCycleThroughSlotReuse(t *testing.T) {
 		t.Errorf("reused slot must link to the new cycle only: %s", card)
 	}
 	waiting := dashboardSection(t, page, "waiting")
-	if !strings.Contains(waiting, `<a class="task-link" href="#task=`+original+`" data-task-link="waiting:`+original+`">Task page</a>`) {
+	if !strings.Contains(waiting, `<a class="mono row-task" href="#task=`+original+`" data-task-link="row:waiting:`+original+`">#41</a>`) {
 		t.Errorf("waiting PR does not link to the original cycle: %s", waiting)
 	}
 	kept := taskPage(t, page, original)
@@ -130,7 +130,7 @@ func TestTaskLinksAreUniqueAndResolveToPages(t *testing.T) {
 				t.Errorf("%s: link to %q has no task page", mode, m[1])
 			}
 		}
-		for _, origin := range []string{"slot:1:", "waiting:", "task:", "history:"} {
+		for _, origin := range []string{"row:slot:1:", "row:waiting:", "task:", "history:"} {
 			found := false
 			for _, link := range links {
 				found = found || strings.HasPrefix(link, origin)
@@ -221,8 +221,7 @@ func TestTaskPageBackNavigation(t *testing.T) {
 		}
 	}
 	requireAll(t, "pages.js", script, `pages[i].getAttribute("data-page")===currentPage.name`, "pages[i].hidden=!shown;")
-	requireAll(t, "factory-panel.css", pageAsset(t, "factory-panel.css"), ".task-link{")
-	requireAll(t, "dashboard.css", pageAsset(t, "dashboard.css"), ".task-page{", ".fp .task-back{display:inline-flex;align-items:center;min-height:var(--target);")
+	requireAll(t, "dashboard.css", pageAsset(t, "dashboard.css"), "\n.row-task{", "a.row-task{padding:14px 12px 14px 0;margin:-14px 0}", ".task-page{", ".fp .task-back{display:inline-flex;align-items:center;min-height:var(--target);")
 }
 
 func TestTaskPageSurvivesRefresh(t *testing.T) {

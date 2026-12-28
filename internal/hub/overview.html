@@ -27,7 +27,7 @@
 {{end}}</section>{{end}}
 {{define "totals"}}<section id="totals" aria-label="Fleet summary">
 <div class="stats">
-{{range .}}<div class="stat" data-total="{{.Key}}"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}">{{.Value}}</span><span class="stat-sub{{if eq .State "partial"}} partial{{end}}">{{.Sub}}</span></div>
+{{range .}}<div class="stat" data-total="{{.Key}}"><span class="label">{{.Label}}</span><span class="stat-value{{with .State}} {{.}}{{end}}">{{.Value}}</span><span class="stat-sub{{if eq .State "partial"}} partial{{end}}">{{.Sub}}</span>{{with .Extra}}<span class="stat-sub" data-outside>{{.}}</span>{{end}}</div>
 {{end}}</div>
 </section>{{end}}
 {{define "tools"}}<div class="tools">
@@ -39,7 +39,7 @@
 {{- if .Age}}<span class="note">last report {{.Age}}, {{template "clock" .ReportedAt}}</span>{{end}}
 {{- if .Unreadable}}<span class="note">state file not readable</span>{{end}}{{end}}
 {{define "slots"}}{{if or .Counts .ReleasedPRs}}<span class="slot-line"><span class="squares{{if .LastKnown}} is-last-known{{end}}" aria-hidden="true">{{range .Squares}}<span class="square is-square-{{.}}"></span>{{end}}{{if .Hidden}}<span class="hidden-squares">+{{.Hidden}}</span>{{end}}</span>{{if .ReleasedPRs}}<span class="released" title="Pull requests that wait for a merge without a slot">+{{.ReleasedPRs}} PR</span>{{end}}</span>
-{{end}}{{if .Counts}}<span class="note">{{if .LastKnown}}last known: {{end}}{{.Counts}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{end}}
+{{end}}{{if .Counts}}<span class="note">{{if .LastKnown}}last known: {{end}}{{.Counts}}</span>{{else}}<span class="unknown">unknown</span>{{end}}{{with .Outside}}<span class="note" data-outside>{{if $.LastKnown}}last known: {{end}}{{.}}</span>{{end}}{{end}}
 {{define "row"}}<li class="repo" data-repository="{{.Name}}" data-filters="{{range $index, $filter := .Filters}}{{if $index}} {{end}}{{$filter}}{{end}}">
 <div class="repo-name"><a class="mono" id="repo-{{.Name}}" href="r/{{.Name}}/">{{.Name}}</a><span class="note">{{if .Folder}}{{.Folder}}{{else}}folder unknown{{end}}</span></div>
 <div class="repo-state">{{template "state" .State}}</div>

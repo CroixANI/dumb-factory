@@ -235,7 +235,7 @@ func TestServerExpiredDeadlineIsNotRecovery(t *testing.T) {
 		t.Fatalf("expired deadline changed provider state: %+v", st.Providers)
 	}
 	_, page := get(t, base+"/")
-	if pausedRows(page) != 1 || strings.Contains(page, recoveredChip) {
+	if pausedRows(page) != 1 || strings.Contains(page, recoveredStatus) {
 		t.Fatalf("expired countdown implied recovery:\n%s", page)
 	}
 	if !strings.Contains(page, "waiting for the factory to report recovery") {
@@ -248,7 +248,7 @@ func TestServerExpiredDeadlineIsNotRecovery(t *testing.T) {
 		t.Fatalf("reported recovery not served: %+v", st.Providers[0])
 	}
 	_, page = get(t, base+"/")
-	if pausedRows(page) != 0 || strings.Contains(page, `data-deadline="`) || !strings.Contains(limitRow(t, page, "codex", ""), recoveredChip) {
+	if pausedRows(page) != 0 || strings.Contains(page, `data-deadline="`) || !strings.Contains(limitRow(t, page, "codex", ""), recoveredStatus) {
 		t.Fatalf("recovered provider still shown as paused:\n%s", page)
 	}
 }
@@ -276,8 +276,9 @@ func TestServerExcludesTranscripts(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte(secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	snap := activeSnap(7, t0)
-	snap.Active[0].Steps = []store.Step{{Role: "coder", Provider: "claude", LogFile: logPath}}
+	run := activeSnap(7, t0).Active[0]
+	run.CycleID, run.Steps = "cycle-7", []store.Step{{Role: "coder", Provider: "claude", LogFile: logPath}}
+	snap := groupedSnapshot(t0, []store.RunSummary{run})
 	s, base := startServer(t, ServerOptions{})
 	s.Publish(snap)
 	_, page := get(t, base+"/")

@@ -265,7 +265,7 @@ func TestHistoryRowsSpanTheScrolledWidth(t *testing.T) {
 
 func TestTinyScreensDropOnlySecondaryFacts(t *testing.T) {
 	hidden := between(t, pageAsset(t, "dashboard.css"), "@media (max-width:340px){\n", "{display:none}\n}\n")
-	requireAll(t, "tiny screen rules", hidden, "#history-list .history-provider", "#history-list .history-started", `.today-outcomes>[data-count="0"]`, ".limit:not(.limit-paused) .limit-status>.cov")
+	requireAll(t, "tiny screen rules", hidden, "#history-list .history-provider", "#history-list .history-started", `.today-outcomes>[data-count="0"]`)
 	for _, kept := range []string{".chip", ".no-data-yet", ".partial", "#attention", ".slot-wait", ".limit-next", ".limit-note", "[data-mode]", ".history-status", ".history-cost", "#history>", ".trend"} {
 		if strings.Contains(hidden, kept) {
 			t.Errorf("tiny screens hide %s", kept)

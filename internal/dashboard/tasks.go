@@ -22,7 +22,7 @@ type detailUsageView struct {
 func newDetailUsage(u store.Usage) detailUsageView {
 	return detailUsageView{
 		Steps:      u.Steps,
-		Duration:   formatDuration(u.DurationMS),
+		Duration:   spacedDuration(u.DurationMS),
 		Cost:       costMetric(u.CostUSD),
 		Input:      countMetric(u.InputTokens),
 		Output:     countMetric(u.OutputTokens),
@@ -42,10 +42,10 @@ type durationsView struct {
 
 func newDurations(d store.Durations) durationsView {
 	return durationsView{
-		Worker:    formatDuration(d.WorkerMS),
-		Host:      formatDuration(d.HostMS),
-		QuotaWait: formatDuration(d.QuotaWaitMS),
-		ReadyWait: formatDuration(d.ReadyWaitMS),
+		Worker:    spacedDuration(d.WorkerMS),
+		Host:      spacedDuration(d.HostMS),
+		QuotaWait: spacedDuration(d.QuotaWaitMS),
+		ReadyWait: spacedDuration(d.ReadyWaitMS),
 		ReadyOpen: d.ReadyWaitOpen,
 	}
 }
@@ -115,7 +115,7 @@ func newStepAttempt(s store.StepAttempt) stepAttemptView {
 		Status:      s.Status,
 		RetryCause:  s.RetryCause,
 		Started:     newTimePtr(s.StartedAt),
-		Duration:    formatDuration(s.DurationMS),
+		Duration:    spacedDuration(s.DurationMS),
 		Log:         s.LogFile,
 		Usage:       newDetailUsage(s.Usage),
 	}
@@ -123,7 +123,7 @@ func newStepAttempt(s store.StepAttempt) stepAttemptView {
 		v.Status = "unknown"
 	}
 	if s.WaitMS > 0 {
-		v.Wait = formatDuration(s.WaitMS)
+		v.Wait = spacedDuration(s.WaitMS)
 	}
 	if s.NumTurns != nil {
 		v.Turns = strconv.Itoa(*s.NumTurns)
@@ -177,7 +177,7 @@ func newRunAttempt(cycleID string, n int, a store.RunAttempt) runAttemptView {
 		v.Slot = strconv.Itoa(a.Slot)
 	}
 	if a.DurationMS > 0 {
-		v.Duration = formatDuration(a.DurationMS)
+		v.Duration = spacedDuration(a.DurationMS)
 	}
 	for _, s := range a.Steps {
 		v.Steps = append(v.Steps, newStepAttempt(s))

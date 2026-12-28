@@ -202,17 +202,17 @@ func timeFromFirstMerge(r store.ReleaseVersion) string {
 
 func compactSpan(d time.Duration) string {
 	if d < time.Minute {
-		return formatDuration(d.Milliseconds())
+		return spacedDuration(d.Milliseconds())
 	}
-	minutes := int(d.Round(time.Minute) / time.Minute)
-	days, hours, minutes := minutes/(24*60), minutes/60%24, minutes%60
-	switch {
-	case days > 0:
-		return strconv.Itoa(days) + "d " + strconv.Itoa(hours) + "h"
-	case hours > 0:
-		return strconv.Itoa(hours) + "h " + strconv.Itoa(minutes) + "m"
+	rounded := d.Round(time.Minute)
+	if days := rounded / (24 * time.Hour); days > 0 {
+		span := strconv.Itoa(int(days)) + "d"
+		if hours := int(rounded % (24 * time.Hour) / time.Hour); hours > 0 {
+			span += " " + strconv.Itoa(hours) + "h"
+		}
+		return span
 	}
-	return strconv.Itoa(minutes) + "m"
+	return spacedDuration(rounded.Milliseconds())
 }
 
 func releaseLabel(state string) string {

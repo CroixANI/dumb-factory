@@ -22,7 +22,7 @@ func (c *contentsReports) requireLimitRow(stage string, want ...string) {
 	c.t.Helper()
 	for mode, page := range c.pages() {
 		row := limitRow(c.t, page, "claude", "")
-		requireAll(c.t, stage+" "+mode, row, append(want, `read at <time datetime="2026-12-18T10:30:00Z"`)...)
+		requireAll(c.t, stage+" "+mode, row, append(want, ` title="read at 2026-12-18 10:30:00 UTC">`)...)
 		if strings.Contains(row, "no data yet") {
 			c.t.Errorf("%s %s: a measured share is labelled: %s", stage, mode, row)
 		}

@@ -134,7 +134,7 @@ Both dashboard modes SHALL show one card per version that does not expand. A car
 - **THEN** the last observed release data remains visible with a stale notice and the time of the last complete read, offline rendering makes no requests and missing data never appears as a measured zero
 
 ### Requirement: Detailed slots and fixed workflow progress
-Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show title, target, workflow, effective worker and model, elapsed time, progress and a single non-wrapping stage rail below the progress message. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
+Factory Panel SHALL show occupied and free slots, distinguish running and paused work and link occupied cards to their task cycles. Cards SHALL show the task link, a short pull request link once there is one, the status, title, elapsed time, the name of a review fix or conflict repair and a single non-wrapping stage rail. A card of an issue task SHALL state that there is no pull request yet only while the task is being prepared or coded and has none. Workflow, effective worker and model, start time, branch and log path SHALL be on the task page. Pages SHALL NOT show the progress message, which the status API reports. Work that occupies no configured slot, such as a release archive or the repair of a published pull request, SHALL have a card that names the work and states that it is outside the slots, SHALL NOT count as a busy slot and SHALL be counted beside the slot count. The rail SHALL distinguish observed completion, active work, waits, errors, skipped and pending stages and show logical review rounds separately from retries.
 
 #### Scenario: Initial coding
 - **WHEN** implementation starts on a reviewed issue
@@ -167,6 +167,14 @@ Factory Panel SHALL show occupied and free slots, distinguish running and paused
 #### Scenario: Optional stages
 - **WHEN** review is disabled or an archive runs without a distinct planning or CI stage
 - **THEN** the rail omits inapplicable stages and never marks unobserved work complete
+
+#### Scenario: Release archive without a slot
+- **WHEN** a release archive runs while both configured slots are free
+- **THEN** the count reads `0 / 2` with one work item outside the slots, the archive has its own labelled card and the page does not say that nothing runs
+
+#### Scenario: Task without a pull request
+- **WHEN** a slot codes an issue that has no pull request
+- **THEN** its card says that the pull request opens after coding, and the line disappears when publishing starts
 
 #### Scenario: Live and offline pauses
 - **WHEN** a slot waits for a provider
@@ -332,7 +340,7 @@ Now SHALL start with a needs-attention block when at least one slot waits for a 
 - **THEN** the block is not rendered
 
 ### Requirement: Provider limits
-Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. On screens wider than 700 CSS pixels a row SHALL show the used percentages of the five-hour and weekly windows that its reading contains, a bar with a mark for the elapsed time of the five-hour window, or of the weekly window when the reading has no five-hour window, the reset time and the observation time. A row without a reading of a known window SHALL show both windows. On screens up to 700 CSS pixels wide a row SHALL keep its name, percentages, bar and one short line with the reset time of the five-hour window, or of the weekly window when the reading has no five-hour window or its reset time is unknown. A window ahead of pace SHALL replace it with its own reset and projected limit time. Stale, out-of-date, ended-window and `no data yet` marks SHALL stay visible there, and the other facts of the row SHALL be hidden.
+Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. On screens wider than 700 CSS pixels a row SHALL show the used percentages of the five-hour and weekly windows that its reading contains, a bar with a mark for the elapsed time of the five-hour window, or of the weekly window when the reading has no five-hour window, and one line with the reset times and the projected limit time of a window ahead of pace. The observation time SHALL be in the tooltip of the row. A row without a reading of a known window SHALL show both windows. On screens up to 700 CSS pixels wide a row SHALL keep its name, percentages, bar and one short line with the reset time of the five-hour window, or of the weekly window when the reading has no five-hour window or its reset time is unknown. A window ahead of pace SHALL replace it with its own reset and projected limit time. Stale, out-of-date, ended-window and `no data yet` marks SHALL stay visible there, and the other facts of the row SHALL be hidden.
 
 #### Scenario: Row on a phone
 - **WHEN** the dashboard is 390 CSS pixels wide and a row has a five-hour window on pace with a known reset time
@@ -351,7 +359,7 @@ Now SHALL show one row per configured provider, or one row per model group when 
 - **THEN** the row marks the value as out of date and shows no projection
 
 ### Requirement: Provider status on limit rows
-On screens wider than 700 CSS pixels each provider limit row SHALL show the provider status with a glyph and a word, and a paused row SHALL show the reason, the absolute time of the next attempt, the provider reset time, the observation time and the affected slots and cycles. On screens up to 700 CSS pixels wide a row SHALL show the status only when it is paused or probing, with its glyph and word, the next attempt and, in the live view, the countdown, and the other facts of the status SHALL be hidden. Only the live view SHALL count down. A pause without a model group SHALL apply to the whole provider.
+On screens wider than 700 CSS pixels a paused or probing provider limit row SHALL show the provider status with a glyph and a word, the reason, the absolute time of the next attempt, the provider reset time, the observation time and the affected slots and cycles. On screens up to 700 CSS pixels wide a row SHALL show the status only when it is paused or probing, with its glyph and word, the next attempt and, in the live view, the countdown, and the other facts of the status SHALL be hidden. Only the live view SHALL count down. A pause without a model group SHALL apply to the whole provider.
 
 #### Scenario: One group paused
 - **WHEN** one provider reports quotas for two model groups and only one of them is paused
@@ -363,7 +371,7 @@ On screens wider than 700 CSS pixels each provider limit row SHALL show the prov
 
 #### Scenario: Provider without a pause
 - **WHEN** a configured provider is available, recovered or has an unknown status
-- **THEN** on a wide screen its row shows that status without a next attempt
+- **THEN** its row shows neither that status nor a next attempt, and the status API reports the status
 
 ### Requirement: Limit pace projection
 The dashboard SHALL compute the pace of a limit window from the used percentage, the observation time, the window length and the reset time when it renders a snapshot. A window SHALL count as ahead of pace when the used percentage is at least 10, below 100 and above the elapsed share of the window at the observation time. The projected limit time SHALL be shown only when it falls before the reset. The status API SHALL report the observed values without the projection.
@@ -615,7 +623,7 @@ The page SHALL draw a value that the factory does not collect yet, and an escala
 - **THEN** the cost reads as unknown and never as zero or `no data yet`
 
 ### Requirement: Slots on a narrow screen
-On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task link, title, status and elapsed time, with a short `PR #<number>` link directly after the task link once it has a pull request and the reason and next attempt while it waits. The link SHALL open the pull request, show no pull request status and have a tap area at least 44 CSS pixels high. Waiting PR cards SHALL place their link the same way. Each free slot SHALL keep its own entry with its number, status and a sentence. Except for the live progress message, the card facts, including the wait, SHALL stay available on the task page.
+On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task link, title, status and elapsed time, with a short `PR #<number>` link directly after the task link once it has a pull request and the reason and next attempt while it waits. The link SHALL open the pull request, show no pull request status and have a tap area at least 44 CSS pixels high. Waiting PR cards SHALL place their link the same way. Each free slot SHALL keep its own entry with its number, status and a sentence. A coding task without a pull request SHALL state so here as well. The card facts, including the wait and the time since which a pull request waits for its merge, SHALL be available on the task page.
 
 #### Scenario: Slot on a phone
 - **WHEN** the dashboard is 390 CSS pixels wide with one waiting slot that has a pull request and two free slots
@@ -666,7 +674,7 @@ History SHALL offer Tasks and Release outcomes tabs with Tasks selected by defau
 - **THEN** History shows Tasks, and Usage shows the Provider tab, the cost trend and a closed details block
 
 ### Requirement: Stopping factory
-The live dashboard SHALL stay available while the factory drains. It SHALL show with a word that the factory is stopping, since when, and which slots are still working.
+The live dashboard SHALL stay available while the factory drains. It SHALL show with a word that the factory is stopping, since when, and which slots and work outside the slots are still working.
 
 #### Scenario: Two agents are still running
 - **WHEN** the first signal arrives while two of three slots are working

@@ -27,17 +27,33 @@ func newFactoryState(snap *store.Snapshot, cards []slotView) *factoryStateView {
 	case store.ProcessDraining:
 		v := &factoryStateView{State: factoryStopping, Word: "Stopping", Glyph: "◐", Since: newTimePtr(snap.DrainingSince)}
 		var working []int
+		var outside []panel.OutsideWork
 		for _, c := range cards {
-			if c.State != slotFree {
+			switch {
+			case c.Outside != nil:
+				outside = append(outside, *c.Outside)
+			case c.State != slotFree:
 				working = append(working, c.Slot)
 			}
 		}
-		v.Working, v.Slots = len(working), slotList(working)
+		v.Working, v.Slots = len(working)+len(outside), workList(working, outside)
 		return v
 	case store.ProcessStopped:
 		return &factoryStateView{State: factoryStopped, Word: "Stopped", Glyph: "○", Since: panel.NewTime(snap.GeneratedAt)}
 	}
 	return nil
+}
+
+func workList(slots []int, outside []panel.OutsideWork) string {
+	list := slotList(slots)
+	for _, work := range outside {
+		if list == "" {
+			list = work.Label
+			continue
+		}
+		list += " and " + work.Noun
+	}
+	return list
 }
 
 func slotList(slots []int) string {

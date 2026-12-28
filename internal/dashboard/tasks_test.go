@@ -265,13 +265,13 @@ func TestTaskDetailsExplainDeliveryAndWaits(t *testing.T) {
 	block := taskPage(t, out, "cycle-delivered")
 	for _, want := range []string{
 		"<th>Elapsed Ready wait</th>",
-		"elapsed 2h · ", "worker time ", "host time 30s", "<td>20m0s</td><td>0s</td><td>1h0m0s</td>",
+		"elapsed 2h · ", "worker time ", "host time 30s", "<td>20m</td><td>0s</td><td>1h</td>",
 		"Ready wait is wall-clock time between Ready and merge or closure; CI and review may overlap it.",
 		`<tr class="pr-merged"><td><a href="` + taskPR + `">`,
 		"<td>confirmed merged</td>",
 		"Retry causes: worker_failure at coding, worker_failure at implementation",
 		"failure worker_failure at coding",
-		"quota pause 5m0s",
+		"quota pause 5m",
 		"<dt>Run 2</dt><dd><code>r2</code></dd>",
 		`<span data-reason="merged">merged</span>`,
 		"<td>PR #42</td>",

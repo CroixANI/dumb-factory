@@ -244,7 +244,7 @@ func TestRenderShowsTimesAsObserved(t *testing.T) {
 
 func TestRenderRecoveredProviderIsNotPaused(t *testing.T) {
 	out := render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0}, Providers: []ProviderPause{{Provider: "codex", ObservedAt: t0}}})
-	if pausedRows(out) != 0 || !strings.Contains(limitRow(t, out, "codex", ""), recoveredChip) {
+	if pausedRows(out) != 0 || !strings.Contains(limitRow(t, out, "codex", ""), recoveredStatus) {
 		t.Fatalf("recovered provider rendered wrongly")
 	}
 }
@@ -284,18 +284,21 @@ func TestRenderExcludesTranscripts(t *testing.T) {
 		t.Fatal(err)
 	}
 	run := store.RunSummary{
-		RunID: "run-1", IssueNumber: 7, Slot: 1, Status: store.StatusRunning, Stage: store.StageReviewing,
+		RunID: "run-1", CycleID: "cycle-7", IssueNumber: 7, Slot: 1, Status: store.StatusRunning, Stage: store.StageReviewing,
 		Steps: []store.Step{
 			{Role: "coder", Provider: "claude", LogFile: logPath},
 			{Role: "reviewer", Provider: "codex", LogFile: logPath},
 		},
 	}
-	out := render(t, Input{Snapshot: &store.Snapshot{GeneratedAt: t0, Active: []store.RunSummary{run}}})
+	out := render(t, Input{Snapshot: groupedSnapshot(t0, []store.RunSummary{run})})
 	if strings.Contains(out, secret) {
 		t.Fatalf("transcript content leaked into the page")
 	}
-	if strings.Count(out, logPath) != 1 {
-		t.Fatalf("log path should be listed once, got %d", strings.Count(out, logPath))
+	if n := strings.Count(taskPage(t, out, "cycle-7"), " data-copy-source>"+logPath+"</code>"); n != 2 {
+		t.Fatalf("log path should be listed once per execution on the task page, got %d", n)
+	}
+	if strings.Contains(dashboardPage(t, out, "now"), logPath) {
+		t.Fatal("Now lists a log path")
 	}
 }
 
@@ -346,8 +349,8 @@ func TestRenderShowsActiveSlotsHistoryAndPRs(t *testing.T) {
 	done.DurationMS = 90_500
 	out := render(t, Input{Repository: "o/r", Slots: 3, Snapshot: groupedSnapshot(t0, []store.RunSummary{active, done})})
 	for _, want := range []string{
-		"o/r", `<strong class="slots-busy">1 / 3</strong> <span class="cov">busy</span>`, "#42", "feat/issue-42", "agy", "editing files", "(turn 3)", "/logs/a.log",
-		"https://github.com/o/r/pull/43", "https://github.com/o/r/pull/50", "#1001", "1m31s",
+		"o/r", `<strong class="slots-busy">1 / 3</strong> <span class="cov">busy</span>`, "#42", "feat/issue-42", "agy", "turn 3", "/logs/a.log",
+		"https://github.com/o/r/pull/43", "https://github.com/o/r/pull/50", "#1001", "1m 31s",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
@@ -463,14 +466,6 @@ func TestStaticWithWriter(t *testing.T) {
 	out := string(data)
 	if !strings.Contains(out, "#77") || !strings.Contains(out, "https://github.com/owner/repo/pull/78") || !strings.Contains(out, "No active runs.") {
 		t.Fatalf("final dashboard does not show the finished run:\n%s", out)
-	}
-}
-
-func TestFormatDuration(t *testing.T) {
-	for ms, want := range map[int64]string{0: "0s", -5: "0s", 250: "250ms", 1499: "1s", 61_000: "1m1s"} {
-		if got := formatDuration(ms); got != want {
-			t.Errorf("formatDuration(%d) = %q, want %q", ms, got, want)
-		}
 	}
 }
 

@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"dumb-factory/internal/fleet"
@@ -45,6 +46,7 @@ type totalView struct {
 	Value string
 	State string
 	Sub   string
+	Extra string
 }
 
 type filterView struct {
@@ -78,6 +80,7 @@ type slotsView struct {
 	Squares     []fleet.SlotStatus
 	Hidden      int
 	Counts      string
+	Outside     string
 	LastKnown   bool
 	ReleasedPRs int
 }
@@ -125,7 +128,7 @@ func newTotals(sum fleet.Summary) []totalView {
 	cost := newTotalCost(sum.Cost)
 	return []totalView{
 		{Key: "factories", Label: "Factories", Value: fmt.Sprintf("%d / %d", sum.Active, sum.Repositories), Sub: "active / all"},
-		{Key: "slots", Label: "Slots", Value: fmt.Sprintf("%d / %d", sum.BusySlots, sum.Capacity), Sub: "busy / all slots of active factories"},
+		{Key: "slots", Label: "Slots", Value: fmt.Sprintf("%d / %d", sum.BusySlots, sum.Capacity), Sub: "busy / all slots of active factories", Extra: outsideText(sum.Outside)},
 		{Key: "attention", Label: "Need attention", Value: strconv.Itoa(sum.NeedsAttention), State: attentionState(sum.NeedsAttention), Sub: plural(sum.NeedsAttention, "repository", "repositories")},
 		{Key: "cost", Label: "Cost today (UTC)", Value: cost.Text, State: cost.State, Sub: cost.Note},
 	}
@@ -241,11 +244,10 @@ func age(elapsed time.Duration) string {
 
 func newSlots(repo fleet.Repository) slotsView {
 	slots := repo.Slots
-	v := slotsView{ReleasedPRs: repo.WaitingPRs}
+	v := slotsView{ReleasedPRs: repo.WaitingPRs, Outside: outsideText(repo.Outside), LastKnown: !repo.State.Live()}
 	if slots.Capacity() == 0 {
 		return v
 	}
-	v.LastKnown = !repo.State.Live()
 	v.Counts = fmt.Sprintf("%d working · %d waiting · %d free", slots.Working, slots.Waiting, slots.Free)
 	order := []fleet.SlotStatus{fleet.SlotWorking, fleet.SlotWaiting, fleet.SlotFree}
 	v.Squares = slices.Clone(slots.Statuses)
@@ -257,6 +259,23 @@ func newSlots(repo fleet.Repository) slotsView {
 		v.Squares = v.Squares[:maxSquares]
 	}
 	return v
+}
+
+func outsideText(work []fleet.OutsideWork) string {
+	if len(work) == 0 {
+		return ""
+	}
+	var kinds []string
+	for _, w := range work {
+		kind := panel.NewOutsideWork(w.Kind).Noun
+		if w.WaitingMerge {
+			kind += " waiting for merge"
+		}
+		if !slices.Contains(kinds, kind) {
+			kinds = append(kinds, kind)
+		}
+	}
+	return fmt.Sprintf("+ %d outside slots: %s", len(work), strings.Join(kinds, ", "))
 }
 
 func rowFilters(repo fleet.Repository) []string {

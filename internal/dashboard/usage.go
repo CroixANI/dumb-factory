@@ -62,7 +62,6 @@ func (r breakdownRow) SameCoverage() bool {
 
 func newBreakdownRow(key string, u store.Usage) breakdownRow {
 	v := newUsage(key, u)
-	v.AvgTime = spacedDuration(u.AvgDurationMS)
 	r := breakdownRow{usageView: v, Name: v.Key, HostOnly: hostOnly(u)}
 	if r.HostOnly && key == string(store.StageWaitingMerge) {
 		r.Name = mergeWaitName

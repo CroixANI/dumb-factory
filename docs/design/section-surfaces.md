@@ -36,8 +36,8 @@ Today stays as plain metrics without tiles. Four numbers in a row do not need mo
 - The link sits in the first line of a busy slot, right after the issue link: `#142  PR #59 ↗`. It opens the pull request on GitHub.
 - It shows no pull request status. The slot's own status chip already says what the slot is doing.
 - The tap area grows to 44 px high with vertical padding and a negative margin, so the line height stays the same.
-- Without a pull request the line shows only the issue link.
-- This replaces the separate `.row-pr` line under the slot title. The `PR` entry in the desktop details list stays.
+- Without a pull request the line shows only the issue link. While the task is still being prepared or coded, the line `No PR yet · opens after coding` follows the title.
+- This is the only pull request link of the card, on desktop and on phones.
 
 ## Task page
 
@@ -55,12 +55,15 @@ All three only change backgrounds. Text on them keeps the existing contrast pair
 
 ## Short limit rows on phones
 
-A limit row keeps the name, the percentages, the meter and one short line: the next reset, the projected limit time of a window ahead of pace, or the next attempt of a paused or probing row. The `stale`, `out of date`, `window ended` and `no data yet` marks stay. Desktop rows keep every fact.
+A limit row keeps the name, the percentages, the meter and one short line: the next reset, the projected limit time of a window ahead of pace, or the next attempt of a paused or probing row. The `stale`, `out of date`, `window ended` and `no data yet` marks stay. Desktop rows show both resets on one line, with the projected limit time of a window ahead of pace after its reset. The observation time is in the tooltip. Only a paused or probing row shows its status and the facts of the pause.
 
 ## Deviations of the implementation
 
 - Waiting PRs, which the table above does not list, is a section on `--bg`. Its cards are `--tile` tiles, not `--warn-bg`: they occupy no slot.
-- A slot without a pull request shows only the task link. The prototype's `No PR yet · opens after coding` line is not shown.
+- Desktop cards keep the stage rail, which the prototype does not have, and show the name of a review fix or conflict repair. Phones hide both.
+- The `No PR yet · opens after coding` line appears only for an issue task before its pull request step, not for an archive, a repair or a task that is publishing.
+- Work without a slot, such as a release archive, has a card on `--tile` labelled `Release archive · outside slots`, and the count adds `+ 1 outside slots`. The prototype does not cover it.
+- A paused or probing limit row keeps its status chip, reason, next attempt and the other facts of the pause on desktop.
 - When two windows of a row are ahead of pace, the short line shows the 5-hour one. Needs attention names both.
 - When a window other than the shown one has ended, the short line also says so.
 - The time bar of a task page adds a `--warn` segment for quota pauses and a `--muted` one for steps outside code and review, and states that its parts need not add up to the elapsed time.

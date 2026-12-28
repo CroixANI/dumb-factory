@@ -365,3 +365,40 @@ func TestStylesUseOnlyFactoryPanelTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkOutsideSlotsIsNamedNextToTheSlotCounts(t *testing.T) {
+	merging := fleet.OutsideWork{Kind: store.KindArchive, WaitingMerge: true}
+	archiving, repairing := fleet.OutsideWork{Kind: store.KindArchive}, fleet.OutsideWork{Kind: store.KindIssue}
+	for name, tc := range map[string]struct {
+		work []fleet.OutsideWork
+		want string
+	}{
+		"none":              {nil, ""},
+		"archive":           {[]fleet.OutsideWork{archiving}, "+ 1 outside slots: release archive"},
+		"archive merging":   {[]fleet.OutsideWork{merging}, "+ 1 outside slots: release archive waiting for merge"},
+		"several factories": {[]fleet.OutsideWork{archiving, archiving, repairing}, "+ 3 outside slots: release archive, PR repair"},
+	} {
+		repo := activeRepository("o/r")
+		repo.Slots, repo.Outside = slots(0, 0, 2), tc.work
+		snap := snapshot(repo)
+		snap.Summary = fleet.Summary{Repositories: 1, Active: 1, Capacity: 2, Outside: tc.work}
+		page := render(t, snap)
+		tile := plainText(block(t, page, `data-total="slots"`, "</div>"))
+		line := plainText(row(t, page, "o/r"))
+		requireAll(t, name+" tile", tile, "Slots 0 / 2 busy / all slots of active factories")
+		requireAll(t, name+" row", line, "0 working · 0 waiting · 2 free")
+		if tc.want == "" {
+			if strings.Contains(page, "outside slots") {
+				t.Errorf("%s: the page names work outside slots", name)
+			}
+			continue
+		}
+		if !strings.HasSuffix(tile, "factories "+tc.want) {
+			t.Errorf("%s: tile = %q, want the suffix %q", name, tile, tc.want)
+		}
+		requireAll(t, name+" row", line, "2 free "+tc.want)
+	}
+	stopped := activeRepository("o/r")
+	stopped.State, stopped.Outside = fleet.StateStopped, []fleet.OutsideWork{archiving}
+	requireAll(t, "stopped row", plainText(row(t, render(t, snapshot(stopped)), "o/r")), "last known: + 1 outside slots: release archive")
+}

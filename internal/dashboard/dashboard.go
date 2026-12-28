@@ -120,8 +120,8 @@ func newUsage(key string, u store.Usage) usageView {
 		Key:        key,
 		KeyUnknown: unknown,
 		Steps:      u.Steps,
-		AvgTime:    formatDuration(u.AvgDurationMS),
-		Duration:   formatDuration(u.DurationMS),
+		AvgTime:    spacedDuration(u.AvgDurationMS),
+		Duration:   spacedDuration(u.DurationMS),
 		Cost:       costMetric(u.CostUSD),
 		Input:      countMetric(u.InputTokens),
 		Output:     countMetric(u.OutputTokens),
@@ -138,6 +138,7 @@ type page struct {
 	GeneratedAt panel.Time
 	Slots       int
 	Busy        int
+	Outside     int
 	SlotCards   []slotView
 	WaitingPRs  []waitingView
 	Tasks       tasksView
@@ -179,7 +180,6 @@ func buildPage(in Input) page {
 		GeneratedAt: panel.NewTime(snap.GeneratedAt),
 		UpdatedAt:   panel.NewTime(lastDataChange(in)),
 		Slots:       in.Slots,
-		Busy:        len(snap.Active),
 		Runs:        snap.Aggregates.Runs,
 		Tasks:       newTasks(snap.Tasks, limit),
 		Releases:    newReleases(snap.Releases, limit),
@@ -192,28 +192,18 @@ func buildPage(in Input) page {
 		WaitingPRs:  newWaitingPRs(snap),
 		TaskPages:   newTaskPages(snap.Tasks, limit),
 	}
+	p.Busy, p.Outside = countBusy(p.SlotCards)
 	p.Stats = []statView{
 		metricStat("Cost (USD)", p.Total.Cost),
 		metricStat("Input tokens", p.Total.Input),
 		metricStat("Output tokens", p.Total.Output),
 	}
-	p.Total.AvgTime = spacedDuration(snap.Aggregates.Usage.AvgDurationMS)
 	p.AvgStep = durationStat("Avg step duration", p.Total)
 	p.Outcomes = newDistribution(p.Tasks.Counts, p.Tasks.Finished)
 	p.Releases.Recent = recentReleases(snap.Releases, snap.GeneratedAt)
 	p.Now = newNow(snap, p.SlotCards, entries, in.live)
 	p.Factory = newFactoryState(snap, p.SlotCards)
 	addTaskSlots(p.TaskPages, p.SlotCards)
+	addTaskWaits(p.TaskPages, p.WaitingPRs)
 	return p
-}
-
-func formatDuration(ms int64) string {
-	if ms <= 0 {
-		return "0s"
-	}
-	d := time.Duration(ms) * time.Millisecond
-	if d < time.Second {
-		return d.String()
-	}
-	return d.Round(time.Second).String()
 }
