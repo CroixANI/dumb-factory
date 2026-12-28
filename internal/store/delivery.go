@@ -28,6 +28,7 @@ const (
 	RetryCauseReviewFeedback = "review_feedback"
 	RetryCauseConflict       = "conflict"
 	RetryCauseInterruption   = "interruption"
+	RetryCauseShutdown       = "shutdown"
 	RetryCauseManual         = "manual_retry"
 	RetryCauseUnknown        = "unknown"
 )
@@ -287,6 +288,11 @@ func FailureAttribution(r *RunSummary, status Status) (string, Stage) {
 		return RetryCausePreparation, stage
 	}
 	return RetryCauseUnknown, stage
+}
+
+func ShutdownAttribution(r *RunSummary) (string, Stage) {
+	_, stage := FailureAttribution(r, StatusInterrupted)
+	return RetryCauseShutdown, stage
 }
 
 func lastWorkerStep(steps []Step) (Step, bool) {

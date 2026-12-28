@@ -210,6 +210,7 @@ func run() int {
 
 	tele := startTelemetry(logger, store.StateRoot, owner, repo, repoRoot, slots, cfg.RoleProviders(), *uiFlag, time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
+	defer tele.drainOnShutdown(ctx)()
 	if tele == nil && *uiFlag != "" {
 		logger.Warn("--ui ignored: telemetry is unavailable, so there is nothing to serve", "ui", *uiFlag)
 	}
@@ -467,6 +468,7 @@ func startTelemetry(logger *slog.Logger, stateRoot func() (string, error), owner
 		NewTicker:     newTicker,
 		Warn:          func(err error) { logger.Warn("telemetry", "err", err) },
 		OnSnapshot:    dash.publish,
+		OnDrain:       func(r store.DrainReport) { logDrain(logger, r) },
 	})
 	if err != nil {
 		dash.shutdown(dashboardShutdownTimeout)
@@ -487,6 +489,41 @@ type telemetry struct {
 	w      *store.Writer
 	logger *slog.Logger
 	dash   *dashboardFeed
+}
+
+func (t *telemetry) drainOnShutdown(ctx context.Context) func() {
+	c := shutdown.From(ctx)
+	if t == nil || c == nil {
+		return func() {}
+	}
+	stop := context.AfterFunc(c.Scheduling(), func() { t.w.Drain() })
+	return func() { stop() }
+}
+
+const (
+	drainStartedMessage  = "shutdown drain started; waiting for running work to finish and deliver"
+	drainSlotDoneMessage = "slot finished during shutdown"
+)
+
+func logDrain(logger *slog.Logger, r store.DrainReport) {
+	running := describeSlots(r.Remaining)
+	if r.Started {
+		logger.Info(drainStartedMessage, "since", r.Since.Format(time.RFC3339), "busy_slots", len(r.Remaining), "running", running)
+	}
+	for _, s := range r.Finished {
+		logger.Info(drainSlotDoneMessage, "slot", s.Slot, "finished", s.Describe(), "busy_slots", len(r.Remaining), "running", running)
+	}
+}
+
+func describeSlots(slots []store.SlotState) string {
+	if len(slots) == 0 {
+		return "none"
+	}
+	described := make([]string, 0, len(slots))
+	for _, s := range slots {
+		described = append(described, s.Describe())
+	}
+	return strings.Join(described, "; ")
 }
 
 func (t *telemetry) recorder() *delivery.Telemetry {

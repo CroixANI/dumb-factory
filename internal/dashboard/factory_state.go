@@ -1,0 +1,56 @@
+package dashboard
+
+import (
+	"strconv"
+	"strings"
+
+	"dumb-factory/internal/panel"
+	"dumb-factory/internal/store"
+)
+
+const (
+	factoryStopping = "stopping"
+	factoryStopped  = "stopped"
+)
+
+type factoryStateView struct {
+	State   string
+	Word    string
+	Glyph   string
+	Since   panel.Time
+	Working int
+	Slots   string
+}
+
+func newFactoryState(snap *store.Snapshot, cards []slotView) *factoryStateView {
+	switch snap.Status {
+	case store.ProcessDraining:
+		v := &factoryStateView{State: factoryStopping, Word: "Stopping", Glyph: "◐", Since: newTimePtr(snap.DrainingSince)}
+		var working []int
+		for _, c := range cards {
+			if c.State != slotFree {
+				working = append(working, c.Slot)
+			}
+		}
+		v.Working, v.Slots = len(working), slotList(working)
+		return v
+	case store.ProcessStopped:
+		return &factoryStateView{State: factoryStopped, Word: "Stopped", Glyph: "○", Since: panel.NewTime(snap.GeneratedAt)}
+	}
+	return nil
+}
+
+func slotList(slots []int) string {
+	labels := make([]string, 0, len(slots))
+	for _, slot := range slots {
+		labels = append(labels, strconv.Itoa(slot))
+	}
+	switch len(labels) {
+	case 0:
+		return ""
+	case 1:
+		return "Slot " + labels[0]
+	default:
+		return "Slots " + strings.Join(labels, ", ")
+	}
+}

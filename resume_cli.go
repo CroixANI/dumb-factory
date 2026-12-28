@@ -220,6 +220,7 @@ func runStandaloneResume(ctx context.Context, logger *slog.Logger, cfg *config.C
 	const slot = 1
 	tele := startTelemetry(logger, func() (string, error) { return root, nil }, owner, repo, repoRoot, slot, cfg.RoleProviders(), "", time.Now, nil)
 	defer func() { pending = tele.close(telemetryCloseTimeout) }()
+	defer tele.drainOnShutdown(ctx)()
 	d := delivery.New(delivery.Options{
 		Config: cfg, Owner: owner, Repo: repo, RepoRoot: repoRoot,
 		LogDir: cfg.EffectiveLogDir(), Poll: poll,

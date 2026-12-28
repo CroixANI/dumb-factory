@@ -145,7 +145,7 @@ func (c *factoryClient) verifiedStatus(ctx context.Context, repo fleet.Repositor
 }
 
 func (c *factoryClient) fetch(ctx context.Context, repo fleet.Repository, path string) ([]byte, error) {
-	if repo.State != fleet.StateActive {
+	if !repo.State.Live() {
 		return nil, errors.New("the factory is not active")
 	}
 	address, err := c.dialAddress(repo.DashboardAddr)

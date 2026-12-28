@@ -17,9 +17,12 @@ const (
 type ProcessStatus string
 
 const (
-	ProcessRunning ProcessStatus = "running"
-	ProcessStopped ProcessStatus = "stopped"
+	ProcessRunning  ProcessStatus = "running"
+	ProcessDraining ProcessStatus = "draining"
+	ProcessStopped  ProcessStatus = "stopped"
 )
+
+func (s ProcessStatus) Live() bool { return s == ProcessRunning || s == ProcessDraining }
 
 type SlotState struct {
 	Slot          int        `json:"slot"`
@@ -54,6 +57,7 @@ type FactoryState struct {
 	HeartbeatAt   time.Time              `json:"heartbeat_at"`
 	UpdatedAt     *time.Time             `json:"updated_at,omitempty"`
 	Status        ProcessStatus          `json:"status"`
+	DrainingSince *time.Time             `json:"draining_since,omitempty"`
 	Slots         int                    `json:"slots"`
 	BusySlots     int                    `json:"busy_slots"`
 	SlotActivity  []SlotState            `json:"slot_activity"`

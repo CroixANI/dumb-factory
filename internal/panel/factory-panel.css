@@ -48,6 +48,7 @@
 .is-live,.is-succeeded,.is-available,.is-recovered{color:var(--ok)}
 .is-running{color:var(--info)}
 .is-waiting,.is-escalated,.is-paused,.is-probing,.is-lost{color:var(--warn)}
+.is-stopping{color:var(--warn)}
 .is-failed{color:var(--bad)}
 .is-unknown,.is-interrupted,.is-free,.is-offline{color:var(--muted)}
 .banner{border:1px solid var(--warn-line);background:var(--warn-bg);padding:var(--s-3) var(--s-4);display:flex;flex-wrap:wrap;gap:var(--s-2) var(--s-4);align-items:center}

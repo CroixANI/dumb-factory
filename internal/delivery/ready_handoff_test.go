@@ -180,7 +180,7 @@ func wantWorkerMilestones(t *testing.T, env *teleEnv, name, head string) {
 	}
 	last := "completed=succeeded"
 	if name == "canceled before activation" {
-		last = "waiting_merge=interrupted(interruption)"
+		last = "waiting_merge=interrupted(shutdown)"
 	}
 	if labels[len(labels)-1] != last {
 		t.Errorf("final transition = %v, want %s", labels, last)

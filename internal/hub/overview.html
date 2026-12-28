@@ -35,7 +35,7 @@
 <div class="legend" aria-hidden="true"><span><span class="square is-square-working"></span>working</span><span><span class="square is-square-waiting"></span>waiting</span><span><span class="square is-square-free"></span>free</span></div>
 </div>{{end}}
 {{define "state"}}<span class="chip is-{{.Class}}"><span aria-hidden="true">{{.Glyph}}</span>{{.Word}}</span>
-{{- if .StoppedAt.ISO}}<span class="note">since {{template "clock" .StoppedAt}}</span>{{end}}
+{{- if .Since.ISO}}<span class="note">since {{template "clock" .Since}}</span>{{end}}
 {{- if .Age}}<span class="note">last report {{.Age}}, {{template "clock" .ReportedAt}}</span>{{end}}
 {{- if .Unreadable}}<span class="note">state file not readable</span>{{end}}{{end}}
 {{define "slots"}}{{if or .Counts .ReleasedPRs}}<span class="slot-line"><span class="squares{{if .LastKnown}} is-last-known{{end}}" aria-hidden="true">{{range .Squares}}<span class="square is-square-{{.}}"></span>{{end}}{{if .Hidden}}<span class="hidden-squares">+{{.Hidden}}</span>{{end}}</span>{{if .ReleasedPRs}}<span class="released" title="Pull requests that wait for a merge without a slot">+{{.ReleasedPRs}} PR</span>{{end}}</span>

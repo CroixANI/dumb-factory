@@ -225,6 +225,28 @@ func TestFiltersMatchRowsAndKeepTotals(t *testing.T) {
 	}
 }
 
+func TestStoppingFactoryRowCountsAsActive(t *testing.T) {
+	repo := activeRepository("o/stopping")
+	repo.State, repo.StoppingSince, repo.Slots = fleet.StateStopping, ptr(now.Add(-7*time.Minute)), slots(2, 0, 1)
+	page := render(t, snapshot(repo))
+	markup := row(t, page, "o/stopping")
+	requireAll(t, "row", plainText(markup), "◐ stopping since 09:53 UTC", "2 working · 0 waiting · 1 free")
+	requireAll(t, "row", markup, `<span class="chip is-stopping"><span aria-hidden="true">◐</span>stopping</span>`, `href="r/o/stopping/"`)
+	if strings.Contains(markup, "last known") || strings.Contains(markup, "is-last-known") {
+		t.Errorf("the slots of a stopping factory read as last known: %s", markup)
+	}
+	requireAll(t, "page", page, `data-repository="o/stopping" data-filters="all active"`)
+	if got := plainText(block(t, page, `aria-label="Filter repositories">`, "</div>")); got != "All 1 Active 1 Needs attention 0 Stopped 0" {
+		t.Errorf("filters = %q", got)
+	}
+
+	repo.StoppingSince = nil
+	text := plainText(row(t, render(t, snapshot(repo)), "o/stopping"))
+	if !strings.Contains(text, "◐ stopping") || strings.Contains(text, "since") {
+		t.Errorf("stopping without a start time: %s", text)
+	}
+}
+
 func TestPauseNamesProviderAndNextAttempt(t *testing.T) {
 	repo := activeRepository("o/r")
 	repo.Pauses = []fleet.Pause{

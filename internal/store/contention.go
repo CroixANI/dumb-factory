@@ -63,7 +63,7 @@ func ObserveContention(stateRoot, owner, repo string, now time.Time) ContentionR
 		rep.Reason = "status snapshot belongs to another repository"
 		return rep
 	}
-	if st.Status != ProcessRunning {
+	if !st.Status.Live() {
 		rep.Reason = "status snapshot is not from a running factory"
 		return rep
 	}
@@ -162,6 +162,9 @@ func WriteContentionReport(w io.Writer, rep ContentionReport) error {
 		fmt.Fprintf(&b, ", uptime %s", fmtDuration(st.HeartbeatAt.Sub(st.StartedAt)))
 	}
 	fmt.Fprintf(&b, ", slots %d/%d busy\n", st.BusySlots, st.Slots)
+	if st.Status == ProcessDraining {
+		b.WriteString(drainingLine(st))
+	}
 	for i, s := range st.SlotActivity {
 		if i == maxReportedSlots {
 			fmt.Fprintf(&b, "  ... %d more slots\n", len(st.SlotActivity)-i)
@@ -183,11 +186,32 @@ func WriteContentionReport(w io.Writer, rep ContentionReport) error {
 	return err
 }
 
-func slotLine(s SlotState, at time.Time) string {
-	if !s.Busy {
-		return fmt.Sprintf("  slot %d: idle\n", s.Slot)
+func drainingLine(st FactoryState) string {
+	if st.DrainingSince == nil || st.DrainingSince.After(st.HeartbeatAt) {
+		return "The owner is stopping: it drains its running work and exits when that work finishes.\n"
 	}
-	parts := []string{fmt.Sprintf("  slot %d:", s.Slot)}
+	return fmt.Sprintf("The owner is stopping since %s (%s before the last observation): it drains its running work and exits when that work finishes.\n",
+		st.DrainingSince.UTC().Format(time.RFC3339), fmtDuration(st.HeartbeatAt.Sub(*st.DrainingSince)))
+}
+
+func slotLine(s SlotState, at time.Time) string {
+	line := "  " + s.Describe()
+	if !s.Busy {
+		return line + "\n"
+	}
+	if s.StageSince != nil && !s.StageSince.After(at) {
+		line += " for " + fmtDuration(at.Sub(*s.StageSince))
+	} else if s.StartedAt != nil && !s.StartedAt.After(at) {
+		line += " for " + fmtDuration(at.Sub(*s.StartedAt))
+	}
+	return line + "\n"
+}
+
+func (s SlotState) Describe() string {
+	if !s.Busy {
+		return fmt.Sprintf("slot %d: idle", s.Slot)
+	}
+	parts := []string{fmt.Sprintf("slot %d:", s.Slot)}
 	switch {
 	case s.IssueNumber > 0:
 		parts = append(parts, "issue #"+strconv.Itoa(s.IssueNumber))
@@ -204,12 +228,7 @@ func slotLine(s SlotState, at time.Time) string {
 	if stage := safeText(string(s.Stage)); stage != "" {
 		parts = append(parts, "stage "+stage)
 	}
-	if s.StageSince != nil && !s.StageSince.After(at) {
-		parts = append(parts, "for "+fmtDuration(at.Sub(*s.StageSince)))
-	} else if s.StartedAt != nil && !s.StartedAt.After(at) {
-		parts = append(parts, "for "+fmtDuration(at.Sub(*s.StartedAt)))
-	}
-	return strings.Join(parts, " ") + "\n"
+	return strings.Join(parts, " ")
 }
 
 func safeText(s string) string {
