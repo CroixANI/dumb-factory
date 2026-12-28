@@ -214,6 +214,13 @@ func TestReviewLoopWiringFollowsPauseMode(t *testing.T) {
 				}
 				return
 			}
+			if tc.waits {
+				fix, ok := coder.(reviewFixCoder)
+				if !ok || fix.edits == nil {
+					t.Fatalf("coder %T has no retained edit session", coder)
+				}
+				coder = fix.Coder
+			}
 			gr, ok := rev.(gatedReviewer)
 			if !ok || gr.gate != tc.gate || gr.provider != "codex" {
 				t.Errorf("reviewer = %#v, want gated codex reviewer", rev)

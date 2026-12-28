@@ -6,8 +6,15 @@
 
 A previous run of this archive was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any archive branch, commits and uncommitted edits. The list of changes above was refreshed from origin/main after the pause.
 
+{{ template "retry-git-state.md.tmpl" . }}
+{{ if eq .AheadOf "starting commit" -}}
+Local origin/main was unavailable during snapshot collection.
+
+{{ end -}}
 Before editing anything:
-- Inspect `git status`, `git branch --show-current` and `git log --oneline origin/main..HEAD`.
-- If the archive branch already exists, stay on it; do not recreate it from origin/main.
+- Stay on the verified archive branch. Do not recreate it from origin/main.
+{{ if gt .Ahead 0 -}}
+- If you need details about existing commits, inspect `git log --oneline origin/main..HEAD`.
+{{ end -}}
 - Continue from the existing changes. Never reset, stash, clean or discard them.
 - Archive only the changes listed above, rerun every required check and leave edits unstaged, then return the structured JSON response.

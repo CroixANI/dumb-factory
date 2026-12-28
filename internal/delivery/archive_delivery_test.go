@@ -320,6 +320,7 @@ func archiveLoop(gate *providerGate, coder runner.Coder, dir string, resume Arch
 		logger:   discardLogger(),
 		build:    func(changes []string) (string, error) { return "archive " + strings.Join(changes, ","), nil },
 		resume:   resume,
+		collect:  fakeImplementationSnapshot,
 	}
 }
 
@@ -381,16 +382,28 @@ func TestArchiveCoderLoopStopsAfterRecheck(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pc := runner.NewPauseCoordinator(runner.PauseOptions{Logger: discardLogger()})
 			gate := newProviderGate(pc, nil, false, "claude", discardLogger())
-			coder := &scriptedCoder{step: func(int, string, string) (*runner.CoderResult, error) {
+			dir := t.TempDir()
+			partial := filepath.Join(dir, "partial.md")
+			coder := &scriptedCoder{step: func(_ int, _, _ string) (*runner.CoderResult, error) {
+				if err := os.WriteFile(partial, []byte("retained edit"), 0o600); err != nil {
+					t.Fatal(err)
+				}
 				return nil, quotaErr(time.Now().Add(10 * time.Millisecond))
 			}}
-			loop := archiveLoop(gate, coder, t.TempDir(), func(context.Context) (ArchiveResumePlan, error) { return tc.plan, tc.err })
+			loop := archiveLoop(gate, coder, dir, func(context.Context) (ArchiveResumePlan, error) { return tc.plan, tc.err })
+			loop.collect = func(context.Context, string) (git.ImplementationSnapshot, error) {
+				t.Fatal("snapshot collected after milestone revalidation stopped the retry")
+				return git.ImplementationSnapshot{}, nil
+			}
 			res, err := loop.run(context.Background(), []string{"a"})
 			if tc.wantErr == nil && err != nil || tc.wantErr != nil && !errors.Is(err, tc.wantErr) || res.openPR != tc.wantPR {
 				t.Fatalf("run = %+v, %v; want PR %+v, err %v", res, err, tc.wantPR, tc.wantErr)
 			}
 			if coder.calls() != 1 {
 				t.Errorf("coder calls = %d, want 1", coder.calls())
+			}
+			if got := testcmd.Read(partial); got != "retained edit" {
+				t.Errorf("partial archive edit = %q", got)
 			}
 		})
 	}

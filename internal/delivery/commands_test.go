@@ -92,6 +92,8 @@ func runDeliveryCommand(c testcmd.Command) int {
 		return quotaAgent(c)
 	case "implementation-quota":
 		return runImplementationQuotaHarness(c)
+	case "retained-edit-quota":
+		return runRetainedEditQuotaHarness(c)
 	case "held-agent":
 		c.Input()
 		fmt.Print(c.Data[0])

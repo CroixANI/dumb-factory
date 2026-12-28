@@ -6,7 +6,12 @@
 
 A previous run of this review fix was interrupted because the coding harness reached its usage limit. The worktree was kept as it was, including any fix commits and uncommitted edits.
 
+{{ with .Snapshot -}}
+{{ template "retry-git-state.md.tmpl" . }}
+{{ end -}}
 Before editing anything:
+{{ if not .Snapshot -}}
 - Inspect `git status`, `git branch --show-current` and `git log --oneline {{.Head}}..HEAD`.
+{{ end -}}
 - Stay on the current branch and continue from the existing changes. Never reset, stash, clean or discard them.
 - Finish addressing the reviewer findings above, rerun every required check and leave edits unstaged, then return the structured JSON response.

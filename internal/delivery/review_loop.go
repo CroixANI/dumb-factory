@@ -506,12 +506,19 @@ func (l *reviewLoop) runFix(ctx context.Context, logger *slog.Logger, round, max
 		if outcome, ok := l.awaitResume(ctx, logger, round, maxRounds, l.coderProvider, roleFix, publishedSHA, err); !ok {
 			return nil, outcome, false
 		}
-		logger.Info("resuming interrupted review fix after provider quota pause", "provider", l.coderProvider, "attempt", attempt+1)
 		resumed = resumed || !errors.Is(err, errProviderPaused)
 		prompt = fixPrompt
 		if resumed {
-			prompt += reviewFixResume(publishedSHA)
+			note, err := l.reviewFixRetryPrompt(ctx, coder, publishedSHA)
+			if shutdown.IsStopped(err) {
+				return nil, reviewCanceled, false
+			}
+			if err != nil {
+				return nil, l.rejectWrite(ctx, logger, round, maxRounds, fixFailed, errors.Join(errPRWriteBlocked, err)), false
+			}
+			prompt += note
 		}
+		logger.Info("resuming interrupted review fix after provider quota pause", "provider", l.coderProvider, "attempt", attempt+1)
 	}
 	return resp, 0, true
 }

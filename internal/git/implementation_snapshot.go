@@ -31,6 +31,17 @@ type ImplementationSnapshot struct {
 }
 
 func (s *EditSession) ImplementationSnapshot(ctx context.Context, dir string) (ImplementationSnapshot, error) {
+	return s.retrySnapshot(ctx, dir, VerifiedCheckout{})
+}
+
+func (s *EditSession) ReviewFixSnapshot(ctx context.Context, dir, branch, publishedHead string) (ImplementationSnapshot, error) {
+	if branch == "" || !IsCommitID(publishedHead) {
+		return ImplementationSnapshot{}, errors.New("review fix lacks a verified branch or published head")
+	}
+	return s.retrySnapshot(ctx, dir, VerifiedCheckout{Branch: branch, HeadSHA: publishedHead})
+}
+
+func (s *EditSession) retrySnapshot(ctx context.Context, dir string, published VerifiedCheckout) (ImplementationSnapshot, error) {
 	m := s.manager
 	if err := m.lock(ctx); err != nil {
 		return ImplementationSnapshot{}, err
@@ -39,18 +50,23 @@ func (s *EditSession) ImplementationSnapshot(ctx context.Context, dir string) (I
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if s.dir == "" || dir != s.dir || checkEditDirWith(ctx, dir, s.private, implementationRead) != nil {
-		return ImplementationSnapshot{}, errors.New("retained implementation checkout registration changed")
+		return ImplementationSnapshot{}, errors.New("retained edit checkout registration changed")
 	}
 	root, err := NewChecker(implementationRead).VerifyRepository(ctx, dir, s.repo)
 	if err != nil || !samePath(root, dir) {
-		return ImplementationSnapshot{}, errors.New("retained implementation checkout identity changed")
+		return ImplementationSnapshot{}, errors.New("retained edit checkout identity changed")
 	}
 	if err := s.verifyBaseWith(ctx, implementationRead); err != nil {
 		return ImplementationSnapshot{}, err
 	}
 
 	snapshot := ImplementationSnapshot{Branch: s.checkout.Branch, StartSHA: s.BaseHead(), HeadSHA: s.BaseHead()}
-	if err := snapshot.countAhead(ctx, implementationRead, dir); err != nil {
+	if published.HeadSHA != "" {
+		if published.Branch != snapshot.Branch || !strings.EqualFold(published.HeadSHA, snapshot.HeadSHA) {
+			return ImplementationSnapshot{}, errors.New("retained review fix checkout differs from the verified published head")
+		}
+		snapshot.AheadOf = "published PR head"
+	} else if err := snapshot.countAhead(ctx, implementationRead, dir); err != nil {
 		return ImplementationSnapshot{}, err
 	}
 	raw, overflow, err := implementationStatus(ctx, dir)
@@ -70,7 +86,7 @@ func (s *ImplementationSnapshot) countAhead(ctx context.Context, run Runner, dir
 		return nil
 	}
 	if err != nil || !IsCommitID(base) {
-		return errors.New("could not resolve local origin/main for implementation retry")
+		return errors.New("could not resolve local origin/main for edit retry")
 	}
 	s.AheadOf = "local origin/main"
 	if base == s.HeadSHA {
@@ -79,7 +95,7 @@ func (s *ImplementationSnapshot) countAhead(ctx context.Context, run Runner, dir
 	raw, err := run(ctx, dir, "rev-list", "--count", base+".."+s.HeadSHA, "--")
 	count, parseErr := strconv.Atoi(raw)
 	if err != nil || parseErr != nil || count < 0 {
-		return errors.New("could not count commits ahead for implementation retry")
+		return errors.New("could not count commits ahead for edit retry")
 	}
 	s.Ahead = count
 	return nil
@@ -123,7 +139,7 @@ func implementationStatus(ctx context.Context, dir string) (string, bool, error)
 		if ctx.Err() != nil {
 			return "", false, ctx.Err()
 		}
-		return "", false, errors.New("could not read implementation worktree status")
+		return "", false, errors.New("could not read edit worktree status")
 	}
 	return output.buffer.String(), output.overflow, nil
 }
@@ -137,12 +153,12 @@ func (s *ImplementationSnapshot) readPaths(raw string, overflow bool) error {
 			break
 		}
 		if !terminated || len(entry) < 4 || entry[2] != ' ' {
-			return errors.New("invalid implementation worktree status")
+			return errors.New("invalid edit worktree status")
 		}
 		raw = rest
 		status, name := entry[:2], entry[3:]
 		if status != "??" && (status[0] != ' ' || !strings.ContainsRune("MDT", rune(status[1]))) {
-			return errors.New("implementation worktree status includes unexpected index changes")
+			return errors.New("edit worktree status includes unexpected index changes")
 		}
 		if protectedImplementationPath(name) {
 			s.ProtectedOmitted = true

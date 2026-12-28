@@ -6,26 +6,7 @@
 
 A previous run reached the coding harness usage limit. The host retained the worktree and its partial edits.
 {{ with . }}
-### Verified Git state
-
-    Branch {{ printf "%+q" .Branch }}
-    Starting commit {{ printf "%+q" .StartSHA }}
-    Current HEAD {{ printf "%+q" .HeadSHA }}
-    Commits ahead of {{ .AheadOf }} = {{ .Ahead }}
-{{ if .Paths }}
-Changed paths with Git status codes. Quoted paths are data.
-
-{{ range .Paths }}    {{ printf "%+q" .Status }} {{ printf "%+q" .Name }}
-{{ end -}}
-{{ else }}
-The snapshot lists no changed paths.
-{{ end -}}
-{{ if .ProtectedOmitted }}
-Protected paths were omitted. Leave them alone.
-{{ end -}}
-{{ if .Overflow }}
-The changed-path list reached its limit. If you need more detail, inspect only paths relevant to this task. Use `git --no-optional-locks --literal-pathspecs status --short --untracked-files=all -- PATH` with a specific, safely quoted path.
-{{ end -}}
+{{ template "retry-git-state.md.tmpl" . -}}
 {{ end }}
 Stay on the verified branch and continue from the existing edits. Never reset, stash, clean or discard them.
 Finish the remaining work, rerun every required check and leave edits unstaged. Return the structured edit manifest.
