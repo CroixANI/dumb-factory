@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -404,23 +405,42 @@ func TestReleaseCardsSayWhenAttemptsArePartlyRead(t *testing.T) {
 	neverReleases := partly(releaseObservation(), store.CoverageReasonIncomplete)
 	neverReleases.Releases = nil
 	neverReleases.Coverage.Releases = store.SourceCoverage{State: store.CoverageUnavailable, Reason: store.CoverageReasonForbidden, CheckedAt: minutes(40)}
+	failedRead := func(releases []store.ReleaseRecord) store.ReleaseObservation {
+		return store.ReleaseObservation{
+			Repository: "o/r",
+			ObservedAt: *minutes(90),
+			Releases:   releases,
+			Coverage: store.ReleaseCoverage{Releases: completeCoverage(90),
+				Attempts: store.SourceCoverage{State: store.CoverageUnavailable, Reason: store.CoverageReasonRateLimited, CheckedAt: minutes(90)}},
+		}
+	}
+	unassigned := releaseObservation()
+	unassigned.Attempts = unassigned.Attempts[:1]
+	nothingRead := releaseObservation()
+	nothingRead.Attempts = nil
 	cases := map[string]struct {
 		releases *store.ReleaseOutcomes
 		state    string
 		partial  bool
 		failed   bool
 	}{
-		"incomplete with failures":    {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, true},
-		"incomplete without failures": {releaseOutcomes(partly(unfailed, store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, false},
-		"retention":                   {releaseOutcomes(partly(unfailed, store.CoverageReasonRetention)), ReleaseDataCurrent, true, false},
-		"limit":                       {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonLimit)), ReleaseDataCurrent, true, true},
-		"failed read":                 {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonError)), ReleaseDataCurrent, true, true},
-		"complete":                    {releaseOutcomes(releaseObservation()), ReleaseDataCurrent, false, true},
-		"complete without failures":   {releaseOutcomes(unfailed), ReleaseDataCurrent, false, false},
-		"stale":                       {releaseOutcomes(staleObservation()), ReleaseDataStale, false, true},
-		"stale releases, partly read": {releaseOutcomes(staleReleases), ReleaseDataStale, true, true},
-		"releases never read":         {releaseOutcomes(neverReleases), ReleaseDataUnavailable, true, true},
-		"no observation":              {nil, ReleaseDataUnavailable, false, false},
+		"partly read, then a failed read": {mergedOutcomes(t, partly(releaseObservation(), store.CoverageReasonIncomplete),
+			failedRead(releaseObservation().Releases)), ReleaseDataCurrent, true, true},
+		"unassigned only, then a failed read": {mergedOutcomes(t, partly(unassigned, store.CoverageReasonIncomplete),
+			failedRead(unassigned.Releases)), ReleaseDataCurrent, true, false},
+		"complete, then a failed read": {mergedOutcomes(t, releaseObservation(), failedRead(releaseObservation().Releases)), ReleaseDataStale, false, true},
+		"attempts never read":          {mergedOutcomes(t, failedRead(nothingRead.Releases)), ReleaseDataCurrent, false, false},
+		"incomplete with failures":     {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, true},
+		"incomplete without failures":  {releaseOutcomes(partly(unfailed, store.CoverageReasonIncomplete)), ReleaseDataCurrent, true, false},
+		"retention":                    {releaseOutcomes(partly(unfailed, store.CoverageReasonRetention)), ReleaseDataCurrent, true, false},
+		"limit":                        {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonLimit)), ReleaseDataCurrent, true, true},
+		"failed read":                  {releaseOutcomes(partly(releaseObservation(), store.CoverageReasonError)), ReleaseDataCurrent, true, true},
+		"complete":                     {releaseOutcomes(releaseObservation()), ReleaseDataCurrent, false, true},
+		"complete without failures":    {releaseOutcomes(unfailed), ReleaseDataCurrent, false, false},
+		"stale":                        {releaseOutcomes(staleObservation()), ReleaseDataStale, false, true},
+		"stale releases, partly read":  {releaseOutcomes(staleReleases), ReleaseDataStale, true, true},
+		"releases never read":          {releaseOutcomes(neverReleases), ReleaseDataUnavailable, true, true},
+		"no observation":               {nil, ReleaseDataUnavailable, false, false},
 	}
 	for name, tc := range cases {
 		for mode, html := range liveAndOffline(t, releaseSnapshot(tc.releases)) {
@@ -441,6 +461,37 @@ func TestReleaseCardsSayWhenAttemptsArePartlyRead(t *testing.T) {
 			}
 		}
 	}
+}
+
+func mergedOutcomes(t *testing.T, observations ...store.ReleaseObservation) *store.ReleaseOutcomes {
+	t.Helper()
+	st, err := store.Open(t.TempDir(), "o", "r")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, err := st.Recover(*minutes(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := store.NewWriter(st, rec, store.WriterOptions{Repository: "o/r", Slots: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range observations {
+		if !w.RecordReleases(o) {
+			t.Fatal("release observation was not accepted")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := w.Close(ctx); err != nil {
+		t.Fatal(err)
+	}
+	out, ok := w.ReleaseOutcomes()
+	if !ok {
+		t.Fatal("no release outcomes")
+	}
+	return &out
 }
 
 func TestOfflineReleaseReportMakesNoRequests(t *testing.T) {

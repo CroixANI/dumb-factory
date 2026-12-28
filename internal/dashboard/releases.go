@@ -336,6 +336,15 @@ type releasesView struct {
 	AttemptsPartial bool
 }
 
+func attemptsPartlyRead(o *store.ReleaseOutcomes) bool {
+	att := o.Coverage.Attempts
+	if att.State == store.CoveragePartial {
+		return true
+	}
+	stored := o.Counts.Attempts > 0 || len(o.Unassigned) > 0
+	return att.State != store.CoverageComplete && att.CompleteAt == nil && stored
+}
+
 func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 	v := releasesView{
 		Distribution: newReleaseDistribution(o),
@@ -347,7 +356,7 @@ func newReleases(o *store.ReleaseOutcomes, limit int) releasesView {
 	v.Observed = panel.NewTime(o.ObservedAt)
 	v.LastComplete = newTimePtr(staleSince(o.Coverage))
 	v.Total = o.Counts.Versions
-	v.AttemptsPartial = o.Coverage.Attempts.State == store.CoveragePartial
+	v.AttemptsPartial = attemptsPartlyRead(o)
 	for _, r := range limited(o.Versions, limit) {
 		v.Versions = append(v.Versions, newReleaseVersion(r, o.Coverage))
 	}

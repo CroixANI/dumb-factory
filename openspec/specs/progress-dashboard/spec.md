@@ -107,7 +107,7 @@ Both dashboard modes and the status API SHALL show task and PR usage, confirmed 
 ### Requirement: Release outcomes and attempt details
 The status API and both dashboard modes SHALL present published and failed version counts separately from task outcomes, and distinguish in-progress and unresolved versions. The status API SHALL expose per-tag attempts with known status, timestamps and GitHub links. Recovered versions SHALL be a subset of published versions with a confirmed earlier failure.
 
-Both dashboard modes SHALL show one card per version that does not expand. A card SHALL show the tag, linked to its GitHub Release when the address is known, and the state chip, with `released` for a published version, and SHALL keep the recovered, prerelease and draft marks. It SHALL show the number of merged pull requests with the first five numbers in data order as plain text, the escalation reason of an escalated version or a statement that there is none, and the milestone, publication date and time from the first merge. It SHALL count attempts only when one failed, as a link to the latest run, and SHALL say when attempts are unknown. Unassigned attempts SHALL be one line with their number and a link to the latest run, only when there are any. While the attempts are read only partly, for any reason, one muted line above the cards SHALL say that publication attempts are incomplete and earlier failures may be missing, whether or not any card counts a failure.
+Both dashboard modes SHALL show one card per version that does not expand. A card SHALL show the tag, linked to its GitHub Release when the address is known, and the state chip, with `released` for a published version, and SHALL keep the recovered, prerelease and draft marks. It SHALL show the number of merged pull requests with the first five numbers in data order as plain text, the escalation reason of an escalated version or a statement that there is none, and the milestone, publication date and time from the first merge. It SHALL count attempts only when one failed, as a link to the latest run, and SHALL say when attempts are unknown. Unassigned attempts SHALL be one line with their number and a link to the latest run, only when there are any. While the attempts are read only partly, for any reason, or are stored but are not read now and were never read completely, one muted line above the cards SHALL say that publication attempts are incomplete and earlier failures may be missing, whether or not any card counts a failure.
 
 #### Scenario: Many pull requests
 - **WHEN** a version has 36 merged pull requests
@@ -120,6 +120,10 @@ Both dashboard modes SHALL show one card per version that does not expand. A car
 #### Scenario: Partly read attempts
 - **WHEN** some earlier publication attempts have not been read
 - **THEN** one line above the cards says that attempts are incomplete and earlier failures may be missing, and a complete read shows no such line
+
+#### Scenario: Failed read after a partial one
+- **WHEN** attempts were only ever read partly and the next read fails
+- **THEN** the line stays above the cards, while a failed read after a complete one shows the stale notice without it
 
 #### Scenario: Offline and incomplete coverage
 - **WHEN** GitHub access fails after a successful refresh
