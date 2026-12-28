@@ -175,4 +175,4 @@ These parts of the design look new but use data that exists.
 3. Extend the store input and its clone and compare functions. Update the exact JSON tests in `internal/store/dashboard_contract_test.go` and `internal/dashboard/status_contract_test.go`.
 4. Test a failed, partial and stale read of each source. None may produce a zero.
 5. Check on the page that `no data yet` disappears for a measured zero.
-6. Update [operations](../operations.md#dashboard) and remove the finished item from this page.
+6. Update [operations](../dashboard.md) and remove the finished item from this page.

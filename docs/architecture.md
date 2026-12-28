@@ -148,18 +148,7 @@ Configure both roles in the factory's `config.json`. Set `reviewer.provider` or 
 
 Omit `model` or `effort` to use the installed CLI's settings for that option. The factory forwards explicit values. Check that the selected CLI and account accept them in headless mode. T3 Code coder and reviewer selections apply to T3 sessions. Set the factory roles independently in `config.json`. See the [harness config spec](../openspec/specs/agent-harness-config/spec.md).
 
-#### Model and effort selection
-
-Use this guidance when you choose explicit settings. The entries are examples from the repository guides.
-
-| Use | Factory role | Example `provider` / `model` / `effort` | Selection guidance |
-|---|---|---|---|
-| Routine issue work | `coder` | `codex` / `gpt-5.4` / `medium` | Start with a setting that passes the repository checks on a representative small issue. [Codex configuration example](tool-setup.md#nested-coder-and-reviewer-configuration) |
-| Work across several components | `coder` | `claude` / `sonnet` / `high` | Try higher effort when the task needs more analysis. Check elapsed time and the resulting diff before using it for a full queue. [Claude configuration example](tool-setup.md#nested-coder-and-reviewer-configuration) |
-| Independent PR review | `reviewer` | `claude` / `sonnet` / `medium` | Test the reviewer on a PR with a known defect. Use the role's own settings and round budget. [Mixed-role configuration example](tool-setup.md#example-antigravity-coder-with-claude-reviewer) |
-| Antigravity in either role | `coder` or `reviewer` | `antigravity` / `gemini-4-neon` / `high` | Verify the role's headless result. For review, test with a representative diff and referenced specs. [Antigravity configuration examples](tool-setup.md#nested-coder-and-reviewer-configuration) |
-
-The coder settings also apply to review fixes, conflict repairs and archive runs. Check the effective settings in the startup log before dispatch. Compare task duration, reported usage, review rounds and manual interventions when you change settings. See [coder role support](../openspec/specs/multi-harness-coder/spec.md) and [reviewer role support](../openspec/specs/automated-pr-review/spec.md).
+The coder settings also apply to review fixes, conflict repairs and archive runs. Check the effective settings in the startup log before dispatch. When you change settings, compare task duration, reported usage, review rounds and manual interventions. See [coder role support](../openspec/specs/multi-harness-coder/spec.md) and [reviewer role support](../openspec/specs/automated-pr-review/spec.md).
 
 ### Coder Harness Adapters
 
@@ -203,7 +192,7 @@ The host accepts one validated `submit_review` after verified tool completion, `
 
 ### Streaming progress and usage metrics
 
-The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Headless Claude and Antigravity read a terminal result from their stream and can parse supported legacy JSON on non-stream runs. A Claude run can return several results when background work finishes after an answer and starts another turn. The last result decides if no result failed and no turn stayed unfinished. Token and turn counts are summed, while cost is already a running total. Results from outside the session, repeated results and gaps in their numbering fail the run. Claude also starts with messages from other sessions refused. Codex reads progress and usage from stdout and takes the structured result from its output file. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. The limit windows in Claude's `rate_limit_event` records go to the telemetry writer during the run. They are display only; quota detection reads the rejection in the same record separately. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
+The runner sends sanitized activity and any reported turns, tokens and cost to delivery. Headless Claude and Antigravity read a terminal result from their stream. Codex reads progress and usage from stdout and takes the structured result from its output file. A Claude run can return several results when background work finishes after an answer. The last result decides if no result failed and no turn stayed unfinished. Results from outside the session, repeated results and gaps in their numbering fail the run. The runner bounds stdout records and validates the final result independently of progress. Raw output stays in the transcript. Unknown metrics stay unset. The limit windows in Claude's `rate_limit_event` records go to the telemetry writer for display only. See the [telemetry spec](../openspec/specs/run-telemetry-store/spec.md) and [transcript reference](tool-setup.md#per-run-transcript-logs).
 
 ### Draft PR Review/Fix Loop
 
@@ -217,25 +206,15 @@ After a fix or repair push, the host allows bounded readback retries for a stale
 
 At the round limit or on a technical stop, delivery can leave an escalation comment and add `automation-stopped` to the eligible Draft. Both writes use fresh PR checks. A manual `needs-human-review` hold blocks automation. The open PR continues to claim its issue after the worker releases the slot. Shutdown cancels the loop without escalation. See [review loop code](../internal/delivery/review_loop.go).
 
-#### Resuming a fix after review comment readback
+#### Resuming review state
 
-Ordinary issue review records checkpoints outside the worktree. A covered request for changes can authorize a fix when fresh GitHub history proves the exact unedited review comment. The checkpoint saves the confirmed comment ID and starts the fix under a revision check. The result is a preserved local commit. See [review records](operations.md#review-records).
+Ordinary issue review records checkpoints outside the worktree (see [review records](operations.md#review-records)). Resume uses them only with fresh GitHub evidence:
 
-#### Publishing a stored review comment
-
-Resume can post an eligible stored verdict when the record proves its comment was never sent. It saves a pending intent before dispatch and requires an exact match on readback. A pending intent can be confirmed after restart with that evidence. An absent marker alone gives no authority to post. See [resume decision policy](../internal/delivery/resume_decision.go).
-
-#### Resuming review after a technical stop
-
-Resume proves the technical hold from the recorded escalation, comment and label history. When the record is missing, a supported legacy fix failure can use the exact legacy comments and label history. A corrupt or lapsed record stops that path. A changed head, human hold, incomplete history or exhausted budget also stops continuation. The decision uses the lower of the recorded and configured round budgets. See [handoff proof](../internal/delivery/handoff_proof.go) and the [PR review resume spec](../openspec/specs/pr-review-resume/spec.md).
-
-#### Completing a record-backed technical handoff
-
-For an eligible handoff, the owner can publish a fresh approval after a confirmed preserved fix. The owner proves which automatic hold it can remove. It confirms the removal event before the Ready call and confirms the Ready transition on the same head before retiring the record. A supported unheld promotion follows its own provenance check and Ready journal. Human intervention or a missing event requires manual handling. GitHub reads and writes are separate calls. See [review record timing and promotion rules](operations.md#review-records).
-
-#### Publishing a preserved fix
-
-The host verifies that the local branch and preservation ref name the recorded fix, that the fix descends from the reviewed head, and that origin still reports the expected old head. It rechecks admission and saves the pending push intent before sending the pinned update. The Git adapter guards the old and new object IDs. Exact reads from origin and GitHub can confirm a pending push after restart. The host sends a pending push at most once. See [preserved push adapter](../internal/git/preserved_push.go).
+- A covered request for changes can start a fix when the exact unedited review comment is proven. The result is a preserved local commit.
+- A stored verdict is posted only when the record proves its comment was never sent. The factory saves a pending intent first and settles it by an exact readback.
+- After a technical stop, resume proves the hold from the recorded escalation, comment and label history. A changed head, human hold, incomplete history, corrupt or lapsed record, or exhausted budget stops it. The lower of the recorded and configured round budgets applies. See the [PR review resume spec](../openspec/specs/pr-review-resume/spec.md).
+- An eligible handoff can end with a fresh approval after a confirmed preserved fix. The owner confirms the removal of the automatic hold before Ready, and the Ready transition on the same head before it retires the record. Human intervention or a missing event needs manual handling.
+- A preserved fix is pushed only when the local branch and preservation ref name the recorded fix, it descends from the reviewed head and origin reports the expected old head. The host sends the pinned update at most once, and exact reads can confirm a pending push after a restart. See the [preserved push adapter](../internal/git/preserved_push.go).
 
 #### Continuing an admitted PR through Ready
 
@@ -320,13 +299,13 @@ The factory closes the Milestone. This repository's GitHub Actions workflow hand
 
 The factory allocates a process runtime directory under `os.UserCacheDir()`, with a temporary-directory fallback. It creates `worktrees/issue-<N>` for issue work and named worktrees for archive, conflict and resume operations. These checkouts share Git metadata with the original clone. Factory work stays out of the primary working tree. See [runtime paths and cleanup](operations.md#runtime-directory-and-worktrees).
 
-With [host-managed commits](tool-setup.md#host-managed-commits), delivery supplies a callback for Git operations. The runner validates the result before invoking the callback. The manager checks the registered checkout, branch, pinned head and exact file set under its mutex. Dirty edit worktrees survive cleanup.
+With [host-managed commits](tool-setup.md#host-managed-commits), delivery supplies a callback for Git operations. The runner validates the result before it invokes the callback. The manager checks the registered checkout, branch, pinned head and exact file set under its mutex. Dirty edit worktrees survive cleanup.
 
-The worktree manager serializes host fetches with worktree and branch changes. It verifies that the fetched main commit and `origin/main` agree. Conflict gates and archive tree reads use that exact commit after the mutex is released. These checks require a successful refresh. Detached worktree preparation alone can fall back to local `HEAD` after a fetch failure when no usable `origin/main` exists. External Git processes and harness commands run outside the manager mutex. See [refresh tests](../internal/git/refresh_test.go).
+The worktree manager serializes host fetches with worktree and branch changes. It verifies that the fetched main commit and `origin/main` agree. Conflict gates and archive tree reads use that exact commit after the mutex is released. Detached worktree preparation alone can fall back to local `HEAD` after a fetch failure when no usable `origin/main` exists. External Git processes and harness commands run outside the mutex.
 
-For a [verified resume checkout](../internal/git/branch_worktree.go), the manager requires origin's PR branch at the expected SHA. It verifies the registered worktree and its private lock before a fast-forward. It refuses to reset divergent local work or take an already reserved branch. During [worktree release](../internal/git/branch_worktree_release.go), the manager checks [registration ownership](../internal/git/branch_worktree_ownership.go) before removal and can [preserve unpublished commits](../internal/git/branch_worktree_preserve.go) under `refs/dumb-factory/preserved/`. Dirty or uncertain checkouts can survive shutdown. An unproven registration requires manual investigation. See [branch worktree tests](../internal/git/branch_worktree_test.go).
+For a [verified resume checkout](../internal/git/branch_worktree.go), the manager requires origin's PR branch at the expected SHA. It verifies the registered worktree and its private lock before a fast-forward, and refuses to reset divergent local work or take a reserved branch. When it releases a worktree, it checks registration ownership and can preserve unpublished commits under `refs/dumb-factory/preserved/`. Dirty or uncertain checkouts can survive shutdown, and an unproven registration needs manual investigation.
 
-Before removing a retained checkout with proven ownership, stop every writer in it. Inspect the worktree registration and its private Git directory. Save and verify its HEAD and every otherwise unreachable worktree HEAD reflog commit under local refs. Use both object IDs in each `logs/HEAD` entry. If the checkout directory is missing, also read the registered HEAD with `git worktree list --porcelain`. After you verify the saved work and the registration, use `git worktree unlock <path>` and then `git worktree remove <path>`. See [verified worktree recovery design](../openspec/changes/archive/2026-12-21-resume-pr-review/tasks.md#2-targeted-continuation).
+To remove a retained checkout with proven ownership, stop every writer in it, inspect its registration, save and verify its HEAD and any unreachable HEAD reflog commits under local refs, then run `git worktree unlock <path>` and `git worktree remove <path>`.
 
 A hard kill can leave runtime files and Git registrations behind. Check that the factory stopped and inspect any retained checkout before deleting old runtime data. Startup pruning in continuous and `--once` modes removes stale Git metadata. Locked checkouts and runtime files can remain. See [runtime workspace spec](../openspec/specs/runtime-workspace/spec.md).
 
@@ -399,20 +378,7 @@ flowchart TD
 
 The root injects worker callbacks, idle steps and quota policy into the scheduler. Delivery and release return their own outcomes. Root wiring maps them to scheduler results. Delivery receives a telemetry recorder and a review record handle from the owner. The root starts the writer and dashboard. For `dumb-factory hub`, the root starts the fleet reader instead and passes each snapshot to every configured output through one [small interface](../hub_cli.go). The [end-to-end test](../hub_e2e_test.go) covers two factories and one hub through a crash, a stop and a hub restart. See [delivery wiring](../delivery_wiring.go), [release wiring](../release_wiring.go) and [runner dependency tests](../internal/runner/boundary_test.go).
 
-The following tests check direct production imports across all platforms. They skip `_test.go` files and allow transitive dependencies. For example, the dashboard can read store snapshots even though store uses runner types.
-
-| Package and test | Boundary |
-|---|---|
-| [`scheduling`](../internal/scheduling/boundary_test.go) | Keep selection pure. The test rejects all internal packages, `log` and its subpackages (including `log/slog` and `log/syslog`), and common I/O entry points for files, processes, networking and system calls. |
-| [`store`](../internal/store/boundary_test.go) | Persist state independently of factory, delivery, release and dashboard. Use runner for submission types and atomicfile for durable writes. |
-| [`dashboard`](../internal/dashboard/boundary_test.go) | Render store snapshots and serve HTTP locally. Keep task orchestration, agent execution, MCP result handling, subprocess launches and GitHub access outside the dashboard. The rule also excludes `internal/git` and all its subpackages because they can launch Git commands. |
-| [`fleet`](../internal/fleet/boundary_test.go) | Read stored state into a model that is independent of any output. Keep HTTP, HTML, the dashboard, orchestration, Git, GitHub and subprocess launches out. |
-| [`hub`](../internal/hub/boundary_test.go) | Render fleet snapshots and pass on finished dashboards. Keep the dashboard package, orchestration, Git, GitHub and subprocess launches out. |
-| [`panel`](../internal/panel/boundary_test.go) | Hold shared page parts without knowing the pages that use them. |
-| [`factory`](../internal/factory/boundary_test.go) | Use GitHub for discovery and scheduling for selection. Invoke delivery and release through callbacks. |
-| [`limits`](../internal/limits/boundary_test.go) | Read limits through provider programs started by hostcmd and pass them to the store. Keep scheduling, delivery, Git, GitHub and the dashboard out, so a reading cannot affect work. |
-| [`config`](../internal/config/boundary_test.go) | Read settings and publish them through atomicfile. Leave orchestration, Git, GitHub, agent protocols and subprocess launches to callers. |
-| [`shutdown`](../internal/shutdown/boundary_test.go) | Keep the controller free of internal packages, logging and I/O, so every layer can ask it for admission. |
+Boundary tests (`internal/<package>/boundary_test.go`) check direct production imports on all platforms. They skip `_test.go` files and allow transitive dependencies. They keep `scheduling` and `shutdown` free of internal packages and I/O, `store`, `config`, `fleet`, `hub`, `panel` and `dashboard` free of orchestration, Git, GitHub and subprocess launches, `factory` limited to GitHub and `scheduling` with delivery and release behind callbacks, and `limits` away from scheduling, delivery, Git, GitHub and the dashboard, so a reading cannot affect work.
 
 ## What `dumb-factory` Requires
 
@@ -442,9 +408,9 @@ One writer per owned repository receives bounded updates from delivery and relea
 
 The writer also keeps the last provider limit reading in `limits.json`. An older reading never replaces a newer one, unless the stored time is later than the current time because the clock was corrected. New readings wait outside the update queue, one per provider, so a burst cannot displace run updates and causes one write. See [limit decoding](../internal/runner/limits.go) and [limit storage](../internal/store/limit_readings.go).
 
-In continuous mode the root also starts the limit collector. One goroutine plans the reads and starts one goroutine per running read, so a slow provider delays neither another provider nor the scheduler. It skips a provider with a recent reading, stops a read after 30 seconds and doubles the interval of a failing provider up to two hours. A read that used the model stops the reads of that provider until a restart. After every pass the writer publishes a new snapshot, which ages old readings on an idle page. An adapter gets a program and returns validated entries or a reason code, never provider text. The Claude adapter runs `/usage` in headless mode with its input closed and accepts the report only after a successful result with zero turns and zero cost. The Codex adapter asks `codex app-server` for the rate limits without a thread or turn. The Antigravity adapter runs `agy usage --json` without a session, only when the operator lists it, and reads standard error only to recognize a signed-out run. A new provider needs one file with its adapter and one line in the `adapters` map. `hostcmd.Converse` runs the program in its own process group, or a job object on Windows, and stops all of it when the conversation ends. A descendant that leaves the process group on Linux or macOS is not stopped, but the conversation waits for its standard error no longer than a short grace period. See [collector](../internal/limits/collector.go), [adapter contract](../internal/limits/adapter.go), [Claude adapter](../internal/limits/claude.go), [Codex adapter](../internal/limits/codex.go) and [Antigravity adapter](../internal/limits/antigravity.go).
+In continuous mode the root also starts the limit collector. One goroutine plans the reads and starts one goroutine per running read, so a slow provider delays neither another provider nor the scheduler. It skips a provider with a recent reading, stops a read after 30 seconds and doubles the interval of a failing provider up to two hours. An adapter gets a program and returns validated entries or a reason code, never provider text. `hostcmd.Converse` runs the program in its own process group (a job object on Windows) and stops all of it when the conversation ends. See [Provider limit reads](tool-setup.md#provider-limit-reads) and the [collector](../internal/limits/collector.go) and [adapter contract](../internal/limits/adapter.go).
 
-On a restart, the store marks unfinished runs interrupted. Historical telemetry supplies status and metrics. Review continuations use their own durable records and require explicit admission. Use [run history and recovery](operations.md#run-history-and-recovery) for file locations and [dashboard operations](operations.md#dashboard) for server settings.
+On a restart, the store marks unfinished runs interrupted. Historical telemetry supplies status and metrics. Review continuations use their own durable records and require explicit admission. Use [run history and recovery](operations.md#run-history-and-recovery) for file locations and [dashboard operations](dashboard.md) for server settings.
 
 ## Planned Extension Points (v2)
 
