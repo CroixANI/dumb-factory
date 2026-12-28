@@ -39,7 +39,6 @@ type todayView struct {
 
 type nowView struct {
 	Attention *attentionView
-	FreeSlots string
 	Limits    []limitRowView
 	Today     todayView
 }
@@ -61,9 +60,8 @@ func newNow(snap *store.Snapshot, cards []slotView, entries []providerEntry, liv
 	labels := panel.NewGroupLabels(limits)
 	addSlotWaits(cards, entries, labels, snap.GeneratedAt, live)
 	now := nowView{
-		FreeSlots: freeSlots(cards),
-		Limits:    newLimitRows(limits, entries, snap.GeneratedAt, live),
-		Today:     newToday(snap.Aggregates.ByDay, snap.GeneratedAt),
+		Limits: newLimitRows(limits, entries, snap.GeneratedAt, live),
+		Today:  newToday(snap.Aggregates.ByDay, snap.GeneratedAt),
 	}
 	now.Attention = newAttention(cards, now.Limits)
 	return now
@@ -90,16 +88,6 @@ func addSlotWaits(cards []slotView, entries []providerEntry, labels panel.GroupL
 			cards[i].Wait = waits[cards[i].Slot]
 		}
 	}
-}
-
-func freeSlots(cards []slotView) string {
-	var free []int
-	for _, c := range cards {
-		if c.State == slotFree {
-			free = append(free, c.Slot)
-		}
-	}
-	return slotList(free)
 }
 
 func newAttention(cards []slotView, rows []limitRowView) *attentionView {

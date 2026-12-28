@@ -8,7 +8,7 @@
   --line:#2E3238;--line-soft:#23262B;--line-faint:#1E2126;--line-strong:#5A606A;
   --text:#E8E9EB;--text-2:#C9CDD3;--muted:#9BA1AA;
   --info:#8FB0FF;--info-strong:#C3D3FF;--ok:#5FD39A;--warn:#F5B84A;--warn-text:#F5C96A;--bad:#FF8A80;
-  --warn-bg:#1C1710;--warn-line:#6B5A2A;--demo-bg:#101114;--demo-line:#3A3F47;
+  --band:#15171B;--tile:#1D2025;--gutter:#050607;--warn-bg:#1C1710;--warn-line:#6B5A2A;--demo-bg:#101114;--demo-line:#3A3F47;
   color-scheme:dark;
 }
 [data-theme="light"]{
@@ -16,7 +16,7 @@
   --line:#D4D6DA;--line-soft:#E4E5E8;--line-faint:#E4E5E8;--line-strong:#8A9099;
   --text:#16181C;--text-2:#4A4F57;--muted:#5F6670;
   --info:#2F5BD3;--info-strong:#1E3FA0;--ok:#1E7F4E;--warn:#A35F00;--warn-text:#8A4F00;--bad:#C4352B;
-  --warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;
+  --band:#FFFFFF;--tile:#F1F1EE;--gutter:#E6E6E2;--warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;
   color-scheme:light;
 }
 @media (prefers-color-scheme:light){:root:not([data-theme="dark"]){
@@ -24,7 +24,7 @@
   --line:#D4D6DA;--line-soft:#E4E5E8;--line-faint:#E4E5E8;--line-strong:#8A9099;
   --text:#16181C;--text-2:#4A4F57;--muted:#5F6670;
   --info:#2F5BD3;--info-strong:#1E3FA0;--ok:#1E7F4E;--warn:#A35F00;--warn-text:#8A4F00;--bad:#C4352B;
-  --warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;color-scheme:light}}
+  --band:#FFFFFF;--tile:#F1F1EE;--gutter:#E6E6E2;--warn-bg:#FFF6E5;--warn-line:#D9A441;--demo-bg:#F2F2F0;--demo-line:#B8BCC2;color-scheme:light}}
 :root{
   --font-sans:system-ui,-apple-system,"Segoe UI",sans-serif;
   --font-mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
@@ -217,6 +217,13 @@
 .limit-name,.limit-strong{font-weight:600}
 .limit-strong{color:var(--warn-text)}
 .limit-note{margin:0;font-size:12px;color:var(--muted)}
+@media (min-width:701px){
+.limit{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:subgrid;grid-row:span 4}
+.limit-head{grid-row:1;align-content:flex-start}
+.limit-bar{grid-row:2}
+.limit>.limit-note{grid-row:3}
+.limit-foot{grid-row:4}
+}
 @media (max-width:700px){
 .limits{display:flex;flex-direction:column;border:0;border-top:1px solid var(--line)}
 .limit{padding:var(--s-3) 0;border-right:0;border-bottom:1px solid var(--line-faint)}
@@ -266,6 +273,7 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 .container{padding-left:max(var(--s-3),env(safe-area-inset-left));padding-right:max(var(--s-3),env(safe-area-inset-right));padding-bottom:calc(56px + var(--s-6) + env(safe-area-inset-bottom))}
 .fp-header{flex-wrap:nowrap;align-items:center;gap:var(--s-3);padding-bottom:var(--s-3)}
 .fp-header>div:first-child{flex:1 1 0}
+#hub-link{display:inline-block;padding:10px 0;margin:-10px 0;font:500 12px var(--font-sans);letter-spacing:0;text-transform:none;white-space:nowrap}
 .fp-header h1{margin:0;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .header-meta{flex:none;flex-wrap:nowrap;gap:var(--s-2)}
 .header-meta>.meta{display:none}
@@ -278,24 +286,27 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 .section-glyph{display:block;font-size:16px;line-height:1}
 }
 
-[data-page="now"]{gap:var(--s-6)}
+[data-page="now"]{gap:var(--s-3)}
+[data-page="now"]>section{border:1px solid var(--line);background:var(--band);padding:var(--s-6) 20px}
+[data-page="now"]>:is(#waiting,#limits){background:var(--bg)}
 [data-page="now"] h3{margin:0;font:500 var(--fs-label) var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
 .block-head{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-3);align-items:baseline;margin:0 0 var(--s-3)}
 .block-link{margin-left:auto;font-size:var(--fs-data)}
 .ticker{font-variant-numeric:tabular-nums}
 .ticker:not(:empty)::before{content:" · "}
-#attention{border:1px solid var(--warn);background:var(--warn-bg);padding:var(--s-3) var(--s-4)}
+#attention{border:1px solid var(--warn);background:var(--warn-bg);padding:14px 20px}
 #attention h3{color:var(--warn-text)}
 #attention ul{list-style:none;margin:var(--s-2) 0 0;padding:0;display:flex;flex-direction:column;gap:var(--s-2);font-size:var(--fs-data)}
 #attention li{overflow-wrap:anywhere}
 #attention li>a{font-weight:600}
 .attention-time,.slot-wait{color:var(--warn-text)}
 .slots-busy{font:600 var(--fs-h2) var(--font-mono);font-variant-numeric:tabular-nums}
-.slots-free,.row-task,.row-elapsed,.row-pr{display:none}
+.row-task,.row-elapsed,.row-pr,.limit-short{display:none}
 .slot-title{overflow-wrap:anywhere}
 .slot-wait{margin:0;font-size:var(--fs-data);overflow-wrap:anywhere}
 #waiting>.muted{margin:0 0 var(--s-3)}
 .limit-paused{background:var(--warn-bg)}
+.limit-foot{display:flex;flex-direction:column;gap:var(--s-2)}
 .limit-status,.limit-next{margin:0;font-size:12px;color:var(--muted)}
 .limit-status{display:flex;flex-wrap:wrap;gap:var(--s-1) var(--s-2);align-items:center}
 .limit-reason{color:var(--text-2)}
@@ -306,28 +317,42 @@ details>.detail{padding:0 var(--s-3) var(--s-3)}
 #today-tokens .stat-value:not(.nodata){word-spacing:-.3em}
 .today-output{color:var(--text-2)}
 .stat-unit{word-spacing:normal;font:12px var(--font-mono);color:var(--muted)}
+[data-page="now"] .slot{border:0;background:var(--tile)}
+[data-page="now"] .slot.is-waiting{background:var(--warn-bg)}
+[data-page="now"] .slot.waiting-pr{background:var(--tile)}
+[data-page="now"] .slot.is-free{border:1px dashed var(--line-soft);background:transparent;color:var(--muted)}
+[data-page="now"] .slot-msg{border-top:0;padding-top:0}
+[data-page="now"] .limits{gap:var(--s-3);border:0}
+[data-page="now"] .limit{border:0}
+[data-page="now"] .limit:not(.limit-paused){background:var(--tile)}
+[data-page="now"] .stats{gap:var(--s-4);border:0}
+[data-page="now"] .stat{border:0;padding:0}
 @media (max-width:700px){
-[data-page="now"]{gap:20px}
+[data-page="now"]{gap:var(--s-3);margin:calc(-1 * var(--s-6)) calc(-1 * max(var(--s-3),env(safe-area-inset-right))) 0 calc(-1 * max(var(--s-3),env(safe-area-inset-left)));padding:var(--s-3) max(var(--s-3),env(safe-area-inset-right)) var(--s-3) max(var(--s-3),env(safe-area-inset-left));background:var(--gutter)}
+[data-page="now"]>section{padding:var(--s-4) 14px}
 [data-page="now"] .block-head{margin-bottom:var(--s-2)}
-#attention{padding:var(--s-3)}
+#attention{padding:14px}
 #attention li>a{padding:12px 12px 12px 0;margin-right:-12px}
 .block-link{padding:14px 0;margin-top:-14px;margin-bottom:-14px}
-[data-page="now"] .slots{display:flex;flex-direction:column;gap:0;border-top:1px solid var(--line)}
-[data-page="now"] .slot{gap:6px;padding:var(--s-3) 0;border:0;border-bottom:1px solid var(--line-faint);background:transparent}
-[data-page="now"] :is(.slot.is-free,.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}
-[data-page="now"] .slot-head{gap:var(--s-3)}
-[data-page="now"] .slot-head>.label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+[data-page="now"] .slots{display:flex;flex-direction:column;gap:var(--s-2)}
+[data-page="now"] .slot{gap:6px;padding:var(--s-3)}
+[data-page="now"] :is(.slot>dl,.slot>.task-link-row,.slot>.slot-msg,.slot>.rail-scroll,.slot>.rail-ci,.slot-title>.mono:first-child){display:none}
+[data-page="now"] .slot-head{flex-wrap:wrap;gap:var(--s-1)}
+[data-page="now"] .slot:not(.is-free)>.slot-head>.label{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 [data-page="now"] .slot-head>.chip{margin-left:auto}
+[data-page="now"] .slot-free{margin:0;font-size:var(--fs-data)}
 .row-task{display:inline;min-width:0;font-weight:600;overflow-wrap:anywhere}
-a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
+a.row-task{padding:14px 12px 14px 0;margin:-14px 0}
 [data-page="now"] .slot-title{display:flex;justify-content:space-between;gap:var(--s-3);align-items:baseline}
 .row-elapsed{display:inline;margin-left:auto;white-space:nowrap;font-size:var(--fs-data);color:var(--text-2)}
-.row-pr{display:block;margin:0;font-size:var(--fs-data);overflow-wrap:anywhere}
-.row-pr>a{display:inline-block;padding:12px 20px 12px 0;margin:-12px 0}
-.slots-free{display:block;margin:0;padding:var(--s-3) 0;border-bottom:1px solid var(--line-faint);font-size:var(--fs-data);color:var(--muted)}
-.limit-paused{padding:var(--s-3)}
+.row-pr{display:inline;min-width:0;font-size:var(--fs-data);overflow-wrap:anywhere}
+.row-pr>a{display:inline-flex;gap:var(--s-1);align-items:center;min-height:var(--target);margin:-12px 0}
+[data-page="now"] .limits{gap:var(--s-2)}
+[data-page="now"] .limit{padding:var(--s-3)}
+[data-page="now"] .limit>:is(.limit-note,.limit-foot){display:none}
+.limit-short{display:block;margin:0;font-size:12px;color:var(--muted)}
+.limit-short-ahead{color:var(--warn-text)}
 [data-page="now"] .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
-[data-page="now"] .stat{padding:var(--s-3)}
 [data-page="now"] .stat-value{font-size:var(--fs-h2)}
 [data-page="now"] .stat-value.unknown,[data-page="now"] .stat-value.nodata{font-size:16px}
 }
@@ -405,7 +430,7 @@ a.row-task{padding:14px 20px 14px 0;margin:-14px 0}
 [data-page="usage"] .stat-value{overflow-wrap:break-word}
 }
 @media (max-width:340px){
-.fp-header>div:first-child>.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,#history-list .history-provider,#history-list .history-started,#usage>.cov{display:none}
+.fp-header>div:first-child>span.label,#waiting>.muted,.limit:not(.limit-paused) .limit-status>.cov,.today-outcomes>[data-count="0"],.distribution-head>.stat-sub,#history-list .history-provider,#history-list .history-started,#usage>.cov{display:none}
 }
 </style>
 <style>
@@ -525,9 +550,8 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <div class="block-head"><h3 id="active-title">Active slots</h3><span><strong class="slots-busy">1 / 3</strong> <span class="cov">busy</span></span></div>
 <div class="slots">
 <article class="slot is-waiting" data-slot="1" data-state="waiting" data-cycle="cycle-7">
-<div class="slot-head" data-key="slot-head:1:cycle-7"><span class="label">Slot 1</span><a class="mono row-task" href="#task=cycle-7" data-task-link="row:slot:1:cycle-7">#7</a><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>
+<div class="slot-head" data-key="slot-head:1:cycle-7"><span class="label">Slot 1</span><a class="mono row-task" href="#task=cycle-7" data-task-link="row:slot:1:cycle-7">#7</a><span class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="https://github.com/o/r/pull/42">PR #42 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>
 <div class="slot-title" data-key="slot-title:1:cycle-7"><a class="mono" href="https://github.com/o/r/issues/7">#7</a> <span class="text-2">Build projections</span><span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">1h0m0s</span></span></div>
-<p class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="https://github.com/o/r/pull/42">PR #42</a></p>
 <p class="slot-wait">Waiting for codex · Quota exhausted · resumes <time datetime="2026-12-18T10:55:00Z" title="2026-12-18 10:55:00 UTC" data-clock="2026-12-18T10:00:00Z">10:55 UTC</time><span class="ticker" data-deadline="2026-12-18T10:55:00Z"></span></p>
 <dl><dt>Workflow</dt><dd>issue</dd><dt>Worker</dt><dd class="mono">codex / gpt-5</dd><dt>Started</dt><dd><time datetime="2026-12-18T09:00:00Z">2026-12-18 09:00:00 UTC</time></dd><dt>Elapsed</dt><dd class="mono" data-since="2026-12-18T09:00:00Z">1h0m0s</dd><dt>PR</dt><dd data-key="slot-pr:1:cycle-7"><a href="https://github.com/o/r/pull/42">https://github.com/o/r/pull/42</a></dd><dt>Branch</dt><dd><code>work/issue-7</code></dd><dt>Log file</dt><dd><code>/logs/review.log</code></dd></dl>
 <p class="task-link-row" data-key="slot-page:1:cycle-7"><a class="task-link" href="#task=cycle-7" data-task-link="slot:1:cycle-7">Task page</a></p>
@@ -543,16 +567,14 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <p class="muted slot-free">Free. Picks up the next labeled issue.</p>
 </article>
 </div>
-<p class="slots-free"><span aria-hidden="true">○</span> Slots 2, 3 free</p>
 </section>
 </div></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;section id=&quot;active&quot; aria-labelledby=&quot;active-title&quot;&gt;
 &lt;div class=&quot;block-head&quot;&gt;&lt;h3 id=&quot;active-title&quot;&gt;Active slots&lt;/h3&gt;&lt;span&gt;&lt;strong class=&quot;slots-busy&quot;&gt;1 / 3&lt;/strong&gt; &lt;span class=&quot;cov&quot;&gt;busy&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;slots&quot;&gt;
 &lt;article class=&quot;slot is-waiting&quot; data-slot=&quot;1&quot; data-state=&quot;waiting&quot; data-cycle=&quot;cycle-7&quot;&gt;
-&lt;div class=&quot;slot-head&quot; data-key=&quot;slot-head:1:cycle-7&quot;&gt;&lt;span class=&quot;label&quot;&gt;Slot 1&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-7&quot; data-task-link=&quot;row:slot:1:cycle-7&quot;&gt;#7&lt;/a&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;slot-head&quot; data-key=&quot;slot-head:1:cycle-7&quot;&gt;&lt;span class=&quot;label&quot;&gt;Slot 1&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-7&quot; data-task-link=&quot;row:slot:1:cycle-7&quot;&gt;#7&lt;/a&gt;&lt;span class=&quot;row-pr&quot; data-key=&quot;slot-pr-row:1:cycle-7&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/42&quot;&gt;PR #42 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;slot-title&quot; data-key=&quot;slot-title:1:cycle-7&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/issues/7&quot;&gt;#7&lt;/a&gt; &lt;span class=&quot;text-2&quot;&gt;Build projections&lt;/span&gt;&lt;span class=&quot;mono row-elapsed&quot;&gt;&lt;span class=&quot;sr-only&quot;&gt;Elapsed &lt;/span&gt;&lt;span data-since=&quot;2026-12-18T09:00:00Z&quot;&gt;1h0m0s&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
-&lt;p class=&quot;row-pr&quot; data-key=&quot;slot-pr-row:1:cycle-7&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/42&quot;&gt;PR #42&lt;/a&gt;&lt;/p&gt;
 &lt;p class=&quot;slot-wait&quot;&gt;Waiting for codex · Quota exhausted · resumes &lt;time datetime=&quot;2026-12-18T10:55:00Z&quot; title=&quot;2026-12-18 10:55:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;10:55 UTC&lt;/time&gt;&lt;span class=&quot;ticker&quot; data-deadline=&quot;2026-12-18T10:55:00Z&quot;&gt;&lt;/span&gt;&lt;/p&gt;
 &lt;dl&gt;&lt;dt&gt;Workflow&lt;/dt&gt;&lt;dd&gt;issue&lt;/dd&gt;&lt;dt&gt;Worker&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;codex / gpt-5&lt;/dd&gt;&lt;dt&gt;Started&lt;/dt&gt;&lt;dd&gt;&lt;time datetime=&quot;2026-12-18T09:00:00Z&quot;&gt;2026-12-18 09:00:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Elapsed&lt;/dt&gt;&lt;dd class=&quot;mono&quot; data-since=&quot;2026-12-18T09:00:00Z&quot;&gt;1h0m0s&lt;/dd&gt;&lt;dt&gt;PR&lt;/dt&gt;&lt;dd data-key=&quot;slot-pr:1:cycle-7&quot;&gt;&lt;a href=&quot;https://github.com/o/r/pull/42&quot;&gt;https://github.com/o/r/pull/42&lt;/a&gt;&lt;/dd&gt;&lt;dt&gt;Branch&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;work/issue-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Log file&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;/logs/review.log&lt;/code&gt;&lt;/dd&gt;&lt;/dl&gt;
 &lt;p class=&quot;task-link-row&quot; data-key=&quot;slot-page:1:cycle-7&quot;&gt;&lt;a class=&quot;task-link&quot; href=&quot;#task=cycle-7&quot; data-task-link=&quot;slot:1:cycle-7&quot;&gt;Task page&lt;/a&gt;&lt;/p&gt;
@@ -568,16 +590,14 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;p class=&quot;muted slot-free&quot;&gt;Free. Picks up the next labeled issue.&lt;/p&gt;
 &lt;/article&gt;
 &lt;/div&gt;
-&lt;p class=&quot;slots-free&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;○&lt;/span&gt; Slots 2, 3 free&lt;/p&gt;
-&lt;/section&gt;</code></pre></details></section><section id="c20" class="ex"><div><h2>Slot rows on a phone</h2><p class="muted">The same markup at 390 px: each busy slot is one row with the task link, status, title, elapsed time, the pull request link and, when waiting, the reason. Cards of free slots are hidden and one line names them.</p></div>
-<div class="preview"><iframe class="phone" data-phone="phone-slots" title="Active slots at 390 pixels" width="390" height="320"></iframe><template id="phone-slots"><div class="page blocks" data-page="now">
+&lt;/section&gt;</code></pre></details></section><section id="c20" class="ex"><div><h2>Slot rows on a phone</h2><p class="muted">The same markup at 390 px: each busy slot is a tile with the task link, the pull request link, status, title, elapsed time and, when waiting, the reason. Each free slot is its own dashed tile. The section sits on the gutter.</p></div>
+<div class="preview"><iframe class="phone" data-phone="phone-slots" title="Active slots at 390 pixels" width="390" height="520"></iframe><template id="phone-slots"><div class="page blocks" data-page="now">
 <section id="active" aria-labelledby="active-title">
 <div class="block-head"><h3 id="active-title">Active slots</h3><span><strong class="slots-busy">1 / 3</strong> <span class="cov">busy</span></span></div>
 <div class="slots">
 <article class="slot is-waiting" data-slot="1" data-state="waiting" data-cycle="cycle-7">
-<div class="slot-head" data-key="slot-head:1:cycle-7"><span class="label">Slot 1</span><a class="mono row-task" href="#task=cycle-7" data-task-link="row:slot:1:cycle-7">#7</a><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>
+<div class="slot-head" data-key="slot-head:1:cycle-7"><span class="label">Slot 1</span><a class="mono row-task" href="#task=cycle-7" data-task-link="row:slot:1:cycle-7">#7</a><span class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="https://github.com/o/r/pull/42">PR #42 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting</span></div>
 <div class="slot-title" data-key="slot-title:1:cycle-7"><a class="mono" href="https://github.com/o/r/issues/7">#7</a> <span class="text-2">Build projections</span><span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:00:00Z">1h0m0s</span></span></div>
-<p class="row-pr" data-key="slot-pr-row:1:cycle-7"><a class="mono" href="https://github.com/o/r/pull/42">PR #42</a></p>
 <p class="slot-wait">Waiting for codex · Quota exhausted · resumes <time datetime="2026-12-18T10:55:00Z" title="2026-12-18 10:55:00 UTC" data-clock="2026-12-18T10:00:00Z">10:55 UTC</time><span class="ticker" data-deadline="2026-12-18T10:55:00Z"></span></p>
 <dl><dt>Workflow</dt><dd>issue</dd><dt>Worker</dt><dd class="mono">codex / gpt-5</dd><dt>Started</dt><dd><time datetime="2026-12-18T09:00:00Z">2026-12-18 09:00:00 UTC</time></dd><dt>Elapsed</dt><dd class="mono" data-since="2026-12-18T09:00:00Z">1h0m0s</dd><dt>PR</dt><dd data-key="slot-pr:1:cycle-7"><a href="https://github.com/o/r/pull/42">https://github.com/o/r/pull/42</a></dd><dt>Branch</dt><dd><code>work/issue-7</code></dd><dt>Log file</dt><dd><code>/logs/review.log</code></dd></dl>
 <p class="task-link-row" data-key="slot-page:1:cycle-7"><a class="task-link" href="#task=cycle-7" data-task-link="slot:1:cycle-7">Task page</a></p>
@@ -593,7 +613,6 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <p class="muted slot-free">Free. Picks up the next labeled issue.</p>
 </article>
 </div>
-<p class="slots-free"><span aria-hidden="true">○</span> Slots 2, 3 free</p>
 </section>
 </div></template></div>
 <details><summary>HTML</summary><div class="codebar"><button class="btn copy" type="button">Copy</button></div><pre><code>&lt;div class=&quot;page blocks&quot; data-page=&quot;now&quot;&gt;
@@ -601,9 +620,8 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;div class=&quot;block-head&quot;&gt;&lt;h3 id=&quot;active-title&quot;&gt;Active slots&lt;/h3&gt;&lt;span&gt;&lt;strong class=&quot;slots-busy&quot;&gt;1 / 3&lt;/strong&gt; &lt;span class=&quot;cov&quot;&gt;busy&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;slots&quot;&gt;
 &lt;article class=&quot;slot is-waiting&quot; data-slot=&quot;1&quot; data-state=&quot;waiting&quot; data-cycle=&quot;cycle-7&quot;&gt;
-&lt;div class=&quot;slot-head&quot; data-key=&quot;slot-head:1:cycle-7&quot;&gt;&lt;span class=&quot;label&quot;&gt;Slot 1&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-7&quot; data-task-link=&quot;row:slot:1:cycle-7&quot;&gt;#7&lt;/a&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;slot-head&quot; data-key=&quot;slot-head:1:cycle-7&quot;&gt;&lt;span class=&quot;label&quot;&gt;Slot 1&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-7&quot; data-task-link=&quot;row:slot:1:cycle-7&quot;&gt;#7&lt;/a&gt;&lt;span class=&quot;row-pr&quot; data-key=&quot;slot-pr-row:1:cycle-7&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/42&quot;&gt;PR #42 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;slot-title&quot; data-key=&quot;slot-title:1:cycle-7&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/issues/7&quot;&gt;#7&lt;/a&gt; &lt;span class=&quot;text-2&quot;&gt;Build projections&lt;/span&gt;&lt;span class=&quot;mono row-elapsed&quot;&gt;&lt;span class=&quot;sr-only&quot;&gt;Elapsed &lt;/span&gt;&lt;span data-since=&quot;2026-12-18T09:00:00Z&quot;&gt;1h0m0s&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
-&lt;p class=&quot;row-pr&quot; data-key=&quot;slot-pr-row:1:cycle-7&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/42&quot;&gt;PR #42&lt;/a&gt;&lt;/p&gt;
 &lt;p class=&quot;slot-wait&quot;&gt;Waiting for codex · Quota exhausted · resumes &lt;time datetime=&quot;2026-12-18T10:55:00Z&quot; title=&quot;2026-12-18 10:55:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;10:55 UTC&lt;/time&gt;&lt;span class=&quot;ticker&quot; data-deadline=&quot;2026-12-18T10:55:00Z&quot;&gt;&lt;/span&gt;&lt;/p&gt;
 &lt;dl&gt;&lt;dt&gt;Workflow&lt;/dt&gt;&lt;dd&gt;issue&lt;/dd&gt;&lt;dt&gt;Worker&lt;/dt&gt;&lt;dd class=&quot;mono&quot;&gt;codex / gpt-5&lt;/dd&gt;&lt;dt&gt;Started&lt;/dt&gt;&lt;dd&gt;&lt;time datetime=&quot;2026-12-18T09:00:00Z&quot;&gt;2026-12-18 09:00:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Elapsed&lt;/dt&gt;&lt;dd class=&quot;mono&quot; data-since=&quot;2026-12-18T09:00:00Z&quot;&gt;1h0m0s&lt;/dd&gt;&lt;dt&gt;PR&lt;/dt&gt;&lt;dd data-key=&quot;slot-pr:1:cycle-7&quot;&gt;&lt;a href=&quot;https://github.com/o/r/pull/42&quot;&gt;https://github.com/o/r/pull/42&lt;/a&gt;&lt;/dd&gt;&lt;dt&gt;Branch&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;work/issue-7&lt;/code&gt;&lt;/dd&gt;&lt;dt&gt;Log file&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;/logs/review.log&lt;/code&gt;&lt;/dd&gt;&lt;/dl&gt;
 &lt;p class=&quot;task-link-row&quot; data-key=&quot;slot-page:1:cycle-7&quot;&gt;&lt;a class=&quot;task-link&quot; href=&quot;#task=cycle-7&quot; data-task-link=&quot;slot:1:cycle-7&quot;&gt;Task page&lt;/a&gt;&lt;/p&gt;
@@ -619,7 +637,6 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;p class=&quot;muted slot-free&quot;&gt;Free. Picks up the next labeled issue.&lt;/p&gt;
 &lt;/article&gt;
 &lt;/div&gt;
-&lt;p class=&quot;slots-free&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;○&lt;/span&gt; Slots 2, 3 free&lt;/p&gt;
 &lt;/section&gt;
 &lt;/div&gt;</code></pre></details></section><section id="c13" class="ex"><div><h2>Stage rail</h2><p class="muted">One line below the progress message. Scrolls inside the card and never wraps. Glyph and hidden word per stage. Counts from two: Code (2), Review ×2. A requested fix keeps Review active.</p></div>
 <div class="preview"><div class="slots">
@@ -658,9 +675,8 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <p class="muted">1 PR waiting for merge. The slots of waiting PRs are free for other work.</p>
 <div class="slots waiting-prs">
 <article class="slot is-waiting waiting-pr" data-cycle="cycle-archive-w" data-run="archive-w">
-<div class="slot-head"><span class="label">Merge monitoring</span><a class="mono row-task" href="#task=cycle-archive-w" data-task-link="row:waiting:cycle-archive-w">archive release/0.0.10</a><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
+<div class="slot-head"><span class="label">Merge monitoring</span><a class="mono row-task" href="#task=cycle-archive-w" data-task-link="row:waiting:cycle-archive-w">archive release/0.0.10</a><span class="row-pr" data-key="waiting-pr-row:cycle-archive-w"><a class="mono" href="https://github.com/o/r/pull/43">PR #43 <span aria-hidden="true">↗</span></a></span><span class="chip is-waiting"><span aria-hidden="true">‖</span>waiting for merge</span></div>
 <div class="slot-title"><span class="mono">archive release/0.0.10</span> <span class="text-2">change-a</span><span class="mono row-elapsed"><span class="sr-only">Elapsed </span><span data-since="2026-12-18T09:07:00Z">53m0s</span></span></div>
-<p class="row-pr"><a class="mono" href="https://github.com/o/r/pull/43">PR #43</a></p>
 <dl><dt>Workflow</dt><dd>archive</dd><dt>PR</dt><dd><a href="https://github.com/o/r/pull/43">https://github.com/o/r/pull/43</a></dd><dt>Waiting since</dt><dd><time datetime="2026-12-18T09:07:00Z">2026-12-18 09:07:00 UTC</time></dd><dt>Run</dt><dd><code>archive-w</code></dd></dl>
 <p class="task-link-row"><a class="task-link" href="#task=cycle-archive-w" data-task-link="waiting:cycle-archive-w">Task page</a></p>
 <div class="rail-scroll" data-rail="waiting:cycle-archive-w" data-focus="merge"><ol class="rail" aria-label="Workflow stages"><li class="rail-stage stage-done" data-stage="prepare" data-state="done"><span aria-hidden="true">✓</span>Prepare<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="archive" data-state="done"><span aria-hidden="true">✓</span>Archive<span class="sr-only"> done</span></li><li class="rail-stage stage-done" data-stage="pr" data-state="done"><span aria-hidden="true">✓</span>PR<span class="sr-only"> done</span></li><li class="rail-stage stage-active" data-stage="merge" data-state="active" aria-current="step"><span aria-hidden="true">●</span>Merge<span class="sr-only"> active</span></li></ol></div>
@@ -673,15 +689,14 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;p class=&quot;muted&quot;&gt;1 PR waiting for merge. The slots of waiting PRs are free for other work.&lt;/p&gt;
 &lt;div class=&quot;slots waiting-prs&quot;&gt;
 &lt;article class=&quot;slot is-waiting waiting-pr&quot; data-cycle=&quot;cycle-archive-w&quot; data-run=&quot;archive-w&quot;&gt;
-&lt;div class=&quot;slot-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Merge monitoring&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-archive-w&quot; data-task-link=&quot;row:waiting:cycle-archive-w&quot;&gt;archive release/0.0.10&lt;/a&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting for merge&lt;/span&gt;&lt;/div&gt;
+&lt;div class=&quot;slot-head&quot;&gt;&lt;span class=&quot;label&quot;&gt;Merge monitoring&lt;/span&gt;&lt;a class=&quot;mono row-task&quot; href=&quot;#task=cycle-archive-w&quot; data-task-link=&quot;row:waiting:cycle-archive-w&quot;&gt;archive release/0.0.10&lt;/a&gt;&lt;span class=&quot;row-pr&quot; data-key=&quot;waiting-pr-row:cycle-archive-w&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/43&quot;&gt;PR #43 &lt;span aria-hidden=&quot;true&quot;&gt;↗&lt;/span&gt;&lt;/a&gt;&lt;/span&gt;&lt;span class=&quot;chip is-waiting&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;waiting for merge&lt;/span&gt;&lt;/div&gt;
 &lt;div class=&quot;slot-title&quot;&gt;&lt;span class=&quot;mono&quot;&gt;archive release/0.0.10&lt;/span&gt; &lt;span class=&quot;text-2&quot;&gt;change-a&lt;/span&gt;&lt;span class=&quot;mono row-elapsed&quot;&gt;&lt;span class=&quot;sr-only&quot;&gt;Elapsed &lt;/span&gt;&lt;span data-since=&quot;2026-12-18T09:07:00Z&quot;&gt;53m0s&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
-&lt;p class=&quot;row-pr&quot;&gt;&lt;a class=&quot;mono&quot; href=&quot;https://github.com/o/r/pull/43&quot;&gt;PR #43&lt;/a&gt;&lt;/p&gt;
 &lt;dl&gt;&lt;dt&gt;Workflow&lt;/dt&gt;&lt;dd&gt;archive&lt;/dd&gt;&lt;dt&gt;PR&lt;/dt&gt;&lt;dd&gt;&lt;a href=&quot;https://github.com/o/r/pull/43&quot;&gt;https://github.com/o/r/pull/43&lt;/a&gt;&lt;/dd&gt;&lt;dt&gt;Waiting since&lt;/dt&gt;&lt;dd&gt;&lt;time datetime=&quot;2026-12-18T09:07:00Z&quot;&gt;2026-12-18 09:07:00 UTC&lt;/time&gt;&lt;/dd&gt;&lt;dt&gt;Run&lt;/dt&gt;&lt;dd&gt;&lt;code&gt;archive-w&lt;/code&gt;&lt;/dd&gt;&lt;/dl&gt;
 &lt;p class=&quot;task-link-row&quot;&gt;&lt;a class=&quot;task-link&quot; href=&quot;#task=cycle-archive-w&quot; data-task-link=&quot;waiting:cycle-archive-w&quot;&gt;Task page&lt;/a&gt;&lt;/p&gt;
 &lt;div class=&quot;rail-scroll&quot; data-rail=&quot;waiting:cycle-archive-w&quot; data-focus=&quot;merge&quot;&gt;&lt;ol class=&quot;rail&quot; aria-label=&quot;Workflow stages&quot;&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;prepare&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Prepare&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;archive&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;Archive&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-done&quot; data-stage=&quot;pr&quot; data-state=&quot;done&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;PR&lt;span class=&quot;sr-only&quot;&gt; done&lt;/span&gt;&lt;/li&gt;&lt;li class=&quot;rail-stage stage-active&quot; data-stage=&quot;merge&quot; data-state=&quot;active&quot; aria-current=&quot;step&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;●&lt;/span&gt;Merge&lt;span class=&quot;sr-only&quot;&gt; active&lt;/span&gt;&lt;/li&gt;&lt;/ol&gt;&lt;/div&gt;
 &lt;/article&gt;
 &lt;/div&gt;
-&lt;/section&gt;</code></pre></details></section><section id="c21" class="ex"><div><h2>Provider limits</h2><p class="muted">One row per provider or model group. From the top: within pace, ahead of pace (amber bar and projected limit time), paused (amber ground, next attempt and the facts of the pause), stale (read more than 30 minutes before the snapshot: no tick, projection or highlight, here with a passed 5-hour reset), a reading with only a weekly window and no reading yet. A row shows only the windows that its reading contains. The meter shows the 5-hour window, or else the weekly one; the tick marks the elapsed share of the window.</p></div>
+&lt;/section&gt;</code></pre></details></section><section id="c21" class="ex"><div><h2>Provider limits</h2><p class="muted">One row per provider or model group. From the top: within pace, ahead of pace (amber bar and projected limit time), paused (amber ground, next attempt and the facts of the pause), stale (read more than 30 minutes before the snapshot: no tick, projection or highlight, here with a passed 5-hour reset), a reading with only a weekly window and no reading yet. A row shows only the windows that its reading contains. The meter shows the 5-hour window, or else the weekly one; the tick marks the elapsed share of the window. On phones a row keeps the name, percentages, meter and one short line (.limit-short).</p></div>
 <div class="preview"><div class="page blocks" data-page="now">
 <section id="limits" aria-labelledby="limits-title">
 <div class="block-head"><h3 id="limits-title">Provider limits</h3></div>
@@ -689,18 +704,21 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <li class="limit" data-provider="antigravity" data-group="gemini" data-status="unknown">
 <div class="limit-head"><strong class="mono limit-name">antigravity · Gemini</strong><span class="mono limit-used"><span>5h 12%</span> · <span>wk 0%</span></span></div>
 <svg class="limit-bar" role="meter" aria-label="antigravity · Gemini 5-hour window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12" aria-valuetext="12% used, 52% of the window elapsed"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="12%" height="5"/><rect class="limit-tick" x="51.67%" width="2" height="11"/></svg>
+<p class="limit-short">5h resets <time datetime="2026-12-18T12:20:00Z" title="2026-12-18 12:20:00 UTC" data-clock="2026-12-18T10:00:00Z">12:20 UTC</time></p>
 <p class="limit-note">5h resets <time datetime="2026-12-18T12:20:00Z" title="2026-12-18 12:20:00 UTC" data-clock="2026-12-18T10:00:00Z">12:20 UTC</time> · wk resets <time datetime="2026-12-21T03:40:00Z" title="2026-12-21 03:40:00 UTC" data-clock="2026-12-18T10:00:00Z">2026-12-21 03:40 UTC</time> · read at <time datetime="2026-12-18T09:55:00Z" title="2026-12-18 09:55:00 UTC" data-clock="2026-12-18T10:00:00Z">09:55 UTC</time></p>
 <p class="limit-status"><span class="chip is-unknown"><span aria-hidden="true">?</span>unknown</span> <span class="cov">no availability evidence yet</span></p>
 </li>
 <li class="limit limit-alert" data-provider="claude" data-status="available">
 <div class="limit-head"><strong class="mono limit-name">claude</strong><span class="mono limit-used"><span class="limit-strong">5h 72%</span> · <span>wk 40%</span></span></div>
 <svg class="limit-bar" role="meter" aria-label="claude 5-hour window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="72" aria-valuetext="72% used, 41% of the window elapsed"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="72%" height="5"/><rect class="limit-tick" x="41.00%" width="2" height="11"/></svg>
+<p class="limit-short limit-short-ahead">5h resets <time datetime="2026-12-18T12:57:00Z" title="2026-12-18 12:57:00 UTC" data-clock="2026-12-18T10:00:00Z">12:57 UTC</time> · limit ~<time datetime="2026-12-18T10:47:50Z" title="2026-12-18 10:47:50 UTC" data-clock="2026-12-18T10:00:00Z">10:47 UTC</time> at this pace</p>
 <p class="limit-note"><span class="limit-strong">5h limit ~<time datetime="2026-12-18T10:47:50Z" title="2026-12-18 10:47:50 UTC" data-clock="2026-12-18T10:00:00Z">10:47 UTC</time> at this pace</span> · 5h resets <time datetime="2026-12-18T12:57:00Z" title="2026-12-18 12:57:00 UTC" data-clock="2026-12-18T10:00:00Z">12:57 UTC</time> · wk resets <time datetime="2026-12-21T03:40:00Z" title="2026-12-21 03:40:00 UTC" data-clock="2026-12-18T10:00:00Z">2026-12-21 03:40 UTC</time> · read at <time datetime="2026-12-18T10:00:00Z" title="2026-12-18 10:00:00 UTC" data-clock="2026-12-18T10:00:00Z">10:00 UTC</time></p>
 <p class="limit-status"><span class="chip is-available"><span aria-hidden="true">✓</span>available</span> <span class="cov">observed at <time datetime="2026-12-18T09:50:00Z" title="2026-12-18 09:50:00 UTC" data-clock="2026-12-18T10:00:00Z">09:50 UTC</time></span></p>
 </li>
 <li class="limit limit-alert limit-paused" data-provider="antigravity" data-group="claude-gpt" data-status="paused" data-reason="quota" data-retry-at="2026-12-18T10:04:00Z">
 <div class="limit-head"><strong class="mono limit-name">antigravity · Claude/GPT</strong><span class="mono limit-used"><span class="limit-strong">5h 100%</span> · <span>wk 50%</span></span></div>
 <svg class="limit-bar" role="meter" aria-label="antigravity · Claude/GPT 5-hour window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="100% used, 97% of the window elapsed"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="100%" height="5"/><rect class="limit-tick" x="97.00%" width="2" height="11"/></svg>
+<p class="limit-short"><span class="chip is-paused"><span aria-hidden="true">‖</span>paused</span> next attempt <time datetime="2026-12-18T10:04:00Z" title="2026-12-18 10:04:00 UTC" data-clock="2026-12-18T10:00:00Z">10:04 UTC</time><span class="ticker" data-deadline="2026-12-18T10:04:00Z"></span></p>
 <p class="limit-note">5h resets <time datetime="2026-12-18T10:04:00Z" title="2026-12-18 10:04:00 UTC" data-clock="2026-12-18T10:00:00Z">10:04 UTC</time> · wk resets <time datetime="2026-12-21T03:40:00Z" title="2026-12-21 03:40:00 UTC" data-clock="2026-12-18T10:00:00Z">2026-12-21 03:40 UTC</time> · read at <time datetime="2026-12-18T09:55:00Z" title="2026-12-18 09:55:00 UTC" data-clock="2026-12-18T10:00:00Z">09:55 UTC</time></p>
 <p class="limit-status"><span class="chip is-paused"><span aria-hidden="true">‖</span>paused</span> <span class="limit-reason">Quota exhausted · usage_limit</span></p>
 <p class="limit-next">Next attempt at <time datetime="2026-12-18T10:04:00Z">2026-12-18 10:04:00 UTC</time><span class="ticker" data-deadline="2026-12-18T10:04:00Z"></span></p>
@@ -711,12 +729,14 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 <li class="limit" data-provider="codex" data-status="available">
 <div class="limit-head"><span><strong class="mono limit-name">codex</strong> <span class="limit-old">stale</span></span><span class="mono limit-used"><span>5h 64%</span> <span class="limit-old">out of date</span> · <span>wk 83%</span></span></div>
 <svg class="limit-bar" role="meter" aria-label="codex 5-hour window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="64" aria-valuetext="64% used, out of date"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="64%" height="5"/></svg>
+<p class="limit-short">5h window ended <time datetime="2026-12-18T09:40:00Z" title="2026-12-18 09:40:00 UTC" data-clock="2026-12-18T10:00:00Z">09:40 UTC</time></p>
 <p class="limit-note">5h window ended <time datetime="2026-12-18T09:40:00Z" title="2026-12-18 09:40:00 UTC" data-clock="2026-12-18T10:00:00Z">09:40 UTC</time> · wk resets <time datetime="2026-12-21T03:40:00Z" title="2026-12-21 03:40:00 UTC" data-clock="2026-12-18T10:00:00Z">2026-12-21 03:40 UTC</time> · read at <time datetime="2026-12-18T09:10:00Z" title="2026-12-18 09:10:00 UTC" data-clock="2026-12-18T10:00:00Z">09:10 UTC</time></p>
 <p class="limit-status"><span class="chip is-available"><span aria-hidden="true">✓</span>available</span> <span class="cov">observed at <time datetime="2026-12-18T09:50:00Z" title="2026-12-18 09:50:00 UTC" data-clock="2026-12-18T10:00:00Z">09:50 UTC</time></span></p>
 </li>
 <li class="limit" data-provider="codex" data-group="other-model" data-status="available">
 <div class="limit-head"><strong class="mono limit-name">codex · Other model</strong><span class="mono limit-used"><span>wk 7%</span></span></div>
 <svg class="limit-bar" role="meter" aria-label="codex · Other model weekly window" aria-valuemin="0" aria-valuemax="100" aria-valuenow="7" aria-valuetext="7% used, 61% of the window elapsed"><rect class="limit-track" y="3" width="100%" height="5"/><rect class="limit-fill" y="3" width="7%" height="5"/><rect class="limit-tick" x="60.86%" width="2" height="11"/></svg>
+<p class="limit-short">wk resets <time datetime="2026-12-21T03:40:00Z" title="2026-12-21 03:40:00 UTC" data-clock="2026-12-18T10:00:00Z">2026-12-21 03:40 UTC</time></p>
 <p class="limit-note">wk resets <time datetime="2026-12-21T03:40:00Z" title="2026-12-21 03:40:00 UTC" data-clock="2026-12-18T10:00:00Z">2026-12-21 03:40 UTC</time> · read at <time datetime="2026-12-18T09:55:00Z" title="2026-12-18 09:55:00 UTC" data-clock="2026-12-18T10:00:00Z">09:55 UTC</time></p>
 <p class="limit-status"><span class="chip is-available"><span aria-hidden="true">✓</span>available</span> <span class="cov">observed at <time datetime="2026-12-18T09:50:00Z" title="2026-12-18 09:50:00 UTC" data-clock="2026-12-18T10:00:00Z">09:50 UTC</time></span></p>
 </li>
@@ -734,18 +754,21 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;li class=&quot;limit&quot; data-provider=&quot;antigravity&quot; data-group=&quot;gemini&quot; data-status=&quot;unknown&quot;&gt;
 &lt;div class=&quot;limit-head&quot;&gt;&lt;strong class=&quot;mono limit-name&quot;&gt;antigravity · Gemini&lt;/strong&gt;&lt;span class=&quot;mono limit-used&quot;&gt;&lt;span&gt;5h 12%&lt;/span&gt; · &lt;span&gt;wk 0%&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;svg class=&quot;limit-bar&quot; role=&quot;meter&quot; aria-label=&quot;antigravity · Gemini 5-hour window&quot; aria-valuemin=&quot;0&quot; aria-valuemax=&quot;100&quot; aria-valuenow=&quot;12&quot; aria-valuetext=&quot;12% used, 52% of the window elapsed&quot;&gt;&lt;rect class=&quot;limit-track&quot; y=&quot;3&quot; width=&quot;100%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-fill&quot; y=&quot;3&quot; width=&quot;12%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-tick&quot; x=&quot;51.67%&quot; width=&quot;2&quot; height=&quot;11&quot;/&gt;&lt;/svg&gt;
+&lt;p class=&quot;limit-short&quot;&gt;5h resets &lt;time datetime=&quot;2026-12-18T12:20:00Z&quot; title=&quot;2026-12-18 12:20:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;12:20 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-note&quot;&gt;5h resets &lt;time datetime=&quot;2026-12-18T12:20:00Z&quot; title=&quot;2026-12-18 12:20:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;12:20 UTC&lt;/time&gt; · wk resets &lt;time datetime=&quot;2026-12-21T03:40:00Z&quot; title=&quot;2026-12-21 03:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;2026-12-21 03:40 UTC&lt;/time&gt; · read at &lt;time datetime=&quot;2026-12-18T09:55:00Z&quot; title=&quot;2026-12-18 09:55:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:55 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-status&quot;&gt;&lt;span class=&quot;chip is-unknown&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;?&lt;/span&gt;unknown&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;no availability evidence yet&lt;/span&gt;&lt;/p&gt;
 &lt;/li&gt;
 &lt;li class=&quot;limit limit-alert&quot; data-provider=&quot;claude&quot; data-status=&quot;available&quot;&gt;
 &lt;div class=&quot;limit-head&quot;&gt;&lt;strong class=&quot;mono limit-name&quot;&gt;claude&lt;/strong&gt;&lt;span class=&quot;mono limit-used&quot;&gt;&lt;span class=&quot;limit-strong&quot;&gt;5h 72%&lt;/span&gt; · &lt;span&gt;wk 40%&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;svg class=&quot;limit-bar&quot; role=&quot;meter&quot; aria-label=&quot;claude 5-hour window&quot; aria-valuemin=&quot;0&quot; aria-valuemax=&quot;100&quot; aria-valuenow=&quot;72&quot; aria-valuetext=&quot;72% used, 41% of the window elapsed&quot;&gt;&lt;rect class=&quot;limit-track&quot; y=&quot;3&quot; width=&quot;100%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-fill&quot; y=&quot;3&quot; width=&quot;72%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-tick&quot; x=&quot;41.00%&quot; width=&quot;2&quot; height=&quot;11&quot;/&gt;&lt;/svg&gt;
+&lt;p class=&quot;limit-short limit-short-ahead&quot;&gt;5h resets &lt;time datetime=&quot;2026-12-18T12:57:00Z&quot; title=&quot;2026-12-18 12:57:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;12:57 UTC&lt;/time&gt; · limit ~&lt;time datetime=&quot;2026-12-18T10:47:50Z&quot; title=&quot;2026-12-18 10:47:50 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;10:47 UTC&lt;/time&gt; at this pace&lt;/p&gt;
 &lt;p class=&quot;limit-note&quot;&gt;&lt;span class=&quot;limit-strong&quot;&gt;5h limit ~&lt;time datetime=&quot;2026-12-18T10:47:50Z&quot; title=&quot;2026-12-18 10:47:50 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;10:47 UTC&lt;/time&gt; at this pace&lt;/span&gt; · 5h resets &lt;time datetime=&quot;2026-12-18T12:57:00Z&quot; title=&quot;2026-12-18 12:57:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;12:57 UTC&lt;/time&gt; · wk resets &lt;time datetime=&quot;2026-12-21T03:40:00Z&quot; title=&quot;2026-12-21 03:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;2026-12-21 03:40 UTC&lt;/time&gt; · read at &lt;time datetime=&quot;2026-12-18T10:00:00Z&quot; title=&quot;2026-12-18 10:00:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;10:00 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-status&quot;&gt;&lt;span class=&quot;chip is-available&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;available&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;observed at &lt;time datetime=&quot;2026-12-18T09:50:00Z&quot; title=&quot;2026-12-18 09:50:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:50 UTC&lt;/time&gt;&lt;/span&gt;&lt;/p&gt;
 &lt;/li&gt;
 &lt;li class=&quot;limit limit-alert limit-paused&quot; data-provider=&quot;antigravity&quot; data-group=&quot;claude-gpt&quot; data-status=&quot;paused&quot; data-reason=&quot;quota&quot; data-retry-at=&quot;2026-12-18T10:04:00Z&quot;&gt;
 &lt;div class=&quot;limit-head&quot;&gt;&lt;strong class=&quot;mono limit-name&quot;&gt;antigravity · Claude/GPT&lt;/strong&gt;&lt;span class=&quot;mono limit-used&quot;&gt;&lt;span class=&quot;limit-strong&quot;&gt;5h 100%&lt;/span&gt; · &lt;span&gt;wk 50%&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;svg class=&quot;limit-bar&quot; role=&quot;meter&quot; aria-label=&quot;antigravity · Claude/GPT 5-hour window&quot; aria-valuemin=&quot;0&quot; aria-valuemax=&quot;100&quot; aria-valuenow=&quot;100&quot; aria-valuetext=&quot;100% used, 97% of the window elapsed&quot;&gt;&lt;rect class=&quot;limit-track&quot; y=&quot;3&quot; width=&quot;100%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-fill&quot; y=&quot;3&quot; width=&quot;100%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-tick&quot; x=&quot;97.00%&quot; width=&quot;2&quot; height=&quot;11&quot;/&gt;&lt;/svg&gt;
+&lt;p class=&quot;limit-short&quot;&gt;&lt;span class=&quot;chip is-paused&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;paused&lt;/span&gt; next attempt &lt;time datetime=&quot;2026-12-18T10:04:00Z&quot; title=&quot;2026-12-18 10:04:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;10:04 UTC&lt;/time&gt;&lt;span class=&quot;ticker&quot; data-deadline=&quot;2026-12-18T10:04:00Z&quot;&gt;&lt;/span&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-note&quot;&gt;5h resets &lt;time datetime=&quot;2026-12-18T10:04:00Z&quot; title=&quot;2026-12-18 10:04:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;10:04 UTC&lt;/time&gt; · wk resets &lt;time datetime=&quot;2026-12-21T03:40:00Z&quot; title=&quot;2026-12-21 03:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;2026-12-21 03:40 UTC&lt;/time&gt; · read at &lt;time datetime=&quot;2026-12-18T09:55:00Z&quot; title=&quot;2026-12-18 09:55:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:55 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-status&quot;&gt;&lt;span class=&quot;chip is-paused&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;‖&lt;/span&gt;paused&lt;/span&gt; &lt;span class=&quot;limit-reason&quot;&gt;Quota exhausted · usage_limit&lt;/span&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-next&quot;&gt;Next attempt at &lt;time datetime=&quot;2026-12-18T10:04:00Z&quot;&gt;2026-12-18 10:04:00 UTC&lt;/time&gt;&lt;span class=&quot;ticker&quot; data-deadline=&quot;2026-12-18T10:04:00Z&quot;&gt;&lt;/span&gt;&lt;/p&gt;
@@ -756,12 +779,14 @@ pre{margin:8px 0 0;padding:16px;overflow:auto;background:var(--surface-2);border
 &lt;li class=&quot;limit&quot; data-provider=&quot;codex&quot; data-status=&quot;available&quot;&gt;
 &lt;div class=&quot;limit-head&quot;&gt;&lt;span&gt;&lt;strong class=&quot;mono limit-name&quot;&gt;codex&lt;/strong&gt; &lt;span class=&quot;limit-old&quot;&gt;stale&lt;/span&gt;&lt;/span&gt;&lt;span class=&quot;mono limit-used&quot;&gt;&lt;span&gt;5h 64%&lt;/span&gt; &lt;span class=&quot;limit-old&quot;&gt;out of date&lt;/span&gt; · &lt;span&gt;wk 83%&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;svg class=&quot;limit-bar&quot; role=&quot;meter&quot; aria-label=&quot;codex 5-hour window&quot; aria-valuemin=&quot;0&quot; aria-valuemax=&quot;100&quot; aria-valuenow=&quot;64&quot; aria-valuetext=&quot;64% used, out of date&quot;&gt;&lt;rect class=&quot;limit-track&quot; y=&quot;3&quot; width=&quot;100%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-fill&quot; y=&quot;3&quot; width=&quot;64%&quot; height=&quot;5&quot;/&gt;&lt;/svg&gt;
+&lt;p class=&quot;limit-short&quot;&gt;5h window ended &lt;time datetime=&quot;2026-12-18T09:40:00Z&quot; title=&quot;2026-12-18 09:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:40 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-note&quot;&gt;5h window ended &lt;time datetime=&quot;2026-12-18T09:40:00Z&quot; title=&quot;2026-12-18 09:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:40 UTC&lt;/time&gt; · wk resets &lt;time datetime=&quot;2026-12-21T03:40:00Z&quot; title=&quot;2026-12-21 03:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;2026-12-21 03:40 UTC&lt;/time&gt; · read at &lt;time datetime=&quot;2026-12-18T09:10:00Z&quot; title=&quot;2026-12-18 09:10:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:10 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-status&quot;&gt;&lt;span class=&quot;chip is-available&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;available&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;observed at &lt;time datetime=&quot;2026-12-18T09:50:00Z&quot; title=&quot;2026-12-18 09:50:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:50 UTC&lt;/time&gt;&lt;/span&gt;&lt;/p&gt;
 &lt;/li&gt;
 &lt;li class=&quot;limit&quot; data-provider=&quot;codex&quot; data-group=&quot;other-model&quot; data-status=&quot;available&quot;&gt;
 &lt;div class=&quot;limit-head&quot;&gt;&lt;strong class=&quot;mono limit-name&quot;&gt;codex · Other model&lt;/strong&gt;&lt;span class=&quot;mono limit-used&quot;&gt;&lt;span&gt;wk 7%&lt;/span&gt;&lt;/span&gt;&lt;/div&gt;
 &lt;svg class=&quot;limit-bar&quot; role=&quot;meter&quot; aria-label=&quot;codex · Other model weekly window&quot; aria-valuemin=&quot;0&quot; aria-valuemax=&quot;100&quot; aria-valuenow=&quot;7&quot; aria-valuetext=&quot;7% used, 61% of the window elapsed&quot;&gt;&lt;rect class=&quot;limit-track&quot; y=&quot;3&quot; width=&quot;100%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-fill&quot; y=&quot;3&quot; width=&quot;7%&quot; height=&quot;5&quot;/&gt;&lt;rect class=&quot;limit-tick&quot; x=&quot;60.86%&quot; width=&quot;2&quot; height=&quot;11&quot;/&gt;&lt;/svg&gt;
+&lt;p class=&quot;limit-short&quot;&gt;wk resets &lt;time datetime=&quot;2026-12-21T03:40:00Z&quot; title=&quot;2026-12-21 03:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;2026-12-21 03:40 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-note&quot;&gt;wk resets &lt;time datetime=&quot;2026-12-21T03:40:00Z&quot; title=&quot;2026-12-21 03:40:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;2026-12-21 03:40 UTC&lt;/time&gt; · read at &lt;time datetime=&quot;2026-12-18T09:55:00Z&quot; title=&quot;2026-12-18 09:55:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:55 UTC&lt;/time&gt;&lt;/p&gt;
 &lt;p class=&quot;limit-status&quot;&gt;&lt;span class=&quot;chip is-available&quot;&gt;&lt;span aria-hidden=&quot;true&quot;&gt;✓&lt;/span&gt;available&lt;/span&gt; &lt;span class=&quot;cov&quot;&gt;observed at &lt;time datetime=&quot;2026-12-18T09:50:00Z&quot; title=&quot;2026-12-18 09:50:00 UTC&quot; data-clock=&quot;2026-12-18T10:00:00Z&quot;&gt;09:50 UTC&lt;/time&gt;&lt;/span&gt;&lt;/p&gt;
 &lt;/li&gt;

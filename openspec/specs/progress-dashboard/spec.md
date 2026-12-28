@@ -274,7 +274,11 @@ Now SHALL start with a needs-attention block when at least one slot waits for a 
 - **THEN** the block is not rendered
 
 ### Requirement: Provider limits
-Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. A row SHALL show the used percentages of the five-hour and weekly windows that its reading contains, a bar with a mark for the elapsed time of the five-hour window, or of the weekly window when the reading has no five-hour window, the reset time and the observation time. A row without a reading of a known window SHALL show both windows.
+Now SHALL show one row per configured provider, or one row per model group when a provider reports separate quotas. On screens wider than 700 CSS pixels a row SHALL show the used percentages of the five-hour and weekly windows that its reading contains, a bar with a mark for the elapsed time of the five-hour window, or of the weekly window when the reading has no five-hour window, the reset time and the observation time. A row without a reading of a known window SHALL show both windows. On screens up to 700 CSS pixels wide a row SHALL keep its name, percentages, bar and one short line with the reset time of the five-hour window, or of the weekly window when the reading has no five-hour window or its reset time is unknown. A window ahead of pace SHALL replace it with its own reset and projected limit time. Stale, out-of-date, ended-window and `no data yet` marks SHALL stay visible there, and the other facts of the row SHALL be hidden.
+
+#### Scenario: Row on a phone
+- **WHEN** the dashboard is 390 CSS pixels wide and a row has a five-hour window on pace with a known reset time
+- **THEN** the row shows that reset time without the weekly reset and the observation time
 
 #### Scenario: Separate model groups
 - **WHEN** one provider reports quotas for two model groups
@@ -289,7 +293,7 @@ Now SHALL show one row per configured provider, or one row per model group when 
 - **THEN** the row marks the value as out of date and shows no projection
 
 ### Requirement: Provider status on limit rows
-Each provider limit row SHALL show the provider status with a glyph and a word. A paused row SHALL show the reason, the absolute time of the next attempt, the provider reset time, the observation time and the affected slots and cycles. Only the live view SHALL count down. A pause without a model group SHALL apply to the whole provider.
+On screens wider than 700 CSS pixels each provider limit row SHALL show the provider status with a glyph and a word, and a paused row SHALL show the reason, the absolute time of the next attempt, the provider reset time, the observation time and the affected slots and cycles. On screens up to 700 CSS pixels wide a row SHALL show the status only when it is paused or probing, with its glyph and word, the next attempt and, in the live view, the countdown, and the other facts of the status SHALL be hidden. Only the live view SHALL count down. A pause without a model group SHALL apply to the whole provider.
 
 #### Scenario: One group paused
 - **WHEN** one provider reports quotas for two model groups and only one of them is paused
@@ -297,11 +301,11 @@ Each provider limit row SHALL show the provider status with a glyph and a word. 
 
 #### Scenario: Pause without limit data
 - **WHEN** a provider is paused and its limit windows were never read
-- **THEN** its row shows every fact of the pause, and its percentages are labelled as `no data yet`
+- **THEN** on a wide screen its row shows every fact of the pause, and its percentages are labelled as `no data yet`
 
 #### Scenario: Provider without a pause
 - **WHEN** a configured provider is available, recovered or has an unknown status
-- **THEN** its row shows that status without a next attempt
+- **THEN** on a wide screen its row shows that status without a next attempt
 
 ### Requirement: Limit pace projection
 The dashboard SHALL compute the pace of a limit window from the used percentage, the observation time, the window length and the reset time when it renders a snapshot. A window SHALL count as ahead of pace when the used percentage is at least 10, below 100 and above the elapsed share of the window at the observation time. The projected limit time SHALL be shown only when it falls before the reset. The status API SHALL report the observed values without the projection.
@@ -541,11 +545,11 @@ The page SHALL draw a value that the factory does not collect yet, and a release
 - **THEN** the cost reads as unknown and never as zero or `no data yet`
 
 ### Requirement: Slots on a narrow screen
-On screens up to 700 CSS pixels wide a slot SHALL be reduced to its task link, title, status and elapsed time, with a short `PR #<number>` link below the title once it has a pull request and the reason and next attempt while it waits, and free slots SHALL collapse to one line. Except for the live progress message, the card facts, including the wait, SHALL stay available on the task page.
+On screens up to 700 CSS pixels wide a busy slot SHALL be reduced to its task link, title, status and elapsed time, with a short `PR #<number>` link directly after the task link once it has a pull request and the reason and next attempt while it waits. The link SHALL open the pull request, show no pull request status and have a tap area at least 44 CSS pixels high. Waiting PR cards SHALL place their link the same way. Each free slot SHALL keep its own entry with its number, status and a sentence. Except for the live progress message, the card facts, including the wait, SHALL stay available on the task page.
 
 #### Scenario: Slot on a phone
 - **WHEN** the dashboard is 390 CSS pixels wide with one waiting slot that has a pull request and two free slots
-- **THEN** the waiting slot shows its task link, title, status, elapsed time, pull request link, reason and next attempt, the free slots share one line and the rail is on the task page
+- **THEN** the waiting slot shows its task link, pull request link, title, status, elapsed time, reason and next attempt, each free slot has its own entry and the rail is on the task page
 
 ### Requirement: Read-only dashboard controls
 Both views SHALL stay read-only, limiting controls to local filtering, sorting, expansion, navigation, copying and theme switching. Choosing a tab, page or trend metric counts as navigation.
